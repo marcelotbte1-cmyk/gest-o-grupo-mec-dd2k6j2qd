@@ -5,13 +5,19 @@ import {
   CheckCircle2,
   AlertCircle,
   HelpCircle,
-  ArrowRight,
   FileCheck,
-  X,
   FileText,
   Calendar,
   Layers,
   Sparkles,
+  CreditCard,
+  Building2,
+  AlertTriangle,
+  ArrowDownRight,
+  ArrowUpRight,
+  Monitor,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -25,9 +31,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import {
-  parseCSV,
-  parseXLSX,
-  interpretarLinhasFechamento,
+  interpretarArquivoFechamento,
   ParsedFechamentoResult,
   MeioPagamentoDisponivel,
 } from '@/lib/fechamentoParser'
@@ -67,6 +71,9 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
   const [editableTickets, setEditableTickets] = useState<number | string>('')
   const [editableFundo, setEditableFundo] = useState<number | string>('')
   const [sugerirData, setSugerirData] = useState<string>('')
+  const [showBandeiras, setShowBandeiras] = useState(true)
+  const [showPdvs, setShowPdvs] = useState(false)
+  const [showCancelamentos, setShowCancelamentos] = useState(false)
 
   const handleReset = () => {
     setSelectedFile(null)
@@ -90,36 +97,15 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
     setParseResult(null)
 
     try {
-      const fileNameLower = file.name.toLowerCase()
-      let rawRows: string[][] = []
-      let format: 'xlsx' | 'csv' | 'desconhecido' = 'desconhecido'
-
-      if (fileNameLower.endsWith('.xlsx')) {
-        format = 'xlsx'
-        const buffer = await file.arrayBuffer()
-        try {
-          rawRows = await parseXLSX(buffer)
-        } catch (err: any) {
-          console.warn('Erro ao ler XLSX via descompressor nativo, tentando CSV fallback:', err)
-          // Se falhou por formato especial, tenta como texto
-          const text = await file.text()
-          rawRows = parseCSV(text)
-        }
-      } else {
-        // .csv, .xls textual ou delimitado
-        format = 'csv'
-        const text = await file.text()
-        rawRows = parseCSV(text)
-      }
-
-      const interpretation = interpretarLinhasFechamento(rawRows, meiosLoja)
-      interpretation.formato = format
+      const interpretation = await interpretarArquivoFechamento(file, meiosLoja)
       setParseResult(interpretation)
 
       // Inicializa os campos editáveis da prévia
       const initMeios: { [meioId: string]: number } = {}
       interpretation.itensMeios.forEach((item) => {
-        initMeios[item.meioPagamentoId] = item.valor
+        if (item.meioPagamentoId) {
+          initMeios[item.meioPagamentoId] = item.valor
+        }
       })
       setEditableMeios(initMeios)
 
@@ -146,10 +132,10 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
       }
 
       toast({
-        title: interpretation.sucesso ? 'Planilha interpretada!' : 'Arquivo carregado',
+        title: interpretation.sucesso ? 'Planilha interpretada com sucesso!' : 'Arquivo carregado',
         description: interpretation.sucesso
-          ? `${interpretation.itensMeios.length} formas de pagamento identificadas. Revise a prévia.`
-          : 'Não foi possível mapear colunas automaticamente com precisão, mas você pode usar o arquivo como anexo.',
+          ? `${interpretation.itensMeios.length} formas de pagamento identificadas (${interpretation.formatoDetectadoNome || interpretation.formato}). Revise a prévia.`
+          : 'Não foi possível mapear colunas automaticamente com certeza, mas você pode usar o arquivo como anexo.',
       })
     } catch (err: any) {
       console.error('Erro ao processar arquivo:', err)
@@ -198,7 +184,7 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
 
     toast({
       title: 'Dados pré-preenchidos no formulário!',
-      description: `O arquivo ${selectedFile.name} foi adicionado como anexo deste fechamento.`,
+      description: `O arquivo ${selectedFile.name} foi adicionado como anexo oficial deste fechamento.`,
     })
 
     handleReset()
@@ -207,9 +193,13 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
 
   const totalReconhecidoSoma = Object.values(editableMeios).reduce((acc, v) => acc + (v || 0), 0)
 
+  // Totalizadores de bandeiras identificadas
+  const totalBandeirasCount =
+    parseResult?.itensMeios.reduce((acc, it) => acc + (it.bandeiras?.length || 0), 0) || 0
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl max-h-[90vh] flex flex-col p-0 gap-0 overflow-hidden bg-white">
+      <DialogContent className="max-w-4xl max-h-[92vh] flex flex-col p-0 gap-0 overflow-hidden bg-white">
         <DialogHeader className="p-4 sm:p-5 border-b border-slate-100 bg-slate-50/50">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-full bg-amber-100 flex items-center justify-center text-amber-700">
@@ -220,8 +210,8 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
                 Importar Arquivo de Fechamento Diário da Loja
               </DialogTitle>
               <DialogDescription className="text-xs text-slate-500">
-                Envie a planilha (.xlsx / .xls / .csv) enviada pela loja Cacau. O sistema
-                interpretará os valores e guardará o arquivo como comprovante/anexo.
+                Lê planilhas multi-aba do PDV Software Show (movimentos, recebimentos, ocorrências)
+                ou arquivos simples (.xlsx / .csv).
               </DialogDescription>
             </div>
           </div>
@@ -242,7 +232,8 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
                   Clique para selecionar o arquivo de fechamento
                 </p>
                 <p className="text-[11px] text-slate-500 mt-1">
-                  Formatos aceitos: <strong>.xlsx, .xls ou .csv</strong> das lojas Cacau Show
+                  Formatos aceitos: <strong>.xlsx multi-aba (Software Show) ou .csv</strong> das
+                  lojas Cacau Show
                 </p>
               </div>
               <input
@@ -269,10 +260,20 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
                   <p className="font-semibold text-slate-800 truncate text-xs">
                     {selectedFile.name}
                   </p>
-                  <p className="text-[10px] text-slate-400">
+                  <p className="text-[10px] text-slate-500">
                     {(selectedFile.size / 1024).toFixed(1)} KB •{' '}
-                    {parseResult?.formato?.toUpperCase() || 'ARQUIVO'} •{' '}
-                    {parseResult?.linhasLidas || 0} linhas analisadas
+                    <strong className="text-amber-800">
+                      {parseResult?.formatoDetectadoNome ||
+                        parseResult?.formato?.toUpperCase() ||
+                        'ARQUIVO'}
+                    </strong>{' '}
+                    • {parseResult?.linhasLidas || 0} linhas analisadas
+                    {parseResult?.lojaIdentificada && (
+                      <span>
+                        {' '}
+                        • Loja: <strong>{parseResult.lojaIdentificada}</strong>
+                      </span>
+                    )}
                   </p>
                 </div>
               </div>
@@ -290,7 +291,9 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
           {parsing && (
             <div className="p-6 text-center text-slate-500 space-y-2">
               <div className="animate-spin w-6 h-6 border-2 border-amber-600 border-t-transparent rounded-full mx-auto" />
-              <p className="text-xs">Lendo e interpretando colunas e linhas da planilha...</p>
+              <p className="text-xs">
+                Lendo todas as abas da planilha (movimentos, recebimentos, ocorrências)...
+              </p>
             </div>
           )}
 
@@ -310,12 +313,19 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
                 ) : (
                   <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 )}
-                <div className="space-y-0.5">
-                  <p className="font-semibold">
-                    {parseResult.sucesso
-                      ? 'Interpretação Concluída com Sucesso'
-                      : 'Atenção na Leitura do Arquivo'}
-                  </p>
+                <div className="space-y-0.5 flex-1">
+                  <div className="flex items-center justify-between">
+                    <p className="font-semibold">
+                      {parseResult.sucesso
+                        ? 'Interpretação Concluída com Sucesso'
+                        : 'Atenção na Leitura do Arquivo'}
+                    </p>
+                    {parseResult.formatoDetectadoNome && (
+                      <Badge className="bg-amber-600/90 text-white text-[10px] font-normal">
+                        {parseResult.formatoDetectadoNome}
+                      </Badge>
+                    )}
+                  </div>
                   <p className="text-[11px] leading-relaxed opacity-90">
                     {parseResult.sucesso
                       ? 'Confira os valores reconhecidos abaixo. Você pode ajustar qualquer campo manualmente antes de aplicar ao formulário.'
@@ -324,8 +334,8 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
                 </div>
               </div>
 
-              {/* Informações Gerais Detectadas */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-slate-50/80 p-3 rounded-lg border border-slate-200">
+              {/* Informações Gerais Detectadas (Data, Total PDV, Tickets, Fundo) */}
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 bg-slate-50/80 p-3 rounded-lg border border-slate-200">
                 <div className="space-y-1">
                   <label className="text-[10px] font-semibold uppercase text-slate-500 flex items-center gap-1">
                     <Calendar className="w-3 h-3 text-slate-400" /> Data Identificada
@@ -364,7 +374,191 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
                     className="h-7 text-xs bg-white"
                   />
                 </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-semibold uppercase text-slate-500 flex items-center justify-between">
+                    <span>Fundo de Caixa (R$)</span>
+                    {parseResult.reforcoIdentificado !== undefined && (
+                      <span className="text-[9px] text-amber-700 font-normal">
+                        Reforço: R$ {parseResult.reforcoIdentificado.toFixed(2)}
+                      </span>
+                    )}
+                  </label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    value={editableFundo}
+                    onChange={(e) => setEditableFundo(e.target.value)}
+                    placeholder="0,00"
+                    className="h-7 text-xs bg-white font-semibold text-slate-900"
+                  />
+                </div>
               </div>
+
+              {/* Destaque das Ocorrências da Planilha: Reforço, Sangria e Cancelamentos */}
+              {parseResult.ocorrencias && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                  <div className="p-2.5 rounded-lg border border-emerald-200 bg-emerald-50/50 flex items-center justify-between">
+                    <div>
+                      <span className="text-[10px] font-semibold text-emerald-800 uppercase flex items-center gap-1">
+                        <ArrowUpRight className="w-3 h-3 text-emerald-600" /> Reforço de Caixa
+                      </span>
+                      <p className="text-[11px] text-slate-600 mt-0.5">
+                        {parseResult.ocorrencias.reforcoQtd} movimento(s) no turno
+                      </p>
+                    </div>
+                    <strong className="text-sm font-mono text-emerald-900">
+                      R${' '}
+                      {parseResult.ocorrencias.reforcoTotal.toLocaleString('pt-BR', {
+                        minimumFractionDigits: 2,
+                      })}
+                    </strong>
+                  </div>
+
+                  <div className="p-2.5 rounded-lg border border-amber-200 bg-amber-50/50 flex items-center justify-between">
+                    <div>
+                      <span className="text-[10px] font-semibold text-amber-800 uppercase flex items-center gap-1">
+                        <ArrowDownRight className="w-3 h-3 text-amber-600" /> Sangrias do Turno
+                      </span>
+                      <p className="text-[11px] text-slate-600 mt-0.5">
+                        {parseResult.ocorrencias.sangriaQtd} sangria(s) registradas
+                      </p>
+                    </div>
+                    <strong className="text-sm font-mono text-amber-900">
+                      R${' '}
+                      {parseResult.ocorrencias.sangriaTotal.toLocaleString('pt-BR', {
+                        minimumFractionDigits: 2,
+                      })}
+                    </strong>
+                  </div>
+
+                  <div className="p-2.5 rounded-lg border border-rose-200 bg-rose-50/50 flex items-center justify-between">
+                    <div>
+                      <span className="text-[10px] font-semibold text-rose-800 uppercase flex items-center gap-1">
+                        <AlertTriangle className="w-3 h-3 text-rose-600" /> Cancelamentos
+                      </span>
+                      <p className="text-[10px] text-slate-600 mt-0.5">
+                        {parseResult.ocorrencias.cancelamentos.qtdCupons} cupons /{' '}
+                        {parseResult.ocorrencias.cancelamentos.qtdItens} itens
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <strong className="text-xs font-mono text-rose-900 block">
+                        R${' '}
+                        {(
+                          parseResult.ocorrencias.cancelamentos.totalCupons +
+                          parseResult.ocorrencias.cancelamentos.totalItens
+                        ).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                      </strong>
+                      {(parseResult.ocorrencias.cancelamentos.detalhes?.length || 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowCancelamentos((v) => !v)}
+                          className="text-[9px] text-rose-700 underline cursor-pointer"
+                        >
+                          {showCancelamentos ? 'Ocultar' : 'Ver lista'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Tabela Colapsável de Cancelamentos Informativos */}
+              {showCancelamentos && parseResult.ocorrencias?.cancelamentos.detalhes && (
+                <div className="border border-rose-200 rounded-lg p-2.5 bg-rose-50/30 space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-rose-900">
+                    <span>
+                      Resumo Informativo de Cancelamentos do Dia (
+                      {parseResult.ocorrencias.cancelamentos.detalhes.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowCancelamentos(false)}
+                      className="text-[10px] text-rose-600 hover:text-rose-800"
+                    >
+                      Fechar
+                    </button>
+                  </div>
+                  <div className="max-h-36 overflow-y-auto space-y-1">
+                    {parseResult.ocorrencias.cancelamentos.detalhes.map((item, idx) => (
+                      <div
+                        key={idx}
+                        className="p-1.5 bg-white rounded border border-rose-100 flex items-center justify-between text-[10px]"
+                      >
+                        <div>
+                          <strong className="text-slate-800 mr-2">PDV {item.pdv || '-'}</strong>
+                          <span className="text-slate-500 mr-2">{item.hora || item.data}</span>
+                          {item.observacoes && (
+                            <span className="text-slate-400 italic">({item.observacoes})</span>
+                          )}
+                        </div>
+                        <span className="font-mono font-semibold text-rose-700">
+                          R$ {item.valor.toFixed(2)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Resumo de PDVs/Turnos Encontrados na Aba Movimentos */}
+              {parseResult.pdvsTurnos && parseResult.pdvsTurnos.length > 0 && (
+                <div className="border border-slate-200 rounded-lg p-2.5 bg-slate-50/60">
+                  <div
+                    onClick={() => setShowPdvs((v) => !v)}
+                    className="flex items-center justify-between cursor-pointer"
+                  >
+                    <span className="font-bold text-[11px] text-slate-700 flex items-center gap-1.5">
+                      <Monitor className="w-3.5 h-3.5 text-amber-600" />
+                      PDVs e Caixas Movimentados no Arquivo ({parseResult.pdvsTurnos.length})
+                    </span>
+                    <span className="text-[10px] text-slate-500 flex items-center gap-1">
+                      {parseResult.lojaIdentificada && (
+                        <strong>{parseResult.lojaIdentificada} • </strong>
+                      )}
+                      {showPdvs ? (
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      )}
+                    </span>
+                  </div>
+
+                  {showPdvs && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-2 pt-2 border-t border-slate-200">
+                      {parseResult.pdvsTurnos.map((pt, idx) => (
+                        <div
+                          key={idx}
+                          className="p-2 bg-white rounded border border-slate-200 space-y-0.5"
+                        >
+                          <div className="flex items-center justify-between">
+                            <strong className="text-slate-900 text-[11px]">PDV {pt.pdv}</strong>
+                            <Badge
+                              variant="outline"
+                              className={`text-[9px] ${
+                                pt.situacao?.toLowerCase().includes('fech')
+                                  ? 'border-emerald-300 text-emerald-700 bg-emerald-50'
+                                  : 'border-amber-300 text-amber-700 bg-amber-50'
+                              }`}
+                            >
+                              {pt.situacao || 'Status N/D'}
+                            </Badge>
+                          </div>
+                          <p className="text-[10px] text-slate-500 truncate">
+                            Op: {pt.operador || 'Operador não informado'}
+                          </p>
+                          {pt.fechamento && (
+                            <p className="text-[9px] text-slate-400">
+                              Fechado em: {new Date(pt.fechamento).toLocaleTimeString('pt-BR')}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Tabela de Meios de Pagamento Reconhecidos */}
               <div className="border border-slate-200 rounded-lg overflow-hidden">
@@ -373,13 +567,27 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
                     <Layers className="w-3.5 h-3.5 text-amber-600" />
                     Meios de Pagamento da Loja ({meiosLoja.length})
                   </span>
-                  <Badge variant="outline" className="text-[11px] font-mono bg-white">
-                    Soma Reconhecida: R${' '}
-                    {totalReconhecidoSoma.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                  </Badge>
+                  <div className="flex items-center gap-2">
+                    {totalBandeirasCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowBandeiras((v) => !v)}
+                        className="text-[10px] text-amber-800 bg-amber-100/70 hover:bg-amber-200 px-2 py-0.5 rounded flex items-center gap-1"
+                      >
+                        <CreditCard className="w-3 h-3" />
+                        {showBandeiras
+                          ? 'Ocultar Bandeiras'
+                          : `Ver ${totalBandeirasCount} Bandeiras`}
+                      </button>
+                    )}
+                    <Badge variant="outline" className="text-[11px] font-mono bg-white">
+                      Soma Reconhecida: R${' '}
+                      {totalReconhecidoSoma.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    </Badge>
+                  </div>
                 </div>
 
-                <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
+                <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
                   {meiosLoja.map((m) => {
                     const val = editableMeios[m.id] ?? ''
                     const itemReconhecido = parseResult.itensMeios.find(
@@ -389,43 +597,112 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
                     return (
                       <div
                         key={m.id}
-                        className={`p-2.5 px-3 flex items-center justify-between gap-3 text-xs ${
-                          val && Number(val) > 0 ? 'bg-amber-50/20' : 'bg-white'
+                        className={`p-2.5 px-3 transition-colors ${
+                          val && Number(val) > 0 ? 'bg-amber-50/25' : 'bg-white'
                         }`}
                       >
-                        <div className="flex-1 truncate">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-semibold text-slate-800 truncate">{m.nome}</span>
-                            {m.categoria && (
-                              <span className="text-[9px] px-1.5 py-0.2 bg-slate-100 text-slate-500 rounded">
-                                {m.categoria}
+                        <div className="flex items-center justify-between gap-3 text-xs">
+                          <div className="flex-1 truncate">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-semibold text-slate-800 truncate">
+                                {m.nome}
                               </span>
+                              {m.categoria && (
+                                <span className="text-[9px] px-1.5 py-0.2 bg-slate-100 text-slate-500 rounded">
+                                  {m.categoria}
+                                </span>
+                              )}
+                            </div>
+                            {itemReconhecido && (
+                              <div className="space-y-0.5 mt-0.5">
+                                <p className="text-[10px] text-emerald-600 truncate">
+                                  ✓ Mapeado de: "{itemReconhecido.labelDetectado}"
+                                </p>
+                                {/* Referência informativa de Real x Diferença da planilha */}
+                                {(itemReconhecido.real !== undefined &&
+                                  itemReconhecido.real !== 0) ||
+                                (itemReconhecido.diferenca !== undefined &&
+                                  itemReconhecido.diferenca !== 0) ? (
+                                  <p className="text-[9px] text-slate-400 font-mono">
+                                    Planilha: Real R$ {(itemReconhecido.real || 0).toFixed(2)} | Dif
+                                    R$ {(itemReconhecido.diferenca || 0).toFixed(2)}
+                                  </p>
+                                ) : null}
+                              </div>
                             )}
                           </div>
-                          {itemReconhecido && (
-                            <p className="text-[10px] text-emerald-600 truncate mt-0.5">
-                              ✓ Mapeado de: "{itemReconhecido.labelDetectado}"
-                            </p>
-                          )}
+
+                          <div className="w-32 shrink-0 relative">
+                            <span className="absolute left-2 top-1.5 text-slate-400 text-[10px]">
+                              R$
+                            </span>
+                            <Input
+                              type="number"
+                              step="0.01"
+                              value={val}
+                              onChange={(e) => handleMeioValueChange(m.id, e.target.value)}
+                              placeholder="0,00"
+                              className="h-7 text-xs pl-6 text-right font-mono font-semibold"
+                            />
+                          </div>
                         </div>
 
-                        <div className="w-32 shrink-0 relative">
-                          <span className="absolute left-2 top-1.5 text-slate-400 text-[10px]">
-                            R$
-                          </span>
-                          <Input
-                            type="number"
-                            step="0.01"
-                            value={val}
-                            onChange={(e) => handleMeioValueChange(m.id, e.target.value)}
-                            placeholder="0,00"
-                            className="h-7 text-xs pl-6 text-right font-mono font-semibold"
-                          />
-                        </div>
+                        {/* Detalhe de Bandeiras associadas ao meio */}
+                        {showBandeiras &&
+                          itemReconhecido?.bandeiras &&
+                          itemReconhecido.bandeiras.length > 0 && (
+                            <div className="mt-2 pl-3 pt-1 border-l-2 border-amber-300 ml-1 space-y-1 bg-amber-50/30 p-2 rounded">
+                              <div className="flex items-center justify-between text-[10px] font-semibold text-amber-900">
+                                <span className="flex items-center gap-1">
+                                  <CreditCard className="w-3 h-3 text-amber-600" />
+                                  Detalhamento por Bandeira ({itemReconhecido.bandeiras.length})
+                                </span>
+                                <span className="text-slate-500 font-normal">Valor Líquido</span>
+                              </div>
+                              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                                {itemReconhecido.bandeiras.map((b, bIdx) => (
+                                  <div
+                                    key={bIdx}
+                                    className="p-1 px-1.5 bg-white rounded border border-amber-200/70 flex items-center justify-between text-[10px]"
+                                  >
+                                    <span className="text-slate-700 font-medium truncate mr-1">
+                                      {b.bandeira}
+                                    </span>
+                                    <span className="font-mono text-amber-800 font-semibold shrink-0">
+                                      {b.valorLiquidoStr || `R$ ${b.valorLiquido.toFixed(2)}`}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                       </div>
                     )
                   })}
                 </div>
+
+                {/* Conferência de Totais vs Real da Planilha */}
+                {parseResult.totaisPlanilha && (
+                  <div className="p-2.5 px-3 bg-slate-100 border-t border-slate-200 flex flex-wrap items-center justify-between text-[11px] text-slate-600 font-mono">
+                    <span className="font-semibold text-slate-800">
+                      Totais Originais da Planilha:
+                    </span>
+                    <div className="flex items-center gap-3">
+                      <span>Bruto: R$ {parseResult.totaisPlanilha.valorBruto.toFixed(2)}</span>
+                      <span>Líquido: R$ {parseResult.totaisPlanilha.valorLiquido.toFixed(2)}</span>
+                      <span>Real: R$ {parseResult.totaisPlanilha.real.toFixed(2)}</span>
+                      <span
+                        className={
+                          parseResult.totaisPlanilha.diferenca !== 0
+                            ? 'text-amber-700 font-bold'
+                            : 'text-emerald-700'
+                        }
+                      >
+                        Dif: R$ {parseResult.totaisPlanilha.diferenca.toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Colunas / Linhas NÃO reconhecidas — Transparência sem inventar nada */}
