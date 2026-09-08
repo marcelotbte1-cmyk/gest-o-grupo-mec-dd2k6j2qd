@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
-import type { Fechamento, FechamentoItem, AuditoriaRegistro, Ocorrencia } from '@/types'
+import type { Fechamento, FechamentoItem, AuditoriaRegistro, Ocorrencia, Anexo } from '@/types'
 import {
   Receipt,
   ArrowLeft,
@@ -15,6 +15,9 @@ import {
   Calendar,
   Building2,
   DollarSign,
+  Paperclip,
+  Download,
+  FileSpreadsheet,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -31,6 +34,7 @@ export const FechamentoDetalhe: React.FC = () => {
   const [itens, setItens] = useState<FechamentoItem[]>([])
   const [auditorias, setAuditorias] = useState<AuditoriaRegistro[]>([])
   const [ocorrencias, setOcorrencias] = useState<Ocorrencia[]>([])
+  const [anexos, setAnexos] = useState<Anexo[]>([])
   const [loading, setLoading] = useState(true)
   const [processing, setProcessing] = useState(false)
 
@@ -63,6 +67,12 @@ export const FechamentoDetalhe: React.FC = () => {
         sort: '-created',
       })
       setOcorrencias(ocs)
+
+      const anxs = await pb.collection('anexos').getFullList<Anexo>({
+        filter: `entidade_tipo = 'fechamento' && entidade_id = '${id}'`,
+        sort: '-created',
+      })
+      setAnexos(anxs)
     } catch (err) {
       console.error('Erro ao carregar detalhe do fechamento:', err)
       toast({
@@ -356,6 +366,51 @@ export const FechamentoDetalhe: React.FC = () => {
           </div>
         </CardContent>
       </Card>
+
+      {/* Anexos e Comprovantes Vinculados */}
+      {anexos.length > 0 && (
+        <Card className="border-slate-200 shadow-sm">
+          <CardHeader className="p-4 pb-2 border-b border-slate-100 flex flex-row items-center justify-between">
+            <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+              <Paperclip className="w-4 h-4 text-amber-600" />
+              Arquivos e Planilhas Anexadas ({anexos.length})
+            </CardTitle>
+            <span className="text-[11px] text-slate-400">Comprovantes oficiais do fechamento</span>
+          </CardHeader>
+          <CardContent className="p-0">
+            <div className="divide-y divide-slate-100 text-xs">
+              {anexos.map((anx) => (
+                <div
+                  key={anx.id}
+                  className="p-3 px-4 flex items-center justify-between gap-3 hover:bg-slate-50"
+                >
+                  <div className="flex items-center gap-2.5 truncate">
+                    <FileSpreadsheet className="w-4 h-4 text-amber-600 shrink-0" />
+                    <div className="truncate">
+                      <p className="font-semibold text-slate-800 truncate">
+                        {anx.descricao || anx.arquivo}
+                      </p>
+                      <span className="text-[10px] text-slate-400">
+                        Anexado em {new Date(anx.created).toLocaleString('pt-BR')}
+                      </span>
+                    </div>
+                  </div>
+
+                  <a
+                    href={pb.files.getUrl(anx as any, anx.arquivo)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1 rounded-md shrink-0 font-medium"
+                  >
+                    <Download className="w-3 h-3" />
+                    Baixar Arquivo
+                  </a>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Ocorrências deste Fechamento */}
       {ocorrencias.length > 0 && (

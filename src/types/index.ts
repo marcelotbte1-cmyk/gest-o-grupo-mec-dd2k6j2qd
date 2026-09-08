@@ -308,3 +308,13 @@ export interface TransacaoAdquirente {
   status: 'Previsto' | 'Liquidado' | 'Divergente' | 'Dados incompletos'
   created: string
 }
+
+export interface Anexo {
+  id: string
+  entidade_tipo: 'fechamento' | 'caixinha' | 'envelope' | 'fornecedor' | 'ocorrencia'
+  entidade_id: string
+  arquivo: string
+  descricao?: string
+  created: string
+  updated: string
+}

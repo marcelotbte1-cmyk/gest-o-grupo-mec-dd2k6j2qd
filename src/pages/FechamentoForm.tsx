@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useState, useRef } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
-import type { PDV, LojaMeioPagamento, Fechamento, FechamentoItem } from '@/types'
+import type { PDV, LojaMeioPagamento, Fechamento, FechamentoItem, Anexo } from '@/types'
 import {
   Receipt,
   Calendar,
@@ -15,12 +15,19 @@ import {
   Truck,
   ArrowLeft,
   Info,
+  FileSpreadsheet,
+  Paperclip,
+  Trash2,
+  Download,
+  UploadCloud,
+  FileText,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { useToast } from '@/hooks/use-toast'
+import { ImportPreviewModal } from '@/components/ImportPreviewModal'
 
 export const FechamentoForm: React.FC = () => {
   const { id } = useParams<{ id?: string }>()
@@ -51,6 +58,12 @@ export const FechamentoForm: React.FC = () => {
 
   // Fundo Fixo Configurado
   const [fundoEsperadoTotal, setFundoEsperadoTotal] = useState(0)
+
+  // Anexos e Importação de Arquivo
+  const [importModalOpen, setImportModalOpen] = useState(false)
+  const [pendingFiles, setPendingFiles] = useState<{ file: File; descricao: string }[]>([])
+  const [savedAnexos, setSavedAnexos] = useState<Anexo[]>([])
+  const manualFileInputRef = useRef<HTMLInputElement | null>(null)
 
   // Estado existente se for edição
   const [fechamentoExistente, setFechamentoExistente] = useState<Fechamento | null>(null)
@@ -119,6 +132,17 @@ export const FechamentoForm: React.FC = () => {
             valoresMap[it.meio_pagamento_id] = it.valor
           })
           setValoresMeios(valoresMap)
+
+          // Carregar anexos existentes vinculados ao fechamento
+          try {
+            const anxList = await pb.collection('anexos').getFullList<Anexo>({
+              filter: `entidade_tipo = 'fechamento' && entidade_id = '${fech.id}'`,
+              sort: '-created',
+            })
+            setSavedAnexos(anxList)
+          } catch (e) {
+            console.warn('Erro ao carregar anexos:', e)
+          }
         } else {
           // Inicializar valores zerados
           const initMap: { [meioId: string]: number } = {}
@@ -176,6 +200,86 @@ export const FechamentoForm: React.FC = () => {
   const handleMeioChange = (meioId: string, valStr: string) => {
     const val = parseFloat(valStr.replace(',', '.')) || 0
     setValoresMeios((prev) => ({ ...prev, [meioId]: val }))
+  }
+
+  // Recebe dados confirmados do modal de importação de arquivo Cacau
+  const handleApplyParsedData = (data: {
+    file: File
+    itensValores: { [meioId: string]: number }
+    totalPdv?: number
+    tickets?: number
+    fundoContado?: number
+    dataSugerida?: string
+    nomeArquivo: string
+  }) => {
+    // 1. Atualizar valores de meios de pagamento
+    setValoresMeios((prev) => ({
+      ...prev,
+      ...data.itensValores,
+    }))
+
+    // 2. Atualizar totais e tickets se reconhecidos
+    if (data.totalPdv !== undefined) {
+      setTotalPdv(data.totalPdv)
+    }
+    if (data.tickets !== undefined) {
+      setTickets(data.tickets)
+    }
+    if (data.fundoContado !== undefined) {
+      setFundoContado(data.fundoContado)
+    }
+    if (data.dataSugerida && !id) {
+      setDataFechamento(data.dataSugerida)
+    }
+
+    // 3. Adicionar arquivo à fila de anexos pendentes
+    setPendingFiles((prev) => [
+      ...prev,
+      {
+        file: data.file,
+        descricao: `Planilha de Fechamento Diário da Loja (${data.nomeArquivo})`,
+      },
+    ])
+  }
+
+  const handleAddManualAttachment = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setPendingFiles((prev) => [
+      ...prev,
+      {
+        file,
+        descricao: `Comprovante / Anexo: ${file.name}`,
+      },
+    ])
+    if (manualFileInputRef.current) {
+      manualFileInputRef.current.value = ''
+    }
+    toast({
+      title: 'Arquivo anexado!',
+      description: `${file.name} será salvo junto ao fechamento.`,
+    })
+  }
+
+  const handleRemovePendingFile = (idx: number) => {
+    setPendingFiles((prev) => prev.filter((_, i) => i !== idx))
+  }
+
+  const handleDeleteSavedAnexo = async (anexoId: string) => {
+    if (!window.confirm('Deseja realmente excluir este anexo?')) return
+    try {
+      await pb.collection('anexos').delete(anexoId)
+      setSavedAnexos((prev) => prev.filter((a) => a.id !== anexoId))
+      toast({
+        title: 'Anexo removido com sucesso!',
+      })
+    } catch (e: any) {
+      toast({
+        title: 'Erro ao excluir anexo',
+        description: e.message,
+        variant: 'destructive',
+      })
+    }
   }
 
   const handleSalvar = async (enviar = false) => {
@@ -265,6 +369,22 @@ export const FechamentoForm: React.FC = () => {
               meio_pagamento_id: meioId,
               valor,
             })
+          }
+        }
+      }
+
+      // Salvar arquivos pendentes na coleção 'anexos' vinculados a este fechamento
+      if (pendingFiles.length > 0) {
+        for (const item of pendingFiles) {
+          try {
+            const formData = new FormData()
+            formData.append('entidade_tipo', 'fechamento')
+            formData.append('entidade_id', fechRecord.id)
+            formData.append('arquivo', item.file)
+            formData.append('descricao', item.descricao || item.file.name)
+            await pb.collection('anexos').create(formData)
+          } catch (anxErr) {
+            console.error('Erro ao salvar anexo de fechamento:', anxErr)
           }
         }
       }
@@ -364,6 +484,19 @@ export const FechamentoForm: React.FC = () => {
           {fechamentoExistente && (
             <Badge className="text-xs">Status: {fechamentoExistente.status}</Badge>
           )}
+
+          {!isReadOnly && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setImportModalOpen(true)}
+              className="bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100 text-xs h-8 flex items-center gap-1.5 shadow-sm"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-amber-700" />
+              Importar Planilha Cacau
+            </Button>
+          )}
         </div>
       </div>
 
@@ -383,13 +516,55 @@ export const FechamentoForm: React.FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Coluna 1 e 2: Formulário Operacional */}
         <div className="md:col-span-2 space-y-6">
+          {/* Banner de Importação Rápida de Planilha de Fechamento Cacau */}
+          {!isReadOnly && (
+            <div className="bg-gradient-to-r from-amber-500/10 via-amber-50 to-orange-500/10 border border-amber-300 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-amber-600 text-white flex items-center justify-center shrink-0 shadow-sm mt-0.5">
+                  <FileSpreadsheet className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-xs sm:text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                    Importar Arquivo de Fechamento da Cacau Show
+                    <Badge className="bg-amber-600 text-[10px] py-0 px-1.5">Recomendado</Badge>
+                  </h3>
+                  <p className="text-[11px] text-slate-600 mt-0.5">
+                    Suba a planilha (.xlsx, .xls ou .csv) enviada pela loja para pré-preencher
+                    automaticamente tickets, total e formas de pagamento com prévia editável. O
+                    arquivo original será registrado como anexo oficial.
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                onClick={() => setImportModalOpen(true)}
+                className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8 px-3 shrink-0 shadow-sm font-medium w-full sm:w-auto"
+              >
+                <UploadCloud className="w-3.5 h-3.5 mr-1.5" />
+                Adicionar Anexo / Importar
+              </Button>
+            </div>
+          )}
+
           {/* Seção 1: Dados Gerais e PDV */}
           <Card className="border-slate-200 shadow-sm">
-            <CardHeader className="p-4 pb-2 border-b border-slate-100">
+            <CardHeader className="p-4 pb-2 border-b border-slate-100 flex flex-row items-center justify-between">
               <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-700">
                 1. Informações Básicas do Turno
               </CardTitle>
-            </CardHeader>
+              {!isReadOnly && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setImportModalOpen(true)}
+                  className="text-amber-800 text-[11px] h-6 px-2 hover:bg-amber-50"
+                >
+                  <Paperclip className="w-3 h-3 mr-1" />
+                  Importar arquivo de fechamento
+                </Button>
+              )}
+            </CardHeader>{' '}
             <CardContent className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1">
                 <label className="text-xs font-medium text-slate-700">Data do Fechamento</label>
@@ -662,6 +837,152 @@ export const FechamentoForm: React.FC = () => {
               )}
             </CardContent>
           </Card>
+
+          {/* Seção 5: Gestão de Anexos do Fechamento */}
+          <Card className="border-slate-200 shadow-sm">
+            <CardHeader className="p-4 pb-2 border-b border-slate-100 flex flex-row items-center justify-between">
+              <div>
+                <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                  <Paperclip className="w-4 h-4 text-amber-600" />
+                  Anexos e Comprovantes do Fechamento ({savedAnexos.length + pendingFiles.length})
+                </CardTitle>
+                <CardDescription className="text-[11px] text-slate-500">
+                  Planilhas das lojas, cupons fiscais, borderôs e relatórios vinculados à entidade
+                  de fechamento
+                </CardDescription>
+              </div>
+
+              {!isReadOnly && (
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => manualFileInputRef.current?.click()}
+                    className="text-xs h-7 px-2.5 text-slate-700"
+                  >
+                    <Paperclip className="w-3 h-3 mr-1" />
+                    Anexar Arquivo
+                  </Button>
+                  <input
+                    ref={manualFileInputRef}
+                    type="file"
+                    onChange={handleAddManualAttachment}
+                    className="hidden"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setImportModalOpen(true)}
+                    className="text-xs h-7 px-2.5 bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100"
+                  >
+                    <FileSpreadsheet className="w-3 h-3 mr-1" />
+                    Importar Planilha
+                  </Button>
+                </div>
+              )}
+            </CardHeader>
+            <CardContent className="p-4 space-y-2">
+              {/* Arquivos Já Salvos no Banco */}
+              {savedAnexos.length > 0 && (
+                <div className="space-y-1.5">
+                  <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider">
+                    Anexos Registrados no Sistema
+                  </span>
+                  {savedAnexos.map((anx) => (
+                    <div
+                      key={anx.id}
+                      className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="flex items-center gap-2 truncate">
+                        <FileText className="w-4 h-4 text-amber-600 shrink-0" />
+                        <div className="truncate">
+                          <p className="font-semibold text-slate-800 truncate">
+                            {anx.descricao || anx.arquivo}
+                          </p>
+                          <span className="text-[10px] text-slate-400">
+                            Enviado em {new Date(anx.created).toLocaleString('pt-BR')}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <a
+                          href={pb.files.getUrl(anx as any, anx.arquivo)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] text-amber-800 bg-amber-100/60 hover:bg-amber-200 px-2 py-1 rounded"
+                        >
+                          <Download className="w-3 h-3" />
+                          Baixar
+                        </a>
+                        {!isReadOnly && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleDeleteSavedAnexo(anx.id)}
+                            className="text-slate-400 hover:text-red-600 h-7 w-7 p-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Arquivos Pendentes de Envio nesta sessão */}
+              {pendingFiles.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  <span className="text-[10px] font-bold uppercase text-amber-600 tracking-wider flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3" />
+                    Novos Anexos a Serem Salvos ({pendingFiles.length})
+                  </span>
+                  {pendingFiles.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="p-2.5 bg-amber-50/60 border border-amber-200 rounded-lg flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="flex items-center gap-2 truncate">
+                        <FileSpreadsheet className="w-4 h-4 text-amber-600 shrink-0" />
+                        <div className="truncate">
+                          <p className="font-semibold text-slate-800 truncate">
+                            {item.descricao || item.file.name}
+                          </p>
+                          <span className="text-[10px] text-slate-500">
+                            {item.file.name} ({(item.file.size / 1024).toFixed(1)} KB)
+                          </span>
+                        </div>
+                      </div>
+
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleRemovePendingFile(idx)}
+                        className="text-slate-400 hover:text-red-600 h-7 w-7 p-0 shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {savedAnexos.length === 0 && pendingFiles.length === 0 && (
+                <div className="text-center py-5 border border-dashed border-slate-200 rounded-lg text-slate-400 space-y-1">
+                  <Paperclip className="w-5 h-5 mx-auto text-slate-300" />
+                  <p className="text-xs">Nenhum anexo associado a este fechamento.</p>
+                  <p className="text-[11px] text-slate-400">
+                    Use o botão "Importar Planilha" acima para carregar o arquivo diário da loja.
+                  </p>
+                </div>
+              )}
+            </CardContent>
+          </Card>
         </div>
 
         {/* Coluna 3: Painel Lateral com Indicadores do Motor de Regras (Tempo Real) */}
@@ -771,6 +1092,19 @@ export const FechamentoForm: React.FC = () => {
           </Card>
         </div>
       </div>
+
+      {/* Modal de Importação com Prévia Tolerante */}
+      <ImportPreviewModal
+        open={importModalOpen}
+        onOpenChange={setImportModalOpen}
+        meiosLoja={meiosLoja.map((m) => ({
+          id: m.meio_pagamento_id,
+          nome: m.expand?.meio_pagamento_id?.nome || 'Meio sem nome',
+          categoria: m.expand?.meio_pagamento_id?.categoria,
+          adquirente: m.adquirente,
+        }))}
+        onApplyParsedData={handleApplyParsedData}
+      />
     </div>
   )
 }
