@@ -193,7 +193,7 @@ export function parseNumeroPtBr(val: any): number | null {
  * - 07/09/2026, 07-09-2026
  * - 2026-09-07
  * - Mon Sep 07 2026 12:36:05 GMT+0000
- * - Nome de arquivo como "07.09-35900.xlsx" (usando ano corrente ou inferido)
+ * - Nome de arquivo como "07.09-exemplo.xlsx" (usando ano corrente ou inferido)
  */
 export function parseDataBr(val: any, anoReferencia?: number): string | null {
   if (!val) return null
@@ -228,7 +228,7 @@ export function parseDataBr(val: any, anoReferencia?: number): string | null {
     return `${ano}-${mes}-${dia}`
   }
 
-  // Padrão DD.MM no nome do arquivo (ex.: 07.09-35900.xlsx)
+  // Padrão DD.MM no nome do arquivo (ex.: 07.09-fechamento.xlsx)
   const matchNomeArquivo = str.match(/(?:^|[^\d])(\d{2})\.(\d{2})(?:[^\d]|$)/)
   if (matchNomeArquivo) {
     const dia = matchNomeArquivo[1]
@@ -1368,7 +1368,7 @@ export function interpretarSoftwareShow(
   }
 
   // Se a data ainda não foi identificada, tenta inferir pelo nome do arquivo
-  // Ex: "07.09-35900.xlsx" -> dia 07, mês 09
+  // Ex: "07.09-fechamento.xlsx" -> dia 07, mês 09
   if (!result.dataIdentificada && nomeArquivo) {
     const dataDoArquivo = parseDataBr(nomeArquivo)
     if (dataDoArquivo) {
