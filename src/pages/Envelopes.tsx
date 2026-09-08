@@ -1,0 +1,350 @@
+import React, { useEffect, useState } from 'react'
+import { useAuth } from '@/contexts/AuthContext'
+import pb from '@/lib/pocketbase/client'
+import type { Envelope } from '@/types'
+import { Mail, Plus, Send, CheckCircle2, ShieldCheck, ArrowRight } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
+import { Badge } from '@/components/ui/badge'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from '@/components/ui/dialog'
+import { useToast } from '@/hooks/use-toast'
+
+export const Envelopes: React.FC = () => {
+  const { lojaAtiva, canAccessAllStores } = useAuth()
+  const [envelopes, setEnvelopes] = useState<Envelope[]>([])
+  const [loading, setLoading] = useState(true)
+  const [modalOpen, setModalOpen] = useState(false)
+
+  // Form novo envelope
+  const [dataEnvelope, setDataEnvelope] = useState(new Date().toISOString().split('T')[0])
+  const [valor, setValor] = useState<number>(0)
+  const [protocolo, setProtocolo] = useState('')
+  const [observacoes, setObservacoes] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  const { toast } = useToast()
+
+  const isFluxoMarcelo = lojaAtiva && ['Loja 03', 'Loja 06', 'Loja 11'].includes(lojaAtiva.codigo)
+
+  const carregarEnvelopes = async () => {
+    if (!lojaAtiva) return
+    try {
+      setLoading(true)
+      const res = await pb.collection('envelopes').getFullList<Envelope>({
+        filter: canAccessAllStores ? undefined : `loja_id = '${lojaAtiva.id}'`,
+        expand: 'loja_id',
+        sort: '-data',
+      })
+      setEnvelopes(res)
+    } catch (err) {
+      console.error('Erro ao carregar envelopes:', err)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    carregarEnvelopes()
+  }, [lojaAtiva])
+
+  const handleSalvarEnvelope = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!lojaAtiva || !valor) {
+      toast({
+        title: 'Valor obrigatório',
+        description: 'Informe o valor do recolhimento do envelope.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    try {
+      setSaving(true)
+      await pb.collection('envelopes').create({
+        loja_id: lojaAtiva.id,
+        data: dataEnvelope,
+        valor,
+        protocolo,
+        status: 'Aberto',
+        observacoes,
+      })
+
+      toast({
+        title: 'Envelope gerado com sucesso!',
+        description: `Envelope de R$ ${valor.toFixed(2)} cadastrado para recolhimento.`,
+      })
+
+      setModalOpen(false)
+      setValor(0)
+      setProtocolo('')
+      setObservacoes('')
+      await carregarEnvelopes()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao criar envelope',
+        description: err.message || 'Falha ao salvar.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleAvancarStatus = async (
+    envelope: Envelope,
+    proximoStatus: 'Recolhido' | 'Entregue' | 'Depositado' | 'Conciliado',
+  ) => {
+    try {
+      await pb.collection('envelopes').update(envelope.id, {
+        status: proximoStatus,
+      })
+      toast({
+        title: 'Envelope atualizado',
+        description: `Status alterado para: ${proximoStatus}`,
+      })
+      await carregarEnvelopes()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao atualizar',
+        description: err.message,
+        variant: 'destructive',
+      })
+    }
+  }
+
+  const formatBRL = (val: number) => {
+    return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0)
+  }
+
+  const getStatusBadge = (status: string) => {
+    switch (status) {
+      case 'Conciliado':
+        return <Badge className="bg-emerald-600 text-white text-[10px]">Conciliado</Badge>
+      case 'Depositado':
+        return <Badge className="bg-blue-600 text-white text-[10px]">Depositado no Banco</Badge>
+      case 'Entregue':
+        return <Badge className="bg-purple-600 text-white text-[10px]">Entregue c/ Protocolo</Badge>
+      case 'Recolhido':
+        return <Badge className="bg-amber-600 text-white text-[10px]">Recolhido</Badge>
+      default:
+        return (
+          <Badge variant="outline" className="text-[10px] text-slate-600">
+            {status}
+          </Badge>
+        )
+    }
+  }
+
+  return (
+    <div className="space-y-6 max-w-5xl mx-auto">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+            <Mail className="w-6 h-6 text-blue-600" />
+            Controle de Envelopes e Depósitos
+          </h1>
+          <p className="text-xs text-slate-500">
+            {lojaAtiva?.codigo} • {lojaAtiva?.nome} —{' '}
+            {isFluxoMarcelo
+              ? 'Fluxo: Entrega semanal com protocolo ao Marcelo (E03, E06, E11)'
+              : 'Fluxo: Depósito bancário semanal Itaú (E01, E02, E04, E05, E07-E10)'}
+          </p>
+        </div>
+
+        <Button
+          onClick={() => setModalOpen(true)}
+          className="bg-blue-600 hover:bg-blue-700 text-white text-xs h-9 shadow-sm"
+        >
+          <Plus className="w-4 h-4 mr-1.5" /> Gerar Envelope
+        </Button>
+      </div>
+
+      {/* Regra de Negócio E01-E11 */}
+      <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-blue-900 text-xs flex items-center gap-2">
+        <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" />
+        <div>
+          <strong>Fluxo do Envelope (R014 / E01-E11):</strong> Criar envelope identificado, exigir
+          protocolo e controlar entrega/depósito até a conciliação final com o extrato do Itaú.
+        </div>
+      </div>
+
+      {/* Tabela de Envelopes */}
+      <Card className="border-slate-200 shadow-sm overflow-hidden">
+        <CardHeader className="p-4 pb-2 border-b border-slate-100 flex flex-row items-center justify-between">
+          <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-700">
+            Envelopes Gerados ({envelopes.length})
+          </CardTitle>
+        </CardHeader>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider text-[10px]">
+              <tr>
+                <th className="p-3">Data</th>
+                <th className="p-3">Loja</th>
+                <th className="p-3 text-right">Valor do Envelope</th>
+                <th className="p-3">Protocolo</th>
+                <th className="p-3 text-center">Status</th>
+                <th className="p-3 text-center">Ações de Fluxo</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {loading ? (
+                <tr>
+                  <td colSpan={6} className="p-8 text-center text-slate-400">
+                    Carregando envelopes...
+                  </td>
+                </tr>
+              ) : envelopes.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="p-8 text-center text-slate-400">
+                    Nenhum envelope registrado até o momento.
+                  </td>
+                </tr>
+              ) : (
+                envelopes.map((env) => (
+                  <tr key={env.id} className="hover:bg-slate-50 transition-colors">
+                    <td className="p-3 whitespace-nowrap text-slate-800 font-medium">
+                      {env.data.split('T')[0]}
+                    </td>
+                    <td className="p-3 whitespace-nowrap text-slate-600">
+                      {env.expand?.loja_id?.codigo || lojaAtiva?.codigo}
+                    </td>
+                    <td className="p-3 text-right font-bold text-slate-900 text-sm">
+                      {formatBRL(env.valor)}
+                    </td>
+                    <td className="p-3 text-slate-700 font-mono text-xs">
+                      {env.protocolo || <span className="text-slate-400 italic">Pendente</span>}
+                    </td>
+                    <td className="p-3 text-center">{getStatusBadge(env.status)}</td>
+                    <td className="p-3 text-center">
+                      <div className="flex items-center justify-center gap-1.5">
+                        {env.status === 'Aberto' && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleAvancarStatus(env, 'Recolhido')}
+                            className="h-7 text-[11px] text-amber-700 hover:bg-amber-50"
+                          >
+                            Recolher
+                          </Button>
+                        )}
+                        {env.status === 'Recolhido' && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              handleAvancarStatus(env, isFluxoMarcelo ? 'Entregue' : 'Depositado')
+                            }
+                            className="h-7 text-[11px] text-blue-700 hover:bg-blue-50"
+                          >
+                            {isFluxoMarcelo ? 'Entregar ao Marcelo' : 'Depositar'}
+                          </Button>
+                        )}
+                        {(env.status === 'Entregue' || env.status === 'Depositado') && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleAvancarStatus(env, 'Conciliado')}
+                            className="h-7 text-[11px] text-emerald-700 hover:bg-emerald-50"
+                          >
+                            Conciliar
+                          </Button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
+      {/* Modal Novo Envelope */}
+      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-slate-900">
+              Novo Envelope para Recolhimento
+            </DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleSalvarEnvelope} className="space-y-3.5 pt-2">
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-700">Data</label>
+              <Input
+                type="date"
+                value={dataEnvelope}
+                onChange={(e) => setDataEnvelope(e.target.value)}
+                className="text-xs h-8"
+                required
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-700">Valor do Envelope (R$)</label>
+              <Input
+                type="number"
+                step="0.01"
+                placeholder="0,00"
+                value={valor || ''}
+                onChange={(e) => setValor(parseFloat(e.target.value) || 0)}
+                className="text-xs h-8 font-semibold"
+                required
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-700">
+                Número do Protocolo / Lacre
+              </label>
+              <Input
+                placeholder="Ex: PROT-2025-001"
+                value={protocolo}
+                onChange={(e) => setProtocolo(e.target.value)}
+                className="text-xs h-8 font-mono"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-700">Observações</label>
+              <Input
+                placeholder="Detalhes sobre a entrega..."
+                value={observacoes}
+                onChange={(e) => setObservacoes(e.target.value)}
+                className="text-xs h-8"
+              />
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalOpen(false)}
+                className="text-xs"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                disabled={saving}
+                className="bg-blue-600 hover:bg-blue-700 text-white text-xs"
+              >
+                {saving ? 'Gerando...' : 'Confirmar Envelope'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+export default Envelopes

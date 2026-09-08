@@ -1,0 +1,436 @@
+import React, { useEffect, useState } from 'react'
+import { useParams, Link, useNavigate } from 'react-router-dom'
+import { useAuth } from '@/contexts/AuthContext'
+import pb from '@/lib/pocketbase/client'
+import type { Fechamento, FechamentoItem, AuditoriaRegistro, Ocorrencia } from '@/types'
+import {
+  Receipt,
+  ArrowLeft,
+  Edit3,
+  CheckCircle2,
+  AlertTriangle,
+  Clock,
+  ShieldCheck,
+  FileText,
+  Calendar,
+  Building2,
+  DollarSign,
+} from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
+import { useToast } from '@/hooks/use-toast'
+
+export const FechamentoDetalhe: React.FC = () => {
+  const { id } = useParams<{ id: string }>()
+  const { canApprove, canConciliate, canCorrect, user } = useAuth()
+  const navigate = useNavigate()
+  const { toast } = useToast()
+
+  const [fechamento, setFechamento] = useState<Fechamento | null>(null)
+  const [itens, setItens] = useState<FechamentoItem[]>([])
+  const [auditorias, setAuditorias] = useState<AuditoriaRegistro[]>([])
+  const [ocorrencias, setOcorrencias] = useState<Ocorrencia[]>([])
+  const [loading, setLoading] = useState(true)
+  const [processing, setProcessing] = useState(false)
+
+  const carregarDetalhes = async () => {
+    if (!id) return
+    try {
+      setLoading(true)
+
+      const f = await pb.collection('fechamentos').getOne<Fechamento>(id, {
+        expand: 'loja_id,pdv_id,usuario_id',
+      })
+      setFechamento(f)
+
+      const its = await pb.collection('fechamento_itens').getFullList<FechamentoItem>({
+        filter: `fechamento_id = '${id}'`,
+        expand: 'meio_pagamento_id',
+        sort: 'meio_pagamento_id.categoria,meio_pagamento_id.nome',
+      })
+      setItens(its)
+
+      const audits = await pb.collection('auditoria').getFullList<AuditoriaRegistro>({
+        filter: `entidade = 'fechamentos' && registro_id = '${id}'`,
+        expand: 'usuario_id',
+        sort: '-created',
+      })
+      setAuditorias(audits)
+
+      const ocs = await pb.collection('ocorrencias').getFullList<Ocorrencia>({
+        filter: `fechamento_id = '${id}'`,
+        sort: '-created',
+      })
+      setOcorrencias(ocs)
+    } catch (err) {
+      console.error('Erro ao carregar detalhe do fechamento:', err)
+      toast({
+        title: 'Fechamento não encontrado',
+        description: 'Não foi possível carregar os dados deste fechamento.',
+        variant: 'destructive',
+      })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    carregarDetalhes()
+  }, [id])
+
+  const handleTransicaoStatus = async (novoStatus: string) => {
+    if (!fechamento) return
+    try {
+      setProcessing(true)
+      const res = await fetch(`/backend/v1/fechamentos/${fechamento.id}/transicao`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: pb.authStore.token,
+        },
+        body: JSON.stringify({
+          status: novoStatus,
+          justificativa: `Transição para ${novoStatus} pelo usuário ${user?.name || user?.email}`,
+        }),
+      })
+
+      if (!res.ok) {
+        throw new Error('Falha ao atualizar status')
+      }
+
+      toast({
+        title: 'Status atualizado com sucesso!',
+        description: `O fechamento agora está com status: ${novoStatus}.`,
+      })
+
+      await carregarDetalhes()
+    } catch (err: any) {
+      console.error(err)
+      toast({
+        title: 'Erro na transição',
+        description: err.message || 'Não foi possível alterar o status.',
+        variant: 'destructive',
+      })
+    } finally {
+      setProcessing(false)
+    }
+  }
+
+  const handleProcessarConciliacaoPdv = async () => {
+    if (!fechamento) return
+    try {
+      setProcessing(true)
+      const res = await fetch('/backend/v1/conciliacoes/processar-pdv', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: pb.authStore.token,
+        },
+        body: JSON.stringify({ fechamento_id: fechamento.id }),
+      })
+
+      const data = await res.json()
+      toast({
+        title: data.conciliado
+          ? 'Conciliação PDV Realizada com Sucesso!'
+          : 'Divergência PDV Detectada',
+        description: data.conciliado
+          ? 'Total informado confere com o total do PDV dentro da tolerância.'
+          : `Diferença de R$ ${data.diferenca}. Ocorrência gerada automaticamente.`,
+        variant: data.conciliado ? 'default' : 'destructive',
+      })
+
+      await carregarDetalhes()
+    } catch (err: any) {
+      toast({
+        title: 'Erro na conciliação',
+        description: err.message || 'Falha ao conciliar PDV x Fechamento.',
+        variant: 'destructive',
+      })
+    } finally {
+      setProcessing(false)
+    }
+  }
+
+  const formatBRL = (val: number) => {
+    return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0)
+  }
+
+  if (loading || !fechamento) {
+    return (
+      <div className="flex items-center justify-center p-12 text-slate-500 text-xs">
+        Carregando dados do fechamento...
+      </div>
+    )
+  }
+
+  const etapasWorkflow = [
+    'Em preenchimento',
+    'Enviado pela loja',
+    'Em conferência',
+    'Conciliado',
+    'Aprovado',
+  ]
+
+  const statusAtualIndex = etapasWorkflow.indexOf(fechamento.status)
+
+  return (
+    <div className="max-w-5xl mx-auto space-y-6 pb-20">
+      {/* Top Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => navigate('/fechamentos')}
+            className="text-slate-600"
+          >
+            <ArrowLeft className="w-4 h-4 mr-1" /> Lista de Fechamentos
+          </Button>
+          <div>
+            <h1 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+              <Receipt className="w-5 h-5 text-amber-600" />
+              Fechamento Diário • {fechamento.data.split('T')[0]}
+            </h1>
+            <p className="text-xs text-slate-500">
+              {fechamento.expand?.loja_id?.codigo} • {fechamento.expand?.loja_id?.nome}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {canCorrect && (
+            <Link to={`/fechamento/${fechamento.id}`}>
+              <Button variant="outline" size="sm" className="text-xs h-8">
+                <Edit3 className="w-3.5 h-3.5 mr-1" /> Corrigir Fechamento
+              </Button>
+            </Link>
+          )}
+
+          {canConciliate && fechamento.status === 'Enviado pela loja' && (
+            <Button
+              size="sm"
+              disabled={processing}
+              onClick={() => handleTransicaoStatus('Em conferência')}
+              className="bg-purple-600 hover:bg-purple-700 text-white text-xs h-8"
+            >
+              Iniciar Conferência
+            </Button>
+          )}
+
+          {canConciliate &&
+            (fechamento.status === 'Em conferência' ||
+              fechamento.status === 'Enviado pela loja') && (
+              <Button
+                size="sm"
+                disabled={processing}
+                onClick={handleProcessarConciliacaoPdv}
+                className="bg-blue-600 hover:bg-blue-700 text-white text-xs h-8"
+              >
+                Conciliar com PDV
+              </Button>
+            )}
+
+          {canApprove && fechamento.status === 'Conciliado' && (
+            <Button
+              size="sm"
+              disabled={processing}
+              onClick={() => handleTransicaoStatus('Aprovado')}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8"
+            >
+              Aprovar Fechamento
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Workflow Stepper */}
+      <Card className="border-slate-200 shadow-sm p-4">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
+          {etapasWorkflow.map((etapa, idx) => {
+            const isCompleted = statusAtualIndex >= idx
+            const isCurrent = fechamento.status === etapa
+            return (
+              <div key={etapa} className="flex items-center gap-2 w-full sm:w-auto">
+                <div
+                  className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold ${
+                    isCurrent
+                      ? 'bg-amber-600 text-white ring-4 ring-amber-100'
+                      : isCompleted
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-200 text-slate-500'
+                  }`}
+                >
+                  {idx + 1}
+                </div>
+                <span
+                  className={`text-xs font-medium ${isCurrent ? 'text-amber-800 font-bold' : isCompleted ? 'text-slate-800' : 'text-slate-400'}`}
+                >
+                  {etapa}
+                </span>
+                {idx < etapasWorkflow.length - 1 && (
+                  <div className="hidden sm:block flex-1 h-0.5 w-8 bg-slate-200 mx-2" />
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </Card>
+
+      {/* Cards de Resumo Financeiro */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div className="bg-white p-3.5 rounded-lg border border-slate-200 shadow-sm space-y-0.5">
+          <span className="text-[10px] text-slate-400 uppercase font-semibold">Total do Dia</span>
+          <div className="text-xl font-bold text-slate-900">{formatBRL(fechamento.total_dia)}</div>
+          <span className="text-[11px] text-slate-500">
+            {fechamento.quantidade_tickets} tickets
+          </span>
+        </div>
+
+        <div className="bg-white p-3.5 rounded-lg border border-slate-200 shadow-sm space-y-0.5">
+          <span className="text-[10px] text-slate-400 uppercase font-semibold">Total PDV</span>
+          <div className="text-xl font-bold text-slate-900">{formatBRL(fechamento.total_pdv)}</div>
+          <span className="text-[11px] text-slate-500">
+            Dif: {formatBRL(fechamento.total_dia - fechamento.total_pdv)}
+          </span>
+        </div>
+
+        <div className="bg-white p-3.5 rounded-lg border border-slate-200 shadow-sm space-y-0.5">
+          <span className="text-[10px] text-slate-400 uppercase font-semibold">Ticket Médio</span>
+          <div className="text-xl font-bold text-slate-900">
+            {formatBRL(fechamento.ticket_medio)}
+          </div>
+          <span className="text-[11px] text-slate-500">Média por cliente</span>
+        </div>
+
+        <div className="bg-white p-3.5 rounded-lg border border-slate-200 shadow-sm space-y-0.5">
+          <span className="text-[10px] text-slate-400 uppercase font-semibold">Sobra / Falta</span>
+          <div
+            className={`text-xl font-bold ${fechamento.sobra_falta < 0 ? 'text-red-600' : fechamento.sobra_falta > 0 ? 'text-emerald-600' : 'text-slate-800'}`}
+          >
+            {formatBRL(fechamento.sobra_falta)}
+          </div>
+          <span className="text-[11px] text-slate-500">
+            Contado: {formatBRL(fechamento.fundo_contado)}
+          </span>
+        </div>
+      </div>
+
+      {/* Detalhamento dos Meios de Pagamento */}
+      <Card className="border-slate-200 shadow-sm">
+        <CardHeader className="p-4 pb-3 border-b border-slate-100 flex flex-row items-center justify-between">
+          <div>
+            <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-700">
+              Meios de Pagamento Lançados ({itens.length})
+            </CardTitle>
+            <CardDescription className="text-xs text-slate-500">
+              Discriminação de valores informados por forma de liquidação
+            </CardDescription>
+          </div>
+          <div className="text-xs font-bold text-slate-800">
+            Total: {formatBRL(fechamento.total_dia)}
+          </div>
+        </CardHeader>
+        <CardContent className="p-0">
+          <div className="divide-y divide-slate-100">
+            {itens.map((it) => (
+              <div
+                key={it.id}
+                className="p-3 px-4 flex items-center justify-between text-xs hover:bg-slate-50"
+              >
+                <div className="flex items-center gap-2">
+                  <Badge
+                    variant="secondary"
+                    className="text-[10px] bg-slate-100 text-slate-700 font-normal"
+                  >
+                    {it.expand?.meio_pagamento_id?.categoria}
+                  </Badge>
+                  <span className="font-semibold text-slate-800">
+                    {it.expand?.meio_pagamento_id?.nome}
+                  </span>
+                </div>
+                <strong className="text-slate-900 font-mono text-sm">{formatBRL(it.valor)}</strong>
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Ocorrências deste Fechamento */}
+      {ocorrencias.length > 0 && (
+        <Card className="border-red-200 bg-red-50/20 shadow-sm">
+          <CardHeader className="p-4 pb-2 border-b border-red-100">
+            <CardTitle className="text-xs font-bold uppercase tracking-wider text-red-800 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-red-600" />
+              Ocorrências Vinculadas ({ocorrencias.length})
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="p-4 space-y-2">
+            {ocorrencias.map((o) => (
+              <div
+                key={o.id}
+                className="p-2.5 bg-white border border-red-200 rounded flex items-center justify-between text-xs"
+              >
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Badge variant="outline" className="text-[10px] text-red-700 border-red-300">
+                      {o.tipo}
+                    </Badge>
+                    <span className="font-semibold text-slate-800">{o.descricao}</span>
+                  </div>
+                  {o.justificativa && (
+                    <p className="text-[11px] text-slate-500 mt-1 italic">
+                      Justificativa: "{o.justificativa}"
+                    </p>
+                  )}
+                </div>
+                <Badge className={o.status === 'Resolvida' ? 'bg-emerald-600' : 'bg-red-600'}>
+                  {o.status}
+                </Badge>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Trilha de Auditoria R007 */}
+      {auditorias.length > 0 && (
+        <Card className="border-slate-200 shadow-sm">
+          <CardHeader className="p-4 pb-2 border-b border-slate-100">
+            <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-slate-500" />
+              Trilha de Auditoria e Alterações ({auditorias.length})
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="p-0">
+            <div className="divide-y divide-slate-100 text-xs">
+              {auditorias.map((a) => (
+                <div
+                  key={a.id}
+                  className="p-3 px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-1"
+                >
+                  <div>
+                    <span className="font-semibold text-slate-800">{a.campo}: </span>
+                    <span className="text-slate-500 line-through mr-1">{a.valor_anterior}</span>
+                    <span className="text-emerald-700 font-medium">➔ {a.valor_novo}</span>
+                    {a.justificativa && (
+                      <p className="text-[11px] text-slate-500 italic mt-0.5">
+                        Motivo: {a.justificativa}
+                      </p>
+                    )}
+                  </div>
+                  <div className="text-[10px] text-slate-400 whitespace-nowrap">
+                    {new Date(a.created).toLocaleString('pt-BR')} •{' '}
+                    {a.expand?.usuario_id?.name || 'Sistema'}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  )
+}
+export default FechamentoDetalhe

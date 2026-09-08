@@ -1,0 +1,216 @@
+import React from 'react'
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { AuthProvider, useAuth } from '@/contexts/AuthContext'
+import Layout from '@/components/Layout'
+
+// Páginas
+import Login from '@/pages/Login'
+import Index from '@/pages/Index'
+import FechamentoForm from '@/pages/FechamentoForm'
+import FechamentoDetalhe from '@/pages/FechamentoDetalhe'
+import FechamentosLista from '@/pages/FechamentosLista'
+import Caixinha from '@/pages/Caixinha'
+import Envelopes from '@/pages/Envelopes'
+import Fornecedor from '@/pages/Fornecedor'
+import Ocorrencias from '@/pages/Ocorrencias'
+import Metas from '@/pages/Metas'
+import ConciliacaoPdv from '@/pages/ConciliacaoPdv'
+import Importacoes from '@/pages/Importacoes'
+import Recebiveis from '@/pages/Recebiveis'
+import DashboardLoja from '@/pages/DashboardLoja'
+import DashboardFinanceiro from '@/pages/DashboardFinanceiro'
+import DashboardExecutivo from '@/pages/DashboardExecutivo'
+import AdminCadastros from '@/pages/AdminCadastros'
+import AdminUsuarios from '@/pages/AdminUsuarios'
+import AdminAuditoria from '@/pages/AdminAuditoria'
+import NotFound from '@/pages/NotFound'
+
+const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user, isLoading } = useAuth()
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-slate-900 flex items-center justify-center text-amber-500 font-sans text-sm">
+        Carregando Sistema Grupo MeC...
+      </div>
+    )
+  }
+
+  if (!user) {
+    return <Navigate to="/login" replace />
+  }
+
+  return <Layout>{children}</Layout>
+}
+
+export function App() {
+  return (
+    <AuthProvider>
+      <BrowserRouter>
+        <Routes>
+          {/* Rota Pública */}
+          <Route path="/login" element={<Login />} />
+
+          {/* Rotas Autenticadas */}
+          <Route
+            path="/"
+            element={
+              <ProtectedRoute>
+                <Index />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Operação */}
+          <Route
+            path="/fechamento/novo"
+            element={
+              <ProtectedRoute>
+                <FechamentoForm />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/fechamento/:id"
+            element={
+              <ProtectedRoute>
+                <FechamentoDetalhe />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/fechamentos"
+            element={
+              <ProtectedRoute>
+                <FechamentosLista />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/caixinha"
+            element={
+              <ProtectedRoute>
+                <Caixinha />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/envelopes"
+            element={
+              <ProtectedRoute>
+                <Envelopes />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/fornecedor"
+            element={
+              <ProtectedRoute>
+                <Fornecedor />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/ocorrencias"
+            element={
+              <ProtectedRoute>
+                <Ocorrencias />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Gestão */}
+          <Route
+            path="/metas"
+            element={
+              <ProtectedRoute>
+                <Metas />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/conciliacao-pdv"
+            element={
+              <ProtectedRoute>
+                <ConciliacaoPdv />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/importacoes"
+            element={
+              <ProtectedRoute>
+                <Importacoes />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/recebiveis"
+            element={
+              <ProtectedRoute>
+                <Recebiveis />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Dashboards */}
+          <Route
+            path="/dashboard-loja"
+            element={
+              <ProtectedRoute>
+                <DashboardLoja />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/dashboard-financeiro"
+            element={
+              <ProtectedRoute>
+                <DashboardFinanceiro />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/dashboard-executivo"
+            element={
+              <ProtectedRoute>
+                <DashboardExecutivo />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Administração */}
+          <Route
+            path="/admin/cadastros"
+            element={
+              <ProtectedRoute>
+                <AdminCadastros />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/usuarios"
+            element={
+              <ProtectedRoute>
+                <AdminUsuarios />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/auditoria"
+            element={
+              <ProtectedRoute>
+                <AdminAuditoria />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* 404 */}
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </BrowserRouter>
+    </AuthProvider>
+  )
+}
+
+export default App
