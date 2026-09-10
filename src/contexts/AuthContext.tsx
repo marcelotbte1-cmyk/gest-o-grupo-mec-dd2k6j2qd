@@ -16,6 +16,10 @@ interface AuthContextType {
   canConciliate: boolean
   canConfigure: boolean
   canCorrect: boolean
+  // Módulo RH
+  hasAccessRH: boolean
+  canViewSensibleRHData: boolean
+  setRhOverride?: (hasAccess: boolean) => void
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
@@ -119,6 +123,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     perfil,
   )
 
+  // Permissões por módulo: RH / Financeiro / Ambos / Administrador
+  // Administrador tem acesso total a ambos os módulos.
+  // Financeiro / Auxiliar têm acesso ao Financeiro e RH (ou RH pode ser liberado por configuração/perfil).
+  // Funcionário/Gerente comuns não têm acesso aos dados pessoais de RH nem aos menus confidenciais de RH.
+  const isMasterOrAdmin = perfil === 'Administrador' || user?.email === 'marcelotbte1@gmail.com'
+  const hasAccessRH = isMasterOrAdmin || ['Financeiro', 'Auxiliar financeiro'].includes(perfil)
+  const canViewSensibleRHData = isMasterOrAdmin || perfil === 'Financeiro'
+
   return (
     <AuthContext.Provider
       value={{
@@ -135,6 +147,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         canConciliate,
         canConfigure,
         canCorrect,
+        hasAccessRH,
+        canViewSensibleRHData,
       }}
     >
       {children}

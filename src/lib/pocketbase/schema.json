@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-08T03:19:20.260Z",
+  "generatedAt": "2026-09-10T01:05:06.998Z",
   "collections": [
     {
       "name": "users",
@@ -1911,6 +1911,664 @@
         "CREATE INDEX idx_auditoria_registro ON auditoria (entidade, registro_id)",
         "CREATE INDEX idx_auditoria_created ON auditoria (created DESC)"
       ]
+    },
+    {
+      "name": "cargos",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "nome",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "ativo",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": ["CREATE UNIQUE INDEX idx_cargos_nome ON cargos (nome)"]
+    },
+    {
+      "name": "colaboradores",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "nome_completo",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "situacao",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["Ativo", "Inativo"]
+        },
+        {
+          "name": "cargo_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "cargos"
+        },
+        {
+          "name": "loja_atuante_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "loja_registro_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "data_admissao",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "data_nascimento",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "cpf",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "rg",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ctps",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "pis",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "celular",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "email",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "endereco",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "complemento",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "bairro",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "cidade",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "cep",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "estado_civil",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": [
+            "Solteiro(a)",
+            "Casado(a)",
+            "Divorciado(a)",
+            "Viúvo(a)",
+            "União Estável",
+            "Outro"
+          ]
+        },
+        {
+          "name": "possui_filhos",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "qtd_filhos",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "contato_emergencia",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "nome_mae",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_colab_loja_atuante ON colaboradores (loja_atuante_id)",
+        "CREATE INDEX idx_colab_loja_registro ON colaboradores (loja_registro_id)",
+        "CREATE INDEX idx_colab_cargo ON colaboradores (cargo_id)",
+        "CREATE INDEX idx_colab_situacao ON colaboradores (situacao)",
+        "CREATE INDEX idx_colab_cpf ON colaboradores (cpf)"
+      ]
+    },
+    {
+      "name": "contratos_trabalho",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "colaborador_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "colaboradores"
+        },
+        {
+          "name": "data_inicio",
+          "type": "date",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "primeira_prorrogacao",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "segunda_prorrogacao",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "contrato_experiencia",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "situacao",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["Ativo", "Prorrogado", "Efetivado", "Rescindido"]
+        },
+        {
+          "name": "data_rescisao",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacoes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_contratos_colab ON contratos_trabalho (colaborador_id)",
+        "CREATE INDEX idx_contratos_situacao ON contratos_trabalho (situacao)"
+      ]
+    },
+    {
+      "name": "folgas_movimentos",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "colaborador_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "colaboradores"
+        },
+        {
+          "name": "data",
+          "type": "date",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "tipo",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["Crédito de folga", "Concessão", "Ajuste", "Cancelamento"]
+        },
+        {
+          "name": "qtd_dias",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "motivo",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "responsavel_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_folgas_colab ON folgas_movimentos (colaborador_id)",
+        "CREATE INDEX idx_folgas_data ON folgas_movimentos (data)",
+        "CREATE INDEX idx_folgas_tipo ON folgas_movimentos (tipo)"
+      ]
+    },
+    {
+      "name": "ferias_periodos",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "colaborador_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "colaboradores"
+        },
+        {
+          "name": "inicio_aquisitivo",
+          "type": "date",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "fim_aquisitivo",
+          "type": "date",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "limite_concessao",
+          "type": "date",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "situacao",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["Dentro do prazo", "A vencer", "Vencido", "Programado", "Usufruído"]
+        },
+        {
+          "name": "dias_direito",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_ferias_per_colab ON ferias_periodos (colaborador_id)",
+        "CREATE INDEX idx_ferias_per_situacao ON ferias_periodos (situacao)",
+        "CREATE INDEX idx_ferias_per_limite ON ferias_periodos (limite_concessao)"
+      ]
+    },
+    {
+      "name": "ferias_eventos",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "periodo_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "ferias_periodos"
+        },
+        {
+          "name": "inicio_planejado",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fim_planejado",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "dias_planejados",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "venda_abono_dias",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "inicio_realizado",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fim_realizado",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "dias_realizados",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "dias_pendentes",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "previsao_utilizacao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_ferias_ev_periodo ON ferias_eventos (periodo_id)",
+        "CREATE INDEX idx_ferias_ev_ini_plan ON ferias_eventos (inicio_planejado)",
+        "CREATE INDEX idx_ferias_ev_ini_real ON ferias_eventos (inicio_realizado)"
+      ]
+    },
+    {
+      "name": "documentos_colaborador",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "colaborador_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "colaboradores"
+        },
+        {
+          "name": "arquivo",
+          "type": "file",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "descricao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "tipo",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": [
+            "Documento Pessoal",
+            "Contrato",
+            "Exame Admissional/Periódico",
+            "Atestado",
+            "Termo",
+            "Outro"
+          ]
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": ["CREATE INDEX idx_docs_colab ON documentos_colaborador (colaborador_id)"]
+    },
+    {
+      "name": "parametros_rh",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "chave",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "valor",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "descricao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": ["CREATE UNIQUE INDEX idx_params_rh_chave ON parametros_rh (chave)"]
     }
   ]
 }

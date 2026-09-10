@@ -23,6 +23,12 @@ import DashboardExecutivo from '@/pages/DashboardExecutivo'
 import AdminCadastros from '@/pages/AdminCadastros'
 import AdminUsuarios from '@/pages/AdminUsuarios'
 import AdminAuditoria from '@/pages/AdminAuditoria'
+import { ColaboradoresLista } from '@/pages/ColaboradoresLista'
+import { ColaboradorDetalhe } from '@/pages/ColaboradorDetalhe'
+import { FolgasControle } from '@/pages/FolgasControle'
+import { FeriasPeriodos } from '@/pages/FeriasPeriodos'
+import { MapaFerias } from '@/pages/MapaFerias'
+import { ImportacaoRH } from '@/pages/ImportacaoRH'
 import NotFound from '@/pages/NotFound'
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -149,6 +155,56 @@ export function App() {
             element={
               <ProtectedRoute>
                 <Recebiveis />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Recursos Humanos (RH) — Módulo Aditivo */}
+          <Route
+            path="/rh/colaboradores"
+            element={
+              <ProtectedRoute>
+                <ColaboradoresLista />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/rh/colaboradores/:id"
+            element={
+              <ProtectedRoute>
+                <ColaboradorDetalhe />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/rh/folgas"
+            element={
+              <ProtectedRoute>
+                <FolgasControle />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/rh/ferias"
+            element={
+              <ProtectedRoute>
+                <FeriasPeriodos />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/rh/mapa-ferias"
+            element={
+              <ProtectedRoute>
+                <MapaFerias />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/rh/importacao"
+            element={
+              <ProtectedRoute>
+                <ImportacaoRH />
               </ProtectedRoute>
             }
           />

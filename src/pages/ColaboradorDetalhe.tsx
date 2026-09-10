@@ -1,0 +1,1988 @@
+import React, { useState, useEffect } from 'react'
+import { useParams, Link, useNavigate } from 'react-router-dom'
+import {
+  User,
+  FileText,
+  CalendarCheck,
+  Palmtree,
+  FileSpreadsheet,
+  ArrowLeft,
+  Edit3,
+  Plus,
+  Trash2,
+  Calendar,
+  Building,
+  Briefcase,
+  AlertCircle,
+  Eye,
+  EyeOff,
+  CheckCircle,
+  Clock,
+  UploadCloud,
+  File,
+} from 'lucide-react'
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Badge } from '@/components/ui/badge'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { useAuth } from '@/contexts/AuthContext'
+import { useToast } from '@/hooks/use-toast'
+import pb from '@/lib/pocketbase/client'
+import type {
+  Colaborador,
+  ContratoTrabalho,
+  FolgaMovimento,
+  FeriasPeriodo,
+  FeriasEvento,
+  DocumentoColaborador,
+  Cargo,
+  Loja,
+  TipoMovimentoFolga,
+} from '@/types'
+import {
+  getColaboradorById,
+  updateColaborador,
+  listContratosByColaborador,
+  createContrato,
+  updateContrato,
+  deleteContrato,
+  listFolgasByColaborador,
+  createFolgaMovimento,
+  deleteFolgaMovimento,
+  calcularSaldoFolgas,
+  listFeriasPeriodosByColaborador,
+  createFeriasPeriodo,
+  updateFeriasPeriodo,
+  listFeriasEventos,
+  createFeriasEvento,
+  deleteFeriasEvento,
+  derivarSituacaoFeriasPeriodo,
+  listDocumentosByColaborador,
+  uploadDocumento,
+  deleteDocumento,
+  listCargos,
+} from '@/services/rh'
+
+export const ColaboradorDetalhe: React.FC = () => {
+  const { id } = useParams<{ id: string }>()
+  const navigate = useNavigate()
+  const { toast } = useToast()
+  const { user, hasAccessRH, canViewSensibleRHData } = useAuth()
+
+  const [colaborador, setColaborador] = useState<Colaborador | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [cargos, setCargos] = useState<Cargo[]>([])
+  const [lojas, setLojas] = useState<Loja[]>([])
+  const [exibirSensivel, setExibirSensivel] = useState(false)
+
+  // Sub-entidades
+  const [contratos, setContratos] = useState<ContratoTrabalho[]>([])
+  const [folgas, setFolgas] = useState<FolgaMovimento[]>([])
+  const [feriasPeriodos, setFeriasPeriodos] = useState<FeriasPeriodo[]>([])
+  const [feriasEventos, setFeriasEventos] = useState<FeriasEvento[]>([])
+  const [documentos, setDocumentos] = useState<DocumentoColaborador[]>([])
+
+  // Modais
+  const [modalEdicaoAberto, setModalEdicaoAberto] = useState(false)
+  const [modalContratoAberto, setModalContratoAberto] = useState(false)
+  const [modalFolgaAberto, setModalFolgaAberto] = useState(false)
+  const [modalFeriasPeriodoAberto, setModalFeriasPeriodoAberto] = useState(false)
+  const [modalFeriasEventoAberto, setModalFeriasEventoAberto] = useState(false)
+  const [modalDocAberto, setModalDocAberto] = useState(false)
+
+  // Form States
+  const [editColabData, setEditColabData] = useState<Partial<Colaborador>>({})
+  const [contratoForm, setContratoForm] = useState<Partial<ContratoTrabalho>>({
+    situacao: 'Ativo',
+    contrato_experiencia: true,
+  })
+  const [folgaForm, setFolgaForm] = useState<Partial<FolgaMovimento>>({
+    tipo: 'Crédito de folga',
+    qtd_dias: 1,
+    data: new Date().toISOString().split('T')[0],
+  })
+  const [periodoForm, setPeriodoForm] = useState<Partial<FeriasPeriodo>>({
+    situacao: 'Dentro do prazo',
+    dias_direito: 30,
+  })
+  const [eventoForm, setEventoForm] = useState<Partial<FeriasEvento>>({
+    dias_planejados: 30,
+    venda_abono_dias: 0,
+  })
+  const [docFile, setDocFile] = useState<File | null>(null)
+  const [docDescricao, setDocDescricao] = useState('')
+  const [docTipo, setDocTipo] = useState<DocumentoColaborador['tipo']>('Documento Pessoal')
+
+  const carregarTudo = async () => {
+    if (!id) return
+    try {
+      setLoading(true)
+      const [colab, cList, lList, contrList, fList, pList, evList, dList] = await Promise.all([
+        getColaboradorById(id),
+        listCargos(),
+        pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
+        listContratosByColaborador(id),
+        listFolgasByColaborador(id),
+        listFeriasPeriodosByColaborador(id),
+        listFeriasEventos(),
+        listDocumentosByColaborador(id),
+      ])
+      setColaborador(colab)
+      setEditColabData(colab)
+      setCargos(cList)
+      setLojas(lList)
+      setContratos(contrList)
+      setFolgas(fList)
+      setFeriasPeriodos(pList)
+      // filtrar eventos apenas dos períodos desse colaborador
+      const periodoIds = new Set(pList.map((p) => p.id))
+      setFeriasEventos(evList.filter((e) => periodoIds.has(e.periodo_id)))
+      setDocumentos(dList)
+    } catch (err: any) {
+      console.error('Erro ao carregar dados do colaborador:', err)
+      toast({
+        title: 'Erro ao carregar colaborador',
+        description: err?.message || 'Registro não encontrado.',
+        variant: 'destructive',
+      })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    carregarTudo()
+  }, [id])
+
+  // Cálculos de Folga
+  const saldoFolgas = calcularSaldoFolgas(folgas)
+
+  // Salvar Edição de Dados Pessoais
+  const handleSalvarEdicaoColab = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!id) return
+    try {
+      await updateColaborador(id, editColabData)
+      toast({ title: 'Dados atualizados com sucesso' })
+      setModalEdicaoAberto(false)
+      carregarTudo()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao atualizar dados',
+        description: err?.message || 'Falha ao salvar.',
+        variant: 'destructive',
+      })
+    }
+  }
+
+  // Contratos CRUD
+  const handleSalvarContrato = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!id || !contratoForm.data_inicio) return
+    try {
+      await createContrato({
+        ...contratoForm,
+        colaborador_id: id,
+      })
+      toast({ title: 'Contrato registrado com sucesso' })
+      setModalContratoAberto(false)
+      setContratoForm({ situacao: 'Ativo', contrato_experiencia: true })
+      const updated = await listContratosByColaborador(id)
+      setContratos(updated)
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao salvar contrato',
+        description: err?.message || 'Falha ao salvar.',
+        variant: 'destructive',
+      })
+    }
+  }
+
+  const handleExcluirContrato = async (cid: string) => {
+    if (!window.confirm('Deseja excluir este contrato de trabalho?')) return
+    try {
+      await deleteContrato(cid)
+      toast({ title: 'Contrato excluído' })
+      setContratos(contratos.filter((c) => c.id !== cid))
+    } catch (err: any) {
+      toast({ title: 'Erro ao excluir', description: err?.message, variant: 'destructive' })
+    }
+  }
+
+  // Folgas CRUD
+  const handleSalvarFolga = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!id || !folgaForm.data || !folgaForm.qtd_dias) return
+    try {
+      await createFolgaMovimento({
+        ...folgaForm,
+        colaborador_id: id,
+        responsavel_id: user?.id,
+      })
+      toast({ title: 'Movimentação de folga registrada' })
+      setModalFolgaAberto(false)
+      setFolgaForm({
+        tipo: 'Crédito de folga',
+        qtd_dias: 1,
+        data: new Date().toISOString().split('T')[0],
+      })
+      const updated = await listFolgasByColaborador(id)
+      setFolgas(updated)
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao registrar folga',
+        description: err?.message || 'Falha ao salvar.',
+        variant: 'destructive',
+      })
+    }
+  }
+
+  const handleExcluirFolga = async (fid: string) => {
+    if (!window.confirm('Deseja estornar/excluir este lançamento de folga?')) return
+    try {
+      await deleteFolgaMovimento(fid)
+      toast({ title: 'Movimento de folga removido' })
+      setFolgas(folgas.filter((f) => f.id !== fid))
+    } catch (err: any) {
+      toast({ title: 'Erro ao excluir', description: err?.message, variant: 'destructive' })
+    }
+  }
+
+  // Férias Período CRUD
+  const handleSalvarPeriodo = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (
+      !id ||
+      !periodoForm.inicio_aquisitivo ||
+      !periodoForm.fim_aquisitivo ||
+      !periodoForm.limite_concessao
+    )
+      return
+    try {
+      await createFeriasPeriodo({
+        ...periodoForm,
+        colaborador_id: id,
+      })
+      toast({ title: 'Período aquisitivo registrado' })
+      setModalFeriasPeriodoAberto(false)
+      setPeriodoForm({ situacao: 'Dentro do prazo', dias_direito: 30 })
+      const updated = await listFeriasPeriodosByColaborador(id)
+      setFeriasPeriodos(updated)
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao registrar período de férias',
+        description: err?.message,
+        variant: 'destructive',
+      })
+    }
+  }
+
+  // Férias Evento CRUD
+  const handleSalvarEvento = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!eventoForm.periodo_id) {
+      toast({ title: 'Selecione o período aquisitivo de referência', variant: 'destructive' })
+      return
+    }
+    try {
+      await createFeriasEvento(eventoForm)
+      toast({ title: 'Evento de férias registrado com sucesso' })
+      setModalFeriasEventoAberto(false)
+      setEventoForm({ dias_planejados: 30, venda_abono_dias: 0 })
+      const allEv = await listFeriasEventos()
+      const pIds = new Set(feriasPeriodos.map((p) => p.id))
+      setFeriasEventos(allEv.filter((e) => pIds.has(e.periodo_id)))
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao registrar evento de férias',
+        description: err?.message,
+        variant: 'destructive',
+      })
+    }
+  }
+
+  const handleExcluirEvento = async (evId: string) => {
+    if (!window.confirm('Deseja excluir este evento de férias?')) return
+    try {
+      await deleteFeriasEvento(evId)
+      toast({ title: 'Evento removido' })
+      setFeriasEventos(feriasEventos.filter((e) => e.id !== evId))
+    } catch (err: any) {
+      toast({ title: 'Erro ao excluir', description: err?.message, variant: 'destructive' })
+    }
+  }
+
+  // Upload Documento
+  const handleUploadDoc = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!id || !docFile) {
+      toast({ title: 'Selecione um arquivo para enviar', variant: 'destructive' })
+      return
+    }
+    try {
+      await uploadDocumento(id, docFile, docDescricao, docTipo)
+      toast({ title: 'Documento anexado com sucesso' })
+      setModalDocAberto(false)
+      setDocFile(null)
+      setDocDescricao('')
+      const updated = await listDocumentosByColaborador(id)
+      setDocumentos(updated)
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao anexar documento',
+        description: err?.message,
+        variant: 'destructive',
+      })
+    }
+  }
+
+  const handleExcluirDoc = async (docId: string) => {
+    if (!window.confirm('Deseja excluir este documento?')) return
+    try {
+      await deleteDocumento(docId)
+      toast({ title: 'Documento excluído' })
+      setDocumentos(documentos.filter((d) => d.id !== docId))
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao excluir documento',
+        description: err?.message,
+        variant: 'destructive',
+      })
+    }
+  }
+
+  const mascararCpf = (cpf?: string) => {
+    if (!cpf) return '-'
+    if (canViewSensibleRHData && exibirSensivel) return cpf
+    const limpo = cpf.replace(/\D/g, '')
+    if (limpo.length === 11) {
+      return `***.${limpo.substring(3, 6)}.${limpo.substring(6, 9)}-**`
+    }
+    return '***.***.***-**'
+  }
+
+  const formatarData = (d?: string) => {
+    if (!d) return '-'
+    try {
+      const [ano, mes, dia] = d.split('T')[0].split('-')
+      if (ano && mes && dia) return `${dia}/${mes}/${ano}`
+      return new Date(d).toLocaleDateString('pt-BR')
+    } catch (_) {
+      return d
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="p-8 text-center text-slate-500 font-sans text-xs">
+        Carregando prontuário do colaborador...
+      </div>
+    )
+  }
+
+  if (!colaborador) {
+    return (
+      <div className="p-8 text-center space-y-3">
+        <p className="text-slate-600 text-sm">Colaborador não encontrado.</p>
+        <Link to="/rh/colaboradores">
+          <Button variant="outline" size="sm">
+            <ArrowLeft className="w-4 h-4 mr-1.5" /> Voltar para a Lista
+          </Button>
+        </Link>
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-6 max-w-7xl mx-auto">
+      {/* Barra Superior / Breadcrumb */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200">
+        <div className="flex items-center gap-3">
+          <Link to="/rh/colaboradores">
+            <Button variant="ghost" size="icon" className="h-8 w-8 text-slate-600">
+              <ArrowLeft className="w-4 h-4" />
+            </Button>
+          </Link>
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-xl font-bold text-slate-900">{colaborador.nome_completo}</h1>
+              <Badge
+                variant={colaborador.situacao === 'Ativo' ? 'default' : 'secondary'}
+                className={
+                  colaborador.situacao === 'Ativo'
+                    ? 'bg-emerald-600 text-white text-[10px]'
+                    : 'bg-slate-200 text-slate-700 text-[10px]'
+                }
+              >
+                {colaborador.situacao}
+              </Badge>
+            </div>
+            <p className="text-xs text-slate-500 flex items-center gap-2 mt-0.5">
+              <span>{colaborador.expand?.cargo_id?.nome || 'Sem cargo definido'}</span>
+              <span>•</span>
+              <span>
+                Loja Atuante: {colaborador.expand?.loja_atuante_id?.codigo} (
+                {colaborador.expand?.loja_atuante_id?.nome})
+              </span>
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {canViewSensibleRHData && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setExibirSensivel(!exibirSensivel)}
+              className="text-xs h-8 text-slate-700"
+            >
+              {exibirSensivel ? (
+                <>
+                  <EyeOff className="w-3.5 h-3.5 mr-1 text-slate-500" /> Mascarar Dados
+                </>
+              ) : (
+                <>
+                  <Eye className="w-3.5 h-3.5 mr-1 text-amber-600" /> Ver Dados Sensíveis
+                </>
+              )}
+            </Button>
+          )}
+
+          <Button
+            size="sm"
+            onClick={() => setModalEdicaoAberto(true)}
+            className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8"
+          >
+            <Edit3 className="w-3.5 h-3.5 mr-1.5" />
+            Editar Cadastro
+          </Button>
+        </div>
+      </div>
+
+      {/* Tabs Principais do Módulo RH */}
+      <Tabs defaultValue="dados" className="space-y-4">
+        <TabsList className="bg-slate-100 p-1 border border-slate-200">
+          <TabsTrigger value="dados" className="text-xs flex items-center gap-1.5">
+            <User className="w-3.5 h-3.5" />
+            Dados Pessoais
+          </TabsTrigger>
+          <TabsTrigger value="contratos" className="text-xs flex items-center gap-1.5">
+            <FileText className="w-3.5 h-3.5" />
+            Contratos ({contratos.length})
+          </TabsTrigger>
+          <TabsTrigger value="folgas" className="text-xs flex items-center gap-1.5">
+            <CalendarCheck className="w-3.5 h-3.5" />
+            Folgas (Saldo: {saldoFolgas.saldoTotal}d)
+          </TabsTrigger>
+          <TabsTrigger value="ferias" className="text-xs flex items-center gap-1.5">
+            <Palmtree className="w-3.5 h-3.5" />
+            Férias ({feriasPeriodos.length} períodos)
+          </TabsTrigger>
+          <TabsTrigger value="documentos" className="text-xs flex items-center gap-1.5">
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            Documentos ({documentos.length})
+          </TabsTrigger>
+        </TabsList>
+
+        {/* ABA 1: DADOS PESSOAIS COMPLETO */}
+        <TabsContent value="dados" className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* Bloco 1: Vínculo */}
+            <Card className="border-slate-200 shadow-sm">
+              <CardHeader className="p-4 pb-2 border-b border-slate-100">
+                <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                  <Briefcase className="w-4 h-4 text-amber-600" /> Vínculo Operacional
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-4 space-y-2.5 text-xs">
+                <div>
+                  <span className="text-slate-400 block text-[10px]">Cargo</span>
+                  <span className="font-semibold text-slate-800">
+                    {colaborador.expand?.cargo_id?.nome || '-'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px]">Loja Atuante</span>
+                  <span className="font-semibold text-slate-800">
+                    {colaborador.expand?.loja_atuante_id?.codigo} -{' '}
+                    {colaborador.expand?.loja_atuante_id?.nome}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px]">
+                    Loja de Registro (CNPJ/CTPS)
+                  </span>
+                  <span className="font-semibold text-slate-800">
+                    {colaborador.expand?.loja_registro_id
+                      ? `${colaborador.expand?.loja_registro_id?.codigo} - ${colaborador.expand?.loja_registro_id?.nome}`
+                      : 'Mesma da atuação'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px]">Data de Admissão</span>
+                  <span className="font-mono text-slate-700">
+                    {formatarData(colaborador.data_admissao)}
+                  </span>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Bloco 2: Documentos Oficiais */}
+            <Card className="border-slate-200 shadow-sm">
+              <CardHeader className="p-4 pb-2 border-b border-slate-100">
+                <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                  <FileText className="w-4 h-4 text-amber-600" /> Documentação Oficial
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-4 space-y-2.5 text-xs">
+                <div>
+                  <span className="text-slate-400 block text-[10px]">CPF</span>
+                  <span className="font-mono font-medium text-slate-800">
+                    {mascararCpf(colaborador.cpf)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px]">RG</span>
+                  <span className="font-mono text-slate-700">
+                    {canViewSensibleRHData && exibirSensivel
+                      ? colaborador.rg || '-'
+                      : colaborador.rg
+                        ? '**.***.***-*'
+                        : '-'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px]">
+                    CTPS (Carteira de Trabalho)
+                  </span>
+                  <span className="font-mono text-slate-700">{colaborador.ctps || '-'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px]">PIS / PASEP</span>
+                  <span className="font-mono text-slate-700">{colaborador.pis || '-'}</span>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Bloco 3: Pessoal e Família */}
+            <Card className="border-slate-200 shadow-sm">
+              <CardHeader className="p-4 pb-2 border-b border-slate-100">
+                <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                  <User className="w-4 h-4 text-amber-600" /> Dados Pessoais e Familiares
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-4 space-y-2.5 text-xs">
+                <div>
+                  <span className="text-slate-400 block text-[10px]">Data de Nascimento</span>
+                  <span className="font-mono text-slate-700">
+                    {formatarData(colaborador.data_nascimento)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px]">Estado Civil</span>
+                  <span className="text-slate-800">{colaborador.estado_civil || '-'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px]">Filhos</span>
+                  <span className="text-slate-800">
+                    {colaborador.possui_filhos ? `Sim (${colaborador.qtd_filhos || 1})` : 'Não'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px]">Nome da Mãe</span>
+                  <span className="text-slate-800">{colaborador.nome_mae || '-'}</span>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Bloco Contato e Residência */}
+          <Card className="border-slate-200 shadow-sm">
+            <CardHeader className="p-4 pb-2 border-b border-slate-100">
+              <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                Endereço e Contatos
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-4 grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
+              <div>
+                <span className="text-slate-400 block text-[10px]">Celular / WhatsApp</span>
+                <span className="font-mono text-slate-800">{colaborador.celular || '-'}</span>
+              </div>
+              <div>
+                <span className="text-slate-400 block text-[10px]">E-mail</span>
+                <span className="text-slate-800">{colaborador.email || '-'}</span>
+              </div>
+              <div>
+                <span className="text-slate-400 block text-[10px]">Contato de Emergência</span>
+                <span className="text-slate-800">{colaborador.contato_emergencia || '-'}</span>
+              </div>
+              <div>
+                <span className="text-slate-400 block text-[10px]">CEP</span>
+                <span className="font-mono text-slate-800">{colaborador.cep || '-'}</span>
+              </div>
+              <div className="md:col-span-2">
+                <span className="text-slate-400 block text-[10px]">Logradouro / Número</span>
+                <span className="text-slate-800">{colaborador.endereco || '-'}</span>
+              </div>
+              <div>
+                <span className="text-slate-400 block text-[10px]">Complemento</span>
+                <span className="text-slate-800">{colaborador.complemento || '-'}</span>
+              </div>
+              <div>
+                <span className="text-slate-400 block text-[10px]">Bairro / Cidade</span>
+                <span className="text-slate-800">
+                  {colaborador.bairro ? `${colaborador.bairro}, ` : ''}
+                  {colaborador.cidade || '-'}
+                </span>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* ABA 2: CONTRATOS DE TRABALHO */}
+        <TabsContent value="contratos" className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                Histórico de Contratos de Trabalho
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                Registro de contratos de experiência, prorrogações, efetivações ou rescisões
+              </p>
+            </div>
+            <Button
+              size="sm"
+              onClick={() => setModalContratoAberto(true)}
+              className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8"
+            >
+              <Plus className="w-3.5 h-3.5 mr-1" /> Novo Contrato
+            </Button>
+          </div>
+
+          <Card className="border-slate-200 shadow-sm overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
+                  <tr>
+                    <th className="p-3">Início</th>
+                    <th className="p-3">1ª Prorrogação</th>
+                    <th className="p-3">2ª Prorrogação</th>
+                    <th className="p-3">Tipo</th>
+                    <th className="p-3">Situação</th>
+                    <th className="p-3">Rescisão</th>
+                    <th className="p-3">Observações</th>
+                    <th className="p-3 text-right">Ação</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {contratos.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="p-6 text-center text-slate-500">
+                        Nenhum contrato cadastrado para este colaborador.
+                      </td>
+                    </tr>
+                  ) : (
+                    contratos.map((c) => (
+                      <tr key={c.id} className="hover:bg-slate-50">
+                        <td className="p-3 font-mono font-medium text-slate-800">
+                          {formatarData(c.data_inicio)}
+                        </td>
+                        <td className="p-3 font-mono text-slate-600">
+                          {formatarData(c.primeira_prorrogacao)}
+                        </td>
+                        <td className="p-3 font-mono text-slate-600">
+                          {formatarData(c.segunda_prorrogacao)}
+                        </td>
+                        <td className="p-3">
+                          {c.contrato_experiencia ? (
+                            <Badge
+                              variant="outline"
+                              className="text-[10px] bg-blue-50 text-blue-700 border-blue-200"
+                            >
+                              Experiência
+                            </Badge>
+                          ) : (
+                            <Badge
+                              variant="outline"
+                              className="text-[10px] bg-slate-50 text-slate-700"
+                            >
+                              Determinado/Efetivo
+                            </Badge>
+                          )}
+                        </td>
+                        <td className="p-3">
+                          <Badge
+                            className={
+                              c.situacao === 'Ativo' || c.situacao === 'Efetivado'
+                                ? 'bg-emerald-600 text-white text-[10px]'
+                                : c.situacao === 'Rescindido'
+                                  ? 'bg-red-600 text-white text-[10px]'
+                                  : 'bg-amber-600 text-white text-[10px]'
+                            }
+                          >
+                            {c.situacao}
+                          </Badge>
+                        </td>
+                        <td className="p-3 font-mono text-slate-600">
+                          {formatarData(c.data_rescisao)}
+                        </td>
+                        <td className="p-3 text-slate-600 max-w-xs truncate">
+                          {c.observacoes || '-'}
+                        </td>
+                        <td className="p-3 text-right">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => handleExcluirContrato(c.id)}
+                            className="h-7 w-7 text-slate-400 hover:text-red-600"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </TabsContent>
+
+        {/* ABA 3: FOLGAS E MOVIMENTAÇÕES COM SALDO */}
+        <TabsContent value="folgas" className="space-y-4">
+          {/* Card Resumo do Livro de Folgas */}
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <Card className="border-slate-200 shadow-sm bg-amber-50/50 border-l-4 border-l-amber-600">
+              <CardContent className="p-3">
+                <span className="text-[11px] font-semibold text-amber-900 block">
+                  Saldo Atual de Folgas
+                </span>
+                <span className="text-2xl font-bold text-amber-700 font-mono">
+                  {saldoFolgas.saldoTotal} <span className="text-xs font-normal">dia(s)</span>
+                </span>
+              </CardContent>
+            </Card>
+
+            <Card className="border-slate-200 shadow-sm">
+              <CardContent className="p-3">
+                <span className="text-[11px] font-semibold text-slate-600 block">
+                  Créditos de Folga
+                </span>
+                <span className="text-lg font-bold text-emerald-700 font-mono">
+                  +{saldoFolgas.totalCreditos} <span className="text-xs font-normal">dias</span>
+                </span>
+              </CardContent>
+            </Card>
+
+            <Card className="border-slate-200 shadow-sm">
+              <CardContent className="p-3">
+                <span className="text-[11px] font-semibold text-slate-600 block">
+                  Concedidas / Usufruídas
+                </span>
+                <span className="text-lg font-bold text-red-700 font-mono">
+                  -{saldoFolgas.totalConcessoes} <span className="text-xs font-normal">dias</span>
+                </span>
+              </CardContent>
+            </Card>
+
+            <Card className="border-slate-200 shadow-sm">
+              <CardContent className="p-3">
+                <span className="text-[11px] font-semibold text-slate-600 block">
+                  Ajustes / Cancelamentos
+                </span>
+                <span className="text-lg font-bold text-slate-700 font-mono">
+                  {saldoFolgas.totalAjustes >= 0
+                    ? `+${saldoFolgas.totalAjustes}`
+                    : saldoFolgas.totalAjustes}{' '}
+                  / +{saldoFolgas.totalCancelamentos}
+                </span>
+              </CardContent>
+            </Card>
+          </div>
+
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                Livro de Movimentações de Folga
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                Histórico detalhado com auditoria de quem lançou e motivos
+              </p>
+            </div>
+            <Button
+              size="sm"
+              onClick={() => setModalFolgaAberto(true)}
+              className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8"
+            >
+              <Plus className="w-3.5 h-3.5 mr-1" /> Lançar Movimento de Folga
+            </Button>
+          </div>
+
+          <Card className="border-slate-200 shadow-sm overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
+                  <tr>
+                    <th className="p-3">Data</th>
+                    <th className="p-3">Tipo de Movimento</th>
+                    <th className="p-3 text-center">Quantidade</th>
+                    <th className="p-3">Motivo</th>
+                    <th className="p-3">Observação</th>
+                    <th className="p-3">Responsável</th>
+                    <th className="p-3 text-right">Ação</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {folgas.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="p-6 text-center text-slate-500">
+                        Nenhuma movimentação de folga registrada.
+                      </td>
+                    </tr>
+                  ) : (
+                    folgas.map((f) => {
+                      const isPositivo =
+                        f.tipo === 'Crédito de folga' ||
+                        f.tipo === 'Cancelamento' ||
+                        (f.tipo === 'Ajuste' && f.qtd_dias > 0)
+                      return (
+                        <tr key={f.id} className="hover:bg-slate-50">
+                          <td className="p-3 font-mono font-medium text-slate-800">
+                            {formatarData(f.data)}
+                          </td>
+                          <td className="p-3">
+                            <Badge
+                              variant="outline"
+                              className={
+                                f.tipo === 'Crédito de folga'
+                                  ? 'border-emerald-300 text-emerald-800 bg-emerald-50'
+                                  : f.tipo === 'Concessão'
+                                    ? 'border-red-300 text-red-800 bg-red-50'
+                                    : 'border-slate-300 text-slate-800 bg-slate-50'
+                              }
+                            >
+                              {f.tipo}
+                            </Badge>
+                          </td>
+                          <td className="p-3 text-center font-bold font-mono">
+                            <span className={isPositivo ? 'text-emerald-700' : 'text-red-700'}>
+                              {isPositivo ? `+${Math.abs(f.qtd_dias)}` : `-${Math.abs(f.qtd_dias)}`}{' '}
+                              d
+                            </span>
+                          </td>
+                          <td className="p-3 text-slate-700 font-medium">{f.motivo || '-'}</td>
+                          <td className="p-3 text-slate-500 max-w-xs truncate">
+                            {f.observacao || '-'}
+                          </td>
+                          <td className="p-3 text-slate-500 text-[11px]">
+                            {f.expand?.responsavel_id?.name ||
+                              f.expand?.responsavel_id?.email ||
+                              'Sistema'}
+                          </td>
+                          <td className="p-3 text-right">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => handleExcluirFolga(f.id)}
+                              className="h-7 w-7 text-slate-400 hover:text-red-600"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                          </td>
+                        </tr>
+                      )
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </TabsContent>
+
+        {/* ABA 4: FÉRIAS — PERÍODOS E EVENTOS */}
+        <TabsContent value="ferias" className="space-y-6">
+          {/* Seção 1: Períodos Aquisitivos */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                  Períodos Aquisitivos & Concessivos
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Cálculo de limite legal de concessão (12 meses após aquisitivo) e monitoramento de
+                  vencimento
+                </p>
+              </div>
+              <Button
+                size="sm"
+                onClick={() => setModalFeriasPeriodoAberto(true)}
+                className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8"
+              >
+                <Plus className="w-3.5 h-3.5 mr-1" /> Novo Período Aquisitivo
+              </Button>
+            </div>
+
+            <Card className="border-slate-200 shadow-sm overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
+                    <tr>
+                      <th className="p-3">Início Aquisitivo</th>
+                      <th className="p-3">Fim Aquisitivo</th>
+                      <th className="p-3">Limite de Concessão</th>
+                      <th className="p-3 text-center">Dias de Direito</th>
+                      <th className="p-3 text-center">Situação</th>
+                      <th className="p-3 text-right">Eventos Vinculados</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {feriasPeriodos.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="p-6 text-center text-slate-500">
+                          Nenhum período de férias cadastrado.
+                        </td>
+                      </tr>
+                    ) : (
+                      feriasPeriodos.map((p) => {
+                        const situacaoDerivada = derivarSituacaoFeriasPeriodo(p, feriasEventos)
+                        const evsDoPeriodo = feriasEventos.filter((e) => e.periodo_id === p.id)
+                        return (
+                          <tr key={p.id} className="hover:bg-slate-50">
+                            <td className="p-3 font-mono font-medium text-slate-800">
+                              {formatarData(p.inicio_aquisitivo)}
+                            </td>
+                            <td className="p-3 font-mono text-slate-700">
+                              {formatarData(p.fim_aquisitivo)}
+                            </td>
+                            <td className="p-3 font-mono font-semibold">
+                              <span
+                                className={
+                                  situacaoDerivada === 'Vencido'
+                                    ? 'text-red-600'
+                                    : situacaoDerivada === 'A vencer'
+                                      ? 'text-amber-600'
+                                      : 'text-slate-800'
+                                }
+                              >
+                                {formatarData(p.limite_concessao)}
+                              </span>
+                            </td>
+                            <td className="p-3 text-center font-bold font-mono">
+                              {p.dias_direito || 30} dias
+                            </td>
+                            <td className="p-3 text-center">
+                              <Badge
+                                className={
+                                  situacaoDerivada === 'Usufruído'
+                                    ? 'bg-emerald-600 text-white text-[10px]'
+                                    : situacaoDerivada === 'Programado'
+                                      ? 'bg-blue-600 text-white text-[10px]'
+                                      : situacaoDerivada === 'Vencido'
+                                        ? 'bg-red-600 text-white text-[10px]'
+                                        : situacaoDerivada === 'A vencer'
+                                          ? 'bg-amber-600 text-white text-[10px]'
+                                          : 'bg-slate-600 text-white text-[10px]'
+                                }
+                              >
+                                {situacaoDerivada}
+                              </Badge>
+                            </td>
+                            <td className="p-3 text-right">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                  setEventoForm({
+                                    periodo_id: p.id,
+                                    dias_planejados: 30,
+                                    venda_abono_dias: 0,
+                                  })
+                                  setModalFeriasEventoAberto(true)
+                                }}
+                                className="h-7 text-xs text-amber-700 border-amber-300"
+                              >
+                                + Agendar Férias
+                              </Button>
+                            </td>
+                          </tr>
+                        )
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          </div>
+
+          {/* Seção 2: Eventos e Agendamentos de Férias */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                  Eventos de Férias (Planejado × Realizado)
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Períodos de gozo efetivos ou programados e abono pecuniário (venda de dias)
+                </p>
+              </div>
+            </div>
+
+            <Card className="border-slate-200 shadow-sm overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
+                    <tr>
+                      <th className="p-3">Início Planejado</th>
+                      <th className="p-3">Fim Planejado</th>
+                      <th className="p-3 text-center">Dias Plan.</th>
+                      <th className="p-3 text-center">Abono (Venda)</th>
+                      <th className="p-3">Início Realizado</th>
+                      <th className="p-3">Fim Realizado</th>
+                      <th className="p-3 text-center">Dias Real.</th>
+                      <th className="p-3 text-right">Ação</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {feriasEventos.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="p-6 text-center text-slate-500">
+                          Nenhum agendamento ou evento de gozo de férias.
+                        </td>
+                      </tr>
+                    ) : (
+                      feriasEventos.map((ev) => (
+                        <tr key={ev.id} className="hover:bg-slate-50">
+                          <td className="p-3 font-mono text-slate-800">
+                            {formatarData(ev.inicio_planejado)}
+                          </td>
+                          <td className="p-3 font-mono text-slate-800">
+                            {formatarData(ev.fim_planejado)}
+                          </td>
+                          <td className="p-3 text-center font-bold text-amber-700">
+                            {ev.dias_planejados || '-'}
+                          </td>
+                          <td className="p-3 text-center">
+                            {ev.venda_abono_dias ? `${ev.venda_abono_dias}d` : '-'}
+                          </td>
+                          <td className="p-3 font-mono text-emerald-700 font-semibold">
+                            {formatarData(ev.inicio_realizado)}
+                          </td>
+                          <td className="p-3 font-mono text-emerald-700 font-semibold">
+                            {formatarData(ev.fim_realizado)}
+                          </td>
+                          <td className="p-3 text-center font-bold text-emerald-700">
+                            {ev.dias_realizados ? `${ev.dias_realizados}d` : '-'}
+                          </td>
+                          <td className="p-3 text-right">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => handleExcluirEvento(ev.id)}
+                              className="h-7 w-7 text-slate-400 hover:text-red-600"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          </div>
+        </TabsContent>
+
+        {/* ABA 5: DOCUMENTOS */}
+        <TabsContent value="documentos" className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                Documentos e Arquivos do Colaborador
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                Prontuário digital: contratos assinados, exames ASO, termos e documentos pessoais
+              </p>
+            </div>
+            <Button
+              size="sm"
+              onClick={() => setModalDocAberto(true)}
+              className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8"
+            >
+              <UploadCloud className="w-3.5 h-3.5 mr-1" /> Enviar Documento
+            </Button>
+          </div>
+
+          <Card className="border-slate-200 shadow-sm overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
+                  <tr>
+                    <th className="p-3">Descrição</th>
+                    <th className="p-3">Tipo</th>
+                    <th className="p-3">Data de Envio</th>
+                    <th className="p-3">Arquivo</th>
+                    <th className="p-3 text-right">Ação</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {documentos.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="p-6 text-center text-slate-500">
+                        Nenhum documento digital anexado.
+                      </td>
+                    </tr>
+                  ) : (
+                    documentos.map((d) => {
+                      const fileUrl = pb.files.getURL(d, d.arquivo)
+                      return (
+                        <tr key={d.id} className="hover:bg-slate-50">
+                          <td className="p-3 font-semibold text-slate-800">
+                            {d.descricao || 'Sem descrição'}
+                          </td>
+                          <td className="p-3">
+                            <Badge variant="outline" className="text-[10px]">
+                              {d.tipo || 'Geral'}
+                            </Badge>
+                          </td>
+                          <td className="p-3 font-mono text-slate-500">
+                            {formatarData(d.created)}
+                          </td>
+                          <td className="p-3">
+                            <a
+                              href={fileUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-amber-700 hover:underline inline-flex items-center gap-1 font-medium"
+                            >
+                              <File className="w-3.5 h-3.5" /> Abrir Arquivo
+                            </a>
+                          </td>
+                          <td className="p-3 text-right">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => handleExcluirDoc(d.id)}
+                              className="h-7 w-7 text-slate-400 hover:text-red-600"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                          </td>
+                        </tr>
+                      )
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </TabsContent>
+      </Tabs>
+
+      {/* MODAL: EDITAR CADASTRO COMPLETO */}
+      <Dialog open={modalEdicaoAberto} onOpenChange={setModalEdicaoAberto}>
+        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900">
+              Editar Cadastro do Colaborador
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Atualize as informações do prontuário mestre.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSalvarEdicaoColab} className="space-y-4 py-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <Label className="text-xs font-medium">Nome Completo *</Label>
+                <Input
+                  required
+                  value={editColabData.nome_completo || ''}
+                  onChange={(e) =>
+                    setEditColabData({ ...editColabData, nome_completo: e.target.value })
+                  }
+                  className="text-xs mt-1"
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">Situação</Label>
+                <Select
+                  value={editColabData.situacao || 'Ativo'}
+                  onValueChange={(v) => setEditColabData({ ...editColabData, situacao: v as any })}
+                >
+                  <SelectTrigger className="text-xs mt-1">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Ativo">Ativo</SelectItem>
+                    <SelectItem value="Inativo">Inativo</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">Cargo</Label>
+                <Select
+                  value={editColabData.cargo_id || ''}
+                  onValueChange={(v) => setEditColabData({ ...editColabData, cargo_id: v })}
+                >
+                  <SelectTrigger className="text-xs mt-1">
+                    <SelectValue placeholder="Selecione" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {cargos.map((cg) => (
+                      <SelectItem key={cg.id} value={cg.id}>
+                        {cg.nome}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">Loja Atuante</Label>
+                <Select
+                  value={editColabData.loja_atuante_id || ''}
+                  onValueChange={(v) => setEditColabData({ ...editColabData, loja_atuante_id: v })}
+                >
+                  <SelectTrigger className="text-xs mt-1">
+                    <SelectValue placeholder="Selecione" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {lojas.map((l) => (
+                      <SelectItem key={l.id} value={l.id}>
+                        {l.codigo} - {l.nome}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">Loja Registro (CTPS)</Label>
+                <Select
+                  value={editColabData.loja_registro_id || ''}
+                  onValueChange={(v) => setEditColabData({ ...editColabData, loja_registro_id: v })}
+                >
+                  <SelectTrigger className="text-xs mt-1">
+                    <SelectValue placeholder="Selecione" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {lojas.map((l) => (
+                      <SelectItem key={l.id} value={l.id}>
+                        {l.codigo} - {l.nome}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">CPF (Texto)</Label>
+                <Input
+                  value={editColabData.cpf || ''}
+                  onChange={(e) => setEditColabData({ ...editColabData, cpf: e.target.value })}
+                  className="text-xs mt-1 font-mono"
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">RG</Label>
+                <Input
+                  value={editColabData.rg || ''}
+                  onChange={(e) => setEditColabData({ ...editColabData, rg: e.target.value })}
+                  className="text-xs mt-1 font-mono"
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">CTPS</Label>
+                <Input
+                  value={editColabData.ctps || ''}
+                  onChange={(e) => setEditColabData({ ...editColabData, ctps: e.target.value })}
+                  className="text-xs mt-1 font-mono"
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">PIS</Label>
+                <Input
+                  value={editColabData.pis || ''}
+                  onChange={(e) => setEditColabData({ ...editColabData, pis: e.target.value })}
+                  className="text-xs mt-1 font-mono"
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">Data de Admissão</Label>
+                <Input
+                  type="date"
+                  value={
+                    editColabData.data_admissao ? editColabData.data_admissao.split('T')[0] : ''
+                  }
+                  onChange={(e) =>
+                    setEditColabData({ ...editColabData, data_admissao: e.target.value })
+                  }
+                  className="text-xs mt-1"
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">Data de Nascimento</Label>
+                <Input
+                  type="date"
+                  value={
+                    editColabData.data_nascimento ? editColabData.data_nascimento.split('T')[0] : ''
+                  }
+                  onChange={(e) =>
+                    setEditColabData({ ...editColabData, data_nascimento: e.target.value })
+                  }
+                  className="text-xs mt-1"
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">Celular / WhatsApp</Label>
+                <Input
+                  value={editColabData.celular || ''}
+                  onChange={(e) => setEditColabData({ ...editColabData, celular: e.target.value })}
+                  className="text-xs mt-1"
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">E-mail</Label>
+                <Input
+                  type="email"
+                  value={editColabData.email || ''}
+                  onChange={(e) => setEditColabData({ ...editColabData, email: e.target.value })}
+                  className="text-xs mt-1"
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">Contato de Emergência</Label>
+                <Input
+                  value={editColabData.contato_emergencia || ''}
+                  onChange={(e) =>
+                    setEditColabData({ ...editColabData, contato_emergencia: e.target.value })
+                  }
+                  className="text-xs mt-1"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <Label className="text-xs font-medium">Endereço Completo</Label>
+                <Input
+                  value={editColabData.endereco || ''}
+                  onChange={(e) => setEditColabData({ ...editColabData, endereco: e.target.value })}
+                  className="text-xs mt-1"
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">CEP</Label>
+                <Input
+                  value={editColabData.cep || ''}
+                  onChange={(e) => setEditColabData({ ...editColabData, cep: e.target.value })}
+                  className="text-xs mt-1 font-mono"
+                />
+              </div>
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalEdicaoAberto(false)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                className="bg-amber-600 hover:bg-amber-700 text-white"
+              >
+                Salvar Alterações
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL: NOVO CONTRATO */}
+      <Dialog open={modalContratoAberto} onOpenChange={setModalContratoAberto}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold">Novo Contrato de Trabalho</DialogTitle>
+            <DialogDescription className="text-xs">
+              Registre início, experiência e prorrogações do colaborador.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSalvarContrato} className="space-y-3 py-2">
+            <div>
+              <Label className="text-xs font-medium">Data de Início *</Label>
+              <Input
+                type="date"
+                required
+                value={contratoForm.data_inicio || ''}
+                onChange={(e) => setContratoForm({ ...contratoForm, data_inicio: e.target.value })}
+                className="text-xs mt-1"
+              />
+            </div>
+
+            <div className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                id="check_exp"
+                checked={!!contratoForm.contrato_experiencia}
+                onChange={(e) =>
+                  setContratoForm({ ...contratoForm, contrato_experiencia: e.target.checked })
+                }
+                className="rounded border-slate-300 text-amber-600"
+              />
+              <label htmlFor="check_exp" className="text-xs text-slate-700">
+                Contrato de Experiência
+              </label>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <Label className="text-xs font-medium">1ª Prorrogação</Label>
+                <Input
+                  type="date"
+                  value={contratoForm.primeira_prorrogacao || ''}
+                  onChange={(e) =>
+                    setContratoForm({ ...contratoForm, primeira_prorrogacao: e.target.value })
+                  }
+                  className="text-xs mt-1"
+                />
+              </div>
+              <div>
+                <Label className="text-xs font-medium">2ª Prorrogação</Label>
+                <Input
+                  type="date"
+                  value={contratoForm.segunda_prorrogacao || ''}
+                  onChange={(e) =>
+                    setContratoForm({ ...contratoForm, segunda_prorrogacao: e.target.value })
+                  }
+                  className="text-xs mt-1"
+                />
+              </div>
+            </div>
+
+            <div>
+              <Label className="text-xs font-medium">Situação do Contrato</Label>
+              <Select
+                value={contratoForm.situacao || 'Ativo'}
+                onValueChange={(v) => setContratoForm({ ...contratoForm, situacao: v as any })}
+              >
+                <SelectTrigger className="text-xs mt-1">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Ativo">Ativo</SelectItem>
+                  <SelectItem value="Prorrogado">Prorrogado</SelectItem>
+                  <SelectItem value="Efetivado">Efetivado</SelectItem>
+                  <SelectItem value="Rescindido">Rescindido</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            {contratoForm.situacao === 'Rescindido' && (
+              <div>
+                <Label className="text-xs font-medium">Data de Rescisão</Label>
+                <Input
+                  type="date"
+                  value={contratoForm.data_rescisao || ''}
+                  onChange={(e) =>
+                    setContratoForm({ ...contratoForm, data_rescisao: e.target.value })
+                  }
+                  className="text-xs mt-1"
+                />
+              </div>
+            )}
+
+            <div>
+              <Label className="text-xs font-medium">Observações</Label>
+              <Input
+                placeholder="Detalhes ou cláusulas específicas"
+                value={contratoForm.observacoes || ''}
+                onChange={(e) => setContratoForm({ ...contratoForm, observacoes: e.target.value })}
+                className="text-xs mt-1"
+              />
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalContratoAberto(false)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                className="bg-amber-600 hover:bg-amber-700 text-white"
+              >
+                Salvar Contrato
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL: LANÇAR MOVIMENTO DE FOLGA */}
+      <Dialog open={modalFolgaAberto} onOpenChange={setModalFolgaAberto}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold">Lançar Movimento de Folga</DialogTitle>
+            <DialogDescription className="text-xs">
+              Crédito soma ao saldo; Concessão desconta; Ajuste/Cancelamento atualizam o livro de
+              movimentações.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSalvarFolga} className="space-y-3 py-2">
+            <div>
+              <Label className="text-xs font-medium">Tipo de Movimentação *</Label>
+              <Select
+                value={folgaForm.tipo || 'Crédito de folga'}
+                onValueChange={(v) => setFolgaForm({ ...folgaForm, tipo: v as TipoMovimentoFolga })}
+              >
+                <SelectTrigger className="text-xs mt-1">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Crédito de folga">Crédito de folga (+)</SelectItem>
+                  <SelectItem value="Concessão">Concessão / Usufruída (-)</SelectItem>
+                  <SelectItem value="Ajuste">Ajuste de saldo (±)</SelectItem>
+                  <SelectItem value="Cancelamento">Cancelamento / Estorno (+)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <Label className="text-xs font-medium">Data do Fato *</Label>
+                <Input
+                  type="date"
+                  required
+                  value={folgaForm.data || ''}
+                  onChange={(e) => setFolgaForm({ ...folgaForm, data: e.target.value })}
+                  className="text-xs mt-1"
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">Qtd de Dias *</Label>
+                <Input
+                  type="number"
+                  step="0.5"
+                  required
+                  value={folgaForm.qtd_dias ?? 1}
+                  onChange={(e) =>
+                    setFolgaForm({ ...folgaForm, qtd_dias: parseFloat(e.target.value) || 0 })
+                  }
+                  className="text-xs mt-1 font-mono"
+                />
+              </div>
+            </div>
+
+            <div>
+              <Label className="text-xs font-medium">Motivo</Label>
+              <Input
+                placeholder="Ex: Trabalho em domingo, feriado trabalhado, folga gozada..."
+                value={folgaForm.motivo || ''}
+                onChange={(e) => setFolgaForm({ ...folgaForm, motivo: e.target.value })}
+                className="text-xs mt-1"
+              />
+            </div>
+
+            <div>
+              <Label className="text-xs font-medium">Observações adicionais</Label>
+              <Input
+                placeholder="Detalhes ou justificativa"
+                value={folgaForm.observacao || ''}
+                onChange={(e) => setFolgaForm({ ...folgaForm, observacao: e.target.value })}
+                className="text-xs mt-1"
+              />
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalFolgaAberto(false)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                className="bg-amber-600 hover:bg-amber-700 text-white"
+              >
+                Registrar Movimento
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL: NOVO PERÍODO AQUISITIVO */}
+      <Dialog open={modalFeriasPeriodoAberto} onOpenChange={setModalFeriasPeriodoAberto}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold">
+              Novo Período Aquisitivo de Férias
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              12 meses de aquisição + 12 meses para concessão legal.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSalvarPeriodo} className="space-y-3 py-2">
+            <div>
+              <Label className="text-xs font-medium">Início Aquisitivo *</Label>
+              <Input
+                type="date"
+                required
+                value={periodoForm.inicio_aquisitivo || ''}
+                onChange={(e) => {
+                  const ini = e.target.value
+                  const dIni = new Date(ini)
+                  if (!isNaN(dIni.getTime())) {
+                    // + 12 meses menos 1 dia para fim aquisitivo
+                    const dFim = new Date(dIni)
+                    dFim.setFullYear(dFim.getFullYear() + 1)
+                    dFim.setDate(dFim.getDate() - 1)
+                    // + 12 meses adicionais para limite de concessao
+                    const dLim = new Date(dFim)
+                    dLim.setFullYear(dLim.getFullYear() + 1)
+
+                    setPeriodoForm({
+                      ...periodoForm,
+                      inicio_aquisitivo: ini,
+                      fim_aquisitivo: dFim.toISOString().split('T')[0],
+                      limite_concessao: dLim.toISOString().split('T')[0],
+                    })
+                  } else {
+                    setPeriodoForm({ ...periodoForm, inicio_aquisitivo: ini })
+                  }
+                }}
+                className="text-xs mt-1"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <Label className="text-xs font-medium">Fim Aquisitivo *</Label>
+                <Input
+                  type="date"
+                  required
+                  value={periodoForm.fim_aquisitivo || ''}
+                  onChange={(e) =>
+                    setPeriodoForm({ ...periodoForm, fim_aquisitivo: e.target.value })
+                  }
+                  className="text-xs mt-1"
+                />
+              </div>
+              <div>
+                <Label className="text-xs font-medium">Limite Concessão *</Label>
+                <Input
+                  type="date"
+                  required
+                  value={periodoForm.limite_concessao || ''}
+                  onChange={(e) =>
+                    setPeriodoForm({ ...periodoForm, limite_concessao: e.target.value })
+                  }
+                  className="text-xs mt-1"
+                />
+              </div>
+            </div>
+
+            <div>
+              <Label className="text-xs font-medium">Dias de Direito</Label>
+              <Input
+                type="number"
+                value={periodoForm.dias_direito || 30}
+                onChange={(e) =>
+                  setPeriodoForm({ ...periodoForm, dias_direito: parseInt(e.target.value) || 30 })
+                }
+                className="text-xs mt-1 font-mono"
+              />
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalFeriasPeriodoAberto(false)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                className="bg-amber-600 hover:bg-amber-700 text-white"
+              >
+                Salvar Período
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL: AGENDAR / REGISTRAR EVENTO DE FÉRIAS */}
+      <Dialog open={modalFeriasEventoAberto} onOpenChange={setModalFeriasEventoAberto}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold">Agendar / Registrar Férias</DialogTitle>
+            <DialogDescription className="text-xs">
+              Informe as datas planejadas ou realizadas e eventual abono pecuniário.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSalvarEvento} className="space-y-3 py-2">
+            <div>
+              <Label className="text-xs font-medium">Período Aquisitivo de Referência *</Label>
+              <Select
+                value={eventoForm.periodo_id || ''}
+                onValueChange={(v) => setEventoForm({ ...eventoForm, periodo_id: v })}
+              >
+                <SelectTrigger className="text-xs mt-1">
+                  <SelectValue placeholder="Selecione o período" />
+                </SelectTrigger>
+                <SelectContent>
+                  {feriasPeriodos.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {formatarData(p.inicio_aquisitivo)} até {formatarData(p.fim_aquisitivo)}{' '}
+                      (Limite: {formatarData(p.limite_concessao)})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="bg-slate-50 p-2.5 rounded border border-slate-200 space-y-2">
+              <span className="text-[11px] font-bold text-slate-700 block uppercase">
+                1. Planejado / Agendado
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <Label className="text-[11px]">Início Planejado</Label>
+                  <Input
+                    type="date"
+                    value={eventoForm.inicio_planejado || ''}
+                    onChange={(e) =>
+                      setEventoForm({ ...eventoForm, inicio_planejado: e.target.value })
+                    }
+                    className="text-xs mt-1"
+                  />
+                </div>
+                <div>
+                  <Label className="text-[11px]">Fim Planejado</Label>
+                  <Input
+                    type="date"
+                    value={eventoForm.fim_planejado || ''}
+                    onChange={(e) =>
+                      setEventoForm({ ...eventoForm, fim_planejado: e.target.value })
+                    }
+                    className="text-xs mt-1"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <Label className="text-[11px]">Dias Planejados</Label>
+                  <Input
+                    type="number"
+                    value={eventoForm.dias_planejados || 30}
+                    onChange={(e) =>
+                      setEventoForm({
+                        ...eventoForm,
+                        dias_planejados: parseInt(e.target.value) || 0,
+                      })
+                    }
+                    className="text-xs mt-1 font-mono"
+                  />
+                </div>
+                <div>
+                  <Label className="text-[11px]">Venda / Abono (dias)</Label>
+                  <Input
+                    type="number"
+                    value={eventoForm.venda_abono_dias || 0}
+                    onChange={(e) =>
+                      setEventoForm({
+                        ...eventoForm,
+                        venda_abono_dias: parseInt(e.target.value) || 0,
+                      })
+                    }
+                    className="text-xs mt-1 font-mono"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-slate-50 p-2.5 rounded border border-slate-200 space-y-2">
+              <span className="text-[11px] font-bold text-slate-700 block uppercase">
+                2. Efetivo / Realizado (se já gozado)
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <Label className="text-[11px]">Início Realizado</Label>
+                  <Input
+                    type="date"
+                    value={eventoForm.inicio_realizado || ''}
+                    onChange={(e) =>
+                      setEventoForm({ ...eventoForm, inicio_realizado: e.target.value })
+                    }
+                    className="text-xs mt-1"
+                  />
+                </div>
+                <div>
+                  <Label className="text-[11px]">Fim Realizado</Label>
+                  <Input
+                    type="date"
+                    value={eventoForm.fim_realizado || ''}
+                    onChange={(e) =>
+                      setEventoForm({ ...eventoForm, fim_realizado: e.target.value })
+                    }
+                    className="text-xs mt-1"
+                  />
+                </div>
+              </div>
+              <div>
+                <Label className="text-[11px]">Dias Realizados</Label>
+                <Input
+                  type="number"
+                  value={eventoForm.dias_realizados || 0}
+                  onChange={(e) =>
+                    setEventoForm({ ...eventoForm, dias_realizados: parseInt(e.target.value) || 0 })
+                  }
+                  className="text-xs mt-1 font-mono"
+                />
+              </div>
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalFeriasEventoAberto(false)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                className="bg-amber-600 hover:bg-amber-700 text-white"
+              >
+                Salvar Evento
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL: UPLOAD DE DOCUMENTO */}
+      <Dialog open={modalDocAberto} onOpenChange={setModalDocAberto}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold">Anexar Documento Digital</DialogTitle>
+            <DialogDescription className="text-xs">
+              Envie contratos, laudos, termos ou comprovantes em PDF ou imagem.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleUploadDoc} className="space-y-3 py-2">
+            <div>
+              <Label className="text-xs font-medium">Arquivo *</Label>
+              <Input
+                type="file"
+                required
+                onChange={(e) => setDocFile(e.target.files?.[0] || null)}
+                className="text-xs mt-1"
+              />
+            </div>
+
+            <div>
+              <Label className="text-xs font-medium">Tipo de Documento</Label>
+              <Select
+                value={docTipo || 'Documento Pessoal'}
+                onValueChange={(v) => setDocTipo(v as any)}
+              >
+                <SelectTrigger className="text-xs mt-1">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Documento Pessoal">Documento Pessoal (RG/CPF)</SelectItem>
+                  <SelectItem value="Contrato">Contrato de Trabalho</SelectItem>
+                  <SelectItem value="Exame Admissional/Periódico">Exame Médico (ASO)</SelectItem>
+                  <SelectItem value="Atestado">Atestado Médico</SelectItem>
+                  <SelectItem value="Termo">Termo de Ciência / Entrega</SelectItem>
+                  <SelectItem value="Outro">Outro Documento</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div>
+              <Label className="text-xs font-medium">Descrição</Label>
+              <Input
+                placeholder="Ex: Contrato de experiência assinado"
+                value={docDescricao}
+                onChange={(e) => setDocDescricao(e.target.value)}
+                className="text-xs mt-1"
+              />
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalDocAberto(false)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                className="bg-amber-600 hover:bg-amber-700 text-white"
+              >
+                Enviar Arquivo
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
+export default ColaboradorDetalhe

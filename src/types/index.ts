@@ -57,6 +57,7 @@ export interface UsuarioLoja {
   perfil: PerfilUsuario
   loja_principal?: boolean
   ativo?: boolean
+  modulo_rh?: boolean
   expand?: {
     loja_id?: Loja
   }
@@ -317,4 +318,175 @@ export interface Anexo {
   descricao?: string
   created: string
   updated: string
+}
+
+// ==========================================
+// MÓDULO RH (Recursos Humanos)
+// ==========================================
+
+export type ModuloAcesso = 'RH' | 'Financeiro' | 'Ambos' | 'Administrador'
+
+export interface Cargo {
+  id: string
+  nome: string
+  ativo: boolean
+  created?: string
+  updated?: string
+}
+
+export type SituacaoColaborador = 'Ativo' | 'Inativo'
+
+export interface Colaborador {
+  id: string
+  nome_completo: string
+  situacao: SituacaoColaborador
+  cargo_id?: string
+  loja_atuante_id?: string
+  loja_registro_id?: string
+  data_admissao?: string
+  data_nascimento?: string
+  cpf?: string // TEXTO — sempre preservando formatação e zeros à esquerda
+  rg?: string
+  ctps?: string
+  pis?: string
+  celular?: string
+  email?: string
+  endereco?: string
+  complemento?: string
+  bairro?: string
+  cidade?: string
+  cep?: string
+  estado_civil?:
+    | 'Solteiro(a)'
+    | 'Casado(a)'
+    | 'Divorciado(a)'
+    | 'Viúvo(a)'
+    | 'União Estável'
+    | 'Outro'
+  possui_filhos?: boolean
+  qtd_filhos?: number
+  contato_emergencia?: string
+  nome_mae?: string
+  expand?: {
+    cargo_id?: Cargo
+    loja_atuante_id?: Loja
+    loja_registro_id?: Loja
+  }
+  created?: string
+  updated?: string
+}
+
+export type SituacaoContrato = 'Ativo' | 'Prorrogado' | 'Efetivado' | 'Rescindido'
+
+export interface ContratoTrabalho {
+  id: string
+  colaborador_id: string
+  data_inicio: string
+  primeira_prorrogacao?: string
+  segunda_prorrogacao?: string
+  contrato_experiencia?: boolean
+  situacao: SituacaoContrato
+  data_rescisao?: string
+  observacoes?: string
+  expand?: {
+    colaborador_id?: Colaborador
+  }
+  created?: string
+  updated?: string
+}
+
+export type TipoMovimentoFolga = 'Crédito de folga' | 'Concessão' | 'Ajuste' | 'Cancelamento'
+
+export interface FolgaMovimento {
+  id: string
+  colaborador_id: string
+  data: string
+  tipo: TipoMovimentoFolga
+  qtd_dias: number // Positivo para crédito/ajuste positivo, negativo para concessão ou débito
+  motivo?: string
+  observacao?: string
+  responsavel_id?: string
+  expand?: {
+    colaborador_id?: Colaborador
+    responsavel_id?: {
+      name?: string
+      email?: string
+    }
+  }
+  created?: string
+  updated?: string
+}
+
+export type SituacaoFeriasPeriodo =
+  | 'Dentro do prazo'
+  | 'A vencer'
+  | 'Vencido'
+  | 'Programado'
+  | 'Usufruído'
+
+export interface FeriasPeriodo {
+  id: string
+  colaborador_id: string
+  inicio_aquisitivo: string
+  fim_aquisitivo: string
+  limite_concessao: string
+  situacao: SituacaoFeriasPeriodo
+  dias_direito?: number
+  expand?: {
+    colaborador_id?: Colaborador
+  }
+  created?: string
+  updated?: string
+}
+
+export interface FeriasEvento {
+  id: string
+  periodo_id: string
+  inicio_planejado?: string
+  fim_planejado?: string
+  dias_planejados?: number
+  venda_abono_dias?: number
+  inicio_realizado?: string
+  fim_realizado?: string
+  dias_realizados?: number
+  dias_pendentes?: number
+  previsao_utilizacao?: string
+  observacao?: string
+  expand?: {
+    periodo_id?: FeriasPeriodo & {
+      expand?: {
+        colaborador_id?: Colaborador
+      }
+    }
+  }
+  created?: string
+  updated?: string
+}
+
+export interface DocumentoColaborador {
+  id: string
+  colaborador_id: string
+  arquivo: string
+  descricao?: string
+  tipo?:
+    | 'Documento Pessoal'
+    | 'Contrato'
+    | 'Exame Admissional/Periódico'
+    | 'Atestado'
+    | 'Termo'
+    | 'Outro'
+  expand?: {
+    colaborador_id?: Colaborador
+  }
+  created?: string
+  updated?: string
+}
+
+export interface ParametroRh {
+  id: string
+  chave: string
+  valor: string
+  descricao?: string
+  created?: string
+  updated?: string
 }

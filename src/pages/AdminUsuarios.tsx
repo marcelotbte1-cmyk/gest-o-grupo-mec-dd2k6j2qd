@@ -20,61 +20,73 @@ export const AdminUsuarios: React.FC = () => {
 
   const matrizPerfis: {
     perfil: PerfilUsuario
+    modulo: string
     ver: string
     criar: string
     corrigir: string
     aprovar: string
     conciliar: string
+    dadosPessoaisRh: string
     dashGrupo: string
     config: string
   }[] = [
     {
       perfil: 'Funcionário',
+      modulo: 'Financeiro (Restrito)',
       ver: 'Própria loja',
       criar: 'Sim',
       corrigir: 'Não',
       aprovar: 'Não',
       conciliar: 'Não',
+      dadosPessoaisRh: 'Sem acesso',
       dashGrupo: 'Não',
       config: 'Não',
     },
     {
       perfil: 'Gerente',
+      modulo: 'Financeiro (Restrito)',
       ver: 'Própria loja',
       criar: 'Sim',
       corrigir: 'Controlada (R007)',
       aprovar: 'Não',
       conciliar: 'Não',
+      dadosPessoaisRh: 'Sem acesso',
       dashGrupo: 'Não',
       config: 'Não',
     },
     {
       perfil: 'Auxiliar financeiro',
+      modulo: 'Ambos (RH + Financeiro)',
       ver: 'Todas',
       criar: 'Sim',
       corrigir: 'Controlada (R007)',
       aprovar: 'Não',
       conciliar: 'Não',
+      dadosPessoaisRh: 'Visualização Parcial',
       dashGrupo: 'Não',
       config: 'Não',
     },
     {
       perfil: 'Financeiro',
+      modulo: 'Ambos (RH + Financeiro)',
       ver: 'Todas',
       criar: 'Sim',
       corrigir: 'Sim',
       aprovar: 'Sim',
       conciliar: 'Sim',
+      dadosPessoaisRh: 'Total (Desmascarado)',
       dashGrupo: 'Sim',
       config: 'Não',
     },
     {
       perfil: 'Administrador',
+      modulo: 'Todos (RH + Financeiro + Admin)',
       ver: 'Todas',
       criar: 'Sim',
       corrigir: 'Sim',
       aprovar: 'Sim',
       conciliar: 'Sim',
+      dadosPessoaisRh: 'Total (Master)',
       dashGrupo: 'Sim',
       config: 'Sim',
     },
@@ -106,19 +118,25 @@ export const AdminUsuarios: React.FC = () => {
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
               <tr>
                 <th className="p-3">Perfil</th>
+                <th className="p-3">Módulos</th>
                 <th className="p-3">Visualização</th>
                 <th className="p-3 text-center">Criar</th>
                 <th className="p-3 text-center">Corrigir</th>
                 <th className="p-3 text-center">Aprovar</th>
                 <th className="p-3 text-center">Conciliação</th>
-                <th className="p-3 text-center">Dashboard Grupo</th>
-                <th className="p-3 text-center">Configurar Sistema</th>
+                <th className="p-3 text-center">Dados Sensíveis RH</th>
+                <th className="p-3 text-center">Configurar</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {matrizPerfis.map((p) => (
                 <tr key={p.perfil} className="hover:bg-slate-50">
                   <td className="p-3 font-bold text-slate-900">{p.perfil}</td>
+                  <td className="p-3">
+                    <Badge variant="outline" className="text-[10px] font-normal">
+                      {p.modulo}
+                    </Badge>
+                  </td>
                   <td className="p-3 text-slate-600">{p.ver}</td>
                   <td className="p-3 text-center text-emerald-700 font-semibold">{p.criar}</td>
                   <td className="p-3 text-center font-medium text-slate-700">{p.corrigir}</td>
@@ -143,10 +161,14 @@ export const AdminUsuarios: React.FC = () => {
                   <td className="p-3 text-center">
                     <span
                       className={
-                        p.dashGrupo === 'Sim' ? 'text-emerald-700 font-bold' : 'text-slate-400'
+                        p.dadosPessoaisRh.includes('Total')
+                          ? 'text-emerald-700 font-bold'
+                          : p.dadosPessoaisRh.includes('Parcial')
+                            ? 'text-amber-700 font-medium'
+                            : 'text-red-600'
                       }
                     >
-                      {p.dashGrupo}
+                      {p.dadosPessoaisRh}
                     </span>
                   </td>
                   <td className="p-3 text-center">

@@ -24,6 +24,11 @@ import {
   X,
   ChevronDown,
   Bell,
+  UserCheck,
+  CalendarCheck,
+  Palmtree,
+  CalendarDays,
+  FileSpreadsheet,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -46,6 +51,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     logout,
     canAccessAllStores,
     canConfigure,
+    hasAccessRH,
   } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
@@ -71,6 +77,16 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     { label: 'Importações PDV', path: '/importacoes', icon: UploadCloud },
     { label: 'Recebíveis', path: '/recebiveis', icon: CreditCard },
   ]
+
+  const navRH = hasAccessRH
+    ? [
+        { label: 'Colaboradores', path: '/rh/colaboradores', icon: UserCheck },
+        { label: 'Controle de Folgas', path: '/rh/folgas', icon: CalendarCheck },
+        { label: 'Férias (Períodos)', path: '/rh/ferias', icon: Palmtree },
+        { label: 'Mapa de Férias', path: '/rh/mapa-ferias', icon: CalendarDays },
+        { label: 'Importação de Planilha RH', path: '/rh/importacao', icon: FileSpreadsheet },
+      ]
+    : []
 
   const navDashboards = [
     { label: 'Dashboard da Loja', path: '/dashboard-loja', icon: LayoutDashboard },
@@ -215,6 +231,37 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               })}
             </div>
           </div>
+
+          {navRH.length > 0 && (
+            <div>
+              <div className="px-2 mb-1 text-[11px] font-semibold tracking-wider text-slate-400 uppercase flex items-center justify-between">
+                <span>Recursos Humanos (RH)</span>
+                <span className="text-[9px] bg-amber-500/20 text-amber-300 px-1 py-0.2 rounded font-mono">
+                  Novo
+                </span>
+              </div>
+              <div className="space-y-0.5">
+                {navRH.map((item) => {
+                  const Icon = item.icon
+                  const active = isActive(item.path)
+                  return (
+                    <Link
+                      key={item.path}
+                      to={item.path}
+                      className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                        active
+                          ? 'bg-amber-600/20 text-amber-400 border-l-2 border-amber-500'
+                          : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span>{item.label}</span>
+                    </Link>
+                  )
+                })}
+              </div>
+            </div>
+          )}
 
           <div>
             <div className="px-2 mb-1 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
@@ -396,6 +443,23 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 </Link>
               ))}
             </div>
+            {navRH.length > 0 && (
+              <div className="space-y-1">
+                <p className="text-xs font-semibold uppercase text-slate-400">
+                  Recursos Humanos (RH)
+                </p>
+                {navRH.map((item) => (
+                  <Link
+                    key={item.path}
+                    to={item.path}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="block px-2 py-1.5 text-xs text-slate-300 hover:text-white rounded"
+                  >
+                    {item.label}
+                  </Link>
+                ))}
+              </div>
+            )}
             <div className="space-y-1">
               <p className="text-xs font-semibold uppercase text-slate-400">Dashboards</p>
               {navDashboards.map((item) => (
