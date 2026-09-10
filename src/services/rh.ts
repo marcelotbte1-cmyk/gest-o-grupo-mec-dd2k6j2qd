@@ -9,6 +9,8 @@ import type {
   FolgaMovimento,
   ParametroRh,
   SituacaoFeriasPeriodo,
+  ColaboradorMovimentacao,
+  TipoColaboradorMovimentacao,
 } from '@/types'
 
 // ==========================================
@@ -352,4 +354,119 @@ export async function uploadDocumento(
 
 export async function deleteDocumento(id: string): Promise<boolean> {
   return pb.collection('documentos_colaborador').delete(id)
+}
+
+// ==========================================
+// HISTÓRICO DE MOVIMENTAÇÕES DO COLABORADOR
+// ==========================================
+
+export interface ListMovimentacoesFilter {
+  tipo?: string
+  dataInicio?: string
+  dataFim?: string
+}
+
+export async function listMovimentacoesByColaborador(
+  colaboradorId: string,
+  filtro?: ListMovimentacoesFilter,
+): Promise<ColaboradorMovimentacao[]> {
+  const parts: string[] = [`colaborador_id = '${colaboradorId}'`]
+
+  if (filtro?.tipo && filtro.tipo !== 'all') {
+    parts.push(`tipo = '${filtro.tipo}'`)
+  }
+  if (filtro?.dataInicio) {
+    parts.push(`data_vigencia >= '${filtro.dataInicio}'`)
+  }
+  if (filtro?.dataFim) {
+    parts.push(`data_vigencia <= '${filtro.dataFim}'`)
+  }
+
+  return pb.collection('colaborador_movimentacoes').getFullList<ColaboradorMovimentacao>({
+    filter: parts.join(' && '),
+    sort: '-data_vigencia,-created',
+    expand:
+      'colaborador_id,cnpj_anterior_id,cnpj_novo_id,loja_registro_anterior_id,loja_registro_nova_id,loja_atuante_anterior_id,loja_atuante_nova_id,cargo_anterior_id,cargo_novo_id,documento_id,responsavel_id',
+  })
+}
+
+export async function createColaboradorMovimentacao(
+  data: Partial<ColaboradorMovimentacao>,
+  sincronizarCadastro = true,
+): Promise<ColaboradorMovimentacao> {
+  // 1. Criar a movimentação no histórico
+  const movimentacao = await pb
+    .collection('colaborador_movimentacoes')
+    .create<ColaboradorMovimentacao>(data)
+
+  // 2. Se solicitado, sincronizar os dados ATUAIS do cadastro-mestre colaboradores
+  if (sincronizarCadastro && data.colaborador_id) {
+    const colaboradorId = data.colaborador_id
+    const updates: Partial<Colaborador> = {}
+
+    switch (data.tipo) {
+      case 'Alteração de cargo/função':
+      case 'Promoção':
+        if (data.cargo_novo_id) {
+          updates.cargo_id = data.cargo_novo_id
+        }
+        break
+
+      case 'Transferência de Loja Atuante':
+        if (data.loja_atuante_nova_id) {
+          updates.loja_atuante_id = data.loja_atuante_nova_id
+        }
+        break
+
+      case 'Transferência de Loja de Registro':
+        if (data.loja_registro_nova_id) {
+          updates.loja_registro_id = data.loja_registro_nova_id
+        }
+        break
+
+      case 'Transferência entre CNPJs':
+        // Se houver loja de registro vinculada à nova empresa ou loja de registro nova
+        if (data.loja_registro_nova_id) {
+          updates.loja_registro_id = data.loja_registro_nova_id
+        }
+        break
+
+      case 'Admissão':
+      case 'Recontratação':
+        updates.situacao = 'Ativo'
+        if (data.cargo_novo_id) updates.cargo_id = data.cargo_novo_id
+        if (data.loja_atuante_nova_id) updates.loja_atuante_id = data.loja_atuante_nova_id
+        if (data.loja_registro_nova_id) updates.loja_registro_id = data.loja_registro_nova_id
+        if (data.data_vigencia && data.tipo === 'Admissão') {
+          updates.data_admissao = data.data_vigencia
+        }
+        break
+
+      case 'Rescisão':
+        updates.situacao = 'Inativo'
+        break
+
+      case 'Afastamento':
+        // Pode marcar inativo temporariamente se desejado, mantendo a integridade
+        break
+
+      case 'Retorno de afastamento':
+        updates.situacao = 'Ativo'
+        break
+
+      default:
+        // Outros tipos podem não alterar diretamente os campos cadastrais existentes
+        break
+    }
+
+    if (Object.keys(updates).length > 0) {
+      await updateColaborador(colaboradorId, updates)
+    }
+  }
+
+  return movimentacao
+}
+
+export async function deleteColaboradorMovimentacao(id: string): Promise<boolean> {
+  return pb.collection('colaborador_movimentacoes').delete(id)
 }

@@ -490,3 +490,61 @@ export interface ParametroRh {
   created?: string
   updated?: string
 }
+
+export type TipoColaboradorMovimentacao =
+  | 'Admissão'
+  | 'Alteração de cargo/função'
+  | 'Promoção'
+  | 'Transferência de Loja Atuante'
+  | 'Transferência de Loja de Registro'
+  | 'Transferência entre CNPJs'
+  | 'Alteração salarial'
+  | 'Alteração de jornada/carga horária'
+  | 'Afastamento'
+  | 'Retorno de afastamento'
+  | 'Rescisão'
+  | 'Recontratação'
+  | 'Alteração contratual'
+  | 'Outro'
+
+export interface ColaboradorMovimentacao {
+  id: string
+  colaborador_id: string
+  tipo: TipoColaboradorMovimentacao
+  data_vigencia: string
+  cnpj_anterior_id?: string
+  cnpj_novo_id?: string
+  loja_registro_anterior_id?: string
+  loja_registro_nova_id?: string
+  loja_atuante_anterior_id?: string
+  loja_atuante_nova_id?: string
+  cargo_anterior_id?: string
+  cargo_novo_id?: string
+  salario_anterior?: number
+  salario_novo?: number
+  jornada_anterior?: string
+  jornada_nova?: string
+  motivo?: string
+  observacoes?: string
+  documento_id?: string
+  responsavel_id?: string
+  created?: string
+  updated?: string
+  expand?: {
+    colaborador_id?: Colaborador
+    cnpj_anterior_id?: Empresa
+    cnpj_novo_id?: Empresa
+    loja_registro_anterior_id?: Loja
+    loja_registro_nova_id?: Loja
+    loja_atuante_anterior_id?: Loja
+    loja_atuante_nova_id?: Loja
+    cargo_anterior_id?: Cargo
+    cargo_novo_id?: Cargo
+    documento_id?: DocumentoColaborador
+    responsavel_id?: {
+      id?: string
+      name?: string
+      email?: string
+    }
+  }
+}

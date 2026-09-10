@@ -3,6 +3,7 @@ import { useParams, Link, useNavigate } from 'react-router-dom'
 import {
   User,
   FileText,
+  History,
   CalendarCheck,
   Palmtree,
   FileSpreadsheet,
@@ -20,6 +21,10 @@ import {
   Clock,
   UploadCloud,
   File,
+  DollarSign,
+  TrendingUp,
+  MapPin,
+  Filter,
 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -54,14 +59,16 @@ import type {
   DocumentoColaborador,
   Cargo,
   Loja,
+  Empresa,
   TipoMovimentoFolga,
+  ColaboradorMovimentacao,
+  TipoColaboradorMovimentacao,
 } from '@/types'
 import {
   getColaboradorById,
   updateColaborador,
   listContratosByColaborador,
   createContrato,
-  updateContrato,
   deleteContrato,
   listFolgasByColaborador,
   createFolgaMovimento,
@@ -69,7 +76,6 @@ import {
   calcularSaldoFolgas,
   listFeriasPeriodosByColaborador,
   createFeriasPeriodo,
-  updateFeriasPeriodo,
   listFeriasEventos,
   createFeriasEvento,
   deleteFeriasEvento,
@@ -78,6 +84,9 @@ import {
   uploadDocumento,
   deleteDocumento,
   listCargos,
+  listMovimentacoesByColaborador,
+  createColaboradorMovimentacao,
+  deleteColaboradorMovimentacao,
 } from '@/services/rh'
 
 export const ColaboradorDetalhe: React.FC = () => {
@@ -90,18 +99,26 @@ export const ColaboradorDetalhe: React.FC = () => {
   const [loading, setLoading] = useState(true)
   const [cargos, setCargos] = useState<Cargo[]>([])
   const [lojas, setLojas] = useState<Loja[]>([])
+  const [empresas, setEmpresas] = useState<Empresa[]>([])
   const [exibirSensivel, setExibirSensivel] = useState(false)
 
   // Sub-entidades
   const [contratos, setContratos] = useState<ContratoTrabalho[]>([])
+  const [movimentacoes, setMovimentacoes] = useState<ColaboradorMovimentacao[]>([])
   const [folgas, setFolgas] = useState<FolgaMovimento[]>([])
   const [feriasPeriodos, setFeriasPeriodos] = useState<FeriasPeriodo[]>([])
   const [feriasEventos, setFeriasEventos] = useState<FeriasEvento[]>([])
   const [documentos, setDocumentos] = useState<DocumentoColaborador[]>([])
 
+  // Filtros de Movimentação
+  const [filtroTipoMov, setFiltroTipoMov] = useState<string>('all')
+  const [filtroDataInicioMov, setFiltroDataInicioMov] = useState<string>('')
+  const [filtroDataFimMov, setFiltroDataFimMov] = useState<string>('')
+
   // Modais
   const [modalEdicaoAberto, setModalEdicaoAberto] = useState(false)
   const [modalContratoAberto, setModalContratoAberto] = useState(false)
+  const [modalMovimentacaoAberto, setModalMovimentacaoAberto] = useState(false)
   const [modalFolgaAberto, setModalFolgaAberto] = useState(false)
   const [modalFeriasPeriodoAberto, setModalFeriasPeriodoAberto] = useState(false)
   const [modalFeriasEventoAberto, setModalFeriasEventoAberto] = useState(false)
@@ -112,6 +129,10 @@ export const ColaboradorDetalhe: React.FC = () => {
   const [contratoForm, setContratoForm] = useState<Partial<ContratoTrabalho>>({
     situacao: 'Ativo',
     contrato_experiencia: true,
+  })
+  const [movimentacaoForm, setMovimentacaoForm] = useState<Partial<ColaboradorMovimentacao>>({
+    tipo: 'Transferência de Loja Atuante',
+    data_vigencia: new Date().toISOString().split('T')[0],
   })
   const [folgaForm, setFolgaForm] = useState<Partial<FolgaMovimento>>({
     tipo: 'Crédito de folga',
@@ -134,21 +155,30 @@ export const ColaboradorDetalhe: React.FC = () => {
     if (!id) return
     try {
       setLoading(true)
-      const [colab, cList, lList, contrList, fList, pList, evList, dList] = await Promise.all([
-        getColaboradorById(id),
-        listCargos(),
-        pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
-        listContratosByColaborador(id),
-        listFolgasByColaborador(id),
-        listFeriasPeriodosByColaborador(id),
-        listFeriasEventos(),
-        listDocumentosByColaborador(id),
-      ])
+      const [colab, cList, lList, empList, contrList, movList, fList, pList, evList, dList] =
+        await Promise.all([
+          getColaboradorById(id),
+          listCargos(),
+          pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
+          pb.collection('empresas').getFullList<Empresa>({ sort: 'nome_fantasia' }),
+          listContratosByColaborador(id),
+          listMovimentacoesByColaborador(id, {
+            tipo: filtroTipoMov,
+            dataInicio: filtroDataInicioMov,
+            dataFim: filtroDataFimMov,
+          }),
+          listFolgasByColaborador(id),
+          listFeriasPeriodosByColaborador(id),
+          listFeriasEventos(),
+          listDocumentosByColaborador(id),
+        ])
       setColaborador(colab)
       setEditColabData(colab)
       setCargos(cList)
       setLojas(lList)
+      setEmpresas(empList)
       setContratos(contrList)
+      setMovimentacoes(movList)
       setFolgas(fList)
       setFeriasPeriodos(pList)
       // filtrar eventos apenas dos períodos desse colaborador
@@ -169,7 +199,7 @@ export const ColaboradorDetalhe: React.FC = () => {
 
   useEffect(() => {
     carregarTudo()
-  }, [id])
+  }, [id, filtroTipoMov, filtroDataInicioMov, filtroDataFimMov])
 
   // Cálculos de Folga
   const saldoFolgas = calcularSaldoFolgas(folgas)
@@ -189,6 +219,95 @@ export const ColaboradorDetalhe: React.FC = () => {
         description: err?.message || 'Falha ao salvar.',
         variant: 'destructive',
       })
+    }
+  }
+
+  // Abrir Modal de Nova Movimentação pré-preenchendo valores "anteriores"
+  const handleAbrirNovaMovimentacao = (tipoInicial?: TipoColaboradorMovimentacao) => {
+    const t = tipoInicial || 'Transferência de Loja Atuante'
+    // Descobrir CNPJ atual a partir da loja de registro ou atuante
+    const lojaReg = lojas.find((l) => l.id === colaborador?.loja_registro_id)
+    const lojaAtu = lojas.find((l) => l.id === colaborador?.loja_atuante_id)
+    const cnpjAtualId = lojaReg?.empresa_id || lojaAtu?.empresa_id
+
+    setMovimentacaoForm({
+      tipo: t,
+      data_vigencia: new Date().toISOString().split('T')[0],
+      colaborador_id: id,
+      cargo_anterior_id: colaborador?.cargo_id,
+      loja_atuante_anterior_id: colaborador?.loja_atuante_id,
+      loja_registro_anterior_id: colaborador?.loja_registro_id,
+      cnpj_anterior_id: cnpjAtualId,
+    })
+    setModalMovimentacaoAberto(true)
+  }
+
+  // Trocar tipo na criação de movimentação mantendo os anteriores atualizados
+  const handleMudarTipoMovimentacao = (tipo: TipoColaboradorMovimentacao) => {
+    const lojaReg = lojas.find((l) => l.id === colaborador?.loja_registro_id)
+    const lojaAtu = lojas.find((l) => l.id === colaborador?.loja_atuante_id)
+    const cnpjAtualId = lojaReg?.empresa_id || lojaAtu?.empresa_id
+
+    setMovimentacaoForm((prev) => ({
+      ...prev,
+      tipo,
+      cargo_anterior_id: colaborador?.cargo_id,
+      loja_atuante_anterior_id: colaborador?.loja_atuante_id,
+      loja_registro_anterior_id: colaborador?.loja_registro_id,
+      cnpj_anterior_id: cnpjAtualId,
+    }))
+  }
+
+  // Salvar Movimentação com Sincronização
+  const handleSalvarMovimentacao = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!id || !movimentacaoForm.tipo || !movimentacaoForm.data_vigencia) {
+      toast({
+        title: 'Preencha os campos obrigatórios',
+        description: 'Tipo e data de vigência são obrigatórios.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    try {
+      await createColaboradorMovimentacao(
+        {
+          ...movimentacaoForm,
+          colaborador_id: id,
+          responsavel_id: user?.id,
+        },
+        true, // sincronizar cadastro-mestre
+      )
+
+      toast({
+        title: 'Movimentação registrada com sucesso!',
+        description: 'O histórico foi salvo e os dados atuais do colaborador foram atualizados.',
+      })
+      setModalMovimentacaoAberto(false)
+      carregarTudo()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao registrar movimentação',
+        description: err?.message || 'Falha ao salvar no banco.',
+        variant: 'destructive',
+      })
+    }
+  }
+
+  const handleExcluirMovimentacao = async (movId: string) => {
+    if (
+      !window.confirm(
+        'Atenção: Deseja realmente remover este registro histórico de movimentação? Isso não reverte automaticamente os dados atuais do cadastro-mestre.',
+      )
+    )
+      return
+    try {
+      await deleteColaboradorMovimentacao(movId)
+      toast({ title: 'Movimentação removida do histórico' })
+      setMovimentacoes(movimentacoes.filter((m) => m.id !== movId))
+    } catch (err: any) {
+      toast({ title: 'Erro ao excluir', description: err?.message, variant: 'destructive' })
     }
   }
 
@@ -478,7 +597,7 @@ export const ColaboradorDetalhe: React.FC = () => {
 
       {/* Tabs Principais do Módulo RH */}
       <Tabs defaultValue="dados" className="space-y-4">
-        <TabsList className="bg-slate-100 p-1 border border-slate-200">
+        <TabsList className="bg-slate-100 p-1 border border-slate-200 flex flex-wrap">
           <TabsTrigger value="dados" className="text-xs flex items-center gap-1.5">
             <User className="w-3.5 h-3.5" />
             Dados Pessoais
@@ -486,6 +605,10 @@ export const ColaboradorDetalhe: React.FC = () => {
           <TabsTrigger value="contratos" className="text-xs flex items-center gap-1.5">
             <FileText className="w-3.5 h-3.5" />
             Contratos ({contratos.length})
+          </TabsTrigger>
+          <TabsTrigger value="historico" className="text-xs flex items-center gap-1.5">
+            <History className="w-3.5 h-3.5 text-amber-600" />
+            Histórico ({movimentacoes.length})
           </TabsTrigger>
           <TabsTrigger value="folgas" className="text-xs flex items-center gap-1.5">
             <CalendarCheck className="w-3.5 h-3.5" />
@@ -765,7 +888,362 @@ export const ColaboradorDetalhe: React.FC = () => {
           </Card>
         </TabsContent>
 
-        {/* ABA 3: FOLGAS E MOVIMENTAÇÕES COM SALDO */}
+        {/* ABA 3: HISTÓRICO DE MOVIMENTAÇÕES (LINHA DO TEMPO) */}
+        <TabsContent value="historico" className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                <History className="w-4 h-4 text-amber-600" />
+                Histórico Funcional de Movimentações
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                Linha do tempo cronológica com a trajetória do colaborador (transferências, cargos,
+                salários e afastamentos)
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                onClick={() => handleAbrirNovaMovimentacao('Transferência de Loja Atuante')}
+                className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8"
+              >
+                <Plus className="w-3.5 h-3.5 mr-1" /> Nova Movimentação
+              </Button>
+            </div>
+          </div>
+
+          {/* Filtros da Linha do Tempo */}
+          <Card className="border-slate-200 shadow-sm bg-slate-50/70 p-3">
+            <div className="flex flex-col sm:flex-row items-center gap-3 text-xs">
+              <div className="flex items-center gap-1.5 text-slate-600 font-medium">
+                <Filter className="w-3.5 h-3.5 text-slate-500" />
+                <span>Filtros:</span>
+              </div>
+              <div className="flex items-center gap-2 flex-1 w-full sm:w-auto">
+                <Select value={filtroTipoMov} onValueChange={(v) => setFiltroTipoMov(v)}>
+                  <SelectTrigger className="text-xs h-8 bg-white w-full sm:w-56">
+                    <SelectValue placeholder="Todos os tipos" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Todos os tipos de movimentação</SelectItem>
+                    <SelectItem value="Admissão">Admissão</SelectItem>
+                    <SelectItem value="Alteração de cargo/função">
+                      Alteração de cargo/função
+                    </SelectItem>
+                    <SelectItem value="Promoção">Promoção</SelectItem>
+                    <SelectItem value="Transferência de Loja Atuante">
+                      Transferência de Loja Atuante
+                    </SelectItem>
+                    <SelectItem value="Transferência de Loja de Registro">
+                      Transferência de Loja de Registro
+                    </SelectItem>
+                    <SelectItem value="Transferência entre CNPJs">
+                      Transferência entre CNPJs
+                    </SelectItem>
+                    <SelectItem value="Alteração salarial">Alteração salarial</SelectItem>
+                    <SelectItem value="Alteração de jornada/carga horária">
+                      Alteração de jornada/carga horária
+                    </SelectItem>
+                    <SelectItem value="Afastamento">Afastamento</SelectItem>
+                    <SelectItem value="Retorno de afastamento">Retorno de afastamento</SelectItem>
+                    <SelectItem value="Rescisão">Rescisão</SelectItem>
+                    <SelectItem value="Recontratação">Recontratação</SelectItem>
+                    <SelectItem value="Alteração contratual">Alteração contratual</SelectItem>
+                    <SelectItem value="Outro">Outro</SelectItem>
+                  </SelectContent>
+                </Select>
+
+                <div className="flex items-center gap-1 text-[11px] text-slate-500">
+                  <span>De:</span>
+                  <Input
+                    type="date"
+                    value={filtroDataInicioMov}
+                    onChange={(e) => setFiltroDataInicioMov(e.target.value)}
+                    className="h-8 text-xs bg-white w-32"
+                  />
+                  <span>Até:</span>
+                  <Input
+                    type="date"
+                    value={filtroDataFimMov}
+                    onChange={(e) => setFiltroDataFimMov(e.target.value)}
+                    className="h-8 text-xs bg-white w-32"
+                  />
+                </div>
+              </div>
+
+              {(filtroTipoMov !== 'all' || filtroDataInicioMov || filtroDataFimMov) && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setFiltroTipoMov('all')
+                    setFiltroDataInicioMov('')
+                    setFiltroDataFimMov('')
+                  }}
+                  className="h-8 text-xs text-slate-500 hover:text-slate-900"
+                >
+                  Limpar filtros
+                </Button>
+              )}
+            </div>
+          </Card>
+
+          {/* Timeline de Movimentações */}
+          <div className="space-y-4">
+            {movimentacoes.length === 0 ? (
+              <Card className="border-slate-200 shadow-sm p-8 text-center text-slate-500 text-xs">
+                <History className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                <p>Nenhuma movimentação registrada no histórico deste colaborador.</p>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Clique em "Nova Movimentação" para registrar transferências, alterações de cargo,
+                  salários ou aditivos.
+                </p>
+              </Card>
+            ) : (
+              <div className="relative pl-6 before:content-[''] before:absolute before:left-2.5 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-200 space-y-4">
+                {movimentacoes.map((mov) => {
+                  const getBadgeColor = (tipo: string) => {
+                    switch (tipo) {
+                      case 'Admissão':
+                      case 'Recontratação':
+                        return 'bg-emerald-600 text-white'
+                      case 'Promoção':
+                        return 'bg-purple-600 text-white'
+                      case 'Alteração salarial':
+                        return 'bg-amber-600 text-white'
+                      case 'Transferência de Loja Atuante':
+                      case 'Transferência de Loja de Registro':
+                      case 'Transferência entre CNPJs':
+                        return 'bg-blue-600 text-white'
+                      case 'Afastamento':
+                        return 'bg-amber-500 text-white'
+                      case 'Retorno de afastamento':
+                        return 'bg-teal-600 text-white'
+                      case 'Rescisão':
+                        return 'bg-red-600 text-white'
+                      default:
+                        return 'bg-slate-600 text-white'
+                    }
+                  }
+
+                  const formatarMoeda = (val?: number) => {
+                    if (val === undefined || val === null) return '-'
+                    return new Intl.NumberFormat('pt-BR', {
+                      style: 'currency',
+                      currency: 'BRL',
+                    }).format(val)
+                  }
+
+                  return (
+                    <div key={mov.id} className="relative group">
+                      {/* Marcador na linha do tempo */}
+                      <div className="absolute -left-6 top-3 w-4 h-4 rounded-full border-2 border-white bg-amber-600 shadow-sm flex items-center justify-center">
+                        <div className="w-1.5 h-1.5 bg-white rounded-full" />
+                      </div>
+
+                      <Card className="border-slate-200 shadow-sm hover:border-slate-300 transition-colors">
+                        <CardHeader className="p-3.5 pb-2 border-b border-slate-100 flex flex-row items-center justify-between space-y-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <Badge className={`${getBadgeColor(mov.tipo)} text-[10px]`}>
+                              {mov.tipo}
+                            </Badge>
+                            <span className="text-xs font-semibold text-slate-800">
+                              Vigência: {formatarData(mov.data_vigencia)}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] text-slate-400 hidden sm:inline">
+                              Registrado por:{' '}
+                              {mov.expand?.responsavel_id?.name ||
+                                mov.expand?.responsavel_id?.email ||
+                                'Sistema'}
+                            </span>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => handleExcluirMovimentacao(mov.id)}
+                              className="h-6 w-6 text-slate-400 hover:text-red-600"
+                              title="Remover movimentação"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </Button>
+                          </div>
+                        </CardHeader>
+                        <CardContent className="p-3.5 space-y-3 text-xs">
+                          {/* Detalhes específicos com base no que foi alterado */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                            {/* Transferência de Loja Atuante */}
+                            {(mov.loja_atuante_anterior_id || mov.loja_atuante_nova_id) && (
+                              <div className="p-2.5 bg-slate-50 rounded border border-slate-100">
+                                <span className="text-[10px] text-slate-400 block uppercase font-medium">
+                                  Loja Atuante
+                                </span>
+                                <div className="mt-1 flex items-center gap-1.5 text-slate-800">
+                                  <span className="line-through text-slate-500 font-medium">
+                                    {mov.expand?.loja_atuante_anterior_id
+                                      ? `${mov.expand.loja_atuante_anterior_id.codigo} - ${mov.expand.loja_atuante_anterior_id.nome}`
+                                      : 'Não informada'}
+                                  </span>
+                                  <span className="text-amber-600 font-bold">→</span>
+                                  <span className="font-semibold text-emerald-700">
+                                    {mov.expand?.loja_atuante_nova_id
+                                      ? `${mov.expand.loja_atuante_nova_id.codigo} - ${mov.expand.loja_atuante_nova_id.nome}`
+                                      : '-'}
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Transferência de Loja Registro */}
+                            {(mov.loja_registro_anterior_id || mov.loja_registro_nova_id) && (
+                              <div className="p-2.5 bg-slate-50 rounded border border-slate-100">
+                                <span className="text-[10px] text-slate-400 block uppercase font-medium">
+                                  Loja de Registro (CTPS)
+                                </span>
+                                <div className="mt-1 flex items-center gap-1.5 text-slate-800">
+                                  <span className="line-through text-slate-500 font-medium">
+                                    {mov.expand?.loja_registro_anterior_id
+                                      ? `${mov.expand.loja_registro_anterior_id.codigo} - ${mov.expand.loja_registro_anterior_id.nome}`
+                                      : 'Não informada'}
+                                  </span>
+                                  <span className="text-amber-600 font-bold">→</span>
+                                  <span className="font-semibold text-emerald-700">
+                                    {mov.expand?.loja_registro_nova_id
+                                      ? `${mov.expand.loja_registro_nova_id.codigo} - ${mov.expand.loja_registro_nova_id.nome}`
+                                      : '-'}
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Transferência entre CNPJs */}
+                            {(mov.cnpj_anterior_id || mov.cnpj_novo_id) && (
+                              <div className="p-2.5 bg-slate-50 rounded border border-slate-100">
+                                <span className="text-[10px] text-slate-400 block uppercase font-medium">
+                                  Empresa / CNPJ
+                                </span>
+                                <div className="mt-1 flex items-center gap-1.5 text-slate-800">
+                                  <span className="line-through text-slate-500 font-medium truncate">
+                                    {mov.expand?.cnpj_anterior_id
+                                      ? `${mov.expand.cnpj_anterior_id.nome_fantasia} (${mov.expand.cnpj_anterior_id.cnpj})`
+                                      : 'Não informado'}
+                                  </span>
+                                  <span className="text-amber-600 font-bold">→</span>
+                                  <span className="font-semibold text-emerald-700 truncate">
+                                    {mov.expand?.cnpj_novo_id
+                                      ? `${mov.expand.cnpj_novo_id.nome_fantasia} (${mov.expand.cnpj_novo_id.cnpj})`
+                                      : '-'}
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Cargo / Promoção */}
+                            {(mov.cargo_anterior_id || mov.cargo_novo_id) && (
+                              <div className="p-2.5 bg-slate-50 rounded border border-slate-100">
+                                <span className="text-[10px] text-slate-400 block uppercase font-medium">
+                                  Cargo / Função
+                                </span>
+                                <div className="mt-1 flex items-center gap-1.5 text-slate-800">
+                                  <span className="line-through text-slate-500 font-medium">
+                                    {mov.expand?.cargo_anterior_id?.nome || 'Sem cargo anterior'}
+                                  </span>
+                                  <span className="text-amber-600 font-bold">→</span>
+                                  <span className="font-semibold text-purple-700">
+                                    {mov.expand?.cargo_novo_id?.nome || '-'}
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Salário */}
+                            {(mov.salario_anterior !== undefined ||
+                              mov.salario_novo !== undefined) && (
+                              <div className="p-2.5 bg-slate-50 rounded border border-slate-100">
+                                <span className="text-[10px] text-slate-400 block uppercase font-medium">
+                                  Salário
+                                </span>
+                                <div className="mt-1 flex items-center gap-1.5 font-mono">
+                                  <span className="line-through text-slate-500">
+                                    {canViewSensibleRHData && exibirSensivel
+                                      ? formatarMoeda(mov.salario_anterior)
+                                      : 'R$ ••••,••'}
+                                  </span>
+                                  <span className="text-amber-600 font-bold">→</span>
+                                  <span className="font-semibold text-emerald-700">
+                                    {canViewSensibleRHData && exibirSensivel
+                                      ? formatarMoeda(mov.salario_novo)
+                                      : 'R$ ••••,••'}
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Jornada */}
+                            {(mov.jornada_anterior || mov.jornada_nova) && (
+                              <div className="p-2.5 bg-slate-50 rounded border border-slate-100">
+                                <span className="text-[10px] text-slate-400 block uppercase font-medium">
+                                  Jornada / Escala
+                                </span>
+                                <div className="mt-1 flex items-center gap-1.5 text-slate-800">
+                                  <span className="line-through text-slate-500">
+                                    {mov.jornada_anterior || 'Anterior'}
+                                  </span>
+                                  <span className="text-amber-600 font-bold">→</span>
+                                  <span className="font-semibold text-blue-700">
+                                    {mov.jornada_nova || '-'}
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Motivo e Observações */}
+                          {(mov.motivo || mov.observacoes) && (
+                            <div className="border-t border-slate-100 pt-2 space-y-1 text-slate-700">
+                              {mov.motivo && (
+                                <p>
+                                  <strong className="text-slate-900">Motivo:</strong> {mov.motivo}
+                                </p>
+                              )}
+                              {mov.observacoes && (
+                                <p className="text-slate-600 text-[11px]">
+                                  <strong className="text-slate-900">Observações:</strong>{' '}
+                                  {mov.observacoes}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Anexo de Documento Vinculado */}
+                          {mov.documento_id && mov.expand?.documento_id && (
+                            <div className="pt-1 flex items-center gap-2">
+                              <span className="text-[11px] text-slate-500">Documento / Anexo:</span>
+                              <a
+                                href={pb.files.getURL(
+                                  mov.expand.documento_id,
+                                  mov.expand.documento_id.arquivo,
+                                )}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 text-xs text-amber-700 hover:underline font-medium bg-amber-50 px-2 py-0.5 rounded border border-amber-200"
+                              >
+                                <File className="w-3 h-3" />
+                                {mov.expand.documento_id.descricao || 'Ver Documento Anexado'}
+                              </a>
+                            </div>
+                          )}
+                        </CardContent>
+                      </Card>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        </TabsContent>
+
+        {/* ABA 4: FOLGAS E MOVIMENTAÇÕES COM SALDO */}
         <TabsContent value="folgas" className="space-y-4">
           {/* Card Resumo do Livro de Folgas */}
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
@@ -1423,6 +1901,522 @@ export const ColaboradorDetalhe: React.FC = () => {
                 className="bg-amber-600 hover:bg-amber-700 text-white"
               >
                 Salvar Alterações
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL: NOVA MOVIMENTAÇÃO */}
+      <Dialog open={modalMovimentacaoAberto} onOpenChange={setModalMovimentacaoAberto}>
+        <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold flex items-center gap-1.5">
+              <History className="w-4 h-4 text-amber-600" />
+              Registrar Movimentação do Colaborador
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Selecione o tipo de movimentação. Os dados atuais do cadastro-mestre serão atualizados
+              automaticamente mantendo os dados anteriores gravados no histórico.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSalvarMovimentacao} className="space-y-3.5 py-2">
+            {/* Tipo e Data de Vigência */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <Label className="text-xs font-medium">Tipo de Movimentação *</Label>
+                <Select
+                  value={movimentacaoForm.tipo || 'Transferência de Loja Atuante'}
+                  onValueChange={(v) =>
+                    handleMudarTipoMovimentacao(v as TipoColaboradorMovimentacao)
+                  }
+                >
+                  <SelectTrigger className="text-xs mt-1">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Admissão">Admissão</SelectItem>
+                    <SelectItem value="Alteração de cargo/função">
+                      Alteração de cargo/função
+                    </SelectItem>
+                    <SelectItem value="Promoção">Promoção</SelectItem>
+                    <SelectItem value="Transferência de Loja Atuante">
+                      Transferência de Loja Atuante
+                    </SelectItem>
+                    <SelectItem value="Transferência de Loja de Registro">
+                      Transferência de Loja de Registro
+                    </SelectItem>
+                    <SelectItem value="Transferência entre CNPJs">
+                      Transferência entre CNPJs
+                    </SelectItem>
+                    <SelectItem value="Alteração salarial">Alteração salarial</SelectItem>
+                    <SelectItem value="Alteração de jornada/carga horária">
+                      Alteração de jornada/carga horária
+                    </SelectItem>
+                    <SelectItem value="Afastamento">Afastamento</SelectItem>
+                    <SelectItem value="Retorno de afastamento">Retorno de afastamento</SelectItem>
+                    <SelectItem value="Rescisão">Rescisão</SelectItem>
+                    <SelectItem value="Recontratação">Recontratação</SelectItem>
+                    <SelectItem value="Alteração contratual">Alteração contratual</SelectItem>
+                    <SelectItem value="Outro">Outro</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">Data de Vigência *</Label>
+                <Input
+                  type="date"
+                  required
+                  value={movimentacaoForm.data_vigencia || ''}
+                  onChange={(e) =>
+                    setMovimentacaoForm({ ...movimentacaoForm, data_vigencia: e.target.value })
+                  }
+                  className="text-xs mt-1"
+                />
+              </div>
+            </div>
+
+            {/* SEÇÃO DINÂMICA: Conforme o tipo selecionado */}
+            <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-3">
+              {/* CASO 1: Transferência de Loja Atuante */}
+              {movimentacaoForm.tipo === 'Transferência de Loja Atuante' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <Label className="text-xs font-medium text-slate-500">
+                      Loja Atuante Anterior
+                    </Label>
+                    <Select
+                      value={movimentacaoForm.loja_atuante_anterior_id || ''}
+                      onValueChange={(v) =>
+                        setMovimentacaoForm({ ...movimentacaoForm, loja_atuante_anterior_id: v })
+                      }
+                    >
+                      <SelectTrigger className="text-xs mt-1 bg-slate-100">
+                        <SelectValue placeholder="Selecione" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {lojas.map((l) => (
+                          <SelectItem key={l.id} value={l.id}>
+                            {l.codigo} - {l.nome}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label className="text-xs font-medium text-emerald-700">
+                      Nova Loja Atuante *
+                    </Label>
+                    <Select
+                      value={movimentacaoForm.loja_atuante_nova_id || ''}
+                      onValueChange={(v) =>
+                        setMovimentacaoForm({ ...movimentacaoForm, loja_atuante_nova_id: v })
+                      }
+                    >
+                      <SelectTrigger className="text-xs mt-1 border-emerald-300">
+                        <SelectValue placeholder="Selecione a nova loja" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {lojas.map((l) => (
+                          <SelectItem key={l.id} value={l.id}>
+                            {l.codigo} - {l.nome}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              )}
+
+              {/* CASO 2: Transferência de Loja de Registro */}
+              {movimentacaoForm.tipo === 'Transferência de Loja de Registro' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <Label className="text-xs font-medium text-slate-500">
+                      Loja de Registro Anterior
+                    </Label>
+                    <Select
+                      value={movimentacaoForm.loja_registro_anterior_id || ''}
+                      onValueChange={(v) =>
+                        setMovimentacaoForm({ ...movimentacaoForm, loja_registro_anterior_id: v })
+                      }
+                    >
+                      <SelectTrigger className="text-xs mt-1 bg-slate-100">
+                        <SelectValue placeholder="Selecione" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {lojas.map((l) => (
+                          <SelectItem key={l.id} value={l.id}>
+                            {l.codigo} - {l.nome}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label className="text-xs font-medium text-emerald-700">
+                      Nova Loja de Registro (CTPS) *
+                    </Label>
+                    <Select
+                      value={movimentacaoForm.loja_registro_nova_id || ''}
+                      onValueChange={(v) =>
+                        setMovimentacaoForm({ ...movimentacaoForm, loja_registro_nova_id: v })
+                      }
+                    >
+                      <SelectTrigger className="text-xs mt-1 border-emerald-300">
+                        <SelectValue placeholder="Selecione a nova loja" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {lojas.map((l) => (
+                          <SelectItem key={l.id} value={l.id}>
+                            {l.codigo} - {l.nome}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              )}
+
+              {/* CASO 3: Transferência entre CNPJs */}
+              {movimentacaoForm.tipo === 'Transferência entre CNPJs' && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <Label className="text-xs font-medium text-slate-500">
+                        CNPJ / Empresa Anterior
+                      </Label>
+                      <Select
+                        value={movimentacaoForm.cnpj_anterior_id || ''}
+                        onValueChange={(v) =>
+                          setMovimentacaoForm({ ...movimentacaoForm, cnpj_anterior_id: v })
+                        }
+                      >
+                        <SelectTrigger className="text-xs mt-1 bg-slate-100">
+                          <SelectValue placeholder="Selecione" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {empresas.map((emp) => (
+                            <SelectItem key={emp.id} value={emp.id}>
+                              {emp.nome_fantasia} ({emp.cnpj})
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label className="text-xs font-medium text-emerald-700">
+                        Novo CNPJ / Empresa *
+                      </Label>
+                      <Select
+                        value={movimentacaoForm.cnpj_novo_id || ''}
+                        onValueChange={(v) =>
+                          setMovimentacaoForm({ ...movimentacaoForm, cnpj_novo_id: v })
+                        }
+                      >
+                        <SelectTrigger className="text-xs mt-1 border-emerald-300">
+                          <SelectValue placeholder="Selecione o novo CNPJ" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {empresas.map((emp) => (
+                            <SelectItem key={emp.id} value={emp.id}>
+                              {emp.nome_fantasia} ({emp.cnpj})
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <Label className="text-xs font-medium text-slate-700">
+                      Nova Loja de Registro (opcional)
+                    </Label>
+                    <Select
+                      value={movimentacaoForm.loja_registro_nova_id || ''}
+                      onValueChange={(v) =>
+                        setMovimentacaoForm({ ...movimentacaoForm, loja_registro_nova_id: v })
+                      }
+                    >
+                      <SelectTrigger className="text-xs mt-1">
+                        <SelectValue placeholder="Selecione a loja correspondente ao novo CNPJ" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {lojas.map((l) => (
+                          <SelectItem key={l.id} value={l.id}>
+                            {l.codigo} - {l.nome}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              )}
+
+              {/* CASO 4: Cargo / Promoção */}
+              {(movimentacaoForm.tipo === 'Alteração de cargo/função' ||
+                movimentacaoForm.tipo === 'Promoção') && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <Label className="text-xs font-medium text-slate-500">Cargo Anterior</Label>
+                    <Select
+                      value={movimentacaoForm.cargo_anterior_id || ''}
+                      onValueChange={(v) =>
+                        setMovimentacaoForm({ ...movimentacaoForm, cargo_anterior_id: v })
+                      }
+                    >
+                      <SelectTrigger className="text-xs mt-1 bg-slate-100">
+                        <SelectValue placeholder="Selecione" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {cargos.map((cg) => (
+                          <SelectItem key={cg.id} value={cg.id}>
+                            {cg.nome}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label className="text-xs font-medium text-purple-700">Novo Cargo *</Label>
+                    <Select
+                      value={movimentacaoForm.cargo_novo_id || ''}
+                      onValueChange={(v) =>
+                        setMovimentacaoForm({ ...movimentacaoForm, cargo_novo_id: v })
+                      }
+                    >
+                      <SelectTrigger className="text-xs mt-1 border-purple-300">
+                        <SelectValue placeholder="Selecione o novo cargo" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {cargos.map((cg) => (
+                          <SelectItem key={cg.id} value={cg.id}>
+                            {cg.nome}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              )}
+
+              {/* CASO 5: Alteração Salarial */}
+              {movimentacaoForm.tipo === 'Alteração salarial' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <Label className="text-xs font-medium text-slate-500">
+                      Salário Anterior (R$)
+                    </Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      placeholder="0,00"
+                      value={movimentacaoForm.salario_anterior ?? ''}
+                      onChange={(e) =>
+                        setMovimentacaoForm({
+                          ...movimentacaoForm,
+                          salario_anterior: parseFloat(e.target.value) || undefined,
+                        })
+                      }
+                      className="text-xs mt-1 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-xs font-medium text-emerald-700">
+                      Novo Salário (R$) *
+                    </Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      placeholder="0,00"
+                      value={movimentacaoForm.salario_novo ?? ''}
+                      onChange={(e) =>
+                        setMovimentacaoForm({
+                          ...movimentacaoForm,
+                          salario_novo: parseFloat(e.target.value) || undefined,
+                        })
+                      }
+                      className="text-xs mt-1 font-mono border-emerald-300"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* CASO 6: Alteração de Jornada */}
+              {movimentacaoForm.tipo === 'Alteração de jornada/carga horária' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <Label className="text-xs font-medium text-slate-500">Jornada Anterior</Label>
+                    <Input
+                      placeholder="Ex: 44h semanais, 6x1 das 14h às 22h"
+                      value={movimentacaoForm.jornada_anterior || ''}
+                      onChange={(e) =>
+                        setMovimentacaoForm({
+                          ...movimentacaoForm,
+                          jornada_anterior: e.target.value,
+                        })
+                      }
+                      className="text-xs mt-1"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-xs font-medium text-blue-700">Nova Jornada *</Label>
+                    <Input
+                      placeholder="Ex: 40h semanais, 5x2 das 08h às 17h"
+                      value={movimentacaoForm.jornada_nova || ''}
+                      onChange={(e) =>
+                        setMovimentacaoForm({
+                          ...movimentacaoForm,
+                          jornada_nova: e.target.value,
+                        })
+                      }
+                      className="text-xs mt-1 border-blue-300"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* CASO 7: Admissão ou Recontratação */}
+              {(movimentacaoForm.tipo === 'Admissão' ||
+                movimentacaoForm.tipo === 'Recontratação') && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <Label className="text-xs font-medium">Cargo de Ingresso</Label>
+                    <Select
+                      value={movimentacaoForm.cargo_novo_id || ''}
+                      onValueChange={(v) =>
+                        setMovimentacaoForm({ ...movimentacaoForm, cargo_novo_id: v })
+                      }
+                    >
+                      <SelectTrigger className="text-xs mt-1">
+                        <SelectValue placeholder="Selecione" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {cargos.map((cg) => (
+                          <SelectItem key={cg.id} value={cg.id}>
+                            {cg.nome}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label className="text-xs font-medium">Loja Atuante de Ingresso</Label>
+                    <Select
+                      value={movimentacaoForm.loja_atuante_nova_id || ''}
+                      onValueChange={(v) =>
+                        setMovimentacaoForm({ ...movimentacaoForm, loja_atuante_nova_id: v })
+                      }
+                    >
+                      <SelectTrigger className="text-xs mt-1">
+                        <SelectValue placeholder="Selecione" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {lojas.map((l) => (
+                          <SelectItem key={l.id} value={l.id}>
+                            {l.codigo} - {l.nome}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              )}
+
+              {/* CASO 8: Afastamento / Retorno / Rescisão / Contratual / Outro */}
+              {(movimentacaoForm.tipo === 'Afastamento' ||
+                movimentacaoForm.tipo === 'Retorno de afastamento' ||
+                movimentacaoForm.tipo === 'Rescisão' ||
+                movimentacaoForm.tipo === 'Alteração contratual' ||
+                movimentacaoForm.tipo === 'Outro') && (
+                <div>
+                  <p className="text-xs text-slate-600">
+                    {movimentacaoForm.tipo === 'Afastamento' &&
+                      'Registre o início do afastamento médico, licença-maternidade ou inss.'}
+                    {movimentacaoForm.tipo === 'Retorno de afastamento' &&
+                      'Retorno das atividades normais do colaborador.'}
+                    {movimentacaoForm.tipo === 'Rescisão' &&
+                      'Encerramento do vínculo contratual (o status do colaborador será atualizado para Inativo).'}
+                    {movimentacaoForm.tipo === 'Alteração contratual' &&
+                      'Aditivos de contrato, prorrogação ou alteração de cláusulas.'}
+                    {movimentacaoForm.tipo === 'Outro' &&
+                      'Outra alteração de trajetória funcional.'}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Motivo e Observações */}
+            <div>
+              <Label className="text-xs font-medium">Motivo / Justificativa</Label>
+              <Input
+                placeholder="Ex: Pedido do gestor, adequação de escala, mérito profissional..."
+                value={movimentacaoForm.motivo || ''}
+                onChange={(e) =>
+                  setMovimentacaoForm({ ...movimentacaoForm, motivo: e.target.value })
+                }
+                className="text-xs mt-1"
+              />
+            </div>
+
+            <div>
+              <Label className="text-xs font-medium">Observações</Label>
+              <Input
+                placeholder="Informações adicionais do histórico"
+                value={movimentacaoForm.observacoes || ''}
+                onChange={(e) =>
+                  setMovimentacaoForm({ ...movimentacaoForm, observacoes: e.target.value })
+                }
+                className="text-xs mt-1"
+              />
+            </div>
+
+            {/* Documento Vinculado */}
+            <div>
+              <Label className="text-xs font-medium">Documento / Anexo Vinculado (Opcional)</Label>
+              <Select
+                value={movimentacaoForm.documento_id || 'none'}
+                onValueChange={(v) =>
+                  setMovimentacaoForm({
+                    ...movimentacaoForm,
+                    documento_id: v === 'none' ? undefined : v,
+                  })
+                }
+              >
+                <SelectTrigger className="text-xs mt-1">
+                  <SelectValue placeholder="Vincular a um documento do prontuário" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Nenhum documento anexado</SelectItem>
+                  {documentos.map((d) => (
+                    <SelectItem key={d.id} value={d.id}>
+                      {d.descricao || 'Sem descrição'} ({d.tipo || 'Geral'})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <span className="text-[10px] text-slate-400 block mt-1">
+                Você pode anexar aditivos, laudos ou termos na aba Documentos e vinculá-los aqui.
+              </span>
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalMovimentacaoAberto(false)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                className="bg-amber-600 hover:bg-amber-700 text-white"
+              >
+                Salvar Movimentação
               </Button>
             </DialogFooter>
           </form>
