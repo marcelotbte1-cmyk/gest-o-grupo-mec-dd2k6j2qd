@@ -89,7 +89,7 @@ import {
   listMovimentacoesByColaborador,
   createColaboradorMovimentacao,
   updateColaboradorMovimentacao,
-  deleteColaboradorMovimentacao,
+  listTiposMovimentacaoRH,
   AuxiliarRHItem,
 } from '@/services/rh'
 import { formatarDataBR } from '@/lib/formatters'
@@ -121,6 +121,7 @@ export const ColaboradorDetalhe: React.FC = () => {
   // Sub-entidades
   const [contratos, setContratos] = useState<ContratoTrabalho[]>([])
   const [situacoesContrato, setSituacoesContrato] = useState<AuxiliarRHItem[]>([])
+  const [tiposMovimentacaoAux, setTiposMovimentacaoAux] = useState<AuxiliarRHItem[]>([])
   const [filtroContratos, setFiltroContratos] = useState<'ativos' | 'inativos' | 'todos'>('ativos')
   const [contratoParaExcluir, setContratoParaExcluir] = useState<string | null>(null)
   const [contratoEmEdicaoId, setContratoEmEdicaoId] = useState<string | null>(null)
@@ -191,9 +192,10 @@ export const ColaboradorDetalhe: React.FC = () => {
         pList,
         evList,
         dList,
+        tiposMovList,
       ] = await Promise.all([
         getColaboradorById(id),
-        listCargos(),
+        listCargos(true),
         pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
         pb.collection('empresas').getFullList<Empresa>({ sort: 'nome_fantasia' }),
         listContratosByColaborador(id, true), // incluir todos para filtro na aba
@@ -207,6 +209,7 @@ export const ColaboradorDetalhe: React.FC = () => {
         listFeriasPeriodosByColaborador(id),
         listFeriasEventos(),
         listDocumentosByColaborador(id),
+        listTiposMovimentacaoRH(false), // todos para mapear histórico, filtrando ativos no form
       ])
       setColaborador(colab)
       setEditColabData(colab)
@@ -215,6 +218,7 @@ export const ColaboradorDetalhe: React.FC = () => {
       setEmpresas(empList)
       setContratos(contrList)
       setSituacoesContrato(sitContratos)
+      setTiposMovimentacaoAux(tiposMovList)
       setMovimentacoes(movList)
       setFolgas(fList)
       setFeriasPeriodos(pList)
@@ -391,22 +395,6 @@ export const ColaboradorDetalhe: React.FC = () => {
         description: err?.message || 'Falha ao salvar no banco.',
         variant: 'destructive',
       })
-    }
-  }
-
-  const handleExcluirMovimentacao = async (movId: string) => {
-    if (
-      !window.confirm(
-        'Atenção: Deseja realmente remover este registro histórico de movimentação? Isso não reverte automaticamente os dados atuais do cadastro-mestre.',
-      )
-    )
-      return
-    try {
-      await deleteColaboradorMovimentacao(movId)
-      toast({ title: 'Movimentação removida do histórico' })
-      setMovimentacoes(movimentacoes.filter((m) => m.id !== movId))
-    } catch (err: any) {
-      toast({ title: 'Erro ao excluir', description: err?.message, variant: 'destructive' })
     }
   }
 
@@ -1109,7 +1097,7 @@ export const ColaboradorDetalhe: React.FC = () => {
               </h2>
               <p className="text-[11px] text-slate-500">
                 Linha do tempo cronológica com a trajetória do colaborador (transferências, cargos,
-                salários e afastamentos)
+                aditivos e afastamentos)
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -1137,30 +1125,41 @@ export const ColaboradorDetalhe: React.FC = () => {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">Todos os tipos de movimentação</SelectItem>
-                    <SelectItem value="Admissão">Admissão</SelectItem>
-                    <SelectItem value="Alteração de cargo/função">
-                      Alteração de cargo/função
-                    </SelectItem>
-                    <SelectItem value="Promoção">Promoção</SelectItem>
-                    <SelectItem value="Transferência de Loja Atuante">
-                      Transferência de Loja Atuante
-                    </SelectItem>
-                    <SelectItem value="Transferência de Loja de Registro">
-                      Transferência de Loja de Registro
-                    </SelectItem>
-                    <SelectItem value="Transferência entre CNPJs">
-                      Transferência entre CNPJs
-                    </SelectItem>
-                    <SelectItem value="Alteração salarial">Alteração salarial</SelectItem>
-                    <SelectItem value="Alteração de jornada/carga horária">
-                      Alteração de jornada/carga horária
-                    </SelectItem>
-                    <SelectItem value="Afastamento">Afastamento</SelectItem>
-                    <SelectItem value="Retorno de afastamento">Retorno de afastamento</SelectItem>
-                    <SelectItem value="Rescisão">Rescisão</SelectItem>
-                    <SelectItem value="Recontratação">Recontratação</SelectItem>
-                    <SelectItem value="Alteração contratual">Alteração contratual</SelectItem>
-                    <SelectItem value="Outro">Outro</SelectItem>
+                    {tiposMovimentacaoAux.length > 0 ? (
+                      tiposMovimentacaoAux.map((tm) => (
+                        <SelectItem key={tm.id} value={tm.nome}>
+                          {tm.nome} {!tm.ativo ? '(Inativo)' : ''}
+                        </SelectItem>
+                      ))
+                    ) : (
+                      <>
+                        <SelectItem value="Admissão">Admissão</SelectItem>
+                        <SelectItem value="Alteração de cargo/função">
+                          Alteração de cargo/função
+                        </SelectItem>
+                        <SelectItem value="Promoção">Promoção</SelectItem>
+                        <SelectItem value="Transferência de Loja Atuante">
+                          Transferência de Loja Atuante
+                        </SelectItem>
+                        <SelectItem value="Transferência de Loja de Registro">
+                          Transferência de Loja de Registro
+                        </SelectItem>
+                        <SelectItem value="Transferência entre CNPJs">
+                          Transferência entre CNPJs
+                        </SelectItem>
+                        <SelectItem value="Alteração de jornada/carga horária">
+                          Alteração de jornada/carga horária
+                        </SelectItem>
+                        <SelectItem value="Afastamento">Afastamento</SelectItem>
+                        <SelectItem value="Retorno de afastamento">
+                          Retorno de afastamento
+                        </SelectItem>
+                        <SelectItem value="Rescisão">Rescisão</SelectItem>
+                        <SelectItem value="Recontratação">Recontratação</SelectItem>
+                        <SelectItem value="Alteração contratual">Alteração contratual</SelectItem>
+                        <SelectItem value="Outro">Outro</SelectItem>
+                      </>
+                    )}
                   </SelectContent>
                 </Select>
 
@@ -1206,8 +1205,8 @@ export const ColaboradorDetalhe: React.FC = () => {
                 <History className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                 <p>Nenhuma movimentação registrada no histórico deste colaborador.</p>
                 <p className="text-[11px] text-slate-400 mt-1">
-                  Clique em "Nova Movimentação" para registrar transferências, alterações de cargo,
-                  salários ou aditivos.
+                  Clique em "Nova Movimentação" para registrar transferências, alterações de cargo
+                  ou aditivos contratuais.
                 </p>
               </Card>
             ) : (
@@ -1237,14 +1236,6 @@ export const ColaboradorDetalhe: React.FC = () => {
                     }
                   }
 
-                  const formatarMoeda = (val?: number) => {
-                    if (val === undefined || val === null) return '-'
-                    return new Intl.NumberFormat('pt-BR', {
-                      style: 'currency',
-                      currency: 'BRL',
-                    }).format(val)
-                  }
-
                   return (
                     <div key={mov.id} className="relative group">
                       {/* Marcador na linha do tempo */}
@@ -1272,20 +1263,12 @@ export const ColaboradorDetalhe: React.FC = () => {
                             <Button
                               variant="ghost"
                               size="icon"
+                              disabled={!hasAccessRH}
                               onClick={() => handleAbrirEditarMovimentacao(mov)}
-                              className="h-6 w-6 text-slate-400 hover:text-amber-600"
-                              title="Editar movimentação"
+                              className="h-6 w-6 text-slate-400 hover:text-amber-600 disabled:opacity-40"
+                              title="Editar movimentação (auditada)"
                             >
                               <Edit3 className="w-3 h-3" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => handleExcluirMovimentacao(mov.id)}
-                              className="h-6 w-6 text-slate-400 hover:text-red-600"
-                              title="Remover movimentação"
-                            >
-                              <Trash2 className="w-3 h-3" />
                             </Button>
                           </div>
                         </CardHeader>
@@ -2164,30 +2147,43 @@ export const ColaboradorDetalhe: React.FC = () => {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="Admissão">Admissão</SelectItem>
-                    <SelectItem value="Alteração de cargo/função">
-                      Alteração de cargo/função
-                    </SelectItem>
-                    <SelectItem value="Promoção">Promoção</SelectItem>
-                    <SelectItem value="Transferência de Loja Atuante">
-                      Transferência de Loja Atuante
-                    </SelectItem>
-                    <SelectItem value="Transferência de Loja de Registro">
-                      Transferência de Loja de Registro
-                    </SelectItem>
-                    <SelectItem value="Transferência entre CNPJs">
-                      Transferência entre CNPJs
-                    </SelectItem>
-                    <SelectItem value="Alteração salarial">Alteração salarial</SelectItem>
-                    <SelectItem value="Alteração de jornada/carga horária">
-                      Alteração de jornada/carga horária
-                    </SelectItem>
-                    <SelectItem value="Afastamento">Afastamento</SelectItem>
-                    <SelectItem value="Retorno de afastamento">Retorno de afastamento</SelectItem>
-                    <SelectItem value="Rescisão">Rescisão</SelectItem>
-                    <SelectItem value="Recontratação">Recontratação</SelectItem>
-                    <SelectItem value="Alteração contratual">Alteração contratual</SelectItem>
-                    <SelectItem value="Outro">Outro</SelectItem>
+                    {tiposMovimentacaoAux.length > 0 ? (
+                      tiposMovimentacaoAux
+                        .filter((tm) => tm.ativo || tm.nome === movimentacaoForm.tipo)
+                        .map((tm) => (
+                          <SelectItem key={tm.id} value={tm.nome}>
+                            {tm.nome} {!tm.ativo ? '(Inativo)' : ''}
+                          </SelectItem>
+                        ))
+                    ) : (
+                      <>
+                        <SelectItem value="Admissão">Admissão</SelectItem>
+                        <SelectItem value="Alteração de cargo/função">
+                          Alteração de cargo/função
+                        </SelectItem>
+                        <SelectItem value="Promoção">Promoção</SelectItem>
+                        <SelectItem value="Transferência de Loja Atuante">
+                          Transferência de Loja Atuante
+                        </SelectItem>
+                        <SelectItem value="Transferência de Loja de Registro">
+                          Transferência de Loja de Registro
+                        </SelectItem>
+                        <SelectItem value="Transferência entre CNPJs">
+                          Transferência entre CNPJs
+                        </SelectItem>
+                        <SelectItem value="Alteração de jornada/carga horária">
+                          Alteração de jornada/carga horária
+                        </SelectItem>
+                        <SelectItem value="Afastamento">Afastamento</SelectItem>
+                        <SelectItem value="Retorno de afastamento">
+                          Retorno de afastamento
+                        </SelectItem>
+                        <SelectItem value="Rescisão">Rescisão</SelectItem>
+                        <SelectItem value="Recontratação">Recontratação</SelectItem>
+                        <SelectItem value="Alteração contratual">Alteração contratual</SelectItem>
+                        <SelectItem value="Outro">Outro</SelectItem>
+                      </>
+                    )}
                   </SelectContent>
                 </Select>
               </div>
@@ -2516,8 +2512,17 @@ export const ColaboradorDetalhe: React.FC = () => {
                 movimentacaoForm.tipo === 'Retorno de afastamento' ||
                 movimentacaoForm.tipo === 'Rescisão' ||
                 movimentacaoForm.tipo === 'Alteração contratual' ||
-                movimentacaoForm.tipo === 'Alteração salarial' ||
-                movimentacaoForm.tipo === 'Outro') && (
+                movimentacaoForm.tipo === 'Outro' ||
+                ![
+                  'Transferência de Loja Atuante',
+                  'Transferência de Loja de Registro',
+                  'Transferência entre CNPJs',
+                  'Alteração de cargo/função',
+                  'Promoção',
+                  'Alteração de jornada/carga horária',
+                  'Admissão',
+                  'Recontratação',
+                ].includes(movimentacaoForm.tipo || '')) && (
                 <div>
                   <p className="text-xs text-slate-600">
                     {movimentacaoForm.tipo === 'Afastamento' &&
@@ -2526,12 +2531,18 @@ export const ColaboradorDetalhe: React.FC = () => {
                       'Retorno das atividades normais do colaborador.'}
                     {movimentacaoForm.tipo === 'Rescisão' &&
                       'Encerramento do vínculo contratual (o status do colaborador será atualizado para Inativo).'}
-                    {movimentacaoForm.tipo === 'Alteração salarial' &&
-                      'Registre a data de vigência e anexe o comprovante ou aditivo para registro histórico.'}
                     {movimentacaoForm.tipo === 'Alteração contratual' &&
                       'Aditivos de contrato, prorrogação ou alteração de cláusulas.'}
                     {movimentacaoForm.tipo === 'Outro' &&
                       'Outra alteração de trajetória funcional.'}
+                    {![
+                      'Afastamento',
+                      'Retorno de afastamento',
+                      'Rescisão',
+                      'Alteração contratual',
+                      'Outro',
+                    ].includes(movimentacaoForm.tipo || '') &&
+                      'Registre a data de vigência, observações e anexe o comprovante correspondente.'}
                   </p>
                 </div>
               )}

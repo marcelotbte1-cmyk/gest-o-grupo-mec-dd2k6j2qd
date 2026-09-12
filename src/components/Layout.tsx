@@ -29,6 +29,7 @@ import {
   Palmtree,
   CalendarDays,
   FileSpreadsheet,
+  Sliders,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -85,6 +86,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         { label: 'Férias (Períodos)', path: '/rh/ferias', icon: Palmtree },
         { label: 'Mapa de Férias', path: '/rh/mapa-ferias', icon: CalendarDays },
         { label: 'Importação de Planilha RH', path: '/rh/importacao', icon: FileSpreadsheet },
+        { label: 'Administração RH', path: '/rh/administracao', icon: Sliders },
       ]
     : []
 
