@@ -1,19 +1,18 @@
-import React, { useState, useEffect } from 'react'
-import { Link } from 'react-router-dom'
+import React, { useState, useEffect, useMemo } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   Users,
   Plus,
   Search,
-  Filter,
   Eye,
   EyeOff,
   UserCheck,
-  Building,
-  Briefcase,
-  Calendar,
-  CheckCircle2,
-  XCircle,
   FileSpreadsheet,
+  AlertCircle,
+  Briefcase,
+  Clock,
+  AlertTriangle,
+  Calendar,
 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -38,30 +37,55 @@ import {
 import { useAuth } from '@/contexts/AuthContext'
 import { useToast } from '@/hooks/use-toast'
 import pb from '@/lib/pocketbase/client'
-import type { Cargo, Colaborador, Loja } from '@/types'
-import { createColaborador, listCargos, listColaboradores } from '@/services/rh'
+import type { Cargo, Colaborador, Loja, ContratoTrabalho, ItemAuxiliarRH } from '@/types'
+import {
+  createColaborador,
+  createContrato,
+  listCargos,
+  listColaboradores,
+  listSituacoesColaborador,
+  listAllContratosAtivos,
+} from '@/services/rh'
+import { formatarDataBR, toInputDate } from '@/lib/formatters'
+import { calcularStatusContrato, type StatusExperienciaCalculado } from '@/lib/contratos'
 
 export const ColaboradoresLista: React.FC = () => {
-  const { lojaAtiva, lojasAutorizadas, hasAccessRH, canViewSensibleRHData } = useAuth()
+  const { lojaAtiva, hasAccessRH, canViewSensibleRHData } = useAuth()
   const { toast } = useToast()
+  const navigate = useNavigate()
 
   const [colaboradores, setColaboradores] = useState<Colaborador[]>([])
   const [cargos, setCargos] = useState<Cargo[]>([])
+  const [situacoesDisponiveis, setSituacoesDisponiveis] = useState<ItemAuxiliarRH[]>([])
   const [lojas, setLojas] = useState<Loja[]>([])
+  const [contratosMap, setContratosMap] = useState<Map<string, ContratoTrabalho>>(new Map())
   const [loading, setLoading] = useState(true)
 
   // Filtros
   const [filtroLoja, setFiltroLoja] = useState<string>('all')
   const [filtroSituacao, setFiltroSituacao] = useState<string>('all')
   const [filtroCargo, setFiltroCargo] = useState<string>('all')
+  const [filtroVinculo, setFiltroVinculo] = useState<string>('all')
   const [filtroBusca, setFiltroBusca] = useState<string>('')
   const [exibirDadosSensiveis, setExibirDadosSensiveis] = useState<boolean>(false)
 
-  // Modal Novo Colaborador
+  // Alerta Modal de Término de Experiência (Requisito 11)
+  const [alertaContratosAberto, setAlertaContratosAberto] = useState(false)
+  const [contratosEmAlerta, setContratosEmAlerta] = useState<
+    Array<{
+      colaboradorId: string
+      colaboradorNome: string
+      lojaNome: string
+      diasRestantes: number
+      dataTermino: string
+    }>
+  >([])
+
+  // Modal Novo Colaborador (Requisito 10)
   const [modalNovoAberto, setModalNovoAberto] = useState(false)
   const [salvando, setSalvando] = useState(false)
 
-  // Form State
+  // Form State Novo Colaborador
   const initialFormData: Partial<Colaborador> = {
     nome_completo: '',
     situacao: 'Ativo',
@@ -88,24 +112,84 @@ export const ColaboradoresLista: React.FC = () => {
     nome_mae: '',
   }
 
+  // Contrato inicial no cadastro do novo colaborador
+  const [isExperienciaNovo, setIsExperienciaNovo] = useState<boolean>(true)
+  const [contratoInicialData, setContratoInicialData] = useState({
+    data_inicio: '',
+    primeira_prorrogacao: '',
+    segunda_prorrogacao: '',
+    situacao: 'Ativo',
+    observacoes: '',
+  })
+
   const [formData, setFormData] = useState<Partial<Colaborador>>(initialFormData)
 
   const carregarDados = async () => {
     try {
       setLoading(true)
-      const [colabs, listaCargos, listaLojas] = await Promise.all([
+      const [colabs, listaCargos, listaLojas, listaSits, todosContratos] = await Promise.all([
         listColaboradores({
           lojaId: filtroLoja,
           situacao: filtroSituacao,
           cargoId: filtroCargo,
           busca: filtroBusca,
         }),
-        listCargos(),
+        listCargos(false), // todos os cargos para histórico/filtro
         pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
+        listSituacoesColaborador(false),
+        listAllContratosAtivos().catch(() => [] as ContratoTrabalho[]),
       ])
+
+      // Mapear o contrato mais recente por colaborador
+      const cMap = new Map<string, ContratoTrabalho>()
+      for (const ct of todosContratos) {
+        if (!cMap.has(ct.colaborador_id)) {
+          cMap.set(ct.colaborador_id, ct)
+        }
+      }
+
       setColaboradores(colabs)
       setCargos(listaCargos)
       setLojas(listaLojas)
+      setSituacoesDisponiveis(listaSits)
+      setContratosMap(cMap)
+
+      // Requisito 11: Checar alertas de término (<= 10 dias da 2ª prorrogação/término)
+      // Não alertar para inativos/rescindidos ou já convertidos em efetivos
+      const alertas: Array<{
+        colaboradorId: string
+        colaboradorNome: string
+        lojaNome: string
+        diasRestantes: number
+        dataTermino: string
+      }> = []
+
+      for (const colab of colabs) {
+        if (colab.situacao === 'Inativo') continue
+        const c = cMap.get(colab.id)
+        if (!c) continue
+        const status = calcularStatusContrato(c, colab)
+        if (status.emAlertaTermino && status.proximoTerminoEmDias !== undefined) {
+          const ljNome =
+            colab.expand?.loja_atuante_id?.codigo || colab.expand?.loja_atuante_id?.nome || 'Loja'
+          alertas.push({
+            colaboradorId: colab.id,
+            colaboradorNome: colab.nome_completo,
+            lojaNome: ljNome,
+            diasRestantes: status.proximoTerminoEmDias,
+            dataTermino: status.dataAlvo || c.segunda_prorrogacao || '',
+          })
+        }
+      }
+
+      setContratosEmAlerta(alertas)
+
+      // Exibir pop-up uma única vez por sessão (sessionStorage)
+      const jaViuAlertaSessao = sessionStorage.getItem('mec_rh_alerta_experiencia_visto')
+      if (alertas.length > 0 && !jaViuAlertaSessao) {
+        setAlertaContratosAberto(true)
+        sessionStorage.setItem('mec_rh_alerta_experiencia_visto', 'true')
+      }
     } catch (err) {
       console.error('Erro ao carregar colaboradores:', err)
       toast({
@@ -122,6 +206,16 @@ export const ColaboradoresLista: React.FC = () => {
     carregarDados()
   }, [filtroLoja, filtroSituacao, filtroCargo, filtroBusca])
 
+  // Filtragem local por Tipo de Vínculo (Experiência ou Efetivo)
+  const colaboradoresFiltrados = useMemo(() => {
+    if (filtroVinculo === 'all') return colaboradores
+    return colaboradores.filter((c) => {
+      const ct = contratosMap.get(c.id)
+      const st = calcularStatusContrato(ct, c)
+      return st.tipoVinculo === filtroVinculo
+    })
+  }, [colaboradores, contratosMap, filtroVinculo])
+
   const handleSalvarNovo = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!formData.nome_completo?.trim()) {
@@ -135,18 +229,44 @@ export const ColaboradoresLista: React.FC = () => {
 
     try {
       setSalvando(true)
-      await createColaborador({
+      // 1. Criar o Colaborador
+      const novoColab = await createColaborador({
         ...formData,
         nome_completo: formData.nome_completo.trim(),
         cpf: formData.cpf?.trim() || '',
         cep: formData.cep?.trim() || '',
       })
+
+      // 2. Se informou data de início de contrato, criar o contrato de trabalho inicial (Requisito 10)
+      if (contratoInicialData.data_inicio) {
+        await createContrato({
+          colaborador_id: novoColab.id,
+          data_inicio: contratoInicialData.data_inicio,
+          contrato_experiencia: isExperienciaNovo,
+          primeira_prorrogacao: isExperienciaNovo
+            ? contratoInicialData.primeira_prorrogacao || undefined
+            : undefined,
+          segunda_prorrogacao: isExperienciaNovo
+            ? contratoInicialData.segunda_prorrogacao || undefined
+            : undefined,
+          situacao: contratoInicialData.situacao || 'Ativo',
+          observacoes: contratoInicialData.observacoes || 'Contrato inicial de admissão',
+        })
+      }
+
       toast({
         title: 'Colaborador cadastrado',
         description: `${formData.nome_completo} foi adicionado com sucesso.`,
       })
       setModalNovoAberto(false)
       setFormData(initialFormData)
+      setContratoInicialData({
+        data_inicio: '',
+        primeira_prorrogacao: '',
+        segunda_prorrogacao: '',
+        situacao: 'Ativo',
+        observacoes: '',
+      })
       carregarDados()
     } catch (err: any) {
       console.error('Erro ao cadastrar:', err)
@@ -160,26 +280,11 @@ export const ColaboradoresLista: React.FC = () => {
     }
   }
 
-  const mascararCpf = (cpf?: string) => {
-    if (!cpf) return '-'
-    if (canViewSensibleRHData && exibirDadosSensiveis) return cpf
-    const limpo = cpf.replace(/\D/g, '')
-    if (limpo.length === 11) {
-      return `***.${limpo.substring(3, 6)}.${limpo.substring(6, 9)}-**`
-    }
-    return '***.***.***-**'
-  }
-
-  const formatarData = (d?: string) => {
-    if (!d) return '-'
-    try {
-      const [ano, mes, dia] = d.split('T')[0].split('-')
-      if (ano && mes && dia) return `${dia}/${mes}/${ano}`
-      return new Date(d).toLocaleDateString('pt-BR')
-    } catch (_) {
-      return d
-    }
-  }
+  const cargosAtivos = useMemo(() => cargos.filter((c) => c.ativo), [cargos])
+  const situacoesAtivas = useMemo(
+    () => situacoesDisponiveis.filter((s) => s.ativo),
+    [situacoesDisponiveis],
+  )
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
@@ -205,23 +310,15 @@ export const ColaboradoresLista: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          {canViewSensibleRHData && (
+          {contratosEmAlerta.length > 0 && (
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setExibirDadosSensiveis(!exibirDadosSensiveis)}
-              className="text-xs text-slate-700 h-9"
-              title="Alternar visibilidade de dados pessoais sensíveis"
+              onClick={() => setAlertaContratosAberto(true)}
+              className="text-xs border-amber-400 bg-amber-50 text-amber-900 hover:bg-amber-100 h-9 font-medium animate-pulse"
             >
-              {exibirDadosSensiveis ? (
-                <>
-                  <EyeOff className="w-3.5 h-3.5 mr-1 text-slate-500" /> Mascarar CPF/Contatos
-                </>
-              ) : (
-                <>
-                  <Eye className="w-3.5 h-3.5 mr-1 text-amber-600" /> Ver Dados Sensíveis
-                </>
-              )}
+              <AlertTriangle className="w-4 h-4 mr-1.5 text-amber-600" />
+              {contratosEmAlerta.length} Término de Experiência
             </Button>
           )}
 
@@ -244,6 +341,14 @@ export const ColaboradoresLista: React.FC = () => {
                 loja_atuante_id: lojaAtiva?.id || '',
                 loja_registro_id: lojaAtiva?.id || '',
               })
+              setContratoInicialData({
+                data_inicio: new Date().toISOString().split('T')[0],
+                primeira_prorrogacao: '',
+                segunda_prorrogacao: '',
+                situacao: 'Ativo',
+                observacoes: '',
+              })
+              setIsExperienciaNovo(true)
               setModalNovoAberto(true)
             }}
             className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-9"
@@ -257,13 +362,13 @@ export const ColaboradoresLista: React.FC = () => {
       {/* Barra de Filtros */}
       <Card className="border-slate-200 shadow-sm bg-white">
         <CardContent className="p-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
             <div>
               <Label className="text-[11px] text-slate-500 mb-1 block">Buscar</Label>
               <div className="relative">
                 <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
                 <Input
-                  placeholder="Nome, CPF ou e-mail..."
+                  placeholder="Nome, cargo ou e-mail..."
                   value={filtroBusca}
                   onChange={(e) => setFiltroBusca(e.target.value)}
                   className="pl-8 text-xs h-8"
@@ -296,8 +401,25 @@ export const ColaboradoresLista: React.FC = () => {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">Todas as Situações</SelectItem>
-                  <SelectItem value="Ativo">Ativo</SelectItem>
-                  <SelectItem value="Inativo">Inativo</SelectItem>
+                  {situacoesDisponiveis.map((sit) => (
+                    <SelectItem key={sit.id} value={sit.nome}>
+                      {sit.nome}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div>
+              <Label className="text-[11px] text-slate-500 mb-1 block">Tipo de Vínculo</Label>
+              <Select value={filtroVinculo} onValueChange={setFiltroVinculo}>
+                <SelectTrigger className="text-xs h-8">
+                  <SelectValue placeholder="Todos os Vínculos" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Todos os Vínculos</SelectItem>
+                  <SelectItem value="Experiência">Experiência</SelectItem>
+                  <SelectItem value="Efetivo">Efetivo</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -312,7 +434,7 @@ export const ColaboradoresLista: React.FC = () => {
                   <SelectItem value="all">Todos os Cargos</SelectItem>
                   {cargos.map((c) => (
                     <SelectItem key={c.id} value={c.id}>
-                      {c.nome}
+                      {c.nome} {!c.ativo && '(Inativo)'}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -322,12 +444,14 @@ export const ColaboradoresLista: React.FC = () => {
         </CardContent>
       </Card>
 
-      {/* Lista de Colaboradores */}
+      {/* Lista de Colaboradores: REQUISITO 4 */}
+      {/* Na tela "Colaboradores Encontrados", REMOVIDAS as colunas CPF e Contato */}
+      {/* INCLUÍDAS: (a) Tipo de vínculo atual: Experiência ou Efetivo; (b) Dias restantes do período de experiência */}
       <Card className="border-slate-200 shadow-sm overflow-hidden">
         <CardHeader className="p-4 pb-2 border-b border-slate-100 flex flex-row items-center justify-between">
           <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
             <UserCheck className="w-4 h-4 text-amber-600" />
-            Colaboradores Encontrados ({colaboradores.length})
+            Colaboradores Encontrados ({colaboradoresFiltrados.length})
           </CardTitle>
           <span className="text-[11px] text-slate-500">
             Clique no colaborador para ver contratos, folgas, férias e documentos
@@ -341,8 +465,8 @@ export const ColaboradoresLista: React.FC = () => {
                 <th className="p-3">Cargo</th>
                 <th className="p-3">Loja Atuante / Registro</th>
                 <th className="p-3">Admissão</th>
-                <th className="p-3">CPF</th>
-                <th className="p-3">Contato</th>
+                <th className="p-3">Tipo de Vínculo</th>
+                <th className="p-3">Período de Experiência / Dias Restantes</th>
                 <th className="p-3 text-center">Situação</th>
                 <th className="p-3 text-right">Ação</th>
               </tr>
@@ -354,90 +478,180 @@ export const ColaboradoresLista: React.FC = () => {
                     Carregando quadro de colaboradores...
                   </td>
                 </tr>
-              ) : colaboradores.length === 0 ? (
+              ) : colaboradoresFiltrados.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="p-8 text-center text-slate-500">
                     Nenhum colaborador encontrado com os filtros selecionados.
                   </td>
                 </tr>
               ) : (
-                colaboradores.map((c) => (
-                  <tr key={c.id} className="hover:bg-amber-50/40 transition-colors">
-                    <td className="p-3 font-semibold text-slate-900">
-                      <Link
-                        to={`/rh/colaboradores/${c.id}`}
-                        className="hover:text-amber-600 hover:underline flex items-center gap-1.5"
-                      >
-                        <span className="w-6 h-6 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-[10px]">
-                          {c.nome_completo?.[0] || 'C'}
-                        </span>
-                        <span>{c.nome_completo}</span>
-                      </Link>
-                    </td>
-                    <td className="p-3 text-slate-600">
-                      <span className="inline-flex items-center gap-1">
-                        <Briefcase className="w-3 h-3 text-slate-400" />
-                        {c.expand?.cargo_id?.nome || '-'}
-                      </span>
-                    </td>
-                    <td className="p-3 text-slate-600">
-                      <div className="flex flex-col">
-                        <span className="font-medium text-slate-800">
-                          {c.expand?.loja_atuante_id?.codigo} -{' '}
-                          {c.expand?.loja_atuante_id?.nome || 'Não informada'}
-                        </span>
-                        {c.loja_registro_id && c.loja_registro_id !== c.loja_atuante_id && (
-                          <span className="text-[10px] text-amber-700">
-                            Reg: {c.expand?.loja_registro_id?.codigo}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="p-3 text-slate-600 font-mono text-[11px]">
-                      {formatarData(c.data_admissao)}
-                    </td>
-                    <td className="p-3 font-mono text-[11px] text-slate-600">
-                      {mascararCpf(c.cpf)}
-                    </td>
-                    <td className="p-3 text-slate-600 text-[11px]">
-                      {c.celular ? (
-                        <span>{c.celular}</span>
-                      ) : c.email ? (
-                        <span className="truncate max-w-[120px] block">{c.email}</span>
-                      ) : (
-                        <span className="text-slate-400">-</span>
-                      )}
-                    </td>
-                    <td className="p-3 text-center">
-                      <Badge
-                        variant={c.situacao === 'Ativo' ? 'default' : 'secondary'}
-                        className={
-                          c.situacao === 'Ativo'
-                            ? 'bg-emerald-600 text-white text-[10px]'
-                            : 'bg-slate-200 text-slate-700 text-[10px]'
-                        }
-                      >
-                        {c.situacao}
-                      </Badge>
-                    </td>
-                    <td className="p-3 text-right">
-                      <Link to={`/rh/colaboradores/${c.id}`}>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 text-xs text-amber-700 hover:text-amber-800 hover:bg-amber-100/50"
+                colaboradoresFiltrados.map((c) => {
+                  const contrato = contratosMap.get(c.id)
+                  const statusExperiencia = calcularStatusContrato(contrato, c)
+
+                  return (
+                    <tr key={c.id} className="hover:bg-amber-50/40 transition-colors">
+                      <td className="p-3 font-semibold text-slate-900">
+                        <Link
+                          to={`/rh/colaboradores/${c.id}`}
+                          className="hover:text-amber-600 hover:underline flex items-center gap-1.5"
                         >
-                          Ver Detalhes
-                        </Button>
-                      </Link>
-                    </td>
-                  </tr>
-                ))
+                          <span className="w-6 h-6 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-[10px]">
+                            {c.nome_completo?.[0] || 'C'}
+                          </span>
+                          <span>{c.nome_completo}</span>
+                        </Link>
+                      </td>
+                      <td className="p-3 text-slate-600">
+                        <span className="inline-flex items-center gap-1">
+                          <Briefcase className="w-3 h-3 text-slate-400" />
+                          {c.expand?.cargo_id?.nome || '-'}
+                        </span>
+                      </td>
+                      <td className="p-3 text-slate-600">
+                        <div className="flex flex-col">
+                          <span className="font-medium text-slate-800">
+                            {c.expand?.loja_atuante_id?.codigo} -{' '}
+                            {c.expand?.loja_atuante_id?.nome || 'Não informada'}
+                          </span>
+                          {c.loja_registro_id && c.loja_registro_id !== c.loja_atuante_id && (
+                            <span className="text-[10px] text-amber-700">
+                              Reg: {c.expand?.loja_registro_id?.codigo}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="p-3 text-slate-600 font-mono text-[11px]">
+                        {formatarDataBR(c.data_admissao)}
+                      </td>
+
+                      {/* (a) Tipo de Vínculo: Experiência ou Efetivo */}
+                      <td className="p-3">
+                        <Badge
+                          variant="outline"
+                          className={
+                            statusExperiencia.tipoVinculo === 'Experiência'
+                              ? 'bg-amber-50 text-amber-800 border-amber-300 font-medium text-[11px]'
+                              : 'bg-emerald-50 text-emerald-800 border-emerald-300 font-medium text-[11px]'
+                          }
+                        >
+                          {statusExperiencia.tipoVinculo}
+                        </Badge>
+                      </td>
+
+                      {/* (b) Dias restantes do período de experiência */}
+                      <td className="p-3 text-slate-700">
+                        {statusExperiencia.tipoVinculo === 'Efetivo' ? (
+                          <span className="text-slate-500 font-medium">Efetivo</span>
+                        ) : (
+                          <div className="flex items-center gap-1.5">
+                            <Clock
+                              className={`w-3.5 h-3.5 ${
+                                statusExperiencia.emAlertaTermino
+                                  ? 'text-red-500'
+                                  : 'text-amber-600'
+                              }`}
+                            />
+                            <span
+                              className={`text-[11px] ${
+                                statusExperiencia.emAlertaTermino
+                                  ? 'text-red-700 font-bold'
+                                  : 'text-slate-800'
+                              }`}
+                            >
+                              {statusExperiencia.descricao}
+                            </span>
+                          </div>
+                        )}
+                      </td>
+
+                      <td className="p-3 text-center">
+                        <Badge
+                          variant={c.situacao === 'Ativo' ? 'default' : 'secondary'}
+                          className={
+                            c.situacao === 'Ativo'
+                              ? 'bg-emerald-600 text-white text-[10px]'
+                              : 'bg-slate-200 text-slate-700 text-[10px]'
+                          }
+                        >
+                          {c.situacao}
+                        </Badge>
+                      </td>
+                      <td className="p-3 text-right">
+                        <Link to={`/rh/colaboradores/${c.id}`}>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 text-xs text-amber-700 hover:text-amber-800 hover:bg-amber-100/50"
+                          >
+                            Ver Detalhes
+                          </Button>
+                        </Link>
+                      </td>
+                    </tr>
+                  )
+                })
               )}
             </tbody>
           </table>
         </div>
       </Card>
+
+      {/* REQUISITO 11: POP-UP DE ALERTA DE TÉRMINO DE EXPERIÊNCIA (10 DIAS OU MENOS) */}
+      <Dialog open={alertaContratosAberto} onOpenChange={setAlertaContratosAberto}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-amber-900 flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 text-amber-600" />
+              Contratos de experiência próximos do término
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600">
+              Os seguintes colaboradores estão a 10 dias ou menos do vencimento da 2ª prorrogação /
+              término de experiência. Clique para acessar o prontuário.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto py-2">
+            {contratosEmAlerta.map((item) => (
+              <div
+                key={item.colaboradorId}
+                onClick={() => {
+                  setAlertaContratosAberto(false)
+                  navigate(`/rh/colaboradores/${item.colaboradorId}`)
+                }}
+                className="py-2.5 px-3 flex items-center justify-between hover:bg-amber-50 cursor-pointer rounded transition-colors group"
+              >
+                <div>
+                  <p className="font-semibold text-xs text-slate-900 group-hover:text-amber-700">
+                    {item.colaboradorNome} — {item.lojaNome}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Término previsto: {formatarDataBR(item.dataTermino)}
+                  </p>
+                </div>
+                <Badge className="bg-red-100 text-red-800 hover:bg-red-200 border-red-300 text-[11px]">
+                  {item.diasRestantes === 0
+                    ? 'Termina hoje'
+                    : item.diasRestantes === 1
+                      ? 'Termina em 1 dia'
+                      : `Termina em ${item.diasRestantes} dias`}
+                </Badge>
+              </div>
+            ))}
+          </div>
+
+          <DialogFooter className="pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setAlertaContratosAberto(false)}
+            >
+              Fechar Alerta
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Modal Formulário Completo de Cadastro de Colaborador */}
       <Dialog open={modalNovoAberto} onOpenChange={setModalNovoAberto}>
@@ -448,7 +662,7 @@ export const ColaboradoresLista: React.FC = () => {
               Novo Colaborador (Cadastro Mestre)
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500">
-              Preencha os dados do colaborador. Nenhuma tabela filha repetirá nome/CPF/RG.
+              Preencha os dados do colaborador e as informações iniciais de contrato.
             </DialogDescription>
           </DialogHeader>
 
@@ -474,14 +688,17 @@ export const ColaboradoresLista: React.FC = () => {
                   <Label className="text-xs font-medium">Situação</Label>
                   <Select
                     value={formData.situacao || 'Ativo'}
-                    onValueChange={(v) => setFormData({ ...formData, situacao: v as any })}
+                    onValueChange={(v) => setFormData({ ...formData, situacao: v })}
                   >
                     <SelectTrigger className="text-xs mt-1">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="Ativo">Ativo</SelectItem>
-                      <SelectItem value="Inativo">Inativo</SelectItem>
+                      {situacoesAtivas.map((s) => (
+                        <SelectItem key={s.id} value={s.nome}>
+                          {s.nome}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>
@@ -496,7 +713,7 @@ export const ColaboradoresLista: React.FC = () => {
                       <SelectValue placeholder="Selecione o cargo" />
                     </SelectTrigger>
                     <SelectContent>
-                      {cargos.map((cg) => (
+                      {cargosAtivos.map((cg) => (
                         <SelectItem key={cg.id} value={cg.id}>
                           {cg.nome}
                         </SelectItem>
@@ -545,10 +762,130 @@ export const ColaboradoresLista: React.FC = () => {
               </div>
             </div>
 
+            {/* REQUISITO 10: CONTRATO INICIAL CONDICIONAL */}
+            <div className="bg-amber-50/50 p-3 rounded-lg border border-amber-200 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-amber-900 flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-amber-700" />
+                  Contrato de Trabalho Inicial
+                </h3>
+                <span className="text-[11px] text-amber-700">
+                  Defina o período inicial deste colaborador
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <Label className="text-xs font-medium">Data de Início do Contrato</Label>
+                  <Input
+                    type="date"
+                    value={contratoInicialData.data_inicio}
+                    onChange={(e) => {
+                      const dt = e.target.value
+                      setContratoInicialData({ ...contratoInicialData, data_inicio: dt })
+                      if (!formData.data_admissao) {
+                        setFormData({ ...formData, data_admissao: dt })
+                      }
+                    }}
+                    className="text-xs mt-1"
+                  />
+                </div>
+
+                <div>
+                  <Label className="text-xs font-medium">Tipo de Contrato</Label>
+                  <Select
+                    value={isExperienciaNovo ? 'experiencia' : 'efetivo'}
+                    onValueChange={(v) => setIsExperienciaNovo(v === 'experiencia')}
+                  >
+                    <SelectTrigger className="text-xs mt-1">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="experiencia">Contrato de Experiência</SelectItem>
+                      <SelectItem value="efetivo">Não é experiência (Efetivo direto)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div>
+                  <Label className="text-xs font-medium">Situação do Contrato</Label>
+                  <Select
+                    value={contratoInicialData.situacao}
+                    onValueChange={(v) =>
+                      setContratoInicialData({ ...contratoInicialData, situacao: v })
+                    }
+                  >
+                    <SelectTrigger className="text-xs mt-1">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Ativo">Ativo</SelectItem>
+                      <SelectItem value="Prorrogado">Prorrogado</SelectItem>
+                      <SelectItem value="Efetivado">Efetivado</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* Campos condicionais: habilitados apenas se for contrato de experiência */}
+                {isExperienciaNovo && (
+                  <>
+                    <div>
+                      <Label className="text-xs font-medium">
+                        1ª Prorrogação (Opcional no momento)
+                      </Label>
+                      <Input
+                        type="date"
+                        value={contratoInicialData.primeira_prorrogacao}
+                        onChange={(e) =>
+                          setContratoInicialData({
+                            ...contratoInicialData,
+                            primeira_prorrogacao: e.target.value,
+                          })
+                        }
+                        className="text-xs mt-1"
+                      />
+                    </div>
+
+                    <div>
+                      <Label className="text-xs font-medium">
+                        2ª Prorrogação / Término (Opcional no momento)
+                      </Label>
+                      <Input
+                        type="date"
+                        value={contratoInicialData.segunda_prorrogacao}
+                        onChange={(e) =>
+                          setContratoInicialData({
+                            ...contratoInicialData,
+                            segunda_prorrogacao: e.target.value,
+                          })
+                        }
+                        className="text-xs mt-1"
+                      />
+                    </div>
+
+                    <div>
+                      <Label className="text-xs font-medium">Observações do Contrato</Label>
+                      <Input
+                        placeholder="Ex: 45 + 45 dias"
+                        value={contratoInicialData.observacoes}
+                        onChange={(e) =>
+                          setContratoInicialData({
+                            ...contratoInicialData,
+                            observacoes: e.target.value,
+                          })
+                        }
+                        className="text-xs mt-1"
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+
             {/* Seção 2: Documentos Oficiais */}
             <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 space-y-3">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                2. Documentos Pessoais (Preservar formatação e zeros à esquerda)
+                2. Documentos Pessoais
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
@@ -595,7 +932,7 @@ export const ColaboradoresLista: React.FC = () => {
                   <Label className="text-xs font-medium">Data de Admissão</Label>
                   <Input
                     type="date"
-                    value={formData.data_admissao ? formData.data_admissao.split('T')[0] : ''}
+                    value={toInputDate(formData.data_admissao)}
                     onChange={(e) => setFormData({ ...formData, data_admissao: e.target.value })}
                     className="text-xs mt-1"
                   />
@@ -605,7 +942,7 @@ export const ColaboradoresLista: React.FC = () => {
                   <Label className="text-xs font-medium">Data de Nascimento</Label>
                   <Input
                     type="date"
-                    value={formData.data_nascimento ? formData.data_nascimento.split('T')[0] : ''}
+                    value={toInputDate(formData.data_nascimento)}
                     onChange={(e) => setFormData({ ...formData, data_nascimento: e.target.value })}
                     className="text-xs mt-1"
                   />

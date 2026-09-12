@@ -339,7 +339,7 @@ export type SituacaoColaborador = 'Ativo' | 'Inativo'
 export interface Colaborador {
   id: string
   nome_completo: string
-  situacao: SituacaoColaborador
+  situacao: SituacaoColaborador | string
   cargo_id?: string
   loja_atuante_id?: string
   loja_registro_id?: string
@@ -385,12 +385,21 @@ export interface ContratoTrabalho {
   primeira_prorrogacao?: string
   segunda_prorrogacao?: string
   contrato_experiencia?: boolean
-  situacao: SituacaoContrato
+  situacao: SituacaoContrato | string
   data_rescisao?: string
   observacoes?: string
+  excluido_em?: string
   expand?: {
     colaborador_id?: Colaborador
   }
+  created?: string
+  updated?: string
+}
+
+export interface ItemAuxiliarRH {
+  id: string
+  nome: string
+  ativo: boolean
   created?: string
   updated?: string
 }
@@ -510,7 +519,7 @@ export type TipoColaboradorMovimentacao =
 export interface ColaboradorMovimentacao {
   id: string
   colaborador_id: string
-  tipo: TipoColaboradorMovimentacao
+  tipo: TipoColaboradorMovimentacao | string
   data_vigencia: string
   cnpj_anterior_id?: string
   cnpj_novo_id?: string

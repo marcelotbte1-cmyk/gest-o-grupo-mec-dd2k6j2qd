@@ -42,21 +42,71 @@ export async function getParametrosRh(): Promise<Record<string, string>> {
 }
 
 // ==========================================
-// CARGOS
+// AUDITORIA RH AUXILIAR
 // ==========================================
 
-export async function listCargos(): Promise<Cargo[]> {
+export async function registrarAuditoriaRH(
+  acao: 'CRIAR' | 'EDITAR' | 'EXCLUIR' | 'INATIVAR',
+  entidade: string,
+  registroId: string,
+  detalhes: Record<string, any>,
+  usuarioNome?: string,
+): Promise<void> {
+  try {
+    const authModel = pb.authStore.model
+    const usuarioFinal =
+      usuarioNome || authModel?.nome || authModel?.name || authModel?.email || 'Sistema'
+    await pb.collection('auditoria').create({
+      usuario: usuarioFinal,
+      acao: `${acao} ${entidade.toUpperCase()}`,
+      entidade,
+      registro_id: registroId,
+      dados_anteriores: detalhes.anterior ? JSON.stringify(detalhes.anterior) : null,
+      dados_novos: detalhes.novo ? JSON.stringify(detalhes.novo) : null,
+      data_hora: new Date().toISOString(),
+    })
+  } catch (err) {
+    console.warn('Falha ao registrar auditoria RH:', err)
+  }
+}
+
+// ==========================================
+// CADASTROS AUXILIARES ADMINISTRÁVEIS DO RH
+// (Cargos, Situações Colaborador, Situações Contrato, Tipos Movimentação)
+// ==========================================
+
+export interface AuxiliarRHItem {
+  id: string
+  nome: string
+  ativo: boolean
+  created?: string
+  updated?: string
+}
+
+export async function listCargos(apenasAtivos = true): Promise<Cargo[]> {
   return pb.collection('cargos').getFullList<Cargo>({
     sort: 'nome',
-    filter: 'ativo = true',
+    filter: apenasAtivos ? 'ativo = true' : undefined,
   })
 }
 
 export async function createCargo(nome: string): Promise<Cargo> {
-  return pb.collection('cargos').create<Cargo>({
+  const res = await pb.collection('cargos').create<Cargo>({
     nome: nome.trim(),
     ativo: true,
   })
+  await registrarAuditoriaRH('CRIAR', 'cargos', res.id, { novo: res })
+  return res
+}
+
+export async function updateCargo(id: string, data: Partial<Cargo>): Promise<Cargo> {
+  const ant = await pb
+    .collection('cargos')
+    .getOne<Cargo>(id)
+    .catch(() => null)
+  const res = await pb.collection('cargos').update<Cargo>(id, data)
+  await registrarAuditoriaRH('EDITAR', 'cargos', id, { anterior: ant, novo: res })
+  return res
 }
 
 export async function getOrCreateCargo(nome: string): Promise<Cargo> {
@@ -67,6 +117,316 @@ export async function getOrCreateCargo(nome: string): Promise<Cargo> {
   } catch (_) {
     return createCargo(trimmed)
   }
+}
+
+/**
+ * Checa integridade antes de exclusão de cargo:
+ * Se houver colaborador ou movimentação vinculada, NÃO permite exclusão física.
+ */
+export async function verificarUsoCargo(
+  cargoId: string,
+): Promise<{ emUso: boolean; totalUso: number; motivo?: string }> {
+  try {
+    const colabs = await pb.collection('colaboradores').getList(1, 1, {
+      filter: `cargo_id = '${cargoId}'`,
+    })
+    if (colabs.totalItems > 0) {
+      return {
+        emUso: true,
+        totalUso: colabs.totalItems,
+        motivo: `${colabs.totalItems} colaborador(es) associado(s)`,
+      }
+    }
+    const movs = await pb.collection('colaborador_movimentacoes').getList(1, 1, {
+      filter: `cargo_anterior_id = '${cargoId}' || cargo_novo_id = '${cargoId}'`,
+    })
+    if (movs.totalItems > 0) {
+      return {
+        emUso: true,
+        totalUso: movs.totalItems,
+        motivo: `${movs.totalItems} movimentação(ões) no histórico associada(s)`,
+      }
+    }
+    return { emUso: false, totalUso: 0 }
+  } catch (_) {
+    return { emUso: false, totalUso: 0 }
+  }
+}
+
+export async function excluirOuInativarCargo(
+  cargoId: string,
+): Promise<{ acao: 'inativado' | 'excluido'; mensagem: string }> {
+  const checagem = await verificarUsoCargo(cargoId)
+  if (checagem.emUso) {
+    await updateCargo(cargoId, { ativo: false })
+    await registrarAuditoriaRH('INATIVAR', 'cargos', cargoId, { motivo: checagem.motivo })
+    return {
+      acao: 'inativado',
+      mensagem: `Cargo está em uso por ${checagem.motivo}. Ele foi inativado para preservar o histórico.`,
+    }
+  }
+  const ant = await pb
+    .collection('cargos')
+    .getOne<Cargo>(cargoId)
+    .catch(() => null)
+  await pb.collection('cargos').delete(cargoId)
+  await registrarAuditoriaRH('EXCLUIR', 'cargos', cargoId, { anterior: ant })
+  return { acao: 'excluido', mensagem: 'Cargo excluído com sucesso.' }
+}
+
+// ---------------- SITUAÇÕES DO COLABORADOR ----------------
+export async function listSituacoesColaborador(apenasAtivos = true): Promise<AuxiliarRHItem[]> {
+  try {
+    return await pb.collection('rh_situacoes_colaborador').getFullList<AuxiliarRHItem>({
+      sort: 'nome',
+      filter: apenasAtivos ? 'ativo = true' : undefined,
+    })
+  } catch (_) {
+    return [
+      { id: '1', nome: 'Ativo', ativo: true },
+      { id: '2', nome: 'Inativo', ativo: true },
+      { id: '3', nome: 'Afastado', ativo: true },
+      { id: '4', nome: 'Em Férias', ativo: true },
+    ]
+  }
+}
+
+export async function createSituacaoColaborador(nome: string): Promise<AuxiliarRHItem> {
+  const res = await pb.collection('rh_situacoes_colaborador').create<AuxiliarRHItem>({
+    nome: nome.trim(),
+    ativo: true,
+  })
+  await registrarAuditoriaRH('CRIAR', 'rh_situacoes_colaborador', res.id, { novo: res })
+  return res
+}
+
+export async function updateSituacaoColaborador(
+  id: string,
+  data: Partial<AuxiliarRHItem>,
+): Promise<AuxiliarRHItem> {
+  const ant = await pb
+    .collection('rh_situacoes_colaborador')
+    .getOne<AuxiliarRHItem>(id)
+    .catch(() => null)
+  const res = await pb.collection('rh_situacoes_colaborador').update<AuxiliarRHItem>(id, data)
+  await registrarAuditoriaRH('EDITAR', 'rh_situacoes_colaborador', id, { anterior: ant, novo: res })
+  return res
+}
+
+export async function verificarUsoSituacaoColaborador(
+  nome: string,
+): Promise<{ emUso: boolean; totalUso: number; motivo?: string }> {
+  try {
+    const colabs = await pb.collection('colaboradores').getList(1, 1, {
+      filter: `situacao = '${nome}'`,
+    })
+    if (colabs.totalItems > 0) {
+      return {
+        emUso: true,
+        totalUso: colabs.totalItems,
+        motivo: `${colabs.totalItems} colaborador(es) com esta situação`,
+      }
+    }
+    return { emUso: false, totalUso: 0 }
+  } catch (_) {
+    return { emUso: false, totalUso: 0 }
+  }
+}
+
+export async function excluirOuInativarSituacaoColaborador(
+  id: string,
+  nome: string,
+): Promise<{ acao: 'inativado' | 'excluido'; mensagem: string }> {
+  const checagem = await verificarUsoSituacaoColaborador(nome)
+  if (checagem.emUso) {
+    await updateSituacaoColaborador(id, { ativo: false })
+    await registrarAuditoriaRH('INATIVAR', 'rh_situacoes_colaborador', id, {
+      motivo: checagem.motivo,
+    })
+    return {
+      acao: 'inativado',
+      mensagem: `Situação está em uso por ${checagem.motivo}. Ela foi inativada para preservar o histórico.`,
+    }
+  }
+  const ant = await pb
+    .collection('rh_situacoes_colaborador')
+    .getOne<AuxiliarRHItem>(id)
+    .catch(() => null)
+  await pb.collection('rh_situacoes_colaborador').delete(id)
+  await registrarAuditoriaRH('EXCLUIR', 'rh_situacoes_colaborador', id, { anterior: ant })
+  return { acao: 'excluido', mensagem: 'Situação excluída com sucesso.' }
+}
+
+// ---------------- SITUAÇÕES DO CONTRATO ----------------
+export async function listSituacoesContrato(apenasAtivos = true): Promise<AuxiliarRHItem[]> {
+  try {
+    return await pb.collection('rh_situacoes_contrato').getFullList<AuxiliarRHItem>({
+      sort: 'nome',
+      filter: apenasAtivos ? 'ativo = true' : undefined,
+    })
+  } catch (_) {
+    return [
+      { id: '1', nome: 'Ativo', ativo: true },
+      { id: '2', nome: 'Prorrogado', ativo: true },
+      { id: '3', nome: 'Efetivado', ativo: true },
+      { id: '4', nome: 'Rescindido', ativo: true },
+    ]
+  }
+}
+
+export async function createSituacaoContrato(nome: string): Promise<AuxiliarRHItem> {
+  const res = await pb.collection('rh_situacoes_contrato').create<AuxiliarRHItem>({
+    nome: nome.trim(),
+    ativo: true,
+  })
+  await registrarAuditoriaRH('CRIAR', 'rh_situacoes_contrato', res.id, { novo: res })
+  return res
+}
+
+export async function updateSituacaoContrato(
+  id: string,
+  data: Partial<AuxiliarRHItem>,
+): Promise<AuxiliarRHItem> {
+  const ant = await pb
+    .collection('rh_situacoes_contrato')
+    .getOne<AuxiliarRHItem>(id)
+    .catch(() => null)
+  const res = await pb.collection('rh_situacoes_contrato').update<AuxiliarRHItem>(id, data)
+  await registrarAuditoriaRH('EDITAR', 'rh_situacoes_contrato', id, { anterior: ant, novo: res })
+  return res
+}
+
+export async function verificarUsoSituacaoContrato(
+  nome: string,
+): Promise<{ emUso: boolean; totalUso: number; motivo?: string }> {
+  try {
+    const contratos = await pb.collection('contratos_trabalho').getList(1, 1, {
+      filter: `situacao = '${nome}'`,
+    })
+    if (contratos.totalItems > 0) {
+      return {
+        emUso: true,
+        totalUso: contratos.totalItems,
+        motivo: `${contratos.totalItems} contrato(s) com esta situação`,
+      }
+    }
+    return { emUso: false, totalUso: 0 }
+  } catch (_) {
+    return { emUso: false, totalUso: 0 }
+  }
+}
+
+export async function excluirOuInativarSituacaoContrato(
+  id: string,
+  nome: string,
+): Promise<{ acao: 'inativado' | 'excluido'; mensagem: string }> {
+  const checagem = await verificarUsoSituacaoContrato(nome)
+  if (checagem.emUso) {
+    await updateSituacaoContrato(id, { ativo: false })
+    await registrarAuditoriaRH('INATIVAR', 'rh_situacoes_contrato', id, { motivo: checagem.motivo })
+    return {
+      acao: 'inativado',
+      mensagem: `Situação está em uso por ${checagem.motivo}. Ela foi inativada para preservar o histórico.`,
+    }
+  }
+  const ant = await pb
+    .collection('rh_situacoes_contrato')
+    .getOne<AuxiliarRHItem>(id)
+    .catch(() => null)
+  await pb.collection('rh_situacoes_contrato').delete(id)
+  await registrarAuditoriaRH('EXCLUIR', 'rh_situacoes_contrato', id, { anterior: ant })
+  return { acao: 'excluido', mensagem: 'Situação de contrato excluída com sucesso.' }
+}
+
+// ---------------- TIPOS DE MOVIMENTAÇÃO ----------------
+export async function listTiposMovimentacaoRH(apenasAtivos = true): Promise<AuxiliarRHItem[]> {
+  try {
+    return await pb.collection('rh_tipos_movimentacao').getFullList<AuxiliarRHItem>({
+      sort: 'nome',
+      filter: apenasAtivos ? 'ativo = true' : undefined,
+    })
+  } catch (_) {
+    return [
+      { id: '1', nome: 'Admissão', ativo: true },
+      { id: '2', nome: 'Alteração de cargo/função', ativo: true },
+      { id: '3', nome: 'Promoção', ativo: true },
+      { id: '4', nome: 'Transferência de Loja Atuante', ativo: true },
+      { id: '5', nome: 'Transferência de Loja de Registro', ativo: true },
+      { id: '6', nome: 'Transferência entre CNPJs', ativo: true },
+      { id: '7', nome: 'Alteração salarial', ativo: true },
+      { id: '8', nome: 'Alteração de jornada/carga horária', ativo: true },
+      { id: '9', nome: 'Afastamento', ativo: true },
+      { id: '10', nome: 'Retorno de afastamento', ativo: true },
+      { id: '11', nome: 'Rescisão', ativo: true },
+      { id: '12', nome: 'Recontratação', ativo: true },
+      { id: '13', nome: 'Alteração contratual', ativo: true },
+      { id: '14', nome: 'Outro', ativo: true },
+    ]
+  }
+}
+
+export async function createTipoMovimentacaoRH(nome: string): Promise<AuxiliarRHItem> {
+  const res = await pb.collection('rh_tipos_movimentacao').create<AuxiliarRHItem>({
+    nome: nome.trim(),
+    ativo: true,
+  })
+  await registrarAuditoriaRH('CRIAR', 'rh_tipos_movimentacao', res.id, { novo: res })
+  return res
+}
+
+export async function updateTipoMovimentacaoRH(
+  id: string,
+  data: Partial<AuxiliarRHItem>,
+): Promise<AuxiliarRHItem> {
+  const ant = await pb
+    .collection('rh_tipos_movimentacao')
+    .getOne<AuxiliarRHItem>(id)
+    .catch(() => null)
+  const res = await pb.collection('rh_tipos_movimentacao').update<AuxiliarRHItem>(id, data)
+  await registrarAuditoriaRH('EDITAR', 'rh_tipos_movimentacao', id, { anterior: ant, novo: res })
+  return res
+}
+
+export async function verificarUsoTipoMovimentacao(
+  nome: string,
+): Promise<{ emUso: boolean; totalUso: number; motivo?: string }> {
+  try {
+    const movs = await pb.collection('colaborador_movimentacoes').getList(1, 1, {
+      filter: `tipo = '${nome}'`,
+    })
+    if (movs.totalItems > 0) {
+      return {
+        emUso: true,
+        totalUso: movs.totalItems,
+        motivo: `${movs.totalItems} movimentação(ões) com este tipo`,
+      }
+    }
+    return { emUso: false, totalUso: 0 }
+  } catch (_) {
+    return { emUso: false, totalUso: 0 }
+  }
+}
+
+export async function excluirOuInativarTipoMovimentacao(
+  id: string,
+  nome: string,
+): Promise<{ acao: 'inativado' | 'excluido'; mensagem: string }> {
+  const checagem = await verificarUsoTipoMovimentacao(nome)
+  if (checagem.emUso) {
+    await updateTipoMovimentacaoRH(id, { ativo: false })
+    await registrarAuditoriaRH('INATIVAR', 'rh_tipos_movimentacao', id, { motivo: checagem.motivo })
+    return {
+      acao: 'inativado',
+      mensagem: `Tipo está em uso por ${checagem.motivo}. Ele foi inativado para preservar o histórico.`,
+    }
+  }
+  const ant = await pb
+    .collection('rh_tipos_movimentacao')
+    .getOne<AuxiliarRHItem>(id)
+    .catch(() => null)
+  await pb.collection('rh_tipos_movimentacao').delete(id)
+  await registrarAuditoriaRH('EXCLUIR', 'rh_tipos_movimentacao', id, { anterior: ant })
+  return { acao: 'excluido', mensagem: 'Tipo de movimentação excluído com sucesso.' }
 }
 
 // ==========================================
@@ -110,14 +470,22 @@ export async function getColaboradorById(id: string): Promise<Colaborador> {
 }
 
 export async function createColaborador(data: Partial<Colaborador>): Promise<Colaborador> {
-  return pb.collection('colaboradores').create<Colaborador>(data)
+  const res = await pb.collection('colaboradores').create<Colaborador>(data)
+  await registrarAuditoriaRH('CRIAR', 'colaboradores', res.id, { novo: res })
+  return res
 }
 
 export async function updateColaborador(
   id: string,
   data: Partial<Colaborador>,
 ): Promise<Colaborador> {
-  return pb.collection('colaboradores').update<Colaborador>(id, data)
+  const ant = await pb
+    .collection('colaboradores')
+    .getOne<Colaborador>(id)
+    .catch(() => null)
+  const res = await pb.collection('colaboradores').update<Colaborador>(id, data)
+  await registrarAuditoriaRH('EDITAR', 'colaboradores', id, { anterior: ant, novo: res })
+  return res
 }
 
 // ==========================================
@@ -126,27 +494,75 @@ export async function updateColaborador(
 
 export async function listContratosByColaborador(
   colaboradorId: string,
+  incluirExcluidos = false,
 ): Promise<ContratoTrabalho[]> {
+  const parts = [`colaborador_id = '${colaboradorId}'`]
+  if (!incluirExcluidos) {
+    parts.push(`excluido_em = '' || excluido_em = null`)
+  }
   return pb.collection('contratos_trabalho').getFullList<ContratoTrabalho>({
-    filter: `colaborador_id = '${colaboradorId}'`,
+    filter: parts.join(' && '),
     sort: '-data_inicio',
     expand: 'colaborador_id',
   })
 }
 
+export async function listAllContratosAtivos(): Promise<ContratoTrabalho[]> {
+  return pb.collection('contratos_trabalho').getFullList<ContratoTrabalho>({
+    filter: `(excluido_em = '' || excluido_em = null) && situacao != 'Rescindido'`,
+    sort: '-data_inicio',
+    expand: 'colaborador_id,colaborador_id.loja_atuante_id,colaborador_id.cargo_id',
+  })
+}
+
 export async function createContrato(data: Partial<ContratoTrabalho>): Promise<ContratoTrabalho> {
-  return pb.collection('contratos_trabalho').create<ContratoTrabalho>(data)
+  const res = await pb.collection('contratos_trabalho').create<ContratoTrabalho>(data)
+  await registrarAuditoriaRH('CRIAR', 'contratos_trabalho', res.id, { novo: res })
+  return res
 }
 
 export async function updateContrato(
   id: string,
   data: Partial<ContratoTrabalho>,
 ): Promise<ContratoTrabalho> {
-  return pb.collection('contratos_trabalho').update<ContratoTrabalho>(id, data)
+  const ant = await pb
+    .collection('contratos_trabalho')
+    .getOne<ContratoTrabalho>(id)
+    .catch(() => null)
+  const res = await pb.collection('contratos_trabalho').update<ContratoTrabalho>(id, data)
+  await registrarAuditoriaRH('EDITAR', 'contratos_trabalho', id, { anterior: ant, novo: res })
+  return res
 }
 
-export async function deleteContrato(id: string): Promise<boolean> {
-  return pb.collection('contratos_trabalho').delete(id)
+/**
+ * REQUISITO 9: Soft delete de contrato (exclusão lógica) com auditoria.
+ * Se não for possível usar excluido_em, usa delete físico com auditoria.
+ */
+export async function deleteContrato(id: string, softDelete = true): Promise<boolean> {
+  const ant = await pb
+    .collection('contratos_trabalho')
+    .getOne<ContratoTrabalho>(id)
+    .catch(() => null)
+  if (softDelete) {
+    try {
+      await pb.collection('contratos_trabalho').update(id, {
+        excluido_em: new Date().toISOString(),
+      })
+      await registrarAuditoriaRH('EXCLUIR', 'contratos_trabalho', id, {
+        tipo: 'soft_delete',
+        anterior: ant,
+      })
+      return true
+    } catch (e) {
+      console.warn('Soft delete falhou, tentando delete físico:', e)
+    }
+  }
+  const ok = await pb.collection('contratos_trabalho').delete(id)
+  await registrarAuditoriaRH('EXCLUIR', 'contratos_trabalho', id, {
+    tipo: 'fisica',
+    anterior: ant,
+  })
+  return ok
 }
 
 // ==========================================
@@ -399,6 +815,10 @@ export async function createColaboradorMovimentacao(
     .collection('colaborador_movimentacoes')
     .create<ColaboradorMovimentacao>(data)
 
+  await registrarAuditoriaRH('CRIAR', 'colaborador_movimentacoes', movimentacao.id, {
+    novo: movimentacao,
+  })
+
   // 2. Se solicitado, sincronizar os dados ATUAIS do cadastro-mestre colaboradores
   if (sincronizarCadastro && data.colaborador_id) {
     const colaboradorId = data.colaborador_id
@@ -425,7 +845,6 @@ export async function createColaboradorMovimentacao(
         break
 
       case 'Transferência entre CNPJs':
-        // Se houver loja de registro vinculada à nova empresa ou loja de registro nova
         if (data.loja_registro_nova_id) {
           updates.loja_registro_id = data.loja_registro_nova_id
         }
@@ -447,7 +866,6 @@ export async function createColaboradorMovimentacao(
         break
 
       case 'Afastamento':
-        // Pode marcar inativo temporariamente se desejado, mantendo a integridade
         break
 
       case 'Retorno de afastamento':
@@ -455,7 +873,6 @@ export async function createColaboradorMovimentacao(
         break
 
       default:
-        // Outros tipos podem não alterar diretamente os campos cadastrais existentes
         break
     }
 
@@ -467,6 +884,47 @@ export async function createColaboradorMovimentacao(
   return movimentacao
 }
 
+/**
+ * REQUISITO 14: Permitir editar movimentação funcional existente com auditoria detalhada
+ * (usuário, data/hora, campos alterados, valor anterior, valor novo).
+ */
+export async function updateColaboradorMovimentacao(
+  id: string,
+  data: Partial<ColaboradorMovimentacao>,
+): Promise<ColaboradorMovimentacao> {
+  const ant = await pb
+    .collection('colaborador_movimentacoes')
+    .getOne<ColaboradorMovimentacao>(id)
+    .catch(() => null)
+  const res = await pb
+    .collection('colaborador_movimentacoes')
+    .update<ColaboradorMovimentacao>(id, data)
+
+  // Identifica campos modificados
+  const camposAlterados: Record<string, { anterior: any; novo: any }> = {}
+  if (ant) {
+    for (const [k, v] of Object.entries(data)) {
+      if ((ant as any)[k] !== v) {
+        camposAlterados[k] = { anterior: (ant as any)[k], novo: v }
+      }
+    }
+  }
+
+  await registrarAuditoriaRH('EDITAR', 'colaborador_movimentacoes', id, {
+    campos_alterados: camposAlterados,
+    anterior: ant,
+    novo: res,
+  })
+
+  return res
+}
+
 export async function deleteColaboradorMovimentacao(id: string): Promise<boolean> {
-  return pb.collection('colaborador_movimentacoes').delete(id)
+  const ant = await pb
+    .collection('colaborador_movimentacoes')
+    .getOne<ColaboradorMovimentacao>(id)
+    .catch(() => null)
+  const ok = await pb.collection('colaborador_movimentacoes').delete(id)
+  await registrarAuditoriaRH('EXCLUIR', 'colaborador_movimentacoes', id, { anterior: ant })
+  return ok
 }
