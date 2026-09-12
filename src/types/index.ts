@@ -344,6 +344,7 @@ export interface Colaborador {
   loja_atuante_id?: string
   loja_registro_id?: string
   data_admissao?: string
+  data_rescisao?: string
   data_nascimento?: string
   cpf?: string // TEXTO — sempre preservando formatação e zeros à esquerda
   rg?: string
@@ -386,6 +387,7 @@ export interface ContratoTrabalho {
   segunda_prorrogacao?: string
   contrato_experiencia?: boolean
   situacao: SituacaoContrato | string
+  situacao_id?: string
   data_rescisao?: string
   observacoes?: string
   excluido_em?: string

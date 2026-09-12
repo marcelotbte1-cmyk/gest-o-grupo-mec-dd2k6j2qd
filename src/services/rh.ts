@@ -54,16 +54,37 @@ export async function registrarAuditoriaRH(
 ): Promise<void> {
   try {
     const authModel = pb.authStore.model
-    const usuarioFinal =
-      usuarioNome || authModel?.nome || authModel?.name || authModel?.email || 'Sistema'
+    const usuarioId = authModel?.id
+    if (!usuarioId) {
+      // Se não há usuário logado, tenta pegar o primeiro usuário do sistema para satisfazer a relation
+      const firstUser = await pb
+        .collection('users')
+        .getFirstListItem('')
+        .catch(() => null)
+      if (firstUser) {
+        await pb.collection('auditoria').create({
+          usuario_id: firstUser.id,
+          entidade,
+          registro_id: registroId,
+          campo: `${acao} ${entidade.toUpperCase()}`,
+          valor_anterior: detalhes.anterior ? JSON.stringify(detalhes.anterior) : null,
+          valor_novo: detalhes.novo ? JSON.stringify(detalhes.novo) : null,
+          justificativa:
+            detalhes.motivo || detalhes.tipo || (usuarioNome ? `Ação por: ${usuarioNome}` : null),
+        })
+      }
+      return
+    }
+
     await pb.collection('auditoria').create({
-      usuario: usuarioFinal,
-      acao: `${acao} ${entidade.toUpperCase()}`,
+      usuario_id: usuarioId,
       entidade,
       registro_id: registroId,
-      dados_anteriores: detalhes.anterior ? JSON.stringify(detalhes.anterior) : null,
-      dados_novos: detalhes.novo ? JSON.stringify(detalhes.novo) : null,
-      data_hora: new Date().toISOString(),
+      campo: `${acao} ${entidade.toUpperCase()}`,
+      valor_anterior: detalhes.anterior ? JSON.stringify(detalhes.anterior) : null,
+      valor_novo: detalhes.novo ? JSON.stringify(detalhes.novo) : null,
+      justificativa:
+        detalhes.motivo || detalhes.tipo || (usuarioNome ? `Ação por: ${usuarioNome}` : null),
     })
   } catch (err) {
     console.warn('Falha ao registrar auditoria RH:', err)
