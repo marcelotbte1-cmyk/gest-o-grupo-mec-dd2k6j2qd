@@ -51,6 +51,35 @@ export function formatarDataBR(data?: string | Date | null): string {
 /**
  * Converte data em DD/MM/AAAA ou ISO para valor YYYY-MM-DD aceito pelo input type="date"
  */
+/**
+ * Extrai o nome curto da loja (ex.: "Loja 02", "Loja 06").
+ * Prioriza o campo codigo (se houver, ex.: "Loja 02"). Se não houver, extrai do nome.
+ */
+export function getNomeCurtoLoja(loja?: { codigo?: string; nome?: string } | null): string {
+  if (!loja) return '-'
+  if (loja.codigo && loja.codigo.trim()) {
+    return loja.codigo.trim()
+  }
+  const nome = (loja.nome || '').trim()
+  const match = nome.match(/^(Loja\s*\d+)/i)
+  if (match) {
+    return match[1]
+  }
+  return nome || '-'
+}
+
+/**
+ * Retorna apenas o 1º e 2º nome de uma pessoa (ex.: "MARCELO SANTOS" a partir de "MARCELO SANTOS REIS").
+ */
+export function formatarPrimeiroESegundoNome(nomeCompleto?: string | null): string {
+  if (!nomeCompleto) return '-'
+  const partes = nomeCompleto.trim().split(/\s+/).filter(Boolean)
+  if (partes.length <= 2) {
+    return partes.join(' ')
+  }
+  return `${partes[0]} ${partes[1]}`
+}
+
 export function toInputDate(data?: string | null): string {
   if (!data) return ''
   const str = String(data).trim()

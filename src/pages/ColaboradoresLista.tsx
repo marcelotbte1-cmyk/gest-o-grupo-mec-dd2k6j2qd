@@ -46,7 +46,12 @@ import {
   listSituacoesColaborador,
   listAllContratosAtivos,
 } from '@/services/rh'
-import { formatarDataBR, toInputDate } from '@/lib/formatters'
+import {
+  formatarDataBR,
+  toInputDate,
+  formatarPrimeiroESegundoNome,
+  getNomeCurtoLoja,
+} from '@/lib/formatters'
 import { calcularStatusContrato, type StatusExperienciaCalculado } from '@/lib/contratos'
 
 export const ColaboradoresLista: React.FC = () => {
@@ -499,7 +504,7 @@ export const ColaboradoresLista: React.FC = () => {
                           <span className="w-6 h-6 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-[10px]">
                             {c.nome_completo?.[0] || 'C'}
                           </span>
-                          <span>{c.nome_completo}</span>
+                          <span>{formatarPrimeiroESegundoNome(c.nome_completo)}</span>
                         </Link>
                       </td>
                       <td className="p-3 text-slate-600">
@@ -511,12 +516,11 @@ export const ColaboradoresLista: React.FC = () => {
                       <td className="p-3 text-slate-600">
                         <div className="flex flex-col">
                           <span className="font-medium text-slate-800">
-                            {c.expand?.loja_atuante_id?.codigo} -{' '}
-                            {c.expand?.loja_atuante_id?.nome || 'Não informada'}
+                            {getNomeCurtoLoja(c.expand?.loja_atuante_id)}
                           </span>
                           {c.loja_registro_id && c.loja_registro_id !== c.loja_atuante_id && (
                             <span className="text-[10px] text-amber-700">
-                              Reg: {c.expand?.loja_registro_id?.codigo}
+                              Reg: {getNomeCurtoLoja(c.expand?.loja_registro_id)}
                             </span>
                           )}
                         </div>
@@ -623,7 +627,7 @@ export const ColaboradoresLista: React.FC = () => {
               >
                 <div>
                   <p className="font-semibold text-xs text-slate-900 group-hover:text-amber-700">
-                    {item.colaboradorNome} — {item.lojaNome}
+                    {formatarPrimeiroESegundoNome(item.colaboradorNome)} — {item.lojaNome}
                   </p>
                   <p className="text-[11px] text-slate-500">
                     Término previsto: {formatarDataBR(item.dataTermino)}

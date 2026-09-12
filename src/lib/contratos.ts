@@ -77,14 +77,29 @@ export function calcularStatusContrato(
   const hoje = normalizarDataZeroHora(dataReferencia) || new Date()
   hoje.setHours(0, 0, 0, 0)
 
-  // Se colaborador estiver inativo/rescindido
-  const isColaboradorInativo = colaborador?.situacao === 'Inativo'
-  const isContratoRescindido = contrato?.situacao === 'Rescindido'
-
   if (!contrato) {
     return {
       tipoVinculo: 'Efetivo',
       descricao: 'Efetivo',
+      emAlertaTermino: false,
+    }
+  }
+
+  // Se colaborador estiver inativo/rescindido ou contrato inativo/rescindido/excluído
+  const isColaboradorInativo = colaborador?.situacao === 'Inativo'
+  const isContratoRescindido = contrato.situacao === 'Rescindido'
+  const isContratoInativo = contrato.situacao === 'Inativo' || !!contrato.excluido_em
+
+  // Se já foi rescindido, inativado ou colaborador está inativo, não calcula experiência nem gera alerta
+  if (isContratoRescindido || isContratoInativo || isColaboradorInativo) {
+    let desc = 'Inativo'
+    if (isContratoRescindido) desc = 'Rescindido'
+    else if (isContratoInativo) desc = 'Inativo'
+    else if (isColaboradorInativo) desc = 'Inativo'
+
+    return {
+      tipoVinculo: 'Efetivo',
+      descricao: desc,
       emAlertaTermino: false,
     }
   }
@@ -94,15 +109,6 @@ export function calcularStatusContrato(
     return {
       tipoVinculo: 'Efetivo',
       descricao: 'Efetivo',
-      emAlertaTermino: false,
-    }
-  }
-
-  // Se já foi rescindido ou colaborador está inativo, não calcula experiência nem gera alerta
-  if (isContratoRescindido || isColaboradorInativo) {
-    return {
-      tipoVinculo: 'Efetivo',
-      descricao: isContratoRescindido ? 'Rescindido' : 'Inativo',
       emAlertaTermino: false,
     }
   }

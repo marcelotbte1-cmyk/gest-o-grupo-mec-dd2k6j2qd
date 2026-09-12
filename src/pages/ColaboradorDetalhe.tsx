@@ -92,7 +92,7 @@ import {
   listTiposMovimentacaoRH,
   AuxiliarRHItem,
 } from '@/services/rh'
-import { formatarDataBR } from '@/lib/formatters'
+import { formatarDataBR, getNomeCurtoLoja } from '@/lib/formatters'
 import { calcularStatusContrato } from '@/lib/contratos'
 import {
   AlertDialog,
@@ -990,7 +990,14 @@ export const ColaboradorDetalhe: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {(() => {
                     const contratosFiltrados = contratos.filter((c) => {
-                      const isAtivo = !c.excluido_em && c.situacao !== 'Rescindido'
+                      const statusCalculado = calcularStatusContrato(c, colaborador)
+                      const isAtivo =
+                        !c.excluido_em &&
+                        c.situacao !== 'Rescindido' &&
+                        c.situacao !== 'Inativo' &&
+                        statusCalculado.descricao !== 'Inativo' &&
+                        statusCalculado.descricao !== 'Rescindido'
+
                       if (filtroContratos === 'ativos') return isAtivo
                       if (filtroContratos === 'inativos') return !isAtivo
                       return true
@@ -1007,7 +1014,10 @@ export const ColaboradorDetalhe: React.FC = () => {
                     }
 
                     return contratosFiltrados.map((c) => {
-                      const statusCalculado = calcularStatusContrato(c)
+                      const statusCalculado = calcularStatusContrato(c, colaborador)
+                      const isContratoInativo =
+                        !!c.excluido_em || c.situacao === 'Inativo' || c.situacao === 'Rescindido'
+
                       return (
                         <tr key={c.id} className="hover:bg-slate-50">
                           <td className="p-3 font-mono font-medium text-slate-800">
@@ -1039,14 +1049,14 @@ export const ColaboradorDetalhe: React.FC = () => {
                           <td className="p-3">
                             <Badge
                               className={
-                                c.situacao === 'Ativo' || c.situacao === 'Efetivado'
-                                  ? 'bg-emerald-600 text-white text-[10px]'
-                                  : c.situacao === 'Rescindido'
-                                    ? 'bg-red-600 text-white text-[10px]'
+                                isContratoInativo
+                                  ? 'bg-red-600 text-white text-[10px]'
+                                  : c.situacao === 'Ativo' || c.situacao === 'Efetivado'
+                                    ? 'bg-emerald-600 text-white text-[10px]'
                                     : 'bg-amber-600 text-white text-[10px]'
                               }
                             >
-                              {c.situacao}
+                              {c.excluido_em ? 'Inativo' : c.situacao}
                             </Badge>
                           </td>
                           <td className="p-3">
@@ -1289,15 +1299,15 @@ export const ColaboradorDetalhe: React.FC = () => {
                                 <div className="mt-1 flex items-center gap-1.5 text-slate-800">
                                   <span className="line-through text-slate-500 font-medium">
                                     {mov.expand?.loja_atuante_anterior_id
-                                      ? `${mov.expand.loja_atuante_anterior_id.codigo} - ${mov.expand.loja_atuante_anterior_id.nome}`
+                                      ? getNomeCurtoLoja(mov.expand.loja_atuante_anterior_id)
                                       : 'Não informada'}
                                   </span>
                                   <span className="text-amber-600 font-bold">→</span>
                                   <span className="font-semibold text-emerald-700">
                                     {mov.expand?.loja_atuante_nova_id
-                                      ? `${mov.expand.loja_atuante_nova_id.codigo} - ${mov.expand.loja_atuante_nova_id.nome}`
+                                      ? getNomeCurtoLoja(mov.expand.loja_atuante_nova_id)
                                       : '-'}
-                                  </span>
+                                  </span>{' '}
                                 </div>
                               </div>
                             )}
@@ -1311,15 +1321,15 @@ export const ColaboradorDetalhe: React.FC = () => {
                                 <div className="mt-1 flex items-center gap-1.5 text-slate-800">
                                   <span className="line-through text-slate-500 font-medium">
                                     {mov.expand?.loja_registro_anterior_id
-                                      ? `${mov.expand.loja_registro_anterior_id.codigo} - ${mov.expand.loja_registro_anterior_id.nome}`
+                                      ? getNomeCurtoLoja(mov.expand.loja_registro_anterior_id)
                                       : 'Não informada'}
                                   </span>
                                   <span className="text-amber-600 font-bold">→</span>
                                   <span className="font-semibold text-emerald-700">
                                     {mov.expand?.loja_registro_nova_id
-                                      ? `${mov.expand.loja_registro_nova_id.codigo} - ${mov.expand.loja_registro_nova_id.nome}`
+                                      ? getNomeCurtoLoja(mov.expand.loja_registro_nova_id)
                                       : '-'}
-                                  </span>
+                                  </span>{' '}
                                 </div>
                               </div>
                             )}
@@ -2240,9 +2250,17 @@ export const ColaboradorDetalhe: React.FC = () => {
                     </Label>
                     <Select
                       value={movimentacaoForm.loja_atuante_nova_id || ''}
-                      onValueChange={(v) =>
-                        setMovimentacaoForm({ ...movimentacaoForm, loja_atuante_nova_id: v })
-                      }
+                      onValueChange={(v) => {
+                        const targetCargoId =
+                          movimentacaoForm.cargo_novo_id ||
+                          movimentacaoForm.cargo_anterior_id ||
+                          colaborador?.cargo_id
+                        setMovimentacaoForm({
+                          ...movimentacaoForm,
+                          loja_atuante_nova_id: v,
+                          cargo_novo_id: targetCargoId,
+                        })
+                      }}
                     >
                       <SelectTrigger className="text-xs mt-1 border-emerald-300">
                         <SelectValue placeholder="Selecione a nova loja" />
@@ -2255,6 +2273,33 @@ export const ColaboradorDetalhe: React.FC = () => {
                         ))}
                       </SelectContent>
                     </Select>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <Label className="text-xs font-medium text-purple-700">
+                      Cargo / Função na Nova Loja *
+                    </Label>
+                    <Select
+                      value={movimentacaoForm.cargo_novo_id || ''}
+                      onValueChange={(v) =>
+                        setMovimentacaoForm({ ...movimentacaoForm, cargo_novo_id: v })
+                      }
+                    >
+                      <SelectTrigger className="text-xs mt-1 border-purple-300">
+                        <SelectValue placeholder="Selecione ou confirme o cargo da nova loja" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {cargos.map((cg) => (
+                          <SelectItem key={cg.id} value={cg.id}>
+                            {cg.nome}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <span className="text-[10px] text-slate-500 mt-1 block">
+                      Ao selecionar a loja, o cargo atual foi mantido como padrão. Você pode
+                      alterá-lo se a função na nova loja for diferente.
+                    </span>
                   </div>
                 </div>
               )}
@@ -2290,9 +2335,17 @@ export const ColaboradorDetalhe: React.FC = () => {
                     </Label>
                     <Select
                       value={movimentacaoForm.loja_registro_nova_id || ''}
-                      onValueChange={(v) =>
-                        setMovimentacaoForm({ ...movimentacaoForm, loja_registro_nova_id: v })
-                      }
+                      onValueChange={(v) => {
+                        const targetCargoId =
+                          movimentacaoForm.cargo_novo_id ||
+                          movimentacaoForm.cargo_anterior_id ||
+                          colaborador?.cargo_id
+                        setMovimentacaoForm({
+                          ...movimentacaoForm,
+                          loja_registro_nova_id: v,
+                          cargo_novo_id: targetCargoId,
+                        })
+                      }}
                     >
                       <SelectTrigger className="text-xs mt-1 border-emerald-300">
                         <SelectValue placeholder="Selecione a nova loja" />
@@ -2301,6 +2354,29 @@ export const ColaboradorDetalhe: React.FC = () => {
                         {lojas.map((l) => (
                           <SelectItem key={l.id} value={l.id}>
                             {l.codigo} - {l.nome}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <Label className="text-xs font-medium text-purple-700">
+                      Cargo / Função na Nova Loja *
+                    </Label>
+                    <Select
+                      value={movimentacaoForm.cargo_novo_id || ''}
+                      onValueChange={(v) =>
+                        setMovimentacaoForm({ ...movimentacaoForm, cargo_novo_id: v })
+                      }
+                    >
+                      <SelectTrigger className="text-xs mt-1 border-purple-300">
+                        <SelectValue placeholder="Selecione ou confirme o cargo da nova loja" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {cargos.map((cg) => (
+                          <SelectItem key={cg.id} value={cg.id}>
+                            {cg.nome}
                           </SelectItem>
                         ))}
                       </SelectContent>

@@ -377,7 +377,7 @@ export interface Colaborador {
   updated?: string
 }
 
-export type SituacaoContrato = 'Ativo' | 'Prorrogado' | 'Efetivado' | 'Rescindido'
+export type SituacaoContrato = 'Ativo' | 'Prorrogado' | 'Efetivado' | 'Rescindido' | 'Inativo'
 
 export interface ContratoTrabalho {
   id: string
