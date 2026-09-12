@@ -32,6 +32,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   Dialog,
   DialogContent,
@@ -485,11 +486,18 @@ export const ColaboradorDetalhe: React.FC = () => {
     if (!contratoParaExcluir) return
     try {
       await deleteContrato(contratoParaExcluir, true)
-      toast({ title: 'Contrato excluído com sucesso' })
+      toast({
+        title: 'Contrato excluído com sucesso',
+        description: 'O contrato foi marcado como excluído e mantido para auditoria.',
+      })
       setContratoParaExcluir(null)
       if (id) {
         const updated = await listContratosByColaborador(id, true)
         setContratos(updated)
+        // Se estava no filtro "ativos", muda para "inativos" para que o usuário veja imediatamente o contrato recém-excluído com o badge "Excluído"
+        if (filtroContratos === 'ativos') {
+          setFiltroContratos('inativos')
+        }
       }
     } catch (err: any) {
       toast({
@@ -1047,21 +1055,41 @@ export const ColaboradorDetalhe: React.FC = () => {
                             )}
                           </td>
                           <td className="p-3">
-                            <Badge
-                              className={
-                                isContratoInativo
-                                  ? 'bg-red-600 text-white text-[10px]'
-                                  : c.situacao === 'Ativo' || c.situacao === 'Efetivado'
-                                    ? 'bg-emerald-600 text-white text-[10px]'
-                                    : 'bg-amber-600 text-white text-[10px]'
-                              }
-                            >
-                              {c.excluido_em ? 'Inativo' : c.situacao}
-                            </Badge>
+                            {c.excluido_em ? (
+                              <TooltipProvider>
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <Badge
+                                      variant="outline"
+                                      className="bg-slate-100 text-slate-600 border-slate-300 text-[10px] cursor-help"
+                                    >
+                                      Excluído
+                                    </Badge>
+                                  </TooltipTrigger>
+                                  <TooltipContent>
+                                    <p className="text-xs">
+                                      Excluído em {formatarData(c.excluido_em)}
+                                    </p>
+                                  </TooltipContent>
+                                </Tooltip>
+                              </TooltipProvider>
+                            ) : (
+                              <Badge
+                                className={
+                                  isContratoInativo
+                                    ? 'bg-red-600 text-white text-[10px]'
+                                    : c.situacao === 'Ativo' || c.situacao === 'Efetivado'
+                                      ? 'bg-emerald-600 text-white text-[10px]'
+                                      : 'bg-amber-600 text-white text-[10px]'
+                                }
+                              >
+                                {c.situacao}
+                              </Badge>
+                            )}
                           </td>
                           <td className="p-3">
                             <span className="text-[11px] text-slate-600 font-medium">
-                              {statusCalculado.descricao}
+                              {c.excluido_em ? 'Excluído' : statusCalculado.descricao}
                             </span>
                           </td>
                           <td className="p-3 font-mono text-slate-600">
@@ -1081,15 +1109,44 @@ export const ColaboradorDetalhe: React.FC = () => {
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                               </Button>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => setContratoParaExcluir(c.id)}
-                                className="h-7 w-7 text-slate-400 hover:text-red-600"
-                                title="Excluir contrato"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </Button>
+                              {c.excluido_em ? (
+                                <TooltipProvider>
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <span
+                                        tabIndex={0}
+                                        className="inline-block cursor-not-allowed"
+                                      >
+                                        <Button
+                                          variant="ghost"
+                                          size="icon"
+                                          disabled
+                                          className="h-7 w-7 text-slate-300 opacity-50 pointer-events-none"
+                                          aria-label="Contrato já excluído logicamente (histórico preservado para auditoria)"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </Button>
+                                      </span>
+                                    </TooltipTrigger>
+                                    <TooltipContent>
+                                      <p className="text-xs">
+                                        Contrato já excluído logicamente (histórico preservado para
+                                        auditoria)
+                                      </p>
+                                    </TooltipContent>
+                                  </Tooltip>
+                                </TooltipProvider>
+                              ) : (
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={() => setContratoParaExcluir(c.id)}
+                                  className="h-7 w-7 text-slate-400 hover:text-red-600"
+                                  title="Excluir contrato"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </Button>
+                              )}
                             </div>
                           </td>
                         </tr>
