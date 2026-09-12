@@ -69,7 +69,9 @@ import {
   updateColaborador,
   listContratosByColaborador,
   createContrato,
+  updateContrato,
   deleteContrato,
+  listSituacoesContrato,
   listFolgasByColaborador,
   createFolgaMovimento,
   deleteFolgaMovimento,
@@ -86,8 +88,22 @@ import {
   listCargos,
   listMovimentacoesByColaborador,
   createColaboradorMovimentacao,
+  updateColaboradorMovimentacao,
   deleteColaboradorMovimentacao,
+  AuxiliarRHItem,
 } from '@/services/rh'
+import { formatarDataBR } from '@/lib/formatters'
+import { calcularStatusContrato } from '@/lib/contratos'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 
 export const ColaboradorDetalhe: React.FC = () => {
   const { id } = useParams<{ id: string }>()
@@ -104,7 +120,15 @@ export const ColaboradorDetalhe: React.FC = () => {
 
   // Sub-entidades
   const [contratos, setContratos] = useState<ContratoTrabalho[]>([])
+  const [situacoesContrato, setSituacoesContrato] = useState<AuxiliarRHItem[]>([])
+  const [filtroContratos, setFiltroContratos] = useState<'ativos' | 'inativos' | 'todos'>('ativos')
+  const [contratoParaExcluir, setContratoParaExcluir] = useState<string | null>(null)
+  const [contratoEmEdicaoId, setContratoEmEdicaoId] = useState<string | null>(null)
+
   const [movimentacoes, setMovimentacoes] = useState<ColaboradorMovimentacao[]>([])
+  const [movimentacaoEmEdicaoId, setMovimentacaoEmEdicaoId] = useState<string | null>(null)
+  const [movArquivoUpload, setMovArquivoUpload] = useState<File | null>(null)
+
   const [folgas, setFolgas] = useState<FolgaMovimento[]>([])
   const [feriasPeriodos, setFeriasPeriodos] = useState<FeriasPeriodo[]>([])
   const [feriasEventos, setFeriasEventos] = useState<FeriasEvento[]>([])
@@ -155,29 +179,42 @@ export const ColaboradorDetalhe: React.FC = () => {
     if (!id) return
     try {
       setLoading(true)
-      const [colab, cList, lList, empList, contrList, movList, fList, pList, evList, dList] =
-        await Promise.all([
-          getColaboradorById(id),
-          listCargos(),
-          pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
-          pb.collection('empresas').getFullList<Empresa>({ sort: 'nome_fantasia' }),
-          listContratosByColaborador(id),
-          listMovimentacoesByColaborador(id, {
-            tipo: filtroTipoMov,
-            dataInicio: filtroDataInicioMov,
-            dataFim: filtroDataFimMov,
-          }),
-          listFolgasByColaborador(id),
-          listFeriasPeriodosByColaborador(id),
-          listFeriasEventos(),
-          listDocumentosByColaborador(id),
-        ])
+      const [
+        colab,
+        cList,
+        lList,
+        empList,
+        contrList,
+        sitContratos,
+        movList,
+        fList,
+        pList,
+        evList,
+        dList,
+      ] = await Promise.all([
+        getColaboradorById(id),
+        listCargos(),
+        pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
+        pb.collection('empresas').getFullList<Empresa>({ sort: 'nome_fantasia' }),
+        listContratosByColaborador(id, true), // incluir todos para filtro na aba
+        listSituacoesContrato(true),
+        listMovimentacoesByColaborador(id, {
+          tipo: filtroTipoMov,
+          dataInicio: filtroDataInicioMov,
+          dataFim: filtroDataFimMov,
+        }),
+        listFolgasByColaborador(id),
+        listFeriasPeriodosByColaborador(id),
+        listFeriasEventos(),
+        listDocumentosByColaborador(id),
+      ])
       setColaborador(colab)
       setEditColabData(colab)
       setCargos(cList)
       setLojas(lList)
       setEmpresas(empList)
       setContratos(contrList)
+      setSituacoesContrato(sitContratos)
       setMovimentacoes(movList)
       setFolgas(fList)
       setFeriasPeriodos(pList)
@@ -208,6 +245,20 @@ export const ColaboradorDetalhe: React.FC = () => {
   const handleSalvarEdicaoColab = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!id) return
+
+    // Requisito 2: Se situação = "Inativo" e data_rescisao vazio -> bloquear salvar com toast
+    if (
+      editColabData.situacao === 'Inativo' &&
+      (!editColabData.data_rescisao || !editColabData.data_rescisao.trim())
+    ) {
+      toast({
+        title: 'Data de Rescisão obrigatória',
+        description: 'Data de Rescisão é obrigatória para inativar o colaborador.',
+        variant: 'destructive',
+      })
+      return
+    }
+
     try {
       await updateColaborador(id, editColabData)
       toast({ title: 'Dados atualizados com sucesso' })
@@ -230,6 +281,8 @@ export const ColaboradorDetalhe: React.FC = () => {
     const lojaAtu = lojas.find((l) => l.id === colaborador?.loja_atuante_id)
     const cnpjAtualId = lojaReg?.empresa_id || lojaAtu?.empresa_id
 
+    setMovimentacaoEmEdicaoId(null)
+    setMovArquivoUpload(null)
     setMovimentacaoForm({
       tipo: t,
       data_vigencia: new Date().toISOString().split('T')[0],
@@ -238,6 +291,30 @@ export const ColaboradorDetalhe: React.FC = () => {
       loja_atuante_anterior_id: colaborador?.loja_atuante_id,
       loja_registro_anterior_id: colaborador?.loja_registro_id,
       cnpj_anterior_id: cnpjAtualId,
+    })
+    setModalMovimentacaoAberto(true)
+  }
+
+  const handleAbrirEditarMovimentacao = (mov: ColaboradorMovimentacao) => {
+    setMovimentacaoEmEdicaoId(mov.id)
+    setMovArquivoUpload(null)
+    setMovimentacaoForm({
+      tipo: mov.tipo,
+      data_vigencia: mov.data_vigencia ? mov.data_vigencia.split('T')[0] : '',
+      colaborador_id: mov.colaborador_id,
+      cargo_anterior_id: mov.cargo_anterior_id,
+      cargo_novo_id: mov.cargo_novo_id,
+      loja_atuante_anterior_id: mov.loja_atuante_anterior_id,
+      loja_atuante_nova_id: mov.loja_atuante_nova_id,
+      loja_registro_anterior_id: mov.loja_registro_anterior_id,
+      loja_registro_nova_id: mov.loja_registro_nova_id,
+      cnpj_anterior_id: mov.cnpj_anterior_id,
+      cnpj_novo_id: mov.cnpj_novo_id,
+      jornada_anterior: mov.jornada_anterior,
+      jornada_nova: mov.jornada_nova,
+      motivo: mov.motivo,
+      observacoes: mov.observacoes,
+      documento_id: mov.documento_id,
     })
     setModalMovimentacaoAberto(true)
   }
@@ -271,24 +348,46 @@ export const ColaboradorDetalhe: React.FC = () => {
     }
 
     try {
-      await createColaboradorMovimentacao(
-        {
-          ...movimentacaoForm,
-          colaborador_id: id,
-          responsavel_id: user?.id,
-        },
-        true, // sincronizar cadastro-mestre
-      )
+      let documentoIdVinculado = movimentacaoForm.documento_id
 
-      toast({
-        title: 'Movimentação registrada com sucesso!',
-        description: 'O histórico foi salvo e os dados atuais do colaborador foram atualizados.',
-      })
+      // Se o usuário selecionou um arquivo diretamente no formulário de movimentação:
+      if (movArquivoUpload) {
+        const desc = `Movimentação - ${movimentacaoForm.tipo} - ${formatarData(movimentacaoForm.data_vigencia)}`
+        const docCriado = await uploadDocumento(id, movArquivoUpload, desc, 'Outro')
+        documentoIdVinculado = docCriado.id
+      }
+
+      const payload = {
+        ...movimentacaoForm,
+        documento_id: documentoIdVinculado,
+        colaborador_id: id,
+        responsavel_id: user?.id,
+      }
+
+      if (movimentacaoEmEdicaoId) {
+        await updateColaboradorMovimentacao(movimentacaoEmEdicaoId, payload)
+        toast({
+          title: 'Movimentação atualizada com sucesso!',
+          description: 'As alterações na movimentação foram registradas na auditoria.',
+        })
+      } else {
+        await createColaboradorMovimentacao(
+          payload,
+          true, // sincronizar cadastro-mestre
+        )
+        toast({
+          title: 'Movimentação registrada com sucesso!',
+          description: 'O histórico foi salvo e os dados atuais do colaborador foram atualizados.',
+        })
+      }
+
       setModalMovimentacaoAberto(false)
+      setMovimentacaoEmEdicaoId(null)
+      setMovArquivoUpload(null)
       carregarTudo()
     } catch (err: any) {
       toast({
-        title: 'Erro ao registrar movimentação',
+        title: 'Erro ao salvar movimentação',
         description: err?.message || 'Falha ao salvar no banco.',
         variant: 'destructive',
       })
@@ -312,18 +411,73 @@ export const ColaboradorDetalhe: React.FC = () => {
   }
 
   // Contratos CRUD
+  const handleAbrirNovoContrato = () => {
+    setContratoEmEdicaoId(null)
+    setContratoForm({
+      situacao: 'Ativo',
+      contrato_experiencia: true,
+      data_inicio: new Date().toISOString().split('T')[0],
+      primeira_prorrogacao: '',
+      segunda_prorrogacao: '',
+      data_rescisao: '',
+      observacoes: '',
+      situacao_id: '',
+    })
+    setModalContratoAberto(true)
+  }
+
+  const handleAbrirEditarContrato = (contrato: ContratoTrabalho) => {
+    setContratoEmEdicaoId(contrato.id)
+    setContratoForm({
+      data_inicio: contrato.data_inicio ? contrato.data_inicio.split('T')[0] : '',
+      contrato_experiencia: contrato.contrato_experiencia,
+      primeira_prorrogacao: contrato.primeira_prorrogacao
+        ? contrato.primeira_prorrogacao.split('T')[0]
+        : '',
+      segunda_prorrogacao: contrato.segunda_prorrogacao
+        ? contrato.segunda_prorrogacao.split('T')[0]
+        : '',
+      situacao: contrato.situacao,
+      situacao_id: contrato.situacao_id || '',
+      data_rescisao: contrato.data_rescisao ? contrato.data_rescisao.split('T')[0] : '',
+      observacoes: contrato.observacoes || '',
+    })
+    setModalContratoAberto(true)
+  }
+
   const handleSalvarContrato = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!id || !contratoForm.data_inicio) return
+
+    // Se situacao_id estiver selecionado, sincronizar nome da situação se existir
+    let situacaoNome = contratoForm.situacao
+    if (contratoForm.situacao_id) {
+      const sitObj = situacoesContrato.find((s) => s.id === contratoForm.situacao_id)
+      if (sitObj?.nome) {
+        situacaoNome = sitObj.nome as any
+      }
+    }
+
+    const payload = {
+      ...contratoForm,
+      situacao: situacaoNome,
+    }
+
     try {
-      await createContrato({
-        ...contratoForm,
-        colaborador_id: id,
-      })
-      toast({ title: 'Contrato registrado com sucesso' })
+      if (contratoEmEdicaoId) {
+        await updateContrato(contratoEmEdicaoId, payload)
+        toast({ title: 'Contrato atualizado com sucesso' })
+      } else {
+        await createContrato({
+          ...payload,
+          colaborador_id: id,
+        })
+        toast({ title: 'Contrato registrado com sucesso' })
+      }
       setModalContratoAberto(false)
+      setContratoEmEdicaoId(null)
       setContratoForm({ situacao: 'Ativo', contrato_experiencia: true })
-      const updated = await listContratosByColaborador(id)
+      const updated = await listContratosByColaborador(id, true)
       setContratos(updated)
     } catch (err: any) {
       toast({
@@ -334,14 +488,22 @@ export const ColaboradorDetalhe: React.FC = () => {
     }
   }
 
-  const handleExcluirContrato = async (cid: string) => {
-    if (!window.confirm('Deseja excluir este contrato de trabalho?')) return
+  const handleConfirmarExclusaoContrato = async () => {
+    if (!contratoParaExcluir) return
     try {
-      await deleteContrato(cid)
-      toast({ title: 'Contrato excluído' })
-      setContratos(contratos.filter((c) => c.id !== cid))
+      await deleteContrato(contratoParaExcluir, true)
+      toast({ title: 'Contrato excluído com sucesso' })
+      setContratoParaExcluir(null)
+      if (id) {
+        const updated = await listContratosByColaborador(id, true)
+        setContratos(updated)
+      }
     } catch (err: any) {
-      toast({ title: 'Erro ao excluir', description: err?.message, variant: 'destructive' })
+      toast({
+        title: 'Erro ao excluir contrato',
+        description: err?.message,
+        variant: 'destructive',
+      })
     }
   }
 
@@ -498,14 +660,7 @@ export const ColaboradorDetalhe: React.FC = () => {
   }
 
   const formatarData = (d?: string) => {
-    if (!d) return '-'
-    try {
-      const [ano, mes, dia] = d.split('T')[0].split('-')
-      if (ano && mes && dia) return `${dia}/${mes}/${ano}`
-      return new Date(d).toLocaleDateString('pt-BR')
-    } catch (_) {
-      return d
-    }
+    return formatarDataBR(d)
   }
 
   if (loading) {
@@ -664,6 +819,14 @@ export const ColaboradorDetalhe: React.FC = () => {
                     {formatarData(colaborador.data_admissao)}
                   </span>
                 </div>
+                {(colaborador.data_rescisao || colaborador.situacao === 'Inativo') && (
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">Data de Rescisão</span>
+                    <span className="font-mono text-red-600 font-semibold">
+                      {formatarData(colaborador.data_rescisao)}
+                    </span>
+                  </div>
+                )}
               </CardContent>
             </Card>
 
@@ -781,7 +944,7 @@ export const ColaboradorDetalhe: React.FC = () => {
 
         {/* ABA 2: CONTRATOS DE TRABALHO */}
         <TabsContent value="contratos" className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800">
                 Histórico de Contratos de Trabalho
@@ -790,13 +953,29 @@ export const ColaboradorDetalhe: React.FC = () => {
                 Registro de contratos de experiência, prorrogações, efetivações ou rescisões
               </p>
             </div>
-            <Button
-              size="sm"
-              onClick={() => setModalContratoAberto(true)}
-              className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8"
-            >
-              <Plus className="w-3.5 h-3.5 mr-1" /> Novo Contrato
-            </Button>
+            <div className="flex items-center gap-2">
+              <Select
+                value={filtroContratos}
+                onValueChange={(v) => setFiltroContratos(v as 'ativos' | 'inativos' | 'todos')}
+              >
+                <SelectTrigger className="w-36 h-8 text-xs bg-white border-slate-200">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ativos">Ativos</SelectItem>
+                  <SelectItem value="inativos">Inativos</SelectItem>
+                  <SelectItem value="todos">Todos</SelectItem>
+                </SelectContent>
+              </Select>
+
+              <Button
+                size="sm"
+                onClick={handleAbrirNovoContrato}
+                className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8"
+              >
+                <Plus className="w-3.5 h-3.5 mr-1" /> Novo Contrato
+              </Button>
+            </div>
           </div>
 
           <Card className="border-slate-200 shadow-sm overflow-hidden">
@@ -809,79 +988,111 @@ export const ColaboradorDetalhe: React.FC = () => {
                     <th className="p-3">2ª Prorrogação</th>
                     <th className="p-3">Tipo</th>
                     <th className="p-3">Situação</th>
+                    <th className="p-3">Status Calculado</th>
                     <th className="p-3">Rescisão</th>
                     <th className="p-3">Observações</th>
                     <th className="p-3 text-right">Ação</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {contratos.length === 0 ? (
-                    <tr>
-                      <td colSpan={8} className="p-6 text-center text-slate-500">
-                        Nenhum contrato cadastrado para este colaborador.
-                      </td>
-                    </tr>
-                  ) : (
-                    contratos.map((c) => (
-                      <tr key={c.id} className="hover:bg-slate-50">
-                        <td className="p-3 font-mono font-medium text-slate-800">
-                          {formatarData(c.data_inicio)}
-                        </td>
-                        <td className="p-3 font-mono text-slate-600">
-                          {formatarData(c.primeira_prorrogacao)}
-                        </td>
-                        <td className="p-3 font-mono text-slate-600">
-                          {formatarData(c.segunda_prorrogacao)}
-                        </td>
-                        <td className="p-3">
-                          {c.contrato_experiencia ? (
+                  {(() => {
+                    const contratosFiltrados = contratos.filter((c) => {
+                      const isAtivo = !c.excluido_em && c.situacao !== 'Rescindido'
+                      if (filtroContratos === 'ativos') return isAtivo
+                      if (filtroContratos === 'inativos') return !isAtivo
+                      return true
+                    })
+
+                    if (contratosFiltrados.length === 0) {
+                      return (
+                        <tr>
+                          <td colSpan={9} className="p-6 text-center text-slate-500">
+                            Nenhum contrato encontrado para o filtro selecionado.
+                          </td>
+                        </tr>
+                      )
+                    }
+
+                    return contratosFiltrados.map((c) => {
+                      const statusCalculado = calcularStatusContrato(c)
+                      return (
+                        <tr key={c.id} className="hover:bg-slate-50">
+                          <td className="p-3 font-mono font-medium text-slate-800">
+                            {formatarData(c.data_inicio)}
+                          </td>
+                          <td className="p-3 font-mono text-slate-600">
+                            {formatarData(c.primeira_prorrogacao)}
+                          </td>
+                          <td className="p-3 font-mono text-slate-600">
+                            {formatarData(c.segunda_prorrogacao)}
+                          </td>
+                          <td className="p-3">
+                            {c.contrato_experiencia ? (
+                              <Badge
+                                variant="outline"
+                                className="text-[10px] bg-blue-50 text-blue-700 border-blue-200"
+                              >
+                                Experiência
+                              </Badge>
+                            ) : (
+                              <Badge
+                                variant="outline"
+                                className="text-[10px] bg-slate-50 text-slate-700"
+                              >
+                                {statusCalculado.tipoVinculo}
+                              </Badge>
+                            )}
+                          </td>
+                          <td className="p-3">
                             <Badge
-                              variant="outline"
-                              className="text-[10px] bg-blue-50 text-blue-700 border-blue-200"
+                              className={
+                                c.situacao === 'Ativo' || c.situacao === 'Efetivado'
+                                  ? 'bg-emerald-600 text-white text-[10px]'
+                                  : c.situacao === 'Rescindido'
+                                    ? 'bg-red-600 text-white text-[10px]'
+                                    : 'bg-amber-600 text-white text-[10px]'
+                              }
                             >
-                              Experiência
+                              {c.expand?.situacao_id?.nome || c.situacao}
                             </Badge>
-                          ) : (
-                            <Badge
-                              variant="outline"
-                              className="text-[10px] bg-slate-50 text-slate-700"
-                            >
-                              Determinado/Efetivo
-                            </Badge>
-                          )}
-                        </td>
-                        <td className="p-3">
-                          <Badge
-                            className={
-                              c.situacao === 'Ativo' || c.situacao === 'Efetivado'
-                                ? 'bg-emerald-600 text-white text-[10px]'
-                                : c.situacao === 'Rescindido'
-                                  ? 'bg-red-600 text-white text-[10px]'
-                                  : 'bg-amber-600 text-white text-[10px]'
-                            }
-                          >
-                            {c.situacao}
-                          </Badge>
-                        </td>
-                        <td className="p-3 font-mono text-slate-600">
-                          {formatarData(c.data_rescisao)}
-                        </td>
-                        <td className="p-3 text-slate-600 max-w-xs truncate">
-                          {c.observacoes || '-'}
-                        </td>
-                        <td className="p-3 text-right">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => handleExcluirContrato(c.id)}
-                            className="h-7 w-7 text-slate-400 hover:text-red-600"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </Button>
-                        </td>
-                      </tr>
-                    ))
-                  )}
+                          </td>
+                          <td className="p-3">
+                            <span className="text-[11px] text-slate-600 font-medium">
+                              {statusCalculado.labelExperiencia}
+                            </span>
+                          </td>
+                          <td className="p-3 font-mono text-slate-600">
+                            {formatarData(c.data_rescisao)}
+                          </td>
+                          <td className="p-3 text-slate-600 max-w-xs truncate">
+                            {c.observacoes || '-'}
+                          </td>
+                          <td className="p-3 text-right">
+                            <div className="flex items-center justify-end gap-1">
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => handleAbrirEditarContrato(c)}
+                                className="h-7 w-7 text-slate-400 hover:text-amber-600"
+                                title="Editar contrato"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => setContratoParaExcluir(c.id)}
+                                className="h-7 w-7 text-slate-400 hover:text-red-600"
+                                title="Excluir contrato"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    })
+                  })()}
                 </tbody>
               </table>
             </div>
@@ -1061,6 +1272,15 @@ export const ColaboradorDetalhe: React.FC = () => {
                             <Button
                               variant="ghost"
                               size="icon"
+                              onClick={() => handleAbrirEditarMovimentacao(mov)}
+                              className="h-6 w-6 text-slate-400 hover:text-amber-600"
+                              title="Editar movimentação"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
                               onClick={() => handleExcluirMovimentacao(mov.id)}
                               className="h-6 w-6 text-slate-400 hover:text-red-600"
                               title="Remover movimentação"
@@ -1156,28 +1376,35 @@ export const ColaboradorDetalhe: React.FC = () => {
                               </div>
                             )}
 
-                            {/* Salário */}
-                            {(mov.salario_anterior !== undefined ||
-                              mov.salario_novo !== undefined) && (
-                              <div className="p-2.5 bg-slate-50 rounded border border-slate-100">
-                                <span className="text-[10px] text-slate-400 block uppercase font-medium">
-                                  Salário
-                                </span>
-                                <div className="mt-1 flex items-center gap-1.5 font-mono">
-                                  <span className="line-through text-slate-500">
-                                    {canViewSensibleRHData && exibirSensivel
-                                      ? formatarMoeda(mov.salario_anterior)
-                                      : 'R$ ••••,••'}
+                            {/* Documento no lugar do Salário */}
+                            <div className="p-2.5 bg-slate-50 rounded border border-slate-100">
+                              <span className="text-[10px] text-slate-400 block uppercase font-medium">
+                                Documento Comprobatório
+                              </span>
+                              <div className="mt-1">
+                                {mov.documento_id && mov.expand?.documento_id ? (
+                                  <a
+                                    href={pb.files.getURL(
+                                      mov.expand.documento_id,
+                                      mov.expand.documento_id.arquivo,
+                                    )}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1.5 text-xs text-amber-700 hover:underline font-medium break-all"
+                                  >
+                                    <File className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                                    <span>
+                                      {mov.tipo} — {formatarData(mov.data_vigencia)} —{' '}
+                                      {mov.expand.documento_id.arquivo}
+                                    </span>
+                                  </a>
+                                ) : (
+                                  <span className="text-slate-400 italic text-[11px]">
+                                    Nenhum documento anexado
                                   </span>
-                                  <span className="text-amber-600 font-bold">→</span>
-                                  <span className="font-semibold text-emerald-700">
-                                    {canViewSensibleRHData && exibirSensivel
-                                      ? formatarMoeda(mov.salario_novo)
-                                      : 'R$ ••••,••'}
-                                  </span>
-                                </div>
+                                )}
                               </div>
-                            )}
+                            </div>
 
                             {/* Jornada */}
                             {(mov.jornada_anterior || mov.jornada_nova) && (
@@ -1212,25 +1439,6 @@ export const ColaboradorDetalhe: React.FC = () => {
                                   {mov.observacoes}
                                 </p>
                               )}
-                            </div>
-                          )}
-
-                          {/* Anexo de Documento Vinculado */}
-                          {mov.documento_id && mov.expand?.documento_id && (
-                            <div className="pt-1 flex items-center gap-2">
-                              <span className="text-[11px] text-slate-500">Documento / Anexo:</span>
-                              <a
-                                href={pb.files.getURL(
-                                  mov.expand.documento_id,
-                                  mov.expand.documento_id.arquivo,
-                                )}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 text-xs text-amber-700 hover:underline font-medium bg-amber-50 px-2 py-0.5 rounded border border-amber-200"
-                              >
-                                <File className="w-3 h-3" />
-                                {mov.expand.documento_id.descricao || 'Ver Documento Anexado'}
-                              </a>
                             </div>
                           )}
                         </CardContent>
@@ -1717,6 +1925,23 @@ export const ColaboradorDetalhe: React.FC = () => {
               </div>
 
               <div>
+                <Label className="text-xs font-medium">
+                  Data de Rescisão{' '}
+                  {editColabData.situacao === 'Inativo' && <span className="text-red-500">*</span>}
+                </Label>
+                <Input
+                  type="date"
+                  value={
+                    editColabData.data_rescisao ? editColabData.data_rescisao.split('T')[0] : ''
+                  }
+                  onChange={(e) =>
+                    setEditColabData({ ...editColabData, data_rescisao: e.target.value })
+                  }
+                  className={`text-xs mt-1 ${editColabData.situacao === 'Inativo' && !editColabData.data_rescisao ? 'border-red-400 bg-red-50/30' : ''}`}
+                />
+              </div>
+
+              <div>
                 <Label className="text-xs font-medium">Cargo</Label>
                 <Select
                   value={editColabData.cargo_id || ''}
@@ -1913,11 +2138,14 @@ export const ColaboradorDetalhe: React.FC = () => {
           <DialogHeader>
             <DialogTitle className="text-sm font-bold flex items-center gap-1.5">
               <History className="w-4 h-4 text-amber-600" />
-              Registrar Movimentação do Colaborador
+              {movimentacaoEmEdicaoId
+                ? 'Editar Movimentação do Colaborador'
+                : 'Registrar Movimentação do Colaborador'}
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Selecione o tipo de movimentação. Os dados atuais do cadastro-mestre serão atualizados
-              automaticamente mantendo os dados anteriores gravados no histórico.
+              {movimentacaoEmEdicaoId
+                ? 'Atualize os dados da movimentação histórica do colaborador.'
+                : 'Selecione o tipo de movimentação. Os dados atuais do cadastro-mestre serão atualizados automaticamente mantendo os dados anteriores gravados no histórico.'}
             </DialogDescription>
           </DialogHeader>
 
@@ -2202,48 +2430,6 @@ export const ColaboradorDetalhe: React.FC = () => {
                 </div>
               )}
 
-              {/* CASO 5: Alteração Salarial */}
-              {movimentacaoForm.tipo === 'Alteração salarial' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <Label className="text-xs font-medium text-slate-500">
-                      Salário Anterior (R$)
-                    </Label>
-                    <Input
-                      type="number"
-                      step="0.01"
-                      placeholder="0,00"
-                      value={movimentacaoForm.salario_anterior ?? ''}
-                      onChange={(e) =>
-                        setMovimentacaoForm({
-                          ...movimentacaoForm,
-                          salario_anterior: parseFloat(e.target.value) || undefined,
-                        })
-                      }
-                      className="text-xs mt-1 font-mono"
-                    />
-                  </div>
-                  <div>
-                    <Label className="text-xs font-medium text-emerald-700">
-                      Novo Salário (R$) *
-                    </Label>
-                    <Input
-                      type="number"
-                      step="0.01"
-                      placeholder="0,00"
-                      value={movimentacaoForm.salario_novo ?? ''}
-                      onChange={(e) =>
-                        setMovimentacaoForm({
-                          ...movimentacaoForm,
-                          salario_novo: parseFloat(e.target.value) || undefined,
-                        })
-                      }
-                      className="text-xs mt-1 font-mono border-emerald-300"
-                    />
-                  </div>
-                </div>
-              )}
-
               {/* CASO 6: Alteração de Jornada */}
               {movimentacaoForm.tipo === 'Alteração de jornada/carga horária' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2330,6 +2516,7 @@ export const ColaboradorDetalhe: React.FC = () => {
                 movimentacaoForm.tipo === 'Retorno de afastamento' ||
                 movimentacaoForm.tipo === 'Rescisão' ||
                 movimentacaoForm.tipo === 'Alteração contratual' ||
+                movimentacaoForm.tipo === 'Alteração salarial' ||
                 movimentacaoForm.tipo === 'Outro') && (
                 <div>
                   <p className="text-xs text-slate-600">
@@ -2339,6 +2526,8 @@ export const ColaboradorDetalhe: React.FC = () => {
                       'Retorno das atividades normais do colaborador.'}
                     {movimentacaoForm.tipo === 'Rescisão' &&
                       'Encerramento do vínculo contratual (o status do colaborador será atualizado para Inativo).'}
+                    {movimentacaoForm.tipo === 'Alteração salarial' &&
+                      'Registre a data de vigência e anexe o comprovante ou aditivo para registro histórico.'}
                     {movimentacaoForm.tipo === 'Alteração contratual' &&
                       'Aditivos de contrato, prorrogação ou alteração de cláusulas.'}
                     {movimentacaoForm.tipo === 'Outro' &&
@@ -2373,9 +2562,24 @@ export const ColaboradorDetalhe: React.FC = () => {
               />
             </div>
 
-            {/* Documento Vinculado */}
+            {/* Upload de Arquivo Direto no Formulário */}
+            <div className="p-3 bg-amber-50/40 rounded-lg border border-amber-200 space-y-2">
+              <Label className="text-xs font-medium text-amber-900 block">
+                Comprovante / Anexo (Upload de Arquivo)
+              </Label>
+              <Input
+                type="file"
+                onChange={(e) => setMovArquivoUpload(e.target.files?.[0] || null)}
+                className="text-xs bg-white"
+              />
+              <span className="text-[10px] text-slate-500 block">
+                O arquivo será salvo no prontuário do colaborador e vinculado a esta movimentação.
+              </span>
+            </div>
+
+            {/* Documento Vinculado Existente */}
             <div>
-              <Label className="text-xs font-medium">Documento / Anexo Vinculado (Opcional)</Label>
+              <Label className="text-xs font-medium">Ou vincular a documento já existente</Label>
               <Select
                 value={movimentacaoForm.documento_id || 'none'}
                 onValueChange={(v) =>
@@ -2389,7 +2593,7 @@ export const ColaboradorDetalhe: React.FC = () => {
                   <SelectValue placeholder="Vincular a um documento do prontuário" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">Nenhum documento anexado</SelectItem>
+                  <SelectItem value="none">Nenhum documento pré-existente selecionado</SelectItem>
                   {documentos.map((d) => (
                     <SelectItem key={d.id} value={d.id}>
                       {d.descricao || 'Sem descrição'} ({d.tipo || 'Geral'})
@@ -2397,9 +2601,6 @@ export const ColaboradorDetalhe: React.FC = () => {
                   ))}
                 </SelectContent>
               </Select>
-              <span className="text-[10px] text-slate-400 block mt-1">
-                Você pode anexar aditivos, laudos ou termos na aba Documentos e vinculá-los aqui.
-              </span>
             </div>
 
             <DialogFooter className="pt-2">
@@ -2407,7 +2608,11 @@ export const ColaboradorDetalhe: React.FC = () => {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setModalMovimentacaoAberto(false)}
+                onClick={() => {
+                  setModalMovimentacaoAberto(false)
+                  setMovimentacaoEmEdicaoId(null)
+                  setMovArquivoUpload(null)
+                }}
               >
                 Cancelar
               </Button>
@@ -2416,20 +2621,24 @@ export const ColaboradorDetalhe: React.FC = () => {
                 size="sm"
                 className="bg-amber-600 hover:bg-amber-700 text-white"
               >
-                Salvar Movimentação
+                {movimentacaoEmEdicaoId ? 'Salvar Alterações' : 'Salvar Movimentação'}
               </Button>
             </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
 
-      {/* MODAL: NOVO CONTRATO */}
+      {/* MODAL: NOVO OU EDITAR CONTRATO */}
       <Dialog open={modalContratoAberto} onOpenChange={setModalContratoAberto}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-sm font-bold">Novo Contrato de Trabalho</DialogTitle>
+            <DialogTitle className="text-sm font-bold">
+              {contratoEmEdicaoId ? 'Editar Contrato de Trabalho' : 'Novo Contrato de Trabalho'}
+            </DialogTitle>
             <DialogDescription className="text-xs">
-              Registre início, experiência e prorrogações do colaborador.
+              {contratoEmEdicaoId
+                ? 'Atualize os dados e a situação contratual do colaborador.'
+                : 'Registre início, experiência e prorrogações do colaborador.'}
             </DialogDescription>
           </DialogHeader>
 
@@ -2488,22 +2697,45 @@ export const ColaboradorDetalhe: React.FC = () => {
             <div>
               <Label className="text-xs font-medium">Situação do Contrato</Label>
               <Select
-                value={contratoForm.situacao || 'Ativo'}
-                onValueChange={(v) => setContratoForm({ ...contratoForm, situacao: v as any })}
+                value={
+                  contratoForm.situacao_id ||
+                  (situacoesContrato.find((s) => s.nome === contratoForm.situacao)?.id ?? '') ||
+                  'custom'
+                }
+                onValueChange={(v) => {
+                  if (v === 'custom') return
+                  const sObj = situacoesContrato.find((s) => s.id === v)
+                  setContratoForm({
+                    ...contratoForm,
+                    situacao_id: v,
+                    situacao: sObj ? (sObj.nome as any) : contratoForm.situacao,
+                  })
+                }}
               >
                 <SelectTrigger className="text-xs mt-1">
-                  <SelectValue />
+                  <SelectValue placeholder="Selecione a situação" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="Ativo">Ativo</SelectItem>
-                  <SelectItem value="Prorrogado">Prorrogado</SelectItem>
-                  <SelectItem value="Efetivado">Efetivado</SelectItem>
-                  <SelectItem value="Rescindido">Rescindido</SelectItem>
+                  {situacoesContrato.map((s) => (
+                    <SelectItem key={s.id} value={s.id}>
+                      {s.nome}
+                    </SelectItem>
+                  ))}
+                  {situacoesContrato.length === 0 && (
+                    <>
+                      <SelectItem value="Ativo">Ativo</SelectItem>
+                      <SelectItem value="Prorrogado">Prorrogado</SelectItem>
+                      <SelectItem value="Efetivado">Efetivado</SelectItem>
+                      <SelectItem value="Rescindido">Rescindido</SelectItem>
+                    </>
+                  )}
                 </SelectContent>
               </Select>
             </div>
 
-            {contratoForm.situacao === 'Rescindido' && (
+            {(contratoForm.situacao === 'Rescindido' ||
+              situacoesContrato.find((s) => s.id === contratoForm.situacao_id)?.nome ===
+                'Rescindido') && (
               <div>
                 <Label className="text-xs font-medium">Data de Rescisão</Label>
                 <Input
@@ -2541,7 +2773,7 @@ export const ColaboradorDetalhe: React.FC = () => {
                 size="sm"
                 className="bg-amber-600 hover:bg-amber-700 text-white"
               >
-                Salvar Contrato
+                {contratoEmEdicaoId ? 'Salvar Alterações' : 'Salvar Contrato'}
               </Button>
             </DialogFooter>
           </form>
@@ -2975,6 +3207,38 @@ export const ColaboradorDetalhe: React.FC = () => {
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* DIÁLOGO DE CONFIRMAÇÃO DE EXCLUSÃO DE CONTRATO (SOFT DELETE) */}
+      <AlertDialog
+        open={!!contratoParaExcluir}
+        onOpenChange={(aberto) => {
+          if (!aberto) setContratoParaExcluir(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-sm font-bold text-slate-900">
+              Excluir Contrato de Trabalho
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-slate-600">
+              Tem certeza de que deseja excluir este contrato? Esta ação pode causar perda do
+              histórico contratual do colaborador e não é recomendada. Sempre que possível, prefira
+              inativar ou corrigir o contrato.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel autoFocus className="text-xs">
+              Cancelar
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleConfirmarExclusaoContrato}
+              className="bg-red-600 hover:bg-red-700 text-white text-xs"
+            >
+              Confirmar exclusão
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
