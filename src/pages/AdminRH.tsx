@@ -83,8 +83,6 @@ export function AdminRH() {
     id?: string
     tipo: TabAuxiliar
     nome: string
-    departamento?: string
-    descricao?: string
     ativo?: boolean
   } | null>(null)
   const [salvando, setSalvando] = useState(false)
@@ -145,8 +143,6 @@ export function AdminRH() {
     setItemEmEdicao({
       tipo,
       nome: '',
-      departamento: '',
-      descricao: '',
       ativo: true,
     })
     setModalAberto(true)
@@ -158,8 +154,6 @@ export function AdminRH() {
       id: item.id,
       tipo,
       nome: item.nome || '',
-      departamento: item.departamento || '',
-      descricao: item.descricao || '',
       ativo: item.ativo ?? true,
     })
     setModalAberto(true)
@@ -179,14 +173,14 @@ export function AdminRH() {
 
     setSalvando(true)
     try {
-      const { id, tipo, nome, departamento, descricao, ativo } = itemEmEdicao
+      const { id, tipo, nome, ativo } = itemEmEdicao
 
       if (tipo === 'cargos') {
         if (id) {
-          await updateCargo(id, { nome: nome.trim(), departamento: departamento?.trim(), ativo })
+          await updateCargo(id, { nome: nome.trim(), ativo })
           toast({ title: 'Cargo atualizado com sucesso' })
         } else {
-          await createCargo(nome.trim(), departamento?.trim())
+          await createCargo(nome.trim())
           toast({ title: 'Cargo criado com sucesso' })
         }
       } else if (tipo === 'situacoes_colaborador') {
@@ -201,7 +195,6 @@ export function AdminRH() {
         if (id) {
           await updateSituacaoContrato(id, {
             nome: nome.trim(),
-            descricao: descricao?.trim(),
             ativo,
           })
           toast({ title: 'Situação de contrato atualizada' })
@@ -307,14 +300,10 @@ export function AdminRH() {
   }
 
   // Filtragem da busca textual
-  const filtrarItens = <T extends { nome: string; departamento?: string }>(lista: T[]): T[] => {
+  const filtrarItens = <T extends { nome: string }>(lista: T[]): T[] => {
     if (!busca.trim()) return lista
     const b = busca.toLowerCase().trim()
-    return lista.filter(
-      (i) =>
-        i.nome?.toLowerCase().includes(b) ||
-        (i.departamento && i.departamento.toLowerCase().includes(b)),
-    )
+    return lista.filter((i) => i.nome?.toLowerCase().includes(b))
   }
 
   return (
@@ -408,7 +397,6 @@ export function AdminRH() {
                   <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
                     <tr>
                       <th className="p-3">Cargo / Função</th>
-                      <th className="p-3">Departamento</th>
                       <th className="p-3 text-center">Status</th>
                       <th className="p-3 text-right">Cadastrado em</th>
                       <th className="p-3 text-right">Ações</th>
@@ -417,13 +405,13 @@ export function AdminRH() {
                   <tbody className="divide-y divide-slate-100">
                     {loading ? (
                       <tr>
-                        <td colSpan={5} className="p-6 text-center text-slate-500">
+                        <td colSpan={4} className="p-6 text-center text-slate-500">
                           Carregando cargos...
                         </td>
                       </tr>
                     ) : filtrarItens(cargos).length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="p-6 text-center text-slate-500">
+                        <td colSpan={4} className="p-6 text-center text-slate-500">
                           Nenhum cargo encontrado.
                         </td>
                       </tr>
@@ -431,7 +419,6 @@ export function AdminRH() {
                       filtrarItens(cargos).map((cg) => (
                         <tr key={cg.id} className="hover:bg-slate-50">
                           <td className="p-3 font-medium text-slate-900">{cg.nome}</td>
-                          <td className="p-3 text-slate-600">{cg.departamento || '-'}</td>
                           <td className="p-3 text-center">
                             <Badge
                               variant={cg.ativo !== false ? 'default' : 'secondary'}
@@ -849,38 +836,6 @@ export function AdminRH() {
                 className="text-xs mt-1"
               />
             </div>
-
-            {itemEmEdicao?.tipo === 'cargos' && (
-              <div>
-                <Label className="text-xs font-medium">Departamento (opcional)</Label>
-                <Input
-                  value={itemEmEdicao?.departamento || ''}
-                  onChange={(e) =>
-                    setItemEmEdicao((prev) =>
-                      prev ? { ...prev, departamento: e.target.value } : null,
-                    )
-                  }
-                  placeholder="Ex: Operações de Loja, Logística, Administrativo"
-                  className="text-xs mt-1"
-                />
-              </div>
-            )}
-
-            {itemEmEdicao?.tipo === 'situacoes_contrato' && (
-              <div>
-                <Label className="text-xs font-medium">Descrição (opcional)</Label>
-                <Input
-                  value={itemEmEdicao?.descricao || ''}
-                  onChange={(e) =>
-                    setItemEmEdicao((prev) =>
-                      prev ? { ...prev, descricao: e.target.value } : null,
-                    )
-                  }
-                  placeholder="Ex: Contrato ativo vigente, período encerrado..."
-                  className="text-xs mt-1"
-                />
-              </div>
-            )}
 
             <div className="flex items-center gap-2 pt-1">
               <input

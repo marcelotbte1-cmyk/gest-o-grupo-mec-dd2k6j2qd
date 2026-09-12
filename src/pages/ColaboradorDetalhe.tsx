@@ -279,7 +279,12 @@ export const ColaboradorDetalhe: React.FC = () => {
 
   // Abrir Modal de Nova Movimentação pré-preenchendo valores "anteriores"
   const handleAbrirNovaMovimentacao = (tipoInicial?: TipoColaboradorMovimentacao) => {
-    const t = tipoInicial || 'Transferência de Loja Atuante'
+    const tipoAtivoValido =
+      tiposMovimentacaoAux.find((tm) => tm.ativo && tm.nome === tipoInicial)?.nome ||
+      tiposMovimentacaoAux.find((tm) => tm.ativo)?.nome ||
+      tipoInicial ||
+      'Transferência de Loja Atuante'
+    const t = tipoAtivoValido
     // Descobrir CNPJ atual a partir da loja de registro ou atuante
     const lojaReg = lojas.find((l) => l.id === colaborador?.loja_registro_id)
     const lojaAtu = lojas.find((l) => l.id === colaborador?.loja_atuante_id)
@@ -1041,12 +1046,12 @@ export const ColaboradorDetalhe: React.FC = () => {
                                     : 'bg-amber-600 text-white text-[10px]'
                               }
                             >
-                              {c.expand?.situacao_id?.nome || c.situacao}
+                              {c.situacao}
                             </Badge>
                           </td>
                           <td className="p-3">
                             <span className="text-[11px] text-slate-600 font-medium">
-                              {statusCalculado.labelExperiencia}
+                              {statusCalculado.descricao}
                             </span>
                           </td>
                           <td className="p-3 font-mono text-slate-600">

@@ -29,6 +29,7 @@ import { FolgasControle } from '@/pages/FolgasControle'
 import { FeriasPeriodos } from '@/pages/FeriasPeriodos'
 import { MapaFerias } from '@/pages/MapaFerias'
 import { ImportacaoRH } from '@/pages/ImportacaoRH'
+import AdminRH from '@/pages/AdminRH'
 import NotFound from '@/pages/NotFound'
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -205,6 +206,15 @@ export function App() {
             element={
               <ProtectedRoute>
                 <ImportacaoRH />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/rh/administracao"
+            element={
+              <ProtectedRoute>
+                <AdminRH />
               </ProtectedRoute>
             }
           />
