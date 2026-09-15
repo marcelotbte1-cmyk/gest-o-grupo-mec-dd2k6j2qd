@@ -502,6 +502,44 @@ export interface ParametroRh {
   updated?: string
 }
 
+export interface TipoDocumentoRH {
+  id: string
+  nome: string
+  descricao?: string
+  ativo: boolean
+  created?: string
+  updated?: string
+}
+
+export type CategoriaModeloDocumento =
+  | 'Modelos de Contratos de Trabalho'
+  | 'Termos Aditivos'
+  | 'Modelos de Advertências'
+  | 'Modelos de Suspensões'
+  | 'Regras e Regulamentos do Grupo MeC'
+  | 'Outros Documentos de RH'
+
+export interface ModeloDocumentoRH {
+  id: string
+  nome: string
+  categoria: CategoriaModeloDocumento | string
+  descricao?: string
+  conteudo_modelo?: string
+  arquivo?: string
+  ativo: boolean
+  versao?: string
+  usuario_id?: string
+  created?: string
+  updated?: string
+  expand?: {
+    usuario_id?: {
+      id?: string
+      name?: string
+      email?: string
+    }
+  }
+}
+
 export type TipoColaboradorMovimentacao =
   | 'Admissão'
   | 'Alteração de cargo/função'

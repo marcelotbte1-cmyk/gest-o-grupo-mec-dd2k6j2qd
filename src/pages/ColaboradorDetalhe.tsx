@@ -92,6 +92,7 @@ import {
   updateColaboradorMovimentacao,
   listTiposMovimentacaoRH,
   AuxiliarRHItem,
+  listTiposDocumentos,
 } from '@/services/rh'
 import { formatarDataBR, getNomeCurtoLoja } from '@/lib/formatters'
 import { calcularStatusContrato } from '@/lib/contratos'
@@ -175,7 +176,10 @@ export const ColaboradorDetalhe: React.FC = () => {
   })
   const [docFile, setDocFile] = useState<File | null>(null)
   const [docDescricao, setDocDescricao] = useState('')
-  const [docTipo, setDocTipo] = useState<DocumentoColaborador['tipo']>('Documento Pessoal')
+  const [docTipo, setDocTipo] = useState<string>('Documento Pessoal')
+  const [tiposDocsCadastrados, setTiposDocsCadastrados] = useState<
+    Array<{ id: string; nome: string }>
+  >([])
 
   const carregarTudo = async () => {
     if (!id) return
@@ -194,6 +198,7 @@ export const ColaboradorDetalhe: React.FC = () => {
         evList,
         dList,
         tiposMovList,
+        tiposDocsList,
       ] = await Promise.all([
         getColaboradorById(id),
         listCargos(true),
@@ -211,6 +216,7 @@ export const ColaboradorDetalhe: React.FC = () => {
         listFeriasEventos(),
         listDocumentosByColaborador(id),
         listTiposMovimentacaoRH(false), // todos para mapear histórico, filtrando ativos no form
+        listTiposDocumentos(true).catch(() => []),
       ])
       setColaborador(colab)
       setEditColabData(colab)
@@ -227,6 +233,10 @@ export const ColaboradorDetalhe: React.FC = () => {
       const periodoIds = new Set(pList.map((p) => p.id))
       setFeriasEventos(evList.filter((e) => periodoIds.has(e.periodo_id)))
       setDocumentos(dList)
+      setTiposDocsCadastrados(tiposDocsList)
+      if (tiposDocsList.length > 0 && !docTipo) {
+        setDocTipo(tiposDocsList[0].nome)
+      }
     } catch (err: any) {
       console.error('Erro ao carregar dados do colaborador:', err)
       toast({
@@ -246,26 +256,47 @@ export const ColaboradorDetalhe: React.FC = () => {
   // Cálculos de Folga
   const saldoFolgas = calcularSaldoFolgas(folgas)
 
-  // Salvar Edição de Dados Pessoais
+  // Salvar Edição de Dados Pessoais (com propagação para contrato vigente e data_rescisao obrigatória)
   const handleSalvarEdicaoColab = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!id) return
 
-    // Requisito 2: Se situação = "Inativo" e data_rescisao vazio -> bloquear salvar com toast
-    if (
-      editColabData.situacao === 'Inativo' &&
-      (!editColabData.data_rescisao || !editColabData.data_rescisao.trim())
-    ) {
+    const situacaoFinal = editColabData.situacao || 'Ativo'
+    const rescisaoFinal = editColabData.data_rescisao ? editColabData.data_rescisao.trim() : ''
+
+    // Requisito 2: Bloquear inativação sem Data de Rescisão
+    if (situacaoFinal === 'Inativo' && !rescisaoFinal) {
       toast({
         title: 'Data de Rescisão obrigatória',
-        description: 'Data de Rescisão é obrigatória para inativar o colaborador.',
+        description: 'Informe a Data de Rescisão para inativar o colaborador.',
         variant: 'destructive',
       })
       return
     }
 
     try {
-      await updateColaborador(id, editColabData)
+      // Formata data_rescisao para YYYY-MM-DD ou undefined se vazio
+      const payloadColab: Partial<Colaborador> = {
+        ...editColabData,
+        situacao: situacaoFinal,
+        data_rescisao: rescisaoFinal ? rescisaoFinal.split('T')[0] : undefined,
+      }
+
+      await updateColaborador(id, payloadColab)
+
+      // Propagar para o contrato vigente quando inativar
+      if (situacaoFinal === 'Inativo') {
+        const contratoVigente = contratos.find(
+          (c) => !c.excluido_em && c.situacao !== 'Inativo' && c.situacao !== 'Rescindido',
+        )
+        if (contratoVigente) {
+          await updateContrato(contratoVigente.id, {
+            situacao: 'Inativo',
+            data_rescisao: rescisaoFinal ? rescisaoFinal.split('T')[0] : undefined,
+          })
+        }
+      }
+
       toast({ title: 'Dados atualizados com sucesso' })
       setModalEdicaoAberto(false)
       carregarTudo()
@@ -422,18 +453,26 @@ export const ColaboradorDetalhe: React.FC = () => {
 
   const handleAbrirEditarContrato = (contrato: ContratoTrabalho) => {
     setContratoEmEdicaoId(contrato.id)
+    // Busca situacao_id correspondente ou pela coleção de situações
+    const matchedSit = situacoesContrato.find(
+      (s) => s.id === contrato.situacao_id || s.nome === contrato.situacao,
+    )
     setContratoForm({
       data_inicio: contrato.data_inicio ? contrato.data_inicio.split('T')[0] : '',
-      contrato_experiencia: contrato.contrato_experiencia,
+      contrato_experiencia: contrato.contrato_experiencia ?? true,
       primeira_prorrogacao: contrato.primeira_prorrogacao
         ? contrato.primeira_prorrogacao.split('T')[0]
         : '',
       segunda_prorrogacao: contrato.segunda_prorrogacao
         ? contrato.segunda_prorrogacao.split('T')[0]
         : '',
-      situacao: contrato.situacao,
-      situacao_id: contrato.situacao_id || '',
-      data_rescisao: contrato.data_rescisao ? contrato.data_rescisao.split('T')[0] : '',
+      situacao: contrato.situacao || 'Ativo',
+      situacao_id: matchedSit?.id || contrato.situacao_id || '',
+      data_rescisao: contrato.data_rescisao
+        ? contrato.data_rescisao.split('T')[0]
+        : colaborador?.data_rescisao
+          ? colaborador.data_rescisao.split('T')[0]
+          : '',
       observacoes: contrato.observacoes || '',
     })
     setModalContratoAberto(true)
@@ -443,8 +482,8 @@ export const ColaboradorDetalhe: React.FC = () => {
     e.preventDefault()
     if (!id || !contratoForm.data_inicio) return
 
-    // Se situacao_id estiver selecionado, sincronizar nome da situação se existir
-    let situacaoNome = contratoForm.situacao
+    // Se situacao_id estiver selecionado, sincronizar nome da situação
+    let situacaoNome = contratoForm.situacao || 'Ativo'
     if (contratoForm.situacao_id) {
       const sitObj = situacoesContrato.find((s) => s.id === contratoForm.situacao_id)
       if (sitObj?.nome) {
@@ -452,9 +491,22 @@ export const ColaboradorDetalhe: React.FC = () => {
       }
     }
 
-    const payload = {
+    // Se a situação do contrato for Inativo ou Rescindido e informar data_rescisao, garantir formato
+    const dataRescisaoFormatada = contratoForm.data_rescisao
+      ? contratoForm.data_rescisao.split('T')[0]
+      : undefined
+
+    const payload: Partial<ContratoTrabalho> = {
       ...contratoForm,
       situacao: situacaoNome,
+      data_rescisao: dataRescisaoFormatada,
+      data_inicio: contratoForm.data_inicio.split('T')[0],
+      primeira_prorrogacao: contratoForm.primeira_prorrogacao
+        ? contratoForm.primeira_prorrogacao.split('T')[0]
+        : undefined,
+      segunda_prorrogacao: contratoForm.segunda_prorrogacao
+        ? contratoForm.segunda_prorrogacao.split('T')[0]
+        : undefined,
     }
 
     try {
@@ -468,11 +520,27 @@ export const ColaboradorDetalhe: React.FC = () => {
         })
         toast({ title: 'Contrato registrado com sucesso' })
       }
+
+      // Sincronização bidirecional: se o contrato foi inativado/rescindido, inativar o colaborador também
+      if (situacaoNome === 'Inativo' || situacaoNome === 'Rescindido') {
+        await updateColaborador(id, {
+          situacao: 'Inativo',
+          data_rescisao: dataRescisaoFormatada,
+        })
+      } else if (
+        situacaoNome === 'Ativo' ||
+        situacaoNome === 'Efetivado' ||
+        situacaoNome === 'Prorrogado'
+      ) {
+        if (colaborador?.situacao === 'Inativo') {
+          await updateColaborador(id, { situacao: 'Ativo' })
+        }
+      }
+
       setModalContratoAberto(false)
       setContratoEmEdicaoId(null)
       setContratoForm({ situacao: 'Ativo', contrato_experiencia: true })
-      const updated = await listContratosByColaborador(id, true)
-      setContratos(updated)
+      await carregarTudo()
     } catch (err: any) {
       toast({
         title: 'Erro ao salvar contrato',
@@ -619,7 +687,7 @@ export const ColaboradorDetalhe: React.FC = () => {
       return
     }
     try {
-      await uploadDocumento(id, docFile, docDescricao, docTipo)
+      await uploadDocumento(id, docFile, docDescricao, docTipo as any)
       toast({ title: 'Documento anexado com sucesso' })
       setModalDocAberto(false)
       setDocFile(null)
@@ -3308,20 +3376,31 @@ export const ColaboradorDetalhe: React.FC = () => {
 
             <div>
               <Label className="text-xs font-medium">Tipo de Documento</Label>
-              <Select
-                value={docTipo || 'Documento Pessoal'}
-                onValueChange={(v) => setDocTipo(v as any)}
-              >
+              <Select value={docTipo || 'Documento Pessoal'} onValueChange={(v) => setDocTipo(v)}>
                 <SelectTrigger className="text-xs mt-1">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="Documento Pessoal">Documento Pessoal (RG/CPF)</SelectItem>
-                  <SelectItem value="Contrato">Contrato de Trabalho</SelectItem>
-                  <SelectItem value="Exame Admissional/Periódico">Exame Médico (ASO)</SelectItem>
-                  <SelectItem value="Atestado">Atestado Médico</SelectItem>
-                  <SelectItem value="Termo">Termo de Ciência / Entrega</SelectItem>
-                  <SelectItem value="Outro">Outro Documento</SelectItem>
+                  {tiposDocsCadastrados.length > 0 ? (
+                    tiposDocsCadastrados.map((td) => (
+                      <SelectItem key={td.id} value={td.nome}>
+                        {td.nome}
+                      </SelectItem>
+                    ))
+                  ) : (
+                    <>
+                      <SelectItem value="Documento Pessoal">Documento Pessoal (RG/CPF)</SelectItem>
+                      <SelectItem value="Contrato">Contrato de Trabalho</SelectItem>
+                      <SelectItem value="Exame Admissional/Periódico">
+                        Exame Médico (ASO)
+                      </SelectItem>
+                      <SelectItem value="Atestado">Atestado Médico</SelectItem>
+                      <SelectItem value="Termo">Termo de Ciência / Entrega</SelectItem>
+                      <SelectItem value="Advertência">Advertência</SelectItem>
+                      <SelectItem value="Suspensão">Suspensão</SelectItem>
+                      <SelectItem value="Outro">Outro Documento</SelectItem>
+                    </>
+                  )}
                 </SelectContent>
               </Select>
             </div>

@@ -30,6 +30,8 @@ import { FeriasPeriodos } from '@/pages/FeriasPeriodos'
 import { MapaFerias } from '@/pages/MapaFerias'
 import { ImportacaoRH } from '@/pages/ImportacaoRH'
 import AdminRH from '@/pages/AdminRH'
+import { ModelosDocumentosRH } from '@/pages/ModelosDocumentosRH'
+import { RelatorioGestaoColaboradores } from '@/pages/RelatorioGestaoColaboradores'
 import NotFound from '@/pages/NotFound'
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -206,6 +208,24 @@ export function App() {
             element={
               <ProtectedRoute>
                 <ImportacaoRH />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/rh/modelos-documentos"
+            element={
+              <ProtectedRoute>
+                <ModelosDocumentosRH />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/rh/relatorios"
+            element={
+              <ProtectedRoute>
+                <RelatorioGestaoColaboradores />
               </ProtectedRoute>
             }
           />

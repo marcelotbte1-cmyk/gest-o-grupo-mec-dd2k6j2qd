@@ -57,11 +57,21 @@ import {
   updateTipoMovimentacaoRH,
   excluirOuInativarTipoMovimentacao,
   AuxiliarRHItem,
+  TipoDocumentoRH,
+  listTiposDocumentos,
+  createTipoDocumento,
+  updateTipoDocumento,
+  deleteTipoDocumento,
 } from '@/services/rh'
 import { Cargo } from '@/types'
 import { formatarDataBR } from '@/lib/formatters'
 
-type TabAuxiliar = 'cargos' | 'situacoes_colaborador' | 'situacoes_contrato' | 'tipos_movimentacao'
+type TabAuxiliar =
+  | 'cargos'
+  | 'situacoes_colaborador'
+  | 'situacoes_contrato'
+  | 'tipos_movimentacao'
+  | 'tipos_documentos'
 
 export function AdminRH() {
   const { hasAccessRH } = useAuth()
@@ -76,6 +86,7 @@ export function AdminRH() {
   const [situacoesColaborador, setSituacoesColaborador] = useState<AuxiliarRHItem[]>([])
   const [situacoesContrato, setSituacoesContrato] = useState<AuxiliarRHItem[]>([])
   const [tiposMovimentacao, setTiposMovimentacao] = useState<AuxiliarRHItem[]>([])
+  const [tiposDocumentos, setTiposDocumentos] = useState<TipoDocumentoRH[]>([])
 
   // Modal de Criação / Edição
   const [modalAberto, setModalAberto] = useState(false)
@@ -99,16 +110,18 @@ export function AdminRH() {
   const carregarDados = async () => {
     try {
       setLoading(true)
-      const [cg, sc, sct, tm] = await Promise.all([
+      const [cg, sc, sct, tm, td] = await Promise.all([
         listCargos(false), // todos, inclusive inativos
         listSituacoesColaborador(false),
         listSituacoesContrato(false),
         listTiposMovimentacaoRH(false),
+        listTiposDocumentos(false),
       ])
       setCargos(cg)
       setSituacoesColaborador(sc)
       setSituacoesContrato(sct)
       setTiposMovimentacao(tm)
+      setTiposDocumentos(td)
     } catch (err: any) {
       console.error('Erro ao carregar cadastros de RH:', err)
       toast({
@@ -210,6 +223,14 @@ export function AdminRH() {
           await createTipoMovimentacaoRH(nome.trim())
           toast({ title: 'Tipo de movimentação cadastrado' })
         }
+      } else if (tipo === 'tipos_documentos') {
+        if (id) {
+          await updateTipoDocumento(id, { nome: nome.trim(), ativo })
+          toast({ title: 'Tipo de documento atualizado' })
+        } else {
+          await createTipoDocumento({ nome: nome.trim(), ativo: true })
+          toast({ title: 'Tipo de documento cadastrado' })
+        }
       }
 
       setModalAberto(false)
@@ -238,6 +259,8 @@ export function AdminRH() {
         await updateSituacaoContrato(item.id, { ativo: novoAtivo })
       } else if (tipo === 'tipos_movimentacao') {
         await updateTipoMovimentacaoRH(item.id, { ativo: novoAtivo })
+      } else if (tipo === 'tipos_documentos') {
+        await updateTipoDocumento(item.id, { ativo: novoAtivo })
       }
       toast({
         title: novoAtivo ? 'Registro reativado' : 'Registro inativado',
@@ -268,6 +291,15 @@ export function AdminRH() {
         resultado = await excluirOuInativarSituacaoColaborador(id, nome)
       } else if (tipo === 'situacoes_contrato') {
         resultado = await excluirOuInativarSituacaoContrato(id, nome)
+      } else if (tipo === 'tipos_documentos') {
+        const resTipoDoc = await deleteTipoDocumento(id)
+        resultado = {
+          acao: resTipoDoc.tipo === 'inativado' ? 'inativado' : 'excluido',
+          mensagem:
+            resTipoDoc.tipo === 'inativado'
+              ? `O tipo está vinculado a ${resTipoDoc.count} documento(s) e foi inativado para proteger o prontuário.`
+              : 'Tipo de documento excluído com sucesso.',
+        }
       } else {
         resultado = await excluirOuInativarTipoMovimentacao(id, nome)
       }
@@ -362,6 +394,10 @@ export function AdminRH() {
             <TabsTrigger value="tipos_movimentacao" className="text-xs flex items-center gap-1.5">
               <History className="w-3.5 h-3.5" />
               Tipos de Movimentação ({tiposMovimentacao.length})
+            </TabsTrigger>
+            <TabsTrigger value="tipos_documentos" className="text-xs flex items-center gap-1.5">
+              <FileText className="w-3.5 h-3.5 text-amber-600" />
+              Tipos de Documento ({tiposDocumentos.length})
             </TabsTrigger>
           </TabsList>
 
@@ -694,6 +730,116 @@ export function AdminRH() {
           </Card>
         </TabsContent>
 
+        {/* TAB 5: TIPOS DE DOCUMENTO */}
+        <TabsContent value="tipos_documentos" className="space-y-4">
+          <Card className="border-slate-200 shadow-sm">
+            <CardHeader className="p-4 pb-2 border-b border-slate-100 flex flex-row items-center justify-between">
+              <div>
+                <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                  Tipos de Documento Cadastrados
+                </CardTitle>
+                <CardDescription className="text-[11px] text-slate-500">
+                  Tipos categorizados para o envio de anexos nos prontuários dos colaboradores. Se o
+                  tipo estiver em uso em documentos existentes, sua exclusão física é bloqueada e
+                  convertida em inativação (não aparece em novos envios, mas permanece nos antigos).
+                </CardDescription>
+              </div>
+            </CardHeader>
+            <CardContent className="p-0">
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
+                    <tr>
+                      <th className="p-3">Nome do Tipo</th>
+                      <th className="p-3">Descrição</th>
+                      <th className="p-3 text-center">Status</th>
+                      <th className="p-3 text-right">Cadastrado em</th>
+                      <th className="p-3 text-right">Ações</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {loading ? (
+                      <tr>
+                        <td colSpan={5} className="p-6 text-center text-slate-500">
+                          Carregando tipos de documento...
+                        </td>
+                      </tr>
+                    ) : filtrarItens(tiposDocumentos).length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="p-6 text-center text-slate-500">
+                          Nenhum tipo de documento encontrado.
+                        </td>
+                      </tr>
+                    ) : (
+                      filtrarItens(tiposDocumentos).map((td) => (
+                        <tr key={td.id} className="hover:bg-slate-50">
+                          <td className="p-3 font-medium text-slate-900">{td.nome}</td>
+                          <td className="p-3 text-slate-500 text-[11px]">{td.descricao || '-'}</td>
+                          <td className="p-3 text-center">
+                            <Badge
+                              variant={td.ativo !== false ? 'default' : 'secondary'}
+                              className={
+                                td.ativo !== false
+                                  ? 'bg-emerald-600 text-white text-[10px]'
+                                  : 'bg-slate-200 text-slate-600 text-[10px]'
+                              }
+                            >
+                              {td.ativo !== false ? 'Ativo' : 'Inativo'}
+                            </Badge>
+                          </td>
+                          <td className="p-3 text-right font-mono text-slate-500 text-[11px]">
+                            {td.created ? formatarDataBR(td.created) : '-'}
+                          </td>
+                          <td className="p-3 text-right space-x-1">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => handleToggleAtivo('tipos_documentos', td)}
+                              className={`h-7 w-7 ${td.ativo !== false ? 'text-amber-600 hover:text-amber-700' : 'text-emerald-600 hover:text-emerald-700'}`}
+                              title={td.ativo !== false ? 'Inativar tipo' : 'Reativar tipo'}
+                            >
+                              {td.ativo !== false ? (
+                                <XCircle className="w-3.5 h-3.5" />
+                              ) : (
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                              )}
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => handleAbrirEditar('tipos_documentos', td)}
+                              className="h-7 w-7 text-slate-500 hover:text-slate-900"
+                              title="Editar"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => {
+                                setItemParaExcluir({
+                                  id: td.id,
+                                  nome: td.nome,
+                                  tipo: 'tipos_documentos',
+                                })
+                                setAlertaExclusaoAberto(true)
+                              }}
+                              className="h-7 w-7 text-slate-400 hover:text-red-600"
+                              title="Excluir ou inativar"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
         {/* TAB 4: TIPOS DE MOVIMENTAÇÃO */}
         <TabsContent value="tipos_movimentacao" className="space-y-4">
           <Card className="border-slate-200 shadow-sm">
@@ -816,7 +962,9 @@ export function AdminRH() {
                   ? 'Situação do Colaborador'
                   : itemEmEdicao?.tipo === 'situacoes_contrato'
                     ? 'Situação do Contrato'
-                    : 'Tipo de Movimentação'}
+                    : itemEmEdicao?.tipo === 'tipos_documentos'
+                      ? 'Tipo de Documento'
+                      : 'Tipo de Movimentação'}
             </DialogTitle>
             <DialogDescription className="text-xs">
               Preencha os campos abaixo. As alterações serão salvas com registro de auditoria.

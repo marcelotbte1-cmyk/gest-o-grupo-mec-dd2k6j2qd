@@ -30,6 +30,7 @@ import {
   CalendarDays,
   FileSpreadsheet,
   Sliders,
+  FileText,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -82,6 +83,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const navRH = hasAccessRH
     ? [
         { label: 'Colaboradores', path: '/rh/colaboradores', icon: UserCheck },
+        { label: 'Modelos e Documentos', path: '/rh/modelos-documentos', icon: FileText },
+        { label: 'Relatório de Gestão', path: '/rh/relatorios', icon: BarChart3 },
         { label: 'Controle de Folgas', path: '/rh/folgas', icon: CalendarCheck },
         { label: 'Férias (Períodos)', path: '/rh/ferias', icon: Palmtree },
         { label: 'Mapa de Férias', path: '/rh/mapa-ferias', icon: CalendarDays },

@@ -11,7 +11,14 @@ import type {
   SituacaoFeriasPeriodo,
   ColaboradorMovimentacao,
   TipoColaboradorMovimentacao,
+  TipoDocumentoRH,
+  ModeloDocumentoRH,
+  CategoriaModeloDocumento,
+  Loja,
+  Empresa,
 } from '@/types'
+
+export type { TipoDocumentoRH, ModeloDocumentoRH, CategoriaModeloDocumento }
 
 // ==========================================
 // PARÂMETROS RH (Configuráveis)
@@ -490,8 +497,32 @@ export async function getColaboradorById(id: string): Promise<Colaborador> {
   })
 }
 
+function sanitizarPayloadDatas<T extends Record<string, any>>(data: T, camposData: string[]): T {
+  const limpo: any = { ...data }
+  for (const campo of camposData) {
+    if (campo in limpo) {
+      const val = limpo[campo]
+      if (val === '' || val === null || val === undefined) {
+        limpo[campo] = null
+      } else if (typeof val === 'string') {
+        const trimmed = val.trim()
+        if (!trimmed) {
+          limpo[campo] = null
+        } else if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
+          limpo[campo] = trimmed.substring(0, 10)
+        } else if (/^\d{2}\/\d{2}\/\d{4}$/.test(trimmed)) {
+          const [d, m, y] = trimmed.split('/')
+          limpo[campo] = `${y}-${m}-${d}`
+        }
+      }
+    }
+  }
+  return limpo
+}
+
 export async function createColaborador(data: Partial<Colaborador>): Promise<Colaborador> {
-  const res = await pb.collection('colaboradores').create<Colaborador>(data)
+  const payload = sanitizarPayloadDatas(data, ['data_admissao', 'data_rescisao', 'data_nascimento'])
+  const res = await pb.collection('colaboradores').create<Colaborador>(payload)
   await registrarAuditoriaRH('CRIAR', 'colaboradores', res.id, { novo: res })
   return res
 }
@@ -500,11 +531,12 @@ export async function updateColaborador(
   id: string,
   data: Partial<Colaborador>,
 ): Promise<Colaborador> {
+  const payload = sanitizarPayloadDatas(data, ['data_admissao', 'data_rescisao', 'data_nascimento'])
   const ant = await pb
     .collection('colaboradores')
     .getOne<Colaborador>(id)
     .catch(() => null)
-  const res = await pb.collection('colaboradores').update<Colaborador>(id, data)
+  const res = await pb.collection('colaboradores').update<Colaborador>(id, payload)
   await registrarAuditoriaRH('EDITAR', 'colaboradores', id, { anterior: ant, novo: res })
   return res
 }
@@ -537,7 +569,14 @@ export async function listAllContratosAtivos(): Promise<ContratoTrabalho[]> {
 }
 
 export async function createContrato(data: Partial<ContratoTrabalho>): Promise<ContratoTrabalho> {
-  const res = await pb.collection('contratos_trabalho').create<ContratoTrabalho>(data)
+  const payload = sanitizarPayloadDatas(data, [
+    'data_inicio',
+    'primeira_prorrogacao',
+    'segunda_prorrogacao',
+    'data_rescisao',
+    'excluido_em',
+  ])
+  const res = await pb.collection('contratos_trabalho').create<ContratoTrabalho>(payload)
   await registrarAuditoriaRH('CRIAR', 'contratos_trabalho', res.id, { novo: res })
   return res
 }
@@ -546,11 +585,18 @@ export async function updateContrato(
   id: string,
   data: Partial<ContratoTrabalho>,
 ): Promise<ContratoTrabalho> {
+  const payload = sanitizarPayloadDatas(data, [
+    'data_inicio',
+    'primeira_prorrogacao',
+    'segunda_prorrogacao',
+    'data_rescisao',
+    'excluido_em',
+  ])
   const ant = await pb
     .collection('contratos_trabalho')
     .getOne<ContratoTrabalho>(id)
     .catch(() => null)
-  const res = await pb.collection('contratos_trabalho').update<ContratoTrabalho>(id, data)
+  const res = await pb.collection('contratos_trabalho').update<ContratoTrabalho>(id, payload)
   await registrarAuditoriaRH('EDITAR', 'contratos_trabalho', id, { anterior: ant, novo: res })
   return res
 }
@@ -948,4 +994,208 @@ export async function deleteColaboradorMovimentacao(id: string): Promise<boolean
   const ok = await pb.collection('colaborador_movimentacoes').delete(id)
   await registrarAuditoriaRH('EXCLUIR', 'colaborador_movimentacoes', id, { anterior: ant })
   return ok
+}
+
+// ==========================================
+// REQUISITO 7: TIPOS DE DOCUMENTO (rh_tipos_documentos)
+// ==========================================
+
+export async function listTiposDocumentos(apenasAtivos = false): Promise<TipoDocumentoRH[]> {
+  const filter = apenasAtivos ? 'ativo = true' : undefined
+  return pb.collection('rh_tipos_documentos').getFullList<TipoDocumentoRH>({
+    filter,
+    sort: 'nome',
+  })
+}
+
+export async function createTipoDocumento(
+  data: Partial<TipoDocumentoRH>,
+): Promise<TipoDocumentoRH> {
+  const res = await pb.collection('rh_tipos_documentos').create<TipoDocumentoRH>({
+    nome: data.nome,
+    descricao: data.descricao || '',
+    ativo: data.ativo ?? true,
+  })
+  await registrarAuditoriaRH('CRIAR', 'rh_tipos_documentos', res.id, { novo: res })
+  return res
+}
+
+export async function updateTipoDocumento(
+  id: string,
+  data: Partial<TipoDocumentoRH>,
+): Promise<TipoDocumentoRH> {
+  const ant = await pb
+    .collection('rh_tipos_documentos')
+    .getOne<TipoDocumentoRH>(id)
+    .catch(() => null)
+  const res = await pb.collection('rh_tipos_documentos').update<TipoDocumentoRH>(id, data)
+  await registrarAuditoriaRH('EDITAR', 'rh_tipos_documentos', id, { anterior: ant, novo: res })
+  return res
+}
+
+export async function verificarUsoTipoDocumento(nomeTipo: string): Promise<number> {
+  if (!nomeTipo) return 0
+  const docs = await pb.collection('documentos_colaborador').getList(1, 1, {
+    filter: `tipo = '${nomeTipo.replace(/'/g, "\\'")}'`,
+  })
+  return docs.totalItems
+}
+
+/**
+ * Exclusão física se não houver vínculos em documentos_colaborador.
+ * Caso haja vínculo, bloqueia e inativa logicamente para preservar a integridade.
+ */
+export async function deleteTipoDocumento(
+  id: string,
+): Promise<{ tipo: 'fisica' | 'inativado'; count: number }> {
+  const item = await pb.collection('rh_tipos_documentos').getOne<TipoDocumentoRH>(id)
+  const uso = await verificarUsoTipoDocumento(item.nome)
+  if (uso > 0) {
+    await pb.collection('rh_tipos_documentos').update(id, { ativo: false })
+    await registrarAuditoriaRH('EDITAR', 'rh_tipos_documentos', id, {
+      motivo: 'Inativação automática por existência de vínculos',
+      vinculos: uso,
+    })
+    return { tipo: 'inativado', count: uso }
+  }
+  await pb.collection('rh_tipos_documentos').delete(id)
+  await registrarAuditoriaRH('EXCLUIR', 'rh_tipos_documentos', id, { anterior: item })
+  return { tipo: 'fisica', count: 0 }
+}
+
+// ==========================================
+// REQUISITO 6: MODELOS E DOCUMENTOS DE RH (rh_modelos_documentos)
+// ==========================================
+
+export async function listModelosDocumentos(categoria?: string): Promise<ModeloDocumentoRH[]> {
+  const parts: string[] = []
+  if (categoria && categoria !== 'all') {
+    parts.push(`categoria = '${categoria.replace(/'/g, "\\'")}'`)
+  }
+  return pb.collection('rh_modelos_documentos').getFullList<ModeloDocumentoRH>({
+    filter: parts.length > 0 ? parts.join(' && ') : undefined,
+    sort: 'categoria,nome',
+    expand: 'usuario_id',
+  })
+}
+
+export async function getModeloDocumentoById(id: string): Promise<ModeloDocumentoRH> {
+  return pb.collection('rh_modelos_documentos').getOne<ModeloDocumentoRH>(id, {
+    expand: 'usuario_id',
+  })
+}
+
+export async function createModeloDocumento(
+  data: Partial<ModeloDocumentoRH>,
+  file?: File | null,
+): Promise<ModeloDocumentoRH> {
+  let res: ModeloDocumentoRH
+  if (file) {
+    const formData = new FormData()
+    formData.append('nome', data.nome || '')
+    formData.append('categoria', data.categoria || 'Outros Documentos de RH')
+    if (data.descricao) formData.append('descricao', data.descricao)
+    if (data.conteudo_modelo) formData.append('conteudo_modelo', data.conteudo_modelo)
+    if (data.versao) formData.append('versao', data.versao)
+    formData.append('ativo', String(data.ativo ?? true))
+    if (data.usuario_id) formData.append('usuario_id', data.usuario_id)
+    formData.append('arquivo', file)
+    res = await pb.collection('rh_modelos_documentos').create<ModeloDocumentoRH>(formData)
+  } else {
+    res = await pb.collection('rh_modelos_documentos').create<ModeloDocumentoRH>({
+      nome: data.nome,
+      categoria: data.categoria,
+      descricao: data.descricao,
+      conteudo_modelo: data.conteudo_modelo,
+      versao: data.versao || '1.0',
+      ativo: data.ativo ?? true,
+      usuario_id: data.usuario_id,
+    })
+  }
+  await registrarAuditoriaRH('CRIAR', 'rh_modelos_documentos', res.id, { novo: res })
+  return res
+}
+
+export async function updateModeloDocumento(
+  id: string,
+  data: Partial<ModeloDocumentoRH>,
+): Promise<ModeloDocumentoRH> {
+  const ant = await pb
+    .collection('rh_modelos_documentos')
+    .getOne<ModeloDocumentoRH>(id)
+    .catch(() => null)
+  const res = await pb.collection('rh_modelos_documentos').update<ModeloDocumentoRH>(id, data)
+  await registrarAuditoriaRH('EDITAR', 'rh_modelos_documentos', id, { anterior: ant, novo: res })
+  return res
+}
+
+export async function substituirArquivoModelo(id: string, file: File): Promise<ModeloDocumentoRH> {
+  const formData = new FormData()
+  formData.append('arquivo', file)
+  const res = await pb.collection('rh_modelos_documentos').update<ModeloDocumentoRH>(id, formData)
+  await registrarAuditoriaRH('EDITAR', 'rh_modelos_documentos', id, {
+    acao: 'substituir_arquivo',
+    arquivo_nome: file.name,
+  })
+  return res
+}
+
+export async function deleteModeloDocumento(id: string): Promise<boolean> {
+  const ant = await pb
+    .collection('rh_modelos_documentos')
+    .getOne<ModeloDocumentoRH>(id)
+    .catch(() => null)
+  const ok = await pb.collection('rh_modelos_documentos').delete(id)
+  await registrarAuditoriaRH('EXCLUIR', 'rh_modelos_documentos', id, { anterior: ant })
+  return ok
+}
+
+/**
+ * Preenche placeholders reais de um modelo de documento com base no colaborador, loja e empresa atuais.
+ */
+export function preencherPlaceholdersModelo(
+  texto: string,
+  dados: {
+    colaborador: Colaborador
+    lojaAtuante?: Loja | null
+    lojaRegistro?: Loja | null
+    empresa?: Empresa | null
+  },
+): string {
+  if (!texto) return ''
+  const { colaborador, lojaAtuante, lojaRegistro, empresa } = dados
+
+  const formatarData = (d?: string | null) => {
+    if (!d) return '-'
+    const s = d.split('T')[0]
+    const p = s.split('-')
+    if (p.length === 3) return `${p[2]}/${p[1]}/${p[0]}`
+    return d
+  }
+
+  const mapa: Record<string, string> = {
+    '{{colaborador.nome}}': colaborador.nome_completo || '-',
+    '{{colaborador.cpf}}': colaborador.cpf || '-',
+    '{{colaborador.rg}}': colaborador.rg || '-',
+    '{{colaborador.endereco}}': colaborador.endereco || '-',
+    '{{colaborador.bairro}}': colaborador.bairro || '-',
+    '{{colaborador.cidade}}': colaborador.cidade || '-',
+    '{{colaborador.cep}}': colaborador.cep || '-',
+    '{{colaborador.cargo}}': colaborador.expand?.cargo_id?.nome || '-',
+    '{{colaborador.data_admissao}}': formatarData(colaborador.data_admissao),
+    '{{colaborador.data_rescisao}}': formatarData(colaborador.data_rescisao),
+    '{{loja.nome}}': lojaAtuante?.nome || lojaRegistro?.nome || '-',
+    '{{loja.atuante}}': lojaAtuante ? `${lojaAtuante.codigo} - ${lojaAtuante.nome}` : '-',
+    '{{loja.registro}}': lojaRegistro ? `${lojaRegistro.codigo} - ${lojaRegistro.nome}` : '-',
+    '{{loja.cidade}}': lojaAtuante?.cidade || lojaRegistro?.cidade || 'Taubaté',
+    '{{empresa.cnpj}}': empresa?.cnpj || lojaRegistro?.empresa_id || '-',
+    '{{data_atual}}': new Date().toLocaleDateString('pt-BR'),
+  }
+
+  let resultado = texto
+  for (const [tag, valor] of Object.entries(mapa)) {
+    // substitui todas as ocorrências
+    resultado = resultado.split(tag).join(valor)
+  }
+  return resultado
 }

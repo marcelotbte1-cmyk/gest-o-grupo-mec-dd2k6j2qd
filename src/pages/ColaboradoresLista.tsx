@@ -468,10 +468,11 @@ export const ColaboradoresLista: React.FC = () => {
               <tr>
                 <th className="p-3">Nome Completo</th>
                 <th className="p-3">Cargo</th>
-                <th className="p-3">Loja Atuante / Registro</th>
+                <th className="p-3">Loja Atuante</th>
+                <th className="p-3">Loja de Registro</th>
                 <th className="p-3">Admissão</th>
                 <th className="p-3">Tipo de Vínculo</th>
-                <th className="p-3">Período de Experiência / Dias Restantes</th>
+                <th className="p-3">Dias Restantes</th>
                 <th className="p-3 text-center">Situação</th>
                 <th className="p-3 text-right">Ação</th>
               </tr>
@@ -479,13 +480,13 @@ export const ColaboradoresLista: React.FC = () => {
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="p-8 text-center text-slate-500">
+                  <td colSpan={9} className="p-8 text-center text-slate-500">
                     Carregando quadro de colaboradores...
                   </td>
                 </tr>
               ) : colaboradoresFiltrados.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-8 text-center text-slate-500">
+                  <td colSpan={9} className="p-8 text-center text-slate-500">
                     Nenhum colaborador encontrado com os filtros selecionados.
                   </td>
                 </tr>
@@ -493,6 +494,18 @@ export const ColaboradoresLista: React.FC = () => {
                 colaboradoresFiltrados.map((c) => {
                   const contrato = contratosMap.get(c.id)
                   const statusExperiencia = calcularStatusContrato(contrato, c)
+
+                  // Situação única derivada do contrato vigente (ou do cadastro se sem contrato)
+                  const situacaoEfetiva =
+                    contrato?.situacao === 'Inativo' ||
+                    c.situacao === 'Inativo' ||
+                    contrato?.situacao === 'Rescindido' ||
+                    statusExperiencia.descricao === 'Inativo'
+                      ? 'Inativo'
+                      : contrato?.situacao || c.situacao || 'Ativo'
+
+                  const isInativo =
+                    situacaoEfetiva === 'Inativo' || situacaoEfetiva === 'Rescindido'
 
                   return (
                     <tr key={c.id} className="hover:bg-amber-50/40 transition-colors">
@@ -513,23 +526,24 @@ export const ColaboradoresLista: React.FC = () => {
                           {c.expand?.cargo_id?.nome || '-'}
                         </span>
                       </td>
-                      <td className="p-3 text-slate-600">
-                        <div className="flex flex-col">
-                          <span className="font-medium text-slate-800">
-                            {getNomeCurtoLoja(c.expand?.loja_atuante_id)}
-                          </span>
-                          {c.loja_registro_id && c.loja_registro_id !== c.loja_atuante_id && (
-                            <span className="text-[10px] text-amber-700">
-                              Reg: {getNomeCurtoLoja(c.expand?.loja_registro_id)}
-                            </span>
-                          )}
-                        </div>
+
+                      {/* Coluna 1: Loja Atuante */}
+                      <td className="p-3 text-slate-800 font-medium">
+                        {getNomeCurtoLoja(c.expand?.loja_atuante_id)}
                       </td>
+
+                      {/* Coluna 2: Loja de Registro independente */}
+                      <td className="p-3 text-slate-600">
+                        {c.expand?.loja_registro_id
+                          ? getNomeCurtoLoja(c.expand.loja_registro_id)
+                          : getNomeCurtoLoja(c.expand?.loja_atuante_id)}
+                      </td>
+
                       <td className="p-3 text-slate-600 font-mono text-[11px]">
                         {formatarDataBR(c.data_admissao)}
                       </td>
 
-                      {/* (a) Tipo de Vínculo: Experiência ou Efetivo */}
+                      {/* Tipo de Vínculo: Experiência ou Efetivo */}
                       <td className="p-3">
                         <Badge
                           variant="outline"
@@ -543,7 +557,7 @@ export const ColaboradoresLista: React.FC = () => {
                         </Badge>
                       </td>
 
-                      {/* (b) Dias restantes do período de experiência */}
+                      {/* Dias Restantes (sem negativos, apenas descrição / dias) */}
                       <td className="p-3 text-slate-700">
                         {statusExperiencia.tipoVinculo === 'Efetivo' ? (
                           <span className="text-slate-500 font-medium">Efetivo</span>
@@ -569,16 +583,18 @@ export const ColaboradoresLista: React.FC = () => {
                         )}
                       </td>
 
+                      {/* Situação: Inativo em vermelho */}
                       <td className="p-3 text-center">
                         <Badge
-                          variant={c.situacao === 'Ativo' ? 'default' : 'secondary'}
                           className={
-                            c.situacao === 'Ativo'
-                              ? 'bg-emerald-600 text-white text-[10px]'
-                              : 'bg-slate-200 text-slate-700 text-[10px]'
+                            isInativo
+                              ? 'bg-red-600 text-white font-semibold text-[10px]'
+                              : situacaoEfetiva === 'Ativo' || situacaoEfetiva === 'Efetivado'
+                                ? 'bg-emerald-600 text-white text-[10px]'
+                                : 'bg-amber-600 text-white text-[10px]'
                           }
                         >
-                          {c.situacao}
+                          {situacaoEfetiva}
                         </Badge>
                       </td>
                       <td className="p-3 text-right">
