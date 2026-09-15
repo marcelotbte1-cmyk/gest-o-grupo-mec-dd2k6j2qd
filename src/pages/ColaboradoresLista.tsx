@@ -799,7 +799,7 @@ export const ColaboradoresLista: React.FC = () => {
                   <Label className="text-xs font-medium">Data de Início do Contrato</Label>
                   <Input
                     type="date"
-                    value={contratoInicialData.data_inicio}
+                    value={toInputDate(contratoInicialData.data_inicio)}
                     onChange={(e) => {
                       const dt = e.target.value
                       setContratoInicialData({ ...contratoInicialData, data_inicio: dt })
@@ -808,7 +808,7 @@ export const ColaboradoresLista: React.FC = () => {
                       }
                     }}
                     className="text-xs mt-1"
-                  />
+                  />{' '}
                 </div>
 
                 <div>
@@ -855,7 +855,7 @@ export const ColaboradoresLista: React.FC = () => {
                       </Label>
                       <Input
                         type="date"
-                        value={contratoInicialData.primeira_prorrogacao}
+                        value={toInputDate(contratoInicialData.primeira_prorrogacao)}
                         onChange={(e) =>
                           setContratoInicialData({
                             ...contratoInicialData,
@@ -863,7 +863,7 @@ export const ColaboradoresLista: React.FC = () => {
                           })
                         }
                         className="text-xs mt-1"
-                      />
+                      />{' '}
                     </div>
 
                     <div>
@@ -872,7 +872,7 @@ export const ColaboradoresLista: React.FC = () => {
                       </Label>
                       <Input
                         type="date"
-                        value={contratoInicialData.segunda_prorrogacao}
+                        value={toInputDate(contratoInicialData.segunda_prorrogacao)}
                         onChange={(e) =>
                           setContratoInicialData({
                             ...contratoInicialData,
@@ -880,7 +880,7 @@ export const ColaboradoresLista: React.FC = () => {
                           })
                         }
                         className="text-xs mt-1"
-                      />
+                      />{' '}
                     </div>
 
                     <div>

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-15T01:47:38.233Z",
+  "generatedAt": "2026-09-15T03:07:04.504Z",
   "collections": [
     {
       "name": "users",
@@ -2935,7 +2935,7 @@
         {
           "name": "categoria",
           "type": "select",
-          "required": true,
+          "required": false,
           "system": false,
           "selectValues": [
             "Modelos de Contratos de Trabalho",

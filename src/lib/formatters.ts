@@ -80,24 +80,50 @@ export function formatarPrimeiroESegundoNome(nomeCompleto?: string | null): stri
   return `${partes[0]} ${partes[1]}`
 }
 
-export function toInputDate(data?: string | null): string {
-  if (!data) return ''
-  const str = String(data).trim()
+/**
+ * Helper único e centralizado para converter qualquer formato de data do PocketBase/Skip Cloud
+ * (ex.: "2026-06-01 00:00:00.000", "2026-06-01T00:00:00.000", "2026-06-01", "01/06/2026", Date)
+ * no formato YYYY-MM-DD aceito por inputs HTML <input type="date">.
+ * Evita que modais reabram vazios ou dados salvos sejam sobrescritos por erro de formatação.
+ */
+export function paraDataInput(valor?: string | Date | null): string {
+  if (!valor) return ''
+  if (valor instanceof Date) {
+    if (isNaN(valor.getTime())) return ''
+    const ano = valor.getFullYear()
+    const mes = String(valor.getMonth() + 1).padStart(2, '0')
+    const dia = String(valor.getDate()).padStart(2, '0')
+    return `${ano}-${mes}-${dia}`
+  }
+
+  const str = String(valor).trim()
   if (!str) return ''
+
+  // Formato ISO ou PocketBase: "YYYY-MM-DD..." com T ou espaço ou apenas data
   if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
     return str.substring(0, 10)
   }
+
+  // Formato brasileiro "DD/MM/AAAA"
   if (/^\d{2}\/\d{2}\/\d{4}$/.test(str)) {
     const [d, m, y] = str.split('/')
     return `${y}-${m}-${d}`
   }
+
   try {
-    const d = new Date(str)
-    if (!isNaN(d.getTime())) {
-      return d.toISOString().split('T')[0]
+    const parsed = new Date(str)
+    if (!isNaN(parsed.getTime())) {
+      const ano = parsed.getUTCFullYear()
+      const mes = String(parsed.getUTCMonth() + 1).padStart(2, '0')
+      const dia = String(parsed.getUTCDate()).padStart(2, '0')
+      return `${ano}-${mes}-${dia}`
     }
   } catch {
-    /* intentionally ignored */
+    /* fallback silencioso */
   }
+
   return ''
 }
+
+// Alias retrocompatível
+export const toInputDate = paraDataInput
