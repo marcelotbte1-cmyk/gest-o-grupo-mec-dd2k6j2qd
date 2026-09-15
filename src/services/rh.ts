@@ -541,6 +541,268 @@ export async function updateColaborador(
   return res
 }
 
+/**
+ * FONTE ÚNICA DE VERDADE DO STATUS DO COLABORADOR
+ * Consumida por TODAS as telas (cabeçalho, listagens, edição, relatórios).
+ * Regra: se o colaborador está marcado como Inativo, ou se o contrato vigente estiver
+ * Inativo / Rescindido / com data de rescisão, o status final é 'Inativo'.
+ */
+export function derivarStatusColaborador(
+  colaborador?: Partial<Colaborador> | null,
+  contratoVigente?: Partial<ContratoTrabalho> | null,
+): {
+  situacao: 'Ativo' | 'Inativo'
+  isInativo: boolean
+  isAtivo: boolean
+  dataRescisao?: string
+} {
+  const dataRescisao =
+    colaborador?.data_rescisao?.trim() || contratoVigente?.data_rescisao?.trim() || undefined
+
+  const sitColab = colaborador?.situacao
+  const sitContrato = contratoVigente?.situacao
+
+  const isInativo =
+    sitColab === 'Inativo' ||
+    sitContrato === 'Inativo' ||
+    sitContrato === 'Rescindido' ||
+    Boolean(dataRescisao)
+
+  const situacao: 'Ativo' | 'Inativo' = isInativo ? 'Inativo' : 'Ativo'
+
+  return {
+    situacao,
+    isInativo,
+    isAtivo: !isInativo,
+    dataRescisao,
+  }
+}
+
+/**
+ * SERVIÇO CENTRALIZADO: Inativar Colaborador
+ * 1. Valida data de rescisão obrigatória
+ * 2. Atualiza colaborador (situacao: 'Inativo', data_rescisao)
+ * 3. Atualiza contrato vigente ativo (situacao: 'Inativo', data_rescisao)
+ * 4. Registra movimentação do tipo 'Rescisão'
+ * 5. Registra auditoria
+ */
+export async function inativarColaborador(
+  colaboradorId: string,
+  dataRescisao: string,
+  opcoes?: {
+    motivo?: string
+    observacoes?: string
+    responsavelId?: string
+  },
+): Promise<{
+  colaborador: Colaborador
+  contrato?: ContratoTrabalho
+  movimentacao: ColaboradorMovimentacao
+}> {
+  const dataLimpa = dataRescisao
+    ? sanitizarPayloadDatas({ data_rescisao: dataRescisao }, ['data_rescisao']).data_rescisao
+    : null
+  if (!dataLimpa) {
+    throw new Error('Data de Rescisão é obrigatória para inativar o colaborador.')
+  }
+
+  // 1. Atualizar o cadastro-mestre colaborador
+  const colaboradorAtualizado = await updateColaborador(colaboradorId, {
+    situacao: 'Inativo',
+    data_rescisao: dataLimpa,
+  })
+
+  // 2. Buscar e atualizar o contrato vigente que ainda não esteja inativo/rescindido
+  let contratoAtualizado: ContratoTrabalho | undefined
+  const contratos = await listContratosByColaborador(colaboradorId, false)
+  const contratoVigente =
+    contratos.find(
+      (c) => !c.excluido_em && c.situacao !== 'Inativo' && c.situacao !== 'Rescindido',
+    ) || contratos[0]
+
+  if (contratoVigente) {
+    contratoAtualizado = await updateContrato(contratoVigente.id, {
+      situacao: 'Inativo',
+      data_rescisao: dataLimpa,
+    })
+  }
+
+  // 3. Registrar movimentação funcional do tipo Rescisão (com sincronizarCadastro=false pois já fizemos)
+  const movimentacao = await createColaboradorMovimentacao(
+    {
+      colaborador_id: colaboradorId,
+      tipo: 'Rescisão',
+      data_vigencia: dataLimpa,
+      motivo: opcoes?.motivo || 'Desligamento / Rescisão contratual',
+      observacoes:
+        opcoes?.observacoes ||
+        (contratoVigente ? `Contrato rescindido em ${dataLimpa}` : 'Rescisão registrada'),
+      responsavel_id: opcoes?.responsavelId || pb.authStore.record?.id,
+      cargo_anterior_id: colaboradorAtualizado.cargo_id,
+      loja_atuante_anterior_id: colaboradorAtualizado.loja_atuante_id,
+      loja_registro_anterior_id: colaboradorAtualizado.loja_registro_id,
+    },
+    false,
+  )
+
+  await registrarAuditoriaRH('INATIVAR', 'colaboradores', colaboradorId, {
+    data_rescisao: dataLimpa,
+    contrato_id: contratoAtualizado?.id,
+    movimentacao_id: movimentacao.id,
+    motivo: opcoes?.motivo,
+  })
+
+  return {
+    colaborador: colaboradorAtualizado,
+    contrato: contratoAtualizado,
+    movimentacao,
+  }
+}
+
+/**
+ * SERVIÇO CENTRALIZADO: Reativar Colaborador
+ * Suporta dois cenários obrigatórios:
+ * A) Correção de engano: limpa data_rescisao explicitamente em colaborador e contrato, volta a 'Ativo'
+ * B) Recontratação: preserva contrato anterior e rescisão no histórico, cria novo vínculo contratual ativo
+ */
+export async function reativarColaborador(
+  colaboradorId: string,
+  params: {
+    tipoReativacao: 'correcao' | 'recontratacao'
+    motivo?: string
+    observacoes?: string
+    dataVigencia?: string
+    novoContrato?: {
+      data_inicio: string
+      primeira_prorrogacao?: string
+      segunda_prorrogacao?: string
+      contrato_experiencia?: boolean
+      observacoes?: string
+    }
+    novoCargoId?: string
+    novaLojaAtuanteId?: string
+    novaLojaRegistroId?: string
+    responsavelId?: string
+  },
+): Promise<{
+  colaborador: Colaborador
+  contrato?: ContratoTrabalho
+  movimentacao: ColaboradorMovimentacao
+}> {
+  const dataHoje = new Date().toISOString().split('T')[0]
+  const dataVig = params.dataVigencia
+    ? sanitizarPayloadDatas({ d: params.dataVigencia }, ['d']).d || dataHoje
+    : dataHoje
+  const respId = params.responsavelId || pb.authStore.record?.id
+
+  let colaboradorAtualizado: Colaborador
+  let contratoRetornado: ContratoTrabalho | undefined
+
+  if (params.tipoReativacao === 'correcao') {
+    // CORREÇÃO: Limpar explicitamente data_rescisao (passando null para remover do PB)
+    colaboradorAtualizado = await updateColaborador(colaboradorId, {
+      situacao: 'Ativo',
+      data_rescisao: null as any,
+    })
+
+    // Sincronizar o contrato mais recente do colaborador
+    const contratos = await listContratosByColaborador(colaboradorId, true)
+    const ultimoContrato = contratos[0]
+    if (ultimoContrato) {
+      contratoRetornado = await updateContrato(ultimoContrato.id, {
+        situacao: 'Ativo',
+        data_rescisao: null as any,
+      })
+    }
+
+    // Registrar movimentação de correção
+    const mov = await createColaboradorMovimentacao(
+      {
+        colaborador_id: colaboradorId,
+        tipo: 'Alteração contratual',
+        data_vigencia: dataVig,
+        motivo: params.motivo || 'Correção de cadastro inativado indevidamente',
+        observacoes:
+          params.observacoes || 'Status revertido para Ativo e data de rescisão removida.',
+        responsavel_id: respId,
+        cargo_anterior_id: colaboradorAtualizado.cargo_id,
+        cargo_novo_id: colaboradorAtualizado.cargo_id,
+        loja_atuante_anterior_id: colaboradorAtualizado.loja_atuante_id,
+        loja_atuante_nova_id: colaboradorAtualizado.loja_atuante_id,
+      },
+      false,
+    )
+
+    await registrarAuditoriaRH('REATIVAR_CORRECAO', 'colaboradores', colaboradorId, {
+      motivo: params.motivo,
+      movimentacao_id: mov.id,
+    })
+
+    return {
+      colaborador: colaboradorAtualizado,
+      contrato: contratoRetornado,
+      movimentacao: mov,
+    }
+  } else {
+    // RECONTRATAÇÃO:
+    // Preserva histórico anterior intacto e inicia novo vínculo
+    const updatesColab: Partial<Colaborador> = {
+      situacao: 'Ativo',
+      data_rescisao: null as any,
+    }
+    if (params.novoCargoId) updatesColab.cargo_id = params.novoCargoId
+    if (params.novaLojaAtuanteId) updatesColab.loja_atuante_id = params.novaLojaAtuanteId
+    if (params.novaLojaRegistroId) updatesColab.loja_registro_id = params.novaLojaRegistroId
+
+    colaboradorAtualizado = await updateColaborador(colaboradorId, updatesColab)
+
+    // Criar NOVO contrato de trabalho para a recontratação
+    const dadosContrato = params.novoContrato || {
+      data_inicio: dataVig,
+      contrato_experiencia: false,
+      observacoes: 'Novo contrato por recontratação',
+    }
+
+    contratoRetornado = await createContrato({
+      colaborador_id: colaboradorId,
+      data_inicio: dadosContrato.data_inicio,
+      primeira_prorrogacao: dadosContrato.primeira_prorrogacao,
+      segunda_prorrogacao: dadosContrato.segunda_prorrogacao,
+      contrato_experiencia: dadosContrato.contrato_experiencia ?? false,
+      situacao: 'Ativo',
+      observacoes: dadosContrato.observacoes || 'Contrato de recontratação',
+    })
+
+    // Registrar movimentação funcional de Recontratação
+    const mov = await createColaboradorMovimentacao(
+      {
+        colaborador_id: colaboradorId,
+        tipo: 'Recontratação',
+        data_vigencia: dataVig,
+        motivo: params.motivo || 'Recontratação de colaborador',
+        observacoes: params.observacoes || `Novo contrato iniciado em ${dadosContrato.data_inicio}`,
+        responsavel_id: respId,
+        cargo_novo_id: params.novoCargoId || colaboradorAtualizado.cargo_id,
+        loja_atuante_nova_id: params.novaLojaAtuanteId || colaboradorAtualizado.loja_atuante_id,
+        loja_registro_nova_id: params.novaLojaRegistroId || colaboradorAtualizado.loja_registro_id,
+      },
+      false,
+    )
+
+    await registrarAuditoriaRH('RECONTRATACAO', 'colaboradores', colaboradorId, {
+      novo_contrato_id: contratoRetornado.id,
+      movimentacao_id: mov.id,
+      motivo: params.motivo,
+    })
+
+    return {
+      colaborador: colaboradorAtualizado,
+      contrato: contratoRetornado,
+      movimentacao: mov,
+    }
+  }
+}
+
 // ==========================================
 // CONTRATOS DE TRABALHO
 // ==========================================
@@ -562,8 +824,8 @@ export async function listContratosByColaborador(
 
 export async function listAllContratosAtivos(): Promise<ContratoTrabalho[]> {
   return pb.collection('contratos_trabalho').getFullList<ContratoTrabalho>({
-    filter: `(excluido_em = '' || excluido_em = null) && situacao != 'Rescindido'`,
-    sort: '-data_inicio',
+    filter: `(excluido_em = '' || excluido_em = null)`,
+    sort: '-data_inicio,-created',
     expand: 'colaborador_id,colaborador_id.loja_atuante_id,colaborador_id.cargo_id',
   })
 }

@@ -68,6 +68,9 @@ import type {
 import {
   getColaboradorById,
   updateColaborador,
+  inativarColaborador,
+  reativarColaborador,
+  derivarStatusColaborador,
   listContratosByColaborador,
   createContrato,
   updateContrato,
@@ -156,6 +159,13 @@ export const ColaboradorDetalhe: React.FC = () => {
 
   // Form States
   const [editColabData, setEditColabData] = useState<Partial<Colaborador>>({})
+  // Modal de confirmação de Reativação (Correção vs Recontratação)
+  const [modalReativacaoAberto, setModalReativacaoAberto] = useState(false)
+  const [tipoReativacaoEscolhida, setTipoReativacaoEscolhida] = useState<
+    'correcao' | 'recontratacao'
+  >('correcao')
+  const [motivoReativacao, setMotivoReativacao] = useState('')
+  const [salvandoReativacao, setSalvandoReativacao] = useState(false)
   const [contratoForm, setContratoForm] = useState<Partial<ContratoTrabalho>>({
     situacao: 'Ativo',
     contrato_experiencia: true,
@@ -272,27 +282,92 @@ export const ColaboradorDetalhe: React.FC = () => {
   // Salvar Edição de Dados Pessoais (com propagação para contrato vigente e data_rescisao obrigatória)
   const handleSalvarEdicaoColab = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!id) return
+    if (!id || !colaborador) return
 
+    const situacaoAnterior = colaborador.situacao || 'Ativo'
     const situacaoFinal = editColabData.situacao || 'Ativo'
-    const rescisaoFinal = editColabData.data_rescisao ? editColabData.data_rescisao.trim() : ''
+    // Previne perda acidental da data_rescisao: se o banco tem e o form não foi preenchido, preserva
+    const rescisaoBruta =
+      editColabData.data_rescisao !== undefined
+        ? editColabData.data_rescisao?.trim()
+        : colaborador.data_rescisao?.trim()
+    const rescisaoFinal = rescisaoBruta ? paraDataInput(rescisaoBruta) : ''
 
-    // Requisito 2: Bloquear inativação sem Data de Rescisão
+    // Requisito 2 & 4: Bloquear inativação sem Data de Rescisão com mensagem explícita
     if (situacaoFinal === 'Inativo' && !rescisaoFinal) {
       toast({
         title: 'Data de Rescisão obrigatória',
-        description: 'Informe a Data de Rescisão para inativar o colaborador.',
+        description: 'Data de Rescisão é obrigatória para inativar o colaborador',
         variant: 'destructive',
       })
       return
     }
 
+    // Cenário: Transição Inativo -> Ativo (Reativação)
+    if (situacaoAnterior === 'Inativo' && situacaoFinal === 'Ativo') {
+      // Abre diálogo para usuário escolher se é correção ou recontratação
+      setTipoReativacaoEscolhida('correcao')
+      setMotivoReativacao('')
+      setModalReativacaoAberto(true)
+      return
+    }
+
+    // Cenário: Transição Ativo -> Inativo (Inativação Centralizada)
+    if (situacaoFinal === 'Inativo') {
+      try {
+        await inativarColaborador(id, rescisaoFinal, {
+          motivo: 'Inativação via Editar Cadastro',
+          responsavelId: user?.id,
+        })
+        // Atualiza os demais campos cadastrais
+        const payloadDemaisCampos: Partial<Colaborador> = {
+          nome_completo: editColabData.nome_completo,
+          cargo_id: editColabData.cargo_id,
+          loja_atuante_id: editColabData.loja_atuante_id,
+          loja_registro_id: editColabData.loja_registro_id,
+          cpf: editColabData.cpf,
+          rg: editColabData.rg,
+          ctps: editColabData.ctps,
+          pis: editColabData.pis,
+          celular: editColabData.celular,
+          email: editColabData.email,
+          endereco: editColabData.endereco,
+          complemento: editColabData.complemento,
+          bairro: editColabData.bairro,
+          cidade: editColabData.cidade,
+          cep: editColabData.cep,
+          contato_emergencia: editColabData.contato_emergencia,
+          data_admissao: editColabData.data_admissao
+            ? paraDataInput(editColabData.data_admissao)
+            : undefined,
+          data_nascimento: editColabData.data_nascimento
+            ? paraDataInput(editColabData.data_nascimento)
+            : undefined,
+        }
+        await updateColaborador(id, payloadDemaisCampos)
+
+        toast({ title: 'Colaborador inativado com sucesso!' })
+        setModalEdicaoAberto(false)
+        await carregarTudo()
+        return
+      } catch (err: any) {
+        toast({
+          title: 'Erro ao inativar colaborador',
+          description: err?.message || 'Falha ao processar rescisão.',
+          variant: 'destructive',
+        })
+        return
+      }
+    }
+
+    // Cenário: Colaborador continua Ativo ou continua Inativo (apenas salvando alterações cadastrais)
     try {
-      // Formata datas para YYYY-MM-DD ou undefined se vazio via paraDataInput
       const payloadColab: Partial<Colaborador> = {
         ...editColabData,
         situacao: situacaoFinal,
-        data_rescisao: rescisaoFinal ? paraDataInput(rescisaoFinal) : undefined,
+        // NUNCA zerar data_rescisao por engano: se o banco tem valor e usuário não limpou via reativação, preserva
+        data_rescisao:
+          rescisaoFinal || (situacaoFinal === 'Inativo' ? colaborador.data_rescisao : undefined),
         data_admissao: editColabData.data_admissao
           ? paraDataInput(editColabData.data_admissao)
           : undefined,
@@ -302,28 +377,80 @@ export const ColaboradorDetalhe: React.FC = () => {
       }
 
       await updateColaborador(id, payloadColab)
-
-      // Propagar para o contrato vigente quando inativar
-      if (situacaoFinal === 'Inativo') {
-        const contratoVigente = contratos.find(
-          (c) => !c.excluido_em && c.situacao !== 'Inativo' && c.situacao !== 'Rescindido',
-        )
-        if (contratoVigente) {
-          await updateContrato(contratoVigente.id, {
-            situacao: 'Inativo',
-            data_rescisao: rescisaoFinal ? paraDataInput(rescisaoFinal) : undefined,
-          })
-        }
-      }
       toast({ title: 'Dados atualizados com sucesso' })
       setModalEdicaoAberto(false)
-      carregarTudo()
+      await carregarTudo()
     } catch (err: any) {
       toast({
         title: 'Erro ao atualizar dados',
         description: err?.message || 'Falha ao salvar.',
         variant: 'destructive',
       })
+    }
+  }
+
+  // Execução da Reativação Confirmada
+  const handleConfirmarReativacao = async () => {
+    if (!id || !colaborador) return
+    try {
+      setSalvandoReativacao(true)
+      await reativarColaborador(id, {
+        tipoReativacao: tipoReativacaoEscolhida,
+        motivo:
+          motivoReativacao ||
+          (tipoReativacaoEscolhida === 'correcao' ? 'Correção de engano' : 'Recontratação'),
+        responsavelId: user?.id,
+        novoCargoId: editColabData.cargo_id,
+        novaLojaAtuanteId: editColabData.loja_atuante_id,
+        novaLojaRegistroId: editColabData.loja_registro_id,
+      })
+
+      // Salvar os demais campos do cadastro editados no formulário
+      const payloadDemaisCampos: Partial<Colaborador> = {
+        nome_completo: editColabData.nome_completo,
+        cargo_id: editColabData.cargo_id,
+        loja_atuante_id: editColabData.loja_atuante_id,
+        loja_registro_id: editColabData.loja_registro_id,
+        cpf: editColabData.cpf,
+        rg: editColabData.rg,
+        ctps: editColabData.ctps,
+        pis: editColabData.pis,
+        celular: editColabData.celular,
+        email: editColabData.email,
+        endereco: editColabData.endereco,
+        complemento: editColabData.complemento,
+        bairro: editColabData.bairro,
+        cidade: editColabData.cidade,
+        cep: editColabData.cep,
+        contato_emergencia: editColabData.contato_emergencia,
+        data_admissao: editColabData.data_admissao
+          ? paraDataInput(editColabData.data_admissao)
+          : undefined,
+        data_nascimento: editColabData.data_nascimento
+          ? paraDataInput(editColabData.data_nascimento)
+          : undefined,
+      }
+      await updateColaborador(id, payloadDemaisCampos)
+
+      toast({
+        title: 'Colaborador reativado com sucesso!',
+        description:
+          tipoReativacaoEscolhida === 'correcao'
+            ? 'Data de rescisão removida e status retornado para Ativo.'
+            : 'Novo vínculo criado preservando o histórico anterior.',
+      })
+
+      setModalReativacaoAberto(false)
+      setModalEdicaoAberto(false)
+      await carregarTudo()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao reativar colaborador',
+        description: err?.message || 'Falha ao reativar.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoReativacao(false)
     }
   }
 
@@ -927,16 +1054,26 @@ export const ColaboradorDetalhe: React.FC = () => {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-bold text-slate-900">{colaborador.nome_completo}</h1>
-              <Badge
-                variant={colaborador.situacao === 'Ativo' ? 'default' : 'secondary'}
-                className={
-                  colaborador.situacao === 'Ativo'
-                    ? 'bg-emerald-600 text-white text-[10px]'
-                    : 'bg-slate-200 text-slate-700 text-[10px]'
-                }
-              >
-                {colaborador.situacao}
-              </Badge>
+              {(() => {
+                const contratoVig =
+                  contratos.find(
+                    (c) =>
+                      !c.excluido_em && c.situacao !== 'Inativo' && c.situacao !== 'Rescindido',
+                  ) || contratos[0]
+                const statusUnificado = derivarStatusColaborador(colaborador, contratoVig)
+                return (
+                  <Badge
+                    variant={statusUnificado.isAtivo ? 'default' : 'destructive'}
+                    className={
+                      statusUnificado.isAtivo
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white text-[10px]'
+                        : 'bg-red-600 hover:bg-red-700 text-white text-[10px]'
+                    }
+                  >
+                    {statusUnificado.situacao}
+                  </Badge>
+                )
+              })()}
             </div>
             <p className="text-xs text-slate-500 flex items-center gap-2 mt-0.5">
               <span>{colaborador.expand?.cargo_id?.nome || 'Sem cargo definido'}</span>
@@ -971,7 +1108,19 @@ export const ColaboradorDetalhe: React.FC = () => {
 
           <Button
             size="sm"
-            onClick={() => setModalEdicaoAberto(true)}
+            onClick={() => {
+              // Carregar do cadastro-mestre com fallback seguro para contrato vigente
+              const vig =
+                contratos.find(
+                  (c) => !c.excluido_em && c.situacao !== 'Inativo' && c.situacao !== 'Rescindido',
+                ) || contratos[0]
+              const dataRescAtual = colaborador.data_rescisao || vig?.data_rescisao || ''
+              setEditColabData({
+                ...colaborador,
+                data_rescisao: dataRescAtual,
+              })
+              setModalEdicaoAberto(true)
+            }}
             className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8"
           >
             <Edit3 className="w-3.5 h-3.5 mr-1.5" />
@@ -1177,7 +1326,7 @@ export const ColaboradorDetalhe: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800">
-                Histórico de Contratos de Trabalho
+                MOVIMENTAÇÃO DE CONTRATOS DE TRABALHO
               </h2>
               <p className="text-[11px] text-slate-500">
                 Registro de contratos de experiência, prorrogações, efetivações ou rescisões
@@ -2288,11 +2437,12 @@ export const ColaboradorDetalhe: React.FC = () => {
                 </Label>
                 <Input
                   type="date"
+                  required={editColabData.situacao === 'Inativo'}
                   value={paraDataInput(editColabData.data_rescisao)}
                   onChange={(e) =>
                     setEditColabData({ ...editColabData, data_rescisao: e.target.value })
                   }
-                  className={`text-xs mt-1 ${editColabData.situacao === 'Inativo' && !editColabData.data_rescisao ? 'border-red-400 bg-red-50/30' : ''}`}
+                  className={`text-xs mt-1 ${editColabData.situacao === 'Inativo' && !editColabData.data_rescisao ? 'border-red-400 bg-red-50/30 ring-1 ring-red-400' : ''}`}
                 />
               </div>
 
@@ -2480,6 +2630,114 @@ export const ColaboradorDetalhe: React.FC = () => {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL DE CONFIRMAÇÃO DE REATIVAÇÃO: Correção vs Recontratação */}
+      <Dialog open={modalReativacaoAberto} onOpenChange={setModalReativacaoAberto}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <History className="w-5 h-5 text-emerald-600" />
+              Reativar Colaborador
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600">
+              O colaborador <strong className="text-slate-800">
+                {colaborador.nome_completo}
+              </strong>{' '}
+              está atualmente <strong>Inativo</strong>. Escolha o tipo de reativação a ser
+              realizada:
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2 text-xs">
+            <div className="space-y-2">
+              <label
+                className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${
+                  tipoReativacaoEscolhida === 'correcao'
+                    ? 'border-emerald-500 bg-emerald-50/40'
+                    : 'border-slate-200 hover:bg-slate-50'
+                }`}
+                onClick={() => setTipoReativacaoEscolhida('correcao')}
+              >
+                <input
+                  type="radio"
+                  name="tipoReativacao"
+                  className="mt-0.5 text-emerald-600 focus:ring-emerald-500"
+                  checked={tipoReativacaoEscolhida === 'correcao'}
+                  onChange={() => setTipoReativacaoEscolhida('correcao')}
+                />
+                <div>
+                  <span className="font-semibold text-slate-900 block">Correção de engano</span>
+                  <span className="text-[11px] text-slate-500 block">
+                    Remove a data de rescisão e restaura o status Ativo no cadastro e no contrato.
+                    Não cria novo vínculo.
+                  </span>
+                </div>
+              </label>
+
+              <label
+                className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${
+                  tipoReativacaoEscolhida === 'recontratacao'
+                    ? 'border-emerald-500 bg-emerald-50/40'
+                    : 'border-slate-200 hover:bg-slate-50'
+                }`}
+                onClick={() => setTipoReativacaoEscolhida('recontratacao')}
+              >
+                <input
+                  type="radio"
+                  name="tipoReativacao"
+                  className="mt-0.5 text-emerald-600 focus:ring-emerald-500"
+                  checked={tipoReativacaoEscolhida === 'recontratacao'}
+                  onChange={() => setTipoReativacaoEscolhida('recontratacao')}
+                />
+                <div>
+                  <span className="font-semibold text-slate-900 block">
+                    Recontratação (Novo Vínculo)
+                  </span>
+                  <span className="text-[11px] text-slate-500 block">
+                    Preserva o contrato anterior e a rescisão no histórico e cria um novo contrato
+                    ativo a partir de hoje.
+                  </span>
+                </div>
+              </label>
+            </div>
+
+            <div>
+              <Label className="text-xs font-medium text-slate-700">Motivo / Observações</Label>
+              <Input
+                placeholder={
+                  tipoReativacaoEscolhida === 'correcao'
+                    ? 'Ex: Inativado por engano'
+                    : 'Ex: Novo processo seletivo'
+                }
+                value={motivoReativacao}
+                onChange={(e) => setMotivoReativacao(e.target.value)}
+                className="text-xs mt-1"
+              />
+            </div>
+          </div>
+
+          <DialogFooter className="pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={salvandoReativacao}
+              onClick={() => setModalReativacaoAberto(false)}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={salvandoReativacao}
+              onClick={handleConfirmarReativacao}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white"
+            >
+              {salvandoReativacao ? 'Processando...' : 'Confirmar Reativação'}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

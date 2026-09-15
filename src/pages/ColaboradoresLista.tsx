@@ -45,6 +45,7 @@ import {
   listColaboradores,
   listSituacoesColaborador,
   listAllContratosAtivos,
+  derivarStatusColaborador,
 } from '@/services/rh'
 import {
   formatarDataBR,
@@ -171,8 +172,9 @@ export const ColaboradoresLista: React.FC = () => {
       }> = []
 
       for (const colab of colabs) {
-        if (colab.situacao === 'Inativo') continue
         const c = cMap.get(colab.id)
+        const unificado = derivarStatusColaborador(colab, c)
+        if (unificado.isInativo) continue
         if (!c) continue
         const status = calcularStatusContrato(c, colab)
         if (status.emAlertaTermino && status.proximoTerminoEmDias !== undefined) {
@@ -496,17 +498,10 @@ export const ColaboradoresLista: React.FC = () => {
                   const contrato = contratosMap.get(c.id)
                   const statusExperiencia = calcularStatusContrato(contrato, c)
 
-                  // Situação única derivada do contrato vigente (ou do cadastro se sem contrato)
-                  const situacaoEfetiva =
-                    contrato?.situacao === 'Inativo' ||
-                    c.situacao === 'Inativo' ||
-                    contrato?.situacao === 'Rescindido' ||
-                    statusExperiencia.descricao === 'Inativo'
-                      ? 'Inativo'
-                      : contrato?.situacao || c.situacao || 'Ativo'
-
-                  const isInativo =
-                    situacaoEfetiva === 'Inativo' || situacaoEfetiva === 'Rescindido'
+                  // Fonte única centralizada de status
+                  const statusUnificado = derivarStatusColaborador(c, contrato)
+                  const isInativo = statusUnificado.isInativo
+                  const situacaoEfetiva = statusUnificado.situacao
 
                   return (
                     <tr key={c.id} className="hover:bg-amber-50/40 transition-colors">
@@ -590,9 +585,7 @@ export const ColaboradoresLista: React.FC = () => {
                           className={
                             isInativo
                               ? 'bg-red-600 text-white font-semibold text-[10px]'
-                              : situacaoEfetiva === 'Ativo' || situacaoEfetiva === 'Efetivado'
-                                ? 'bg-emerald-600 text-white text-[10px]'
-                                : 'bg-amber-600 text-white text-[10px]'
+                              : 'bg-emerald-600 text-white text-[10px]'
                           }
                         >
                           {situacaoEfetiva}
