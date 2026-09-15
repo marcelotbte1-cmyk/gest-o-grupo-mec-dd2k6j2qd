@@ -767,25 +767,40 @@ export async function deleteFeriasEvento(id: string): Promise<boolean> {
  */
 export function derivarSituacaoFeriasPeriodo(
   periodo: FeriasPeriodo,
-  eventos: FeriasEvento[],
+  eventos: FeriasEvento[] = [],
   diasAlertaLimite = 60,
 ): SituacaoFeriasPeriodo {
-  const totalDiasUsufruidos = eventos
-    .filter((e) => e.periodo_id === periodo.id && (e.dias_realizados || 0) > 0)
-    .reduce((acc, curr) => acc + (curr.dias_realizados || 0) + (curr.venda_abono_dias || 0), 0)
-
   const diasDireito = periodo.dias_direito || 30
-  if (totalDiasUsufruidos >= diasDireito) {
+  const p1 = Number(periodo.periodo1_dias) || 0
+  const p2 = Number(periodo.periodo2_dias) || 0
+  const p3 = Number(periodo.periodo3_dias) || 0
+  const ab = Number(periodo.abono_pecuniario_dias) || 0
+  const totalUtilizado = p1 + p2 + p3 + ab
+
+  if (totalUtilizado >= diasDireito) {
     return 'Usufruído'
   }
 
-  const temProgramado = eventos.some(
+  if (p1 > 0 || p2 > 0 || p3 > 0) {
+    return 'Programado'
+  }
+
+  // Retrocompatibilidade caso haja apenas em eventos antigos
+  const totalDiasEventos = eventos
+    .filter((e) => e.periodo_id === periodo.id && (e.dias_realizados || 0) > 0)
+    .reduce((acc, curr) => acc + (curr.dias_realizados || 0) + (curr.venda_abono_dias || 0), 0)
+
+  if (totalDiasEventos >= diasDireito) {
+    return 'Usufruído'
+  }
+
+  const temProgramadoEvento = eventos.some(
     (e) =>
       e.periodo_id === periodo.id &&
       e.inicio_planejado &&
       (!e.inicio_realizado || !e.dias_realizados),
   )
-  if (temProgramado) {
+  if (temProgramadoEvento) {
     return 'Programado'
   }
 
@@ -817,6 +832,7 @@ export async function listDocumentosByColaborador(
   return pb.collection('documentos_colaborador').getFullList<DocumentoColaborador>({
     filter: `colaborador_id = '${colaboradorId}'`,
     sort: '-created',
+    expand: 'tipo_documento_id',
   })
 }
 
@@ -825,18 +841,86 @@ export async function uploadDocumento(
   file: File,
   descricao?: string,
   tipo?: DocumentoColaborador['tipo'],
+  tipoDocumentoId?: string,
 ): Promise<DocumentoColaborador> {
   const formData = new FormData()
   formData.append('colaborador_id', colaboradorId)
   formData.append('arquivo', file)
   if (descricao) formData.append('descricao', descricao)
   if (tipo) formData.append('tipo', tipo)
+  if (tipoDocumentoId) formData.append('tipo_documento_id', tipoDocumentoId)
 
-  return pb.collection('documentos_colaborador').create<DocumentoColaborador>(formData)
+  const res = await pb.collection('documentos_colaborador').create<DocumentoColaborador>(formData)
+  await registrarAuditoriaRH('CRIAR', 'documentos_colaborador', res.id, {
+    novo: {
+      id: res.id,
+      colaborador_id: colaboradorId,
+      arquivo: res.arquivo,
+      descricao,
+      tipo,
+      tipo_documento_id: tipoDocumentoId,
+    },
+  })
+  return res
+}
+
+export async function updateDocumentoColaborador(
+  id: string,
+  dados: {
+    tipo_documento_id?: string
+    tipo?: string
+    descricao?: string
+  },
+  novoArquivo?: File | null,
+): Promise<DocumentoColaborador> {
+  const ant = await pb
+    .collection('documentos_colaborador')
+    .getOne<DocumentoColaborador>(id)
+    .catch(() => null)
+
+  let res: DocumentoColaborador
+  if (novoArquivo) {
+    const formData = new FormData()
+    if (dados.tipo_documento_id !== undefined) {
+      formData.append('tipo_documento_id', dados.tipo_documento_id)
+    }
+    if (dados.tipo !== undefined) {
+      formData.append('tipo', dados.tipo)
+    }
+    if (dados.descricao !== undefined) {
+      formData.append('descricao', dados.descricao)
+    }
+    formData.append('arquivo', novoArquivo)
+
+    res = await pb.collection('documentos_colaborador').update<DocumentoColaborador>(id, formData)
+    await registrarAuditoriaRH('EDITAR', 'documentos_colaborador', id, {
+      acao: 'substituir_arquivo',
+      arquivo_anterior: ant?.arquivo || '',
+      arquivo_novo: novoArquivo.name,
+      campos_alterados: {
+        descricao: { anterior: ant?.descricao, novo: dados.descricao },
+        tipo_documento_id: { anterior: ant?.tipo_documento_id, novo: dados.tipo_documento_id },
+      },
+    })
+  } else {
+    res = await pb.collection('documentos_colaborador').update<DocumentoColaborador>(id, dados)
+    await registrarAuditoriaRH('EDITAR', 'documentos_colaborador', id, {
+      anterior: ant,
+      novo: res,
+    })
+  }
+
+  return res
 }
 
 export async function deleteDocumento(id: string): Promise<boolean> {
-  return pb.collection('documentos_colaborador').delete(id)
+  const ant = await pb
+    .collection('documentos_colaborador')
+    .getOne<DocumentoColaborador>(id)
+    .catch(() => null)
+  const ok = await pb.collection('documentos_colaborador').delete(id)
+  await registrarAuditoriaRH('EXCLUIR', 'documentos_colaborador', id, { anterior: ant })
+  return ok
 }
 
 // ==========================================
@@ -1067,21 +1151,27 @@ export async function deleteTipoDocumento(
 // REQUISITO 6: MODELOS E DOCUMENTOS DE RH (rh_modelos_documentos)
 // ==========================================
 
-export async function listModelosDocumentos(categoria?: string): Promise<ModeloDocumentoRH[]> {
+export async function listModelosDocumentos(filtro?: {
+  categoria?: string
+  tipoDocumentoId?: string
+}): Promise<ModeloDocumentoRH[]> {
   const parts: string[] = []
-  if (categoria && categoria !== 'all') {
-    parts.push(`categoria = '${categoria.replace(/'/g, "\\'")}'`)
+  if (filtro?.categoria && filtro.categoria !== 'all') {
+    parts.push(`categoria = '${filtro.categoria.replace(/'/g, "\\'")}'`)
+  }
+  if (filtro?.tipoDocumentoId && filtro.tipoDocumentoId !== 'all') {
+    parts.push(`tipo_documento_id = '${filtro.tipoDocumentoId.replace(/'/g, "\\'")}'`)
   }
   return pb.collection('rh_modelos_documentos').getFullList<ModeloDocumentoRH>({
     filter: parts.length > 0 ? parts.join(' && ') : undefined,
-    sort: 'categoria,nome',
-    expand: 'usuario_id',
+    sort: 'nome',
+    expand: 'usuario_id,tipo_documento_id',
   })
 }
 
 export async function getModeloDocumentoById(id: string): Promise<ModeloDocumentoRH> {
   return pb.collection('rh_modelos_documentos').getOne<ModeloDocumentoRH>(id, {
-    expand: 'usuario_id',
+    expand: 'usuario_id,tipo_documento_id',
   })
 }
 
@@ -1093,7 +1183,8 @@ export async function createModeloDocumento(
   if (file) {
     const formData = new FormData()
     formData.append('nome', data.nome || '')
-    formData.append('categoria', data.categoria || 'Outros Documentos de RH')
+    if (data.categoria) formData.append('categoria', data.categoria)
+    if (data.tipo_documento_id) formData.append('tipo_documento_id', data.tipo_documento_id)
     if (data.descricao) formData.append('descricao', data.descricao)
     if (data.conteudo_modelo) formData.append('conteudo_modelo', data.conteudo_modelo)
     if (data.versao) formData.append('versao', data.versao)
@@ -1104,7 +1195,8 @@ export async function createModeloDocumento(
   } else {
     res = await pb.collection('rh_modelos_documentos').create<ModeloDocumentoRH>({
       nome: data.nome,
-      categoria: data.categoria,
+      categoria: data.categoria || '',
+      tipo_documento_id: data.tipo_documento_id,
       descricao: data.descricao,
       conteudo_modelo: data.conteudo_modelo,
       versao: data.versao || '1.0',
@@ -1153,6 +1245,49 @@ export async function deleteModeloDocumento(id: string): Promise<boolean> {
 /**
  * Preenche placeholders reais de um modelo de documento com base no colaborador, loja e empresa atuais.
  */
+export function verificarCamposObrigatoriosModelo(
+  texto: string,
+  dados: {
+    colaborador: Colaborador
+    lojaAtuante?: Loja | null
+    lojaRegistro?: Loja | null
+    empresa?: Empresa | null
+  },
+): string[] {
+  if (!texto) return []
+  const { colaborador, lojaAtuante, lojaRegistro, empresa } = dados
+  const faltantes: string[] = []
+
+  const checar = (tag: string, valor: any, rotulo: string) => {
+    if (
+      texto.includes(tag) &&
+      (!valor || String(valor).trim() === '' || String(valor).trim() === '-')
+    ) {
+      faltantes.push(rotulo)
+    }
+  }
+
+  checar('{{colaborador.nome}}', colaborador.nome_completo, 'Nome do Colaborador')
+  checar('{{colaborador.cpf}}', colaborador.cpf, 'CPF')
+  checar('{{colaborador.rg}}', colaborador.rg, 'RG')
+  checar('{{colaborador.endereco}}', colaborador.endereco, 'Endereço')
+  checar('{{colaborador.bairro}}', colaborador.bairro, 'Bairro')
+  checar('{{colaborador.cidade}}', colaborador.cidade, 'Cidade do colaborador')
+  checar('{{colaborador.cep}}', colaborador.cep, 'CEP')
+  checar('{{colaborador.cargo}}', colaborador.expand?.cargo_id?.nome, 'Cargo')
+  checar('{{colaborador.data_admissao}}', colaborador.data_admissao, 'Data de Admissão')
+  checar('{{colaborador.data_nascimento}}', colaborador.data_nascimento, 'Data de Nascimento')
+  checar('{{loja.nome}}', lojaAtuante?.nome || lojaRegistro?.nome, 'Nome da Loja')
+  checar('{{loja.atuante}}', lojaAtuante?.codigo || lojaAtuante?.nome, 'Loja Atuante')
+  checar('{{loja.registro}}', lojaRegistro?.codigo || lojaRegistro?.nome, 'Loja Registro')
+  checar('{{empresa.cnpj}}', empresa?.cnpj, 'CNPJ da Empresa')
+
+  return Array.from(new Set(faltantes))
+}
+
+/**
+ * Preenche placeholders reais de um modelo de documento com base no colaborador, loja e empresa atuais.
+ */
 export function preencherPlaceholdersModelo(
   texto: string,
   dados: {
@@ -1167,7 +1302,7 @@ export function preencherPlaceholdersModelo(
 
   const formatarData = (d?: string | null) => {
     if (!d) return '-'
-    const s = d.split('T')[0]
+    const s = d.split('T')[0].split(' ')[0]
     const p = s.split('-')
     if (p.length === 3) return `${p[2]}/${p[1]}/${p[0]}`
     return d
@@ -1177,10 +1312,14 @@ export function preencherPlaceholdersModelo(
     '{{colaborador.nome}}': colaborador.nome_completo || '-',
     '{{colaborador.cpf}}': colaborador.cpf || '-',
     '{{colaborador.rg}}': colaborador.rg || '-',
+    '{{colaborador.nascimento}}': formatarData(colaborador.data_nascimento),
+    '{{colaborador.data_nascimento}}': formatarData(colaborador.data_nascimento),
     '{{colaborador.endereco}}': colaborador.endereco || '-',
     '{{colaborador.bairro}}': colaborador.bairro || '-',
     '{{colaborador.cidade}}': colaborador.cidade || '-',
     '{{colaborador.cep}}': colaborador.cep || '-',
+    '{{colaborador.ctps}}': colaborador.ctps || '-',
+    '{{colaborador.pis}}': colaborador.pis || '-',
     '{{colaborador.cargo}}': colaborador.expand?.cargo_id?.nome || '-',
     '{{colaborador.data_admissao}}': formatarData(colaborador.data_admissao),
     '{{colaborador.data_rescisao}}': formatarData(colaborador.data_rescisao),

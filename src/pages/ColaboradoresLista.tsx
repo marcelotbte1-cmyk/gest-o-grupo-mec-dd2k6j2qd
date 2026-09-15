@@ -49,6 +49,7 @@ import {
 import {
   formatarDataBR,
   toInputDate,
+  paraDataInput,
   formatarPrimeiroESegundoNome,
   getNomeCurtoLoja,
 } from '@/lib/formatters'
@@ -799,7 +800,7 @@ export const ColaboradoresLista: React.FC = () => {
                   <Label className="text-xs font-medium">Data de Início do Contrato</Label>
                   <Input
                     type="date"
-                    value={toInputDate(contratoInicialData.data_inicio)}
+                    value={paraDataInput(contratoInicialData.data_inicio)}
                     onChange={(e) => {
                       const dt = e.target.value
                       setContratoInicialData({ ...contratoInicialData, data_inicio: dt })
@@ -855,7 +856,7 @@ export const ColaboradoresLista: React.FC = () => {
                       </Label>
                       <Input
                         type="date"
-                        value={toInputDate(contratoInicialData.primeira_prorrogacao)}
+                        value={paraDataInput(contratoInicialData.primeira_prorrogacao)}
                         onChange={(e) =>
                           setContratoInicialData({
                             ...contratoInicialData,
@@ -872,7 +873,7 @@ export const ColaboradoresLista: React.FC = () => {
                       </Label>
                       <Input
                         type="date"
-                        value={toInputDate(contratoInicialData.segunda_prorrogacao)}
+                        value={paraDataInput(contratoInicialData.segunda_prorrogacao)}
                         onChange={(e) =>
                           setContratoInicialData({
                             ...contratoInicialData,
@@ -952,7 +953,7 @@ export const ColaboradoresLista: React.FC = () => {
                   <Label className="text-xs font-medium">Data de Admissão</Label>
                   <Input
                     type="date"
-                    value={toInputDate(formData.data_admissao)}
+                    value={paraDataInput(formData.data_admissao)}
                     onChange={(e) => setFormData({ ...formData, data_admissao: e.target.value })}
                     className="text-xs mt-1"
                   />
@@ -962,7 +963,7 @@ export const ColaboradoresLista: React.FC = () => {
                   <Label className="text-xs font-medium">Data de Nascimento</Label>
                   <Input
                     type="date"
-                    value={toInputDate(formData.data_nascimento)}
+                    value={paraDataInput(formData.data_nascimento)}
                     onChange={(e) => setFormData({ ...formData, data_nascimento: e.target.value })}
                     className="text-xs mt-1"
                   />

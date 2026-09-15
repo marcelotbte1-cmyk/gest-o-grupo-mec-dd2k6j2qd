@@ -43,6 +43,7 @@ import {
   type RowFolgaImport,
   type RowFeriasImport,
 } from '@/lib/rhParser'
+import { paraDataInput } from '@/lib/formatters'
 import {
   createCargo,
   createColaborador,
@@ -588,7 +589,7 @@ export const ImportacaoRH: React.FC = () => {
                             <td className="p-2.5 font-mono">
                               <Input
                                 type="date"
-                                value={colab.data_admissao}
+                                value={paraDataInput(colab.data_admissao)}
                                 onChange={(e) =>
                                   handleUpdateColabRow(idx, 'data_admissao', e.target.value)
                                 }

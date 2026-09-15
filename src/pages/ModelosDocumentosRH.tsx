@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useToast } from '@/hooks/use-toast'
 import pb from '@/lib/pocketbase/client'
@@ -6,7 +6,6 @@ import {
   FileText,
   Plus,
   Search,
-  Filter,
   Download,
   Eye,
   Edit2,
@@ -14,10 +13,10 @@ import {
   CheckCircle2,
   XCircle,
   FileCheck,
-  Send,
   UploadCloud,
-  FileSpreadsheet,
   AlertTriangle,
+  Printer,
+  Info,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -51,40 +50,32 @@ import {
 } from '@/components/ui/select'
 import {
   ModeloDocumentoRH,
-  CategoriaModeloDocumento,
+  TipoDocumentoRH,
   listModelosDocumentos,
   createModeloDocumento,
   updateModeloDocumento,
   deleteModeloDocumento,
   substituirArquivoModelo,
   preencherPlaceholdersModelo,
-  uploadDocumento,
+  verificarCamposObrigatoriosModelo,
+  listTiposDocumentos,
   listColaboradores,
 } from '@/services/rh'
 import { Colaborador, Loja, Empresa } from '@/types'
-import { formatarDataBR } from '@/lib/formatters'
-
-const CATEGORIAS: CategoriaModeloDocumento[] = [
-  'Modelos de Contratos de Trabalho',
-  'Termos Aditivos',
-  'Modelos de Advertências',
-  'Modelos de Suspensões',
-  'Regras e Regulamentos do Grupo MeC',
-  'Outros Documentos de RH',
-]
 
 export function ModelosDocumentosRH() {
   const { hasAccessRH, user } = useAuth()
   const { toast } = useToast()
 
   const [modelos, setModelos] = useState<ModeloDocumentoRH[]>([])
+  const [tiposDocumentos, setTiposDocumentos] = useState<TipoDocumentoRH[]>([])
   const [colaboradores, setColaboradores] = useState<Colaborador[]>([])
   const [lojas, setLojas] = useState<Loja[]>([])
   const [empresas, setEmpresas] = useState<Empresa[]>([])
   const [loading, setLoading] = useState(true)
 
   // Filtros
-  const [categoriaFiltro, setCategoriaFiltro] = useState<string>('all')
+  const [tipoFiltro, setTipoFiltro] = useState<string>('all')
   const [busca, setBusca] = useState('')
 
   // Modal Novo / Editar Modelo
@@ -92,7 +83,8 @@ export function ModelosDocumentosRH() {
   const [modeloEmEdicaoId, setModeloEmEdicaoId] = useState<string | null>(null)
   const [formData, setFormData] = useState<Partial<ModeloDocumentoRH>>({
     nome: '',
-    categoria: 'Modelos de Contratos de Trabalho',
+    tipo_documento_id: '',
+    categoria: '',
     descricao: '',
     conteudo_modelo: '',
     versao: '1.0',
@@ -106,12 +98,13 @@ export function ModelosDocumentosRH() {
   const [modeloSubstituindo, setModeloSubstituindo] = useState<ModeloDocumentoRH | null>(null)
   const [novoArquivo, setNovoArquivo] = useState<File | null>(null)
 
-  // Modal Gerar / Pré-visualizar Documento com Dados Reais
+  // Modal Gerar / Visualização para Impressão (NÃO salva no prontuário!)
   const [modalGeracaoAberto, setModalGeracaoAberto] = useState(false)
   const [modeloSelecionado, setModeloSelecionado] = useState<ModeloDocumentoRH | null>(null)
   const [colaboradorSelecionadoId, setColaboradorSelecionadoId] = useState<string>('')
   const [textoGerado, setTextoGerado] = useState<string>('')
-  const [salvandoProntuario, setSalvandoProntuario] = useState(false)
+  const [camposFaltantes, setCamposFaltantes] = useState<string[]>([])
+  const impressaoRef = useRef<HTMLDivElement>(null)
 
   // Exclusão
   const [alertaExclusaoAberto, setAlertaExclusaoAberto] = useState(false)
@@ -120,13 +113,15 @@ export function ModelosDocumentosRH() {
   const carregarTudo = async () => {
     try {
       setLoading(true)
-      const [mods, colabs, ljList, empList] = await Promise.all([
-        listModelosDocumentos(categoriaFiltro),
+      const [mods, tipos, colabs, ljList, empList] = await Promise.all([
+        listModelosDocumentos({ tipoDocumentoId: tipoFiltro }),
+        listTiposDocumentos(false), // carregar todos para exibir históricos
         listColaboradores({ situacao: 'all' }),
         pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
         pb.collection('empresas').getFullList<Empresa>({ sort: 'nome_fantasia' }),
       ])
       setModelos(mods)
+      setTiposDocumentos(tipos)
       setColaboradores(colabs)
       setLojas(ljList)
       setEmpresas(empList)
@@ -144,24 +139,49 @@ export function ModelosDocumentosRH() {
 
   useEffect(() => {
     carregarTudo()
-  }, [categoriaFiltro])
+  }, [tipoFiltro])
+
+  // Tipos ativos para novos cadastros
+  const tiposAtivos = useMemo(() => {
+    return tiposDocumentos.filter((t) => t.ativo)
+  }, [tiposDocumentos])
+
+  // Resolução amigável do nome e tipo de documento do modelo
+  const getNomeTipo = (m: ModeloDocumentoRH) => {
+    if (m.expand?.tipo_documento_id?.nome) return m.expand.tipo_documento_id.nome
+    const encontrado = tiposDocumentos.find((t) => t.id === m.tipo_documento_id)
+    if (encontrado) return encontrado.nome
+    return m.categoria || 'Tipo não definido'
+  }
+
+  const getNomeExibicaoModelo = (m: ModeloDocumentoRH) => {
+    if (m.nome && m.nome.trim()) return m.nome.trim()
+    const tipo = getNomeTipo(m)
+    if (m.arquivo) {
+      return `${tipo} — ${m.arquivo}`
+    }
+    return `Modelo de ${tipo}`
+  }
 
   const modelosFiltrados = useMemo(() => {
     return modelos.filter((m) => {
-      const matchBusca =
-        !busca.trim() ||
-        m.nome.toLowerCase().includes(busca.toLowerCase().trim()) ||
-        (m.descricao || '').toLowerCase().includes(busca.toLowerCase().trim())
-      return matchBusca
+      const nomeExib = getNomeExibicaoModelo(m).toLowerCase()
+      const desc = (m.descricao || '').toLowerCase()
+      const tipoNome = getNomeTipo(m).toLowerCase()
+      const b = busca.toLowerCase().trim()
+      if (!b) return true
+      return nomeExib.includes(b) || desc.includes(b) || tipoNome.includes(b)
     })
-  }, [modelos, busca])
+  }, [modelos, busca, tiposDocumentos])
 
-  // Abrir Modal de Edição / Criação
+  // Abrir Modal de Criação (Sem nome de modelo livre, categoria substituída por tipo_documento_id)
   const handleAbrirCriar = () => {
     setModeloEmEdicaoId(null)
+    const primeiroTipoAtivo = tiposAtivos[0]?.id || ''
     setFormData({
       nome: '',
-      categoria: 'Modelos de Contratos de Trabalho',
+      tipo_documento_id: primeiroTipoAtivo,
+      categoria: tiposAtivos[0]?.nome || '',
       descricao: '',
       conteudo_modelo: '',
       versao: '1.0',
@@ -176,7 +196,8 @@ export function ModelosDocumentosRH() {
     setModeloEmEdicaoId(m.id)
     setFormData({
       nome: m.nome,
-      categoria: m.categoria,
+      tipo_documento_id: m.tipo_documento_id || '',
+      categoria: m.categoria || '',
       descricao: m.descricao || '',
       conteudo_modelo: m.conteudo_modelo || '',
       versao: m.versao || '1.0',
@@ -189,18 +210,36 @@ export function ModelosDocumentosRH() {
 
   const handleSalvarModelo = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!formData.nome?.trim()) {
-      toast({ title: 'Nome obrigatório', variant: 'destructive' })
+    if (!formData.tipo_documento_id) {
+      toast({
+        title: 'Tipo de Documento obrigatório',
+        description: 'Selecione um Tipo de Documento da fonte única.',
+        variant: 'destructive',
+      })
       return
     }
 
     setSalvando(true)
     try {
+      const tipoSel = tiposDocumentos.find((t) => t.id === formData.tipo_documento_id)
+      const nomeDerivado =
+        formData.nome?.trim() ||
+        (arquivoUpload
+          ? `${tipoSel?.nome || 'Modelo'} - ${arquivoUpload.name}`
+          : `Modelo - ${tipoSel?.nome || 'RH'}`)
+
+      const payload = {
+        ...formData,
+        nome: nomeDerivado,
+        categoria: tipoSel?.nome || formData.categoria || 'Outros Documentos de RH',
+        tipo_documento_id: formData.tipo_documento_id,
+      }
+
       if (modeloEmEdicaoId) {
-        await updateModeloDocumento(modeloEmEdicaoId, formData)
+        await updateModeloDocumento(modeloEmEdicaoId, payload)
         toast({ title: 'Modelo atualizado com sucesso!' })
       } else {
-        await createModeloDocumento({ ...formData, usuario_id: user?.id }, arquivoUpload)
+        await createModeloDocumento({ ...payload, usuario_id: user?.id }, arquivoUpload)
         toast({ title: 'Modelo criado com sucesso!' })
       }
       setModalModeloAberto(false)
@@ -264,7 +303,7 @@ export function ModelosDocumentosRH() {
     }
   }
 
-  // Abrir tela de Geração / Pré-visualização com dados reais
+  // Abrir tela de Geração / Visualização (sem auto-save)
   const handleAbrirGeracao = (m: ModeloDocumentoRH) => {
     setModeloSelecionado(m)
     const primeiroColab = colaboradores[0]?.id || ''
@@ -277,6 +316,7 @@ export function ModelosDocumentosRH() {
     const colab = colaboradores.find((c) => c.id === colabId)
     if (!colab || !m.conteudo_modelo) {
       setTextoGerado(m.conteudo_modelo || 'Nenhum conteúdo em texto cadastrado para este modelo.')
+      setCamposFaltantes([])
       return
     }
 
@@ -285,6 +325,15 @@ export function ModelosDocumentosRH() {
     const empresa = empresas.find(
       (ep) => ep.id === lojaReg?.empresa_id || ep.id === lojaAtu?.empresa_id,
     )
+
+    // Verifica campos obrigatórios exigidos pelo template que estão vazios no cadastro
+    const faltantes = verificarCamposObrigatoriosModelo(m.conteudo_modelo, {
+      colaborador: colab,
+      lojaAtuante: lojaAtu,
+      lojaRegistro: lojaReg,
+      empresa,
+    })
+    setCamposFaltantes(faltantes)
 
     const textoFormatado = preencherPlaceholdersModelo(m.conteudo_modelo, {
       colaborador: colab,
@@ -295,41 +344,54 @@ export function ModelosDocumentosRH() {
     setTextoGerado(textoFormatado)
   }
 
-  // Salvar documento gerado no prontuário do colaborador
-  const handleSalvarNoProntuario = async () => {
-    if (!modeloSelecionado || !colaboradorSelecionadoId || !textoGerado) return
-    try {
-      setSalvandoProntuario(true)
-      const blob = new Blob([textoGerado], { type: 'text/plain;charset=utf-8' })
-      const fileName = `${modeloSelecionado.nome.replace(/[^a-zA-Z0-9]/g, '_')}_gerado.txt`
-      const file = new File([blob], fileName, { type: 'text/plain' })
-
-      const colab = colaboradores.find((c) => c.id === colaboradorSelecionadoId)
-      const desc = `Gerado a partir do modelo "${modeloSelecionado.nome}" em ${new Date().toLocaleDateString('pt-BR')}`
-
-      // Identifica o tipo do documento baseado na categoria do modelo
-      let tipoDoc: any = 'Outro'
-      if (modeloSelecionado.categoria === 'Modelos de Contratos de Trabalho') tipoDoc = 'Contrato'
-      else if (modeloSelecionado.categoria === 'Termos Aditivos') tipoDoc = 'Termo'
-      else if (modeloSelecionado.categoria === 'Modelos de Advertências') tipoDoc = 'Advertência'
-      else if (modeloSelecionado.categoria === 'Modelos de Suspensões') tipoDoc = 'Suspensão'
-
-      await uploadDocumento(colaboradorSelecionadoId, file, desc, tipoDoc)
-
-      toast({
-        title: 'Documento gerado e salvo!',
-        description: `O documento foi arquivado no prontuário de ${colab?.nome_completo || 'colaborador'}.`,
-      })
-      setModalGeracaoAberto(false)
-    } catch (err: any) {
-      toast({
-        title: 'Erro ao arquivar no prontuário',
-        description: err?.message,
-        variant: 'destructive',
-      })
-    } finally {
-      setSalvandoProntuario(false)
+  const handleImprimir = () => {
+    const janelaImpressao = window.open('', '_blank', 'width=800,height=900')
+    if (!janelaImpressao) {
+      window.print()
+      return
     }
+    const titulo = getNomeExibicaoModelo(modeloSelecionado!)
+    janelaImpressao.document.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <title>${titulo}</title>
+          <style>
+            body {
+              font-family: 'Times New Roman', serif;
+              font-size: 12pt;
+              line-height: 1.6;
+              padding: 2.5cm;
+              color: #111;
+            }
+            h1 {
+              font-size: 14pt;
+              text-align: center;
+              margin-bottom: 24pt;
+              text-transform: uppercase;
+            }
+            pre {
+              white-space: pre-wrap;
+              font-family: inherit;
+              font-size: inherit;
+            }
+            @media print {
+              body { padding: 0; }
+            }
+          </style>
+        </head>
+        <body>
+          <h1>${titulo}</h1>
+          <pre>${textoGerado}</pre>
+        </body>
+      </html>
+    `)
+    janelaImpressao.document.close()
+    janelaImpressao.focus()
+    setTimeout(() => {
+      janelaImpressao.print()
+      janelaImpressao.close()
+    }, 400)
   }
 
   return (
@@ -347,8 +409,9 @@ export function ModelosDocumentosRH() {
             </Badge>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Biblioteca corporativa de minutas, contratos, aditivos, advertências e regulamentos com
-            preenchimento automático de dados cadastrais reais do Grupo MeC.
+            Biblioteca corporativa de minutas vinculadas à fonte única de Tipos de Documentos, com
+            preenchimento automático para impressão e conferência. O upload do assinado deve ser
+            feito manualmente no prontuário do colaborador.
           </p>
         </div>
 
@@ -375,7 +438,7 @@ export function ModelosDocumentosRH() {
               <div className="relative">
                 <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
                 <Input
-                  placeholder="Nome do modelo ou descrição..."
+                  placeholder="Nome do modelo, tipo ou descrição..."
                   value={busca}
                   onChange={(e) => setBusca(e.target.value)}
                   className="pl-8 text-xs h-8"
@@ -384,16 +447,16 @@ export function ModelosDocumentosRH() {
             </div>
 
             <div>
-              <Label className="text-[11px] text-slate-500 mb-1 block">Categoria</Label>
-              <Select value={categoriaFiltro} onValueChange={setCategoriaFiltro}>
+              <Label className="text-[11px] text-slate-500 mb-1 block">Tipo de Documento</Label>
+              <Select value={tipoFiltro} onValueChange={setTipoFiltro}>
                 <SelectTrigger className="text-xs h-8">
-                  <SelectValue placeholder="Todas as categorias" />
+                  <SelectValue placeholder="Todos os tipos" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">Todas as Categorias</SelectItem>
-                  {CATEGORIAS.map((cat) => (
-                    <SelectItem key={cat} value={cat}>
-                      {cat}
+                  <SelectItem value="all">Todos os Tipos de Documento</SelectItem>
+                  {tiposDocumentos.map((tipo) => (
+                    <SelectItem key={tipo.id} value={tipo.id}>
+                      {tipo.nome} {!tipo.ativo ? '(Inativo)' : ''}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -403,7 +466,7 @@ export function ModelosDocumentosRH() {
         </CardContent>
       </Card>
 
-      {/* Grid de Modelos por Categoria */}
+      {/* Grid de Modelos */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {loading ? (
           <div className="col-span-full p-12 text-center text-slate-500 text-xs">
@@ -414,133 +477,137 @@ export function ModelosDocumentosRH() {
             Nenhum modelo de documento encontrado.
           </div>
         ) : (
-          modelosFiltrados.map((m) => (
-            <Card
-              key={m.id}
-              className={`border-slate-200 shadow-sm flex flex-col justify-between hover:border-amber-300 transition-colors ${
-                !m.ativo ? 'opacity-60 bg-slate-50' : 'bg-white'
-              }`}
-            >
-              <CardHeader className="p-4 pb-2">
-                <div className="flex items-start justify-between gap-2">
-                  <Badge
-                    variant="outline"
-                    className="text-[10px] bg-amber-50 text-amber-800 border-amber-300 font-medium"
-                  >
-                    {m.categoria}
-                  </Badge>
-                  <div className="flex items-center gap-1">
+          modelosFiltrados.map((m) => {
+            const nomeExib = getNomeExibicaoModelo(m)
+            const tipoNome = getNomeTipo(m)
+            return (
+              <Card
+                key={m.id}
+                className={`border-slate-200 shadow-sm flex flex-col justify-between hover:border-amber-300 transition-colors ${
+                  !m.ativo ? 'opacity-60 bg-slate-50' : 'bg-white'
+                }`}
+              >
+                <CardHeader className="p-4 pb-2">
+                  <div className="flex items-start justify-between gap-2">
                     <Badge
-                      className={
-                        m.ativo
-                          ? 'bg-emerald-600 text-white text-[9px]'
-                          : 'bg-slate-200 text-slate-600 text-[9px]'
-                      }
+                      variant="outline"
+                      className="text-[10px] bg-amber-50 text-amber-800 border-amber-300 font-medium"
                     >
-                      {m.ativo ? 'Ativo' : 'Inativo'}
+                      {tipoNome}
                     </Badge>
-                    <span className="text-[10px] font-mono text-slate-400">
-                      v{m.versao || '1.0'}
-                    </span>
-                  </div>
-                </div>
-
-                <CardTitle className="text-xs font-bold text-slate-900 mt-2 line-clamp-2">
-                  {m.nome}
-                </CardTitle>
-                <CardDescription className="text-[11px] text-slate-500 line-clamp-2 mt-1">
-                  {m.descricao || 'Sem descrição cadastrada.'}
-                </CardDescription>
-              </CardHeader>
-
-              <CardContent className="p-4 pt-2 space-y-3">
-                <div className="bg-slate-50 p-2 rounded text-[10px] text-slate-600 flex items-center justify-between border border-slate-100">
-                  <span>Conteúdo textual editável:</span>
-                  <span className="font-semibold text-slate-800">
-                    {m.conteudo_modelo ? 'Configurado' : 'Apenas anexo'}
-                  </span>
-                </div>
-
-                {m.arquivo && (
-                  <div className="flex items-center justify-between text-[11px] text-slate-500">
-                    <span className="truncate max-w-[180px] font-mono text-[10px]">
-                      {m.arquivo}
-                    </span>
-                    <a
-                      href={pb.files.getURL(m, m.arquivo)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-amber-700 hover:text-amber-800 font-medium flex items-center gap-1 text-[10px]"
-                    >
-                      <Download className="w-3 h-3" /> Baixar
-                    </a>
-                  </div>
-                )}
-
-                <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-1">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => handleAbrirGeracao(m)}
-                    className="text-xs h-7 border-amber-300 text-amber-800 hover:bg-amber-50 flex items-center gap-1 font-medium"
-                  >
-                    <Eye className="w-3 h-3" /> Gerar Documento
-                  </Button>
-
-                  {hasAccessRH && (
                     <div className="flex items-center gap-1">
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        onClick={() => {
-                          setModeloSubstituindo(m)
-                          setModalSubstituirAberto(true)
-                        }}
-                        className="h-7 w-7 text-slate-500 hover:text-amber-600"
-                        title="Substituir arquivo anexo"
+                      <Badge
+                        className={
+                          m.ativo
+                            ? 'bg-emerald-600 text-white text-[9px]'
+                            : 'bg-slate-200 text-slate-600 text-[9px]'
+                        }
                       >
-                        <UploadCloud className="w-3.5 h-3.5" />
-                      </Button>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        onClick={() => handleToggleAtivo(m)}
-                        className={`h-7 w-7 ${m.ativo ? 'text-amber-600 hover:text-amber-700' : 'text-emerald-600 hover:text-emerald-700'}`}
-                        title={m.ativo ? 'Inativar modelo' : 'Reativar modelo'}
+                        {m.ativo ? 'Ativo' : 'Inativo'}
+                      </Badge>
+                      <span className="text-[10px] font-mono text-slate-400">
+                        v{m.versao || '1.0'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <CardTitle className="text-xs font-bold text-slate-900 mt-2 line-clamp-2">
+                    {nomeExib}
+                  </CardTitle>
+                  <CardDescription className="text-[11px] text-slate-500 line-clamp-2 mt-1">
+                    {m.descricao || 'Sem descrição cadastrada.'}
+                  </CardDescription>
+                </CardHeader>
+
+                <CardContent className="p-4 pt-2 space-y-3">
+                  <div className="bg-slate-50 p-2 rounded text-[10px] text-slate-600 flex items-center justify-between border border-slate-100">
+                    <span>Conteúdo textual editável:</span>
+                    <span className="font-semibold text-slate-800">
+                      {m.conteudo_modelo ? 'Configurado' : 'Apenas anexo'}
+                    </span>
+                  </div>
+
+                  {m.arquivo && (
+                    <div className="flex items-center justify-between text-[11px] text-slate-500">
+                      <span className="truncate max-w-[180px] font-mono text-[10px]">
+                        {m.arquivo}
+                      </span>
+                      <a
+                        href={pb.files.getURL(m, m.arquivo)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-amber-700 hover:text-amber-800 font-medium flex items-center gap-1 text-[10px]"
                       >
-                        {m.ativo ? (
-                          <XCircle className="w-3.5 h-3.5" />
-                        ) : (
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                        )}
-                      </Button>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        onClick={() => handleAbrirEditar(m)}
-                        className="h-7 w-7 text-slate-500 hover:text-slate-900"
-                        title="Editar modelo"
-                      >
-                        <Edit2 className="w-3.5 h-3.5" />
-                      </Button>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        onClick={() => {
-                          setModeloParaExcluir(m)
-                          setAlertaExclusaoAberto(true)
-                        }}
-                        className="h-7 w-7 text-slate-400 hover:text-red-600"
-                        title="Excluir modelo"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </Button>
+                        <Download className="w-3 h-3" /> Baixar
+                      </a>
                     </div>
                   )}
-                </div>
-              </CardContent>
-            </Card>
-          ))
+
+                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-1">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleAbrirGeracao(m)}
+                      className="text-xs h-7 border-amber-300 text-amber-800 hover:bg-amber-50 flex items-center gap-1 font-medium"
+                    >
+                      <Eye className="w-3 h-3" /> Gerar Documento
+                    </Button>
+
+                    {hasAccessRH && (
+                      <div className="flex items-center gap-1">
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          onClick={() => {
+                            setModeloSubstituindo(m)
+                            setModalSubstituirAberto(true)
+                          }}
+                          className="h-7 w-7 text-slate-500 hover:text-amber-600"
+                          title="Substituir arquivo anexo"
+                        >
+                          <UploadCloud className="w-3.5 h-3.5" />
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          onClick={() => handleToggleAtivo(m)}
+                          className={`h-7 w-7 ${m.ativo ? 'text-amber-600 hover:text-amber-700' : 'text-emerald-600 hover:text-emerald-700'}`}
+                          title={m.ativo ? 'Inativar modelo' : 'Reativar modelo'}
+                        >
+                          {m.ativo ? (
+                            <XCircle className="w-3.5 h-3.5" />
+                          ) : (
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          )}
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          onClick={() => handleAbrirEditar(m)}
+                          className="h-7 w-7 text-slate-500 hover:text-slate-900"
+                          title="Editar modelo"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          onClick={() => {
+                            setModeloParaExcluir(m)
+                            setAlertaExclusaoAberto(true)
+                          }}
+                          className="h-7 w-7 text-slate-400 hover:text-red-600"
+                          title="Excluir modelo"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            )
+          })
         )}
       </div>
 
@@ -553,44 +620,53 @@ export function ModelosDocumentosRH() {
               {modeloEmEdicaoId ? 'Editar Modelo de Documento' : 'Novo Modelo de Documento'}
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Cadastre o modelo e use os placeholders oficiais:{' '}
+              Vincule o modelo a um Tipo de Documento e utilize os placeholders oficiais:{' '}
               <code className="text-amber-700 font-mono text-[10px]">
-                {'{{colaborador.nome}}'}, {'{{colaborador.cpf}}'}, {'{{loja.atuante}}'},{' '}
-                {'{{data_atual}}'}
+                {'{{colaborador.nome}}'}, {'{{colaborador.cpf}}'}, {'{{colaborador.cargo}}'},{' '}
+                {'{{loja.atuante}}'}, {'{{data_atual}}'}
               </code>
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handleSalvarModelo} className="space-y-3.5 py-2">
-            <div>
-              <Label className="text-xs font-medium">Nome do Modelo *</Label>
-              <Input
-                required
-                value={formData.nome || ''}
-                onChange={(e) => setFormData({ ...formData, nome: e.target.value })}
-                placeholder="Ex: Advertência Disciplinar por Falta Injustificada"
-                className="text-xs mt-1"
-              />
-            </div>
-
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <Label className="text-xs font-medium">Categoria *</Label>
+                <Label className="text-xs font-medium">Tipo de Documento (Fonte Única) *</Label>
                 <Select
-                  value={formData.categoria || 'Modelos de Contratos de Trabalho'}
-                  onValueChange={(v) => setFormData({ ...formData, categoria: v as any })}
+                  value={formData.tipo_documento_id || ''}
+                  onValueChange={(v) => {
+                    const tipo = tiposDocumentos.find((t) => t.id === v)
+                    setFormData({
+                      ...formData,
+                      tipo_documento_id: v,
+                      categoria: tipo?.nome || '',
+                    })
+                  }}
                 >
                   <SelectTrigger className="text-xs mt-1">
-                    <SelectValue />
+                    <SelectValue placeholder="Selecione o Tipo de Documento" />
                   </SelectTrigger>
                   <SelectContent>
-                    {CATEGORIAS.map((c) => (
-                      <SelectItem key={c} value={c}>
-                        {c}
+                    {tiposAtivos.map((tipo) => (
+                      <SelectItem key={tipo.id} value={tipo.id}>
+                        {tipo.nome}
                       </SelectItem>
                     ))}
+                    {/* Se estiver editando um modelo com tipo inativo, exibi-lo para preservar integridade */}
+                    {modeloEmEdicaoId &&
+                      formData.tipo_documento_id &&
+                      !tiposAtivos.some((t) => t.id === formData.tipo_documento_id) && (
+                        <SelectItem value={formData.tipo_documento_id}>
+                          {tiposDocumentos.find((t) => t.id === formData.tipo_documento_id)?.nome ||
+                            'Tipo inativo atual'}
+                        </SelectItem>
+                      )}
                   </SelectContent>
                 </Select>
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Alimentado exclusivamente pelos Tipos de Documentos cadastrados na Administração
+                  RH.
+                </p>
               </div>
 
               <div>
@@ -605,7 +681,7 @@ export function ModelosDocumentosRH() {
             </div>
 
             <div>
-              <Label className="text-xs font-medium">Descrição / Objetivo</Label>
+              <Label className="text-xs font-medium">Descrição / Objetivo do Modelo</Label>
               <Input
                 value={formData.descricao || ''}
                 onChange={(e) => setFormData({ ...formData, descricao: e.target.value })}
@@ -622,7 +698,7 @@ export function ModelosDocumentosRH() {
                 rows={9}
                 value={formData.conteudo_modelo || ''}
                 onChange={(e) => setFormData({ ...formData, conteudo_modelo: e.target.value })}
-                placeholder="Cole aqui o texto do contrato ou advertência usando {{colaborador.nome}}, {{colaborador.cpf}}, {{colaborador.rg}}, {{colaborador.cargo}}, {{colaborador.data_admissao}}, {{loja.atuante}}, {{empresa.cnpj}}..."
+                placeholder="Cole aqui o texto do contrato, termo ou notificação usando {{colaborador.nome}}, {{colaborador.cpf}}, {{colaborador.rg}}, {{colaborador.cargo}}, {{colaborador.data_admissao}}, {{loja.atuante}}, {{empresa.cnpj}}..."
                 className="w-full text-xs font-mono p-2.5 rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-amber-500 mt-1"
               />
             </div>
@@ -637,6 +713,10 @@ export function ModelosDocumentosRH() {
                   onChange={(e) => setArquivoUpload(e.target.files?.[0] || null)}
                   className="text-xs mt-1"
                 />
+                <p className="text-[10px] text-slate-500 mt-0.5">
+                  O nome amigável do modelo na biblioteca será derivado do arquivo ou do tipo de
+                  documento.
+                </p>
               </div>
             )}
 
@@ -686,7 +766,8 @@ export function ModelosDocumentosRH() {
             </DialogTitle>
             <DialogDescription className="text-xs">
               Selecione o novo arquivo PDF ou Word para o modelo{' '}
-              <strong>{modeloSubstituindo?.nome}</strong>.
+              <strong>{modeloSubstituindo ? getNomeExibicaoModelo(modeloSubstituindo) : ''}</strong>
+              .
             </DialogDescription>
           </DialogHeader>
 
@@ -723,17 +804,19 @@ export function ModelosDocumentosRH() {
         </DialogContent>
       </Dialog>
 
-      {/* MODAL GERAÇÃO / PRÉ-VISUALIZAÇÃO COM DADOS REAIS */}
+      {/* MODAL GERAÇÃO / PRÉ-VISUALIZAÇÃO COM DADOS REAIS (SEM AUTO-SAVE) */}
       <Dialog open={modalGeracaoAberto} onOpenChange={setModalGeracaoAberto}>
         <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-sm font-bold flex items-center gap-1.5">
               <FileCheck className="w-4 h-4 text-emerald-600" />
-              Gerar Documento — {modeloSelecionado?.nome}
+              Gerar Documento — {modeloSelecionado ? getNomeExibicaoModelo(modeloSelecionado) : ''}
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Selecione o colaborador. Os dados reais atuais (nome, CPF, RG, endereço, cargo, loja e
-              empresa) serão mesclados instantaneamente no documento.
+              Selecione o colaborador para preencher os dados reais atuais. O documento gerado deve
+              ser conferido e impresso para assinatura. Ele <strong>NÃO</strong> é salvo
+              automaticamente no prontuário — após assinado, faça o upload manual em Documentos do
+              Colaborador.
             </DialogDescription>
           </DialogHeader>
 
@@ -763,15 +846,53 @@ export function ModelosDocumentosRH() {
               </Select>
             </div>
 
+            {/* Aviso se houver campos obrigatórios do modelo em branco no cadastro */}
+            {camposFaltantes.length > 0 && (
+              <div className="p-3 bg-amber-50 border border-amber-300 rounded-md text-amber-900 text-xs flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold">
+                    Atenção: Campos obrigatórios do modelo estão em branco no cadastro do
+                    colaborador!
+                  </p>
+                  <p className="text-[11px] mt-0.5">
+                    Os seguintes campos estão vazios e aparecerão preenchidos com traço (-):
+                  </p>
+                  <ul className="list-disc list-inside text-[11px] mt-1 space-y-0.5 font-medium">
+                    {camposFaltantes.map((campo) => (
+                      <li key={campo}>{campo}</li>
+                    ))}
+                  </ul>
+                  <p className="text-[10px] text-amber-700 mt-1 italic">
+                    Recomendado atualizar a ficha do colaborador antes de imprimir a minuta
+                    definitiva.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div className="p-2.5 bg-blue-50 border border-blue-200 rounded text-blue-800 text-[11px] flex items-center gap-2">
+              <Info className="w-4 h-4 text-blue-600 shrink-0" />
+              <span>
+                <strong>Fluxo documental seguro:</strong> Gere a minuta, confira os dados reais,
+                imprima para assinatura física ou digital. O documento assinado deve ser enviado
+                manualmente na aba
+                <strong> Documentos</strong> do colaborador.
+              </span>
+            </div>
+
             <div>
               <Label className="text-xs font-medium text-slate-700 flex items-center justify-between">
-                <span>Pré-visualização do Texto Preenchido</span>
+                <span>Visualização Pronta para Conferência e Impressão</span>
                 <span className="text-[10px] text-emerald-700 font-semibold">
-                  Dados reais vinculados
+                  Dados reais preenchidos
                 </span>
               </Label>
-              <div className="mt-1 p-3 bg-slate-50 border border-slate-200 rounded text-xs font-mono whitespace-pre-wrap max-h-80 overflow-y-auto text-slate-800 leading-relaxed shadow-inner">
-                {textoGerado || 'Nenhum texto gerado.'}
+              <div
+                ref={impressaoRef}
+                className="mt-1 p-4 bg-slate-50 border border-slate-200 rounded text-xs font-serif whitespace-pre-wrap max-h-80 overflow-y-auto text-slate-900 leading-relaxed shadow-inner"
+              >
+                {textoGerado || 'Nenhum texto gerado para este modelo.'}
               </div>
             </div>
 
@@ -795,7 +916,10 @@ export function ModelosDocumentosRH() {
                     const url = URL.createObjectURL(blob)
                     const a = document.createElement('a')
                     a.href = url
-                    a.download = `${modeloSelecionado?.nome || 'documento'}.txt`
+                    const nomeBase = modeloSelecionado
+                      ? getNomeExibicaoModelo(modeloSelecionado)
+                      : 'documento'
+                    a.download = `${nomeBase.replace(/[^a-zA-Z0-9]/g, '_')}.txt`
                     a.click()
                     URL.revokeObjectURL(url)
                   }}
@@ -808,12 +932,12 @@ export function ModelosDocumentosRH() {
                 <Button
                   type="button"
                   size="sm"
-                  disabled={salvandoProntuario || !colaboradorSelecionadoId}
-                  onClick={handleSalvarNoProntuario}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8"
+                  onClick={handleImprimir}
+                  disabled={!textoGerado}
+                  className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8 flex items-center gap-1.5 shadow-sm"
                 >
-                  <Send className="w-3.5 h-3.5 mr-1.5" />
-                  {salvandoProntuario ? 'Arquivando...' : 'Salvar no Prontuário do Colaborador'}
+                  <Printer className="w-3.5 h-3.5" />
+                  Imprimir / Salvar PDF
                 </Button>
               </div>
             </DialogFooter>
@@ -830,8 +954,8 @@ export function ModelosDocumentosRH() {
               Excluir Modelo de Documento
             </AlertDialogTitle>
             <AlertDialogDescription className="text-xs text-slate-600">
-              Deseja realmente remover o modelo <strong>{modeloParaExcluir?.nome}</strong>? Esta
-              ação é permitida apenas se o modelo não tiver restrições de integridade.
+              Deseja realmente remover o modelo{' '}
+              <strong>{modeloParaExcluir ? getNomeExibicaoModelo(modeloParaExcluir) : ''}</strong>?
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

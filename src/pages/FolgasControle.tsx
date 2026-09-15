@@ -45,6 +45,7 @@ import {
   deleteFolgaMovimento,
   calcularSaldoFolgas,
 } from '@/services/rh'
+import { paraDataInput } from '@/lib/formatters'
 
 export const FolgasControle: React.FC = () => {
   const { user, lojaAtiva } = useAuth()
@@ -165,7 +166,8 @@ export const FolgasControle: React.FC = () => {
   const formatarData = (d?: string) => {
     if (!d) return '-'
     try {
-      const [ano, mes, dia] = d.split('T')[0].split('-')
+      const soData = d.split('T')[0].split(' ')[0]
+      const [ano, mes, dia] = soData.split('-')
       if (ano && mes && dia) return `${dia}/${mes}/${ano}`
       return new Date(d).toLocaleDateString('pt-BR')
     } catch (_) {
@@ -464,7 +466,6 @@ export const FolgasControle: React.FC = () => {
                   <SelectItem value="Crédito de folga">Crédito de folga (+)</SelectItem>
                   <SelectItem value="Concessão">Concessão / Usufruída (-)</SelectItem>
                   <SelectItem value="Ajuste">Ajuste de saldo (±)</SelectItem>
-                  <SelectItem value="Cancelamento">Cancelamento / Estorno (+)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -475,7 +476,7 @@ export const FolgasControle: React.FC = () => {
                 <Input
                   type="date"
                   required
-                  value={formMovimento.data || ''}
+                  value={paraDataInput(formMovimento.data)}
                   onChange={(e) => setFormMovimento({ ...formMovimento, data: e.target.value })}
                   className="text-xs mt-1"
                 />

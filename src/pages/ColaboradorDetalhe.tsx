@@ -79,12 +79,14 @@ import {
   calcularSaldoFolgas,
   listFeriasPeriodosByColaborador,
   createFeriasPeriodo,
+  updateFeriasPeriodo,
   listFeriasEventos,
   createFeriasEvento,
   deleteFeriasEvento,
   derivarSituacaoFeriasPeriodo,
   listDocumentosByColaborador,
   uploadDocumento,
+  updateDocumentoColaborador,
   deleteDocumento,
   listCargos,
   listMovimentacoesByColaborador,
@@ -93,8 +95,9 @@ import {
   listTiposMovimentacaoRH,
   AuxiliarRHItem,
   listTiposDocumentos,
+  TipoDocumentoRH,
 } from '@/services/rh'
-import { formatarDataBR, getNomeCurtoLoja } from '@/lib/formatters'
+import { formatarDataBR, getNomeCurtoLoja, paraDataInput } from '@/lib/formatters'
 import { calcularStatusContrato } from '@/lib/contratos'
 import {
   AlertDialog,
@@ -176,10 +179,18 @@ export const ColaboradorDetalhe: React.FC = () => {
   })
   const [docFile, setDocFile] = useState<File | null>(null)
   const [docDescricao, setDocDescricao] = useState('')
-  const [docTipo, setDocTipo] = useState<string>('Documento Pessoal')
-  const [tiposDocsCadastrados, setTiposDocsCadastrados] = useState<
-    Array<{ id: string; nome: string }>
-  >([])
+  const [docTipo, setDocTipo] = useState<string>('')
+  const [docTipoId, setDocTipoId] = useState<string>('')
+  const [modalEditarDocAberto, setModalEditarDocAberto] = useState(false)
+  const [documentoEmEdicao, setDocumentoEmEdicao] = useState<DocumentoColaborador | null>(null)
+  const [editDocDescricao, setEditDocDescricao] = useState('')
+  const [editDocTipoId, setEditDocTipoId] = useState('')
+  const [editDocArquivoNovo, setEditDocArquivoNovo] = useState<File | null>(null)
+  const [salvandoDocEdicao, setSalvandoDocEdicao] = useState(false)
+  const [modalEditarFeriasAberto, setModalEditarFeriasAberto] = useState(false)
+  const [periodoFeriasEmEdicao, setPeriodoFeriasEmEdicao] = useState<FeriasPeriodo | null>(null)
+  const [feriasForm, setFeriasForm] = useState<Partial<FeriasPeriodo>>({})
+  const [tiposDocsCadastrados, setTiposDocsCadastrados] = useState<TipoDocumentoRH[]>([])
 
   const carregarTudo = async () => {
     if (!id) return
@@ -216,7 +227,7 @@ export const ColaboradorDetalhe: React.FC = () => {
         listFeriasEventos(),
         listDocumentosByColaborador(id),
         listTiposMovimentacaoRH(false), // todos para mapear histórico, filtrando ativos no form
-        listTiposDocumentos(true).catch(() => []),
+        listTiposDocumentos(false).catch(() => []),
       ])
       setColaborador(colab)
       setEditColabData(colab)
@@ -234,8 +245,10 @@ export const ColaboradorDetalhe: React.FC = () => {
       setFeriasEventos(evList.filter((e) => periodoIds.has(e.periodo_id)))
       setDocumentos(dList)
       setTiposDocsCadastrados(tiposDocsList)
-      if (tiposDocsList.length > 0 && !docTipo) {
-        setDocTipo(tiposDocsList[0].nome)
+      const ativosDocs = tiposDocsList.filter((t) => t.ativo)
+      if (ativosDocs.length > 0 && !docTipoId) {
+        setDocTipoId(ativosDocs[0].id)
+        setDocTipo(ativosDocs[0].nome)
       }
     } catch (err: any) {
       console.error('Erro ao carregar dados do colaborador:', err)
@@ -275,11 +288,17 @@ export const ColaboradorDetalhe: React.FC = () => {
     }
 
     try {
-      // Formata data_rescisao para YYYY-MM-DD ou undefined se vazio
+      // Formata datas para YYYY-MM-DD ou undefined se vazio via paraDataInput
       const payloadColab: Partial<Colaborador> = {
         ...editColabData,
         situacao: situacaoFinal,
-        data_rescisao: rescisaoFinal ? rescisaoFinal.split('T')[0] : undefined,
+        data_rescisao: rescisaoFinal ? paraDataInput(rescisaoFinal) : undefined,
+        data_admissao: editColabData.data_admissao
+          ? paraDataInput(editColabData.data_admissao)
+          : undefined,
+        data_nascimento: editColabData.data_nascimento
+          ? paraDataInput(editColabData.data_nascimento)
+          : undefined,
       }
 
       await updateColaborador(id, payloadColab)
@@ -292,11 +311,10 @@ export const ColaboradorDetalhe: React.FC = () => {
         if (contratoVigente) {
           await updateContrato(contratoVigente.id, {
             situacao: 'Inativo',
-            data_rescisao: rescisaoFinal ? rescisaoFinal.split('T')[0] : undefined,
+            data_rescisao: rescisaoFinal ? paraDataInput(rescisaoFinal) : undefined,
           })
         }
       }
-
       toast({ title: 'Dados atualizados com sucesso' })
       setModalEdicaoAberto(false)
       carregarTudo()
@@ -341,7 +359,7 @@ export const ColaboradorDetalhe: React.FC = () => {
     setMovArquivoUpload(null)
     setMovimentacaoForm({
       tipo: mov.tipo,
-      data_vigencia: mov.data_vigencia ? mov.data_vigencia.split('T')[0] : '',
+      data_vigencia: paraDataInput(mov.data_vigencia),
       colaborador_id: mov.colaborador_id,
       cargo_anterior_id: mov.cargo_anterior_id,
       cargo_novo_id: mov.cargo_novo_id,
@@ -458,21 +476,13 @@ export const ColaboradorDetalhe: React.FC = () => {
       (s) => s.id === contrato.situacao_id || s.nome === contrato.situacao,
     )
     setContratoForm({
-      data_inicio: contrato.data_inicio ? contrato.data_inicio.split('T')[0] : '',
+      data_inicio: paraDataInput(contrato.data_inicio),
       contrato_experiencia: contrato.contrato_experiencia ?? true,
-      primeira_prorrogacao: contrato.primeira_prorrogacao
-        ? contrato.primeira_prorrogacao.split('T')[0]
-        : '',
-      segunda_prorrogacao: contrato.segunda_prorrogacao
-        ? contrato.segunda_prorrogacao.split('T')[0]
-        : '',
+      primeira_prorrogacao: paraDataInput(contrato.primeira_prorrogacao),
+      segunda_prorrogacao: paraDataInput(contrato.segunda_prorrogacao),
       situacao: contrato.situacao || 'Ativo',
       situacao_id: matchedSit?.id || contrato.situacao_id || '',
-      data_rescisao: contrato.data_rescisao
-        ? contrato.data_rescisao.split('T')[0]
-        : colaborador?.data_rescisao
-          ? colaborador.data_rescisao.split('T')[0]
-          : '',
+      data_rescisao: paraDataInput(contrato.data_rescisao || colaborador?.data_rescisao),
       observacoes: contrato.observacoes || '',
     })
     setModalContratoAberto(true)
@@ -493,19 +503,19 @@ export const ColaboradorDetalhe: React.FC = () => {
 
     // Se a situação do contrato for Inativo ou Rescindido e informar data_rescisao, garantir formato
     const dataRescisaoFormatada = contratoForm.data_rescisao
-      ? contratoForm.data_rescisao.split('T')[0]
+      ? paraDataInput(contratoForm.data_rescisao)
       : undefined
 
     const payload: Partial<ContratoTrabalho> = {
       ...contratoForm,
       situacao: situacaoNome,
       data_rescisao: dataRescisaoFormatada,
-      data_inicio: contratoForm.data_inicio.split('T')[0],
+      data_inicio: paraDataInput(contratoForm.data_inicio),
       primeira_prorrogacao: contratoForm.primeira_prorrogacao
-        ? contratoForm.primeira_prorrogacao.split('T')[0]
+        ? paraDataInput(contratoForm.primeira_prorrogacao)
         : undefined,
       segunda_prorrogacao: contratoForm.segunda_prorrogacao
-        ? contratoForm.segunda_prorrogacao.split('T')[0]
+        ? paraDataInput(contratoForm.segunda_prorrogacao)
         : undefined,
     }
 
@@ -679,7 +689,7 @@ export const ColaboradorDetalhe: React.FC = () => {
     }
   }
 
-  // Upload Documento
+  // Upload Documento (Fonte única de tipo de documento)
   const handleUploadDoc = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!id || !docFile) {
@@ -687,7 +697,14 @@ export const ColaboradorDetalhe: React.FC = () => {
       return
     }
     try {
-      await uploadDocumento(id, docFile, docDescricao, docTipo as any)
+      const tipoSel = tiposDocsCadastrados.find((t) => t.id === docTipoId)
+      await uploadDocumento(
+        id,
+        docFile,
+        docDescricao,
+        tipoSel?.nome || docTipo || 'Outro',
+        docTipoId || undefined,
+      )
       toast({ title: 'Documento anexado com sucesso' })
       setModalDocAberto(false)
       setDocFile(null)
@@ -703,6 +720,61 @@ export const ColaboradorDetalhe: React.FC = () => {
     }
   }
 
+  const handleAbrirEditarDoc = (doc: DocumentoColaborador) => {
+    setDocumentoEmEdicao(doc)
+    setEditDocDescricao(doc.descricao || '')
+    // Se tiver tipo_documento_id direto usa ele, senão tenta achar pelo nome do tipo
+    let tipoId = doc.tipo_documento_id || ''
+    if (!tipoId && doc.tipo) {
+      const found = tiposDocsCadastrados.find(
+        (t) => t.nome.toLowerCase() === doc.tipo?.toLowerCase(),
+      )
+      if (found) tipoId = found.id
+    }
+    setEditDocTipoId(tipoId)
+    setEditDocArquivoNovo(null)
+    setModalEditarDocAberto(true)
+  }
+
+  const handleSalvarEditarDoc = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!documentoEmEdicao) return
+
+    setSalvandoDocEdicao(true)
+    try {
+      const tipoObj = tiposDocsCadastrados.find((t) => t.id === editDocTipoId)
+      await updateDocumentoColaborador(
+        documentoEmEdicao.id,
+        {
+          descricao: editDocDescricao,
+          tipo_documento_id: editDocTipoId || undefined,
+          tipo: tipoObj?.nome || documentoEmEdicao.tipo,
+        },
+        editDocArquivoNovo,
+      )
+      toast({
+        title: editDocArquivoNovo
+          ? 'Arquivo substituído e auditado!'
+          : 'Documento atualizado com sucesso!',
+      })
+      setModalEditarDocAberto(false)
+      setDocumentoEmEdicao(null)
+      setEditDocArquivoNovo(null)
+      if (id) {
+        const updated = await listDocumentosByColaborador(id)
+        setDocumentos(updated)
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao atualizar documento',
+        description: err?.message,
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoDocEdicao(false)
+    }
+  }
+
   const handleExcluirDoc = async (docId: string) => {
     if (!window.confirm('Deseja excluir este documento?')) return
     try {
@@ -712,6 +784,95 @@ export const ColaboradorDetalhe: React.FC = () => {
     } catch (err: any) {
       toast({
         title: 'Erro ao excluir documento',
+        description: err?.message,
+        variant: 'destructive',
+      })
+    }
+  }
+
+  // Abertura e cálculo dos 3 períodos de férias do período aquisitivo
+  const handleAbrirEditarFerias = (p: FeriasPeriodo) => {
+    setPeriodoFeriasEmEdicao(p)
+    setFeriasForm({
+      ...p,
+      periodo1_inicio: paraDataInput(p.periodo1_inicio),
+      periodo1_fim: paraDataInput(p.periodo1_fim),
+      periodo2_inicio: paraDataInput(p.periodo2_inicio),
+      periodo2_fim: paraDataInput(p.periodo2_fim),
+      periodo3_inicio: paraDataInput(p.periodo3_inicio),
+      periodo3_fim: paraDataInput(p.periodo3_fim),
+      abono_pecuniario_data: paraDataInput(p.abono_pecuniario_data),
+    })
+    setModalEditarFeriasAberto(true)
+  }
+
+  const calcularDiasPeriodo = (inicio?: string, fim?: string): number => {
+    if (!inicio || !fim) return 0
+    const d1 = new Date(inicio + 'T00:00:00')
+    const d2 = new Date(fim + 'T00:00:00')
+    if (isNaN(d1.getTime()) || isNaN(d2.getTime())) return 0
+    const diff = Math.round((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24)) + 1
+    return diff > 0 ? diff : 0
+  }
+
+  const handleSalvarFerias = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!periodoFeriasEmEdicao) return
+
+    const direito = periodoFeriasEmEdicao.dias_direito || 30
+    const p1Dias = Number(feriasForm.periodo1_dias) || 0
+    const p2Dias = Number(feriasForm.periodo2_dias) || 0
+    const p3Dias = Number(feriasForm.periodo3_dias) || 0
+    const abonoDias = Number(feriasForm.abono_pecuniario_dias) || 0
+
+    const totalUtilizado = p1Dias + p2Dias + p3Dias + abonoDias
+    const saldo = direito - totalUtilizado
+
+    if (totalUtilizado > direito) {
+      toast({
+        title: 'Limite de dias excedido!',
+        description: `A soma dos períodos (${p1Dias} + ${p2Dias} + ${p3Dias}) + abono (${abonoDias}) é de ${totalUtilizado} dias, ultrapassando os ${direito} dias de direito (saldo ficaria ${saldo}).`,
+        variant: 'destructive',
+      })
+      return
+    }
+
+    try {
+      const payload: Partial<FeriasPeriodo> = {
+        periodo1_inicio: feriasForm.periodo1_inicio
+          ? paraDataInput(feriasForm.periodo1_inicio)
+          : undefined,
+        periodo1_fim: feriasForm.periodo1_fim ? paraDataInput(feriasForm.periodo1_fim) : undefined,
+        periodo1_dias: p1Dias,
+        periodo2_inicio: feriasForm.periodo2_inicio
+          ? paraDataInput(feriasForm.periodo2_inicio)
+          : undefined,
+        periodo2_fim: feriasForm.periodo2_fim ? paraDataInput(feriasForm.periodo2_fim) : undefined,
+        periodo2_dias: p2Dias,
+        periodo3_inicio: feriasForm.periodo3_inicio
+          ? paraDataInput(feriasForm.periodo3_inicio)
+          : undefined,
+        periodo3_fim: feriasForm.periodo3_fim ? paraDataInput(feriasForm.periodo3_fim) : undefined,
+        periodo3_dias: p3Dias,
+        abono_pecuniario_dias: abonoDias,
+        abono_pecuniario_data: feriasForm.abono_pecuniario_data
+          ? paraDataInput(feriasForm.abono_pecuniario_data)
+          : undefined,
+        abono_pecuniario_obs: feriasForm.abono_pecuniario_obs || '',
+        saldo_restante: saldo,
+      }
+
+      await updateFeriasPeriodo(periodoFeriasEmEdicao.id, payload)
+      toast({ title: 'Controle de férias atualizado com sucesso!' })
+      setModalEditarFeriasAberto(false)
+      setPeriodoFeriasEmEdicao(null)
+      if (id) {
+        const updated = await listFeriasPeriodosByColaborador(id)
+        setFeriasPeriodos(updated)
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao salvar férias',
         description: err?.message,
         variant: 'destructive',
       })
@@ -1727,16 +1888,19 @@ export const ColaboradorDetalhe: React.FC = () => {
 
         {/* ABA 4: FÉRIAS — PERÍODOS E EVENTOS */}
         <TabsContent value="ferias" className="space-y-6">
-          {/* Seção 1: Períodos Aquisitivos */}
-          <div className="space-y-3">
+          {/* Seção de Períodos Aquisitivos e os 3 períodos diretos de férias */}
+          <div className="space-y-4">
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800">
-                  Períodos Aquisitivos & Concessivos
+                  Controle de Férias — Períodos Aquisitivos & Gozos
                 </h2>
                 <p className="text-[11px] text-slate-500">
-                  Cálculo de limite legal de concessão (12 meses após aquisitivo) e monitoramento de
-                  vencimento
+                  Estrutura com até 3 períodos por período aquisitivo, abono/venda de dias e saldo
+                  automático:
+                  <span className="font-mono text-amber-700 ml-1">
+                    Saldo = Dias de Direito − P1 − P2 − P3 − Abono
+                  </span>
                 </p>
               </div>
               <Button
@@ -1748,175 +1912,217 @@ export const ColaboradorDetalhe: React.FC = () => {
               </Button>
             </div>
 
-            <Card className="border-slate-200 shadow-sm overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
-                    <tr>
-                      <th className="p-3">Início Aquisitivo</th>
-                      <th className="p-3">Fim Aquisitivo</th>
-                      <th className="p-3">Limite de Concessão</th>
-                      <th className="p-3 text-center">Dias de Direito</th>
-                      <th className="p-3 text-center">Situação</th>
-                      <th className="p-3 text-right">Eventos Vinculados</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {feriasPeriodos.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="p-6 text-center text-slate-500">
-                          Nenhum período de férias cadastrado.
-                        </td>
-                      </tr>
-                    ) : (
-                      feriasPeriodos.map((p) => {
-                        const situacaoDerivada = derivarSituacaoFeriasPeriodo(p, feriasEventos)
-                        const evsDoPeriodo = feriasEventos.filter((e) => e.periodo_id === p.id)
-                        return (
-                          <tr key={p.id} className="hover:bg-slate-50">
-                            <td className="p-3 font-mono font-medium text-slate-800">
-                              {formatarData(p.inicio_aquisitivo)}
-                            </td>
-                            <td className="p-3 font-mono text-slate-700">
-                              {formatarData(p.fim_aquisitivo)}
-                            </td>
-                            <td className="p-3 font-mono font-semibold">
-                              <span
-                                className={
-                                  situacaoDerivada === 'Vencido'
-                                    ? 'text-red-600'
+            <div className="space-y-3">
+              {feriasPeriodos.length === 0 ? (
+                <Card className="border-slate-200 shadow-sm p-6 text-center text-slate-500 text-xs">
+                  Nenhum período de férias cadastrado para este colaborador.
+                </Card>
+              ) : (
+                feriasPeriodos.map((p) => {
+                  const direito = p.dias_direito || 30
+                  const p1 = Number(p.periodo1_dias) || 0
+                  const p2 = Number(p.periodo2_dias) || 0
+                  const p3 = Number(p.periodo3_dias) || 0
+                  const abono = Number(p.abono_pecuniario_dias) || 0
+                  const totalUtilizado = p1 + p2 + p3 + abono
+                  const saldoCalculado = direito - totalUtilizado
+                  const situacaoDerivada = derivarSituacaoFeriasPeriodo(p)
+
+                  return (
+                    <Card
+                      key={p.id}
+                      className="border-slate-200 shadow-sm overflow-hidden bg-white"
+                    >
+                      <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-bold text-slate-900">
+                            Período Aquisitivo: {formatarData(p.inicio_aquisitivo)} a{' '}
+                            {formatarData(p.fim_aquisitivo)}
+                          </span>
+                          <span className="text-slate-400">•</span>
+                          <span className="text-xs text-slate-600 font-mono">
+                            Limite de Concessão: {formatarData(p.limite_concessao)}
+                          </span>
+                          <Badge
+                            className={
+                              situacaoDerivada === 'Usufruído'
+                                ? 'bg-emerald-600 text-white text-[10px]'
+                                : situacaoDerivada === 'Programado'
+                                  ? 'bg-blue-600 text-white text-[10px]'
+                                  : situacaoDerivada === 'Vencido'
+                                    ? 'bg-red-600 text-white text-[10px]'
                                     : situacaoDerivada === 'A vencer'
-                                      ? 'text-amber-600'
-                                      : 'text-slate-800'
-                                }
-                              >
-                                {formatarData(p.limite_concessao)}
-                              </span>
-                            </td>
-                            <td className="p-3 text-center font-bold font-mono">
-                              {p.dias_direito || 30} dias
-                            </td>
-                            <td className="p-3 text-center">
-                              <Badge
-                                className={
-                                  situacaoDerivada === 'Usufruído'
-                                    ? 'bg-emerald-600 text-white text-[10px]'
-                                    : situacaoDerivada === 'Programado'
-                                      ? 'bg-blue-600 text-white text-[10px]'
-                                      : situacaoDerivada === 'Vencido'
-                                        ? 'bg-red-600 text-white text-[10px]'
-                                        : situacaoDerivada === 'A vencer'
-                                          ? 'bg-amber-600 text-white text-[10px]'
-                                          : 'bg-slate-600 text-white text-[10px]'
-                                }
-                              >
-                                {situacaoDerivada}
-                              </Badge>
-                            </td>
-                            <td className="p-3 text-right">
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => {
-                                  setEventoForm({
-                                    periodo_id: p.id,
-                                    dias_planejados: 30,
-                                    venda_abono_dias: 0,
-                                  })
-                                  setModalFeriasEventoAberto(true)
-                                }}
-                                className="h-7 text-xs text-amber-700 border-amber-300"
-                              >
-                                + Agendar Férias
-                              </Button>
-                            </td>
-                          </tr>
-                        )
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </Card>
-          </div>
-
-          {/* Seção 2: Eventos e Agendamentos de Férias */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800">
-                  Eventos de Férias (Planejado × Realizado)
-                </h2>
-                <p className="text-[11px] text-slate-500">
-                  Períodos de gozo efetivos ou programados e abono pecuniário (venda de dias)
-                </p>
-              </div>
-            </div>
-
-            <Card className="border-slate-200 shadow-sm overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
-                    <tr>
-                      <th className="p-3">Início Planejado</th>
-                      <th className="p-3">Fim Planejado</th>
-                      <th className="p-3 text-center">Dias Plan.</th>
-                      <th className="p-3 text-center">Abono (Venda)</th>
-                      <th className="p-3">Início Realizado</th>
-                      <th className="p-3">Fim Realizado</th>
-                      <th className="p-3 text-center">Dias Real.</th>
-                      <th className="p-3 text-right">Ação</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {feriasEventos.length === 0 ? (
-                      <tr>
-                        <td colSpan={8} className="p-6 text-center text-slate-500">
-                          Nenhum agendamento ou evento de gozo de férias.
-                        </td>
-                      </tr>
-                    ) : (
-                      feriasEventos.map((ev) => (
-                        <tr key={ev.id} className="hover:bg-slate-50">
-                          <td className="p-3 font-mono text-slate-800">
-                            {formatarData(ev.inicio_planejado)}
-                          </td>
-                          <td className="p-3 font-mono text-slate-800">
-                            {formatarData(ev.fim_planejado)}
-                          </td>
-                          <td className="p-3 text-center font-bold text-amber-700">
-                            {ev.dias_planejados || '-'}
-                          </td>
-                          <td className="p-3 text-center">
-                            {ev.venda_abono_dias ? `${ev.venda_abono_dias}d` : '-'}
-                          </td>
-                          <td className="p-3 font-mono text-emerald-700 font-semibold">
-                            {formatarData(ev.inicio_realizado)}
-                          </td>
-                          <td className="p-3 font-mono text-emerald-700 font-semibold">
-                            {formatarData(ev.fim_realizado)}
-                          </td>
-                          <td className="p-3 text-center font-bold text-emerald-700">
-                            {ev.dias_realizados ? `${ev.dias_realizados}d` : '-'}
-                          </td>
-                          <td className="p-3 text-right">
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => handleExcluirEvento(ev.id)}
-                              className="h-7 w-7 text-slate-400 hover:text-red-600"
+                                      ? 'bg-amber-600 text-white text-[10px]'
+                                      : 'bg-slate-600 text-white text-[10px]'
+                            }
+                          >
+                            {situacaoDerivada}
+                          </Badge>
+                          {p.necessita_revisao_manual && (
+                            <Badge
+                              variant="destructive"
+                              className="text-[10px] bg-red-100 text-red-800 border-red-300"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </Button>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </Card>
-          </div>
+                              Necessita Revisão Manual
+                            </Badge>
+                          )}
+                        </div>
+
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleAbrirEditarFerias(p)}
+                          className="h-7 text-xs border-amber-300 text-amber-800 hover:bg-amber-50 self-start sm:self-auto"
+                        >
+                          <Edit3 className="w-3 h-3 mr-1" /> Editar Períodos & Abono
+                        </Button>
+                      </div>
+
+                      {p.historico_migracao && (
+                        <div className="px-4 py-1.5 bg-amber-50 border-b border-amber-200 text-[11px] text-amber-800 font-mono">
+                          ℹ️ {p.historico_migracao}
+                        </div>
+                      )}
+
+                      <CardContent className="p-4 space-y-4 text-xs">
+                        {/* Grade de Indicadores de Saldo */}
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-3 rounded-md border border-slate-200">
+                          <div>
+                            <span className="text-[10px] text-slate-500 uppercase block font-semibold">
+                              Dias de Direito
+                            </span>
+                            <span className="text-base font-bold text-slate-800 font-mono">
+                              {direito} dias
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-500 uppercase block font-semibold">
+                              Dias Utilizados
+                            </span>
+                            <span className="text-base font-bold text-blue-700 font-mono">
+                              {p1 + p2 + p3} dias
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-500 uppercase block font-semibold">
+                              Dias Vendidos (Abono)
+                            </span>
+                            <span className="text-base font-bold text-purple-700 font-mono">
+                              {abono} dias
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-500 uppercase block font-semibold">
+                              Saldo Restante
+                            </span>
+                            <span
+                              className={`text-base font-bold font-mono ${
+                                saldoCalculado < 0
+                                  ? 'text-red-600'
+                                  : saldoCalculado === 0
+                                    ? 'text-emerald-700'
+                                    : 'text-amber-700'
+                              }`}
+                            >
+                              {saldoCalculado} dias
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Detalhamento dos Períodos Preenchidos */}
+                        <div className="space-y-2">
+                          <span className="text-[11px] font-bold uppercase text-slate-700 block">
+                            Detalhamento dos Períodos Gozados / Agendados:
+                          </span>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div
+                              className={`p-3 rounded border text-xs ${
+                                p.periodo1_inicio
+                                  ? 'bg-emerald-50/50 border-emerald-200 text-emerald-950'
+                                  : 'bg-slate-50 border-dashed border-slate-200 text-slate-400'
+                              }`}
+                            >
+                              <span className="font-bold block text-[11px]">1º Período:</span>
+                              {p.periodo1_inicio ? (
+                                <p className="mt-1 font-mono">
+                                  {formatarData(p.periodo1_inicio)} a {formatarData(p.periodo1_fim)}{' '}
+                                  —{' '}
+                                  <strong className="text-emerald-800">
+                                    {p.periodo1_dias || 0} dias
+                                  </strong>
+                                </p>
+                              ) : (
+                                <span className="italic text-[11px]">Não agendado / vazio</span>
+                              )}
+                            </div>
+
+                            <div
+                              className={`p-3 rounded border text-xs ${
+                                p.periodo2_inicio
+                                  ? 'bg-emerald-50/50 border-emerald-200 text-emerald-950'
+                                  : 'bg-slate-50 border-dashed border-slate-200 text-slate-400'
+                              }`}
+                            >
+                              <span className="font-bold block text-[11px]">2º Período:</span>
+                              {p.periodo2_inicio ? (
+                                <p className="mt-1 font-mono">
+                                  {formatarData(p.periodo2_inicio)} a {formatarData(p.periodo2_fim)}{' '}
+                                  —{' '}
+                                  <strong className="text-emerald-800">
+                                    {p.periodo2_dias || 0} dias
+                                  </strong>
+                                </p>
+                              ) : (
+                                <span className="italic text-[11px]">Não agendado / vazio</span>
+                              )}
+                            </div>
+
+                            <div
+                              className={`p-3 rounded border text-xs ${
+                                p.periodo3_inicio
+                                  ? 'bg-emerald-50/50 border-emerald-200 text-emerald-950'
+                                  : 'bg-slate-50 border-dashed border-slate-200 text-slate-400'
+                              }`}
+                            >
+                              <span className="font-bold block text-[11px]">3º Período:</span>
+                              {p.periodo3_inicio ? (
+                                <p className="mt-1 font-mono">
+                                  {formatarData(p.periodo3_inicio)} a {formatarData(p.periodo3_fim)}{' '}
+                                  —{' '}
+                                  <strong className="text-emerald-800">
+                                    {p.periodo3_dias || 0} dias
+                                  </strong>
+                                </p>
+                              ) : (
+                                <span className="italic text-[11px]">Não agendado / vazio</span>
+                              )}
+                            </div>
+                          </div>
+
+                          {abono > 0 && (
+                            <div className="p-2.5 bg-purple-50 border border-purple-200 rounded text-purple-900 text-xs">
+                              <strong>Abono Pecuniário (Venda de Férias):</strong> {abono} dias
+                              {p.abono_pecuniario_data && (
+                                <span className="ml-1 font-mono">
+                                  em {formatarData(p.abono_pecuniario_data)}
+                                </span>
+                              )}
+                              {p.abono_pecuniario_obs && (
+                                <span className="ml-2 italic text-purple-700">
+                                  — Obs: {p.abono_pecuniario_obs}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </CardContent>
+                    </Card>
+                  )
+                })
+              )}
+            </div>
+          </div>{' '}
         </TabsContent>
 
         {/* ABA 5: DOCUMENTOS */}
@@ -1927,15 +2133,25 @@ export const ColaboradorDetalhe: React.FC = () => {
                 Documentos e Arquivos do Colaborador
               </h2>
               <p className="text-[11px] text-slate-500">
-                Prontuário digital: contratos assinados, exames ASO, termos e documentos pessoais
+                Prontuário digital vinculado à fonte única de Tipos de Documentos, com suporte a
+                edição e substituição com auditoria.
               </p>
             </div>
             <Button
               size="sm"
-              onClick={() => setModalDocAberto(true)}
+              onClick={() => {
+                const ativos = tiposDocsCadastrados.filter((t) => t.ativo)
+                if (ativos.length > 0) {
+                  setDocTipoId(ativos[0].id)
+                  setDocTipo(ativos[0].nome)
+                }
+                setDocFile(null)
+                setDocDescricao('')
+                setModalDocAberto(true)
+              }}
               className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8"
             >
-              <UploadCloud className="w-3.5 h-3.5 mr-1" /> Enviar Documento
+              <UploadCloud className="w-3.5 h-3.5 mr-1" /> Enviar Documento Manual
             </Button>
           </div>
 
@@ -1945,10 +2161,10 @@ export const ColaboradorDetalhe: React.FC = () => {
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
                   <tr>
                     <th className="p-3">Descrição</th>
-                    <th className="p-3">Tipo</th>
+                    <th className="p-3">Tipo de Documento</th>
                     <th className="p-3">Data de Envio</th>
                     <th className="p-3">Arquivo</th>
-                    <th className="p-3 text-right">Ação</th>
+                    <th className="p-3 text-right">Ações</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1961,14 +2177,22 @@ export const ColaboradorDetalhe: React.FC = () => {
                   ) : (
                     documentos.map((d) => {
                       const fileUrl = pb.files.getURL(d, d.arquivo)
+                      const tipoNome =
+                        d.expand?.tipo_documento_id?.nome ||
+                        tiposDocsCadastrados.find((t) => t.id === d.tipo_documento_id)?.nome ||
+                        d.tipo ||
+                        'Outro'
                       return (
                         <tr key={d.id} className="hover:bg-slate-50">
                           <td className="p-3 font-semibold text-slate-800">
                             {d.descricao || 'Sem descrição'}
                           </td>
                           <td className="p-3">
-                            <Badge variant="outline" className="text-[10px]">
-                              {d.tipo || 'Geral'}
+                            <Badge
+                              variant="outline"
+                              className="text-[10px] bg-slate-50 border-slate-300"
+                            >
+                              {tipoNome}
                             </Badge>
                           </td>
                           <td className="p-3 font-mono text-slate-500">
@@ -1979,17 +2203,27 @@ export const ColaboradorDetalhe: React.FC = () => {
                               href={fileUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="text-amber-700 hover:underline inline-flex items-center gap-1 font-medium"
+                              className="text-amber-700 hover:underline inline-flex items-center gap-1 font-medium font-mono text-[11px]"
                             >
-                              <File className="w-3.5 h-3.5" /> Abrir Arquivo
+                              <File className="w-3.5 h-3.5" /> {d.arquivo}
                             </a>
                           </td>
-                          <td className="p-3 text-right">
+                          <td className="p-3 text-right space-x-1">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => handleAbrirEditarDoc(d)}
+                              className="h-7 w-7 text-slate-500 hover:text-amber-600"
+                              title="Editar documento ou substituir arquivo (com auditoria)"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </Button>
                             <Button
                               variant="ghost"
                               size="icon"
                               onClick={() => handleExcluirDoc(d.id)}
                               className="h-7 w-7 text-slate-400 hover:text-red-600"
+                              title="Excluir documento"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </Button>
@@ -2054,9 +2288,7 @@ export const ColaboradorDetalhe: React.FC = () => {
                 </Label>
                 <Input
                   type="date"
-                  value={
-                    editColabData.data_rescisao ? editColabData.data_rescisao.split('T')[0] : ''
-                  }
+                  value={paraDataInput(editColabData.data_rescisao)}
                   onChange={(e) =>
                     setEditColabData({ ...editColabData, data_rescisao: e.target.value })
                   }
@@ -2161,9 +2393,7 @@ export const ColaboradorDetalhe: React.FC = () => {
                 <Label className="text-xs font-medium">Data de Admissão</Label>
                 <Input
                   type="date"
-                  value={
-                    editColabData.data_admissao ? editColabData.data_admissao.split('T')[0] : ''
-                  }
+                  value={paraDataInput(editColabData.data_admissao)}
                   onChange={(e) =>
                     setEditColabData({ ...editColabData, data_admissao: e.target.value })
                   }
@@ -2175,9 +2405,7 @@ export const ColaboradorDetalhe: React.FC = () => {
                 <Label className="text-xs font-medium">Data de Nascimento</Label>
                 <Input
                   type="date"
-                  value={
-                    editColabData.data_nascimento ? editColabData.data_nascimento.split('T')[0] : ''
-                  }
+                  value={paraDataInput(editColabData.data_nascimento)}
                   onChange={(e) =>
                     setEditColabData({ ...editColabData, data_nascimento: e.target.value })
                   }
@@ -2333,7 +2561,7 @@ export const ColaboradorDetalhe: React.FC = () => {
                 <Input
                   type="date"
                   required
-                  value={movimentacaoForm.data_vigencia || ''}
+                  value={paraDataInput(movimentacaoForm.data_vigencia)}
                   onChange={(e) =>
                     setMovimentacaoForm({ ...movimentacaoForm, data_vigencia: e.target.value })
                   }
@@ -2865,7 +3093,7 @@ export const ColaboradorDetalhe: React.FC = () => {
               <Input
                 type="date"
                 required
-                value={contratoForm.data_inicio || ''}
+                value={paraDataInput(contratoForm.data_inicio)}
                 onChange={(e) => setContratoForm({ ...contratoForm, data_inicio: e.target.value })}
                 className="text-xs mt-1"
               />
@@ -2891,7 +3119,7 @@ export const ColaboradorDetalhe: React.FC = () => {
                 <Label className="text-xs font-medium">1ª Prorrogação</Label>
                 <Input
                   type="date"
-                  value={contratoForm.primeira_prorrogacao || ''}
+                  value={paraDataInput(contratoForm.primeira_prorrogacao)}
                   onChange={(e) =>
                     setContratoForm({ ...contratoForm, primeira_prorrogacao: e.target.value })
                   }
@@ -2902,7 +3130,7 @@ export const ColaboradorDetalhe: React.FC = () => {
                 <Label className="text-xs font-medium">2ª Prorrogação</Label>
                 <Input
                   type="date"
-                  value={contratoForm.segunda_prorrogacao || ''}
+                  value={paraDataInput(contratoForm.segunda_prorrogacao)}
                   onChange={(e) =>
                     setContratoForm({ ...contratoForm, segunda_prorrogacao: e.target.value })
                   }
@@ -2957,7 +3185,7 @@ export const ColaboradorDetalhe: React.FC = () => {
                 <Label className="text-xs font-medium">Data de Rescisão</Label>
                 <Input
                   type="date"
-                  value={contratoForm.data_rescisao || ''}
+                  value={paraDataInput(contratoForm.data_rescisao)}
                   onChange={(e) =>
                     setContratoForm({ ...contratoForm, data_rescisao: e.target.value })
                   }
@@ -3022,7 +3250,6 @@ export const ColaboradorDetalhe: React.FC = () => {
                   <SelectItem value="Crédito de folga">Crédito de folga (+)</SelectItem>
                   <SelectItem value="Concessão">Concessão / Usufruída (-)</SelectItem>
                   <SelectItem value="Ajuste">Ajuste de saldo (±)</SelectItem>
-                  <SelectItem value="Cancelamento">Cancelamento / Estorno (+)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -3033,7 +3260,7 @@ export const ColaboradorDetalhe: React.FC = () => {
                 <Input
                   type="date"
                   required
-                  value={folgaForm.data || ''}
+                  value={paraDataInput(folgaForm.data)}
                   onChange={(e) => setFolgaForm({ ...folgaForm, data: e.target.value })}
                   className="text-xs mt-1"
                 />
@@ -3113,10 +3340,10 @@ export const ColaboradorDetalhe: React.FC = () => {
               <Input
                 type="date"
                 required
-                value={periodoForm.inicio_aquisitivo || ''}
+                value={paraDataInput(periodoForm.inicio_aquisitivo)}
                 onChange={(e) => {
                   const ini = e.target.value
-                  const dIni = new Date(ini)
+                  const dIni = new Date(ini + 'T00:00:00')
                   if (!isNaN(dIni.getTime())) {
                     // + 12 meses menos 1 dia para fim aquisitivo
                     const dFim = new Date(dIni)
@@ -3126,11 +3353,18 @@ export const ColaboradorDetalhe: React.FC = () => {
                     const dLim = new Date(dFim)
                     dLim.setFullYear(dLim.getFullYear() + 1)
 
+                    const formatISO = (d: Date) => {
+                      const yr = d.getFullYear()
+                      const mo = String(d.getMonth() + 1).padStart(2, '0')
+                      const dy = String(d.getDate()).padStart(2, '0')
+                      return `${yr}-${mo}-${dy}`
+                    }
+
                     setPeriodoForm({
                       ...periodoForm,
                       inicio_aquisitivo: ini,
-                      fim_aquisitivo: dFim.toISOString().split('T')[0],
-                      limite_concessao: dLim.toISOString().split('T')[0],
+                      fim_aquisitivo: formatISO(dFim),
+                      limite_concessao: formatISO(dLim),
                     })
                   } else {
                     setPeriodoForm({ ...periodoForm, inicio_aquisitivo: ini })
@@ -3146,7 +3380,7 @@ export const ColaboradorDetalhe: React.FC = () => {
                 <Input
                   type="date"
                   required
-                  value={periodoForm.fim_aquisitivo || ''}
+                  value={paraDataInput(periodoForm.fim_aquisitivo)}
                   onChange={(e) =>
                     setPeriodoForm({ ...periodoForm, fim_aquisitivo: e.target.value })
                   }
@@ -3158,7 +3392,7 @@ export const ColaboradorDetalhe: React.FC = () => {
                 <Input
                   type="date"
                   required
-                  value={periodoForm.limite_concessao || ''}
+                  value={paraDataInput(periodoForm.limite_concessao)}
                   onChange={(e) =>
                     setPeriodoForm({ ...periodoForm, limite_concessao: e.target.value })
                   }
@@ -3375,32 +3609,26 @@ export const ColaboradorDetalhe: React.FC = () => {
             </div>
 
             <div>
-              <Label className="text-xs font-medium">Tipo de Documento</Label>
-              <Select value={docTipo || 'Documento Pessoal'} onValueChange={(v) => setDocTipo(v)}>
+              <Label className="text-xs font-medium">Tipo de Documento (Fonte Única) *</Label>
+              <Select
+                value={docTipoId || ''}
+                onValueChange={(v) => {
+                  setDocTipoId(v)
+                  const t = tiposDocsCadastrados.find((item) => item.id === v)
+                  if (t) setDocTipo(t.nome)
+                }}
+              >
                 <SelectTrigger className="text-xs mt-1">
-                  <SelectValue />
+                  <SelectValue placeholder="Selecione o tipo de documento" />
                 </SelectTrigger>
                 <SelectContent>
-                  {tiposDocsCadastrados.length > 0 ? (
-                    tiposDocsCadastrados.map((td) => (
-                      <SelectItem key={td.id} value={td.nome}>
+                  {tiposDocsCadastrados
+                    .filter((t) => t.ativo)
+                    .map((td) => (
+                      <SelectItem key={td.id} value={td.id}>
                         {td.nome}
                       </SelectItem>
-                    ))
-                  ) : (
-                    <>
-                      <SelectItem value="Documento Pessoal">Documento Pessoal (RG/CPF)</SelectItem>
-                      <SelectItem value="Contrato">Contrato de Trabalho</SelectItem>
-                      <SelectItem value="Exame Admissional/Periódico">
-                        Exame Médico (ASO)
-                      </SelectItem>
-                      <SelectItem value="Atestado">Atestado Médico</SelectItem>
-                      <SelectItem value="Termo">Termo de Ciência / Entrega</SelectItem>
-                      <SelectItem value="Advertência">Advertência</SelectItem>
-                      <SelectItem value="Suspensão">Suspensão</SelectItem>
-                      <SelectItem value="Outro">Outro Documento</SelectItem>
-                    </>
-                  )}
+                    ))}
                 </SelectContent>
               </Select>
             </div>
@@ -3430,6 +3658,431 @@ export const ColaboradorDetalhe: React.FC = () => {
                 className="bg-amber-600 hover:bg-amber-700 text-white"
               >
                 Enviar Arquivo
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL: EDITAR CONTROLE DE FÉRIAS (3 PERÍODOS + ABONO PECUNIÁRIO + SALDO) */}
+      <Dialog open={modalEditarFeriasAberto} onOpenChange={setModalEditarFeriasAberto}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900">
+              Controle de Férias — Período Aquisitivo
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              {periodoFeriasEmEdicao && (
+                <span>
+                  Período Aquisitivo: {formatarData(periodoFeriasEmEdicao.inicio_aquisitivo)} a{' '}
+                  {formatarData(periodoFeriasEmEdicao.fim_aquisitivo)} (Direito:{' '}
+                  <strong>{periodoFeriasEmEdicao.dias_direito || 30} dias</strong>)
+                </span>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSalvarFerias} className="space-y-4 py-2">
+            {/* Resumo Dinâmico de Saldo */}
+            {(() => {
+              const direito = periodoFeriasEmEdicao?.dias_direito || 30
+              const p1 = Number(feriasForm.periodo1_dias) || 0
+              const p2 = Number(feriasForm.periodo2_dias) || 0
+              const p3 = Number(feriasForm.periodo3_dias) || 0
+              const abono = Number(feriasForm.abono_pecuniario_dias) || 0
+              const totalUtilizado = p1 + p2 + p3 + abono
+              const saldo = direito - totalUtilizado
+              const estourou = totalUtilizado > direito
+
+              return (
+                <div
+                  className={`p-3 rounded-lg border text-xs grid grid-cols-2 sm:grid-cols-4 gap-2 ${
+                    estourou
+                      ? 'bg-red-50 border-red-300 text-red-900'
+                      : 'bg-slate-50 border-slate-200 text-slate-700'
+                  }`}
+                >
+                  <div>
+                    <span className="text-[10px] uppercase font-semibold text-slate-500 block">
+                      Dias de Direito
+                    </span>
+                    <strong className="text-sm font-mono">{direito} dias</strong>
+                  </div>
+                  <div>
+                    <span className="text-[10px] uppercase font-semibold text-slate-500 block">
+                      Dias Utilizados
+                    </span>
+                    <strong className="text-sm font-mono text-blue-700">{p1 + p2 + p3} dias</strong>
+                  </div>
+                  <div>
+                    <span className="text-[10px] uppercase font-semibold text-slate-500 block">
+                      Dias Vendidos
+                    </span>
+                    <strong className="text-sm font-mono text-purple-700">{abono} dias</strong>
+                  </div>
+                  <div>
+                    <span className="text-[10px] uppercase font-semibold text-slate-500 block">
+                      Saldo Restante
+                    </span>
+                    <strong
+                      className={`text-sm font-mono ${
+                        estourou
+                          ? 'text-red-600'
+                          : saldo === 0
+                            ? 'text-emerald-700'
+                            : 'text-amber-700'
+                      }`}
+                    >
+                      {saldo} dias
+                    </strong>
+                  </div>
+                  {estourou && (
+                    <div className="col-span-full text-red-600 font-semibold text-[11px] pt-1 border-t border-red-200">
+                      ⚠️ A soma dos períodos e abono excede os {direito} dias de direito! Ajuste os
+                      dias antes de salvar.
+                    </div>
+                  )}
+                </div>
+              )
+            })()}
+
+            {/* Período 1 */}
+            <div className="p-3 bg-slate-50/60 rounded-lg border border-slate-200 space-y-2">
+              <span className="text-xs font-bold text-slate-800 uppercase block">
+                1º Período de Férias
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div>
+                  <Label className="text-[11px]">Data Início</Label>
+                  <Input
+                    type="date"
+                    value={paraDataInput(feriasForm.periodo1_inicio)}
+                    onChange={(e) => {
+                      const ini = e.target.value
+                      const fim = feriasForm.periodo1_fim
+                      const diasCalc =
+                        ini && fim ? calcularDiasPeriodo(ini, fim) : feriasForm.periodo1_dias
+                      setFeriasForm({
+                        ...feriasForm,
+                        periodo1_inicio: ini,
+                        periodo1_dias: diasCalc || feriasForm.periodo1_dias,
+                      })
+                    }}
+                    className="text-xs mt-1"
+                  />
+                </div>
+                <div>
+                  <Label className="text-[11px]">Data Fim</Label>
+                  <Input
+                    type="date"
+                    value={paraDataInput(feriasForm.periodo1_fim)}
+                    onChange={(e) => {
+                      const fim = e.target.value
+                      const ini = feriasForm.periodo1_inicio
+                      const diasCalc =
+                        ini && fim ? calcularDiasPeriodo(ini, fim) : feriasForm.periodo1_dias
+                      setFeriasForm({
+                        ...feriasForm,
+                        periodo1_fim: fim,
+                        periodo1_dias: diasCalc || feriasForm.periodo1_dias,
+                      })
+                    }}
+                    className="text-xs mt-1"
+                  />
+                </div>
+                <div>
+                  <Label className="text-[11px]">Quantidade de Dias</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    max="30"
+                    value={feriasForm.periodo1_dias ?? 0}
+                    onChange={(e) =>
+                      setFeriasForm({
+                        ...feriasForm,
+                        periodo1_dias: parseInt(e.target.value) || 0,
+                      })
+                    }
+                    className="text-xs mt-1 font-mono"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Período 2 */}
+            <div className="p-3 bg-slate-50/60 rounded-lg border border-slate-200 space-y-2">
+              <span className="text-xs font-bold text-slate-800 uppercase block">
+                2º Período de Férias
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div>
+                  <Label className="text-[11px]">Data Início</Label>
+                  <Input
+                    type="date"
+                    value={paraDataInput(feriasForm.periodo2_inicio)}
+                    onChange={(e) => {
+                      const ini = e.target.value
+                      const fim = feriasForm.periodo2_fim
+                      const diasCalc =
+                        ini && fim ? calcularDiasPeriodo(ini, fim) : feriasForm.periodo2_dias
+                      setFeriasForm({
+                        ...feriasForm,
+                        periodo2_inicio: ini,
+                        periodo2_dias: diasCalc || feriasForm.periodo2_dias,
+                      })
+                    }}
+                    className="text-xs mt-1"
+                  />
+                </div>
+                <div>
+                  <Label className="text-[11px]">Data Fim</Label>
+                  <Input
+                    type="date"
+                    value={paraDataInput(feriasForm.periodo2_fim)}
+                    onChange={(e) => {
+                      const fim = e.target.value
+                      const ini = feriasForm.periodo2_inicio
+                      const diasCalc =
+                        ini && fim ? calcularDiasPeriodo(ini, fim) : feriasForm.periodo2_dias
+                      setFeriasForm({
+                        ...feriasForm,
+                        periodo2_fim: fim,
+                        periodo2_dias: diasCalc || feriasForm.periodo2_dias,
+                      })
+                    }}
+                    className="text-xs mt-1"
+                  />
+                </div>
+                <div>
+                  <Label className="text-[11px]">Quantidade de Dias</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    max="30"
+                    value={feriasForm.periodo2_dias ?? 0}
+                    onChange={(e) =>
+                      setFeriasForm({
+                        ...feriasForm,
+                        periodo2_dias: parseInt(e.target.value) || 0,
+                      })
+                    }
+                    className="text-xs mt-1 font-mono"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Período 3 */}
+            <div className="p-3 bg-slate-50/60 rounded-lg border border-slate-200 space-y-2">
+              <span className="text-xs font-bold text-slate-800 uppercase block">
+                3º Período de Férias
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div>
+                  <Label className="text-[11px]">Data Início</Label>
+                  <Input
+                    type="date"
+                    value={paraDataInput(feriasForm.periodo3_inicio)}
+                    onChange={(e) => {
+                      const ini = e.target.value
+                      const fim = feriasForm.periodo3_fim
+                      const diasCalc =
+                        ini && fim ? calcularDiasPeriodo(ini, fim) : feriasForm.periodo3_dias
+                      setFeriasForm({
+                        ...feriasForm,
+                        periodo3_inicio: ini,
+                        periodo3_dias: diasCalc || feriasForm.periodo3_dias,
+                      })
+                    }}
+                    className="text-xs mt-1"
+                  />
+                </div>
+                <div>
+                  <Label className="text-[11px]">Data Fim</Label>
+                  <Input
+                    type="date"
+                    value={paraDataInput(feriasForm.periodo3_fim)}
+                    onChange={(e) => {
+                      const fim = e.target.value
+                      const ini = feriasForm.periodo3_inicio
+                      const diasCalc =
+                        ini && fim ? calcularDiasPeriodo(ini, fim) : feriasForm.periodo3_dias
+                      setFeriasForm({
+                        ...feriasForm,
+                        periodo3_fim: fim,
+                        periodo3_dias: diasCalc || feriasForm.periodo3_dias,
+                      })
+                    }}
+                    className="text-xs mt-1"
+                  />
+                </div>
+                <div>
+                  <Label className="text-[11px]">Quantidade de Dias</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    max="30"
+                    value={feriasForm.periodo3_dias ?? 0}
+                    onChange={(e) =>
+                      setFeriasForm({
+                        ...feriasForm,
+                        periodo3_dias: parseInt(e.target.value) || 0,
+                      })
+                    }
+                    className="text-xs mt-1 font-mono"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Abono Pecuniário (Venda de dias) */}
+            <div className="p-3 bg-purple-50/50 rounded-lg border border-purple-200 space-y-2">
+              <span className="text-xs font-bold text-purple-900 uppercase block">
+                Abono Pecuniário (Venda de Dias de Férias)
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div>
+                  <Label className="text-[11px]">Quantidade de Dias Vendidos</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    max="10"
+                    value={feriasForm.abono_pecuniario_dias ?? 0}
+                    onChange={(e) =>
+                      setFeriasForm({
+                        ...feriasForm,
+                        abono_pecuniario_dias: parseInt(e.target.value) || 0,
+                      })
+                    }
+                    className="text-xs mt-1 font-mono"
+                  />
+                </div>
+                <div>
+                  <Label className="text-[11px]">Data do Abono</Label>
+                  <Input
+                    type="date"
+                    value={paraDataInput(feriasForm.abono_pecuniario_data)}
+                    onChange={(e) =>
+                      setFeriasForm({ ...feriasForm, abono_pecuniario_data: e.target.value })
+                    }
+                    className="text-xs mt-1"
+                  />
+                </div>
+                <div>
+                  <Label className="text-[11px]">Observações do Abono</Label>
+                  <Input
+                    placeholder="Ex: Venda autorizada"
+                    value={feriasForm.abono_pecuniario_obs || ''}
+                    onChange={(e) =>
+                      setFeriasForm({ ...feriasForm, abono_pecuniario_obs: e.target.value })
+                    }
+                    className="text-xs mt-1"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalEditarFeriasAberto(false)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                className="bg-amber-600 hover:bg-amber-700 text-white"
+              >
+                Salvar Períodos de Férias
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL: EDITAR DOCUMENTO DO COLABORADOR COM AUDITORIA */}
+      <Dialog open={modalEditarDocAberto} onOpenChange={setModalEditarDocAberto}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold flex items-center gap-1.5">
+              <Edit3 className="w-4 h-4 text-amber-600" />
+              Editar Documento do Colaborador
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Altere o Tipo de Documento (fonte única), descrição ou substitua o arquivo anexo (com
+              registro de auditoria).
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSalvarEditarDoc} className="space-y-3 py-2">
+            <div>
+              <Label className="text-xs font-medium">Tipo de Documento (Fonte Única) *</Label>
+              <Select value={editDocTipoId} onValueChange={(v) => setEditDocTipoId(v)}>
+                <SelectTrigger className="text-xs mt-1">
+                  <SelectValue placeholder="Selecione o tipo de documento" />
+                </SelectTrigger>
+                <SelectContent>
+                  {tiposDocsCadastrados
+                    .filter((t) => t.ativo || t.id === editDocTipoId)
+                    .map((td) => (
+                      <SelectItem key={td.id} value={td.id}>
+                        {td.nome} {!td.ativo ? '(Inativo)' : ''}
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div>
+              <Label className="text-xs font-medium">Descrição</Label>
+              <Input
+                placeholder="Ex: Contrato de trabalho assinado"
+                value={editDocDescricao}
+                onChange={(e) => setEditDocDescricao(e.target.value)}
+                className="text-xs mt-1"
+              />
+            </div>
+
+            <div className="p-3 bg-amber-50/50 rounded-lg border border-amber-200 space-y-1.5">
+              <Label className="text-xs font-medium text-amber-900 block">
+                Substituir Arquivo Atual (Opcional)
+              </Label>
+              {documentoEmEdicao && (
+                <span className="text-[10px] text-slate-500 font-mono block truncate">
+                  Arquivo atual: {documentoEmEdicao.arquivo}
+                </span>
+              )}
+              <Input
+                type="file"
+                onChange={(e) => setEditDocArquivoNovo(e.target.files?.[0] || null)}
+                className="text-xs bg-white"
+              />
+              <span className="text-[10px] text-slate-500 block">
+                Se enviado, a substituição será registrada na trilha de auditoria do RH (quem,
+                quando e arquivo anterior).
+              </span>
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalEditarDocAberto(false)}
+                disabled={salvandoDocEdicao}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={salvandoDocEdicao}
+                className="bg-amber-600 hover:bg-amber-700 text-white"
+              >
+                {salvandoDocEdicao ? 'Salvando...' : 'Salvar Alterações'}
               </Button>
             </DialogFooter>
           </form>

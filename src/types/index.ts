@@ -443,6 +443,21 @@ export interface FeriasPeriodo {
   limite_concessao: string
   situacao: SituacaoFeriasPeriodo
   dias_direito?: number
+  periodo1_inicio?: string
+  periodo1_fim?: string
+  periodo1_dias?: number
+  periodo2_inicio?: string
+  periodo2_fim?: string
+  periodo2_dias?: number
+  periodo3_inicio?: string
+  periodo3_fim?: string
+  periodo3_dias?: number
+  abono_pecuniario_dias?: number
+  abono_pecuniario_data?: string
+  abono_pecuniario_obs?: string
+  saldo_restante?: number
+  necessita_revisao_manual?: boolean
+  historico_migracao?: string
   expand?: {
     colaborador_id?: Colaborador
   }
@@ -486,8 +501,11 @@ export interface DocumentoColaborador {
     | 'Atestado'
     | 'Termo'
     | 'Outro'
+    | string
+  tipo_documento_id?: string
   expand?: {
     colaborador_id?: Colaborador
+    tipo_documento_id?: TipoDocumentoRH
   }
   created?: string
   updated?: string
@@ -522,7 +540,8 @@ export type CategoriaModeloDocumento =
 export interface ModeloDocumentoRH {
   id: string
   nome: string
-  categoria: CategoriaModeloDocumento | string
+  categoria?: CategoriaModeloDocumento | string
+  tipo_documento_id?: string
   descricao?: string
   conteudo_modelo?: string
   arquivo?: string
@@ -537,6 +556,7 @@ export interface ModeloDocumentoRH {
       name?: string
       email?: string
     }
+    tipo_documento_id?: TipoDocumentoRH
   }
 }
 
