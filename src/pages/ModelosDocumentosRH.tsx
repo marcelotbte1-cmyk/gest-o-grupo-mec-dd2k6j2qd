@@ -61,6 +61,7 @@ import {
   listTiposDocumentos,
   listColaboradores,
 } from '@/services/rh'
+import { extrairTextoDeDocx } from '@/lib/docxExtractor'
 import { Colaborador, Loja, Empresa } from '@/types'
 
 export function ModelosDocumentosRH() {
@@ -104,6 +105,12 @@ export function ModelosDocumentosRH() {
   const [colaboradorSelecionadoId, setColaboradorSelecionadoId] = useState<string>('')
   const [textoGerado, setTextoGerado] = useState<string>('')
   const [camposFaltantes, setCamposFaltantes] = useState<string[]>([])
+  const [extraindoArquivo, setExtraindoArquivo] = useState(false)
+  const [formatoNaoExtraivel, setFormatoNaoExtraivel] = useState<{
+    extensao: string
+    urlDownload: string
+    nomeArquivo: string
+  } | null>(null)
   const impressaoRef = useRef<HTMLDivElement>(null)
 
   // Exclusão
@@ -225,8 +232,8 @@ export function ModelosDocumentosRH() {
       const nomeDerivado =
         formData.nome?.trim() ||
         (arquivoUpload
-          ? `${tipoSel?.nome || 'Modelo'} - ${arquivoUpload.name}`
-          : `Modelo - ${tipoSel?.nome || 'RH'}`)
+          ? `${tipoSel?.nome || 'Modelo'} — ${arquivoUpload.name}`
+          : `Modelo — ${tipoSel?.nome || 'RH'}`)
 
       const payload = {
         ...formData,
@@ -237,17 +244,29 @@ export function ModelosDocumentosRH() {
 
       if (modeloEmEdicaoId) {
         await updateModeloDocumento(modeloEmEdicaoId, payload)
-        toast({ title: 'Modelo atualizado com sucesso!' })
+        toast({
+          title: 'Modelo atualizado com sucesso!',
+          description: `O modelo "${nomeDerivado}" foi atualizado.`,
+        })
       } else {
         await createModeloDocumento({ ...payload, usuario_id: user?.id }, arquivoUpload)
-        toast({ title: 'Modelo criado com sucesso!' })
+        toast({
+          title: 'Modelo criado com sucesso!',
+          description: `O modelo "${nomeDerivado}" foi salvo na biblioteca oficial.`,
+        })
       }
       setModalModeloAberto(false)
-      carregarTudo()
+      setArquivoUpload(null)
+      await carregarTudo()
     } catch (err: any) {
+      console.error('Erro ao salvar modelo de documento:', err)
+      const msgErro =
+        err?.data?.message ||
+        err?.message ||
+        'Não foi possível salvar o modelo de documento. Verifique os dados ou o anexo.'
       toast({
         title: 'Erro ao salvar modelo',
-        description: err?.message,
+        description: msgErro,
         variant: 'destructive',
       })
     } finally {
@@ -308,14 +327,68 @@ export function ModelosDocumentosRH() {
     setModeloSelecionado(m)
     const primeiroColab = colaboradores[0]?.id || ''
     setColaboradorSelecionadoId(primeiroColab)
+    setFormatoNaoExtraivel(null)
     atualizarPrevisualizacao(m, primeiroColab)
     setModalGeracaoAberto(true)
   }
 
-  const atualizarPrevisualizacao = (m: ModeloDocumentoRH, colabId: string) => {
+  const atualizarPrevisualizacao = async (m: ModeloDocumentoRH, colabId: string) => {
     const colab = colaboradores.find((c) => c.id === colabId)
-    if (!colab || !m.conteudo_modelo) {
-      setTextoGerado(m.conteudo_modelo || 'Nenhum conteúdo em texto cadastrado para este modelo.')
+    setFormatoNaoExtraivel(null)
+
+    // 1. Prioridade: se houver arquivo anexado, verificar se é docx para extrair texto
+    let textoBase = m.conteudo_modelo || ''
+    if (m.arquivo) {
+      const nomeLower = m.arquivo.toLowerCase()
+      const isDocx = nomeLower.endsWith('.docx')
+      const isPdf = nomeLower.endsWith('.pdf')
+      const isImagem =
+        nomeLower.endsWith('.png') ||
+        nomeLower.endsWith('.jpg') ||
+        nomeLower.endsWith('.jpeg') ||
+        nomeLower.endsWith('.webp')
+
+      if (isDocx) {
+        setExtraindoArquivo(true)
+        try {
+          const fileUrl = pb.files.getURL(m, m.arquivo)
+          const resp = await fetch(fileUrl)
+          if (resp.ok) {
+            const arrayBuf = await resp.arrayBuffer()
+            const textoExtraido = extrairTextoDeDocx(arrayBuf)
+            if (textoExtraido && textoExtraido.trim()) {
+              textoBase = textoExtraido
+            }
+          }
+        } catch (docErr) {
+          console.warn('Não foi possível extrair texto do .docx anexado:', docErr)
+        } finally {
+          setExtraindoArquivo(false)
+        }
+      } else if (!m.conteudo_modelo && (isPdf || isImagem)) {
+        // Formato não extraível e sem texto cadastrado
+        setFormatoNaoExtraivel({
+          extensao: isPdf ? 'PDF' : 'Imagem',
+          urlDownload: pb.files.getURL(m, m.arquivo),
+          nomeArquivo: m.arquivo,
+        })
+        setTextoGerado('')
+        setCamposFaltantes([])
+        return
+      }
+    }
+
+    if (!colab || !textoBase) {
+      if (m.arquivo && !textoBase) {
+        setFormatoNaoExtraivel({
+          extensao: 'arquivo binário',
+          urlDownload: pb.files.getURL(m, m.arquivo),
+          nomeArquivo: m.arquivo,
+        })
+        setTextoGerado('')
+      } else {
+        setTextoGerado(textoBase || 'Nenhum conteúdo em texto cadastrado para este modelo.')
+      }
       setCamposFaltantes([])
       return
     }
@@ -327,7 +400,7 @@ export function ModelosDocumentosRH() {
     )
 
     // Verifica campos obrigatórios exigidos pelo template que estão vazios no cadastro
-    const faltantes = verificarCamposObrigatoriosModelo(m.conteudo_modelo, {
+    const faltantes = verificarCamposObrigatoriosModelo(textoBase, {
       colaborador: colab,
       lojaAtuante: lojaAtu,
       lojaRegistro: lojaReg,
@@ -335,7 +408,7 @@ export function ModelosDocumentosRH() {
     })
     setCamposFaltantes(faltantes)
 
-    const textoFormatado = preencherPlaceholdersModelo(m.conteudo_modelo, {
+    const textoFormatado = preencherPlaceholdersModelo(textoBase, {
       colaborador: colab,
       lojaAtuante: lojaAtu,
       lojaRegistro: lojaReg,
@@ -885,15 +958,49 @@ export function ModelosDocumentosRH() {
               <Label className="text-xs font-medium text-slate-700 flex items-center justify-between">
                 <span>Visualização Pronta para Conferência e Impressão</span>
                 <span className="text-[10px] text-emerald-700 font-semibold">
-                  Dados reais preenchidos
+                  {extraindoArquivo ? 'Extraindo do anexo...' : 'Dados reais preenchidos'}
                 </span>
               </Label>
-              <div
-                ref={impressaoRef}
-                className="mt-1 p-4 bg-slate-50 border border-slate-200 rounded text-xs font-serif whitespace-pre-wrap max-h-80 overflow-y-auto text-slate-900 leading-relaxed shadow-inner"
-              >
-                {textoGerado || 'Nenhum texto gerado para este modelo.'}
-              </div>
+
+              {extraindoArquivo && (
+                <div className="mt-2 p-6 text-center text-xs text-amber-700 bg-amber-50/70 border border-amber-200 rounded">
+                  Carregando arquivo DOCX do modelo e aplicando placeholders do colaborador...
+                </div>
+              )}
+
+              {!extraindoArquivo && formatoNaoExtraivel && (
+                <div className="mt-2 p-5 bg-slate-50 border border-slate-200 rounded text-center space-y-3">
+                  <div className="text-xs text-slate-700 font-medium">
+                    A visualização e preenchimento automático não estão disponíveis diretamente no
+                    navegador para modelos no formato{' '}
+                    <strong>{formatoNaoExtraivel.extensao}</strong> (
+                    {formatoNaoExtraivel.nomeArquivo}).
+                  </div>
+                  <p className="text-[11px] text-slate-500 max-w-md mx-auto">
+                    Baixe o arquivo original do modelo abaixo para preencher no seu leitor/editor ou
+                    utilize modelos em formato DOCX ou texto configurado.
+                  </p>
+                  <div>
+                    <a
+                      href={formatoNaoExtraivel.urlDownload}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded text-xs font-medium shadow-sm transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5" /> Baixar Arquivo Original do Modelo
+                    </a>
+                  </div>
+                </div>
+              )}
+
+              {!extraindoArquivo && !formatoNaoExtraivel && (
+                <div
+                  ref={impressaoRef}
+                  className="mt-1 p-4 bg-slate-50 border border-slate-200 rounded text-xs font-serif whitespace-pre-wrap max-h-80 overflow-y-auto text-slate-900 leading-relaxed shadow-inner"
+                >
+                  {textoGerado || 'Nenhum texto gerado para este modelo.'}
+                </div>
+              )}
             </div>
 
             <DialogFooter className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-2">

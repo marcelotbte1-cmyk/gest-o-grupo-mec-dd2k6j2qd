@@ -53,7 +53,7 @@ export async function getParametrosRh(): Promise<Record<string, string>> {
 // ==========================================
 
 export async function registrarAuditoriaRH(
-  acao: 'CRIAR' | 'EDITAR' | 'EXCLUIR' | 'INATIVAR',
+  acao: 'CRIAR' | 'EDITAR' | 'EXCLUIR' | 'INATIVAR' | 'REATIVAR_CORRECAO' | 'RECONTRATACAO',
   entidade: string,
   registroId: string,
   detalhes: Record<string, any>,

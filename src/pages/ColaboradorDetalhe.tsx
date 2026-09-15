@@ -965,26 +965,29 @@ export const ColaboradorDetalhe: React.FC = () => {
     }
 
     try {
+      // Sanitização completa do payload: strings vazias em vez de undefined para limpar campos no PocketBase
+      const p1Ini = feriasForm.periodo1_inicio ? paraDataInput(feriasForm.periodo1_inicio) : ''
+      const p1Fim = feriasForm.periodo1_fim ? paraDataInput(feriasForm.periodo1_fim) : ''
+      const p2Ini = feriasForm.periodo2_inicio ? paraDataInput(feriasForm.periodo2_inicio) : ''
+      const p2Fim = feriasForm.periodo2_fim ? paraDataInput(feriasForm.periodo2_fim) : ''
+      const p3Ini = feriasForm.periodo3_inicio ? paraDataInput(feriasForm.periodo3_inicio) : ''
+      const p3Fim = feriasForm.periodo3_fim ? paraDataInput(feriasForm.periodo3_fim) : ''
+      const abonoData = feriasForm.abono_pecuniario_data
+        ? paraDataInput(feriasForm.abono_pecuniario_data)
+        : ''
+
       const payload: Partial<FeriasPeriodo> = {
-        periodo1_inicio: feriasForm.periodo1_inicio
-          ? paraDataInput(feriasForm.periodo1_inicio)
-          : undefined,
-        periodo1_fim: feriasForm.periodo1_fim ? paraDataInput(feriasForm.periodo1_fim) : undefined,
+        periodo1_inicio: p1Ini,
+        periodo1_fim: p1Fim,
         periodo1_dias: p1Dias,
-        periodo2_inicio: feriasForm.periodo2_inicio
-          ? paraDataInput(feriasForm.periodo2_inicio)
-          : undefined,
-        periodo2_fim: feriasForm.periodo2_fim ? paraDataInput(feriasForm.periodo2_fim) : undefined,
+        periodo2_inicio: p2Ini,
+        periodo2_fim: p2Fim,
         periodo2_dias: p2Dias,
-        periodo3_inicio: feriasForm.periodo3_inicio
-          ? paraDataInput(feriasForm.periodo3_inicio)
-          : undefined,
-        periodo3_fim: feriasForm.periodo3_fim ? paraDataInput(feriasForm.periodo3_fim) : undefined,
+        periodo3_inicio: p3Ini,
+        periodo3_fim: p3Fim,
         periodo3_dias: p3Dias,
         abono_pecuniario_dias: abonoDias,
-        abono_pecuniario_data: feriasForm.abono_pecuniario_data
-          ? paraDataInput(feriasForm.abono_pecuniario_data)
-          : undefined,
+        abono_pecuniario_data: abonoData,
         abono_pecuniario_obs: feriasForm.abono_pecuniario_obs || '',
         saldo_restante: saldo,
       }
@@ -993,8 +996,9 @@ export const ColaboradorDetalhe: React.FC = () => {
       toast({ title: 'Controle de férias atualizado com sucesso!' })
       setModalEditarFeriasAberto(false)
       setPeriodoFeriasEmEdicao(null)
-      if (id) {
-        const updated = await listFeriasPeriodosByColaborador(id)
+      const targetColabId = id || periodoFeriasEmEdicao.colaborador_id
+      if (targetColabId) {
+        const updated = await listFeriasPeriodosByColaborador(targetColabId)
         setFeriasPeriodos(updated)
       }
     } catch (err: any) {
@@ -2184,77 +2188,75 @@ export const ColaboradorDetalhe: React.FC = () => {
                             Detalhamento dos Períodos Gozados / Agendados:
                           </span>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                            <div
-                              className={`p-3 rounded border text-xs ${
-                                p.periodo1_inicio
-                                  ? 'bg-emerald-50/50 border-emerald-200 text-emerald-950'
-                                  : 'bg-slate-50 border-dashed border-slate-200 text-slate-400'
-                              }`}
-                            >
-                              <span className="font-bold block text-[11px]">1º Período:</span>
-                              {p.periodo1_inicio ? (
-                                <p className="mt-1 font-mono">
-                                  {formatarData(p.periodo1_inicio)} a {formatarData(p.periodo1_fim)}{' '}
-                                  —{' '}
-                                  <strong className="text-emerald-800">
-                                    {p.periodo1_dias || 0} dias
-                                  </strong>
-                                </p>
-                              ) : (
-                                <span className="italic text-[11px]">Não agendado / vazio</span>
-                              )}
-                            </div>
+                          {(() => {
+                            const periodosPreenchidos: Array<{
+                              numero: number
+                              inicio: string
+                              fim: string
+                              dias: number
+                            }> = []
 
-                            <div
-                              className={`p-3 rounded border text-xs ${
-                                p.periodo2_inicio
-                                  ? 'bg-emerald-50/50 border-emerald-200 text-emerald-950'
-                                  : 'bg-slate-50 border-dashed border-slate-200 text-slate-400'
-                              }`}
-                            >
-                              <span className="font-bold block text-[11px]">2º Período:</span>
-                              {p.periodo2_inicio ? (
-                                <p className="mt-1 font-mono">
-                                  {formatarData(p.periodo2_inicio)} a {formatarData(p.periodo2_fim)}{' '}
-                                  —{' '}
-                                  <strong className="text-emerald-800">
-                                    {p.periodo2_dias || 0} dias
-                                  </strong>
-                                </p>
-                              ) : (
-                                <span className="italic text-[11px]">Não agendado / vazio</span>
-                              )}
-                            </div>
+                            if (p.periodo1_inicio || (p.periodo1_dias && p.periodo1_dias > 0)) {
+                              periodosPreenchidos.push({
+                                numero: 1,
+                                inicio: paraDataInput(p.periodo1_inicio),
+                                fim: paraDataInput(p.periodo1_fim),
+                                dias: p.periodo1_dias || 0,
+                              })
+                            }
+                            if (p.periodo2_inicio || (p.periodo2_dias && p.periodo2_dias > 0)) {
+                              periodosPreenchidos.push({
+                                numero: 2,
+                                inicio: paraDataInput(p.periodo2_inicio),
+                                fim: paraDataInput(p.periodo2_fim),
+                                dias: p.periodo2_dias || 0,
+                              })
+                            }
+                            if (p.periodo3_inicio || (p.periodo3_dias && p.periodo3_dias > 0)) {
+                              periodosPreenchidos.push({
+                                numero: 3,
+                                inicio: paraDataInput(p.periodo3_inicio),
+                                fim: paraDataInput(p.periodo3_fim),
+                                dias: p.periodo3_dias || 0,
+                              })
+                            }
 
-                            <div
-                              className={`p-3 rounded border text-xs ${
-                                p.periodo3_inicio
-                                  ? 'bg-emerald-50/50 border-emerald-200 text-emerald-950'
-                                  : 'bg-slate-50 border-dashed border-slate-200 text-slate-400'
-                              }`}
-                            >
-                              <span className="font-bold block text-[11px]">3º Período:</span>
-                              {p.periodo3_inicio ? (
-                                <p className="mt-1 font-mono">
-                                  {formatarData(p.periodo3_inicio)} a {formatarData(p.periodo3_fim)}{' '}
-                                  —{' '}
-                                  <strong className="text-emerald-800">
-                                    {p.periodo3_dias || 0} dias
-                                  </strong>
-                                </p>
-                              ) : (
-                                <span className="italic text-[11px]">Não agendado / vazio</span>
-                              )}
-                            </div>
-                          </div>
+                            if (periodosPreenchidos.length === 0 && abono === 0) {
+                              return (
+                                <div className="p-3 bg-slate-50 border border-dashed border-slate-200 rounded text-xs text-slate-400 italic">
+                                  Nenhum período de gozo ou abono agendado para este período
+                                  aquisitivo. Clique em &quot;Editar Períodos &amp; Abono&quot; para
+                                  planejar.
+                                </div>
+                              )
+                            }
+
+                            return (
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                {periodosPreenchidos.map((per) => (
+                                  <div
+                                    key={per.numero}
+                                    className="p-3 rounded border text-xs bg-emerald-50/60 border-emerald-300 text-emerald-950 shadow-sm"
+                                  >
+                                    <span className="font-bold block text-[11px] text-emerald-900">
+                                      Período {per.numero}
+                                    </span>
+                                    <p className="mt-1 font-mono text-emerald-950">
+                                      {formatarDataBR(per.inicio)} a {formatarDataBR(per.fim)} —{' '}
+                                      <strong className="text-emerald-800">{per.dias} dias</strong>
+                                    </p>
+                                  </div>
+                                ))}
+                              </div>
+                            )
+                          })()}
 
                           {abono > 0 && (
                             <div className="p-2.5 bg-purple-50 border border-purple-200 rounded text-purple-900 text-xs">
                               <strong>Abono Pecuniário (Venda de Férias):</strong> {abono} dias
                               {p.abono_pecuniario_data && (
                                 <span className="ml-1 font-mono">
-                                  em {formatarData(p.abono_pecuniario_data)}
+                                  em {formatarDataBR(p.abono_pecuniario_data)}
                                 </span>
                               )}
                               {p.abono_pecuniario_obs && (

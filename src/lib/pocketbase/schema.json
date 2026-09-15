@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-15T04:21:41.151Z",
+  "generatedAt": "2026-09-15T04:35:46.807Z",
   "collections": [
     {
       "name": "users",
@@ -3036,20 +3036,6 @@
           "system": false
         },
         {
-          "name": "categoria",
-          "type": "select",
-          "required": false,
-          "system": false,
-          "selectValues": [
-            "Modelos de Contratos de Trabalho",
-            "Termos Aditivos",
-            "Modelos de Advertências",
-            "Modelos de Suspensões",
-            "Regras e Regulamentos do Grupo MeC",
-            "Outros Documentos de RH"
-          ]
-        },
-        {
           "name": "descricao",
           "type": "text",
           "required": false,
@@ -3106,6 +3092,12 @@
           "required": false,
           "system": false,
           "collectionRef": "rh_tipos_documentos"
+        },
+        {
+          "name": "categoria",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
