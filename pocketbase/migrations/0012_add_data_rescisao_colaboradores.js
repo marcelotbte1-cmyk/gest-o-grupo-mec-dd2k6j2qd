@@ -51,11 +51,5 @@ migrate(
       console.warn('Aviso ao sincronizar data_rescisao retroativa em colaboradores:', err)
     }
   },
-  (app) => {
-    try {
-      const colabCollection = app.findCollectionByNameOrId('colaboradores')
-      colabCollection.fields.removeByName('data_rescisao')
-      app.save(colabCollection)
-    } catch (_) {}
-  },
+  (app) => {},
 )

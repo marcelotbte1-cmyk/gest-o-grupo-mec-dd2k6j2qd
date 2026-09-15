@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-15T04:06:37.838Z",
+  "generatedAt": "2026-09-15T04:21:41.151Z",
   "collections": [
     {
       "name": "users",
@@ -2126,6 +2126,12 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "data_rescisao",
+          "type": "date",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -2362,6 +2368,96 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "periodo1_inicio",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "periodo1_fim",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "periodo1_dias",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "periodo2_inicio",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "periodo2_fim",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "periodo2_dias",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "periodo3_inicio",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "periodo3_fim",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "periodo3_dias",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "abono_pecuniario_dias",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "abono_pecuniario_data",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "abono_pecuniario_obs",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "saldo_restante",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "necessita_revisao_manual",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "historico_migracao",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -2526,6 +2622,13 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "tipo_documento_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "rh_tipos_documentos"
         }
       ],
       "indexes": ["CREATE INDEX idx_docs_colab ON documentos_colaborador (colaborador_id)"]
@@ -2996,6 +3099,13 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "tipo_documento_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "rh_tipos_documentos"
         }
       ],
       "indexes": [

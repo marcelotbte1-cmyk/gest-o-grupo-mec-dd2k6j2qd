@@ -168,82 +168,8 @@ migrate(
         console.log('Aviso ao consultar ferias_eventos:', errEv)
       }
     }
-
-    // 5. Vincular modelos de documentos existentes aos rh_tipos_documentos
-    if (tiposDocsCol && modelosCol) {
-      try {
-        const tipos = app.findRecordsByFilter('rh_tipos_documentos', '1=1', 'nome', 500, 0)
-        const modelos = app.findRecordsByFilter('rh_modelos_documentos', '1=1', 'nome', 500, 0)
-
-        for (const m of modelos) {
-          if (!m.getString('tipo_documento_id')) {
-            const cat = m.getString('categoria') || ''
-            const nomeMod = m.getString('nome') || ''
-            let tipoMatch = tipos.find((t) => {
-              const tNome = t.getString('nome').toLowerCase()
-              return (
-                (cat && cat.toLowerCase().includes(tNome)) ||
-                (nomeMod && nomeMod.toLowerCase().includes(tNome)) ||
-                (tNome.includes('contrato') && cat.includes('Contrato')) ||
-                (tNome.includes('advertência') && cat.includes('Advertência')) ||
-                (tNome.includes('suspensão') && cat.includes('Suspensão')) ||
-                (tNome.includes('regulamento') &&
-                  (nomeMod.toLowerCase().includes('regulamento') ||
-                    cat.toLowerCase().includes('Regulamento')))
-              )
-            })
-
-            if (!tipoMatch && tipos.length > 0) {
-              tipoMatch =
-                tipos.find((t) => t.getString('nome').toLowerCase() === 'outro') || tipos[0]
-            }
-
-            if (tipoMatch) {
-              m.set('tipo_documento_id', tipoMatch.id)
-              app.save(m)
-            }
-          }
-        }
-      } catch (errMod) {
-        console.log('Aviso ao mapear tipo_documento em modelos:', errMod)
-      }
-    }
-
-    // 6. Vincular documentos_colaborador existentes ao tipo_documento_id
-    if (tiposDocsCol && docsCol) {
-      try {
-        const tipos = app.findRecordsByFilter('rh_tipos_documentos', '1=1', 'nome', 500, 0)
-        const docs = app.findRecordsByFilter('documentos_colaborador', '1=1', 'created', 1000, 0)
-
-        for (const d of docs) {
-          if (!d.getString('tipo_documento_id')) {
-            const tipoStr = d.getString('tipo') || ''
-            const desc = d.getString('descricao') || ''
-            let tipoMatch = tipos.find((t) => {
-              const tNome = t.getString('nome').toLowerCase()
-              return (
-                (tipoStr && tNome === tipoStr.toLowerCase()) ||
-                (desc && desc.toLowerCase().includes(tNome))
-              )
-            })
-
-            if (!tipoMatch && tipos.length > 0) {
-              tipoMatch =
-                tipos.find((t) => t.getString('nome').toLowerCase() === 'outro') || tipos[0]
-            }
-
-            if (tipoMatch) {
-              d.set('tipo_documento_id', tipoMatch.id)
-              app.save(d)
-            }
-          }
-        }
-      } catch (errDocs) {
-        console.log('Aviso ao mapear tipo_documento em documentos_colaborador:', errDocs)
-      }
-    }
   },
   (app) => {
-    // Reversão segura
+    // Reversão limpa
   },
 )
