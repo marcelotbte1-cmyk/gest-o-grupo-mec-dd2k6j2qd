@@ -1442,9 +1442,10 @@ export async function createModeloDocumento(
   file?: File | null,
 ): Promise<ModeloDocumentoRH> {
   let res: ModeloDocumentoRH
+  const nomeGarantido = (data.nome && data.nome.trim()) || 'Modelo de Documento RH'
   if (file) {
     const formData = new FormData()
-    formData.append('nome', data.nome || '')
+    formData.append('nome', nomeGarantido)
     if (data.categoria) formData.append('categoria', data.categoria)
     if (data.tipo_documento_id) formData.append('tipo_documento_id', data.tipo_documento_id)
     if (data.descricao) formData.append('descricao', data.descricao)
@@ -1456,7 +1457,7 @@ export async function createModeloDocumento(
     res = await pb.collection('rh_modelos_documentos').create<ModeloDocumentoRH>(formData)
   } else {
     res = await pb.collection('rh_modelos_documentos').create<ModeloDocumentoRH>({
-      nome: data.nome,
+      nome: nomeGarantido,
       categoria: data.categoria || '',
       tipo_documento_id: data.tipo_documento_id,
       descricao: data.descricao,
@@ -1530,15 +1531,32 @@ export function verificarCamposObrigatoriosModelo(
   }
 
   checar('{{colaborador.nome}}', colaborador.nome_completo, 'Nome do Colaborador')
+  checar('{{colaborador.nacionalidade}}', colaborador.nacionalidade, 'Nacionalidade do Colaborador')
+  checar('{{colaborador.estado_civil}}', colaborador.estado_civil, 'Estado Civil do Colaborador')
+  checar(
+    '{{colaborador.profissao}}',
+    colaborador.profissao || colaborador.expand?.cargo_id?.nome,
+    'Profissão do Colaborador',
+  )
   checar('{{colaborador.cpf}}', colaborador.cpf, 'CPF')
-  checar('{{colaborador.rg}}', colaborador.rg, 'RG')
-  checar('{{colaborador.endereco}}', colaborador.endereco, 'Endereço')
+  checar('{{colaborador.rg}}', colaborador.rg, 'RG / Cédula de Identidade')
+  checar('{{colaborador.ctps}}', colaborador.ctps || colaborador.ctps_numero, 'CTPS')
+  checar('{{colaborador.ctps_numero}}', colaborador.ctps_numero || colaborador.ctps, 'CTPS Nº')
+  checar('{{colaborador.ctps_serie}}', colaborador.ctps_serie, 'CTPS Série')
+  checar('{{colaborador.endereco}}', colaborador.endereco, 'Endereço (Logradouro)')
+  checar('{{colaborador.endereco_numero}}', colaborador.endereco_numero, 'Número do Endereço')
   checar('{{colaborador.bairro}}', colaborador.bairro, 'Bairro')
-  checar('{{colaborador.cidade}}', colaborador.cidade, 'Cidade do colaborador')
+  checar('{{colaborador.cidade}}', colaborador.cidade, 'Cidade / Município do Colaborador')
   checar('{{colaborador.cep}}', colaborador.cep, 'CEP')
   checar('{{colaborador.cargo}}', colaborador.expand?.cargo_id?.nome, 'Cargo')
   checar('{{colaborador.data_admissao}}', colaborador.data_admissao, 'Data de Admissão')
   checar('{{colaborador.data_nascimento}}', colaborador.data_nascimento, 'Data de Nascimento')
+  checar(
+    '{{empresa.razao_social}}',
+    empresa?.razao_social || empresa?.nome_fantasia,
+    'Razão Social da Empregadora',
+  )
+  checar('{{empresa.nome}}', empresa?.nome_fantasia || empresa?.razao_social, 'Nome da Empresa')
   checar('{{loja.nome}}', lojaAtuante?.nome || lojaRegistro?.nome, 'Nome da Loja')
   checar('{{loja.atuante}}', lojaAtuante?.codigo || lojaAtuante?.nome, 'Loja Atuante')
   checar('{{loja.registro}}', lojaRegistro?.codigo || lojaRegistro?.nome, 'Loja Registro')
@@ -1570,26 +1588,41 @@ export function preencherPlaceholdersModelo(
     return d
   }
 
+  const profissaoColab = colaborador.profissao || colaborador.expand?.cargo_id?.nome || '-'
+
+  const ctpsNum = colaborador.ctps_numero || colaborador.ctps || '-'
+  const ctpsSer = colaborador.ctps_serie || '-'
+
   const mapa: Record<string, string> = {
     '{{colaborador.nome}}': colaborador.nome_completo || '-',
+    '{{colaborador.nacionalidade}}': colaborador.nacionalidade || 'Brasileira',
+    '{{colaborador.estado_civil}}': colaborador.estado_civil || '-',
+    '{{colaborador.profissao}}': profissaoColab,
     '{{colaborador.cpf}}': colaborador.cpf || '-',
     '{{colaborador.rg}}': colaborador.rg || '-',
+    '{{colaborador.ctps}}': ctpsNum,
+    '{{colaborador.ctps_numero}}': ctpsNum,
+    '{{colaborador.ctps_serie}}': ctpsSer,
     '{{colaborador.nascimento}}': formatarData(colaborador.data_nascimento),
     '{{colaborador.data_nascimento}}': formatarData(colaborador.data_nascimento),
     '{{colaborador.endereco}}': colaborador.endereco || '-',
+    '{{colaborador.endereco_numero}}': colaborador.endereco_numero || 'S/N',
+    '{{colaborador.complemento}}': colaborador.complemento || '',
     '{{colaborador.bairro}}': colaborador.bairro || '-',
     '{{colaborador.cidade}}': colaborador.cidade || '-',
     '{{colaborador.cep}}': colaborador.cep || '-',
-    '{{colaborador.ctps}}': colaborador.ctps || '-',
     '{{colaborador.pis}}': colaborador.pis || '-',
     '{{colaborador.cargo}}': colaborador.expand?.cargo_id?.nome || '-',
     '{{colaborador.data_admissao}}': formatarData(colaborador.data_admissao),
     '{{colaborador.data_rescisao}}': formatarData(colaborador.data_rescisao),
+    '{{empresa.razao_social}}': empresa?.razao_social || empresa?.nome_fantasia || '-',
+    '{{empresa.nome_fantasia}}': empresa?.nome_fantasia || empresa?.razao_social || '-',
+    '{{empresa.nome}}': empresa?.nome_fantasia || empresa?.razao_social || '-',
+    '{{empresa.cnpj}}': empresa?.cnpj || '-',
     '{{loja.nome}}': lojaAtuante?.nome || lojaRegistro?.nome || '-',
     '{{loja.atuante}}': lojaAtuante ? `${lojaAtuante.codigo} - ${lojaAtuante.nome}` : '-',
     '{{loja.registro}}': lojaRegistro ? `${lojaRegistro.codigo} - ${lojaRegistro.nome}` : '-',
     '{{loja.cidade}}': lojaAtuante?.cidade || lojaRegistro?.cidade || 'Taubaté',
-    '{{empresa.cnpj}}': empresa?.cnpj || lojaRegistro?.empresa_id || '-',
     '{{data_atual}}': new Date().toLocaleDateString('pt-BR'),
   }
 

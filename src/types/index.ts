@@ -349,10 +349,15 @@ export interface Colaborador {
   cpf?: string // TEXTO — sempre preservando formatação e zeros à esquerda
   rg?: string
   ctps?: string
+  ctps_numero?: string
+  ctps_serie?: string
   pis?: string
+  nacionalidade?: string
+  profissao?: string
   celular?: string
   email?: string
   endereco?: string
+  endereco_numero?: string
   complemento?: string
   bairro?: string
   cidade?: string

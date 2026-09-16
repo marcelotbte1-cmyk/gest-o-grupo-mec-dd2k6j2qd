@@ -328,14 +328,20 @@ export const ColaboradorDetalhe: React.FC = () => {
           cpf: editColabData.cpf,
           rg: editColabData.rg,
           ctps: editColabData.ctps,
+          ctps_numero: editColabData.ctps_numero,
+          ctps_serie: editColabData.ctps_serie,
+          nacionalidade: editColabData.nacionalidade,
+          profissao: editColabData.profissao,
           pis: editColabData.pis,
           celular: editColabData.celular,
           email: editColabData.email,
           endereco: editColabData.endereco,
+          endereco_numero: editColabData.endereco_numero,
           complemento: editColabData.complemento,
           bairro: editColabData.bairro,
           cidade: editColabData.cidade,
           cep: editColabData.cep,
+          estado_civil: editColabData.estado_civil,
           contato_emergencia: editColabData.contato_emergencia,
           data_admissao: editColabData.data_admissao
             ? paraDataInput(editColabData.data_admissao)
@@ -363,7 +369,31 @@ export const ColaboradorDetalhe: React.FC = () => {
     // Cenário: Colaborador continua Ativo ou continua Inativo (apenas salvando alterações cadastrais)
     try {
       const payloadColab: Partial<Colaborador> = {
-        ...editColabData,
+        nome_completo: editColabData.nome_completo,
+        cargo_id: editColabData.cargo_id,
+        loja_atuante_id: editColabData.loja_atuante_id,
+        loja_registro_id: editColabData.loja_registro_id,
+        cpf: editColabData.cpf,
+        rg: editColabData.rg,
+        ctps: editColabData.ctps,
+        ctps_numero: editColabData.ctps_numero,
+        ctps_serie: editColabData.ctps_serie,
+        nacionalidade: editColabData.nacionalidade,
+        profissao: editColabData.profissao,
+        pis: editColabData.pis,
+        celular: editColabData.celular,
+        email: editColabData.email,
+        endereco: editColabData.endereco,
+        endereco_numero: editColabData.endereco_numero,
+        complemento: editColabData.complemento,
+        bairro: editColabData.bairro,
+        cidade: editColabData.cidade,
+        cep: editColabData.cep,
+        estado_civil: editColabData.estado_civil,
+        possui_filhos: editColabData.possui_filhos,
+        qtd_filhos: editColabData.qtd_filhos,
+        contato_emergencia: editColabData.contato_emergencia,
+        nome_mae: editColabData.nome_mae,
         situacao: situacaoFinal,
         // NUNCA zerar data_rescisao por engano: se o banco tem valor e usuário não limpou via reativação, preserva
         data_rescisao:
@@ -414,14 +444,20 @@ export const ColaboradorDetalhe: React.FC = () => {
         cpf: editColabData.cpf,
         rg: editColabData.rg,
         ctps: editColabData.ctps,
+        ctps_numero: editColabData.ctps_numero,
+        ctps_serie: editColabData.ctps_serie,
+        nacionalidade: editColabData.nacionalidade,
+        profissao: editColabData.profissao,
         pis: editColabData.pis,
         celular: editColabData.celular,
         email: editColabData.email,
         endereco: editColabData.endereco,
+        endereco_numero: editColabData.endereco_numero,
         complemento: editColabData.complemento,
         bairro: editColabData.bairro,
         cidade: editColabData.cidade,
         cep: editColabData.cep,
+        estado_civil: editColabData.estado_civil,
         contato_emergencia: editColabData.contato_emergencia,
         data_admissao: editColabData.data_admissao
           ? paraDataInput(editColabData.data_admissao)
@@ -1220,7 +1256,7 @@ export const ColaboradorDetalhe: React.FC = () => {
                   <FileText className="w-4 h-4 text-amber-600" /> Documentação Oficial
                 </CardTitle>
               </CardHeader>
-              <CardContent className="p-4 space-y-2.5 text-xs">
+              <CardContent className="p-4 space-y-2 text-xs">
                 <div>
                   <span className="text-slate-400 block text-[10px]">CPF</span>
                   <span className="font-mono font-medium text-slate-800">
@@ -1239,9 +1275,13 @@ export const ColaboradorDetalhe: React.FC = () => {
                 </div>
                 <div>
                   <span className="text-slate-400 block text-[10px]">
-                    CTPS (Carteira de Trabalho)
+                    CTPS (Carteira de Trabalho / Nº e Série)
                   </span>
-                  <span className="font-mono text-slate-700">{colaborador.ctps || '-'}</span>
+                  <span className="font-mono text-slate-700">
+                    {colaborador.ctps_numero
+                      ? `Nº ${colaborador.ctps_numero} - Série ${colaborador.ctps_serie || '-'}`
+                      : colaborador.ctps || '-'}
+                  </span>
                 </div>
                 <div>
                   <span className="text-slate-400 block text-[10px]">PIS / PASEP</span>
@@ -1257,26 +1297,44 @@ export const ColaboradorDetalhe: React.FC = () => {
                   <User className="w-4 h-4 text-amber-600" /> Dados Pessoais e Familiares
                 </CardTitle>
               </CardHeader>
-              <CardContent className="p-4 space-y-2.5 text-xs">
+              <CardContent className="p-4 space-y-2 text-xs">
                 <div>
                   <span className="text-slate-400 block text-[10px]">Data de Nascimento</span>
                   <span className="font-mono text-slate-700">
                     {formatarData(colaborador.data_nascimento)}
                   </span>
                 </div>
-                <div>
-                  <span className="text-slate-400 block text-[10px]">Estado Civil</span>
-                  <span className="text-slate-800">{colaborador.estado_civil || '-'}</span>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">Nacionalidade</span>
+                    <span className="text-slate-800">
+                      {colaborador.nacionalidade || 'Brasileira'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">Estado Civil</span>
+                    <span className="text-slate-800">{colaborador.estado_civil || '-'}</span>
+                  </div>
                 </div>
                 <div>
-                  <span className="text-slate-400 block text-[10px]">Filhos</span>
+                  <span className="text-slate-400 block text-[10px]">Profissão</span>
                   <span className="text-slate-800">
-                    {colaborador.possui_filhos ? `Sim (${colaborador.qtd_filhos || 1})` : 'Não'}
+                    {colaborador.profissao || colaborador.expand?.cargo_id?.nome || '-'}
                   </span>
                 </div>
-                <div>
-                  <span className="text-slate-400 block text-[10px]">Nome da Mãe</span>
-                  <span className="text-slate-800">{colaborador.nome_mae || '-'}</span>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">Filhos</span>
+                    <span className="text-slate-800">
+                      {colaborador.possui_filhos ? `Sim (${colaborador.qtd_filhos || 1})` : 'Não'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">Nome da Mãe</span>
+                    <span className="text-slate-800 truncate block">
+                      {colaborador.nome_mae || '-'}
+                    </span>
+                  </div>
                 </div>
               </CardContent>
             </Card>
@@ -1308,7 +1366,10 @@ export const ColaboradorDetalhe: React.FC = () => {
               </div>
               <div className="md:col-span-2">
                 <span className="text-slate-400 block text-[10px]">Logradouro / Número</span>
-                <span className="text-slate-800">{colaborador.endereco || '-'}</span>
+                <span className="text-slate-800">
+                  {colaborador.endereco || '-'}
+                  {colaborador.endereco_numero ? `, nº ${colaborador.endereco_numero}` : ''}
+                </span>
               </div>
               <div>
                 <span className="text-slate-400 block text-[10px]">Complemento</span>
@@ -2524,21 +2585,86 @@ export const ColaboradorDetalhe: React.FC = () => {
               </div>
 
               <div>
-                <Label className="text-xs font-medium">CTPS</Label>
+                <Label className="text-xs font-medium">CTPS Nº</Label>
                 <Input
-                  value={editColabData.ctps || ''}
-                  onChange={(e) => setEditColabData({ ...editColabData, ctps: e.target.value })}
+                  value={editColabData.ctps_numero || editColabData.ctps || ''}
+                  onChange={(e) =>
+                    setEditColabData({
+                      ...editColabData,
+                      ctps_numero: e.target.value,
+                      ctps: e.target.value,
+                    })
+                  }
+                  placeholder="Número da CTPS"
                   className="text-xs mt-1 font-mono"
                 />
               </div>
 
               <div>
-                <Label className="text-xs font-medium">PIS</Label>
+                <Label className="text-xs font-medium">CTPS Série</Label>
+                <Input
+                  value={editColabData.ctps_serie || ''}
+                  onChange={(e) =>
+                    setEditColabData({ ...editColabData, ctps_serie: e.target.value })
+                  }
+                  placeholder="Série da CTPS"
+                  className="text-xs mt-1 font-mono"
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">PIS / PASEP</Label>
                 <Input
                   value={editColabData.pis || ''}
                   onChange={(e) => setEditColabData({ ...editColabData, pis: e.target.value })}
                   className="text-xs mt-1 font-mono"
                 />
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">Nacionalidade</Label>
+                <Input
+                  value={editColabData.nacionalidade || ''}
+                  onChange={(e) =>
+                    setEditColabData({ ...editColabData, nacionalidade: e.target.value })
+                  }
+                  placeholder="Ex: Brasileira"
+                  className="text-xs mt-1"
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">Profissão</Label>
+                <Input
+                  value={editColabData.profissao || ''}
+                  onChange={(e) =>
+                    setEditColabData({ ...editColabData, profissao: e.target.value })
+                  }
+                  placeholder="Ex: Vendedor(a)"
+                  className="text-xs mt-1"
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">Estado Civil</Label>
+                <Select
+                  value={editColabData.estado_civil || 'Solteiro(a)'}
+                  onValueChange={(v) =>
+                    setEditColabData({ ...editColabData, estado_civil: v as any })
+                  }
+                >
+                  <SelectTrigger className="text-xs mt-1">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Solteiro(a)">Solteiro(a)</SelectItem>
+                    <SelectItem value="Casado(a)">Casado(a)</SelectItem>
+                    <SelectItem value="Divorciado(a)">Divorciado(a)</SelectItem>
+                    <SelectItem value="Viúvo(a)">Viúvo(a)</SelectItem>
+                    <SelectItem value="União Estável">União Estável</SelectItem>
+                    <SelectItem value="Outro">Outro</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
 
               <div>
@@ -2596,10 +2722,23 @@ export const ColaboradorDetalhe: React.FC = () => {
               </div>
 
               <div className="sm:col-span-2">
-                <Label className="text-xs font-medium">Endereço Completo</Label>
+                <Label className="text-xs font-medium">Endereço (Logradouro)</Label>
                 <Input
                   value={editColabData.endereco || ''}
                   onChange={(e) => setEditColabData({ ...editColabData, endereco: e.target.value })}
+                  placeholder="Rua, Avenida, Praça..."
+                  className="text-xs mt-1"
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">Número</Label>
+                <Input
+                  value={editColabData.endereco_numero || ''}
+                  onChange={(e) =>
+                    setEditColabData({ ...editColabData, endereco_numero: e.target.value })
+                  }
+                  placeholder="Ex: 120, S/N"
                   className="text-xs mt-1"
                 />
               </div>

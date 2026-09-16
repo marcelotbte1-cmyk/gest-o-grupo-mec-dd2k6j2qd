@@ -229,11 +229,19 @@ export function ModelosDocumentosRH() {
     setSalvando(true)
     try {
       const tipoSel = tiposDocumentos.find((t) => t.id === formData.tipo_documento_id)
-      const nomeDerivado =
-        formData.nome?.trim() ||
-        (arquivoUpload
-          ? `${tipoSel?.nome || 'Modelo'} — ${arquivoUpload.name}`
-          : `Modelo — ${tipoSel?.nome || 'RH'}`)
+      const tipoNome = tipoSel?.nome || 'Modelo'
+
+      // Regra de derivação de nome:
+      // "Tipo de Documento — nome do arquivo (sem extensão)"
+      let nomeDerivado = ''
+      if (modeloEmEdicaoId && formData.nome?.trim()) {
+        nomeDerivado = formData.nome.trim()
+      } else if (arquivoUpload) {
+        const nomeSemExt = arquivoUpload.name.replace(/\.[^/.]+$/, '').trim()
+        nomeDerivado = `${tipoNome} — ${nomeSemExt}`
+      } else {
+        nomeDerivado = `Modelo — ${tipoNome}`
+      }
 
       const payload = {
         ...formData,
@@ -260,10 +268,20 @@ export function ModelosDocumentosRH() {
       await carregarTudo()
     } catch (err: any) {
       console.error('Erro ao salvar modelo de documento:', err)
+      // Extrair detalhes de erros de validação retornados pelo PocketBase se houver
+      let detalheErro = ''
+      if (err?.data?.data && typeof err.data.data === 'object') {
+        const camposComErro = Object.entries(err.data.data)
+          .map(([k, v]: [string, any]) => `${k}: ${v?.message || JSON.stringify(v)}`)
+          .join(' | ')
+        if (camposComErro) detalheErro = ` (${camposComErro})`
+      }
+
       const msgErro =
-        err?.data?.message ||
+        (err?.data?.message ? err.data.message + detalheErro : null) ||
         err?.message ||
         'Não foi possível salvar o modelo de documento. Verifique os dados ou o anexo.'
+
       toast({
         title: 'Erro ao salvar modelo',
         description: msgErro,
@@ -336,7 +354,7 @@ export function ModelosDocumentosRH() {
     const colab = colaboradores.find((c) => c.id === colabId)
     setFormatoNaoExtraivel(null)
 
-    // 1. Prioridade: se houver arquivo anexado, verificar se é docx para extrair texto
+    // 1. Prioridade: se houver arquivo anexado, verificar se é docx para extrair texto (XML interno word/document.xml)
     let textoBase = m.conteudo_modelo || ''
     if (m.arquivo) {
       const nomeLower = m.arquivo.toLowerCase()
@@ -357,6 +375,7 @@ export function ModelosDocumentosRH() {
             const arrayBuf = await resp.arrayBuffer()
             const textoExtraido = extrairTextoDeDocx(arrayBuf)
             if (textoExtraido && textoExtraido.trim()) {
+              // Se o docx tiver texto, prioriza o texto do arquivo anexado conforme Requisito 4
               textoBase = textoExtraido
             }
           }
@@ -693,10 +712,16 @@ export function ModelosDocumentosRH() {
               {modeloEmEdicaoId ? 'Editar Modelo de Documento' : 'Novo Modelo de Documento'}
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Vincule o modelo a um Tipo de Documento e utilize os placeholders oficiais:{' '}
+              Vincule o modelo a um Tipo de Documento. O nome será gerado automaticamente a partir
+              do Tipo + nome do arquivo anexado. Placeholders disponíveis:{' '}
               <code className="text-amber-700 font-mono text-[10px]">
-                {'{{colaborador.nome}}'}, {'{{colaborador.cpf}}'}, {'{{colaborador.cargo}}'},{' '}
-                {'{{loja.atuante}}'}, {'{{data_atual}}'}
+                {'{{colaborador.nome}}'}, {'{{colaborador.nacionalidade}}'},{' '}
+                {'{{colaborador.estado_civil}}'}, {'{{colaborador.profissao}}'},{' '}
+                {'{{colaborador.rg}}'}, {'{{colaborador.cpf}}'}, {'{{colaborador.ctps_numero}}'},{' '}
+                {'{{colaborador.ctps_serie}}'}, {'{{colaborador.endereco}}'},{' '}
+                {'{{colaborador.endereco_numero}}'}, {'{{colaborador.bairro}}'},{' '}
+                {'{{colaborador.cidade}}'}, {'{{colaborador.cep}}'}, {'{{empresa.razao_social}}'},{' '}
+                {'{{empresa.cnpj}}'}
               </code>
             </DialogDescription>
           </DialogHeader>
@@ -753,25 +778,22 @@ export function ModelosDocumentosRH() {
               </div>
             </div>
 
-            <div>
-              <Label className="text-xs font-medium">Descrição / Objetivo do Modelo</Label>
-              <Input
-                value={formData.descricao || ''}
-                onChange={(e) => setFormData({ ...formData, descricao: e.target.value })}
-                placeholder="Ex: Utilizado para advertir colaboradores em casos de reincidência..."
-                className="text-xs mt-1"
-              />
-            </div>
+            {/* O campo descrição/objetivo foi removido conforme requisito 2 */}
 
             <div>
-              <Label className="text-xs font-medium">
-                Conteúdo do Modelo (com Placeholders Dinâmicos)
-              </Label>
+              <div className="flex items-center justify-between">
+                <Label className="text-xs font-medium">
+                  Conteúdo do Modelo (com Placeholders Dinâmicos)
+                </Label>
+                <span className="text-[10px] text-slate-400">
+                  Preenchimento automático na geração
+                </span>
+              </div>
               <textarea
                 rows={9}
                 value={formData.conteudo_modelo || ''}
                 onChange={(e) => setFormData({ ...formData, conteudo_modelo: e.target.value })}
-                placeholder="Cole aqui o texto do contrato, termo ou notificação usando {{colaborador.nome}}, {{colaborador.cpf}}, {{colaborador.rg}}, {{colaborador.cargo}}, {{colaborador.data_admissao}}, {{loja.atuante}}, {{empresa.cnpj}}..."
+                placeholder="Cole aqui o texto do contrato, termo ou minuta usando {{colaborador.nome}}, {{empresa.razao_social}}, {{empresa.cnpj}}, {{colaborador.cpf}}, {{colaborador.rg}}, {{colaborador.nacionalidade}}, {{colaborador.profissao}}, {{colaborador.ctps_numero}}, {{colaborador.endereco}}..."
                 className="w-full text-xs font-mono p-2.5 rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-amber-500 mt-1"
               />
             </div>
