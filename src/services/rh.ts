@@ -1443,18 +1443,27 @@ export async function createModeloDocumento(
 ): Promise<ModeloDocumentoRH> {
   let res: ModeloDocumentoRH
   const nomeGarantido = (data.nome && data.nome.trim()) || 'Modelo de Documento RH'
+  const usuarioId =
+    data.usuario_id || pb.authStore.record?.id || pb.authStore.model?.id || undefined
+
   if (file) {
     const formData = new FormData()
     formData.append('nome', nomeGarantido)
     if (data.categoria) formData.append('categoria', data.categoria)
-    if (data.tipo_documento_id) formData.append('tipo_documento_id', data.tipo_documento_id)
-    if (data.descricao !== undefined && data.descricao !== null)
+    if (data.tipo_documento_id && data.tipo_documento_id.trim()) {
+      formData.append('tipo_documento_id', data.tipo_documento_id.trim())
+    }
+    if (data.descricao !== undefined && data.descricao !== null) {
       formData.append('descricao', data.descricao)
-    if (data.conteudo_modelo !== undefined && data.conteudo_modelo !== null)
+    }
+    if (data.conteudo_modelo !== undefined && data.conteudo_modelo !== null) {
       formData.append('conteudo_modelo', data.conteudo_modelo)
+    }
     if (data.versao) formData.append('versao', data.versao)
     formData.append('ativo', String(data.ativo ?? true))
-    if (data.usuario_id) formData.append('usuario_id', data.usuario_id)
+    if (usuarioId && usuarioId.trim()) {
+      formData.append('usuario_id', usuarioId.trim())
+    }
     formData.append('arquivo', file)
     res = await pb.collection('rh_modelos_documentos').create<ModeloDocumentoRH>(formData)
   } else {
@@ -1462,14 +1471,16 @@ export async function createModeloDocumento(
     const payloadJson: Record<string, any> = {
       nome: nomeGarantido,
       categoria: data.categoria || '',
-      tipo_documento_id: data.tipo_documento_id || '',
       descricao: data.descricao || '',
       conteudo_modelo: data.conteudo_modelo || '',
       versao: data.versao || '1.0',
       ativo: data.ativo ?? true,
     }
-    if (data.usuario_id) {
-      payloadJson.usuario_id = data.usuario_id
+    if (data.tipo_documento_id && data.tipo_documento_id.trim()) {
+      payloadJson.tipo_documento_id = data.tipo_documento_id.trim()
+    }
+    if (usuarioId && usuarioId.trim()) {
+      payloadJson.usuario_id = usuarioId.trim()
     }
     res = await pb.collection('rh_modelos_documentos').create<ModeloDocumentoRH>(payloadJson)
   }
@@ -1490,12 +1501,18 @@ export async function updateModeloDocumento(
   const cleanData: Record<string, any> = {}
   if (data.nome !== undefined) cleanData.nome = data.nome.trim()
   if (data.categoria !== undefined) cleanData.categoria = data.categoria
-  if (data.tipo_documento_id !== undefined) cleanData.tipo_documento_id = data.tipo_documento_id
+  if (data.tipo_documento_id !== undefined) {
+    cleanData.tipo_documento_id = data.tipo_documento_id?.trim()
+      ? data.tipo_documento_id.trim()
+      : ''
+  }
   if (data.descricao !== undefined) cleanData.descricao = data.descricao
   if (data.conteudo_modelo !== undefined) cleanData.conteudo_modelo = data.conteudo_modelo
   if (data.versao !== undefined) cleanData.versao = data.versao
   if (data.ativo !== undefined) cleanData.ativo = data.ativo
-  if (data.usuario_id !== undefined && data.usuario_id) cleanData.usuario_id = data.usuario_id
+  if (data.usuario_id !== undefined && data.usuario_id && data.usuario_id.trim()) {
+    cleanData.usuario_id = data.usuario_id.trim()
+  }
 
   const res = await pb.collection('rh_modelos_documentos').update<ModeloDocumentoRH>(id, cleanData)
   await registrarAuditoriaRH('EDITAR', 'rh_modelos_documentos', id, { anterior: ant, novo: res })

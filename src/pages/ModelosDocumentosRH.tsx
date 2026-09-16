@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useToast } from '@/hooks/use-toast'
 import pb from '@/lib/pocketbase/client'
+import { formatDetailedErrorMessage } from '@/lib/pocketbase/errors'
 import {
   FileText,
   Plus,
@@ -304,30 +305,16 @@ export function ModelosDocumentosRH() {
       await carregarTudo()
     } catch (err: any) {
       console.error('Erro ao salvar modelo de documento:', err)
-      // Extrair detalhes de erros de validação retornados pelo PocketBase (ClientResponseError)
-      const rawData = err?.response?.data || err?.data?.data || err?.data
-      let detalheErro = ''
-      if (rawData && typeof rawData === 'object') {
-        const camposComErro = Object.entries(rawData)
-          .map(([k, v]: [string, any]) => {
-            const mensagem = typeof v === 'string' ? v : v?.message ? v.message : JSON.stringify(v)
-            return `${k}: ${mensagem}`
-          })
-          .join(' | ')
-        if (camposComErro) {
-          detalheErro = ` — Motivo: [${camposComErro}]`
-        }
-      }
-
-      const msgBase =
-        err?.response?.message ||
-        err?.data?.message ||
-        err?.message ||
-        'Não foi possível salvar o modelo de documento.'
+      const mensagemFormatada = formatDetailedErrorMessage(
+        err,
+        modeloEmEdicaoId
+          ? 'Não foi possível atualizar o modelo de documento.'
+          : 'Não foi possível criar o modelo de documento.',
+      )
 
       toast({
         title: modeloEmEdicaoId ? 'Erro ao atualizar modelo' : 'Erro ao criar modelo',
-        description: `${msgBase}${detalheErro}`,
+        description: mensagemFormatada,
         variant: 'destructive',
       })
     } finally {
@@ -361,28 +348,14 @@ export function ModelosDocumentosRH() {
       setNovoArquivo(null)
       carregarTudo()
     } catch (err: any) {
-      const rawData = err?.response?.data || err?.data?.data || err?.data
-      let detalheErro = ''
-      if (rawData && typeof rawData === 'object') {
-        const camposComErro = Object.entries(rawData)
-          .map(([k, v]: [string, any]) => {
-            const mensagem = typeof v === 'string' ? v : v?.message ? v.message : JSON.stringify(v)
-            return `${k}: ${mensagem}`
-          })
-          .join(' | ')
-        if (camposComErro) {
-          detalheErro = ` — Detalhes: [${camposComErro}]`
-        }
-      }
-      const msgBase =
-        err?.response?.message ||
-        err?.data?.message ||
-        err?.message ||
-        'Falha ao substituir arquivo.'
-
+      console.error('Erro ao substituir arquivo:', err)
+      const mensagemFormatada = formatDetailedErrorMessage(
+        err,
+        'Falha ao substituir arquivo do modelo.',
+      )
       toast({
         title: 'Erro ao substituir arquivo',
-        description: `${msgBase}${detalheErro}`,
+        description: mensagemFormatada,
         variant: 'destructive',
       })
     }
@@ -402,28 +375,13 @@ export function ModelosDocumentosRH() {
       await carregarTudo()
     } catch (err: any) {
       console.error('Erro ao excluir modelo:', err)
-      const rawData = err?.response?.data || err?.data?.data || err?.data
-      let detalheErro = ''
-      if (rawData && typeof rawData === 'object') {
-        const camposComErro = Object.entries(rawData)
-          .map(([k, v]: [string, any]) => {
-            const mensagem = typeof v === 'string' ? v : v?.message ? v.message : JSON.stringify(v)
-            return `${k}: ${mensagem}`
-          })
-          .join(' | ')
-        if (camposComErro) {
-          detalheErro = ` — Motivo: [${camposComErro}]`
-        }
-      }
-      const msgBase =
-        err?.response?.message ||
-        err?.data?.message ||
-        err?.message ||
-        'Falha ao excluir o modelo de documento.'
-
+      const mensagemFormatada = formatDetailedErrorMessage(
+        err,
+        'Falha ao excluir o modelo de documento.',
+      )
       toast({
         title: 'Erro ao excluir modelo',
-        description: `${msgBase}${detalheErro}`,
+        description: mensagemFormatada,
         variant: 'destructive',
       })
     }
