@@ -233,7 +233,7 @@ export function ModelosDocumentosRH() {
       const tipoNome = tipoSel?.nome || 'Modelo'
 
       // Regra de derivação de nome:
-      // "Tipo de Documento — nome do arquivo (sem extensão)"
+      // "Tipo de Documento — nome do arquivo (sem extensão)" ou fallback para "Modelo — {Tipo de Documento}"
       let nomeDerivado = ''
       if (modeloEmEdicaoId && formData.nome?.trim()) {
         nomeDerivado = formData.nome.trim()
@@ -260,21 +260,40 @@ export function ModelosDocumentosRH() {
         return
       }
 
-      const payload = {
-        ...formData,
-        nome: nomeDerivado,
-        categoria: tipoSel?.nome || formData.categoria || 'Outros Documentos de RH',
-        tipo_documento_id: formData.tipo_documento_id,
-      }
-
       if (modeloEmEdicaoId) {
-        await updateModeloDocumento(modeloEmEdicaoId, payload)
+        // Na edição, nunca enviar campos de anexo nem lixo de expand/ids
+        const payloadEdicao: Partial<ModeloDocumentoRH> = {
+          nome: nomeDerivado,
+          tipo_documento_id: formData.tipo_documento_id,
+          categoria: tipoSel?.nome || formData.categoria || 'Outros Documentos de RH',
+          descricao: formData.descricao || '',
+          conteudo_modelo: formData.conteudo_modelo || '',
+          versao: formData.versao || '1.0',
+          ativo: formData.ativo ?? true,
+        }
+        if (formData.usuario_id) {
+          payloadEdicao.usuario_id = formData.usuario_id
+        }
+
+        await updateModeloDocumento(modeloEmEdicaoId, payloadEdicao)
         toast({
           title: 'Modelo atualizado com sucesso!',
           description: `O modelo "${nomeDerivado}" foi atualizado.`,
         })
       } else {
-        await createModeloDocumento({ ...payload, usuario_id: user?.id }, arquivoUpload)
+        // Na criação, monta payload limpo
+        const payloadCriacao: Partial<ModeloDocumentoRH> = {
+          nome: nomeDerivado,
+          tipo_documento_id: formData.tipo_documento_id,
+          categoria: tipoSel?.nome || formData.categoria || 'Outros Documentos de RH',
+          descricao: formData.descricao || '',
+          conteudo_modelo: formData.conteudo_modelo || '',
+          versao: formData.versao || '1.0',
+          ativo: formData.ativo ?? true,
+          usuario_id: user?.id,
+        }
+
+        await createModeloDocumento(payloadCriacao, arquivoUpload)
         toast({
           title: 'Modelo criado com sucesso!',
           description: `O modelo "${nomeDerivado}" foi salvo na biblioteca oficial.`,

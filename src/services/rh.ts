@@ -1448,24 +1448,30 @@ export async function createModeloDocumento(
     formData.append('nome', nomeGarantido)
     if (data.categoria) formData.append('categoria', data.categoria)
     if (data.tipo_documento_id) formData.append('tipo_documento_id', data.tipo_documento_id)
-    if (data.descricao) formData.append('descricao', data.descricao)
-    if (data.conteudo_modelo) formData.append('conteudo_modelo', data.conteudo_modelo)
+    if (data.descricao !== undefined && data.descricao !== null)
+      formData.append('descricao', data.descricao)
+    if (data.conteudo_modelo !== undefined && data.conteudo_modelo !== null)
+      formData.append('conteudo_modelo', data.conteudo_modelo)
     if (data.versao) formData.append('versao', data.versao)
     formData.append('ativo', String(data.ativo ?? true))
     if (data.usuario_id) formData.append('usuario_id', data.usuario_id)
     formData.append('arquivo', file)
     res = await pb.collection('rh_modelos_documentos').create<ModeloDocumentoRH>(formData)
   } else {
-    res = await pb.collection('rh_modelos_documentos').create<ModeloDocumentoRH>({
+    // Atenção: nunca enviar o campo 'arquivo' quando não houver anexo
+    const payloadJson: Record<string, any> = {
       nome: nomeGarantido,
       categoria: data.categoria || '',
-      tipo_documento_id: data.tipo_documento_id,
-      descricao: data.descricao,
-      conteudo_modelo: data.conteudo_modelo,
+      tipo_documento_id: data.tipo_documento_id || '',
+      descricao: data.descricao || '',
+      conteudo_modelo: data.conteudo_modelo || '',
       versao: data.versao || '1.0',
       ativo: data.ativo ?? true,
-      usuario_id: data.usuario_id,
-    })
+    }
+    if (data.usuario_id) {
+      payloadJson.usuario_id = data.usuario_id
+    }
+    res = await pb.collection('rh_modelos_documentos').create<ModeloDocumentoRH>(payloadJson)
   }
   await registrarAuditoriaRH('CRIAR', 'rh_modelos_documentos', res.id, { novo: res })
   return res
@@ -1479,7 +1485,19 @@ export async function updateModeloDocumento(
     .collection('rh_modelos_documentos')
     .getOne<ModeloDocumentoRH>(id)
     .catch(() => null)
-  const res = await pb.collection('rh_modelos_documentos').update<ModeloDocumentoRH>(id, data)
+
+  // Higieniza payload para nunca enviar 'arquivo' indevidamente nem campos de sistema ou expand
+  const cleanData: Record<string, any> = {}
+  if (data.nome !== undefined) cleanData.nome = data.nome.trim()
+  if (data.categoria !== undefined) cleanData.categoria = data.categoria
+  if (data.tipo_documento_id !== undefined) cleanData.tipo_documento_id = data.tipo_documento_id
+  if (data.descricao !== undefined) cleanData.descricao = data.descricao
+  if (data.conteudo_modelo !== undefined) cleanData.conteudo_modelo = data.conteudo_modelo
+  if (data.versao !== undefined) cleanData.versao = data.versao
+  if (data.ativo !== undefined) cleanData.ativo = data.ativo
+  if (data.usuario_id !== undefined && data.usuario_id) cleanData.usuario_id = data.usuario_id
+
+  const res = await pb.collection('rh_modelos_documentos').update<ModeloDocumentoRH>(id, cleanData)
   await registrarAuditoriaRH('EDITAR', 'rh_modelos_documentos', id, { anterior: ant, novo: res })
   return res
 }
