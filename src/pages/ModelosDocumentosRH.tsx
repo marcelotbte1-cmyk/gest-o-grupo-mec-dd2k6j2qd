@@ -436,6 +436,18 @@ export function ModelosDocumentosRH() {
     setTextoGerado(textoFormatado)
   }
 
+  const handleValidarEImprimir = () => {
+    if (camposFaltantes.length > 0) {
+      toast({
+        title: 'Dados obrigatórios incompletos',
+        description: `O colaborador selecionado possui campos em branco exigidos pelo modelo (${camposFaltantes.join(', ')}). Atualize o cadastro antes de imprimir.`,
+        variant: 'destructive',
+      })
+      return
+    }
+    handleImprimir()
+  }
+
   const handleImprimir = () => {
     const janelaImpressao = window.open('', '_blank', 'width=800,height=900')
     if (!janelaImpressao) {
@@ -1061,7 +1073,7 @@ export function ModelosDocumentosRH() {
                 <Button
                   type="button"
                   size="sm"
-                  onClick={handleImprimir}
+                  onClick={handleValidarEImprimir}
                   disabled={!textoGerado}
                   className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8 flex items-center gap-1.5 shadow-sm"
                 >
