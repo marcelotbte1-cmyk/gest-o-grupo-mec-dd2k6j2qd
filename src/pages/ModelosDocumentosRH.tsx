@@ -268,23 +268,31 @@ export function ModelosDocumentosRH() {
       await carregarTudo()
     } catch (err: any) {
       console.error('Erro ao salvar modelo de documento:', err)
-      // Extrair detalhes de erros de validação retornados pelo PocketBase se houver
+      // Extrair detalhes de erros de validação retornados pelo PocketBase (ClientResponseError)
+      // O PocketBase retorna os erros por campo em err.response?.data ou err.data?.data
+      const rawData = err?.response?.data || err?.data?.data || err?.data
       let detalheErro = ''
-      if (err?.data?.data && typeof err.data.data === 'object') {
-        const camposComErro = Object.entries(err.data.data)
-          .map(([k, v]: [string, any]) => `${k}: ${v?.message || JSON.stringify(v)}`)
+      if (rawData && typeof rawData === 'object') {
+        const camposComErro = Object.entries(rawData)
+          .map(([k, v]: [string, any]) => {
+            const mensagem = typeof v === 'string' ? v : v?.message ? v.message : JSON.stringify(v)
+            return `${k}: ${mensagem}`
+          })
           .join(' | ')
-        if (camposComErro) detalheErro = ` (${camposComErro})`
+        if (camposComErro) {
+          detalheErro = ` — Detalhes: [${camposComErro}]`
+        }
       }
 
-      const msgErro =
-        (err?.data?.message ? err.data.message + detalheErro : null) ||
+      const msgBase =
+        err?.response?.message ||
+        err?.data?.message ||
         err?.message ||
-        'Não foi possível salvar o modelo de documento. Verifique os dados ou o anexo.'
+        'Não foi possível salvar o modelo de documento.'
 
       toast({
-        title: 'Erro ao salvar modelo',
-        description: msgErro,
+        title: modeloEmEdicaoId ? 'Erro ao atualizar modelo' : 'Erro ao criar modelo',
+        description: `${msgBase}${detalheErro}`,
         variant: 'destructive',
       })
     } finally {
@@ -318,9 +326,28 @@ export function ModelosDocumentosRH() {
       setNovoArquivo(null)
       carregarTudo()
     } catch (err: any) {
+      const rawData = err?.response?.data || err?.data?.data || err?.data
+      let detalheErro = ''
+      if (rawData && typeof rawData === 'object') {
+        const camposComErro = Object.entries(rawData)
+          .map(([k, v]: [string, any]) => {
+            const mensagem = typeof v === 'string' ? v : v?.message ? v.message : JSON.stringify(v)
+            return `${k}: ${mensagem}`
+          })
+          .join(' | ')
+        if (camposComErro) {
+          detalheErro = ` — Detalhes: [${camposComErro}]`
+        }
+      }
+      const msgBase =
+        err?.response?.message ||
+        err?.data?.message ||
+        err?.message ||
+        'Falha ao substituir arquivo.'
+
       toast({
         title: 'Erro ao substituir arquivo',
-        description: err?.message,
+        description: `${msgBase}${detalheErro}`,
         variant: 'destructive',
       })
     }
