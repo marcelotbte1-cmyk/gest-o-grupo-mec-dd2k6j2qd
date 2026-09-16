@@ -61,7 +61,7 @@ import {
   listTiposDocumentos,
   listColaboradores,
 } from '@/services/rh'
-import { extrairTextoDeDocx } from '@/lib/docxExtractor'
+import { extrairTextoDeDocxComTimeout } from '@/lib/docxExtractor'
 import { Colaborador, Loja, Empresa } from '@/types'
 
 export function ModelosDocumentosRH() {
@@ -110,6 +110,7 @@ export function ModelosDocumentosRH() {
     extensao: string
     urlDownload: string
     nomeArquivo: string
+    mensagemAviso?: string
   } | null>(null)
   const impressaoRef = useRef<HTMLDivElement>(null)
 
@@ -243,6 +244,22 @@ export function ModelosDocumentosRH() {
         nomeDerivado = `Modelo — ${tipoNome}`
       }
 
+      // Verificação preventiva de duplicidade: se já existir outro modelo ativo com o mesmo nome exato
+      const modeloMesmoNome = modelos.find(
+        (m) =>
+          m.nome?.trim().toLowerCase() === nomeDerivado.toLowerCase() && m.id !== modeloEmEdicaoId,
+      )
+
+      if (modeloMesmoNome) {
+        toast({
+          title: 'Nome do modelo já existe',
+          description: `Já existe um modelo cadastrado com o nome "${nomeDerivado}". Altere o tipo de documento ou renomeie o arquivo para evitar colisão.`,
+          variant: 'destructive',
+        })
+        setSalvando(false)
+        return
+      }
+
       const payload = {
         ...formData,
         nome: nomeDerivado,
@@ -269,7 +286,6 @@ export function ModelosDocumentosRH() {
     } catch (err: any) {
       console.error('Erro ao salvar modelo de documento:', err)
       // Extrair detalhes de erros de validação retornados pelo PocketBase (ClientResponseError)
-      // O PocketBase retorna os erros por campo em err.response?.data ou err.data?.data
       const rawData = err?.response?.data || err?.data?.data || err?.data
       let detalheErro = ''
       if (rawData && typeof rawData === 'object') {
@@ -280,7 +296,7 @@ export function ModelosDocumentosRH() {
           })
           .join(' | ')
         if (camposComErro) {
-          detalheErro = ` — Detalhes: [${camposComErro}]`
+          detalheErro = ` — Motivo: [${camposComErro}]`
         }
       }
 
@@ -358,12 +374,39 @@ export function ModelosDocumentosRH() {
     if (!modeloParaExcluir) return
     try {
       await deleteModeloDocumento(modeloParaExcluir.id)
-      toast({ title: 'Modelo excluído com sucesso' })
+      toast({
+        title: 'Modelo excluído com sucesso',
+        description: `O modelo "${getNomeExibicaoModelo(modeloParaExcluir)}" foi removido.`,
+      })
       setAlertaExclusaoAberto(false)
       setModeloParaExcluir(null)
-      carregarTudo()
+      await carregarTudo()
     } catch (err: any) {
-      toast({ title: 'Erro ao excluir modelo', description: err?.message, variant: 'destructive' })
+      console.error('Erro ao excluir modelo:', err)
+      const rawData = err?.response?.data || err?.data?.data || err?.data
+      let detalheErro = ''
+      if (rawData && typeof rawData === 'object') {
+        const camposComErro = Object.entries(rawData)
+          .map(([k, v]: [string, any]) => {
+            const mensagem = typeof v === 'string' ? v : v?.message ? v.message : JSON.stringify(v)
+            return `${k}: ${mensagem}`
+          })
+          .join(' | ')
+        if (camposComErro) {
+          detalheErro = ` — Motivo: [${camposComErro}]`
+        }
+      }
+      const msgBase =
+        err?.response?.message ||
+        err?.data?.message ||
+        err?.message ||
+        'Falha ao excluir o modelo de documento.'
+
+      toast({
+        title: 'Erro ao excluir modelo',
+        description: `${msgBase}${detalheErro}`,
+        variant: 'destructive',
+      })
     }
   }
 
@@ -381,8 +424,13 @@ export function ModelosDocumentosRH() {
     const colab = colaboradores.find((c) => c.id === colabId)
     setFormatoNaoExtraivel(null)
 
-    // 1. Prioridade: se houver arquivo anexado, verificar se é docx para extrair texto (XML interno word/document.xml)
-    let textoBase = m.conteudo_modelo || ''
+    // Texto de fallback se o modelo tiver conteúdo configurado no campo de texto
+    const conteudoColado =
+      m.conteudo_modelo && m.conteudo_modelo.trim() ? m.conteudo_modelo.trim() : ''
+    let textoBase = conteudoColado
+    let falhaExtracaoDocx = false
+
+    // 1. Se houver arquivo anexado, verificar se é docx para extrair texto
     if (m.arquivo) {
       const nomeLower = m.arquivo.toLowerCase()
       const isDocx = nomeLower.endsWith('.docx')
@@ -400,23 +448,50 @@ export function ModelosDocumentosRH() {
           const resp = await fetch(fileUrl)
           if (resp.ok) {
             const arrayBuf = await resp.arrayBuffer()
-            const textoExtraido = extrairTextoDeDocx(arrayBuf)
+            // Executa extração assíncrona com timeout rigoroso de 5 segundos
+            const textoExtraido = await extrairTextoDeDocxComTimeout(arrayBuf, 5000)
             if (textoExtraido && textoExtraido.trim()) {
-              // Se o docx tiver texto, prioriza o texto do arquivo anexado conforme Requisito 4
-              textoBase = textoExtraido
+              textoBase = textoExtraido.trim()
+            } else {
+              falhaExtracaoDocx = true
             }
+          } else {
+            falhaExtracaoDocx = true
           }
         } catch (docErr) {
-          console.warn('Não foi possível extrair texto do .docx anexado:', docErr)
+          console.warn('Erro ou timeout ao extrair texto do .docx anexado:', docErr)
+          falhaExtracaoDocx = true
         } finally {
+          // SEMPRE libera o estado de extraindoArquivo
           setExtraindoArquivo(false)
         }
-      } else if (!m.conteudo_modelo && (isPdf || isImagem)) {
+
+        // Se a extração do docx falhou:
+        // Regra do Usuário: "quando o modelo tiver conteúdo colado no campo de texto, usá-lo sempre que a extração do anexo falhar."
+        if (falhaExtracaoDocx) {
+          if (conteudoColado) {
+            textoBase = conteudoColado
+          } else {
+            // Se NÃO tiver conteúdo colado, exibir aviso e botão de baixar o arquivo original
+            setFormatoNaoExtraivel({
+              extensao: 'DOCX',
+              urlDownload: pb.files.getURL(m, m.arquivo),
+              nomeArquivo: m.arquivo,
+              mensagemAviso:
+                'A leitura direta deste arquivo .docx no navegador não pôde ser completada (estrutura personalizada ou formatação especial). Como este modelo não possui texto colado alternativo, baixe o arquivo original para visualização ou edição.',
+            })
+            setTextoGerado('')
+            setCamposFaltantes([])
+            return
+          }
+        }
+      } else if (!conteudoColado && (isPdf || isImagem)) {
         // Formato não extraível e sem texto cadastrado
         setFormatoNaoExtraivel({
           extensao: isPdf ? 'PDF' : 'Imagem',
           urlDownload: pb.files.getURL(m, m.arquivo),
           nomeArquivo: m.arquivo,
+          mensagemAviso: `A visualização e preenchimento automático não estão disponíveis diretamente no navegador para modelos no formato ${isPdf ? 'PDF' : 'Imagem'} (${m.arquivo}).`,
         })
         setTextoGerado('')
         setCamposFaltantes([])
@@ -430,6 +505,8 @@ export function ModelosDocumentosRH() {
           extensao: 'arquivo binário',
           urlDownload: pb.files.getURL(m, m.arquivo),
           nomeArquivo: m.arquivo,
+          mensagemAviso:
+            'Nenhum texto pôde ser extraído do arquivo anexado e não há conteúdo alternativo cadastrado.',
         })
         setTextoGerado('')
       } else {
@@ -1032,14 +1109,18 @@ export function ModelosDocumentosRH() {
               {!extraindoArquivo && formatoNaoExtraivel && (
                 <div className="mt-2 p-5 bg-slate-50 border border-slate-200 rounded text-center space-y-3">
                   <div className="text-xs text-slate-700 font-medium">
-                    A visualização e preenchimento automático não estão disponíveis diretamente no
-                    navegador para modelos no formato{' '}
-                    <strong>{formatoNaoExtraivel.extensao}</strong> (
-                    {formatoNaoExtraivel.nomeArquivo}).
+                    {formatoNaoExtraivel.mensagemAviso || (
+                      <>
+                        A visualização e preenchimento automático não estão disponíveis diretamente
+                        no navegador para modelos no formato{' '}
+                        <strong>{formatoNaoExtraivel.extensao}</strong> (
+                        {formatoNaoExtraivel.nomeArquivo}).
+                      </>
+                    )}
                   </div>
                   <p className="text-[11px] text-slate-500 max-w-md mx-auto">
-                    Baixe o arquivo original do modelo abaixo para preencher no seu leitor/editor ou
-                    utilize modelos em formato DOCX ou texto configurado.
+                    Você pode baixar o arquivo original abaixo para editá-lo no Word, Google Docs ou
+                    outro software de sua preferência.
                   </p>
                   <div>
                     <a
