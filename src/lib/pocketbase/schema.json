@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-16T21:39:46.105Z",
+  "generatedAt": "2026-09-16T21:59:21.751Z",
   "collections": [
     {
       "name": "users",
@@ -3048,12 +3048,6 @@
           "system": false
         },
         {
-          "name": "arquivo",
-          "type": "file",
-          "required": false,
-          "system": false
-        },
-        {
           "name": "ativo",
           "type": "bool",
           "required": false,
@@ -3096,6 +3090,12 @@
         {
           "name": "categoria",
           "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "arquivo",
+          "type": "file",
           "required": false,
           "system": false
         }
