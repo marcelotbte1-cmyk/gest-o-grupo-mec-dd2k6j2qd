@@ -1659,6 +1659,17 @@ export function preencherPlaceholdersModelo(
     '{{loja.registro}}': lojaRegistro ? `${lojaRegistro.codigo} - ${lojaRegistro.nome}` : '-',
     '{{loja.cidade}}': lojaAtuante?.cidade || lojaRegistro?.cidade || 'Taubaté',
     '{{data_atual}}': new Date().toLocaleDateString('pt-BR'),
+    '{{data.extenso}}': (() => {
+      const hoje = new Date()
+      return hoje.toLocaleDateString('pt-BR', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      })
+    })(),
+    '{{data.dia}}': String(new Date().getDate()),
+    '{{data.mes}}': new Date().toLocaleDateString('pt-BR', { month: 'long' }).toLowerCase(),
+    '{{data.ano}}': String(new Date().getFullYear()),
   }
 
   let resultado = texto

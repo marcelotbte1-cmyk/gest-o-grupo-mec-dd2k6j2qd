@@ -1019,13 +1019,14 @@ export function ModelosDocumentosRH() {
               Vincule o modelo a um Tipo de Documento. O nome será gerado automaticamente a partir
               do Tipo + nome do arquivo anexado. Placeholders disponíveis:{' '}
               <code className="text-amber-700 font-mono text-[10px]">
+                {'{{data.extenso}}'}, {'{{data.dia}}'}, {'{{data.mes}}'}, {'{{data.ano}}'},{' '}
+                {'{{data_atual}}'}, {'{{loja.cidade}}'}, {'{{colaborador.cidade}}'},{' '}
                 {'{{colaborador.nome}}'}, {'{{colaborador.nacionalidade}}'},{' '}
                 {'{{colaborador.estado_civil}}'}, {'{{colaborador.profissao}}'},{' '}
                 {'{{colaborador.rg}}'}, {'{{colaborador.cpf}}'}, {'{{colaborador.ctps_numero}}'},{' '}
                 {'{{colaborador.ctps_serie}}'}, {'{{colaborador.endereco}}'},{' '}
                 {'{{colaborador.endereco_numero}}'}, {'{{colaborador.bairro}}'},{' '}
-                {'{{colaborador.cidade}}'}, {'{{colaborador.cep}}'}, {'{{empresa.razao_social}}'},{' '}
-                {'{{empresa.cnpj}}'}
+                {'{{colaborador.cep}}'}, {'{{empresa.razao_social}}'}, {'{{empresa.cnpj}}'}
               </code>
             </DialogDescription>
           </DialogHeader>
@@ -1111,7 +1112,7 @@ export function ModelosDocumentosRH() {
                 rows={9}
                 value={formData.conteudo_modelo || ''}
                 onChange={(e) => setFormData({ ...formData, conteudo_modelo: e.target.value })}
-                placeholder="Cole aqui o texto do contrato, termo ou minuta usando {{colaborador.nome}}, {{empresa.razao_social}}, {{empresa.cnpj}}, {{colaborador.cpf}}, {{colaborador.rg}}, {{colaborador.nacionalidade}}, {{colaborador.profissao}}, {{colaborador.ctps_numero}}, {{colaborador.endereco}}..."
+                placeholder="Cole aqui o texto do contrato, termo ou minuta usando Taubaté, {{data.extenso}}, {{data.dia}}, {{data.mes}}, {{data.ano}}, {{colaborador.nome}}, {{empresa.razao_social}}, {{empresa.cnpj}}, {{colaborador.cpf}}, {{colaborador.rg}}, {{colaborador.nacionalidade}}, {{colaborador.profissao}}, {{colaborador.ctps_numero}}, {{colaborador.endereco}}..."
                 className="w-full text-xs font-mono p-2.5 rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-amber-500 mt-1"
               />
             </div>
