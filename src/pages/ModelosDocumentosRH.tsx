@@ -944,7 +944,7 @@ export function ModelosDocumentosRH() {
                       size="sm"
                       variant="outline"
                       onClick={() => handleAbrirGeracao(m)}
-                      className="text-xs h-7 border-amber-300 hover:bg-amber-50 items-center gap-1 bg-[#d7d2d2] text-[#060606] inline-flex shadow-[0px_0px_6px_0px_#000000] font-semibold"
+                      className="text-xs h-7 border-amber-300 hover:bg-amber-50 items-center gap-1 text-[#060606] inline-flex shadow-[0px_0px_6px_0px_#000000] font-semibold bg-[#fcfcfc]"
                     >
                       <Eye className="w-3 h-3" /> Gerar Documento
                     </Button>
