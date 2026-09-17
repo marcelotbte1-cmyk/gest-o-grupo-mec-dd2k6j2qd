@@ -2,7 +2,9 @@
 migrate(
   (app) => {
     const col = app.findCollectionByNameOrId('colaboradores')
-    if (!col) return
+    if (!col) {
+      throw new Error('Colecao colaboradores nao encontrada')
+    }
 
     const fieldsToAdd = [
       'nacionalidade',
@@ -12,6 +14,7 @@ migrate(
       'endereco_numero',
     ]
 
+    let addedCount = 0
     for (const name of fieldsToAdd) {
       let exists = false
       try {
@@ -24,14 +27,17 @@ migrate(
       if (!exists) {
         col.fields.add(
           new TextField({
-            name,
+            name: name,
             required: false,
           }),
         )
+        addedCount++
       }
     }
 
-    app.save(col)
+    if (addedCount > 0) {
+      app.save(col)
+    }
   },
   (app) => {
     const col = app.findCollectionByNameOrId('colaboradores')
