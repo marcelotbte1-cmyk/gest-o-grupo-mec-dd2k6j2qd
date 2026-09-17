@@ -866,7 +866,7 @@ export function ModelosDocumentosRH() {
       </Card>
 
       {/* Grid de Modelos */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 shadow-[0px_0px_6px_0px_#000000]">
         {loading ? (
           <div className="col-span-full p-12 text-center text-slate-500 text-xs">
             Carregando biblioteca de modelos...
@@ -890,7 +890,7 @@ export function ModelosDocumentosRH() {
                   <div className="flex items-start justify-between gap-2">
                     <Badge
                       variant="outline"
-                      className="text-[10px] bg-amber-50 text-amber-800 border-amber-300 font-medium"
+                      className="text-[10px] font-medium shadow-[0px_0px_6px_0px_#b7b1b1] bg-[#d3cccc] text-[#000000] border-[#000000] block opacity-[1]"
                     >
                       {tipoNome}
                     </Badge>
@@ -944,7 +944,7 @@ export function ModelosDocumentosRH() {
                       size="sm"
                       variant="outline"
                       onClick={() => handleAbrirGeracao(m)}
-                      className="text-xs h-7 border-amber-300 text-amber-800 hover:bg-amber-50 flex items-center gap-1 font-medium"
+                      className="text-xs h-7 border-amber-300 hover:bg-amber-50 items-center gap-1 bg-[#d7d2d2] text-[#060606] inline-flex shadow-[0px_0px_6px_0px_#000000] font-semibold"
                     >
                       <Eye className="w-3 h-3" /> Gerar Documento
                     </Button>

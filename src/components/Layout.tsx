@@ -497,7 +497,9 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         )}
 
         {/* Main Content Area */}
-        <main className="flex-1 p-4 md:p-6 overflow-y-auto">{children}</main>
+        <main className="flex-1 p-4 md:p-6 overflow-y-auto shadow-[0px_0px_6px_0px_#000000]">
+          {children}
+        </main>
       </div>
     </div>
   )
