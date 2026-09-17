@@ -910,9 +910,6 @@ export function ModelosDocumentosRH() {
                     </div>
                   </div>
 
-                  <CardTitle className="text-xs font-bold text-slate-900 mt-2 line-clamp-2">
-                    {nomeExib}
-                  </CardTitle>
                   <CardDescription className="text-[11px] text-slate-500 line-clamp-2 mt-1">
                     {m.descricao || 'Sem descrição cadastrada.'}
                   </CardDescription>
