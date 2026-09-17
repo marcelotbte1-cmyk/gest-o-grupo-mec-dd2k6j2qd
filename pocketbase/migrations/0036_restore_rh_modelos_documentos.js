@@ -126,7 +126,7 @@ ______________________________________
           rec.set('ativo', true)
           app.save(rec)
         } catch (e) {
-          console.log('Aviso ao restaurar modelo:', e)
+          throw new Error('Falha ao restaurar modelo ' + m.id + ': ' + e)
         }
       }
     }
