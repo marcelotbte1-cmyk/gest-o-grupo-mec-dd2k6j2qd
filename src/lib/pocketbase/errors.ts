@@ -29,17 +29,16 @@ export function getErrorMessage(error: unknown): string {
 }
 
 export function formatDetailedErrorMessage(error: unknown, fallbackMessage?: string): string {
-  if (!(error instanceof ClientResponseError)) {
-    if (error instanceof Error && error.message) return error.message
-    return fallbackMessage || 'Ocorreu um erro inesperado.'
+  if (error instanceof ClientResponseError) {
+    const fieldErrors = extractFieldErrors(error)
+    const entries = Object.entries(fieldErrors)
+    if (entries.length > 0) {
+      return entries.map(([field, msg]) => `${field}: ${msg}`).join(' | ')
+    }
+    if (error.message) return error.message
   }
-
-  const fieldErrors = extractFieldErrors(error)
-  const entries = Object.entries(fieldErrors)
-  if (entries.length > 0) {
-    const details = entries.map(([field, msg]) => `${field}: ${msg}`).join(', ')
-    return `${error.message || fallbackMessage || 'Erro de validação'}: ${details}`
+  if (error instanceof Error && error.message) {
+    return error.message
   }
-
-  return error.message || fallbackMessage || 'Ocorreu um erro no servidor.'
+  return fallbackMessage || 'Ocorreu um erro inesperado.'
 }

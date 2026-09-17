@@ -2,6 +2,8 @@ import React from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from '@/contexts/AuthContext'
 import Layout from '@/components/Layout'
+import { Toaster } from '@/components/ui/toaster'
+import { Toaster as SonnerToaster } from '@/components/ui/sonner'
 
 // Páginas
 import Login from '@/pages/Login'
@@ -294,6 +296,8 @@ export function App() {
           {/* 404 */}
           <Route path="*" element={<NotFound />} />
         </Routes>
+        <Toaster />
+        <SonnerToaster richColors position="top-right" />
       </BrowserRouter>
     </AuthProvider>
   )

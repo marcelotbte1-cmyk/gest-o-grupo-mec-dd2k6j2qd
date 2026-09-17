@@ -3,6 +3,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { useToast } from '@/hooks/use-toast'
 import pb from '@/lib/pocketbase/client'
 import { formatDetailedErrorMessage } from '@/lib/pocketbase/errors'
+import { Link } from 'react-router-dom'
 import {
   FileText,
   Plus,
@@ -18,6 +19,7 @@ import {
   AlertTriangle,
   Printer,
   Info,
+  ExternalLink,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -520,8 +522,16 @@ export function ModelosDocumentosRH() {
   const handleValidarEImprimir = () => {
     if (camposFaltantes.length > 0) {
       toast({
-        title: 'Dados obrigatórios incompletos',
-        description: `O colaborador selecionado possui campos em branco exigidos pelo modelo (${camposFaltantes.join(', ')}). Atualize o cadastro antes de imprimir.`,
+        title: 'Impressão bloqueada: dados incompletos',
+        description: `O colaborador selecionado possui ${camposFaltantes.length} campo(s) obrigatório(s) em branco (${camposFaltantes.join(', ')}). Atualize o cadastro antes de imprimir.`,
+        variant: 'destructive',
+      })
+      return
+    }
+    if (!colaboradorSelecionadoId) {
+      toast({
+        title: 'Selecione um colaborador',
+        description: 'É necessário selecionar um colaborador para gerar e imprimir o documento.',
         variant: 'destructive',
       })
       return
@@ -1048,27 +1058,63 @@ export function ModelosDocumentosRH() {
               </Select>
             </div>
 
-            {/* Aviso se houver campos obrigatórios do modelo em branco no cadastro */}
+            {/* Aviso e bloqueio se houver campos obrigatórios do modelo em branco no cadastro */}
             {camposFaltantes.length > 0 && (
-              <div className="p-3 bg-amber-50 border border-amber-300 rounded-md text-amber-900 text-xs flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-semibold">
-                    Atenção: Campos obrigatórios do modelo estão em branco no cadastro do
-                    colaborador!
-                  </p>
-                  <p className="text-[11px] mt-0.5">
-                    Os seguintes campos estão vazios e aparecerão preenchidos com traço (-):
-                  </p>
-                  <ul className="list-disc list-inside text-[11px] mt-1 space-y-0.5 font-medium">
+              <div className="p-3.5 bg-amber-50 border-2 border-amber-400/80 rounded-lg text-amber-950 text-xs space-y-2.5 shadow-sm">
+                <div className="flex items-start gap-2.5">
+                  <div className="p-1 bg-amber-100 rounded text-amber-700 shrink-0 mt-0.5">
+                    <AlertTriangle className="w-4 h-4" />
+                  </div>
+                  <div className="flex-1">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                      <p className="font-bold text-amber-900 text-xs">
+                        Impressão bloqueada: campos obrigatórios em branco no cadastro
+                      </p>
+                      <Badge className="bg-amber-600 hover:bg-amber-700 text-white text-[10px] w-fit font-semibold px-2 py-0.5">
+                        {camposFaltantes.length}{' '}
+                        {camposFaltantes.length === 1 ? 'campo pendente' : 'campos pendentes'}
+                      </Badge>
+                    </div>
+                    <p className="text-[11px] text-amber-800 mt-1">
+                      O modelo exige as informações abaixo que não estão cadastradas na ficha do
+                      colaborador. Preencha o cadastro antes de imprimir a minuta oficial:
+                    </p>
+                  </div>
+                </div>
+
+                <div className="bg-white/80 border border-amber-200 rounded-md p-2.5">
+                  <span className="text-[10px] font-semibold text-amber-900 uppercase tracking-wide block mb-1.5">
+                    Campos faltantes para este modelo:
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
                     {camposFaltantes.map((campo) => (
-                      <li key={campo}>{campo}</li>
+                      <Badge
+                        key={campo}
+                        variant="outline"
+                        className="bg-amber-100/70 border-amber-300 text-amber-900 font-medium text-[11px] py-0.5 px-2 flex items-center gap-1"
+                      >
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-600 inline-block" />
+                        {campo}
+                      </Badge>
                     ))}
-                  </ul>
-                  <p className="text-[10px] text-amber-700 mt-1 italic">
-                    Recomendado atualizar a ficha do colaborador antes de imprimir a minuta
-                    definitiva.
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 border-t border-amber-200">
+                  <p className="text-[11px] text-amber-800 italic">
+                    Orientação: acesse o prontuário do colaborador para preencher os dados ausentes.
                   </p>
+                  {colaboradorSelecionadoId && (
+                    <Link
+                      to={`/rh/colaboradores/${colaboradorSelecionadoId}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-700 hover:bg-amber-800 text-white rounded text-xs font-semibold shadow-sm transition-colors w-fit shrink-0"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      Abrir Cadastro do Colaborador
+                    </Link>
+                  )}
                 </div>
               </div>
             )}
@@ -1173,8 +1219,13 @@ export function ModelosDocumentosRH() {
                   type="button"
                   size="sm"
                   onClick={handleValidarEImprimir}
-                  disabled={!textoGerado}
-                  className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8 flex items-center gap-1.5 shadow-sm"
+                  disabled={!textoGerado || camposFaltantes.length > 0}
+                  className="bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white text-xs h-8 flex items-center gap-1.5 shadow-sm"
+                  title={
+                    camposFaltantes.length > 0
+                      ? `Preencha os campos faltantes (${camposFaltantes.join(', ')}) para liberar a impressão`
+                      : 'Imprimir documento ou salvar como PDF'
+                  }
                 >
                   <Printer className="w-3.5 h-3.5" />
                   Imprimir / Salvar PDF
