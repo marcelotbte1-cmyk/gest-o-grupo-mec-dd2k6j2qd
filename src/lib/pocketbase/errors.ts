@@ -20,46 +20,26 @@ export function extractFieldErrors(error: unknown): FieldErrors {
   return errors
 }
 
-export function formatDetailedErrorMessage(
-  error: unknown,
-  fallbackMessage = 'Ocorreu um erro na requisição.',
-): string {
+export function getErrorMessage(error: unknown): string {
   if (!(error instanceof ClientResponseError)) {
-    if (error && typeof error === 'object') {
-      const anyErr = error as any
-      const rawData = anyErr?.response?.data || anyErr?.data?.data || anyErr?.data
-      if (rawData && typeof rawData === 'object') {
-        const parts = Object.entries(rawData)
-          .map(([k, v]: [string, any]) => {
-            const msg = typeof v === 'string' ? v : v?.message ? v.message : JSON.stringify(v)
-            return `${k}: ${msg}`
-          })
-          .filter(Boolean)
-        if (parts.length > 0) {
-          const base = anyErr?.response?.message || anyErr?.message || fallbackMessage
-          return `${base} (${parts.join(', ')})`
-        }
-      }
-      return anyErr?.message || fallbackMessage
-    }
-    return error instanceof Error ? error.message : fallbackMessage
+    return error instanceof Error ? error.message : 'An unexpected error occurred.'
+  }
+  const msgs = Object.values(extractFieldErrors(error))
+  return msgs.length > 0 ? msgs.join(' ') : error.message || 'An unexpected error occurred.'
+}
+
+export function formatDetailedErrorMessage(error: unknown, fallbackMessage?: string): string {
+  if (!(error instanceof ClientResponseError)) {
+    if (error instanceof Error && error.message) return error.message
+    return fallbackMessage || 'Ocorreu um erro inesperado.'
   }
 
   const fieldErrors = extractFieldErrors(error)
   const entries = Object.entries(fieldErrors)
   if (entries.length > 0) {
-    const details = entries.map(([campo, msg]) => `${campo}: ${msg}`).join(', ')
-    const mainMsg = error.message || 'Falha na validação dos dados'
-    return `${mainMsg} (${details})`
+    const details = entries.map(([field, msg]) => `${field}: ${msg}`).join(', ')
+    return `${error.message || fallbackMessage || 'Erro de validação'}: ${details}`
   }
 
-  return error.message || fallbackMessage
-}
-
-export function getErrorMessage(error: unknown): string {
-  if (!(error instanceof ClientResponseError)) {
-    return error instanceof Error ? error.message : 'Ocorreu um erro inesperado.'
-  }
-  const msgs = Object.values(extractFieldErrors(error))
-  return msgs.length > 0 ? msgs.join(' ') : error.message || 'Ocorreu um erro inesperado.'
+  return error.message || fallbackMessage || 'Ocorreu um erro no servidor.'
 }

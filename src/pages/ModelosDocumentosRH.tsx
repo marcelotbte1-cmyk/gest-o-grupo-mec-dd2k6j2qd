@@ -878,9 +878,23 @@ export function ModelosDocumentosRH() {
                 <Label className="text-xs font-medium">
                   Conteúdo do Modelo (com Placeholders Dinâmicos)
                 </Label>
-                <span className="text-[10px] text-slate-400">
-                  Preenchimento automático na geração
-                </span>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`text-[10px] font-mono ${
+                      (formData.conteudo_modelo?.length || 0) > 100000
+                        ? 'text-red-600 font-bold'
+                        : (formData.conteudo_modelo?.length || 0) > 90000
+                          ? 'text-amber-600 font-medium'
+                          : 'text-slate-500'
+                    }`}
+                  >
+                    {(formData.conteudo_modelo?.length || 0).toLocaleString('pt-BR')} / 100.000
+                    caracteres
+                  </span>
+                  <span className="text-[10px] text-slate-400">
+                    • Preenchimento automático na geração
+                  </span>
+                </div>
               </div>
               <textarea
                 rows={9}
