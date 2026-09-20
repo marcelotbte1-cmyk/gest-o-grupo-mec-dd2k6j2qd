@@ -129,12 +129,22 @@ export function normalizarString(val: any): string {
 export function normalizarDataExcel(val: any): string {
   if (!val) return ''
 
+  // Se for objeto Date (quando o XLSX usa cellDates: true)
+  if (val instanceof Date) {
+    if (isNaN(val.getTime())) return ''
+    const ano = val.getFullYear()
+    const mes = String(val.getMonth() + 1).padStart(2, '0')
+    const dia = String(val.getDate()).padStart(2, '0')
+    return `${ano}-${mes}-${dia}`
+  }
+
   // Se for número serial do Excel
   if (typeof val === 'number') {
     try {
       const utcDays = Math.floor(val - 25569)
       const utcValue = utcDays * 86400
       const dateInfo = new Date(utcValue * 1000)
+      if (isNaN(dateInfo.getTime())) return ''
       return dateInfo.toISOString().split('T')[0]
     } catch (_) {
       return ''
@@ -144,12 +154,23 @@ export function normalizarDataExcel(val: any): string {
   const s = String(val).trim()
   if (!s) return ''
 
+  // Se for string ISO com data/hora em formato completo (ex: Mon Jul 17 2023...)
+  if (s.includes('GMT') || s.includes('T')) {
+    const parsed = new Date(s)
+    if (!isNaN(parsed.getTime())) {
+      const ano = parsed.getUTCFullYear()
+      const mes = String(parsed.getUTCMonth() + 1).padStart(2, '0')
+      const dia = String(parsed.getUTCDate()).padStart(2, '0')
+      return `${ano}-${mes}-${dia}`
+    }
+  }
+
   // Se já for YYYY-MM-DD
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
     return s.substring(0, 10)
   }
 
-  // Se for DD/MM/YYYY
+  // Se for DD/MM/YYYY ou D/M/YYYY
   const partes = s.split(/[/\-.]/)
   if (partes.length === 3) {
     let dia = partes[0]
@@ -187,37 +208,135 @@ export function normalizarCpfTexto(val: any): string {
 /**
  * Reconcilia nome de loja com a lista do PocketBase
  */
+/**
+ * Normaliza o campo estado_civil para os valores aceitos pelo PocketBase:
+ * 'Solteiro(a)' | 'Casado(a)' | 'Divorciado(a)' | 'Viúvo(a)' | 'União Estável' | 'Outro' | ''
+ * Se vazio/omitido, retorna '' (não "Outro")
+ */
+export function normalizarEstadoCivil(val: any): string {
+  if (val === null || val === undefined) return ''
+  const s = String(val).trim()
+  if (!s || s === '-' || s === '0') return ''
+
+  const norm = normalizarString(s)
+
+  if (norm.startsWith('solteir')) return 'Solteiro(a)'
+  if (norm.startsWith('casad')) return 'Casado(a)'
+  if (norm.startsWith('divorc')) return 'Divorciado(a)'
+  if (norm.startsWith('viuv') || norm.startsWith('viúv')) return 'Viúvo(a)'
+  if (norm.includes('uniao') || norm.includes('estavel')) return 'União Estável'
+
+  // Qualquer outro valor não vazio
+  return 'Outro'
+}
+
+/**
+ * Reconcilia nome de loja com a lista do PocketBase.
+ * Suporta códigos como "L1", "L01", "Loja 1", "Loja 01", "ESCRITÓRIO"
+ */
 export function reconciliarLoja(nomeOuCodigo: string, lojas: Loja[]): Loja | undefined {
   if (!nomeOuCodigo) return undefined
   const norm = normalizarString(nomeOuCodigo)
 
-  // 1. Tentar por código exato (L01, L02, L03...)
-  const porCodigo = lojas.find((l) => normalizarString(l.codigo) === norm)
+  // 1. Tentar por código exato (L01, L1, Loja 01, Loja 1...)
+  const porCodigo = lojas.find((l) => {
+    const codNorm = normalizarString(l.codigo)
+    if (codNorm === norm) return true
+    // "Loja 01" <-> "l1", "l01"
+    const digitosL = codNorm.replace(/\D/g, '')
+    const digitosInput = norm.replace(/\D/g, '')
+    if (digitosL && digitosInput && parseInt(digitosL, 10) === parseInt(digitosInput, 10)) {
+      // Verificar se o input é tipo "l1", "l01", "loja 1", "loja 01"
+      if (/^(l|loja)\s*0*\d+$/i.test(norm)) return true
+    }
+    return false
+  })
   if (porCodigo) return porCodigo
 
-  // 2. Tentar por nome ou se o código/nome está contido
-  const porNome = lojas.find(
-    (l) =>
-      normalizarString(l.nome) === norm ||
-      norm.includes(normalizarString(l.codigo)) ||
-      normalizarString(l.nome).includes(norm),
-  )
+  // 2. Se for ESCRITÓRIO ou similar, mapeia para matriz/sede (Loja 01 ou primeira loja do grupo)
+  if (
+    norm.includes('escritorio') ||
+    norm.includes('sede') ||
+    norm.includes('matriz') ||
+    norm.includes('adm')
+  ) {
+    const loja1 = lojas.find((l) => l.codigo.includes('01') || l.codigo.includes('1'))
+    if (loja1) return loja1
+    return lojas[0]
+  }
+
+  // 3. Tentar por nome ou se o código/nome está contido
+  const porNome = lojas.find((l) => {
+    const nomeNorm = normalizarString(l.nome)
+    const codNorm = normalizarString(l.codigo)
+    return (
+      nomeNorm === norm ||
+      codNorm === norm ||
+      norm.includes(codNorm) ||
+      norm.includes(nomeNorm) ||
+      nomeNorm.includes(norm)
+    )
+  })
   if (porNome) return porNome
 
-  // 3. Fallbacks comuns de apelidos
+  // 4. Reconhecimento por número de loja extraído (ex: "L6 - PINGO DOCE..." ou "L10 - HAVAIANAS...")
+  const matchL = norm.match(/^l\s*(\d+)/i) || norm.match(/\bl\s*(\d+)\b/i)
+  if (matchL) {
+    const num = parseInt(matchL[1], 10)
+    const porNum = lojas.find((l) => {
+      const codDig = l.codigo.replace(/\D/g, '')
+      return codDig && parseInt(codDig, 10) === num
+    })
+    if (porNum) return porNum
+  }
+
+  // 5. Fallbacks comuns por palavras-chave de marcas e bairros/shoppings
   if (norm.includes('pingo') || norm.includes('doce')) {
-    return lojas.find((l) => l.codigo === 'L03')
+    if (norm.includes('centro')) {
+      const l11 = lojas.find((l) => l.codigo.includes('11'))
+      if (l11) return l11
+    }
+    const l6 = lojas.find((l) => l.codigo.includes('06') || l.codigo.includes('6'))
+    if (l6) return l6
   }
-  if (
-    norm.includes('matriz') ||
-    norm.includes('taubate') ||
-    norm.includes('loja 1') ||
-    norm.includes('l01')
-  ) {
-    return lojas.find((l) => l.codigo === 'L01')
+
+  if (norm.includes('havaianas')) {
+    if (norm.includes('centro')) {
+      const l9 = lojas.find((l) => l.codigo.includes('09') || l.codigo.includes('9'))
+      if (l9) return l9
+    }
+    if (norm.includes('pinda') || norm.includes('patio')) {
+      const l10 = lojas.find((l) => l.codigo.includes('10'))
+      if (l10) return l10
+    }
+    const l4 = lojas.find((l) => l.codigo.includes('04') || l.codigo.includes('4'))
+    if (l4) return l4
   }
-  if (norm.includes('cacapava') || norm.includes('loja 2') || norm.includes('l02')) {
-    return lojas.find((l) => l.codigo === 'L02')
+
+  if (norm.includes('cacau')) {
+    if (norm.includes('tere') || norm.includes('santa')) {
+      const l8 = lojas.find((l) => l.codigo.includes('08') || l.codigo.includes('8'))
+      if (l8) return l8
+    }
+    if (norm.includes('centro ii') || norm.includes('centro 2')) {
+      const l7 = lojas.find((l) => l.codigo.includes('07') || l.codigo.includes('7'))
+      if (l7) return l7
+    }
+    if (norm.includes('centro') || norm.includes('centro i')) {
+      const l2 = lojas.find((l) => l.codigo.includes('02') || l.codigo.includes('2'))
+      if (l2) return l2
+    }
+    if (norm.includes('pinda') || norm.includes('patio')) {
+      const l5 = lojas.find((l) => l.codigo.includes('05') || l.codigo.includes('5'))
+      if (l5) return l5
+    }
+    const l1 = lojas.find((l) => l.codigo.includes('01') || l.codigo.includes('1'))
+    if (l1) return l1
+  }
+
+  if (norm.includes('under') || norm.includes('down')) {
+    const l3 = lojas.find((l) => l.codigo.includes('03') || l.codigo.includes('3'))
+    if (l3) return l3
   }
 
   return undefined
@@ -266,52 +385,126 @@ export function parsePlanilhaRH(
     rawRows.forEach((row, idx) => {
       // Identificar colunas dinamicamente
       const chaves = Object.keys(row)
-      const getVal = (termos: string[]) => {
+      const getVal = (termos: string[], excludes?: string[]) => {
         const k = chaves.find((chave) => {
+          const n = normalizarString(chave)
+          if (excludes && excludes.some((ex) => n.includes(normalizarString(ex)))) {
+            return false
+          }
+          return termos.some((t) => n.includes(normalizarString(t)))
+        })
+        return k !== undefined ? row[k] : ''
+      }
+
+      // Função específica para pegar todas as chaves que batem
+      const getAllVals = (termos: string[]) => {
+        const matchingKeys = chaves.filter((chave) => {
           const n = normalizarString(chave)
           return termos.some((t) => n.includes(normalizarString(t)))
         })
-        return k ? row[k] : ''
+        return matchingKeys.map((k) => ({ key: k, val: row[k] }))
       }
 
-      const nomeCompleto = String(getVal(['nome', 'funcionario', 'colaborador'])).trim()
+      const nomeCompleto = String(
+        getVal(['nome completo', 'nome'], ['mae', 'emergencia', 'contato']),
+      ).trim()
       if (!nomeCompleto) return // Linha em branco
 
       const cpfRaw = getVal(['cpf'])
       const cpfNorm = normalizarCpfTexto(cpfRaw)
-      const rg = String(getVal(['rg'])).trim()
-      const ctps = String(getVal(['ctps', 'carteira'])).trim()
-      const pis = String(getVal(['pis', 'pasep'])).trim()
+      const rgRaw = String(getVal(['rg'])).trim()
+      const rg = rgRaw === '-' ? '' : rgRaw
 
-      const cargoNome = String(getVal(['cargo', 'funcao', 'ocupacao'])).trim()
-      const lojaAtuanteNome = String(
-        getVal(['atuante', 'loja atual', 'loja atuacao', 'loja']),
+      const ctpsRaw = String(getVal(['ctps', 'carteira'])).trim()
+      const ctps = ctpsRaw === '-' ? '' : ctpsRaw
+
+      const pisRaw = String(getVal(['pis', 'pasep'])).trim()
+      const pis = pisRaw === '-' ? '' : pisRaw
+
+      // FUNÇÃO / CARGO
+      const cargoNome = String(getVal(['funcao', 'cargo', 'ocupacao'])).trim()
+
+      // LOJA ATUANTE vs LOJA REGISTRO vs LOJA
+      const lojaAtuanteVal = getVal(['loja atuante', 'atuante', 'loja atual', 'loja atuacao'])
+      const lojaRegistroVal = getVal(['loja registro', 'registro', 'empresa registro'])
+      const lojaGenericaVal = getVal(['loja'], ['atuante', 'registro'])
+
+      const lojaAtuanteNome = String(lojaAtuanteVal || lojaGenericaVal || '').trim()
+      const lojaRegistroNome = String(lojaRegistroVal || lojaGenericaVal || lojaAtuanteNome).trim()
+
+      const dataAdmissao = normalizarDataExcel(getVal(['data de admissao', 'admissao', 'inicio']))
+      const dataNasc = normalizarDataExcel(getVal(['data de nascimento', 'nascimento', 'nasc']))
+
+      // CELULAR: limpar caracteres invisíveis (como LTR mark \u202A, \u202C)
+      const rawCelular = String(getVal(['celular', 'telefone', 'whatsapp', 'fone']))
+      const celular = rawCelular.replace(/[\u200B-\u200D\uFEFF\u202A-\u202E]/g, '').trim()
+
+      // E-MAIL: procurar por 'e-mail' ou 'email', preferindo o pessoal se houver
+      const emailVals = getAllVals(['email', 'e-mail'])
+      let email = ''
+      if (emailVals.length > 1) {
+        // Se houver "Endereço de e-mail" (carimbo) e "E-MAIL", preferir a coluna "E-MAIL" se preenchida
+        const emailCol = emailVals.find(
+          (ev) => normalizarString(ev.key) === 'email' || normalizarString(ev.key) === 'e-mail',
+        )
+        email = String(emailCol ? emailCol.val : emailVals[0].val).trim()
+      } else if (emailVals.length === 1) {
+        email = String(emailVals[0].val).trim()
+      }
+
+      // ENDEREÇO
+      const endereco = String(
+        getVal(['endereco com numero', 'endereco', 'logradouro', 'rua']),
       ).trim()
-      const lojaRegistroNome = String(getVal(['registro', 'empresa registro', 'cnpj'])).trim()
-
-      const dataAdmissao = normalizarDataExcel(getVal(['admissao', 'data de admissao', 'inicio']))
-      const dataNasc = normalizarDataExcel(getVal(['nascimento', 'data nascimento', 'nasc']))
-
-      const celular = String(getVal(['celular', 'telefone', 'whatsapp', 'fone'])).trim()
-      const email = String(getVal(['email', 'e-mail'])).trim()
-
-      const endereco = String(getVal(['endereco', 'rua', 'logradouro'])).trim()
       const complemento = String(getVal(['complemento'])).trim()
       const bairro = String(getVal(['bairro'])).trim()
-      const cidade = String(getVal(['cidade'])).trim()
-      const cep = String(getVal(['cep'])).trim()
 
-      const estadoCivil = String(getVal(['estado civil', 'civil'])).trim()
-      const filhosVal = getVal(['filhos', 'tem filhos', 'possui filhos'])
-      const possuiFilhos =
-        filhosVal === true ||
-        ['sim', 's', 'true', '1'].includes(normalizarString(filhosVal)) ||
-        Number(filhosVal) > 0
-      const qtdFilhos =
-        Number(getVal(['qtd', 'quantidade filhos', 'numero filhos'])) || (possuiFilhos ? 1 : 0)
+      // CIDADE com ruído: limpar "Taubaté de" -> "Taubaté", "Taubaté, SP" -> "Taubaté", "Pindamonhangaba- SP" -> "Pindamonhangaba"
+      let cidade = String(getVal(['cidade'])).trim()
+      cidade = cidade.replace(/[-,/]\s*(sp|sao paulo)\b/gi, '').trim()
+      if (/^taubat[eé]\s+de\b/i.test(cidade)) {
+        cidade = 'Taubaté'
+      } else if (/^taubate$/i.test(cidade)) {
+        cidade = 'Taubaté'
+      } else if (/^tremembe$/i.test(cidade)) {
+        cidade = 'Tremembé'
+      }
+
+      // CEP: com ou sem máscara
+      let cep = String(getVal(['cep'])).trim()
+      if (cep === '-' || cep === '0') cep = ''
+
+      // ESTADO CIVIL: normalizar de acordo com regras estritas
+      const estadoCivilRaw = getVal(['estado civil', 'civil'])
+      const estadoCivil = normalizarEstadoCivil(estadoCivilRaw)
+
+      // FILHOS: "TEM FILHOS?" e "SE SIM, QUANTOS?"
+      const temFilhosRaw = getVal(
+        ['tem filhos', 'possui filhos', 'filhos'],
+        ['quantos', 'qtd', 'numero'],
+      )
+      const qtdFilhosRaw = getVal(['se sim, quantos', 'quantos', 'qtd', 'numero filhos'])
+
+      const normTemFilhos = normalizarString(temFilhosRaw)
+      // "SIM"/"Sim" -> true; "Não"/"Nao"/"0"/vazio -> false
+      let possuiFilhos =
+        normTemFilhos === 'sim' || normTemFilhos === 's' || normTemFilhos === 'true'
+
+      // Tratar quantidade
+      let qtdFilhos = 0
+      const sQtd = String(qtdFilhosRaw).trim().replace(/\D/g, '')
+      if (sQtd) {
+        qtdFilhos = Number(sQtd) || 0
+      }
+      if (qtdFilhos > 0) {
+        possuiFilhos = true
+      }
+      if (!possuiFilhos) {
+        qtdFilhos = 0
+      }
 
       const contatoEmergencia = String(getVal(['emergencia', 'contato'])).trim()
-      const nomeMae = String(getVal(['mae', 'nome da mae', 'filiacao'])).trim()
+      const nomeMae = String(getVal(['nome completo da mae', 'mae', 'filiacao'])).trim()
 
       const situacaoRaw = normalizarString(getVal(['situacao', 'status', 'ativo']))
       const situacao: 'Ativo' | 'Inativo' =
@@ -510,31 +703,28 @@ export function parsePlanilhaRH(
           const n = normalizarString(chave)
           return termos.some((t) => n.includes(normalizarString(t)))
         })
-        return k ? row[k] : ''
+        return k !== undefined ? row[k] : ''
       }
 
-      const nomeColab = String(getVal(['nome', 'funcionario', 'colaborador'])).trim()
+      // Procurar nome: pode ser coluna 'colaborador', 'nome', 'funcionario' ou a primeira coluna (ex: column_1)
+      let nomeColab = String(getVal(['nome', 'funcionario', 'colaborador'])).trim()
+      if (!nomeColab && chaves.length > 0) {
+        const firstVal = String(row[chaves[0]]).trim()
+        if (firstVal && firstVal !== '0' && firstVal !== '-') {
+          nomeColab = firstVal
+        }
+      }
+
       const cpf = normalizarCpfTexto(getVal(['cpf']))
-      if (!nomeColab && !cpf) return
+
+      // Se nome for '0' ou vazio, ou não tiver colaborador nem cpf, ignora
+      if ((!nomeColab || nomeColab === '0') && !cpf) return
 
       let iniAquisitivo = normalizarDataExcel(
         getVal(['inicio aquisitivo', 'aquisitivo inicio', 'aquisitivo']),
       )
       let fimAquisitivo = normalizarDataExcel(getVal(['fim aquisitivo', 'aquisitivo fim']))
       let limiteConcessao = normalizarDataExcel(getVal(['limite', 'concessao limite', 'concessao']))
-
-      // Se tiver só início, calcular fim e limite
-      if (iniAquisitivo && (!fimAquisitivo || !limiteConcessao)) {
-        const dIni = new Date(iniAquisitivo)
-        const dFim = new Date(dIni)
-        dFim.setFullYear(dFim.getFullYear() + 1)
-        dFim.setDate(dFim.getDate() - 1)
-        const dLim = new Date(dFim)
-        dLim.setFullYear(dLim.getFullYear() + 1)
-
-        fimAquisitivo = fimAquisitivo || dFim.toISOString().split('T')[0]
-        limiteConcessao = limiteConcessao || dLim.toISOString().split('T')[0]
-      }
 
       const iniPlan = normalizarDataExcel(
         getVal(['inicio planejado', 'planejado inicio', 'programado']),
@@ -548,6 +738,25 @@ export function parsePlanilhaRH(
       const fimReal = normalizarDataExcel(getVal(['fim realizado', 'realizado fim']))
       const diasReal = Number(getVal(['dias realizados', 'dias gozados'])) || 0
       const abono = Number(getVal(['abono', 'venda', 'pecuniario'])) || 0
+
+      // Se a aba for uma matriz de meses vazia (sem períodos nem planejamento/realização)
+      // Como a aba "MAPA DE FÉRIAS" veio vazia (apenas nomes e "0"), não gerar registros de férias vazios
+      if (!iniAquisitivo && !iniPlan && !iniReal) {
+        return
+      }
+
+      // Se tiver só início, calcular fim e limite
+      if (iniAquisitivo && (!fimAquisitivo || !limiteConcessao)) {
+        const dIni = new Date(iniAquisitivo)
+        const dFim = new Date(dIni)
+        dFim.setFullYear(dFim.getFullYear() + 1)
+        dFim.setDate(dFim.getDate() - 1)
+        const dLim = new Date(dFim)
+        dLim.setFullYear(dLim.getFullYear() + 1)
+
+        fimAquisitivo = fimAquisitivo || dFim.toISOString().split('T')[0]
+        limiteConcessao = limiteConcessao || dLim.toISOString().split('T')[0]
+      }
 
       const situacaoRaw = normalizarString(getVal(['situacao', 'status']))
       let situacao: 'Dentro do prazo' | 'A vencer' | 'Vencido' | 'Programado' | 'Usufruído' =

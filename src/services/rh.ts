@@ -522,6 +522,10 @@ function sanitizarPayloadDatas<T extends Record<string, any>>(data: T, camposDat
 
 export async function createColaborador(data: Partial<Colaborador>): Promise<Colaborador> {
   const payload = sanitizarPayloadDatas(data, ['data_admissao', 'data_rescisao', 'data_nascimento'])
+  // Se estado_civil for vazio ou não fornecido, passar '' no PocketBase
+  if (!payload.estado_civil) {
+    ;(payload as any).estado_civil = ''
+  }
   const res = await pb.collection('colaboradores').create<Colaborador>(payload)
   await registrarAuditoriaRH('CRIAR', 'colaboradores', res.id, { novo: res })
   return res
@@ -532,6 +536,10 @@ export async function updateColaborador(
   data: Partial<Colaborador>,
 ): Promise<Colaborador> {
   const payload = sanitizarPayloadDatas(data, ['data_admissao', 'data_rescisao', 'data_nascimento'])
+  // Se estado_civil for vazio ou nulo explicitamente
+  if (!payload.estado_civil) {
+    ;(payload as any).estado_civil = ''
+  }
   const ant = await pb
     .collection('colaboradores')
     .getOne<Colaborador>(id)
