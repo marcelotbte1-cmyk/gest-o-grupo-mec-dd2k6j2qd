@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-21T00:33:04.731Z",
+  "generatedAt": "2026-09-21T00:52:58.167Z",
   "collections": [
     {
       "name": "users",
@@ -3133,6 +3133,67 @@
       "indexes": [
         "CREATE INDEX idx_rh_mod_cat ON rh_modelos_documentos (categoria)",
         "CREATE INDEX idx_rh_mod_ativo ON rh_modelos_documentos (ativo)"
+      ]
+    },
+    {
+      "name": "notificacoes",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "titulo",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "descricao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "perfil_alvo",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "lida",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "link",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_notificacoes_lida ON notificacoes (lida)",
+        "CREATE INDEX idx_notificacoes_created ON notificacoes (created DESC)"
       ]
     }
   ]
