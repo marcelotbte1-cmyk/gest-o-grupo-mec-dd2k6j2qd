@@ -7,6 +7,7 @@ export type PerfilUsuario =
   | 'Financeiro'
   | 'RH'
   | 'Administrador'
+  | (string & {})
 
 export type StatusFechamento =
   | 'Em preenchimento'

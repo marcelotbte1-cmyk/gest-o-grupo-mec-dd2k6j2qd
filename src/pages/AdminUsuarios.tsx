@@ -1,225 +1,1425 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useState, useMemo } from 'react'
 import pb from '@/lib/pocketbase/client'
-import type { UsuarioLoja, PerfilUsuario } from '@/types'
-import { Users, Shield, Lock, CheckCircle2 } from 'lucide-react'
+import { useAuth } from '@/contexts/AuthContext'
+import { useToast } from '@/hooks/use-toast'
+import {
+  Users,
+  Shield,
+  Plus,
+  Trash2,
+  Edit2,
+  Save,
+  RotateCcw,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  Info,
+  Check,
+  UserCheck,
+  UserX,
+  Search,
+} from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Checkbox } from '@/components/ui/checkbox'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from '@/components/ui/dialog'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import {
+  type SubmoduloPermissao,
+  type AcoesPermissao,
+  type MatrizPermissoes,
+  type PerfilInfo,
+  SUBMODULOS_CONFIG,
+  PERFIS_LISTA,
+  getPerfisCustomizados,
+  salvarPerfisCustomizados,
+  getMatrizPermissoes,
+  salvarMatrizPermissoes,
+  normalizarPerfil,
+} from '@/lib/permissoes'
+
+interface UserItem {
+  id: string
+  name: string
+  email: string
+  perfil: string
+  ativo: boolean
+  created: string
+}
 
 export const AdminUsuarios: React.FC = () => {
-  const [usuarios, setUsuarios] = useState<any[]>([])
+  const { user: currentUser, atualizarMatrizPermissoes } = useAuth()
+  const { toast } = useToast()
+
+  // Estados principais
   const [loading, setLoading] = useState(true)
+  const [salvandoMatriz, setSalvandoMatriz] = useState(false)
+  const [usuarios, setUsuarios] = useState<UserItem[]>([])
+  const [buscaUsuario, setBuscaUsuario] = useState('')
+  const [filtroPerfilUsuario, setFiltroPerfilUsuario] = useState<string>('todos')
+
+  // Perfis customizados e todos os perfis
+  const [perfisCustomizados, setPerfisCustomizados] = useState<PerfilInfo[]>([])
+
+  // Matriz de permissões em edição
+  const [matriz, setMatriz] = useState<MatrizPermissoes>({})
+  const [matrizOriginal, setMatrizOriginal] = useState<MatrizPermissoes>({})
+  const [perfilAtivoAba, setPerfilAtivoAba] = useState<string>('Financeiro')
+
+  // Modais de Perfil (Criar, Renomear, Excluir)
+  const [modalNovoPerfilAberto, setModalNovoPerfilAberto] = useState(false)
+  const [nomeNovoPerfil, setNomeNovoPerfil] = useState('')
+  const [descNovoPerfil, setDescNovoPerfil] = useState('')
+
+  const [modalEditarPerfilAberto, setModalEditarPerfilAberto] = useState(false)
+  const [perfilEmEdicao, setPerfilEmEdicao] = useState<PerfilInfo | null>(null)
+  const [novoNomePerfil, setNovoNomePerfil] = useState('')
+  const [novaDescPerfil, setNovaDescPerfil] = useState('')
+
+  const [modalExcluirPerfilAberto, setModalExcluirPerfilAberto] = useState(false)
+  const [perfilParaExcluir, setPerfilParaExcluir] = useState<PerfilInfo | null>(null)
+
+  // Modal de Edição de Usuário
+  const [modalEditarUsuarioAberto, setModalEditarUsuarioAberto] = useState(false)
+  const [usuarioEmEdicao, setUsuarioEmEdicao] = useState<UserItem | null>(null)
+  const [editNome, setEditNome] = useState('')
+  const [editEmail, setEditEmail] = useState('')
+  const [editPerfil, setEditPerfil] = useState('')
+  const [editAtivo, setEditAtivo] = useState(true)
+  const [salvandoUsuario, setSalvandoUsuario] = useState(false)
+
+  // Carregar dados iniciais
+  const carregarDados = async () => {
+    setLoading(true)
+    try {
+      const [customPerfis, matrizCarregada, listaUsuarios] = await Promise.all([
+        getPerfisCustomizados(),
+        getMatrizPermissoes(),
+        pb.collection('users').getFullList<UserItem>({ sort: 'name' }),
+      ])
+
+      setPerfisCustomizados(customPerfis)
+      setMatriz(JSON.parse(JSON.stringify(matrizCarregada)))
+      setMatrizOriginal(JSON.parse(JSON.stringify(matrizCarregada)))
+      setUsuarios(listaUsuarios)
+    } catch (err: any) {
+      console.error('Erro ao carregar dados de usuários e perfis:', err)
+      toast({
+        title: 'Erro ao carregar dados',
+        description: err?.message || 'Falha ao buscar usuários e matriz.',
+        variant: 'destructive',
+      })
+    } finally {
+      setLoading(false)
+    }
+  }
 
   useEffect(() => {
-    pb.collection('users')
-      .getFullList({ sort: 'name' })
-      .then((res) => {
-        setUsuarios(res)
-        setLoading(false)
-      })
+    carregarDados()
   }, [])
 
-  const matrizPerfis: {
-    perfil: PerfilUsuario
-    modulo: string
-    ver: string
-    criar: string
-    corrigir: string
-    aprovar: string
-    conciliar: string
-    dadosPessoaisRh: string
-    dashGrupo: string
-    config: string
-  }[] = [
-    {
-      perfil: 'Funcionário',
-      modulo: 'Financeiro (Restrito)',
-      ver: 'Própria loja',
-      criar: 'Sim',
-      corrigir: 'Não',
-      aprovar: 'Não',
-      conciliar: 'Não',
-      dadosPessoaisRh: 'Sem acesso',
-      dashGrupo: 'Não',
-      config: 'Não',
-    },
-    {
-      perfil: 'Gerente',
-      modulo: 'Financeiro (Restrito)',
-      ver: 'Própria loja',
-      criar: 'Sim',
-      corrigir: 'Controlada (R007)',
-      aprovar: 'Não',
-      conciliar: 'Não',
-      dadosPessoaisRh: 'Sem acesso',
-      dashGrupo: 'Não',
-      config: 'Não',
-    },
-    {
-      perfil: 'Auxiliar financeiro',
-      modulo: 'Ambos (RH + Financeiro)',
-      ver: 'Todas',
-      criar: 'Sim',
-      corrigir: 'Controlada (R007)',
-      aprovar: 'Não',
-      conciliar: 'Não',
-      dadosPessoaisRh: 'Visualização Parcial',
-      dashGrupo: 'Não',
-      config: 'Não',
-    },
-    {
-      perfil: 'Financeiro',
-      modulo: 'Ambos (RH + Financeiro)',
-      ver: 'Todas',
-      criar: 'Sim',
-      corrigir: 'Sim',
-      aprovar: 'Sim',
-      conciliar: 'Sim',
-      dadosPessoaisRh: 'Total (Desmascarado)',
-      dashGrupo: 'Sim',
-      config: 'Não',
-    },
-    {
-      perfil: 'Administrador',
-      modulo: 'Todos (RH + Financeiro + Admin)',
-      ver: 'Todas',
-      criar: 'Sim',
-      corrigir: 'Sim',
-      aprovar: 'Sim',
-      conciliar: 'Sim',
-      dadosPessoaisRh: 'Total (Master)',
-      dashGrupo: 'Sim',
-      config: 'Sim',
-    },
-  ]
+  // Lista unificada de perfis (Base + Customizados)
+  const todosPerfis = useMemo<PerfilInfo[]>(() => {
+    const customKeys = new Set(perfisCustomizados.map((c) => c.key))
+    const baseFiltrados = PERFIS_LISTA.filter((b) => !customKeys.has(b.key))
+    return [...baseFiltrados, ...perfisCustomizados]
+  }, [perfisCustomizados])
+
+  // Checar se há alterações pendentes na matriz
+  const temAlteracoesMatriz = useMemo(() => {
+    return JSON.stringify(matriz) !== JSON.stringify(matrizOriginal)
+  }, [matriz, matrizOriginal])
+
+  // Alternar checkbox de uma permissão específica
+  const handleTogglePermissao = (
+    perfilKey: string,
+    submoduloId: SubmoduloPermissao,
+    acao: keyof AcoesPermissao,
+  ) => {
+    if (perfilKey === 'Administrador') {
+      toast({
+        title: 'Perfil Administrador',
+        description: 'O Administrador possui acesso total irrestrito e não pode ser limitado.',
+      })
+      return
+    }
+
+    setMatriz((prev) => {
+      const clone: MatrizPermissoes = { ...prev }
+      const perfilObj: Record<SubmoduloPermissao, AcoesPermissao> = {
+        colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
+        contratos: { visualizar: false, criar: false, editar: false, excluir: false },
+        ferias: { visualizar: false, criar: false, editar: false, excluir: false },
+        folgas: { visualizar: false, criar: false, editar: false, excluir: false },
+        documentos: { visualizar: false, criar: false, editar: false, excluir: false },
+        fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
+        cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
+        ...(clone[perfilKey] || {}),
+      }
+      const subObj = { ...perfilObj[submoduloId] }
+
+      subObj[acao] = !subObj[acao]
+      perfilObj[submoduloId] = subObj
+      clone[perfilKey] = perfilObj
+      return clone
+    })
+  }
+
+  // Marcar todos ou desmarcar todos de uma linha (submódulo)
+  const handleToggleLinha = (
+    perfilKey: string,
+    submoduloId: SubmoduloPermissao,
+    marcarTodos: boolean,
+  ) => {
+    if (perfilKey === 'Administrador') return
+    setMatriz((prev) => {
+      const clone: MatrizPermissoes = { ...prev }
+      const perfilObj: Record<SubmoduloPermissao, AcoesPermissao> = {
+        colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
+        contratos: { visualizar: false, criar: false, editar: false, excluir: false },
+        ferias: { visualizar: false, criar: false, editar: false, excluir: false },
+        folgas: { visualizar: false, criar: false, editar: false, excluir: false },
+        documentos: { visualizar: false, criar: false, editar: false, excluir: false },
+        fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
+        cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
+        ...(clone[perfilKey] || {}),
+      }
+      perfilObj[submoduloId] = {
+        visualizar: marcarTodos,
+        criar: marcarTodos,
+        editar: marcarTodos,
+        excluir: marcarTodos,
+      }
+      clone[perfilKey] = perfilObj
+      return clone
+    })
+  }
+
+  // Marcar todas as permissões do perfil
+  const handleMarcarTodasPerfil = (perfilKey: string, valor: boolean) => {
+    if (perfilKey === 'Administrador') return
+    setMatriz((prev) => {
+      const clone: MatrizPermissoes = { ...prev }
+      const perfilObj: Record<SubmoduloPermissao, AcoesPermissao> = {
+        colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
+        contratos: { visualizar: false, criar: false, editar: false, excluir: false },
+        ferias: { visualizar: false, criar: false, editar: false, excluir: false },
+        folgas: { visualizar: false, criar: false, editar: false, excluir: false },
+        documentos: { visualizar: false, criar: false, editar: false, excluir: false },
+        fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
+        cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
+        ...(clone[perfilKey] || {}),
+      }
+      for (const sub of SUBMODULOS_CONFIG) {
+        perfilObj[sub.id] = {
+          visualizar: valor,
+          criar: valor,
+          editar: valor,
+          excluir: valor,
+        }
+      }
+      clone[perfilKey] = perfilObj
+      return clone
+    })
+  }
+
+  // Salvar matriz
+  const handleSalvarMatriz = async () => {
+    setSalvandoMatriz(true)
+    try {
+      await atualizarMatrizPermissoes(matriz)
+      setMatrizOriginal(JSON.parse(JSON.stringify(matriz)))
+      toast({
+        title: 'Permissões atualizadas com sucesso!',
+        description: 'A matriz de permissões granulares foi gravada e já está ativa no sistema.',
+      })
+    } catch (err: any) {
+      console.error('Erro ao salvar permissões granulares:', err)
+      toast({
+        title: 'Erro ao salvar permissões',
+        description: err?.message || 'Não foi possível gravar a matriz.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoMatriz(false)
+    }
+  }
+
+  // Desfazer alterações
+  const handleDesfazerMatriz = () => {
+    setMatriz(JSON.parse(JSON.stringify(matrizOriginal)))
+    toast({
+      title: 'Alterações descartadas',
+      description: 'A matriz voltou ao último estado salvo.',
+    })
+  }
+
+  // --- CRUD DE PERFIS ---
+
+  // Incluir novo perfil
+  const handleCriarPerfil = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const nomeLimpo = nomeNovoPerfil.trim()
+    if (!nomeLimpo) {
+      toast({ title: 'Nome obrigatório', variant: 'destructive' })
+      return
+    }
+
+    // Verificar se já existe perfil com mesmo nome ou key
+    const existe = todosPerfis.some(
+      (p) =>
+        p.key.toLowerCase() === nomeLimpo.toLowerCase() ||
+        p.nome.toLowerCase() === nomeLimpo.toLowerCase(),
+    )
+    if (existe) {
+      toast({
+        title: 'Perfil já existente',
+        description: 'Já existe um perfil cadastrado com este nome.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    const novoPerfil: PerfilInfo = {
+      key: nomeLimpo,
+      nome: nomeLimpo,
+      descricao: descNovoPerfil.trim() || `Perfil personalizado: ${nomeLimpo}`,
+      isAdmin: false,
+      isBase: false,
+    }
+
+    const novaListaCustom = [...perfisCustomizados, novoPerfil]
+
+    // Inicializar permissões zeradas na matriz para o novo perfil
+    const novaMatriz = { ...matriz }
+    novaMatriz[novoPerfil.key] = {
+      colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
+      contratos: { visualizar: false, criar: false, editar: false, excluir: false },
+      ferias: { visualizar: false, criar: false, editar: false, excluir: false },
+      folgas: { visualizar: false, criar: false, editar: false, excluir: false },
+      documentos: { visualizar: false, criar: false, editar: false, excluir: false },
+      fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
+      cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
+    }
+
+    try {
+      await salvarPerfisCustomizados(novaListaCustom)
+      await salvarMatrizPermissoes(novaMatriz)
+      setPerfisCustomizados(novaListaCustom)
+      setMatriz(novaMatriz)
+      setMatrizOriginal(JSON.parse(JSON.stringify(novaMatriz)))
+      setPerfilAtivoAba(novoPerfil.key)
+
+      toast({
+        title: 'Perfil criado com sucesso!',
+        description: `O perfil "${novoPerfil.nome}" foi criado com permissões zeradas. Configure suas permissões e salve.`,
+      })
+
+      setNomeNovoPerfil('')
+      setDescNovoPerfil('')
+      setModalNovoPerfilAberto(false)
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao criar perfil',
+        description: err?.message,
+        variant: 'destructive',
+      })
+    }
+  }
+
+  // Abrir modal de edição de perfil
+  const handleAbrirEditarPerfil = (p: PerfilInfo) => {
+    if (p.isBase) {
+      toast({
+        title: 'Perfil padrão do sistema',
+        description: 'Os perfis base do sistema não podem ser renomeados.',
+        variant: 'destructive',
+      })
+      return
+    }
+    setPerfilEmEdicao(p)
+    setNovoNomePerfil(p.nome)
+    setNovaDescPerfil(p.descricao)
+    setModalEditarPerfilAberto(true)
+  }
+
+  // Salvar renomeação de perfil
+  const handleSalvarEditarPerfil = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!perfilEmEdicao) return
+    const nomeLimpo = novoNomePerfil.trim()
+    if (!nomeLimpo) {
+      toast({ title: 'Nome não pode ser vazio', variant: 'destructive' })
+      return
+    }
+
+    // Se o nome mudou, verificar colisão
+    if (nomeLimpo.toLowerCase() !== perfilEmEdicao.nome.toLowerCase()) {
+      const existe = todosPerfis.some(
+        (p) =>
+          p.key.toLowerCase() !== perfilEmEdicao.key.toLowerCase() &&
+          (p.key.toLowerCase() === nomeLimpo.toLowerCase() ||
+            p.nome.toLowerCase() === nomeLimpo.toLowerCase()),
+      )
+      if (existe) {
+        toast({
+          title: 'Nome indisponível',
+          description: 'Já existe outro perfil com este nome.',
+          variant: 'destructive',
+        })
+        return
+      }
+    }
+
+    const oldKey = perfilEmEdicao.key
+    const newKey = nomeLimpo
+
+    const novaListaCustom = perfisCustomizados.map((p) => {
+      if (p.key === oldKey) {
+        return {
+          ...p,
+          key: newKey,
+          nome: nomeLimpo,
+          descricao: novaDescPerfil.trim() || p.descricao,
+        }
+      }
+      return p
+    })
+
+    // Atualizar matriz de permissões renomeando a chave
+    const novaMatriz = { ...matriz }
+    if (oldKey !== newKey) {
+      novaMatriz[newKey] = novaMatriz[oldKey] || {
+        colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
+        contratos: { visualizar: false, criar: false, editar: false, excluir: false },
+        ferias: { visualizar: false, criar: false, editar: false, excluir: false },
+        folgas: { visualizar: false, criar: false, editar: false, excluir: false },
+        documentos: { visualizar: false, criar: false, editar: false, excluir: false },
+        fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
+        cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
+      }
+      delete novaMatriz[oldKey]
+    }
+
+    try {
+      await salvarPerfisCustomizados(novaListaCustom)
+      await salvarMatrizPermissoes(novaMatriz)
+      setPerfisCustomizados(novaListaCustom)
+      setMatriz(novaMatriz)
+      setMatrizOriginal(JSON.parse(JSON.stringify(novaMatriz)))
+      if (perfilAtivoAba === oldKey) {
+        setPerfilAtivoAba(newKey)
+      }
+
+      // Atualizar usuários que possuíam o perfil antigo
+      const usuariosAfetados = usuarios.filter((u) => u.perfil === oldKey)
+      for (const u of usuariosAfetados) {
+        await pb.collection('users').update(u.id, { perfil: newKey })
+      }
+      if (usuariosAfetados.length > 0) {
+        setUsuarios((prev) => prev.map((u) => (u.perfil === oldKey ? { ...u, perfil: newKey } : u)))
+      }
+
+      toast({
+        title: 'Perfil atualizado!',
+        description: `O perfil foi renomeado para "${nomeLimpo}".`,
+      })
+      setModalEditarPerfilAberto(false)
+      setPerfilEmEdicao(null)
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao atualizar perfil',
+        description: err?.message,
+        variant: 'destructive',
+      })
+    }
+  }
+
+  // Abrir confirmação de exclusão
+  const handleAbrirExcluirPerfil = (p: PerfilInfo) => {
+    if (p.isBase) {
+      toast({
+        title: 'Não permitido',
+        description: 'Perfis base do sistema não podem ser excluídos.',
+        variant: 'destructive',
+      })
+      return
+    }
+    setPerfilParaExcluir(p)
+    setModalExcluirPerfilAberto(true)
+  }
+
+  // Confirmar exclusão de perfil
+  const handleConfirmarExcluirPerfil = async () => {
+    if (!perfilParaExcluir) return
+    const key = perfilParaExcluir.key
+
+    const novaListaCustom = perfisCustomizados.filter((p) => p.key !== key)
+    const novaMatriz = { ...matriz }
+    delete novaMatriz[key]
+
+    try {
+      await salvarPerfisCustomizados(novaListaCustom)
+      await salvarMatrizPermissoes(novaMatriz)
+      setPerfisCustomizados(novaListaCustom)
+      setMatriz(novaMatriz)
+      setMatrizOriginal(JSON.parse(JSON.stringify(novaMatriz)))
+
+      // Se algum usuário tinha esse perfil, reatribuir para 'Gerente de Loja'
+      const usuariosComPerfil = usuarios.filter((u) => u.perfil === key)
+      for (const u of usuariosComPerfil) {
+        await pb.collection('users').update(u.id, { perfil: 'Gerente de Loja' })
+      }
+      if (usuariosComPerfil.length > 0) {
+        setUsuarios((prev) =>
+          prev.map((u) => (u.perfil === key ? { ...u, perfil: 'Gerente de Loja' } : u)),
+        )
+      }
+
+      if (perfilAtivoAba === key) {
+        setPerfilAtivoAba('Financeiro')
+      }
+
+      toast({
+        title: 'Perfil excluído!',
+        description: `O perfil "${perfilParaExcluir.nome}" foi removido com sucesso.`,
+      })
+      setModalExcluirPerfilAberto(false)
+      setPerfilParaExcluir(null)
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao excluir perfil',
+        description: err?.message,
+        variant: 'destructive',
+      })
+    }
+  }
+
+  // --- EDIÇÃO DE USUÁRIOS ---
+  const handleAbrirEditarUsuario = (u: UserItem) => {
+    setUsuarioEmEdicao(u)
+    setEditNome(u.name || '')
+    setEditEmail(u.email || '')
+    setEditPerfil(u.perfil || 'Gerente de Loja')
+    setEditAtivo(u.ativo !== false)
+    setModalEditarUsuarioAberto(true)
+  }
+
+  const handleSalvarUsuario = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!usuarioEmEdicao) return
+
+    // Não permitir desativar a si mesmo
+    if (currentUser?.id === usuarioEmEdicao.id && !editAtivo) {
+      toast({
+        title: 'Ação não permitida',
+        description: 'Você não pode desativar seu próprio usuário logado.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    setSalvandoUsuario(true)
+    try {
+      const payload: Record<string, any> = {
+        name: editNome.trim(),
+        email: editEmail.trim(),
+        perfil: editPerfil,
+        ativo: editAtivo,
+      }
+
+      const atualizado = await pb.collection('users').update<UserItem>(usuarioEmEdicao.id, payload)
+
+      // Também sincronizar em usuarios_lojas se existir
+      try {
+        const vínculos = await pb.collection('usuarios_lojas').getFullList({
+          filter: `usuario_id = '${usuarioEmEdicao.id}'`,
+        })
+        for (const v of vínculos) {
+          await pb.collection('usuarios_lojas').update(v.id, {
+            perfil: editPerfil,
+            ativo: editAtivo,
+          })
+        }
+      } catch (ulErr) {
+        console.warn('Vínculo usuarios_lojas não sincronizado:', ulErr)
+      }
+
+      setUsuarios((prev) =>
+        prev.map((u) => (u.id === usuarioEmEdicao.id ? { ...u, ...atualizado } : u)),
+      )
+
+      toast({
+        title: 'Usuário atualizado com sucesso!',
+        description: `Os dados e o perfil de ${editNome} foram salvos.`,
+      })
+
+      setModalEditarUsuarioAberto(false)
+      setUsuarioEmEdicao(null)
+    } catch (err: any) {
+      console.error('Erro ao atualizar usuário:', err)
+      toast({
+        title: 'Erro ao salvar usuário',
+        description: err?.message || 'Verifique se os dados são válidos.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoUsuario(false)
+    }
+  }
+
+  // Alternar ativo/desativado direto na tabela
+  const handleToggleAtivoUsuario = async (u: UserItem) => {
+    if (currentUser?.id === u.id) {
+      toast({
+        title: 'Ação não permitida',
+        description: 'Você não pode desativar seu próprio usuário logado.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    const novoStatus = !u.ativo
+    try {
+      await pb.collection('users').update(u.id, { ativo: novoStatus })
+      setUsuarios((prev) =>
+        prev.map((item) => (item.id === u.id ? { ...item, ativo: novoStatus } : item)),
+      )
+      toast({
+        title: novoStatus ? 'Usuário ativado' : 'Usuário desativado',
+        description: `O status de ${u.name || u.email} foi alterado.`,
+      })
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao alterar status',
+        description: err?.message,
+        variant: 'destructive',
+      })
+    }
+  }
+
+  // Filtragem de usuários
+  const usuariosFiltrados = useMemo(() => {
+    return usuarios.filter((u) => {
+      const matchBusca =
+        !buscaUsuario ||
+        (u.name || '').toLowerCase().includes(buscaUsuario.toLowerCase()) ||
+        u.email.toLowerCase().includes(buscaUsuario.toLowerCase())
+
+      const matchPerfil =
+        filtroPerfilUsuario === 'todos' ||
+        u.perfil === filtroPerfilUsuario ||
+        normalizarPerfil(u.perfil) === filtroPerfilUsuario
+
+      return matchBusca && matchPerfil
+    })
+  }, [usuarios, buscaUsuario, filtroPerfilUsuario])
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto">
+    <div className="space-y-6 max-w-6xl mx-auto pb-12">
       {/* Header */}
-      <div>
-        <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-          <Users className="w-6 h-6 text-amber-600" />
-          Usuários e Matriz de Permissões
-        </h1>
-        <p className="text-xs text-slate-500">
-          Controle de acesso baseado em papéis (RBAC) e segregação por lojas autorizadas
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 pb-4">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+            <Shield className="w-6 h-6 text-amber-600" />
+            Usuários e Matriz de Permissões
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Gerenciamento completo de papéis (RBAC), criação de perfis customizados, controle
+            granular de ações e usuários
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            onClick={() => setModalNovoPerfilAberto(true)}
+            className="bg-amber-600 hover:bg-amber-700 text-white font-medium text-xs flex items-center gap-1.5 shadow-sm"
+          >
+            <Plus className="w-4 h-4" />
+            Incluir Novo Perfil
+          </Button>
+        </div>
       </div>
 
-      {/* Matriz de Perfis (Projeto Funcional) */}
-      <Card className="border-slate-200 shadow-sm overflow-hidden">
-        <CardHeader className="p-4 pb-2 border-b border-slate-100">
-          <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
-            <Shield className="w-4 h-4 text-amber-600" />
-            Matriz Oficial de Perfis e Permissões do Grupo MeC
-          </CardTitle>
-        </CardHeader>
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
-              <tr>
-                <th className="p-3">Perfil</th>
-                <th className="p-3">Módulos</th>
-                <th className="p-3">Visualização</th>
-                <th className="p-3 text-center">Criar</th>
-                <th className="p-3 text-center">Corrigir</th>
-                <th className="p-3 text-center">Aprovar</th>
-                <th className="p-3 text-center">Conciliação</th>
-                <th className="p-3 text-center">Dados Sensíveis RH</th>
-                <th className="p-3 text-center">Configurar</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {matrizPerfis.map((p) => (
-                <tr key={p.perfil} className="hover:bg-slate-50">
-                  <td className="p-3 font-bold text-slate-900">{p.perfil}</td>
-                  <td className="p-3">
-                    <Badge variant="outline" className="text-[10px] font-normal">
-                      {p.modulo}
-                    </Badge>
-                  </td>
-                  <td className="p-3 text-slate-600">{p.ver}</td>
-                  <td className="p-3 text-center text-emerald-700 font-semibold">{p.criar}</td>
-                  <td className="p-3 text-center font-medium text-slate-700">{p.corrigir}</td>
-                  <td className="p-3 text-center">
-                    <span
-                      className={
-                        p.aprovar === 'Sim' ? 'text-emerald-700 font-bold' : 'text-slate-400'
-                      }
-                    >
-                      {p.aprovar}
-                    </span>
-                  </td>
-                  <td className="p-3 text-center">
-                    <span
-                      className={
-                        p.conciliar === 'Sim' ? 'text-emerald-700 font-bold' : 'text-slate-400'
-                      }
-                    >
-                      {p.conciliar}
-                    </span>
-                  </td>
-                  <td className="p-3 text-center">
-                    <span
-                      className={
-                        p.dadosPessoaisRh.includes('Total')
-                          ? 'text-emerald-700 font-bold'
-                          : p.dadosPessoaisRh.includes('Parcial')
-                            ? 'text-amber-700 font-medium'
-                            : 'text-red-600'
-                      }
-                    >
-                      {p.dadosPessoaisRh}
-                    </span>
-                  </td>
-                  <td className="p-3 text-center">
-                    <span
-                      className={p.config === 'Sim' ? 'text-amber-700 font-bold' : 'text-slate-400'}
-                    >
-                      {p.config}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
+      {/* Tabs principais: Permissões Granulares / Perfis / Usuários */}
+      <Tabs defaultValue="matriz" className="space-y-4">
+        <TabsList className="bg-slate-100 p-1 border border-slate-200">
+          <TabsTrigger
+            value="matriz"
+            className="text-xs font-semibold data-[state=active]:bg-white data-[state=active]:shadow-sm"
+          >
+            <Shield className="w-3.5 h-3.5 mr-1.5 text-amber-600" />
+            Matriz de Permissões Granulares
+          </TabsTrigger>
+          <TabsTrigger
+            value="perfis"
+            className="text-xs font-semibold data-[state=active]:bg-white data-[state=active]:shadow-sm"
+          >
+            <Users className="w-3.5 h-3.5 mr-1.5 text-blue-600" />
+            Catálogo de Perfis ({todosPerfis.length})
+          </TabsTrigger>
+          <TabsTrigger
+            value="usuarios"
+            className="text-xs font-semibold data-[state=active]:bg-white data-[state=active]:shadow-sm"
+          >
+            <UserCheck className="w-3.5 h-3.5 mr-1.5 text-emerald-600" />
+            Usuários do Sistema ({usuarios.length})
+          </TabsTrigger>
+        </TabsList>
 
-      {/* Lista de Usuários do Sistema */}
-      <Card className="border-slate-200 shadow-sm overflow-hidden">
-        <CardHeader className="p-4 pb-2 border-b border-slate-100">
-          <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800">
-            Usuários Cadastrados ({usuarios.length})
-          </CardTitle>
-        </CardHeader>
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
-              <tr>
-                <th className="p-3">Nome</th>
-                <th className="p-3">E-mail</th>
-                <th className="p-3">Data de Criação</th>
-                <th className="p-3 text-center">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {usuarios.map((u) => (
-                <tr key={u.id} className="hover:bg-slate-50">
-                  <td className="p-3 font-semibold text-slate-900">{u.name || 'Sem nome'}</td>
-                  <td className="p-3 text-slate-600 font-mono text-[11px]">{u.email}</td>
-                  <td className="p-3 text-slate-500 text-[11px]">
-                    {new Date(u.created).toLocaleDateString('pt-BR')}
-                  </td>
-                  <td className="p-3 text-center">
-                    <Badge className="bg-emerald-600 text-white text-[10px]">Ativo</Badge>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
+        {/* ABA 1: MATRIZ DE PERMISSÕES GRANULARES */}
+        <TabsContent value="matriz" className="space-y-4">
+          <Card className="border-slate-200 shadow-sm">
+            <CardHeader className="p-4 border-b border-slate-100 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+              <div>
+                <CardTitle className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-amber-600" />
+                  Editor de Permissões por Perfil e Submódulo
+                </CardTitle>
+                <CardDescription className="text-xs text-slate-500">
+                  Defina com precisão quais ações cada perfil pode executar em cada tela do sistema.
+                </CardDescription>
+              </div>
+
+              {temAlteracoesMatriz && (
+                <div className="flex items-center gap-2">
+                  <Badge
+                    variant="outline"
+                    className="border-amber-400 bg-amber-50 text-amber-800 text-[11px] animate-pulse"
+                  >
+                    Alterações não salvas
+                  </Badge>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={handleDesfazerMatriz}
+                    className="text-xs h-8"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 mr-1" />
+                    Descartar
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={handleSalvarMatriz}
+                    disabled={salvandoMatriz}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8 shadow-sm flex items-center gap-1"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    {salvandoMatriz ? 'Salvando...' : 'Salvar Alterações'}
+                  </Button>
+                </div>
+              )}
+            </CardHeader>
+
+            {/* Abas internas por perfil */}
+            <div className="p-4 pb-0 bg-slate-50/70 border-b border-slate-200">
+              <div className="flex items-center justify-between pb-3 flex-wrap gap-2">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {todosPerfis.map((p) => {
+                    const ativo = perfilAtivoAba === p.key
+                    return (
+                      <button
+                        key={p.key}
+                        type="button"
+                        onClick={() => setPerfilAtivoAba(p.key)}
+                        className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all flex items-center gap-1.5 ${
+                          ativo
+                            ? 'bg-white text-amber-700 shadow-sm border border-amber-300'
+                            : 'text-slate-600 hover:bg-slate-200/70'
+                        }`}
+                      >
+                        {p.nome}
+                        {p.isAdmin ? (
+                          <Badge className="bg-amber-600 text-white text-[9px] py-0 px-1">
+                            Total
+                          </Badge>
+                        ) : !p.isBase ? (
+                          <Badge
+                            variant="outline"
+                            className="text-indigo-600 border-indigo-200 text-[9px] py-0 px-1"
+                          >
+                            Custom
+                          </Badge>
+                        ) : null}
+                      </button>
+                    )
+                  })}
+                </div>
+
+                {perfilAtivoAba !== 'Administrador' && (
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => handleMarcarTodasPerfil(perfilAtivoAba, true)}
+                      className="text-[11px] h-7 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50"
+                    >
+                      Marcar Todas
+                    </Button>
+                    <span className="text-slate-300">|</span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => handleMarcarTodasPerfil(perfilAtivoAba, false)}
+                      className="text-[11px] h-7 text-slate-600 hover:text-slate-800 hover:bg-slate-200/50"
+                    >
+                      Desmarcar Todas
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Conteúdo da Matriz para o Perfil Selecionado */}
+            <CardContent className="p-0">
+              {perfilAtivoAba === 'Administrador' ? (
+                <div className="p-6 text-center space-y-2 bg-amber-50/50">
+                  <div className="inline-flex p-3 bg-amber-100 rounded-full text-amber-700">
+                    <Shield className="w-8 h-8" />
+                  </div>
+                  <h3 className="text-sm font-bold text-amber-900">
+                    Perfil Administrador (Acesso Irrestrito Total)
+                  </h3>
+                  <p className="text-xs text-amber-700 max-w-lg mx-auto">
+                    Por regra fundamental de segurança e arquitetura do Grupo MeC, o Administrador
+                    possui permissão total (Visualizar, Criar, Editar, Excluir) em todos os
+                    submódulos e configurações. Ele é imune a bloqueios operacionais acidentais.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-slate-100/80 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider">
+                      <tr>
+                        <th className="p-3 w-1/3">Submódulo / Recurso</th>
+                        <th className="p-3 text-center">Visualizar</th>
+                        <th className="p-3 text-center">Criar</th>
+                        <th className="p-3 text-center">Editar</th>
+                        <th className="p-3 text-center">Excluir</th>
+                        <th className="p-3 text-right">Ações Rápidas</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {SUBMODULOS_CONFIG.map((sub) => {
+                        const perm = matriz[perfilAtivoAba]?.[sub.id] || {
+                          visualizar: false,
+                          criar: false,
+                          editar: false,
+                          excluir: false,
+                        }
+
+                        const todosMarcados =
+                          perm.visualizar && perm.criar && perm.editar && perm.excluir
+
+                        return (
+                          <tr key={sub.id} className="hover:bg-slate-50 transition-colors">
+                            <td className="p-3">
+                              <div className="font-semibold text-slate-900">{sub.nome}</div>
+                              <div className="text-[11px] text-slate-500 font-normal">
+                                {sub.descricao}
+                              </div>
+                            </td>
+
+                            {/* Visualizar */}
+                            <td className="p-3 text-center">
+                              <div className="flex justify-center">
+                                <Checkbox
+                                  checked={perm.visualizar}
+                                  onCheckedChange={() =>
+                                    handleTogglePermissao(perfilAtivoAba, sub.id, 'visualizar')
+                                  }
+                                  className="data-[state=checked]:bg-emerald-600 data-[state=checked]:border-emerald-600"
+                                />
+                              </div>
+                            </td>
+
+                            {/* Criar */}
+                            <td className="p-3 text-center">
+                              <div className="flex justify-center">
+                                <Checkbox
+                                  checked={perm.criar}
+                                  onCheckedChange={() =>
+                                    handleTogglePermissao(perfilAtivoAba, sub.id, 'criar')
+                                  }
+                                  className="data-[state=checked]:bg-emerald-600 data-[state=checked]:border-emerald-600"
+                                />
+                              </div>
+                            </td>
+
+                            {/* Editar */}
+                            <td className="p-3 text-center">
+                              <div className="flex justify-center">
+                                <Checkbox
+                                  checked={perm.editar}
+                                  onCheckedChange={() =>
+                                    handleTogglePermissao(perfilAtivoAba, sub.id, 'editar')
+                                  }
+                                  className="data-[state=checked]:bg-emerald-600 data-[state=checked]:border-emerald-600"
+                                />
+                              </div>
+                            </td>
+
+                            {/* Excluir */}
+                            <td className="p-3 text-center">
+                              <div className="flex justify-center">
+                                <Checkbox
+                                  checked={perm.excluir}
+                                  onCheckedChange={() =>
+                                    handleTogglePermissao(perfilAtivoAba, sub.id, 'excluir')
+                                  }
+                                  className="data-[state=checked]:bg-red-600 data-[state=checked]:border-red-600"
+                                />
+                              </div>
+                            </td>
+
+                            {/* Ações Rápidas por linha */}
+                            <td className="p-3 text-right">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={() =>
+                                  handleToggleLinha(perfilAtivoAba, sub.id, !todosMarcados)
+                                }
+                                className="text-[10px] h-6 px-2 text-slate-500 hover:text-slate-900"
+                              >
+                                {todosMarcados ? 'Zerar' : 'Tudo'}
+                              </Button>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </CardContent>
+
+            {perfilAtivoAba !== 'Administrador' && (
+              <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
+                <span className="text-xs text-slate-500">
+                  Dica: Para persistir suas alterações no banco de dados e nos clientes, clique no
+                  botão &quot;Salvar Alterações&quot;.
+                </span>
+                <Button
+                  size="sm"
+                  onClick={handleSalvarMatriz}
+                  disabled={salvandoMatriz || !temAlteracoesMatriz}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8 shadow-sm flex items-center gap-1.5"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  {salvandoMatriz ? 'Salvando...' : 'Salvar Alterações da Matriz'}
+                </Button>
+              </div>
+            )}
+          </Card>
+        </TabsContent>
+
+        {/* ABA 2: CATÁLOGO E CRUD DE PERFIS */}
+        <TabsContent value="perfis" className="space-y-4">
+          <Card className="border-slate-200 shadow-sm">
+            <CardHeader className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <CardTitle className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                  <Users className="w-4 h-4 text-blue-600" />
+                  Perfis Cadastrados no Grupo MeC
+                </CardTitle>
+                <CardDescription className="text-xs text-slate-500">
+                  Gerencie os perfis disponíveis para atribuição aos usuários. Perfis customizados
+                  podem ser editados ou excluídos.
+                </CardDescription>
+              </div>
+
+              <Button
+                size="sm"
+                onClick={() => setModalNovoPerfilAberto(true)}
+                className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8 flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Novo Perfil
+              </Button>
+            </CardHeader>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
+                  <tr>
+                    <th className="p-3">Nome do Perfil</th>
+                    <th className="p-3">Tipo</th>
+                    <th className="p-3">Descrição Operacional</th>
+                    <th className="p-3 text-center">Usuários Vinculados</th>
+                    <th className="p-3 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {todosPerfis.map((p) => {
+                    const qtdUsuarios = usuarios.filter(
+                      (u) =>
+                        u.perfil === p.key ||
+                        u.perfil === p.nome ||
+                        normalizarPerfil(u.perfil) === p.key,
+                    ).length
+
+                    return (
+                      <tr key={p.key} className="hover:bg-slate-50">
+                        <td className="p-3 font-bold text-slate-900">{p.nome}</td>
+                        <td className="p-3">
+                          {p.isAdmin ? (
+                            <Badge className="bg-amber-600 text-white text-[10px]">
+                              Administrador
+                            </Badge>
+                          ) : p.isBase ? (
+                            <Badge variant="secondary" className="text-slate-700 text-[10px]">
+                              Base do Sistema
+                            </Badge>
+                          ) : (
+                            <Badge className="bg-indigo-600 text-white text-[10px]">
+                              Personalizado
+                            </Badge>
+                          )}
+                        </td>
+                        <td className="p-3 text-slate-600">{p.descricao}</td>
+                        <td className="p-3 text-center font-semibold text-slate-700">
+                          {qtdUsuarios}
+                        </td>
+                        <td className="p-3 text-right space-x-1">
+                          {p.isBase ? (
+                            <span className="text-[11px] text-slate-400 italic">Padrão fixo</span>
+                          ) : (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => handleAbrirEditarPerfil(p)}
+                                className="h-7 w-7 p-0 text-slate-600 hover:text-amber-700 hover:bg-amber-50"
+                                title="Renomear perfil"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => handleAbrirExcluirPerfil(p)}
+                                className="h-7 w-7 p-0 text-slate-600 hover:text-red-700 hover:bg-red-50"
+                                title="Excluir perfil"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </Button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </TabsContent>
+
+        {/* ABA 3: USUÁRIOS E ATRIBUIÇÃO DE PERFIL */}
+        <TabsContent value="usuarios" className="space-y-4">
+          <Card className="border-slate-200 shadow-sm overflow-hidden">
+            <CardHeader className="p-4 border-b border-slate-100 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+              <div>
+                <CardTitle className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                  <UserCheck className="w-4 h-4 text-emerald-600" />
+                  Usuários do Sistema ({usuariosFiltrados.length} de {usuarios.length})
+                </CardTitle>
+                <CardDescription className="text-xs text-slate-500">
+                  Gerencie nome, e-mail, perfil e status (ativo/inativo) de cada usuário registrado.
+                </CardDescription>
+              </div>
+
+              {/* Filtros */}
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className="relative w-48">
+                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
+                  <Input
+                    placeholder="Buscar nome ou e-mail..."
+                    value={buscaUsuario}
+                    onChange={(e) => setBuscaUsuario(e.target.value)}
+                    className="pl-8 text-xs h-8"
+                  />
+                </div>
+
+                <Select value={filtroPerfilUsuario} onValueChange={setFiltroPerfilUsuario}>
+                  <SelectTrigger className="w-40 text-xs h-8">
+                    <SelectValue placeholder="Filtrar por perfil" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="todos">Todos os perfis</SelectItem>
+                    {todosPerfis.map((p) => (
+                      <SelectItem key={p.key} value={p.key}>
+                        {p.nome}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </CardHeader>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
+                  <tr>
+                    <th className="p-3">Nome</th>
+                    <th className="p-3">E-mail</th>
+                    <th className="p-3">Perfil Atribuído</th>
+                    <th className="p-3">Data de Cadastro</th>
+                    <th className="p-3 text-center">Status</th>
+                    <th className="p-3 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {usuariosFiltrados.map((u) => {
+                    const isSelf = currentUser?.id === u.id
+                    return (
+                      <tr key={u.id} className="hover:bg-slate-50 transition-colors">
+                        <td className="p-3 font-semibold text-slate-900">
+                          {u.name || 'Sem nome'}
+                          {isSelf && (
+                            <Badge
+                              variant="outline"
+                              className="ml-2 text-[9px] border-amber-300 text-amber-700 bg-amber-50"
+                            >
+                              Você
+                            </Badge>
+                          )}
+                        </td>
+                        <td className="p-3 text-slate-600 font-mono text-[11px]">{u.email}</td>
+                        <td className="p-3">
+                          <Badge
+                            variant="outline"
+                            className="text-[11px] font-medium bg-slate-50 border-slate-300"
+                          >
+                            {u.perfil || 'Não definido'}
+                          </Badge>
+                        </td>
+                        <td className="p-3 text-slate-500 text-[11px]">
+                          {u.created ? new Date(u.created).toLocaleDateString('pt-BR') : '-'}
+                        </td>
+                        <td className="p-3 text-center">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleAtivoUsuario(u)}
+                            disabled={isSelf}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold transition-all ${
+                              u.ativo !== false
+                                ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                                : 'bg-red-100 text-red-800 hover:bg-red-200'
+                            } ${isSelf ? 'opacity-80 cursor-not-allowed' : 'cursor-pointer'}`}
+                            title={
+                              isSelf
+                                ? 'Você não pode desativar seu próprio usuário'
+                                : 'Clique para alternar'
+                            }
+                          >
+                            {u.ativo !== false ? (
+                              <>
+                                <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                Ativo
+                              </>
+                            ) : (
+                              <>
+                                <XCircle className="w-3 h-3 text-red-600" />
+                                Inativo
+                              </>
+                            )}
+                          </button>
+                        </td>
+                        <td className="p-3 text-right">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleAbrirEditarUsuario(u)}
+                            className="text-xs h-7 px-2.5 hover:bg-amber-50 hover:text-amber-800 border-slate-300"
+                          >
+                            <Edit2 className="w-3 h-3 mr-1 text-amber-600" />
+                            Editar
+                          </Button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                  {usuariosFiltrados.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="p-8 text-center text-slate-400">
+                        Nenhum usuário encontrado com os filtros selecionados.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </TabsContent>
+      </Tabs>
+
+      {/* MODAL: INCLUIR NOVO PERFIL */}
+      <Dialog open={modalNovoPerfilAberto} onOpenChange={setModalNovoPerfilAberto}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <Plus className="w-4 h-4 text-amber-600" />
+              Incluir Novo Perfil
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Crie um novo perfil customizado. Ele será adicionado à matriz de permissões com flags
+              zeradas para você configurar.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleCriarPerfil} className="space-y-4 py-2">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold text-slate-700">Nome do Perfil *</Label>
+              <Input
+                placeholder="Ex: Auditor Externo, Supervisor Regional, etc."
+                value={nomeNovoPerfil}
+                onChange={(e) => setNomeNovoPerfil(e.target.value)}
+                required
+                className="text-xs"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold text-slate-700">Descrição Operacional</Label>
+              <Input
+                placeholder="Breve resumo das responsabilidades deste perfil"
+                value={descNovoPerfil}
+                onChange={(e) => setDescNovoPerfil(e.target.value)}
+                className="text-xs"
+              />
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalNovoPerfilAberto(false)}
+                className="text-xs"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                className="bg-amber-600 hover:bg-amber-700 text-white text-xs"
+              >
+                Criar Perfil
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL: EDITAR / RENOMEAR PERFIL */}
+      <Dialog open={modalEditarPerfilAberto} onOpenChange={setModalEditarPerfilAberto}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <Edit2 className="w-4 h-4 text-amber-600" />
+              Editar Perfil Personalizado
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Altere o nome e a descrição do perfil. Todos os usuários vinculados serão atualizados
+              automaticamente.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSalvarEditarPerfil} className="space-y-4 py-2">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold text-slate-700">Nome do Perfil *</Label>
+              <Input
+                value={novoNomePerfil}
+                onChange={(e) => setNovoNomePerfil(e.target.value)}
+                required
+                className="text-xs"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold text-slate-700">Descrição Operacional</Label>
+              <Input
+                value={novaDescPerfil}
+                onChange={(e) => setNovaDescPerfil(e.target.value)}
+                className="text-xs"
+              />
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalEditarPerfilAberto(false)}
+                className="text-xs"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                className="bg-amber-600 hover:bg-amber-700 text-white text-xs"
+              >
+                Salvar Alterações
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL: CONFIRMAR EXCLUSÃO DE PERFIL */}
+      <Dialog open={modalExcluirPerfilAberto} onOpenChange={setModalExcluirPerfilAberto}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-red-700 flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 text-red-600" />
+              Excluir Perfil Personalizado
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600">
+              Tem certeza de que deseja excluir o perfil{' '}
+              <strong>&quot;{perfilParaExcluir?.nome}&quot;</strong>? Usuários atribuídos a ele
+              serão automaticamente reatribuídos para o perfil padrão{' '}
+              <strong>Gerente de Loja</strong>.
+            </DialogDescription>
+          </DialogHeader>
+
+          <DialogFooter className="pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setModalExcluirPerfilAberto(false)}
+              className="text-xs"
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleConfirmarExcluirPerfil}
+              className="bg-red-600 hover:bg-red-700 text-white text-xs"
+            >
+              Confirmar Exclusão
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL: EDITAR USUÁRIO */}
+      <Dialog open={modalEditarUsuarioAberto} onOpenChange={setModalEditarUsuarioAberto}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <Edit2 className="w-4 h-4 text-amber-600" />
+              Editar Dados e Perfil do Usuário
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Atualize as informações cadastrais e atribua o perfil de acesso desejado.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSalvarUsuario} className="space-y-4 py-2">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold text-slate-700">Nome do Usuário *</Label>
+              <Input
+                value={editNome}
+                onChange={(e) => setEditNome(e.target.value)}
+                required
+                className="text-xs"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold text-slate-700">E-mail *</Label>
+              <Input
+                type="email"
+                value={editEmail}
+                onChange={(e) => setEditEmail(e.target.value)}
+                required
+                className="text-xs font-mono"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold text-slate-700">Perfil de Acesso *</Label>
+              <Select value={editPerfil} onValueChange={setEditPerfil}>
+                <SelectTrigger className="text-xs">
+                  <SelectValue placeholder="Selecione um perfil" />
+                </SelectTrigger>
+                <SelectContent>
+                  {todosPerfis.map((p) => (
+                    <SelectItem key={p.key} value={p.key} className="text-xs">
+                      {p.nome} {p.isAdmin ? '(Total)' : ''}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <Checkbox
+                id="ativoCheck"
+                checked={editAtivo}
+                onCheckedChange={(checked) => setEditAtivo(Boolean(checked))}
+                disabled={currentUser?.id === usuarioEmEdicao?.id}
+              />
+              <Label
+                htmlFor="ativoCheck"
+                className={`text-xs font-medium cursor-pointer ${
+                  currentUser?.id === usuarioEmEdicao?.id ? 'text-slate-400' : 'text-slate-700'
+                }`}
+              >
+                Usuário ativo no sistema (pode efetuar login)
+              </Label>
+            </div>
+
+            <DialogFooter className="pt-3">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalEditarUsuarioAberto(false)}
+                className="text-xs"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={salvandoUsuario}
+                className="bg-amber-600 hover:bg-amber-700 text-white text-xs"
+              >
+                {salvandoUsuario ? 'Salvando...' : 'Salvar Alterações'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
+
 export default AdminUsuarios

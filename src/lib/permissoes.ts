@@ -49,11 +49,17 @@ export type PerfilPermissaoKey =
   | 'Auxiliar Financeiro'
   | 'Gerente de Loja'
   | 'RH'
+  | (string & {})
 
-export type MatrizPermissoes = Record<
-  PerfilPermissaoKey,
-  Record<SubmoduloPermissao, AcoesPermissao>
->
+export type MatrizPermissoes = Record<string, Record<SubmoduloPermissao, AcoesPermissao>>
+
+export interface PerfilInfo {
+  key: string
+  nome: string
+  descricao: string
+  isAdmin: boolean
+  isBase?: boolean
+}
 
 export const SUBMODULOS_CONFIG: {
   id: SubmoduloPermissao
@@ -97,41 +103,41 @@ export const SUBMODULOS_CONFIG: {
   },
 ]
 
-export const PERFIS_LISTA: {
-  key: PerfilPermissaoKey
-  nome: string
-  descricao: string
-  isAdmin: boolean
-}[] = [
+export const PERFIS_LISTA: PerfilInfo[] = [
   {
     key: 'Administrador',
     nome: 'Administrador',
     descricao: 'Acesso irrestrito a todos os submódulos e ações operacionais e estruturais',
     isAdmin: true,
+    isBase: true,
   },
   {
     key: 'Financeiro',
     nome: 'Financeiro',
     descricao: 'Gestão completa do financeiro e controle pleno das rotinas de colaboradores e RH',
     isAdmin: false,
+    isBase: true,
   },
   {
     key: 'Auxiliar Financeiro',
     nome: 'Auxiliar Financeiro',
     descricao: 'Operação de fechamentos e apoio ao RH (criação e edição sem permissão de exclusão)',
     isAdmin: false,
+    isBase: true,
   },
   {
     key: 'Gerente de Loja',
     nome: 'Gerente de Loja',
     descricao: 'Operação de fechamentos da loja e consulta básica de rotinas locais',
     isAdmin: false,
+    isBase: true,
   },
   {
     key: 'RH',
     nome: 'RH (Recursos Humanos)',
     descricao: 'Gestão integral de colaboradores, contratos, férias, folgas e documentos de RH',
     isAdmin: false,
+    isBase: true,
   },
 ]
 
@@ -185,19 +191,132 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
 
 const STORAGE_KEY = 'grupomec_permissoes_granulares_v1'
 const PARAM_CHAVE = 'permissoes_granulares_config'
+const PARAM_PERFIS_CUSTOM = 'perfis_customizados'
+const STORAGE_PERFIS_KEY = 'grupomec_perfis_customizados_v1'
+
+// Cache em memória para resolução síncrona rápida de perfis customizados
+let _perfisCustomizadosCache: PerfilInfo[] = []
+
+export function setPerfisCustomizadosCache(perfis: PerfilInfo[]) {
+  _perfisCustomizadosCache = perfis
+}
+
+export function getPerfisCustomizadosCache(): PerfilInfo[] {
+  return _perfisCustomizadosCache
+}
 
 /**
- * Normaliza o perfil do usuário para uma das chaves da matriz
+ * Carrega lista de perfis customizados do banco / cache
  */
-export function normalizarPerfil(perfil?: PerfilUsuario | string | null): PerfilPermissaoKey {
+export async function getPerfisCustomizados(): Promise<PerfilInfo[]> {
+  try {
+    const registro = await pb
+      .collection('parametros_rh')
+      .getFirstListItem(`chave = '${PARAM_PERFIS_CUSTOM}'`)
+    if (registro?.valor) {
+      const parsed = JSON.parse(registro.valor)
+      if (Array.isArray(parsed)) {
+        _perfisCustomizadosCache = parsed
+        localStorage.setItem(STORAGE_PERFIS_KEY, JSON.stringify(parsed))
+        return parsed
+      }
+    }
+  } catch {
+    // registro não existe ainda no banco
+  }
+
+  try {
+    const local = localStorage.getItem(STORAGE_PERFIS_KEY)
+    if (local) {
+      const parsed = JSON.parse(local)
+      if (Array.isArray(parsed)) {
+        _perfisCustomizadosCache = parsed
+        return parsed
+      }
+    }
+  } catch {
+    /* intentionally ignored */
+  }
+
+  return []
+}
+
+/**
+ * Salva a lista de perfis customizados
+ */
+export async function salvarPerfisCustomizados(perfis: PerfilInfo[]): Promise<void> {
+  _perfisCustomizadosCache = perfis
+  const valorJson = JSON.stringify(perfis)
+  localStorage.setItem(STORAGE_PERFIS_KEY, valorJson)
+
+  try {
+    const registroExistente = await pb
+      .collection('parametros_rh')
+      .getFirstListItem(`chave = '${PARAM_PERFIS_CUSTOM}'`)
+      .catch(() => null)
+
+    if (registroExistente?.id) {
+      await pb.collection('parametros_rh').update(registroExistente.id, {
+        valor: valorJson,
+        descricao: 'Lista de Perfis Customizados do Sistema',
+      })
+    } else {
+      await pb.collection('parametros_rh').create({
+        chave: PARAM_PERFIS_CUSTOM,
+        valor: valorJson,
+        descricao: 'Lista de Perfis Customizados do Sistema',
+      })
+    }
+  } catch (err) {
+    console.warn('Não foi possível persistir perfis customizados no banco; salvo localmente.', err)
+  }
+}
+
+/**
+ * Obtém todos os perfis mesclados (base + customizados)
+ */
+export async function getTodosPerfis(): Promise<PerfilInfo[]> {
+  const custom = await getPerfisCustomizados()
+  const customKeys = new Set(custom.map((c) => c.key))
+  const baseFiltrados = PERFIS_LISTA.filter((p) => !customKeys.has(p.key))
+  return [...baseFiltrados, ...custom]
+}
+
+/**
+ * Retorna todos os perfis síncronos (usando base + cache de customizados)
+ */
+export function getTodosPerfisSync(): PerfilInfo[] {
+  const custom = _perfisCustomizadosCache
+  const customKeys = new Set(custom.map((c) => c.key))
+  const baseFiltrados = PERFIS_LISTA.filter((p) => !customKeys.has(p.key))
+  return [...baseFiltrados, ...custom]
+}
+
+/**
+ * Normaliza o perfil do usuário para uma das chaves da matriz (incluindo perfis customizados)
+ */
+export function normalizarPerfil(perfil?: PerfilUsuario | string | null): string {
   if (!perfil) return 'Gerente de Loja'
-  const p = perfil.trim().toLowerCase()
+  const trimmed = perfil.trim()
+  const p = trimmed.toLowerCase()
+
   if (p === 'administrador' || p === 'admin') return 'Administrador'
   if (p === 'financeiro') return 'Financeiro'
   if (p.includes('auxiliar')) return 'Auxiliar Financeiro'
   if (p === 'rh') return 'RH'
   if (p.includes('gerente')) return 'Gerente de Loja'
-  return 'Gerente de Loja'
+  if (p === 'funcionário' || p === 'funcionario') return 'Gerente de Loja'
+
+  // Verificar se bate com algum perfil customizado em cache
+  const customMatch = _perfisCustomizadosCache.find(
+    (c) => c.key.toLowerCase() === p || c.nome.toLowerCase() === p,
+  )
+  if (customMatch) {
+    return customMatch.key
+  }
+
+  // Se não encontrar, retorna a string trimmed preservada (caso seja perfil customizado recém-criado)
+  return trimmed
 }
 
 /**
@@ -245,6 +364,21 @@ export async function salvarMatrizPermissoes(matriz: MatrizPermissoes): Promise<
   // Administrador tem SEMPRE acesso total (imune a bloqueio acidental)
   matriz.Administrador = JSON.parse(JSON.stringify(PERMISSOES_PADRAO.Administrador))
 
+  // Garantir que todos os perfis customizados ou base tenham todas as chaves de submódulos
+  for (const pKey of Object.keys(matriz)) {
+    if (!matriz[pKey]) {
+      matriz[pKey] = {
+        colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
+        contratos: { visualizar: false, criar: false, editar: false, excluir: false },
+        ferias: { visualizar: false, criar: false, editar: false, excluir: false },
+        folgas: { visualizar: false, criar: false, editar: false, excluir: false },
+        documentos: { visualizar: false, criar: false, editar: false, excluir: false },
+        fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
+        cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
+      }
+    }
+  }
+
   const valorJson = JSON.stringify(matriz)
   localStorage.setItem(STORAGE_KEY, valorJson)
 
@@ -278,10 +412,23 @@ export async function salvarMatrizPermissoes(matriz: MatrizPermissoes): Promise<
 function mesclarComPadrao(parcial: any): MatrizPermissoes {
   const base = JSON.parse(JSON.stringify(PERMISSOES_PADRAO)) as MatrizPermissoes
 
-  for (const pKey of Object.keys(base) as PerfilPermissaoKey[]) {
-    if (parcial[pKey]) {
-      for (const sub of Object.keys(base[pKey]) as SubmoduloPermissao[]) {
-        if (parcial[pKey][sub]) {
+  if (parcial && typeof parcial === 'object') {
+    // Mesclar perfis existentes no parcial (inclusive customizados)
+    for (const pKey of Object.keys(parcial)) {
+      if (!base[pKey]) {
+        base[pKey] = {
+          colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
+          contratos: { visualizar: false, criar: false, editar: false, excluir: false },
+          ferias: { visualizar: false, criar: false, editar: false, excluir: false },
+          folgas: { visualizar: false, criar: false, editar: false, excluir: false },
+          documentos: { visualizar: false, criar: false, editar: false, excluir: false },
+          fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
+          cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
+        }
+      }
+
+      for (const sub of SUBMODULOS_CONFIG.map((s) => s.id)) {
+        if (parcial[pKey]?.[sub]) {
           base[pKey][sub] = {
             visualizar: Boolean(parcial[pKey][sub].visualizar),
             criar: Boolean(parcial[pKey][sub].criar),

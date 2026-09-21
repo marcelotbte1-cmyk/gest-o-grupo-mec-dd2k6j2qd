@@ -82,8 +82,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         expand: 'loja_id,loja_id.empresa_id',
       })
 
-      // Se for admin ou financeiro sem vínculos pontuais, carregar todas as lojas
-      const userPerfil = userLojas.length > 0 ? userLojas[0].perfil : 'Administrador'
+      // Perfil pode vir direto de currentUser.perfil ou do primeiro vínculo usuarios_lojas
+      let userPerfil = (currentUser.perfil as PerfilUsuario) || ''
+      if (!userPerfil && userLojas.length > 0) {
+        userPerfil = userLojas[0].perfil
+      }
+      if (!userPerfil) {
+        userPerfil =
+          currentUser.email === 'marcelotbte1@gmail.com' ? 'Administrador' : 'Gerente de Loja'
+      }
       setPerfil(userPerfil)
 
       let lojas: Loja[] = []
