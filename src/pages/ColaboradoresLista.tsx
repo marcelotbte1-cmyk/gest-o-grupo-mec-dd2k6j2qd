@@ -62,7 +62,9 @@ import {
 import {
   capitalizarNome,
   capitalizarCargo,
+  limparCpf,
   formatarCpf,
+  validarCpf,
   formatarTelefone,
 } from '@/lib/capitalizacao'
 import {
@@ -444,13 +446,39 @@ export const ColaboradoresLista: React.FC = () => {
       return
     }
 
+    // Validação de CPF caso informado: não pode ser incompleto nem inválido
+    const cpfLimpo = limparCpf(formData.cpf)
+    if (cpfLimpo) {
+      if (cpfLimpo.length !== 11 || !validarCpf(cpfLimpo)) {
+        toast({
+          title: 'CPF incompleto ou inválido',
+          description: 'O CPF precisa ter 11 dígitos válidos (ou ser deixado em branco).',
+          variant: 'destructive',
+        })
+        return
+      }
+      // Checar duplicidade na lista carregada
+      const colabDuplicado = colaboradores.find((c) => {
+        const cLimpo = limparCpf(c.cpf)
+        return cLimpo.length === 11 && cLimpo === cpfLimpo
+      })
+      if (colabDuplicado) {
+        toast({
+          title: 'CPF já cadastrado',
+          description: `Este CPF já pertence ao colaborador ${colabDuplicado.nome_completo}.`,
+          variant: 'destructive',
+        })
+        return
+      }
+    }
+
     try {
       setSalvando(true)
       // 1. Criar o Colaborador
       const novoColab = await createColaborador({
         ...formData,
         nome_completo: formData.nome_completo.trim(),
-        cpf: formData.cpf?.trim() || '',
+        cpf: cpfLimpo ? formatarCpf(cpfLimpo) : '',
         cep: formData.cep?.trim() || '',
       })
 
@@ -1319,11 +1347,16 @@ export const ColaboradoresLista: React.FC = () => {
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
-                  <Label className="text-xs font-medium">CPF (Texto)</Label>
+                  <Label className="text-xs font-medium">CPF</Label>
                   <Input
                     placeholder="000.000.000-00"
                     value={formData.cpf || ''}
-                    onChange={(e) => setFormData({ ...formData, cpf: e.target.value })}
+                    onChange={(e) => {
+                      const formatado = formatarCpf(e.target.value)
+                      setFormData({ ...formData, cpf: formatado })
+                    }}
+                    maxLength={14}
+                    inputMode="numeric"
                     className="text-xs mt-1 font-mono"
                   />
                 </div>

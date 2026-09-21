@@ -2052,14 +2052,17 @@ export async function submeterPreCadastro(payload: PreCadastroPayload): Promise<
 
   const cpfDigitos = limparCpf(payload.cpf)
   if (!cpfDigitos || cpfDigitos.length !== 11) {
-    throw new Error('CPF inválido. Informe um CPF válido com 11 dígitos.')
+    throw new Error('CPF inválido. Informe um CPF completo e válido com 11 dígitos.')
   }
 
-  // 1. Checagem preventiva de CPF duplicado na base inteira
+  // 1. Checagem preventiva de CPF duplicado na base inteira (somente para CPF completo com 11 dígitos)
   const todosColabs = await pb.collection('colaboradores').getFullList<Colaborador>({
     fields: 'id,nome_completo,cpf,situacao',
   })
-  const colabExistente = todosColabs.find((c) => limparCpf(c.cpf) === cpfDigitos)
+  const colabExistente = todosColabs.find((c) => {
+    const cDigitos = limparCpf(c.cpf)
+    return cDigitos.length === 11 && cDigitos === cpfDigitos
+  })
 
   if (colabExistente) {
     throw new Error(

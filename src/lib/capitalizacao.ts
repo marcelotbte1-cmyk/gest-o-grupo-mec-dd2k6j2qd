@@ -78,19 +78,35 @@ export function capitalizarNomeComTelefone(texto: string): string {
 }
 
 /**
- * Limpa e normaliza CPF retornando apenas dígitos (11 dígitos).
+ * Limpa e normaliza CPF retornando apenas dígitos (até 11 dígitos), sem completar com zeros.
  */
 export function limparCpf(cpf: string | null | undefined): string {
   if (!cpf) return ''
-  return String(cpf).replace(/\D/g, '').padStart(11, '0').slice(0, 11)
+  return String(cpf).replace(/\D/g, '').slice(0, 11)
 }
 
 /**
- * Formata CPF para o padrão 000.000.000-00
+ * Formata CPF de maneira progressiva conforme a pessoa digita (sem auto-preencher com zeros).
+ * Ex: "123" -> "123"
+ *     "1234" -> "123.4"
+ *     "123456" -> "123.456"
+ *     "1234567" -> "123.456.7"
+ *     "123456789" -> "123.456.789-"
+ *     "1234567890" -> "123.456.789-0"
+ *     "12345678900" -> "123.456.789-00"
  */
 export function formatarCpf(cpf: string | null | undefined): string {
   const digits = limparCpf(cpf)
-  if (digits.length !== 11) return cpf || ''
+  if (!digits) return ''
+  if (digits.length <= 3) {
+    return digits
+  }
+  if (digits.length <= 6) {
+    return `${digits.slice(0, 3)}.${digits.slice(3)}`
+  }
+  if (digits.length <= 9) {
+    return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6)}`
+  }
   return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9, 11)}`
 }
 

@@ -102,6 +102,7 @@ import {
   hardDeleteColaborador,
 } from '@/services/rh'
 import { formatarDataBR, getNomeCurtoLoja, paraDataInput } from '@/lib/formatters'
+import { limparCpf, formatarCpf, validarCpf } from '@/lib/capitalizacao'
 import { calcularStatusContrato } from '@/lib/contratos'
 import {
   AlertDialog,
@@ -370,13 +371,25 @@ export const ColaboradorDetalhe: React.FC = () => {
     }
 
     // Cenário: Colaborador continua Ativo ou continua Inativo (apenas salvando alterações cadastrais)
+    const cpfLimpoEdit = limparCpf(editColabData.cpf)
+    if (cpfLimpoEdit) {
+      if (cpfLimpoEdit.length !== 11 || !validarCpf(cpfLimpoEdit)) {
+        toast({
+          title: 'CPF incompleto ou inválido',
+          description: 'O CPF precisa ter 11 dígitos válidos (ou ser deixado em branco).',
+          variant: 'destructive',
+        })
+        return
+      }
+    }
+
     try {
       const payloadColab: Partial<Colaborador> = {
         nome_completo: editColabData.nome_completo,
         cargo_id: editColabData.cargo_id,
         loja_atuante_id: editColabData.loja_atuante_id,
         loja_registro_id: editColabData.loja_registro_id,
-        cpf: editColabData.cpf,
+        cpf: cpfLimpoEdit ? formatarCpf(cpfLimpoEdit) : '',
         rg: editColabData.rg,
         ctps: editColabData.ctps,
         ctps_numero: editColabData.ctps_numero,
@@ -2616,10 +2629,16 @@ export const ColaboradorDetalhe: React.FC = () => {
               </div>
 
               <div>
-                <Label className="text-xs font-medium">CPF (Texto)</Label>
+                <Label className="text-xs font-medium">CPF</Label>
                 <Input
+                  placeholder="000.000.000-00"
                   value={editColabData.cpf || ''}
-                  onChange={(e) => setEditColabData({ ...editColabData, cpf: e.target.value })}
+                  onChange={(e) => {
+                    const formatado = formatarCpf(e.target.value)
+                    setEditColabData({ ...editColabData, cpf: formatado })
+                  }}
+                  maxLength={14}
+                  inputMode="numeric"
                   className="text-xs mt-1 font-mono"
                 />
               </div>
