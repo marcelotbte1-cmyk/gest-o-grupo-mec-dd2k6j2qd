@@ -1,6 +1,13 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
+import pb from '@/lib/pocketbase/client'
+import {
+  listNotificacoesSistema,
+  marcarNotificacaoComoLida,
+  marcarTodasNotificacoesComoLidas,
+} from '@/services/rh'
+import { formatarDataBR } from '@/lib/formatters'
 import {
   Building2,
   Store,
@@ -31,6 +38,9 @@ import {
   FileSpreadsheet,
   Sliders,
   FileText,
+  Check,
+  Clock,
+  ExternalLink,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -60,6 +70,83 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const location = useLocation()
   const navigate = useNavigate()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+
+  // Notificações do Sistema (com foco em novos pré-cadastros de admissão)
+  const [notificacoes, setNotificacoes] = useState<any[]>([])
+  const [carregandoNotif, setCarregandoNotif] = useState(false)
+
+  const carregarNotificacoes = useCallback(async () => {
+    if (!user) return
+    try {
+      setCarregandoNotif(true)
+      const lista = await listNotificacoesSistema(false).catch(() => [])
+      setNotificacoes(lista)
+    } catch (e) {
+      console.warn('Erro ao carregar notificações do sistema:', e)
+    } finally {
+      setCarregandoNotif(false)
+    }
+  }, [user])
+
+  useEffect(() => {
+    carregarNotificacoes()
+
+    // Atualização periódica e realtime para notificações
+    const intervalo = setInterval(carregarNotificacoes, 15000)
+
+    let unsub: (() => void) | undefined
+    try {
+      pb.collection('notificacoes')
+        .subscribe('*', () => {
+          carregarNotificacoes()
+        })
+        .then((u) => {
+          unsub = u
+        })
+        .catch(() => {})
+    } catch {
+      /* intentionally ignored */
+    }
+
+    return () => {
+      clearInterval(intervalo)
+      if (unsub) unsub()
+    }
+  }, [carregarNotificacoes])
+
+  const naoLidas = notificacoes.filter((n) => !n.lida)
+  const contagemNaoLidas = naoLidas.length
+
+  const handleMarcarLida = async (e: React.MouseEvent, id: string) => {
+    e.stopPropagation()
+    try {
+      await marcarNotificacaoComoLida(id)
+      setNotificacoes((prev) => prev.map((n) => (n.id === id ? { ...n, lida: true } : n)))
+    } catch (err) {
+      console.warn('Erro ao marcar notificação como lida:', err)
+    }
+  }
+
+  const handleMarcarTodasLidas = async () => {
+    try {
+      await marcarTodasNotificacoesComoLidas()
+      setNotificacoes((prev) => prev.map((n) => ({ ...n, lida: true })))
+    } catch (err) {
+      console.warn('Erro ao marcar todas notificações como lidas:', err)
+    }
+  }
+
+  const handleAbrirNotificacao = async (n: any) => {
+    if (!n.lida) {
+      await marcarNotificacaoComoLida(n.id).catch(() => {})
+      setNotificacoes((prev) =>
+        prev.map((item) => (item.id === n.id ? { ...item, lida: true } : item)),
+      )
+    }
+    if (n.link) {
+      navigate(n.link)
+    }
+  }
 
   const isActive = (path: string) => location.pathname === path
 
@@ -449,15 +536,121 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </div>
 
           <div className="flex items-center gap-2">
-            <Link to="/ocorrencias">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="relative text-slate-600 hover:text-slate-900"
+            {/* Sino de Notificações com Dropdown */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="relative text-slate-600 hover:text-slate-900 focus-visible:ring-0"
+                  title="Notificações do sistema"
+                >
+                  <Bell className="w-4 h-4" />
+                  {contagemNaoLidas > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-[16px] px-1 items-center justify-center rounded-full bg-red-600 text-[10px] font-bold text-white shadow">
+                      {contagemNaoLidas > 99 ? '99+' : contagemNaoLidas}
+                    </span>
+                  )}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                className="w-80 sm:w-96 p-0 shadow-lg border-slate-200"
               >
-                <Bell className="w-4 h-4" />
-              </Button>
-            </Link>
+                <div className="p-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <Bell className="w-4 h-4 text-amber-600" />
+                    <span className="text-xs font-bold text-slate-800">Notificações</span>
+                    {contagemNaoLidas > 0 && (
+                      <Badge className="bg-red-500 hover:bg-red-600 text-white text-[10px] h-4 px-1.5">
+                        {contagemNaoLidas} nova{contagemNaoLidas > 1 ? 's' : ''}
+                      </Badge>
+                    )}
+                  </div>
+                  {contagemNaoLidas > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleMarcarTodasLidas}
+                      className="text-[11px] text-amber-700 hover:text-amber-800 hover:underline font-medium"
+                    >
+                      Marcar todas como lidas
+                    </button>
+                  )}
+                </div>
+
+                <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                  {carregandoNotif && notificacoes.length === 0 ? (
+                    <div className="p-4 text-center text-xs text-slate-400">
+                      Carregando notificações...
+                    </div>
+                  ) : notificacoes.length === 0 ? (
+                    <div className="p-6 text-center">
+                      <p className="text-xs text-slate-500 font-medium">
+                        Nenhuma notificação no momento
+                      </p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Novos pré-cadastros de admissão e avisos aparecerão aqui.
+                      </p>
+                    </div>
+                  ) : (
+                    notificacoes.map((item) => (
+                      <div
+                        key={item.id}
+                        onClick={() => handleAbrirNotificacao(item)}
+                        className={`p-3 text-xs cursor-pointer transition-colors flex items-start gap-2.5 ${
+                          !item.lida
+                            ? 'bg-amber-50/50 hover:bg-amber-100/60'
+                            : 'hover:bg-slate-50 opacity-80'
+                        }`}
+                      >
+                        <span
+                          className={`mt-0.5 w-2 h-2 rounded-full shrink-0 ${
+                            !item.lida ? 'bg-amber-600 ring-2 ring-amber-200' : 'bg-transparent'
+                          }`}
+                        />
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-1">
+                            <p className="font-semibold text-slate-800 text-xs truncate">
+                              {item.titulo}
+                            </p>
+                            <span className="text-[10px] text-slate-400 shrink-0 font-mono">
+                              {formatarDataBR(item.created || '')}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 mt-0.5 line-clamp-2">
+                            {item.mensagem}
+                          </p>
+                          {item.link && (
+                            <span className="inline-flex items-center gap-1 text-[10px] text-amber-700 font-medium mt-1">
+                              Acessar detalhes <ExternalLink className="w-2.5 h-2.5" />
+                            </span>
+                          )}
+                        </div>
+                        {!item.lida && (
+                          <button
+                            type="button"
+                            onClick={(e) => handleMarcarLida(e, item.id)}
+                            title="Marcar como lida"
+                            className="p-1 text-slate-400 hover:text-slate-700 rounded hover:bg-white shrink-0"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div className="p-2 bg-slate-50 border-t border-slate-200 text-center">
+                  <Link
+                    to="/rh/colaboradores"
+                    className="text-[11px] text-amber-800 hover:text-amber-900 font-semibold"
+                  >
+                    Ver Pré-cadastros de Admissão →
+                  </Link>
+                </div>
+              </DropdownMenuContent>
+            </DropdownMenu>
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

@@ -59,7 +59,12 @@ import {
   aprovarPreCadastro,
   rejeitarPreCadastro,
 } from '@/services/rh'
-import { capitalizarNome, capitalizarCargo, formatarCpf, formatarTelefone } from '@/lib/capitalizacao'
+import {
+  capitalizarNome,
+  capitalizarCargo,
+  formatarCpf,
+  formatarTelefone,
+} from '@/lib/capitalizacao'
 import {
   formatarDataBR,
   toInputDate,
@@ -119,6 +124,7 @@ export const ColaboradoresLista: React.FC = () => {
   const [preCadastroSelecionado, setPreCadastroSelecionado] = useState<Colaborador | null>(null)
   const [modalAprovarAberto, setModalAprovarAberto] = useState(false)
   const [modalRejeitarAberto, setModalRejeitarAberto] = useState(false)
+  const [modalVisualizarAberto, setModalVisualizarAberto] = useState(false)
   const [motivoRejeicao, setMotivoRejeicao] = useState('')
   const [processandoAcao, setProcessandoAcao] = useState(false)
 
@@ -152,6 +158,16 @@ export const ColaboradoresLista: React.FC = () => {
         .finally(() => setCarregandoToken(false))
     }
   }, [lojaSelecionadaLink])
+
+  // Lista filtrada de pré-cadastros pendentes
+  const preCadastrosPendentes = useMemo(() => {
+    return colaboradores.filter((c) => c.situacao === 'Pré-cadastro pendente de aprovação')
+  }, [colaboradores])
+
+  // Colaboradores que não são pré-cadastros pendentes (quadro regular)
+  const colaboradoresQuadro = useMemo(() => {
+    return colaboradores.filter((c) => c.situacao !== 'Pré-cadastro pendente de aprovação')
+  }, [colaboradores])
 
   // Form State Novo Colaborador
   const initialFormData: Partial<Colaborador> = {
@@ -275,15 +291,147 @@ export const ColaboradoresLista: React.FC = () => {
     carregarDados()
   }, [filtroLoja, filtroSituacao, filtroCargo, filtroBusca])
 
-  // Filtragem local por Tipo de Vínculo (Experiência ou Efetivo)
+  // Filtragem local por Tipo de Vínculo (Experiência ou Efetivo) sobre o quadro regular
   const colaboradoresFiltrados = useMemo(() => {
-    if (filtroVinculo === 'all') return colaboradores
-    return colaboradores.filter((c) => {
+    if (filtroVinculo === 'all') return colaboradoresQuadro
+    return colaboradoresQuadro.filter((c) => {
       const ct = contratosMap.get(c.id)
       const st = calcularStatusContrato(ct, c)
       return st.tipoVinculo === filtroVinculo
     })
-  }, [colaboradores, contratosMap, filtroVinculo])
+  }, [colaboradoresQuadro, contratosMap, filtroVinculo])
+
+  // URL gerada para o link de admissão com origin atual
+  const linkAdmissaoCompleto = useMemo(() => {
+    const origin = window.location.origin
+    if (tokenLojaAtual) {
+      return `${origin}/admissao/${tokenLojaAtual}`
+    }
+    return `${origin}/admissao`
+  }, [tokenLojaAtual])
+
+  const lojaSelecionadaObj = useMemo(() => {
+    return lojas.find((l) => l.id === lojaSelecionadaLink)
+  }, [lojas, lojaSelecionadaLink])
+
+  const textoWhatsApp = useMemo(() => {
+    const nomeLoja = lojaSelecionadaObj
+      ? `${lojaSelecionadaObj.codigo} - ${lojaSelecionadaObj.nome}`
+      : 'Grupo MeC'
+    return encodeURIComponent(
+      `Olá! Segue o link para preenchimento dos seus dados admissionais do Grupo MeC (${nomeLoja}):\n\n${linkAdmissaoCompleto}\n\nPor favor, preencha com atenção para darmos início ao seu contrato de trabalho!`,
+    )
+  }, [lojaSelecionadaObj, linkAdmissaoCompleto])
+
+  const handleCopiarLink = async () => {
+    try {
+      await navigator.clipboard.writeText(linkAdmissaoCompleto)
+      setCopiado(true)
+      toast({
+        title: 'Link copiado!',
+        description: 'O link de admissão foi copiado para a área de transferência.',
+      })
+      setTimeout(() => setCopiado(false), 2500)
+    } catch {
+      toast({
+        title: 'Erro ao copiar',
+        description: 'Selecione e copie o link manualmente.',
+        variant: 'destructive',
+      })
+    }
+  }
+
+  const handleAbrirAprovacao = (colab: Colaborador) => {
+    setPreCadastroSelecionado(colab)
+    setDadosAprovacao({
+      data_admissao: new Date().toISOString().split('T')[0],
+      loja_atuante_id: colab.loja_atuante_id || colab.expand?.loja_atuante_id?.id || '',
+      loja_registro_id:
+        colab.loja_registro_id || colab.expand?.loja_registro_id?.id || colab.loja_atuante_id || '',
+      cargo_id: colab.cargo_id || colab.expand?.cargo_id?.id || '',
+      contrato_experiencia: true,
+      primeira_prorrogacao: '',
+      segunda_prorrogacao: '',
+      observacoes: 'Aprovado via formulário de admissão',
+    })
+    setModalAprovarAberto(true)
+  }
+
+  const handleConfirmarAprovacao = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!preCadastroSelecionado) return
+
+    if (!dadosAprovacao.data_admissao) {
+      toast({
+        title: 'Data de admissão obrigatória',
+        description: 'Informe a data de início/admissão do colaborador.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    try {
+      setProcessandoAcao(true)
+      await aprovarPreCadastro(preCadastroSelecionado.id, dadosAprovacao)
+      toast({
+        title: 'Colaborador aprovado com sucesso!',
+        description: `${preCadastroSelecionado.nome_completo} agora está ativo e integrado ao quadro de colaboradores.`,
+      })
+      setModalAprovarAberto(false)
+      setPreCadastroSelecionado(null)
+      carregarDados()
+    } catch (err: any) {
+      console.error('Erro ao aprovar pré-cadastro:', err)
+      toast({
+        title: 'Erro ao aprovar',
+        description: err?.message || 'Não foi possível aprovar o pré-cadastro.',
+        variant: 'destructive',
+      })
+    } finally {
+      setProcessandoAcao(false)
+    }
+  }
+
+  const handleAbrirRejeicao = (colab: Colaborador) => {
+    setPreCadastroSelecionado(colab)
+    setMotivoRejeicao('')
+    setModalRejeitarAberto(true)
+  }
+
+  const handleConfirmarRejeicao = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!preCadastroSelecionado) return
+
+    if (!motivoRejeicao.trim()) {
+      toast({
+        title: 'Motivo obrigatório',
+        description: 'Informe o motivo da rejeição do pré-cadastro.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    try {
+      setProcessandoAcao(true)
+      await rejeitarPreCadastro(preCadastroSelecionado.id, motivoRejeicao.trim())
+      toast({
+        title: 'Pré-cadastro rejeitado',
+        description: `O cadastro de ${preCadastroSelecionado.nome_completo} foi finalizado como inativo.`,
+      })
+      setModalRejeitarAberto(false)
+      setPreCadastroSelecionado(null)
+      carregarDados()
+    } catch (err: any) {
+      console.error('Erro ao rejeitar pré-cadastro:', err)
+      toast({
+        title: 'Erro ao rejeitar',
+        description: err?.message || 'Não foi possível registrar a rejeição.',
+        variant: 'destructive',
+      })
+    } finally {
+      setProcessandoAcao(false)
+    }
+  }
 
   const handleSalvarNovo = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -391,6 +539,20 @@ export const ColaboradoresLista: React.FC = () => {
             </Button>
           )}
 
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              const lojaInicial = lojaSelecionadaLink || lojaAtiva?.id || (lojas[0]?.id ?? '')
+              setLojaSelecionadaLink(lojaInicial)
+              setModalLinkAberto(true)
+            }}
+            className="text-xs border-emerald-400 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 h-9 font-medium"
+          >
+            <Share2 className="w-3.5 h-3.5 mr-1.5 text-emerald-700" />
+            Link de Admissão / WhatsApp
+          </Button>
+
           <Link to="/rh/importacao">
             <Button
               variant="outline"
@@ -430,249 +592,440 @@ export const ColaboradoresLista: React.FC = () => {
         </div>
       </div>
 
-      {/* Barra de Filtros */}
-      <Card className="border-slate-200 shadow-sm bg-white">
-        <CardContent className="p-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
-            <div>
-              <Label className="text-[11px] text-slate-500 mb-1 block">Buscar</Label>
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
-                <Input
-                  placeholder="Nome, cargo ou e-mail..."
-                  value={filtroBusca}
-                  onChange={(e) => setFiltroBusca(e.target.value)}
-                  className="pl-8 text-xs h-8"
-                />
-              </div>
-            </div>
+      {/* Abas: Colaboradores do Quadro vs Pré-cadastros Pendentes */}
+      <div className="flex items-center gap-2 border-b border-slate-200 pb-1">
+        <button
+          type="button"
+          onClick={() => setAbaAtiva('colaboradores')}
+          className={`flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-t-lg transition-colors border-b-2 -mb-[5px] ${
+            abaAtiva === 'colaboradores'
+              ? 'border-amber-600 text-amber-900 bg-white shadow-sm'
+              : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100'
+          }`}
+        >
+          <Users className="w-4 h-4 text-amber-600" />
+          <span>Quadro de Colaboradores ({colaboradoresQuadro.length})</span>
+        </button>
 
-            <div>
-              <Label className="text-[11px] text-slate-500 mb-1 block">Loja</Label>
-              <Select value={filtroLoja} onValueChange={setFiltroLoja}>
-                <SelectTrigger className="text-xs h-8">
-                  <SelectValue placeholder="Todas as Lojas" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Todas as Lojas</SelectItem>
-                  {lojas.map((l) => (
-                    <SelectItem key={l.id} value={l.id}>
-                      {l.codigo} - {l.nome}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+        <button
+          type="button"
+          onClick={() => setAbaAtiva('pendentes')}
+          className={`flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-t-lg transition-colors border-b-2 -mb-[5px] relative ${
+            abaAtiva === 'pendentes'
+              ? 'border-amber-600 text-amber-900 bg-white shadow-sm'
+              : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100'
+          }`}
+        >
+          <Clock className="w-4 h-4 text-amber-600" />
+          <span>Pré-cadastros Pendentes</span>
+          {preCadastrosPendentes.length > 0 && (
+            <Badge className="bg-amber-600 hover:bg-amber-700 text-white text-[10px] h-5 px-1.5 ml-1">
+              {preCadastrosPendentes.length}
+            </Badge>
+          )}
+        </button>
+      </div>
 
+      {abaAtiva === 'pendentes' ? (
+        /* ABA: PRÉ-CADASTROS PENDENTES */
+        <Card className="border-slate-200 shadow-sm overflow-hidden">
+          <CardHeader className="p-4 pb-2 border-b border-slate-100 flex flex-row items-center justify-between">
             <div>
-              <Label className="text-[11px] text-slate-500 mb-1 block">Situação</Label>
-              <Select value={filtroSituacao} onValueChange={setFiltroSituacao}>
-                <SelectTrigger className="text-xs h-8">
-                  <SelectValue placeholder="Todas" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Todas as Situações</SelectItem>
-                  {situacoesDisponiveis.map((sit) => (
-                    <SelectItem key={sit.id} value={sit.nome}>
-                      {sit.nome}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                <Clock className="w-4 h-4 text-amber-600" />
+                Pré-cadastros Aguardando Aprovação ({preCadastrosPendentes.length})
+              </CardTitle>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Colaboradores que preencheram o link público de admissão via WhatsApp/Web. Valide os
+                dados para ativar o colaborador no quadro.
+              </p>
             </div>
-
-            <div>
-              <Label className="text-[11px] text-slate-500 mb-1 block">Tipo de Vínculo</Label>
-              <Select value={filtroVinculo} onValueChange={setFiltroVinculo}>
-                <SelectTrigger className="text-xs h-8">
-                  <SelectValue placeholder="Todos os Vínculos" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Todos os Vínculos</SelectItem>
-                  <SelectItem value="Experiência">Experiência</SelectItem>
-                  <SelectItem value="Efetivo">Efetivo</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div>
-              <Label className="text-[11px] text-slate-500 mb-1 block">Cargo</Label>
-              <Select value={filtroCargo} onValueChange={setFiltroCargo}>
-                <SelectTrigger className="text-xs h-8">
-                  <SelectValue placeholder="Todos os Cargos" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Todos os Cargos</SelectItem>
-                  {cargos.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {c.nome} {!c.ativo && '(Inativo)'}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Lista de Colaboradores: REQUISITO 4 */}
-      {/* Na tela "Colaboradores Encontrados", REMOVIDAS as colunas CPF e Contato */}
-      {/* INCLUÍDAS: (a) Tipo de vínculo atual: Experiência ou Efetivo; (b) Dias restantes do período de experiência */}
-      <Card className="border-slate-200 shadow-sm overflow-hidden">
-        <CardHeader className="p-4 pb-2 border-b border-slate-100 flex flex-row items-center justify-between">
-          <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
-            <UserCheck className="w-4 h-4 text-amber-600" />
-            Colaboradores Encontrados ({colaboradoresFiltrados.length})
-          </CardTitle>
-          <span className="text-[11px] text-slate-500">
-            Clique no colaborador para ver contratos, folgas, férias e documentos
-          </span>
-        </CardHeader>
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
-              <tr>
-                <th className="p-3">Nome Completo</th>
-                <th className="p-3">Cargo</th>
-                <th className="p-3">Loja Atuante</th>
-                <th className="p-3">Loja de Registro</th>
-                <th className="p-3">Admissão</th>
-                <th className="p-3">Tipo de Vínculo</th>
-                <th className="p-3">Dias Restantes</th>
-                <th className="p-3 text-center">Situação</th>
-                <th className="p-3 text-right">Ação</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {loading ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const lojaInicial = lojaSelecionadaLink || lojaAtiva?.id || (lojas[0]?.id ?? '')
+                setLojaSelecionadaLink(lojaInicial)
+                setModalLinkAberto(true)
+              }}
+              className="text-xs border-emerald-400 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 h-8"
+            >
+              <Share2 className="w-3.5 h-3.5 mr-1.5 text-emerald-700" />
+              Gerar Novo Link
+            </Button>
+          </CardHeader>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
                 <tr>
-                  <td colSpan={9} className="p-8 text-center text-slate-500">
-                    Carregando quadro de colaboradores...
-                  </td>
+                  <th className="p-3">Nome do Candidato</th>
+                  <th className="p-3">CPF</th>
+                  <th className="p-3">Contato / Celular</th>
+                  <th className="p-3">Loja Pretendida</th>
+                  <th className="p-3">Cargo Pretendido</th>
+                  <th className="p-3">Data de Envio</th>
+                  <th className="p-3 text-center">Situação</th>
+                  <th className="p-3 text-right">Ações</th>
                 </tr>
-              ) : colaboradoresFiltrados.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="p-8 text-center text-slate-500">
-                    Nenhum colaborador encontrado com os filtros selecionados.
-                  </td>
-                </tr>
-              ) : (
-                colaboradoresFiltrados.map((c) => {
-                  const contrato = contratosMap.get(c.id)
-                  const statusExperiencia = calcularStatusContrato(contrato, c)
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {loading ? (
+                  <tr>
+                    <td colSpan={8} className="p-8 text-center text-slate-500">
+                      Carregando pré-cadastros pendentes...
+                    </td>
+                  </tr>
+                ) : preCadastrosPendentes.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="p-8 text-center text-slate-500">
+                      Nenhum pré-cadastro pendente de aprovação no momento.
+                    </td>
+                  </tr>
+                ) : (
+                  preCadastrosPendentes.map((p) => {
+                    const lojaNome =
+                      p.expand?.loja_atuante_id?.codigo ||
+                      p.expand?.loja_atuante_id?.nome ||
+                      lojas.find((l) => l.id === p.loja_atuante_id)?.nome ||
+                      '-'
+                    const cargoNome =
+                      p.expand?.cargo_id?.nome ||
+                      cargos.find((cg) => cg.id === p.cargo_id)?.nome ||
+                      '-'
 
-                  // Fonte única centralizada de status
-                  const statusUnificado = derivarStatusColaborador(c, contrato)
-                  const isInativo = statusUnificado.isInativo
-                  const situacaoEfetiva = statusUnificado.situacao
-
-                  return (
-                    <tr key={c.id} className="hover:bg-amber-50/40 transition-colors">
-                      <td className="p-3 font-semibold text-slate-900">
-                        <Link
-                          to={`/rh/colaboradores/${c.id}`}
-                          className="hover:text-amber-600 hover:underline flex items-center gap-1.5"
-                        >
-                          <span className="w-6 h-6 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-[10px]">
-                            {c.nome_completo?.[0] || 'C'}
-                          </span>
-                          <span>{formatarPrimeiroESegundoNome(c.nome_completo)}</span>
-                        </Link>
-                      </td>
-                      <td className="p-3 text-slate-600">
-                        <span className="inline-flex items-center gap-1">
-                          <Briefcase className="w-3 h-3 text-slate-400" />
-                          {c.expand?.cargo_id?.nome || '-'}
-                        </span>
-                      </td>
-
-                      {/* Coluna 1: Loja Atuante */}
-                      <td className="p-3 text-slate-800 font-medium">
-                        {getNomeCurtoLoja(c.expand?.loja_atuante_id)}
-                      </td>
-
-                      {/* Coluna 2: Loja de Registro independente */}
-                      <td className="p-3 text-slate-600">
-                        {c.expand?.loja_registro_id
-                          ? getNomeCurtoLoja(c.expand.loja_registro_id)
-                          : getNomeCurtoLoja(c.expand?.loja_atuante_id)}
-                      </td>
-
-                      <td className="p-3 text-slate-600 font-mono text-[11px]">
-                        {formatarDataBR(c.data_admissao)}
-                      </td>
-
-                      {/* Tipo de Vínculo: Experiência ou Efetivo */}
-                      <td className="p-3">
-                        <Badge
-                          variant="outline"
-                          className={
-                            statusExperiencia.tipoVinculo === 'Experiência'
-                              ? 'bg-amber-50 text-amber-800 border-amber-300 font-medium text-[11px]'
-                              : 'bg-emerald-50 text-emerald-800 border-emerald-300 font-medium text-[11px]'
-                          }
-                        >
-                          {statusExperiencia.tipoVinculo}
-                        </Badge>
-                      </td>
-
-                      {/* Dias Restantes (sem negativos, apenas descrição / dias) */}
-                      <td className="p-3 text-slate-700">
-                        {statusExperiencia.tipoVinculo === 'Efetivo' ? (
-                          <span className="text-slate-500 font-medium">Efetivo</span>
-                        ) : (
-                          <div className="flex items-center gap-1.5">
-                            <Clock
-                              className={`w-3.5 h-3.5 ${
-                                statusExperiencia.emAlertaTermino
-                                  ? 'text-red-500'
-                                  : 'text-amber-600'
-                              }`}
-                            />
-                            <span
-                              className={`text-[11px] ${
-                                statusExperiencia.emAlertaTermino
-                                  ? 'text-red-700 font-bold'
-                                  : 'text-slate-800'
-                              }`}
-                            >
-                              {statusExperiencia.descricao}
-                            </span>
-                          </div>
-                        )}
-                      </td>
-
-                      {/* Situação: Inativo em vermelho */}
-                      <td className="p-3 text-center">
-                        <Badge
-                          className={
-                            isInativo
-                              ? 'bg-red-600 text-white font-semibold text-[10px]'
-                              : 'bg-emerald-600 text-white text-[10px]'
-                          }
-                        >
-                          {situacaoEfetiva}
-                        </Badge>
-                      </td>
-                      <td className="p-3 text-right">
-                        <Link to={`/rh/colaboradores/${c.id}`}>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 text-xs text-amber-700 hover:text-amber-800 hover:bg-amber-100/50"
+                    return (
+                      <tr key={p.id} className="hover:bg-amber-50/40 transition-colors">
+                        <td className="p-3 font-semibold text-slate-900">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPreCadastroSelecionado(p)
+                              setModalVisualizarAberto(true)
+                            }}
+                            className="hover:text-amber-700 hover:underline flex items-center gap-1.5 text-left"
                           >
-                            Ver Detalhes
-                          </Button>
-                        </Link>
+                            <span className="w-6 h-6 rounded-full bg-amber-100 text-amber-900 flex items-center justify-center font-bold text-[10px]">
+                              {p.nome_completo?.[0] || 'P'}
+                            </span>
+                            <span>{p.nome_completo}</span>
+                          </button>
+                        </td>
+                        <td className="p-3 font-mono text-[11px] text-slate-600">
+                          {formatarCpf(p.cpf)}
+                        </td>
+                        <td className="p-3 text-slate-600">
+                          {p.celular ? formatarTelefone(p.celular) : p.email || '-'}
+                        </td>
+                        <td className="p-3 text-slate-800 font-medium">{lojaNome}</td>
+                        <td className="p-3 text-slate-600">{cargoNome}</td>
+                        <td className="p-3 font-mono text-[11px] text-slate-500">
+                          {formatarDataBR(p.created || '')}
+                        </td>
+                        <td className="p-3 text-center">
+                          <Badge className="bg-amber-100 text-amber-900 border-amber-300 hover:bg-amber-100 text-[10px] font-medium">
+                            Pendente de Aprovação
+                          </Badge>
+                        </td>
+                        <td className="p-3 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                setPreCadastroSelecionado(p)
+                                setModalVisualizarAberto(true)
+                              }}
+                              className="h-7 text-xs text-slate-600 hover:text-slate-900"
+                              title="Visualizar dados preenchidos"
+                            >
+                              <Eye className="w-3.5 h-3.5 mr-1" />
+                              Ver
+                            </Button>
+
+                            {(isAdmin ||
+                              can('colaboradores', 'editar') ||
+                              can('colaboradores', 'criar')) && (
+                              <>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => handleAbrirAprovacao(p)}
+                                  className="h-7 text-xs bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100"
+                                >
+                                  <Check className="w-3.5 h-3.5 mr-1 text-emerald-700" />
+                                  Aprovar
+                                </Button>
+
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => handleAbrirRejeicao(p)}
+                                  className="h-7 text-xs bg-red-50 text-red-800 border-red-300 hover:bg-red-100"
+                                >
+                                  <XCircle className="w-3.5 h-3.5 mr-1 text-red-600" />
+                                  Rejeitar
+                                </Button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      ) : null}
+
+      {abaAtiva === 'colaboradores' && (
+        <>
+          {/* Barra de Filtros */}
+          <Card className="border-slate-200 shadow-sm bg-white">
+            <CardContent className="p-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
+                <div>
+                  <Label className="text-[11px] text-slate-500 mb-1 block">Buscar</Label>
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
+                    <Input
+                      placeholder="Nome, cargo ou e-mail..."
+                      value={filtroBusca}
+                      onChange={(e) => setFiltroBusca(e.target.value)}
+                      className="pl-8 text-xs h-8"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <Label className="text-[11px] text-slate-500 mb-1 block">Loja</Label>
+                  <Select value={filtroLoja} onValueChange={setFiltroLoja}>
+                    <SelectTrigger className="text-xs h-8">
+                      <SelectValue placeholder="Todas as Lojas" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">Todas as Lojas</SelectItem>
+                      {lojas.map((l) => (
+                        <SelectItem key={l.id} value={l.id}>
+                          {l.codigo} - {l.nome}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div>
+                  <Label className="text-[11px] text-slate-500 mb-1 block">Situação</Label>
+                  <Select value={filtroSituacao} onValueChange={setFiltroSituacao}>
+                    <SelectTrigger className="text-xs h-8">
+                      <SelectValue placeholder="Todas" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">Todas as Situações</SelectItem>
+                      {situacoesDisponiveis.map((sit) => (
+                        <SelectItem key={sit.id} value={sit.nome}>
+                          {sit.nome}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div>
+                  <Label className="text-[11px] text-slate-500 mb-1 block">Tipo de Vínculo</Label>
+                  <Select value={filtroVinculo} onValueChange={setFiltroVinculo}>
+                    <SelectTrigger className="text-xs h-8">
+                      <SelectValue placeholder="Todos os Vínculos" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">Todos os Vínculos</SelectItem>
+                      <SelectItem value="Experiência">Experiência</SelectItem>
+                      <SelectItem value="Efetivo">Efetivo</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div>
+                  <Label className="text-[11px] text-slate-500 mb-1 block">Cargo</Label>
+                  <Select value={filtroCargo} onValueChange={setFiltroCargo}>
+                    <SelectTrigger className="text-xs h-8">
+                      <SelectValue placeholder="Todos os Cargos" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">Todos os Cargos</SelectItem>
+                      {cargos.map((c) => (
+                        <SelectItem key={c.id} value={c.id}>
+                          {c.nome} {!c.ativo && '(Inativo)'}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Lista de Colaboradores: REQUISITO 4 */}
+          {/* Na tela "Colaboradores Encontrados", REMOVIDAS as colunas CPF e Contato */}
+          {/* INCLUÍDAS: (a) Tipo de vínculo atual: Experiência ou Efetivo; (b) Dias restantes do período de experiência */}
+          <Card className="border-slate-200 shadow-sm overflow-hidden">
+            <CardHeader className="p-4 pb-2 border-b border-slate-100 flex flex-row items-center justify-between">
+              <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                <UserCheck className="w-4 h-4 text-amber-600" />
+                Colaboradores Encontrados ({colaboradoresFiltrados.length})
+              </CardTitle>
+              <span className="text-[11px] text-slate-500">
+                Clique no colaborador para ver contratos, folgas, férias e documentos
+              </span>
+            </CardHeader>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
+                  <tr>
+                    <th className="p-3">Nome Completo</th>
+                    <th className="p-3">Cargo</th>
+                    <th className="p-3">Loja Atuante</th>
+                    <th className="p-3">Loja de Registro</th>
+                    <th className="p-3">Admissão</th>
+                    <th className="p-3">Tipo de Vínculo</th>
+                    <th className="p-3">Dias Restantes</th>
+                    <th className="p-3 text-center">Situação</th>
+                    <th className="p-3 text-right">Ação</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {loading ? (
+                    <tr>
+                      <td colSpan={9} className="p-8 text-center text-slate-500">
+                        Carregando quadro de colaboradores...
                       </td>
                     </tr>
-                  )
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </Card>
+                  ) : colaboradoresFiltrados.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="p-8 text-center text-slate-500">
+                        Nenhum colaborador encontrado com os filtros selecionados.
+                      </td>
+                    </tr>
+                  ) : (
+                    colaboradoresFiltrados.map((c) => {
+                      const contrato = contratosMap.get(c.id)
+                      const statusExperiencia = calcularStatusContrato(contrato, c)
+
+                      // Fonte única centralizada de status
+                      const statusUnificado = derivarStatusColaborador(c, contrato)
+                      const isInativo = statusUnificado.isInativo
+                      const situacaoEfetiva = statusUnificado.situacao
+
+                      return (
+                        <tr key={c.id} className="hover:bg-amber-50/40 transition-colors">
+                          <td className="p-3 font-semibold text-slate-900">
+                            <Link
+                              to={`/rh/colaboradores/${c.id}`}
+                              className="hover:text-amber-600 hover:underline flex items-center gap-1.5"
+                            >
+                              <span className="w-6 h-6 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-[10px]">
+                                {c.nome_completo?.[0] || 'C'}
+                              </span>
+                              <span>{formatarPrimeiroESegundoNome(c.nome_completo)}</span>
+                            </Link>
+                          </td>
+                          <td className="p-3 text-slate-600">
+                            <span className="inline-flex items-center gap-1">
+                              <Briefcase className="w-3 h-3 text-slate-400" />
+                              {c.expand?.cargo_id?.nome || '-'}
+                            </span>
+                          </td>
+
+                          {/* Coluna 1: Loja Atuante */}
+                          <td className="p-3 text-slate-800 font-medium">
+                            {getNomeCurtoLoja(c.expand?.loja_atuante_id)}
+                          </td>
+
+                          {/* Coluna 2: Loja de Registro independente */}
+                          <td className="p-3 text-slate-600">
+                            {c.expand?.loja_registro_id
+                              ? getNomeCurtoLoja(c.expand.loja_registro_id)
+                              : getNomeCurtoLoja(c.expand?.loja_atuante_id)}
+                          </td>
+
+                          <td className="p-3 text-slate-600 font-mono text-[11px]">
+                            {formatarDataBR(c.data_admissao)}
+                          </td>
+
+                          {/* Tipo de Vínculo: Experiência ou Efetivo */}
+                          <td className="p-3">
+                            <Badge
+                              variant="outline"
+                              className={
+                                statusExperiencia.tipoVinculo === 'Experiência'
+                                  ? 'bg-amber-50 text-amber-800 border-amber-300 font-medium text-[11px]'
+                                  : 'bg-emerald-50 text-emerald-800 border-emerald-300 font-medium text-[11px]'
+                              }
+                            >
+                              {statusExperiencia.tipoVinculo}
+                            </Badge>
+                          </td>
+
+                          {/* Dias Restantes (sem negativos, apenas descrição / dias) */}
+                          <td className="p-3 text-slate-700">
+                            {statusExperiencia.tipoVinculo === 'Efetivo' ? (
+                              <span className="text-slate-500 font-medium">Efetivo</span>
+                            ) : (
+                              <div className="flex items-center gap-1.5">
+                                <Clock
+                                  className={`w-3.5 h-3.5 ${
+                                    statusExperiencia.emAlertaTermino
+                                      ? 'text-red-500'
+                                      : 'text-amber-600'
+                                  }`}
+                                />
+                                <span
+                                  className={`text-[11px] ${
+                                    statusExperiencia.emAlertaTermino
+                                      ? 'text-red-700 font-bold'
+                                      : 'text-slate-800'
+                                  }`}
+                                >
+                                  {statusExperiencia.descricao}
+                                </span>
+                              </div>
+                            )}
+                          </td>
+
+                          {/* Situação: Inativo em vermelho */}
+                          <td className="p-3 text-center">
+                            <Badge
+                              className={
+                                isInativo
+                                  ? 'bg-red-600 text-white font-semibold text-[10px]'
+                                  : 'bg-emerald-600 text-white text-[10px]'
+                              }
+                            >
+                              {situacaoEfetiva}
+                            </Badge>
+                          </td>
+                          <td className="p-3 text-right">
+                            <Link to={`/rh/colaboradores/${c.id}`}>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 text-xs text-amber-700 hover:text-amber-800 hover:bg-amber-100/50"
+                              >
+                                Ver Detalhes
+                              </Button>
+                            </Link>
+                          </td>
+                        </tr>
+                      )
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </>
+      )}
 
       {/* REQUISITO 11: POP-UP DE ALERTA DE TÉRMINO DE EXPERIÊNCIA (10 DIAS OU MENOS) */}
       <Dialog open={alertaContratosAberto} onOpenChange={setAlertaContratosAberto}>
@@ -1199,6 +1552,519 @@ export const ColaboradoresLista: React.FC = () => {
                 className="bg-amber-600 hover:bg-amber-700 text-white"
               >
                 {salvando ? 'Salvando...' : 'Cadastrar Colaborador'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL LINK DE ADMISSÃO / WHATSAPP */}
+      <Dialog open={modalLinkAberto} onOpenChange={setModalLinkAberto}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <Share2 className="w-5 h-5 text-emerald-600" />
+              Link de Admissão Pública / WhatsApp
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Envie este link para o futuro colaborador. Ao acessar, ele preencherá o formulário
+              admissional sem necessidade de login.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <div>
+              <Label className="text-xs font-semibold text-slate-700">
+                Selecione a Loja de Destino *
+              </Label>
+              <Select
+                value={lojaSelecionadaLink}
+                onValueChange={(val) => setLojaSelecionadaLink(val)}
+              >
+                <SelectTrigger className="text-xs mt-1 h-9">
+                  <SelectValue placeholder="Selecione a loja" />
+                </SelectTrigger>
+                <SelectContent>
+                  {lojas.map((l) => (
+                    <SelectItem key={l.id} value={l.id}>
+                      {l.codigo} — {l.nome} ({l.cidade || 'SP'})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-[11px] text-slate-500 mt-1">
+                O token da loja pré-seleciona a unidade no formulário do candidato.
+              </p>
+            </div>
+
+            <div>
+              <Label className="text-xs font-semibold text-slate-700">
+                Link Completo de Admissão
+              </Label>
+              <div className="flex items-center gap-2 mt-1">
+                <Input
+                  readOnly
+                  value={carregandoToken ? 'Gerando link...' : linkAdmissaoCompleto}
+                  className="text-xs font-mono bg-slate-50 h-9"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleCopiarLink}
+                  disabled={carregandoToken}
+                  className="h-9 px-3 text-xs shrink-0 border-slate-300"
+                >
+                  {copiado ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 mr-1 text-emerald-600" />
+                      Copiado!
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5 mr-1" />
+                      Copiar
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs space-y-2 text-emerald-900">
+              <div className="font-semibold flex items-center gap-1.5 text-emerald-800">
+                <Store className="w-4 h-4 text-emerald-600" />
+                Disparo via WhatsApp
+              </div>
+              <p className="text-[11px] leading-relaxed text-emerald-800">
+                Clique no botão abaixo para abrir a conversa no WhatsApp já com a mensagem e o link
+                formatados para o candidato.
+              </p>
+              <a
+                href={`https://wa.me/?text=${textoWhatsApp}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-block w-full pt-1"
+              >
+                <Button
+                  type="button"
+                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs h-9 shadow-sm"
+                >
+                  <Share2 className="w-3.5 h-3.5 mr-2" />
+                  Abrir no WhatsApp
+                </Button>
+              </a>
+            </div>
+          </div>
+
+          <DialogFooter className="pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setModalLinkAberto(false)}
+            >
+              Fechar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL VISUALIZAR PRÉ-CADASTRO */}
+      <Dialog open={modalVisualizarAberto} onOpenChange={setModalVisualizarAberto}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <UserCheck className="w-5 h-5 text-amber-600" />
+              Dados do Pré-Cadastro
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Informações preenchidas pelo colaborador no formulário de admissão pública.
+            </DialogDescription>
+          </DialogHeader>
+
+          {preCadastroSelecionado && (
+            <div className="space-y-4 py-2 text-xs">
+              <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 space-y-2">
+                <h4 className="font-bold text-slate-800 uppercase tracking-wider text-[11px]">
+                  1. Dados Pessoais
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <p>
+                    <strong>Nome Completo:</strong> {preCadastroSelecionado.nome_completo}
+                  </p>
+                  <p>
+                    <strong>CPF:</strong> {formatarCpf(preCadastroSelecionado.cpf)}
+                  </p>
+                  <p>
+                    <strong>RG:</strong> {preCadastroSelecionado.rg || '-'}
+                  </p>
+                  <p>
+                    <strong>Data de Nascimento:</strong>{' '}
+                    {formatarDataBR(preCadastroSelecionado.data_nascimento)}
+                  </p>
+                  <p>
+                    <strong>Estado Civil:</strong> {preCadastroSelecionado.estado_civil || '-'}
+                  </p>
+                  <p>
+                    <strong>Nome da Mãe:</strong> {preCadastroSelecionado.nome_mae || '-'}
+                  </p>
+                  <p>
+                    <strong>Possui Filhos:</strong>{' '}
+                    {preCadastroSelecionado.possui_filhos
+                      ? `Sim (${preCadastroSelecionado.qtd_filhos || 1})`
+                      : 'Não'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 space-y-2">
+                <h4 className="font-bold text-slate-800 uppercase tracking-wider text-[11px]">
+                  2. Contato e Endereço
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <p>
+                    <strong>Celular / WhatsApp:</strong>{' '}
+                    {formatarTelefone(preCadastroSelecionado.celular || '')}
+                  </p>
+                  <p>
+                    <strong>E-mail:</strong> {preCadastroSelecionado.email || '-'}
+                  </p>
+                  <p className="sm:col-span-2">
+                    <strong>Contato Emergência:</strong>{' '}
+                    {preCadastroSelecionado.contato_emergencia || '-'}
+                  </p>
+                  <p>
+                    <strong>CEP:</strong> {preCadastroSelecionado.cep || '-'}
+                  </p>
+                  <p>
+                    <strong>Cidade:</strong> {preCadastroSelecionado.cidade || '-'}
+                  </p>
+                  <p className="sm:col-span-2">
+                    <strong>Endereço:</strong> {preCadastroSelecionado.endereco || '-'}
+                    {preCadastroSelecionado.endereco_numero
+                      ? `, Nº ${preCadastroSelecionado.endereco_numero}`
+                      : ''}
+                    {preCadastroSelecionado.complemento
+                      ? ` (${preCadastroSelecionado.complemento})`
+                      : ''}
+                    {preCadastroSelecionado.bairro
+                      ? ` - Bairro ${preCadastroSelecionado.bairro}`
+                      : ''}
+                  </p>
+                </div>
+              </div>
+
+              <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 space-y-2">
+                <h4 className="font-bold text-slate-800 uppercase tracking-wider text-[11px]">
+                  3. Documentos Trabalhistas e Vaga
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <p>
+                    <strong>CTPS Nº:</strong>{' '}
+                    {preCadastroSelecionado.ctps_numero || preCadastroSelecionado.ctps || '-'}
+                  </p>
+                  <p>
+                    <strong>CTPS Série:</strong> {preCadastroSelecionado.ctps_serie || '-'}
+                  </p>
+                  <p>
+                    <strong>PIS:</strong> {preCadastroSelecionado.pis || '-'}
+                  </p>
+                  <p>
+                    <strong>Loja Pretendida:</strong>{' '}
+                    {preCadastroSelecionado.expand?.loja_atuante_id?.codigo ||
+                      preCadastroSelecionado.expand?.loja_atuante_id?.nome ||
+                      lojas.find((l) => l.id === preCadastroSelecionado.loja_atuante_id)?.nome ||
+                      '-'}
+                  </p>
+                  <p>
+                    <strong>Cargo Pretendido:</strong>{' '}
+                    {preCadastroSelecionado.expand?.cargo_id?.nome ||
+                      cargos.find((cg) => cg.id === preCadastroSelecionado.cargo_id)?.nome ||
+                      '-'}
+                  </p>
+                  <p>
+                    <strong>Enviado em:</strong>{' '}
+                    {formatarDataBR(preCadastroSelecionado.created || '')}
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="pt-2 flex items-center justify-between sm:justify-between w-full">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setModalVisualizarAberto(false)}
+            >
+              Fechar
+            </Button>
+
+            {preCadastroSelecionado &&
+              (isAdmin || can('colaboradores', 'editar') || can('colaboradores', 'criar')) && (
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setModalVisualizarAberto(false)
+                      handleAbrirRejeicao(preCadastroSelecionado)
+                    }}
+                    className="bg-red-50 text-red-800 border-red-300 hover:bg-red-100 text-xs"
+                  >
+                    <XCircle className="w-3.5 h-3.5 mr-1" />
+                    Rejeitar
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      setModalVisualizarAberto(false)
+                      handleAbrirAprovacao(preCadastroSelecionado)
+                    }}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs"
+                  >
+                    <Check className="w-3.5 h-3.5 mr-1" />
+                    Aprovar Admissão
+                  </Button>
+                </div>
+              )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL APROVAR PRÉ-CADASTRO */}
+      <Dialog open={modalAprovarAberto} onOpenChange={setModalAprovarAberto}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <CheckCircle className="w-5 h-5 text-emerald-600" />
+              Aprovar Admissão de Colaborador
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Confirme os dados de contratação para ativar{' '}
+              <strong>{preCadastroSelecionado?.nome_completo}</strong> no quadro oficial de
+              colaboradores.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleConfirmarAprovacao} className="space-y-3 py-2">
+            <div>
+              <Label className="text-xs font-semibold text-slate-700">
+                Data de Admissão Oficial *
+              </Label>
+              <Input
+                type="date"
+                required
+                value={paraDataInput(dadosAprovacao.data_admissao)}
+                onChange={(e) =>
+                  setDadosAprovacao({ ...dadosAprovacao, data_admissao: e.target.value })
+                }
+                className="text-xs mt-1 h-9"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <Label className="text-xs font-semibold text-slate-700">
+                  Loja Atuante (Trabalho)
+                </Label>
+                <Select
+                  value={dadosAprovacao.loja_atuante_id}
+                  onValueChange={(val) =>
+                    setDadosAprovacao({ ...dadosAprovacao, loja_atuante_id: val })
+                  }
+                >
+                  <SelectTrigger className="text-xs mt-1 h-9">
+                    <SelectValue placeholder="Selecione a loja" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {lojas.map((l) => (
+                      <SelectItem key={l.id} value={l.id}>
+                        {l.codigo} - {l.nome}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div>
+                <Label className="text-xs font-semibold text-slate-700">
+                  Loja de Registro (CTPS)
+                </Label>
+                <Select
+                  value={dadosAprovacao.loja_registro_id}
+                  onValueChange={(val) =>
+                    setDadosAprovacao({ ...dadosAprovacao, loja_registro_id: val })
+                  }
+                >
+                  <SelectTrigger className="text-xs mt-1 h-9">
+                    <SelectValue placeholder="Selecione a loja" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {lojas.map((l) => (
+                      <SelectItem key={l.id} value={l.id}>
+                        {l.codigo} - {l.nome}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div>
+              <Label className="text-xs font-semibold text-slate-700">Cargo Efetivo</Label>
+              <Select
+                value={dadosAprovacao.cargo_id}
+                onValueChange={(val) => setDadosAprovacao({ ...dadosAprovacao, cargo_id: val })}
+              >
+                <SelectTrigger className="text-xs mt-1 h-9">
+                  <SelectValue placeholder="Selecione o cargo" />
+                </SelectTrigger>
+                <SelectContent>
+                  {cargos
+                    .filter((c) => c.ativo)
+                    .map((cg) => (
+                      <SelectItem key={cg.id} value={cg.id}>
+                        {cg.nome}
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs font-semibold text-slate-700">
+                  Contrato de Experiência?
+                </Label>
+                <input
+                  type="checkbox"
+                  checked={dadosAprovacao.contrato_experiencia}
+                  onChange={(e) =>
+                    setDadosAprovacao({ ...dadosAprovacao, contrato_experiencia: e.target.checked })
+                  }
+                  className="rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                />
+              </div>
+
+              {dadosAprovacao.contrato_experiencia && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-slate-200">
+                  <div>
+                    <Label className="text-[11px] text-slate-600">1ª Prorrogação (Opcional)</Label>
+                    <Input
+                      type="date"
+                      value={paraDataInput(dadosAprovacao.primeira_prorrogacao)}
+                      onChange={(e) =>
+                        setDadosAprovacao({
+                          ...dadosAprovacao,
+                          primeira_prorrogacao: e.target.value,
+                        })
+                      }
+                      className="text-xs mt-1 h-8"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-[11px] text-slate-600">2ª Prorrogação (Opcional)</Label>
+                    <Input
+                      type="date"
+                      value={paraDataInput(dadosAprovacao.segunda_prorrogacao)}
+                      onChange={(e) =>
+                        setDadosAprovacao({
+                          ...dadosAprovacao,
+                          segunda_prorrogacao: e.target.value,
+                        })
+                      }
+                      className="text-xs mt-1 h-8"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <Label className="text-xs font-semibold text-slate-700">
+                Observações de Admissão
+              </Label>
+              <Input
+                placeholder="Ex: Aprovado após entrevista e conferência de docs"
+                value={dadosAprovacao.observacoes}
+                onChange={(e) =>
+                  setDadosAprovacao({ ...dadosAprovacao, observacoes: e.target.value })
+                }
+                className="text-xs mt-1 h-9"
+              />
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalAprovarAberto(false)}
+                disabled={processandoAcao}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={processandoAcao}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs"
+              >
+                {processandoAcao ? 'Aprovando...' : 'Confirmar Aprovação'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL REJEITAR PRÉ-CADASTRO */}
+      <Dialog open={modalRejeitarAberto} onOpenChange={setModalRejeitarAberto}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-red-900 flex items-center gap-2">
+              <XCircle className="w-5 h-5 text-red-600" />
+              Rejeitar Pré-Cadastro
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600">
+              Informe o motivo da rejeição do cadastro de{' '}
+              <strong>{preCadastroSelecionado?.nome_completo}</strong>.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleConfirmarRejeicao} className="space-y-3 py-2">
+            <div>
+              <Label className="text-xs font-semibold text-slate-700">Motivo da Rejeição *</Label>
+              <textarea
+                required
+                rows={3}
+                placeholder="Ex: Desistência do candidato, documentação com divergência..."
+                value={motivoRejeicao}
+                onChange={(e) => setMotivoRejeicao(e.target.value)}
+                className="w-full text-xs rounded-md border border-slate-300 p-2 focus:ring-1 focus:ring-red-500 focus:border-red-500 mt-1"
+              />
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalRejeitarAberto(false)}
+                disabled={processandoAcao}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={processandoAcao}
+                className="bg-red-600 hover:bg-red-700 text-white text-xs"
+              >
+                {processandoAcao ? 'Rejeitando...' : 'Confirmar Rejeição'}
               </Button>
             </DialogFooter>
           </form>

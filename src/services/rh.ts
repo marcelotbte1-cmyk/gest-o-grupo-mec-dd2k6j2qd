@@ -53,7 +53,15 @@ export async function getParametrosRh(): Promise<Record<string, string>> {
 // ==========================================
 
 export async function registrarAuditoriaRH(
-  acao: 'CRIAR' | 'EDITAR' | 'EXCLUIR' | 'INATIVAR' | 'REATIVAR_CORRECAO' | 'RECONTRATACAO',
+  acao:
+    | 'CRIAR'
+    | 'EDITAR'
+    | 'EXCLUIR'
+    | 'INATIVAR'
+    | 'REATIVAR_CORRECAO'
+    | 'RECONTRATACAO'
+    | 'APROVAR_PRE_CADASTRO'
+    | 'REJEITAR_PRE_CADASTRO',
   entidade: string,
   registroId: string,
   detalhes: Record<string, any>,
@@ -1929,11 +1937,13 @@ export async function getLojaTokenAdmissao(lojaId: string): Promise<string> {
     }
     // Se não tiver token_admissao, checa configuracoes_loja
     try {
-      const config = await pb.collection('configuracoes_loja').getFirstListItem<{ valor: string }>(
-        `loja_id = '${lojaId}' && chave = 'token_admissao'`,
-      )
+      const config = await pb
+        .collection('configuracoes_loja')
+        .getFirstListItem<{ valor: string }>(`loja_id = '${lojaId}' && chave = 'token_admissao'`)
       if (config.valor?.trim()) return config.valor.trim()
-    } catch { /* intentionally ignored */ }
+    } catch {
+      /* intentionally ignored */
+    }
 
     const codLimpo = (loja.codigo || '').toLowerCase().replace(/[^a-z0-9]/g, '')
     const token = codLimpo ? `${codLimpo}-${loja.id.substring(0, 4)}` : loja.id
@@ -1952,25 +1962,33 @@ export async function getLojaPorTokenAdmissao(token: string): Promise<Loja | nul
 
   // 1. Tentar por token_admissao no schema lojas se existir
   try {
-    const loja = await pb.collection('lojas').getFirstListItem<Loja>(`token_admissao = '${tokenLimpo}'`)
+    const loja = await pb
+      .collection('lojas')
+      .getFirstListItem<Loja>(`token_admissao = '${tokenLimpo}'`)
     if (loja) return loja
-  } catch { /* intentionally ignored */ }
+  } catch {
+    /* intentionally ignored */
+  }
 
   // 2. Tentar por id direto
   try {
     const loja = await pb.collection('lojas').getOne<Loja>(tokenLimpo)
     if (loja) return loja
-  } catch { /* intentionally ignored */ }
+  } catch {
+    /* intentionally ignored */
+  }
 
   // 3. Tentar por configuracoes_loja
   try {
-    const config = await pb.collection('configuracoes_loja').getFirstListItem<{ loja_id: string }>(
-      `chave = 'token_admissao' && valor = '${tokenLimpo}'`,
-    )
+    const config = await pb
+      .collection('configuracoes_loja')
+      .getFirstListItem<{ loja_id: string }>(`chave = 'token_admissao' && valor = '${tokenLimpo}'`)
     if (config?.loja_id) {
       return await pb.collection('lojas').getOne<Loja>(config.loja_id)
     }
-  } catch { /* intentionally ignored */ }
+  } catch {
+    /* intentionally ignored */
+  }
 
   // 4. Fallback: comparar pelo código normalizado
   try {
@@ -1990,14 +2008,17 @@ export async function getLojaPorTokenAdmissao(token: string): Promise<Loja | nul
  * Salva ou atualiza o token de admissão de uma loja (no configuracoes_loja e se possível em lojas).
  */
 export async function setLojaTokenAdmissao(lojaId: string, novoToken: string): Promise<string> {
-  const token = novoToken.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '')
+  const token = novoToken
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-_]/g, '')
   if (!token) throw new Error('Token inválido. Use apenas letras, números e traços.')
 
   // Atualizar configuracoes_loja
   try {
-    const config = await pb.collection('configuracoes_loja').getFirstListItem<{ id: string }>(
-      `loja_id = '${lojaId}' && chave = 'token_admissao'`,
-    )
+    const config = await pb
+      .collection('configuracoes_loja')
+      .getFirstListItem<{ id: string }>(`loja_id = '${lojaId}' && chave = 'token_admissao'`)
     await pb.collection('configuracoes_loja').update(config.id, { valor: token })
   } catch (_) {
     await pb.collection('configuracoes_loja').create({
@@ -2011,7 +2032,9 @@ export async function setLojaTokenAdmissao(lojaId: string, novoToken: string): P
   // Tentar atualizar lojas.token_admissao se o campo existir
   try {
     await pb.collection('lojas').update(lojaId, { token_admissao: token })
-  } catch { /* intentionally ignored */ }
+  } catch {
+    /* intentionally ignored */
+  }
 
   return token
 }
@@ -2174,15 +2197,15 @@ export async function aprovarPreCadastro(
  * Rejeita um pré-cadastro de colaborador:
  * Muda a situação para 'Inativo' (ou remove o registro) registrando o motivo da rejeição.
  */
-export async function rejeitarPreCadastro(
-  colaboradorId: string,
-  motivo: string,
-): Promise<void> {
+export async function rejeitarPreCadastro(colaboradorId: string, motivo: string): Promise<void> {
   if (!motivo?.trim()) {
     throw new Error('Informe o motivo da rejeição do pré-cadastro.')
   }
 
-  const ant = await pb.collection('colaboradores').getOne<Colaborador>(colaboradorId).catch(() => null)
+  const ant = await pb
+    .collection('colaboradores')
+    .getOne<Colaborador>(colaboradorId)
+    .catch(() => null)
   await updateColaborador(colaboradorId, {
     situacao: 'Inativo',
   })
@@ -2215,6 +2238,9 @@ export async function marcarNotificacaoComoLida(id: string): Promise<void> {
 export async function marcarTodasNotificacoesComoLidas(): Promise<void> {
   const naoLidas = await pb.collection('notificacoes').getFullList({ filter: 'lida = false' })
   for (const n of naoLidas) {
-    await pb.collection('notificacoes').update(n.id, { lida: true }).catch(() => null)
+    await pb
+      .collection('notificacoes')
+      .update(n.id, { lida: true })
+      .catch(() => null)
   }
 }

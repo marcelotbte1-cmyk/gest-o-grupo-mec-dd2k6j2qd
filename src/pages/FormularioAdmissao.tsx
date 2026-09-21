@@ -1,15 +1,8 @@
 import React, { useState, useEffect } from 'react'
 import { useParams, useSearchParams, Link } from 'react-router-dom'
 import pb from '@/lib/pocketbase/client'
-import {
-  Loja,
-  Cargo,
-} from '@/types'
-import {
-  getLojaPorTokenAdmissao,
-  submeterPreCadastro,
-  PreCadastroPayload,
-} from '@/services/rh'
+import { Loja, Cargo } from '@/types'
+import { getLojaPorTokenAdmissao, submeterPreCadastro, PreCadastroPayload } from '@/services/rh'
 import {
   validarCpf,
   formatarCpf,
@@ -118,8 +111,14 @@ export const FormularioAdmissao: React.FC = () => {
       try {
         setLoadingLoja(true)
         const [lojasRes, cargosRes] = await Promise.all([
-          pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }).catch(() => [] as Loja[]),
-          pb.collection('cargos').getFullList<Cargo>({ filter: 'ativo = true', sort: 'nome' }).catch(() => [] as Cargo[]),
+          pb
+            .collection('lojas')
+            .getFullList<Loja>({ sort: 'codigo' })
+            .catch(() => [] as Loja[]),
+          pb
+            .collection('cargos')
+            .getFullList<Cargo>({ filter: 'ativo = true', sort: 'nome' })
+            .catch(() => [] as Cargo[]),
         ])
 
         setTodasLojas(lojasRes)
@@ -159,9 +158,13 @@ export const FormularioAdmissao: React.FC = () => {
       if (!data.erro) {
         setFormData((prev) => ({
           ...prev,
-          endereco: prev.endereco || data.logradouro ? capitalizarNome(data.logradouro || '') : prev.endereco,
+          endereco:
+            prev.endereco || data.logradouro
+              ? capitalizarNome(data.logradouro || '')
+              : prev.endereco,
           bairro: prev.bairro || data.bairro ? capitalizarNome(data.bairro || '') : prev.bairro,
-          cidade: prev.cidade || data.localidade ? capitalizarNome(data.localidade || '') : prev.cidade,
+          cidade:
+            prev.cidade || data.localidade ? capitalizarNome(data.localidade || '') : prev.cidade,
         }))
         toast({
           title: 'Endereço encontrado!',
@@ -335,24 +338,32 @@ export const FormularioAdmissao: React.FC = () => {
               Pré-Cadastro Enviado com Sucesso!
             </CardTitle>
             <CardDescription className="text-xs text-slate-600 mt-2 leading-relaxed">
-              Olá, <strong className="text-slate-800">{capitalizarNome(formData.nome_completo)}</strong>!
+              Olá,{' '}
+              <strong className="text-slate-800">{capitalizarNome(formData.nome_completo)}</strong>!
               Seus dados foram recebidos pelo setor de RH do <strong>Grupo MeC</strong>.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4 pb-8">
             <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-left text-xs space-y-1.5 text-slate-600">
               <p>
-                <strong>Situação:</strong> <span className="text-amber-700 font-medium">Pré-cadastro pendente de aprovação</span>
+                <strong>Situação:</strong>{' '}
+                <span className="text-amber-700 font-medium">
+                  Pré-cadastro pendente de aprovação
+                </span>
               </p>
               <p>
-                <strong>Loja:</strong> {lojaPreSelecionada?.nome || todasLojas.find((l) => l.id === formData.loja_id)?.nome || 'Loja Selecionada'}
+                <strong>Loja:</strong>{' '}
+                {lojaPreSelecionada?.nome ||
+                  todasLojas.find((l) => l.id === formData.loja_id)?.nome ||
+                  'Loja Selecionada'}
               </p>
               <p>
                 <strong>CPF:</strong> {formatarCpf(formData.cpf)}
               </p>
             </div>
             <p className="text-[11px] text-slate-500">
-              Nossa equipe do RH fará a conferência das informações para a geração do seu contrato de trabalho. Fique atento ao seu WhatsApp e e-mail!
+              Nossa equipe do RH fará a conferência das informações para a geração do seu contrato
+              de trabalho. Fique atento ao seu WhatsApp e e-mail!
             </p>
           </CardContent>
         </Card>
@@ -375,10 +386,13 @@ export const FormularioAdmissao: React.FC = () => {
           <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto">
             {lojaPreSelecionada ? (
               <span>
-                Vaga para a unidade <strong>{lojaPreSelecionada.nome}</strong> ({lojaPreSelecionada.codigo}).
+                Vaga para a unidade <strong>{lojaPreSelecionada.nome}</strong> (
+                {lojaPreSelecionada.codigo}).
               </span>
             ) : (
-              <span>Preencha as etapas abaixo com atenção para início do seu processo admissional.</span>
+              <span>
+                Preencha as etapas abaixo com atenção para início do seu processo admissional.
+              </span>
             )}
           </p>
         </div>
@@ -450,9 +464,7 @@ export const FormularioAdmissao: React.FC = () => {
                   </div>
 
                   <div>
-                    <Label className="text-xs font-semibold text-slate-700">
-                      Nome Completo *
-                    </Label>
+                    <Label className="text-xs font-semibold text-slate-700">Nome Completo *</Label>
                     <Input
                       placeholder="Ex: Maria de Oliveira Santos"
                       value={formData.nome_completo}
@@ -543,7 +555,9 @@ export const FormularioAdmissao: React.FC = () => {
                       <Input
                         placeholder="Brasileira"
                         value={formData.nacionalidade}
-                        onChange={(e) => setFormData({ ...formData, nacionalidade: e.target.value })}
+                        onChange={(e) =>
+                          setFormData({ ...formData, nacionalidade: e.target.value })
+                        }
                         className="text-sm mt-1 h-10"
                       />
                     </div>
@@ -659,7 +673,9 @@ export const FormularioAdmissao: React.FC = () => {
                           type="button"
                           size="sm"
                           variant={!formData.possui_filhos ? 'default' : 'outline'}
-                          onClick={() => setFormData({ ...formData, possui_filhos: false, qtd_filhos: 0 })}
+                          onClick={() =>
+                            setFormData({ ...formData, possui_filhos: false, qtd_filhos: 0 })
+                          }
                           className={`h-8 text-xs ${!formData.possui_filhos ? 'bg-slate-700 text-white' : ''}`}
                         >
                           Não
@@ -739,7 +755,9 @@ export const FormularioAdmissao: React.FC = () => {
                         }}
                         className={`text-sm mt-1 h-10 ${erros.email ? 'border-red-500 ring-1 ring-red-500' : ''}`}
                       />
-                      {erros.email && <p className="text-[11px] text-red-600 mt-1">{erros.email}</p>}
+                      {erros.email && (
+                        <p className="text-[11px] text-red-600 mt-1">{erros.email}</p>
+                      )}
                     </div>
                   </div>
 
@@ -805,7 +823,9 @@ export const FormularioAdmissao: React.FC = () => {
 
                     <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                       <div className="sm:col-span-3">
-                        <Label className="text-xs font-semibold text-slate-700">Logradouro / Rua *</Label>
+                        <Label className="text-xs font-semibold text-slate-700">
+                          Logradouro / Rua *
+                        </Label>
                         <Input
                           placeholder="Rua, Avenida, Praça..."
                           value={formData.endereco}
@@ -851,7 +871,9 @@ export const FormularioAdmissao: React.FC = () => {
                         <Input
                           placeholder="Apto, Bloco..."
                           value={formData.complemento}
-                          onChange={(e) => setFormData({ ...formData, complemento: e.target.value })}
+                          onChange={(e) =>
+                            setFormData({ ...formData, complemento: e.target.value })
+                          }
                           className="text-sm mt-1 h-10"
                         />
                       </div>
@@ -947,7 +969,9 @@ export const FormularioAdmissao: React.FC = () => {
                   </div>
 
                   <div>
-                    <Label className="text-xs font-semibold text-slate-700">Cargo Pretendido *</Label>
+                    <Label className="text-xs font-semibold text-slate-700">
+                      Cargo Pretendido *
+                    </Label>
                     <Select
                       value={formData.cargo_id}
                       onValueChange={(val) => {
@@ -959,7 +983,9 @@ export const FormularioAdmissao: React.FC = () => {
                         <SelectValue placeholder="Selecione na lista ou digite abaixo" />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="outro">-- Outro Cargo (digitar manualmente) --</SelectItem>
+                        <SelectItem value="outro">
+                          -- Outro Cargo (digitar manualmente) --
+                        </SelectItem>
                         {cargosDisponiveis.map((c) => (
                           <SelectItem key={c.id} value={c.id}>
                             {c.nome}
@@ -985,7 +1011,9 @@ export const FormularioAdmissao: React.FC = () => {
                           if (formData.cargo_pretendido_nome) {
                             setFormData((prev) => ({
                               ...prev,
-                              cargo_pretendido_nome: capitalizarCargo(prev.cargo_pretendido_nome || ''),
+                              cargo_pretendido_nome: capitalizarCargo(
+                                prev.cargo_pretendido_nome || '',
+                              ),
                             }))
                           }
                         }}
@@ -1017,7 +1045,8 @@ export const FormularioAdmissao: React.FC = () => {
                     </p>
                     <p className="text-[11px] text-amber-800 pt-1">
                       Ao clicar em "Confirmar e Enviar Admissão", seus dados serão salvos como
-                      <strong> Pré-cadastro pendente de aprovação</strong> e o RH do Grupo MeC será notificado para validação e emissão do seu contrato.
+                      <strong> Pré-cadastro pendente de aprovação</strong> e o RH do Grupo MeC será
+                      notificado para validação e emissão do seu contrato.
                     </p>
                   </div>
                 </div>

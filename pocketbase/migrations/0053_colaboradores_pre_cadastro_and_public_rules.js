@@ -17,7 +17,7 @@ migrate(
       // Permitir create anônimo/público ou garantir rule relaxada para permitir envio do formulário público
       // Observação: Na admissão pública o usuário não está logado.
       // createRule precisa permitir criação se situacao for 'Pré-cadastro pendente de aprovação' OU se logado.
-      colabCol.createRule = "" // público pode criar colaboradores (pré-cadastro)
+      colabCol.createRule = '' // público pode criar colaboradores (pré-cadastro)
       app.save(colabCol)
     } catch (e) {
       console.log('Erro ao atualizar valores de situacao em colaboradores:', e)
@@ -44,8 +44,8 @@ migrate(
       }
 
       // Garantir listRule/viewRule permitindo leitura pública para carregar lojas no form de admissão
-      lojasCol.listRule = ""
-      lojasCol.viewRule = ""
+      lojasCol.listRule = ''
+      lojasCol.viewRule = ''
       app.save(lojasCol)
 
       // Preencher tokens padrão
@@ -54,7 +54,10 @@ migrate(
         const lj = todasLojas[i]
         const atual = lj.getString('token_admissao')
         if (!atual) {
-          const codLimpo = lj.getString('codigo').toLowerCase().replace(/[^a-z0-9]/g, '')
+          const codLimpo = lj
+            .getString('codigo')
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, '')
           const tokenPadrao = codLimpo ? `${codLimpo}-${lj.id.substring(0, 4)}` : lj.id
           lj.set('token_admissao', tokenPadrao)
           app.save(lj)
@@ -67,8 +70,8 @@ migrate(
     // 3. Garantir listRule/viewRule pública para cargos (necessário no form público de admissão)
     try {
       const cargosCol = app.findCollectionByNameOrId('cargos')
-      cargosCol.listRule = ""
-      cargosCol.viewRule = ""
+      cargosCol.listRule = ''
+      cargosCol.viewRule = ''
       app.save(cargosCol)
     } catch (e) {
       console.log('Erro ao atualizar access rules de cargos:', e)
@@ -77,7 +80,7 @@ migrate(
     // 4. Garantir createRule pública para notificacoes (para que envio público possa notificar o RH)
     try {
       const notifCol = app.findCollectionByNameOrId('notificacoes')
-      notifCol.createRule = ""
+      notifCol.createRule = ''
       app.save(notifCol)
     } catch (e) {
       console.log('Erro ao atualizar access rules de notificacoes:', e)
