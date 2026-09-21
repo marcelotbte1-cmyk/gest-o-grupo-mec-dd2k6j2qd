@@ -120,7 +120,48 @@ export function normalizarString(val: any): string {
     .trim()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[:]+/g, '')
     .toLowerCase()
+}
+
+/**
+ * Capitaliza nomes próprios: 1ª maiúscula por palavra, conectivos minúsculos (de, da, do, dos, das, e)
+ */
+export function capitalizarNome(texto: string): string {
+  if (!texto) return ''
+  const conectivos = new Set(['de', 'da', 'do', 'dos', 'das', 'e'])
+  // Preserva múltiplos espaços ou pontuação básica
+  const palavras = texto.trim().split(/\s+/)
+  return palavras
+    .map((palavra, idx) => {
+      // Se tiver parênteses ou traço, tratar partes
+      const lower = palavra.toLowerCase()
+      if (idx > 0 && conectivos.has(lower)) {
+        return lower
+      }
+      // Se for abreviação com ponto tipo "S.A." ou números
+      if (/^[0-9]+$/.test(palavra)) return palavra
+      return lower.charAt(0).toUpperCase() + lower.slice(1)
+    })
+    .join(' ')
+}
+
+/**
+ * Capitaliza a parte do nome em strings como "Maria Silva (12) 99999-9999" ou "João de Souza - 11988887777"
+ * sem estragar os números de telefone da mesma célula.
+ */
+export function capitalizarNomeComTelefone(texto: string): string {
+  if (!texto) return ''
+  // Identifica onde começam os telefones / parênteses de ddd ou números longos
+  // Ex: "Maria da silva 12988888888" ou "Maria da silva (12) 98888-8888" ou "Maria da Silva - 12 99999-9999"
+  // Separamos a parte textual inicial da parte de contato/números
+  const match = texto.match(/^([^\d(]+)(.*)$/)
+  if (match) {
+    const parteNome = match[1]
+    const parteResto = match[2]
+    return `${capitalizarNome(parteNome.trim())} ${parteResto.trim()}`.trim()
+  }
+  return capitalizarNome(texto)
 }
 
 /**
@@ -383,8 +424,10 @@ export function parsePlanilhaRH(
     const rawRows = XLSX.utils.sheet_to_json<any>(workbook.Sheets[colabSheetName], { defval: '' })
 
     rawRows.forEach((row, idx) => {
-      // Identificar colunas dinamicamente
+      // Identificar colunas dinamicamente preservando a ordem original
       const chaves = Object.keys(row)
+
+      // Retorna o primeiro valor que combina com os termos (primeira ocorrência/índice na linha)
       const getVal = (termos: string[], excludes?: string[]) => {
         const k = chaves.find((chave) => {
           const n = normalizarString(chave)
@@ -397,18 +440,23 @@ export function parsePlanilhaRH(
       }
 
       // Função específica para pegar todas as chaves que batem
-      const getAllVals = (termos: string[]) => {
+      const getAllVals = (termos: string[], excludes?: string[]) => {
         const matchingKeys = chaves.filter((chave) => {
           const n = normalizarString(chave)
+          if (excludes && excludes.some((ex) => n.includes(normalizarString(ex)))) {
+            return false
+          }
           return termos.some((t) => n.includes(normalizarString(t)))
         })
         return matchingKeys.map((k) => ({ key: k, val: row[k] }))
       }
 
-      const nomeCompleto = String(
+      const rawNomeCompleto = String(
         getVal(['nome completo', 'nome'], ['mae', 'emergencia', 'contato']),
       ).trim()
-      if (!nomeCompleto) return // Linha em branco
+      if (!rawNomeCompleto) return // Linha em branco
+
+      const nomeCompleto = capitalizarNome(rawNomeCompleto)
 
       const cpfRaw = getVal(['cpf'])
       const cpfNorm = normalizarCpfTexto(cpfRaw)
@@ -421,53 +469,90 @@ export function parsePlanilhaRH(
       const pisRaw = String(getVal(['pis', 'pasep'])).trim()
       const pis = pisRaw === '-' ? '' : pisRaw
 
-      // FUNÇÃO / CARGO
+      // (1) FUNÇÃO / CARGO: resolver colunas duplicadas ("FUNÇÃO" x2, uma com ":" no final)
+      // pela primeira ocorrência encontrada
       const cargoNome = String(getVal(['funcao', 'cargo', 'ocupacao'])).trim()
 
-      // LOJA ATUANTE vs LOJA REGISTRO vs LOJA
+      // (1) LOJA ATUANTE vs LOJA REGISTRO:
+      // Se houver múltiplas colunas "LOJA REGISTRO" (ex: "LOJA REGISTRO" e "LOJA REGISTRO:"),
+      // escolher a que contém código curto (ex: "L2", "L02", "L1", "Loja 2") e validar que existe.
+      const todasLojasRegistro = getAllVals(['loja registro', 'registro', 'empresa registro'])
+      let lojaRegistroNome = ''
+      if (todasLojasRegistro.length > 0) {
+        // Tentar encontrar aquela cujo valor é código curto conhecido (ex: regex ^L\d+ ou bate em loja existente)
+        const comCodigoCurto = todasLojasRegistro.find((item) => {
+          const valStr = String(item.val || '').trim()
+          if (!valStr) return false
+          const matchCurto = /^(l\s*0*\d+|loja\s*0*\d+)$/i.test(valStr)
+          if (matchCurto) return true
+          const lj = reconciliarLoja(valStr, lojasExistentes)
+          return !!lj
+        })
+        lojaRegistroNome = String(
+          comCodigoCurto ? comCodigoCurto.val : todasLojasRegistro[0].val,
+        ).trim()
+      }
+
       const lojaAtuanteVal = getVal(['loja atuante', 'atuante', 'loja atual', 'loja atuacao'])
-      const lojaRegistroVal = getVal(['loja registro', 'registro', 'empresa registro'])
       const lojaGenericaVal = getVal(['loja'], ['atuante', 'registro'])
 
       const lojaAtuanteNome = String(lojaAtuanteVal || lojaGenericaVal || '').trim()
-      const lojaRegistroNome = String(lojaRegistroVal || lojaGenericaVal || lojaAtuanteNome).trim()
+      if (!lojaRegistroNome) {
+        lojaRegistroNome = String(lojaGenericaVal || lojaAtuanteNome).trim()
+      }
 
       const dataAdmissao = normalizarDataExcel(getVal(['data de admissao', 'admissao', 'inicio']))
       const dataNasc = normalizarDataExcel(getVal(['data de nascimento', 'nascimento', 'nasc']))
 
-      // CELULAR: limpar caracteres invisíveis (como LTR mark \u202A, \u202C)
+      // (3) CELULAR: telefones sem caracteres invisíveis (LTR/RTL marks, zero-width spaces, no-break spaces)
       const rawCelular = String(getVal(['celular', 'telefone', 'whatsapp', 'fone']))
-      const celular = rawCelular.replace(/[\u200B-\u200D\uFEFF\u202A-\u202E]/g, '').trim()
+      const celular = rawCelular
+        .replace(/[\u200B-\u200F\uFEFF\u202A-\u202E\u00A0\u2060]/g, '')
+        .trim()
 
-      // E-MAIL: procurar por 'e-mail' ou 'email', preferindo o pessoal se houver
-      const emailVals = getAllVals(['email', 'e-mail'])
-      let email = ''
-      if (emailVals.length > 1) {
-        // Se houver "Endereço de e-mail" (carimbo) e "E-MAIL", preferir a coluna "E-MAIL" se preenchida
-        const emailCol = emailVals.find(
-          (ev) => normalizarString(ev.key) === 'email' || normalizarString(ev.key) === 'e-mail',
-        )
-        email = String(emailCol ? emailCol.val : emailVals[0].val).trim()
-      } else if (emailVals.length === 1) {
-        email = String(emailVals[0].val).trim()
+      // (1) E-MAIL: vem especificamente de "E-MAIL PESSOAL" (ou "E-MAIL"/"EMAIL", excluindo cadastro)
+      // NUNCA pegar "EMAIL USADO PARA CADASTRO" nem "ENDEREÇO DE E-MAIL" do carimbo do Google Forms
+      let email = String(
+        getVal(['e-mail pessoal', 'email pessoal'], ['usado para cadastro', 'endereco de e-mail']),
+      ).trim()
+      if (!email) {
+        // Fallback: se não achar com "pessoal", buscar coluna com 'email'/'e-mail' que NÃO contenha "cadastro"
+        email = String(
+          getVal(['e-mail', 'email'], ['usado para cadastro', 'endereco de e-mail']),
+        ).trim()
       }
 
-      // ENDEREÇO
+      // (1) ENDEREÇO: vem estritamente de "ENDEREÇO COM NÚMERO" (ou "ENDEREÇO", "LOGRADOURO", "RUA")
+      // NUNCA "EMAIL USADO PARA CADASTRO" nem "E-MAIL PESSOAL"
       const endereco = String(
-        getVal(['endereco com numero', 'endereco', 'logradouro', 'rua']),
+        getVal(
+          [
+            'endereco com numero',
+            'endereco com n',
+            'endereco residencial',
+            'endereco',
+            'logradouro',
+            'rua',
+          ],
+          ['e-mail', 'email'],
+        ),
       ).trim()
       const complemento = String(getVal(['complemento'])).trim()
-      const bairro = String(getVal(['bairro'])).trim()
+      const bairro = capitalizarNome(String(getVal(['bairro'])).trim())
 
-      // CIDADE com ruído: limpar "Taubaté de" -> "Taubaté", "Taubaté, SP" -> "Taubaté", "Pindamonhangaba- SP" -> "Pindamonhangaba"
+      // (3) CIDADE: sem conectivo final ("Taubaté de" -> "Taubaté"), remover sufixos de estado e capitalizar
       let cidade = String(getVal(['cidade'])).trim()
       cidade = cidade.replace(/[-,/]\s*(sp|sao paulo)\b/gi, '').trim()
-      if (/^taubat[eé]\s+de\b/i.test(cidade)) {
+      // Remove conectivos no fim da string (ex: "Taubaté de", "Pinda de", "Tremembé da")
+      cidade = cidade.replace(/\s+(de|da|do|dos|das)\s*$/i, '').trim()
+      if (/^taubat[eé]$/i.test(cidade)) {
         cidade = 'Taubaté'
-      } else if (/^taubate$/i.test(cidade)) {
-        cidade = 'Taubaté'
-      } else if (/^tremembe$/i.test(cidade)) {
+      } else if (/^trememb[eé]$/i.test(cidade)) {
         cidade = 'Tremembé'
+      } else if (/^pindamonhangaba$/i.test(cidade)) {
+        cidade = 'Pindamonhangaba'
+      } else if (cidade) {
+        cidade = capitalizarNome(cidade)
       }
 
       // CEP: com ou sem máscara
@@ -478,7 +563,7 @@ export function parsePlanilhaRH(
       const estadoCivilRaw = getVal(['estado civil', 'civil'])
       const estadoCivil = normalizarEstadoCivil(estadoCivilRaw)
 
-      // FILHOS: "TEM FILHOS?" e "SE SIM, QUANTOS?"
+      // (3) FILHOS: TEM FILHOS=SIM com quantidade vazia -> qtd_filhos=0 (NÃO 1)
       const temFilhosRaw = getVal(
         ['tem filhos', 'possui filhos', 'filhos'],
         ['quantos', 'qtd', 'numero'],
@@ -486,25 +571,27 @@ export function parsePlanilhaRH(
       const qtdFilhosRaw = getVal(['se sim, quantos', 'quantos', 'qtd', 'numero filhos'])
 
       const normTemFilhos = normalizarString(temFilhosRaw)
-      // "SIM"/"Sim" -> true; "Não"/"Nao"/"0"/vazio -> false
       let possuiFilhos =
         normTemFilhos === 'sim' || normTemFilhos === 's' || normTemFilhos === 'true'
 
-      // Tratar quantidade
       let qtdFilhos = 0
       const sQtd = String(qtdFilhosRaw).trim().replace(/\D/g, '')
       if (sQtd) {
         qtdFilhos = Number(sQtd) || 0
       }
-      if (qtdFilhos > 0) {
-        possuiFilhos = true
-      }
+      // Se TEM FILHOS = SIM mas a quantidade estiver vazia, qtd_filhos deve ser 0 (não 1)
       if (!possuiFilhos) {
         qtdFilhos = 0
       }
 
-      const contatoEmergencia = String(getVal(['emergencia', 'contato'])).trim()
-      const nomeMae = String(getVal(['nome completo da mae', 'mae', 'filiacao'])).trim()
+      // (3) LIMPEZA: Capitalização de nomes e contatos
+      const rawContatoEmergencia = String(getVal(['emergencia', 'contato']))
+        .trim()
+        .replace(/[\u200B-\u200F\uFEFF\u202A-\u202E\u00A0\u2060]/g, '')
+      const contatoEmergencia = capitalizarNomeComTelefone(rawContatoEmergencia)
+
+      const rawNomeMae = String(getVal(['nome completo da mae', 'mae', 'filiacao'])).trim()
+      const nomeMae = capitalizarNome(rawNomeMae)
 
       const situacaoRaw = normalizarString(getVal(['situacao', 'status', 'ativo']))
       const situacao: 'Ativo' | 'Inativo' =
@@ -717,8 +804,17 @@ export function parsePlanilhaRH(
 
       const cpf = normalizarCpfTexto(getVal(['cpf']))
 
-      // Se nome for '0' ou vazio, ou não tiver colaborador nem cpf, ignora
-      if ((!nomeColab || nomeColab === '0') && !cpf) return
+      // (3) LIMPEZA: Ignorar linhas da aba MAPA DE FÉRIAS sem nenhum período preenchido ou com nome inválido (ex.: nome "0", "-", "null")
+      if (
+        !nomeColab ||
+        nomeColab === '0' ||
+        nomeColab === '-' ||
+        normalizarString(nomeColab) === '0'
+      ) {
+        return
+      }
+
+      nomeColab = capitalizarNome(nomeColab)
 
       let iniAquisitivo = normalizarDataExcel(
         getVal(['inicio aquisitivo', 'aquisitivo inicio', 'aquisitivo']),
@@ -739,8 +835,7 @@ export function parsePlanilhaRH(
       const diasReal = Number(getVal(['dias realizados', 'dias gozados'])) || 0
       const abono = Number(getVal(['abono', 'venda', 'pecuniario'])) || 0
 
-      // Se a aba for uma matriz de meses vazia (sem períodos nem planejamento/realização)
-      // Como a aba "MAPA DE FÉRIAS" veio vazia (apenas nomes e "0"), não gerar registros de férias vazios
+      // (3) Se nenhum período de férias estiver preenchido, ignorar a linha completamente
       if (!iniAquisitivo && !iniPlan && !iniReal) {
         return
       }

@@ -99,6 +99,7 @@ import {
   AuxiliarRHItem,
   listTiposDocumentos,
   TipoDocumentoRH,
+  hardDeleteColaborador,
 } from '@/services/rh'
 import { formatarDataBR, getNomeCurtoLoja, paraDataInput } from '@/lib/formatters'
 import { calcularStatusContrato } from '@/lib/contratos'
@@ -116,8 +117,10 @@ import {
 export const ColaboradorDetalhe: React.FC = () => {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const { user, isAdmin, hasAccessRH, canViewSensibleRHData } = useAuth()
   const { toast } = useToast()
-  const { user, hasAccessRH, canViewSensibleRHData } = useAuth()
+  const [modalHardDeleteAberto, setModalHardDeleteAberto] = useState(false)
+  const [excluindoHard, setExcluindoHard] = useState(false)
 
   const [colaborador, setColaborador] = useState<Colaborador | null>(null)
   const [loading, setLoading] = useState(true)
@@ -1046,6 +1049,28 @@ export const ColaboradorDetalhe: React.FC = () => {
     }
   }
 
+  const handleConfirmarHardDelete = async () => {
+    if (!id || !colaborador) return
+    try {
+      setExcluindoHard(true)
+      await hardDeleteColaborador(id)
+      toast({
+        title: 'Colaborador excluído definitivamente',
+        description: `O registro de ${colaborador.nome_completo} foi removido fisicamente do sistema.`,
+      })
+      setModalHardDeleteAberto(false)
+      navigate('/rh/colaboradores')
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao excluir colaborador',
+        description: err?.message || 'Falha ao executar exclusão física.',
+        variant: 'destructive',
+      })
+    } finally {
+      setExcluindoHard(false)
+    }
+  }
+
   const mascararCpf = (cpf?: string) => {
     if (!cpf) return '-'
     if (canViewSensibleRHData && exibirSensivel) return cpf
@@ -1166,6 +1191,19 @@ export const ColaboradorDetalhe: React.FC = () => {
             <Edit3 className="w-3.5 h-3.5 mr-1.5" />
             Editar Cadastro
           </Button>
+
+          {/* REQUISITO (4): Exclusão Definitiva (Hard Delete Real) apenas para Administrador */}
+          {isAdmin && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setModalHardDeleteAberto(true)}
+              className="text-xs h-8 text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700 hover:border-red-300"
+            >
+              <Trash2 className="w-3.5 h-3.5 mr-1 text-red-600" />
+              Excluir Definitivamente
+            </Button>
+          )}
         </div>
       </div>
 
@@ -4515,6 +4553,40 @@ export const ColaboradorDetalhe: React.FC = () => {
               className="bg-red-600 hover:bg-red-700 text-white text-xs"
             >
               Confirmar exclusão
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      {/* REQUISITO (4): Diálogo de Confirmação de Exclusão Definitiva (Hard Delete) */}
+      <AlertDialog open={modalHardDeleteAberto} onOpenChange={setModalHardDeleteAberto}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-red-600 flex items-center gap-2">
+              <Trash2 className="w-5 h-5" />
+              Exclusão Definitiva (Hard Delete)
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-slate-600 space-y-2">
+              <p>
+                Tem certeza que deseja excluir <strong>definitivamente</strong> o cadastro de{' '}
+                <strong className="text-slate-900">{colaborador.nome_completo}</strong>?
+              </p>
+              <p className="bg-red-50 text-red-800 p-2.5 rounded border border-red-200">
+                Esta ação é irreversível. O registro será removido permanentemente do banco de
+                dados, sem cópia ou registro de auditoria, juntamente com todos os seus contratos,
+                folgas, férias e documentos vinculados.
+              </p>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={excluindoHard} className="text-xs">
+              Cancelar
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={excluindoHard}
+              onClick={handleConfirmarHardDelete}
+              className="bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+            >
+              {excluindoHard ? 'Excluindo definitivamente...' : 'Sim, excluir definitivamente'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

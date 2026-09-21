@@ -902,6 +902,195 @@ export async function deleteContrato(id: string, softDelete = true): Promise<boo
   return ok
 }
 
+/**
+ * REQUISITO (4): EXCLUSÃO DEFINITIVA (Hard Delete Real)
+ * O administrador pode excluir registros do RH com hard delete real.
+ * Não cria cópia nem registro de auditoria no banco.
+ * Remove também registros dependentes (contratos, folgas, férias, movimentações, documentos)
+ * para garantir integridade referencial física.
+ */
+export async function hardDeleteColaborador(id: string): Promise<boolean> {
+  try {
+    // 1. Apagar registros dependentes sem auditoria
+    const [contratos, folgas, ferias, movs, docs] = await Promise.all([
+      pb
+        .collection('contratos_trabalho')
+        .getFullList({ filter: `colaborador_id = '${id}'` })
+        .catch(() => []),
+      pb
+        .collection('folgas_movimentos')
+        .getFullList({ filter: `colaborador_id = '${id}'` })
+        .catch(() => []),
+      pb
+        .collection('ferias_periodos')
+        .getFullList({ filter: `colaborador_id = '${id}'` })
+        .catch(() => []),
+      pb
+        .collection('colaborador_movimentacoes')
+        .getFullList({ filter: `colaborador_id = '${id}'` })
+        .catch(() => []),
+      pb
+        .collection('documentos_colaborador')
+        .getFullList({ filter: `colaborador_id = '${id}'` })
+        .catch(() => []),
+    ])
+
+    for (const d of docs) {
+      await pb
+        .collection('documentos_colaborador')
+        .delete(d.id)
+        .catch(() => {})
+    }
+    for (const m of movs) {
+      await pb
+        .collection('colaborador_movimentacoes')
+        .delete(m.id)
+        .catch(() => {})
+    }
+    for (const f of folgas) {
+      await pb
+        .collection('folgas_movimentos')
+        .delete(f.id)
+        .catch(() => {})
+    }
+    for (const fp of ferias) {
+      const eventos = await pb
+        .collection('ferias_eventos')
+        .getFullList({ filter: `periodo_id = '${fp.id}'` })
+        .catch(() => [])
+      for (const ev of eventos) {
+        await pb
+          .collection('ferias_eventos')
+          .delete(ev.id)
+          .catch(() => {})
+      }
+      await pb
+        .collection('ferias_periodos')
+        .delete(fp.id)
+        .catch(() => {})
+    }
+    for (const c of contratos) {
+      await pb
+        .collection('contratos_trabalho')
+        .delete(c.id)
+        .catch(() => {})
+    }
+
+    // 2. Hard delete do registro principal de colaboradores (SEM registrar na coleção de auditoria)
+    await pb.collection('colaboradores').delete(id)
+    return true
+  } catch (err) {
+    console.error('Erro ao executar hard delete de colaborador:', err)
+    throw err
+  }
+}
+
+/**
+ * REQUISITO (2): DEDUPLICAÇÃO DE REGISTROS GÊMEOS NO BANCO
+ * Localiza colaboradores com o mesmo CPF normalizado (apenas dígitos), mantendo apenas o mais recente
+ * (por data de criação `created`) e reatribuindo contratos/folgas/férias para o registro mantido,
+ * apagando o registro duplicado mais antigo sem auditoria.
+ */
+export async function deduplicarColaboradoresBanco(): Promise<{
+  deduplicados: number
+  detalhes: string[]
+}> {
+  try {
+    const todos = await pb.collection('colaboradores').getFullList<Colaborador>({
+      sort: '-created', // mais recentes primeiro
+    })
+
+    const agrupadosPorCpf = new Map<string, Colaborador[]>()
+    for (const colab of todos) {
+      const cpfDigitos = (colab.cpf || '').replace(/\D/g, '')
+      if (cpfDigitos.length === 11) {
+        const list = agrupadosPorCpf.get(cpfDigitos) || []
+        list.push(colab)
+        agrupadosPorCpf.set(cpfDigitos, list)
+      }
+    }
+
+    let deduplicados = 0
+    const detalhes: string[] = []
+
+    for (const [cpf, lista] of agrupadosPorCpf.entries()) {
+      if (lista.length > 1) {
+        // O primeiro é o mais recente devido à ordenação `-created`
+        const [maisRecente, ...duplicadosAntigos] = lista
+
+        for (const antigo of duplicadosAntigos) {
+          // Reatribuir dependências para o mais recente
+          const [contratos, folgas, ferias, movs, docs] = await Promise.all([
+            pb
+              .collection('contratos_trabalho')
+              .getFullList({ filter: `colaborador_id = '${antigo.id}'` })
+              .catch(() => []),
+            pb
+              .collection('folgas_movimentos')
+              .getFullList({ filter: `colaborador_id = '${antigo.id}'` })
+              .catch(() => []),
+            pb
+              .collection('ferias_periodos')
+              .getFullList({ filter: `colaborador_id = '${antigo.id}'` })
+              .catch(() => []),
+            pb
+              .collection('colaborador_movimentacoes')
+              .getFullList({ filter: `colaborador_id = '${antigo.id}'` })
+              .catch(() => []),
+            pb
+              .collection('documentos_colaborador')
+              .getFullList({ filter: `colaborador_id = '${antigo.id}'` })
+              .catch(() => []),
+          ])
+
+          for (const c of contratos) {
+            await pb
+              .collection('contratos_trabalho')
+              .update(c.id, { colaborador_id: maisRecente.id })
+              .catch(() => {})
+          }
+          for (const f of folgas) {
+            await pb
+              .collection('folgas_movimentos')
+              .update(f.id, { colaborador_id: maisRecente.id })
+              .catch(() => {})
+          }
+          for (const fp of ferias) {
+            await pb
+              .collection('ferias_periodos')
+              .update(fp.id, { colaborador_id: maisRecente.id })
+              .catch(() => {})
+          }
+          for (const m of movs) {
+            await pb
+              .collection('colaborador_movimentacoes')
+              .update(m.id, { colaborador_id: maisRecente.id })
+              .catch(() => {})
+          }
+          for (const d of docs) {
+            await pb
+              .collection('documentos_colaborador')
+              .update(d.id, { colaborador_id: maisRecente.id })
+              .catch(() => {})
+          }
+
+          // Excluir o registro gêmeo antigo
+          await pb.collection('colaboradores').delete(antigo.id)
+          deduplicados++
+          detalhes.push(
+            `Colaborador ${antigo.nome_completo} (CPF ${cpf}, id antigo ${antigo.id}) unificado no id ${maisRecente.id}`,
+          )
+        }
+      }
+    }
+
+    return { deduplicados, detalhes }
+  } catch (err) {
+    console.error('Erro na deduplicação de colaboradores:', err)
+    return { deduplicados: 0, detalhes: [] }
+  }
+}
+
 // ==========================================
 // FOLGAS E MOVIMENTAÇÕES (Cálculo de Saldo)
 // ==========================================

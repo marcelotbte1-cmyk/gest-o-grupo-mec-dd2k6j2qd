@@ -55,6 +55,7 @@ import {
   getOrCreateCargo,
   listCargos,
   listColaboradores,
+  deduplicarColaboradoresBanco,
 } from '@/services/rh'
 
 export const ImportacaoRH: React.FC = () => {
@@ -69,7 +70,7 @@ export const ImportacaoRH: React.FC = () => {
   // Resumo pós-importação
   interface ImportSummaryResult {
     colaboradoresCriados: number
-    colaboradoresAtualizados: number
+    colaboradoresPreservados: number
     contratosCriados: number
     folgasCriadas: number
     feriasCriadas: number
@@ -175,13 +176,18 @@ export const ImportacaoRH: React.FC = () => {
 
     const falhas: Array<{ linha: number; identificador: string; motivo: string; aba: string }> = []
     let colaboradoresCriados = 0
-    let colaboradoresAtualizados = 0
+    let colaboradoresPreservados = 0
     let contratosCriados = 0
     let folgasCriadas = 0
     let feriasCriadas = 0
 
     try {
-      // Recarregar os dados mestre mais recentes (incluindo colaboradores já gravados)
+      // (2) DEDUPLICAÇÃO PRÉVIA: antes de importar, deduplicar registros gêmeos já existentes no banco
+      // (mesmo CPF numérico mantendo apenas o mais recente, e transferindo registros filhos)
+      setProgresso('Deduplicando registros gêmeos no banco...')
+      await deduplicarColaboradoresBanco()
+
+      // Recarregar os dados mestre mais recentes (incluindo colaboradores já gravados e deduplicados)
       const [lList, cList, colabList] = await Promise.all([
         pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
         listCargos(),
@@ -210,23 +216,41 @@ export const ImportacaoRH: React.FC = () => {
         }
       }
 
-      // 2. Gravar/Atualizar Colaboradores (Cadastro Mestre)
-      setProgresso('Reconciliando e gravando colaboradores...')
-      const colabMapByCpf = new Map<string, string>() // CPF (dígitos) -> ID
+      // 2. Gravar/Reconciliar Colaboradores (Cadastro Mestre)
+      // REQUISITO (2): Colaborador existente = SEMPRE preservado e ignorado, NUNCA atualizar!
+      // Comparar CPF normalizado (somente dígitos) de ambos os lados e também nome completo normalizado.
+      setProgresso('Reconciliando e gravando colaboradores (preservando existentes)...')
+      const colabMapByCpf = new Map<string, string>() // CPF (somente dígitos) -> ID
       const colabMapByName = new Map<string, string>() // Nome normalizado -> ID
 
-      // Preencher com existentes no banco
       colabList.forEach((ce) => {
-        if (ce.cpf) colabMapByCpf.set(ce.cpf.replace(/\D/g, ''), ce.id)
-        colabMapByName.set(ce.nome_completo.toLowerCase().trim(), ce.id)
+        const cpfDigitos = (ce.cpf || '').replace(/\D/g, '')
+        if (cpfDigitos) colabMapByCpf.set(cpfDigitos, ce.id)
+        const nNorm = ce.nome_completo
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .trim()
+        colabMapByName.set(nNorm, ce.id)
       })
 
       for (const colabRow of parseResult.colaboradores) {
         const cpfLimpo = colabRow.cpf ? colabRow.cpf.replace(/\D/g, '') : ''
-        const nomeTrim = colabRow.nome_completo.toLowerCase().trim()
+        const nomeNorm = colabRow.nome_completo
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .trim()
 
-        let existingId = (cpfLimpo && colabMapByCpf.get(cpfLimpo)) || colabMapByName.get(nomeTrim)
+        let existingId = (cpfLimpo && colabMapByCpf.get(cpfLimpo)) || colabMapByName.get(nomeNorm)
 
+        if (existingId) {
+          // REQUISITO (2): NUNCA atualizar colaborador existente! Preserva 100% dos dados já no sistema.
+          colaboradoresPreservados++
+          continue
+        }
+
+        // Se NÃO existe: CRIAR novo colaborador
         const lojaAtuanteDefinida = colabRow.loja_atuante_id || lList[0]?.id
         const lojaRegistroDefinida =
           colabRow.loja_registro_id || colabRow.loja_atuante_id || lList[0]?.id
@@ -256,7 +280,6 @@ export const ImportacaoRH: React.FC = () => {
           nome_mae: colabRow.nome_mae || undefined,
         }
 
-        // Apenas definir estado_civil se tiver um dos valores válidos
         if (colabRow.estado_civil) {
           payloadColab.estado_civil = colabRow.estado_civil
         } else {
@@ -264,19 +287,12 @@ export const ImportacaoRH: React.FC = () => {
         }
 
         try {
-          if (existingId) {
-            // Reconciliação: ATUALIZAR dados do colaborador existente
-            await updateColaborador(existingId, payloadColab)
-            colaboradoresAtualizados++
-          } else {
-            // CRIAR novo colaborador
-            const rec = await createColaborador(payloadColab)
-            existingId = rec.id
-            colaboradoresCriados++
-          }
+          const rec = await createColaborador(payloadColab)
+          existingId = rec.id
+          colaboradoresCriados++
 
           if (cpfLimpo) colabMapByCpf.set(cpfLimpo, existingId)
-          colabMapByName.set(nomeTrim, existingId)
+          colabMapByName.set(nomeNorm, existingId)
         } catch (errColab: any) {
           console.error(`Erro ao gravar colaborador linha ${colabRow.originalIndex}:`, errColab)
           const msg =
@@ -410,7 +426,7 @@ export const ImportacaoRH: React.FC = () => {
 
       const summary: ImportSummaryResult = {
         colaboradoresCriados,
-        colaboradoresAtualizados,
+        colaboradoresPreservados,
         contratosCriados,
         folgasCriadas,
         feriasCriadas,
@@ -421,12 +437,12 @@ export const ImportacaoRH: React.FC = () => {
       if (falhas.length === 0) {
         toast({
           title: 'Importação concluída com sucesso!',
-          description: `${colaboradoresCriados} novos colaboradores criados e ${colaboradoresAtualizados} atualizados.`,
+          description: `${colaboradoresCriados} colaboradores criados, ${colaboradoresPreservados} existentes preservados.`,
         })
       } else {
         toast({
           title: 'Importação concluída com avisos',
-          description: `${colaboradoresCriados} criados, ${colaboradoresAtualizados} atualizados, com ${falhas.length} falha(s). Veja o resumo.`,
+          description: `${colaboradoresCriados} criados, ${colaboradoresPreservados} preservados, com ${falhas.length} falha(s). Veja o resumo.`,
           variant: 'default',
         })
       }
@@ -510,10 +526,10 @@ export const ImportacaoRH: React.FC = () => {
               </div>
               <div className="p-3 bg-white rounded-lg border border-slate-200">
                 <span className="text-[11px] font-semibold text-slate-500 block">
-                  Colaboradores Atualizados
+                  Colaboradores Preservados
                 </span>
-                <span className="text-lg font-bold text-blue-600 font-mono">
-                  {resultadoFinal.colaboradoresAtualizados}
+                <span className="text-lg font-bold text-slate-700 font-mono">
+                  {resultadoFinal.colaboradoresPreservados}
                 </span>
               </div>
               <div className="p-3 bg-white rounded-lg border border-slate-200">
@@ -782,20 +798,32 @@ export const ImportacaoRH: React.FC = () => {
                       <tbody className="divide-y divide-slate-100">
                         {parseResult.colaboradores.map((colab, idx) => {
                           const cpfDigits = colab.cpf ? colab.cpf.replace(/\D/g, '') : ''
-                          const jaExiste = colaboradoresExistentes.some(
-                            (ce) =>
-                              (cpfDigits && ce.cpf && ce.cpf.replace(/\D/g, '') === cpfDigits) ||
-                              ce.nome_completo.toLowerCase().trim() ===
-                                colab.nome_completo.toLowerCase().trim(),
-                          )
+                          const nomeNorm = colab.nome_completo
+                            .toLowerCase()
+                            .normalize('NFD')
+                            .replace(/[\u0300-\u036f]/g, '')
+                            .trim()
+
+                          const jaExiste = colaboradoresExistentes.some((ce) => {
+                            const ceCpfDigits = (ce.cpf || '').replace(/\D/g, '')
+                            if (cpfDigits && ceCpfDigits && ceCpfDigits === cpfDigits) return true
+                            const ceNomeNorm = (ce.nome_completo || '')
+                              .toLowerCase()
+                              .normalize('NFD')
+                              .replace(/[\u0300-\u036f]/g, '')
+                              .trim()
+                            return ceNomeNorm === nomeNorm
+                          })
 
                           return (
                             <tr
                               key={idx}
                               className={
-                                colab.statusValidacao === 'alerta'
-                                  ? 'bg-amber-50/50 hover:bg-amber-100/40'
-                                  : 'hover:bg-slate-50'
+                                jaExiste
+                                  ? 'bg-slate-50/70 hover:bg-slate-100/60 opacity-90'
+                                  : colab.statusValidacao === 'alerta'
+                                    ? 'bg-amber-50/50 hover:bg-amber-100/40'
+                                    : 'hover:bg-slate-50'
                               }
                             >
                               <td className="p-2.5 font-mono text-slate-400 text-[10px]">
@@ -805,14 +833,14 @@ export const ImportacaoRH: React.FC = () => {
                                 {jaExiste ? (
                                   <Badge
                                     variant="secondary"
-                                    className="bg-blue-50 text-blue-700 border-blue-200 text-[10px] font-medium"
+                                    className="bg-slate-200 text-slate-700 border-slate-300 text-[10px] font-semibold"
                                   >
-                                    Atualizar
+                                    Preservado
                                   </Badge>
                                 ) : (
                                   <Badge
                                     variant="outline"
-                                    className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px] font-medium"
+                                    className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px] font-semibold"
                                   >
                                     Criar Novo
                                   </Badge>
