@@ -124,45 +124,9 @@ export function normalizarString(val: any): string {
     .toLowerCase()
 }
 
-/**
- * Capitaliza nomes próprios: 1ª maiúscula por palavra, conectivos minúsculos (de, da, do, dos, das, e)
- */
-export function capitalizarNome(texto: string): string {
-  if (!texto) return ''
-  const conectivos = new Set(['de', 'da', 'do', 'dos', 'das', 'e'])
-  // Preserva múltiplos espaços ou pontuação básica
-  const palavras = texto.trim().split(/\s+/)
-  return palavras
-    .map((palavra, idx) => {
-      // Se tiver parênteses ou traço, tratar partes
-      const lower = palavra.toLowerCase()
-      if (idx > 0 && conectivos.has(lower)) {
-        return lower
-      }
-      // Se for abreviação com ponto tipo "S.A." ou números
-      if (/^[0-9]+$/.test(palavra)) return palavra
-      return lower.charAt(0).toUpperCase() + lower.slice(1)
-    })
-    .join(' ')
-}
+import { capitalizarNome, capitalizarCargo, capitalizarNomeComTelefone } from '@/lib/capitalizacao'
 
-/**
- * Capitaliza a parte do nome em strings como "Maria Silva (12) 99999-9999" ou "João de Souza - 11988887777"
- * sem estragar os números de telefone da mesma célula.
- */
-export function capitalizarNomeComTelefone(texto: string): string {
-  if (!texto) return ''
-  // Identifica onde começam os telefones / parênteses de ddd ou números longos
-  // Ex: "Maria da silva 12988888888" ou "Maria da silva (12) 98888-8888" ou "Maria da Silva - 12 99999-9999"
-  // Separamos a parte textual inicial da parte de contato/números
-  const match = texto.match(/^([^\d(]+)(.*)$/)
-  if (match) {
-    const parteNome = match[1]
-    const parteResto = match[2]
-    return `${capitalizarNome(parteNome.trim())} ${parteResto.trim()}`.trim()
-  }
-  return capitalizarNome(texto)
-}
+export { capitalizarNome, capitalizarCargo, capitalizarNomeComTelefone }
 
 /**
  * Normaliza datas do formato Excel (numérico ou string DD/MM/AAAA) para YYYY-MM-DD
@@ -471,7 +435,8 @@ export function parsePlanilhaRH(
 
       // (1) FUNÇÃO / CARGO: resolver colunas duplicadas ("FUNÇÃO" x2, uma com ":" no final)
       // pela primeira ocorrência encontrada
-      const cargoNome = String(getVal(['funcao', 'cargo', 'ocupacao'])).trim()
+      const rawCargoNome = String(getVal(['funcao', 'cargo', 'ocupacao'])).trim()
+      const cargoNome = capitalizarCargo(rawCargoNome)
 
       // (1) LOJA ATUANTE vs LOJA REGISTRO:
       // Se houver múltiplas colunas "LOJA REGISTRO" (ex: "LOJA REGISTRO" e "LOJA REGISTRO:"),

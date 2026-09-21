@@ -46,6 +46,7 @@ export interface Loja {
   percentual_gis?: number
   modulo_fornecedor?: boolean
   modulo_telemetria?: boolean
+  token_admissao?: string
   expand?: {
     empresa_id?: Empresa
   }
@@ -386,6 +387,17 @@ export interface Colaborador {
 }
 
 export type SituacaoContrato = 'Ativo' | 'Prorrogado' | 'Efetivado' | 'Rescindido' | 'Inativo'
+
+export interface NotificacaoSistema {
+  id: string
+  titulo: string
+  descricao: string
+  perfil_alvo?: string
+  lida: boolean
+  link?: string
+  created?: string
+  updated?: string
+}
 
 export interface ContratoTrabalho {
   id: string

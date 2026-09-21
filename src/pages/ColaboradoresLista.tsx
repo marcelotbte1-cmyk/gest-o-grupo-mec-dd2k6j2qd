@@ -13,6 +13,14 @@ import {
   Clock,
   AlertTriangle,
   Calendar,
+  Share2,
+  Copy,
+  Check,
+  CheckCircle,
+  XCircle,
+  UserPlus,
+  Building,
+  Store,
 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -46,7 +54,12 @@ import {
   listSituacoesColaborador,
   listAllContratosAtivos,
   derivarStatusColaborador,
+  getLojaTokenAdmissao,
+  setLojaTokenAdmissao,
+  aprovarPreCadastro,
+  rejeitarPreCadastro,
 } from '@/services/rh'
+import { capitalizarNome, capitalizarCargo, formatarCpf, formatarTelefone } from '@/lib/capitalizacao'
 import {
   formatarDataBR,
   toInputDate,
@@ -91,6 +104,54 @@ export const ColaboradoresLista: React.FC = () => {
   // Modal Novo Colaborador (Requisito 10)
   const [modalNovoAberto, setModalNovoAberto] = useState(false)
   const [salvando, setSalvando] = useState(false)
+
+  // Aba Ativa: 'colaboradores' ou 'pendentes'
+  const [abaAtiva, setAbaAtiva] = useState<'colaboradores' | 'pendentes'>('colaboradores')
+
+  // Modal Link de Admissão / WhatsApp
+  const [modalLinkAberto, setModalLinkAberto] = useState(false)
+  const [lojaSelecionadaLink, setLojaSelecionadaLink] = useState<string>('')
+  const [tokenLojaAtual, setTokenLojaAtual] = useState<string>('')
+  const [carregandoToken, setCarregandoToken] = useState(false)
+  const [copiado, setCopiado] = useState(false)
+
+  // Modal de Detalhe / Aprovação do Pré-Cadastro
+  const [preCadastroSelecionado, setPreCadastroSelecionado] = useState<Colaborador | null>(null)
+  const [modalAprovarAberto, setModalAprovarAberto] = useState(false)
+  const [modalRejeitarAberto, setModalRejeitarAberto] = useState(false)
+  const [motivoRejeicao, setMotivoRejeicao] = useState('')
+  const [processandoAcao, setProcessandoAcao] = useState(false)
+
+  // Dados para aprovação de admissão
+  const [dadosAprovacao, setDadosAprovacao] = useState({
+    data_admissao: new Date().toISOString().split('T')[0],
+    loja_atuante_id: '',
+    loja_registro_id: '',
+    cargo_id: '',
+    contrato_experiencia: true,
+    primeira_prorrogacao: '',
+    segunda_prorrogacao: '',
+    observacoes: '',
+  })
+
+  // Checar se há aba na URL
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('aba') === 'pendentes') {
+      setAbaAtiva('pendentes')
+    }
+  }, [])
+
+  // Carregar token quando muda loja no modal de link
+  useEffect(() => {
+    if (lojaSelecionadaLink) {
+      setCarregandoToken(true)
+      getLojaTokenAdmissao(lojaSelecionadaLink)
+        .then((tok) => setTokenLojaAtual(tok))
+        .catch(() => setTokenLojaAtual(lojaSelecionadaLink))
+        .finally(() => setCarregandoToken(false))
+    }
+  }, [lojaSelecionadaLink])
 
   // Form State Novo Colaborador
   const initialFormData: Partial<Colaborador> = {

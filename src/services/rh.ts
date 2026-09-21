@@ -118,9 +118,12 @@ export async function listCargos(apenasAtivos = true): Promise<Cargo[]> {
   })
 }
 
+import { capitalizarCargo } from '@/lib/capitalizacao'
+
 export async function createCargo(nome: string): Promise<Cargo> {
+  const nomeFormatado = capitalizarCargo(nome.trim())
   const res = await pb.collection('cargos').create<Cargo>({
-    nome: nome.trim(),
+    nome: nomeFormatado,
     ativo: true,
   })
   await registrarAuditoriaRH('CRIAR', 'cargos', res.id, { novo: res })
@@ -132,18 +135,24 @@ export async function updateCargo(id: string, data: Partial<Cargo>): Promise<Car
     .collection('cargos')
     .getOne<Cargo>(id)
     .catch(() => null)
-  const res = await pb.collection('cargos').update<Cargo>(id, data)
+  const payload = { ...data }
+  if (payload.nome) {
+    payload.nome = capitalizarCargo(payload.nome.trim())
+  }
+  const res = await pb.collection('cargos').update<Cargo>(id, payload)
   await registrarAuditoriaRH('EDITAR', 'cargos', id, { anterior: ant, novo: res })
   return res
 }
 
 export async function getOrCreateCargo(nome: string): Promise<Cargo> {
-  const trimmed = nome.trim()
+  const nomeFormatado = capitalizarCargo(nome.trim())
   try {
-    const existing = await pb.collection('cargos').getFirstListItem<Cargo>(`nome ~ "${trimmed}"`)
+    const existing = await pb
+      .collection('cargos')
+      .getFirstListItem<Cargo>(`nome = "${nomeFormatado}" || nome ~ "${nomeFormatado}"`)
     return existing
   } catch (_) {
-    return createCargo(trimmed)
+    return createCargo(nomeFormatado)
   }
 }
 
@@ -1875,4 +1884,337 @@ export function preencherPlaceholdersModelo(
     resultado = resultado.split(tag).join(valor)
   }
   return resultado
+}
+
+// ==========================================
+// PRÉ-CADASTRO E ADMISSÃO PÚBLICA
+// ==========================================
+
+export interface PreCadastroPayload {
+  nome_completo: string
+  cpf: string
+  rg?: string
+  ctps_numero?: string
+  ctps_serie?: string
+  pis?: string
+  data_nascimento?: string
+  nacionalidade?: string
+  estado_civil?: string
+  nome_mae?: string
+  possui_filhos?: boolean
+  qtd_filhos?: number
+  celular?: string
+  email?: string
+  contato_emergencia?: string
+  endereco?: string
+  endereco_numero?: string
+  complemento?: string
+  bairro?: string
+  cidade?: string
+  cep?: string
+  cargo_id?: string
+  cargo_pretendido_nome?: string
+  loja_id: string
+}
+
+/**
+ * Cria ou busca token de admissão configurado para a loja.
+ * Fallback para o id da loja se token_admissao não existir no schema ou estiver vazio.
+ */
+export async function getLojaTokenAdmissao(lojaId: string): Promise<string> {
+  try {
+    const loja = await pb.collection('lojas').getOne<Loja>(lojaId)
+    if (loja.token_admissao && loja.token_admissao.trim()) {
+      return loja.token_admissao.trim()
+    }
+    // Se não tiver token_admissao, checa configuracoes_loja
+    try {
+      const config = await pb.collection('configuracoes_loja').getFirstListItem<{ valor: string }>(
+        `loja_id = '${lojaId}' && chave = 'token_admissao'`,
+      )
+      if (config.valor?.trim()) return config.valor.trim()
+    } catch { /* intentionally ignored */ }
+
+    const codLimpo = (loja.codigo || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+    const token = codLimpo ? `${codLimpo}-${loja.id.substring(0, 4)}` : loja.id
+    return token
+  } catch (e) {
+    return lojaId
+  }
+}
+
+/**
+ * Busca a loja pelo token de admissão público.
+ */
+export async function getLojaPorTokenAdmissao(token: string): Promise<Loja | null> {
+  const tokenLimpo = token.trim()
+  if (!tokenLimpo) return null
+
+  // 1. Tentar por token_admissao no schema lojas se existir
+  try {
+    const loja = await pb.collection('lojas').getFirstListItem<Loja>(`token_admissao = '${tokenLimpo}'`)
+    if (loja) return loja
+  } catch { /* intentionally ignored */ }
+
+  // 2. Tentar por id direto
+  try {
+    const loja = await pb.collection('lojas').getOne<Loja>(tokenLimpo)
+    if (loja) return loja
+  } catch { /* intentionally ignored */ }
+
+  // 3. Tentar por configuracoes_loja
+  try {
+    const config = await pb.collection('configuracoes_loja').getFirstListItem<{ loja_id: string }>(
+      `chave = 'token_admissao' && valor = '${tokenLimpo}'`,
+    )
+    if (config?.loja_id) {
+      return await pb.collection('lojas').getOne<Loja>(config.loja_id)
+    }
+  } catch { /* intentionally ignored */ }
+
+  // 4. Fallback: comparar pelo código normalizado
+  try {
+    const todas = await pb.collection('lojas').getFullList<Loja>()
+    const encontrada = todas.find((l) => {
+      const codLimpo = (l.codigo || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+      const tokenGerado = codLimpo ? `${codLimpo}-${l.id.substring(0, 4)}` : l.id
+      return tokenGerado.toLowerCase() === tokenLimpo.toLowerCase() || l.id === tokenLimpo
+    })
+    return encontrada || null
+  } catch (_) {
+    return null
+  }
+}
+
+/**
+ * Salva ou atualiza o token de admissão de uma loja (no configuracoes_loja e se possível em lojas).
+ */
+export async function setLojaTokenAdmissao(lojaId: string, novoToken: string): Promise<string> {
+  const token = novoToken.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '')
+  if (!token) throw new Error('Token inválido. Use apenas letras, números e traços.')
+
+  // Atualizar configuracoes_loja
+  try {
+    const config = await pb.collection('configuracoes_loja').getFirstListItem<{ id: string }>(
+      `loja_id = '${lojaId}' && chave = 'token_admissao'`,
+    )
+    await pb.collection('configuracoes_loja').update(config.id, { valor: token })
+  } catch (_) {
+    await pb.collection('configuracoes_loja').create({
+      loja_id: lojaId,
+      chave: 'token_admissao',
+      valor: token,
+      descricao: 'Token único da loja para link de pré-cadastro/admissão',
+    })
+  }
+
+  // Tentar atualizar lojas.token_admissao se o campo existir
+  try {
+    await pb.collection('lojas').update(lojaId, { token_admissao: token })
+  } catch { /* intentionally ignored */ }
+
+  return token
+}
+
+/**
+ * Envia o formulário de admissão (PÚBLICO).
+ * 1. Compara CPF normalizado (só dígitos) contra a base existente. Se existir, lança erro avisando duplicidade.
+ * 2. Limpa telefone e CEP.
+ * 3. Cria o colaborador com situação 'Pré-cadastro pendente de aprovação'.
+ * 4. Dispara notificação no sistema para o perfil de RH.
+ */
+export async function submeterPreCadastro(payload: PreCadastroPayload): Promise<Colaborador> {
+  const { limparCpf, formatarCpf, limparTelefone, limparCep, capitalizarNome, capitalizarCargo } =
+    await import('@/lib/capitalizacao')
+
+  const cpfDigitos = limparCpf(payload.cpf)
+  if (!cpfDigitos || cpfDigitos.length !== 11) {
+    throw new Error('CPF inválido. Informe um CPF válido com 11 dígitos.')
+  }
+
+  // 1. Checagem preventiva de CPF duplicado na base inteira
+  const todosColabs = await pb.collection('colaboradores').getFullList<Colaborador>({
+    fields: 'id,nome_completo,cpf,situacao',
+  })
+  const colabExistente = todosColabs.find((c) => limparCpf(c.cpf) === cpfDigitos)
+
+  if (colabExistente) {
+    throw new Error(
+      `O CPF informado já está cadastrado no sistema (${colabExistente.nome_completo} — Situação: ${colabExistente.situacao}). Por favor, entre em contato com o setor de RH.`,
+    )
+  }
+
+  // 2. Resolver cargo
+  let cargoIdFinal = payload.cargo_id
+  if (!cargoIdFinal && payload.cargo_pretendido_nome?.trim()) {
+    const cargoNomeCapitalizado = capitalizarCargo(payload.cargo_pretendido_nome.trim())
+    const cargoObj = await getOrCreateCargo(cargoNomeCapitalizado)
+    cargoIdFinal = cargoObj.id
+  }
+
+  // 3. Montar dados limpos e capitalizados
+  const nomeCompletoFormatado = capitalizarNome(payload.nome_completo.trim())
+  const nomeMaeFormatado = payload.nome_mae ? capitalizarNome(payload.nome_mae.trim()) : ''
+  const enderecoFormatado = payload.endereco ? capitalizarNome(payload.endereco.trim()) : ''
+  const bairroFormatado = payload.bairro ? capitalizarNome(payload.bairro.trim()) : ''
+  const cidadeFormatada = payload.cidade ? capitalizarNome(payload.cidade.trim()) : ''
+
+  const novoColaboradorData: Record<string, any> = {
+    nome_completo: nomeCompletoFormatado,
+    situacao: 'Pré-cadastro pendente de aprovação',
+    cargo_id: cargoIdFinal || null,
+    loja_atuante_id: payload.loja_id,
+    loja_registro_id: payload.loja_id,
+    data_admissao: null,
+    data_nascimento: payload.data_nascimento ? payload.data_nascimento.substring(0, 10) : null,
+    cpf: formatarCpf(cpfDigitos),
+    rg: payload.rg?.trim() || '',
+    ctps_numero: payload.ctps_numero?.trim() || '',
+    ctps_serie: payload.ctps_serie?.trim() || '',
+    pis: payload.pis?.trim() || '',
+    nacionalidade: payload.nacionalidade?.trim() || 'Brasileira',
+    estado_civil: payload.estado_civil?.trim() || 'Solteiro(a)',
+    nome_mae: nomeMaeFormatado,
+    possui_filhos: Boolean(payload.possui_filhos),
+    qtd_filhos: Number(payload.qtd_filhos) || 0,
+    celular: limparTelefone(payload.celular),
+    email: payload.email?.trim().toLowerCase() || '',
+    contato_emergencia: payload.contato_emergencia?.trim() || '',
+    endereco: enderecoFormatado,
+    endereco_numero: payload.endereco_numero?.trim() || '',
+    complemento: payload.complemento?.trim() || '',
+    bairro: bairroFormatado,
+    cidade: cidadeFormatada,
+    cep: limparCep(payload.cep),
+  }
+
+  const criado = await pb.collection('colaboradores').create<Colaborador>(novoColaboradorData)
+
+  // 4. Criar notificação para o RH
+  try {
+    await pb.collection('notificacoes').create({
+      titulo: 'Novo Pré-cadastro de Colaborador',
+      descricao: `${nomeCompletoFormatado} completou o formulário de admissão para a loja.`,
+      perfil_alvo: 'RH',
+      lida: false,
+      link: '/rh/colaboradores?aba=pendentes',
+    })
+  } catch (errNotif) {
+    console.warn('Aviso: Não foi possível registrar a notificação automática:', errNotif)
+  }
+
+  return criado
+}
+
+/**
+ * Aprova um pré-cadastro de colaborador:
+ * Muda a situação para 'Ativo', define data de admissão e cria contrato inicial.
+ */
+export async function aprovarPreCadastro(
+  colaboradorId: string,
+  dadosAprovacao: {
+    data_admissao: string
+    loja_atuante_id?: string
+    loja_registro_id?: string
+    cargo_id?: string
+    contrato_experiencia?: boolean
+    primeira_prorrogacao?: string
+    segunda_prorrogacao?: string
+    observacoes?: string
+  },
+): Promise<Colaborador> {
+  const colab = await pb.collection('colaboradores').getOne<Colaborador>(colaboradorId)
+  if (!colab) throw new Error('Colaborador não encontrado.')
+
+  const updates: Partial<Colaborador> = {
+    situacao: 'Ativo',
+    data_admissao: dadosAprovacao.data_admissao,
+  }
+  if (dadosAprovacao.loja_atuante_id) updates.loja_atuante_id = dadosAprovacao.loja_atuante_id
+  if (dadosAprovacao.loja_registro_id) updates.loja_registro_id = dadosAprovacao.loja_registro_id
+  if (dadosAprovacao.cargo_id) updates.cargo_id = dadosAprovacao.cargo_id
+
+  const atualizado = await updateColaborador(colaboradorId, updates)
+
+  // Criar contrato inicial de admissão
+  await createContrato({
+    colaborador_id: colaboradorId,
+    data_inicio: dadosAprovacao.data_admissao,
+    contrato_experiencia: dadosAprovacao.contrato_experiencia ?? true,
+    primeira_prorrogacao: dadosAprovacao.primeira_prorrogacao || undefined,
+    segunda_prorrogacao: dadosAprovacao.segunda_prorrogacao || undefined,
+    situacao: 'Ativo',
+    observacoes: dadosAprovacao.observacoes || 'Contrato inicial aprovado via pré-cadastro',
+  })
+
+  // Registrar movimentação funcional de admissão
+  await createColaboradorMovimentacao(
+    {
+      colaborador_id: colaboradorId,
+      tipo: 'Admissão',
+      data_vigencia: dadosAprovacao.data_admissao,
+      motivo: 'Admissão aprovada pelo RH após pré-cadastro',
+      observacoes: 'Colaborador efetivado no sistema a partir do pré-cadastro.',
+      responsavel_id: pb.authStore.record?.id,
+      cargo_novo_id: atualizado.cargo_id,
+      loja_atuante_nova_id: atualizado.loja_atuante_id,
+      loja_registro_nova_id: atualizado.loja_registro_id,
+    },
+    false,
+  )
+
+  await registrarAuditoriaRH('APROVAR_PRE_CADASTRO', 'colaboradores', colaboradorId, {
+    novo: atualizado,
+  })
+
+  return atualizado
+}
+
+/**
+ * Rejeita um pré-cadastro de colaborador:
+ * Muda a situação para 'Inativo' (ou remove o registro) registrando o motivo da rejeição.
+ */
+export async function rejeitarPreCadastro(
+  colaboradorId: string,
+  motivo: string,
+): Promise<void> {
+  if (!motivo?.trim()) {
+    throw new Error('Informe o motivo da rejeição do pré-cadastro.')
+  }
+
+  const ant = await pb.collection('colaboradores').getOne<Colaborador>(colaboradorId).catch(() => null)
+  await updateColaborador(colaboradorId, {
+    situacao: 'Inativo',
+  })
+
+  await registrarAuditoriaRH('REJEITAR_PRE_CADASTRO', 'colaboradores', colaboradorId, {
+    anterior: ant,
+    motivo: motivo.trim(),
+  })
+}
+
+// ==========================================
+// NOTIFICAÇÕES DO SISTEMA
+// ==========================================
+
+export async function listNotificacoesSistema(apenasNaoLidas = false): Promise<any[]> {
+  const parts: string[] = []
+  if (apenasNaoLidas) {
+    parts.push('lida = false')
+  }
+  return pb.collection('notificacoes').getFullList({
+    sort: '-created',
+    filter: parts.length > 0 ? parts.join(' && ') : undefined,
+  })
+}
+
+export async function marcarNotificacaoComoLida(id: string): Promise<void> {
+  await pb.collection('notificacoes').update(id, { lida: true })
+}
+
+export async function marcarTodasNotificacoesComoLidas(): Promise<void> {
+  const naoLidas = await pb.collection('notificacoes').getFullList({ filter: 'lida = false' })
+  for (const n of naoLidas) {
+    await pb.collection('notificacoes').update(n.id, { lida: true }).catch(() => null)
+  }
 }

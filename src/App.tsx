@@ -34,6 +34,7 @@ import { ImportacaoRH } from '@/pages/ImportacaoRH'
 import AdminRH from '@/pages/AdminRH'
 import { ModelosDocumentosRH } from '@/pages/ModelosDocumentosRH'
 import { RelatorioGestaoColaboradores } from '@/pages/RelatorioGestaoColaboradores'
+import { FormularioAdmissao } from '@/pages/FormularioAdmissao'
 import NotFound from '@/pages/NotFound'
 
 import type { SubmoduloPermissao, AcoesPermissao } from '@/lib/permissoes'
@@ -81,8 +82,10 @@ export function App() {
     <AuthProvider>
       <BrowserRouter>
         <Routes>
-          {/* Rota Pública */}
+          {/* Rotas Públicas (Sem login / Sem ProtectedRoute) */}
           <Route path="/login" element={<Login />} />
+          <Route path="/admissao" element={<FormularioAdmissao />} />
+          <Route path="/admissao/:token" element={<FormularioAdmissao />} />
 
           {/* Rotas Autenticadas */}
           <Route

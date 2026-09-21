@@ -1,0 +1,240 @@
+// Endpoint público para consulta e submissão de Pré-Cadastro / Admissão pelo candidato
+// Rota GET /backend/v1/admissao/info: retorna lojas e cargos para preenchimento dos selects, e dados da loja do token
+// Rota POST /backend/v1/admissao/submeter: validação de CPF único, capitalização, criação de colaborador com situação 'Pré-cadastro pendente de aprovação' e notificação para o RH
+
+routerAdd('GET', '/backend/v1/admissao/info', (e) => {
+  const token = e.requestInfo().query.token || ''
+
+  let lojaSelecionada = null
+  if (token) {
+    try {
+      const lojasEncontradas = $app.findRecordsByFilter(
+        'lojas',
+        `token_admissao = '${token}' || id = '${token}'`,
+        '',
+        1,
+        0,
+      )
+      if (lojasEncontradas.length > 0) {
+        const l = lojasEncontradas[0]
+        lojaSelecionada = {
+          id: l.id,
+          codigo: l.getString('codigo'),
+          nome: l.getString('nome'),
+          segmento: l.getString('segmento'),
+          cidade: l.getString('cidade'),
+        }
+      }
+    } catch (_) {}
+  }
+
+  // Lista pública de lojas (apenas campos necessários)
+  let lojas = []
+  try {
+    const records = $app.findRecordsByFilter('lojas', '1 = 1', 'codigo', 100, 0)
+    for (let i = 0; i < records.length; i++) {
+      const r = records[i]
+      lojas.push({
+        id: r.id,
+        codigo: r.getString('codigo'),
+        nome: r.getString('nome'),
+        cidade: r.getString('cidade'),
+      })
+    }
+  } catch (_) {}
+
+  // Lista pública de cargos ativos
+  let cargos = []
+  try {
+    const cRecords = $app.findRecordsByFilter('cargos', 'ativo = true', 'nome', 100, 0)
+    for (let i = 0; i < cRecords.length; i++) {
+      const cr = cRecords[i]
+      cargos.push({
+        id: cr.id,
+        nome: cr.getString('nome'),
+      })
+    }
+  } catch (_) {}
+
+  return e.json(200, {
+    lojaSelecionada: lojaSelecionada,
+    lojas: lojas,
+    cargos: cargos,
+  })
+})
+
+routerAdd('POST', '/backend/v1/admissao/submeter', (e) => {
+  const data = e.requestInfo().body || {}
+
+  // Validações essenciais
+  const nomeCompletoRaw = (data.nome_completo || '').toString().trim()
+  const cpfRaw = (data.cpf || '').toString().trim()
+  const lojaId = (data.loja_id || data.loja_atuante_id || '').toString().trim()
+  const cargoId = (data.cargo_id || '').toString().trim()
+
+  if (!nomeCompletoRaw) {
+    return e.json(400, { error: 'Nome completo é obrigatório.' })
+  }
+  if (!cpfRaw) {
+    return e.json(400, { error: 'CPF é obrigatório.' })
+  }
+
+  // Normalização do CPF: apenas dígitos
+  const cpfDigits = cpfRaw.replace(/\D/g, '')
+  if (cpfDigits.length !== 11) {
+    return e.json(400, { error: 'CPF inválido. Deve conter 11 dígitos numéricos.' })
+  }
+
+  // Validação algorítmica de CPF (dígitos verificadores)
+  if (/^(\d)\1{10}$/.test(cpfDigits)) {
+    return e.json(400, { error: 'CPF inválido.' })
+  }
+  let soma = 0
+  for (let i = 0; i < 9; i++) {
+    soma += parseInt(cpfDigits.charAt(i), 10) * (10 - i)
+  }
+  let resto = (soma * 10) % 11
+  if (resto === 10 || resto === 11) resto = 0
+  if (resto !== parseInt(cpfDigits.charAt(9), 10)) {
+    return e.json(400, { error: 'CPF informado é inválido.' })
+  }
+
+  soma = 0
+  for (let i = 0; i < 10; i++) {
+    soma += parseInt(cpfDigits.charAt(i), 10) * (11 - i)
+  }
+  resto = (soma * 10) % 11
+  if (resto === 10 || resto === 11) resto = 0
+  if (resto !== parseInt(cpfDigits.charAt(10), 10)) {
+    return e.json(400, { error: 'CPF informado é inválido.' })
+  }
+
+  // Requisito 4: Reconciliação por CPF normalizado (somente dígitos) — banco pode ter CPF formatado ou sem formato
+  // Buscar colaboradores existentes e checar se já existe algum com esse CPF
+  try {
+    const todosColabs = $app.findRecordsByFilter('colaboradores', '1 = 1', '', 500, 0)
+    for (let i = 0; i < todosColabs.length; i++) {
+      const c = todosColabs[i]
+      const cDigits = (c.getString('cpf') || '').replace(/\D/g, '')
+      if (cDigits === cpfDigits) {
+        return e.json(409, {
+          error: 'Este CPF já está cadastrado no sistema. Não é possível enviar novo pré-cadastro.',
+          jaExiste: true,
+          colaboradorNome: c.getString('nome_completo'),
+        })
+      }
+    }
+  } catch (err) {
+    // Continua se falhar o loop geral
+  }
+
+  // Capitalização de nomes e termos
+  // Conectivos: de, da, do, dos, das, e
+  const capitalizar = (str) => {
+    if (!str) return ''
+    const conectivos = { de: true, da: true, do: true, dos: true, das: true, e: true }
+    const palavras = str.toString().trim().split(/\s+/)
+    return palavras
+      .map((p, idx) => {
+        const lower = p.toLowerCase()
+        if (idx > 0 && conectivos[lower]) return lower
+        if (/^[0-9]+$/.test(p)) return p
+        return lower.charAt(0).toUpperCase() + lower.slice(1)
+      })
+      .join(' ')
+  }
+
+  const nomeFormatado = capitalizar(nomeCompletoRaw)
+  const nomeMaeFormatado = capitalizar(data.nome_mae || '')
+  const cidadeFormatada = capitalizar(data.cidade || '')
+  const bairroFormatado = capitalizar(data.bairro || '')
+  const contatoEmergenciaFormatado = capitalizar(data.contato_emergencia || '')
+
+  // Limpeza de telefone e CEP (apenas números / limpo)
+  const celularLimpo = (data.celular || '').toString().replace(/\D/g, '')
+  const cepLimpo = (data.cep || '').toString().replace(/\D/g, '')
+  const cpfFormatadoBanco = `${cpfDigits.slice(0, 3)}.${cpfDigits.slice(3, 6)}.${cpfDigits.slice(6, 9)}-${cpfDigits.slice(9, 11)}`
+
+  // Estado civil: valores aceitos
+  const estadosCivisValidos = [
+    'Solteiro(a)',
+    'Casado(a)',
+    'Divorciado(a)',
+    'Viúvo(a)',
+    'União Estável',
+    'Outro',
+  ]
+  let estadoCivilFinal = (data.estado_civil || '').toString().trim()
+  if (estadoCivilFinal && !estadosCivisValidos.includes(estadoCivilFinal)) {
+    // Normalizar aproximação
+    const ecLower = estadoCivilFinal.toLowerCase()
+    if (ecLower.indexOf('solteir') >= 0) estadoCivilFinal = 'Solteiro(a)'
+    else if (ecLower.indexOf('casad') >= 0) estadoCivilFinal = 'Casado(a)'
+    else if (ecLower.indexOf('divorc') >= 0) estadoCivilFinal = 'Divorciado(a)'
+    else if (ecLower.indexOf('viuv') >= 0 || ecLower.indexOf('viúv') >= 0)
+      estadoCivilFinal = 'Viúvo(a)'
+    else if (ecLower.indexOf('uniao') >= 0 || ecLower.indexOf('estavel') >= 0)
+      estadoCivilFinal = 'União Estável'
+    else estadoCivilFinal = 'Outro'
+  }
+
+  // Criar registro na coleção 'colaboradores' com situação 'Pré-cadastro pendente de aprovação'
+  const colabCol = $app.findCollectionByNameOrId('colaboradores')
+  const record = new Record(colabCol)
+
+  record.set('nome_completo', nomeFormatado)
+  record.set('situacao', 'Pré-cadastro pendente de aprovação')
+  record.set('cpf', cpfFormatadoBanco)
+  if (data.rg) record.set('rg', data.rg.toString().trim())
+  if (data.ctps_numero) record.set('ctps_numero', data.ctps_numero.toString().trim())
+  if (data.ctps_serie) record.set('ctps_serie', data.ctps_serie.toString().trim())
+  if (data.ctps) record.set('ctps', data.ctps.toString().trim())
+  if (data.pis) record.set('pis', data.pis.toString().trim())
+  if (data.data_nascimento) record.set('data_nascimento', data.data_nascimento.toString().trim())
+  if (data.nacionalidade) record.set('nacionalidade', capitalizar(data.nacionalidade))
+  if (estadoCivilFinal) record.set('estado_civil', estadoCivilFinal)
+  if (nomeMaeFormatado) record.set('nome_mae', nomeMaeFormatado)
+  record.set('possui_filhos', Boolean(data.possui_filhos))
+  record.set('qtd_filhos', Number(data.qtd_filhos) || 0)
+  if (celularLimpo) record.set('celular', celularLimpo)
+  if (data.email) record.set('email', data.email.toString().trim().toLowerCase())
+  if (contatoEmergenciaFormatado) record.set('contato_emergencia', contatoEmergenciaFormatado)
+  if (data.endereco) record.set('endereco', capitalizar(data.endereco.toString().trim()))
+  if (data.endereco_numero) record.set('endereco_numero', data.endereco_numero.toString().trim())
+  if (data.complemento) record.set('complemento', data.complemento.toString().trim())
+  if (bairroFormatado) record.set('bairro', bairroFormatado)
+  if (cepLimpo) record.set('cep', cepLimpo)
+  if (cidadeFormatada) record.set('cidade', cidadeFormatada)
+  if (cargoId) record.set('cargo_id', cargoId)
+  if (lojaId) {
+    record.set('loja_atuante_id', lojaId)
+    record.set('loja_registro_id', lojaId)
+  }
+
+  $app.save(record)
+
+  // Requisito 6: Criar notificação no sistema para o RH
+  try {
+    const notifCol = $app.findCollectionByNameOrId('notificacoes')
+    const notif = new Record(notifCol)
+    notif.set('titulo', 'Novo Pré-Cadastro de Admissão')
+    notif.set(
+      'descricao',
+      `O candidato ${nomeFormatado} concluiu o formulário de admissão pelo link público. Aguarda conferência e aprovação do RH.`,
+    )
+    notif.set('perfil_alvo', 'Administrador,RH,Gerente')
+    notif.set('lida', false)
+    notif.set('link', '/rh/colaboradores')
+    $app.save(notif)
+  } catch (errNotif) {
+    console.log('Erro ao salvar notificacao de pre-cadastro:', errNotif)
+  }
+
+  return e.json(201, {
+    success: true,
+    message: 'Pré-cadastro realizado com sucesso!',
+    id: record.id,
+    nome: nomeFormatado,
+    situacao: 'Pré-cadastro pendente de aprovação',
+  })
+})
