@@ -54,6 +54,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     canAccessAllStores,
     canConfigure,
     hasAccessRH,
+    isAdmin,
+    can,
   } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
@@ -62,16 +64,36 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const isActive = (path: string) => location.pathname === path
 
   const navOperacao = [
-    { label: 'Início', path: '/', icon: Store },
-    { label: 'Fechamento Diário', path: '/fechamento/novo', icon: Receipt },
-    { label: 'Histórico Fechamentos', path: '/fechamentos', icon: Receipt },
-    { label: 'Caixinha', path: '/caixinha', icon: Wallet },
-    { label: 'Envelopes / Depósitos', path: '/envelopes', icon: Mail },
+    { label: 'Início', path: '/', icon: Store, visible: true },
+    {
+      label: 'Fechamento Diário',
+      path: '/fechamento/novo',
+      icon: Receipt,
+      visible: can('fechamentos', 'criar') || can('fechamentos', 'visualizar'),
+    },
+    {
+      label: 'Histórico Fechamentos',
+      path: '/fechamentos',
+      icon: Receipt,
+      visible: can('fechamentos', 'visualizar'),
+    },
+    {
+      label: 'Caixinha',
+      path: '/caixinha',
+      icon: Wallet,
+      visible: can('fechamentos', 'visualizar') || isAdmin,
+    },
+    {
+      label: 'Envelopes / Depósitos',
+      path: '/envelopes',
+      icon: Mail,
+      visible: can('fechamentos', 'visualizar') || isAdmin,
+    },
     ...(lojaAtiva?.modulo_fornecedor
-      ? [{ label: 'Fornecedor', path: '/fornecedor', icon: Truck }]
+      ? [{ label: 'Fornecedor', path: '/fornecedor', icon: Truck, visible: true }]
       : []),
-    { label: 'Ocorrências', path: '/ocorrencias', icon: AlertTriangle },
-  ]
+    { label: 'Ocorrências', path: '/ocorrencias', icon: AlertTriangle, visible: true },
+  ].filter((item) => item.visible !== false)
 
   const navGestao = [
     { label: 'Metas', path: '/metas', icon: Target },
@@ -82,15 +104,55 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
   const navRH = hasAccessRH
     ? [
-        { label: 'Colaboradores', path: '/rh/colaboradores', icon: UserCheck },
-        { label: 'Modelos e Documentos', path: '/rh/modelos-documentos', icon: FileText },
-        { label: 'Relatório de Gestão', path: '/rh/relatorios', icon: BarChart3 },
-        { label: 'Controle de Folgas', path: '/rh/folgas', icon: CalendarCheck },
-        { label: 'Férias (Períodos)', path: '/rh/ferias', icon: Palmtree },
-        { label: 'Mapa de Férias', path: '/rh/mapa-ferias', icon: CalendarDays },
-        { label: 'Importação de Planilha RH', path: '/rh/importacao', icon: FileSpreadsheet },
-        { label: 'Administração RH', path: '/rh/administracao', icon: Sliders },
-      ]
+        {
+          label: 'Colaboradores',
+          path: '/rh/colaboradores',
+          icon: UserCheck,
+          visible: can('colaboradores', 'visualizar') || can('contratos', 'visualizar'),
+        },
+        {
+          label: 'Modelos e Documentos',
+          path: '/rh/modelos-documentos',
+          icon: FileText,
+          visible: can('documentos', 'visualizar'),
+        },
+        {
+          label: 'Relatório de Gestão',
+          path: '/rh/relatorios',
+          icon: BarChart3,
+          visible: can('colaboradores', 'visualizar') || can('contratos', 'visualizar'),
+        },
+        {
+          label: 'Controle de Folgas',
+          path: '/rh/folgas',
+          icon: CalendarCheck,
+          visible: can('folgas', 'visualizar'),
+        },
+        {
+          label: 'Férias (Períodos)',
+          path: '/rh/ferias',
+          icon: Palmtree,
+          visible: can('ferias', 'visualizar'),
+        },
+        {
+          label: 'Mapa de Férias',
+          path: '/rh/mapa-ferias',
+          icon: CalendarDays,
+          visible: can('ferias', 'visualizar'),
+        },
+        {
+          label: 'Importação de Planilha RH',
+          path: '/rh/importacao',
+          icon: FileSpreadsheet,
+          visible: can('colaboradores', 'criar') || isAdmin,
+        },
+        {
+          label: 'Administração RH',
+          path: '/rh/administracao',
+          icon: Sliders,
+          visible: isAdmin || canConfigure,
+        },
+      ].filter((item) => item.visible !== false)
     : []
 
   const navDashboards = [
@@ -103,13 +165,29 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       : []),
   ]
 
-  const navAdmin = canConfigure
-    ? [
-        { label: 'Cadastros e Regras', path: '/admin/cadastros', icon: Settings },
-        { label: 'Usuários e Perfis', path: '/admin/usuarios', icon: Users },
-        { label: 'Trilha de Auditoria', path: '/admin/auditoria', icon: ShieldCheck },
-      ]
-    : []
+  const navAdmin =
+    canConfigure || isAdmin || can('cadastros_gerais', 'visualizar')
+      ? [
+          {
+            label: 'Cadastros e Regras',
+            path: '/admin/cadastros',
+            icon: Settings,
+            visible: can('cadastros_gerais', 'visualizar') || isAdmin,
+          },
+          {
+            label: 'Usuários e Perfis',
+            path: '/admin/usuarios',
+            icon: Users,
+            visible: isAdmin || canConfigure,
+          },
+          {
+            label: 'Trilha de Auditoria',
+            path: '/admin/auditoria',
+            icon: ShieldCheck,
+            visible: isAdmin || canConfigure,
+          },
+        ].filter((item) => item.visible !== false)
+      : []
 
   const handleLogout = () => {
     logout()

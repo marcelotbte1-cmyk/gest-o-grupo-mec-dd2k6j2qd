@@ -27,3 +27,34 @@ export function getErrorMessage(error: unknown): string {
   const msgs = Object.values(extractFieldErrors(error))
   return msgs.length > 0 ? msgs.join(' ') : error.message || 'An unexpected error occurred.'
 }
+
+export function formatDetailedErrorMessage(
+  error: unknown,
+  fallbackMessage = 'Ocorreu um erro ao processar a requisição.',
+): string {
+  if (!error) return fallbackMessage
+
+  if (error instanceof ClientResponseError) {
+    const fieldErrors = extractFieldErrors(error)
+    const fieldEntries = Object.entries(fieldErrors)
+
+    if (fieldEntries.length > 0) {
+      const detalhes = fieldEntries.map(([field, msg]) => `• ${field}: ${msg}`).join('\n')
+      return `${error.message || fallbackMessage}\n${detalhes}`
+    }
+
+    if (error.message) {
+      return error.message
+    }
+  }
+
+  if (error instanceof Error) {
+    return error.message || fallbackMessage
+  }
+
+  if (typeof error === 'string') {
+    return error
+  }
+
+  return fallbackMessage
+}

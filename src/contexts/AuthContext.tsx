@@ -1,6 +1,15 @@
 import React, { createContext, useContext, useEffect, useState } from 'react'
 import pb from '@/lib/pocketbase/client'
 import type { Loja, PerfilUsuario, UsuarioLoja } from '@/types'
+import {
+  type SubmoduloPermissao,
+  type AcoesPermissao,
+  type MatrizPermissoes,
+  PERMISSOES_PADRAO,
+  getMatrizPermissoes,
+  salvarMatrizPermissoes,
+  verificarPermissaoSync,
+} from '@/lib/permissoes'
 
 interface AuthContextType {
   user: any | null
@@ -16,10 +25,16 @@ interface AuthContextType {
   canConciliate: boolean
   canConfigure: boolean
   canCorrect: boolean
+  isAdmin: boolean
   // Módulo RH
   hasAccessRH: boolean
   canViewSensibleRHData: boolean
   setRhOverride?: (hasAccess: boolean) => void
+  // Permissões Granulares
+  matrizPermissoes: MatrizPermissoes
+  can: (submodulo: SubmoduloPermissao, acao: keyof AcoesPermissao) => boolean
+  atualizarMatrizPermissoes: (novaMatriz: MatrizPermissoes) => Promise<void>
+  carregarPermissoes: () => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
@@ -30,6 +45,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [lojaAtiva, setLojaAtivaState] = useState<Loja | null>(null)
   const [perfil, setPerfil] = useState<PerfilUsuario>('Funcionário')
   const [isLoading, setIsLoading] = useState<boolean>(true)
+  const [matrizPermissoes, setMatrizPermissoes] = useState<MatrizPermissoes>(PERMISSOES_PADRAO)
+
+  const carregarPermissoes = async () => {
+    try {
+      const matriz = await getMatrizPermissoes()
+      setMatrizPermissoes(matriz)
+    } catch (err) {
+      console.warn('Erro ao carregar permissões granulares:', err)
+    }
+  }
+
+  const atualizarMatrizPermissoes = async (novaMatriz: MatrizPermissoes) => {
+    await salvarMatrizPermissoes(novaMatriz)
+    setMatrizPermissoes(novaMatriz)
+  }
 
   const loadUserData = async () => {
     if (!pb.authStore.isValid || !pb.authStore.model) {
@@ -88,8 +118,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     loadUserData()
+    carregarPermissoes()
     const unsubscribe = pb.authStore.onChange(() => {
       loadUserData()
+      carregarPermissoes()
     })
     return () => {
       unsubscribe()
@@ -128,8 +160,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Financeiro / Auxiliar têm acesso ao Financeiro e RH (ou RH pode ser liberado por configuração/perfil).
   // Funcionário/Gerente comuns não têm acesso aos dados pessoais de RH nem aos menus confidenciais de RH.
   const isMasterOrAdmin = perfil === 'Administrador' || user?.email === 'marcelotbte1@gmail.com'
-  const hasAccessRH = isMasterOrAdmin || ['Financeiro', 'Auxiliar financeiro'].includes(perfil)
-  const canViewSensibleRHData = isMasterOrAdmin || perfil === 'Financeiro'
+  const isAdmin = isMasterOrAdmin
+
+  // Helper can(submodulo, acao)
+  const can = (submodulo: SubmoduloPermissao, acao: keyof AcoesPermissao): boolean => {
+    if (isAdmin) return true
+    return verificarPermissaoSync(matrizPermissoes, perfil, submodulo, acao, isAdmin)
+  }
+
+  const hasAccessRH =
+    isAdmin ||
+    ['Financeiro', 'Auxiliar financeiro', 'Auxiliar Financeiro', 'RH'].includes(perfil) ||
+    can('colaboradores', 'visualizar') ||
+    can('contratos', 'visualizar') ||
+    can('ferias', 'visualizar') ||
+    can('folgas', 'visualizar') ||
+    can('documentos', 'visualizar')
+
+  const canViewSensibleRHData =
+    isAdmin || perfil === 'Financeiro' || perfil === 'RH' || can('colaboradores', 'editar')
 
   return (
     <AuthContext.Provider
@@ -147,8 +196,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         canConciliate,
         canConfigure,
         canCorrect,
+        isAdmin,
         hasAccessRH,
         canViewSensibleRHData,
+        matrizPermissoes,
+        can,
+        atualizarMatrizPermissoes,
+        carregarPermissoes,
       }}
     >
       {children}

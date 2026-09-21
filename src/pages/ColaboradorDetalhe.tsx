@@ -117,7 +117,7 @@ import {
 export const ColaboradorDetalhe: React.FC = () => {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { user, isAdmin, hasAccessRH, canViewSensibleRHData } = useAuth()
+  const { user, isAdmin, hasAccessRH, canViewSensibleRHData, can } = useAuth()
   const { toast } = useToast()
   const [modalHardDeleteAberto, setModalHardDeleteAberto] = useState(false)
   const [excluindoHard, setExcluindoHard] = useState(false)
@@ -1171,29 +1171,32 @@ export const ColaboradorDetalhe: React.FC = () => {
             </Button>
           )}
 
-          <Button
-            size="sm"
-            onClick={() => {
-              // Carregar do cadastro-mestre com fallback seguro para contrato vigente
-              const vig =
-                contratos.find(
-                  (c) => !c.excluido_em && c.situacao !== 'Inativo' && c.situacao !== 'Rescindido',
-                ) || contratos[0]
-              const dataRescAtual = colaborador.data_rescisao || vig?.data_rescisao || ''
-              setEditColabData({
-                ...colaborador,
-                data_rescisao: dataRescAtual,
-              })
-              setModalEdicaoAberto(true)
-            }}
-            className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8"
-          >
-            <Edit3 className="w-3.5 h-3.5 mr-1.5" />
-            Editar Cadastro
-          </Button>
+          {(isAdmin || can('colaboradores', 'editar')) && (
+            <Button
+              size="sm"
+              onClick={() => {
+                // Carregar do cadastro-mestre com fallback seguro para contrato vigente
+                const vig =
+                  contratos.find(
+                    (c) =>
+                      !c.excluido_em && c.situacao !== 'Inativo' && c.situacao !== 'Rescindido',
+                  ) || contratos[0]
+                const dataRescAtual = colaborador.data_rescisao || vig?.data_rescisao || ''
+                setEditColabData({
+                  ...colaborador,
+                  data_rescisao: dataRescAtual,
+                })
+                setModalEdicaoAberto(true)
+              }}
+              className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8"
+            >
+              <Edit3 className="w-3.5 h-3.5 mr-1.5" />
+              Editar Cadastro
+            </Button>
+          )}
 
           {/* REQUISITO (4): Exclusão Definitiva (Hard Delete Real) apenas para Administrador */}
-          {isAdmin && (
+          {(isAdmin || can('colaboradores', 'excluir')) && (
             <Button
               variant="outline"
               size="sm"
@@ -1450,13 +1453,15 @@ export const ColaboradorDetalhe: React.FC = () => {
                 </SelectContent>
               </Select>
 
-              <Button
-                size="sm"
-                onClick={handleAbrirNovoContrato}
-                className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8"
-              >
-                <Plus className="w-3.5 h-3.5 mr-1" /> Novo Contrato
-              </Button>
+              {(isAdmin || can('contratos', 'criar')) && (
+                <Button
+                  size="sm"
+                  onClick={handleAbrirNovoContrato}
+                  className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8"
+                >
+                  <Plus className="w-3.5 h-3.5 mr-1" /> Novo Contrato
+                </Button>
+              )}
             </div>
           </div>
 
@@ -2048,13 +2053,15 @@ export const ColaboradorDetalhe: React.FC = () => {
                 Histórico detalhado com auditoria de quem lançou e motivos
               </p>
             </div>
-            <Button
-              size="sm"
-              onClick={() => setModalFolgaAberto(true)}
-              className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8"
-            >
-              <Plus className="w-3.5 h-3.5 mr-1" /> Lançar Movimento de Folga
-            </Button>
+            {(isAdmin || can('folgas', 'criar')) && (
+              <Button
+                size="sm"
+                onClick={() => setModalFolgaAberto(true)}
+                className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8"
+              >
+                <Plus className="w-3.5 h-3.5 mr-1" /> Lançar Movimento de Folga
+              </Button>
+            )}
           </div>
 
           <Card className="border-slate-200 shadow-sm overflow-hidden">
@@ -2155,13 +2162,15 @@ export const ColaboradorDetalhe: React.FC = () => {
                   </span>
                 </p>
               </div>
-              <Button
-                size="sm"
-                onClick={() => setModalFeriasPeriodoAberto(true)}
-                className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8"
-              >
-                <Plus className="w-3.5 h-3.5 mr-1" /> Novo Período Aquisitivo
-              </Button>
+              {(isAdmin || can('ferias', 'criar')) && (
+                <Button
+                  size="sm"
+                  onClick={() => setModalFeriasPeriodoAberto(true)}
+                  className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8"
+                >
+                  <Plus className="w-3.5 h-3.5 mr-1" /> Novo Período Aquisitivo
+                </Button>
+              )}
             </div>
 
             <div className="space-y-3">
@@ -2387,22 +2396,24 @@ export const ColaboradorDetalhe: React.FC = () => {
                 edição e substituição com auditoria.
               </p>
             </div>
-            <Button
-              size="sm"
-              onClick={() => {
-                const ativos = tiposDocsCadastrados.filter((t) => t.ativo)
-                if (ativos.length > 0) {
-                  setDocTipoId(ativos[0].id)
-                  setDocTipo(ativos[0].nome)
-                }
-                setDocFile(null)
-                setDocDescricao('')
-                setModalDocAberto(true)
-              }}
-              className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8"
-            >
-              <UploadCloud className="w-3.5 h-3.5 mr-1" /> Enviar Documento Manual
-            </Button>
+            {(isAdmin || can('documentos', 'criar')) && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  const ativos = tiposDocsCadastrados.filter((t) => t.ativo)
+                  if (ativos.length > 0) {
+                    setDocTipoId(ativos[0].id)
+                    setDocTipo(ativos[0].nome)
+                  }
+                  setDocFile(null)
+                  setDocDescricao('')
+                  setModalDocAberto(true)
+                }}
+                className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8"
+              >
+                <UploadCloud className="w-3.5 h-3.5 mr-1" /> Enviar Documento Manual
+              </Button>
+            )}
           </div>
 
           <Card className="border-slate-200 shadow-sm overflow-hidden">

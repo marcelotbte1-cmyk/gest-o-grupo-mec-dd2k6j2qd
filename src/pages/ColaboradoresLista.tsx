@@ -57,7 +57,7 @@ import {
 import { calcularStatusContrato, type StatusExperienciaCalculado } from '@/lib/contratos'
 
 export const ColaboradoresLista: React.FC = () => {
-  const { lojaAtiva, hasAccessRH, canViewSensibleRHData } = useAuth()
+  const { lojaAtiva, hasAccessRH, canViewSensibleRHData, can, isAdmin } = useAuth()
   const { toast } = useToast()
   const navigate = useNavigate()
 
@@ -341,29 +341,31 @@ export const ColaboradoresLista: React.FC = () => {
             </Button>
           </Link>
 
-          <Button
-            size="sm"
-            onClick={() => {
-              setFormData({
-                ...initialFormData,
-                loja_atuante_id: lojaAtiva?.id || '',
-                loja_registro_id: lojaAtiva?.id || '',
-              })
-              setContratoInicialData({
-                data_inicio: new Date().toISOString().split('T')[0],
-                primeira_prorrogacao: '',
-                segunda_prorrogacao: '',
-                situacao: 'Ativo',
-                observacoes: '',
-              })
-              setIsExperienciaNovo(true)
-              setModalNovoAberto(true)
-            }}
-            className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-9"
-          >
-            <Plus className="w-4 h-4 mr-1.5" />
-            Novo Colaborador
-          </Button>
+          {(isAdmin || can('colaboradores', 'criar')) && (
+            <Button
+              size="sm"
+              onClick={() => {
+                setFormData({
+                  ...initialFormData,
+                  loja_atuante_id: lojaAtiva?.id || '',
+                  loja_registro_id: lojaAtiva?.id || '',
+                })
+                setContratoInicialData({
+                  data_inicio: new Date().toISOString().split('T')[0],
+                  primeira_prorrogacao: '',
+                  segunda_prorrogacao: '',
+                  situacao: 'Ativo',
+                  observacoes: '',
+                })
+                setIsExperienciaNovo(true)
+                setModalNovoAberto(true)
+              }}
+              className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-9"
+            >
+              <Plus className="w-4 h-4 mr-1.5" />
+              Novo Colaborador
+            </Button>
+          )}
         </div>
       </div>
 

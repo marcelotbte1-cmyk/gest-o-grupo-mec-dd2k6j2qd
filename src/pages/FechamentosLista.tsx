@@ -10,7 +10,7 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 
 export const FechamentosLista: React.FC = () => {
-  const { lojaAtiva, canAccessAllStores, lojasAutorizadas } = useAuth()
+  const { lojaAtiva, canAccessAllStores, lojasAutorizadas, can, isAdmin } = useAuth()
   const [fechamentos, setFechamentos] = useState<Fechamento[]>([])
   const [loading, setLoading] = useState(true)
   const [statusFiltro, setStatusFiltro] = useState<string>('todos')
@@ -98,11 +98,13 @@ export const FechamentosLista: React.FC = () => {
           </p>
         </div>
 
-        <Link to="/fechamento/novo">
-          <Button className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-9 shadow-sm">
-            <Plus className="w-4 h-4 mr-1.5" /> Novo Fechamento
-          </Button>
-        </Link>
+        {(isAdmin || can('fechamentos', 'criar')) && (
+          <Link to="/fechamento/novo">
+            <Button className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-9 shadow-sm">
+              <Plus className="w-4 h-4 mr-1.5" /> Novo Fechamento
+            </Button>
+          </Link>
+        )}
       </div>
 
       {/* Barra de Filtros */}

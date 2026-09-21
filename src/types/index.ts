@@ -1,8 +1,11 @@
 export type PerfilUsuario =
   | 'Funcionário'
   | 'Gerente'
+  | 'Gerente de Loja'
   | 'Auxiliar financeiro'
+  | 'Auxiliar Financeiro'
   | 'Financeiro'
+  | 'RH'
   | 'Administrador'
 
 export type StatusFechamento =

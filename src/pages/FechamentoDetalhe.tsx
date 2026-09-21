@@ -26,7 +26,7 @@ import { useToast } from '@/hooks/use-toast'
 
 export const FechamentoDetalhe: React.FC = () => {
   const { id } = useParams<{ id: string }>()
-  const { canApprove, canConciliate, canCorrect, user } = useAuth()
+  const { canApprove, canConciliate, canCorrect, user, can, isAdmin } = useAuth()
   const navigate = useNavigate()
   const { toast } = useToast()
 
@@ -210,7 +210,7 @@ export const FechamentoDetalhe: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          {canCorrect && (
+          {canCorrect && (isAdmin || can('fechamentos', 'editar')) && (
             <Link to={`/fechamento/${fechamento.id}`}>
               <Button variant="outline" size="sm" className="text-xs h-8">
                 <Edit3 className="w-3.5 h-3.5 mr-1" /> Corrigir Fechamento

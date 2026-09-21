@@ -1,0 +1,322 @@
+/**
+ * Sistema de Permissões Granulares por Perfil e Submódulo
+ *
+ * Submódulos:
+ * - colaboradores: 'Colaboradores'
+ * - contratos: 'Contratos'
+ * - ferias: 'Férias'
+ * - folgas: 'Folgas'
+ * - documentos: 'Documentos'
+ * - fechamentos: 'Fechamentos'
+ * - cadastros_gerais: 'Cadastros Gerais'
+ *
+ * Ações:
+ * - visualizar: boolean
+ * - criar: boolean
+ * - editar: boolean
+ * - excluir: boolean
+ *
+ * Perfis mapeados:
+ * - Administrador (acesso total sempre)
+ * - Financeiro
+ * - Auxiliar Financeiro (ou 'Auxiliar financeiro')
+ * - Gerente de Loja (ou 'Gerente')
+ * - RH
+ */
+
+import pb from '@/lib/pocketbase/client'
+import type { PerfilUsuario } from '@/types'
+
+export type SubmoduloPermissao =
+  | 'colaboradores'
+  | 'contratos'
+  | 'ferias'
+  | 'folgas'
+  | 'documentos'
+  | 'fechamentos'
+  | 'cadastros_gerais'
+
+export interface AcoesPermissao {
+  visualizar: boolean
+  criar: boolean
+  editar: boolean
+  excluir: boolean
+}
+
+export type PerfilPermissaoKey =
+  | 'Administrador'
+  | 'Financeiro'
+  | 'Auxiliar Financeiro'
+  | 'Gerente de Loja'
+  | 'RH'
+
+export type MatrizPermissoes = Record<
+  PerfilPermissaoKey,
+  Record<SubmoduloPermissao, AcoesPermissao>
+>
+
+export const SUBMODULOS_CONFIG: {
+  id: SubmoduloPermissao
+  nome: string
+  descricao: string
+}[] = [
+  {
+    id: 'colaboradores',
+    nome: 'Colaboradores',
+    descricao: 'Cadastro mestre de colaboradores, dados pessoais e prontuário',
+  },
+  {
+    id: 'contratos',
+    nome: 'Contratos',
+    descricao: 'Contratos de experiência, prorrogações e rescisões',
+  },
+  {
+    id: 'ferias',
+    nome: 'Férias',
+    descricao: 'Períodos aquisitivos, concessões e mapa de férias',
+  },
+  {
+    id: 'folgas',
+    nome: 'Folgas',
+    descricao: 'Controle de saldo, concessões e créditos de folgas',
+  },
+  {
+    id: 'documentos',
+    nome: 'Documentos',
+    descricao: 'Upload e gestão de documentos do colaborador e modelos RH',
+  },
+  {
+    id: 'fechamentos',
+    nome: 'Fechamentos',
+    descricao: 'Fechamentos de caixa diários, turnos e conferências',
+  },
+  {
+    id: 'cadastros_gerais',
+    nome: 'Cadastros Gerais',
+    descricao: 'Lojas, CNPJs/Empresas, PDVs, Meios de Pagamento e Regras',
+  },
+]
+
+export const PERFIS_LISTA: {
+  key: PerfilPermissaoKey
+  nome: string
+  descricao: string
+  isAdmin: boolean
+}[] = [
+  {
+    key: 'Administrador',
+    nome: 'Administrador',
+    descricao: 'Acesso irrestrito a todos os submódulos e ações operacionais e estruturais',
+    isAdmin: true,
+  },
+  {
+    key: 'Financeiro',
+    nome: 'Financeiro',
+    descricao: 'Gestão completa do financeiro e controle pleno das rotinas de colaboradores e RH',
+    isAdmin: false,
+  },
+  {
+    key: 'Auxiliar Financeiro',
+    nome: 'Auxiliar Financeiro',
+    descricao: 'Operação de fechamentos e apoio ao RH (criação e edição sem permissão de exclusão)',
+    isAdmin: false,
+  },
+  {
+    key: 'Gerente de Loja',
+    nome: 'Gerente de Loja',
+    descricao: 'Operação de fechamentos da loja e consulta básica de rotinas locais',
+    isAdmin: false,
+  },
+  {
+    key: 'RH',
+    nome: 'RH (Recursos Humanos)',
+    descricao: 'Gestão integral de colaboradores, contratos, férias, folgas e documentos de RH',
+    isAdmin: false,
+  },
+]
+
+export const PERMISSOES_PADRAO: MatrizPermissoes = {
+  Administrador: {
+    colaboradores: { visualizar: true, criar: true, editar: true, excluir: true },
+    contratos: { visualizar: true, criar: true, editar: true, excluir: true },
+    ferias: { visualizar: true, criar: true, editar: true, excluir: true },
+    folgas: { visualizar: true, criar: true, editar: true, excluir: true },
+    documentos: { visualizar: true, criar: true, editar: true, excluir: true },
+    fechamentos: { visualizar: true, criar: true, editar: true, excluir: true },
+    cadastros_gerais: { visualizar: true, criar: true, editar: true, excluir: true },
+  },
+  Financeiro: {
+    colaboradores: { visualizar: true, criar: true, editar: true, excluir: false },
+    contratos: { visualizar: true, criar: true, editar: true, excluir: false },
+    ferias: { visualizar: true, criar: true, editar: true, excluir: false },
+    folgas: { visualizar: true, criar: true, editar: true, excluir: false },
+    documentos: { visualizar: true, criar: true, editar: true, excluir: false },
+    fechamentos: { visualizar: true, criar: true, editar: true, excluir: true },
+    cadastros_gerais: { visualizar: true, criar: false, editar: false, excluir: false },
+  },
+  'Auxiliar Financeiro': {
+    colaboradores: { visualizar: true, criar: false, editar: false, excluir: false },
+    contratos: { visualizar: true, criar: false, editar: false, excluir: false },
+    ferias: { visualizar: true, criar: false, editar: false, excluir: false },
+    folgas: { visualizar: true, criar: false, editar: false, excluir: false },
+    documentos: { visualizar: true, criar: true, editar: false, excluir: false },
+    fechamentos: { visualizar: true, criar: true, editar: true, excluir: false },
+    cadastros_gerais: { visualizar: true, criar: false, editar: false, excluir: false },
+  },
+  'Gerente de Loja': {
+    colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
+    contratos: { visualizar: false, criar: false, editar: false, excluir: false },
+    ferias: { visualizar: false, criar: false, editar: false, excluir: false },
+    folgas: { visualizar: false, criar: false, editar: false, excluir: false },
+    documentos: { visualizar: false, criar: false, editar: false, excluir: false },
+    fechamentos: { visualizar: true, criar: true, editar: true, excluir: false },
+    cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
+  },
+  RH: {
+    colaboradores: { visualizar: true, criar: true, editar: true, excluir: true },
+    contratos: { visualizar: true, criar: true, editar: true, excluir: true },
+    ferias: { visualizar: true, criar: true, editar: true, excluir: true },
+    folgas: { visualizar: true, criar: true, editar: true, excluir: true },
+    documentos: { visualizar: true, criar: true, editar: true, excluir: true },
+    fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
+    cadastros_gerais: { visualizar: true, criar: false, editar: false, excluir: false },
+  },
+}
+
+const STORAGE_KEY = 'grupomec_permissoes_granulares_v1'
+const PARAM_CHAVE = 'permissoes_granulares_config'
+
+/**
+ * Normaliza o perfil do usuário para uma das chaves da matriz
+ */
+export function normalizarPerfil(perfil?: PerfilUsuario | string | null): PerfilPermissaoKey {
+  if (!perfil) return 'Gerente de Loja'
+  const p = perfil.trim().toLowerCase()
+  if (p === 'administrador' || p === 'admin') return 'Administrador'
+  if (p === 'financeiro') return 'Financeiro'
+  if (p.includes('auxiliar')) return 'Auxiliar Financeiro'
+  if (p === 'rh') return 'RH'
+  if (p.includes('gerente')) return 'Gerente de Loja'
+  return 'Gerente de Loja'
+}
+
+/**
+ * Carrega a matriz de permissões atual (tentando banco -> localStorage -> default)
+ */
+export async function getMatrizPermissoes(): Promise<MatrizPermissoes> {
+  // 1. Tentar ler do banco (parametros_rh)
+  try {
+    const registro = await pb
+      .collection('parametros_rh')
+      .getFirstListItem(`chave = '${PARAM_CHAVE}'`)
+    if (registro?.valor) {
+      const parsed = JSON.parse(registro.valor)
+      if (typeof parsed === 'object') {
+        const mesclada = mesclarComPadrao(parsed)
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(mesclada))
+        return mesclada
+      }
+    }
+  } catch {
+    // Registro pode não existir ainda no banco, segue para cache/padrão
+  }
+
+  // 2. Tentar ler do localStorage
+  try {
+    const local = localStorage.getItem(STORAGE_KEY)
+    if (local) {
+      const parsed = JSON.parse(local)
+      if (typeof parsed === 'object') {
+        return mesclarComPadrao(parsed)
+      }
+    }
+  } catch {
+    // ignora erro de parsing
+  }
+
+  // 3. Fallback padrão
+  return JSON.parse(JSON.stringify(PERMISSOES_PADRAO))
+}
+
+/**
+ * Salva a matriz de permissões configurada pelo Administrador
+ */
+export async function salvarMatrizPermissoes(matriz: MatrizPermissoes): Promise<void> {
+  // Administrador tem SEMPRE acesso total (imune a bloqueio acidental)
+  matriz.Administrador = JSON.parse(JSON.stringify(PERMISSOES_PADRAO.Administrador))
+
+  const valorJson = JSON.stringify(matriz)
+  localStorage.setItem(STORAGE_KEY, valorJson)
+
+  // Salva no banco em parametros_rh
+  try {
+    const registroExistente = await pb
+      .collection('parametros_rh')
+      .getFirstListItem(`chave = '${PARAM_CHAVE}'`)
+      .catch(() => null)
+
+    if (registroExistente?.id) {
+      await pb.collection('parametros_rh').update(registroExistente.id, {
+        valor: valorJson,
+        descricao: 'Configuração de Permissões Granulares por Perfil e Submódulo',
+      })
+    } else {
+      await pb.collection('parametros_rh').create({
+        chave: PARAM_CHAVE,
+        valor: valorJson,
+        descricao: 'Configuração de Permissões Granulares por Perfil e Submódulo',
+      })
+    }
+  } catch (err) {
+    console.warn('Não foi possível persistir permissões no banco; salva localmente.', err)
+  }
+}
+
+/**
+ * Mescla dados parciais com as permissões padrão para garantir todos os campos
+ */
+function mesclarComPadrao(parcial: any): MatrizPermissoes {
+  const base = JSON.parse(JSON.stringify(PERMISSOES_PADRAO)) as MatrizPermissoes
+
+  for (const pKey of Object.keys(base) as PerfilPermissaoKey[]) {
+    if (parcial[pKey]) {
+      for (const sub of Object.keys(base[pKey]) as SubmoduloPermissao[]) {
+        if (parcial[pKey][sub]) {
+          base[pKey][sub] = {
+            visualizar: Boolean(parcial[pKey][sub].visualizar),
+            criar: Boolean(parcial[pKey][sub].criar),
+            editar: Boolean(parcial[pKey][sub].editar),
+            excluir: Boolean(parcial[pKey][sub].excluir),
+          }
+        }
+      }
+    }
+  }
+
+  // Administrador é sempre total
+  base.Administrador = JSON.parse(JSON.stringify(PERMISSOES_PADRAO.Administrador))
+  return base
+}
+
+/**
+ * Helper síncrono rápido para verificar permissão no cliente
+ */
+export function verificarPermissaoSync(
+  matriz: MatrizPermissoes,
+  perfil: PerfilUsuario | string | null | undefined,
+  submodulo: SubmoduloPermissao,
+  acao: keyof AcoesPermissao,
+  isAdminExplicit = false,
+): boolean {
+  if (isAdminExplicit) return true
+  const perfilKey = normalizarPerfil(perfil)
+  if (perfilKey === 'Administrador') return true
+
+  const pPerfil = matriz[perfilKey]
+  if (!pPerfil) return false
+
+  const pSub = pPerfil[submodulo]
+  if (!pSub) return false
+
+  return Boolean(pSub[acao])
+}

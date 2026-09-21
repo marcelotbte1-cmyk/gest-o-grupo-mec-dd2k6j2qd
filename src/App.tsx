@@ -36,8 +36,22 @@ import { ModelosDocumentosRH } from '@/pages/ModelosDocumentosRH'
 import { RelatorioGestaoColaboradores } from '@/pages/RelatorioGestaoColaboradores'
 import NotFound from '@/pages/NotFound'
 
-const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, isLoading } = useAuth()
+import type { SubmoduloPermissao, AcoesPermissao } from '@/lib/permissoes'
+
+interface ProtectedRouteProps {
+  children: React.ReactNode
+  submodulo?: SubmoduloPermissao
+  acao?: keyof AcoesPermissao
+  requireAdmin?: boolean
+}
+
+const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
+  children,
+  submodulo,
+  acao = 'visualizar',
+  requireAdmin = false,
+}) => {
+  const { user, isLoading, isAdmin, can } = useAuth()
 
   if (isLoading) {
     return (
@@ -49,6 +63,14 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
 
   if (!user) {
     return <Navigate to="/login" replace />
+  }
+
+  if (requireAdmin && !isAdmin) {
+    return <Navigate to="/" replace />
+  }
+
+  if (submodulo && !isAdmin && !can(submodulo, acao)) {
+    return <Navigate to="/" replace />
   }
 
   return <Layout>{children}</Layout>
@@ -76,7 +98,7 @@ export function App() {
           <Route
             path="/fechamento/novo"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute submodulo="fechamentos" acao="criar">
                 <FechamentoForm />
               </ProtectedRoute>
             }
@@ -84,7 +106,7 @@ export function App() {
           <Route
             path="/fechamento/:id"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute submodulo="fechamentos" acao="visualizar">
                 <FechamentoDetalhe />
               </ProtectedRoute>
             }
@@ -92,7 +114,7 @@ export function App() {
           <Route
             path="/fechamentos"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute submodulo="fechamentos" acao="visualizar">
                 <FechamentosLista />
               </ProtectedRoute>
             }
@@ -168,7 +190,7 @@ export function App() {
           <Route
             path="/rh/colaboradores"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute submodulo="colaboradores" acao="visualizar">
                 <ColaboradoresLista />
               </ProtectedRoute>
             }
@@ -176,7 +198,7 @@ export function App() {
           <Route
             path="/rh/colaboradores/:id"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute submodulo="colaboradores" acao="visualizar">
                 <ColaboradorDetalhe />
               </ProtectedRoute>
             }
@@ -184,7 +206,7 @@ export function App() {
           <Route
             path="/rh/folgas"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute submodulo="folgas" acao="visualizar">
                 <FolgasControle />
               </ProtectedRoute>
             }
@@ -192,7 +214,7 @@ export function App() {
           <Route
             path="/rh/ferias"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute submodulo="ferias" acao="visualizar">
                 <FeriasPeriodos />
               </ProtectedRoute>
             }
@@ -200,7 +222,7 @@ export function App() {
           <Route
             path="/rh/mapa-ferias"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute submodulo="ferias" acao="visualizar">
                 <MapaFerias />
               </ProtectedRoute>
             }
@@ -208,7 +230,7 @@ export function App() {
           <Route
             path="/rh/importacao"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute submodulo="colaboradores" acao="criar">
                 <ImportacaoRH />
               </ProtectedRoute>
             }
@@ -217,7 +239,7 @@ export function App() {
           <Route
             path="/rh/modelos-documentos"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute submodulo="documentos" acao="visualizar">
                 <ModelosDocumentosRH />
               </ProtectedRoute>
             }
@@ -226,7 +248,7 @@ export function App() {
           <Route
             path="/rh/relatorios"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute submodulo="colaboradores" acao="visualizar">
                 <RelatorioGestaoColaboradores />
               </ProtectedRoute>
             }
@@ -235,7 +257,7 @@ export function App() {
           <Route
             path="/rh/administracao"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute requireAdmin>
                 <AdminRH />
               </ProtectedRoute>
             }
@@ -271,7 +293,7 @@ export function App() {
           <Route
             path="/admin/cadastros"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute submodulo="cadastros_gerais" acao="visualizar">
                 <AdminCadastros />
               </ProtectedRoute>
             }
@@ -279,7 +301,7 @@ export function App() {
           <Route
             path="/admin/usuarios"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute requireAdmin>
                 <AdminUsuarios />
               </ProtectedRoute>
             }
@@ -287,7 +309,7 @@ export function App() {
           <Route
             path="/admin/auditoria"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute requireAdmin>
                 <AdminAuditoria />
               </ProtectedRoute>
             }
