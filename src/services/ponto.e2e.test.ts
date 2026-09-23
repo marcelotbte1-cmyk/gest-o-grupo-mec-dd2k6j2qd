@@ -4,6 +4,7 @@ import {
   criarFolhaPonto,
   listarLancamentosFolha,
   salvarGradePonto,
+  fecharFolhaPonto,
   obterFolhaPonto,
   excluirFolhaPonto,
 } from '@/services/ponto'
@@ -362,5 +363,80 @@ describe('Validação Prática E2E (L6 8h e L1 6h, Alertas Vermelhos, Bloqueio 7
     expect(resultado.saldoNormalMinutos).toBe(60) // Apenas o dia normal
     expect(resultado.saldoFeriadoMinutos).toBe(-140) // Acúmulo de domingos e feriados
     expect(resultado.saldoNormalMinutos).not.toBe(resultado.saldoFeriadoMinutos)
+  })
+
+  it('9. Criação automática da próxima folha na batida do dia 25 e atualização de saldo inicial no fechamento mensal', async () => {
+    // Colaborador da L6: Letícia Beatriz (3trxsmyqw2zj1wf)
+    // Usaremos competência 2025/11 (26/10/2025 a 25/11/2025) para não colidir
+    const folhaAtual = await criarFolhaPonto({
+      colaboradorId: '3trxsmyqw2zj1wf',
+      competenciaAno: 2025,
+      competenciaMes: 11,
+      tipoJornada: '8h',
+    })
+    folhasCriadasParaLimpeza.push(folhaAtual.id)
+
+    const lancamentos = await listarLancamentosFolha(folhaAtual.id)
+    const ultimoIdx = lancamentos.length - 1
+
+    // Preenche saída do dia 25 (último dia da folha)
+    lancamentos[ultimoIdx].eh_folga = false
+    lancamentos[ultimoIdx].entrada = '10:00'
+    lancamentos[ultimoIdx].intervalo1_saida = '14:00'
+    lancamentos[ultimoIdx].intervalo1_retorno = '15:00'
+    lancamentos[ultimoIdx].saida = '18:20'
+
+    // Salva a grade: deve disparar a criação automática da folha da competência seguinte (2025/12)
+    const resp = await salvarGradePonto(
+      folhaAtual.id,
+      lancamentos,
+      '8h',
+      loja6Shopping,
+      'Em preenchimento',
+    )
+    expect(resp.folha.id).toBe(folhaAtual.id)
+
+    // Busca se a folha do ciclo seguinte (2025/12) foi criada automaticamente
+    const folhaSeguinte = await pb
+      .collection('ponto_folhas')
+      .getFirstListItem<any>(
+        "colaborador_id = '3trxsmyqw2zj1wf' && competencia_ano = 2025 && competencia_mes = 12",
+      )
+    expect(folhaSeguinte).toBeDefined()
+    expect(folhaSeguinte.status).toBe('Em preenchimento')
+    expect(folhaSeguinte.saldo_inicial_normal_minutos).toBe(0)
+    folhasCriadasParaLimpeza.push(folhaSeguinte.id)
+
+    // Agora o RH realiza o fechamento mensal da folha atual (2025/11)
+    // Decidindo repassar 120min de saldo normal e 60min de saldo feriado
+    await fecharFolhaPonto({
+      folhaId: folhaAtual.id,
+      usuarioId: 'user_rh_teste',
+      usuarioNome: 'Gestor RH Teste',
+      decisaoNormal: 'repassar_parcial',
+      decisaoFeriado: 'repassar_parcial',
+      saldoNormalMinutos: 120,
+      saldoFeriadoMinutos: 60,
+      repassadoNormalMinutos: 120,
+      pagoNormalMinutos: 0,
+      repassadoFeriadoMinutos: 60,
+      pagoFeriadoMinutos: 0,
+      observacoes: 'Fechamento com repasse aplicado na folha já existente',
+    })
+
+    // Verifica que a folha seguinte (2025/12) teve seus saldos iniciais atualizados SEM duplicar
+    const folhaSeguinteAtualizada = await pb
+      .collection('ponto_folhas')
+      .getOne<any>(folhaSeguinte.id)
+
+    expect(folhaSeguinteAtualizada.saldo_inicial_normal_minutos).toBe(120)
+    expect(folhaSeguinteAtualizada.saldo_inicial_feriado_minutos).toBe(60)
+
+    // Garante que não existem folhas duplicadas para a mesma competência
+    const todas202512 = await pb.collection('ponto_folhas').getFullList({
+      filter:
+        "colaborador_id = '3trxsmyqw2zj1wf' && competencia_ano = 2025 && competencia_mes = 12",
+    })
+    expect(todas202512.length).toBe(1)
   })
 })

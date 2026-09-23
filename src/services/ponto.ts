@@ -434,12 +434,77 @@ export async function salvarGradePonto(
       expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id',
     })
 
+  // REGRA (2): CRIAÇÃO AUTOMÁTICA DA PRÓXIMA FOLHA
+  // Quando o funcionário preencher a saída do último dia do período (dia 25),
+  // o sistema cria automaticamente a folha do próximo ciclo (26/mês_atual a 25/mês_seguinte),
+  // já em status "Em preenchimento", para continuar no dia seguinte sem esperar o RH.
+  await garantirProximaFolhaCriadaSeUltimoDiaPreenchido(folhaAtualizada, persistidos)
+
   return {
     folha: folhaAtualizada,
     lancamentos: persistidos,
     saldoNormalMinutos: resultado.saldoNormalMinutos,
     saldoFeriadoMinutos: resultado.saldoFeriadoMinutos,
     totalTrabalhadoMinutos: resultado.totalTrabalhadoMinutos,
+  }
+}
+
+/**
+ * Verifica se o último dia da grade (dia 25) teve a batida de saída preenchida
+ * (ou dia marcado como folga com expediente concluído) e garante que a folha
+ * da competência seguinte já exista em status "Em preenchimento".
+ */
+export async function garantirProximaFolhaCriadaSeUltimoDiaPreenchido(
+  folha: PontoFolha,
+  lancamentos: PontoLancamentoDiario[],
+): Promise<PontoFolha | null> {
+  if (!folha || !lancamentos || lancamentos.length === 0) return null
+
+  // Identifica o último lançamento do ciclo (último dia, dia 25)
+  const ultimoLancamento = lancamentos[lancamentos.length - 1]
+  if (!ultimoLancamento) return null
+
+  // Condição para criar próxima folha: saída do dia 25 preenchida (ex.: '18:00')
+  const saidaPreenchida = Boolean(ultimoLancamento.saida && ultimoLancamento.saida.trim() !== '')
+
+  if (!saidaPreenchida) {
+    return null
+  }
+
+  // Próxima competência
+  let proxMes = folha.competencia_mes + 1
+  let proxAno = folha.competencia_ano
+  if (proxMes > 12) {
+    proxMes = 1
+    proxAno += 1
+  }
+
+  try {
+    // Verifica se a folha do próximo mês já existe
+    const existente = await pb
+      .collection('ponto_folhas')
+      .getFirstListItem<PontoFolha>(
+        `colaborador_id = '${folha.colaborador_id}' && competencia_ano = ${proxAno} && competencia_mes = ${proxMes}`,
+      )
+      .catch(() => null)
+
+    if (existente) {
+      return existente
+    }
+
+    // Cria automaticamente a folha do próximo mês já em status "Em preenchimento"
+    const novaFolha = await criarFolhaPonto({
+      colaboradorId: folha.colaborador_id,
+      competenciaAno: proxAno,
+      competenciaMes: proxMes,
+      tipoJornada: folha.tipo_jornada,
+      observacoes: 'Criada automaticamente após preenchimento da saída do dia 25.',
+    })
+
+    return novaFolha
+  } catch (err: any) {
+    console.warn('Não foi possível criar automaticamente a próxima folha:', err?.message || err)
+    return null
   }
 }
 
@@ -538,7 +603,10 @@ export async function fecharFolhaPonto(dados: {
     console.warn('Falha ao gravar registro de auditoria do fechamento de ponto:', errAuditoria)
   }
 
-  // Se a folha do mês subsequente já existir, sincroniza os saldos iniciais dela
+  // REGRA (2): Virada / Fechamento Mensal
+  // Aplica os saldos repassados (normal x feriado, integral/parcial) como saldo inicial
+  // na folha seguinte JÁ EXISTENTE (atualizar o saldo inicial dela, não criar outra folha).
+  // Se a folha seguinte ainda não existir por algum motivo, cria normalmente com estes saldos.
   let proxMes = folha.competencia_mes + 1
   let proxAno = folha.competencia_ano
   if (proxMes > 12) {
@@ -555,9 +623,31 @@ export async function fecharFolhaPonto(dados: {
       .catch(() => null)
 
     if (folhaSeguinte) {
+      // Atualizar saldos iniciais e também recalcular saldo_normal e saldo_feriado da folha seguinte
+      // saldo_normal = horas calculadas dos lançamentos da folha seguinte + novo saldo inicial repassado
+      const saldoInicialAntigoNormal = folhaSeguinte.saldo_inicial_normal_minutos || 0
+      const saldoInicialAntigoFeriado = folhaSeguinte.saldo_inicial_feriado_minutos || 0
+
+      const deltaNormal = dados.repassadoNormalMinutos - saldoInicialAntigoNormal
+      const deltaFeriado = dados.repassadoFeriadoMinutos - saldoInicialAntigoFeriado
+
+      const novoSaldoNormal = (folhaSeguinte.saldo_normal_minutos || 0) + deltaNormal
+      const novoSaldoFeriado = (folhaSeguinte.saldo_feriado_minutos || 0) + deltaFeriado
+
       await pb.collection('ponto_folhas').update(folhaSeguinte.id, {
         saldo_inicial_normal_minutos: dados.repassadoNormalMinutos,
         saldo_inicial_feriado_minutos: dados.repassadoFeriadoMinutos,
+        saldo_normal_minutos: novoSaldoNormal,
+        saldo_feriado_minutos: novoSaldoFeriado,
+      })
+    } else {
+      // Se não existir, criar normalmente já com os saldos repassados
+      await criarFolhaPonto({
+        colaboradorId: folha.colaborador_id,
+        competenciaAno: proxAno,
+        competenciaMes: proxMes,
+        tipoJornada: folha.tipo_jornada,
+        observacoes: 'Criada no fechamento mensal do ciclo anterior.',
       })
     }
   } catch (e) {

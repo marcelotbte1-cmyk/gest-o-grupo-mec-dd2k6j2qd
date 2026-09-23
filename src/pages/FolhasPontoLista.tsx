@@ -68,6 +68,7 @@ export function FolhasPontoLista() {
 
   const [folhas, setFolhas] = useState<PontoFolha[]>([])
   const [carregando, setCarregando] = useState<boolean>(true)
+  const [abaAtiva, setAbaAtiva] = useState<'aberto' | 'encerradas'>('aberto')
 
   // Modal de Criação de Folha
   const [modalNovoAberto, setModalNovoAberto] = useState<boolean>(false)
@@ -233,7 +234,7 @@ export function FolhasPontoLista() {
   }
 
   // Filtragem local por texto
-  const folhasFiltradas = useMemo(() => {
+  const folhasFiltradasPorBusca = useMemo(() => {
     return folhas.filter((f) => {
       const nomeColab = f.expand?.colaborador_id?.nome_completo?.toLowerCase() || ''
       const cargo = f.expand?.colaborador_id?.expand?.cargo_id?.nome?.toLowerCase() || ''
@@ -250,31 +251,61 @@ export function FolhasPontoLista() {
     })
   }, [folhas, busca])
 
-  // Métricas agregadas
+  // Divisão por status para contagem nas abas
+  const folhasEmAberto = useMemo(() => {
+    return folhasFiltradasPorBusca.filter((f) => f.status !== 'Fechada')
+  }, [folhasFiltradasPorBusca])
+
+  const folhasEncerradas = useMemo(() => {
+    return folhasFiltradasPorBusca.filter((f) => f.status === 'Fechada')
+  }, [folhasFiltradasPorBusca])
+
+  // Folhas exibidas na aba ativa
+  const folhasExibidas = useMemo(() => {
+    return abaAtiva === 'aberto' ? folhasEmAberto : folhasEncerradas
+  }, [abaAtiva, folhasEmAberto, folhasEncerradas])
+
+  // Métricas agregadas da aba ativa
   const totais = useMemo(() => {
     let conferidas = 0
     let fechadas = 0
     let emPreenchimento = 0
     let saldoNormalTotal = 0
     let saldoFeriadoTotal = 0
+    let repassadoNormalTotal = 0
+    let pagoNormalTotal = 0
+    let repassadoFeriadoTotal = 0
+    let pagoFeriadoTotal = 0
 
-    for (const f of folhasFiltradas) {
-      if (f.status === 'Fechada') fechadas++
-      else if (f.status === 'Conferida') conferidas++
-      else emPreenchimento++
+    for (const f of folhasExibidas) {
+      if (f.status === 'Fechada') {
+        fechadas++
+      } else if (f.status === 'Conferida') {
+        conferidas++
+      } else {
+        emPreenchimento++
+      }
       saldoNormalTotal += f.saldo_normal_minutos || 0
       saldoFeriadoTotal += f.saldo_feriado_minutos || 0
+      repassadoNormalTotal += f.saldo_repassado_normal_minutos || 0
+      pagoNormalTotal += f.saldo_pago_normal_minutos || 0
+      repassadoFeriadoTotal += f.saldo_repassado_feriado_minutos || 0
+      pagoFeriadoTotal += f.saldo_pago_feriado_minutos || 0
     }
 
     return {
-      total: folhasFiltradas.length,
+      total: folhasExibidas.length,
       conferidas,
       fechadas,
       emPreenchimento,
       saldoNormalTotal,
       saldoFeriadoTotal,
+      repassadoNormalTotal,
+      pagoNormalTotal,
+      repassadoFeriadoTotal,
+      pagoFeriadoTotal,
     }
-  }, [folhasFiltradas])
+  }, [folhasExibidas])
 
   const podeCriar =
     !isFuncionario && (can('ponto', 'criar') || can('colaboradores', 'criar') || isAdmin)
@@ -415,15 +446,49 @@ export function FolhasPontoLista() {
         </CardContent>
       </Card>
 
-      {/* Resumo de Indicadores da Competência */}
+      {/* Abas por Status: Em aberto vs. Encerradas (Texto linear, sem balões coloridos) */}
+      <div className="flex items-center gap-6 border-b border-slate-200 text-xs">
+        <button
+          type="button"
+          onClick={() => setAbaAtiva('aberto')}
+          className={`pb-2.5 font-medium transition-colors border-b-2 -mb-px flex items-center gap-1.5 ${
+            abaAtiva === 'aberto'
+              ? 'border-slate-900 text-slate-900 font-bold'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <span>Em aberto ({folhasEmAberto.length})</span>
+          <span className="text-[10px] text-slate-400 font-normal">
+            • Em preenchimento / Conferidas
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setAbaAtiva('encerradas')}
+          className={`pb-2.5 font-medium transition-colors border-b-2 -mb-px flex items-center gap-1.5 ${
+            abaAtiva === 'encerradas'
+              ? 'border-slate-900 text-slate-900 font-bold'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <span>Encerradas ({folhasEncerradas.length})</span>
+          <span className="text-[10px] text-slate-400 font-normal">• Fechadas pelo RH</span>
+        </button>
+      </div>
+
+      {/* Resumo de Indicadores da Competência (Adaptado à aba selecionada) */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Card className="border-slate-200 bg-white">
           <CardContent className="p-3">
-            <div className="text-[11px] font-medium text-slate-500 uppercase">Total de Folhas</div>
+            <div className="text-[11px] font-medium text-slate-500 uppercase">
+              {abaAtiva === 'aberto' ? 'Folhas Em Aberto' : 'Folhas Encerradas'}
+            </div>
             <div className="text-xl font-bold text-slate-900 mt-0.5">{totais.total}</div>
             <div className="text-[10px] text-slate-400 mt-0.5">
-              {totais.fechadas} fechadas • {totais.conferidas} conferidas • {totais.emPreenchimento}{' '}
-              abertas
+              {abaAtiva === 'aberto'
+                ? `${totais.emPreenchimento} em preenchimento • ${totais.conferidas} conferidas`
+                : `${totais.fechadas} com fechamento homologado`}
             </div>
           </CardContent>
         </Card>
@@ -444,7 +509,7 @@ export function FolhasPontoLista() {
         <Card className="border-slate-200 bg-white">
           <CardContent className="p-3">
             <div className="text-[11px] font-medium text-slate-500 uppercase">
-              Saldo Acumulado (Normal)
+              {abaAtiva === 'aberto' ? 'Saldo Normal Parcial' : 'Saldo Normal Fechado'}
             </div>
             <div
               className={`text-xl font-bold mt-0.5 ${
@@ -457,14 +522,18 @@ export function FolhasPontoLista() {
             >
               {minutosParaHora(totais.saldoNormalTotal, true)}
             </div>
-            <div className="text-[10px] text-slate-400 mt-0.5">Banco de horas regular</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">
+              {abaAtiva === 'aberto'
+                ? 'Banco de horas regular'
+                : `Repassado: ${minutosParaHora(totais.repassadoNormalTotal)} • Pago: ${minutosParaHora(totais.pagoNormalTotal)}`}
+            </div>
           </CardContent>
         </Card>
 
         <Card className="border-slate-200 bg-white">
           <CardContent className="p-3">
             <div className="text-[11px] font-medium text-slate-500 uppercase">
-              Saldo Acumulado (Feriados/Dom)
+              {abaAtiva === 'aberto' ? 'Saldo Dom/Fer Parcial' : 'Saldo Dom/Fer Fechado'}
             </div>
             <div
               className={`text-xl font-bold mt-0.5 ${
@@ -477,7 +546,11 @@ export function FolhasPontoLista() {
             >
               {minutosParaHora(totais.saldoFeriadoTotal, true)}
             </div>
-            <div className="text-[10px] text-slate-400 mt-0.5">Banco diferenciado 100%</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">
+              {abaAtiva === 'aberto'
+                ? 'Banco diferenciado 100%'
+                : `Repassado: ${minutosParaHora(totais.repassadoFeriadoTotal)} • Pago: ${minutosParaHora(totais.pagoFeriadoTotal)}`}
+            </div>
           </CardContent>
         </Card>
       </div>
@@ -487,10 +560,14 @@ export function FolhasPontoLista() {
         <CardHeader className="p-4 border-b border-slate-100 flex flex-row items-center justify-between">
           <div>
             <CardTitle className="text-sm font-semibold text-slate-800">
-              Folhas de Ponto do Período ({folhasFiltradas.length})
+              {abaAtiva === 'aberto'
+                ? `Folhas Em Aberto (${folhasExibidas.length})`
+                : `Folhas Encerradas (${folhasExibidas.length})`}
             </CardTitle>
             <CardDescription className="text-xs text-slate-500 mt-0.5">
-              Clique na folha para visualizar ou preencher a grade diária
+              {abaAtiva === 'aberto'
+                ? 'Folhas em preenchimento e conferidas aguardando fechamento mensal pelo RH'
+                : 'Folhas fechadas com saldos finais e destinação decidida (repassado vs. pago)'}
             </CardDescription>
           </div>
         </CardHeader>
@@ -501,16 +578,20 @@ export function FolhasPontoLista() {
               <Clock className="w-6 h-6 text-amber-500 animate-spin mx-auto mb-2" />
               Carregando folhas de ponto...
             </div>
-          ) : folhasFiltradas.length === 0 ? (
+          ) : folhasExibidas.length === 0 ? (
             <div className="p-12 text-center">
               <Clock className="w-10 h-10 text-slate-300 mx-auto mb-3" />
               <p className="text-sm font-medium text-slate-700">
-                Nenhuma folha encontrada para este filtro
+                {abaAtiva === 'aberto'
+                  ? 'Nenhuma folha em aberto encontrada para este filtro'
+                  : 'Nenhuma folha encerrada encontrada para este filtro'}
               </p>
               <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
-                Gere uma nova folha mensal para os funcionários desta loja atuante.
+                {abaAtiva === 'aberto'
+                  ? 'Todas as folhas deste período foram fechadas ou ainda não foram geradas.'
+                  : 'As folhas fechadas com decisão de saldos aparecerão nesta aba.'}
               </p>
-              {podeCriar && (
+              {podeCriar && abaAtiva === 'aberto' && (
                 <Button
                   onClick={handleAbrirNovaFolha}
                   size="sm"
@@ -530,19 +611,27 @@ export function FolhasPontoLista() {
                     <th className="py-2.5 px-3 font-semibold">Loja Atuante</th>
                     <th className="py-2.5 px-3 font-semibold text-center">Jornada</th>
                     <th className="py-2.5 px-3 font-semibold text-center">Status</th>
-                    <th className="py-2.5 px-3 font-semibold text-right">Horas Trabalhadas</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">Horas Trab.</th>
                     <th className="py-2.5 px-3 font-semibold text-right">Saldo Normal</th>
                     <th className="py-2.5 px-3 font-semibold text-right">Saldo Dom/Fer</th>
+                    {abaAtiva === 'encerradas' && (
+                      <th className="py-2.5 px-3 font-semibold">Destino do Saldo</th>
+                    )}
                     <th className="py-2.5 px-3 text-center font-semibold">Ação</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {folhasFiltradas.map((folha) => {
+                  {folhasExibidas.map((folha) => {
                     const colab = folha.expand?.colaborador_id
                     const loja = folha.expand?.loja_atuante_id
                     const saldoNormal = folha.saldo_normal_minutos || 0
                     const saldoFeriado = folha.saldo_feriado_minutos || 0
                     const horasTrab = folha.total_horas_trabalhadas_minutos || 0
+
+                    const repNormal = folha.saldo_repassado_normal_minutos ?? 0
+                    const pagNormal = folha.saldo_pago_normal_minutos ?? 0
+                    const repFer = folha.saldo_repassado_feriado_minutos ?? 0
+                    const pagFer = folha.saldo_pago_feriado_minutos ?? 0
 
                     return (
                       <tr
@@ -572,22 +661,16 @@ export function FolhasPontoLista() {
                           </span>
                         </td>
 
+                        {/* Status em texto linear simples sem balões coloridos */}
                         <td className="py-3 px-3 text-center">
                           {folha.status === 'Fechada' ? (
-                            <span className="text-xs font-semibold text-indigo-700 inline-flex items-center gap-1">
-                              <FileCheck2 className="w-3.5 h-3.5 text-indigo-600" />
-                              Fechada
-                            </span>
+                            <span className="text-xs font-semibold text-indigo-700">Fechada</span>
                           ) : folha.status === 'Conferida' ? (
-                            <span className="text-xs font-semibold text-emerald-700 inline-flex items-center gap-1">
-                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                            <span className="text-xs font-semibold text-emerald-700">
                               Conferida
                             </span>
                           ) : (
-                            <span className="text-xs text-slate-600 inline-flex items-center gap-1">
-                              <Clock4 className="w-3.5 h-3.5 text-slate-400" />
-                              Em preenchimento
-                            </span>
+                            <span className="text-xs text-slate-600">Em preenchimento</span>
                           )}
                         </td>
 
@@ -619,6 +702,30 @@ export function FolhasPontoLista() {
                           {minutosParaHora(saldoFeriado, true)}
                         </td>
 
+                        {/* Destino dos Saldos na aba Encerradas (Texto linear simples) */}
+                        {abaAtiva === 'encerradas' && (
+                          <td className="py-3 px-3 text-[11px] text-slate-600">
+                            <div className="space-y-0.5">
+                              <div>
+                                <span className="font-semibold text-slate-700">Normal: </span>
+                                {repNormal > 0 && (
+                                  <span>Repasse {minutosParaHora(repNormal)} </span>
+                                )}
+                                {pagNormal > 0 && <span>Pagar {minutosParaHora(pagNormal)} </span>}
+                                {repNormal === 0 && pagNormal === 0 && (
+                                  <span>Zerado / Compensado</span>
+                                )}
+                              </div>
+                              <div>
+                                <span className="font-semibold text-indigo-700">Dom/Fer: </span>
+                                {repFer > 0 && <span>Repasse {minutosParaHora(repFer)} </span>}
+                                {pagFer > 0 && <span>Pagar {minutosParaHora(pagFer)} </span>}
+                                {repFer === 0 && pagFer === 0 && <span>Zerado</span>}
+                              </div>
+                            </div>
+                          </td>
+                        )}
+
                         <td className="py-3 px-3 text-center">
                           <div className="flex items-center justify-center gap-1">
                             {podeFechar && (
@@ -634,7 +741,7 @@ export function FolhasPontoLista() {
                                 }}
                               >
                                 <FileCheck2 className="w-3 h-3 mr-1" />
-                                <span>{folha.status === 'Fechada' ? 'Fechamento' : 'Fechar'}</span>
+                                <span>{folha.status === 'Fechada' ? 'Revisar' : 'Fechar'}</span>
                               </Button>
                             )}
 
