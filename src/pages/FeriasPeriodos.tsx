@@ -12,12 +12,24 @@ import {
   Building,
   User,
   ArrowRight,
+  Trash2,
+  Edit3,
 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import {
   Dialog,
   DialogContent,
@@ -43,6 +55,7 @@ import {
   listFeriasEventos,
   createFeriasPeriodo,
   updateFeriasPeriodo,
+  deleteFeriasPeriodo,
   derivarSituacaoFeriasPeriodo,
   getParametrosRh,
 } from '@/services/rh'
@@ -50,6 +63,7 @@ import { paraDataInput } from '@/lib/formatters'
 
 export const FeriasPeriodos: React.FC = () => {
   const { toast } = useToast()
+  const { can, isAdmin } = useAuth()
 
   const [periodos, setPeriodos] = useState<FeriasPeriodo[]>([])
   const [eventos, setEventos] = useState<FeriasEvento[]>([])
@@ -67,6 +81,8 @@ export const FeriasPeriodos: React.FC = () => {
   const [modalPeriodoAberto, setModalPeriodoAberto] = useState(false)
   const [modalEditarPeriodoAberto, setModalEditarPeriodoAberto] = useState(false)
   const [periodoEmEdicao, setPeriodoEmEdicao] = useState<FeriasPeriodo | null>(null)
+  const [periodoParaExcluir, setPeriodoParaExcluir] = useState<FeriasPeriodo | null>(null)
+  const [excluindoPeriodo, setExcluindoPeriodo] = useState(false)
   const [periodoForm, setPeriodoForm] = useState<Partial<FeriasPeriodo>>({
     colaborador_id: '',
     dias_direito: 30,
@@ -202,6 +218,28 @@ export const FeriasPeriodos: React.FC = () => {
     setModalEditarPeriodoAberto(true)
   }
 
+  const handleConfirmarExclusaoPeriodo = async () => {
+    if (!periodoParaExcluir) return
+    try {
+      setExcluindoPeriodo(true)
+      await deleteFeriasPeriodo(periodoParaExcluir.id)
+      toast({
+        title: 'Período de férias excluído',
+        description: 'O período aquisitivo de férias foi removido com sucesso.',
+      })
+      setPeriodoParaExcluir(null)
+      carregarDados()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao excluir período de férias',
+        description: err?.message || 'Falha ao remover o registro de férias.',
+        variant: 'destructive',
+      })
+    } finally {
+      setExcluindoPeriodo(false)
+    }
+  }
+
   const handleSalvarEdicaoPeriodo = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!periodoEmEdicao) return
@@ -218,6 +256,15 @@ export const FeriasPeriodos: React.FC = () => {
       toast({
         title: 'Limite de dias excedido!',
         description: `Soma de períodos + abono (${total} dias) excede os ${direito} dias de direito.`,
+        variant: 'destructive',
+      })
+      return
+    }
+
+    if (ab > 30) {
+      toast({
+        title: 'Limite de abono excedido!',
+        description: 'A quantidade máxima de dias de abono/venda é de 30 dias.',
         variant: 'destructive',
       })
       return
@@ -533,14 +580,27 @@ export const FeriasPeriodos: React.FC = () => {
                         </Badge>
                       </td>
                       <td className="p-3 text-right">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => handleAbrirEditar(p)}
-                          className="h-7 text-xs text-amber-700 border-amber-300 hover:bg-amber-50"
-                        >
-                          Editar Períodos
-                        </Button>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => handleAbrirEditar(p)}
+                            className="h-7 text-xs text-amber-700 border-amber-300 hover:bg-amber-50"
+                          >
+                            <Edit3 className="w-3 h-3 mr-1" /> Editar Períodos
+                          </Button>
+                          {(isAdmin || can('ferias', 'excluir')) && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setPeriodoParaExcluir(p)}
+                              className="h-7 text-xs border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 hover:border-red-300"
+                              title="Excluir período de férias"
+                            >
+                              <Trash2 className="w-3 h-3 mr-1" /> Excluir
+                            </Button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   )
@@ -703,6 +763,54 @@ export const FeriasPeriodos: React.FC = () => {
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* Diálogo de confirmação de exclusão de período de férias */}
+      <AlertDialog
+        open={!!periodoParaExcluir}
+        onOpenChange={(aberto) => {
+          if (!aberto) setPeriodoParaExcluir(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-sm font-bold text-red-600 flex items-center gap-1.5">
+              <Trash2 className="w-4 h-4" /> Excluir Período de Férias
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-slate-600 space-y-2">
+              <p>Tem certeza de que deseja excluir este período aquisitivo de férias?</p>
+              {periodoParaExcluir && (
+                <div className="bg-slate-50 p-2.5 rounded border border-slate-200 font-mono text-slate-800 text-[11px]">
+                  <div>
+                    Colaborador:{' '}
+                    {periodoParaExcluir.expand?.colaborador_id?.nome_completo || 'Colaborador'}
+                  </div>
+                  <div>
+                    Período: {formatarData(periodoParaExcluir.inicio_aquisitivo)} a{' '}
+                    {formatarData(periodoParaExcluir.fim_aquisitivo)}
+                  </div>
+                  <div>Limite Concessão: {formatarData(periodoParaExcluir.limite_concessao)}</div>
+                  <div>Direito: {periodoParaExcluir.dias_direito || 30} dias</div>
+                </div>
+              )}
+              <p className="text-slate-500">
+                Esta ação removerá permanentemente o período e não poderá ser desfeita.
+              </p>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={excluindoPeriodo} className="text-xs">
+              Cancelar
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={excluindoPeriodo}
+              onClick={handleConfirmarExclusaoPeriodo}
+              className="bg-red-600 hover:bg-red-700 text-white text-xs"
+            >
+              {excluindoPeriodo ? 'Excluindo...' : 'Confirmar exclusão'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Modal Editar Períodos (3 Períodos + Abono) */}
       <Dialog open={modalEditarPeriodoAberto} onOpenChange={setModalEditarPeriodoAberto}>
@@ -938,11 +1046,11 @@ export const FeriasPeriodos: React.FC = () => {
               </span>
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <Label className="text-[11px]">Dias Vendidos</Label>
+                  <Label className="text-[11px]">Dias Vendidos (Máx 30)</Label>
                   <Input
                     type="number"
                     min="0"
-                    max="10"
+                    max="30"
                     value={edicaoForm.abono_pecuniario_dias ?? 0}
                     onChange={(e) =>
                       setEdicaoForm({

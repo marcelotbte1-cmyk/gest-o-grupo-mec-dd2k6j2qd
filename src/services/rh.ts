@@ -1230,6 +1230,10 @@ export async function updateFeriasPeriodo(
   return pb.collection('ferias_periodos').update<FeriasPeriodo>(id, data)
 }
 
+export async function deleteFeriasPeriodo(id: string): Promise<boolean> {
+  return pb.collection('ferias_periodos').delete(id)
+}
+
 export async function listFeriasEventos(periodoId?: string): Promise<FeriasEvento[]> {
   return pb.collection('ferias_eventos').getFullList<FeriasEvento>({
     filter: periodoId ? `periodo_id = '${periodoId}'` : undefined,

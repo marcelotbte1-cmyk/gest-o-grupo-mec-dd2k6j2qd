@@ -83,6 +83,7 @@ import {
   listFeriasPeriodosByColaborador,
   createFeriasPeriodo,
   updateFeriasPeriodo,
+  deleteFeriasPeriodo,
   listFeriasEventos,
   createFeriasEvento,
   deleteFeriasEvento,
@@ -203,6 +204,8 @@ export const ColaboradorDetalhe: React.FC = () => {
   const [salvandoDocEdicao, setSalvandoDocEdicao] = useState(false)
   const [modalEditarFeriasAberto, setModalEditarFeriasAberto] = useState(false)
   const [periodoFeriasEmEdicao, setPeriodoFeriasEmEdicao] = useState<FeriasPeriodo | null>(null)
+  const [periodoParaExcluir, setPeriodoParaExcluir] = useState<FeriasPeriodo | null>(null)
+  const [excluindoPeriodo, setExcluindoPeriodo] = useState(false)
   const [feriasForm, setFeriasForm] = useState<Partial<FeriasPeriodo>>({})
   const [tiposDocsCadastrados, setTiposDocsCadastrados] = useState<TipoDocumentoRH[]>([])
 
@@ -1016,6 +1019,15 @@ export const ColaboradorDetalhe: React.FC = () => {
       return
     }
 
+    if (abonoDias > 30) {
+      toast({
+        title: 'Limite de abono excedido!',
+        description: 'A quantidade máxima de dias de abono/venda é de 30 dias.',
+        variant: 'destructive',
+      })
+      return
+    }
+
     try {
       // Sanitização completa do payload: strings vazias em vez de undefined para limpar campos no PocketBase
       const p1Ini = feriasForm.periodo1_inicio ? paraDataInput(feriasForm.periodo1_inicio) : ''
@@ -1059,6 +1071,32 @@ export const ColaboradorDetalhe: React.FC = () => {
         description: err?.message,
         variant: 'destructive',
       })
+    }
+  }
+
+  const handleConfirmarExclusaoPeriodo = async () => {
+    if (!periodoParaExcluir) return
+    try {
+      setExcluindoPeriodo(true)
+      await deleteFeriasPeriodo(periodoParaExcluir.id)
+      toast({
+        title: 'Período de férias excluído',
+        description: 'O período aquisitivo de férias foi removido com sucesso.',
+      })
+      setPeriodoParaExcluir(null)
+      const targetColabId = id || periodoParaExcluir.colaborador_id
+      if (targetColabId) {
+        const updated = await listFeriasPeriodosByColaborador(targetColabId)
+        setFeriasPeriodos(updated)
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao excluir período de férias',
+        description: err?.message || 'Falha ao remover o registro de férias.',
+        variant: 'destructive',
+      })
+    } finally {
+      setExcluindoPeriodo(false)
     }
   }
 
@@ -2246,14 +2284,27 @@ export const ColaboradorDetalhe: React.FC = () => {
                           )}
                         </div>
 
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleAbrirEditarFerias(p)}
-                          className="h-7 text-xs border-amber-300 text-amber-800 hover:bg-amber-50 self-start sm:self-auto"
-                        >
-                          <Edit3 className="w-3 h-3 mr-1" /> Editar Períodos & Abono
-                        </Button>
+                        <div className="flex items-center gap-1.5 self-start sm:self-auto">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleAbrirEditarFerias(p)}
+                            className="h-7 text-xs border-amber-300 text-amber-800 hover:bg-amber-50"
+                          >
+                            <Edit3 className="w-3 h-3 mr-1" /> Editar Períodos & Abono
+                          </Button>
+                          {(isAdmin || can('ferias', 'excluir')) && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setPeriodoParaExcluir(p)}
+                              className="h-7 text-xs border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 hover:border-red-300"
+                              title="Excluir período de férias"
+                            >
+                              <Trash2 className="w-3 h-3 mr-1" /> Excluir
+                            </Button>
+                          )}
+                        </div>
                       </div>
 
                       {p.historico_migracao && (
@@ -4413,11 +4464,11 @@ export const ColaboradorDetalhe: React.FC = () => {
               </span>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
-                  <Label className="text-[11px]">Quantidade de Dias Vendidos</Label>
+                  <Label className="text-[11px]">Quantidade de Dias Vendidos (Máx 30)</Label>
                   <Input
                     type="number"
                     min="0"
-                    max="10"
+                    max="30"
                     value={feriasForm.abono_pecuniario_dias ?? 0}
                     onChange={(e) =>
                       setFeriasForm({
@@ -4559,6 +4610,50 @@ export const ColaboradorDetalhe: React.FC = () => {
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* DIÁLOGO DE CONFIRMAÇÃO DE EXCLUSÃO DE PERÍODO DE FÉRIAS */}
+      <AlertDialog
+        open={!!periodoParaExcluir}
+        onOpenChange={(aberto) => {
+          if (!aberto) setPeriodoParaExcluir(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-sm font-bold text-red-600 flex items-center gap-1.5">
+              <Trash2 className="w-4 h-4" /> Excluir Período de Férias
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-slate-600 space-y-2">
+              <p>Tem certeza de que deseja excluir este período aquisitivo de férias?</p>
+              {periodoParaExcluir && (
+                <div className="bg-slate-50 p-2.5 rounded border border-slate-200 font-mono text-slate-800 text-[11px]">
+                  <div>
+                    Período: {formatarData(periodoParaExcluir.inicio_aquisitivo)} a{' '}
+                    {formatarData(periodoParaExcluir.fim_aquisitivo)}
+                  </div>
+                  <div>Limite Concessão: {formatarData(periodoParaExcluir.limite_concessao)}</div>
+                  <div>Direito: {periodoParaExcluir.dias_direito || 30} dias</div>
+                </div>
+              )}
+              <p className="text-slate-500">
+                Esta ação removerá o período do colaborador e não poderá ser desfeita.
+              </p>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={excluindoPeriodo} className="text-xs">
+              Cancelar
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={excluindoPeriodo}
+              onClick={handleConfirmarExclusaoPeriodo}
+              className="bg-red-600 hover:bg-red-700 text-white text-xs"
+            >
+              {excluindoPeriodo ? 'Excluindo...' : 'Confirmar exclusão'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* DIÁLOGO DE CONFIRMAÇÃO DE EXCLUSÃO DE CONTRATO (SOFT DELETE) */}
       <AlertDialog
