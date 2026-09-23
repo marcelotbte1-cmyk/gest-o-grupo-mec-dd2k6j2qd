@@ -6,9 +6,12 @@ import type {
   PontoCampanha,
   TipoJornadaPonto,
   StatusFolhaPonto,
+  DecisaoSaldoRH,
+  DadosFechamentoPonto,
   Colaborador,
   Loja,
 } from '@/types'
+import { formatarDataDDMMAA } from '@/lib/formatters'
 import {
   gerarDatasPeriodo,
   formatarTituloFolha,
@@ -43,7 +46,7 @@ export async function listarFolhasPontoPorLoja(
   const records = await pb.collection('ponto_folhas').getFullList<PontoFolha>({
     filter,
     sort: '-competencia_ano,-competencia_mes,colaborador_id.nome_completo',
-    expand: 'colaborador_id,loja_atuante_id,conferido_por_id',
+    expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id',
   })
 
   return records
@@ -83,7 +86,7 @@ export async function obterColaboradorDoUsuario(
  */
 export async function obterFolhaPonto(id: string): Promise<PontoFolha> {
   return await pb.collection('ponto_folhas').getOne<PontoFolha>(id, {
-    expand: 'colaborador_id,loja_atuante_id,conferido_por_id',
+    expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id',
   })
 }
 
@@ -248,13 +251,45 @@ export async function criarFolhaPonto(dados: {
     // Não existe, prosseguir
   }
 
+  // Identificar mês anterior para buscar saldos repassados
+  let mesAnterior = dados.competenciaMes - 1
+  let anoAnterior = dados.competenciaAno
+  if (mesAnterior === 0) {
+    mesAnterior = 12
+    anoAnterior -= 1
+  }
+
+  let saldoInicialNormal = 0
+  let saldoInicialFeriado = 0
+
+  try {
+    const folhaAnterior = await pb
+      .collection('ponto_folhas')
+      .getFirstListItem<PontoFolha>(
+        `colaborador_id = '${dados.colaboradorId}' && competencia_ano = ${anoAnterior} && competencia_mes = ${mesAnterior}`,
+      )
+      .catch(() => null)
+
+    if (folhaAnterior) {
+      // Se a folha anterior foi fechada com saldo repassado
+      if (folhaAnterior.saldo_repassado_normal_minutos !== undefined) {
+        saldoInicialNormal = folhaAnterior.saldo_repassado_normal_minutos
+      }
+      if (folhaAnterior.saldo_repassado_feriado_minutos !== undefined) {
+        saldoInicialFeriado = folhaAnterior.saldo_repassado_feriado_minutos
+      }
+    }
+  } catch (e) {
+    console.warn('Não foi possível verificar folha do mês anterior:', e)
+  }
+
   // Gerar datas 26/mês_ant a 25/mês_atual
   const datasGrade = gerarDatasPeriodo(dados.competenciaAno, dados.competenciaMes)
   const dtInicio = datasGrade[0].dataIso
   const dtFim = datasGrade[datasGrade.length - 1].dataIso
   const titulo = formatarTituloFolha(dados.competenciaAno, dados.competenciaMes)
 
-  // Criar registro da folha
+  // Criar registro da folha com os saldos iniciais herdados
   const folha = await pb.collection('ponto_folhas').create<PontoFolha>({
     colaborador_id: dados.colaboradorId,
     loja_atuante_id: lojaAtuanteId,
@@ -265,8 +300,10 @@ export async function criarFolhaPonto(dados: {
     titulo,
     tipo_jornada: dados.tipoJornada,
     status: 'Em preenchimento',
-    saldo_normal_minutos: 0,
-    saldo_feriado_minutos: 0,
+    saldo_inicial_normal_minutos: saldoInicialNormal,
+    saldo_inicial_feriado_minutos: saldoInicialFeriado,
+    saldo_normal_minutos: saldoInicialNormal,
+    saldo_feriado_minutos: saldoInicialFeriado,
     total_horas_trabalhadas_minutos: 0,
     observacoes: dados.observacoes || '',
   })
@@ -369,9 +406,17 @@ export async function salvarGradePonto(
   }
 
   // Atualizar a folha mestre
+  // Incorpora o saldo inicial carregado (se houver)
+  const folhaAtual = await pb.collection('ponto_folhas').getOne<PontoFolha>(folhaId)
+  const saldoInicialNormal = folhaAtual.saldo_inicial_normal_minutos || 0
+  const saldoInicialFeriado = folhaAtual.saldo_inicial_feriado_minutos || 0
+
+  const saldoNormalFinalCalculado = resultado.saldoNormalMinutos + saldoInicialNormal
+  const saldoFeriadoFinalCalculado = resultado.saldoFeriadoMinutos + saldoInicialFeriado
+
   const updatePayload: Record<string, any> = {
-    saldo_normal_minutos: resultado.saldoNormalMinutos,
-    saldo_feriado_minutos: resultado.saldoFeriadoMinutos,
+    saldo_normal_minutos: saldoNormalFinalCalculado,
+    saldo_feriado_minutos: saldoFeriadoFinalCalculado,
     total_horas_trabalhadas_minutos: resultado.totalTrabalhadoMinutos,
   }
 
@@ -386,7 +431,7 @@ export async function salvarGradePonto(
   const folhaAtualizada = await pb
     .collection('ponto_folhas')
     .update<PontoFolha>(folhaId, updatePayload, {
-      expand: 'colaborador_id,loja_atuante_id,conferido_por_id',
+      expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id',
     })
 
   return {
@@ -403,4 +448,162 @@ export async function salvarGradePonto(
  */
 export async function excluirFolhaPonto(id: string): Promise<void> {
   await pb.collection('ponto_folhas').delete(id)
+}
+
+/**
+ * Executa o Fechamento Mensal da Folha de Ponto (Passo 2):
+ * - Saldos finais normal e feriado/domingo separados.
+ * - Para cada tipo, o RH decide repassar integral/parcial ou pagar integral/parcial.
+ * - Parcela paga zera o saldo daquele valor.
+ * - Parcela repassada é gravada para carregar automaticamente no próximo período.
+ * - Registra evento na collection 'auditoria' com campo entidade='ponto_folhas' (conforme requisito).
+ * - Se a folha do mês seguinte já tiver sido criada, atualiza os saldos iniciais dela retroativamente.
+ */
+export async function fecharFolhaPonto(dados: {
+  folhaId: string
+  usuarioId: string
+  usuarioNome: string
+  decisaoNormal: DecisaoSaldoRH
+  decisaoFeriado: DecisaoSaldoRH
+  saldoNormalMinutos: number
+  saldoFeriadoMinutos: number
+  repassadoNormalMinutos: number
+  pagoNormalMinutos: number
+  repassadoFeriadoMinutos: number
+  pagoFeriadoMinutos: number
+  observacoes?: string
+}): Promise<PontoFolha> {
+  const folha = await pb.collection('ponto_folhas').getOne<PontoFolha>(dados.folhaId, {
+    expand: 'colaborador_id,loja_atuante_id',
+  })
+
+  const agoraIso = new Date().toISOString()
+  const payloadDadosFechamento: DadosFechamentoPonto = {
+    fechado_por_id: dados.usuarioId,
+    fechado_por_nome: dados.usuarioNome,
+    fechado_em: agoraIso,
+    decisao_normal: dados.decisaoNormal,
+    decisao_feriado: dados.decisaoFeriado,
+    saldo_final_normal_minutos: dados.saldoNormalMinutos,
+    saldo_final_feriado_minutos: dados.saldoFeriadoMinutos,
+    repassado_normal_minutos: dados.repassadoNormalMinutos,
+    pago_normal_minutos: dados.pagoNormalMinutos,
+    repassado_feriado_minutos: dados.repassadoFeriadoMinutos,
+    pago_feriado_minutos: dados.pagoFeriadoMinutos,
+    observacoes: dados.observacoes,
+  }
+
+  // Atualizar a folha atual com status 'Fechada' e os saldos decididos
+  const folhaFechada = await pb.collection('ponto_folhas').update<PontoFolha>(
+    dados.folhaId,
+    {
+      status: 'Fechada',
+      saldo_repassado_normal_minutos: dados.repassadoNormalMinutos,
+      saldo_repassado_feriado_minutos: dados.repassadoFeriadoMinutos,
+      saldo_pago_normal_minutos: dados.pagoNormalMinutos,
+      saldo_pago_feriado_minutos: dados.pagoFeriadoMinutos,
+      fechado_por_id: dados.usuarioId,
+      fechado_em: agoraIso,
+      dados_fechamento: payloadDadosFechamento,
+    },
+    {
+      expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id',
+    },
+  )
+
+  // Registrar na collection 'auditoria' (campo real: entidade)
+  try {
+    await pb.collection('auditoria').create({
+      usuario_id: dados.usuarioId,
+      entidade: 'ponto_folhas',
+      registro_id: dados.folhaId,
+      campo: 'FECHAMENTO MENSAL PONTO_FOLHAS',
+      valor_anterior: JSON.stringify({
+        status: folha.status,
+        saldo_normal_minutos: folha.saldo_normal_minutos,
+        saldo_feriado_minutos: folha.saldo_feriado_minutos,
+      }),
+      valor_novo: JSON.stringify({
+        status: 'Fechada',
+        decisao_normal: dados.decisaoNormal,
+        decisao_feriado: dados.decisaoFeriado,
+        repassado_normal_minutos: dados.repassadoNormalMinutos,
+        pago_normal_minutos: dados.pagoNormalMinutos,
+        repassado_feriado_minutos: dados.repassadoFeriadoMinutos,
+        pago_feriado_minutos: dados.pagoFeriadoMinutos,
+      }),
+      justificativa: `Fechamento do ciclo por ${dados.usuarioNome} em ${agoraIso}. Normal: repasse=${dados.repassadoNormalMinutos}m, pago=${dados.pagoNormalMinutos}m. Dom/Fer: repasse=${dados.repassadoFeriadoMinutos}m, pago=${dados.pagoFeriadoMinutos}m.${dados.observacoes ? ' Obs: ' + dados.observacoes : ''}`,
+    })
+  } catch (errAuditoria) {
+    console.warn('Falha ao gravar registro de auditoria do fechamento de ponto:', errAuditoria)
+  }
+
+  // Se a folha do mês subsequente já existir, sincroniza os saldos iniciais dela
+  let proxMes = folha.competencia_mes + 1
+  let proxAno = folha.competencia_ano
+  if (proxMes > 12) {
+    proxMes = 1
+    proxAno += 1
+  }
+
+  try {
+    const folhaSeguinte = await pb
+      .collection('ponto_folhas')
+      .getFirstListItem<PontoFolha>(
+        `colaborador_id = '${folha.colaborador_id}' && competencia_ano = ${proxAno} && competencia_mes = ${proxMes}`,
+      )
+      .catch(() => null)
+
+    if (folhaSeguinte) {
+      await pb.collection('ponto_folhas').update(folhaSeguinte.id, {
+        saldo_inicial_normal_minutos: dados.repassadoNormalMinutos,
+        saldo_inicial_feriado_minutos: dados.repassadoFeriadoMinutos,
+      })
+    }
+  } catch (e) {
+    console.warn('Não foi possível sincronizar saldos na folha seguinte:', e)
+  }
+
+  return folhaFechada
+}
+
+/**
+ * Reabre uma folha fechada para edição pelo RH/Admin
+ */
+export async function reabrirFolhaPonto(
+  folhaId: string,
+  usuarioId: string,
+  usuarioNome: string,
+  justificativa: string,
+): Promise<PontoFolha> {
+  const folha = await pb.collection('ponto_folhas').getOne<PontoFolha>(folhaId)
+
+  const atualizada = await pb.collection('ponto_folhas').update<PontoFolha>(
+    folhaId,
+    {
+      status: 'Em preenchimento',
+      fechado_por_id: null,
+      fechado_em: null,
+    },
+    {
+      expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id',
+    },
+  )
+
+  // Grava na auditoria
+  try {
+    await pb.collection('auditoria').create({
+      usuario_id: usuarioId,
+      entidade: 'ponto_folhas',
+      registro_id: folhaId,
+      campo: 'REABERTURA PONTO_FOLHAS',
+      valor_anterior: JSON.stringify({ status: folha.status }),
+      valor_novo: JSON.stringify({ status: 'Em preenchimento' }),
+      justificativa: `Folha reaberta por ${usuarioNome}. Motivo: ${justificativa || 'Reabertura autorizada'}`,
+    })
+  } catch (errAuditoria) {
+    console.warn('Falha ao registrar auditoria de reabertura:', errAuditoria)
+  }
+
+  return atualizada
 }

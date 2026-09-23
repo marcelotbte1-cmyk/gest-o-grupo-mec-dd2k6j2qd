@@ -1,0 +1,513 @@
+import React, { useState, useEffect } from 'react'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import {
+  FileCheck2,
+  Calendar,
+  DollarSign,
+  ArrowRight,
+  User,
+  Building2,
+  AlertCircle,
+  Clock,
+  Sparkles,
+} from 'lucide-react'
+import type { PontoFolha, DecisaoSaldoRH } from '@/types'
+import { minutosParaHora } from '@/lib/pontoCalculos'
+import { formatarDataDDMMAA } from '@/lib/formatters'
+import { fecharFolhaPonto } from '@/services/ponto'
+import { toast } from 'sonner'
+
+interface ModalFechamentoMensalProps {
+  aberto: boolean
+  onOpenChange: (aberto: boolean) => void
+  folha: PontoFolha | null
+  usuarioId?: string
+  usuarioNome?: string
+  onSucesso: (folhaAtualizada: PontoFolha) => void
+}
+
+export function ModalFechamentoMensal({
+  aberto,
+  onOpenChange,
+  folha,
+  usuarioId,
+  usuarioNome,
+  onSucesso,
+}: ModalFechamentoMensalProps) {
+  const saldoNormal = folha?.saldo_normal_minutos || 0
+  const saldoFeriado = folha?.saldo_feriado_minutos || 0
+
+  // Decisão para Saldo Normal
+  const [decisaoNormal, setDecisaoNormal] = useState<DecisaoSaldoRH>('repassar_integral')
+  const [horasRepassarNormalStr, setHorasRepassarNormalStr] = useState<string>('')
+  const [horasPagarNormalStr, setHorasPagarNormalStr] = useState<string>('')
+
+  // Decisão para Saldo Feriado / Domingo
+  const [decisaoFeriado, setDecisaoFeriado] = useState<DecisaoSaldoRH>('pagar_integral')
+  const [horasRepassarFeriadoStr, setHorasRepassarFeriadoStr] = useState<string>('')
+  const [horasPagarFeriadoStr, setHorasPagarFeriadoStr] = useState<string>('')
+
+  const [observacoes, setObservacoes] = useState<string>('')
+  const [salvando, setSalvando] = useState<boolean>(false)
+
+  // Inicializar valores quando a folha abre
+  useEffect(() => {
+    if (folha) {
+      if (folha.dados_fechamento) {
+        setDecisaoNormal(folha.dados_fechamento.decisao_normal || 'repassar_integral')
+        setDecisaoFeriado(folha.dados_fechamento.decisao_feriado || 'pagar_integral')
+        setHorasRepassarNormalStr(
+          folha.dados_fechamento.repassado_normal_minutos !== undefined
+            ? (folha.dados_fechamento.repassado_normal_minutos / 60).toFixed(1)
+            : '',
+        )
+        setHorasPagarNormalStr(
+          folha.dados_fechamento.pago_normal_minutos !== undefined
+            ? (folha.dados_fechamento.pago_normal_minutos / 60).toFixed(1)
+            : '',
+        )
+        setHorasRepassarFeriadoStr(
+          folha.dados_fechamento.repassado_feriado_minutos !== undefined
+            ? (folha.dados_fechamento.repassado_feriado_minutos / 60).toFixed(1)
+            : '',
+        )
+        setHorasPagarFeriadoStr(
+          folha.dados_fechamento.pago_feriado_minutos !== undefined
+            ? (folha.dados_fechamento.pago_feriado_minutos / 60).toFixed(1)
+            : '',
+        )
+        setObservacoes(folha.dados_fechamento.observacoes || '')
+      } else {
+        // Padrão do Grupo MeC: banco normal geralmente repassa integral, feriado 100% vai para pagamento
+        setDecisaoNormal('repassar_integral')
+        setDecisaoFeriado('pagar_integral')
+        setHorasRepassarNormalStr(Math.max(0, saldoNormal / 60).toFixed(1))
+        setHorasPagarNormalStr('0')
+        setHorasRepassarFeriadoStr('0')
+        setHorasPagarFeriadoStr(Math.max(0, saldoFeriado / 60).toFixed(1))
+        setObservacoes('')
+      }
+    }
+  }, [folha])
+
+  // Calcular parcelas em minutos
+  const calcularMinutos = (
+    decisao: DecisaoSaldoRH,
+    saldoTotal: number,
+    repassarStr: string,
+    pagarStr: string,
+  ) => {
+    if (decisao === 'repassar_integral') {
+      return { repassado: saldoTotal, pago: 0 }
+    }
+    if (decisao === 'pagar_integral') {
+      return { repassado: 0, pago: saldoTotal }
+    }
+    if (decisao === 'zerar') {
+      return { repassado: 0, pago: 0 }
+    }
+    // Parcial
+    const rH = Number.parseFloat(repassarStr.replace(',', '.')) || 0
+    const pH = Number.parseFloat(pagarStr.replace(',', '.')) || 0
+    return {
+      repassado: Math.round(rH * 60),
+      pago: Math.round(pH * 60),
+    }
+  }
+
+  const { repassado: repNormalMin, pago: pagNormalMin } = calcularMinutos(
+    decisaoNormal,
+    saldoNormal,
+    horasRepassarNormalStr,
+    horasPagarNormalStr,
+  )
+
+  const { repassado: repFerMin, pago: pagFerMin } = calcularMinutos(
+    decisaoFeriado,
+    saldoFeriado,
+    horasRepassarFeriadoStr,
+    horasPagarFeriadoStr,
+  )
+
+  if (!folha) return null
+
+  const handleConfirmarFechamento = async () => {
+    if (!usuarioId) {
+      toast.error('Usuário não autenticado para registrar o fechamento.')
+      return
+    }
+
+    setSalvando(true)
+    try {
+      const atualizada = await fecharFolhaPonto({
+        folhaId: folha.id,
+        usuarioId,
+        usuarioNome: usuarioNome || 'Usuário RH',
+        decisaoNormal,
+        decisaoFeriado,
+        saldoNormalMinutos: saldoNormal,
+        saldoFeriadoMinutos: saldoFeriado,
+        repassadoNormalMinutos: repNormalMin,
+        pagoNormalMinutos: pagNormalMin,
+        repassadoFeriadoMinutos: repFerMin,
+        pagoFeriadoMinutos: pagFerMin,
+        observacoes,
+      })
+
+      toast.success(
+        'Fechamento mensal registrado com sucesso! Decisão gravada e saldos preparados para o mês seguinte.',
+      )
+      onSucesso(atualizada)
+      onOpenChange(false)
+    } catch (err: any) {
+      console.error('Erro ao fechar folha:', err)
+      toast.error(err.message || 'Falha ao realizar o fechamento mensal da folha.')
+    } finally {
+      setSalvando(false)
+    }
+  }
+
+  const colab = folha.expand?.colaborador_id
+  const loja = folha.expand?.loja_atuante_id
+
+  return (
+    <Dialog open={aberto} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-2xl max-h-[92vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="text-base md:text-lg font-bold text-slate-900 flex items-center gap-2">
+            <FileCheck2 className="w-5 h-5 text-amber-600" />
+            <span>Passo 2 — Fechamento Mensal da Folha (Ciclo 26 a 25)</span>
+          </DialogTitle>
+          <DialogDescription className="text-xs text-slate-500">
+            Encerramento do período e destinação dos saldos acumulados de banco de horas (decisão
+            exclusiva do RH).
+          </DialogDescription>
+        </DialogHeader>
+
+        {/* Resumo do Colaborador e Competência */}
+        <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1 text-xs">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div className="font-bold text-slate-900 text-sm">
+              {colab?.nome_completo || 'Colaborador'}
+            </div>
+            <div className="font-mono text-slate-600">
+              Período: {formatarDataDDMMAA(folha.periodo_inicio)} a{' '}
+              {formatarDataDDMMAA(folha.periodo_fim)}
+            </div>
+          </div>
+          <div className="flex items-center gap-3 text-slate-600 flex-wrap">
+            <span>
+              Cargo: <strong>{colab?.expand?.cargo_id?.nome || 'Não informado'}</strong>
+            </span>
+            <span>•</span>
+            <span>
+              Loja:{' '}
+              <strong>
+                {loja?.codigo} - {loja?.nome}
+              </strong>
+            </span>
+            <span>•</span>
+            <span>
+              Jornada: <strong>{folha.tipo_jornada}</strong>
+            </span>
+          </div>
+        </div>
+
+        <div className="space-y-5 py-2">
+          {/* 1. SEÇÃO SALDO NORMAL */}
+          <div className="border border-slate-200 rounded-lg p-4 space-y-3 bg-white">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <div>
+                <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide">
+                  1. Saldo de Horas Normais (Banco Regular)
+                </h4>
+                <p className="text-[11px] text-slate-500">
+                  Horas de seg-sáb decorrentes da jornada padrão contratual
+                </p>
+              </div>
+              <div
+                className={`text-base font-bold font-mono ${
+                  saldoNormal > 0
+                    ? 'text-emerald-600'
+                    : saldoNormal < 0
+                      ? 'text-red-600'
+                      : 'text-slate-600'
+                }`}
+              >
+                {minutosParaHora(saldoNormal, true)} ({((saldoNormal || 0) / 60).toFixed(1)}h)
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label className="text-xs font-semibold text-slate-700">Decisão do RH:</Label>
+              <RadioGroup
+                value={decisaoNormal}
+                onValueChange={(val) => setDecisaoNormal(val as DecisaoSaldoRH)}
+                className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs"
+              >
+                <div className="flex items-center space-x-2 border rounded-md p-2 hover:bg-slate-50 cursor-pointer">
+                  <RadioGroupItem value="repassar_integral" id="r_norm_int" />
+                  <label htmlFor="r_norm_int" className="text-xs font-medium cursor-pointer">
+                    Repassar <strong>INTEGRAL</strong> p/ mês seguinte
+                  </label>
+                </div>
+
+                <div className="flex items-center space-x-2 border rounded-md p-2 hover:bg-slate-50 cursor-pointer">
+                  <RadioGroupItem value="pagar_integral" id="p_norm_int" />
+                  <label htmlFor="p_norm_int" className="text-xs font-medium cursor-pointer">
+                    Contabilidade: <strong>PAGAR INTEGRAL</strong> (Zera saldo)
+                  </label>
+                </div>
+
+                <div className="flex items-center space-x-2 border rounded-md p-2 hover:bg-slate-50 cursor-pointer">
+                  <RadioGroupItem value="repassar_parcial" id="r_norm_parc" />
+                  <label htmlFor="r_norm_parc" className="text-xs font-medium cursor-pointer">
+                    Divisão: <strong>Repasse Parcial + Pagamento Parcial</strong>
+                  </label>
+                </div>
+
+                <div className="flex items-center space-x-2 border rounded-md p-2 hover:bg-slate-50 cursor-pointer">
+                  <RadioGroupItem value="zerar" id="z_norm" />
+                  <label htmlFor="z_norm" className="text-xs font-medium cursor-pointer">
+                    Zerar Saldo (Acordo / Compensação)
+                  </label>
+                </div>
+              </RadioGroup>
+            </div>
+
+            {/* Campos se for Parcial */}
+            {decisaoNormal === 'repassar_parcial' && (
+              <div className="grid grid-cols-2 gap-3 pt-2 bg-slate-50 p-3 rounded-md border border-slate-200">
+                <div>
+                  <Label className="text-[11px] font-semibold text-slate-700">
+                    Horas a REPASSAR (mês seguinte):
+                  </Label>
+                  <div className="flex items-center gap-1 mt-1">
+                    <Input
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      value={horasRepassarNormalStr}
+                      onChange={(e) => setHorasRepassarNormalStr(e.target.value)}
+                      placeholder="Ex: 10.5"
+                      className="h-8 text-xs font-mono"
+                    />
+                    <span className="text-xs text-slate-500">horas</span>
+                  </div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">
+                    Equivale a {minutosParaHora(repNormalMin)}
+                  </div>
+                </div>
+
+                <div>
+                  <Label className="text-[11px] font-semibold text-slate-700">
+                    Horas a PAGAR (folha de pagamento):
+                  </Label>
+                  <div className="flex items-center gap-1 mt-1">
+                    <Input
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      value={horasPagarNormalStr}
+                      onChange={(e) => setHorasPagarNormalStr(e.target.value)}
+                      placeholder="Ex: 5.0"
+                      className="h-8 text-xs font-mono"
+                    />
+                    <span className="text-xs text-slate-500">horas</span>
+                  </div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">
+                    Equivale a {minutosParaHora(pagNormalMin)}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="text-[11px] text-slate-500 bg-slate-50 p-2 rounded flex items-center justify-between">
+              <span>
+                Resultado: Repassar <strong>{minutosParaHora(repNormalMin)}</strong> | Pagar{' '}
+                <strong>{minutosParaHora(pagNormalMin)}</strong>
+              </span>
+              <span className="font-mono text-slate-400">
+                Total:{' '}
+                {minutosParaHora(decisaoNormal === 'zerar' ? 0 : repNormalMin + pagNormalMin)}
+              </span>
+            </div>
+          </div>
+
+          {/* 2. SEÇÃO SALDO DOMINGO / FERIADO */}
+          <div className="border border-slate-200 rounded-lg p-4 space-y-3 bg-white">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <div>
+                <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1.5">
+                  <span>2. Saldo Domingos e Feriados (Banco 100%)</span>
+                  <span className="text-[10px] text-indigo-600 font-semibold">• Separado</span>
+                </h4>
+                <p className="text-[11px] text-slate-500">
+                  Horas trabalhadas em domingos da escala e feriados (adicional 100%)
+                </p>
+              </div>
+              <div
+                className={`text-base font-bold font-mono ${
+                  saldoFeriado > 0
+                    ? 'text-indigo-600'
+                    : saldoFeriado < 0
+                      ? 'text-red-600'
+                      : 'text-slate-600'
+                }`}
+              >
+                {minutosParaHora(saldoFeriado, true)} ({((saldoFeriado || 0) / 60).toFixed(1)}h)
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label className="text-xs font-semibold text-slate-700">Decisão do RH:</Label>
+              <RadioGroup
+                value={decisaoFeriado}
+                onValueChange={(val) => setDecisaoFeriado(val as DecisaoSaldoRH)}
+                className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs"
+              >
+                <div className="flex items-center space-x-2 border rounded-md p-2 hover:bg-slate-50 cursor-pointer">
+                  <RadioGroupItem value="pagar_integral" id="p_fer_int" />
+                  <label htmlFor="p_fer_int" className="text-xs font-medium cursor-pointer">
+                    Contabilidade: <strong>PAGAR INTEGRAL</strong> (Recomendado 100%)
+                  </label>
+                </div>
+
+                <div className="flex items-center space-x-2 border rounded-md p-2 hover:bg-slate-50 cursor-pointer">
+                  <RadioGroupItem value="repassar_integral" id="r_fer_int" />
+                  <label htmlFor="r_fer_int" className="text-xs font-medium cursor-pointer">
+                    Repassar <strong>INTEGRAL</strong> p/ mês seguinte
+                  </label>
+                </div>
+
+                <div className="flex items-center space-x-2 border rounded-md p-2 hover:bg-slate-50 cursor-pointer">
+                  <RadioGroupItem value="repassar_parcial" id="r_fer_parc" />
+                  <label htmlFor="r_fer_parc" className="text-xs font-medium cursor-pointer">
+                    Divisão: <strong>Repasse Parcial + Pagamento Parcial</strong>
+                  </label>
+                </div>
+
+                <div className="flex items-center space-x-2 border rounded-md p-2 hover:bg-slate-50 cursor-pointer">
+                  <RadioGroupItem value="zerar" id="z_fer" />
+                  <label htmlFor="z_fer" className="text-xs font-medium cursor-pointer">
+                    Zerar Saldo (Compensado em folgas)
+                  </label>
+                </div>
+              </RadioGroup>
+            </div>
+
+            {/* Campos se for Parcial */}
+            {decisaoFeriado === 'repassar_parcial' && (
+              <div className="grid grid-cols-2 gap-3 pt-2 bg-slate-50 p-3 rounded-md border border-slate-200">
+                <div>
+                  <Label className="text-[11px] font-semibold text-slate-700">
+                    Horas a REPASSAR (mês seguinte):
+                  </Label>
+                  <div className="flex items-center gap-1 mt-1">
+                    <Input
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      value={horasRepassarFeriadoStr}
+                      onChange={(e) => setHorasRepassarFeriadoStr(e.target.value)}
+                      placeholder="Ex: 4.0"
+                      className="h-8 text-xs font-mono"
+                    />
+                    <span className="text-xs text-slate-500">horas</span>
+                  </div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">
+                    Equivale a {minutosParaHora(repFerMin)}
+                  </div>
+                </div>
+
+                <div>
+                  <Label className="text-[11px] font-semibold text-slate-700">
+                    Horas a PAGAR (contabilidade 100%):
+                  </Label>
+                  <div className="flex items-center gap-1 mt-1">
+                    <Input
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      value={horasPagarFeriadoStr}
+                      onChange={(e) => setHorasPagarFeriadoStr(e.target.value)}
+                      placeholder="Ex: 8.0"
+                      className="h-8 text-xs font-mono"
+                    />
+                    <span className="text-xs text-slate-500">horas</span>
+                  </div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">
+                    Equivale a {minutosParaHora(pagFerMin)}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="text-[11px] text-slate-500 bg-slate-50 p-2 rounded flex items-center justify-between">
+              <span>
+                Resultado: Repassar <strong>{minutosParaHora(repFerMin)}</strong> | Pagar{' '}
+                <strong>{minutosParaHora(pagFerMin)}</strong>
+              </span>
+              <span className="font-mono text-slate-400">
+                Total: {minutosParaHora(decisaoFeriado === 'zerar' ? 0 : repFerMin + pagFerMin)}
+              </span>
+            </div>
+          </div>
+
+          {/* 3. OBSERVAÇÕES & AUDITORIA */}
+          <div className="space-y-1.5">
+            <Label className="text-xs font-semibold text-slate-700">
+              Observações do Fechamento / Justificativa para Auditoria:
+            </Label>
+            <Textarea
+              rows={2}
+              value={observacoes}
+              onChange={(e) => setObservacoes(e.target.value)}
+              placeholder="Descreva eventuais acordos de compensação, alinhamentos com o colaborador ou instruções contábeis..."
+              className="text-xs"
+            />
+            <p className="text-[10px] text-slate-400">
+              Esta ação será auditada na collection <code className="font-mono">auditoria</code> com
+              o usuário responsável (<strong className="text-slate-600">{usuarioNome}</strong>) e
+              data-hora exata.
+            </p>
+          </div>
+        </div>
+
+        <DialogFooter className="gap-2 sm:gap-0">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => onOpenChange(false)}
+            className="text-xs"
+          >
+            Cancelar
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={salvando}
+            onClick={handleConfirmarFechamento}
+            className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs flex items-center gap-1.5"
+          >
+            <FileCheck2 className="w-4 h-4" />
+            <span>{salvando ? 'Fechando Folha...' : 'Efetivar Fechamento Mensal'}</span>
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

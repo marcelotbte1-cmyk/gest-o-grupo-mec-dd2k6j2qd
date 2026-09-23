@@ -42,14 +42,18 @@ import {
   salvarGradePonto,
   obterHorarioLoja,
   listarCampanhas,
+  reabrirFolhaPonto,
 } from '@/services/ponto'
-import { pb } from '@/lib/pocketbase/client'
+import { ModalFechamentoMensal } from '@/components/ModalFechamentoMensal'
+import { FileCheck2 } from 'lucide-react'
+import pb from '@/lib/pocketbase/client'
 import {
   minutosParaHora,
   horaParaMinutos,
   recalcularEValidarGrade,
   formatarTituloFolha,
 } from '@/lib/pontoCalculos'
+import { formatarDataDDMMAA, formatarDataBR } from '@/lib/formatters'
 
 export function FolhaPontoGrade() {
   const { id } = useParams<{ id: string }>()
@@ -65,6 +69,7 @@ export function FolhaPontoGrade() {
 
   const [carregando, setCarregando] = useState<boolean>(true)
   const [salvando, setSalvando] = useState<boolean>(false)
+  const [modalFechamentoAberto, setModalFechamentoAberto] = useState<boolean>(false)
 
   // Carrega os dados da folha e lançamentos
   const carregarDados = useCallback(async () => {
@@ -296,9 +301,16 @@ export function FolhaPontoGrade() {
   }
 
   const podeEditar =
-    isAdmin ||
-    can('ponto', 'editar') ||
-    (can('colaboradores', 'editar') && folha?.status !== 'Conferida')
+    (isAdmin ||
+      can('ponto', 'editar') ||
+      (can('colaboradores', 'editar') && folha?.status !== 'Conferida')) &&
+    folha?.status !== 'Fechada'
+
+  // Permissão estrita para fechar a folha: RH / Admin (Gerente e Funcionário NÃO fecham)
+  const podeFechar =
+    !isFuncionario &&
+    !isGerente &&
+    (isAdmin || can('ponto', 'editar') || can('colaboradores', 'editar'))
 
   if (carregando) {
     return (
@@ -378,7 +390,7 @@ export function FolhaPontoGrade() {
                 <span>Salvar Rascunho</span>
               </Button>
 
-              {folha.status !== 'Conferida' ? (
+              {folha.status !== 'Conferida' && folha.status !== 'Fechada' ? (
                 <Button
                   size="sm"
                   disabled={salvando || temBloqueio7Dias}
@@ -388,7 +400,7 @@ export function FolhaPontoGrade() {
                   <CheckCircle className="w-3.5 h-3.5" />
                   <span>Concluir & Conferir</span>
                 </Button>
-              ) : (
+              ) : folha.status === 'Conferida' ? (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -397,10 +409,55 @@ export function FolhaPontoGrade() {
                   className="h-8 text-xs text-slate-600 hover:text-slate-900"
                 >
                   <Unlock className="w-3.5 h-3.5 mr-1" />
-                  Reabrir para Edição
+                  Reabrir Conferência
                 </Button>
-              )}
+              ) : null}
             </>
+          )}
+
+          {/* Botão Fechamento Mensal (Passo 2) - Apenas RH / Admin */}
+          {podeFechar && (
+            <Button
+              size="sm"
+              onClick={() => setModalFechamentoAberto(true)}
+              className={`h-8 text-xs flex items-center gap-1.5 ${
+                folha.status === 'Fechada'
+                  ? 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                  : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm'
+              }`}
+            >
+              <FileCheck2 className="w-3.5 h-3.5" />
+              <span>
+                {folha.status === 'Fechada' ? 'Revisar Fechamento' : 'Passo 2: Fechamento Mensal'}
+              </span>
+            </Button>
+          )}
+
+          {/* Se a folha estiver Fechada e for RH/Admin, permite reabertura */}
+          {podeFechar && folha.status === 'Fechada' && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={async () => {
+                if (!window.confirm('Deseja reabrir esta folha fechada para correções?')) return
+                try {
+                  const reaberta = await reabrirFolhaPonto(
+                    folha.id,
+                    user?.id || '',
+                    user?.name || 'RH',
+                    'Reabertura manual solicitada na grade',
+                  )
+                  setFolha(reaberta)
+                  toast.success('Folha reaberta para edições.')
+                } catch (e: any) {
+                  toast.error(e.message || 'Erro ao reabrir folha.')
+                }
+              }}
+              className="h-8 text-xs text-slate-600"
+            >
+              <Unlock className="w-3.5 h-3.5 mr-1" />
+              Reabrir Folha
+            </Button>
           )}
         </div>
       </div>
@@ -415,8 +472,37 @@ export function FolhaPontoGrade() {
           </span>
           <span className="text-xs text-slate-400 font-normal">|</span>
           <span className="text-xs font-medium text-slate-600">
-            Status: {folha.status === 'Conferida' ? 'Conferida' : 'Em preenchimento'}
+            Status:{' '}
+            {folha.status === 'Fechada'
+              ? 'Fechada (Ciclo Encerrado)'
+              : folha.status === 'Conferida'
+                ? 'Conferida'
+                : 'Em preenchimento'}
           </span>
+          {folha.saldo_inicial_normal_minutos !== undefined &&
+            folha.saldo_inicial_normal_minutos !== 0 && (
+              <>
+                <span className="text-xs text-slate-400 font-normal">|</span>
+                <span className="text-xs font-medium text-slate-600">
+                  Saldo Inicial Normal:{' '}
+                  <strong className="font-mono">
+                    {minutosParaHora(folha.saldo_inicial_normal_minutos, true)}
+                  </strong>
+                </span>
+              </>
+            )}
+          {folha.saldo_inicial_feriado_minutos !== undefined &&
+            folha.saldo_inicial_feriado_minutos !== 0 && (
+              <>
+                <span className="text-xs text-slate-400 font-normal">|</span>
+                <span className="text-xs font-medium text-indigo-700">
+                  Saldo Inicial Dom/Fer:{' '}
+                  <strong className="font-mono">
+                    {minutosParaHora(folha.saldo_inicial_feriado_minutos, true)}
+                  </strong>
+                </span>
+              </>
+            )}
         </div>
 
         <div className="text-xs text-slate-600 flex items-center gap-2 flex-wrap">
@@ -587,38 +673,34 @@ export function FolhaPontoGrade() {
         </CardHeader>
 
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left border-collapse min-w-[1050px]">
+          <div className="w-full">
+            <table className="w-full table-fixed text-[11px] text-left border-collapse">
               <thead>
-                <tr className="bg-slate-100/80 text-slate-700 border-b border-slate-200 font-semibold text-[11px]">
-                  <th className="py-2.5 px-2 text-center w-12">Dia</th>
-                  <th className="py-2.5 px-2 w-28">Data / Sem</th>
-                  <th className="py-2.5 px-2 text-center w-16">Folga?</th>
-                  <th className="py-2.5 px-2 text-center w-24">Entrada</th>
-                  <th className="py-2.5 px-2 text-center w-24">1º Int. Saída</th>
-                  <th className="py-2.5 px-2 text-center w-24">1º Int. Ret.</th>
+                <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200 font-semibold text-[10px] md:text-[11px]">
+                  <th className="py-2 px-1 text-center w-[36px]">Dia</th>
+                  <th className="py-2 px-1 w-[78px]">Data/Sem</th>
+                  <th className="py-2 px-1 text-center w-[46px]">Folga</th>
+                  <th className="py-2 px-0.5 text-center w-[70px]">Entrada</th>
+                  <th className="py-2 px-0.5 text-center w-[70px]">1º Int. S</th>
+                  <th className="py-2 px-0.5 text-center w-[70px]">1º Int. R</th>
                   {folha.tipo_jornada === '8h' && (
                     <>
-                      <th className="py-2.5 px-2 text-center w-24">2º Int. Saída</th>
-                      <th className="py-2.5 px-2 text-center w-24">2º Int. Ret.</th>
+                      <th className="py-2 px-0.5 text-center w-[70px]">2º Int. S</th>
+                      <th className="py-2 px-0.5 text-center w-[70px]">2º Int. R</th>
                     </>
                   )}
-                  <th className="py-2.5 px-2 text-center w-24">Saída</th>
-                  <th className="py-2.5 px-2 text-right w-20">Trabalhado</th>
-                  <th className="py-2.5 px-2 text-right w-20">Previsto</th>
-                  <th className="py-2.5 px-2 text-right w-20">Saldo Dia</th>
-                  <th className="py-2.5 px-2 text-center w-20">Banco</th>
-                  <th className="py-2.5 px-3 min-w-[200px]">Validações & Alertas</th>
+                  <th className="py-2 px-0.5 text-center w-[70px]">Saída</th>
+                  <th className="py-2 px-1 text-right w-[56px]">Trab.</th>
+                  <th className="py-2 px-1 text-right w-[54px]">Prev.</th>
+                  <th className="py-2 px-1 text-right w-[58px]">Saldo</th>
+                  <th className="py-2 px-1 text-center w-[54px]">Banco</th>
+                  <th className="py-2 px-2 w-auto">Alertas e Ocorrências</th>
                 </tr>
               </thead>
 
               <tbody className="divide-y divide-slate-100">
                 {lancamentosAtualizados.map((item, index) => {
-                  const dataApenas = item.data.split('T')[0]
-                  const partesData = dataApenas.split('-')
-                  const anoDoisDigitos = partesData[0] ? partesData[0].slice(-2) : '26'
-                  // Formato DD/MM/AA (Exigência H: ex. "26/10/26")
-                  const dataFormatadaDDMMAA = `${partesData[2]}/${partesData[1]}/${anoDoisDigitos}`
+                  const dataFormatadaDDMMAA = formatarDataDDMMAA(item.data)
                   const ehDomingoOuFeriado = item.dia_semana === 'DOM' || item.eh_feriado
 
                   // Alertas
@@ -646,16 +728,16 @@ export function FolhaPontoGrade() {
                       }`}
                     >
                       {/* Dia Ordem */}
-                      <td className="py-2 px-2 text-center font-mono font-medium text-slate-500">
+                      <td className="py-1.5 px-1 text-center font-mono font-medium text-slate-500 text-[10px]">
                         {item.dia_ordem}
                       </td>
 
-                      {/* Data DD/MM/AA / Dia da Semana correto (Exigência H & E) */}
-                      <td className="py-2 px-2">
-                        <div className="flex items-center gap-1.5 font-semibold text-slate-800 text-[11px]">
+                      {/* Data DD/MM/AA / Dia da Semana correto */}
+                      <td className="py-1.5 px-1">
+                        <div className="flex items-center gap-1 font-semibold text-slate-800 text-[10.5px]">
                           <span className="font-mono tracking-tight">{dataFormatadaDDMMAA}</span>
                           <span
-                            className={`text-[10px] font-bold ${
+                            className={`text-[9.5px] font-bold ${
                               item.dia_semana === 'DOM'
                                 ? 'text-red-600'
                                 : item.dia_semana === 'SAB'
@@ -663,157 +745,148 @@ export function FolhaPontoGrade() {
                                   : 'text-slate-600'
                             }`}
                           >
-                            ({item.dia_semana})
+                            {item.dia_semana}
                           </span>
                         </div>
 
-                        {/* Feriados Automáticos ou Manuais com Ação de Conversão */}
-                        <div className="mt-0.5 flex items-center gap-1">
+                        {/* Feriados Automáticos ou Manuais */}
+                        <div className="truncate">
                           {item.eh_feriado ? (
                             <button
                               type="button"
                               onClick={() => handleToggleFeriado(index)}
                               title="Feriado ativo. Clique para desmarcar se for dia normal."
-                              className="text-[10px] text-indigo-700 font-semibold hover:underline flex items-center gap-0.5"
+                              className="text-[9px] text-indigo-700 font-semibold hover:underline truncate block"
                             >
-                              <span>★ {item.nome_feriado || 'Feriado'}</span>
-                              <span className="text-[9px] text-indigo-400 font-normal print:hidden">
-                                (remover)
-                              </span>
+                              ★ {item.nome_feriado || 'Feriado'}
                             </button>
                           ) : (
                             <button
                               type="button"
                               onClick={() => handleToggleFeriado(index)}
-                              title="Clique para transformar este dia em FERIADO (Municipal/Estadual)"
-                              className="text-[9px] text-slate-400 hover:text-indigo-600 hover:underline print:hidden"
+                              title="Marcar feriado"
+                              className="text-[8.5px] text-slate-400 hover:text-indigo-600 hover:underline print:hidden"
                             >
-                              + Marcar feriado
+                              + feriado
                             </button>
                           )}
                         </div>
                       </td>
 
                       {/* Checkbox Folga */}
-                      <td className="py-2 px-2 text-center">
-                        <div className="flex flex-col items-center justify-center">
-                          <Checkbox
-                            checked={Boolean(item.eh_folga)}
-                            onCheckedChange={(checked) => {
-                              handleAlterarCampo(index, 'eh_folga', Boolean(checked))
-                              if (checked) {
-                                // Limpa horários ao marcar folga
-                                handleAlterarCampo(index, 'entrada', '')
-                                handleAlterarCampo(index, 'intervalo1_saida', '')
-                                handleAlterarCampo(index, 'intervalo1_retorno', '')
-                                handleAlterarCampo(index, 'intervalo2_saida', '')
-                                handleAlterarCampo(index, 'intervalo2_retorno', '')
-                                handleAlterarCampo(index, 'saida', '')
-                              }
-                            }}
-                            className="data-[state=checked]:bg-slate-700"
-                          />
-                          <span className="text-[9px] text-slate-400 mt-0.5">
-                            {item.eh_folga ? 'Folga' : ''}
-                          </span>
-                        </div>
+                      <td className="py-1.5 px-1 text-center">
+                        <Checkbox
+                          checked={Boolean(item.eh_folga)}
+                          onCheckedChange={(checked) => {
+                            handleAlterarCampo(index, 'eh_folga', Boolean(checked))
+                            if (checked) {
+                              handleAlterarCampo(index, 'entrada', '')
+                              handleAlterarCampo(index, 'intervalo1_saida', '')
+                              handleAlterarCampo(index, 'intervalo1_retorno', '')
+                              handleAlterarCampo(index, 'intervalo2_saida', '')
+                              handleAlterarCampo(index, 'intervalo2_retorno', '')
+                              handleAlterarCampo(index, 'saida', '')
+                            }
+                          }}
+                          className="h-3.5 w-3.5 data-[state=checked]:bg-slate-700 mx-auto"
+                        />
                       </td>
 
                       {/* Entrada */}
-                      <td className="py-2 px-1 text-center">
+                      <td className="py-1.5 px-0.5 text-center">
                         <Input
                           type="time"
                           value={item.entrada || ''}
-                          disabled={Boolean(item.eh_folga)}
+                          disabled={Boolean(item.eh_folga) || !podeEditar}
                           onChange={(e) => handleAlterarCampo(index, 'entrada', e.target.value)}
-                          className={`h-7 text-xs font-mono px-1 text-center ${
+                          className={`h-6 w-[68px] mx-auto text-[11px] font-mono px-1 py-0 text-center ${
                             temVermelho ? 'border-rose-300 bg-rose-50/50' : ''
                           }`}
                         />
                       </td>
 
                       {/* Intervalo 1 Saída */}
-                      <td className="py-2 px-1 text-center">
+                      <td className="py-1.5 px-0.5 text-center">
                         <Input
                           type="time"
                           value={item.intervalo1_saida || ''}
-                          disabled={Boolean(item.eh_folga)}
+                          disabled={Boolean(item.eh_folga) || !podeEditar}
                           onChange={(e) =>
                             handleAlterarCampo(index, 'intervalo1_saida', e.target.value)
                           }
-                          className="h-7 text-xs font-mono px-1 text-center"
+                          className="h-6 w-[68px] mx-auto text-[11px] font-mono px-1 py-0 text-center"
                         />
                       </td>
 
                       {/* Intervalo 1 Retorno */}
-                      <td className="py-2 px-1 text-center">
+                      <td className="py-1.5 px-0.5 text-center">
                         <Input
                           type="time"
                           value={item.intervalo1_retorno || ''}
-                          disabled={Boolean(item.eh_folga)}
+                          disabled={Boolean(item.eh_folga) || !podeEditar}
                           onChange={(e) =>
                             handleAlterarCampo(index, 'intervalo1_retorno', e.target.value)
                           }
-                          className="h-7 text-xs font-mono px-1 text-center"
+                          className="h-6 w-[68px] mx-auto text-[11px] font-mono px-1 py-0 text-center"
                         />
                       </td>
 
                       {/* Intervalo 2 (opcional para 8h dividido) */}
                       {folha.tipo_jornada === '8h' && (
                         <>
-                          <td className="py-2 px-1 text-center">
+                          <td className="py-1.5 px-0.5 text-center">
                             <Input
                               type="time"
                               value={item.intervalo2_saida || ''}
-                              disabled={Boolean(item.eh_folga)}
+                              disabled={Boolean(item.eh_folga) || !podeEditar}
                               placeholder="--:--"
                               onChange={(e) =>
                                 handleAlterarCampo(index, 'intervalo2_saida', e.target.value)
                               }
-                              className="h-7 text-xs font-mono px-1 text-center text-slate-600 placeholder:text-slate-300"
+                              className="h-6 w-[68px] mx-auto text-[11px] font-mono px-1 py-0 text-center text-slate-600 placeholder:text-slate-300"
                             />
                           </td>
-                          <td className="py-2 px-1 text-center">
+                          <td className="py-1.5 px-0.5 text-center">
                             <Input
                               type="time"
                               value={item.intervalo2_retorno || ''}
-                              disabled={Boolean(item.eh_folga)}
+                              disabled={Boolean(item.eh_folga) || !podeEditar}
                               placeholder="--:--"
                               onChange={(e) =>
                                 handleAlterarCampo(index, 'intervalo2_retorno', e.target.value)
                               }
-                              className="h-7 text-xs font-mono px-1 text-center text-slate-600 placeholder:text-slate-300"
+                              className="h-6 w-[68px] mx-auto text-[11px] font-mono px-1 py-0 text-center text-slate-600 placeholder:text-slate-300"
                             />
                           </td>
                         </>
                       )}
 
                       {/* Saída */}
-                      <td className="py-2 px-1 text-center">
+                      <td className="py-1.5 px-0.5 text-center">
                         <Input
                           type="time"
                           value={item.saida || ''}
-                          disabled={Boolean(item.eh_folga)}
+                          disabled={Boolean(item.eh_folga) || !podeEditar}
                           onChange={(e) => handleAlterarCampo(index, 'saida', e.target.value)}
-                          className={`h-7 text-xs font-mono px-1 text-center ${
+                          className={`h-6 w-[68px] mx-auto text-[11px] font-mono px-1 py-0 text-center ${
                             temVermelho ? 'border-rose-300 bg-rose-50/50' : ''
                           }`}
                         />
                       </td>
 
                       {/* Horas Trabalhadas */}
-                      <td className="py-2 px-2 text-right font-mono font-medium text-slate-800">
+                      <td className="py-1.5 px-1 text-right font-mono font-medium text-slate-800 text-[10.5px]">
                         {item.eh_folga ? '-' : minutosParaHora(item.horas_trabalhadas_minutos)}
                       </td>
 
                       {/* Previsto */}
-                      <td className="py-2 px-2 text-right font-mono text-slate-500">
+                      <td className="py-1.5 px-1 text-right font-mono text-slate-500 text-[10.5px]">
                         {item.eh_folga ? '-' : minutosParaHora(item.jornada_prevista_minutos)}
                       </td>
 
                       {/* Saldo Dia */}
                       <td
-                        className={`py-2 px-2 text-right font-mono font-bold ${
+                        className={`py-1.5 px-1 text-right font-mono font-bold text-[10.5px] ${
                           item.eh_folga
                             ? 'text-slate-400'
                             : saldoDia > 0
@@ -827,56 +900,58 @@ export function FolhaPontoGrade() {
                       </td>
 
                       {/* Banco Tipo - Texto Linear Simples */}
-                      <td className="py-2 px-2 text-center text-xs">
+                      <td className="py-1.5 px-1 text-center text-[10px]">
                         <span
                           className={
                             item.banco_tipo === 'feriado'
                               ? 'font-semibold text-indigo-700'
-                              : 'text-slate-600 font-normal'
+                              : 'text-slate-600'
                           }
                         >
                           {item.banco_tipo === 'feriado' ? 'Dom/Fer' : 'Normal'}
                         </span>
                       </td>
 
-                      {/* Validações e Alertas */}
-                      <td className="py-2 px-3">
-                        <div className="space-y-1">
+                      {/* Validações e Alertas (absorve o restante) */}
+                      <td className="py-1.5 px-2">
+                        <div className="space-y-0.5">
                           {alertas.length === 0 && !item.eh_folga && (
-                            <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
+                            <div className="flex items-center gap-1.5 text-[9.5px] text-slate-400">
                               <span>OK</span>
-                              <button
-                                type="button"
-                                onClick={() => handlePreencherPadrao(index)}
-                                className="text-[9px] text-amber-700 hover:underline font-mono"
-                                title="Preencher horário padrão do turno"
-                              >
-                                [Padrão]
-                              </button>
+                              {podeEditar && (
+                                <button
+                                  type="button"
+                                  onClick={() => handlePreencherPadrao(index)}
+                                  className="text-[9px] text-amber-700 hover:underline font-mono"
+                                  title="Preencher horário padrão do turno"
+                                >
+                                  [Padrão]
+                                </button>
+                              )}
                             </div>
                           )}
 
                           {item.eh_folga && (
-                            <span className="text-[10px] text-slate-400 italic">
-                              Descanso Semanal Remunerado (Folga)
-                            </span>
+                            <span className="text-[9.5px] text-slate-400 italic">Folga / DSR</span>
                           )}
 
                           {alertas.map((a, aIdx) => (
                             <div
                               key={aIdx}
-                              className={`text-[10px] flex items-start gap-1 leading-tight ${
+                              className={`text-[9.5px] flex items-start gap-1 leading-tight ${
                                 a.severidade === 'bloqueio'
-                                  ? 'text-red-800 font-bold bg-red-100 p-1 rounded'
+                                  ? 'text-red-800 font-bold bg-red-100 px-1 py-0.5 rounded'
                                   : 'text-rose-700 font-medium'
                               }`}
                             >
                               {a.severidade === 'bloqueio' ? (
-                                <Ban className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" />
+                                <Ban className="w-3 h-3 text-red-600 shrink-0 mt-0.5" />
                               ) : (
-                                <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
+                                <AlertTriangle className="w-3 h-3 text-rose-600 shrink-0 mt-0.5" />
                               )}
-                              <span>{a.mensagem}</span>
+                              <span className="truncate" title={a.mensagem}>
+                                {a.mensagem}
+                              </span>
                             </div>
                           ))}
                         </div>
@@ -919,7 +994,8 @@ export function FolhaPontoGrade() {
                 {colab?.nome_completo || 'Assinatura do Funcionário'}
               </div>
               <div className="text-[11px] text-slate-500">
-                CPF: {colab?.cpf || '---'} • Data: _____/_____/_________
+                CPF: {colab?.cpf || '---'} • Data:{' '}
+                {folha.conferido_em ? formatarDataDDMMAA(folha.conferido_em) : '_____/_____/___'}
               </div>
             </div>
           </div>
@@ -941,7 +1017,8 @@ export function FolhaPontoGrade() {
                 {folha.expand?.conferido_por_id?.name || 'Assinatura do Gerente Responsável'}
               </div>
               <div className="text-[11px] text-slate-500">
-                Gerente / Loja {loja?.codigo || ''} • Data: _____/_____/_________
+                Gerente / Loja {loja?.codigo || ''} • Data:{' '}
+                {folha.conferido_em ? formatarDataDDMMAA(folha.conferido_em) : '_____/_____/___'}
               </div>
             </div>
           </div>
@@ -986,8 +1063,31 @@ export function FolhaPontoGrade() {
               <span>Salvar Grade</span>
             </Button>
           )}
+
+          {podeFechar && (
+            <Button
+              size="sm"
+              onClick={() => setModalFechamentoAberto(true)}
+              className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs flex items-center gap-1.5"
+            >
+              <FileCheck2 className="w-4 h-4" />
+              <span>{folha.status === 'Fechada' ? 'Ver Fechamento' : 'Fechamento Mensal'}</span>
+            </Button>
+          )}
         </div>
       </div>
+
+      {/* Modal de Fechamento Mensal (Passo 2) */}
+      <ModalFechamentoMensal
+        aberto={modalFechamentoAberto}
+        onOpenChange={setModalFechamentoAberto}
+        folha={folha}
+        usuarioId={user?.id}
+        usuarioNome={user?.name || user?.email}
+        onSucesso={(folhaAtualizada) => {
+          setFolha(folhaAtualizada)
+        }}
+      />
     </div>
   )
 }

@@ -8,6 +8,7 @@ import {
   recalcularEValidarGrade,
   obterJornadaDiariaPrevistaMinutos,
 } from './pontoCalculos'
+import { formatarDataDDMMAA, extrairApenasDataISO } from './formatters'
 import type { PontoLancamentoDiario, PontoLojaHorario, PontoCampanha } from '@/types'
 
 describe('Cálculos e Regras de Folha de Ponto', () => {
@@ -278,5 +279,17 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     expect(res.saldoNormalMinutos).toBe(60) // Crédito normal de +1h
     expect(res.saldoFeriadoMinutos).toBeDefined()
     expect(res.saldoNormalMinutos).not.toBe(res.saldoFeriadoMinutos)
+  })
+
+  it('deve formatar data DD/MM/AA sem artefatos de hora (item 1)', () => {
+    // Caso clássico do PocketBase retornado com espaço ou T
+    expect(formatarDataDDMMAA('2026-10-26 00:00:00.000Z')).toBe('26/10/26')
+    expect(formatarDataDDMMAA('2026-09-26T00:00:00.000Z')).toBe('26/09/26')
+    expect(formatarDataDDMMAA('2026-10-25')).toBe('25/10/26')
+    expect(formatarDataDDMMAA(new Date(Date.UTC(2026, 9, 26)))).toBe('26/10/26')
+
+    // Deve extrair a data ISO sem artefato
+    expect(extrairApenasDataISO('2026-10-26 00:00:00.000Z')).toBe('2026-10-26')
+    expect(extrairApenasDataISO('2026-09-26T00:00:00.000Z')).toBe('2026-09-26')
   })
 })

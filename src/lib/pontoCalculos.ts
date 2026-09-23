@@ -305,14 +305,16 @@ export function recalcularEValidarGrade(
   errosBloqueio: string[]
   totalAlertasVermelhos: number
 } {
-  const campanhasDatasSet = new Set(campanhasLoja.map((c) => c.data.split('T')[0]))
+  const campanhasDatasSet = new Set(
+    campanhasLoja.map((c) => (c.data ? c.data.split(/[T\s]/)[0] : '')),
+  )
 
   // 1. Primeiro passo: cálculo individual de cada dia
   const atualizados: PontoLancamentoDiario[] = lancamentos.map((item) => {
     const clone: PontoLancamentoDiario = { ...item, inconsistencias: [] }
     const inconsistencias: PontoInconsistencia[] = []
 
-    const dataApenas = clone.data.split('T')[0]
+    const dataApenas = clone.data ? clone.data.split(/[T\s]/)[0] : ''
     const ehDomingo = clone.dia_semana === 'DOM'
     const ehFeriado = Boolean(clone.eh_feriado)
     const ehDomingoOuFeriado = ehDomingo || ehFeriado
@@ -473,7 +475,8 @@ export function recalcularEValidarGrade(
       if (diasConsecutivosSemFolga >= 7) {
         temBloqueio7Dias = true
         item.inconsistencias = item.inconsistencias || []
-        const msg = `BLOQUEIO ABSOLUTO: 7º dia consecutivo sem folga atingido em ${item.data.split('T')[0]} (${item.dia_semana}). Gravação bloqueada.`
+        const dataFormatadaBloqueio = item.data ? item.data.split(/[T\s]/)[0] : ''
+        const msg = `BLOQUEIO ABSOLUTO: 7º dia consecutivo sem folga atingido em ${dataFormatadaBloqueio} (${item.dia_semana}). Gravação bloqueada.`
         item.inconsistencias.push({
           tipo: 'bloqueio_7_dias',
           mensagem: msg,

@@ -599,7 +599,7 @@ export type TipoColaboradorMovimentacao =
 
 export type TipoJornadaPonto = '8h' | '6h'
 export type EscalaLojaTipo = '3x1' | '2x1' | '6x1'
-export type StatusFolhaPonto = 'Em preenchimento' | 'Conferida'
+// StatusFolhaPonto declarada acima
 
 export interface PontoLojaHorario {
   id: string
@@ -637,6 +637,30 @@ export interface PontoCampanha {
   }
 }
 
+export type StatusFolhaPonto = 'Em preenchimento' | 'Conferida' | 'Fechada'
+
+export type DecisaoSaldoRH =
+  | 'repassar_integral'
+  | 'repassar_parcial'
+  | 'pagar_integral'
+  | 'pagar_parcial'
+  | 'zerar'
+
+export interface DadosFechamentoPonto {
+  fechado_por_id: string
+  fechado_por_nome?: string
+  fechado_em: string
+  decisao_normal: DecisaoSaldoRH
+  decisao_feriado: DecisaoSaldoRH
+  saldo_final_normal_minutos: number
+  saldo_final_feriado_minutos: number
+  repassado_normal_minutos: number
+  pago_normal_minutos: number
+  repassado_feriado_minutos: number
+  pago_feriado_minutos: number
+  observacoes?: string
+}
+
 export interface PontoFolha {
   id: string
   colaborador_id: string
@@ -651,6 +675,15 @@ export interface PontoFolha {
   saldo_normal_minutos: number
   saldo_feriado_minutos: number
   total_horas_trabalhadas_minutos: number
+  saldo_inicial_normal_minutos?: number
+  saldo_inicial_feriado_minutos?: number
+  saldo_repassado_normal_minutos?: number
+  saldo_repassado_feriado_minutos?: number
+  saldo_pago_normal_minutos?: number
+  saldo_pago_feriado_minutos?: number
+  fechado_por_id?: string
+  fechado_em?: string
+  dados_fechamento?: DadosFechamentoPonto | null
   observacoes?: string
   conferido_por_id?: string
   conferido_em?: string
@@ -660,6 +693,11 @@ export interface PontoFolha {
     colaborador_id?: Colaborador
     loja_atuante_id?: Loja
     conferido_por_id?: {
+      id?: string
+      name?: string
+      email?: string
+    }
+    fechado_por_id?: {
       id?: string
       name?: string
       email?: string

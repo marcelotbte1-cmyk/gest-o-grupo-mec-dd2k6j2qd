@@ -4,6 +4,91 @@
  * Se houver horário no banco, descarta para a visualização na interface (Requisito 3).
  */
 
+/**
+ * Extrai puramente a porção de data YYYY-MM-DD descartando qualquer horário,
+ * mesmo quando o PocketBase retorna 'YYYY-MM-DD HH:mm:ss.sssZ' ou 'YYYY-MM-DDTHH:mm:ss.sssZ'.
+ */
+export function extrairApenasDataISO(data?: string | Date | null): string {
+  if (!data) return ''
+  if (data instanceof Date) {
+    if (isNaN(data.getTime())) return ''
+    const y = data.getFullYear()
+    const m = String(data.getMonth() + 1).padStart(2, '0')
+    const d = String(data.getDate()).padStart(2, '0')
+    return `${y}-${m}-${d}`
+  }
+
+  const str = String(data).trim()
+  if (!str) return ''
+
+  // Corta em espaço OU 'T' para eliminar qualquer artefato de hora
+  const soData = str.split(/[T\s]/)[0]
+  if (/^\d{4}-\d{2}-\d{2}$/.test(soData)) {
+    return soData
+  }
+
+  // Se estiver no formato DD/MM/AAAA
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(soData)) {
+    const [d, m, y] = soData.split('/')
+    return `${y}-${m}-${d}`
+  }
+
+  return soData
+}
+
+/**
+ * Formata qualquer valor de data no padrão DD/MM/AA (ex.: "26/10/26").
+ * Normaliza strings cortando em espaço OU "T" (/[T\s]/), extraindo apenas ano-mês-dia
+ * e garantindo que NENHUM artefato de hora ("00:00:00.000Z") apareça.
+ */
+export function formatarDataDDMMAA(data?: string | Date | null): string {
+  if (!data) return '-'
+
+  try {
+    if (data instanceof Date) {
+      if (isNaN(data.getTime())) return '-'
+      const dia = String(data.getDate()).padStart(2, '0')
+      const mes = String(data.getMonth() + 1).padStart(2, '0')
+      const ano2 = String(data.getFullYear()).slice(-2)
+      return `${dia}/${mes}/${ano2}`
+    }
+
+    const str = String(data).trim()
+    if (!str) return '-'
+
+    // Corta no primeiro T ou espaço em branco
+    const primeiraParte = str.split(/[T\s]/)[0]
+
+    // Formato DD/MM/AA ou DD/MM/AAAA já existente
+    if (/^\d{2}\/\d{2}\/\d{2,4}$/.test(primeiraParte)) {
+      const [d, m, y] = primeiraParte.split('/')
+      return `${d.padStart(2, '0')}/${m.padStart(2, '0')}/${y.slice(-2)}`
+    }
+
+    // Formato YYYY-MM-DD
+    const partes = primeiraParte.split('-')
+    if (partes.length === 3) {
+      const [ano, mes, dia] = partes
+      if (ano && mes && dia && ano.length === 4) {
+        return `${dia.padStart(2, '0')}/${mes.padStart(2, '0')}/${ano.slice(-2)}`
+      }
+    }
+
+    // Fallback Date parse
+    const parsed = new Date(str)
+    if (!isNaN(parsed.getTime())) {
+      const dia = String(parsed.getUTCDate()).padStart(2, '0')
+      const mes = String(parsed.getUTCMonth() + 1).padStart(2, '0')
+      const ano2 = String(parsed.getUTCFullYear()).slice(-2)
+      return `${dia}/${mes}/${ano2}`
+    }
+
+    return primeiraParte
+  } catch (_) {
+    return String(data)
+  }
+}
+
 export function formatarDataBR(data?: string | Date | null): string {
   if (!data) return '-'
 
@@ -24,8 +109,8 @@ export function formatarDataBR(data?: string | Date | null): string {
       return str
     }
 
-    // Se começar com YYYY-MM-DD
-    const isoDatePart = str.split('T')[0].split(' ')[0]
+    // Corta em espaço OU 'T'
+    const isoDatePart = str.split(/[T\s]/)[0]
     const parts = isoDatePart.split('-')
     if (parts.length === 3) {
       const [ano, mes, dia] = parts

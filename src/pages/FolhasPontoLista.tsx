@@ -15,7 +15,10 @@ import {
   Sparkles,
   CalendarRange,
   Search,
+  FileCheck2,
 } from 'lucide-react'
+import { ModalFechamentoMensal } from '@/components/ModalFechamentoMensal'
+import { formatarDataDDMMAA } from '@/lib/formatters'
 
 import { Button } from '@/components/ui/button'
 
@@ -74,6 +77,10 @@ export function FolhasPontoLista() {
   const [novoAno, setNovoAno] = useState<number>(2026)
   const [novoMes, setNovoMes] = useState<number>(10)
   const [criando, setCriando] = useState<boolean>(false)
+
+  // Modal de Fechamento Mensal
+  const [folhaFechando, setFolhaFechando] = useState<PontoFolha | null>(null)
+  const [modalFechamentoAberto, setModalFechamentoAberto] = useState<boolean>(false)
 
   // Carrega lista de lojas (respeitando canAccessAllStores para gerentes/usuários de loja única)
   useEffect(() => {
@@ -246,12 +253,14 @@ export function FolhasPontoLista() {
   // Métricas agregadas
   const totais = useMemo(() => {
     let conferidas = 0
+    let fechadas = 0
     let emPreenchimento = 0
     let saldoNormalTotal = 0
     let saldoFeriadoTotal = 0
 
     for (const f of folhasFiltradas) {
-      if (f.status === 'Conferida') conferidas++
+      if (f.status === 'Fechada') fechadas++
+      else if (f.status === 'Conferida') conferidas++
       else emPreenchimento++
       saldoNormalTotal += f.saldo_normal_minutos || 0
       saldoFeriadoTotal += f.saldo_feriado_minutos || 0
@@ -260,6 +269,7 @@ export function FolhasPontoLista() {
     return {
       total: folhasFiltradas.length,
       conferidas,
+      fechadas,
       emPreenchimento,
       saldoNormalTotal,
       saldoFeriadoTotal,
@@ -268,6 +278,11 @@ export function FolhasPontoLista() {
 
   const podeCriar =
     !isFuncionario && (can('ponto', 'criar') || can('colaboradores', 'criar') || isAdmin)
+
+  const podeFechar =
+    !isFuncionario &&
+    !isGerente &&
+    (isAdmin || can('ponto', 'editar') || can('colaboradores', 'editar'))
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto p-4 md:p-6">
@@ -407,7 +422,8 @@ export function FolhasPontoLista() {
             <div className="text-[11px] font-medium text-slate-500 uppercase">Total de Folhas</div>
             <div className="text-xl font-bold text-slate-900 mt-0.5">{totais.total}</div>
             <div className="text-[10px] text-slate-400 mt-0.5">
-              {totais.conferidas} conferidas • {totais.emPreenchimento} abertas
+              {totais.fechadas} fechadas • {totais.conferidas} conferidas • {totais.emPreenchimento}{' '}
+              abertas
             </div>
           </CardContent>
         </Card>
@@ -557,7 +573,12 @@ export function FolhasPontoLista() {
                         </td>
 
                         <td className="py-3 px-3 text-center">
-                          {folha.status === 'Conferida' ? (
+                          {folha.status === 'Fechada' ? (
+                            <span className="text-xs font-semibold text-indigo-700 inline-flex items-center gap-1">
+                              <FileCheck2 className="w-3.5 h-3.5 text-indigo-600" />
+                              Fechada
+                            </span>
+                          ) : folha.status === 'Conferida' ? (
                             <span className="text-xs font-semibold text-emerald-700 inline-flex items-center gap-1">
                               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                               Conferida
@@ -599,18 +620,37 @@ export function FolhasPontoLista() {
                         </td>
 
                         <td className="py-3 px-3 text-center">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 text-xs text-amber-700 hover:text-amber-800 hover:bg-amber-100/60"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              navigate(`/rh/folhas-ponto/${folha.id}`)
-                            }}
-                          >
-                            <span>Grade</span>
-                            <ChevronRight className="w-3.5 h-3.5 ml-1" />
-                          </Button>
+                          <div className="flex items-center justify-center gap-1">
+                            {podeFechar && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-7 text-[11px] px-2 text-indigo-700 hover:bg-indigo-50 border-indigo-200"
+                                title="Passo 2 - Fechamento Mensal e Destinação de Saldos"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setFolhaFechando(folha)
+                                  setModalFechamentoAberto(true)
+                                }}
+                              >
+                                <FileCheck2 className="w-3 h-3 mr-1" />
+                                <span>{folha.status === 'Fechada' ? 'Fechamento' : 'Fechar'}</span>
+                              </Button>
+                            )}
+
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 text-xs text-amber-700 hover:text-amber-800 hover:bg-amber-100/60"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                navigate(`/rh/folhas-ponto/${folha.id}`)
+                              }}
+                            >
+                              <span>Grade</span>
+                              <ChevronRight className="w-3.5 h-3.5 ml-1" />
+                            </Button>
+                          </div>
                         </td>
                       </tr>
                     )
@@ -759,6 +799,18 @@ export function FolhasPontoLista() {
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* Modal Fechamento Mensal */}
+      <ModalFechamentoMensal
+        aberto={modalFechamentoAberto}
+        onOpenChange={setModalFechamentoAberto}
+        folha={folhaFechando}
+        usuarioId={user?.id}
+        usuarioNome={user?.name || user?.email}
+        onSucesso={() => {
+          carregarFolhas()
+        }}
+      />
     </div>
   )
 }
