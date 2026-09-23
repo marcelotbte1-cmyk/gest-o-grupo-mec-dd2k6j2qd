@@ -28,18 +28,10 @@ export function getErrorMessage(error: unknown): string {
   return msgs.length > 0 ? msgs.join(' ') : error.message || 'An unexpected error occurred.'
 }
 
-export function formatDetailedErrorMessage(
-  error: unknown,
-  fallbackMessage = 'Ocorreu um erro inesperado.',
-): string {
-  if (!error) return fallbackMessage
-  if (error instanceof ClientResponseError) {
-    const fieldErrors = extractFieldErrors(error)
-    const entries = Object.entries(fieldErrors)
-    if (entries.length > 0) {
-      return entries.map(([field, msg]) => `${field}: ${msg}`).join(' | ')
-    }
-    return error.message || fallbackMessage
+export function formatDetailedErrorMessage(error: unknown, fallbackMessage?: string): string {
+  const errMsg = getErrorMessage(error)
+  if (errMsg && errMsg !== 'An unexpected error occurred.') {
+    return fallbackMessage ? `${fallbackMessage} (${errMsg})` : errMsg
   }
-  return error instanceof Error ? error.message : fallbackMessage
+  return fallbackMessage || 'Ocorreu um erro inesperado.'
 }

@@ -913,6 +913,7 @@ export async function enviarFolhasParaAssinaturaEmLote(dados: {
 
 /**
  * Obtém folha e lançamentos a partir de um token público de assinatura (sem login)
+ * Consome o endpoint público do backend /backend/v1/ponto/assinatura/:token
  */
 export async function obterFolhaPorTokenAssinatura(token: string): Promise<{
   folha: PontoFolha
@@ -924,52 +925,29 @@ export async function obterFolhaPorTokenAssinatura(token: string): Promise<{
     throw new Error('Token de assinatura não fornecido.')
   }
 
-  // Tentar encontrar por token de funcionário
-  let folha = await pb
-    .collection('ponto_folhas')
-    .getFirstListItem<PontoFolha>(`assinatura_funcionario_token = '${token.trim()}'`, {
-      expand: 'colaborador_id,loja_atuante_id',
+  const tokenLimpo = encodeURIComponent(token.trim())
+
+  try {
+    const resp = await pb.send<{
+      folha: PontoFolha
+      lancamentos: PontoLancamentoDiario[]
+      papel: 'funcionario' | 'gerente'
+      expirado: boolean
+    }>(`/backend/v1/ponto/assinatura/${tokenLimpo}`, {
+      method: 'GET',
     })
-    .catch(() => null)
 
-  let papel: 'funcionario' | 'gerente' = 'funcionario'
-
-  if (!folha) {
-    // Tentar por token de gerente
-    folha = await pb
-      .collection('ponto_folhas')
-      .getFirstListItem<PontoFolha>(`assinatura_gerente_token = '${token.trim()}'`, {
-        expand: 'colaborador_id,loja_atuante_id',
-      })
-      .catch(() => null)
-    papel = 'gerente'
-  }
-
-  if (!folha) {
-    throw new Error('Link de assinatura inválido ou não encontrado.')
-  }
-
-  // Verificar expiração
-  const expiraStr =
-    papel === 'funcionario'
-      ? folha.assinatura_funcionario_token_expira
-      : folha.assinatura_gerente_token_expira
-
-  const expirado = Boolean(expiraStr && new Date(expiraStr) < new Date())
-
-  const lancamentos = await listarLancamentosFolha(folha.id)
-
-  return {
-    folha,
-    lancamentos,
-    papel,
-    expirado,
+    return resp
+  } catch (err: any) {
+    const msg = err?.data?.error || err?.message || 'Link de assinatura inválido ou não encontrado.'
+    throw new Error(msg)
   }
 }
 
 /**
  * Registra Assinatura Eletrônica Simples (Portaria 671/2021)
  * Pode ser efetuada via tela autenticada (login) ou via link público com token seguro.
+ * Quando efetuada via token público (sem login), consome o endpoint /backend/v1/ponto/assinatura/:token
  * Valida CPF digitado contra o cadastro oficial.
  * Quando ambas as assinaturas estiverem presentes, migra a folha para 'Fechada' (aba Encerradas).
  */
@@ -981,6 +959,31 @@ export async function registrarAssinaturaEletronica(dados: {
   usuarioId?: string
   tokenUtilizado?: string
 }): Promise<PontoFolha> {
+  // Se veio por token público, chama o endpoint público do backend
+  if (dados.tokenUtilizado) {
+    const tokenLimpo = encodeURIComponent(dados.tokenUtilizado.trim())
+    try {
+      const resp = await pb.send<{
+        success: boolean
+        folha: PontoFolha
+        message?: string
+      }>(`/backend/v1/ponto/assinatura/${tokenLimpo}`, {
+        method: 'POST',
+        body: {
+          cpfDigitado: dados.cpfDigitado,
+          nomeDigitado: dados.nomeDigitado,
+        },
+      })
+      return resp.folha
+    } catch (err: any) {
+      const msg =
+        err?.data?.error ||
+        err?.message ||
+        'Erro ao registrar assinatura eletrônica via link público.'
+      throw new Error(msg)
+    }
+  }
+
   const folha = await pb.collection('ponto_folhas').getOne<PontoFolha>(dados.folhaId, {
     expand: 'colaborador_id,loja_atuante_id',
   })
