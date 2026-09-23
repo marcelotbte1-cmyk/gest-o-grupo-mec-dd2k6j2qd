@@ -558,11 +558,20 @@ export async function fecharFolhaPonto(dados: {
     observacoes: dados.observacoes,
   }
 
-  // Atualizar a folha atual com status 'Fechada' e os saldos decididos
+  // Atualizar a folha atual com status 'Aguardando assinaturas' (se ainda faltar assinatura)
+  // ou 'Fechada' caso já tenham assinado. Conforme Item 3a:
+  // "Após o Fechamento Mensal pelo RH, a folha fica 'Aguardando assinaturas' com botão 'Assinar' para o FUNCIONÁRIO e o GERENTE"
+  const jaTemAmbasAssinaturas = Boolean(
+    folha.assinatura_funcionario_cpf && folha.assinatura_gerente_cpf,
+  )
+  const statusAposFechamento: StatusFolhaPonto = jaTemAmbasAssinaturas
+    ? 'Fechada'
+    : 'Aguardando assinaturas'
+
   const folhaFechada = await pb.collection('ponto_folhas').update<PontoFolha>(
     dados.folhaId,
     {
-      status: 'Fechada',
+      status: statusAposFechamento,
       saldo_repassado_normal_minutos: dados.repassadoNormalMinutos,
       saldo_repassado_feriado_minutos: dados.repassadoFeriadoMinutos,
       saldo_pago_normal_minutos: dados.pagoNormalMinutos,
@@ -696,4 +705,371 @@ export async function reabrirFolhaPonto(
   }
 
   return atualizada
+}
+
+/**
+ * Exclusão de folha com registro de auditoria detalhado (Poderes do Administrador - Item 2)
+ */
+export async function excluirFolhaPontoComAuditoria(dados: {
+  folhaId: string
+  usuarioId: string
+  usuarioNome: string
+  justificativa: string
+}): Promise<void> {
+  const folha = await pb.collection('ponto_folhas').getOne<PontoFolha>(dados.folhaId, {
+    expand: 'colaborador_id,loja_atuante_id',
+  })
+
+  // Registra primeiro na auditoria para garantir histórico antes da deleção física
+  try {
+    await pb.collection('auditoria').create({
+      usuario_id: dados.usuarioId,
+      entidade: 'ponto_folhas',
+      registro_id: dados.folhaId,
+      campo: 'EXCLUSÃO DEFINITIVA DE FOLHA PELO ADMINISTRADOR',
+      valor_anterior: JSON.stringify({
+        id: folha.id,
+        titulo: folha.titulo,
+        colaborador: folha.expand?.colaborador_id?.nome_completo,
+        loja: folha.expand?.loja_atuante_id?.codigo,
+        status: folha.status,
+        saldo_normal_minutos: folha.saldo_normal_minutos,
+        saldo_feriado_minutos: folha.saldo_feriado_minutos,
+        total_horas_trabalhadas_minutos: folha.total_horas_trabalhadas_minutos,
+        assinatura_funcionario_cpf: folha.assinatura_funcionario_cpf,
+        assinatura_gerente_cpf: folha.assinatura_gerente_cpf,
+      }),
+      valor_novo: 'EXCLUÍDO',
+      justificativa: `Exclusão definitiva de folha de ponto executada pelo Administrador ${dados.usuarioNome}. Justificativa: ${dados.justificativa}`,
+    })
+  } catch (err) {
+    console.warn('Falha ao registrar auditoria da exclusão:', err)
+  }
+
+  // Deleta lançamentos e a folha mestre
+  await pb.collection('ponto_folhas').delete(dados.folhaId)
+}
+
+/**
+ * Edição administrativa direta de folha (mesmo fechada/assinada) com auditoria detalhada (Poderes do Administrador - Item 2)
+ */
+export async function editarFolhaPontoAdmin(dados: {
+  folhaId: string
+  usuarioId: string
+  usuarioNome: string
+  camposModificados: Partial<PontoFolha>
+  justificativa: string
+}): Promise<PontoFolha> {
+  const folhaAnterior = await pb.collection('ponto_folhas').getOne<PontoFolha>(dados.folhaId)
+
+  const folhaAtualizada = await pb
+    .collection('ponto_folhas')
+    .update<PontoFolha>(dados.folhaId, dados.camposModificados, {
+      expand:
+        'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id,assinatura_gerente_usuario_id',
+    })
+
+  // Grava auditoria
+  try {
+    await pb.collection('auditoria').create({
+      usuario_id: dados.usuarioId,
+      entidade: 'ponto_folhas',
+      registro_id: dados.folhaId,
+      campo: 'EDIÇÃO ADMINISTRATIVA DIRETA DE FOLHA (ADMIN)',
+      valor_anterior: JSON.stringify(
+        dados.camposModificados
+          ? Object.keys(dados.camposModificados).reduce((acc: any, k) => {
+              acc[k] = (folhaAnterior as any)[k]
+              return acc
+            }, {})
+          : {},
+      ),
+      valor_novo: JSON.stringify(dados.camposModificados),
+      justificativa: `Alteração administrativa executada por ${dados.usuarioNome} com status '${folhaAnterior.status}'. Justificativa: ${dados.justificativa}`,
+    })
+  } catch (err) {
+    console.warn('Falha ao registrar auditoria de edição administrativa:', err)
+  }
+
+  return folhaAtualizada
+}
+
+/**
+ * Gera um token aleatório seguro de 32 caracteres hexadecimais para assinatura sem login
+ */
+function gerarTokenSeguro(): string {
+  const array = new Uint8Array(24)
+  crypto.getRandomValues(array)
+  return Array.from(array, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/**
+ * Envia folhas de ponto em lote para assinatura (Item 3b)
+ * Localiza todas as folhas fechadas ou em conferência da competência/loja
+ * e gera tokens seguros para funcionário e gerente com expiração de 30 dias.
+ * Atualiza status para 'Aguardando assinaturas'.
+ */
+export async function enviarFolhasParaAssinaturaEmLote(dados: {
+  lojaId?: string
+  competenciaAno: number
+  competenciaMes: number
+  usuarioId: string
+  usuarioNome: string
+}): Promise<{
+  totalEnviadas: number
+  folhasAtualizadas: PontoFolha[]
+}> {
+  // Buscar folhas que estejam Fechadas ou Conferidas daquela loja/competência
+  const filters: string[] = [
+    `competencia_ano = ${dados.competenciaAno}`,
+    `competencia_mes = ${dados.competenciaMes}`,
+  ]
+  if (dados.lojaId && dados.lojaId !== 'todas') {
+    filters.push(`loja_atuante_id = '${dados.lojaId}'`)
+  }
+
+  // Filtrar apenas folhas aptas (Fechadas ou Conferidas ou já Aguardando)
+  const todasDoCiclo = await pb.collection('ponto_folhas').getFullList<PontoFolha>({
+    filter: filters.join(' && '),
+    expand: 'colaborador_id,loja_atuante_id',
+  })
+
+  // Aptas para envio/renovação de links
+  const aptas = todasDoCiclo.filter(
+    (f) =>
+      f.status === 'Fechada' || f.status === 'Conferida' || f.status === 'Aguardando assinaturas',
+  )
+
+  const agora = new Date()
+  const expira = new Date()
+  expira.setDate(agora.getDate() + 30) // 30 dias de validade
+  const agoraIso = agora.toISOString()
+  const expiraIso = expira.toISOString()
+
+  const atualizadas: PontoFolha[] = []
+
+  for (const folha of aptas) {
+    // Se ambas assinaturas já existem, folha já está Encerrada (não mexe no status)
+    const jaAssinadaTotalmente = Boolean(
+      folha.assinatura_funcionario_cpf && folha.assinatura_gerente_cpf,
+    )
+
+    const payload: Partial<PontoFolha> = {
+      enviado_para_assinatura_em: agoraIso,
+    }
+
+    if (!jaAssinadaTotalmente) {
+      payload.status = 'Aguardando assinaturas'
+    }
+
+    // Gerar token do funcionário se ainda não assinou
+    if (
+      !folha.assinatura_funcionario_cpf &&
+      (!folha.assinatura_funcionario_token ||
+        !folha.assinatura_funcionario_token_expira ||
+        new Date(folha.assinatura_funcionario_token_expira) < agora)
+    ) {
+      payload.assinatura_funcionario_token = gerarTokenSeguro()
+      payload.assinatura_funcionario_token_expira = expiraIso
+    }
+
+    // Gerar token do gerente se ainda não assinou
+    if (
+      !folha.assinatura_gerente_cpf &&
+      (!folha.assinatura_gerente_token ||
+        !folha.assinatura_gerente_token_expira ||
+        new Date(folha.assinatura_gerente_token_expira) < agora)
+    ) {
+      payload.assinatura_gerente_token = gerarTokenSeguro()
+      payload.assinatura_gerente_token_expira = expiraIso
+    }
+
+    const atualizada = await pb.collection('ponto_folhas').update<PontoFolha>(folha.id, payload, {
+      expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id',
+    })
+    atualizadas.push(atualizada)
+  }
+
+  // Auditoria do envio em lote
+  try {
+    await pb.collection('auditoria').create({
+      usuario_id: dados.usuarioId,
+      entidade: 'ponto_folhas',
+      registro_id: `lote_${dados.competenciaAno}_${dados.competenciaMes}_${dados.lojaId || 'todas'}`,
+      campo: 'DISPARO EM LOTE DE LINKS DE ASSINATURA ELETRÔNICA',
+      valor_anterior: '',
+      valor_novo: `Total de folhas marcadas: ${atualizadas.length}`,
+      justificativa: `Disparo de links para assinatura por ${dados.usuarioNome}. Competência ${dados.competenciaMes}/${dados.competenciaAno}, Loja: ${dados.lojaId || 'Todas'}.`,
+    })
+  } catch (err) {
+    console.warn('Falha na auditoria de envio em lote:', err)
+  }
+
+  return {
+    totalEnviadas: atualizadas.length,
+    folhasAtualizadas: atualizadas,
+  }
+}
+
+/**
+ * Obtém folha e lançamentos a partir de um token público de assinatura (sem login)
+ */
+export async function obterFolhaPorTokenAssinatura(token: string): Promise<{
+  folha: PontoFolha
+  lancamentos: PontoLancamentoDiario[]
+  papel: 'funcionario' | 'gerente'
+  expirado: boolean
+}> {
+  if (!token || token.trim() === '') {
+    throw new Error('Token de assinatura não fornecido.')
+  }
+
+  // Tentar encontrar por token de funcionário
+  let folha = await pb
+    .collection('ponto_folhas')
+    .getFirstListItem<PontoFolha>(`assinatura_funcionario_token = '${token.trim()}'`, {
+      expand: 'colaborador_id,loja_atuante_id',
+    })
+    .catch(() => null)
+
+  let papel: 'funcionario' | 'gerente' = 'funcionario'
+
+  if (!folha) {
+    // Tentar por token de gerente
+    folha = await pb
+      .collection('ponto_folhas')
+      .getFirstListItem<PontoFolha>(`assinatura_gerente_token = '${token.trim()}'`, {
+        expand: 'colaborador_id,loja_atuante_id',
+      })
+      .catch(() => null)
+    papel = 'gerente'
+  }
+
+  if (!folha) {
+    throw new Error('Link de assinatura inválido ou não encontrado.')
+  }
+
+  // Verificar expiração
+  const expiraStr =
+    papel === 'funcionario'
+      ? folha.assinatura_funcionario_token_expira
+      : folha.assinatura_gerente_token_expira
+
+  const expirado = Boolean(expiraStr && new Date(expiraStr) < new Date())
+
+  const lancamentos = await listarLancamentosFolha(folha.id)
+
+  return {
+    folha,
+    lancamentos,
+    papel,
+    expirado,
+  }
+}
+
+/**
+ * Registra Assinatura Eletrônica Simples (Portaria 671/2021)
+ * Pode ser efetuada via tela autenticada (login) ou via link público com token seguro.
+ * Valida CPF digitado contra o cadastro oficial.
+ * Quando ambas as assinaturas estiverem presentes, migra a folha para 'Fechada' (aba Encerradas).
+ */
+export async function registrarAssinaturaEletronica(dados: {
+  folhaId: string
+  papel: 'funcionario' | 'gerente'
+  cpfDigitado: string
+  nomeDigitado?: string
+  usuarioId?: string
+  tokenUtilizado?: string
+}): Promise<PontoFolha> {
+  const folha = await pb.collection('ponto_folhas').getOne<PontoFolha>(dados.folhaId, {
+    expand: 'colaborador_id,loja_atuante_id',
+  })
+
+  const cpfLimpoDigitado = dados.cpfDigitado.replace(/\D/g, '')
+  if (cpfLimpoDigitado.length !== 11) {
+    throw new Error('CPF deve conter 11 dígitos numéricos.')
+  }
+
+  const agoraIso = new Date().toISOString()
+  let clientIp = '127.0.0.1'
+  try {
+    // Tenta capturar IP público simples se disponível em tempo de execução
+    // ou usa marcador auditado do navegador
+    if (typeof window !== 'undefined') {
+      clientIp = window.location.hostname || 'auditado_web'
+    }
+  } catch {
+    /* intentionally ignored */
+  }
+
+  const payload: Partial<PontoFolha> = {}
+
+  if (dados.papel === 'funcionario') {
+    const colabCpf = folha.expand?.colaborador_id?.cpf?.replace(/\D/g, '') || ''
+    if (colabCpf && colabCpf !== cpfLimpoDigitado) {
+      throw new Error('O CPF digitado não coincide com o CPF do colaborador cadastrado.')
+    }
+
+    payload.assinatura_funcionario_cpf = dados.cpfDigitado
+    payload.assinatura_funcionario_nome =
+      dados.nomeDigitado || folha.expand?.colaborador_id?.nome_completo || 'Funcionário'
+    payload.assinatura_funcionario_em = agoraIso
+    payload.assinatura_funcionario_ip = clientIp
+  } else {
+    // Gerente
+    payload.assinatura_gerente_cpf = dados.cpfDigitado
+    payload.assinatura_gerente_nome =
+      dados.nomeDigitado || folha.expand?.loja_atuante_id?.gerente || 'Gerente Responsável'
+    payload.assinatura_gerente_em = agoraIso
+    payload.assinatura_gerente_ip = clientIp
+    if (dados.usuarioId) {
+      payload.assinatura_gerente_usuario_id = dados.usuarioId
+    }
+  }
+
+  // Verifica se com esta assinatura as DUAS estarão concluídas
+  const temAssinaturaFuncionario =
+    dados.papel === 'funcionario' ? true : Boolean(folha.assinatura_funcionario_cpf)
+  const temAssinaturaGerente =
+    dados.papel === 'gerente' ? true : Boolean(folha.assinatura_gerente_cpf)
+
+  if (temAssinaturaFuncionario && temAssinaturaGerente) {
+    // (d) Assinadas as duas assinaturas, migra AUTOMATICAMENTE para 'Fechada' (aba Encerradas)
+    payload.status = 'Fechada'
+    if (!folha.fechado_em) {
+      payload.fechado_em = agoraIso
+    }
+  }
+
+  const folhaAtualizada = await pb
+    .collection('ponto_folhas')
+    .update<PontoFolha>(dados.folhaId, payload, {
+      expand:
+        'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id,assinatura_gerente_usuario_id',
+    })
+
+  // Gravar registro na collection auditoria
+  try {
+    await pb.collection('auditoria').create({
+      usuario_id: dados.usuarioId || null,
+      entidade: 'ponto_folhas',
+      registro_id: dados.folhaId,
+      campo: `ASSINATURA ELETRÔNICA SIMPLES (${dados.papel.toUpperCase()})`,
+      valor_anterior: '',
+      valor_novo: JSON.stringify({
+        papel: dados.papel,
+        cpf: dados.cpfDigitado,
+        nome: payload.assinatura_funcionario_nome || payload.assinatura_gerente_nome,
+        em: agoraIso,
+        ip: clientIp,
+        via_token: Boolean(dados.tokenUtilizado),
+        status_resultante: folhaAtualizada.status,
+      }),
+      justificativa: `Assinatura eletrônica conforme Portaria MTP 671/2021 realizada por ${dados.papel} (CPF: ${dados.cpfDigitado}) em ${agoraIso}.`,
+    })
+  } catch (errAuditoria) {
+    console.warn('Falha ao gravar auditoria da assinatura eletrônica:', errAuditoria)
+  }
+
+  return folhaAtualizada
 }

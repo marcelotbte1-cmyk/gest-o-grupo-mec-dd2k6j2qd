@@ -18,10 +18,22 @@ import {
   Printer,
   Sparkles,
   Ban,
+  Trash2,
+  Edit,
+  ShieldCheck,
+  Share2,
 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from '@/components/ui/dialog'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -45,6 +57,7 @@ import {
   reabrirFolhaPonto,
 } from '@/services/ponto'
 import { ModalFechamentoMensal } from '@/components/ModalFechamentoMensal'
+import { ModalAssinaturaEletronica } from '@/components/ModalAssinaturaEletronica'
 import { FileCheck2 } from 'lucide-react'
 import pb from '@/lib/pocketbase/client'
 import {
@@ -54,6 +67,7 @@ import {
   formatarTituloFolha,
 } from '@/lib/pontoCalculos'
 import { formatarDataDDMMAA, formatarDataBR } from '@/lib/formatters'
+import { excluirFolhaPontoComAuditoria, editarFolhaPontoAdmin } from '@/services/ponto'
 
 export function FolhaPontoGrade() {
   const { id } = useParams<{ id: string }>()
@@ -70,6 +84,22 @@ export function FolhaPontoGrade() {
   const [carregando, setCarregando] = useState<boolean>(true)
   const [salvando, setSalvando] = useState<boolean>(false)
   const [modalFechamentoAberto, setModalFechamentoAberto] = useState<boolean>(false)
+  const [modalAssinaturaAberto, setModalAssinaturaAberto] = useState<boolean>(false)
+  const [papelAssinaturaModal, setPapelAssinaturaModal] = useState<'funcionario' | 'gerente'>(
+    'funcionario',
+  )
+
+  // Modal de Exclusão do Administrador
+  const [modalExcluirAdminAberto, setModalExcluirAdminAberto] = useState<boolean>(false)
+  const [justificativaExclusao, setJustificativaExclusao] = useState<string>('')
+  const [excluindoAdmin, setExcluindoAdmin] = useState<boolean>(false)
+
+  // Modal de Edição de Status / Observações do Administrador
+  const [modalEditarAdminAberto, setModalEditarAdminAberto] = useState<boolean>(false)
+  const [adminNovoStatus, setAdminNovoStatus] = useState<StatusFolhaPonto>('Em preenchimento')
+  const [adminNovasObs, setAdminNovasObs] = useState<string>('')
+  const [justificativaEdicao, setJustificativaEdicao] = useState<string>('')
+  const [salvandoAdmin, setSalvandoAdmin] = useState<boolean>(false)
 
   // Carrega os dados da folha e lançamentos
   const carregarDados = useCallback(async () => {
@@ -305,11 +335,14 @@ export function FolhaPontoGrade() {
     }
   }
 
+  // Administrador pode editar qualquer folha mesmo Fechada ou Aguardando Assinaturas
+  // Usuários comuns (RH/Gerente) respeitam regras anteriores
   const podeEditar =
-    (isAdmin ||
-      can('ponto', 'editar') ||
+    isAdmin ||
+    ((can('ponto', 'editar') ||
       (can('colaboradores', 'editar') && folha?.status !== 'Conferida')) &&
-    folha?.status !== 'Fechada'
+      folha?.status !== 'Fechada' &&
+      folha?.status !== 'Aguardando assinaturas')
 
   // Permissão estrita para fechar a folha: RH / Admin (Gerente e Funcionário NÃO fecham)
   const podeFechar =
@@ -392,10 +425,12 @@ export function FolhaPontoGrade() {
                 className="h-8 text-xs border-amber-300 text-amber-800 hover:bg-amber-50 flex items-center gap-1.5"
               >
                 <Save className="w-3.5 h-3.5" />
-                <span>Salvar Rascunho</span>
+                <span>Salvar Grade</span>
               </Button>
 
-              {folha.status !== 'Conferida' && folha.status !== 'Fechada' ? (
+              {folha.status !== 'Conferida' &&
+              folha.status !== 'Fechada' &&
+              folha.status !== 'Aguardando assinaturas' ? (
                 <Button
                   size="sm"
                   disabled={salvando || temBloqueio7Dias}
@@ -426,16 +461,53 @@ export function FolhaPontoGrade() {
               size="sm"
               onClick={() => setModalFechamentoAberto(true)}
               className={`h-8 text-xs flex items-center gap-1.5 ${
-                folha.status === 'Fechada'
+                folha.status === 'Fechada' || folha.status === 'Aguardando assinaturas'
                   ? 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                   : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm'
               }`}
             >
               <FileCheck2 className="w-3.5 h-3.5" />
               <span>
-                {folha.status === 'Fechada' ? 'Revisar Fechamento' : 'Passo 2: Fechamento Mensal'}
+                {folha.status === 'Fechada' || folha.status === 'Aguardando assinaturas'
+                  ? 'Revisar Fechamento'
+                  : 'Passo 2: Fechamento Mensal'}
               </span>
             </Button>
+          )}
+
+          {/* ITEM 2: PODERES DO ADMINISTRADOR (Editar ou Excluir mesmo fechada/assinada) */}
+          {isAdmin && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setAdminNovoStatus(folha.status)
+                  setAdminNovasObs(folha.observacoes || '')
+                  setJustificativaEdicao('')
+                  setModalEditarAdminAberto(true)
+                }}
+                className="h-8 text-xs border-purple-300 text-purple-800 hover:bg-purple-50 flex items-center gap-1"
+                title="Administrador: Editar status ou parâmetros da folha mesmo fechada/assinada"
+              >
+                <Edit className="w-3.5 h-3.5" />
+                <span>Admin: Editar</span>
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setJustificativaExclusao('')
+                  setModalExcluirAdminAberto(true)
+                }}
+                className="h-8 text-xs border-red-300 text-red-700 hover:bg-red-50 flex items-center gap-1"
+                title="Administrador: Excluir folha de ponto com registro de auditoria"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Admin: Excluir</span>
+              </Button>
+            </>
           )}
 
           {/* Se a folha estiver Fechada e for RH/Admin, permite reabertura */}
@@ -479,10 +551,12 @@ export function FolhaPontoGrade() {
           <span className="text-xs font-medium text-slate-600">
             Status:{' '}
             {folha.status === 'Fechada'
-              ? 'Fechada (Ciclo Encerrado)'
-              : folha.status === 'Conferida'
-                ? 'Conferida'
-                : 'Em preenchimento'}
+              ? 'Encerrada (Assinada)'
+              : folha.status === 'Aguardando assinaturas'
+                ? 'Aguardando assinaturas (Funcionário e Gerente)'
+                : folha.status === 'Conferida'
+                  ? 'Conferida'
+                  : 'Em preenchimento'}
           </span>
           {folha.saldo_inicial_normal_minutos !== undefined &&
             folha.saldo_inicial_normal_minutos !== 0 && (
@@ -682,23 +756,22 @@ export function FolhaPontoGrade() {
             <table className="w-full min-w-[960px] table-fixed text-[11px] text-left border-collapse">
               <thead>
                 <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200 font-semibold text-[10px] md:text-[11px]">
-                  <th className="py-2 px-1 text-center w-[36px]">Dia</th>
-                  <th className="py-2 px-1 w-[78px]">Data/Sem</th>
-                  <th className="py-2 px-1 text-center w-[46px]">Folga</th>
-                  <th className="py-2 px-1 text-center w-[92px]">Entrada</th>
-                  <th className="py-2 px-1 text-center w-[92px]">1º Int. S</th>
-                  <th className="py-2 px-1 text-center w-[92px]">1º Int. R</th>
+                  <th className="py-2 px-1.5 w-[94px]">Data/Sem</th>
+                  <th className="py-2 px-1 text-center w-[48px]">Folga</th>
+                  <th className="py-2 px-1 text-center w-[94px]">Entrada</th>
+                  <th className="py-2 px-1 text-center w-[94px]">1º Int. S</th>
+                  <th className="py-2 px-1 text-center w-[94px]">1º Int. R</th>
                   {folha.tipo_jornada === '8h' && (
                     <>
-                      <th className="py-2 px-1 text-center w-[92px]">2º Int. S</th>
-                      <th className="py-2 px-1 text-center w-[92px]">2º Int. R</th>
+                      <th className="py-2 px-1 text-center w-[94px]">2º Int. S</th>
+                      <th className="py-2 px-1 text-center w-[94px]">2º Int. R</th>
                     </>
                   )}
-                  <th className="py-2 px-1 text-center w-[92px]">Saída</th>
-                  <th className="py-2 px-1 text-right w-[54px]">Trab.</th>
-                  <th className="py-2 px-1 text-right w-[50px]">Prev.</th>
-                  <th className="py-2 px-1 text-right w-[56px]">Saldo</th>
-                  <th className="py-2 px-1 text-center w-[52px]">Banco</th>
+                  <th className="py-2 px-1 text-center w-[94px]">Saída</th>
+                  <th className="py-2 px-1 text-right w-[58px]">Trab.</th>
+                  <th className="py-2 px-1 text-right w-[54px]">Prev.</th>
+                  <th className="py-2 px-1 text-right w-[60px]">Saldo</th>
+                  <th className="py-2 px-1 text-center w-[56px]">Banco</th>
                   <th className="py-2 px-2 w-auto">Alertas e Ocorrências</th>
                 </tr>
               </thead>
@@ -732,12 +805,7 @@ export function FolhaPontoGrade() {
                                   : 'bg-slate-50/30'
                       }`}
                     >
-                      {/* Dia Ordem */}
-                      <td className="py-1.5 px-1 text-center font-mono font-medium text-slate-500 text-[10px]">
-                        {item.dia_ordem}
-                      </td>
-
-                      {/* Data DD/MM/AA / Dia da Semana correto */}
+                      {/* Data DD/MM/AA / Dia da Semana correto (Coluna Dia removida) */}
                       <td className="py-1.5 px-1">
                         <div className="flex items-center gap-1 font-semibold text-slate-800 text-[10.5px]">
                           <span className="font-mono tracking-tight">{dataFormatadaDDMMAA}</span>
@@ -985,46 +1053,188 @@ export function FolhaPontoGrade() {
           {/* Campo de Assinatura do Funcionário */}
           <div className="flex flex-col justify-between border border-slate-200 rounded-lg p-4 bg-slate-50/50 print:bg-white print:border-slate-400">
             <div className="space-y-2">
-              <span className="text-xs font-bold text-slate-800 uppercase tracking-wider block">
-                Atestado do Funcionário
-              </span>
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-800 uppercase tracking-wider block">
+                  Atestado do Funcionário
+                </span>
+                {folha.assinatura_funcionario_cpf ? (
+                  <span className="text-[11px] font-semibold text-emerald-700">
+                    Assinado Eletronicamente
+                  </span>
+                ) : (
+                  <span className="text-[11px] text-amber-700 font-medium">
+                    Aguardando Assinatura
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-slate-700 leading-relaxed italic bg-white p-3 rounded border border-slate-200">
                 "Atesto que as informações registradas nesta folha de ponto, foram preenchidas por
                 mim, sendo de minha inteira responsabilidade."
               </p>
             </div>
 
-            <div className="mt-12 pt-4 border-t border-slate-400 text-center space-y-1">
-              <div className="text-xs font-bold text-slate-900">
-                {colab?.nome_completo || 'Assinatura do Funcionário'}
-              </div>
-              <div className="text-[11px] text-slate-500">
-                CPF: {colab?.cpf || '---'} • Data:{' '}
-                {folha.conferido_em ? formatarDataDDMMAA(folha.conferido_em) : '_____/_____/___'}
-              </div>
+            <div className="mt-8 pt-4 border-t border-slate-400 space-y-1.5">
+              {folha.assinatura_funcionario_cpf ? (
+                <div className="text-center text-xs space-y-0.5">
+                  <div className="font-bold text-slate-900">
+                    {folha.assinatura_funcionario_nome || colab?.nome_completo}
+                  </div>
+                  <div className="text-[11px] text-slate-600">
+                    CPF: {folha.assinatura_funcionario_cpf}
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    Assinado em:{' '}
+                    {new Date(folha.assinatura_funcionario_em || '').toLocaleString('pt-BR')} • IP:{' '}
+                    {folha.assinatura_funcionario_ip || 'Auditado'}
+                  </div>
+                  <div className="text-[9px] text-emerald-800 font-semibold pt-1">
+                    Portaria MTP nº 671/2021
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="text-center">
+                    <div className="text-xs font-bold text-slate-900">
+                      {colab?.nome_completo || 'Assinatura do Funcionário'}
+                    </div>
+                    <div className="text-[11px] text-slate-500">CPF: {colab?.cpf || '---'}</div>
+                  </div>
+
+                  {/* Botão de assinar na própria tela para o funcionário ou RH/Admin */}
+                  <div className="text-center print:hidden">
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setPapelAssinaturaModal('funcionario')
+                        setModalAssinaturaAberto(true)
+                      }}
+                      className="h-8 text-xs bg-indigo-700 hover:bg-indigo-800 text-white w-full sm:w-auto"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 mr-1" />
+                      Assinar como Funcionário (Portaria 671)
+                    </Button>
+                  </div>
+
+                  {/* Exibição do Link Seguro para WhatsApp / Despacho Manual */}
+                  {folha.assinatura_funcionario_token && (
+                    <div className="p-2 bg-slate-100 rounded text-[11px] text-slate-600 space-y-1 print:hidden">
+                      <div className="font-semibold text-slate-700 flex items-center justify-between">
+                        <span>Link seguro para o funcionário:</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const url = `${window.location.origin}/assinar-ponto/${folha.assinatura_funcionario_token}`
+                            navigator.clipboard.writeText(url)
+                            toast.success('Link de assinatura do funcionário copiado!')
+                          }}
+                          className="text-indigo-700 hover:underline"
+                        >
+                          Copiar Link
+                        </button>
+                      </div>
+                      <div className="truncate font-mono text-[10px] text-slate-500">
+                        {`${window.location.origin}/assinar-ponto/${folha.assinatura_funcionario_token}`}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
           {/* Campo de Assinatura do Gerente */}
           <div className="flex flex-col justify-between border border-slate-200 rounded-lg p-4 bg-slate-50/50 print:bg-white print:border-slate-400">
             <div className="space-y-2">
-              <span className="text-xs font-bold text-slate-800 uppercase tracking-wider block">
-                Atestado do Gerente
-              </span>
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-800 uppercase tracking-wider block">
+                  Atestado do Gerente
+                </span>
+                {folha.assinatura_gerente_cpf ? (
+                  <span className="text-[11px] font-semibold text-emerald-700">
+                    Assinado Eletronicamente
+                  </span>
+                ) : (
+                  <span className="text-[11px] text-amber-700 font-medium">
+                    Aguardando Assinatura
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-slate-700 leading-relaxed italic bg-white p-3 rounded border border-slate-200">
                 "Atesto que as informações registradas nesta folha de ponto, assim como o cálculo
                 das horas foram conferidas por mim."
               </p>
             </div>
 
-            <div className="mt-12 pt-4 border-t border-slate-400 text-center space-y-1">
-              <div className="text-xs font-bold text-slate-900">
-                {folha.expand?.conferido_por_id?.name || 'Assinatura do Gerente Responsável'}
-              </div>
-              <div className="text-[11px] text-slate-500">
-                Gerente / Loja {loja?.codigo || ''} • Data:{' '}
-                {folha.conferido_em ? formatarDataDDMMAA(folha.conferido_em) : '_____/_____/___'}
-              </div>
+            <div className="mt-8 pt-4 border-t border-slate-400 space-y-1.5">
+              {folha.assinatura_gerente_cpf ? (
+                <div className="text-center text-xs space-y-0.5">
+                  <div className="font-bold text-slate-900">
+                    {folha.assinatura_gerente_nome || 'Gerência Responsável'}
+                  </div>
+                  <div className="text-[11px] text-slate-600">
+                    CPF: {folha.assinatura_gerente_cpf}
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    Assinado em:{' '}
+                    {new Date(folha.assinatura_gerente_em || '').toLocaleString('pt-BR')} • IP:{' '}
+                    {folha.assinatura_gerente_ip || 'Auditado'}
+                  </div>
+                  <div className="text-[9px] text-emerald-800 font-semibold pt-1">
+                    Portaria MTP nº 671/2021
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="text-center">
+                    <div className="text-xs font-bold text-slate-900">
+                      {folha.expand?.conferido_por_id?.name ||
+                        loja?.gerente ||
+                        'Gerência / Responsável'}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Gerência / Loja {loja?.codigo || ''}
+                    </div>
+                  </div>
+
+                  {/* Botão de assinar na própria tela para o gerente ou RH/Admin */}
+                  <div className="text-center print:hidden">
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setPapelAssinaturaModal('gerente')
+                        setModalAssinaturaAberto(true)
+                      }}
+                      className="h-8 text-xs bg-indigo-700 hover:bg-indigo-800 text-white w-full sm:w-auto"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 mr-1" />
+                      Assinar como Gerente (Portaria 671)
+                    </Button>
+                  </div>
+
+                  {/* Exibição do Link Seguro para WhatsApp / Despacho Manual */}
+                  {folha.assinatura_gerente_token && (
+                    <div className="p-2 bg-slate-100 rounded text-[11px] text-slate-600 space-y-1 print:hidden">
+                      <div className="font-semibold text-slate-700 flex items-center justify-between">
+                        <span>Link seguro para o gerente:</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const url = `${window.location.origin}/assinar-ponto/${folha.assinatura_gerente_token}`
+                            navigator.clipboard.writeText(url)
+                            toast.success('Link de assinatura do gerente copiado!')
+                          }}
+                          className="text-indigo-700 hover:underline"
+                        >
+                          Copiar Link
+                        </button>
+                      </div>
+                      <div className="truncate font-mono text-[10px] text-slate-500">
+                        {`${window.location.origin}/assinar-ponto/${folha.assinatura_gerente_token}`}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1093,6 +1303,206 @@ export function FolhaPontoGrade() {
           setFolha(folhaAtualizada)
         }}
       />
+
+      {/* Modal de Assinatura Eletrônica Simples (Item 3a) */}
+      {modalAssinaturaAberto && (
+        <ModalAssinaturaEletronica
+          aberto={modalAssinaturaAberto}
+          onOpenChange={setModalAssinaturaAberto}
+          folha={folha}
+          papel={papelAssinaturaModal}
+          nomePadrao={
+            papelAssinaturaModal === 'funcionario'
+              ? colab?.nome_completo || ''
+              : user?.name || loja?.gerente || ''
+          }
+          cpfPadrao={papelAssinaturaModal === 'funcionario' ? colab?.cpf || '' : ''}
+          usuarioId={user?.id}
+          onSucesso={(folhaAtualizada) => {
+            setFolha(folhaAtualizada)
+          }}
+        />
+      )}
+
+      {/* Modal de Exclusão do Administrador (Item 2) */}
+      <Dialog open={modalExcluirAdminAberto} onOpenChange={setModalExcluirAdminAberto}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-red-700 flex items-center gap-1.5">
+              <Trash2 className="w-4 h-4 text-red-600" />
+              <span>Poder de Administrador: Excluir Folha</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Esta ação removerá permanentemente a folha e seus lançamentos, gravando auditoria
+              completa no sistema.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 py-2 text-xs">
+            <div className="p-2.5 bg-red-50 border border-red-200 rounded text-red-900 space-y-1">
+              <div className="font-semibold">Atenção Administrador:</div>
+              <div>
+                Folha: <strong>{folha.titulo}</strong>
+              </div>
+              <div>
+                Colaborador: <strong>{colab?.nome_completo}</strong>
+              </div>
+              <div>
+                Status atual: <strong>{folha.status}</strong>
+              </div>
+            </div>
+
+            <div>
+              <Label className="text-xs font-semibold text-slate-700 mb-1 block">
+                Motivo / Justificativa da Exclusão *
+              </Label>
+              <Input
+                placeholder="Informe o motivo da exclusão desta folha..."
+                value={justificativaExclusao}
+                onChange={(e) => setJustificativaExclusao(e.target.value)}
+                className="h-8 text-xs"
+                required
+              />
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setModalExcluirAdminAberto(false)}
+              className="text-xs"
+            >
+              Cancelar
+            </Button>
+            <Button
+              size="sm"
+              disabled={excluindoAdmin || !justificativaExclusao.trim()}
+              onClick={async () => {
+                setExcluindoAdmin(true)
+                try {
+                  await excluirFolhaPontoComAuditoria({
+                    folhaId: folha.id,
+                    usuarioId: user?.id || '',
+                    usuarioNome: user?.name || user?.email || 'Administrador',
+                    justificativa: justificativaExclusao.trim(),
+                  })
+                  toast.success(
+                    'Folha de ponto excluída pelo Administrador com registro de auditoria.',
+                  )
+                  navigate('/rh/folhas-ponto')
+                } catch (err: any) {
+                  toast.error(err.message || 'Erro ao excluir folha.')
+                } finally {
+                  setExcluindoAdmin(false)
+                }
+              }}
+              className="bg-red-600 hover:bg-red-700 text-white text-xs"
+            >
+              {excluindoAdmin ? 'Excluindo...' : 'Confirmar Exclusão'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal de Edição Administrativa (Item 2) */}
+      <Dialog open={modalEditarAdminAberto} onOpenChange={setModalEditarAdminAberto}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+              <Edit className="w-4 h-4 text-purple-600" />
+              <span>Poder de Administrador: Alterar Parâmetros</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Permite ao Administrador redefinir o status ou observações de uma folha já
+              fechada/assinada.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 py-2 text-xs">
+            <div>
+              <Label className="text-xs font-semibold text-slate-700 mb-1 block">
+                Status da Folha
+              </Label>
+              <select
+                value={adminNovoStatus}
+                onChange={(e) => setAdminNovoStatus(e.target.value as StatusFolhaPonto)}
+                className="w-full h-8 text-xs border border-slate-300 rounded px-2 bg-white"
+              >
+                <option value="Em preenchimento">Em preenchimento</option>
+                <option value="Conferida">Conferida</option>
+                <option value="Aguardando assinaturas">Aguardando assinaturas</option>
+                <option value="Fechada">Fechada (Encerrada)</option>
+              </select>
+            </div>
+
+            <div>
+              <Label className="text-xs font-semibold text-slate-700 mb-1 block">
+                Observações Administrativas
+              </Label>
+              <Input
+                value={adminNovasObs}
+                onChange={(e) => setAdminNovasObs(e.target.value)}
+                placeholder="Anotação ou observação interna..."
+                className="h-8 text-xs"
+              />
+            </div>
+
+            <div>
+              <Label className="text-xs font-semibold text-slate-700 mb-1 block">
+                Justificativa da Alteração Administrativa *
+              </Label>
+              <Input
+                value={justificativaEdicao}
+                onChange={(e) => setJustificativaEdicao(e.target.value)}
+                placeholder="Por que esta folha está sendo modificada?"
+                className="h-8 text-xs"
+                required
+              />
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setModalEditarAdminAberto(false)}
+              className="text-xs"
+            >
+              Cancelar
+            </Button>
+            <Button
+              size="sm"
+              disabled={salvandoAdmin || !justificativaEdicao.trim()}
+              onClick={async () => {
+                setSalvandoAdmin(true)
+                try {
+                  const atualizada = await editarFolhaPontoAdmin({
+                    folhaId: folha.id,
+                    usuarioId: user?.id || '',
+                    usuarioNome: user?.name || user?.email || 'Administrador',
+                    camposModificados: {
+                      status: adminNovoStatus,
+                      observacoes: adminNovasObs,
+                    },
+                    justificativa: justificativaEdicao.trim(),
+                  })
+                  setFolha(atualizada)
+                  toast.success('Folha atualizada com registro em auditoria.')
+                  setModalEditarAdminAberto(false)
+                } catch (err: any) {
+                  toast.error(err.message || 'Erro ao atualizar folha.')
+                } finally {
+                  setSalvandoAdmin(false)
+                }
+              }}
+              className="bg-purple-700 hover:bg-purple-800 text-white text-xs"
+            >
+              {salvandoAdmin ? 'Salvando...' : 'Salvar Alteração'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

@@ -1,0 +1,486 @@
+import React, { useState, useEffect } from 'react'
+import { useParams, useNavigate } from 'react-router-dom'
+import { Clock, ShieldCheck, CheckCircle2, AlertTriangle, ArrowLeft, Printer } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Checkbox } from '@/components/ui/checkbox'
+import { toast } from 'sonner'
+import type { PontoFolha, PontoLancamentoDiario } from '@/types'
+import { obterFolhaPorTokenAssinatura, registrarAssinaturaEletronica } from '@/services/ponto'
+import { formatarDataDDMMAA } from '@/lib/formatters'
+import { minutosParaHora } from '@/lib/pontoCalculos'
+import { formatarCpf, validarCpf } from '@/lib/capitalizacao'
+
+export function AssinaturaFolhaPontoPublica() {
+  const { token } = useParams<{ token: string }>()
+  const navigate = useNavigate()
+
+  const [folha, setFolha] = useState<PontoFolha | null>(null)
+  const [lancamentos, setLancamentos] = useState<PontoLancamentoDiario[]>([])
+  const [papel, setPapel] = useState<'funcionario' | 'gerente'>('funcionario')
+  const [expirado, setExpirado] = useState<boolean>(false)
+  const [carregando, setCarregando] = useState<boolean>(true)
+  const [erro, setErro] = useState<string | null>(null)
+
+  // Formulário de assinatura
+  const [cpf, setCpf] = useState<string>('')
+  const [nome, setNome] = useState<string>('')
+  const [concordou, setConcordou] = useState<boolean>(false)
+  const [salvando, setSalvando] = useState<boolean>(false)
+  const [sucessoAssinatura, setSucessoAssinatura] = useState<boolean>(false)
+
+  useEffect(() => {
+    async function carregar() {
+      if (!token) {
+        setErro('Link de assinatura incompleto.')
+        setCarregando(false)
+        return
+      }
+
+      try {
+        setCarregando(true)
+        const resp = await obterFolhaPorTokenAssinatura(token)
+        setFolha(resp.folha)
+        setLancamentos(resp.lancamentos)
+        setPapel(resp.papel)
+        setExpirado(resp.expirado)
+
+        if (resp.papel === 'funcionario') {
+          setNome(resp.folha.expand?.colaborador_id?.nome_completo || '')
+        } else {
+          setNome(resp.folha.expand?.loja_atuante_id?.gerente || '')
+        }
+      } catch (err: any) {
+        setErro(err.message || 'Link inválido ou folha não encontrada.')
+      } finally {
+        setCarregando(false)
+      }
+    }
+
+    carregar()
+  }, [token])
+
+  const termoLegal =
+    papel === 'funcionario'
+      ? 'Atesto que as informações registradas nesta folha de ponto, foram preenchidas por mim, sendo de minha inteira responsabilidade.'
+      : 'Atesto que as informações registradas nesta folha de ponto, assim como o cálculo das horas foram conferidas por mim.'
+
+  const jaAssinou =
+    papel === 'funcionario'
+      ? Boolean(folha?.assinatura_funcionario_cpf)
+      : Boolean(folha?.assinatura_gerente_cpf)
+
+  const handleAssinar = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!folha) return
+
+    const cpfLimpo = cpf.replace(/\D/g, '')
+    if (cpfLimpo.length !== 11 || !validarCpf(cpfLimpo)) {
+      toast.error('Informe um CPF válido com 11 dígitos.')
+      return
+    }
+
+    if (!concordou) {
+      toast.error('Você deve concordar com o termo de atesto e veracidade para assinar.')
+      return
+    }
+
+    setSalvando(true)
+    try {
+      const atualizada = await registrarAssinaturaEletronica({
+        folhaId: folha.id,
+        papel,
+        cpfDigitado: formatarCpf(cpfLimpo),
+        nomeDigitado: nome.trim() || undefined,
+        tokenUtilizado: token,
+      })
+
+      setFolha(atualizada)
+      setSucessoAssinatura(true)
+      toast.success('Assinatura eletrônica concluída com sucesso!')
+    } catch (err: any) {
+      toast.error(err.message || 'Erro ao registrar assinatura eletrônica.')
+    } finally {
+      setSalvando(false)
+    }
+  }
+
+  if (carregando) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="text-center text-xs text-slate-500">
+          <Clock className="w-8 h-8 text-indigo-600 animate-spin mx-auto mb-2" />
+          Carregando espelho da folha de ponto...
+        </div>
+      </div>
+    )
+  }
+
+  if (erro || !folha) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <Card className="max-w-md w-full border-slate-200 shadow-sm bg-white text-center p-6 space-y-3">
+          <AlertTriangle className="w-10 h-10 text-red-500 mx-auto" />
+          <h2 className="text-sm font-bold text-slate-800">Não foi possível abrir a folha</h2>
+          <p className="text-xs text-slate-500">{erro || 'Link de acesso inválido.'}</p>
+        </Card>
+      </div>
+    )
+  }
+
+  if (expirado && !jaAssinou) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <Card className="max-w-md w-full border-slate-200 shadow-sm bg-white text-center p-6 space-y-3">
+          <AlertTriangle className="w-10 h-10 text-amber-500 mx-auto" />
+          <h2 className="text-sm font-bold text-slate-800">Link Expirado</h2>
+          <p className="text-xs text-slate-500">
+            Este link seguro de assinatura expirou (validade máxima de 30 dias). Solicite um novo
+            link ao setor de Recursos Humanos.
+          </p>
+        </Card>
+      </div>
+    )
+  }
+
+  const colab = folha.expand?.colaborador_id
+  const loja = folha.expand?.loja_atuante_id
+
+  return (
+    <div className="min-h-screen bg-slate-100 py-6 px-3 sm:px-6 print:bg-white print:p-0">
+      <div className="max-w-4xl mx-auto space-y-4">
+        {/* Cabeçalho Topo */}
+        <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 print:border-none print:shadow-none print:p-0">
+          <div>
+            <div className="text-[11px] font-bold text-indigo-700 uppercase tracking-wide">
+              Grupo MeC • Recursos Humanos
+            </div>
+            <h1 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
+              Assinatura Eletrônica de Folha de Ponto
+            </h1>
+            <p className="text-xs text-slate-500">
+              {folha.titulo} • Portaria MTP nº 671/2021 (Art. 83)
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 print:hidden">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => window.print()}
+              className="text-xs flex items-center gap-1.5"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              Imprimir Espelho
+            </Button>
+          </div>
+        </div>
+
+        {/* Dados do Colaborador - Texto Linear sem balões */}
+        <div className="bg-white p-4 rounded-lg border border-slate-200 text-xs space-y-1">
+          <div className="font-bold text-slate-900 text-sm">
+            {colab?.nome_completo || 'Colaborador'}
+          </div>
+          <div className="text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>
+              CPF: <strong className="text-slate-700">{colab?.cpf || '---'}</strong>
+            </span>
+            <span>•</span>
+            <span>
+              Cargo:{' '}
+              <strong className="text-slate-700">
+                {colab?.expand?.cargo_id?.nome || 'Não informado'}
+              </strong>
+            </span>
+            <span>•</span>
+            <span>
+              Loja:{' '}
+              <strong className="text-slate-700">
+                {loja?.codigo} - {loja?.nome}
+              </strong>
+            </span>
+            <span>•</span>
+            <span>
+              Jornada:{' '}
+              <strong className="text-slate-700">
+                {folha.tipo_jornada === '8h' ? '8h / 44h semanais' : '6h / 36h semanais'}
+              </strong>
+            </span>
+          </div>
+        </div>
+
+        {/* Grade do Espelho de Ponto (Sem coluna Dia, com Data/Sem) */}
+        <Card className="border-slate-200 bg-white shadow-sm overflow-hidden">
+          <CardHeader className="p-3 border-b border-slate-100">
+            <CardTitle className="text-xs font-bold text-slate-800">
+              Espelho das Marcações Diárias (26 a 25)
+            </CardTitle>
+            <CardDescription className="text-[11px] text-slate-500">
+              Confira os horários de entrada, intervalos e saída de cada dia do período.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="p-0">
+            <div className="overflow-x-auto">
+              <table className="w-full text-[11px] text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 text-slate-700 border-b border-slate-200 font-semibold text-[10px]">
+                    <th className="py-2 px-2">Data/Sem</th>
+                    <th className="py-2 px-2 text-center">Entrada</th>
+                    <th className="py-2 px-2 text-center">1º Int. S</th>
+                    <th className="py-2 px-2 text-center">1º Int. R</th>
+                    {folha.tipo_jornada === '8h' && (
+                      <>
+                        <th className="py-2 px-2 text-center">2º Int. S</th>
+                        <th className="py-2 px-2 text-center">2º Int. R</th>
+                      </>
+                    )}
+                    <th className="py-2 px-2 text-center">Saída</th>
+                    <th className="py-2 px-2 text-right">Trab.</th>
+                    <th className="py-2 px-2 text-right">Prev.</th>
+                    <th className="py-2 px-2 text-right">Saldo</th>
+                    <th className="py-2 px-2 text-center">Banco</th>
+                    <th className="py-2 px-2">Ocorrências / Feriado</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {lancamentos.map((item, idx) => {
+                    const saldoDia = item.saldo_dia_minutos || 0
+                    return (
+                      <tr
+                        key={item.id || idx}
+                        className={
+                          item.eh_folga
+                            ? 'bg-slate-50/80 text-slate-400'
+                            : idx % 2 === 0
+                              ? 'bg-white'
+                              : 'bg-slate-50/40'
+                        }
+                      >
+                        <td className="py-1.5 px-2 font-mono">
+                          {formatarDataDDMMAA(item.data)}{' '}
+                          <span className="font-bold text-slate-700">{item.dia_semana}</span>
+                        </td>
+                        <td className="py-1.5 px-2 text-center font-mono">
+                          {item.eh_folga ? 'FOLGA' : item.entrada || '--:--'}
+                        </td>
+                        <td className="py-1.5 px-2 text-center font-mono">
+                          {item.intervalo1_saida || '--:--'}
+                        </td>
+                        <td className="py-1.5 px-2 text-center font-mono">
+                          {item.intervalo1_retorno || '--:--'}
+                        </td>
+                        {folha.tipo_jornada === '8h' && (
+                          <>
+                            <td className="py-1.5 px-2 text-center font-mono text-slate-500">
+                              {item.intervalo2_saida || '--:--'}
+                            </td>
+                            <td className="py-1.5 px-2 text-center font-mono text-slate-500">
+                              {item.intervalo2_retorno || '--:--'}
+                            </td>
+                          </>
+                        )}
+                        <td className="py-1.5 px-2 text-center font-mono">
+                          {item.eh_folga ? 'FOLGA' : item.saida || '--:--'}
+                        </td>
+                        <td className="py-1.5 px-2 text-right font-mono">
+                          {item.eh_folga ? '-' : minutosParaHora(item.horas_trabalhadas_minutos)}
+                        </td>
+                        <td className="py-1.5 px-2 text-right font-mono text-slate-500">
+                          {item.eh_folga ? '-' : minutosParaHora(item.jornada_prevista_minutos)}
+                        </td>
+                        <td
+                          className={`py-1.5 px-2 text-right font-mono font-bold ${
+                            item.eh_folga
+                              ? 'text-slate-400'
+                              : saldoDia > 0
+                                ? 'text-emerald-600'
+                                : saldoDia < 0
+                                  ? 'text-red-600'
+                                  : 'text-slate-600'
+                          }`}
+                        >
+                          {item.eh_folga ? '-' : minutosParaHora(saldoDia, true)}
+                        </td>
+                        <td className="py-1.5 px-2 text-center text-[10px]">
+                          {item.banco_tipo === 'feriado' ? 'Dom/Fer' : 'Normal'}
+                        </td>
+                        <td className="py-1.5 px-2 text-[10px] text-slate-500">
+                          {item.nome_feriado ? `★ ${item.nome_feriado} ` : ''}
+                          {item.justificativa || ''}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Resumo dos Bancos */}
+        <div className="bg-white p-3.5 rounded-lg border border-slate-200 text-xs flex flex-wrap items-center justify-between gap-3">
+          <div>
+            Total Trabalhado:{' '}
+            <strong className="font-mono text-slate-900">
+              {minutosParaHora(folha.total_horas_trabalhadas_minutos || 0)}
+            </strong>
+          </div>
+          <div>
+            Saldo Banco Normal:{' '}
+            <strong
+              className={`font-mono ${
+                (folha.saldo_normal_minutos || 0) >= 0 ? 'text-emerald-700' : 'text-red-600'
+              }`}
+            >
+              {minutosParaHora(folha.saldo_normal_minutos || 0, true)}
+            </strong>
+          </div>
+          <div>
+            Saldo Domingos/Feriados (100%):{' '}
+            <strong className="font-mono text-indigo-700">
+              {minutosParaHora(folha.saldo_feriado_minutos || 0, true)}
+            </strong>
+          </div>
+        </div>
+
+        {/* Situação Atual das Assinaturas */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="bg-white p-3.5 rounded-lg border border-slate-200 text-xs space-y-1">
+            <span className="font-bold text-slate-800 block">1. Assinatura do Funcionário:</span>
+            {folha.assinatura_funcionario_cpf ? (
+              <div className="text-emerald-700 space-y-0.5">
+                <div className="font-semibold">Assinado Eletronicamente</div>
+                <div className="text-[11px] text-slate-600">
+                  Nome: {folha.assinatura_funcionario_nome} • CPF:{' '}
+                  {folha.assinatura_funcionario_cpf}
+                </div>
+                <div className="text-[10px] text-slate-500">
+                  Data: {new Date(folha.assinatura_funcionario_em || '').toLocaleString('pt-BR')}
+                </div>
+              </div>
+            ) : (
+              <div className="text-amber-700 font-medium">Pendente de assinatura</div>
+            )}
+          </div>
+
+          <div className="bg-white p-3.5 rounded-lg border border-slate-200 text-xs space-y-1">
+            <span className="font-bold text-slate-800 block">2. Assinatura da Gerência:</span>
+            {folha.assinatura_gerente_cpf ? (
+              <div className="text-emerald-700 space-y-0.5">
+                <div className="font-semibold">Assinado Eletronicamente</div>
+                <div className="text-[11px] text-slate-600">
+                  Nome: {folha.assinatura_gerente_nome} • CPF: {folha.assinatura_gerente_cpf}
+                </div>
+                <div className="text-[10px] text-slate-500">
+                  Data: {new Date(folha.assinatura_gerente_em || '').toLocaleString('pt-BR')}
+                </div>
+              </div>
+            ) : (
+              <div className="text-amber-700 font-medium">Pendente de assinatura</div>
+            )}
+          </div>
+        </div>
+
+        {/* Bloco de Assinatura Se Pendente */}
+        {jaAssinou || sucessoAssinatura ? (
+          <div className="bg-emerald-50 border border-emerald-300 rounded-lg p-5 text-center text-xs space-y-2">
+            <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
+            <h3 className="text-sm font-bold text-emerald-900">
+              Sua assinatura foi registrada com sucesso!
+            </h3>
+            <p className="text-emerald-700 max-w-md mx-auto">
+              Obrigado pela confirmação. Os dados de auditoria foram vinculados de forma definitiva
+              à folha de ponto conforme a legislação vigente.
+            </p>
+          </div>
+        ) : (
+          <Card className="border-indigo-200 bg-white shadow-md print:hidden">
+            <CardHeader className="p-4 border-b border-slate-100">
+              <CardTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-indigo-700" />
+                <span>
+                  Confirmar e Assinar Eletronicamente como{' '}
+                  {papel === 'funcionario' ? 'Funcionário' : 'Gerente'}
+                </span>
+              </CardTitle>
+              <CardDescription className="text-xs text-slate-500">
+                A assinatura eletrônica simples tem validade jurídica e dispensa papel.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-4">
+              <form onSubmit={handleAssinar} className="space-y-4 text-xs">
+                {/* Termo Legal de Atesto */}
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded space-y-1">
+                  <span className="font-bold text-slate-800 text-[11px] uppercase">
+                    Atesto de Conformidade
+                  </span>
+                  <p className="italic text-slate-700 text-xs leading-relaxed bg-white p-2.5 rounded border border-slate-200">
+                    "{termoLegal}"
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <Label className="text-xs font-semibold text-slate-700 mb-1 block">
+                      Nome Completo *
+                    </Label>
+                    <Input
+                      type="text"
+                      value={nome}
+                      onChange={(e) => setNome(e.target.value)}
+                      placeholder="Nome completo do signatário"
+                      className="h-8 text-xs font-medium"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <Label className="text-xs font-semibold text-slate-700 mb-1 block">
+                      Confirmação do CPF (digite seu CPF) *
+                    </Label>
+                    <Input
+                      type="text"
+                      maxLength={14}
+                      value={cpf}
+                      onChange={(e) => setCpf(formatarCpf(e.target.value))}
+                      placeholder="000.000.000-00"
+                      className="h-8 text-xs font-mono font-medium"
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-2 pt-1">
+                  <Checkbox
+                    id="concordo-publico"
+                    checked={concordou}
+                    onCheckedChange={(v) => setConcordou(Boolean(v))}
+                    className="mt-0.5"
+                  />
+                  <Label
+                    htmlFor="concordo-publico"
+                    className="text-[11px] text-slate-600 leading-tight cursor-pointer"
+                  >
+                    Declaro que li e concordo com o atesto acima, confirmando a autenticidade de
+                    todos os registros e cálculos desta folha de ponto.
+                  </Label>
+                </div>
+
+                <Button
+                  type="submit"
+                  disabled={salvando || !concordou}
+                  className="w-full sm:w-auto bg-indigo-700 hover:bg-indigo-800 text-white text-xs px-6 h-9"
+                >
+                  <ShieldCheck className="w-4 h-4 mr-1.5" />
+                  {salvando ? 'Registrando assinatura...' : 'Assinar Folha de Ponto'}
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+        )}
+      </div>
+    </div>
+  )
+}

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-23T04:45:11.632Z",
+  "generatedAt": "2026-09-23T05:06:12.590Z",
   "collections": [
     {
       "name": "users",
@@ -3384,9 +3384,9 @@
       "type": "base",
       "apiRules": {
         "list": "@request.auth.id != ''",
-        "view": "@request.auth.id != ''",
+        "view": "",
         "create": "@request.auth.id != ''",
-        "update": "@request.auth.id != ''",
+        "update": "",
         "delete": "@request.auth.id != ''"
       },
       "fields": [
@@ -3446,7 +3446,7 @@
           "type": "select",
           "required": true,
           "system": false,
-          "selectValues": ["Em preenchimento", "Conferida", "Fechada"]
+          "selectValues": ["Em preenchimento", "Conferida", "Aguardando assinaturas", "Fechada"]
         },
         {
           "name": "saldo_normal_minutos",
@@ -3553,6 +3553,91 @@
           "type": "json",
           "required": false,
           "system": false
+        },
+        {
+          "name": "assinatura_funcionario_cpf",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "assinatura_funcionario_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "assinatura_funcionario_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "assinatura_funcionario_ip",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "assinatura_funcionario_token",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "assinatura_funcionario_token_expira",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "assinatura_gerente_cpf",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "assinatura_gerente_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "assinatura_gerente_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "assinatura_gerente_ip",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "assinatura_gerente_token",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "assinatura_gerente_token_expira",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "assinatura_gerente_usuario_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "enviado_para_assinatura_em",
+          "type": "date",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -3566,7 +3651,7 @@
       "type": "base",
       "apiRules": {
         "list": "@request.auth.id != ''",
-        "view": "@request.auth.id != ''",
+        "view": "",
         "create": "@request.auth.id != ''",
         "update": "@request.auth.id != ''",
         "delete": "@request.auth.id != ''"

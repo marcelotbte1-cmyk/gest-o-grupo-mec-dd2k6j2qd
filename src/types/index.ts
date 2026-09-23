@@ -637,7 +637,11 @@ export interface PontoCampanha {
   }
 }
 
-export type StatusFolhaPonto = 'Em preenchimento' | 'Conferida' | 'Fechada'
+export type StatusFolhaPonto =
+  | 'Em preenchimento'
+  | 'Conferida'
+  | 'Aguardando assinaturas'
+  | 'Fechada'
 
 export type DecisaoSaldoRH =
   | 'repassar_integral'
@@ -687,6 +691,24 @@ export interface PontoFolha {
   observacoes?: string
   conferido_por_id?: string
   conferido_em?: string
+  // Assinaturas Eletrônicas (Portaria 671/2021)
+  assinatura_funcionario_cpf?: string
+  assinatura_funcionario_nome?: string
+  assinatura_funcionario_em?: string
+  assinatura_funcionario_ip?: string
+  assinatura_funcionario_token?: string
+  assinatura_funcionario_token_expira?: string
+
+  assinatura_gerente_cpf?: string
+  assinatura_gerente_nome?: string
+  assinatura_gerente_em?: string
+  assinatura_gerente_ip?: string
+  assinatura_gerente_token?: string
+  assinatura_gerente_token_expira?: string
+  assinatura_gerente_usuario_id?: string
+
+  enviado_para_assinatura_em?: string
+
   created?: string
   updated?: string
   expand?: {
@@ -698,6 +720,11 @@ export interface PontoFolha {
       email?: string
     }
     fechado_por_id?: {
+      id?: string
+      name?: string
+      email?: string
+    }
+    assinatura_gerente_usuario_id?: {
       id?: string
       name?: string
       email?: string

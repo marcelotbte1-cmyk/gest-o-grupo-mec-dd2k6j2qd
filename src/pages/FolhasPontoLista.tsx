@@ -16,6 +16,14 @@ import {
   CalendarRange,
   Search,
   FileCheck2,
+  Send,
+  Download,
+  ShieldCheck,
+  Share2,
+  Copy,
+  ExternalLink,
+  Trash2,
+  Edit,
 } from 'lucide-react'
 import { ModalFechamentoMensal } from '@/components/ModalFechamentoMensal'
 import { formatarDataDDMMAA } from '@/lib/formatters'
@@ -49,8 +57,13 @@ import {
   listarColaboradoresElegiveisPonto,
   criarFolhaPonto,
   excluirFolhaPonto,
+  enviarFolhasParaAssinaturaEmLote,
+  listarLancamentosFolha,
+  excluirFolhaPontoComAuditoria,
 } from '@/services/ponto'
 import { minutosParaHora, formatarTituloFolha } from '@/lib/pontoCalculos'
+import { dispararDownloadZip, type ZipFileInput } from '@/lib/zipWriter'
+import { gerarHtmlEspelhoPontoAssinado } from '@/lib/pontoEspelhoHtml'
 
 export function FolhasPontoLista() {
   const navigate = useNavigate()
@@ -82,6 +95,18 @@ export function FolhasPontoLista() {
   // Modal de Fechamento Mensal
   const [folhaFechando, setFolhaFechando] = useState<PontoFolha | null>(null)
   const [modalFechamentoAberto, setModalFechamentoAberto] = useState<boolean>(false)
+
+  // Envio em Lote para Assinatura (Item 3b)
+  const [enviandoLote, setEnviandoLote] = useState<boolean>(false)
+  const [modalLinksAberto, setModalLinksAberto] = useState<boolean>(false)
+
+  // Geração de ZIP (Item 3d)
+  const [gerandoZip, setGerandoZip] = useState<boolean>(false)
+
+  // Exclusão de Folha pelo Admin (Item 2)
+  const [folhaExcluindoAdmin, setFolhaExcluindoAdmin] = useState<PontoFolha | null>(null)
+  const [justificativaExclusao, setJustificativaExclusao] = useState<string>('')
+  const [excluindoAdmin, setExcluindoAdmin] = useState<boolean>(false)
 
   // Carrega lista de lojas (respeitando canAccessAllStores para gerentes/usuários de loja única)
   useEffect(() => {
@@ -251,13 +276,45 @@ export function FolhasPontoLista() {
     })
   }, [folhas, busca])
 
-  // Divisão por status para contagem nas abas
+  // Divisão por status para contagem nas abas:
+  // "Em aberto" inclui: Em preenchimento, Conferida, Aguardando assinaturas
+  // "Encerradas" inclui: Fechada (com ambas assinaturas registradas e ciclo homologado)
   const folhasEmAberto = useMemo(() => {
     return folhasFiltradasPorBusca.filter((f) => f.status !== 'Fechada')
   }, [folhasFiltradasPorBusca])
 
   const folhasEncerradas = useMemo(() => {
     return folhasFiltradasPorBusca.filter((f) => f.status === 'Fechada')
+  }, [folhasFiltradasPorBusca])
+
+  // Painel de Pendências (Item 3c): quem já assinou e quem falta (funcionário × gerente)
+  const pendenciasAssinatura = useMemo(() => {
+    let assinadasTotalmente = 0
+    let faltaFuncionario = 0
+    let faltaGerente = 0
+    let aguardandoAssinaturaCount = 0
+
+    for (const f of folhasFiltradasPorBusca) {
+      const temFunc = Boolean(f.assinatura_funcionario_cpf)
+      const temGer = Boolean(f.assinatura_gerente_cpf)
+
+      if (temFunc && temGer) {
+        assinadasTotalmente++
+      } else {
+        if (!temFunc) faltaFuncionario++
+        if (!temGer) faltaGerente++
+        if (f.status === 'Aguardando assinaturas') {
+          aguardandoAssinaturaCount++
+        }
+      }
+    }
+
+    return {
+      assinadasTotalmente,
+      faltaFuncionario,
+      faltaGerente,
+      aguardandoAssinaturaCount,
+    }
   }, [folhasFiltradasPorBusca])
 
   // Folhas exibidas na aba ativa
@@ -335,7 +392,104 @@ export function FolhasPontoLista() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {/* Botão Enviar para Assinatura em Lote (Item 3b) - Apenas RH / Admin */}
+          {podeFechar && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={enviandoLote}
+              onClick={async () => {
+                setEnviandoLote(true)
+                try {
+                  const resp = await enviarFolhasParaAssinaturaEmLote({
+                    lojaId: lojaSelecionadaId,
+                    competenciaAno,
+                    competenciaMes,
+                    usuarioId: user?.id || '',
+                    usuarioNome: user?.name || user?.email || 'RH',
+                  })
+                  await carregarFolhas()
+                  toast.success(
+                    `Lote gerado! ${resp.totalEnviadas} folha(s) marcada(s) como 'Aguardando assinaturas' com links únicos.`,
+                  )
+                  setModalLinksAberto(true)
+                } catch (e: any) {
+                  toast.error(e.message || 'Falha ao enviar folhas para assinatura.')
+                } finally {
+                  setEnviandoLote(false)
+                }
+              }}
+              className="text-xs border-indigo-300 text-indigo-700 hover:bg-indigo-50 flex items-center gap-1.5"
+              title="Gera links de assinatura simples para funcionário e gerente para todas as folhas fechadas do ciclo"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>{enviandoLote ? 'Gerando links...' : 'Enviar para Assinatura (Lote)'}</span>
+            </Button>
+          )}
+
+          {/* Botão Ver Links WhatsApp / Despacho Manual */}
+          {podeFechar && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setModalLinksAberto(true)}
+              className="text-xs border-slate-300 text-slate-700 hover:bg-slate-100 flex items-center gap-1.5"
+            >
+              <Share2 className="w-3.5 h-3.5 text-slate-500" />
+              <span>Links de Assinatura</span>
+            </Button>
+          )}
+
+          {/* Botão Download em Lote (ZIP) para Contabilidade (Item 3d) */}
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={gerandoZip}
+            onClick={async () => {
+              if (folhasFiltradasPorBusca.length === 0) {
+                toast.error('Nenhuma folha para exportar no filtro atual.')
+                return
+              }
+              setGerandoZip(true)
+              toast.info('Gerando pacote ZIP das folhas de ponto para a contabilidade...')
+              try {
+                const arquivosZip: ZipFileInput[] = []
+                for (const folha of folhasFiltradasPorBusca) {
+                  const lancs = await listarLancamentosFolha(folha.id)
+                  const html = gerarHtmlEspelhoPontoAssinado(folha, lancs)
+                  const nomeColab = (folha.expand?.colaborador_id?.nome_completo || 'colaborador')
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]/g, '_')
+                  const nomeArquivo = `espelho_ponto_${nomeColab}_${folha.competencia_mes}_${folha.competencia_ano}.html`
+                  arquivosZip.push({
+                    nome: nomeArquivo,
+                    conteudo: html,
+                  })
+                }
+
+                const nomeLoja =
+                  lojaSelecionadaId && lojaSelecionadaId !== 'todas'
+                    ? lojas.find((l) => l.id === lojaSelecionadaId)?.codigo || 'loja'
+                    : 'todas_lojas'
+                const nomeZip = `folhas_ponto_${nomeLoja}_${competenciaMes}_${competenciaAno}.zip`
+
+                dispararDownloadZip(nomeZip, arquivosZip)
+                toast.success(`Download do ZIP concluído com ${arquivosZip.length} espelhos!`)
+              } catch (e: any) {
+                console.error('Erro ao gerar ZIP:', e)
+                toast.error('Erro ao gerar arquivo ZIP das folhas.')
+              } finally {
+                setGerandoZip(false)
+              }
+            }}
+            className="text-xs border-emerald-300 text-emerald-800 hover:bg-emerald-50 flex items-center gap-1.5"
+            title="Download de todos os espelhos assinados em formato ZIP para a contabilidade"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{gerandoZip ? 'Compactando...' : 'Download ZIP Contabilidade'}</span>
+          </Button>
+
           <Button
             variant="outline"
             size="sm"
@@ -343,7 +497,7 @@ export function FolhasPontoLista() {
             className="text-xs border-slate-300 text-slate-700 hover:bg-slate-100 flex items-center gap-1.5"
           >
             <Settings className="w-4 h-4 text-slate-500" />
-            <span>Configurar Horários e Campanhas</span>
+            <span>Horários & Campanhas</span>
           </Button>
 
           {podeCriar && (
@@ -446,6 +600,45 @@ export function FolhasPontoLista() {
         </CardContent>
       </Card>
 
+      {/* PAINEL DE PENDÊNCIAS NO RH (Item 3c): Quem já assinou e quem falta por loja/competência */}
+      <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 text-xs space-y-1.5">
+        <div className="font-bold text-slate-800 flex items-center justify-between">
+          <span>Painel de Assinaturas & Pendências (Portaria 671/2021)</span>
+          <span className="text-[11px] font-normal text-slate-500">
+            Total no ciclo: {folhasFiltradasPorBusca.length} folhas
+          </span>
+        </div>
+        <div className="text-slate-600 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px]">
+          <div>
+            Totalmente assinadas (ambas):{' '}
+            <strong className="text-emerald-700 font-semibold">
+              {pendenciasAssinatura.assinadasTotalmente}
+            </strong>
+          </div>
+          <div>•</div>
+          <div>
+            Falta assinatura do Funcionário:{' '}
+            <strong className="text-amber-700 font-semibold">
+              {pendenciasAssinatura.faltaFuncionario}
+            </strong>
+          </div>
+          <div>•</div>
+          <div>
+            Falta conferência do Gerente:{' '}
+            <strong className="text-indigo-700 font-semibold">
+              {pendenciasAssinatura.faltaGerente}
+            </strong>
+          </div>
+          <div>•</div>
+          <div>
+            Aguardando assinaturas:{' '}
+            <strong className="text-slate-800 font-semibold">
+              {pendenciasAssinatura.aguardandoAssinaturaCount}
+            </strong>
+          </div>
+        </div>
+      </div>
+
       {/* Abas por Status: Em aberto vs. Encerradas (Texto linear, sem balões coloridos) */}
       <div className="flex items-center gap-6 border-b border-slate-200 text-xs">
         <button
@@ -459,7 +652,7 @@ export function FolhasPontoLista() {
         >
           <span>Em aberto ({folhasEmAberto.length})</span>
           <span className="text-[10px] text-slate-400 font-normal">
-            • Em preenchimento / Conferidas
+            • Em preenchimento, conferidas e aguardando assinaturas
           </span>
         </button>
 
@@ -473,7 +666,7 @@ export function FolhasPontoLista() {
           }`}
         >
           <span>Encerradas ({folhasEncerradas.length})</span>
-          <span className="text-[10px] text-slate-400 font-normal">• Fechadas pelo RH</span>
+          <span className="text-[10px] text-slate-400 font-normal">• Fechadas e assinadas</span>
         </button>
       </div>
 
@@ -611,6 +804,7 @@ export function FolhasPontoLista() {
                     <th className="py-2.5 px-3 font-semibold">Loja Atuante</th>
                     <th className="py-2.5 px-3 font-semibold text-center">Jornada</th>
                     <th className="py-2.5 px-3 font-semibold text-center">Status</th>
+                    <th className="py-2.5 px-3 font-semibold text-center">Assinaturas</th>
                     <th className="py-2.5 px-3 font-semibold text-right">Horas Trab.</th>
                     <th className="py-2.5 px-3 font-semibold text-right">Saldo Normal</th>
                     <th className="py-2.5 px-3 font-semibold text-right">Saldo Dom/Fer</th>
@@ -664,7 +858,11 @@ export function FolhasPontoLista() {
                         {/* Status em texto linear simples sem balões coloridos */}
                         <td className="py-3 px-3 text-center">
                           {folha.status === 'Fechada' ? (
-                            <span className="text-xs font-semibold text-indigo-700">Fechada</span>
+                            <span className="text-xs font-semibold text-indigo-700">Encerrada</span>
+                          ) : folha.status === 'Aguardando assinaturas' ? (
+                            <span className="text-xs font-semibold text-amber-700">
+                              Aguardando assinaturas
+                            </span>
                           ) : folha.status === 'Conferida' ? (
                             <span className="text-xs font-semibold text-emerald-700">
                               Conferida
@@ -672,6 +870,36 @@ export function FolhasPontoLista() {
                           ) : (
                             <span className="text-xs text-slate-600">Em preenchimento</span>
                           )}
+                        </td>
+
+                        {/* Assinaturas (Item 3c) - Texto linear simples */}
+                        <td className="py-3 px-3 text-center text-[11px]">
+                          <div className="space-y-0.5">
+                            <div>
+                              Func:{' '}
+                              <strong
+                                className={
+                                  folha.assinatura_funcionario_cpf
+                                    ? 'text-emerald-700'
+                                    : 'text-amber-700'
+                                }
+                              >
+                                {folha.assinatura_funcionario_cpf ? 'Assinado' : 'Pendente'}
+                              </strong>
+                            </div>
+                            <div>
+                              Ger:{' '}
+                              <strong
+                                className={
+                                  folha.assinatura_gerente_cpf
+                                    ? 'text-emerald-700'
+                                    : 'text-amber-700'
+                                }
+                              >
+                                {folha.assinatura_gerente_cpf ? 'Assinado' : 'Pendente'}
+                              </strong>
+                            </div>
+                          </div>
                         </td>
 
                         <td className="py-3 px-3 text-right font-mono font-medium text-slate-800">
@@ -757,6 +985,23 @@ export function FolhasPontoLista() {
                               <span>Grade</span>
                               <ChevronRight className="w-3.5 h-3.5 ml-1" />
                             </Button>
+
+                            {/* ITEM 2: Poder de Exclusão do Administrador mesmo se Fechada */}
+                            {isAdmin && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setFolhaExcluindoAdmin(folha)
+                                  setJustificativaExclusao('')
+                                }}
+                                className="h-7 w-7 p-0 text-red-500 hover:text-red-700 hover:bg-red-50"
+                                title="Administrador: Excluir folha de ponto com auditoria"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </Button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -918,6 +1163,271 @@ export function FolhasPontoLista() {
           carregarFolhas()
         }}
       />
+
+      {/* Modal Links de Assinatura Eletrônica & Mensagens para WhatsApp (Item 3b) */}
+      <Dialog open={modalLinksAberto} onOpenChange={setModalLinksAberto}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Share2 className="w-4 h-4 text-indigo-700" />
+              <span>Links de Assinatura Eletrônica e Mensagens WhatsApp</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Copie o link seguro individual ou o texto pronto para envio pelo WhatsApp cadastrado
+              do colaborador/gerente (sem necessidade de login).
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2 text-xs">
+            <div className="p-3 bg-indigo-50 border border-indigo-200 rounded text-indigo-950 text-[11px] leading-relaxed">
+              <strong>Como funciona a Assinatura Eletrônica Simples (Portaria 671/2021):</strong> O
+              link seguro abre o espelho da folha sem login. O signatário confere as horas e
+              confirma com seu CPF e aceite do termo legal. Nome, CPF, IP e data/hora são gravados
+              na auditoria e a folha migra para "Encerradas".
+            </div>
+
+            <div className="divide-y divide-slate-200">
+              {folhasFiltradasPorBusca.map((f) => {
+                const colab = f.expand?.colaborador_id
+                const telColab = colab?.celular || ''
+                const linkFunc = f.assinatura_funcionario_token
+                  ? `${window.location.origin}/assinar-ponto/${f.assinatura_funcionario_token}`
+                  : null
+                const linkGer = f.assinatura_gerente_token
+                  ? `${window.location.origin}/assinar-ponto/${f.assinatura_gerente_token}`
+                  : null
+
+                const msgWhatsAppFunc = `Olá, ${colab?.nome_completo || 'colaborador'}! Sua folha de ponto referente ao ciclo ${f.competencia_mes}/${f.competencia_ano} está pronta para conferência e assinatura eletrônica simples conforme a Portaria MTP nº 671/2021. Por favor, acesse o link seguro e confirme com seu CPF: ${linkFunc || '(Link ainda não gerado. Clique em Enviar para Assinatura)'}`
+
+                return (
+                  <div key={f.id} className="py-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <span className="font-bold text-slate-900">{colab?.nome_completo}</span>
+                        <span className="text-slate-500 text-[11px] ml-2">
+                          (CPF: {colab?.cpf || '---'} • Tel: {telColab || 'Sem telefone'})
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-slate-600">
+                        Status: <strong>{f.status}</strong>
+                      </span>
+                    </div>
+
+                    {/* Bloco Funcionário */}
+                    <div className="bg-slate-50 p-2.5 rounded border border-slate-200 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-slate-700">
+                          1. Funcionário:{' '}
+                          {f.assinatura_funcionario_cpf ? (
+                            <span className="text-emerald-700 font-bold">Assinado</span>
+                          ) : (
+                            <span className="text-amber-700 font-medium">Pendente</span>
+                          )}
+                        </span>
+
+                        {linkFunc && !f.assinatura_funcionario_cpf && (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard.writeText(linkFunc)
+                                toast.success('Link seguro copiado!')
+                              }}
+                              className="text-indigo-700 hover:underline flex items-center gap-1 font-medium text-[11px]"
+                            >
+                              <Copy className="w-3 h-3" />
+                              Copiar Link
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard.writeText(msgWhatsAppFunc)
+                                toast.success('Mensagem pronta para WhatsApp copiada!')
+                              }}
+                              className="text-emerald-700 hover:underline flex items-center gap-1 font-medium text-[11px]"
+                            >
+                              <Copy className="w-3 h-3" />
+                              Copiar Msg WhatsApp
+                            </button>
+                            <a
+                              href={linkFunc}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-slate-500 hover:text-slate-800 flex items-center gap-1 text-[11px]"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                              Abrir
+                            </a>
+                          </div>
+                        )}
+                      </div>
+
+                      {linkFunc ? (
+                        <div className="font-mono text-[10px] text-slate-500 truncate bg-white p-1 rounded border border-slate-200">
+                          {linkFunc}
+                        </div>
+                      ) : (
+                        <div className="text-[10px] text-slate-400 italic">
+                          Link não gerado ainda para esta folha.
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Bloco Gerente */}
+                    <div className="bg-slate-50 p-2.5 rounded border border-slate-200 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-slate-700">
+                          2. Gerência:{' '}
+                          {f.assinatura_gerente_cpf ? (
+                            <span className="text-emerald-700 font-bold">Assinado</span>
+                          ) : (
+                            <span className="text-amber-700 font-medium">Pendente</span>
+                          )}
+                        </span>
+
+                        {linkGer && !f.assinatura_gerente_cpf && (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard.writeText(linkGer)
+                                toast.success('Link do gerente copiado!')
+                              }}
+                              className="text-indigo-700 hover:underline flex items-center gap-1 font-medium text-[11px]"
+                            >
+                              <Copy className="w-3 h-3" />
+                              Copiar Link
+                            </button>
+                            <a
+                              href={linkGer}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-slate-500 hover:text-slate-800 flex items-center gap-1 text-[11px]"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                              Abrir
+                            </a>
+                          </div>
+                        )}
+                      </div>
+
+                      {linkGer ? (
+                        <div className="font-mono text-[10px] text-slate-500 truncate bg-white p-1 rounded border border-slate-200">
+                          {linkGer}
+                        </div>
+                      ) : (
+                        <div className="text-[10px] text-slate-400 italic">
+                          Link não gerado ainda para esta folha.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setModalLinksAberto(false)}
+              className="text-xs"
+            >
+              Fechar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal de Exclusão do Administrador (Item 2) */}
+      <Dialog
+        open={Boolean(folhaExcluindoAdmin)}
+        onOpenChange={(aberto) => {
+          if (!aberto) setFolhaExcluindoAdmin(null)
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-red-700 flex items-center gap-1.5">
+              <Trash2 className="w-4 h-4 text-red-600" />
+              <span>Poder de Administrador: Excluir Folha</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Esta ação removerá permanentemente a folha e seus lançamentos, mesmo se já estiver
+              Fechada/Encerrada, registrando auditoria.
+            </DialogDescription>
+          </DialogHeader>
+
+          {folhaExcluindoAdmin && (
+            <div className="space-y-3 py-2 text-xs">
+              <div className="p-2.5 bg-red-50 border border-red-200 rounded text-red-900 space-y-1">
+                <div>
+                  Folha: <strong>{folhaExcluindoAdmin.titulo}</strong>
+                </div>
+                <div>
+                  Colaborador:{' '}
+                  <strong>{folhaExcluindoAdmin.expand?.colaborador_id?.nome_completo}</strong>
+                </div>
+                <div>
+                  Status atual: <strong>{folhaExcluindoAdmin.status}</strong>
+                </div>
+              </div>
+
+              <div>
+                <Label className="text-xs font-semibold text-slate-700 mb-1 block">
+                  Motivo / Justificativa da Exclusão *
+                </Label>
+                <Input
+                  placeholder="Informe o motivo da exclusão desta folha..."
+                  value={justificativaExclusao}
+                  onChange={(e) => setJustificativaExclusao(e.target.value)}
+                  className="h-8 text-xs"
+                  required
+                />
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setFolhaExcluindoAdmin(null)}
+              className="text-xs"
+            >
+              Cancelar
+            </Button>
+            <Button
+              size="sm"
+              disabled={excluindoAdmin || !justificativaExclusao.trim()}
+              onClick={async () => {
+                if (!folhaExcluindoAdmin) return
+                setExcluindoAdmin(true)
+                try {
+                  await excluirFolhaPontoComAuditoria({
+                    folhaId: folhaExcluindoAdmin.id,
+                    usuarioId: user?.id || '',
+                    usuarioNome: user?.name || user?.email || 'Administrador',
+                    justificativa: justificativaExclusao.trim(),
+                  })
+                  toast.success('Folha excluída pelo Administrador com auditoria gravada.')
+                  setFolhaExcluindoAdmin(null)
+                  carregarFolhas()
+                } catch (err: any) {
+                  toast.error(err.message || 'Erro ao excluir folha.')
+                } finally {
+                  setExcluindoAdmin(false)
+                }
+              }}
+              className="bg-red-600 hover:bg-red-700 text-white text-xs"
+            >
+              {excluindoAdmin ? 'Excluindo...' : 'Confirmar Exclusão'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

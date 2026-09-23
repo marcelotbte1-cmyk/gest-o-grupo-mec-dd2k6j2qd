@@ -37,6 +37,7 @@ import AdminRH from '@/pages/AdminRH'
 import { ModelosDocumentosRH } from '@/pages/ModelosDocumentosRH'
 import { RelatorioGestaoColaboradores } from '@/pages/RelatorioGestaoColaboradores'
 import { FormularioAdmissao } from '@/pages/FormularioAdmissao'
+import { AssinaturaFolhaPontoPublica } from '@/pages/AssinaturaFolhaPontoPublica'
 import NotFound from '@/pages/NotFound'
 
 import type { SubmoduloPermissao, AcoesPermissao } from '@/lib/permissoes'
@@ -88,6 +89,7 @@ export function App() {
           <Route path="/login" element={<Login />} />
           <Route path="/admissao" element={<FormularioAdmissao />} />
           <Route path="/admissao/:token" element={<FormularioAdmissao />} />
+          <Route path="/assinar-ponto/:token" element={<AssinaturaFolhaPontoPublica />} />
 
           {/* Rotas Autenticadas */}
           <Route
