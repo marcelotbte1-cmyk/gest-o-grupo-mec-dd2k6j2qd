@@ -326,7 +326,13 @@ export function recalcularEValidarGrade(
       clone.credito_minutos = 0
       clone.debito_minutos = 0
       clone.saldo_dia_minutos = 0
-      clone.banco_tipo = ehDomingoOuFeriado ? 'feriado' : 'normal'
+      clone.banco_tipo = isLojaShopping
+        ? ehFeriado
+          ? 'feriado'
+          : 'normal'
+        : ehDomingoOuFeriado
+          ? 'feriado'
+          : 'normal'
       clone.inconsistencias = []
       return clone
     }
@@ -356,8 +362,16 @@ export function recalcularEValidarGrade(
       }
     }
 
-    // Identificar banco de horas (domingo/feriado é banco separado se for dia de trabalho de domingo/feriado)
-    const bancoTipo: 'normal' | 'feriado' = ehDomingoOuFeriado ? 'feriado' : 'normal'
+    // Identificar banco de horas:
+    // Para lojas de shopping: domingo trabalhado é dia COMUM (vai para o banco normal).
+    // Apenas FERIADO trabalhado vai para o banco separado de 100%.
+    // Para lojas de rua: domingo trabalhado e feriado trabalhado vão para o banco separado ("feriado").
+    let bancoTipo: 'normal' | 'feriado' = 'normal'
+    if (isLojaShopping) {
+      bancoTipo = ehFeriado ? 'feriado' : 'normal'
+    } else {
+      bancoTipo = ehDomingoOuFeriado ? 'feriado' : 'normal'
+    }
     clone.banco_tipo = bancoTipo
 
     // Jornada prevista do dia

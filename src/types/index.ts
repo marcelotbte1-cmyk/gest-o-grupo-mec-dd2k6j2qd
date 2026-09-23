@@ -598,7 +598,7 @@ export type TipoColaboradorMovimentacao =
   | 'Outro'
 
 export type TipoJornadaPonto = '8h' | '6h'
-export type EscalaLojaTipo = '3x1' | '2x1' | '6x1'
+export type EscalaLojaTipo = '3x1' | '2x1' | '6x1' | '3x1_extra' | '3x1_folga_extra'
 // StatusFolhaPonto declarada acima
 
 export interface PontoLojaHorario {

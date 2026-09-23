@@ -378,6 +378,7 @@ export function FolhaPontoGrade() {
 
   const colab = folha.expand?.colaborador_id
   const loja = folha.expand?.loja_atuante_id
+  const isLojaShopping = loja?.local_tipo === 'Loja de Shopping'
 
   const tituloPeriodo = formatarTituloFolha(folha.competencia_ano, folha.competencia_mes)
 
@@ -574,7 +575,7 @@ export function FolhaPontoGrade() {
               <>
                 <span className="text-xs text-slate-400 font-normal">|</span>
                 <span className="text-xs font-medium text-indigo-700">
-                  Saldo Inicial Dom/Fer:{' '}
+                  {isLojaShopping ? 'Saldo Inicial Feriado: ' : 'Saldo Inicial Dom/Fer: '}
                   <strong className="font-mono">
                     {minutosParaHora(folha.saldo_inicial_feriado_minutos, true)}
                   </strong>
@@ -690,7 +691,7 @@ export function FolhaPontoGrade() {
         <Card className="border-slate-200 bg-white">
           <CardContent className="p-3">
             <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
-              Saldo Domingo / Feriado
+              {isLojaShopping ? 'Saldo Feriados (100%)' : 'Saldo Domingo / Feriado'}
             </div>
             <div
               className={`text-lg font-bold font-mono mt-0.5 ${
@@ -704,7 +705,7 @@ export function FolhaPontoGrade() {
               {minutosParaHora(saldoFeriadoMinutos, true)}
             </div>
             <div className="text-[10px] text-indigo-500 font-medium mt-0.5">
-              Banco diferenciado 100%
+              {isLojaShopping ? 'Feriados (100%)' : 'Banco diferenciado 100%'}
             </div>
           </CardContent>
         </Card>
@@ -982,7 +983,11 @@ export function FolhaPontoGrade() {
                               : 'text-slate-600'
                           }
                         >
-                          {item.banco_tipo === 'feriado' ? 'Dom/Fer' : 'Normal'}
+                          {item.banco_tipo === 'feriado'
+                            ? isLojaShopping
+                              ? 'Feriado'
+                              : 'Dom/Fer'
+                            : 'Normal'}
                         </span>
                       </td>
                       {/* Validações e Alertas (absorve o restante) */}
@@ -1104,7 +1109,9 @@ export function FolhaPontoGrade() {
 
             {/* Linha do Saldo Feriado / Domingo */}
             <div className="leading-relaxed">
-              <span className="font-bold text-indigo-950">Saldo Domingos e Feriados: </span>
+              <span className="font-bold text-indigo-950">
+                {isLojaShopping ? 'Saldo Feriados (100%): ' : 'Saldo Domingos e Feriados: '}
+              </span>
               <span>
                 Final de{' '}
                 <strong className="font-mono">

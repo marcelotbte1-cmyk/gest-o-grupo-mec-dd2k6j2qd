@@ -283,6 +283,15 @@ export async function criarFolhaPonto(dados: {
     console.warn('Não foi possível verificar folha do mês anterior:', e)
   }
 
+  // Carrega loja atuante para verificar se é loja de shopping
+  let isLojaShopping = false
+  try {
+    const lojaAtuante = await pb.collection('lojas').getOne<Loja>(lojaAtuanteId)
+    isLojaShopping = lojaAtuante?.local_tipo === 'Loja de Shopping'
+  } catch (errLoja) {
+    console.warn('Não foi possível carregar local_tipo da loja:', errLoja)
+  }
+
   // Gerar datas 26/mês_ant a 25/mês_atual
   const datasGrade = gerarDatasPeriodo(dados.competenciaAno, dados.competenciaMes)
   const dtInicio = datasGrade[0].dataIso
@@ -310,6 +319,14 @@ export async function criarFolhaPonto(dados: {
 
   // Criar os lançamentos diários vazios
   for (const item of datasGrade) {
+    const bancoTipoInicial = isLojaShopping
+      ? item.ehFeriado
+        ? 'feriado'
+        : 'normal'
+      : item.diaSemana === 'DOM' || item.ehFeriado
+        ? 'feriado'
+        : 'normal'
+
     await pb.collection('ponto_lancamentos_diarios').create({
       folha_id: folha.id,
       data: item.dataIso,
@@ -329,7 +346,7 @@ export async function criarFolhaPonto(dados: {
       credito_minutos: 0,
       debito_minutos: 0,
       saldo_dia_minutos: 0,
-      banco_tipo: item.diaSemana === 'DOM' || item.ehFeriado ? 'feriado' : 'normal',
+      banco_tipo: bancoTipoInicial,
       inconsistencias: [],
       justificativa: '',
     })

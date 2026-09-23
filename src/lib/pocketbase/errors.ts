@@ -27,11 +27,3 @@ export function getErrorMessage(error: unknown): string {
   const msgs = Object.values(extractFieldErrors(error))
   return msgs.length > 0 ? msgs.join(' ') : error.message || 'An unexpected error occurred.'
 }
-
-export function formatDetailedErrorMessage(error: unknown, fallbackMessage?: string): string {
-  const errMsg = getErrorMessage(error)
-  if (errMsg && errMsg !== 'An unexpected error occurred.') {
-    return fallbackMessage ? `${fallbackMessage} (${errMsg})` : errMsg
-  }
-  return fallbackMessage || 'Ocorreu um erro inesperado.'
-}

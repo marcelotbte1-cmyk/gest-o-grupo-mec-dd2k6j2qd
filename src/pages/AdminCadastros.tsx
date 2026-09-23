@@ -598,7 +598,10 @@ export const AdminCadastros: React.FC = () => {
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="3x1">3x1 (Shopping L1)</SelectItem>
-                      <SelectItem value="2x1">2x1 (Shopping L3/L4/L5/L6/L10)</SelectItem>
+                      <SelectItem value="2x1">2x1 (Shopping L3/L4/L5/L10)</SelectItem>
+                      <SelectItem value="3x1_extra">
+                        3x1 + 1 folga semanal (5 folgas/mês - L6)
+                      </SelectItem>
                       <SelectItem value="6x1">6x1 (Lojas de Rua)</SelectItem>
                     </SelectContent>
                   </Select>

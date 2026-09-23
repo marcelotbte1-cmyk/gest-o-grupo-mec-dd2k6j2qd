@@ -251,6 +251,7 @@ export function ModalFechamentoMensal({
 
   const colab = folha.expand?.colaborador_id
   const loja = folha.expand?.loja_atuante_id
+  const isLojaShopping = loja?.local_tipo === 'Loja de Shopping'
 
   return (
     <Dialog open={aberto} onOpenChange={onOpenChange}>
@@ -444,11 +445,17 @@ export function ModalFechamentoMensal({
             <div className="flex items-center justify-between border-b border-slate-100 pb-2">
               <div>
                 <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1.5">
-                  <span>2. Saldo Domingos e Feriados (Banco 100%)</span>
+                  <span>
+                    {isLojaShopping
+                      ? '2. Saldo Feriados (Banco 100%)'
+                      : '2. Saldo Domingos e Feriados (Banco 100%)'}
+                  </span>
                   <span className="text-[10px] text-indigo-600 font-semibold">• Separado</span>
                 </h4>
                 <p className="text-[11px] text-slate-500">
-                  Horas trabalhadas em domingos da escala e feriados (adicional 100%)
+                  {isLojaShopping
+                    ? 'Horas trabalhadas em feriados (adicional 100%)'
+                    : 'Horas trabalhadas em domingos da escala e feriados (adicional 100%)'}
                 </p>
               </div>
               <div

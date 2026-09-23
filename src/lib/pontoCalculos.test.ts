@@ -281,6 +281,137 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     expect(res.saldoNormalMinutos).not.toBe(res.saldoFeriadoMinutos)
   })
 
+  it('para loja de shopping, domingo trabalhado comum deve ter banco normal e abater folgas normais', () => {
+    const lancamentos: PontoLancamentoDiario[] = [
+      {
+        id: '1',
+        folha_id: 'f1',
+        data: '2026-10-04T12:00:00.000Z',
+        dia_semana: 'DOM',
+        dia_ordem: 9,
+        eh_feriado: false,
+        eh_folga: false,
+        entrada: '14:00',
+        saida: '21:20',
+        intervalo1_saida: '17:00',
+        intervalo1_retorno: '18:00',
+      },
+    ]
+
+    const resShopping = recalcularEValidarGrade(lancamentos, '8h', true)
+    expect(resShopping.lancamentosAtualizados[0].banco_tipo).toBe('normal')
+    expect(resShopping.saldoNormalMinutos).toBe(-60) // 6h20 trabalhadas (380m) - prevista 7h20 (440m) = -60m
+    expect(resShopping.saldoFeriadoMinutos).toBe(0)
+
+    // Para loja de rua, domingo continua banco "feriado"
+    const resRua = recalcularEValidarGrade(lancamentos, '8h', false, null, [
+      { id: 'c1', loja_id: 'l1', ano: 2026, data: '2026-10-04', nome_campanha: 'Especial' },
+    ])
+    expect(resRua.lancamentosAtualizados[0].banco_tipo).toBe('feriado')
+    expect(resRua.saldoFeriadoMinutos).not.toBe(0)
+    expect(resRua.saldoNormalMinutos).toBe(0)
+  })
+
+  it('para loja de shopping, feriado trabalhado vai para banco feriado 100%', () => {
+    const lancamentos: PontoLancamentoDiario[] = [
+      {
+        id: '1',
+        folha_id: 'f1',
+        data: '2026-10-12T12:00:00.000Z',
+        dia_semana: 'SEG',
+        dia_ordem: 17,
+        eh_feriado: true,
+        nome_feriado: 'Nossa Senhora Aparecida',
+        eh_folga: false,
+        entrada: '14:00',
+        saida: '22:20',
+        intervalo1_saida: '18:00',
+        intervalo1_retorno: '19:00',
+      },
+    ]
+
+    const resShopping = recalcularEValidarGrade(lancamentos, '8h', true)
+    expect(resShopping.lancamentosAtualizados[0].banco_tipo).toBe('feriado')
+    expect(resShopping.saldoFeriadoMinutos).toBe(0)
+    expect(resShopping.saldoNormalMinutos).toBe(0)
+  })
+
+  it('para loja de shopping, domingo trabalhado comum gera banco_tipo "normal" e compõe saldoNormalMinutos (não saldoFeriadoMinutos)', () => {
+    // Exemplo: Domingo comum trabalhado 8h (480min) numa jornada prevista de 7h20 (440min)
+    const domingoShopping: PontoLancamentoDiario = {
+      id: 'dom1',
+      folha_id: 'f1',
+      data: '2026-10-18',
+      dia_semana: 'DOM',
+      dia_ordem: 23,
+      eh_feriado: false,
+      eh_folga: false,
+      entrada: '10:00',
+      intervalo1_saida: '14:00',
+      intervalo1_retorno: '15:00',
+      saida: '19:00', // 8h trabalhadas (480m)
+    }
+
+    const resultado = recalcularEValidarGrade([domingoShopping], '8h', true)
+    expect(resultado.lancamentosAtualizados[0].banco_tipo).toBe('normal')
+    // 480 min trabalhados - 440 min previstos = +40 min no saldoNormalMinutos
+    expect(resultado.saldoNormalMinutos).toBe(40)
+    expect(resultado.saldoFeriadoMinutos).toBe(0)
+  })
+
+  it('para loja de shopping, feriado trabalhado gera banco_tipo "feriado" e compõe saldoFeriadoMinutos', () => {
+    // Exemplo: Feriado trabalhado com hora extra (ex: 8h num feriado onde previsto é 7h20)
+    const feriadoShopping: PontoLancamentoDiario = {
+      id: 'fer1',
+      folha_id: 'f1',
+      data: '2026-10-12',
+      dia_semana: 'SEG',
+      dia_ordem: 17,
+      eh_feriado: true,
+      nome_feriado: 'Nossa Senhora Aparecida',
+      eh_folga: false,
+      entrada: '10:00',
+      intervalo1_saida: '14:00',
+      intervalo1_retorno: '15:00',
+      saida: '19:00', // 8h trabalhadas (480m), previsto 440m -> crédito 40m
+    }
+
+    const resultado = recalcularEValidarGrade([feriadoShopping], '8h', true)
+    expect(resultado.lancamentosAtualizados[0].banco_tipo).toBe('feriado')
+    expect(resultado.saldoFeriadoMinutos).toBe(40)
+    expect(resultado.saldoNormalMinutos).toBe(0)
+  })
+
+  it('escala L6 com folga extra na semana seguinte ao domingo folgado não deve alertar como irregular', () => {
+    // Simula ciclo com 5 folgas no mês para funcionário de shopping (incluindo folga extra em dia de semana)
+    // Folga extra marcada como eh_folga=true
+    const lancamentosMes: PontoLancamentoDiario[] = [
+      // Domingo folga
+      {
+        id: '1',
+        folha_id: 'f1',
+        data: '2026-10-04',
+        dia_semana: 'DOM',
+        dia_ordem: 9,
+        eh_folga: true,
+      },
+      // Quarta-feira folga extra na semana seguinte
+      {
+        id: '2',
+        folha_id: 'f1',
+        data: '2026-10-07',
+        dia_semana: 'QUA',
+        dia_ordem: 12,
+        eh_folga: true,
+      },
+    ]
+
+    const resultado = recalcularEValidarGrade(lancamentosMes, '8h', true)
+    const inconsistencias = resultado.lancamentosAtualizados.flatMap((l) => l.inconsistencias || [])
+    expect(inconsistencias.length).toBe(0)
+    expect(resultado.temBloqueio7Dias).toBe(false)
+  })
+
   it('deve formatar data DD/MM/AA sem artefatos de hora (item 1)', () => {
     // Caso clássico do PocketBase retornado com espaço ou T
     expect(formatarDataDDMMAA('2026-10-26 00:00:00.000Z')).toBe('26/10/26')

@@ -147,6 +147,7 @@ export function AssinaturaFolhaPontoPublica() {
 
   const colab = folha.expand?.colaborador_id
   const loja = folha.expand?.loja_atuante_id
+  const isLojaShopping = loja?.local_tipo === 'Loja de Shopping'
 
   return (
     <div className="min-h-screen bg-slate-100 py-6 px-3 sm:px-6 print:bg-white print:p-0">
@@ -304,7 +305,11 @@ export function AssinaturaFolhaPontoPublica() {
                           {item.eh_folga ? '-' : minutosParaHora(saldoDia, true)}
                         </td>
                         <td className="py-1.5 px-2 text-center text-[10px]">
-                          {item.banco_tipo === 'feriado' ? 'Dom/Fer' : 'Normal'}
+                          {item.banco_tipo === 'feriado'
+                            ? isLojaShopping
+                              ? 'Feriado'
+                              : 'Dom/Fer'
+                            : 'Normal'}
                         </td>
                         <td className="py-1.5 px-2 text-[10px] text-slate-500">
                           {item.nome_feriado ? `★ ${item.nome_feriado} ` : ''}
@@ -338,7 +343,7 @@ export function AssinaturaFolhaPontoPublica() {
             </strong>
           </div>
           <div>
-            Saldo Domingos/Feriados (100%):{' '}
+            {isLojaShopping ? 'Saldo Feriados (100%): ' : 'Saldo Domingos/Feriados (100%): '}
             <strong className="font-mono text-indigo-700">
               {minutosParaHora(folha.saldo_feriado_minutos || 0, true)}
             </strong>
@@ -409,7 +414,9 @@ export function AssinaturaFolhaPontoPublica() {
               </div>
 
               <div>
-                <span className="font-bold text-slate-900">Saldo Domingos e Feriados: </span>
+                <span className="font-bold text-slate-900">
+                  {isLojaShopping ? 'Saldo Feriados (100%): ' : 'Saldo Domingos e Feriados: '}
+                </span>
                 <span>
                   Final de{' '}
                   <strong className="font-mono">

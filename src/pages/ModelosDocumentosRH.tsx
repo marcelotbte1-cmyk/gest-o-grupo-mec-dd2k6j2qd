@@ -2,7 +2,9 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useToast } from '@/hooks/use-toast'
 import pb from '@/lib/pocketbase/client'
-import { formatDetailedErrorMessage } from '@/lib/pocketbase/errors'
+import { getErrorMessage } from '@/lib/pocketbase/errors'
+const formatDetailedErrorMessage = (err: unknown, fallback?: string) =>
+  getErrorMessage(err) || fallback || 'Erro inesperado'
 import { Link } from 'react-router-dom'
 import {
   FileText,

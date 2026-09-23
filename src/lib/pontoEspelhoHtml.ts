@@ -13,6 +13,7 @@ export function gerarHtmlEspelhoPontoAssinado(
 ): string {
   const colab = folha.expand?.colaborador_id
   const loja = folha.expand?.loja_atuante_id
+  const isLojaShopping = loja?.local_tipo === 'Loja de Shopping'
 
   const linhasTabela = lancamentos
     .map((l) => {
@@ -20,6 +21,9 @@ export function gerarHtmlEspelhoPontoAssinado(
       const saldoFormatado = l.eh_folga ? '-' : minutosParaHora(saldoDia, true)
       const horasTrab = l.eh_folga ? '-' : minutosParaHora(l.horas_trabalhadas_minutos)
       const prev = l.eh_folga ? '-' : minutosParaHora(l.jornada_prevista_minutos)
+
+      const bancoTipoLabel =
+        l.banco_tipo === 'feriado' ? (isLojaShopping ? 'Feriado' : 'Dom/Fer') : 'Normal'
 
       return `
       <tr style="${l.eh_folga ? 'background-color: #f8fafc;' : ''}">
@@ -40,7 +44,7 @@ export function gerarHtmlEspelhoPontoAssinado(
         <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: right; font-family: monospace;">${horasTrab}</td>
         <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: right; font-family: monospace;">${prev}</td>
         <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: right; font-family: monospace; font-weight: bold;">${saldoFormatado}</td>
-        <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: center; font-size: 10px;">${l.banco_tipo === 'feriado' ? 'Dom/Fer' : 'Normal'}</td>
+        <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: center; font-size: 10px;">${bancoTipoLabel}</td>
         <td style="padding: 4px 6px; border: 1px solid #cbd5e1; font-size: 10px;">${l.nome_feriado ? '★ ' + l.nome_feriado + ' ' : ''}${l.justificativa || ''}</td>
       </tr>
     `
@@ -216,7 +220,7 @@ export function gerarHtmlEspelhoPontoAssinado(
     <strong>Resumo do Ciclo e Banco de Horas:</strong>
     Total Trabalhado: <strong>${minutosParaHora(folha.total_horas_trabalhadas_minutos || 0)}</strong> |
     Saldo Normal Acumulado: <strong>${minutosParaHora(folha.saldo_normal_minutos || 0, true)}</strong> |
-    Saldo Domingos/Feriados (100%): <strong>${minutosParaHora(folha.saldo_feriado_minutos || 0, true)}</strong>
+    ${isLojaShopping ? 'Saldo Feriados (100%)' : 'Saldo Domingos/Feriados (100%)'}: <strong>${minutosParaHora(folha.saldo_feriado_minutos || 0, true)}</strong>
   </div>
 
   ${
@@ -267,7 +271,7 @@ export function gerarHtmlEspelhoPontoAssinado(
     </div>
 
     <div>
-      <strong>Saldo Domingos e Feriados:</strong> Final de <strong>${minutosParaHora(
+      <strong>${isLojaShopping ? 'Saldo Feriados (100%):' : 'Saldo Domingos e Feriados:'}</strong> Final de <strong>${minutosParaHora(
         folha.dados_fechamento?.saldo_final_feriado_minutos !== undefined
           ? folha.dados_fechamento.saldo_final_feriado_minutos
           : folha.saldo_feriado_minutos || 0,

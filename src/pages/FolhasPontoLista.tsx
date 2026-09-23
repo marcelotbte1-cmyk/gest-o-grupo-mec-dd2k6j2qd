@@ -214,6 +214,15 @@ export function FolhasPontoLista() {
     carregarFolhas()
   }, [carregarFolhas])
 
+  // Determina se a loja do colaborador selecionado aceita apenas 8h (L3, L4, L5)
+  const colaboradorSelecionadoObj = colaboradoresElegiveis.find((c) => c.id === novoColaboradorId)
+  const codigoLojaColaborador =
+    colaboradorSelecionadoObj?.expand?.loja_atuante_id?.codigo ||
+    lojas.find((l) => l.id === colaboradorSelecionadoObj?.loja_atuante_id)?.codigo ||
+    (lojaSelecionadaId !== 'todas' ? lojas.find((l) => l.id === lojaSelecionadaId)?.codigo : '') ||
+    ''
+  const apenas8h = ['L03', 'L04', 'L05', 'L3', 'L4', 'L5'].includes(codigoLojaColaborador)
+
   // Abrir modal de criação
   const handleAbrirNovaFolha = async () => {
     setNovoAno(competenciaAno)
@@ -226,6 +235,13 @@ export function FolhasPontoLista() {
       setColaboradoresElegiveis(colabs)
       if (colabs.length > 0) {
         setNovoColaboradorId(colabs[0].id)
+        const colabLojaCod =
+          colabs[0].expand?.loja_atuante_id?.codigo ||
+          lojas.find((l) => l.id === colabs[0].loja_atuante_id)?.codigo ||
+          ''
+        if (['L03', 'L04', 'L05', 'L3', 'L4', 'L5'].includes(colabLojaCod)) {
+          setNovoTipoJornada('8h')
+        }
       }
       setModalNovoAberto(true)
     } catch (err) {
@@ -1205,6 +1221,14 @@ export function FolhasPontoLista() {
                   value={novoColaboradorId}
                   onValueChange={(val) => {
                     setNovoColaboradorId(val)
+                    const cObj = colaboradoresElegiveis.find((c) => c.id === val)
+                    const cod =
+                      cObj?.expand?.loja_atuante_id?.codigo ||
+                      lojas.find((l) => l.id === cObj?.loja_atuante_id)?.codigo ||
+                      ''
+                    if (['L03', 'L04', 'L05', 'L3', 'L4', 'L5'].includes(cod)) {
+                      setNovoTipoJornada('8h')
+                    }
                   }}
                 >
                   <SelectTrigger className="text-xs h-9">
@@ -1226,7 +1250,8 @@ export function FolhasPontoLista() {
                     Carga Horária Contratual *
                   </Label>
                   <Select
-                    value={novoTipoJornada}
+                    value={apenas8h ? '8h' : novoTipoJornada}
+                    disabled={apenas8h}
                     onValueChange={(val) => setNovoTipoJornada(val as TipoJornadaPonto)}
                   >
                     <SelectTrigger className="text-xs h-9">
@@ -1234,9 +1259,14 @@ export function FolhasPontoLista() {
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="8h">8h (44h/sem - 1h almoço)</SelectItem>
-                      <SelectItem value="6h">6h (36h/sem - 30min lanche)</SelectItem>
+                      {!apenas8h && <SelectItem value="6h">6h (36h/sem - 30min lanche)</SelectItem>}
                     </SelectContent>
                   </Select>
+                  {apenas8h && (
+                    <span className="text-[10px] text-amber-700 block mt-0.5">
+                      Loja {codigoLojaColaborador}: escala 2x1 aceita somente jornada de 8h.
+                    </span>
+                  )}
                 </div>
 
                 <div>
