@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-23T02:12:13.552Z",
+  "generatedAt": "2026-09-23T03:21:38.330Z",
   "collections": [
     {
       "name": "users",
@@ -3206,6 +3206,462 @@
       "indexes": [
         "CREATE INDEX idx_notificacoes_lida ON notificacoes (lida)",
         "CREATE INDEX idx_notificacoes_created ON notificacoes (created DESC)"
+      ]
+    },
+    {
+      "name": "ponto_loja_horarios",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "loja_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "escala_tipo",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "abre_seg_sab",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fecha_seg_sab",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "abre_dom_fer",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fecha_dom_fer",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "abre_sab",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fecha_sab",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "abre_sex_sab",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fecha_sex_sab",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "descricao_jornada",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_ponto_loja_horario_loja ON ponto_loja_horarios (loja_id)"
+      ]
+    },
+    {
+      "name": "ponto_campanhas",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "loja_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "ano",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "data",
+          "type": "date",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "nome_campanha",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "horario_abertura",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "horario_fechamento",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacoes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_ponto_campanhas_loja_ano ON ponto_campanhas (loja_id, ano)",
+        "CREATE INDEX idx_ponto_campanhas_data ON ponto_campanhas (data)"
+      ]
+    },
+    {
+      "name": "ponto_folhas",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "colaborador_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "colaboradores"
+        },
+        {
+          "name": "loja_atuante_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "competencia_ano",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "competencia_mes",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "periodo_inicio",
+          "type": "date",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "periodo_fim",
+          "type": "date",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "titulo",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "tipo_jornada",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["8h", "6h"]
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["Em preenchimento", "Conferida"]
+        },
+        {
+          "name": "saldo_normal_minutos",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "saldo_feriado_minutos",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_horas_trabalhadas_minutos",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacoes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "conferido_por_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "conferido_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_ponto_folhas_colab_comp ON ponto_folhas (colaborador_id, competencia_ano, competencia_mes)",
+        "CREATE INDEX idx_ponto_folhas_loja ON ponto_folhas (loja_atuante_id)",
+        "CREATE INDEX idx_ponto_folhas_status ON ponto_folhas (status)"
+      ]
+    },
+    {
+      "name": "ponto_lancamentos_diarios",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "folha_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "ponto_folhas"
+        },
+        {
+          "name": "data",
+          "type": "date",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "dia_semana",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "dia_ordem",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "eh_feriado",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "nome_feriado",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "eh_folga",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "entrada",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "intervalo1_saida",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "intervalo1_retorno",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "intervalo2_saida",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "intervalo2_retorno",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "saida",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "horas_trabalhadas_minutos",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "jornada_prevista_minutos",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "credito_minutos",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "debito_minutos",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "saldo_dia_minutos",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "banco_tipo",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "inconsistencias",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "justificativa",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_ponto_lanc_folha_data ON ponto_lancamentos_diarios (folha_id, data)",
+        "CREATE INDEX idx_ponto_lanc_folha ON ponto_lancamentos_diarios (folha_id)"
       ]
     }
   ]

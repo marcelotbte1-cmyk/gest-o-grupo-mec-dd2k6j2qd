@@ -1,0 +1,371 @@
+import pb from '@/lib/pocketbase/client'
+import type {
+  PontoFolha,
+  PontoLancamentoDiario,
+  PontoLojaHorario,
+  PontoCampanha,
+  TipoJornadaPonto,
+  StatusFolhaPonto,
+  Colaborador,
+  Loja,
+} from '@/types'
+import {
+  gerarDatasPeriodo,
+  formatarTituloFolha,
+  recalcularEValidarGrade,
+} from '@/lib/pontoCalculos'
+
+/**
+ * Carrega a lista de folhas de ponto de uma loja e competência
+ */
+export async function listarFolhasPontoPorLoja(
+  lojaId?: string,
+  competenciaAno?: number,
+  competenciaMes?: number,
+): Promise<PontoFolha[]> {
+  const filters: string[] = []
+  if (lojaId && lojaId !== 'todas') {
+    filters.push(`loja_atuante_id = '${lojaId}'`)
+  }
+  if (competenciaAno) {
+    filters.push(`competencia_ano = ${competenciaAno}`)
+  }
+  if (competenciaMes) {
+    filters.push(`competencia_mes = ${competenciaMes}`)
+  }
+
+  const filter = filters.length > 0 ? filters.join(' && ') : '1 = 1'
+
+  const records = await pb.collection('ponto_folhas').getFullList<PontoFolha>({
+    filter,
+    sort: '-competencia_ano,-competencia_mes,colaborador_id.nome_completo',
+    expand: 'colaborador_id,loja_atuante_id,conferido_por_id',
+  })
+
+  return records
+}
+
+/**
+ * Carrega uma folha de ponto por ID
+ */
+export async function obterFolhaPonto(id: string): Promise<PontoFolha> {
+  return await pb.collection('ponto_folhas').getOne<PontoFolha>(id, {
+    expand: 'colaborador_id,loja_atuante_id,conferido_por_id',
+  })
+}
+
+/**
+ * Carrega os lançamentos diários de uma folha (ordenados por dia_ordem)
+ */
+export async function listarLancamentosFolha(folhaId: string): Promise<PontoLancamentoDiario[]> {
+  return await pb.collection('ponto_lancamentos_diarios').getFullList<PontoLancamentoDiario>({
+    filter: `folha_id = '${folhaId}'`,
+    sort: 'dia_ordem,data',
+  })
+}
+
+/**
+ * Carrega os horários configurados de uma loja
+ */
+export async function obterHorarioLoja(lojaId: string): Promise<PontoLojaHorario | null> {
+  try {
+    return await pb
+      .collection('ponto_loja_horarios')
+      .getFirstListItem<PontoLojaHorario>(`loja_id = '${lojaId}'`, {
+        expand: 'loja_id',
+      })
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Carrega todos os horários configurados de todas as lojas
+ */
+export async function listarTodosHorariosLojas(): Promise<PontoLojaHorario[]> {
+  return await pb.collection('ponto_loja_horarios').getFullList<PontoLojaHorario>({
+    sort: 'loja_id.codigo',
+    expand: 'loja_id',
+  })
+}
+
+/**
+ * Salva ou atualiza a configuração de horários de uma loja
+ */
+export async function salvarHorarioLoja(
+  dados: Partial<PontoLojaHorario> & { loja_id: string; escala_tipo: string },
+): Promise<PontoLojaHorario> {
+  const existente = await obterHorarioLoja(dados.loja_id)
+  if (existente?.id) {
+    return await pb.collection('ponto_loja_horarios').update<PontoLojaHorario>(existente.id, dados)
+  }
+  return await pb.collection('ponto_loja_horarios').create<PontoLojaHorario>(dados)
+}
+
+/**
+ * Carrega as campanhas cadastradas para uma loja ou geral
+ */
+export async function listarCampanhas(lojaId?: string, ano?: number): Promise<PontoCampanha[]> {
+  const filters: string[] = []
+  if (lojaId && lojaId !== 'todas') {
+    filters.push(`loja_id = '${lojaId}'`)
+  }
+  if (ano) {
+    filters.push(`ano = ${ano}`)
+  }
+  const filter = filters.length > 0 ? filters.join(' && ') : '1 = 1'
+
+  return await pb.collection('ponto_campanhas').getFullList<PontoCampanha>({
+    filter,
+    sort: 'data,nome_campanha',
+    expand: 'loja_id',
+  })
+}
+
+/**
+ * Cria ou atualiza uma campanha de loja
+ */
+export async function salvarCampanha(
+  dados: Partial<PontoCampanha> & {
+    loja_id: string
+    ano: number
+    data: string
+    nome_campanha: string
+  },
+): Promise<PontoCampanha> {
+  if (dados.id) {
+    return await pb.collection('ponto_campanhas').update<PontoCampanha>(dados.id, dados)
+  }
+  return await pb.collection('ponto_campanhas').create<PontoCampanha>(dados)
+}
+
+/**
+ * Exclui uma campanha
+ */
+export async function excluirCampanha(id: string): Promise<void> {
+  await pb.collection('ponto_campanhas').delete(id)
+}
+
+/**
+ * Obtém os colaboradores elegíveis para folha de ponto em uma loja:
+ * - Apenas colaboradores ativos
+ * - Loja atuante igual à loja fornecida (ou todas)
+ * - Exclui GERENTES (conforme requisito: "gerentes NÃO têm folha")
+ */
+export async function listarColaboradoresElegiveisPonto(lojaId?: string): Promise<Colaborador[]> {
+  const filters = ["situacao = 'Ativo'"]
+  if (lojaId && lojaId !== 'todas') {
+    filters.push(`loja_atuante_id = '${lojaId}'`)
+  }
+
+  const colabs = await pb.collection('colaboradores').getFullList<Colaborador>({
+    filter: filters.join(' && '),
+    sort: 'nome_completo',
+    expand: 'cargo_id,loja_atuante_id,loja_registro_id',
+  })
+
+  // Filtrar gerentes
+  return colabs.filter((c) => {
+    const nomeCargo = (c.expand?.cargo_id?.nome || '').toLowerCase().trim()
+    return !nomeCargo.includes('gerente')
+  })
+}
+
+/**
+ * Cria uma nova folha de ponto e popula os lançamentos do período (26 a 25)
+ */
+export async function criarFolhaPonto(dados: {
+  colaboradorId: string
+  competenciaAno: number
+  competenciaMes: number
+  tipoJornada: TipoJornadaPonto
+  observacoes?: string
+}): Promise<PontoFolha> {
+  // Carrega colaborador para saber a loja atuante
+  const colab = await pb.collection('colaboradores').getOne<Colaborador>(dados.colaboradorId, {
+    expand: 'cargo_id,loja_atuante_id',
+  })
+
+  const cargoNome = (colab.expand?.cargo_id?.nome || '').toLowerCase().trim()
+  if (cargoNome.includes('gerente')) {
+    throw new Error('Gerentes não possuem folha de ponto conforme diretriz do Grupo MeC.')
+  }
+
+  const lojaAtuanteId = colab.loja_atuante_id
+  if (!lojaAtuanteId) {
+    throw new Error('Colaborador não possui loja atuante definida no cadastro.')
+  }
+
+  // Verifica se já existe folha para este colaborador nesta competência
+  try {
+    const existente = await pb
+      .collection('ponto_folhas')
+      .getFirstListItem(
+        `colaborador_id = '${dados.colaboradorId}' && competencia_ano = ${dados.competenciaAno} && competencia_mes = ${dados.competenciaMes}`,
+      )
+    if (existente?.id) {
+      throw new Error(
+        'Já existe uma folha de ponto cadastrada para este colaborador nesta competência.',
+      )
+    }
+  } catch (err: any) {
+    if (err.message && err.message.includes('Já existe')) {
+      throw err
+    }
+    // Não existe, prosseguir
+  }
+
+  // Gerar datas 26/mês_ant a 25/mês_atual
+  const datasGrade = gerarDatasPeriodo(dados.competenciaAno, dados.competenciaMes)
+  const dtInicio = datasGrade[0].dataIso
+  const dtFim = datasGrade[datasGrade.length - 1].dataIso
+  const titulo = formatarTituloFolha(dados.competenciaAno, dados.competenciaMes)
+
+  // Criar registro da folha
+  const folha = await pb.collection('ponto_folhas').create<PontoFolha>({
+    colaborador_id: dados.colaboradorId,
+    loja_atuante_id: lojaAtuanteId,
+    competencia_ano: dados.competenciaAno,
+    competencia_mes: dados.competenciaMes,
+    periodo_inicio: dtInicio,
+    periodo_fim: dtFim,
+    titulo,
+    tipo_jornada: dados.tipoJornada,
+    status: 'Em preenchimento',
+    saldo_normal_minutos: 0,
+    saldo_feriado_minutos: 0,
+    total_horas_trabalhadas_minutos: 0,
+    observacoes: dados.observacoes || '',
+  })
+
+  // Criar os lançamentos diários vazios
+  for (const item of datasGrade) {
+    await pb.collection('ponto_lancamentos_diarios').create({
+      folha_id: folha.id,
+      data: item.dataIso,
+      dia_semana: item.diaSemana,
+      dia_ordem: item.diaOrdem,
+      eh_feriado: item.ehFeriado,
+      nome_feriado: item.nomeFeriado || '',
+      eh_folga: item.diaSemana === 'DOM', // sugestão inicial: domingo como folga
+      entrada: '',
+      intervalo1_saida: '',
+      intervalo1_retorno: '',
+      intervalo2_saida: '',
+      intervalo2_retorno: '',
+      saida: '',
+      horas_trabalhadas_minutos: 0,
+      jornada_prevista_minutos: 0,
+      credito_minutos: 0,
+      debito_minutos: 0,
+      saldo_dia_minutos: 0,
+      banco_tipo: item.diaSemana === 'DOM' || item.ehFeriado ? 'feriado' : 'normal',
+      inconsistencias: [],
+      justificativa: '',
+    })
+  }
+
+  return folha
+}
+
+/**
+ * Salva a grade de lançamentos após validações:
+ * - Se houver BLOQUEIO ABSOLUTO (7 dias seguidos sem folga), REJEITA e não salva
+ * - Recalcula saldos e atualiza a folha mestre
+ */
+export async function salvarGradePonto(
+  folhaId: string,
+  lancamentos: PontoLancamentoDiario[],
+  tipoJornada: TipoJornadaPonto,
+  loja: Loja | null,
+  status?: StatusFolhaPonto,
+  usuarioId?: string,
+): Promise<{
+  folha: PontoFolha
+  lancamentos: PontoLancamentoDiario[]
+  saldoNormalMinutos: number
+  saldoFeriadoMinutos: number
+  totalTrabalhadoMinutos: number
+}> {
+  const isShopping = loja?.local_tipo === 'Loja de Shopping'
+  const horarioLoja = loja ? await obterHorarioLoja(loja.id) : null
+  const campanhas = loja ? await listarCampanhas(loja.id) : []
+
+  // Recalcular e validar
+  const resultado = recalcularEValidarGrade(
+    lancamentos,
+    tipoJornada,
+    isShopping,
+    horarioLoja,
+    campanhas,
+  )
+
+  if (resultado.temBloqueio7Dias) {
+    throw new Error(
+      `BLOQUEIO ABSOLUTO DE CONFORMIDADE: ${resultado.errosBloqueio.join(' | ')}. É proibido gravar folhas com 7 ou mais dias consecutivos sem folga.`,
+    )
+  }
+
+  // Persistir cada lançamento no PocketBase
+  const persistidos: PontoLancamentoDiario[] = []
+  for (const item of resultado.lancamentosAtualizados) {
+    if (item.id) {
+      const atualizado = await pb
+        .collection('ponto_lancamentos_diarios')
+        .update<PontoLancamentoDiario>(item.id, {
+          eh_folga: Boolean(item.eh_folga),
+          entrada: item.entrada || '',
+          intervalo1_saida: item.intervalo1_saida || '',
+          intervalo1_retorno: item.intervalo1_retorno || '',
+          intervalo2_saida: item.intervalo2_saida || '',
+          intervalo2_retorno: item.intervalo2_retorno || '',
+          saida: item.saida || '',
+          horas_trabalhadas_minutos: item.horas_trabalhadas_minutos || 0,
+          jornada_prevista_minutos: item.jornada_prevista_minutos || 0,
+          credito_minutos: item.credito_minutos || 0,
+          debito_minutos: item.debito_minutos || 0,
+          saldo_dia_minutos: item.saldo_dia_minutos || 0,
+          banco_tipo: item.banco_tipo || 'normal',
+          inconsistencias: item.inconsistencias || [],
+          justificativa: item.justificativa || '',
+        })
+      persistidos.push(atualizado)
+    }
+  }
+
+  // Atualizar a folha mestre
+  const updatePayload: Record<string, any> = {
+    saldo_normal_minutos: resultado.saldoNormalMinutos,
+    saldo_feriado_minutos: resultado.saldoFeriadoMinutos,
+    total_horas_trabalhadas_minutos: resultado.totalTrabalhadoMinutos,
+  }
+
+  if (status) {
+    updatePayload.status = status
+    if (status === 'Conferida') {
+      updatePayload.conferido_por_id = usuarioId || null
+      updatePayload.conferido_em = new Date().toISOString()
+    }
+  }
+
+  const folhaAtualizada = await pb
+    .collection('ponto_folhas')
+    .update<PontoFolha>(folhaId, updatePayload, {
+      expand: 'colaborador_id,loja_atuante_id,conferido_por_id',
+    })
+
+  return {
+    folha: folhaAtualizada,
+    lancamentos: persistidos,
+    saldoNormalMinutos: resultado.saldoNormalMinutos,
+    saldoFeriadoMinutos: resultado.saldoFeriadoMinutos,
+    totalTrabalhadoMinutos: resultado.totalTrabalhadoMinutos,
+  }
+}
+
+/**
+ * Exclui uma folha de ponto e seus lançamentos
+ */
+export async function excluirFolhaPonto(id: string): Promise<void> {
+  await pb.collection('ponto_folhas').delete(id)
+}

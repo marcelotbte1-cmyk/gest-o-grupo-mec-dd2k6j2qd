@@ -1,0 +1,230 @@
+import { describe, it, expect } from 'vitest'
+import {
+  gerarDatasPeriodo,
+  formatarTituloFolha,
+  horaParaMinutos,
+  minutosParaHora,
+  calcularHorasTrabalhadasDia,
+  recalcularEValidarGrade,
+  obterJornadaDiariaPrevistaMinutos,
+} from './pontoCalculos'
+import type { PontoLancamentoDiario, PontoLojaHorario, PontoCampanha } from '@/types'
+
+describe('Cálculos e Regras de Folha de Ponto', () => {
+  it('deve gerar corretamente o ciclo de 26/mês_ant a 25/mês_atual', () => {
+    // Exemplo: Outubro/2026 -> 26/09/2026 a 25/10/2026
+    const dias = gerarDatasPeriodo(2026, 10)
+    expect(dias[0].dataIso).toBe('2026-09-26')
+    expect(dias[dias.length - 1].dataIso).toBe('2026-10-25')
+    expect(formatarTituloFolha(2026, 10)).toBe('Folha de Ponto 26/09 a 25/10')
+
+    // Virada de ano: Janeiro/2027 -> 26/12/2026 a 25/01/2027
+    const diasJan = gerarDatasPeriodo(2027, 1)
+    expect(diasJan[0].dataIso).toBe('2026-12-26')
+    expect(diasJan[diasJan.length - 1].dataIso).toBe('2027-01-25')
+    expect(formatarTituloFolha(2027, 1)).toBe('Folha de Ponto 26/12 a 25/01')
+  })
+
+  it('deve calcular jornada prevista para shopping (7h20/dia na prática para 8h) e 6h (6h/dia)', () => {
+    // 8h Shopping: 7:20 = 440 minutos
+    const prev8hShopping = obterJornadaDiariaPrevistaMinutos('8h', 'SEG', true)
+    expect(prev8hShopping).toBe(440)
+
+    // 6h Shopping ou Rua: 6:00 = 360 minutos
+    const prev6h = obterJornadaDiariaPrevistaMinutos('6h', 'TER', true)
+    expect(prev6h).toBe(360)
+
+    // 8h Rua: Seg a sex 8h (480m) e Sábado reduzido 4h (240m)
+    const prev8hRuaSeg = obterJornadaDiariaPrevistaMinutos('8h', 'SEG', false)
+    expect(prev8hRuaSeg).toBe(480)
+    const prev8hRuaSab = obterJornadaDiariaPrevistaMinutos('8h', 'SAB', false)
+    expect(prev8hRuaSab).toBe(240)
+  })
+
+  it('deve calcular horas trabalhadas e intervalos (incluindo almoço dividido 2x30min)', () => {
+    // 8h com 2 intervalos de 30min: 10:00 as 19:20 com 13:00-13:30 e 16:00-16:30
+    const calc = calcularHorasTrabalhadasDia({
+      entrada: '10:00',
+      intervalo1_saida: '13:00',
+      intervalo1_retorno: '13:30',
+      intervalo2_saida: '16:00',
+      intervalo2_retorno: '16:30',
+      saida: '19:20',
+    })
+    // Bruto: 9h20 (560 min) - 60 min intervalos = 500 min (8h20)
+    expect(calc.trabalhadoMinutos).toBe(500)
+    expect(calc.intervaloTotalMinutos).toBe(60)
+  })
+
+  it('deve acionar validação vermelha para horas extras acima de 2h/dia (>120min)', () => {
+    // Shopping 8h (previsto 440min). Se trabalhar 580 min -> crédito de 140 min (>120min limite CLT)
+    const lancamentoMock: PontoLancamentoDiario = {
+      id: '1',
+      folha_id: 'f1',
+      data: '2026-10-01',
+      dia_semana: 'QUI',
+      dia_ordem: 1,
+      eh_folga: false,
+      entrada: '09:00',
+      intervalo1_saida: '13:00',
+      intervalo1_retorno: '14:00',
+      saida: '19:40', // 10h40 bruto - 1h int = 9h40 trab = 580 min
+    }
+
+    const { lancamentosAtualizados, totalAlertasVermelhos } = recalcularEValidarGrade(
+      [lancamentoMock],
+      '8h',
+      true,
+    )
+
+    expect(totalAlertasVermelhos).toBeGreaterThan(0)
+    const alertas = lancamentosAtualizados[0].inconsistencias || []
+    expect(alertas.some((a) => a.tipo === 'extra_excessiva')).toBe(true)
+  })
+
+  it('deve acionar validação vermelha para intervalo menor que 1h (8h) ou menor que 30min (6h)', () => {
+    // 8h com apenas 30min de intervalo
+    const lancamento8h: PontoLancamentoDiario = {
+      id: '1',
+      folha_id: 'f1',
+      data: '2026-10-02',
+      dia_semana: 'SEX',
+      dia_ordem: 1,
+      eh_folga: false,
+      entrada: '10:00',
+      intervalo1_saida: '13:00',
+      intervalo1_retorno: '13:30', // só 30min em regime 8h
+      saida: '18:20',
+    }
+
+    const res8h = recalcularEValidarGrade([lancamento8h], '8h', true)
+    const alertas8h = res8h.lancamentosAtualizados[0].inconsistencias || []
+    expect(alertas8h.some((a) => a.tipo === 'intervalo_curto')).toBe(true)
+
+    // 6h com apenas 15min de intervalo
+    const lancamento6h: PontoLancamentoDiario = {
+      id: '2',
+      folha_id: 'f2',
+      data: '2026-10-02',
+      dia_semana: 'SEX',
+      dia_ordem: 1,
+      eh_folga: false,
+      entrada: '10:00',
+      intervalo1_saida: '13:00',
+      intervalo1_retorno: '13:15', // só 15min em regime 6h
+      saida: '16:15',
+    }
+    const res6h = recalcularEValidarGrade([lancamento6h], '6h', true)
+    const alertas6h = res6h.lancamentosAtualizados[0].inconsistencias || []
+    expect(alertas6h.some((a) => a.tipo === 'intervalo_curto')).toBe(true)
+  })
+
+  it('deve acionar validação vermelha para descanso interjornada menor que 11h', () => {
+    const dia1: PontoLancamentoDiario = {
+      id: '1',
+      folha_id: 'f1',
+      data: '2026-10-01',
+      dia_semana: 'QUI',
+      dia_ordem: 1,
+      eh_folga: false,
+      entrada: '13:00',
+      intervalo1_saida: '17:00',
+      intervalo1_retorno: '18:00',
+      saida: '22:30', // sai às 22h30
+    }
+    const dia2: PontoLancamentoDiario = {
+      id: '2',
+      folha_id: 'f1',
+      data: '2026-10-02',
+      dia_semana: 'SEX',
+      dia_ordem: 2,
+      eh_folga: false,
+      entrada: '08:00', // entra às 08h00 -> descanso = 1h30 + 8h = 9h30 (< 11h)
+      intervalo1_saida: '12:00',
+      intervalo1_retorno: '13:00',
+      saida: '16:20',
+    }
+
+    const { lancamentosAtualizados } = recalcularEValidarGrade([dia1, dia2], '8h', true)
+    const alertasDia2 = lancamentosAtualizados[1].inconsistencias || []
+    expect(alertasDia2.some((a) => a.tipo === 'descanso_interjornada_curto')).toBe(true)
+  })
+
+  it('deve acionar validação vermelha se loja de rua abrir domingo/feriado sem campanha', () => {
+    const diaDomRua: PontoLancamentoDiario = {
+      id: '1',
+      folha_id: 'f1',
+      data: '2026-10-04',
+      dia_semana: 'DOM',
+      dia_ordem: 1,
+      eh_folga: false,
+      entrada: '09:00',
+      saida: '14:00',
+    }
+
+    const { lancamentosAtualizados } = recalcularEValidarGrade(
+      [diaDomRua],
+      '8h',
+      false, // Loja de Rua
+      null,
+      [], // Sem campanha cadastrada
+    )
+
+    const alertas = lancamentosAtualizados[0].inconsistencias || []
+    expect(alertas.some((a) => a.tipo === 'rua_dom_sem_campanha')).toBe(true)
+  })
+
+  it('BLOQUEIO ABSOLUTO: 7º dia consecutivo sem folga deve bloquear a folha', () => {
+    // 7 dias consecutivos com trabalho
+    const seteDias: PontoLancamentoDiario[] = Array.from({ length: 7 }).map((_, i) => ({
+      id: String(i + 1),
+      folha_id: 'f1',
+      data: `2026-10-0${i + 1}`,
+      dia_semana: ['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB', 'DOM'][i],
+      dia_ordem: i + 1,
+      eh_folga: false,
+      entrada: '10:00',
+      intervalo1_saida: '13:00',
+      intervalo1_retorno: '14:00',
+      saida: '18:20',
+    }))
+
+    const resultado = recalcularEValidarGrade(seteDias, '8h', true)
+    expect(resultado.temBloqueio7Dias).toBe(true)
+    expect(resultado.errosBloqueio.length).toBeGreaterThan(0)
+  })
+
+  it('deve acumular saldo normal e saldo de domingos/feriados separadamente', () => {
+    const diaNormal: PontoLancamentoDiario = {
+      id: '1',
+      folha_id: 'f1',
+      data: '2026-10-01',
+      dia_semana: 'QUI',
+      dia_ordem: 1,
+      eh_folga: false,
+      entrada: '10:00',
+      intervalo1_saida: '14:00',
+      intervalo1_retorno: '15:00',
+      saida: '19:20', // trabalhado = 8h20 (500 min). Previsto shopping = 440 min. Crédito = +60 min
+    }
+
+    const diaFeriado: PontoLancamentoDiario = {
+      id: '2',
+      folha_id: 'f1',
+      data: '2026-10-12', // 12 de outubro = N. Sra Aparecida
+      dia_semana: 'SEG',
+      dia_ordem: 2,
+      eh_feriado: true,
+      eh_folga: false,
+      entrada: '12:30',
+      intervalo1_saida: '15:00',
+      intervalo1_retorno: '16:00',
+      saida: '20:00', // trabalhado = 6h30 (390 min)
+    }
+
+    const res = recalcularEValidarGrade([diaNormal, diaFeriado], '8h', true)
+    expect(res.saldoNormalMinutos).toBe(60) // Crédito normal de +1h
+    expect(res.saldoFeriadoMinutos).toBeDefined()
+    expect(res.saldoNormalMinutos).not.toBe(res.saldoFeriadoMinutos)
+  })
+})

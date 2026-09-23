@@ -201,6 +201,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           visible: can('documentos', 'visualizar'),
         },
         {
+          label: 'Folhas de Ponto',
+          path: '/rh/folhas-ponto',
+          icon: Clock,
+          visible: can('ponto', 'visualizar') || can('colaboradores', 'visualizar') || isAdmin,
+        },
+        {
           label: 'Relatório de Gestão',
           path: '/rh/relatorios',
           icon: BarChart3,

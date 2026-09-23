@@ -28,6 +28,8 @@ import AdminAuditoria from '@/pages/AdminAuditoria'
 import { ColaboradoresLista } from '@/pages/ColaboradoresLista'
 import { ColaboradorDetalhe } from '@/pages/ColaboradorDetalhe'
 import { FolgasControle } from '@/pages/FolgasControle'
+import { FolhasPontoLista } from '@/pages/FolhasPontoLista'
+import { FolhaPontoGrade } from '@/pages/FolhaPontoGrade'
 import { FeriasPeriodos } from '@/pages/FeriasPeriodos'
 import { MapaFerias } from '@/pages/MapaFerias'
 import { ImportacaoRH } from '@/pages/ImportacaoRH'
@@ -253,6 +255,23 @@ export function App() {
             element={
               <ProtectedRoute submodulo="colaboradores" acao="visualizar">
                 <RelatorioGestaoColaboradores />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/rh/folhas-ponto"
+            element={
+              <ProtectedRoute submodulo="ponto" acao="visualizar">
+                <FolhasPontoLista />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/rh/folhas-ponto/:id"
+            element={
+              <ProtectedRoute submodulo="ponto" acao="visualizar">
+                <FolhaPontoGrade />
               </ProtectedRoute>
             }
           />

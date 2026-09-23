@@ -33,6 +33,7 @@ export type SubmoduloPermissao =
   | 'ferias'
   | 'folgas'
   | 'documentos'
+  | 'ponto'
   | 'fechamentos'
   | 'cadastros_gerais'
 
@@ -92,6 +93,11 @@ export const SUBMODULOS_CONFIG: {
     descricao: 'Upload e gestão de documentos do colaborador e modelos RH',
   },
   {
+    id: 'ponto',
+    nome: 'Folhas de Ponto',
+    descricao: 'Gestão de folhas de ponto mensais, grade diária, saldos e escalas',
+  },
+  {
     id: 'fechamentos',
     nome: 'Fechamentos',
     descricao: 'Fechamentos de caixa diários, turnos e conferências',
@@ -148,6 +154,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     ferias: { visualizar: true, criar: true, editar: true, excluir: true },
     folgas: { visualizar: true, criar: true, editar: true, excluir: true },
     documentos: { visualizar: true, criar: true, editar: true, excluir: true },
+    ponto: { visualizar: true, criar: true, editar: true, excluir: true },
     fechamentos: { visualizar: true, criar: true, editar: true, excluir: true },
     cadastros_gerais: { visualizar: true, criar: true, editar: true, excluir: true },
   },
@@ -157,6 +164,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     ferias: { visualizar: true, criar: true, editar: true, excluir: false },
     folgas: { visualizar: true, criar: true, editar: true, excluir: false },
     documentos: { visualizar: true, criar: true, editar: true, excluir: false },
+    ponto: { visualizar: true, criar: true, editar: true, excluir: false },
     fechamentos: { visualizar: true, criar: true, editar: true, excluir: true },
     cadastros_gerais: { visualizar: true, criar: false, editar: false, excluir: false },
   },
@@ -166,6 +174,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     ferias: { visualizar: true, criar: false, editar: false, excluir: false },
     folgas: { visualizar: true, criar: false, editar: false, excluir: false },
     documentos: { visualizar: true, criar: true, editar: false, excluir: false },
+    ponto: { visualizar: true, criar: false, editar: false, excluir: false },
     fechamentos: { visualizar: true, criar: true, editar: true, excluir: false },
     cadastros_gerais: { visualizar: true, criar: false, editar: false, excluir: false },
   },
@@ -175,6 +184,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     ferias: { visualizar: false, criar: false, editar: false, excluir: false },
     folgas: { visualizar: false, criar: false, editar: false, excluir: false },
     documentos: { visualizar: false, criar: false, editar: false, excluir: false },
+    ponto: { visualizar: false, criar: false, editar: false, excluir: false },
     fechamentos: { visualizar: true, criar: true, editar: true, excluir: false },
     cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
   },
@@ -184,6 +194,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     ferias: { visualizar: true, criar: true, editar: true, excluir: true },
     folgas: { visualizar: true, criar: true, editar: true, excluir: true },
     documentos: { visualizar: true, criar: true, editar: true, excluir: true },
+    ponto: { visualizar: true, criar: true, editar: true, excluir: true },
     fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
     cadastros_gerais: { visualizar: true, criar: false, editar: false, excluir: false },
   },
@@ -373,6 +384,7 @@ export async function salvarMatrizPermissoes(matriz: MatrizPermissoes): Promise<
         ferias: { visualizar: false, criar: false, editar: false, excluir: false },
         folgas: { visualizar: false, criar: false, editar: false, excluir: false },
         documentos: { visualizar: false, criar: false, editar: false, excluir: false },
+        ponto: { visualizar: false, criar: false, editar: false, excluir: false },
         fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
         cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
       }
@@ -422,6 +434,7 @@ function mesclarComPadrao(parcial: any): MatrizPermissoes {
           ferias: { visualizar: false, criar: false, editar: false, excluir: false },
           folgas: { visualizar: false, criar: false, editar: false, excluir: false },
           documentos: { visualizar: false, criar: false, editar: false, excluir: false },
+          ponto: { visualizar: false, criar: false, editar: false, excluir: false },
           fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
           cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
         }

@@ -1,0 +1,450 @@
+import type {
+  PontoLancamentoDiario,
+  PontoInconsistencia,
+  TipoJornadaPonto,
+  PontoLojaHorario,
+  PontoCampanha,
+} from '@/types'
+
+/**
+ * Feriados nacionais e estaduais (SP) fixos e móveis comuns
+ */
+export const FERIADOS_NACIONAIS_FIXOS: Record<string, string> = {
+  '01-01': 'Confraternização Universal',
+  '04-21': 'Tiradentes',
+  '05-01': 'Dia do Trabalho',
+  '07-09': 'Revolução Constitucionalista (SP)',
+  '09-07': 'Independência do Brasil',
+  '10-12': 'Nossa Senhora Aparecida',
+  '11-02': 'Finados',
+  '11-15': 'Proclamação da República',
+  '11-20': 'Dia da Consciência Negra',
+  '12-25': 'Natal',
+}
+
+/**
+ * Converte string 'HH:mm' para total de minutos desde a meia-noite
+ */
+export function horaParaMinutos(hora?: string | null): number | null {
+  if (!hora || typeof hora !== 'string') return null
+  const partes = hora.trim().split(':')
+  if (partes.length < 2) return null
+  const h = Number.parseInt(partes[0], 10)
+  const m = Number.parseInt(partes[1], 10)
+  if (Number.isNaN(h) || Number.isNaN(m)) return null
+  return h * 60 + m
+}
+
+/**
+ * Converte minutos para string formatada '±HH:mm' ou 'HH:mm'
+ */
+export function minutosParaHora(minutos?: number | null, comSinal = false): string {
+  if (minutos === null || minutos === undefined) return '00:00'
+  const negativo = minutos < 0
+  const abs = Math.abs(minutos)
+  const horas = Math.floor(abs / 60)
+  const mins = abs % 60
+  const formatted = `${String(horas).padStart(2, '0')}:${String(mins).padStart(2, '0')}`
+  if (comSinal) {
+    if (negativo) return `-${formatted}`
+    if (minutos > 0) return `+${formatted}`
+    return formatted
+  }
+  return negativo ? `-${formatted}` : formatted
+}
+
+/**
+ * Retorna se a data é feriado (formato YYYY-MM-DD)
+ */
+export function obterFeriado(dataIso: string): string | null {
+  const partes = dataIso.split('-')
+  if (partes.length < 3) return null
+  const mesDia = `${partes[1]}-${partes[2]}`
+  if (FERIADOS_NACIONAIS_FIXOS[mesDia]) {
+    return FERIADOS_NACIONAIS_FIXOS[mesDia]
+  }
+  return null
+}
+
+/**
+ * Gera as datas do período de competência 26/mês_anterior até 25/mês_atual.
+ * Exemplo: competenciaAno = 2026, competenciaMes = 10 -> 26/09/2026 a 25/10/2026
+ */
+export function gerarDatasPeriodo(
+  competenciaAno: number,
+  competenciaMes: number,
+): {
+  dataIso: string
+  diaSemana: string
+  diaOrdem: number
+  ehFeriado: boolean
+  nomeFeriado?: string
+}[] {
+  const diasDaSemanaAbrev = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB']
+
+  // Mês anterior
+  let anoInicio = competenciaAno
+  let mesInicio = competenciaMes - 1
+  if (mesInicio === 0) {
+    mesInicio = 12
+    anoInicio -= 1
+  }
+
+  const dtInicio = new Date(Date.UTC(anoInicio, mesInicio - 1, 26, 12, 0, 0))
+  const dtFim = new Date(Date.UTC(competenciaAno, competenciaMes - 1, 25, 12, 0, 0))
+
+  const resultado: {
+    dataIso: string
+    diaSemana: string
+    diaOrdem: number
+    ehFeriado: boolean
+    nomeFeriado?: string
+  }[] = []
+
+  let cursor = new Date(dtInicio.getTime())
+  let ordem = 1
+
+  while (cursor.getTime() <= dtFim.getTime()) {
+    const y = cursor.getUTCFullYear()
+    const m = String(cursor.getUTCMonth() + 1).padStart(2, '0')
+    const d = String(cursor.getUTCDate()).padStart(2, '0')
+    const dataIso = `${y}-${m}-${d}`
+    const diaSemanaIndex = cursor.getUTCDay()
+    const feriado = obterFeriado(dataIso)
+
+    resultado.push({
+      dataIso,
+      diaSemana: diasDaSemanaAbrev[diaSemanaIndex],
+      diaOrdem: ordem++,
+      ehFeriado: Boolean(feriado),
+      nomeFeriado: feriado || undefined,
+    })
+
+    cursor = new Date(cursor.getTime() + 24 * 60 * 60 * 1000)
+  }
+
+  return resultado
+}
+
+/**
+ * Formata o título da folha de ponto no padrão exigido: "Folha de Ponto 26/MM a 25/MM"
+ */
+export function formatarTituloFolha(competenciaAno: number, competenciaMes: number): string {
+  let mesAnterior = competenciaMes - 1
+  if (mesAnterior === 0) mesAnterior = 12
+  const mmAnt = String(mesAnterior).padStart(2, '0')
+  const mmAtual = String(competenciaMes).padStart(2, '0')
+  return `Folha de Ponto 26/${mmAnt} a 25/${mmAtual}`
+}
+
+/**
+ * Determina a jornada diária padrão prevista em minutos para o dia
+ *
+ * Conforme requisitos:
+ * - 8h (44h/sem):
+ *   * shopping: na prática 7h20 por dia (440 min) compensando o sábado
+ *   * rua: seg-sex 8h (480 min) e sábado reduzido 4h (240 min) = total 44h
+ * - 6h (36h/sem): 6h por dia (360 min)
+ */
+export function obterJornadaDiariaPrevistaMinutos(
+  tipoJornada: TipoJornadaPonto,
+  diaSemana: string,
+  ehShopping: boolean,
+  ehFolgaOuFeriadoSemEscala = false,
+): number {
+  if (ehFolgaOuFeriadoSemEscala) return 0
+
+  if (tipoJornada === '6h') {
+    return 6 * 60 // 360 min
+  }
+
+  // 8h
+  if (ehShopping) {
+    // Shopping 8h trabalha na prática 7:20/dia (440 min)
+    return 7 * 60 + 20 // 440 min
+  }
+
+  // Loja de rua 8h: sábado reduzido (4h = 240m), seg a sex 8h (480m)
+  if (diaSemana === 'SAB') {
+    return 4 * 60 // 240 min
+  }
+  return 8 * 60 // 480 min
+}
+
+/**
+ * Calcula tempo trabalhado em minutos a partir das batidas do dia
+ */
+export function calcularHorasTrabalhadasDia(lanc: Partial<PontoLancamentoDiario>): {
+  trabalhadoMinutos: number
+  intervaloTotalMinutos: number
+  incompleto: boolean
+} {
+  const e = horaParaMinutos(lanc.entrada)
+  const s = horaParaMinutos(lanc.saida)
+
+  if (e === null || s === null) {
+    return { trabalhadoMinutos: 0, intervaloTotalMinutos: 0, incompleto: Boolean(e || s) }
+  }
+
+  let brutoMinutos = s - e
+  if (brutoMinutos < 0) {
+    // Virada de noite (ex: 22h até 02h)
+    brutoMinutos += 24 * 60
+  }
+
+  let intervaloMinutos = 0
+
+  // Intervalo 1
+  const i1s = horaParaMinutos(lanc.intervalo1_saida)
+  const i1r = horaParaMinutos(lanc.intervalo1_retorno)
+  if (i1s !== null && i1r !== null) {
+    let dur = i1r - i1s
+    if (dur < 0) dur += 24 * 60
+    intervaloMinutos += dur
+  }
+
+  // Intervalo 2 (para almoço dividido em 2 períodos de 30min)
+  const i2s = horaParaMinutos(lanc.intervalo2_saida)
+  const i2r = horaParaMinutos(lanc.intervalo2_retorno)
+  if (i2s !== null && i2r !== null) {
+    let dur = i2r - i2s
+    if (dur < 0) dur += 24 * 60
+    intervaloMinutos += dur
+  }
+
+  const trabalhado = Math.max(0, brutoMinutos - intervaloMinutos)
+  return {
+    trabalhadoMinutos: trabalhado,
+    intervaloTotalMinutos: intervaloMinutos,
+    incompleto: false,
+  }
+}
+
+/**
+ * Validação completa de uma grade mensal de lançamentos diários:
+ * - Validações VERMELHAS:
+ *   * Mais de 2h extras no dia (> prevista + 120min)
+ *   * Intervalo menor que 1h (8h) ou 30min (6h) em dias trabalhados
+ *   * Descanso interjornada menor que 11h entre a saída de um dia e a entrada do seguinte
+ *   * Loja de rua com batidas em domingo/feriado sem campanha cadastrada
+ * - BLOQUEIO ABSOLUTO:
+ *   * 7º dia consecutivo sem folga (não pode salvar sob hipótese alguma)
+ */
+export function recalcularEValidarGrade(
+  lancamentos: PontoLancamentoDiario[],
+  tipoJornada: TipoJornadaPonto,
+  isLojaShopping: boolean,
+  horarioConfigLoja?: PontoLojaHorario | null,
+  campanhasLoja: PontoCampanha[] = [],
+): {
+  lancamentosAtualizados: PontoLancamentoDiario[]
+  saldoNormalMinutos: number
+  saldoFeriadoMinutos: number
+  totalTrabalhadoMinutos: number
+  temBloqueio7Dias: boolean
+  errosBloqueio: string[]
+  totalAlertasVermelhos: number
+} {
+  const campanhasDatasSet = new Set(campanhasLoja.map((c) => c.data.split('T')[0]))
+
+  // 1. Primeiro passo: cálculo individual de cada dia
+  const atualizados: PontoLancamentoDiario[] = lancamentos.map((item) => {
+    const clone: PontoLancamentoDiario = { ...item, inconsistencias: [] }
+    const inconsistencias: PontoInconsistencia[] = []
+
+    const dataApenas = clone.data.split('T')[0]
+    const ehDomingo = clone.dia_semana === 'DOM'
+    const ehFeriado = Boolean(clone.eh_feriado)
+    const ehDomingoOuFeriado = ehDomingo || ehFeriado
+
+    // Se estiver marcado como folga
+    if (clone.eh_folga) {
+      clone.horas_trabalhadas_minutos = 0
+      clone.jornada_prevista_minutos = 0
+      clone.credito_minutos = 0
+      clone.debito_minutos = 0
+      clone.saldo_dia_minutos = 0
+      clone.banco_tipo = ehDomingoOuFeriado ? 'feriado' : 'normal'
+      clone.inconsistencias = []
+      return clone
+    }
+
+    const { trabalhadoMinutos, intervaloTotalMinutos, incompleto } =
+      calcularHorasTrabalhadasDia(clone)
+    clone.horas_trabalhadas_minutos = trabalhadoMinutos
+
+    // Se houve batida parcial
+    if (incompleto) {
+      inconsistencias.push({
+        tipo: 'horario_incompleto',
+        mensagem: 'Horário incompleto (falta entrada ou saída).',
+        severidade: 'vermelho',
+      })
+    }
+
+    // Regra loja de rua em domingo/feriado sem campanha
+    if (!isLojaShopping && ehDomingoOuFeriado && trabalhadoMinutos > 0) {
+      const temCampanha = campanhasDatasSet.has(dataApenas)
+      if (!temCampanha) {
+        inconsistencias.push({
+          tipo: 'rua_dom_sem_campanha',
+          mensagem: 'Loja de rua trabalhou em domingo/feriado sem campanha cadastrada.',
+          severidade: 'vermelho',
+        })
+      }
+    }
+
+    // Identificar banco de horas (domingo/feriado é banco separado se for dia de trabalho de domingo/feriado)
+    const bancoTipo: 'normal' | 'feriado' = ehDomingoOuFeriado ? 'feriado' : 'normal'
+    clone.banco_tipo = bancoTipo
+
+    // Jornada prevista do dia
+    let prevista = 0
+    if (bancoTipo === 'feriado') {
+      // Para domingo/feriado: se trabalha, a escala define a jornada padrão daquele dia
+      // Nas lojas shopping com 1x1, 2x1, 3x1 o saldo de domingo/feriado conta separadamente
+      prevista = obterJornadaDiariaPrevistaMinutos(
+        tipoJornada,
+        clone.dia_semana,
+        isLojaShopping,
+        false,
+      )
+    } else {
+      prevista = obterJornadaDiariaPrevistaMinutos(
+        tipoJornada,
+        clone.dia_semana,
+        isLojaShopping,
+        false,
+      )
+    }
+    clone.jornada_prevista_minutos = prevista
+
+    // Crédito e débito
+    if (trabalhadoMinutos > 0) {
+      const diferenca = trabalhadoMinutos - prevista
+      if (diferenca >= 0) {
+        clone.credito_minutos = diferenca
+        clone.debito_minutos = 0
+      } else {
+        clone.credito_minutos = 0
+        clone.debito_minutos = Math.abs(diferenca)
+      }
+      clone.saldo_dia_minutos = diferenca
+
+      // Validação Vermelha: mais de 2h extras por dia (>120min de crédito)
+      if (clone.credito_minutos > 120) {
+        inconsistencias.push({
+          tipo: 'extra_excessiva',
+          mensagem: `Mais de 2h extras no dia (+${minutosParaHora(clone.credito_minutos)} excedentes). Limite CLT é 2h.`,
+          severidade: 'vermelho',
+        })
+      }
+
+      // Validação Vermelha: intervalo menor que 1h (8h) ou 30min (6h)
+      const minIntervaloExigido = tipoJornada === '8h' ? 60 : 30
+      if (trabalhadoMinutos > 4 * 60 && intervaloTotalMinutos < minIntervaloExigido) {
+        inconsistencias.push({
+          tipo: 'intervalo_curto',
+          mensagem: `Intervalo de ${minutosParaHora(intervaloTotalMinutos)} menor que o mínimo legal de ${minIntervaloExigido}min.`,
+          severidade: 'vermelho',
+        })
+      }
+    } else {
+      // Dia útil sem batida e sem marcação de folga
+      clone.credito_minutos = 0
+      clone.debito_minutos = prevista
+      clone.saldo_dia_minutos = -prevista
+    }
+
+    clone.inconsistencias = inconsistencias
+    return clone
+  })
+
+  // 2. Segundo passo: descanso interjornada entre dias subsequentes (< 11h)
+  for (let i = 0; i < atualizados.length - 1; i++) {
+    const diaAtual = atualizados[i]
+    const diaSeguinte = atualizados[i + 1]
+
+    if (!diaAtual.eh_folga && !diaSeguinte.eh_folga && diaAtual.saida && diaSeguinte.entrada) {
+      const sMinutos = horaParaMinutos(diaAtual.saida)
+      const eMinutos = horaParaMinutos(diaSeguinte.entrada)
+
+      if (sMinutos !== null && eMinutos !== null) {
+        // descanso = (24h - sMinutos) + eMinutos
+        const descansoMinutos = 24 * 60 - sMinutos + eMinutos
+        if (descansoMinutos < 11 * 60) {
+          diaSeguinte.inconsistencias = diaSeguinte.inconsistencias || []
+          diaSeguinte.inconsistencias.push({
+            tipo: 'descanso_interjornada_curto',
+            mensagem: `Descanso interjornada de ${minutosParaHora(descansoMinutos)} (mínimo obrigatório CLT é 11h entre as jornadas).`,
+            severidade: 'vermelho',
+          })
+        }
+      }
+    }
+  }
+
+  // 3. Terceiro passo: BLOQUEIO ABSOLUTO de 7º dia consecutivo sem folga
+  // A CLT (art. 67) e CF art. 7º proíbem trabalhar 7 dias seguidos sem DSR
+  let diasConsecutivosSemFolga = 0
+  let temBloqueio7Dias = false
+  const errosBloqueio: string[] = []
+
+  for (let i = 0; i < atualizados.length; i++) {
+    const item = atualizados[i]
+    const trabalhou =
+      !item.eh_folga && ((item.horas_trabalhadas_minutos || 0) > 0 || (item.entrada && item.saida))
+
+    if (trabalhou) {
+      diasConsecutivosSemFolga++
+      if (diasConsecutivosSemFolga >= 7) {
+        temBloqueio7Dias = true
+        item.inconsistencias = item.inconsistencias || []
+        const msg = `BLOQUEIO ABSOLUTO: 7º dia consecutivo sem folga atingido em ${item.data.split('T')[0]} (${item.dia_semana}). Gravação bloqueada.`
+        item.inconsistencias.push({
+          tipo: 'bloqueio_7_dias',
+          mensagem: msg,
+          severidade: 'bloqueio',
+        })
+        errosBloqueio.push(msg)
+      }
+    } else {
+      diasConsecutivosSemFolga = 0
+    }
+  }
+
+  // 4. Totais e Saldos Acumulados Separados (normal x feriado)
+  let saldoNormalMinutos = 0
+  let saldoFeriadoMinutos = 0
+  let totalTrabalhadoMinutos = 0
+  let totalAlertasVermelhos = 0
+
+  for (const item of atualizados) {
+    totalTrabalhadoMinutos += item.horas_trabalhadas_minutos || 0
+    const saldoDia = item.saldo_dia_minutos || 0
+
+    if (item.banco_tipo === 'feriado') {
+      saldoFeriadoMinutos += saldoDia
+    } else {
+      saldoNormalMinutos += saldoDia
+    }
+
+    if (item.inconsistencias) {
+      for (const inc of item.inconsistencias) {
+        if (inc.severidade === 'vermelho') {
+          totalAlertasVermelhos++
+        }
+      }
+    }
+  }
+
+  return {
+    lancamentosAtualizados: atualizados,
+    saldoNormalMinutos,
+    saldoFeriadoMinutos,
+    totalTrabalhadoMinutos,
+    temBloqueio7Dias,
+    errosBloqueio,
+    totalAlertasVermelhos,
+  }
+}

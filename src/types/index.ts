@@ -597,6 +597,115 @@ export type TipoColaboradorMovimentacao =
   | 'Alteração contratual'
   | 'Outro'
 
+export type TipoJornadaPonto = '8h' | '6h'
+export type EscalaLojaTipo = '3x1' | '2x1' | '6x1'
+export type StatusFolhaPonto = 'Em preenchimento' | 'Conferida'
+
+export interface PontoLojaHorario {
+  id: string
+  loja_id: string
+  escala_tipo: EscalaLojaTipo | string
+  abre_seg_sab?: string
+  fecha_seg_sab?: string
+  abre_dom_fer?: string
+  fecha_dom_fer?: string
+  abre_sab?: string
+  fecha_sab?: string
+  abre_sex_sab?: string
+  fecha_sex_sab?: string
+  descricao_jornada?: string
+  created?: string
+  updated?: string
+  expand?: {
+    loja_id?: Loja
+  }
+}
+
+export interface PontoCampanha {
+  id: string
+  loja_id: string
+  ano: number
+  data: string
+  nome_campanha: string
+  horario_abertura?: string
+  horario_fechamento?: string
+  observacoes?: string
+  created?: string
+  updated?: string
+  expand?: {
+    loja_id?: Loja
+  }
+}
+
+export interface PontoFolha {
+  id: string
+  colaborador_id: string
+  loja_atuante_id: string
+  competencia_ano: number
+  competencia_mes: number
+  periodo_inicio: string
+  periodo_fim: string
+  titulo: string
+  tipo_jornada: TipoJornadaPonto
+  status: StatusFolhaPonto
+  saldo_normal_minutos: number
+  saldo_feriado_minutos: number
+  total_horas_trabalhadas_minutos: number
+  observacoes?: string
+  conferido_por_id?: string
+  conferido_em?: string
+  created?: string
+  updated?: string
+  expand?: {
+    colaborador_id?: Colaborador
+    loja_atuante_id?: Loja
+    conferido_por_id?: {
+      id?: string
+      name?: string
+      email?: string
+    }
+  }
+}
+
+export interface PontoInconsistencia {
+  tipo:
+    | 'extra_excessiva'
+    | 'intervalo_curto'
+    | 'descanso_interjornada_curto'
+    | 'rua_dom_sem_campanha'
+    | 'bloqueio_7_dias'
+    | 'horario_incompleto'
+  mensagem: string
+  severidade: 'vermelho' | 'bloqueio'
+}
+
+export interface PontoLancamentoDiario {
+  id: string
+  folha_id: string
+  data: string
+  dia_semana: string
+  dia_ordem: number
+  eh_feriado?: boolean
+  nome_feriado?: string
+  eh_folga?: boolean
+  entrada?: string
+  intervalo1_saida?: string
+  intervalo1_retorno?: string
+  intervalo2_saida?: string
+  intervalo2_retorno?: string
+  saida?: string
+  horas_trabalhadas_minutos?: number
+  jornada_prevista_minutos?: number
+  credito_minutos?: number
+  debito_minutos?: number
+  saldo_dia_minutos?: number
+  banco_tipo?: 'normal' | 'feriado'
+  inconsistencias?: PontoInconsistencia[]
+  justificativa?: string
+  created?: string
+  updated?: string
+}
+
 export interface ColaboradorMovimentacao {
   id: string
   colaborador_id: string

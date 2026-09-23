@@ -20,23 +20,23 @@ export function extractFieldErrors(error: unknown): FieldErrors {
   return errors
 }
 
+export function formatDetailedErrorMessage(error: unknown, fallbackMessage?: string): string {
+  if (error instanceof ClientResponseError) {
+    const fieldErrors = extractFieldErrors(error)
+    const fieldMsgList = Object.entries(fieldErrors).map(([f, m]) => `${f}: ${m}`)
+    if (fieldMsgList.length > 0) {
+      return `${error.message || 'Erro de validação'}: ${fieldMsgList.join('; ')}`
+    }
+    return error.message || fallbackMessage || 'Erro na operação do PocketBase.'
+  }
+  if (error instanceof Error) return error.message
+  return fallbackMessage || 'Ocorreu um erro inesperado.'
+}
+
 export function getErrorMessage(error: unknown): string {
   if (!(error instanceof ClientResponseError)) {
     return error instanceof Error ? error.message : 'An unexpected error occurred.'
   }
   const msgs = Object.values(extractFieldErrors(error))
   return msgs.length > 0 ? msgs.join(' ') : error.message || 'An unexpected error occurred.'
-}
-
-export function formatDetailedErrorMessage(error: unknown, fallbackMessage?: string): string {
-  if (!(error instanceof ClientResponseError)) {
-    if (error instanceof Error) return error.message
-    return fallbackMessage || 'Ocorreu um erro inesperado.'
-  }
-  const fieldErrors = extractFieldErrors(error)
-  const entries = Object.entries(fieldErrors)
-  if (entries.length > 0) {
-    return entries.map(([field, msg]) => `${field}: ${msg}`).join(', ')
-  }
-  return error.message || fallbackMessage || 'Ocorreu um erro inesperado.'
 }
