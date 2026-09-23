@@ -734,7 +734,7 @@ export function FolhaPontoGrade() {
               {horarioLoja?.escala_tipo || 'Padrão'} ({loja?.codigo})
             </div>
             <div
-              className="text-[10px] text-slate-500 mt-0.5 break-words whitespace-normal leading-tight"
+              className="text-[10px] text-slate-500 mt-0.5 break-words whitespace-normal leading-normal"
               title={horarioLoja?.descricao_jornada}
             >
               {horarioLoja?.descricao_jornada || 'Horário padrão'}
@@ -764,7 +764,7 @@ export function FolhaPontoGrade() {
 
         <CardContent className="p-0">
           <div className="w-full overflow-x-auto">
-            <table className="w-full min-w-[900px] table-fixed text-[11px] text-left border-collapse">
+            <table className="w-full table-fixed text-[11px] text-left border-collapse">
               <thead>
                 <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200 font-semibold text-[11px]">
                   <th className="py-2 px-1.5 w-[94px]">Data/Sem</th>
@@ -818,10 +818,10 @@ export function FolhaPontoGrade() {
                     >
                       {/* Data DD/MM/AA / Dia da Semana correto (Coluna Dia removida) */}
                       <td className="py-1.5 px-1">
-                        <div className="flex items-center gap-1 font-semibold text-slate-800 text-[10.5px]">
+                        <div className="flex items-center gap-1 font-semibold text-slate-800 text-[11px]">
                           <span className="font-mono tracking-tight">{dataFormatadaDDMMAA}</span>
                           <span
-                            className={`text-[9.5px] font-bold ${
+                            className={`text-[11px] font-bold ${
                               item.dia_semana === 'DOM'
                                 ? 'text-red-600'
                                 : item.dia_semana === 'SAB'
@@ -840,7 +840,7 @@ export function FolhaPontoGrade() {
                               type="button"
                               onClick={() => handleToggleFeriado(index)}
                               title="Feriado ativo. Clique para desmarcar se for dia normal."
-                              className="text-[9px] text-indigo-700 font-semibold hover:underline truncate block"
+                              className="text-[10px] text-indigo-700 font-semibold hover:underline truncate block"
                             >
                               ★ {item.nome_feriado || 'Feriado'}
                             </button>
@@ -849,7 +849,7 @@ export function FolhaPontoGrade() {
                               type="button"
                               onClick={() => handleToggleFeriado(index)}
                               title="Marcar feriado"
-                              className="text-[8.5px] text-slate-400 hover:text-indigo-600 hover:underline print:hidden"
+                              className="text-[10px] text-slate-400 hover:text-indigo-600 hover:underline print:hidden"
                             >
                               + feriado
                             </button>
