@@ -134,14 +134,22 @@ export const PERFIS_LISTA: PerfilInfo[] = [
   {
     key: 'Gerente de Loja',
     nome: 'Gerente de Loja',
-    descricao: 'Operação de fechamentos da loja e consulta básica de rotinas locais',
+    descricao: 'Operação de fechamentos e acesso total às folhas de ponto da SUA loja',
+    isAdmin: false,
+    isBase: true,
+  },
+  {
+    key: 'Funcionário',
+    nome: 'Funcionário',
+    descricao: 'Visualização e preenchimento restrito unicamente à sua própria folha de ponto',
     isAdmin: false,
     isBase: true,
   },
   {
     key: 'RH',
     nome: 'RH (Recursos Humanos)',
-    descricao: 'Gestão integral de colaboradores, contratos, férias, folgas e documentos de RH',
+    descricao:
+      'Gestão integral de colaboradores, contratos, férias, folgas, ponto e documentos de RH',
     isAdmin: false,
     isBase: true,
   },
@@ -184,8 +192,18 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     ferias: { visualizar: false, criar: false, editar: false, excluir: false },
     folgas: { visualizar: false, criar: false, editar: false, excluir: false },
     documentos: { visualizar: false, criar: false, editar: false, excluir: false },
-    ponto: { visualizar: false, criar: false, editar: false, excluir: false },
+    ponto: { visualizar: true, criar: true, editar: true, excluir: false },
     fechamentos: { visualizar: true, criar: true, editar: true, excluir: false },
+    cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
+  },
+  Funcionário: {
+    colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
+    contratos: { visualizar: false, criar: false, editar: false, excluir: false },
+    ferias: { visualizar: false, criar: false, editar: false, excluir: false },
+    folgas: { visualizar: false, criar: false, editar: false, excluir: false },
+    documentos: { visualizar: false, criar: false, editar: false, excluir: false },
+    ponto: { visualizar: true, criar: false, editar: true, excluir: false },
+    fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
     cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
   },
   RH: {
@@ -316,7 +334,7 @@ export function normalizarPerfil(perfil?: PerfilUsuario | string | null): string
   if (p.includes('auxiliar')) return 'Auxiliar Financeiro'
   if (p === 'rh') return 'RH'
   if (p.includes('gerente')) return 'Gerente de Loja'
-  if (p === 'funcionário' || p === 'funcionario') return 'Gerente de Loja'
+  if (p === 'funcionário' || p === 'funcionario') return 'Funcionário'
 
   // Verificar se bate com algum perfil customizado em cache
   const customMatch = _perfisCustomizadosCache.find(

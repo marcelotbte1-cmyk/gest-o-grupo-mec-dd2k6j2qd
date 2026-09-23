@@ -105,6 +105,16 @@ export const AdminUsuarios: React.FC = () => {
   const [editAtivo, setEditAtivo] = useState(true)
   const [salvandoUsuario, setSalvandoUsuario] = useState(false)
 
+  // Modal de Criação de Novo Usuário (com login/senha)
+  const [modalNovoUsuarioAberto, setModalNovoUsuarioAberto] = useState(false)
+  const [novoNomeUsuario, setNovoNomeUsuario] = useState('')
+  const [novoEmailUsuario, setNovoEmailUsuario] = useState('')
+  const [novoPerfilUsuario, setNovoPerfilUsuario] = useState('Funcionário')
+  const [novaSenhaUsuario, setNovaSenhaUsuario] = useState('')
+  const [novaSenhaConfirmaUsuario, setNovaSenhaConfirmaUsuario] = useState('')
+  const [novoLojaUsuarioId, setNovoLojaUsuarioId] = useState('')
+  const [criandoUsuario, setCriandoUsuario] = useState(false)
+
   // Carregar dados iniciais
   const carregarDados = async () => {
     setLoading(true)
@@ -590,6 +600,87 @@ export const AdminUsuarios: React.FC = () => {
     }
   }
 
+  // Criar novo usuário no PocketBase
+  const handleCriarNovoUsuario = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!novoNomeUsuario.trim() || !novoEmailUsuario.trim() || !novaSenhaUsuario.trim()) {
+      toast({
+        title: 'Campos obrigatórios',
+        description: 'Preencha nome, e-mail e senha para criar o usuário.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    if (novaSenhaUsuario.length < 8) {
+      toast({
+        title: 'Senha muito curta',
+        description: 'A senha deve ter no mínimo 8 caracteres.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    if (novaSenhaUsuario !== novaSenhaConfirmaUsuario) {
+      toast({
+        title: 'Senhas divergentes',
+        description: 'A confirmação de senha não coincide com a senha digitada.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    setCriandoUsuario(true)
+    try {
+      const emailLimpo = novoEmailUsuario.trim().toLowerCase()
+      const criado = await pb.collection('users').create<UserItem>({
+        name: novoNomeUsuario.trim(),
+        email: emailLimpo,
+        password: novaSenhaUsuario,
+        passwordConfirm: novaSenhaConfirmaUsuario,
+        perfil: novoPerfilUsuario,
+        ativo: true,
+      })
+
+      // Se selecionou uma loja, vincula em usuarios_lojas
+      if (novoLojaUsuarioId && novoLojaUsuarioId !== 'nenhuma') {
+        await pb
+          .collection('usuarios_lojas')
+          .create({
+            usuario_id: criado.id,
+            loja_id: novoLojaUsuarioId,
+            perfil: novoPerfilUsuario,
+            loja_principal: true,
+            ativo: true,
+          })
+          .catch((err) => console.warn('Erro ao vincular loja ao novo usuário:', err))
+      }
+
+      setUsuarios((prev) => [criado, ...prev])
+      setModalNovoUsuarioAberto(false)
+      setNovoNomeUsuario('')
+      setNovoEmailUsuario('')
+      setNovaSenhaUsuario('')
+      setNovaSenhaConfirmaUsuario('')
+      setNovoPerfilUsuario('Funcionário')
+      setNovoLojaUsuarioId('')
+
+      toast({
+        title: 'Usuário criado com sucesso',
+        description: `O acesso para "${criado.name}" (${criado.email}) com perfil "${novoPerfilUsuario}" foi criado.`,
+      })
+    } catch (err: any) {
+      console.error('Erro ao criar usuário:', err)
+      toast({
+        title: 'Erro ao criar usuário',
+        description: err.message || 'Não foi possível cadastrar o usuário no sistema.',
+        variant: 'destructive',
+      })
+    } finally {
+      setCriandoUsuario(false)
+    }
+  }
+
   // Alternar ativo/desativado direto na tabela
   const handleToggleAtivoUsuario = async (u: UserItem) => {
     if (currentUser?.id === u.id) {
@@ -1056,7 +1147,22 @@ export const AdminUsuarios: React.FC = () => {
                 </CardDescription>
               </div>
 
-              {/* Filtros */}
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  onClick={() => setModalNovoUsuarioAberto(true)}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8 flex items-center gap-1 shadow-sm"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Novo Usuário / Acesso
+                </Button>
+              </div>
+            </CardHeader>
+
+            <div className="p-3 bg-slate-50/60 border-b border-slate-100 flex items-center justify-between flex-wrap gap-2">
+              <div className="text-xs text-slate-600">
+                Total de <strong>{usuariosFiltrados.length}</strong> usuário(s) encontrado(s)
+              </div>
               <div className="flex items-center gap-2 flex-wrap">
                 <div className="relative w-48">
                   <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
@@ -1082,7 +1188,7 @@ export const AdminUsuarios: React.FC = () => {
                   </SelectContent>
                 </Select>
               </div>
-            </CardHeader>
+            </div>
 
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
@@ -1330,6 +1436,127 @@ export const AdminUsuarios: React.FC = () => {
               Confirmar Exclusão
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL: NOVO USUÁRIO */}
+      <Dialog open={modalNovoUsuarioAberto} onOpenChange={setModalNovoUsuarioAberto}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <Plus className="w-4 h-4 text-emerald-600" />
+              Cadastrar Novo Usuário / Login
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Crie credenciais de acesso com e-mail, senha e perfil (Funcionário, Gerente, etc).
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleCriarNovoUsuario} className="space-y-3 py-2">
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold text-slate-700">Nome Completo *</Label>
+              <Input
+                placeholder="Ex: Ana Carolina Silva"
+                value={novoNomeUsuario}
+                onChange={(e) => setNovoNomeUsuario(e.target.value)}
+                required
+                className="text-xs h-8"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold text-slate-700">E-mail de Login *</Label>
+              <Input
+                type="email"
+                placeholder="colaborador@grupomec.com.br"
+                value={novoEmailUsuario}
+                onChange={(e) => setNovoEmailUsuario(e.target.value)}
+                required
+                className="text-xs font-mono h-8"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold text-slate-700">Perfil *</Label>
+                <Select value={novoPerfilUsuario} onValueChange={setNovoPerfilUsuario}>
+                  <SelectTrigger className="text-xs h-8">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {todosPerfis.map((p) => (
+                      <SelectItem key={p.key} value={p.key} className="text-xs">
+                        {p.nome}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold text-slate-700">Loja Vinculada</Label>
+                <Select value={novoLojaUsuarioId} onValueChange={setNovoLojaUsuarioId}>
+                  <SelectTrigger className="text-xs h-8">
+                    <SelectValue placeholder="Selecione a loja..." />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-48">
+                    <SelectItem value="nenhuma">Sem loja vinculada</SelectItem>
+                    {lojas.map((l) => (
+                      <SelectItem key={l.id} value={l.id} className="text-xs">
+                        {l.codigo} - {l.nome}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold text-slate-700">Senha Provisória *</Label>
+                <Input
+                  type="password"
+                  placeholder="Mínimo 8 dígitos"
+                  value={novaSenhaUsuario}
+                  onChange={(e) => setNovaSenhaUsuario(e.target.value)}
+                  required
+                  className="text-xs h-8"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold text-slate-700">Confirmar Senha *</Label>
+                <Input
+                  type="password"
+                  placeholder="Repita a senha"
+                  value={novaSenhaConfirmaUsuario}
+                  onChange={(e) => setNovaSenhaConfirmaUsuario(e.target.value)}
+                  required
+                  className="text-xs h-8"
+                />
+              </div>
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalNovoUsuarioAberto(false)}
+                className="text-xs h-8"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={criandoUsuario}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8 shadow-sm"
+              >
+                {criandoUsuario ? 'Cadastrando...' : 'Criar Usuário'}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 

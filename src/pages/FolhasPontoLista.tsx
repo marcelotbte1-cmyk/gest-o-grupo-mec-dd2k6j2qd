@@ -16,7 +16,7 @@ import {
   CalendarRange,
   Search,
 } from 'lucide-react'
-import { Layout } from '@/components/Layout'
+
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -51,7 +51,10 @@ import { minutosParaHora, formatarTituloFolha } from '@/lib/pontoCalculos'
 
 export function FolhasPontoLista() {
   const navigate = useNavigate()
-  const { lojaAtiva, canAccessAllStores, user, can, isAdmin } = useAuth()
+  const { lojaAtiva, canAccessAllStores, user, can, isAdmin, perfil } = useAuth()
+  const isFuncionario = perfil === 'Funcionário'
+  const isGerente = perfil === 'Gerente de Loja'
+  const [colaboradorLogadoId, setColaboradorLogadoId] = useState<string | null>(null)
 
   const [lojas, setLojas] = useState<Loja[]>([])
   const [lojaSelecionadaId, setLojaSelecionadaId] = useState<string>('')
@@ -71,32 +74,77 @@ export function FolhasPontoLista() {
   const [novoMes, setNovoMes] = useState<number>(10)
   const [criando, setCriando] = useState<boolean>(false)
 
-  // Carrega lista de lojas
+  // Carrega lista de lojas (respeitando canAccessAllStores para gerentes/usuários de loja única)
   useEffect(() => {
     async function carregarLojas() {
       try {
         const registros = await pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' })
-        setLojas(registros)
-        if (lojaAtiva) {
+        if ((!canAccessAllStores || isGerente) && lojaAtiva) {
+          setLojas(registros.filter((l) => l.id === lojaAtiva.id))
           setLojaSelecionadaId(lojaAtiva.id)
-        } else if (registros.length > 0) {
-          setLojaSelecionadaId(registros[0].id)
+        } else {
+          setLojas(registros)
+          if (lojaAtiva) {
+            setLojaSelecionadaId(lojaAtiva.id)
+          } else if (registros.length > 0) {
+            setLojaSelecionadaId('todas')
+          }
         }
       } catch (err) {
-        console.error('Erro ao carregar lojas:', err)
+        console.error('Erro ao buscar lojas:', err)
       }
     }
-    carregarLojas()
-  }, [lojaAtiva])
+    if (!isFuncionario) {
+      carregarLojas()
+    }
+  }, [lojaAtiva, isFuncionario, canAccessAllStores, isGerente])
+  // Se for funcionário, identifica o ID do colaborador correspondente
+  useEffect(() => {
+    async function identificarColab() {
+      if (isFuncionario && user) {
+        try {
+          const colab = await pb
+            .collection('colaboradores')
+            .getFirstListItem<Colaborador>(`email = '${user.email?.toLowerCase().trim()}'`)
+            .catch(async () => {
+              if (user.name) {
+                return await pb
+                  .collection('colaboradores')
+                  .getFirstListItem<Colaborador>(`nome_completo ~ '${user.name.trim()}'`)
+                  .catch(() => null)
+              }
+              return null
+            })
+          if (colab) {
+            setColaboradorLogadoId(colab.id)
+          }
+        } catch (e) {
+          console.warn('Não foi possível identificar colaborador do funcionário logado:', e)
+        }
+      }
+    }
+    identificarColab()
+  }, [isFuncionario, user])
 
   // Carrega folhas do filtro
   const carregarFolhas = useCallback(async () => {
     setCarregando(true)
     try {
+      const colabFiltroId = isFuncionario ? (colaboradorLogadoId || 'nenhum') : undefined
+      let lojaFiltro: string | undefined = undefined
+      if (!isFuncionario) {
+        if (isGerente && lojaAtiva) {
+          lojaFiltro = lojaAtiva.id
+        } else {
+          lojaFiltro = lojaSelecionadaId || undefined
+        }
+      }
+
       const dados = await listarFolhasPontoPorLoja(
-        lojaSelecionadaId || undefined,
+        lojaFiltro,
         competenciaAno,
         competenciaMes,
+        colabFiltroId,
       )
       setFolhas(dados)
     } catch (err) {
@@ -105,7 +153,7 @@ export function FolhasPontoLista() {
     } finally {
       setCarregando(false)
     }
-  }, [lojaSelecionadaId, competenciaAno, competenciaMes])
+  }, [lojaSelecionadaId, competenciaAno, competenciaMes, isFuncionario, isGerente, lojaAtiva, colaboradorLogadoId])
 
   useEffect(() => {
     carregarFolhas()
@@ -201,11 +249,10 @@ export function FolhasPontoLista() {
     }
   }, [folhasFiltradas])
 
-  const podeCriar = can('ponto', 'criar') || can('colaboradores', 'criar') || isAdmin
+  const podeCriar = (!isFuncionario) && (can('ponto', 'criar') || can('colaboradores', 'criar') || isAdmin)
 
   return (
-    <Layout>
-      <div className="space-y-6 max-w-7xl mx-auto p-4 md:p-6">
+    <div className="space-y-6 max-w-7xl mx-auto p-4 md:p-6">
         {/* Cabeçalho */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 pb-4">
           <div>
@@ -251,24 +298,26 @@ export function FolhasPontoLista() {
         {/* Filtros de Loja e Período */}
         <Card className="border-slate-200 shadow-sm bg-white">
           <CardContent className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div>
-              <Label className="text-xs font-semibold text-slate-600 mb-1 block">
-                Loja Atuante
-              </Label>
-              <Select value={lojaSelecionadaId} onValueChange={(val) => setLojaSelecionadaId(val)}>
-                <SelectTrigger className="h-9 text-xs">
-                  <SelectValue placeholder="Todas as Lojas" />
-                </SelectTrigger>
-                <SelectContent>
-                  {canAccessAllStores && <SelectItem value="todas">Todas as Lojas</SelectItem>}
-                  {lojas.map((l) => (
-                    <SelectItem key={l.id} value={l.id}>
-                      {l.codigo} - {l.nome}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            {!isFuncionario && (
+              <div>
+                <Label className="text-xs font-semibold text-slate-600 mb-1 block">
+                  Loja Atuante
+                </Label>
+                <Select value={lojaSelecionadaId} onValueChange={(val) => setLojaSelecionadaId(val)}>
+                  <SelectTrigger className="h-9 text-xs">
+                    <SelectValue placeholder="Todas as Lojas" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {canAccessAllStores && <SelectItem value="todas">Todas as Lojas</SelectItem>}
+                    {lojas.map((l) => (
+                      <SelectItem key={l.id} value={l.id}>
+                        {l.codigo} - {l.nome}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
 
             <div>
               <Label className="text-xs font-semibold text-slate-600 mb-1 block">
@@ -486,32 +535,22 @@ export function FolhasPontoLista() {
                           </td>
 
                           <td className="py-3 px-3 text-center">
-                            <Badge
-                              variant="outline"
-                              className={
-                                folha.tipo_jornada === '8h'
-                                  ? 'border-blue-300 text-blue-700 bg-blue-50 text-[10px]'
-                                  : 'border-purple-300 text-purple-700 bg-purple-50 text-[10px]'
-                              }
-                            >
+                            <span className="text-xs text-slate-700 font-medium">
                               {folha.tipo_jornada === '8h' ? '8h (44h sem)' : '6h (36h sem)'}
-                            </Badge>
+                            </span>
                           </td>
 
                           <td className="py-3 px-3 text-center">
                             {folha.status === 'Conferida' ? (
-                              <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 text-[10px] hover:bg-emerald-100">
-                                <CheckCircle2 className="w-3 h-3 mr-1 inline text-emerald-600" />
+                              <span className="text-xs font-semibold text-emerald-700 inline-flex items-center gap-1">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                                 Conferida
-                              </Badge>
+                              </span>
                             ) : (
-                              <Badge
-                                variant="outline"
-                                className="border-amber-300 text-amber-800 bg-amber-50 text-[10px]"
-                              >
-                                <Clock4 className="w-3 h-3 mr-1 inline text-amber-600" />
+                              <span className="text-xs text-slate-600 inline-flex items-center gap-1">
+                                <Clock4 className="w-3.5 h-3.5 text-slate-400" />
                                 Em preenchimento
-                              </Badge>
+                              </span>
                             )}
                           </td>
 
@@ -705,6 +744,6 @@ export function FolhasPontoLista() {
           </form>
         </DialogContent>
       </Dialog>
-    </Layout>
+    </div>
   )
 }

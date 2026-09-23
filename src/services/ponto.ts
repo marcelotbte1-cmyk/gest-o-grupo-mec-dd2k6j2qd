@@ -22,6 +22,7 @@ export async function listarFolhasPontoPorLoja(
   lojaId?: string,
   competenciaAno?: number,
   competenciaMes?: number,
+  colaboradorId?: string,
 ): Promise<PontoFolha[]> {
   const filters: string[] = []
   if (lojaId && lojaId !== 'todas') {
@@ -33,6 +34,9 @@ export async function listarFolhasPontoPorLoja(
   if (competenciaMes) {
     filters.push(`competencia_mes = ${competenciaMes}`)
   }
+  if (colaboradorId) {
+    filters.push(`colaborador_id = '${colaboradorId}'`)
+  }
 
   const filter = filters.length > 0 ? filters.join(' && ') : '1 = 1'
 
@@ -43,6 +47,35 @@ export async function listarFolhasPontoPorLoja(
   })
 
   return records
+}
+
+/**
+ * Busca o colaborador vinculado ao usuário logado (pelo email do usuário ou nome)
+ */
+export async function obterColaboradorDoUsuario(
+  usuarioEmail?: string,
+  usuarioNome?: string,
+): Promise<Colaborador | null> {
+  if (!usuarioEmail) return null
+  try {
+    const limpo = usuarioEmail.trim().toLowerCase()
+    const registro = await pb
+      .collection('colaboradores')
+      .getFirstListItem<Colaborador>(`email = '${limpo}'`)
+      .catch(() => null)
+    if (registro) return registro
+
+    if (usuarioNome) {
+      const porNome = await pb
+        .collection('colaboradores')
+        .getFirstListItem<Colaborador>(`nome_completo ~ '${usuarioNome.trim()}'`)
+        .catch(() => null)
+      if (porNome) return porNome
+    }
+    return null
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -306,13 +339,15 @@ export async function salvarGradePonto(
     )
   }
 
-  // Persistir cada lançamento no PocketBase
+  // Persistir cada lançamento no PocketBase (incluindo eh_feriado e nome_feriado para feriados manuais/municipais)
   const persistidos: PontoLancamentoDiario[] = []
   for (const item of resultado.lancamentosAtualizados) {
     if (item.id) {
       const atualizado = await pb
         .collection('ponto_lancamentos_diarios')
         .update<PontoLancamentoDiario>(item.id, {
+          eh_feriado: Boolean(item.eh_feriado),
+          nome_feriado: item.nome_feriado || '',
           eh_folga: Boolean(item.eh_folga),
           entrada: item.entrada || '',
           intervalo1_saida: item.intervalo1_saida || '',

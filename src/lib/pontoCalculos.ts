@@ -13,12 +13,12 @@ export const FERIADOS_NACIONAIS_FIXOS: Record<string, string> = {
   '01-01': 'Confraternização Universal',
   '04-21': 'Tiradentes',
   '05-01': 'Dia do Trabalho',
-  '07-09': 'Revolução Constitucionalista (SP)',
+  '07-09': 'Revolução Constitucionalista (Feriado Estadual SP)',
   '09-07': 'Independência do Brasil',
-  '10-12': 'Nossa Senhora Aparecida',
+  '10-12': 'Nossa Senhora Aparecida (Padroeira do Brasil)',
   '11-02': 'Finados',
   '11-15': 'Proclamação da República',
-  '11-20': 'Dia da Consciência Negra',
+  '11-20': 'Dia Nacional de Zumbi e da Consciência Negra',
   '12-25': 'Natal',
 }
 
@@ -56,13 +56,68 @@ export function minutosParaHora(minutos?: number | null, comSinal = false): stri
 /**
  * Retorna se a data é feriado (formato YYYY-MM-DD)
  */
+export function obterFeriadosMoveisAno(ano: number): Record<string, string> {
+  // Cálculo da Páscoa (algoritmo de Meeus/Jones/Butcher)
+  const a = ano % 19
+  const b = Math.floor(ano / 100)
+  const c = ano % 100
+  const d = Math.floor(b / 4)
+  const e = b % 4
+  const f = Math.floor((b + 8) / 25)
+  const g = Math.floor((b - f + 1) / 3)
+  const h = (19 * a + b - d - g + 15) % 30
+  const i = Math.floor(c / 4)
+  const k = c % 4
+  const l = (32 + 2 * e + 2 * i - h - k) % 7
+  const m = Math.floor((a + 11 * h + 22 * l) / 451)
+  const mesPascoa = Math.floor((h + l - 7 * m + 114) / 31) // 3 = Março, 4 = Abril
+  const diaPascoa = ((h + l - 7 * m + 114) % 31) + 1
+
+  const pascoaMs = Date.UTC(ano, mesPascoa - 1, diaPascoa, 12, 0, 0)
+  const diaMs = 24 * 60 * 60 * 1000
+
+  // Carnaval: terça-feira (-47 dias da Páscoa)
+  const carnavalDate = new Date(pascoaMs - 47 * diaMs)
+  // Sexta-feira Santa: Paixão de Cristo (-2 dias da Páscoa)
+  const sextaSantaDate = new Date(pascoaMs - 2 * diaMs)
+  // Corpus Christi: (+60 dias da Páscoa)
+  const corpusDate = new Date(pascoaMs + 60 * diaMs)
+
+  const toIso = (d: Date) => {
+    const y = d.getUTCFullYear()
+    const m = String(d.getUTCMonth() + 1).padStart(2, '0')
+    const dia = String(d.getUTCDate()).padStart(2, '0')
+    return `${y}-${m}-${dia}`
+  }
+
+  return {
+    [toIso(carnavalDate)]: 'Carnaval (Feriado/Ponto Facultativo)',
+    [toIso(sextaSantaDate)]: 'Sexta-feira Santa (Paixão de Cristo)',
+    [toIso(new Date(pascoaMs))]: 'Páscoa',
+    [toIso(corpusDate)]: 'Corpus Christi',
+  }
+}
+
+/**
+ * Retorna se a data é feriado (nacional fixo/móvel ou estadual de SP)
+ */
 export function obterFeriado(dataIso: string): string | null {
   const partes = dataIso.split('-')
   if (partes.length < 3) return null
+  const ano = Number.parseInt(partes[0], 10)
   const mesDia = `${partes[1]}-${partes[2]}`
+
   if (FERIADOS_NACIONAIS_FIXOS[mesDia]) {
     return FERIADOS_NACIONAIS_FIXOS[mesDia]
   }
+
+  if (!Number.isNaN(ano)) {
+    const moveis = obterFeriadosMoveisAno(ano)
+    if (moveis[dataIso]) {
+      return moveis[dataIso]
+    }
+  }
+
   return null
 }
 
@@ -129,12 +184,17 @@ export function gerarDatasPeriodo(
 /**
  * Formata o título da folha de ponto no padrão exigido: "Folha de Ponto 26/MM a 25/MM"
  */
-export function formatarTituloFolha(competenciaAno: number, competenciaMes: number): string {
+export function formatarTituloFolha(
+  competenciaAno: number,
+  competenciaMes: number,
+  diaInicio: number = 26,
+  diaFim: number = 25,
+): string {
   let mesAnterior = competenciaMes - 1
   if (mesAnterior === 0) mesAnterior = 12
   const mmAnt = String(mesAnterior).padStart(2, '0')
   const mmAtual = String(competenciaMes).padStart(2, '0')
-  return `Folha de Ponto 26/${mmAnt} a 25/${mmAtual}`
+  return `Folha de Ponto de ${String(diaInicio).padStart(2, '0')}/${mmAnt} a ${String(diaFim).padStart(2, '0')}/${mmAtual}`
 }
 
 /**
@@ -340,12 +400,25 @@ export function recalcularEValidarGrade(
         })
       }
 
-      // Validação Vermelha: intervalo menor que 1h (8h) ou 30min (6h)
-      const minIntervaloExigido = tipoJornada === '8h' ? 60 : 30
-      if (trabalhadoMinutos > 4 * 60 && intervaloTotalMinutos < minIntervaloExigido) {
+      // Validação Vermelha de Intervalo:
+      // REGRA DO PROJETO:
+      // 1) Trabalho menor que 6h no dia exige intervalo mínimo de 30min,
+      //    independente da carga horária do funcionário (8h ou 6h).
+      // 2) Trabalho de 6h ou mais:
+      //    - se tipo_jornada === '8h': exige no mínimo 1h (60min)
+      //    - se tipo_jornada === '6h': exige no mínimo 30min
+      let minIntervaloExigido = 30
+      if (trabalhadoMinutos >= 6 * 60) {
+        minIntervaloExigido = tipoJornada === '8h' ? 60 : 30
+      } else {
+        // Turno menor que 6h no dia: exige no mínimo 30min independente se o funcionário é 8h ou 6h
+        minIntervaloExigido = 30
+      }
+
+      if (intervaloTotalMinutos < minIntervaloExigido) {
         inconsistencias.push({
           tipo: 'intervalo_curto',
-          mensagem: `Intervalo de ${minutosParaHora(intervaloTotalMinutos)} menor que o mínimo legal de ${minIntervaloExigido}min.`,
+          mensagem: `Intervalo de ${minutosParaHora(intervaloTotalMinutos)} menor que o mínimo de ${minIntervaloExigido}min (${trabalhadoMinutos < 6 * 60 ? 'turno < 6h exige 30min de intervalo' : tipoJornada === '8h' ? 'jornada 8h exige 1h de intervalo' : 'jornada 6h exige 30min de intervalo'}).`,
           severidade: 'vermelho',
         })
       }

@@ -16,7 +16,7 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     const dias = gerarDatasPeriodo(2026, 10)
     expect(dias[0].dataIso).toBe('2026-09-26')
     expect(dias[dias.length - 1].dataIso).toBe('2026-10-25')
-    expect(formatarTituloFolha(2026, 10)).toBe('Folha de Ponto 26/09 a 25/10')
+    expect(formatarTituloFolha(2026, 10)).toBe('Folha de Ponto de 26/09 a 25/10')
 
     // Virada de ano: Janeiro/2027 -> 26/12/2026 a 25/01/2027
     const diasJan = gerarDatasPeriodo(2027, 1)
@@ -83,7 +83,7 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
   })
 
   it('deve acionar validação vermelha para intervalo menor que 1h (8h) ou menor que 30min (6h)', () => {
-    // 8h com apenas 30min de intervalo
+    // 8h com apenas 30min de intervalo (trabalho >= 6h)
     const lancamento8h: PontoLancamentoDiario = {
       id: '1',
       folha_id: 'f1',
@@ -117,6 +117,58 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     const res6h = recalcularEValidarGrade([lancamento6h], '6h', true)
     const alertas6h = res6h.lancamentosAtualizados[0].inconsistencias || []
     expect(alertas6h.some((a) => a.tipo === 'intervalo_curto')).toBe(true)
+  })
+
+  it('deve exigir intervalo mínimo de 30min para trabalho menor que 6h no dia (vale para 8h e 6h)', () => {
+    // Funcionário 8h que trabalhou 4 horas sem intervalo (ou com 15 min de intervalo)
+    const lancamentoMenor6hFunc8h: PontoLancamentoDiario = {
+      id: '1',
+      folha_id: 'f1',
+      data: '2026-10-03',
+      dia_semana: 'SAB',
+      dia_ordem: 2,
+      eh_folga: false,
+      entrada: '09:00',
+      intervalo1_saida: '11:00',
+      intervalo1_retorno: '11:15', // apenas 15 minutos de intervalo
+      saida: '13:15', // 4 horas trabalhadas
+    }
+
+    const res8h = recalcularEValidarGrade([lancamentoMenor6hFunc8h], '8h', false)
+    const alertas8h = res8h.lancamentosAtualizados[0].inconsistencias || []
+    expect(alertas8h.some((a) => a.tipo === 'intervalo_curto')).toBe(true)
+
+    // Funcionário 6h que trabalhou 3h30 sem intervalo
+    const lancamentoMenor6hSemIntervalo: PontoLancamentoDiario = {
+      id: '2',
+      folha_id: 'f2',
+      data: '2026-10-03',
+      dia_semana: 'SAB',
+      dia_ordem: 2,
+      eh_folga: false,
+      entrada: '10:00',
+      saida: '13:30', // 3h30 trabalhadas e 0min de intervalo
+    }
+    const res6h = recalcularEValidarGrade([lancamentoMenor6hSemIntervalo], '6h', false)
+    const alertas6h = res6h.lancamentosAtualizados[0].inconsistencias || []
+    expect(alertas6h.some((a) => a.tipo === 'intervalo_curto')).toBe(true)
+
+    // Se o trabalho menor que 6h tiver pelo menos 30min de intervalo, NÃO deve acusar intervalo_curto
+    const lancamentoMenor6hCom30min: PontoLancamentoDiario = {
+      id: '3',
+      folha_id: 'f3',
+      data: '2026-10-03',
+      dia_semana: 'SAB',
+      dia_ordem: 2,
+      eh_folga: false,
+      entrada: '09:00',
+      intervalo1_saida: '11:00',
+      intervalo1_retorno: '11:30', // 30 minutos de intervalo cumpridos!
+      saida: '13:30', // 4 horas trabalhadas
+    }
+    const resOk = recalcularEValidarGrade([lancamentoMenor6hCom30min], '8h', false)
+    const alertasOk = resOk.lancamentosAtualizados[0].inconsistencias || []
+    expect(alertasOk.some((a) => a.tipo === 'intervalo_curto')).toBe(false)
   })
 
   it('deve acionar validação vermelha para descanso interjornada menor que 11h', () => {
