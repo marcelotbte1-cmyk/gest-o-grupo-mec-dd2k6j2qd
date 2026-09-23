@@ -78,7 +78,7 @@ describe('Validação Prática E2E (L6 8h e L1 6h, Alertas Vermelhos, Bloqueio 7
     folhasCriadasParaLimpeza.push(folhaL6.id)
 
     expect(folhaL6.id).toBeDefined()
-    expect(folhaL6.titulo).toBe('Folha de Ponto 26/09 a 25/10')
+    expect(folhaL6.titulo).toBe('Folha de Ponto de 26/09 a 25/10')
     expect(folhaL6.tipo_jornada).toBe('8h')
     expect(folhaL6.loja_atuante_id).toBe('cmgrvzs3knq4jfg')
     expect(folhaL6.periodo_inicio).toBe('2026-09-26')
@@ -120,7 +120,7 @@ describe('Validação Prática E2E (L6 8h e L1 6h, Alertas Vermelhos, Bloqueio 7
     folhasCriadasParaLimpeza.push(folhaL1.id)
 
     expect(folhaL1.id).toBeDefined()
-    expect(folhaL1.titulo).toBe('Folha de Ponto 26/09 a 25/10')
+    expect(folhaL1.titulo).toBe('Folha de Ponto de 26/09 a 25/10')
     expect(folhaL1.tipo_jornada).toBe('6h')
     expect(folhaL1.loja_atuante_id).toBe('dy6oazr7q797mcx')
 

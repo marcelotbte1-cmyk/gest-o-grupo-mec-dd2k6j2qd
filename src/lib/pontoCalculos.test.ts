@@ -22,7 +22,7 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     const diasJan = gerarDatasPeriodo(2027, 1)
     expect(diasJan[0].dataIso).toBe('2026-12-26')
     expect(diasJan[diasJan.length - 1].dataIso).toBe('2027-01-25')
-    expect(formatarTituloFolha(2027, 1)).toBe('Folha de Ponto 26/12 a 25/01')
+    expect(formatarTituloFolha(2027, 1)).toBe('Folha de Ponto de 26/12 a 25/01')
   })
 
   it('deve calcular jornada prevista para shopping (7h20/dia na prática para 8h) e 6h (6h/dia)', () => {

@@ -41,6 +41,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import type { Loja } from '@/types'
 import {
   type SubmoduloPermissao,
   type AcoesPermissao,
@@ -72,6 +73,7 @@ export const AdminUsuarios: React.FC = () => {
   const [loading, setLoading] = useState(true)
   const [salvandoMatriz, setSalvandoMatriz] = useState(false)
   const [usuarios, setUsuarios] = useState<UserItem[]>([])
+  const [lojas, setLojas] = useState<Loja[]>([])
   const [buscaUsuario, setBuscaUsuario] = useState('')
   const [filtroPerfilUsuario, setFiltroPerfilUsuario] = useState<string>('todos')
 
@@ -119,13 +121,15 @@ export const AdminUsuarios: React.FC = () => {
   const carregarDados = async () => {
     setLoading(true)
     try {
-      const [customPerfis, matrizCarregada, listaUsuarios] = await Promise.all([
+      const [customPerfis, matrizCarregada, listaUsuarios, listaLojas] = await Promise.all([
         getPerfisCustomizados(),
         getMatrizPermissoes(),
         pb.collection('users').getFullList<UserItem>({ sort: 'name' }),
+        pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
       ])
 
       setPerfisCustomizados(customPerfis)
+      setLojas(listaLojas)
       setMatriz(JSON.parse(JSON.stringify(matrizCarregada)))
       setMatrizOriginal(JSON.parse(JSON.stringify(matrizCarregada)))
       setUsuarios(listaUsuarios)

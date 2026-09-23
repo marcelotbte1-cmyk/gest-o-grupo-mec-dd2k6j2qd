@@ -20,6 +20,15 @@ export function extractFieldErrors(error: unknown): FieldErrors {
   return errors
 }
 
+export function formatDetailedErrorMessage(error: unknown, fallback?: string): string {
+  if (!error) return fallback || 'Erro desconhecido'
+  if (typeof error === 'string') return error
+  const err = error as any
+  if (err?.data?.message) return err.data.message
+  if (err?.message) return err.message
+  return fallback || String(error)
+}
+
 export function getErrorMessage(error: unknown): string {
   if (!(error instanceof ClientResponseError)) {
     return error instanceof Error ? error.message : 'An unexpected error occurred.'
