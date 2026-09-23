@@ -47,8 +47,8 @@ export function ModalAssinaturaEletronica({
 
   const ehFuncionario = papel === 'funcionario'
   const termoLegal = ehFuncionario
-    ? 'Atesto que as informações registradas nesta folha de ponto, foram preenchidas por mim, sendo de minha inteira responsabilidade.'
-    : 'Atesto que as informações registradas nesta folha de ponto, assim como o cálculo das horas foram conferidas por mim.'
+    ? 'Atesto que as informações registradas nesta folha de ponto, foram preenchidas por mim, sendo de minha inteira responsabilidade. Declaro estar ciente da destinação dos saldos descrita acima.'
+    : 'Atesto que as informações registradas nesta folha de ponto, assim como o cálculo das horas foram conferidas por mim. Declaro estar ciente da destinação dos saldos descrita acima.'
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()

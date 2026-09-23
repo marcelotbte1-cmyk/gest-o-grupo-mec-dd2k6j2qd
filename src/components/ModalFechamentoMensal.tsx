@@ -35,6 +35,7 @@ interface ModalFechamentoMensalProps {
   folha: PontoFolha | null
   usuarioId?: string
   usuarioNome?: string
+  isAdmin?: boolean
   onSucesso: (folhaAtualizada: PontoFolha) => void
 }
 
@@ -44,6 +45,7 @@ export function ModalFechamentoMensal({
   folha,
   usuarioId,
   usuarioNome,
+  isAdmin = false,
   onSucesso,
 }: ModalFechamentoMensalProps) {
   const saldoNormal = folha?.saldo_normal_minutos || 0
@@ -58,6 +60,9 @@ export function ModalFechamentoMensal({
   const [decisaoFeriado, setDecisaoFeriado] = useState<DecisaoSaldoRH>('pagar_integral')
   const [horasRepassarFeriadoStr, setHorasRepassarFeriadoStr] = useState<string>('')
   const [horasPagarFeriadoStr, setHorasPagarFeriadoStr] = useState<string>('')
+
+  // Justificativa obrigatória caso seja escolhido "zerar" (descartar saldo)
+  const [justificativaDescarte, setJustificativaDescarte] = useState<string>('')
 
   const [observacoes, setObservacoes] = useState<string>('')
   const [salvando, setSalvando] = useState<boolean>(false)
@@ -98,9 +103,35 @@ export function ModalFechamentoMensal({
         setHorasRepassarFeriadoStr('0')
         setHorasPagarFeriadoStr(Math.max(0, saldoFeriado / 60).toFixed(1))
         setObservacoes('')
+        setJustificativaDescarte('')
       }
     }
   }, [folha])
+
+  // Lógica de cálculo automático para repasse parcial (Normal)
+  const handleMudarRepasseNormal = (valorRepasse: string) => {
+    setHorasRepassarNormalStr(valorRepasse)
+    const saldoTotalHoras = saldoNormal / 60
+    const repasseNum = Number.parseFloat(valorRepasse.replace(',', '.'))
+    if (!Number.isNaN(repasseNum)) {
+      const diferenca = saldoTotalHoras - repasseNum
+      // Para manter a precisão de 1 casa decimal ou 2
+      const difFormatada = Number(diferenca.toFixed(2)).toString()
+      setHorasPagarNormalStr(difFormatada)
+    }
+  }
+
+  // Lógica de cálculo automático para repasse parcial (Domingo / Feriado)
+  const handleMudarRepasseFeriado = (valorRepasse: string) => {
+    setHorasRepassarFeriadoStr(valorRepasse)
+    const saldoTotalHoras = saldoFeriado / 60
+    const repasseNum = Number.parseFloat(valorRepasse.replace(',', '.'))
+    if (!Number.isNaN(repasseNum)) {
+      const diferenca = saldoTotalHoras - repasseNum
+      const difFormatada = Number(diferenca.toFixed(2)).toString()
+      setHorasPagarFeriadoStr(difFormatada)
+    }
+  }
 
   // Calcular parcelas em minutos
   const calcularMinutos = (
@@ -143,14 +174,53 @@ export function ModalFechamentoMensal({
 
   if (!folha) return null
 
+  const temDescarte = decisaoNormal === 'zerar' || decisaoFeriado === 'zerar'
+
   const handleConfirmarFechamento = async () => {
     if (!usuarioId) {
       toast.error('Usuário não autenticado para registrar o fechamento.')
       return
     }
 
+    if (temDescarte && !isAdmin) {
+      toast.error('Apenas o Administrador pode descartar saldos de folha.')
+      return
+    }
+
+    if (temDescarte && !justificativaDescarte.trim()) {
+      toast.error(
+        'Justificativa obrigatória: informe o motivo do descarte de horas para a auditoria.',
+      )
+      return
+    }
+
+    // Validação matemática na divisão parcial: repasse + pagamento = saldo total
+    if (decisaoNormal === 'repassar_parcial') {
+      const somaNormal = repNormalMin + pagNormalMin
+      if (Math.abs(somaNormal - saldoNormal) > 1) {
+        toast.error(
+          `A soma de repasse (${minutosParaHora(repNormalMin)}) + pagamento (${minutosParaHora(pagNormalMin)}) normal deve fechar exatamente com o saldo (${minutosParaHora(saldoNormal)}).`,
+        )
+        return
+      }
+    }
+
+    if (decisaoFeriado === 'repassar_parcial') {
+      const somaFer = repFerMin + pagFerMin
+      if (Math.abs(somaFer - saldoFeriado) > 1) {
+        toast.error(
+          `A soma de repasse (${minutosParaHora(repFerMin)}) + pagamento (${minutosParaHora(pagFerMin)}) de dom/fer deve fechar exatamente com o saldo (${minutosParaHora(saldoFeriado)}).`,
+        )
+        return
+      }
+    }
+
     setSalvando(true)
     try {
+      const obsFinal = temDescarte
+        ? `[DESCARTE DE SALDO]: ${justificativaDescarte.trim()}${observacoes ? ` | ${observacoes}` : ''}`
+        : observacoes
+
       const atualizada = await fecharFolhaPonto({
         folhaId: folha.id,
         usuarioId,
@@ -163,7 +233,7 @@ export function ModalFechamentoMensal({
         pagoNormalMinutos: pagNormalMin,
         repassadoFeriadoMinutos: repFerMin,
         pagoFeriadoMinutos: pagFerMin,
-        observacoes,
+        observacoes: obsFinal,
       })
 
       toast.success(
@@ -278,57 +348,80 @@ export function ModalFechamentoMensal({
                   </label>
                 </div>
 
-                <div className="flex items-center space-x-2 border rounded-md p-2 hover:bg-slate-50 cursor-pointer">
-                  <RadioGroupItem value="zerar" id="z_norm" />
-                  <label htmlFor="z_norm" className="text-xs font-medium cursor-pointer">
-                    Zerar Saldo (Acordo / Compensação)
-                  </label>
-                </div>
+                {/* Opção Zerar/Descartar Saldo restrita EXCLUSIVAMENTE ao Administrador */}
+                {isAdmin && (
+                  <div className="flex items-center space-x-2 border border-red-200 bg-red-50/40 rounded-md p-2 hover:bg-red-50 cursor-pointer">
+                    <RadioGroupItem value="zerar" id="z_norm" />
+                    <label
+                      htmlFor="z_norm"
+                      className="text-xs font-medium cursor-pointer text-red-900"
+                    >
+                      Descartar saldo (correção/acordo externo)
+                      <span className="block text-[10px] text-red-700 font-normal">
+                        Exclusivo Administrador • As horas deixarão de existir
+                      </span>
+                    </label>
+                  </div>
+                )}
               </RadioGroup>
             </div>
 
+            {/* Aviso explicativo se o Administrador escolher Descartar saldo */}
+            {decisaoNormal === 'zerar' && isAdmin && (
+              <div className="p-2.5 bg-red-50 border border-red-300 rounded text-xs text-red-900 space-y-1">
+                <strong>Atenção Administrador:</strong> As horas do saldo normal deixarão de existir
+                sem destino (não serão repassadas nem pagas). A justificativa abaixo é obrigatória e
+                será gravada de forma permanente na auditoria.
+              </div>
+            )}
+
             {/* Campos se for Parcial */}
             {decisaoNormal === 'repassar_parcial' && (
-              <div className="grid grid-cols-2 gap-3 pt-2 bg-slate-50 p-3 rounded-md border border-slate-200">
-                <div>
-                  <Label className="text-[11px] font-semibold text-slate-700">
-                    Horas a REPASSAR (mês seguinte):
-                  </Label>
-                  <div className="flex items-center gap-1 mt-1">
-                    <Input
-                      type="number"
-                      step="0.1"
-                      min="0"
-                      value={horasRepassarNormalStr}
-                      onChange={(e) => setHorasRepassarNormalStr(e.target.value)}
-                      placeholder="Ex: 10.5"
-                      className="h-8 text-xs font-mono"
-                    />
-                    <span className="text-xs text-slate-500">horas</span>
-                  </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">
-                    Equivale a {minutosParaHora(repNormalMin)}
-                  </div>
+              <div className="space-y-2 pt-2 bg-slate-50 p-3 rounded-md border border-slate-200">
+                <div className="text-[11px] text-slate-600">
+                  Ao digitar as horas a repassar, o saldo a pagar é calculado automaticamente para
+                  que repasse + pagamento feche exatamente com o saldo total. As folgas futuras são
+                  repassadas ao mês seguinte normalmente.
                 </div>
-
-                <div>
-                  <Label className="text-[11px] font-semibold text-slate-700">
-                    Horas a PAGAR (folha de pagamento):
-                  </Label>
-                  <div className="flex items-center gap-1 mt-1">
-                    <Input
-                      type="number"
-                      step="0.1"
-                      min="0"
-                      value={horasPagarNormalStr}
-                      onChange={(e) => setHorasPagarNormalStr(e.target.value)}
-                      placeholder="Ex: 5.0"
-                      className="h-8 text-xs font-mono"
-                    />
-                    <span className="text-xs text-slate-500">horas</span>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label className="text-[11px] font-semibold text-slate-700">
+                      Horas a REPASSAR (mês seguinte):
+                    </Label>
+                    <div className="flex items-center gap-1 mt-1">
+                      <Input
+                        type="number"
+                        step="0.1"
+                        value={horasRepassarNormalStr}
+                        onChange={(e) => handleMudarRepasseNormal(e.target.value)}
+                        placeholder="Ex: 5.0"
+                        className="h-8 text-xs font-mono"
+                      />
+                      <span className="text-xs text-slate-500">horas</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">
+                      Equivale a {minutosParaHora(repNormalMin)}
+                    </div>
                   </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">
-                    Equivale a {minutosParaHora(pagNormalMin)}
+
+                  <div>
+                    <Label className="text-[11px] font-semibold text-slate-700">
+                      Horas a PAGAR (contabilidade):
+                    </Label>
+                    <div className="flex items-center gap-1 mt-1">
+                      <Input
+                        type="number"
+                        step="0.1"
+                        value={horasPagarNormalStr}
+                        onChange={(e) => setHorasPagarNormalStr(e.target.value)}
+                        placeholder="Ex: 7.0"
+                        className="h-8 text-xs font-mono bg-white"
+                      />
+                      <span className="text-xs text-slate-500">horas</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">
+                      Equivale a {minutosParaHora(pagNormalMin)}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -399,57 +492,80 @@ export function ModalFechamentoMensal({
                   </label>
                 </div>
 
-                <div className="flex items-center space-x-2 border rounded-md p-2 hover:bg-slate-50 cursor-pointer">
-                  <RadioGroupItem value="zerar" id="z_fer" />
-                  <label htmlFor="z_fer" className="text-xs font-medium cursor-pointer">
-                    Zerar Saldo (Compensado em folgas)
-                  </label>
-                </div>
+                {/* Opção Zerar/Descartar Saldo restrita EXCLUSIVAMENTE ao Administrador */}
+                {isAdmin && (
+                  <div className="flex items-center space-x-2 border border-red-200 bg-red-50/40 rounded-md p-2 hover:bg-red-50 cursor-pointer">
+                    <RadioGroupItem value="zerar" id="z_fer" />
+                    <label
+                      htmlFor="z_fer"
+                      className="text-xs font-medium cursor-pointer text-red-900"
+                    >
+                      Descartar saldo (correção/acordo externo)
+                      <span className="block text-[10px] text-red-700 font-normal">
+                        Exclusivo Administrador • As horas deixarão de existir
+                      </span>
+                    </label>
+                  </div>
+                )}
               </RadioGroup>
             </div>
 
+            {/* Aviso explicativo se o Administrador escolher Descartar saldo */}
+            {decisaoFeriado === 'zerar' && isAdmin && (
+              <div className="p-2.5 bg-red-50 border border-red-300 rounded text-xs text-red-900 space-y-1">
+                <strong>Atenção Administrador:</strong> As horas do saldo de domingos/feriados
+                deixarão de existir sem destino (não serão repassadas nem pagas). A justificativa
+                abaixo é obrigatória e será gravada de forma permanente na auditoria.
+              </div>
+            )}
+
             {/* Campos se for Parcial */}
             {decisaoFeriado === 'repassar_parcial' && (
-              <div className="grid grid-cols-2 gap-3 pt-2 bg-slate-50 p-3 rounded-md border border-slate-200">
-                <div>
-                  <Label className="text-[11px] font-semibold text-slate-700">
-                    Horas a REPASSAR (mês seguinte):
-                  </Label>
-                  <div className="flex items-center gap-1 mt-1">
-                    <Input
-                      type="number"
-                      step="0.1"
-                      min="0"
-                      value={horasRepassarFeriadoStr}
-                      onChange={(e) => setHorasRepassarFeriadoStr(e.target.value)}
-                      placeholder="Ex: 4.0"
-                      className="h-8 text-xs font-mono"
-                    />
-                    <span className="text-xs text-slate-500">horas</span>
-                  </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">
-                    Equivale a {minutosParaHora(repFerMin)}
-                  </div>
+              <div className="space-y-2 pt-2 bg-slate-50 p-3 rounded-md border border-slate-200">
+                <div className="text-[11px] text-slate-600">
+                  Ao digitar as horas a repassar, o saldo a pagar é calculado automaticamente para
+                  que repasse + pagamento feche exatamente com o saldo total. As folgas futuras são
+                  repassadas ao mês seguinte normalmente.
                 </div>
-
-                <div>
-                  <Label className="text-[11px] font-semibold text-slate-700">
-                    Horas a PAGAR (contabilidade 100%):
-                  </Label>
-                  <div className="flex items-center gap-1 mt-1">
-                    <Input
-                      type="number"
-                      step="0.1"
-                      min="0"
-                      value={horasPagarFeriadoStr}
-                      onChange={(e) => setHorasPagarFeriadoStr(e.target.value)}
-                      placeholder="Ex: 8.0"
-                      className="h-8 text-xs font-mono"
-                    />
-                    <span className="text-xs text-slate-500">horas</span>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label className="text-[11px] font-semibold text-slate-700">
+                      Horas a REPASSAR (mês seguinte):
+                    </Label>
+                    <div className="flex items-center gap-1 mt-1">
+                      <Input
+                        type="number"
+                        step="0.1"
+                        value={horasRepassarFeriadoStr}
+                        onChange={(e) => handleMudarRepasseFeriado(e.target.value)}
+                        placeholder="Ex: 4.0"
+                        className="h-8 text-xs font-mono"
+                      />
+                      <span className="text-xs text-slate-500">horas</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">
+                      Equivale a {minutosParaHora(repFerMin)}
+                    </div>
                   </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">
-                    Equivale a {minutosParaHora(pagFerMin)}
+
+                  <div>
+                    <Label className="text-[11px] font-semibold text-slate-700">
+                      Horas a PAGAR (contabilidade 100%):
+                    </Label>
+                    <div className="flex items-center gap-1 mt-1">
+                      <Input
+                        type="number"
+                        step="0.1"
+                        value={horasPagarFeriadoStr}
+                        onChange={(e) => setHorasPagarFeriadoStr(e.target.value)}
+                        placeholder="Ex: 8.0"
+                        className="h-8 text-xs font-mono bg-white"
+                      />
+                      <span className="text-xs text-slate-500">horas</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">
+                      Equivale a {minutosParaHora(pagFerMin)}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -466,10 +582,31 @@ export function ModalFechamentoMensal({
             </div>
           </div>
 
+          {/* Campo obrigatório de justificativa de descarte se Admin escolheu zerar */}
+          {temDescarte && isAdmin && (
+            <div className="p-3 bg-red-50 border border-red-300 rounded-md space-y-1.5">
+              <Label className="text-xs font-bold text-red-900 flex items-center gap-1.5">
+                <AlertCircle className="w-4 h-4 text-red-600" />
+                <span>Justificativa Obrigatória para Descarte de Saldo (Auditoria Imutável) *</span>
+              </Label>
+              <Textarea
+                rows={2}
+                value={justificativaDescarte}
+                onChange={(e) => setJustificativaDescarte(e.target.value)}
+                placeholder="Informe detalhadamente por que este saldo está sendo descartado (ex.: correção de batidas incorretas, acordo coletivo externo, etc.)..."
+                className="text-xs border-red-300 bg-white"
+                required
+              />
+              <p className="text-[10px] text-red-700">
+                Esta justificativa será vinculada ao registro imutável na collection de auditoria.
+              </p>
+            </div>
+          )}
+
           {/* 3. OBSERVAÇÕES & AUDITORIA */}
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold text-slate-700">
-              Observações do Fechamento / Justificativa para Auditoria:
+              Observações do Fechamento:
             </Label>
             <Textarea
               rows={2}

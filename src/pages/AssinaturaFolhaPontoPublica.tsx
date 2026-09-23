@@ -64,8 +64,8 @@ export function AssinaturaFolhaPontoPublica() {
 
   const termoLegal =
     papel === 'funcionario'
-      ? 'Atesto que as informações registradas nesta folha de ponto, foram preenchidas por mim, sendo de minha inteira responsabilidade.'
-      : 'Atesto que as informações registradas nesta folha de ponto, assim como o cálculo das horas foram conferidas por mim.'
+      ? 'Atesto que as informações registradas nesta folha de ponto, foram preenchidas por mim, sendo de minha inteira responsabilidade. Declaro estar ciente da destinação dos saldos descrita acima.'
+      : 'Atesto que as informações registradas nesta folha de ponto, assim como o cálculo das horas foram conferidas por mim. Declaro estar ciente da destinação dos saldos descrita acima.'
 
   const jaAssinou =
     papel === 'funcionario'
@@ -344,6 +344,116 @@ export function AssinaturaFolhaPontoPublica() {
             </strong>
           </div>
         </div>
+
+        {/* Bloco de Destinação dos Saldos — Fechamento: ANTES das mensagens de atesto */}
+        {(folha.status === 'Fechada' ||
+          folha.status === 'Aguardando assinaturas' ||
+          Boolean(folha.dados_fechamento) ||
+          Boolean(folha.fechado_em)) && (
+          <div className="bg-white p-4 rounded-lg border border-slate-200 text-xs space-y-2">
+            <div className="font-bold uppercase tracking-wide text-slate-900 border-b border-slate-200 pb-1.5 flex items-center justify-between flex-wrap gap-2">
+              <span>Destinação dos Saldos — Fechamento</span>
+              <span className="text-[11px] font-normal text-slate-600">
+                Data do Fechamento:{' '}
+                <strong>
+                  {folha.dados_fechamento?.fechado_em || folha.fechado_em
+                    ? new Date(
+                        folha.dados_fechamento?.fechado_em || folha.fechado_em || '',
+                      ).toLocaleString('pt-BR')
+                    : '---'}
+                </strong>{' '}
+                • Decidido por:{' '}
+                <strong>
+                  {folha.dados_fechamento?.fechado_por_nome ||
+                    folha.expand?.fechado_por_id?.name ||
+                    folha.expand?.conferido_por_id?.name ||
+                    'RH / Administrador'}
+                </strong>
+              </span>
+            </div>
+
+            <div className="space-y-1.5 pt-0.5 leading-relaxed">
+              <div>
+                <span className="font-bold text-slate-900">Saldo Normal: </span>
+                <span>
+                  Final de{' '}
+                  <strong className="font-mono">
+                    {minutosParaHora(
+                      folha.dados_fechamento?.saldo_final_normal_minutos !== undefined
+                        ? folha.dados_fechamento.saldo_final_normal_minutos
+                        : folha.saldo_normal_minutos || 0,
+                      true,
+                    )}
+                  </strong>{' '}
+                  — Destino:{' '}
+                  {(() => {
+                    const rep =
+                      folha.saldo_repassado_normal_minutos ??
+                      folha.dados_fechamento?.repassado_normal_minutos ??
+                      0
+                    const pag =
+                      folha.saldo_pago_normal_minutos ??
+                      folha.dados_fechamento?.pago_normal_minutos ??
+                      0
+                    const dec = folha.dados_fechamento?.decisao_normal
+
+                    const partes: string[] = []
+                    if (rep > 0) partes.push(`repassado ${minutosParaHora(rep)}`)
+                    if (pag > 0) partes.push(`pago ${minutosParaHora(pag)}`)
+                    if (dec === 'zerar' || (rep === 0 && pag === 0)) {
+                      partes.push('descartado (saldo zerado)')
+                    }
+                    return partes.join(' / ') || 'sem destinação registrada'
+                  })()}
+                </span>
+              </div>
+
+              <div>
+                <span className="font-bold text-slate-900">Saldo Domingos e Feriados: </span>
+                <span>
+                  Final de{' '}
+                  <strong className="font-mono">
+                    {minutosParaHora(
+                      folha.dados_fechamento?.saldo_final_feriado_minutos !== undefined
+                        ? folha.dados_fechamento.saldo_final_feriado_minutos
+                        : folha.saldo_feriado_minutos || 0,
+                      true,
+                    )}
+                  </strong>{' '}
+                  — Destino:{' '}
+                  {(() => {
+                    const rep =
+                      folha.saldo_repassado_feriado_minutos ??
+                      folha.dados_fechamento?.repassado_feriado_minutos ??
+                      0
+                    const pag =
+                      folha.saldo_pago_feriado_minutos ??
+                      folha.dados_fechamento?.pago_feriado_minutos ??
+                      0
+                    const dec = folha.dados_fechamento?.decisao_feriado
+
+                    const partes: string[] = []
+                    if (rep > 0) partes.push(`repassado ${minutosParaHora(rep)}`)
+                    if (pag > 0) partes.push(`pago ${minutosParaHora(pag)}`)
+                    if (dec === 'zerar' || (rep === 0 && pag === 0)) {
+                      partes.push('descartado (saldo zerado)')
+                    }
+                    return partes.join(' / ') || 'sem destinação registrada'
+                  })()}
+                </span>
+              </div>
+
+              {(folha.dados_fechamento?.observacoes || folha.observacoes) && (
+                <div className="pt-1 text-[11px] text-slate-700 leading-normal border-t border-slate-200">
+                  <span className="font-semibold text-slate-900">
+                    Justificativa / Observações:{' '}
+                  </span>
+                  <span>{folha.dados_fechamento?.observacoes || folha.observacoes}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Situação Atual das Assinaturas */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

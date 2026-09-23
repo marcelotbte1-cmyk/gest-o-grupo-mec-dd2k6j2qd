@@ -779,11 +779,11 @@ export function FolhaPontoGrade() {
                     </>
                   )}
                   <th className="py-2 px-1 text-center w-[92px]">Saída</th>
-                  <th className="py-2 px-1 text-right w-[64px]">Trab.</th>
-                  <th className="py-2 px-1 text-right w-[60px]">Prev.</th>
-                  <th className="py-2 px-1 text-right w-[68px]">Saldo</th>
-                  <th className="py-2 px-1 text-center w-[64px]">Banco</th>
-                  <th className="py-2 px-2 w-auto">Alertas e Ocorrências</th>
+                  <th className="py-2 px-1 text-right w-[64px] text-xs">Trab.</th>
+                  <th className="py-2 px-1 text-right w-[60px] text-xs">Prev.</th>
+                  <th className="py-2 px-1 text-right w-[68px] text-xs">Saldo</th>
+                  <th className="py-2 px-1 text-center w-[64px] text-xs">Banco</th>
+                  <th className="py-2 px-2 w-auto text-xs">Alertas e Ocorrências</th>
                 </tr>
               </thead>
 
@@ -856,7 +856,6 @@ export function FolhaPontoGrade() {
                           )}
                         </div>
                       </td>
-
                       {/* Checkbox Folga */}
                       <td className="py-1.5 px-1 text-center">
                         <Checkbox
@@ -875,7 +874,6 @@ export function FolhaPontoGrade() {
                           className="h-3.5 w-3.5 data-[state=checked]:bg-slate-700 mx-auto"
                         />
                       </td>
-
                       {/* Entrada */}
                       <td className="py-1.5 px-1 text-center">
                         <Input
@@ -888,7 +886,6 @@ export function FolhaPontoGrade() {
                           }`}
                         />
                       </td>
-
                       {/* Intervalo 1 Saída */}
                       <td className="py-1.5 px-1 text-center">
                         <Input
@@ -901,7 +898,6 @@ export function FolhaPontoGrade() {
                           className="h-7 w-[84px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center"
                         />
                       </td>
-
                       {/* Intervalo 1 Retorno */}
                       <td className="py-1.5 px-1 text-center">
                         <Input
@@ -914,7 +910,6 @@ export function FolhaPontoGrade() {
                           className="h-7 w-[84px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center"
                         />
                       </td>
-
                       {/* Intervalo 2 (opcional para 8h dividido) */}
                       {folha.tipo_jornada === '8h' && (
                         <>
@@ -944,7 +939,6 @@ export function FolhaPontoGrade() {
                           </td>
                         </>
                       )}
-
                       {/* Saída */}
                       <td className="py-1.5 px-1 text-center">
                         <Input
@@ -957,20 +951,17 @@ export function FolhaPontoGrade() {
                           }`}
                         />
                       </td>
-
                       {/* Horas Trabalhadas */}
-                      <td className="py-1.5 px-1 text-right font-mono font-medium text-slate-800 text-[11px]">
+                      <td className="py-1.5 px-1 text-right font-mono font-medium text-slate-800 text-xs">
                         {item.eh_folga ? '-' : minutosParaHora(item.horas_trabalhadas_minutos)}
                       </td>
-
                       {/* Previsto */}
-                      <td className="py-1.5 px-1 text-right font-mono text-slate-500 text-[11px]">
+                      <td className="py-1.5 px-1 text-right font-mono text-slate-500 text-xs">
                         {item.eh_folga ? '-' : minutosParaHora(item.jornada_prevista_minutos)}
                       </td>
-
                       {/* Saldo Dia */}
                       <td
-                        className={`py-1.5 px-1 text-right font-mono font-bold text-[11px] ${
+                        className={`py-1.5 px-1 text-right font-mono font-bold text-xs ${
                           item.eh_folga
                             ? 'text-slate-400'
                             : saldoDia > 0
@@ -982,9 +973,8 @@ export function FolhaPontoGrade() {
                       >
                         {item.eh_folga ? '-' : minutosParaHora(saldoDia, true)}
                       </td>
-
                       {/* Banco Tipo - Texto Linear Simples */}
-                      <td className="py-1.5 px-1 text-center text-[11px]">
+                      <td className="py-1.5 px-1 text-center text-xs">
                         <span
                           className={
                             item.banco_tipo === 'feriado'
@@ -995,18 +985,17 @@ export function FolhaPontoGrade() {
                           {item.banco_tipo === 'feriado' ? 'Dom/Fer' : 'Normal'}
                         </span>
                       </td>
-
                       {/* Validações e Alertas (absorve o restante) */}
                       <td className="py-1.5 px-2">
-                        <div className="space-y-0.5">
+                        <div className="space-y-0.5 text-xs">
                           {alertas.length === 0 && !item.eh_folga && (
-                            <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                            <div className="flex items-center gap-1.5 text-xs text-slate-400">
                               <span>OK</span>
                               {podeEditar && (
                                 <button
                                   type="button"
                                   onClick={() => handlePreencherPadrao(index)}
-                                  className="text-[11px] text-amber-700 hover:underline font-mono"
+                                  className="text-xs text-amber-700 hover:underline font-mono"
                                   title="Preencher horário padrão do turno"
                                 >
                                   [Padrão]
@@ -1016,22 +1005,22 @@ export function FolhaPontoGrade() {
                           )}
 
                           {item.eh_folga && (
-                            <span className="text-[11px] text-slate-400 italic">Folga / DSR</span>
+                            <span className="text-xs text-slate-400 italic">Folga / DSR</span>
                           )}
 
                           {alertas.map((a, aIdx) => (
                             <div
                               key={aIdx}
-                              className={`text-[11px] flex items-start gap-1 leading-tight ${
+                              className={`text-xs flex items-start gap-1 leading-tight ${
                                 a.severidade === 'bloqueio'
                                   ? 'text-red-800 font-bold bg-red-100 px-1 py-0.5 rounded'
                                   : 'text-rose-700 font-medium'
                               }`}
                             >
                               {a.severidade === 'bloqueio' ? (
-                                <Ban className="w-3 h-3 text-red-600 shrink-0 mt-0.5" />
+                                <Ban className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" />
                               ) : (
-                                <AlertTriangle className="w-3 h-3 text-rose-600 shrink-0 mt-0.5" />
+                                <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
                               )}
                               <span className="break-words" title={a.mensagem}>
                                 {a.mensagem}
@@ -1039,7 +1028,7 @@ export function FolhaPontoGrade() {
                             </div>
                           ))}
                         </div>
-                      </td>
+                      </td>{' '}
                     </tr>
                   )
                 })}
@@ -1048,6 +1037,117 @@ export function FolhaPontoGrade() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Bloco de Destinação dos Saldos — Fechamento (Item 1): visível após fechamento em texto linear sem balões/badges */}
+      {(folha.status === 'Fechada' ||
+        folha.status === 'Aguardando assinaturas' ||
+        Boolean(folha.dados_fechamento) ||
+        Boolean(folha.fechado_em)) && (
+        <div className="bg-slate-50 border border-slate-300 rounded-lg p-4 space-y-2 text-xs text-slate-800">
+          <div className="font-bold uppercase tracking-wide text-slate-900 border-b border-slate-200 pb-1.5 flex items-center justify-between flex-wrap gap-2">
+            <span>Destinação dos Saldos — Fechamento</span>
+            <span className="text-[11px] font-normal text-slate-600">
+              Fechado em:{' '}
+              <strong>
+                {folha.dados_fechamento?.fechado_em || folha.fechado_em
+                  ? new Date(
+                      folha.dados_fechamento?.fechado_em || folha.fechado_em || '',
+                    ).toLocaleString('pt-BR')
+                  : 'Data não registrada'}
+              </strong>{' '}
+              • Decisão registrada por:{' '}
+              <strong>
+                {folha.dados_fechamento?.fechado_por_nome ||
+                  folha.expand?.fechado_por_id?.name ||
+                  folha.expand?.conferido_por_id?.name ||
+                  'RH / Administrador'}
+              </strong>
+            </span>
+          </div>
+
+          <div className="space-y-1.5 pt-0.5">
+            {/* Linha do Saldo Normal */}
+            <div className="leading-relaxed">
+              <span className="font-bold text-slate-900">Saldo Normal: </span>
+              <span>
+                Final de{' '}
+                <strong className="font-mono">
+                  {minutosParaHora(
+                    folha.dados_fechamento?.saldo_final_normal_minutos !== undefined
+                      ? folha.dados_fechamento.saldo_final_normal_minutos
+                      : folha.saldo_normal_minutos || 0,
+                    true,
+                  )}
+                </strong>{' '}
+                — Destino:{' '}
+                {(() => {
+                  const rep =
+                    folha.saldo_repassado_normal_minutos ??
+                    folha.dados_fechamento?.repassado_normal_minutos ??
+                    0
+                  const pag =
+                    folha.saldo_pago_normal_minutos ??
+                    folha.dados_fechamento?.pago_normal_minutos ??
+                    0
+                  const dec = folha.dados_fechamento?.decisao_normal
+
+                  const partes: string[] = []
+                  if (rep > 0) partes.push(`repassado ${minutosParaHora(rep)}`)
+                  if (pag > 0) partes.push(`pago ${minutosParaHora(pag)}`)
+                  if (dec === 'zerar' || (rep === 0 && pag === 0)) {
+                    partes.push('descartado (saldo zerado)')
+                  }
+                  return partes.join(' / ') || 'sem destinação registrada'
+                })()}
+              </span>
+            </div>
+
+            {/* Linha do Saldo Feriado / Domingo */}
+            <div className="leading-relaxed">
+              <span className="font-bold text-indigo-950">Saldo Domingos e Feriados: </span>
+              <span>
+                Final de{' '}
+                <strong className="font-mono">
+                  {minutosParaHora(
+                    folha.dados_fechamento?.saldo_final_feriado_minutos !== undefined
+                      ? folha.dados_fechamento.saldo_final_feriado_minutos
+                      : folha.saldo_feriado_minutos || 0,
+                    true,
+                  )}
+                </strong>{' '}
+                — Destino:{' '}
+                {(() => {
+                  const rep =
+                    folha.saldo_repassado_feriado_minutos ??
+                    folha.dados_fechamento?.repassado_feriado_minutos ??
+                    0
+                  const pag =
+                    folha.saldo_pago_feriado_minutos ??
+                    folha.dados_fechamento?.pago_feriado_minutos ??
+                    0
+                  const dec = folha.dados_fechamento?.decisao_feriado
+
+                  const partes: string[] = []
+                  if (rep > 0) partes.push(`repassado ${minutosParaHora(rep)}`)
+                  if (pag > 0) partes.push(`pago ${minutosParaHora(pag)}`)
+                  if (dec === 'zerar' || (rep === 0 && pag === 0)) {
+                    partes.push('descartado (saldo zerado)')
+                  }
+                  return partes.join(' / ') || 'sem destinação registrada'
+                })()}
+              </span>
+            </div>
+
+            {/* Justificativa / Observações se houver descarte ou observações registradas */}
+            {(folha.dados_fechamento?.observacoes || folha.observacoes) && (
+              <div className="pt-1 text-[11px] text-slate-700 leading-normal border-t border-slate-200">
+                <span className="font-semibold text-slate-900">Justificativa / Observações: </span>
+                <span>{folha.dados_fechamento?.observacoes || folha.observacoes}</span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Bloco de Assinaturas e Atestados Legais (Exigência D) */}
       <div className="bg-white border border-slate-200 rounded-lg p-5 shadow-sm space-y-6 print:border-slate-800 print:shadow-none print:break-inside-avoid">
@@ -1080,7 +1180,8 @@ export function FolhaPontoGrade() {
               </div>
               <p className="text-xs text-slate-700 leading-relaxed italic bg-white p-3 rounded border border-slate-200">
                 "Atesto que as informações registradas nesta folha de ponto, foram preenchidas por
-                mim, sendo de minha inteira responsabilidade."
+                mim, sendo de minha inteira responsabilidade. Declaro estar ciente da destinação dos
+                saldos descrita acima."
               </p>
             </div>
 
@@ -1172,7 +1273,8 @@ export function FolhaPontoGrade() {
               </div>
               <p className="text-xs text-slate-700 leading-relaxed italic bg-white p-3 rounded border border-slate-200">
                 "Atesto que as informações registradas nesta folha de ponto, assim como o cálculo
-                das horas foram conferidas por mim."
+                das horas foram conferidas por mim. Declaro estar ciente da destinação dos saldos
+                descrita acima."
               </p>
             </div>
 
@@ -1310,6 +1412,7 @@ export function FolhaPontoGrade() {
         folha={folha}
         usuarioId={user?.id}
         usuarioNome={user?.name || user?.email}
+        isAdmin={isAdmin}
         onSucesso={(folhaAtualizada) => {
           setFolha(folhaAtualizada)
         }}

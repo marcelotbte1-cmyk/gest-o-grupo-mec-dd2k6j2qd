@@ -24,6 +24,8 @@ import {
   ExternalLink,
   Trash2,
   Edit,
+  FileText,
+  Printer,
 } from 'lucide-react'
 import { ModalFechamentoMensal } from '@/components/ModalFechamentoMensal'
 import { formatarDataDDMMAA } from '@/lib/formatters'
@@ -99,6 +101,9 @@ export function FolhasPontoLista() {
   // Envio em Lote para Assinatura (Item 3b)
   const [enviandoLote, setEnviandoLote] = useState<boolean>(false)
   const [modalLinksAberto, setModalLinksAberto] = useState<boolean>(false)
+
+  // Modal Relatório Resumo do Ciclo (Item 3)
+  const [modalRelatorioCicloAberto, setModalRelatorioCicloAberto] = useState<boolean>(false)
 
   // Geração de ZIP (Item 3d)
   const [gerandoZip, setGerandoZip] = useState<boolean>(false)
@@ -287,6 +292,156 @@ export function FolhasPontoLista() {
     return folhasFiltradasPorBusca.filter((f) => f.status === 'Fechada')
   }, [folhasFiltradasPorBusca])
 
+  // Função para exportar CSV do Relatório Resumo do Ciclo (Item 3)
+  const exportarCsvResumoCiclo = () => {
+    const cabecalho = [
+      'Colaborador',
+      'Loja',
+      'Competencia',
+      'Saldo Normal Final',
+      'Repassado Normal',
+      'Pago Normal',
+      'Descartado Normal',
+      'Saldo Dom/Fer Final',
+      'Repassado Dom/Fer',
+      'Pago Dom/Fer',
+      'Descartado Dom/Fer',
+      'Assinatura Funcionario',
+      'Assinatura Gerente',
+      'Fechado Por',
+      'Fechado Em',
+    ]
+
+    const linhas = folhasEncerradas.map((f) => {
+      const colab = f.expand?.colaborador_id?.nome_completo || 'Colaborador'
+      const loja = f.expand?.loja_atuante_id
+        ? `${f.expand.loja_atuante_id.codigo} - ${f.expand.loja_atuante_id.nome}`
+        : ''
+      const comp = `${f.competencia_mes}/${f.competencia_ano}`
+
+      const saldoNormalFinal =
+        f.dados_fechamento?.saldo_final_normal_minutos !== undefined
+          ? f.dados_fechamento.saldo_final_normal_minutos
+          : f.saldo_normal_minutos || 0
+      const repNormal =
+        f.saldo_repassado_normal_minutos ?? f.dados_fechamento?.repassado_normal_minutos ?? 0
+      const pagNormal = f.saldo_pago_normal_minutos ?? f.dados_fechamento?.pago_normal_minutos ?? 0
+      const descNormal =
+        f.dados_fechamento?.decisao_normal === 'zerar'
+          ? Math.max(0, saldoNormalFinal - (repNormal + pagNormal))
+          : 0
+
+      const saldoFerFinal =
+        f.dados_fechamento?.saldo_final_feriado_minutos !== undefined
+          ? f.dados_fechamento.saldo_final_feriado_minutos
+          : f.saldo_feriado_minutos || 0
+      const repFer =
+        f.saldo_repassado_feriado_minutos ?? f.dados_fechamento?.repassado_feriado_minutos ?? 0
+      const pagFer = f.saldo_pago_feriado_minutos ?? f.dados_fechamento?.pago_feriado_minutos ?? 0
+      const descFer =
+        f.dados_fechamento?.decisao_feriado === 'zerar'
+          ? Math.max(0, saldoFerFinal - (repFer + pagFer))
+          : 0
+
+      const assFunc = f.assinatura_funcionario_cpf
+        ? `Assinado (${f.assinatura_funcionario_cpf})`
+        : 'Pendente'
+      const assGer = f.assinatura_gerente_cpf
+        ? `Assinado (${f.assinatura_gerente_cpf})`
+        : 'Pendente'
+      const fechadoPor =
+        f.dados_fechamento?.fechado_por_nome || f.expand?.fechado_por_id?.name || 'RH'
+      const fechadoEm =
+        f.dados_fechamento?.fechado_em || f.fechado_em
+          ? new Date(f.dados_fechamento?.fechado_em || f.fechado_em || '').toLocaleString('pt-BR')
+          : ''
+
+      return [
+        `"${colab.replace(/"/g, '""')}"`,
+        `"${loja.replace(/"/g, '""')}"`,
+        `"${comp}"`,
+        `"${minutosParaHora(saldoNormalFinal, true)}"`,
+        `"${minutosParaHora(repNormal)}"`,
+        `"${minutosParaHora(pagNormal)}"`,
+        `"${minutosParaHora(descNormal)}"`,
+        `"${minutosParaHora(saldoFerFinal, true)}"`,
+        `"${minutosParaHora(repFer)}"`,
+        `"${minutosParaHora(pagFer)}"`,
+        `"${minutosParaHora(descFer)}"`,
+        `"${assFunc}"`,
+        `"${assGer}"`,
+        `"${fechadoPor.replace(/"/g, '""')}"`,
+        `"${fechadoEm}"`,
+      ].join(';')
+    })
+
+    const csvContent = '\uFEFF' + [cabecalho.join(';'), ...linhas].join('\r\n')
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `relatorio_resumo_ciclo_${competenciaMes}_${competenciaAno}.csv`
+    link.click()
+    URL.revokeObjectURL(url)
+    toast.success('Relatório CSV exportado com sucesso!')
+  }
+
+  // Totais consolidados para o Relatório Resumo do Ciclo (Item 3)
+  const totaisRelatorioCiclo = useMemo(() => {
+    let totSaldoNormal = 0
+    let totRepNormal = 0
+    let totPagNormal = 0
+    let totDescNormal = 0
+
+    let totSaldoFer = 0
+    let totRepFer = 0
+    let totPagFer = 0
+    let totDescFer = 0
+
+    for (const f of folhasEncerradas) {
+      const sNorm =
+        f.dados_fechamento?.saldo_final_normal_minutos !== undefined
+          ? f.dados_fechamento.saldo_final_normal_minutos
+          : f.saldo_normal_minutos || 0
+      const rNorm =
+        f.saldo_repassado_normal_minutos ?? f.dados_fechamento?.repassado_normal_minutos ?? 0
+      const pNorm = f.saldo_pago_normal_minutos ?? f.dados_fechamento?.pago_normal_minutos ?? 0
+      const dNorm =
+        f.dados_fechamento?.decisao_normal === 'zerar' ? Math.max(0, sNorm - (rNorm + pNorm)) : 0
+
+      const sFer =
+        f.dados_fechamento?.saldo_final_feriado_minutos !== undefined
+          ? f.dados_fechamento.saldo_final_feriado_minutos
+          : f.saldo_feriado_minutos || 0
+      const rFer =
+        f.saldo_repassado_feriado_minutos ?? f.dados_fechamento?.repassado_feriado_minutos ?? 0
+      const pFer = f.saldo_pago_feriado_minutos ?? f.dados_fechamento?.pago_feriado_minutos ?? 0
+      const dFer =
+        f.dados_fechamento?.decisao_feriado === 'zerar' ? Math.max(0, sFer - (rFer + pFer)) : 0
+
+      totSaldoNormal += sNorm
+      totRepNormal += rNorm
+      totPagNormal += pNorm
+      totDescNormal += dNorm
+
+      totSaldoFer += sFer
+      totRepFer += rFer
+      totPagFer += pFer
+      totDescFer += dFer
+    }
+
+    return {
+      totSaldoNormal,
+      totRepNormal,
+      totPagNormal,
+      totDescNormal,
+      totSaldoFer,
+      totRepFer,
+      totPagFer,
+      totDescFer,
+    }
+  }, [folhasEncerradas])
+
   // Painel de Pendências (Item 3c): quem já assinou e quem falta (funcionário × gerente)
   const pendenciasAssinatura = useMemo(() => {
     let assinadasTotalmente = 0
@@ -427,6 +582,18 @@ export function FolhasPontoLista() {
               <span>{enviandoLote ? 'Gerando links...' : 'Enviar para Assinatura (Lote)'}</span>
             </Button>
           )}
+
+          {/* Botão Relatório Resumo do Ciclo (Item 3): Visão consolidada por folha com destino de saldos e assinaturas */}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setModalRelatorioCicloAberto(true)}
+            className="text-xs border-indigo-200 text-indigo-700 hover:bg-indigo-50 flex items-center gap-1.5"
+            title="Relatório consolidado do ciclo com destino de saldos, assinaturas e totais (imprimível e CSV)"
+          >
+            <FileText className="w-3.5 h-3.5 text-indigo-600" />
+            <span>Relatório Resumo do Ciclo</span>
+          </Button>
 
           {/* Botão Ver Links WhatsApp / Despacho Manual */}
           {podeFechar && (
@@ -1159,6 +1326,7 @@ export function FolhasPontoLista() {
         folha={folhaFechando}
         usuarioId={user?.id}
         usuarioNome={user?.name || user?.email}
+        isAdmin={isAdmin}
         onSucesso={() => {
           carregarFolhas()
         }}
@@ -1333,6 +1501,226 @@ export function FolhasPontoLista() {
               variant="outline"
               size="sm"
               onClick={() => setModalLinksAberto(false)}
+              className="text-xs"
+            >
+              Fechar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Relatório Resumo do Ciclo (Item 3) */}
+      <Dialog open={modalRelatorioCicloAberto} onOpenChange={setModalRelatorioCicloAberto}>
+        <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader className="print:hidden">
+            <div className="flex items-center justify-between">
+              <DialogTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <FileText className="w-4 h-4 text-indigo-700" />
+                <span>Relatório Resumo do Ciclo — Folhas Encerradas</span>
+              </DialogTitle>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={exportarCsvResumoCiclo}
+                  className="text-xs flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Exportar CSV</span>
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => window.print()}
+                  className="text-xs flex items-center gap-1.5"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Imprimir Relatório</span>
+                </Button>
+              </div>
+            </div>
+            <DialogDescription className="text-xs text-slate-500">
+              Visão consolidada por folha com saldos finais, repasses, pagamentos, descartes e
+              assinaturas para {formatarTituloFolha(competenciaAno, competenciaMes)}.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2 text-xs">
+            {/* Cabeçalho do Relatório */}
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded text-slate-800 space-y-1">
+              <div className="flex justify-between items-center">
+                <span className="font-bold uppercase tracking-wider text-[11px] text-indigo-900">
+                  Grupo MeC • Resumo Consolidado do Fechamento
+                </span>
+                <span className="text-[11px] text-slate-500 font-mono">
+                  {formatarTituloFolha(competenciaAno, competenciaMes)}
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-600">
+                Loja:{' '}
+                <strong>
+                  {lojaSelecionadaId && lojaSelecionadaId !== 'todas'
+                    ? lojas.find((l) => l.id === lojaSelecionadaId)?.nome || 'Loja'
+                    : 'Todas as Lojas'}
+                </strong>{' '}
+                • Total de Folhas Encerradas: <strong>{folhasEncerradas.length}</strong>
+              </div>
+            </div>
+
+            {/* Tabela do Relatório Resumo */}
+            {folhasEncerradas.length === 0 ? (
+              <div className="p-8 text-center text-slate-500 bg-slate-50 rounded border border-slate-200">
+                Nenhuma folha encerrada encontrada para esta competência e loja.
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-slate-200 rounded">
+                <table className="w-full text-[11px] text-left border-collapse">
+                  <thead className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
+                    <tr>
+                      <th className="p-2">Colaborador</th>
+                      <th className="p-2 text-right">Saldo Norm.</th>
+                      <th className="p-2 text-right">Repasse Norm.</th>
+                      <th className="p-2 text-right">Pago Norm.</th>
+                      <th className="p-2 text-right">Desc. Norm.</th>
+                      <th className="p-2 text-right">Saldo D/F</th>
+                      <th className="p-2 text-right">Repasse D/F</th>
+                      <th className="p-2 text-right">Pago D/F</th>
+                      <th className="p-2 text-right">Desc. D/F</th>
+                      <th className="p-2 text-center">Assinaturas</th>
+                      <th className="p-2">Fechamento</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-mono">
+                    {folhasEncerradas.map((f) => {
+                      const colabNome = f.expand?.colaborador_id?.nome_completo || 'Colaborador'
+                      const sNorm =
+                        f.dados_fechamento?.saldo_final_normal_minutos !== undefined
+                          ? f.dados_fechamento.saldo_final_normal_minutos
+                          : f.saldo_normal_minutos || 0
+                      const rNorm =
+                        f.saldo_repassado_normal_minutos ??
+                        f.dados_fechamento?.repassado_normal_minutos ??
+                        0
+                      const pNorm =
+                        f.saldo_pago_normal_minutos ?? f.dados_fechamento?.pago_normal_minutos ?? 0
+                      const dNorm =
+                        f.dados_fechamento?.decisao_normal === 'zerar'
+                          ? Math.max(0, sNorm - (rNorm + pNorm))
+                          : 0
+
+                      const sFer =
+                        f.dados_fechamento?.saldo_final_feriado_minutos !== undefined
+                          ? f.dados_fechamento.saldo_final_feriado_minutos
+                          : f.saldo_feriado_minutos || 0
+                      const rFer =
+                        f.saldo_repassado_feriado_minutos ??
+                        f.dados_fechamento?.repassado_feriado_minutos ??
+                        0
+                      const pFer =
+                        f.saldo_pago_feriado_minutos ??
+                        f.dados_fechamento?.pago_feriado_minutos ??
+                        0
+                      const dFer =
+                        f.dados_fechamento?.decisao_feriado === 'zerar'
+                          ? Math.max(0, sFer - (rFer + pFer))
+                          : 0
+
+                      const assFunc = Boolean(f.assinatura_funcionario_cpf)
+                      const assGer = Boolean(f.assinatura_gerente_cpf)
+
+                      const fechador =
+                        f.dados_fechamento?.fechado_por_nome ||
+                        f.expand?.fechado_por_id?.name ||
+                        'RH'
+                      const fechadoEm =
+                        f.dados_fechamento?.fechado_em || f.fechado_em
+                          ? new Date(
+                              f.dados_fechamento?.fechado_em || f.fechado_em || '',
+                            ).toLocaleDateString('pt-BR')
+                          : '-'
+
+                      return (
+                        <tr key={f.id} className="hover:bg-slate-50">
+                          <td className="p-2 font-sans font-medium text-slate-900">{colabNome}</td>
+                          <td className="p-2 text-right">{minutosParaHora(sNorm, true)}</td>
+                          <td className="p-2 text-right text-emerald-700">
+                            {minutosParaHora(rNorm)}
+                          </td>
+                          <td className="p-2 text-right text-indigo-700">
+                            {minutosParaHora(pNorm)}
+                          </td>
+                          <td className="p-2 text-right text-red-600">{minutosParaHora(dNorm)}</td>
+                          <td className="p-2 text-right">{minutosParaHora(sFer, true)}</td>
+                          <td className="p-2 text-right text-emerald-700">
+                            {minutosParaHora(rFer)}
+                          </td>
+                          <td className="p-2 text-right text-indigo-700">
+                            {minutosParaHora(pFer)}
+                          </td>
+                          <td className="p-2 text-right text-red-600">{minutosParaHora(dFer)}</td>
+                          <td className="p-2 text-center font-sans text-[10px]">
+                            <span className={assFunc ? 'text-emerald-700' : 'text-amber-700'}>
+                              F: {assFunc ? 'OK' : 'Pend'}
+                            </span>
+                            {' • '}
+                            <span className={assGer ? 'text-emerald-700' : 'text-amber-700'}>
+                              G: {assGer ? 'OK' : 'Pend'}
+                            </span>
+                          </td>
+                          <td className="p-2 font-sans text-[10px] text-slate-600">
+                            {fechador} ({fechadoEm})
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                  {/* Linha de Totais do Relatório */}
+                  <tfoot className="bg-slate-100 font-bold border-t-2 border-slate-300 text-slate-900 font-mono">
+                    <tr>
+                      <td className="p-2 font-sans">TOTAIS CONSOLIDADOS:</td>
+                      <td className="p-2 text-right">
+                        {minutosParaHora(totaisRelatorioCiclo.totSaldoNormal, true)}
+                      </td>
+                      <td className="p-2 text-right text-emerald-800">
+                        {minutosParaHora(totaisRelatorioCiclo.totRepNormal)}
+                      </td>
+                      <td className="p-2 text-right text-indigo-800">
+                        {minutosParaHora(totaisRelatorioCiclo.totPagNormal)}
+                      </td>
+                      <td className="p-2 text-right text-red-700">
+                        {minutosParaHora(totaisRelatorioCiclo.totDescNormal)}
+                      </td>
+                      <td className="p-2 text-right">
+                        {minutosParaHora(totaisRelatorioCiclo.totSaldoFer, true)}
+                      </td>
+                      <td className="p-2 text-right text-emerald-800">
+                        {minutosParaHora(totaisRelatorioCiclo.totRepFer)}
+                      </td>
+                      <td className="p-2 text-right text-indigo-800">
+                        {minutosParaHora(totaisRelatorioCiclo.totPagFer)}
+                      </td>
+                      <td className="p-2 text-right text-red-700">
+                        {minutosParaHora(totaisRelatorioCiclo.totDescFer)}
+                      </td>
+                      <td
+                        colSpan={2}
+                        className="p-2 font-sans text-center text-[10px] text-slate-600"
+                      >
+                        {folhasEncerradas.length} colaboradores
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="print:hidden">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setModalRelatorioCicloAberto(false)}
               className="text-xs"
             >
               Fechar

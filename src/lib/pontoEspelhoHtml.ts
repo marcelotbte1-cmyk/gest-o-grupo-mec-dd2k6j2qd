@@ -217,12 +217,87 @@ export function gerarHtmlEspelhoPontoAssinado(
     Total Trabalhado: <strong>${minutosParaHora(folha.total_horas_trabalhadas_minutos || 0)}</strong> |
     Saldo Normal Acumulado: <strong>${minutosParaHora(folha.saldo_normal_minutos || 0, true)}</strong> |
     Saldo Domingos/Feriados (100%): <strong>${minutosParaHora(folha.saldo_feriado_minutos || 0, true)}</strong>
+  </div>
+
+  ${
+    folha.status === 'Fechada' ||
+    folha.status === 'Aguardando assinaturas' ||
+    Boolean(folha.dados_fechamento) ||
+    Boolean(folha.fechado_em)
+      ? `
+  <div style="background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px; padding: 10px 12px; margin-bottom: 12px; font-size: 11px; color: #1e293b; line-height: 1.5;">
+    <div style="font-weight: bold; text-transform: uppercase; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; margin-bottom: 6px; display: flex; justify-content: space-between;">
+      <span>Destinação dos Saldos — Fechamento</span>
+      <span style="font-weight: normal; font-size: 10px; color: #475569;">
+        Data: <strong>${
+          folha.dados_fechamento?.fechado_em || folha.fechado_em
+            ? new Date(folha.dados_fechamento?.fechado_em || folha.fechado_em || '').toLocaleString(
+                'pt-BR',
+              )
+            : '---'
+        }</strong> • Decidido por: <strong>${
+          folha.dados_fechamento?.fechado_por_nome ||
+          folha.expand?.fechado_por_id?.name ||
+          folha.expand?.conferido_por_id?.name ||
+          'RH / Administrador'
+        }</strong>
+      </span>
+    </div>
+
+    <div>
+      <strong>Saldo Normal:</strong> Final de <strong>${minutosParaHora(
+        folha.dados_fechamento?.saldo_final_normal_minutos !== undefined
+          ? folha.dados_fechamento.saldo_final_normal_minutos
+          : folha.saldo_normal_minutos || 0,
+        true,
+      )}</strong> — Destino: ${(() => {
+        const rep =
+          folha.saldo_repassado_normal_minutos ??
+          folha.dados_fechamento?.repassado_normal_minutos ??
+          0
+        const pag =
+          folha.saldo_pago_normal_minutos ?? folha.dados_fechamento?.pago_normal_minutos ?? 0
+        const dec = folha.dados_fechamento?.decisao_normal
+        const p: string[] = []
+        if (rep > 0) p.push(`repassado ${minutosParaHora(rep)}`)
+        if (pag > 0) p.push(`pago ${minutosParaHora(pag)}`)
+        if (dec === 'zerar' || (rep === 0 && pag === 0)) p.push('descartado (saldo zerado)')
+        return p.join(' / ') || 'sem destinação registrada'
+      })()}
+    </div>
+
+    <div>
+      <strong>Saldo Domingos e Feriados:</strong> Final de <strong>${minutosParaHora(
+        folha.dados_fechamento?.saldo_final_feriado_minutos !== undefined
+          ? folha.dados_fechamento.saldo_final_feriado_minutos
+          : folha.saldo_feriado_minutos || 0,
+        true,
+      )}</strong> — Destino: ${(() => {
+        const rep =
+          folha.saldo_repassado_feriado_minutos ??
+          folha.dados_fechamento?.repassado_feriado_minutos ??
+          0
+        const pag =
+          folha.saldo_pago_feriado_minutos ?? folha.dados_fechamento?.pago_feriado_minutos ?? 0
+        const dec = folha.dados_fechamento?.decisao_feriado
+        const p: string[] = []
+        if (rep > 0) p.push(`repassado ${minutosParaHora(rep)}`)
+        if (pag > 0) p.push(`pago ${minutosParaHora(pag)}`)
+        if (dec === 'zerar' || (rep === 0 && pag === 0)) p.push('descartado (saldo zerado)')
+        return p.join(' / ') || 'sem destinação registrada'
+      })()}
+    </div>
+
     ${
-      folha.status === 'Fechada' && folha.dados_fechamento
-        ? `<br><span style="font-size: 10px; color: #475569;">Fechamento RH por ${folha.dados_fechamento.fechado_por_nome || 'RH'}: Repasse Normal: ${minutosParaHora(folha.saldo_repassado_normal_minutos || 0)} | Pagamento Normal: ${minutosParaHora(folha.saldo_pago_normal_minutos || 0)} | Repasse Dom/Fer: ${minutosParaHora(folha.saldo_repassado_feriado_minutos || 0)} | Pagamento Dom/Fer: ${minutosParaHora(folha.saldo_pago_feriado_minutos || 0)}</span>`
+      folha.dados_fechamento?.observacoes || folha.observacoes
+        ? `<div style="margin-top: 4px; padding-top: 4px; border-top: 1px solid #e2e8f0; font-size: 10px; color: #475569;">
+            <strong>Justificativa / Observações:</strong> ${folha.dados_fechamento?.observacoes || folha.observacoes}
+           </div>`
         : ''
     }
-  </div>
+  </div>`
+      : ''
+  }
 
   <div class="signatures-block">
     <div style="font-size: 11px; font-weight: bold; text-transform: uppercase; margin-bottom: 8px;">
@@ -234,7 +309,7 @@ export function gerarHtmlEspelhoPontoAssinado(
       <div class="signature-col">
         <div style="font-weight: bold; font-size: 10.5px; margin-bottom: 4px;">1. Funcionário</div>
         <div class="attest-box">
-          "Atesto que as informações registradas nesta folha de ponto, foram preenchidas por mim, sendo de minha inteira responsabilidade."
+          "Atesto que as informações registradas nesta folha de ponto, foram preenchidas por mim, sendo de minha inteira responsabilidade. Declaro estar ciente da destinação dos saldos descrita acima."
         </div>
         <div class="sign-data">
           ${
@@ -261,7 +336,7 @@ export function gerarHtmlEspelhoPontoAssinado(
       <div class="signature-col">
         <div style="font-weight: bold; font-size: 10.5px; margin-bottom: 4px;">2. Gerência / Responsável da Loja</div>
         <div class="attest-box">
-          "Atesto que as informações registradas nesta folha de ponto, assim como o cálculo das horas foram conferidas por mim."
+          "Atesto que as informações registradas nesta folha de ponto, assim como o cálculo das horas foram conferidas por mim. Declaro estar ciente da destinação dos saldos descrita acima."
         </div>
         <div class="sign-data">
           ${
