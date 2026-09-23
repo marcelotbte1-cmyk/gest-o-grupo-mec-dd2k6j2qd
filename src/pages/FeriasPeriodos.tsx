@@ -513,17 +513,48 @@ export const FeriasPeriodos: React.FC = () => {
                         {formatarData(p.inicio_aquisitivo)} até {formatarData(p.fim_aquisitivo)}
                       </td>
                       <td className="p-3 font-mono font-semibold">
-                        <span
-                          className={
-                            p.situacaoDerivada === 'Vencido'
-                              ? 'text-red-600 font-bold'
-                              : p.situacaoDerivada === 'A vencer'
-                                ? 'text-amber-600 font-bold'
-                                : 'text-slate-800'
+                        {(() => {
+                          let diasRestantes: number | null = null
+                          if (p.limite_concessao) {
+                            try {
+                              const hoje = new Date()
+                              hoje.setHours(0, 0, 0, 0)
+                              const dLimite = new Date(
+                                p.limite_concessao.split('T')[0] + 'T00:00:00',
+                              )
+                              if (!isNaN(dLimite.getTime())) {
+                                const diffMs = dLimite.getTime() - hoje.getTime()
+                                diasRestantes = Math.ceil(diffMs / (1000 * 60 * 60 * 24))
+                              }
+                            } catch (_) {
+                              // fallback
+                            }
                           }
-                        >
-                          {formatarData(p.limite_concessao)}
-                        </span>
+
+                          // Alerta visual: se <= 90 dias restantes (ou já vencido), fonte laranja/alerta
+                          const isAlerta90Dias = diasRestantes !== null && diasRestantes <= 90
+
+                          return (
+                            <span
+                              className={
+                                p.situacaoDerivada === 'Vencido'
+                                  ? 'text-red-600 font-bold'
+                                  : isAlerta90Dias
+                                    ? 'text-orange-500 font-bold'
+                                    : 'text-slate-800'
+                              }
+                              title={
+                                diasRestantes !== null
+                                  ? diasRestantes < 0
+                                    ? `Vencido há ${Math.abs(diasRestantes)} dias`
+                                    : `${diasRestantes} dias restantes para o limite legal`
+                                  : undefined
+                              }
+                            >
+                              {formatarData(p.limite_concessao)}
+                            </span>
+                          )
+                        })()}
                       </td>
                       <td className="p-3 text-center font-mono">
                         <div className="font-bold text-slate-800">{direito}d</div>

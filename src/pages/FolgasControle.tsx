@@ -372,19 +372,8 @@ export const FolgasControle: React.FC = () => {
                       <td className="p-3 text-slate-600">
                         {colab?.expand?.loja_atuante_id?.codigo || '-'}
                       </td>
-                      <td className="p-3">
-                        <Badge
-                          variant="outline"
-                          className={
-                            m.tipo === 'Crédito de folga'
-                              ? 'border-emerald-300 text-emerald-800 bg-emerald-50'
-                              : m.tipo === 'Concessão'
-                                ? 'border-red-300 text-red-800 bg-red-50'
-                                : 'border-slate-300 text-slate-800 bg-slate-50'
-                          }
-                        >
-                          {m.tipo}
-                        </Badge>
+                      <td className="p-3 text-slate-700 font-normal">
+                        <span>{m.tipo}</span>
                       </td>
                       <td className="p-3 text-center font-bold font-mono">
                         <span className={isPositivo ? 'text-emerald-700' : 'text-red-700'}>

@@ -150,7 +150,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
   const isActive = (path: string) => location.pathname === path
 
-  const navOperacao = [
+  const navFinanceiro = [
     { label: 'Início', path: '/', icon: Store, visible: true },
     {
       label: 'Fechamento Diário',
@@ -159,7 +159,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       visible: can('fechamentos', 'criar') || can('fechamentos', 'visualizar'),
     },
     {
-      label: 'Histórico Fechamentos',
+      label: 'Histórico de Fechamentos',
       path: '/fechamentos',
       icon: Receipt,
       visible: can('fechamentos', 'visualizar'),
@@ -180,14 +180,11 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       ? [{ label: 'Fornecedor', path: '/fornecedor', icon: Truck, visible: true }]
       : []),
     { label: 'Ocorrências', path: '/ocorrencias', icon: AlertTriangle, visible: true },
+    { label: 'Metas', path: '/metas', icon: Target, visible: true },
+    { label: 'Conciliação PDV', path: '/conciliacao-pdv', icon: ArrowLeftRight, visible: true },
+    { label: 'Importações', path: '/importacoes', icon: UploadCloud, visible: true },
+    { label: 'Recebíveis', path: '/recebiveis', icon: CreditCard, visible: true },
   ].filter((item) => item.visible !== false)
-
-  const navGestao = [
-    { label: 'Metas', path: '/metas', icon: Target },
-    { label: 'Conciliação PDV', path: '/conciliacao-pdv', icon: ArrowLeftRight },
-    { label: 'Importações PDV', path: '/importacoes', icon: UploadCloud },
-    { label: 'Recebíveis', path: '/recebiveis', icon: CreditCard },
-  ]
 
   const navRH = hasAccessRH
     ? [
@@ -285,17 +282,117 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row text-slate-900 font-sans">
       {/* Sidebar Desktop */}
       <aside className="hidden md:flex flex-col w-64 bg-slate-900 text-slate-200 border-r border-slate-800 shrink-0">
-        <div className="p-4 border-b border-slate-800 flex items-center justify-between">
-          <Link to="/" className="flex items-center gap-2 font-bold text-lg text-amber-500">
-            <Building2 className="w-6 h-6 text-amber-500" />
-            <span>Grupo MeC</span>
-          </Link>
-          <Badge
-            variant="outline"
-            className="text-xs text-amber-400 border-amber-600 bg-amber-950/40"
+        <div className="p-3 border-b border-slate-800 flex items-center justify-between gap-1.5">
+          <Link
+            to="/"
+            className="flex items-center gap-2 font-bold text-sm text-amber-500 hover:text-amber-400 transition-colors truncate"
+            title="Gestão Grupo MeC"
           >
-            {perfil}
-          </Badge>
+            <Building2 className="w-5 h-5 text-amber-500 shrink-0" />
+            <span className="truncate">Gestão Grupo MeC</span>
+          </Link>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {/* Atalho Topo: Dashboards */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className={`h-7 w-7 rounded transition-colors ${
+                    navDashboards.some((item) => isActive(item.path))
+                      ? 'bg-amber-600/30 text-amber-300 ring-1 ring-amber-500/50'
+                      : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                  }`}
+                  title="Dashboards"
+                >
+                  <BarChart3 className="w-4 h-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                className="w-52 bg-slate-900 border-slate-800 text-slate-200"
+              >
+                <DropdownMenuLabel className="text-xs text-slate-400 font-semibold uppercase tracking-wider">
+                  Dashboards
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator className="bg-slate-800" />
+                {navDashboards.map((item) => {
+                  const Icon = item.icon
+                  const active = isActive(item.path)
+                  return (
+                    <DropdownMenuItem
+                      key={item.path}
+                      onClick={() => navigate(item.path)}
+                      className={`text-xs cursor-pointer flex items-center gap-2 ${
+                        active
+                          ? 'bg-amber-600/30 text-amber-300 font-semibold'
+                          : 'hover:bg-slate-800 text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{item.label}</span>
+                    </DropdownMenuItem>
+                  )
+                })}
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            {/* Atalho Topo: Administração */}
+            {navAdmin.length > 0 && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className={`h-7 w-7 rounded transition-colors ${
+                      navAdmin.some((item) => isActive(item.path))
+                        ? 'bg-amber-600/30 text-amber-300 ring-1 ring-amber-500/50'
+                        : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                    }`}
+                    title="Administração"
+                  >
+                    <Settings className="w-4 h-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  className="w-52 bg-slate-900 border-slate-800 text-slate-200"
+                >
+                  <DropdownMenuLabel className="text-xs text-slate-400 font-semibold uppercase tracking-wider">
+                    Administração
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator className="bg-slate-800" />
+                  {navAdmin.map((item) => {
+                    const Icon = item.icon
+                    const active = isActive(item.path)
+                    return (
+                      <DropdownMenuItem
+                        key={item.path}
+                        onClick={() => navigate(item.path)}
+                        className={`text-xs cursor-pointer flex items-center gap-2 ${
+                          active
+                            ? 'bg-amber-600/30 text-amber-300 font-semibold'
+                            : 'hover:bg-slate-800 text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        <span>{item.label}</span>
+                      </DropdownMenuItem>
+                    )
+                  })}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+
+            <Badge
+              variant="outline"
+              className="text-[10px] px-1.5 py-0.5 text-amber-400 border-amber-600 bg-amber-950/40"
+              title={`Perfil: ${perfil}`}
+            >
+              {perfil}
+            </Badge>
+          </div>
         </div>
 
         {/* Loja Selector */}
@@ -352,36 +449,10 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         <div className="flex-1 overflow-y-auto py-2 px-3 space-y-4">
           <div>
             <div className="px-2 mb-1 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-              Operação
+              Financeiro
             </div>
             <div className="space-y-0.5">
-              {navOperacao.map((item) => {
-                const Icon = item.icon
-                const active = isActive(item.path)
-                return (
-                  <Link
-                    key={item.path}
-                    to={item.path}
-                    className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                      active
-                        ? 'bg-amber-600/20 text-amber-400 border-l-2 border-amber-500'
-                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span>{item.label}</span>
-                  </Link>
-                )
-              })}
-            </div>
-          </div>
-
-          <div>
-            <div className="px-2 mb-1 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-              Gestão
-            </div>
-            <div className="space-y-0.5">
-              {navGestao.map((item) => {
+              {navFinanceiro.map((item) => {
                 const Icon = item.icon
                 const active = isActive(item.path)
                 return (
@@ -412,60 +483,6 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               </div>
               <div className="space-y-0.5">
                 {navRH.map((item) => {
-                  const Icon = item.icon
-                  const active = isActive(item.path)
-                  return (
-                    <Link
-                      key={item.path}
-                      to={item.path}
-                      className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                        active
-                          ? 'bg-amber-600/20 text-amber-400 border-l-2 border-amber-500'
-                          : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                      }`}
-                    >
-                      <Icon className="w-4 h-4 shrink-0" />
-                      <span>{item.label}</span>
-                    </Link>
-                  )
-                })}
-              </div>
-            </div>
-          )}
-
-          <div>
-            <div className="px-2 mb-1 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-              Dashboards
-            </div>
-            <div className="space-y-0.5">
-              {navDashboards.map((item) => {
-                const Icon = item.icon
-                const active = isActive(item.path)
-                return (
-                  <Link
-                    key={item.path}
-                    to={item.path}
-                    className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                      active
-                        ? 'bg-amber-600/20 text-amber-400 border-l-2 border-amber-500'
-                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span>{item.label}</span>
-                  </Link>
-                )
-              })}
-            </div>
-          </div>
-
-          {navAdmin.length > 0 && (
-            <div>
-              <div className="px-2 mb-1 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                Administração
-              </div>
-              <div className="space-y-0.5">
-                {navAdmin.map((item) => {
                   const Icon = item.icon
                   const active = isActive(item.path)
                   return (
@@ -693,75 +710,139 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         {/* Mobile Navigation Drawer */}
         {mobileMenuOpen && (
           <div className="md:hidden bg-slate-900 text-slate-200 border-b border-slate-800 p-4 space-y-4">
-            <div className="space-y-1">
-              <p className="text-xs font-semibold uppercase text-slate-400">Operação</p>
-              {navOperacao.map((item) => (
-                <Link
-                  key={item.path}
-                  to={item.path}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="block px-2 py-1.5 text-xs text-slate-300 hover:text-white rounded"
-                >
-                  {item.label}
-                </Link>
-              ))}
+            {/* Topo no mobile com Dashboards e Administração */}
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <span className="font-bold text-sm text-amber-500">Gestão Grupo MeC</span>
+              <div className="flex items-center gap-1.5">
+                {/* Dashboards mobile dropdown */}
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className={`h-7 px-2 text-xs flex items-center gap-1 ${
+                        navDashboards.some((item) => isActive(item.path))
+                          ? 'bg-amber-600/30 text-amber-300'
+                          : 'text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      <BarChart3 className="w-3.5 h-3.5" />
+                      <span>Dashboards</span>
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="end"
+                    className="w-48 bg-slate-900 border-slate-800 text-slate-200"
+                  >
+                    {navDashboards.map((item) => (
+                      <DropdownMenuItem
+                        key={item.path}
+                        onClick={() => {
+                          setMobileMenuOpen(false)
+                          navigate(item.path)
+                        }}
+                        className={`text-xs cursor-pointer ${
+                          isActive(item.path)
+                            ? 'bg-amber-600/30 text-amber-300 font-semibold'
+                            : 'hover:bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {item.label}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+
+                {/* Administração mobile dropdown */}
+                {navAdmin.length > 0 && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className={`h-7 px-2 text-xs flex items-center gap-1 ${
+                          navAdmin.some((item) => isActive(item.path))
+                            ? 'bg-amber-600/30 text-amber-300'
+                            : 'text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        <Settings className="w-3.5 h-3.5" />
+                        <span>Admin</span>
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="end"
+                      className="w-48 bg-slate-900 border-slate-800 text-slate-200"
+                    >
+                      {navAdmin.map((item) => (
+                        <DropdownMenuItem
+                          key={item.path}
+                          onClick={() => {
+                            setMobileMenuOpen(false)
+                            navigate(item.path)
+                          }}
+                          className={`text-xs cursor-pointer ${
+                            isActive(item.path)
+                              ? 'bg-amber-600/30 text-amber-300 font-semibold'
+                              : 'hover:bg-slate-800 text-slate-300'
+                          }`}
+                        >
+                          {item.label}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+              </div>
             </div>
+
             <div className="space-y-1">
-              <p className="text-xs font-semibold uppercase text-slate-400">Gestão</p>
-              {navGestao.map((item) => (
-                <Link
-                  key={item.path}
-                  to={item.path}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="block px-2 py-1.5 text-xs text-slate-300 hover:text-white rounded"
-                >
-                  {item.label}
-                </Link>
-              ))}
+              <p className="text-xs font-semibold uppercase text-slate-400">Financeiro</p>
+              {navFinanceiro.map((item) => {
+                const Icon = item.icon
+                const active = isActive(item.path)
+                return (
+                  <Link
+                    key={item.path}
+                    to={item.path}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={`flex items-center gap-2 px-2 py-1.5 text-xs rounded transition-colors ${
+                      active
+                        ? 'bg-amber-600/20 text-amber-400 font-medium'
+                        : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{item.label}</span>
+                  </Link>
+                )
+              })}
             </div>
+
             {navRH.length > 0 && (
               <div className="space-y-1">
                 <p className="text-xs font-semibold uppercase text-slate-400">
                   Recursos Humanos (RH)
                 </p>
-                {navRH.map((item) => (
-                  <Link
-                    key={item.path}
-                    to={item.path}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="block px-2 py-1.5 text-xs text-slate-300 hover:text-white rounded"
-                  >
-                    {item.label}
-                  </Link>
-                ))}
-              </div>
-            )}
-            <div className="space-y-1">
-              <p className="text-xs font-semibold uppercase text-slate-400">Dashboards</p>
-              {navDashboards.map((item) => (
-                <Link
-                  key={item.path}
-                  to={item.path}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="block px-2 py-1.5 text-xs text-slate-300 hover:text-white rounded"
-                >
-                  {item.label}
-                </Link>
-              ))}
-            </div>
-            {navAdmin.length > 0 && (
-              <div className="space-y-1">
-                <p className="text-xs font-semibold uppercase text-slate-400">Administração</p>
-                {navAdmin.map((item) => (
-                  <Link
-                    key={item.path}
-                    to={item.path}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="block px-2 py-1.5 text-xs text-slate-300 hover:text-white rounded"
-                  >
-                    {item.label}
-                  </Link>
-                ))}
+                {navRH.map((item) => {
+                  const Icon = item.icon
+                  const active = isActive(item.path)
+                  return (
+                    <Link
+                      key={item.path}
+                      to={item.path}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className={`flex items-center gap-2 px-2 py-1.5 text-xs rounded transition-colors ${
+                        active
+                          ? 'bg-amber-600/20 text-amber-400 font-medium'
+                          : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{item.label}</span>
+                    </Link>
+                  )
+                })}
               </div>
             )}
           </div>

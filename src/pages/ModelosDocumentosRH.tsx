@@ -8,7 +8,6 @@ import {
   FileText,
   Plus,
   Search,
-  Download,
   Eye,
   Edit2,
   Trash2,
@@ -21,6 +20,8 @@ import {
   Info,
   ExternalLink,
   RotateCcw,
+  Paperclip,
+  Download,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -882,11 +883,11 @@ export function ModelosDocumentosRH() {
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px]">
               <tr>
-                <th className="p-3">Nome do Modelo</th>
-                <th className="p-3">Categoria / Tipo</th>
-                <th className="p-3">Loja Aplicável</th>
-                <th className="p-3">Versão / Arquivo</th>
-                <th className="p-3 text-center">Status</th>
+                <th className="p-3 min-w-[220px]">Nome do Modelo</th>
+                <th className="p-3 min-w-[130px]">Categoria / Tipo</th>
+                <th className="p-3 min-w-[140px]">Loja Aplicável</th>
+                <th className="p-3 text-center min-w-[100px]">Versão / Arquivo</th>
+                <th className="p-3 text-center min-w-[80px]">Status</th>
                 <th className="p-3 text-right">Ações</th>
               </tr>
             </thead>
@@ -914,56 +915,49 @@ export function ModelosDocumentosRH() {
                         !m.ativo ? 'bg-slate-50/60 opacity-70' : ''
                       }`}
                     >
-                      {/* Nome do modelo + descrição */}
-                      <td className="p-3 font-medium text-slate-900 max-w-xs">
-                        <div className="font-semibold text-slate-900 flex items-center gap-1.5">
-                          <FileText className="w-3.5 h-3.5 text-amber-600 flex-shrink-0" />
-                          <span className="truncate" title={nomeExib}>
+                      {/* Nome do modelo + descrição com quebra de linha */}
+                      <td className="p-3 font-medium text-slate-900 max-w-sm">
+                        <div className="font-semibold text-slate-900 flex items-start gap-1.5 break-words">
+                          <FileText className="w-3.5 h-3.5 text-amber-600 flex-shrink-0 mt-0.5" />
+                          <span className="break-words" title={nomeExib}>
                             {nomeExib}
                           </span>
                         </div>
                         {m.descricao && (
-                          <p className="text-[11px] text-slate-500 line-clamp-1 mt-0.5 font-normal">
+                          <p className="text-[11px] text-slate-500 mt-0.5 font-normal break-words">
                             {m.descricao}
                           </p>
                         )}
                       </td>
 
-                      {/* Categoria / Tipo */}
-                      <td className="p-3">
-                        <Badge
-                          variant="outline"
-                          className="text-[10px] font-medium bg-slate-50 text-slate-700 border-slate-300"
-                        >
-                          {tipoNome}
-                        </Badge>
+                      {/* Categoria / Tipo — texto linear sem balão/badge */}
+                      <td className="p-3 text-slate-700 font-normal">
+                        <span className="break-words">{tipoNome}</span>
                       </td>
 
-                      {/* Loja Aplicável */}
-                      <td className="p-3 text-slate-600 font-medium">
-                        <Badge
-                          variant="secondary"
-                          className="text-[10px] bg-amber-50 text-amber-800 border-amber-200"
-                        >
-                          Todas as Lojas (Geral)
-                        </Badge>
+                      {/* Loja Aplicável — texto linear sem balão/badge, com quebra dimensionada */}
+                      <td className="p-3 text-slate-600 font-normal max-w-[180px]">
+                        <span className="break-words">Todas as Lojas (Geral)</span>
                       </td>
 
-                      {/* Versão e Arquivo */}
-                      <td className="p-3 text-[11px] text-slate-600 font-mono">
-                        <div className="flex items-center gap-2">
+                      {/* Versão e Arquivo — sem nome de arquivo, apenas clipe clicável se houver anexo */}
+                      <td className="p-3 text-[11px] text-slate-600 font-mono text-center">
+                        <div className="flex items-center justify-center gap-1.5">
                           <span className="text-slate-500">v{m.versao || '1.0'}</span>
-                          {m.arquivo && (
+                          {m.arquivo ? (
                             <a
                               href={pb.files.getURL(m, m.arquivo)}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="text-amber-700 hover:text-amber-800 font-sans flex items-center gap-1 hover:underline text-[11px]"
-                              title={m.arquivo}
+                              className="inline-flex items-center justify-center p-1 rounded text-amber-700 hover:text-amber-900 hover:bg-amber-100/70 transition-colors"
+                              title={`Baixar anexo: ${m.arquivo}`}
                             >
-                              <Download className="w-3 h-3" />
-                              <span className="truncate max-w-[120px]">{m.arquivo}</span>
+                              <Paperclip className="w-3.5 h-3.5" />
                             </a>
+                          ) : (
+                            <span className="text-slate-300 text-[10px]" title="Sem anexo">
+                              -
+                            </span>
                           )}
                         </div>
                       </td>
