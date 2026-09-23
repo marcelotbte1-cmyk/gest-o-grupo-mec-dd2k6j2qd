@@ -20,26 +20,15 @@ export function extractFieldErrors(error: unknown): FieldErrors {
   return errors
 }
 
+export function formatDetailedErrorMessage(error: unknown, fallbackMessage?: string): string {
+  const msg = getErrorMessage(error)
+  return msg || fallbackMessage || 'Ocorreu um erro inesperado.'
+}
+
 export function getErrorMessage(error: unknown): string {
   if (!(error instanceof ClientResponseError)) {
     return error instanceof Error ? error.message : 'An unexpected error occurred.'
   }
   const msgs = Object.values(extractFieldErrors(error))
   return msgs.length > 0 ? msgs.join(' ') : error.message || 'An unexpected error occurred.'
-}
-
-export function formatDetailedErrorMessage(error: unknown, fallbackMessage?: string): string {
-  if (!error) return fallbackMessage || 'Ocorreu um erro inesperado.'
-  if (error instanceof ClientResponseError) {
-    const fieldErrors = extractFieldErrors(error)
-    const fieldMsgs = Object.entries(fieldErrors).map(([k, v]) => `${k}: ${v}`)
-    if (fieldMsgs.length > 0) {
-      return `${fallbackMessage ? `${fallbackMessage} ` : ''}${fieldMsgs.join('; ')}`
-    }
-    return error.message || fallbackMessage || 'Erro na comunicação com o servidor.'
-  }
-  if (error instanceof Error) {
-    return error.message || fallbackMessage || 'Ocorreu um erro inesperado.'
-  }
-  return typeof error === 'string' ? error : fallbackMessage || 'Ocorreu um erro inesperado.'
 }

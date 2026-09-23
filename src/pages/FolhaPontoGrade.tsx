@@ -383,28 +383,27 @@ export function FolhaPontoGrade() {
 
   return (
     <div className="space-y-5 max-w-[1400px] mx-auto p-3 md:p-6 print:p-0 print:space-y-3">
-      {/* Título Principal no TOPO da tela (Exigência C) */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-200 pb-3">
-        <div>
-          <h1 className="text-xl md:text-2xl font-black text-slate-900 tracking-tight">
-            {tituloPeriodo}
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Controle Individual de Ponto e Banco de Horas
-          </p>
-        </div>
+      {/* Título Principal CENTRALIZADO no TOPO da Folha (Item 3) */}
+      <div className="text-center border-b border-slate-200 pb-3 pt-1">
+        <h1 className="text-2xl md:text-3xl font-black text-slate-900 tracking-tight">
+          {tituloPeriodo}
+        </h1>
+        <p className="text-xs text-slate-500 mt-1">Controle Individual de Ponto e Banco de Horas</p>
+      </div>
 
-        <div className="flex items-center gap-2 print:hidden">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => navigate('/rh/folhas-ponto')}
-            className="h-8 text-xs text-slate-700 hover:bg-slate-100 flex items-center gap-1"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Voltar
-          </Button>
+      {/* Barra de Ações e Navegação (Logo abaixo do título centralizado) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2 print:hidden">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => navigate('/rh/folhas-ponto')}
+          className="h-8 text-xs text-slate-700 hover:bg-slate-100 flex items-center gap-1"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          Voltar
+        </Button>
 
+        <div className="flex items-center gap-2 flex-wrap">
           <Button
             variant="outline"
             size="sm"
@@ -596,13 +595,25 @@ export function FolhaPontoGrade() {
             CPF: <strong className="text-slate-700">{colab?.cpf || 'Não informado'}</strong>
           </span>
           <span>•</span>
-          <span>
+          <span className="break-words">
             Loja Atuante:{' '}
             <strong className="text-slate-700">
               {loja?.codigo} - {loja?.nome}
             </strong>{' '}
             ({loja?.local_tipo || 'Loja de Rua'})
           </span>
+          {horarioLoja && (
+            <>
+              <span>•</span>
+              <span className="break-words">
+                Escala Loja:{' '}
+                <strong className="text-slate-700">{horarioLoja.escala_tipo || 'Padrão'}</strong>
+                {horarioLoja.descricao_jornada && (
+                  <span className="text-slate-500 ml-1">({horarioLoja.descricao_jornada})</span>
+                )}
+              </span>
+            </>
+          )}
         </div>
       </div>
 
@@ -719,11 +730,11 @@ export function FolhaPontoGrade() {
             <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
               Escala da Loja
             </div>
-            <div className="text-xs font-semibold text-slate-800 mt-1">
+            <div className="text-xs font-semibold text-slate-800 mt-1 break-words">
               {horarioLoja?.escala_tipo || 'Padrão'} ({loja?.codigo})
             </div>
             <div
-              className="text-[10px] text-slate-400 truncate mt-0.5"
+              className="text-[10px] text-slate-500 mt-0.5 break-words whitespace-normal leading-tight"
               title={horarioLoja?.descricao_jornada}
             >
               {horarioLoja?.descricao_jornada || 'Horário padrão'}
@@ -753,25 +764,25 @@ export function FolhaPontoGrade() {
 
         <CardContent className="p-0">
           <div className="w-full overflow-x-auto">
-            <table className="w-full table-fixed text-[11px] text-left border-collapse">
+            <table className="w-full min-w-[900px] table-fixed text-[11px] text-left border-collapse">
               <thead>
-                <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200 font-semibold text-[10px] md:text-[11px]">
+                <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200 font-semibold text-[11px]">
                   <th className="py-2 px-1.5 w-[94px]">Data/Sem</th>
                   <th className="py-2 px-1 text-center w-[48px]">Folga</th>
-                  <th className="py-2 px-1 text-center w-[70px]">Entrada</th>
-                  <th className="py-2 px-1 text-center w-[70px]">1º Int. S</th>
-                  <th className="py-2 px-1 text-center w-[70px]">1º Int. R</th>
+                  <th className="py-2 px-1 text-center w-[92px]">Entrada</th>
+                  <th className="py-2 px-1 text-center w-[92px]">1º Int. S</th>
+                  <th className="py-2 px-1 text-center w-[92px]">1º Int. R</th>
                   {folha.tipo_jornada === '8h' && (
                     <>
-                      <th className="py-2 px-1 text-center w-[70px]">2º Int. S</th>
-                      <th className="py-2 px-1 text-center w-[70px]">2º Int. R</th>
+                      <th className="py-2 px-1 text-center w-[92px]">2º Int. S</th>
+                      <th className="py-2 px-1 text-center w-[92px]">2º Int. R</th>
                     </>
                   )}
-                  <th className="py-2 px-1 text-center w-[70px]">Saída</th>
-                  <th className="py-2 px-1 text-right w-[58px]">Trab.</th>
-                  <th className="py-2 px-1 text-right w-[54px]">Prev.</th>
-                  <th className="py-2 px-1 text-right w-[60px]">Saldo</th>
-                  <th className="py-2 px-1 text-center w-[56px]">Banco</th>
+                  <th className="py-2 px-1 text-center w-[92px]">Saída</th>
+                  <th className="py-2 px-1 text-right w-[64px]">Trab.</th>
+                  <th className="py-2 px-1 text-right w-[60px]">Prev.</th>
+                  <th className="py-2 px-1 text-right w-[68px]">Saldo</th>
+                  <th className="py-2 px-1 text-center w-[64px]">Banco</th>
                   <th className="py-2 px-2 w-auto">Alertas e Ocorrências</th>
                 </tr>
               </thead>
@@ -872,7 +883,7 @@ export function FolhaPontoGrade() {
                           value={item.entrada || ''}
                           disabled={Boolean(item.eh_folga) || !podeEditar}
                           onChange={(e) => handleAlterarCampo(index, 'entrada', e.target.value)}
-                          className={`h-7 w-[66px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center ${
+                          className={`h-7 w-[84px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center ${
                             temVermelho ? 'border-rose-300 bg-rose-50/50' : ''
                           }`}
                         />
@@ -887,7 +898,7 @@ export function FolhaPontoGrade() {
                           onChange={(e) =>
                             handleAlterarCampo(index, 'intervalo1_saida', e.target.value)
                           }
-                          className="h-7 w-[66px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center"
+                          className="h-7 w-[84px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center"
                         />
                       </td>
 
@@ -900,7 +911,7 @@ export function FolhaPontoGrade() {
                           onChange={(e) =>
                             handleAlterarCampo(index, 'intervalo1_retorno', e.target.value)
                           }
-                          className="h-7 w-[66px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center"
+                          className="h-7 w-[84px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center"
                         />
                       </td>
 
@@ -916,7 +927,7 @@ export function FolhaPontoGrade() {
                               onChange={(e) =>
                                 handleAlterarCampo(index, 'intervalo2_saida', e.target.value)
                               }
-                              className="h-7 w-[66px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center text-slate-600 placeholder:text-slate-300"
+                              className="h-7 w-[84px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center text-slate-600 placeholder:text-slate-300"
                             />
                           </td>
                           <td className="py-1.5 px-1 text-center">
@@ -928,7 +939,7 @@ export function FolhaPontoGrade() {
                               onChange={(e) =>
                                 handleAlterarCampo(index, 'intervalo2_retorno', e.target.value)
                               }
-                              className="h-7 w-[66px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center text-slate-600 placeholder:text-slate-300"
+                              className="h-7 w-[84px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center text-slate-600 placeholder:text-slate-300"
                             />
                           </td>
                         </>
@@ -941,25 +952,25 @@ export function FolhaPontoGrade() {
                           value={item.saida || ''}
                           disabled={Boolean(item.eh_folga) || !podeEditar}
                           onChange={(e) => handleAlterarCampo(index, 'saida', e.target.value)}
-                          className={`h-7 w-[66px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center ${
+                          className={`h-7 w-[84px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center ${
                             temVermelho ? 'border-rose-300 bg-rose-50/50' : ''
                           }`}
                         />
                       </td>
 
                       {/* Horas Trabalhadas */}
-                      <td className="py-1.5 px-1 text-right font-mono font-medium text-slate-800 text-[10.5px]">
+                      <td className="py-1.5 px-1 text-right font-mono font-medium text-slate-800 text-[11px]">
                         {item.eh_folga ? '-' : minutosParaHora(item.horas_trabalhadas_minutos)}
                       </td>
 
                       {/* Previsto */}
-                      <td className="py-1.5 px-1 text-right font-mono text-slate-500 text-[10.5px]">
+                      <td className="py-1.5 px-1 text-right font-mono text-slate-500 text-[11px]">
                         {item.eh_folga ? '-' : minutosParaHora(item.jornada_prevista_minutos)}
                       </td>
 
                       {/* Saldo Dia */}
                       <td
-                        className={`py-1.5 px-1 text-right font-mono font-bold text-[10.5px] ${
+                        className={`py-1.5 px-1 text-right font-mono font-bold text-[11px] ${
                           item.eh_folga
                             ? 'text-slate-400'
                             : saldoDia > 0
@@ -973,7 +984,7 @@ export function FolhaPontoGrade() {
                       </td>
 
                       {/* Banco Tipo - Texto Linear Simples */}
-                      <td className="py-1.5 px-1 text-center text-[10px]">
+                      <td className="py-1.5 px-1 text-center text-[11px]">
                         <span
                           className={
                             item.banco_tipo === 'feriado'
@@ -989,13 +1000,13 @@ export function FolhaPontoGrade() {
                       <td className="py-1.5 px-2">
                         <div className="space-y-0.5">
                           {alertas.length === 0 && !item.eh_folga && (
-                            <div className="flex items-center gap-1.5 text-[9.5px] text-slate-400">
+                            <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
                               <span>OK</span>
                               {podeEditar && (
                                 <button
                                   type="button"
                                   onClick={() => handlePreencherPadrao(index)}
-                                  className="text-[9px] text-amber-700 hover:underline font-mono"
+                                  className="text-[11px] text-amber-700 hover:underline font-mono"
                                   title="Preencher horário padrão do turno"
                                 >
                                   [Padrão]
@@ -1005,13 +1016,13 @@ export function FolhaPontoGrade() {
                           )}
 
                           {item.eh_folga && (
-                            <span className="text-[9.5px] text-slate-400 italic">Folga / DSR</span>
+                            <span className="text-[11px] text-slate-400 italic">Folga / DSR</span>
                           )}
 
                           {alertas.map((a, aIdx) => (
                             <div
                               key={aIdx}
-                              className={`text-[9.5px] flex items-start gap-1 leading-tight ${
+                              className={`text-[11px] flex items-start gap-1 leading-tight ${
                                 a.severidade === 'bloqueio'
                                   ? 'text-red-800 font-bold bg-red-100 px-1 py-0.5 rounded'
                                   : 'text-rose-700 font-medium'
@@ -1022,7 +1033,7 @@ export function FolhaPontoGrade() {
                               ) : (
                                 <AlertTriangle className="w-3 h-3 text-rose-600 shrink-0 mt-0.5" />
                               )}
-                              <span className="truncate" title={a.mensagem}>
+                              <span className="break-words" title={a.mensagem}>
                                 {a.mensagem}
                               </span>
                             </div>
