@@ -865,147 +865,198 @@ export function ModelosDocumentosRH() {
         </CardContent>
       </Card>
 
-      {/* Grid de Modelos */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 shadow-[0px_0px_6px_0px_#000000]">
-        {loading ? (
-          <div className="col-span-full p-12 text-center text-slate-500 text-xs">
-            Carregando biblioteca de modelos...
+      {/* Tabela / Listagem Única de Modelos de Documentos RH */}
+      <Card className="border-slate-200 shadow-sm overflow-hidden bg-white">
+        <CardHeader className="p-4 pb-3 border-b border-slate-100 flex flex-row items-center justify-between">
+          <div>
+            <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+              <FileText className="w-4 h-4 text-amber-600" />
+              Modelos e Minutas Cadastrados ({modelosFiltrados.length})
+            </CardTitle>
+            <CardDescription className="text-[11px] text-slate-500 mt-0.5">
+              Lista unificada de templates corporativos disponíveis para geração de documentos.
+            </CardDescription>
           </div>
-        ) : modelosFiltrados.length === 0 ? (
-          <div className="col-span-full p-12 text-center text-slate-500 text-xs bg-white rounded-lg border border-slate-200">
-            Nenhum modelo de documento encontrado.
-          </div>
-        ) : (
-          modelosFiltrados.map((m) => {
-            const nomeExib = getNomeExibicaoModelo(m)
-            const tipoNome = getNomeTipo(m)
-            return (
-              <Card
-                key={m.id}
-                className={`border-slate-200 shadow-sm flex flex-col justify-between hover:border-amber-300 transition-colors ${
-                  !m.ativo ? 'opacity-60 bg-slate-50' : 'bg-white'
-                }`}
-              >
-                <CardHeader className="p-4 pb-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <Badge
-                      variant="outline"
-                      className="text-[10px] font-medium shadow-[0px_0px_6px_0px_#b7b1b1] bg-[#d3cccc] text-[#000000] border-[#000000] block opacity-[1]"
+        </CardHeader>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px]">
+              <tr>
+                <th className="p-3">Nome do Modelo</th>
+                <th className="p-3">Categoria / Tipo</th>
+                <th className="p-3">Loja Aplicável</th>
+                <th className="p-3">Versão / Arquivo</th>
+                <th className="p-3 text-center">Status</th>
+                <th className="p-3 text-right">Ações</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {loading ? (
+                <tr>
+                  <td colSpan={6} className="p-8 text-center text-slate-500">
+                    Carregando biblioteca de modelos...
+                  </td>
+                </tr>
+              ) : modelosFiltrados.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="p-8 text-center text-slate-500">
+                    Nenhum modelo de documento encontrado com os filtros selecionados.
+                  </td>
+                </tr>
+              ) : (
+                modelosFiltrados.map((m) => {
+                  const nomeExib = getNomeExibicaoModelo(m)
+                  const tipoNome = getNomeTipo(m)
+                  return (
+                    <tr
+                      key={m.id}
+                      className={`hover:bg-amber-50/40 transition-colors ${
+                        !m.ativo ? 'bg-slate-50/60 opacity-70' : ''
+                      }`}
                     >
-                      {tipoNome}
-                    </Badge>
-                    <div className="flex items-center gap-1">
-                      <Badge
-                        className={
-                          m.ativo
-                            ? 'bg-emerald-600 text-white text-[9px]'
-                            : 'bg-slate-200 text-slate-600 text-[9px]'
-                        }
-                      >
-                        {m.ativo ? 'Ativo' : 'Inativo'}
-                      </Badge>
-                      <span className="text-[10px] font-mono text-slate-400">
-                        v{m.versao || '1.0'}
-                      </span>
-                    </div>
-                  </div>
+                      {/* Nome do modelo + descrição */}
+                      <td className="p-3 font-medium text-slate-900 max-w-xs">
+                        <div className="font-semibold text-slate-900 flex items-center gap-1.5">
+                          <FileText className="w-3.5 h-3.5 text-amber-600 flex-shrink-0" />
+                          <span className="truncate" title={nomeExib}>
+                            {nomeExib}
+                          </span>
+                        </div>
+                        {m.descricao && (
+                          <p className="text-[11px] text-slate-500 line-clamp-1 mt-0.5 font-normal">
+                            {m.descricao}
+                          </p>
+                        )}
+                      </td>
 
-                  <CardDescription className="text-[11px] text-slate-500 line-clamp-2 mt-1">
-                    {m.descricao || 'Sem descrição cadastrada.'}
-                  </CardDescription>
-                </CardHeader>
-
-                <CardContent className="p-4 pt-2 space-y-3">
-                  <div className="bg-slate-50 p-2 rounded text-[10px] text-slate-600 flex items-center justify-between border border-slate-100">
-                    <span>Conteúdo textual editável:</span>
-                    <span className="font-semibold text-slate-800">
-                      {m.conteudo_modelo ? 'Configurado' : 'Apenas anexo'}
-                    </span>
-                  </div>
-
-                  {m.arquivo && (
-                    <div className="flex items-center justify-between text-[11px] text-slate-500">
-                      <span className="truncate max-w-[180px] font-mono text-[10px]">
-                        {m.arquivo}
-                      </span>
-                      <a
-                        href={pb.files.getURL(m, m.arquivo)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-amber-700 hover:text-amber-800 font-medium flex items-center gap-1 text-[10px]"
-                      >
-                        <Download className="w-3 h-3" /> Baixar
-                      </a>
-                    </div>
-                  )}
-
-                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-1">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => handleAbrirGeracao(m)}
-                      className="text-xs h-7 border-amber-300 hover:bg-amber-50 items-center gap-1 text-[#060606] inline-flex shadow-[0px_0px_6px_0px_#000000] font-semibold bg-[#fcfcfc]"
-                    >
-                      <Eye className="w-3 h-3" /> Gerar Documento
-                    </Button>
-
-                    {hasAccessRH && (
-                      <div className="flex items-center gap-1">
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          onClick={() => {
-                            setModeloSubstituindo(m)
-                            setModalSubstituirAberto(true)
-                          }}
-                          className="h-7 w-7 text-slate-500 hover:text-amber-600"
-                          title="Substituir arquivo anexo"
+                      {/* Categoria / Tipo */}
+                      <td className="p-3">
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] font-medium bg-slate-50 text-slate-700 border-slate-300"
                         >
-                          <UploadCloud className="w-3.5 h-3.5" />
-                        </Button>
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          onClick={() => handleToggleAtivo(m)}
-                          className={`h-7 w-7 ${m.ativo ? 'text-amber-600 hover:text-amber-700' : 'text-emerald-600 hover:text-emerald-700'}`}
-                          title={m.ativo ? 'Inativar modelo' : 'Reativar modelo'}
+                          {tipoNome}
+                        </Badge>
+                      </td>
+
+                      {/* Loja Aplicável */}
+                      <td className="p-3 text-slate-600 font-medium">
+                        <Badge
+                          variant="secondary"
+                          className="text-[10px] bg-amber-50 text-amber-800 border-amber-200"
                         >
-                          {m.ativo ? (
-                            <XCircle className="w-3.5 h-3.5" />
-                          ) : (
-                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          Todas as Lojas (Geral)
+                        </Badge>
+                      </td>
+
+                      {/* Versão e Arquivo */}
+                      <td className="p-3 text-[11px] text-slate-600 font-mono">
+                        <div className="flex items-center gap-2">
+                          <span className="text-slate-500">v{m.versao || '1.0'}</span>
+                          {m.arquivo && (
+                            <a
+                              href={pb.files.getURL(m, m.arquivo)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-amber-700 hover:text-amber-800 font-sans flex items-center gap-1 hover:underline text-[11px]"
+                              title={m.arquivo}
+                            >
+                              <Download className="w-3 h-3" />
+                              <span className="truncate max-w-[120px]">{m.arquivo}</span>
+                            </a>
                           )}
-                        </Button>
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          onClick={() => handleAbrirEditar(m)}
-                          className="h-7 w-7 text-slate-500 hover:text-slate-900"
-                          title="Editar modelo"
+                        </div>
+                      </td>
+
+                      {/* Status */}
+                      <td className="p-3 text-center">
+                        <Badge
+                          className={
+                            m.ativo
+                              ? 'bg-emerald-600 text-white text-[10px]'
+                              : 'bg-slate-200 text-slate-600 text-[10px]'
+                          }
                         >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </Button>
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          onClick={() => {
-                            setModeloParaExcluir(m)
-                            setAlertaExclusaoAberto(true)
-                          }}
-                          className="h-7 w-7 text-slate-400 hover:text-red-600"
-                          title="Excluir modelo"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-            )
-          })
-        )}
-      </div>
+                          {m.ativo ? 'Ativo' : 'Inativo'}
+                        </Badge>
+                      </td>
+
+                      {/* Ações */}
+                      <td className="p-3 text-right">
+                        <div className="flex items-center justify-end gap-1">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleAbrirGeracao(m)}
+                            className="h-7 text-xs border-amber-300 text-amber-800 hover:bg-amber-50 font-medium px-2.5"
+                          >
+                            <Eye className="w-3 h-3 mr-1" /> Gerar
+                          </Button>
+
+                          {hasAccessRH && (
+                            <>
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                onClick={() => {
+                                  setModeloSubstituindo(m)
+                                  setModalSubstituirAberto(true)
+                                }}
+                                className="h-7 w-7 text-slate-500 hover:text-amber-600"
+                                title="Substituir arquivo anexo"
+                              >
+                                <UploadCloud className="w-3.5 h-3.5" />
+                              </Button>
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                onClick={() => handleToggleAtivo(m)}
+                                className={`h-7 w-7 ${
+                                  m.ativo
+                                    ? 'text-amber-600 hover:text-amber-700'
+                                    : 'text-emerald-600 hover:text-emerald-700'
+                                }`}
+                                title={m.ativo ? 'Inativar modelo' : 'Reativar modelo'}
+                              >
+                                {m.ativo ? (
+                                  <XCircle className="w-3.5 h-3.5" />
+                                ) : (
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                )}
+                              </Button>
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                onClick={() => handleAbrirEditar(m)}
+                                className="h-7 w-7 text-slate-500 hover:text-slate-900"
+                                title="Editar modelo"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </Button>
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                onClick={() => {
+                                  setModeloParaExcluir(m)
+                                  setAlertaExclusaoAberto(true)
+                                }}
+                                className="h-7 w-7 text-slate-400 hover:text-red-600"
+                                title="Excluir modelo"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Card>
 
       {/* MODAL CRIAR / EDITAR MODELO */}
       <Dialog open={modalModeloAberto} onOpenChange={setModalModeloAberto}>

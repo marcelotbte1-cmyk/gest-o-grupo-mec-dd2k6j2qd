@@ -1157,8 +1157,11 @@ export const ColaboradorDetalhe: React.FC = () => {
               <span>{colaborador.expand?.cargo_id?.nome || 'Sem cargo definido'}</span>
               <span>•</span>
               <span>
-                Loja Atuante: {colaborador.expand?.loja_atuante_id?.codigo} (
-                {colaborador.expand?.loja_atuante_id?.nome})
+                Loja Atuante: {getNomeCurtoLoja(colaborador.expand?.loja_atuante_id)}
+                {colaborador.expand?.loja_atuante_id?.nome &&
+                colaborador.expand?.loja_atuante_id?.codigo?.toUpperCase() !== 'RET'
+                  ? ` (${colaborador.expand?.loja_atuante_id?.nome})`
+                  : ''}
               </span>
             </p>
           </div>
@@ -1272,8 +1275,9 @@ export const ColaboradorDetalhe: React.FC = () => {
                 <div>
                   <span className="text-slate-400 block text-[10px]">Loja Atuante</span>
                   <span className="font-semibold text-slate-800">
-                    {colaborador.expand?.loja_atuante_id?.codigo} -{' '}
-                    {colaborador.expand?.loja_atuante_id?.nome}
+                    {colaborador.expand?.loja_atuante_id?.codigo?.toUpperCase() === 'RET'
+                      ? 'Retaguarda'
+                      : `${colaborador.expand?.loja_atuante_id?.codigo || '-'} - ${colaborador.expand?.loja_atuante_id?.nome || '-'}`}
                   </span>
                 </div>
                 <div>

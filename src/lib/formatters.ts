@@ -57,10 +57,17 @@ export function formatarDataBR(data?: string | Date | null): string {
  */
 export function getNomeCurtoLoja(loja?: { codigo?: string; nome?: string } | null): string {
   if (!loja) return '-'
-  if (loja.codigo && loja.codigo.trim()) {
-    return loja.codigo.trim()
+  const codigo = (loja.codigo || '').trim()
+  if (codigo) {
+    if (codigo.toUpperCase() === 'RET') {
+      return 'Retaguarda'
+    }
+    return codigo
   }
   const nome = (loja.nome || '').trim()
+  if (nome.toUpperCase() === 'RET') {
+    return 'Retaguarda'
+  }
   const match = nome.match(/^(Loja\s*\d+)/i)
   if (match) {
     return match[1]

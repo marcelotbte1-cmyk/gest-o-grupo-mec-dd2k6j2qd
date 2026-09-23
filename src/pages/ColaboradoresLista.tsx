@@ -89,7 +89,8 @@ export const ColaboradoresLista: React.FC = () => {
   const [loading, setLoading] = useState(true)
 
   // Filtros
-  const [filtroLoja, setFiltroLoja] = useState<string>('all')
+  const [filtroLojaRegistro, setFiltroLojaRegistro] = useState<string>('all')
+  const [filtroLojaAtuante, setFiltroLojaAtuante] = useState<string>('all')
   const [filtroSituacao, setFiltroSituacao] = useState<string>('all')
   const [filtroCargo, setFiltroCargo] = useState<string>('all')
   const [filtroVinculo, setFiltroVinculo] = useState<string>('all')
@@ -215,7 +216,8 @@ export const ColaboradoresLista: React.FC = () => {
       setLoading(true)
       const [colabs, listaCargos, listaLojas, listaSits, todosContratos] = await Promise.all([
         listColaboradores({
-          lojaId: filtroLoja,
+          lojaRegistroId: filtroLojaRegistro,
+          lojaAtuanteId: filtroLojaAtuante,
           situacao: filtroSituacao,
           cargoId: filtroCargo,
           busca: filtroBusca,
@@ -291,7 +293,7 @@ export const ColaboradoresLista: React.FC = () => {
 
   useEffect(() => {
     carregarDados()
-  }, [filtroLoja, filtroSituacao, filtroCargo, filtroBusca])
+  }, [filtroLojaRegistro, filtroLojaAtuante, filtroSituacao, filtroCargo, filtroBusca])
 
   // Filtragem local por Tipo de Vínculo (Experiência ou Efetivo) sobre o quadro regular
   const colaboradoresFiltrados = useMemo(() => {
@@ -812,7 +814,7 @@ export const ColaboradoresLista: React.FC = () => {
           {/* Barra de Filtros */}
           <Card className="border-slate-200 shadow-sm bg-white">
             <CardContent className="p-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
                 <div>
                   <Label className="text-[11px] text-slate-500 mb-1 block">Buscar</Label>
                   <div className="relative">
@@ -827,16 +829,33 @@ export const ColaboradoresLista: React.FC = () => {
                 </div>
 
                 <div>
-                  <Label className="text-[11px] text-slate-500 mb-1 block">Loja</Label>
-                  <Select value={filtroLoja} onValueChange={setFiltroLoja}>
+                  <Label className="text-[11px] text-slate-500 mb-1 block">Loja de Registro</Label>
+                  <Select value={filtroLojaRegistro} onValueChange={setFiltroLojaRegistro}>
                     <SelectTrigger className="text-xs h-8">
                       <SelectValue placeholder="Todas as Lojas" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="all">Todas as Lojas</SelectItem>
+                      <SelectItem value="all">Todas</SelectItem>
                       {lojas.map((l) => (
                         <SelectItem key={l.id} value={l.id}>
-                          {l.codigo} - {l.nome}
+                          {l.codigo?.toUpperCase() === 'RET' ? 'Retaguarda' : l.codigo} - {l.nome}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div>
+                  <Label className="text-[11px] text-slate-500 mb-1 block">Loja Atuante</Label>
+                  <Select value={filtroLojaAtuante} onValueChange={setFiltroLojaAtuante}>
+                    <SelectTrigger className="text-xs h-8">
+                      <SelectValue placeholder="Todas as Lojas" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">Todas</SelectItem>
+                      {lojas.map((l) => (
+                        <SelectItem key={l.id} value={l.id}>
+                          {l.codigo?.toUpperCase() === 'RET' ? 'Retaguarda' : l.codigo} - {l.nome}
                         </SelectItem>
                       ))}
                     </SelectContent>

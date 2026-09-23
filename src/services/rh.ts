@@ -480,6 +480,8 @@ export async function excluirOuInativarTipoMovimentacao(
 
 export interface ListColaboradoresFilter {
   lojaId?: string
+  lojaRegistroId?: string
+  lojaAtuanteId?: string
   situacao?: string
   cargoId?: string
   busca?: string
@@ -487,7 +489,21 @@ export interface ListColaboradoresFilter {
 
 export async function listColaboradores(filter?: ListColaboradoresFilter): Promise<Colaborador[]> {
   const parts: string[] = []
-  if (filter?.lojaId && filter.lojaId !== 'all') {
+  // Filtro específico por Loja de Registro
+  if (filter?.lojaRegistroId && filter.lojaRegistroId !== 'all') {
+    parts.push(`loja_registro_id = '${filter.lojaRegistroId}'`)
+  }
+  // Filtro específico por Loja Atuante
+  if (filter?.lojaAtuanteId && filter.lojaAtuanteId !== 'all') {
+    parts.push(`loja_atuante_id = '${filter.lojaAtuanteId}'`)
+  }
+  // Compatibilidade com filtro combinado legado
+  if (
+    filter?.lojaId &&
+    filter.lojaId !== 'all' &&
+    !filter?.lojaRegistroId &&
+    !filter?.lojaAtuanteId
+  ) {
     parts.push(`(loja_atuante_id = '${filter.lojaId}' || loja_registro_id = '${filter.lojaId}')`)
   }
   if (filter?.situacao && filter.situacao !== 'all') {
