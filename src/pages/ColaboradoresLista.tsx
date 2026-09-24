@@ -1001,23 +1001,14 @@ export const ColaboradoresLista: React.FC = () => {
                           </td>
 
                           {/* Tipo de Vínculo: Experiência ou Efetivo */}
-                          <td className="p-3">
-                            <Badge
-                              variant="outline"
-                              className={
-                                statusExperiencia.tipoVinculo === 'Experiência'
-                                  ? 'bg-amber-50 text-amber-800 border-amber-300 font-medium text-[11px]'
-                                  : 'bg-emerald-50 text-emerald-800 border-emerald-300 font-medium text-[11px]'
-                              }
-                            >
-                              {statusExperiencia.tipoVinculo}
-                            </Badge>
+                          <td className="p-3 text-slate-700 font-normal">
+                            {statusExperiencia.tipoVinculo}
                           </td>
 
                           {/* Dias Restantes (sem negativos, apenas descrição / dias) */}
                           <td className="p-3 text-slate-700">
                             {statusExperiencia.tipoVinculo === 'Efetivo' ? (
-                              <span className="text-slate-500 font-medium">Efetivo</span>
+                              <span className="text-slate-400 font-normal">—</span>
                             ) : (
                               <div className="flex items-center gap-1.5">
                                 <Clock
