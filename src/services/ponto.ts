@@ -200,11 +200,187 @@ export async function listarColaboradoresElegiveisPonto(lojaId?: string): Promis
     expand: 'cargo_id,loja_atuante_id,loja_registro_id',
   })
 
-  // Filtrar gerentes
+  // Filtrar gerentes e lideranças sem folha de ponto (utilizam Controle de Folgas)
   return colabs.filter((c) => {
     const nomeCargo = (c.expand?.cargo_id?.nome || '').toLowerCase().trim()
     return !nomeCargo.includes('gerente')
   })
+}
+
+/**
+ * Resposta da geração em lote das folhas do ciclo
+ */
+export interface ResultadoGeracaoCiclo {
+  success: boolean
+  competencia_ano: number
+  competencia_mes: number
+  total_criadas: number
+  total_puladas: number
+  resumo_por_loja: Record<string, { criadas: number; puladas: number }>
+}
+
+/**
+ * Dispara a geração de folhas de ponto do ciclo 26->25 para todos os colaboradores elegíveis
+ * de uma loja específica ou de todas as lojas ativas.
+ * Pode ser acionado pelo botão "Gerar folhas do ciclo" do RH na tela /rh/folhas-ponto.
+ *
+ * Utiliza o endpoint de backend `/backend/v1/ponto/gerar-ciclo` (com fallback client-side seguro).
+ * Pula quem já tem folha no ciclo (idempotente), preservando folhas prévias ou repasses.
+ */
+export async function gerarFolhasCiclo(dados: {
+  lojaId?: string
+  competenciaAno: number
+  competenciaMes: number
+  usuarioId?: string
+  usuarioNome?: string
+}): Promise<ResultadoGeracaoCiclo> {
+  // 1. Tenta acionar via endpoint nativo do backend
+  try {
+    const resp = await pb.send<ResultadoGeracaoCiclo>('/backend/v1/ponto/gerar-ciclo', {
+      method: 'POST',
+      body: {
+        loja_id: dados.lojaId,
+        competencia_ano: dados.competenciaAno,
+        competencia_mes: dados.competenciaMes,
+        origem: 'manual_rh',
+      },
+    })
+    if (resp && resp.success) {
+      return resp
+    }
+  } catch (errBackend: any) {
+    console.warn(
+      'Endpoint do backend /backend/v1/ponto/gerar-ciclo falhou, acionando gerador client-side de contingência:',
+      errBackend?.message || errBackend,
+    )
+  }
+
+  // 2. Fallback client-side com PocketBase SDK
+  const colabs = await listarColaboradoresElegiveisPonto(dados.lojaId)
+  const todasLojas = await pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' })
+  const mapaLojas = new Map(todasLojas.map((l) => [l.id, l]))
+
+  let criadas = 0
+  let puladas = 0
+  const resumoPorLoja: Record<string, { criadas: number; puladas: number }> = {}
+
+  for (const c of colabs) {
+    if (!c.loja_atuante_id) continue
+    const lojaObj = mapaLojas.get(c.loja_atuante_id)
+    const lojaRotulo = lojaObj ? `${lojaObj.codigo} - ${lojaObj.nome}` : 'Loja'
+    if (!resumoPorLoja[lojaRotulo]) {
+      resumoPorLoja[lojaRotulo] = { criadas: 0, puladas: 0 }
+    }
+
+    // Verificar se já existe
+    try {
+      const existente = await pb
+        .collection('ponto_folhas')
+        .getFirstListItem(
+          `colaborador_id = '${c.id}' && competencia_ano = ${dados.competenciaAno} && competencia_mes = ${dados.competenciaMes}`,
+        )
+        .catch(() => null)
+
+      if (existente?.id) {
+        puladas++
+        resumoPorLoja[lojaRotulo].puladas++
+        continue
+      }
+    } catch {
+      /* intentionally ignored */
+    }
+
+    // Definir jornada: L3, L4, L5, L6 = estritamente 8h
+    const codigoLoja = lojaObj?.codigo || ''
+    const apenas8h = [
+      'L03',
+      'L04',
+      'L05',
+      'L3',
+      'L4',
+      'L5',
+      'L6',
+      'L06',
+      'Loja 03',
+      'Loja 04',
+      'Loja 05',
+      'Loja 06',
+    ].some((prefix) => codigoLoja.toUpperCase().includes(prefix.toUpperCase()))
+    let tipoJornada: TipoJornadaPonto = '8h'
+
+    if (!apenas8h) {
+      // Tenta buscar da folha anterior
+      let mesAnt = dados.competenciaMes - 1
+      let anoAnt = dados.competenciaAno
+      if (mesAnt === 0) {
+        mesAnt = 12
+        anoAnt -= 1
+      }
+      const folhaAnt = await pb
+        .collection('ponto_folhas')
+        .getFirstListItem<PontoFolha>(
+          `colaborador_id = '${c.id}' && competencia_ano = ${anoAnt} && competencia_mes = ${mesAnt}`,
+        )
+        .catch(() => null)
+
+      if (folhaAnt?.tipo_jornada) {
+        tipoJornada = folhaAnt.tipo_jornada
+      }
+    }
+
+    await criarFolhaPonto({
+      colaboradorId: c.id,
+      competenciaAno: dados.competenciaAno,
+      competenciaMes: dados.competenciaMes,
+      tipoJornada,
+      observacoes: `Folha gerada no lote do ciclo ${dados.competenciaMes}/${dados.competenciaAno}.`,
+    })
+
+    criadas++
+    resumoPorLoja[lojaRotulo].criadas++
+  }
+
+  // Registrar auditoria
+  try {
+    await pb.collection('auditoria').create({
+      usuario_id: dados.usuarioId || null,
+      entidade: 'ponto_folhas',
+      registro_id: `lote_ciclo_${dados.competenciaAno}_${dados.competenciaMes}`,
+      campo: 'GERAÇÃO MANUAL DE FOLHAS DO CICLO',
+      valor_anterior: '',
+      valor_novo: JSON.stringify({
+        total_criadas: criadas,
+        total_puladas: puladas,
+        loja_filtro: dados.lojaId || 'todas',
+        resumo_por_loja: resumoPorLoja,
+      }),
+      justificativa: `RH gerou folhas faltantes do ciclo ${dados.competenciaMes}/${dados.competenciaAno}: ${criadas} criada(s), ${puladas} já existente(s).`,
+    })
+  } catch (errAudit) {
+    console.warn('Falha na auditoria de geração manual do ciclo:', errAudit)
+  }
+
+  // Registrar notificação no painel de pendências/notificações
+  try {
+    await pb.collection('notificacoes').create({
+      titulo: `Folhas de Ponto do Ciclo ${dados.competenciaMes}/${dados.competenciaAno} Geradas`,
+      descricao: `Geração concluída: ${criadas} folha(s) criada(s) e ${puladas} folha(s) existente(s) preservada(s).`,
+      perfil_alvo: 'Administrador,RH',
+      lida: false,
+      link: `/rh/folhas-ponto?ano=${dados.competenciaAno}&mes=${dados.competenciaMes}`,
+    })
+  } catch (errNotif) {
+    console.warn('Falha na notificacao de geracao:', errNotif)
+  }
+
+  return {
+    success: true,
+    competencia_ano: dados.competenciaAno,
+    competencia_mes: dados.competenciaMes,
+    total_criadas: criadas,
+    total_puladas: puladas,
+    resumo_por_loja: resumoPorLoja,
+  }
 }
 
 /**

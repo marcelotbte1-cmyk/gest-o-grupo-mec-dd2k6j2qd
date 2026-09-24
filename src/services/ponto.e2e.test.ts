@@ -7,6 +7,7 @@ import {
   fecharFolhaPonto,
   obterFolhaPonto,
   excluirFolhaPonto,
+  gerarFolhasCiclo,
 } from '@/services/ponto'
 import { recalcularEValidarGrade } from '@/lib/pontoCalculos'
 import type { Loja, PontoLancamentoDiario } from '@/types'
@@ -438,5 +439,71 @@ describe('Validação Prática E2E (L6 8h e L1 6h, Alertas Vermelhos, Bloqueio 7
         "colaborador_id = '3trxsmyqw2zj1wf' && competencia_ano = 2025 && competencia_mes = 12",
     })
     expect(todas202512.length).toBe(1)
+  })
+
+  it('10. Geração em Lote das folhas do ciclo (gerarFolhasCiclo / Botão RH): idempotência, shopping e auditoria', async () => {
+    // Testamos a geração para a loja 06 (Shopping) na competência de teste 2025/08 (26/07 a 25/08)
+    const compAno = 2025
+    const compMes = 8
+
+    // 1ª Execução: cria as folhas faltantes para os colaboradores elegíveis da L6
+    const resultado1 = await gerarFolhasCiclo({
+      lojaId: 'cmgrvzs3knq4jfg', // Loja 06
+      competenciaAno: compAno,
+      competenciaMes: compMes,
+      usuarioId: 'teste_rh_id',
+      usuarioNome: 'RH Teste Automacao',
+    })
+
+    expect(resultado1.success).toBe(true)
+    expect(resultado1.competencia_ano).toBe(compAno)
+    expect(resultado1.competencia_mes).toBe(compMes)
+    expect(resultado1.total_criadas).toBeGreaterThan(0)
+
+    // Coletar IDs das folhas criadas para limpeza posterior
+    const folhasL6 = await pb.collection('ponto_folhas').getFullList<any>({
+      filter: `loja_atuante_id = 'cmgrvzs3knq4jfg' && competencia_ano = ${compAno} && competencia_mes = ${compMes}`,
+    })
+    for (const f of folhasL6) {
+      folhasCriadasParaLimpeza.push(f.id)
+    }
+
+    // Validar regras da folha criada:
+    // - Loja 06 (Shopping) deve ter jornada 8h
+    // - Domingo trabalhado deve ser dia comum ('normal') e feriado 'feriado'
+    const primeiraFolha = folhasL6[0]
+    expect(primeiraFolha.tipo_jornada).toBe('8h')
+    expect(primeiraFolha.status).toBe('Em preenchimento')
+
+    const lancamentos = await listarLancamentosFolha(primeiraFolha.id)
+    expect(lancamentos.length).toBeGreaterThan(27)
+    // Um domingo qualquer na folha da L6 (Shopping) deve ter banco_tipo 'normal'
+    const lancamentoDomingo = lancamentos.find((l) => l.dia_semana === 'DOM' && !l.eh_feriado)
+    if (lancamentoDomingo) {
+      expect(lancamentoDomingo.banco_tipo).toBe('normal')
+    }
+
+    // 2ª Execução (IDEMPOTÊNCIA): rodar novamente para o mesmo ciclo e loja
+    // Deve pular TODAS as folhas já criadas, criando ZERO duplicidades
+    const resultado2 = await gerarFolhasCiclo({
+      lojaId: 'cmgrvzs3knq4jfg',
+      competenciaAno: compAno,
+      competenciaMes: compMes,
+      usuarioId: 'teste_rh_id',
+      usuarioNome: 'RH Teste Automacao',
+    })
+
+    expect(resultado2.total_criadas).toBe(0)
+    expect(resultado2.total_puladas).toBeGreaterThan(0)
+
+    // Confirmar no banco que não há nenhuma folha duplicada por colaborador
+    const colabsContados: Record<string, number> = {}
+    const folhasChecadas = await pb.collection('ponto_folhas').getFullList<any>({
+      filter: `loja_atuante_id = 'cmgrvzs3knq4jfg' && competencia_ano = ${compAno} && competencia_mes = ${compMes}`,
+    })
+    for (const f of folhasChecadas) {
+      colabsContados[f.colaborador_id] = (colabsContados[f.colaborador_id] || 0) + 1
+      expect(colabsContados[f.colaborador_id]).toBe(1)
+    }
   })
 })

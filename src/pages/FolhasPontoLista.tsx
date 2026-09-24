@@ -58,6 +58,7 @@ import {
   listarFolhasPontoPorLoja,
   listarColaboradoresElegiveisPonto,
   criarFolhaPonto,
+  gerarFolhasCiclo,
   excluirFolhaPonto,
   enviarFolhasParaAssinaturaEmLote,
   listarLancamentosFolha,
@@ -112,6 +113,13 @@ export function FolhasPontoLista() {
   const [folhaExcluindoAdmin, setFolhaExcluindoAdmin] = useState<PontoFolha | null>(null)
   const [justificativaExclusao, setJustificativaExclusao] = useState<string>('')
   const [excluindoAdmin, setExcluindoAdmin] = useState<boolean>(false)
+
+  // Modal / Ação "Gerar folhas do ciclo" (Requisito 2)
+  const [modalGerarCicloAberto, setModalGerarCicloAberto] = useState<boolean>(false)
+  const [gerarCicloLojaId, setGerarCicloLojaId] = useState<string>('todas')
+  const [gerarCicloMes, setGerarCicloMes] = useState<number>(10)
+  const [gerarCicloAno, setGerarCicloAno] = useState<number>(2026)
+  const [gerandoCiclo, setGerandoCiclo] = useState<boolean>(false)
 
   // Carrega lista de lojas (respeitando canAccessAllStores para gerentes/usuários de loja única)
   useEffect(() => {
@@ -685,6 +693,24 @@ export function FolhasPontoLista() {
 
           {podeCriar && (
             <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setGerarCicloLojaId(lojaSelecionadaId || 'todas')
+                setGerarCicloMes(competenciaMes)
+                setGerarCicloAno(competenciaAno)
+                setModalGerarCicloAberto(true)
+              }}
+              className="text-xs border-amber-300 text-amber-800 hover:bg-amber-50 flex items-center gap-1.5"
+              title="Cria automaticamente apenas as folhas que faltarem no ciclo para os colaboradores elegíveis"
+            >
+              <CalendarRange className="w-3.5 h-3.5 text-amber-600" />
+              <span>Gerar folhas do ciclo</span>
+            </Button>
+          )}
+
+          {podeCriar && (
+            <Button
               onClick={handleAbrirNovaFolha}
               size="sm"
               className="bg-amber-600 hover:bg-amber-700 text-white text-xs flex items-center gap-1.5 shadow-sm"
@@ -968,14 +994,30 @@ export function FolhasPontoLista() {
                   : 'As folhas fechadas com decisão de saldos aparecerão nesta aba.'}
               </p>
               {podeCriar && abaAtiva === 'aberto' && (
-                <Button
-                  onClick={handleAbrirNovaFolha}
-                  size="sm"
-                  className="mt-4 bg-amber-600 hover:bg-amber-700 text-white text-xs"
-                >
-                  <Plus className="w-3.5 h-3.5 mr-1" />
-                  Gerar Folha de Ponto
-                </Button>
+                <div className="flex items-center justify-center gap-2 mt-4">
+                  <Button
+                    onClick={() => {
+                      setGerarCicloLojaId(lojaSelecionadaId || 'todas')
+                      setGerarCicloMes(competenciaMes)
+                      setGerarCicloAno(competenciaAno)
+                      setModalGerarCicloAberto(true)
+                    }}
+                    size="sm"
+                    variant="outline"
+                    className="border-amber-400 text-amber-800 hover:bg-amber-50 text-xs"
+                  >
+                    <CalendarRange className="w-3.5 h-3.5 mr-1 text-amber-600" />
+                    Gerar folhas do ciclo
+                  </Button>
+                  <Button
+                    onClick={handleAbrirNovaFolha}
+                    size="sm"
+                    className="bg-amber-600 hover:bg-amber-700 text-white text-xs"
+                  >
+                    <Plus className="w-3.5 h-3.5 mr-1" />
+                    Nova Folha Individual
+                  </Button>
+                </div>
               )}
             </div>
           ) : (
@@ -1754,6 +1796,163 @@ export function FolhasPontoLista() {
               className="text-xs"
             >
               Fechar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal 'Gerar folhas do ciclo' (Requisito 2) */}
+      <Dialog open={modalGerarCicloAberto} onOpenChange={setModalGerarCicloAberto}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-slate-800 flex items-center gap-1.5">
+              <CalendarRange className="w-4 h-4 text-amber-600" />
+              <span>Gerar Folhas do Ciclo</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Gera automaticamente as folhas de ponto do ciclo (26 a 25) para os colaboradores
+              elegíveis da loja selecionada (ou de todas as lojas),{' '}
+              <strong>pulando quem já tem folha criada</strong>. Ideal para admitidos no meio do
+              ciclo ou inicialização do período.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2 text-xs">
+            <div>
+              <Label className="text-xs font-semibold text-slate-700 mb-1 block">
+                Loja Atuante
+              </Label>
+              <Select value={gerarCicloLojaId} onValueChange={setGerarCicloLojaId}>
+                <SelectTrigger className="h-8 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="todas">Todas as Lojas Ativas</SelectItem>
+                  {lojas.map((l) => (
+                    <SelectItem key={l.id} value={l.id}>
+                      {l.codigo} - {l.nome} ({l.local_tipo})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label className="text-xs font-semibold text-slate-700 mb-1 block">
+                  Competência (Mês Fechamento)
+                </Label>
+                <Select
+                  value={String(gerarCicloMes)}
+                  onValueChange={(val) => setGerarCicloMes(Number(val))}
+                >
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1">Janeiro (26/12 a 25/01)</SelectItem>
+                    <SelectItem value="2">Fevereiro (26/01 a 25/02)</SelectItem>
+                    <SelectItem value="3">Março (26/02 a 25/03)</SelectItem>
+                    <SelectItem value="4">Abril (26/03 a 25/04)</SelectItem>
+                    <SelectItem value="5">Maio (26/04 a 25/05)</SelectItem>
+                    <SelectItem value="6">Junho (26/05 a 25/06)</SelectItem>
+                    <SelectItem value="7">Julho (26/06 a 25/07)</SelectItem>
+                    <SelectItem value="8">Agosto (26/07 a 25/08)</SelectItem>
+                    <SelectItem value="9">Setembro (26/08 a 25/09)</SelectItem>
+                    <SelectItem value="10">Outubro (26/09 a 25/10)</SelectItem>
+                    <SelectItem value="11">Novembro (26/10 a 25/11)</SelectItem>
+                    <SelectItem value="12">Dezembro (26/11 a 25/12)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div>
+                <Label className="text-xs font-semibold text-slate-700 mb-1 block">Ano</Label>
+                <Select
+                  value={String(gerarCicloAno)}
+                  onValueChange={(val) => setGerarCicloAno(Number(val))}
+                >
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="2025">2025</SelectItem>
+                    <SelectItem value="2026">2026</SelectItem>
+                    <SelectItem value="2027">2027</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-200 rounded p-2.5 text-[11px] text-slate-600 space-y-1">
+              <div className="font-semibold text-slate-700">Regras aplicadas na geração:</div>
+              <div>• Grade completa do período 26 a 25 com feriados móveis/fixos calculados</div>
+              <div>• Lojas de Shopping: domingos são dias comuns (só feriados vão a 100%)</div>
+              <div>• Lojas L3, L4, L5 e L6: carga restrita a 8h; L01: 6h ou 8h</div>
+              <div>• Cargos de liderança (gerentes) são excluídos (usam Controle de Folgas)</div>
+              <div>• Folhas existentes são preservadas (não há duplicidade de registros)</div>
+              <div>• Auditoria do lote e notificação ao RH gravadas automaticamente</div>
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={gerandoCiclo}
+              onClick={() => setModalGerarCicloAberto(false)}
+              className="text-xs"
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={gerandoCiclo}
+              onClick={async () => {
+                setGerandoCiclo(true)
+                try {
+                  const resultado = await gerarFolhasCiclo({
+                    lojaId: gerarCicloLojaId === 'todas' ? undefined : gerarCicloLojaId,
+                    competenciaAno: gerarCicloAno,
+                    competenciaMes: gerarCicloMes,
+                    usuarioId: user?.id || '',
+                    usuarioNome: user?.name || user?.email || 'RH',
+                  })
+
+                  // Alinhar os filtros da tela para o mês gerado
+                  setCompetenciaAno(gerarCicloAno)
+                  setCompetenciaMes(gerarCicloMes)
+                  if (gerarCicloLojaId !== 'todas') {
+                    setLojaSelecionadaId(gerarCicloLojaId)
+                  }
+
+                  toast.success(
+                    `Geração concluída! ${resultado.total_criadas} folha(s) criada(s), ${resultado.total_puladas} já existente(s) preservada(s).`,
+                  )
+                  setModalGerarCicloAberto(false)
+                  await carregarFolhas()
+                } catch (err: any) {
+                  console.error('Erro ao gerar folhas do ciclo:', err)
+                  toast.error(err.message || 'Erro ao gerar folhas do ciclo.')
+                } finally {
+                  setGerandoCiclo(false)
+                }
+              }}
+              className="bg-amber-600 hover:bg-amber-700 text-white text-xs flex items-center gap-1.5"
+            >
+              {gerandoCiclo ? (
+                <>
+                  <Clock className="w-3.5 h-3.5 animate-spin" />
+                  <span>Gerando folhas...</span>
+                </>
+              ) : (
+                <>
+                  <CalendarRange className="w-3.5 h-3.5" />
+                  <span>Gerar Folhas Faltantes</span>
+                </>
+              )}
             </Button>
           </DialogFooter>
         </DialogContent>
