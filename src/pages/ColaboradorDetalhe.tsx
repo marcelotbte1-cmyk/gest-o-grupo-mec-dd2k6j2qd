@@ -103,7 +103,15 @@ import {
   hardDeleteColaborador,
 } from '@/services/rh'
 import { formatarDataBR, getNomeCurtoLoja, paraDataInput } from '@/lib/formatters'
-import { limparCpf, formatarCpf, validarCpf } from '@/lib/capitalizacao'
+import {
+  limparCpf,
+  formatarCpf,
+  validarCpf,
+  capitalizarNome,
+  formatarTelefone,
+  limparCep,
+  formatarCep,
+} from '@/lib/capitalizacao'
 import { calcularStatusContrato } from '@/lib/contratos'
 import {
   AlertDialog,
@@ -164,6 +172,60 @@ export const ColaboradorDetalhe: React.FC = () => {
 
   // Form States
   const [editColabData, setEditColabData] = useState<Partial<Colaborador>>({})
+  const [buscandoCepEdicao, setBuscandoCepEdicao] = useState(false)
+  const [camposEditadosManualmente, setCamposEditadosManualmente] = useState<
+    Record<string, boolean>
+  >({})
+
+  // Busca automática de CEP via ViaCEP para Edição
+  const handleBuscarCepEdicao = async (cepParaBuscar: string) => {
+    const limpo = limparCep(cepParaBuscar)
+    if (limpo.length !== 8) return
+
+    try {
+      setBuscandoCepEdicao(true)
+      const res = await fetch(`https://viacep.com.br/ws/${limpo}/json/`)
+      const data = await res.json()
+
+      if (!data.erro) {
+        setEditColabData((prev) => ({
+          ...prev,
+          endereco: camposEditadosManualmente.endereco
+            ? prev.endereco
+            : data.logradouro
+              ? capitalizarNome(data.logradouro)
+              : prev.endereco,
+          bairro: camposEditadosManualmente.bairro
+            ? prev.bairro
+            : data.bairro
+              ? capitalizarNome(data.bairro)
+              : prev.bairro,
+          cidade: camposEditadosManualmente.cidade
+            ? prev.cidade
+            : data.localidade
+              ? capitalizarNome(data.localidade)
+              : prev.cidade,
+        }))
+        toast({
+          title: 'Endereço encontrado!',
+          description: `${data.logradouro || ''}, ${data.bairro || ''} - ${data.localidade || ''}`,
+        })
+      } else {
+        toast({
+          title: 'CEP não localizado',
+          description: 'Verifique o número digitado ou preencha o endereço manualmente.',
+        })
+      }
+    } catch (e) {
+      console.warn('Erro ao consultar ViaCEP:', e)
+      toast({
+        title: 'Não foi possível consultar o CEP',
+        description: 'Você pode preencher o endereço manualmente.',
+      })
+    } finally {
+      setBuscandoCepEdicao(false)
+    }
+  }
   // Modal de confirmação de Reativação (Correção vs Recontratação)
   const [modalReativacaoAberto, setModalReativacaoAberto] = useState(false)
   const [tipoReativacaoEscolhida, setTipoReativacaoEscolhida] = useState<
@@ -337,8 +399,6 @@ export const ColaboradorDetalhe: React.FC = () => {
           ctps: editColabData.ctps,
           ctps_numero: editColabData.ctps_numero,
           ctps_serie: editColabData.ctps_serie,
-          nacionalidade: editColabData.nacionalidade,
-          profissao: editColabData.profissao,
           pis: editColabData.pis,
           celular: editColabData.celular,
           email: editColabData.email,
@@ -350,6 +410,7 @@ export const ColaboradorDetalhe: React.FC = () => {
           cep: editColabData.cep,
           estado_civil: editColabData.estado_civil,
           contato_emergencia: editColabData.contato_emergencia,
+          telefone_emergencia: editColabData.telefone_emergencia,
           data_admissao: editColabData.data_admissao
             ? paraDataInput(editColabData.data_admissao)
             : undefined,
@@ -397,8 +458,6 @@ export const ColaboradorDetalhe: React.FC = () => {
         ctps: editColabData.ctps,
         ctps_numero: editColabData.ctps_numero,
         ctps_serie: editColabData.ctps_serie,
-        nacionalidade: editColabData.nacionalidade,
-        profissao: editColabData.profissao,
         pis: editColabData.pis,
         celular: editColabData.celular,
         email: editColabData.email,
@@ -412,6 +471,7 @@ export const ColaboradorDetalhe: React.FC = () => {
         possui_filhos: editColabData.possui_filhos,
         qtd_filhos: editColabData.qtd_filhos,
         contato_emergencia: editColabData.contato_emergencia,
+        telefone_emergencia: editColabData.telefone_emergencia,
         nome_mae: editColabData.nome_mae,
         situacao: situacaoFinal,
         // NUNCA zerar data_rescisao por engano: se o banco tem valor e usuário não limpou via reativação, preserva
@@ -465,8 +525,6 @@ export const ColaboradorDetalhe: React.FC = () => {
         ctps: editColabData.ctps,
         ctps_numero: editColabData.ctps_numero,
         ctps_serie: editColabData.ctps_serie,
-        nacionalidade: editColabData.nacionalidade,
-        profissao: editColabData.profissao,
         pis: editColabData.pis,
         celular: editColabData.celular,
         email: editColabData.email,
@@ -478,6 +536,7 @@ export const ColaboradorDetalhe: React.FC = () => {
         cep: editColabData.cep,
         estado_civil: editColabData.estado_civil,
         contato_emergencia: editColabData.contato_emergencia,
+        telefone_emergencia: editColabData.telefone_emergencia,
         data_admissao: editColabData.data_admissao
           ? paraDataInput(editColabData.data_admissao)
           : undefined,
@@ -1162,11 +1221,15 @@ export const ColaboradorDetalhe: React.FC = () => {
       {/* Barra Superior / Breadcrumb */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200">
         <div className="flex items-center gap-3">
-          <Link to="/rh/colaboradores">
-            <Button variant="ghost" size="icon" className="h-8 w-8 text-slate-600">
-              <ArrowLeft className="w-4 h-4" />
-            </Button>
-          </Link>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => navigate('/rh/colaboradores')}
+            className="h-8 w-8 text-slate-600"
+            title="Voltar para a listagem"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </Button>
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-bold text-slate-900">{colaborador.nome_completo}</h1>
@@ -1236,6 +1299,7 @@ export const ColaboradorDetalhe: React.FC = () => {
                       !c.excluido_em && c.situacao !== 'Inativo' && c.situacao !== 'Rescindido',
                   ) || contratos[0]
                 const dataRescAtual = colaborador.data_rescisao || vig?.data_rescisao || ''
+                setCamposEditadosManualmente({})
                 setEditColabData({
                   ...colaborador,
                   data_rescisao: dataRescAtual,
@@ -1386,37 +1450,23 @@ export const ColaboradorDetalhe: React.FC = () => {
               </CardContent>
             </Card>
 
-            {/* Bloco 3: Pessoal e Família */}
+            {/* Bloco 3: Pessoal e Família (sem Nacionalidade e sem Profissão) */}
             <Card className="border-slate-200 shadow-sm">
               <CardHeader className="p-4 pb-2 border-b border-slate-100">
                 <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
                   <User className="w-4 h-4 text-amber-600" /> Dados Pessoais e Familiares
                 </CardTitle>
               </CardHeader>
-              <CardContent className="p-4 space-y-2 text-xs">
+              <CardContent className="p-4 space-y-2.5 text-xs">
                 <div>
                   <span className="text-slate-400 block text-[10px]">Data de Nascimento</span>
                   <span className="font-mono text-slate-700">
                     {formatarData(colaborador.data_nascimento)}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <span className="text-slate-400 block text-[10px]">Nacionalidade</span>
-                    <span className="text-slate-800">
-                      {colaborador.nacionalidade || 'Brasileira'}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[10px]">Estado Civil</span>
-                    <span className="text-slate-800">{colaborador.estado_civil || '-'}</span>
-                  </div>
-                </div>
                 <div>
-                  <span className="text-slate-400 block text-[10px]">Profissão</span>
-                  <span className="text-slate-800">
-                    {colaborador.profissao || colaborador.expand?.cargo_id?.nome || '-'}
-                  </span>
+                  <span className="text-slate-400 block text-[10px]">Estado Civil</span>
+                  <span className="text-slate-800">{colaborador.estado_civil || '-'}</span>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
@@ -1446,19 +1496,30 @@ export const ColaboradorDetalhe: React.FC = () => {
             <CardContent className="p-4 grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
               <div>
                 <span className="text-slate-400 block text-[10px]">Celular / WhatsApp</span>
-                <span className="font-mono text-slate-800">{colaborador.celular || '-'}</span>
+                <span className="font-mono text-slate-800">
+                  {colaborador.celular ? formatarTelefone(colaborador.celular) : '-'}
+                </span>
               </div>
               <div>
                 <span className="text-slate-400 block text-[10px]">E-mail</span>
                 <span className="text-slate-800">{colaborador.email || '-'}</span>
               </div>
-              <div>
+              <div className="md:col-span-2">
                 <span className="text-slate-400 block text-[10px]">Contato de Emergência</span>
-                <span className="text-slate-800">{colaborador.contato_emergencia || '-'}</span>
+                <span className="text-slate-800 font-medium">
+                  {colaborador.contato_emergencia || '-'}
+                  {colaborador.telefone_emergencia && (
+                    <span className="font-mono font-normal text-slate-600 ml-2">
+                      ({formatarTelefone(colaborador.telefone_emergencia)})
+                    </span>
+                  )}
+                </span>
               </div>
               <div>
                 <span className="text-slate-400 block text-[10px]">CEP</span>
-                <span className="font-mono text-slate-800">{colaborador.cep || '-'}</span>
+                <span className="font-mono text-slate-800">
+                  {colaborador.cep ? formatarCep(colaborador.cep) : '-'}
+                </span>
               </div>
               <div className="md:col-span-2">
                 <span className="text-slate-400 block text-[10px]">Logradouro / Número</span>
@@ -1471,7 +1532,7 @@ export const ColaboradorDetalhe: React.FC = () => {
                 <span className="text-slate-400 block text-[10px]">Complemento</span>
                 <span className="text-slate-800">{colaborador.complemento || '-'}</span>
               </div>
-              <div>
+              <div className="md:col-span-4">
                 <span className="text-slate-400 block text-[10px]">Bairro / Cidade</span>
                 <span className="text-slate-800">
                   {colaborador.bairro ? `${colaborador.bairro}, ` : ''}
@@ -2745,30 +2806,6 @@ export const ColaboradorDetalhe: React.FC = () => {
               </div>
 
               <div>
-                <Label className="text-xs font-medium">Nacionalidade</Label>
-                <Input
-                  value={editColabData.nacionalidade || ''}
-                  onChange={(e) =>
-                    setEditColabData({ ...editColabData, nacionalidade: e.target.value })
-                  }
-                  placeholder="Ex: Brasileira"
-                  className="text-xs mt-1"
-                />
-              </div>
-
-              <div>
-                <Label className="text-xs font-medium">Profissão</Label>
-                <Input
-                  value={editColabData.profissao || ''}
-                  onChange={(e) =>
-                    setEditColabData({ ...editColabData, profissao: e.target.value })
-                  }
-                  placeholder="Ex: Vendedor(a)"
-                  className="text-xs mt-1"
-                />
-              </div>
-
-              <div>
                 <Label className="text-xs font-medium">Estado Civil</Label>
                 <Select
                   value={editColabData.estado_civil || 'Solteiro(a)'}
@@ -2834,8 +2871,9 @@ export const ColaboradorDetalhe: React.FC = () => {
               </div>
 
               <div>
-                <Label className="text-xs font-medium">Contato de Emergência</Label>
+                <Label className="text-xs font-medium">Contato de Emergência (Nome)</Label>
                 <Input
+                  placeholder="Nome do contato"
                   value={editColabData.contato_emergencia || ''}
                   onChange={(e) =>
                     setEditColabData({ ...editColabData, contato_emergencia: e.target.value })
@@ -2844,11 +2882,60 @@ export const ColaboradorDetalhe: React.FC = () => {
                 />
               </div>
 
+              <div>
+                <Label className="text-xs font-medium">Telefone Contato de Emergência</Label>
+                <Input
+                  placeholder="(00) 00000-0000"
+                  value={editColabData.telefone_emergencia || ''}
+                  onChange={(e) =>
+                    setEditColabData({
+                      ...editColabData,
+                      telefone_emergencia: formatarTelefone(e.target.value),
+                    })
+                  }
+                  maxLength={15}
+                  className="text-xs mt-1 font-mono"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between">
+                  <Label className="text-xs font-medium">CEP</Label>
+                  {buscandoCepEdicao && (
+                    <span className="text-[10px] text-amber-600 animate-pulse font-medium">
+                      Buscando endereço...
+                    </span>
+                  )}
+                </div>
+                <Input
+                  placeholder="12000-000"
+                  value={editColabData.cep || ''}
+                  onChange={(e) => {
+                    const formatado = formatarCep(e.target.value)
+                    setEditColabData({ ...editColabData, cep: formatado })
+                    const limpo = limparCep(formatado)
+                    if (limpo.length === 8) {
+                      handleBuscarCepEdicao(limpo)
+                    }
+                  }}
+                  onBlur={() => {
+                    if (editColabData.cep) {
+                      handleBuscarCepEdicao(editColabData.cep)
+                    }
+                  }}
+                  maxLength={9}
+                  className="text-xs mt-1 font-mono"
+                />
+              </div>
+
               <div className="sm:col-span-2">
                 <Label className="text-xs font-medium">Endereço (Logradouro)</Label>
                 <Input
                   value={editColabData.endereco || ''}
-                  onChange={(e) => setEditColabData({ ...editColabData, endereco: e.target.value })}
+                  onChange={(e) => {
+                    setCamposEditadosManualmente((prev) => ({ ...prev, endereco: true }))
+                    setEditColabData({ ...editColabData, endereco: e.target.value })
+                  }}
                   placeholder="Rua, Avenida, Praça..."
                   className="text-xs mt-1"
                 />
@@ -2867,11 +2954,40 @@ export const ColaboradorDetalhe: React.FC = () => {
               </div>
 
               <div>
-                <Label className="text-xs font-medium">CEP</Label>
+                <Label className="text-xs font-medium">Complemento</Label>
                 <Input
-                  value={editColabData.cep || ''}
-                  onChange={(e) => setEditColabData({ ...editColabData, cep: e.target.value })}
-                  className="text-xs mt-1 font-mono"
+                  value={editColabData.complemento || ''}
+                  onChange={(e) =>
+                    setEditColabData({ ...editColabData, complemento: e.target.value })
+                  }
+                  placeholder="Apto, Bloco..."
+                  className="text-xs mt-1"
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">Bairro</Label>
+                <Input
+                  value={editColabData.bairro || ''}
+                  onChange={(e) => {
+                    setCamposEditadosManualmente((prev) => ({ ...prev, bairro: true }))
+                    setEditColabData({ ...editColabData, bairro: e.target.value })
+                  }}
+                  placeholder="Bairro"
+                  className="text-xs mt-1"
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">Cidade</Label>
+                <Input
+                  value={editColabData.cidade || ''}
+                  onChange={(e) => {
+                    setCamposEditadosManualmente((prev) => ({ ...prev, cidade: true }))
+                    setEditColabData({ ...editColabData, cidade: e.target.value })
+                  }}
+                  placeholder="Cidade"
+                  className="text-xs mt-1"
                 />
               </div>
             </div>

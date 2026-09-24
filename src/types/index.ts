@@ -377,6 +377,7 @@ export interface Colaborador {
   possui_filhos?: boolean
   qtd_filhos?: number
   contato_emergencia?: string
+  telefone_emergencia?: string
   nome_mae?: string
   expand?: {
     cargo_id?: Cargo

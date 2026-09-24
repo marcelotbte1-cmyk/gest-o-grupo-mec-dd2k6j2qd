@@ -65,6 +65,8 @@ import {
   limparCpf,
   formatarCpf,
   validarCpf,
+  limparCep,
+  formatarCep,
   formatarTelefone,
 } from '@/lib/capitalizacao'
 import {
@@ -88,14 +90,81 @@ export const ColaboradoresLista: React.FC = () => {
   const [contratosMap, setContratosMap] = useState<Map<string, ContratoTrabalho>>(new Map())
   const [loading, setLoading] = useState(true)
 
-  // Filtros
-  const [filtroLojaRegistro, setFiltroLojaRegistro] = useState<string>('all')
-  const [filtroLojaAtuante, setFiltroLojaAtuante] = useState<string>('all')
-  const [filtroSituacao, setFiltroSituacao] = useState<string>('all')
-  const [filtroCargo, setFiltroCargo] = useState<string>('all')
-  const [filtroVinculo, setFiltroVinculo] = useState<string>('all')
-  const [filtroBusca, setFiltroBusca] = useState<string>('')
+  // Filtros persistidos na sessão (para manter o estado ao entrar nos detalhes e voltar)
+  const FILTROS_STORAGE_KEY = 'mec_rh_colaboradores_filtros'
+  const filtrosIniciaisSalvos = useMemo(() => {
+    try {
+      const salvo = sessionStorage.getItem(FILTROS_STORAGE_KEY)
+      if (salvo) return JSON.parse(salvo)
+    } catch {
+      /* ignore */
+    }
+    return null
+  }, [])
+
+  const [filtroLojaRegistro, setFiltroLojaRegistro] = useState<string>(
+    filtrosIniciaisSalvos?.lojaRegistro || 'all',
+  )
+  const [filtroLojaAtuante, setFiltroLojaAtuante] = useState<string>(
+    filtrosIniciaisSalvos?.lojaAtuante || 'all',
+  )
+  const [filtroSituacao, setFiltroSituacao] = useState<string>(
+    filtrosIniciaisSalvos?.situacao || 'all',
+  )
+  const [filtroCargo, setFiltroCargo] = useState<string>(filtrosIniciaisSalvos?.cargo || 'all')
+  const [filtroVinculo, setFiltroVinculo] = useState<string>(
+    filtrosIniciaisSalvos?.vinculo || 'all',
+  )
+  const [filtroBusca, setFiltroBusca] = useState<string>(filtrosIniciaisSalvos?.busca || '')
   const [exibirDadosSensiveis, setExibirDadosSensiveis] = useState<boolean>(false)
+
+  // Salva no sessionStorage sempre que qualquer filtro mudar
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        FILTROS_STORAGE_KEY,
+        JSON.stringify({
+          lojaRegistro: filtroLojaRegistro,
+          lojaAtuante: filtroLojaAtuante,
+          situacao: filtroSituacao,
+          cargo: filtroCargo,
+          vinculo: filtroVinculo,
+          busca: filtroBusca,
+        }),
+      )
+    } catch {
+      /* ignore */
+    }
+  }, [
+    filtroLojaRegistro,
+    filtroLojaAtuante,
+    filtroSituacao,
+    filtroCargo,
+    filtroVinculo,
+    filtroBusca,
+  ])
+
+  const handleLimparFiltros = () => {
+    setFiltroLojaRegistro('all')
+    setFiltroLojaAtuante('all')
+    setFiltroSituacao('all')
+    setFiltroCargo('all')
+    setFiltroVinculo('all')
+    setFiltroBusca('')
+    try {
+      sessionStorage.removeItem(FILTROS_STORAGE_KEY)
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const temFiltroAtivo =
+    filtroLojaRegistro !== 'all' ||
+    filtroLojaAtuante !== 'all' ||
+    filtroSituacao !== 'all' ||
+    filtroCargo !== 'all' ||
+    filtroVinculo !== 'all' ||
+    filtroBusca.trim() !== ''
 
   // Alerta Modal de Término de Experiência (Requisito 11)
   const [alertaContratosAberto, setAlertaContratosAberto] = useState(false)
@@ -196,7 +265,63 @@ export const ColaboradoresLista: React.FC = () => {
     possui_filhos: false,
     qtd_filhos: 0,
     contato_emergencia: '',
+    telefone_emergencia: '',
     nome_mae: '',
+  }
+
+  // Estado de busca de CEP no modal novo
+  const [buscandoCepNovo, setBuscandoCepNovo] = useState(false)
+  const [camposEditadosManualmenteNovo, setCamposEditadosManualmenteNovo] = useState<
+    Record<string, boolean>
+  >({})
+
+  const handleBuscarCepNovo = async (cepParaBuscar: string) => {
+    const limpo = limparCep(cepParaBuscar)
+    if (limpo.length !== 8) return
+
+    try {
+      setBuscandoCepNovo(true)
+      const res = await fetch(`https://viacep.com.br/ws/${limpo}/json/`)
+      const data = await res.json()
+
+      if (!data.erro) {
+        setFormData((prev) => ({
+          ...prev,
+          endereco: camposEditadosManualmenteNovo.endereco
+            ? prev.endereco
+            : data.logradouro
+              ? capitalizarNome(data.logradouro)
+              : prev.endereco,
+          bairro: camposEditadosManualmenteNovo.bairro
+            ? prev.bairro
+            : data.bairro
+              ? capitalizarNome(data.bairro)
+              : prev.bairro,
+          cidade: camposEditadosManualmenteNovo.cidade
+            ? prev.cidade
+            : data.localidade
+              ? capitalizarNome(data.localidade)
+              : prev.cidade,
+        }))
+        toast({
+          title: 'Endereço encontrado!',
+          description: `${data.logradouro || ''}, ${data.bairro || ''} - ${data.localidade || ''}`,
+        })
+      } else {
+        toast({
+          title: 'CEP não localizado',
+          description: 'Verifique o número digitado ou preencha o endereço manualmente.',
+        })
+      }
+    } catch (e) {
+      console.warn('Erro ao consultar ViaCEP:', e)
+      toast({
+        title: 'Não foi possível consultar o CEP',
+        description: 'Você pode preencher o endereço manualmente.',
+      })
+    } finally {
+      setBuscandoCepNovo(false)
+    }
   }
 
   // Contrato inicial no cadastro do novo colaborador
@@ -910,6 +1035,23 @@ export const ColaboradoresLista: React.FC = () => {
                   </Select>
                 </div>
               </div>
+
+              {temFiltroAtivo && (
+                <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between">
+                  <span className="text-[11px] text-slate-500">
+                    Filtros aplicados (permanecem salvos ao abrir colaboradores)
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={handleLimparFiltros}
+                    className="h-6 text-[11px] text-slate-600 hover:text-red-700 px-2"
+                  >
+                    Limpar filtros
+                  </Button>
+                </div>
+              )}
             </CardContent>
           </Card>
 
@@ -1505,14 +1647,30 @@ export const ColaboradoresLista: React.FC = () => {
                 </div>
 
                 <div>
-                  <Label className="text-xs font-medium">Contato de Emergência</Label>
+                  <Label className="text-xs font-medium">Contato de Emergência (Nome)</Label>
                   <Input
-                    placeholder="Nome e telefone"
+                    placeholder="Nome do contato"
                     value={formData.contato_emergencia || ''}
                     onChange={(e) =>
                       setFormData({ ...formData, contato_emergencia: e.target.value })
                     }
                     className="text-xs mt-1"
+                  />
+                </div>
+
+                <div>
+                  <Label className="text-xs font-medium">Telefone Contato de Emergência</Label>
+                  <Input
+                    placeholder="(00) 00000-0000"
+                    value={formData.telefone_emergencia || ''}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        telefone_emergencia: formatarTelefone(e.target.value),
+                      })
+                    }
+                    maxLength={15}
+                    className="text-xs mt-1 font-mono"
                   />
                 </div>
 
@@ -1527,11 +1685,31 @@ export const ColaboradoresLista: React.FC = () => {
                 </div>
 
                 <div>
-                  <Label className="text-xs font-medium">CEP (Texto)</Label>
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs font-medium">CEP</Label>
+                    {buscandoCepNovo && (
+                      <span className="text-[10px] text-amber-600 animate-pulse font-medium">
+                        Buscando endereço...
+                      </span>
+                    )}
+                  </div>
                   <Input
                     placeholder="12000-000"
                     value={formData.cep || ''}
-                    onChange={(e) => setFormData({ ...formData, cep: e.target.value })}
+                    onChange={(e) => {
+                      const formatado = formatarCep(e.target.value)
+                      setFormData({ ...formData, cep: formatado })
+                      const limpo = limparCep(formatado)
+                      if (limpo.length === 8) {
+                        handleBuscarCepNovo(limpo)
+                      }
+                    }}
+                    onBlur={() => {
+                      if (formData.cep) {
+                        handleBuscarCepNovo(formData.cep)
+                      }
+                    }}
+                    maxLength={9}
                     className="text-xs mt-1 font-mono"
                   />
                 </div>
@@ -1541,7 +1719,10 @@ export const ColaboradoresLista: React.FC = () => {
                   <Input
                     placeholder="Ex: Rua Barão da Pedra Negra, 120"
                     value={formData.endereco || ''}
-                    onChange={(e) => setFormData({ ...formData, endereco: e.target.value })}
+                    onChange={(e) => {
+                      setCamposEditadosManualmenteNovo((prev) => ({ ...prev, endereco: true }))
+                      setFormData({ ...formData, endereco: e.target.value })
+                    }}
                     className="text-xs mt-1"
                   />
                 </div>
@@ -1561,7 +1742,10 @@ export const ColaboradoresLista: React.FC = () => {
                   <Input
                     placeholder="Bairro"
                     value={formData.bairro || ''}
-                    onChange={(e) => setFormData({ ...formData, bairro: e.target.value })}
+                    onChange={(e) => {
+                      setCamposEditadosManualmenteNovo((prev) => ({ ...prev, bairro: true }))
+                      setFormData({ ...formData, bairro: e.target.value })
+                    }}
                     className="text-xs mt-1"
                   />
                 </div>
@@ -1571,7 +1755,10 @@ export const ColaboradoresLista: React.FC = () => {
                   <Input
                     placeholder="Cidade"
                     value={formData.cidade || ''}
-                    onChange={(e) => setFormData({ ...formData, cidade: e.target.value })}
+                    onChange={(e) => {
+                      setCamposEditadosManualmenteNovo((prev) => ({ ...prev, cidade: true }))
+                      setFormData({ ...formData, cidade: e.target.value })
+                    }}
                     className="text-xs mt-1"
                   />
                 </div>
@@ -1772,10 +1959,16 @@ export const ColaboradoresLista: React.FC = () => {
                   <p>
                     <strong>E-mail:</strong> {preCadastroSelecionado.email || '-'}
                   </p>
-                  <p className="sm:col-span-2">
+                  <div>
                     <strong>Contato Emergência:</strong>{' '}
                     {preCadastroSelecionado.contato_emergencia || '-'}
-                  </p>
+                  </div>
+                  <div>
+                    <strong>Telefone Emergência:</strong>{' '}
+                    {preCadastroSelecionado.telefone_emergencia
+                      ? formatarTelefone(preCadastroSelecionado.telefone_emergencia)
+                      : '-'}
+                  </div>
                   <p>
                     <strong>CEP:</strong> {preCadastroSelecionado.cep || '-'}
                   </p>

@@ -1934,6 +1934,7 @@ export interface PreCadastroPayload {
   celular?: string
   email?: string
   contato_emergencia?: string
+  telefone_emergencia?: string
   endereco?: string
   endereco_numero?: string
   complemento?: string
@@ -2126,6 +2127,7 @@ export async function submeterPreCadastro(payload: PreCadastroPayload): Promise<
     celular: limparTelefone(payload.celular),
     email: payload.email?.trim().toLowerCase() || '',
     contato_emergencia: payload.contato_emergencia?.trim() || '',
+    telefone_emergencia: limparTelefone(payload.telefone_emergencia),
     endereco: enderecoFormatado,
     endereco_numero: payload.endereco_numero?.trim() || '',
     complemento: payload.complemento?.trim() || '',
