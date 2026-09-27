@@ -63,7 +63,7 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
   anoPadrao,
   onSucesso,
 }) => {
-  const { user } = useAuth()
+  const { user, perfil, isAdmin } = useAuth()
   const { toast } = useToast()
 
   const [etapa, setEtapa] = useState<'upload' | 'consolidado' | 'mapeamento_manual' | 'relatorio'>(
@@ -260,9 +260,12 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
   }
 
   // Verificação de permissão estrita: apenas Administrador e Financeiro
-  const perfilStr = (user?.perfil || '').toLowerCase()
+  const perfilStr = (perfil || user?.perfil || '').toLowerCase()
   const podeImportar =
     isAdmin ||
+    user?.perfil === 'Administrador' ||
+    perfil === 'Administrador' ||
+    perfil === 'Financeiro' ||
     perfilStr === 'administrador' ||
     perfilStr.includes('admin') ||
     perfilStr.includes('financeiro')
