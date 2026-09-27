@@ -623,7 +623,7 @@ describe('metasImportParser', () => {
 
     const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
     const abas = lerWorkbookMetas(buf, mockLojas)
-    const resultado = processarTodasAbasLojas(abas, mockLojas, mockModelos, 2026)
+    const resultado = processarTodasAbasLojas(abas, mockLojas, mockModelos, 0)
     const consol = resultado.consolidadoLojas.find((c) => c.loja.codigo === 'Loja 01')
     expect(consol).toBeDefined()
 
@@ -659,7 +659,7 @@ describe('metasImportParser', () => {
 
     const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
     const abas = lerWorkbookMetas(buf, mockLojas)
-    const resultado = processarTodasAbasLojas(abas, mockLojas, mockModelos, 2026)
+    const resultado = processarTodasAbasLojas(abas, mockLojas, mockModelos, 0)
     const consol = resultado.consolidadoLojas.find((c) => c.loja.codigo === 'Loja 09')
     expect(consol).toBeDefined()
 
@@ -710,5 +710,116 @@ describe('metasImportParser', () => {
     // Se vier aba nomeada "Havaianas Vale Sul", NÃO pode casar com Loja 11
     const matchHav = reconciliarAbaComLoja('Havaianas Vale Sul', lojasReconciliacao)
     expect(matchHav?.id).toBe('rkgcjbp5x4gd2bu')
+  })
+
+  it('NUNCA assume ano 2026 silenciosamente se o bloco anual ou competência não tiver ano', () => {
+    // Linha com mês apenas "Janeiro" e sem indicação de ano em lugar nenhum
+    const linhas = processarLinhasMapeadas(
+      [{ mes: 'Janeiro', meta1: 50000 }],
+      { competencia: 'mes', meta_1: 'meta1' },
+      0, // anoPadrao 0
+      mockLojas[0],
+      'L1',
+    )
+
+    expect(linhas.length).toBe(1)
+    expect(linhas[0].ano).toBe(0)
+    expect(linhas[0].statusValido).toBe(false)
+    expect(linhas[0].competencia).toBe('ano_indefinido-01')
+    expect(linhas[0].erros).toEqual(
+      expect.arrayContaining([expect.stringContaining('Ano indefinido')]),
+    )
+  })
+
+  it('Leitura de múltiplos blocos verticais 2022 a 2026 na mesma aba preserva todos os 5 anos', () => {
+    const wb = XLSX.utils.book_new()
+    const matriz5Anos: any[][] = [
+      ['Realizado 2022'],
+      ['Mês', 'Meta 1', 'Realizado Fat'],
+      ['Janeiro', 45000, 44000],
+      ['Fevereiro', 42000, 41000],
+      ['Total 2022', 87000, 85000],
+      ['Realizado 2023'],
+      ['Mês', 'Meta 1', 'Realizado Fat'],
+      ['Janeiro', 52000, 53000],
+      ['Fevereiro', 49000, 50000],
+      ['Total 2023', 101000, 103000],
+      ['Faturamento 2024'],
+      ['Mês', 'Meta 1', 'Realizado Fat'],
+      ['Janeiro', 61000, 60000],
+      ['Fevereiro', 58000, 59000],
+      ['Total 2024', 119000, 119000],
+      ['Metas 2025'],
+      ['Mês', 'Meta 1', 'Realizado Fat'],
+      ['Janeiro', 71000, 72000],
+      ['Fevereiro', 68000, 67000],
+      ['Total 2025', 139000, 139000],
+      ['Metas 2026'],
+      ['Mês', 'Meta 1', 'Realizado Fat'],
+      ['Janeiro', 82000, 0],
+      ['Fevereiro', 79000, 0],
+      ['Total 2026', 161000, 0],
+    ]
+    const ws = XLSX.utils.aoa_to_sheet(matriz5Anos)
+    XLSX.utils.book_append_sheet(wb, ws, 'L03 Under Down')
+
+    const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+    const abas = lerWorkbookMetas(buf, mockLojas)
+    const resultado = processarTodasAbasLojas(abas, mockLojas, mockModelos, 0)
+    const consol = resultado.consolidadoLojas.find((c) => c.loja.codigo === 'Loja 03')
+    expect(consol).toBeDefined()
+
+    const linhas = consol?.linhas || []
+    expect(linhas.length).toBe(10)
+    expect(consol?.anosDetectados).toEqual([2022, 2023, 2024, 2025, 2026])
+
+    // Valida valores específicos de cada ano
+    const jan22 = linhas.find((l) => l.competencia === '2022-01')
+    expect(jan22?.meta_1).toBe(45000)
+    expect(jan22?.realizado_faturamento).toBe(44000)
+
+    const jan25 = linhas.find((l) => l.competencia === '2025-01')
+    expect(jan25?.meta_1).toBe(71000)
+    expect(jan25?.realizado_faturamento).toBe(72000)
+
+    const jan26 = linhas.find((l) => l.competencia === '2026-01')
+    expect(jan26?.meta_1).toBe(82000)
+    expect(jan26?.realizado_faturamento).toBe(0)
+  })
+
+  it('Fusão de blocos de metas e realizados separados para a mesma competência na mesma aba', () => {
+    // Caso onde o bloco A tem as metas de 2025 e o bloco B tem os realizados de 2025
+    const wb = XLSX.utils.book_new()
+    const matrizBlocosSeparados: any[][] = [
+      ['Metas 2025'],
+      ['Mês', 'Meta 1', 'Meta 2', 'Meta 3'],
+      ['Janeiro', 50000, 55000, 60000],
+      ['Fevereiro', 48000, 52000, 57000],
+      ['Total Metas', 98000, 107000, 117000],
+      ['Realizado 2025'],
+      ['Mês', 'Realizado Fat', 'Tickets'],
+      ['Janeiro', 51200, 720],
+      ['Fevereiro', 49100, 690],
+      ['Total Realizado', 100300, 1410],
+    ]
+    const ws = XLSX.utils.aoa_to_sheet(matrizBlocosSeparados)
+    XLSX.utils.book_append_sheet(wb, ws, 'L4')
+
+    const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+    const abas = lerWorkbookMetas(buf, mockLojas)
+    const resultado = processarTodasAbasLojas(abas, mockLojas, mockModelos, 0)
+    const consol = resultado.consolidadoLojas.find((c) => c.loja.codigo === 'Loja 04')
+    expect(consol).toBeDefined()
+
+    const linhas = consol?.linhas || []
+    expect(linhas.length).toBe(2)
+
+    const jan = linhas.find((l) => l.competencia === '2025-01')
+    expect(jan).toBeDefined()
+    expect(jan?.meta_1).toBe(50000)
+    expect(jan?.meta_2).toBe(55000)
+    expect(jan?.meta_3).toBe(60000)
+    expect(jan?.realizado_faturamento).toBe(51200)
+    expect(jan?.realizado_tickets).toBe(720)
   })
 })

@@ -237,7 +237,7 @@ export function parseMesAno(
   if (typeof val === 'number') {
     // Número inteiro 1 a 12
     if (val >= 1 && val <= 12 && Number.isInteger(val)) {
-      return { ano: anoPadrao, mes: val }
+      return { ano: anoPadrao && anoPadrao >= 2000 ? anoPadrao : 0, mes: val }
     }
     // Serial date
     const dataJs = new Date(Math.round((val - 25569) * 86400 * 1000))
@@ -296,7 +296,7 @@ export function parseMesAno(
     const anoStr = matchTextoAno[2]
     const mesNum = MESES_ABREV[nomeMes]
     if (mesNum) {
-      let ano = anoPadrao
+      let ano = anoPadrao || 0
       if (anoStr) {
         if (anoStr.length === 2) {
           ano = 2000 + parseInt(anoStr, 10)
@@ -315,7 +315,7 @@ export function parseMesAno(
     const nomeMes = matchAnoTexto[2]
     const mesNum = MESES_ABREV[nomeMes]
     if (mesNum) {
-      let ano = anoPadrao
+      let ano = anoPadrao || 0
       if (anoStr.length === 2) {
         ano = 2000 + parseInt(anoStr, 10)
       } else if (anoStr.length === 4) {
@@ -328,7 +328,7 @@ export function parseMesAno(
   // Apenas número 1 a 12
   const num = parseInt(s, 10)
   if (!isNaN(num) && num >= 1 && num <= 12 && /^\d{1,2}$/.test(s)) {
-    if (anoPadrao) {
+    if (anoPadrao && anoPadrao >= 2000) {
       return { ano: anoPadrao, mes: num }
     }
     return { ano: 0, mes: num }
@@ -1060,8 +1060,8 @@ export function processarLinhasMapeadas(
     }
 
     // Se a linha já trouxe um __ANO_BLOCO__ explicitamente identificado na leitura do bloco da planilha,
-    // usamos prioritariamente como base
-    const anoBase = (raw as any).__ANO_BLOCO__ || ano || anoPadrao
+    // usamos prioritariamente como base. NUNCA assumir anoPadrao aqui para não contaminar blocos não detectados!
+    const anoBase = (raw as any).__ANO_BLOCO__ || ano || null
 
     if (campoComp !== null && campoComp !== undefined && campoComp !== '') {
       const sComp = String(campoComp).trim().toLowerCase()
@@ -1082,24 +1082,22 @@ export function processarLinhasMapeadas(
         // ele é soberano!
         // IMPORTANTE: Se o texto da célula for apenas o nome do mês (ex: "Janeiro", "Jan") sem ano e parsedMesAno.ano for igual ao anoBase,
         // mas anoBase for válido, mantém anoBase.
-        ano = parsedMesAno.ano
+        ano = parsedMesAno.ano || 0
         mes = parsedMesAno.mes
       }
     } else if (index >= 1 && index <= 12) {
       // Se não tem coluna explícita, pode ser a ordem natural 1..12
       mes = index
-      ano = anoBase
+      ano = anoBase || 0
     }
 
-    // Se após todas as tentativas o ano ainda for 0
+    // Se após todas as tentativas o ano ainda não for identificável:
+    // REGRA RÍGIDA: Nunca rotular silenciosamente como ano padrão/vigente (ex: 2026)!
+    // Marcar como "ano indefinido" com erro visível ao usuário na pré-visualização.
     const anoNaoDetectavel = !ano || ano < 2000
-    if (anoNaoDetectavel && anoPadrao && anoPadrao >= 2000) {
-      erros.push(
-        `Ano do bloco não identificado para este mês (ano ausente ou não detectado na seção)`,
-      )
-      ano = anoPadrao
-    } else if (anoNaoDetectavel) {
-      erros.push(`Ano não identificado nesta seção da planilha`)
+    if (anoNaoDetectavel) {
+      ano = 0
+      erros.push('Ano indefinido: bloco anual ou competência não identificados na planilha')
     }
 
     // Se não conseguiu identificar o mês, verificar se os valores de faturamento são zerados (linha em branco no fim da planilha)
@@ -1187,7 +1185,10 @@ export function processarLinhasMapeadas(
       avisos.push('Mês com valores zerados (planejamento/realizado vazio)')
     }
 
-    const competencia = `${ano}-${String(mes).padStart(2, '0')}`
+    const competencia =
+      ano > 0 && mes > 0
+        ? `${ano}-${String(mes).padStart(2, '0')}`
+        : `ano_indefinido-${String(mes).padStart(2, '0')}`
     const mesNome = mes >= 1 && mes <= 12 ? MESES_NOMES[mes - 1] : `Mês ${mes}`
 
     resultado.push({
@@ -1284,8 +1285,93 @@ export function processarTodasAbasLojas(
       }
     } else {
       const mapeamento = autoMapearColunas(aba.colunas, codModelo)
-      linhas = processarLinhasMapeadas(aba.linhasBrutas, mapeamento, anoPadrao, loja, aba.nome)
+      // Se não há blocos segmentados, não forçamos anoPadrao como verdade absoluta:
+      // passa 0 para que qualquer linha sem ano detectável seja marcada como "ano indefinido"
+      linhas = processarLinhasMapeadas(aba.linhasBrutas, mapeamento, 0, loja, aba.nome)
     }
+
+    // DESDUPLICAÇÃO / CONSOLIDAÇÃO DE COMPETÊNCIAS DA MESMA ABA:
+    // Em planilhas onde o ano de 2025/2026 tem colunas separadas para Metas e Realizado,
+    // ou se dois blocos reportam a mesma competência (ex: um bloco traz realizado histórico e outro bloco traz as metas planejadas),
+    // fundimos os dados na mesma competência para não sobrescrever nem gerar linhas com meta zerada!
+    const linhasPorComp = new Map<string, LinhaMetaImportada>()
+    for (const lin of linhas) {
+      const chaveComp = lin.competencia
+      if (!linhasPorComp.has(chaveComp)) {
+        linhasPorComp.set(chaveComp, { ...lin })
+      } else {
+        const existente = linhasPorComp.get(chaveComp)!
+        // Mesclar campos preenchendo valores não zerados
+        if ((!existente.meta_1 || existente.meta_1 === 0) && lin.meta_1 > 0)
+          existente.meta_1 = lin.meta_1
+        if ((!existente.meta_2 || existente.meta_2 === 0) && lin.meta_2 > 0)
+          existente.meta_2 = lin.meta_2
+        if ((!existente.meta_3 || existente.meta_3 === 0) && lin.meta_3 > 0)
+          existente.meta_3 = lin.meta_3
+        if ((!existente.meta_mec || existente.meta_mec === 0) && lin.meta_mec > 0)
+          existente.meta_mec = lin.meta_mec
+        if ((!existente.meta_cacau || existente.meta_cacau === 0) && lin.meta_cacau > 0)
+          existente.meta_cacau = lin.meta_cacau
+        if ((!existente.meta_tickets || existente.meta_tickets === 0) && lin.meta_tickets > 0)
+          existente.meta_tickets = lin.meta_tickets
+        if ((!existente.meta_tm || existente.meta_tm === 0) && lin.meta_tm > 0)
+          existente.meta_tm = lin.meta_tm
+        if ((!existente.meta_volume || existente.meta_volume === 0) && lin.meta_volume > 0)
+          existente.meta_volume = lin.meta_volume
+        if ((!existente.meta_pm || existente.meta_pm === 0) && lin.meta_pm > 0)
+          existente.meta_pm = lin.meta_pm
+        if ((!existente.meta_pa || existente.meta_pa === 0) && lin.meta_pa > 0)
+          existente.meta_pa = lin.meta_pa
+
+        if (
+          (!existente.realizado_faturamento || existente.realizado_faturamento === 0) &&
+          lin.realizado_faturamento > 0
+        ) {
+          existente.realizado_faturamento = lin.realizado_faturamento
+        }
+        if (
+          (!existente.realizado_tickets || existente.realizado_tickets === 0) &&
+          lin.realizado_tickets > 0
+        ) {
+          existente.realizado_tickets = lin.realizado_tickets
+        }
+        if (
+          (!existente.realizado_volume || existente.realizado_volume === 0) &&
+          lin.realizado_volume > 0
+        ) {
+          existente.realizado_volume = lin.realizado_volume
+        }
+        if ((!existente.realizado_tm || existente.realizado_tm === 0) && lin.realizado_tm > 0) {
+          existente.realizado_tm = lin.realizado_tm
+        }
+        if ((!existente.realizado_pm || existente.realizado_pm === 0) && lin.realizado_pm > 0) {
+          existente.realizado_pm = lin.realizado_pm
+        }
+        if ((!existente.realizado_pa || existente.realizado_pa === 0) && lin.realizado_pa > 0) {
+          existente.realizado_pa = lin.realizado_pa
+        }
+        if (
+          (!existente.realizado_desconto_valor || existente.realizado_desconto_valor === 0) &&
+          lin.realizado_desconto_valor > 0
+        ) {
+          existente.realizado_desconto_valor = lin.realizado_desconto_valor
+        }
+        if (
+          (!existente.realizado_desconto_percentual ||
+            existente.realizado_desconto_percentual === 0) &&
+          lin.realizado_desconto_percentual > 0
+        ) {
+          existente.realizado_desconto_percentual = lin.realizado_desconto_percentual
+        }
+
+        // Se uma tinha erro e a outra era válida, statusValido pode ser recalculado
+        if (lin.statusValido && !existente.statusValido) {
+          existente.statusValido = true
+          existente.erros = []
+        }
+      }
+    }
+    linhas = Array.from(linhasPorComp.values())
 
     if (linhas.length > 0) {
       colunasDetectadasGeral = Array.from(new Set([...colunasDetectadasGeral, ...aba.colunas]))

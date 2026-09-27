@@ -79,7 +79,7 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
 
   const [nomeArquivo, setNomeArquivo] = useState('')
   const [abas, setAbas] = useState<AbaPlanilhaMeta[]>([])
-  const [anoReferencia, setAnoReferencia] = useState<number>(anoPadrao)
+  const [filtroAnoVisualizacao, setFiltroAnoVisualizacao] = useState<string>('todos')
 
   // Modo de visualização/importação: 'todas_lojas' (lote global) ou 'loja_atual' (apenas loja ativa)
   const [modoImportacao, setModoImportacao] = useState<'todas_lojas' | 'loja_atual'>('todas_lojas')
@@ -146,13 +146,8 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
 
       setAbas(abasLidas)
 
-      // Processar todas as abas das lojas automaticamente
-      const resultadoConsolidado = processarTodasAbasLojas(
-        abasLidas,
-        lojasDisponiveis,
-        modelos,
-        anoReferencia,
-      )
+      // Processar todas as abas das lojas automaticamente sem fallback sobrescrevente
+      const resultadoConsolidado = processarTodasAbasLojas(abasLidas, lojasDisponiveis, modelos, 0)
 
       setConsolidadoLojas(resultadoConsolidado.consolidadoLojas)
       setAbasSemLoja(resultadoConsolidado.abasSemLoja)
@@ -204,7 +199,7 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
         proc.push(...processarLinhasMapeadas(bloco.linhasBrutas, mapB, aB, lj, aba.nome))
       }
     } else {
-      proc = processarLinhasMapeadas(aba.linhasBrutas, auto, anoReferencia, lj, aba.nome)
+      proc = processarLinhasMapeadas(aba.linhasBrutas, auto, 0, lj, aba.nome)
     }
     setLinhasManuais(proc)
     setEtapa('mapeamento_manual')
@@ -239,7 +234,7 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
       linhasAtualizadas = processarLinhasMapeadas(
         aba.linhasBrutas,
         mapeamentoManual,
-        anoReferencia,
+        0,
         lj,
         aba.nome,
       )
@@ -443,21 +438,15 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
                 filtra colunas de porcentagem e grava todas as competências.
               </p>
 
-              <div className="mt-4 flex flex-col items-center gap-1.5">
-                <div className="flex items-center gap-3">
-                  <Label className="text-xs text-slate-600">
-                    Ano de Referência (fallback apenas se não detectável):
-                  </Label>
-                  <Input
-                    type="number"
-                    value={anoReferencia}
-                    onChange={(e) => setAnoReferencia(parseInt(e.target.value, 10) || anoPadrao)}
-                    className="w-24 text-xs h-8 bg-white"
-                  />
-                </div>
+              <div className="mt-4 flex flex-col items-center gap-1 text-center max-w-md bg-slate-50 p-3 rounded-lg border border-slate-200">
+                <span className="text-xs font-semibold text-slate-700">
+                  Detecção Automática Estrita de Blocos Anuais
+                </span>
                 <span className="text-[11px] text-slate-500">
-                  Os blocos de anos (2022, 2023, 2024, 2025, 2026) são identificados individualmente
-                  dentro de cada aba.
+                  Cada seção da planilha (ex: 2022, 2023, 2024, 2025 e 2026) é identificada pelo seu
+                  próprio cabeçalho anual. Caso uma linha não tenha ano detectável, será exibida
+                  como <strong>Ano Indefinido</strong> para validação antes da gravação (sem
+                  rotulação automática).
                 </span>
               </div>
 
@@ -600,8 +589,34 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
                           )}
                         </div>
 
-                        <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
-                          <span>Anos: {item.anosDetectados.join(', ') || 'N/D'}</span>
+                        <div className="mt-2 pt-1.5 border-t border-slate-100 flex flex-wrap gap-1 text-[10px]">
+                          {(() => {
+                            // Contagem de meses válidos por ano
+                            const mesesPorAno = item.linhas.reduce(
+                              (acc, l) => {
+                                const a = l.ano > 0 ? String(l.ano) : 'Indefinido'
+                                acc[a] = (acc[a] || 0) + 1
+                                return acc
+                              },
+                              {} as Record<string, number>,
+                            )
+
+                            return Object.entries(mesesPorAno).map(([a, count]) => (
+                              <span
+                                key={a}
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
+                                  a === 'Indefinido'
+                                    ? 'bg-rose-100 text-rose-800 font-bold'
+                                    : 'bg-slate-100 text-slate-700'
+                                }`}
+                              >
+                                {a}: {count}m
+                              </span>
+                            ))
+                          })()}
+                        </div>
+
+                        <div className="mt-1 flex items-center justify-end text-[10px] text-slate-400">
                           <button
                             type="button"
                             onClick={(e) => {
@@ -632,8 +647,8 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
               {/* Grade de Detalhes da Loja Selecionada */}
               {lojaAtivaConsolidada && (
                 <div className="border border-slate-200 rounded-lg overflow-hidden bg-white">
-                  <div className="bg-slate-100/80 p-2.5 border-b border-slate-200 flex items-center justify-between">
-                    <div className="text-xs font-semibold text-slate-800 flex items-center gap-2">
+                  <div className="bg-slate-100/80 p-2.5 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-slate-800 flex items-center gap-2 flex-wrap">
                       <span>
                         Pré-visualização da Loja: {lojaAtivaConsolidada.loja.codigo} —{' '}
                         {lojaAtivaConsolidada.loja.nome}
@@ -643,14 +658,74 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
                       </span>
                     </div>
 
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => handleAbrirMapeamentoManual(lojaAtivaConsolidada.abaNome)}
-                      className="text-xs h-7 text-slate-600 hover:text-slate-900"
-                    >
-                      Ajustar mapeamento de colunas desta aba
-                    </Button>
+                    <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5 text-xs">
+                        <span className="text-slate-500 text-[11px]">Filtrar ano:</span>
+                        <select
+                          value={filtroAnoVisualizacao}
+                          onChange={(e) => setFiltroAnoVisualizacao(e.target.value)}
+                          className="text-xs h-7 px-2 py-0.5 rounded border border-slate-300 bg-white"
+                        >
+                          <option value="todos">Todos os anos</option>
+                          {Array.from(
+                            new Set(
+                              lojaAtivaConsolidada.linhas.map((l) =>
+                                l.ano > 0 ? String(l.ano) : 'Indefinido',
+                              ),
+                            ),
+                          )
+                            .sort()
+                            .map((ano) => (
+                              <option key={ano} value={ano}>
+                                {ano === 'Indefinido' ? 'Ano Indefinido' : ano}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleAbrirMapeamentoManual(lojaAtivaConsolidada.abaNome)}
+                        className="text-xs h-7 text-slate-600 hover:text-slate-900"
+                      >
+                        Ajustar colunas
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Resumo dos Blocos Anuais da Loja Selecionada */}
+                  <div className="bg-slate-50 px-3 py-2 border-b border-slate-200 flex flex-wrap items-center gap-3 text-xs">
+                    <span className="text-slate-500 font-medium">Blocos anuais detectados:</span>
+                    {(() => {
+                      const anosUnicos = Array.from(
+                        new Set(
+                          lojaAtivaConsolidada.linhas.map((l) =>
+                            l.ano > 0 ? String(l.ano) : 'Indefinido',
+                          ),
+                        ),
+                      ).sort()
+                      return anosUnicos.map((anoStr) => {
+                        const count = lojaAtivaConsolidada.linhas.filter(
+                          (l) => (l.ano > 0 ? String(l.ano) : 'Indefinido') === anoStr,
+                        ).length
+                        const isIndef = anoStr === 'Indefinido'
+                        return (
+                          <div
+                            key={anoStr}
+                            className={`px-2 py-1 rounded border text-xs flex items-center gap-1.5 ${
+                              isIndef
+                                ? 'bg-rose-50 border-rose-300 text-rose-800'
+                                : 'bg-white border-slate-200 text-slate-700'
+                            }`}
+                          >
+                            <span className="font-semibold">{isIndef ? 'Indefinido' : anoStr}</span>
+                            <span className="text-slate-400">|</span>
+                            <span>{count} meses</span>
+                          </div>
+                        )
+                      })
+                    })()}
                   </div>
 
                   {/* Notificação de Outliers / Anomalias detectadas na loja */}
@@ -690,54 +765,69 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {lojaAtivaConsolidada.linhas.map((l) => (
-                          <tr
-                            key={l.idTemp}
-                            className={
-                              l.statusValido
-                                ? 'hover:bg-slate-50/60'
-                                : 'bg-rose-50/50 hover:bg-rose-50'
-                            }
-                          >
-                            <td className="p-2 whitespace-nowrap">
-                              {l.statusValido ? (
-                                <span className="flex items-center gap-1 text-emerald-700 font-medium">
-                                  <CheckCircle2 className="w-3.5 h-3.5" /> Ok
-                                </span>
-                              ) : (
-                                <span
-                                  className="flex items-center gap-1 text-rose-600 font-medium"
-                                  title={l.erros.join(', ')}
-                                >
-                                  <AlertTriangle className="w-3.5 h-3.5" /> Erro
-                                </span>
-                              )}
-                            </td>
-                            <td className="p-2 font-medium text-slate-800 whitespace-nowrap">
-                              {l.mesNome} / {l.ano}
-                            </td>
-                            <td className="p-2 text-right text-slate-700">{formatBRL(l.meta_1)}</td>
-                            <td className="p-2 text-right text-slate-700">{formatBRL(l.meta_2)}</td>
-                            <td className="p-2 text-right font-medium text-slate-900">
-                              {formatBRL(l.realizado_faturamento)}
-                            </td>
-                            <td className="p-2 text-right text-slate-700">
-                              {l.realizado_tickets || '-'}
-                            </td>
-                            <td className="p-2 text-right text-slate-700">
-                              {formatBRL(l.realizado_tm)}
-                            </td>
-                            <td className="p-2 text-slate-500 text-[11px]">
-                              {l.erros.length > 0 ? (
-                                <span className="text-rose-600">{l.erros.join(', ')}</span>
-                              ) : l.avisos.length > 0 ? (
-                                <span className="text-amber-700">{l.avisos.join(', ')}</span>
-                              ) : (
-                                '-'
-                              )}
-                            </td>
-                          </tr>
-                        ))}
+                        {lojaAtivaConsolidada.linhas
+                          .filter((l) => {
+                            if (filtroAnoVisualizacao === 'todos') return true
+                            const anoLinha = l.ano > 0 ? String(l.ano) : 'Indefinido'
+                            return anoLinha === filtroAnoVisualizacao
+                          })
+                          .map((l) => (
+                            <tr
+                              key={l.idTemp}
+                              className={
+                                l.statusValido
+                                  ? 'hover:bg-slate-50/60'
+                                  : 'bg-rose-50/50 hover:bg-rose-50'
+                              }
+                            >
+                              <td className="p-2 whitespace-nowrap">
+                                {l.statusValido ? (
+                                  <span className="flex items-center gap-1 text-emerald-700 font-medium">
+                                    <CheckCircle2 className="w-3.5 h-3.5" /> Ok
+                                  </span>
+                                ) : (
+                                  <span
+                                    className="flex items-center gap-1 text-rose-600 font-medium"
+                                    title={l.erros.join(', ')}
+                                  >
+                                    <AlertTriangle className="w-3.5 h-3.5" /> Erro
+                                  </span>
+                                )}
+                              </td>
+                              <td className="p-2 font-medium text-slate-800 whitespace-nowrap">
+                                {l.mesNome} /{' '}
+                                {l.ano > 0 ? (
+                                  l.ano
+                                ) : (
+                                  <span className="text-rose-600 font-bold">Indefinido</span>
+                                )}
+                              </td>
+                              <td className="p-2 text-right text-slate-700">
+                                {formatBRL(l.meta_1)}
+                              </td>
+                              <td className="p-2 text-right text-slate-700">
+                                {formatBRL(l.meta_2)}
+                              </td>
+                              <td className="p-2 text-right font-medium text-slate-900">
+                                {formatBRL(l.realizado_faturamento)}
+                              </td>
+                              <td className="p-2 text-right text-slate-700">
+                                {l.realizado_tickets || '-'}
+                              </td>
+                              <td className="p-2 text-right text-slate-700">
+                                {formatBRL(l.realizado_tm)}
+                              </td>
+                              <td className="p-2 text-slate-500 text-[11px]">
+                                {l.erros.length > 0 ? (
+                                  <span className="text-rose-600">{l.erros.join(', ')}</span>
+                                ) : l.avisos.length > 0 ? (
+                                  <span className="text-amber-700">{l.avisos.join(', ')}</span>
+                                ) : (
+                                  '-'
+                                )}
+                              </td>
+                            </tr>
+                          ))}
                       </tbody>
                     </table>
                   </div>

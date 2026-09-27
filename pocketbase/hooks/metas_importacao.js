@@ -34,6 +34,25 @@ routerAdd('POST', '/backend/v1/metas/importar-lote', (e) => {
     return e.json(400, { error: 'Payload vazio ou formato inválido: itensPorLoja é obrigatório.' })
   }
 
+  // Log detalhado de observabilidade para inspeção via list_logs
+  try {
+    const resumoLojas = itensPorLoja.map((it) => {
+      const lj = it.loja || {}
+      const lins = Array.isArray(it.linhas) ? it.linhas : []
+      const anosDistintos = {}
+      for (let k = 0; k < lins.length; k++) {
+        const a = lins[k]?.ano || 'indefinido'
+        anosDistintos[a] = (anosDistintos[a] || 0) + 1
+      }
+      return `${lj.codigo || lj.id || 'sem_loja'}[aba:${it.abaNome || 's/n'}]: ${JSON.stringify(anosDistintos)}`
+    })
+    console.log(
+      `[METAS_IMPORT_LOTE] Iniciando importação | Arquivo: "${origemArquivo}" | Total Lojas: ${itensPorLoja.length} | Distribuição Anos/Meses: ${resumoLojas.join(' ; ')}`,
+    )
+  } catch (errLog) {
+    console.warn('[METAS_IMPORT_LOTE] Erro ao gerar log de resumo:', errLog)
+  }
+
   const metasCol = $app.findCollectionByNameOrId('metas_mensais')
   const auditCol = $app.findCollectionByNameOrId('auditoria')
 
