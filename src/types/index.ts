@@ -1029,3 +1029,98 @@ export interface RhResumoContabilidade {
     }
   }
 }
+
+// ==========================================
+// MÓDULO FINANCEIRO - METAS MENSAIS E DIÁRIAS
+// ==========================================
+
+export type CodigoModeloOperacao = 'cacau_pingo' | 'under_down' | 'havaianas'
+
+export interface MetaModeloOperacao {
+  id: string
+  codigo: CodigoModeloOperacao | string
+  nome: string
+  descricao?: string
+  indicadores?: string[]
+  ativo?: boolean
+  created?: string
+  updated?: string
+}
+
+export interface MetaLojaConfig {
+  id: string
+  loja_id: string
+  modelo_id: string
+  observacoes?: string
+  created?: string
+  updated?: string
+  expand?: {
+    loja_id?: Loja
+    modelo_id?: MetaModeloOperacao
+  }
+}
+
+export interface MetaMensal {
+  id: string
+  loja_id: string
+  ano: number
+  mes: number // 1 a 12
+  competencia: string // 'YYYY-MM'
+
+  // Planejamento
+  meta_1?: number
+  meta_2?: number
+  meta_3?: number
+  meta_mec?: number
+  meta_cacau?: number
+  meta_tickets?: number
+  meta_tm?: number
+  meta_volume?: number
+  meta_pm?: number
+  meta_pa?: number
+
+  // Realizados
+  realizado_faturamento?: number
+  realizado_tickets?: number
+  realizado_tm?: number
+  realizado_desconto_valor?: number
+  realizado_desconto_percentual?: number
+  realizado_volume?: number
+  realizado_pm?: number
+  realizado_pa?: number
+
+  origem_dados?: 'manual' | 'importacao' | 'fechamentos' | string
+  observacoes?: string
+  created?: string
+  updated?: string
+  expand?: {
+    loja_id?: Loja
+  }
+}
+
+export interface MetaDistribuicaoDiaria {
+  id: string
+  loja_id: string
+  data: string // YYYY-MM-DD
+  competencia: string // YYYY-MM
+  dia_mes: number
+  dia_semana?: string
+  peso_dia?: number
+
+  meta_faturamento_dia?: number
+  meta_mec_dia?: number
+  meta_cacau_dia?: number
+  meta_tm_dia?: number
+  meta_tickets_dia?: number
+
+  realizado_faturamento_dia?: number
+  realizado_tickets_dia?: number
+  realizado_tm_dia?: number
+
+  observacao?: string
+  created?: string
+  updated?: string
+  expand?: {
+    loja_id?: Loja
+  }
+}

@@ -185,6 +185,7 @@ export const AdminUsuarios: React.FC = () => {
         documentos: { visualizar: false, criar: false, editar: false, excluir: false },
         ponto: { visualizar: false, criar: false, editar: false, excluir: false },
         fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
+        metas: { visualizar: false, criar: false, editar: false, excluir: false },
         cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
         ...(clone[perfilKey] || {}),
       }
@@ -214,6 +215,7 @@ export const AdminUsuarios: React.FC = () => {
         documentos: { visualizar: false, criar: false, editar: false, excluir: false },
         ponto: { visualizar: false, criar: false, editar: false, excluir: false },
         fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
+        metas: { visualizar: false, criar: false, editar: false, excluir: false },
         cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
         ...(clone[perfilKey] || {}),
       }
@@ -241,6 +243,7 @@ export const AdminUsuarios: React.FC = () => {
         documentos: { visualizar: false, criar: false, editar: false, excluir: false },
         ponto: { visualizar: false, criar: false, editar: false, excluir: false },
         fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
+        metas: { visualizar: false, criar: false, editar: false, excluir: false },
         cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
         ...(clone[perfilKey] || {}),
       }
@@ -334,6 +337,7 @@ export const AdminUsuarios: React.FC = () => {
       documentos: { visualizar: false, criar: false, editar: false, excluir: false },
       ponto: { visualizar: false, criar: false, editar: false, excluir: false },
       fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
+      metas: { visualizar: false, criar: false, editar: false, excluir: false },
       cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
     }
 
@@ -432,6 +436,7 @@ export const AdminUsuarios: React.FC = () => {
         documentos: { visualizar: false, criar: false, editar: false, excluir: false },
         ponto: { visualizar: false, criar: false, editar: false, excluir: false },
         fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
+        metas: { visualizar: false, criar: false, editar: false, excluir: false },
         cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
       }
       delete novaMatriz[oldKey]

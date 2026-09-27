@@ -165,7 +165,7 @@ export function App() {
           <Route
             path="/metas"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute submodulo="metas" acao="visualizar">
                 <Metas />
               </ProtectedRoute>
             }

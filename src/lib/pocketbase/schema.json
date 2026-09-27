@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-27T15:42:27.347Z",
+  "generatedAt": "2026-09-27T16:56:18.684Z",
   "collections": [
     {
       "name": "users",
@@ -4564,6 +4564,410 @@
       "indexes": [
         "CREATE UNIQUE INDEX idx_rh_resumo_loja_comp ON rh_resumo_contabilidade (loja_id, competencia_ano, competencia_mes)",
         "CREATE INDEX idx_rh_resumo_status ON rh_resumo_contabilidade (status)"
+      ]
+    },
+    {
+      "name": "metas_modelos_operacao",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "codigo",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "nome",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "descricao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "indicadores",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ativo",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": ["CREATE UNIQUE INDEX idx_metas_mod_codigo ON metas_modelos_operacao (codigo)"]
+    },
+    {
+      "name": "metas_lojas_config",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "loja_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "modelo_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "metas_modelos_operacao"
+        },
+        {
+          "name": "observacoes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": ["CREATE UNIQUE INDEX idx_metas_loja_cfg ON metas_lojas_config (loja_id)"]
+    },
+    {
+      "name": "metas_mensais",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "loja_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "ano",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "mes",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "competencia",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "meta_1",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_2",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_3",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_mec",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_cacau",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_tickets",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_tm",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_volume",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_pm",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_pa",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "realizado_faturamento",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "realizado_tickets",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "realizado_tm",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "realizado_desconto_valor",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "realizado_desconto_percentual",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "realizado_volume",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "realizado_pm",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "realizado_pa",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "origem_dados",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacoes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_metas_mensais_loja_comp ON metas_mensais (loja_id, competencia)",
+        "CREATE INDEX idx_metas_mensais_loja_ano ON metas_mensais (loja_id, ano)"
+      ]
+    },
+    {
+      "name": "metas_distribuicao_diaria",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "loja_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "data",
+          "type": "date",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "competencia",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "dia_mes",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "dia_semana",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "peso_dia",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_faturamento_dia",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_mec_dia",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_cacau_dia",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_tm_dia",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_tickets_dia",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "realizado_faturamento_dia",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "realizado_tickets_dia",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "realizado_tm_dia",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_metas_distr_loja_data ON metas_distribuicao_diaria (loja_id, data)",
+        "CREATE INDEX idx_metas_distr_loja_comp ON metas_distribuicao_diaria (loja_id, competencia)"
       ]
     }
   ]

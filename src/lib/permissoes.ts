@@ -35,6 +35,7 @@ export type SubmoduloPermissao =
   | 'documentos'
   | 'ponto'
   | 'fechamentos'
+  | 'metas'
   | 'cadastros_gerais'
 
 export interface AcoesPermissao {
@@ -103,6 +104,11 @@ export const SUBMODULOS_CONFIG: {
     descricao: 'Fechamentos de caixa diários, turnos e conferências',
   },
   {
+    id: 'metas',
+    nome: 'Planejamento de Metas',
+    descricao: 'Metas mensais, histórico ano anterior, distribuição diária e acompanhamento',
+  },
+  {
     id: 'cadastros_gerais',
     nome: 'Cadastros Gerais',
     descricao: 'Lojas, CNPJs/Empresas, PDVs, Meios de Pagamento e Regras',
@@ -164,6 +170,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     documentos: { visualizar: true, criar: true, editar: true, excluir: true },
     ponto: { visualizar: true, criar: true, editar: true, excluir: true },
     fechamentos: { visualizar: true, criar: true, editar: true, excluir: true },
+    metas: { visualizar: true, criar: true, editar: true, excluir: true },
     cadastros_gerais: { visualizar: true, criar: true, editar: true, excluir: true },
   },
   Financeiro: {
@@ -174,6 +181,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     documentos: { visualizar: true, criar: true, editar: true, excluir: false },
     ponto: { visualizar: true, criar: true, editar: true, excluir: false },
     fechamentos: { visualizar: true, criar: true, editar: true, excluir: true },
+    metas: { visualizar: true, criar: true, editar: true, excluir: true },
     cadastros_gerais: { visualizar: true, criar: true, editar: true, excluir: true },
   },
   'Auxiliar Financeiro': {
@@ -184,6 +192,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     documentos: { visualizar: true, criar: true, editar: false, excluir: false },
     ponto: { visualizar: true, criar: false, editar: false, excluir: false },
     fechamentos: { visualizar: true, criar: true, editar: true, excluir: false },
+    metas: { visualizar: true, criar: false, editar: false, excluir: false },
     cadastros_gerais: { visualizar: true, criar: false, editar: false, excluir: false },
   },
   'Gerente de Loja': {
@@ -194,6 +203,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     documentos: { visualizar: false, criar: false, editar: false, excluir: false },
     ponto: { visualizar: true, criar: true, editar: true, excluir: false },
     fechamentos: { visualizar: true, criar: true, editar: true, excluir: false },
+    metas: { visualizar: true, criar: false, editar: false, excluir: false },
     cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
   },
   Funcionário: {
@@ -204,6 +214,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     documentos: { visualizar: false, criar: false, editar: false, excluir: false },
     ponto: { visualizar: true, criar: false, editar: true, excluir: false },
     fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
+    metas: { visualizar: false, criar: false, editar: false, excluir: false },
     cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
   },
   RH: {
@@ -214,6 +225,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     documentos: { visualizar: true, criar: true, editar: true, excluir: true },
     ponto: { visualizar: true, criar: true, editar: true, excluir: true },
     fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
+    metas: { visualizar: false, criar: false, editar: false, excluir: false },
     cadastros_gerais: { visualizar: true, criar: false, editar: false, excluir: false },
   },
 }
@@ -404,6 +416,7 @@ export async function salvarMatrizPermissoes(matriz: MatrizPermissoes): Promise<
         documentos: { visualizar: false, criar: false, editar: false, excluir: false },
         ponto: { visualizar: false, criar: false, editar: false, excluir: false },
         fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
+        metas: { visualizar: false, criar: false, editar: false, excluir: false },
         cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
       }
     }
@@ -454,6 +467,7 @@ function mesclarComPadrao(parcial: any): MatrizPermissoes {
           documentos: { visualizar: false, criar: false, editar: false, excluir: false },
           ponto: { visualizar: false, criar: false, editar: false, excluir: false },
           fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
+          metas: { visualizar: false, criar: false, editar: false, excluir: false },
           cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
         }
       }
