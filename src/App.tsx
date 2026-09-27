@@ -38,6 +38,7 @@ import { ModelosDocumentosRH } from '@/pages/ModelosDocumentosRH'
 import { RelatorioGestaoColaboradores } from '@/pages/RelatorioGestaoColaboradores'
 import { FormularioAdmissao } from '@/pages/FormularioAdmissao'
 import { AssinaturaFolhaPontoPublica } from '@/pages/AssinaturaFolhaPontoPublica'
+import { PoliticaSalarial } from '@/pages/PoliticaSalarial'
 import NotFound from '@/pages/NotFound'
 
 import type { SubmoduloPermissao, AcoesPermissao } from '@/lib/permissoes'
@@ -274,6 +275,15 @@ export function App() {
             element={
               <ProtectedRoute submodulo="ponto" acao="visualizar">
                 <FolhaPontoGrade />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/rh/politica-salarial"
+            element={
+              <ProtectedRoute submodulo="colaboradores" acao="visualizar">
+                <PoliticaSalarial />
               </ProtectedRoute>
             }
           />

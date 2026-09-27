@@ -37,7 +37,14 @@ import {
   XCircle,
   ShieldCheck,
   Search,
+  Scale,
+  SlidersHorizontal,
+  Building,
+  Store,
 } from 'lucide-react'
+import { BeneficiosTiposTab } from '@/components/rh/BeneficiosTiposTab'
+import { SindicatosTab } from '@/components/rh/SindicatosTab'
+import { ParametrosLojaPerfilTab } from '@/components/rh/ParametrosLojaPerfilTab'
 import { useToast } from '@/hooks/use-toast'
 import {
   listCargos,
@@ -67,6 +74,9 @@ import { Cargo } from '@/types'
 import { formatarDataBR } from '@/lib/formatters'
 
 type TabAuxiliar =
+  | 'politica_lojas'
+  | 'politica_beneficios'
+  | 'politica_sindicatos'
   | 'cargos'
   | 'situacoes_colaborador'
   | 'situacoes_contrato'
@@ -345,23 +355,26 @@ export function AdminRH() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
             <Briefcase className="w-6 h-6 text-amber-600" />
-            Administração de Cadastros RH
+            Administração de Cadastros e Política Salarial RH
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Gestão parametrizável de Cargos, Situações de Colaborador e Contrato e Tipos de
-            Movimentação. Preservação de histórico com inativação segura e auditoria completa.
+            Gestão parametrizável da Política Salarial (Camada 1 — Loja+Perfil, Catálogo de
+            Benefícios, Sindicatos), além de Cargos, Situações e Tipos de Movimentação com
+            preservação de histórico e auditoria completa.
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            onClick={() => handleAbrirNovo(activeTab)}
-            className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-9 shadow-sm"
-          >
-            <Plus className="w-4 h-4 mr-1.5" />
-            Novo Registro
-          </Button>
+          {!activeTab.startsWith('politica_') && (
+            <Button
+              size="sm"
+              onClick={() => handleAbrirNovo(activeTab)}
+              className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-9 shadow-sm"
+            >
+              <Plus className="w-4 h-4 mr-1.5" />
+              Novo Registro
+            </Button>
+          )}
         </div>
       </div>
 
@@ -375,7 +388,19 @@ export function AdminRH() {
         className="space-y-4"
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <TabsList className="bg-slate-100 p-1 border border-slate-200">
+          <TabsList className="bg-slate-100 p-1 border border-slate-200 flex-wrap h-auto">
+            <TabsTrigger value="politica_lojas" className="text-xs flex items-center gap-1.5">
+              <Store className="w-3.5 h-3.5 text-amber-600" />
+              Política: Loja + Perfil
+            </TabsTrigger>
+            <TabsTrigger value="politica_beneficios" className="text-xs flex items-center gap-1.5">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-amber-600" />
+              Catálogo de Benefícios
+            </TabsTrigger>
+            <TabsTrigger value="politica_sindicatos" className="text-xs flex items-center gap-1.5">
+              <Building className="w-3.5 h-3.5 text-amber-600" />
+              Sindicatos
+            </TabsTrigger>
             <TabsTrigger value="cargos" className="text-xs flex items-center gap-1.5">
               <Briefcase className="w-3.5 h-3.5" />
               Cargos ({cargos.length})
@@ -401,16 +426,31 @@ export function AdminRH() {
             </TabsTrigger>
           </TabsList>
 
-          <div className="relative w-full sm:w-64">
-            <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
-            <Input
-              placeholder="Buscar pelo nome..."
-              value={busca}
-              onChange={(e) => setBusca(e.target.value)}
-              className="pl-8 text-xs h-8 bg-white"
-            />
-          </div>
+          {!activeTab.startsWith('politica_') && (
+            <div className="relative w-full sm:w-64">
+              <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
+              <Input
+                placeholder="Buscar pelo nome..."
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                className="pl-8 text-xs h-8 bg-white"
+              />
+            </div>
+          )}
         </div>
+
+        {/* SUBMÓDULOS POLÍTICA SALARIAL (CAMADA 1) */}
+        <TabsContent value="politica_lojas" className="space-y-4">
+          <ParametrosLojaPerfilTab />
+        </TabsContent>
+
+        <TabsContent value="politica_beneficios" className="space-y-4">
+          <BeneficiosTiposTab />
+        </TabsContent>
+
+        <TabsContent value="politica_sindicatos" className="space-y-4">
+          <SindicatosTab />
+        </TabsContent>
 
         {/* TAB 1: CARGOS */}
         <TabsContent value="cargos" className="space-y-4">

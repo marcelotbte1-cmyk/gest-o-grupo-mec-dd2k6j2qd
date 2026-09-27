@@ -207,6 +207,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           visible: can('ponto', 'visualizar') || can('colaboradores', 'visualizar') || isAdmin,
         },
         {
+          label: 'Política Salarial',
+          path: '/rh/politica-salarial',
+          icon: Sliders,
+          visible: can('colaboradores', 'visualizar') || isAdmin,
+        },
+        {
           label: 'Relatório de Gestão',
           path: '/rh/relatorios',
           icon: BarChart3,

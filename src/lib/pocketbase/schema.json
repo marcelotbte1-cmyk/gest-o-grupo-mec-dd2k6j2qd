@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-24T01:36:20.241Z",
+  "generatedAt": "2026-09-27T00:32:10.486Z",
   "collections": [
     {
       "name": "users",
@@ -3802,6 +3802,430 @@
       "indexes": [
         "CREATE UNIQUE INDEX idx_ponto_lanc_folha_data ON ponto_lancamentos_diarios (folha_id, data)",
         "CREATE INDEX idx_ponto_lanc_folha ON ponto_lancamentos_diarios (folha_id)"
+      ]
+    },
+    {
+      "name": "rh_beneficios_tipos",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "codigo",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "nome",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "tipo_calculo",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": [
+            "fixo_mensal",
+            "percentual_faturamento",
+            "por_dia_trabalhado",
+            "por_loja_gerenciada"
+          ]
+        },
+        {
+          "name": "incidencia",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["por_dentro", "por_fora"]
+        },
+        {
+          "name": "descricao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ativo",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": ["CREATE UNIQUE INDEX idx_rh_benef_tipo_cod ON rh_beneficios_tipos (codigo)"]
+    },
+    {
+      "name": "rh_sindicatos",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "nome",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "cnpj",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "segmento",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "cidade_base",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "data_base",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "vigencia_inicio",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "vigencia_fim",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "piso_salarial_6h",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "piso_salarial_8h",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "cesta_basica_valor",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "cesta_basica_regras",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "vr_diario_obrigatorio",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "vr_valor_diario",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "vr_diferenciado_dom_fer",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "vr_valor_dom_fer",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "clausulas_adicionais",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ativo",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": ["CREATE INDEX idx_rh_sind_segmento ON rh_sindicatos (segmento)"]
+    },
+    {
+      "name": "rh_politica_loja_perfil",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "loja_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "perfil_chave",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": [
+            "funcionario",
+            "gerente",
+            "confeiteira",
+            "supervisor_1",
+            "supervisor_2",
+            "area_financeiro",
+            "area_comercial",
+            "area_marketing",
+            "area_logistica_manutencao",
+            "area_compras_ti",
+            "area_aux_escritorio"
+          ]
+        },
+        {
+          "name": "perfil_nome",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "sindicato_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "rh_sindicatos"
+        },
+        {
+          "name": "piso_6h",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "piso_8h",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "percentual_cargo_confianca",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "vt_ativo",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "vt_regra",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "bonus_pe_fixo",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "bonus_pe_regra",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "vigencia_inicio",
+          "type": "date",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "vigencia_fim",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacoes_negociar",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "itens_negociar",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ativo",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_rh_pol_loja_perfil ON rh_politica_loja_perfil (loja_id, perfil_chave)",
+        "CREATE INDEX idx_rh_pol_vigencia ON rh_politica_loja_perfil (vigencia_inicio)"
+      ]
+    },
+    {
+      "name": "rh_politica_beneficios_padrao",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "politica_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "rh_politica_loja_perfil"
+        },
+        {
+          "name": "beneficio_tipo_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "rh_beneficios_tipos"
+        },
+        {
+          "name": "valor_padrao",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "percentual_padrao",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "regra_customizada",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "a_negociar",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "valor_negociado",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ativo",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_rh_pol_ben_politica ON rh_politica_beneficios_padrao (politica_id)",
+        "CREATE INDEX idx_rh_pol_ben_tipo ON rh_politica_beneficios_padrao (beneficio_tipo_id)"
       ]
     }
   ]

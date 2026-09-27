@@ -813,3 +813,107 @@ export interface ColaboradorMovimentacao {
     }
   }
 }
+
+// ==========================================
+// POLÍTICA SALARIAL — CAMADA 1 (CONFIGURAÇÃO)
+// ==========================================
+
+export type TipoCalculoBeneficio =
+  | 'fixo_mensal'
+  | 'percentual_faturamento'
+  | 'por_dia_trabalhado'
+  | 'por_loja_gerenciada'
+
+export type IncidenciaBeneficio = 'por_dentro' | 'por_fora'
+
+export interface BeneficioTipo {
+  id: string
+  codigo: string
+  nome: string
+  tipo_calculo: TipoCalculoBeneficio
+  incidencia: IncidenciaBeneficio
+  descricao?: string
+  ativo: boolean
+  created?: string
+  updated?: string
+}
+
+export interface Sindicato {
+  id: string
+  nome: string
+  cnpj?: string
+  segmento?: string
+  cidade_base?: string
+  data_base?: string
+  vigencia_inicio?: string
+  vigencia_fim?: string
+  piso_salarial_6h?: number
+  piso_salarial_8h?: number
+  cesta_basica_valor?: number
+  cesta_basica_regras?: string
+  vr_diario_obrigatorio?: boolean
+  vr_valor_diario?: number
+  vr_diferenciado_dom_fer?: boolean
+  vr_valor_dom_fer?: number
+  clausulas_adicionais?: string
+  ativo: boolean
+  created?: string
+  updated?: string
+}
+
+export type PerfilPoliticaChave =
+  | 'funcionario'
+  | 'gerente'
+  | 'confeiteira'
+  | 'supervisor_1'
+  | 'supervisor_2'
+  | 'area_financeiro'
+  | 'area_comercial'
+  | 'area_marketing'
+  | 'area_logistica_manutencao'
+  | 'area_compras_ti'
+  | 'area_aux_escritorio'
+
+export interface PoliticaLojaPerfil {
+  id: string
+  loja_id: string
+  perfil_chave: PerfilPoliticaChave
+  perfil_nome: string
+  sindicato_id?: string
+  piso_6h?: number
+  piso_8h?: number
+  percentual_cargo_confianca?: number // padrão 40% sobre o piso
+  vt_ativo?: boolean
+  vt_regra?: string
+  bonus_pe_fixo?: number // lojas 04, 09, 10 = R$ 100,00 fixo
+  bonus_pe_regra?: string
+  vigencia_inicio: string
+  vigencia_fim?: string
+  observacoes_negociar?: string
+  itens_negociar?: Record<string, any>
+  ativo: boolean
+  created?: string
+  updated?: string
+  expand?: {
+    loja_id?: Loja
+    sindicato_id?: Sindicato
+  }
+}
+
+export interface PoliticaBeneficioPadrao {
+  id: string
+  politica_id: string
+  beneficio_tipo_id: string
+  valor_padrao?: number
+  percentual_padrao?: number
+  regra_customizada?: string
+  a_negociar?: boolean
+  valor_negociado?: string
+  ativo: boolean
+  created?: string
+  updated?: string
+  expand?: {
+    politica_id?: PoliticaLojaPerfil
+    beneficio_tipo_id?: BeneficioTipo
+  }
+}
