@@ -598,4 +598,117 @@ describe('metasImportParser', () => {
     expect(linhas[0].statusValido).toBe(false)
     expect(linhas[0].erros.some((e) => e.includes('Ano não identificado'))).toBe(true)
   })
+
+  it('Não descarta títulos de blocos históricos com prefixos como "Realizado 2022" ou "Faturamento 2023"', () => {
+    const wb = XLSX.utils.book_new()
+    const matrizHistorica: any[][] = [
+      ['Realizado 2022'],
+      ['Mês', 'Meta 1', 'Realizado Fat', 'Tickets'],
+      ['Janeiro', 50000, 48000, 800],
+      ['Faturamento 2023'],
+      ['Mês', 'Meta 1', 'Realizado Fat', 'Tickets'],
+      ['Janeiro', 60000, 62000, 950],
+      ['Histórico 2024'],
+      ['Mês', 'Meta 1', 'Realizado Fat', 'Tickets'],
+      ['Janeiro', 70000, 69000, 1100],
+      ['Metas 2025'],
+      ['Mês', 'Meta 1', 'Realizado Fat', 'Tickets'],
+      ['Janeiro', 80000, 81000, 1200],
+      ['2026'],
+      ['Mês', 'Meta 1', 'Realizado Fat', 'Tickets'],
+      ['Janeiro', 90000, 0, 0],
+    ]
+    const ws = XLSX.utils.aoa_to_sheet(matrizHistorica)
+    XLSX.utils.book_append_sheet(wb, ws, 'L1')
+
+    const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+    const abas = lerWorkbookMetas(buf, mockLojas)
+    const resultado = processarTodasAbasLojas(abas, mockLojas, mockModelos, 2026)
+    const consol = resultado.consolidadoLojas.find((c) => c.loja.codigo === 'Loja 01')
+    expect(consol).toBeDefined()
+
+    const linhas = consol?.linhas || []
+    expect(linhas.length).toBe(5)
+    expect(linhas.map((l) => l.competencia)).toEqual([
+      '2022-01',
+      '2023-01',
+      '2024-01',
+      '2025-01',
+      '2026-01',
+    ])
+    expect(linhas[0].meta_1).toBe(50000)
+    expect(linhas[0].realizado_faturamento).toBe(48000)
+    expect(linhas[1].meta_1).toBe(60000)
+    expect(linhas[2].meta_1).toBe(70000)
+    expect(linhas[3].meta_1).toBe(80000)
+    expect(linhas[4].meta_1).toBe(90000)
+  })
+
+  it('Havaianas com cabeçalhos mesclados em duas linhas propaga Metas e Realizado para as subcolunas', () => {
+    // Linha 1: [null, 'Metas', null, null, null, 'Realizado', null, null]
+    // Linha 2: ['Mês', 'R$', 'Volume', 'PM', 'PA', 'R$', 'Volume', 'PM']
+    const wb = XLSX.utils.book_new()
+    const matrizHavaianasDuplaLinha: any[][] = [
+      ['2025'],
+      ['', 'Metas', '', '', '', 'Realizado', '', ''],
+      ['Mês', 'R$', 'Volume', 'PM', 'PA', 'R$', 'Volume', 'PM'],
+      ['Janeiro', 85000, 1500, 56.6, 1.45, 83200, 1480, 56.2],
+    ]
+    const ws = XLSX.utils.aoa_to_sheet(matrizHavaianasDuplaLinha)
+    XLSX.utils.book_append_sheet(wb, ws, 'L9')
+
+    const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+    const abas = lerWorkbookMetas(buf, mockLojas)
+    const resultado = processarTodasAbasLojas(abas, mockLojas, mockModelos, 2026)
+    const consol = resultado.consolidadoLojas.find((c) => c.loja.codigo === 'Loja 09')
+    expect(consol).toBeDefined()
+
+    const linhas = consol?.linhas || []
+    expect(linhas.length).toBe(1)
+    expect(linhas[0].competencia).toBe('2025-01')
+    expect(linhas[0].meta_1).toBe(85000)
+    expect(linhas[0].meta_volume).toBe(1500)
+    expect(linhas[0].meta_pm).toBe(56.6)
+    expect(linhas[0].meta_pa).toBe(1.45)
+    expect(linhas[0].realizado_faturamento).toBe(83200)
+    expect(linhas[0].realizado_volume).toBe(1480)
+    expect(linhas[0].realizado_pm).toBe(56.2)
+  })
+
+  it('Reconciliação L10 e L11 impede contaminação cruzada de marca entre Havaianas e Cacau', () => {
+    const lojasReconciliacao: Loja[] = [
+      {
+        id: 'rkgcjbp5x4gd2bu',
+        nome: 'Shopping Vale Sul',
+        codigo: 'Loja 10',
+        segmento: 'Havaianas',
+        ativo: true,
+      } as unknown as Loja,
+      {
+        id: '716768w77891m2u',
+        nome: 'Cacau Show Vale Sul',
+        codigo: 'Loja 11',
+        segmento: 'Cacau Show',
+        ativo: true,
+      } as unknown as Loja,
+    ]
+
+    // Aba "L11" deve casar estritamente com Loja 11
+    const matchL11 = reconciliarAbaComLoja('L11', lojasReconciliacao)
+    expect(matchL11?.id).toBe('716768w77891m2u')
+    expect(matchL11?.codigo).toBe('Loja 11')
+
+    // Aba "L10" deve casar estritamente com Loja 10
+    const matchL10 = reconciliarAbaComLoja('L10', lojasReconciliacao)
+    expect(matchL10?.id).toBe('rkgcjbp5x4gd2bu')
+    expect(matchL10?.codigo).toBe('Loja 10')
+
+    // Se vier aba nomeada "Cacau Vale Sul", NÃO pode casar com Loja 10
+    const matchCacau = reconciliarAbaComLoja('Cacau Vale Sul', lojasReconciliacao)
+    expect(matchCacau?.id).toBe('716768w77891m2u')
+
+    // Se vier aba nomeada "Havaianas Vale Sul", NÃO pode casar com Loja 11
+    const matchHav = reconciliarAbaComLoja('Havaianas Vale Sul', lojasReconciliacao)
+    expect(matchHav?.id).toBe('rkgcjbp5x4gd2bu')
+  })
 })

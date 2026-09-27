@@ -393,16 +393,30 @@ export function reconciliarAbaComLoja(nomeAba: string, lojas: Loja[]): Loja | un
   })
   if (porCodigoExato) return porCodigoExato
 
-  // 5. Match por nome da loja contido na aba ou vice-versa
-  const porNome = lojas.find((l) => {
+  // 5. Match seguro por nome da loja com restrição de segmento/marca (proibir contaminação cruzada)
+  const abaTemCacau = norm.includes('cacau')
+  const abaTemHavaianas = norm.includes('havaianas') || norm.includes('hav')
+  const abaTemPingo = norm.includes('pingo')
+  const abaTemUnder = norm.includes('under')
+
+  const candidatos = lojas.filter((l) => {
+    const seg = (l.segmento || '').toLowerCase()
     const n = (l.nome || '')
       .toLowerCase()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .trim()
-    return n && (norm.includes(n) || n.includes(norm))
+
+    // Regra rígida de marca/segmento
+    if (abaTemCacau && !seg.includes('cacau') && !n.includes('cacau')) return false
+    if (abaTemHavaianas && !seg.includes('havaianas') && !n.includes('havaianas')) return false
+    if (abaTemPingo && !seg.includes('doceria') && !n.includes('pingo')) return false
+    if (abaTemUnder && !seg.includes('multimarcas') && !n.includes('under')) return false
+
+    return Boolean(n && norm.includes(n))
   })
-  if (porNome) return porNome
+
+  if (candidatos.length === 1) return candidatos[0]
 
   return undefined
 }
@@ -441,12 +455,13 @@ function ehLinhaCabecalho(row: any[]): boolean {
       /\bdesconto\b|\bdesc\b/i.test(c),
   )
 
-  // 3. Linha indicativa de ano isolado (ex: "2022", "2023", "2024", "2025", "2026", "METAS 2024")
+  // Linha indicativa de título de ano isolado (com poucos elementos e sem cabeçalhos de colunas tipo mês) NÃO deve ser tratada como cabeçalho de colunas de dados
   const ehTituloAnoIsolado =
-    rowStr.some((c) => /^(?:metas?\s*)?202[0-9](?:\s*[-–—]\s*.*)?$/i.test(c)) &&
-    rowStr.filter((c) => c.length > 0).length <= 3
+    rowStr.some((c) => extrairAnoDeTextoOuCelula(c) !== null) &&
+    rowStr.filter((c) => c.length > 0).length <= 4 &&
+    !temMes
 
-  if (ehTituloAnoIsolado) return true
+  if (ehTituloAnoIsolado) return false
 
   return temMes || (temMetaOuFat && rowStr.filter((c) => c.length > 0).length >= 2)
 }
@@ -458,13 +473,30 @@ function comporNomesColunas(linhaSuperior: any[] | null, linhaCabecalho: any[]):
   const colunas: string[] = []
   const contagemNomes: Record<string, number> = {}
 
+  // Forward-fill na linha superior para propagar valores de células mescladas
+  // Ex: B1="Metas", C1="", D1="", E1="", F1="Realizado", G1="", H1=""
+  // Resulta em: B1="Metas", C1="Metas", D1="Metas", E1="Metas", F1="Realizado", G1="Realizado", H1="Realizado"
+  const linhaSuperiorPreenchida: string[] = []
+  if (linhaSuperior && Array.isArray(linhaSuperior)) {
+    let ultimoPrefixo = ''
+    for (let c = 0; c < linhaCabecalho.length; c++) {
+      const celSup = String(linhaSuperior[c] || '').trim()
+      // Se for ano isolado (ex: "2022", "Metas 2025"), não propaga como prefixo de subcolunas
+      if (celSup && !/^(?:metas?\s*)?202[0-9]$/i.test(celSup)) {
+        ultimoPrefixo = celSup
+      } else if (celSup && /^(?:metas?\s*)?202[0-9]$/i.test(celSup)) {
+        ultimoPrefixo = ''
+      }
+      linhaSuperiorPreenchida.push(celSup || ultimoPrefixo)
+    }
+  }
+
   for (let c = 0; c < linhaCabecalho.length; c++) {
     const celulaCab = String(linhaCabecalho[c] || '').trim()
-    const celulaSup =
-      linhaSuperior && linhaSuperior[c] !== undefined ? String(linhaSuperior[c] || '').trim() : ''
+    const celulaSup = linhaSuperiorPreenchida[c] ? String(linhaSuperiorPreenchida[c]).trim() : ''
 
     let nome = celulaCab
-    // Se a célula superior tem informação relevante que não é o ano (ex: "Realizado", "Meta", "Volume") e a inferior é genérica
+    // Se a célula superior tem informação relevante que não é o ano (ex: "Realizado", "Meta", "Metas", "Volume") e a inferior é genérica
     if (celulaSup && celulaSup !== celulaCab && !/^\d{4}$/.test(celulaSup)) {
       if (!celulaCab) {
         nome = celulaSup
@@ -608,11 +640,10 @@ export function lerWorkbookMetas(buffer: ArrayBuffer, lojas: Loja[] = []): AbaPl
         }
       }
 
-      const ehApenasAno =
-        anoNaLinha &&
-        cNaoVazias.length <= 4 &&
-        !cNaoVazias.some((c) => /faturamento|realizado|ticket/i.test(c))
+      // Linha indicativa de ano/bloco (ex: "2022", "Realizado 2022", "Faturamento 2023", "Histórico 2024", "Metas 2025")
+      // Removemos o veto a faturamento/realizado/ticket para não descartar blocos históricos
       const ehCab = ehLinhaCabecalho(row)
+      const ehApenasAno = Boolean(anoNaLinha && cNaoVazias.length <= 4 && !ehCab)
 
       if (ehApenasAno) {
         // Novo ano começando! Fecha o bloco anterior se tiver linhas
@@ -837,8 +868,9 @@ export function autoMapearColunas(
     ) {
       if (!mapeamento.meta_1) mapeamento.meta_1 = col
     } else if (
-      // Para Havaianas / marcas específicas: se a coluna tiver "meta" e não for ticket/pm/pa/pin
-      /\bmeta\b/i.test(c) &&
+      // Para Havaianas / marcas específicas: se a coluna contiver "meta" e indicador de moeda/faturamento ("meta r$", "metas r$", "meta fat", "meta faturamento")
+      // ou apenas "meta" / "metas" sem ser ticket/pm/pa/pin/volume
+      (/\bmetas?\s*(?:r\$|fat)/i.test(c) || /\bmeta\b/i.test(c)) &&
       !c.includes('%') &&
       !c.includes('realiz') &&
       !c.includes('ticket') &&
@@ -857,21 +889,16 @@ export function autoMapearColunas(
       if (!mapeamento.meta_cacau) mapeamento.meta_cacau = col
     }
     // 3. Faturamento Realizado / Venda Realizada / Realizado
-    // ATENÇÃO: NUNCA classificar como realizado_faturamento se o cabeçalho tiver 'meta', 'm3', 'm1', 'm2', 'ticket', 'tm', 'desc', 'peça', 'pm', 'pin'
+    // ATENÇÃO: NUNCA classificar como realizado_faturamento se o cabeçalho contiver "meta" (ex: "Meta Fat 1", "Meta R$")
     else if (
-      (/(realizado.*fat|fat.*realizado|fat.*liq|faturamento.*real|venda\s*realizada|fat\s*r\$|venda\s*bruta|fat\s*bruto|\brealizado\b|\breal\b)/i.test(
-        c,
-      ) ||
-        (/(faturamento|fat\b|venda\b)/i.test(c) &&
-          !c.includes('meta') &&
-          !c.includes('m1') &&
-          !c.includes('m2') &&
-          !c.includes('m3') &&
-          !c.includes('planejado') &&
-          !c.includes('previs') &&
-          !c.includes('objetivo'))) &&
-      !c.includes('%') &&
       !c.includes('meta') &&
+      !c.includes('planejado') &&
+      !c.includes('previs') &&
+      !c.includes('objetivo') &&
+      !c.includes('m1') &&
+      !c.includes('m2') &&
+      !c.includes('m3') &&
+      !c.includes('%') &&
       !c.includes('anterior') &&
       !c.includes('ant') &&
       !c.includes('ticket') &&
@@ -882,7 +909,11 @@ export function autoMapearColunas(
       !c.includes('vol') &&
       !c.includes('pm') &&
       !c.includes('pa') &&
-      !c.includes('pin')
+      !c.includes('pin') &&
+      (/(realizado.*fat|fat.*realizado|fat.*liq|faturamento.*real|venda\s*realizada|fat\s*r\$|venda\s*bruta|fat\s*bruto|\brealizado\b|\breal\b)/i.test(
+        c,
+      ) ||
+        /(faturamento|fat\b|venda\b)/i.test(c))
     ) {
       if (!mapeamento.realizado_faturamento) mapeamento.realizado_faturamento = col
     }
@@ -922,14 +953,14 @@ export function autoMapearColunas(
       }
     }
     // 7. Volume de Peças (Havaianas / Under Down / Geral)
-    // Suporta 'pin', 'volume pin', 'vol pin', 'volume', 'peças', 'pares', 'qtd peças', 'pin realizado', 'meta pin'
+    // Suporta 'pin', 'volume pin', 'vol pin', 'volume', 'peças', 'pares', 'qtd peças', 'pin realizado', 'meta pin', 'meta volume', etc.
     else if (
       /(volume|pin\b|peças|pecas|pares|qtd\s*(pe[cç]as|pares))/i.test(c) &&
       !c.includes('%') &&
       !c.includes('pm') &&
       !c.includes('pa')
     ) {
-      if (c.includes('meta') || c.includes('plan')) {
+      if (c.includes('meta') || c.includes('plan') || c.includes('objetivo')) {
         if (!mapeamento.meta_volume) mapeamento.meta_volume = col
       } else {
         // Se já tiver mapeamento de volume mas a nova for explicitamente 'pin' (específica Havaianas)
@@ -940,7 +971,7 @@ export function autoMapearColunas(
     }
     // 8. Preço Médio (PM) (Havaianas)
     else if (/(pm\b|pre[cç]o\s*m[eé]dio|preco\s*medio)/i.test(c) && !c.includes('%')) {
-      if (c.includes('meta') || c.includes('plan')) {
+      if (c.includes('meta') || c.includes('plan') || c.includes('objetivo')) {
         if (!mapeamento.meta_pm) mapeamento.meta_pm = col
       } else {
         if (!mapeamento.realizado_pm) mapeamento.realizado_pm = col
@@ -948,7 +979,7 @@ export function autoMapearColunas(
     }
     // 9. P/A - Peças por Atendimento (Havaianas)
     else if (/(p\/a|\bpa\b|pe[cç]as\s*por\s*atendimento)/i.test(c) && !c.includes('%')) {
-      if (c.includes('meta') || c.includes('plan')) {
+      if (c.includes('meta') || c.includes('plan') || c.includes('objetivo')) {
         if (!mapeamento.meta_pa) mapeamento.meta_pa = col
       } else {
         if (!mapeamento.realizado_pa) mapeamento.realizado_pa = col

@@ -78,12 +78,21 @@ routerAdd('POST', '/backend/v1/metas/importar-lote', (e) => {
     }
 
     try {
+      // 1. Limpeza preventiva de contaminação cruzada:
+      // Se esta aba pertence comprovadamente a esta loja, podemos ter resquícios de competências gravadas em outra loja
+      // por match equivocado anterior (ex: L11 erroneamente salva em L10)
+      const competenciasValidasNoLote = []
+      for (let l = 0; l < linhas.length; l++) {
+        const lin = linhas[l]
+        if (lin && lin.competencia) competenciasValidasNoLote.push(lin.competencia)
+      }
+
       // Carregar todas as metas existentes desta loja diretamente via SQLite / App
       const existentes = $app.findRecordsByFilter(
         'metas_mensais',
         `loja_id = {:lojaId}`,
         '',
-        500,
+        1000,
         0,
         { lojaId: lojaId },
       )
@@ -96,34 +105,74 @@ routerAdd('POST', '/backend/v1/metas/importar-lote', (e) => {
 
       // Executar transação por loja para consistência
       $app.runInTransaction((txApp) => {
+        // A. Se existirem registros órfãos completamente zerados nesta loja para competências presentes no lote, ou inválidos
         for (let l = 0; l < linhas.length; l++) {
           const linha = linhas[l]
+          const ano = Number(linha?.ano)
+          const mes = Number(linha?.mes)
+          const mesStr = mes < 10 ? '0' + mes : '' + mes
+          const comp = linha?.competencia || (ano && mes ? `${ano}-${mesStr}` : '')
+
           if (!linha || linha.statusValido === false) {
             itemRelatorio.mesesIgnorados.push({
-              competencia: linha?.competencia || 'Linha ' + (l + 1),
+              competencia: comp || 'Linha ' + (l + 1),
               motivo:
                 linha?.erros && linha.erros.length > 0
                   ? linha.erros.join(', ')
                   : 'Linha com validação inválida ou statusValido=false',
             })
+
+            // Se for linha inválida/descartada e existir um registro zerado antigo no banco para essa competência, expurgar
+            if (comp && mapaExistentes[comp]) {
+              const recAntigo = mapaExistentes[comp]
+              const m1 = recAntigo.getFloat('meta_1') || 0
+              const m2 = recAntigo.getFloat('meta_2') || 0
+              const m3 = recAntigo.getFloat('meta_3') || 0
+              const realFat = recAntigo.getFloat('realizado_faturamento') || 0
+              if (m1 === 0 && m2 === 0 && m3 === 0 && realFat === 0) {
+                try {
+                  txApp.delete(recAntigo)
+                  delete mapaExistentes[comp]
+                } catch (_) {}
+              }
+            }
             continue
           }
 
-          const ano = Number(linha.ano)
-          const mes = Number(linha.mes)
           if (!ano || ano < 2000 || !mes || mes < 1 || mes > 12) {
             itemRelatorio.mesesIgnorados.push({
-              competencia: linha?.competencia || 'Linha ' + (l + 1),
+              competencia: comp || 'Linha ' + (l + 1),
               motivo: 'Ano ou mês inválidos (' + ano + '/' + mes + ')',
             })
             continue
           }
 
-          const mesStr = mes < 10 ? '0' + mes : '' + mes
-          const competencia = linha.competencia || `${ano}-${mesStr}`
+          const competencia = comp || `${ano}-${mesStr}`
+
+          // Checar se linha válida possui todos os valores zerados
+          const m1Val = numVal(linha.meta_1, 2)
+          const m2Val = numVal(linha.meta_2, 2)
+          const m3Val = numVal(linha.meta_3, 2)
+          const realFatVal = numVal(linha.realizado_faturamento, 2)
+          const ehLinhaTodaZerada = m1Val === 0 && m2Val === 0 && m3Val === 0 && realFatVal === 0
 
           let record = mapaExistentes[competencia]
           const isNovo = !record
+
+          // Se a linha é 100% zerada (sem metas e sem realizado) e já existe registro no banco, expurgar o lixo órfão
+          if (ehLinhaTodaZerada && record) {
+            const oldM1 = record.getFloat('meta_1') || 0
+            const oldM2 = record.getFloat('meta_2') || 0
+            const oldM3 = record.getFloat('meta_3') || 0
+            const oldReal = record.getFloat('realizado_faturamento') || 0
+            if (oldM1 === 0 && oldM2 === 0 && oldM3 === 0 && oldReal === 0) {
+              try {
+                txApp.delete(record)
+                delete mapaExistentes[competencia]
+              } catch (_) {}
+              continue
+            }
+          }
 
           if (isNovo) {
             record = new Record(metasCol)
@@ -136,9 +185,9 @@ routerAdd('POST', '/backend/v1/metas/importar-lote', (e) => {
           record.set('origem_dados', `importacao_${origemArquivo}`)
 
           // Metas de Faturamento
-          if (linha.meta_1 !== undefined) record.set('meta_1', numVal(linha.meta_1, 2))
-          if (linha.meta_2 !== undefined) record.set('meta_2', numVal(linha.meta_2, 2))
-          if (linha.meta_3 !== undefined) record.set('meta_3', numVal(linha.meta_3, 2))
+          if (linha.meta_1 !== undefined) record.set('meta_1', m1Val)
+          if (linha.meta_2 !== undefined) record.set('meta_2', m2Val)
+          if (linha.meta_3 !== undefined) record.set('meta_3', m3Val)
           if (linha.meta_mec !== undefined) record.set('meta_mec', numVal(linha.meta_mec, 2))
           if (linha.meta_cacau !== undefined) record.set('meta_cacau', numVal(linha.meta_cacau, 2))
 
@@ -153,7 +202,7 @@ routerAdd('POST', '/backend/v1/metas/importar-lote', (e) => {
 
           // Realizados
           if (linha.realizado_faturamento !== undefined)
-            record.set('realizado_faturamento', numVal(linha.realizado_faturamento, 2))
+            record.set('realizado_faturamento', realFatVal)
           if (linha.realizado_tickets !== undefined)
             record.set('realizado_tickets', numVal(linha.realizado_tickets, 0))
           if (linha.realizado_tm !== undefined)
