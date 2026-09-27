@@ -200,7 +200,7 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
     if (aba.blocos && aba.blocos.length > 0) {
       for (const bloco of aba.blocos) {
         const mapB = autoMapearColunas(bloco.colunas, codModelo)
-        const aB = bloco.anoDetectado || anoReferencia
+        const aB = bloco.anoDetectado || 0
         proc.push(...processarLinhasMapeadas(bloco.linhasBrutas, mapB, aB, lj, aba.nome))
       }
     } else {
@@ -230,7 +230,7 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
     let linhasAtualizadas: LinhaMetaImportada[] = []
     if (aba.blocos && aba.blocos.length > 0) {
       for (const bloco of aba.blocos) {
-        const aB = bloco.anoDetectado || anoReferencia
+        const aB = bloco.anoDetectado || 0
         linhasAtualizadas.push(
           ...processarLinhasMapeadas(bloco.linhasBrutas, mapeamentoManual, aB, lj, aba.nome),
         )
