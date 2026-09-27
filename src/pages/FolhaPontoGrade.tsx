@@ -172,11 +172,25 @@ export function FolhaPontoGrade() {
     carregarDados()
   }, [carregarDados])
 
+  // Estado para o modal de Atestado da Falta Justificada
+  const [modalAtestadoAberto, setModalAtestadoAberto] = useState<boolean>(false)
+  const [indexDiaAtestado, setIndexDiaAtestado] = useState<number | null>(null)
+  const [formAtestado, setFormAtestado] = useState<{
+    tipo_atestado: string
+    atestado_dias: number
+    atestado_referencia: string
+  }>({
+    tipo_atestado: 'Médico',
+    atestado_dias: 1,
+    atestado_referencia: '',
+  })
+
   // Recálculo dinâmico na memória a cada digitação de batida ou folga
   const {
     lancamentosAtualizados,
     saldoNormalMinutos,
     saldoFeriadoMinutos,
+    saldoHorasCompensarMinutos,
     totalTrabalhadoMinutos,
     temBloqueio7Dias,
     errosBloqueio,
@@ -187,6 +201,7 @@ export function FolhaPontoGrade() {
         lancamentosAtualizados: lancamentos,
         saldoNormalMinutos: 0,
         saldoFeriadoMinutos: 0,
+        saldoHorasCompensarMinutos: 0,
         totalTrabalhadoMinutos: 0,
         temBloqueio7Dias: false,
         errosBloqueio: [],
@@ -239,6 +254,89 @@ export function FolhaPontoGrade() {
     })
   }
 
+  // Alteração de Tipo de Dia (Trabalho, Folga, Falta Injustificada, Falta Justificada)
+  const handleAlterarTipoDia = (
+    index: number,
+    novoTipo: 'trabalho' | 'folga' | 'falta_injustificada' | 'falta_justificada',
+  ) => {
+    if (!podeEditar) return
+
+    if (novoTipo === 'falta_justificada') {
+      const item = lancamentos[index]
+      setIndexDiaAtestado(index)
+      setFormAtestado({
+        tipo_atestado: item?.tipo_atestado || 'Médico',
+        atestado_dias: item?.atestado_dias || 1,
+        atestado_referencia: item?.atestado_referencia || '',
+      })
+      setModalAtestadoAberto(true)
+      return
+    }
+
+    setLancamentos((prev) => {
+      const clone = [...prev]
+      const item = clone[index]
+      if (!item) return prev
+
+      const atualizado = { ...item, tipo_dia: novoTipo }
+
+      if (novoTipo === 'folga') {
+        atualizado.eh_folga = true
+        atualizado.entrada = ''
+        atualizado.intervalo1_saida = ''
+        atualizado.intervalo1_retorno = ''
+        atualizado.intervalo2_saida = ''
+        atualizado.intervalo2_retorno = ''
+        atualizado.saida = ''
+      } else if (novoTipo === 'falta_injustificada') {
+        atualizado.eh_folga = false
+        atualizado.entrada = ''
+        atualizado.intervalo1_saida = ''
+        atualizado.intervalo1_retorno = ''
+        atualizado.intervalo2_saida = ''
+        atualizado.intervalo2_retorno = ''
+        atualizado.saida = ''
+      } else {
+        // trabalho
+        atualizado.eh_folga = false
+      }
+
+      clone[index] = atualizado
+      return clone
+    })
+  }
+
+  // Confirmação do diálogo de Falta Justificada (Atestado)
+  const handleConfirmarAtestado = () => {
+    if (indexDiaAtestado === null) return
+
+    setLancamentos((prev) => {
+      const clone = [...prev]
+      const item = clone[indexDiaAtestado]
+      if (!item) return prev
+
+      clone[indexDiaAtestado] = {
+        ...item,
+        tipo_dia: 'falta_justificada',
+        eh_folga: false,
+        tipo_atestado: formAtestado.tipo_atestado || 'Médico',
+        atestado_dias: formAtestado.atestado_dias || 1,
+        atestado_referencia: formAtestado.atestado_referencia || '',
+        entrada: '',
+        intervalo1_saida: '',
+        intervalo1_retorno: '',
+        intervalo2_saida: '',
+        intervalo2_retorno: '',
+        saida: '',
+      }
+      return clone
+    })
+
+    setModalAtestadoAberto(false)
+    setIndexDiaAtestado(null)
+    toast.success('Atestado registrado! Dia abonado sem débito.')
+  }
+
   // Preencher horário padrão de acordo com a loja e escala
   const handlePreencherPadrao = (index: number) => {
     const item = lancamentos[index]
@@ -247,47 +345,55 @@ export function FolhaPontoGrade() {
     // Padrão do turno: 15min antes da abertura da loja e 15min após o fechamento, ou jornada prevista
     const eh6h = folha.tipo_jornada === '6h'
 
-    if (eh6h) {
-      // 6h diárias com 30min de intervalo
-      handleAlterarCampo(index, 'eh_folga', false)
-      handleAlterarCampo(index, 'entrada', '10:00')
-      handleAlterarCampo(index, 'intervalo1_saida', '13:00')
-      handleAlterarCampo(index, 'intervalo1_retorno', '13:30')
-      handleAlterarCampo(index, 'intervalo2_saida', '')
-      handleAlterarCampo(index, 'intervalo2_retorno', '')
-      handleAlterarCampo(index, 'saida', '16:30')
-    } else {
-      // 8h diárias (7h20 de trabalho em shopping ou 8h em rua) + 1h de intervalo
-      const isShopping = folha.expand?.loja_atuante_id?.local_tipo === 'Loja de Shopping'
-      handleAlterarCampo(index, 'eh_folga', false)
+    setLancamentos((prev) => {
+      const clone = [...prev]
+      const alvo = clone[index]
+      if (!alvo) return prev
 
-      if (isShopping) {
-        // Shopping: 7h20 de trabalho + 1h almoço = 8h20 permanência
-        handleAlterarCampo(index, 'entrada', '10:00')
-        handleAlterarCampo(index, 'intervalo1_saida', '14:00')
-        handleAlterarCampo(index, 'intervalo1_retorno', '15:00')
-        handleAlterarCampo(index, 'intervalo2_saida', '')
-        handleAlterarCampo(index, 'intervalo2_retorno', '')
-        handleAlterarCampo(index, 'saida', '18:20')
+      const atualizado = {
+        ...alvo,
+        tipo_dia: 'trabalho' as const,
+        eh_folga: false,
+      }
+
+      if (eh6h) {
+        atualizado.entrada = '10:00'
+        atualizado.intervalo1_saida = '13:00'
+        atualizado.intervalo1_retorno = '13:30'
+        atualizado.intervalo2_saida = ''
+        atualizado.intervalo2_retorno = ''
+        atualizado.saida = '16:30'
       } else {
-        // Rua: seg-sex 8h + 1h = 9h permanência; sábado reduzido 4h
-        if (item.dia_semana === 'SAB') {
-          handleAlterarCampo(index, 'entrada', '09:00')
-          handleAlterarCampo(index, 'intervalo1_saida', '')
-          handleAlterarCampo(index, 'intervalo1_retorno', '')
-          handleAlterarCampo(index, 'intervalo2_saida', '')
-          handleAlterarCampo(index, 'intervalo2_retorno', '')
-          handleAlterarCampo(index, 'saida', '13:00')
+        const isShopping = folha.expand?.loja_atuante_id?.local_tipo === 'Loja de Shopping'
+        if (isShopping) {
+          atualizado.entrada = '10:00'
+          atualizado.intervalo1_saida = '14:00'
+          atualizado.intervalo1_retorno = '15:00'
+          atualizado.intervalo2_saida = ''
+          atualizado.intervalo2_retorno = ''
+          atualizado.saida = '18:20'
         } else {
-          handleAlterarCampo(index, 'entrada', '09:00')
-          handleAlterarCampo(index, 'intervalo1_saida', '13:00')
-          handleAlterarCampo(index, 'intervalo1_retorno', '14:00')
-          handleAlterarCampo(index, 'intervalo2_saida', '')
-          handleAlterarCampo(index, 'intervalo2_retorno', '')
-          handleAlterarCampo(index, 'saida', '18:00')
+          if (item.dia_semana === 'SAB') {
+            atualizado.entrada = '09:00'
+            atualizado.intervalo1_saida = ''
+            atualizado.intervalo1_retorno = ''
+            atualizado.intervalo2_saida = ''
+            atualizado.intervalo2_retorno = ''
+            atualizado.saida = '13:00'
+          } else {
+            atualizado.entrada = '09:00'
+            atualizado.intervalo1_saida = '13:00'
+            atualizado.intervalo1_retorno = '14:00'
+            atualizado.intervalo2_saida = ''
+            atualizado.intervalo2_retorno = ''
+            atualizado.saida = '18:00'
+          }
         }
       }
-    }
+
+      clone[index] = atualizado
+      return clone
+    })
   }
 
   // Ação de Salvar
@@ -655,7 +761,7 @@ export function FolhaPontoGrade() {
       )}
 
       {/* Cards de Resumo e Banco de Horas Separado */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
         <Card className="border-slate-200 bg-white">
           <CardContent className="p-3">
             <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
@@ -707,6 +813,18 @@ export function FolhaPontoGrade() {
             <div className="text-[10px] text-indigo-500 font-medium mt-0.5">
               {isLojaShopping ? 'Feriados (100%)' : 'Banco diferenciado 100%'}
             </div>
+          </CardContent>
+        </Card>
+
+        <Card className="border-slate-200 bg-white">
+          <CardContent className="p-3">
+            <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
+              Horas a Compensar (Faltas)
+            </div>
+            <div className="text-lg font-bold font-mono mt-0.5 text-amber-700">
+              {minutosParaHora(saldoHorasCompensarMinutos)}
+            </div>
+            <div className="text-[10px] text-amber-600 mt-0.5">Crédito de horas p/ o CNPJ</div>
           </CardContent>
         </Card>
 
@@ -769,21 +887,21 @@ export function FolhaPontoGrade() {
               <thead>
                 <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200 font-semibold text-[11px]">
                   <th className="py-2 px-1.5 w-[94px]">Data/Sem</th>
-                  <th className="py-2 px-1 text-center w-[48px]">Folga</th>
-                  <th className="py-2 px-1 text-center w-[92px]">Entrada</th>
-                  <th className="py-2 px-1 text-center w-[92px]">1º Int. S</th>
-                  <th className="py-2 px-1 text-center w-[92px]">1º Int. R</th>
+                  <th className="py-2 px-1 text-center w-[120px]">Tipo do Dia</th>
+                  <th className="py-2 px-1 text-center w-[88px]">Entrada</th>
+                  <th className="py-2 px-1 text-center w-[88px]">1º Int. S</th>
+                  <th className="py-2 px-1 text-center w-[88px]">1º Int. R</th>
                   {folha.tipo_jornada === '8h' && (
                     <>
-                      <th className="py-2 px-1 text-center w-[92px]">2º Int. S</th>
-                      <th className="py-2 px-1 text-center w-[92px]">2º Int. R</th>
+                      <th className="py-2 px-1 text-center w-[88px]">2º Int. S</th>
+                      <th className="py-2 px-1 text-center w-[88px]">2º Int. R</th>
                     </>
                   )}
-                  <th className="py-2 px-1 text-center w-[92px]">Saída</th>
-                  <th className="py-2 px-1 text-right w-[64px] text-xs">Trab.</th>
-                  <th className="py-2 px-1 text-right w-[60px] text-xs">Prev.</th>
-                  <th className="py-2 px-1 text-right w-[68px] text-xs">Saldo</th>
-                  <th className="py-2 px-1 text-center w-[64px] text-xs">Banco</th>
+                  <th className="py-2 px-1 text-center w-[88px]">Saída</th>
+                  <th className="py-2 px-1 text-right w-[60px] text-xs">Trab.</th>
+                  <th className="py-2 px-1 text-right w-[58px] text-xs">Prev.</th>
+                  <th className="py-2 px-1 text-right w-[64px] text-xs">Saldo</th>
+                  <th className="py-2 px-1 text-center w-[60px] text-xs">Banco</th>
                   <th className="py-2 px-2 w-auto text-xs">Alertas e Ocorrências</th>
                 </tr>
               </thead>
@@ -857,32 +975,61 @@ export function FolhaPontoGrade() {
                           )}
                         </div>
                       </td>
-                      {/* Checkbox Folga */}
+                      {/* Seletor do Tipo do Dia */}
                       <td className="py-1.5 px-1 text-center">
-                        <Checkbox
-                          checked={Boolean(item.eh_folga)}
-                          onCheckedChange={(checked) => {
-                            handleAlterarCampo(index, 'eh_folga', Boolean(checked))
-                            if (checked) {
-                              handleAlterarCampo(index, 'entrada', '')
-                              handleAlterarCampo(index, 'intervalo1_saida', '')
-                              handleAlterarCampo(index, 'intervalo1_retorno', '')
-                              handleAlterarCampo(index, 'intervalo2_saida', '')
-                              handleAlterarCampo(index, 'intervalo2_retorno', '')
-                              handleAlterarCampo(index, 'saida', '')
-                            }
-                          }}
-                          className="h-3.5 w-3.5 data-[state=checked]:bg-slate-700 mx-auto"
-                        />
+                        <select
+                          value={item.tipo_dia || (item.eh_folga ? 'folga' : 'trabalho')}
+                          disabled={!podeEditar}
+                          onChange={(e) =>
+                            handleAlterarTipoDia(
+                              index,
+                              e.target.value as
+                                | 'trabalho'
+                                | 'folga'
+                                | 'falta_injustificada'
+                                | 'falta_justificada',
+                            )
+                          }
+                          className="h-7 w-[114px] text-[11px] font-medium bg-white border border-slate-300 rounded px-1 text-slate-800 focus:outline-none focus:ring-1 focus:ring-slate-400"
+                        >
+                          <option value="trabalho">Trabalho</option>
+                          <option value="folga">Folga</option>
+                          <option value="falta_injustificada">Falta Injust.</option>
+                          <option value="falta_justificada">Falta Just.</option>
+                        </select>
+                        {item.tipo_dia === 'falta_justificada' && item.tipo_atestado && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIndexDiaAtestado(index)
+                              setFormAtestado({
+                                tipo_atestado: item.tipo_atestado || 'Médico',
+                                atestado_dias: item.atestado_dias || 1,
+                                atestado_referencia: item.atestado_referencia || '',
+                              })
+                              setModalAtestadoAberto(true)
+                            }}
+                            className="block text-[10px] text-indigo-700 hover:underline mt-0.5 truncate max-w-[114px] mx-auto text-left"
+                            title={`${item.tipo_atestado} (${item.atestado_dias}d) ${item.atestado_referencia || ''}`}
+                          >
+                            ✎ {item.tipo_atestado}
+                          </button>
+                        )}
                       </td>
                       {/* Entrada */}
                       <td className="py-1.5 px-1 text-center">
                         <Input
                           type="time"
                           value={item.entrada || ''}
-                          disabled={Boolean(item.eh_folga) || !podeEditar}
+                          disabled={
+                            item.tipo_dia === 'folga' ||
+                            item.tipo_dia === 'falta_injustificada' ||
+                            item.tipo_dia === 'falta_justificada' ||
+                            Boolean(item.eh_folga) ||
+                            !podeEditar
+                          }
                           onChange={(e) => handleAlterarCampo(index, 'entrada', e.target.value)}
-                          className={`h-7 w-[84px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center ${
+                          className={`h-7 w-[80px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center ${
                             temVermelho ? 'border-rose-300 bg-rose-50/50' : ''
                           }`}
                         />
@@ -892,11 +1039,17 @@ export function FolhaPontoGrade() {
                         <Input
                           type="time"
                           value={item.intervalo1_saida || ''}
-                          disabled={Boolean(item.eh_folga) || !podeEditar}
+                          disabled={
+                            item.tipo_dia === 'folga' ||
+                            item.tipo_dia === 'falta_injustificada' ||
+                            item.tipo_dia === 'falta_justificada' ||
+                            Boolean(item.eh_folga) ||
+                            !podeEditar
+                          }
                           onChange={(e) =>
                             handleAlterarCampo(index, 'intervalo1_saida', e.target.value)
                           }
-                          className="h-7 w-[84px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center"
+                          className="h-7 w-[80px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center"
                         />
                       </td>
                       {/* Intervalo 1 Retorno */}
@@ -904,11 +1057,17 @@ export function FolhaPontoGrade() {
                         <Input
                           type="time"
                           value={item.intervalo1_retorno || ''}
-                          disabled={Boolean(item.eh_folga) || !podeEditar}
+                          disabled={
+                            item.tipo_dia === 'folga' ||
+                            item.tipo_dia === 'falta_injustificada' ||
+                            item.tipo_dia === 'falta_justificada' ||
+                            Boolean(item.eh_folga) ||
+                            !podeEditar
+                          }
                           onChange={(e) =>
                             handleAlterarCampo(index, 'intervalo1_retorno', e.target.value)
                           }
-                          className="h-7 w-[84px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center"
+                          className="h-7 w-[80px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center"
                         />
                       </td>
                       {/* Intervalo 2 (opcional para 8h dividido) */}
@@ -918,24 +1077,36 @@ export function FolhaPontoGrade() {
                             <Input
                               type="time"
                               value={item.intervalo2_saida || ''}
-                              disabled={Boolean(item.eh_folga) || !podeEditar}
+                              disabled={
+                                item.tipo_dia === 'folga' ||
+                                item.tipo_dia === 'falta_injustificada' ||
+                                item.tipo_dia === 'falta_justificada' ||
+                                Boolean(item.eh_folga) ||
+                                !podeEditar
+                              }
                               placeholder="--:--"
                               onChange={(e) =>
                                 handleAlterarCampo(index, 'intervalo2_saida', e.target.value)
                               }
-                              className="h-7 w-[84px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center text-slate-600 placeholder:text-slate-300"
+                              className="h-7 w-[80px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center text-slate-600 placeholder:text-slate-300"
                             />
                           </td>
                           <td className="py-1.5 px-1 text-center">
                             <Input
                               type="time"
                               value={item.intervalo2_retorno || ''}
-                              disabled={Boolean(item.eh_folga) || !podeEditar}
+                              disabled={
+                                item.tipo_dia === 'folga' ||
+                                item.tipo_dia === 'falta_injustificada' ||
+                                item.tipo_dia === 'falta_justificada' ||
+                                Boolean(item.eh_folga) ||
+                                !podeEditar
+                              }
                               placeholder="--:--"
                               onChange={(e) =>
                                 handleAlterarCampo(index, 'intervalo2_retorno', e.target.value)
                               }
-                              className="h-7 w-[84px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center text-slate-600 placeholder:text-slate-300"
+                              className="h-7 w-[80px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center text-slate-600 placeholder:text-slate-300"
                             />
                           </td>
                         </>
@@ -945,24 +1116,41 @@ export function FolhaPontoGrade() {
                         <Input
                           type="time"
                           value={item.saida || ''}
-                          disabled={Boolean(item.eh_folga) || !podeEditar}
+                          disabled={
+                            item.tipo_dia === 'folga' ||
+                            item.tipo_dia === 'falta_injustificada' ||
+                            item.tipo_dia === 'falta_justificada' ||
+                            Boolean(item.eh_folga) ||
+                            !podeEditar
+                          }
                           onChange={(e) => handleAlterarCampo(index, 'saida', e.target.value)}
-                          className={`h-7 w-[84px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center ${
+                          className={`h-7 w-[80px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center ${
                             temVermelho ? 'border-rose-300 bg-rose-50/50' : ''
                           }`}
                         />
                       </td>
                       {/* Horas Trabalhadas */}
                       <td className="py-1.5 px-1 text-right font-mono font-medium text-slate-800 text-xs">
-                        {item.eh_folga ? '-' : minutosParaHora(item.horas_trabalhadas_minutos)}
+                        {item.tipo_dia === 'folga' ||
+                        item.tipo_dia === 'falta_justificada' ||
+                        item.tipo_dia === 'falta_injustificada' ||
+                        item.eh_folga
+                          ? '-'
+                          : minutosParaHora(item.horas_trabalhadas_minutos)}
                       </td>
                       {/* Previsto */}
                       <td className="py-1.5 px-1 text-right font-mono text-slate-500 text-xs">
-                        {item.eh_folga ? '-' : minutosParaHora(item.jornada_prevista_minutos)}
+                        {item.tipo_dia === 'folga' ||
+                        item.tipo_dia === 'falta_justificada' ||
+                        item.eh_folga
+                          ? '-'
+                          : minutosParaHora(item.jornada_prevista_minutos)}
                       </td>
                       {/* Saldo Dia */}
                       <td
                         className={`py-1.5 px-1 text-right font-mono font-bold text-xs ${
+                          item.tipo_dia === 'folga' ||
+                          item.tipo_dia === 'falta_justificada' ||
                           item.eh_folga
                             ? 'text-slate-400'
                             : saldoDia > 0
@@ -972,7 +1160,11 @@ export function FolhaPontoGrade() {
                                 : 'text-slate-600'
                         }`}
                       >
-                        {item.eh_folga ? '-' : minutosParaHora(saldoDia, true)}
+                        {item.tipo_dia === 'folga' ||
+                        item.tipo_dia === 'falta_justificada' ||
+                        item.eh_folga
+                          ? '-'
+                          : minutosParaHora(saldoDia, true)}
                       </td>
                       {/* Banco Tipo - Texto Linear Simples */}
                       <td className="py-1.5 px-1 text-center text-xs">
@@ -990,27 +1182,42 @@ export function FolhaPontoGrade() {
                             : 'Normal'}
                         </span>
                       </td>
-                      {/* Validações e Alertas (absorve o restante) */}
+                      {/* Validações e Alertas */}
                       <td className="py-1.5 px-2">
                         <div className="space-y-0.5 text-xs">
-                          {alertas.length === 0 && !item.eh_folga && (
-                            <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                              <span>OK</span>
-                              {podeEditar && (
-                                <button
-                                  type="button"
-                                  onClick={() => handlePreencherPadrao(index)}
-                                  className="text-xs text-amber-700 hover:underline font-mono"
-                                  title="Preencher horário padrão do turno"
-                                >
-                                  [Padrão]
-                                </button>
-                              )}
-                            </div>
+                          {alertas.length === 0 &&
+                            item.tipo_dia === 'trabalho' &&
+                            !item.eh_folga && (
+                              <div className="flex items-center gap-1.5 text-xs text-slate-400">
+                                <span>OK</span>
+                                {podeEditar && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handlePreencherPadrao(index)}
+                                    className="text-xs text-amber-700 hover:underline font-mono"
+                                    title="Preencher horário padrão do turno"
+                                  >
+                                    [Padrão]
+                                  </button>
+                                )}
+                              </div>
+                            )}
+
+                          {item.tipo_dia === 'folga' && (
+                            <span className="text-xs text-slate-400 italic">Folga / DSR</span>
                           )}
 
-                          {item.eh_folga && (
-                            <span className="text-xs text-slate-400 italic">Folga / DSR</span>
+                          {item.tipo_dia === 'falta_injustificada' && (
+                            <span className="text-xs text-red-700 font-medium">
+                              Falta injustificada (-{minutosParaHora(item.jornada_prevista_minutos)}{' '}
+                              desc. / compensar)
+                            </span>
+                          )}
+
+                          {item.tipo_dia === 'falta_justificada' && (
+                            <span className="text-xs text-indigo-700 font-medium">
+                              Falta justificada: {item.tipo_atestado || 'Atestado'} (dia abonado)
+                            </span>
                           )}
 
                           {alertas.map((a, aIdx) => (
@@ -1411,6 +1618,94 @@ export function FolhaPontoGrade() {
           )}
         </div>
       </div>
+
+      {/* Modal para Falta Justificada (Atestado Médico / Declaração) */}
+      <Dialog open={modalAtestadoAberto} onOpenChange={setModalAtestadoAberto}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900">
+              Registrar Falta Justificada (Atestado)
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              O dia com atestado é totalmente abonado: sem desconto para o colaborador e sem crédito
+              de horas a compensar para o CNPJ.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 py-2 text-xs">
+            <div>
+              <Label className="text-xs font-semibold text-slate-700">Tipo de Atestado</Label>
+              <select
+                value={formAtestado.tipo_atestado}
+                onChange={(e) =>
+                  setFormAtestado((prev) => ({ ...prev, tipo_atestado: e.target.value }))
+                }
+                className="mt-1 w-full h-8 text-xs border border-slate-300 rounded px-2 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-slate-400"
+              >
+                <option value="Médico">Médico</option>
+                <option value="Odontológico">Odontológico</option>
+                <option value="Declaração de Comparecimento">Declaração de Comparecimento</option>
+                <option value="Outro">Outro</option>
+              </select>
+            </div>
+
+            <div>
+              <Label className="text-xs font-semibold text-slate-700">Quantidade de Dias</Label>
+              <Input
+                type="number"
+                min={1}
+                max={30}
+                value={formAtestado.atestado_dias}
+                onChange={(e) =>
+                  setFormAtestado((prev) => ({
+                    ...prev,
+                    atestado_dias: Math.max(1, parseInt(e.target.value, 10) || 1),
+                  }))
+                }
+                className="mt-1 h-8 text-xs"
+              />
+            </div>
+
+            <div>
+              <Label className="text-xs font-semibold text-slate-700">
+                Referência / CRM / Observação (opcional)
+              </Label>
+              <Input
+                type="text"
+                placeholder="Ex.: CRM 123456/SP, Dr. Carlos"
+                value={formAtestado.atestado_referencia}
+                onChange={(e) =>
+                  setFormAtestado((prev) => ({ ...prev, atestado_referencia: e.target.value }))
+                }
+                className="mt-1 h-8 text-xs"
+              />
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setModalAtestadoAberto(false)
+                setIndexDiaAtestado(null)
+              }}
+              className="h-8 text-xs"
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleConfirmarAtestado}
+              className="h-8 text-xs bg-indigo-600 hover:bg-indigo-700 text-white"
+            >
+              Confirmar Falta Justificada
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Modal de Fechamento Mensal (Passo 2) */}
       <ModalFechamentoMensal

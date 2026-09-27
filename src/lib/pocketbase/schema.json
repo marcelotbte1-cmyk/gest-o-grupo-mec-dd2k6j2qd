@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-27T03:15:35.198Z",
+  "generatedAt": "2026-09-27T15:42:27.347Z",
   "collections": [
     {
       "name": "users",
@@ -3663,6 +3663,12 @@
           "type": "date",
           "required": false,
           "system": false
+        },
+        {
+          "name": "saldo_horas_compensar_minutos",
+          "type": "number",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -3822,6 +3828,37 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "tipo_dia",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["trabalho", "folga", "falta_injustificada", "falta_justificada"]
+        },
+        {
+          "name": "tipo_atestado",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "atestado_dias",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "atestado_referencia",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "horas_compensar_minutos",
+          "type": "number",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -4451,6 +4488,82 @@
       "indexes": [
         "CREATE INDEX idx_rh_pol_ben_politica ON rh_politica_beneficios_padrao (politica_id)",
         "CREATE INDEX idx_rh_pol_ben_tipo ON rh_politica_beneficios_padrao (beneficio_tipo_id)"
+      ]
+    },
+    {
+      "name": "rh_resumo_contabilidade",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro')",
+        "view": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro')",
+        "create": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro')",
+        "update": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro')",
+        "delete": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro')"
+      },
+      "fields": [
+        {
+          "name": "loja_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "competencia_ano",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "competencia_mes",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["Aberto", "Fechado"]
+        },
+        {
+          "name": "fechado_por_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "fechado_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "itens",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_rh_resumo_loja_comp ON rh_resumo_contabilidade (loja_id, competencia_ano, competencia_mes)",
+        "CREATE INDEX idx_rh_resumo_status ON rh_resumo_contabilidade (status)"
       ]
     }
   ]

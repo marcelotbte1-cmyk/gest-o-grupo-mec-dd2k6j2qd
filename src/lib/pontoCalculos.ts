@@ -300,6 +300,7 @@ export function recalcularEValidarGrade(
   lancamentosAtualizados: PontoLancamentoDiario[]
   saldoNormalMinutos: number
   saldoFeriadoMinutos: number
+  saldoHorasCompensarMinutos: number
   totalTrabalhadoMinutos: number
   temBloqueio7Dias: boolean
   errosBloqueio: string[]
@@ -319,23 +320,72 @@ export function recalcularEValidarGrade(
     const ehFeriado = Boolean(clone.eh_feriado)
     const ehDomingoOuFeriado = ehDomingo || ehFeriado
 
-    // Se estiver marcado como folga
-    if (clone.eh_folga) {
+    // Normalizar tipo_dia e eh_folga para compatibilidade bidirecional
+    let tipoDia = clone.tipo_dia
+    if (!tipoDia) {
+      tipoDia = clone.eh_folga ? 'folga' : 'trabalho'
+    }
+    clone.tipo_dia = tipoDia
+    clone.eh_folga = tipoDia === 'folga'
+
+    // Determinar banco_tipo padrão para o dia
+    let bancoTipo: 'normal' | 'feriado' = 'normal'
+    if (isLojaShopping) {
+      bancoTipo = ehFeriado ? 'feriado' : 'normal'
+    } else {
+      bancoTipo = ehDomingoOuFeriado ? 'feriado' : 'normal'
+    }
+    clone.banco_tipo = bancoTipo
+
+    // Jornada prevista padrão caso fosse dia trabalhado comum
+    const previstaPadrao = obterJornadaDiariaPrevistaMinutos(
+      tipoJornada,
+      clone.dia_semana,
+      isLojaShopping,
+      false,
+    )
+
+    // (A) FOLGA
+    if (tipoDia === 'folga') {
       clone.horas_trabalhadas_minutos = 0
       clone.jornada_prevista_minutos = 0
       clone.credito_minutos = 0
       clone.debito_minutos = 0
       clone.saldo_dia_minutos = 0
-      clone.banco_tipo = isLojaShopping
-        ? ehFeriado
-          ? 'feriado'
-          : 'normal'
-        : ehDomingoOuFeriado
-          ? 'feriado'
-          : 'normal'
+      clone.horas_compensar_minutos = 0
       clone.inconsistencias = []
       return clone
     }
+
+    // (B) FALTA JUSTIFICADA (atestado médico/declaração abona o dia)
+    // Abona o dia: jornada prevista 0, débito 0, saldo 0, horas trabalhadas 0; SEM desconto e SEM crédito ao CNPJ.
+    if (tipoDia === 'falta_justificada') {
+      clone.horas_trabalhadas_minutos = 0
+      clone.jornada_prevista_minutos = 0
+      clone.credito_minutos = 0
+      clone.debito_minutos = 0
+      clone.saldo_dia_minutos = 0
+      clone.horas_compensar_minutos = 0
+      clone.inconsistencias = []
+      return clone
+    }
+
+    // (C) FALTA INJUSTIFICADA
+    // horas_trabalhadas = 0; desconta o dia (debito = jornada prevista; saldo_dia = -jornada prevista);
+    // soma a jornada prevista ao saldo_horas_compensar_minutos (crédito de horas para o CNPJ).
+    if (tipoDia === 'falta_injustificada') {
+      clone.horas_trabalhadas_minutos = 0
+      clone.jornada_prevista_minutos = previstaPadrao
+      clone.credito_minutos = 0
+      clone.debito_minutos = previstaPadrao
+      clone.saldo_dia_minutos = -previstaPadrao
+      clone.horas_compensar_minutos = previstaPadrao
+      clone.inconsistencias = []
+      return clone
+    }
+
+    // (D) DIA DE TRABALHO NORMAL
+    clone.horas_compensar_minutos = 0
 
     const { trabalhadoMinutos, intervaloTotalMinutos, incompleto } =
       calcularHorasTrabalhadasDia(clone)
@@ -362,38 +412,9 @@ export function recalcularEValidarGrade(
       }
     }
 
-    // Identificar banco de horas:
-    // Para lojas de shopping: domingo trabalhado é dia COMUM (vai para o banco normal).
-    // Apenas FERIADO trabalhado vai para o banco separado de 100%.
-    // Para lojas de rua: domingo trabalhado e feriado trabalhado vão para o banco separado ("feriado").
-    let bancoTipo: 'normal' | 'feriado' = 'normal'
-    if (isLojaShopping) {
-      bancoTipo = ehFeriado ? 'feriado' : 'normal'
-    } else {
-      bancoTipo = ehDomingoOuFeriado ? 'feriado' : 'normal'
-    }
-    clone.banco_tipo = bancoTipo
-
     // Jornada prevista do dia
-    let prevista = 0
-    if (bancoTipo === 'feriado') {
-      // Para domingo/feriado: se trabalha, a escala define a jornada padrão daquele dia
-      // Nas lojas shopping com 1x1, 2x1, 3x1 o saldo de domingo/feriado conta separadamente
-      prevista = obterJornadaDiariaPrevistaMinutos(
-        tipoJornada,
-        clone.dia_semana,
-        isLojaShopping,
-        false,
-      )
-    } else {
-      prevista = obterJornadaDiariaPrevistaMinutos(
-        tipoJornada,
-        clone.dia_semana,
-        isLojaShopping,
-        false,
-      )
-    }
-    clone.jornada_prevista_minutos = prevista
+    clone.jornada_prevista_minutos = previstaPadrao
+    const prevista = previstaPadrao
 
     // Crédito e débito
     if (trabalhadoMinutos > 0) {
@@ -454,7 +475,10 @@ export function recalcularEValidarGrade(
     const diaAtual = atualizados[i]
     const diaSeguinte = atualizados[i + 1]
 
-    if (!diaAtual.eh_folga && !diaSeguinte.eh_folga && diaAtual.saida && diaSeguinte.entrada) {
+    const diaAtualTrabalho = diaAtual.tipo_dia === 'trabalho' && !diaAtual.eh_folga
+    const diaSeguinteTrabalho = diaSeguinte.tipo_dia === 'trabalho' && !diaSeguinte.eh_folga
+
+    if (diaAtualTrabalho && diaSeguinteTrabalho && diaAtual.saida && diaSeguinte.entrada) {
       const sMinutos = horaParaMinutos(diaAtual.saida)
       const eMinutos = horaParaMinutos(diaSeguinte.entrada)
 
@@ -482,7 +506,9 @@ export function recalcularEValidarGrade(
   for (let i = 0; i < atualizados.length; i++) {
     const item = atualizados[i]
     const trabalhou =
-      !item.eh_folga && ((item.horas_trabalhadas_minutos || 0) > 0 || (item.entrada && item.saida))
+      item.tipo_dia === 'trabalho' &&
+      !item.eh_folga &&
+      ((item.horas_trabalhadas_minutos || 0) > 0 || (item.entrada && item.saida))
 
     if (trabalhou) {
       diasConsecutivosSemFolga++
@@ -503,15 +529,17 @@ export function recalcularEValidarGrade(
     }
   }
 
-  // 4. Totais e Saldos Acumulados Separados (normal x feriado)
+  // 4. Totais e Saldos Acumulados Separados (normal x feriado x horas compensar)
   let saldoNormalMinutos = 0
   let saldoFeriadoMinutos = 0
+  let saldoHorasCompensarMinutos = 0
   let totalTrabalhadoMinutos = 0
   let totalAlertasVermelhos = 0
 
   for (const item of atualizados) {
     totalTrabalhadoMinutos += item.horas_trabalhadas_minutos || 0
     const saldoDia = item.saldo_dia_minutos || 0
+    saldoHorasCompensarMinutos += item.horas_compensar_minutos || 0
 
     if (item.banco_tipo === 'feriado') {
       saldoFeriadoMinutos += saldoDia
@@ -532,6 +560,7 @@ export function recalcularEValidarGrade(
     lancamentosAtualizados: atualizados,
     saldoNormalMinutos,
     saldoFeriadoMinutos,
+    saldoHorasCompensarMinutos,
     totalTrabalhadoMinutos,
     temBloqueio7Dias,
     errosBloqueio,

@@ -39,6 +39,7 @@ import { RelatorioGestaoColaboradores } from '@/pages/RelatorioGestaoColaborador
 import { FormularioAdmissao } from '@/pages/FormularioAdmissao'
 import { AssinaturaFolhaPontoPublica } from '@/pages/AssinaturaFolhaPontoPublica'
 import { PoliticaSalarial } from '@/pages/PoliticaSalarial'
+import { ResumoContabilidade } from '@/pages/ResumoContabilidade'
 import NotFound from '@/pages/NotFound'
 
 import type { SubmoduloPermissao, AcoesPermissao } from '@/lib/permissoes'
@@ -284,6 +285,15 @@ export function App() {
             element={
               <ProtectedRoute>
                 <PoliticaSalarial />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/rh/resumo-contabilidade"
+            element={
+              <ProtectedRoute>
+                <ResumoContabilidade />
               </ProtectedRoute>
             }
           />

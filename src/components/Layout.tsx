@@ -37,6 +37,7 @@ import {
   CalendarDays,
   Sliders,
   FileText,
+  FileSpreadsheet,
   Check,
   Clock,
   ExternalLink,
@@ -214,6 +215,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             isAdmin ||
             perfil === 'Financeiro' ||
             perfil === 'Administrador',
+        },
+        {
+          label: 'Resumo para Contabilidade',
+          path: '/rh/resumo-contabilidade',
+          icon: FileSpreadsheet,
+          visible: isAdmin || perfil === 'Financeiro' || perfil === 'Administrador',
         },
         {
           label: 'Relatório de Gestão',

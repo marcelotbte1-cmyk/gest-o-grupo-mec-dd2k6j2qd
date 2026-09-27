@@ -503,6 +503,7 @@ export async function criarFolhaPonto(dados: {
         ? 'feriado'
         : 'normal'
 
+    const ehFolgaInicial = item.diaSemana === 'DOM'
     await pb.collection('ponto_lancamentos_diarios').create({
       folha_id: folha.id,
       data: item.dataIso,
@@ -510,7 +511,8 @@ export async function criarFolhaPonto(dados: {
       dia_ordem: item.diaOrdem,
       eh_feriado: item.ehFeriado,
       nome_feriado: item.nomeFeriado || '',
-      eh_folga: item.diaSemana === 'DOM', // sugestão inicial: domingo como folga
+      tipo_dia: ehFolgaInicial ? 'folga' : 'trabalho',
+      eh_folga: ehFolgaInicial, // sugestão inicial: domingo como folga
       entrada: '',
       intervalo1_saida: '',
       intervalo1_retorno: '',
@@ -522,6 +524,7 @@ export async function criarFolhaPonto(dados: {
       credito_minutos: 0,
       debito_minutos: 0,
       saldo_dia_minutos: 0,
+      horas_compensar_minutos: 0,
       banco_tipo: bancoTipoInicial,
       inconsistencias: [],
       justificativa: '',
@@ -569,16 +572,22 @@ export async function salvarGradePonto(
     )
   }
 
-  // Persistir cada lançamento no PocketBase (incluindo eh_feriado e nome_feriado para feriados manuais/municipais)
+  // Persistir cada lançamento no PocketBase (incluindo tipo_dia, atestados e horas_compensar)
   const persistidos: PontoLancamentoDiario[] = []
   for (const item of resultado.lancamentosAtualizados) {
     if (item.id) {
+      const tipoDiaNormalizado = item.tipo_dia || (item.eh_folga ? 'folga' : 'trabalho')
       const atualizado = await pb
         .collection('ponto_lancamentos_diarios')
         .update<PontoLancamentoDiario>(item.id, {
+          tipo_dia: tipoDiaNormalizado,
+          tipo_atestado: item.tipo_atestado || '',
+          atestado_dias: item.atestado_dias || 0,
+          atestado_referencia: item.atestado_referencia || '',
+          horas_compensar_minutos: item.horas_compensar_minutos || 0,
           eh_feriado: Boolean(item.eh_feriado),
           nome_feriado: item.nome_feriado || '',
-          eh_folga: Boolean(item.eh_folga),
+          eh_folga: tipoDiaNormalizado === 'folga',
           entrada: item.entrada || '',
           intervalo1_saida: item.intervalo1_saida || '',
           intervalo1_retorno: item.intervalo1_retorno || '',
@@ -610,6 +619,7 @@ export async function salvarGradePonto(
   const updatePayload: Record<string, any> = {
     saldo_normal_minutos: saldoNormalFinalCalculado,
     saldo_feriado_minutos: saldoFeriadoFinalCalculado,
+    saldo_horas_compensar_minutos: resultado.saldoHorasCompensarMinutos,
     total_horas_trabalhadas_minutos: resultado.totalTrabalhadoMinutos,
   }
 

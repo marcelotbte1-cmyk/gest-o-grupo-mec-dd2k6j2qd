@@ -680,6 +680,7 @@ export interface PontoFolha {
   status: StatusFolhaPonto
   saldo_normal_minutos: number
   saldo_feriado_minutos: number
+  saldo_horas_compensar_minutos?: number
   total_horas_trabalhadas_minutos: number
   saldo_inicial_normal_minutos?: number
   saldo_inicial_feriado_minutos?: number
@@ -746,12 +747,19 @@ export interface PontoInconsistencia {
   severidade: 'vermelho' | 'bloqueio'
 }
 
+export type TipoDiaPonto = 'trabalho' | 'folga' | 'falta_injustificada' | 'falta_justificada'
+
 export interface PontoLancamentoDiario {
   id: string
   folha_id: string
   data: string
   dia_semana: string
   dia_ordem: number
+  tipo_dia?: TipoDiaPonto
+  tipo_atestado?: string
+  atestado_dias?: number
+  atestado_referencia?: string
+  horas_compensar_minutos?: number
   eh_feriado?: boolean
   nome_feriado?: string
   eh_folga?: boolean
@@ -966,5 +974,58 @@ export interface PoliticaBeneficioPadrao {
   expand?: {
     politica_id?: PoliticaLojaPerfil
     beneficio_tipo_id?: BeneficioTipo
+  }
+}
+
+// ==========================================
+// RESUMO PARA CONTABILIDADE (/rh/resumo-contabilidade)
+// ==========================================
+
+export type StatusResumoContabilidade = 'Aberto' | 'Fechado'
+
+export interface ItemResumoContabilidade {
+  colaborador_id: string
+  colaborador_nome: string
+  cpf?: string
+  cargo_id?: string
+  cargo_nome?: string
+  loja_registro_id?: string
+  loja_registro_nome?: string
+  loja_atuante_id?: string
+  loja_atuante_nome?: string
+  salario_base?: number
+  dias_atestado: number
+  dias_falta: number
+  horas_extras_60_minutos: number
+  horas_extras_100_minutos: number
+  ferias_inicio?: string
+  ferias_fim?: string
+  feriados_no_mes: number
+  vr_valor: number
+  auxilio_combustivel_valor: number
+  vt_valor: number
+  vt_percentual_desconto: number
+  vt_liquido: number
+  observacoes?: string
+}
+
+export interface RhResumoContabilidade {
+  id: string
+  loja_id: string
+  competencia_ano: number
+  competencia_mes: number
+  status: StatusResumoContabilidade
+  fechado_por_id?: string
+  fechado_em?: string
+  itens?: ItemResumoContabilidade[]
+  created?: string
+  updated?: string
+  expand?: {
+    loja_id?: Loja
+    fechado_por_id?: {
+      id?: string
+      name?: string
+      email?: string
+    }
   }
 }

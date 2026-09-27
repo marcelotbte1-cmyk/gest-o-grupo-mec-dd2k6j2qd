@@ -281,6 +281,54 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     expect(res.saldoNormalMinutos).not.toBe(res.saldoFeriadoMinutos)
   })
 
+  it('Falta Injustificada: desconta o dia e soma horas para compensar ao CNPJ', () => {
+    // Shopping 8h (previsto 440m)
+    const diaFaltaInjust: PontoLancamentoDiario = {
+      id: 'falta1',
+      folha_id: 'f1',
+      data: '2026-10-05',
+      dia_semana: 'SEG',
+      dia_ordem: 1,
+      tipo_dia: 'falta_injustificada',
+      eh_folga: false,
+    }
+
+    const res = recalcularEValidarGrade([diaFaltaInjust], '8h', true)
+    const atualizado = res.lancamentosAtualizados[0]
+    expect(atualizado.horas_trabalhadas_minutos).toBe(0)
+    expect(atualizado.debito_minutos).toBe(440)
+    expect(atualizado.saldo_dia_minutos).toBe(-440)
+    expect(atualizado.horas_compensar_minutos).toBe(440)
+    expect(res.saldoNormalMinutos).toBe(-440)
+    expect(res.saldoHorasCompensarMinutos).toBe(440)
+  })
+
+  it('Falta Justificada (Atestado): abona o dia sem débito e sem crédito ao CNPJ', () => {
+    // Shopping 8h
+    const diaFaltaJust: PontoLancamentoDiario = {
+      id: 'atestado1',
+      folha_id: 'f1',
+      data: '2026-10-06',
+      dia_semana: 'TER',
+      dia_ordem: 2,
+      tipo_dia: 'falta_justificada',
+      tipo_atestado: 'Médico',
+      atestado_dias: 1,
+      atestado_referencia: 'CRM 123456/SP',
+      eh_folga: false,
+    }
+
+    const res = recalcularEValidarGrade([diaFaltaJust], '8h', true)
+    const atualizado = res.lancamentosAtualizados[0]
+    expect(atualizado.horas_trabalhadas_minutos).toBe(0)
+    expect(atualizado.jornada_prevista_minutos).toBe(0)
+    expect(atualizado.debito_minutos).toBe(0)
+    expect(atualizado.saldo_dia_minutos).toBe(0)
+    expect(atualizado.horas_compensar_minutos).toBe(0)
+    expect(res.saldoNormalMinutos).toBe(0)
+    expect(res.saldoHorasCompensarMinutos).toBe(0)
+  })
+
   it('para loja de shopping, domingo trabalhado comum deve ter banco normal e abater folgas normais', () => {
     const lancamentos: PontoLancamentoDiario[] = [
       {
