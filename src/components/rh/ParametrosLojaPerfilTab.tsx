@@ -15,6 +15,7 @@ import {
   History,
   Clock,
   User,
+  Scale,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -43,6 +44,7 @@ import pb from '@/lib/pocketbase/client'
 import { useToast } from '@/hooks/use-toast'
 import { formatarDataBR } from '@/lib/formatters'
 import {
+  Cargo,
   Loja,
   Sindicato,
   BeneficioTipo,
@@ -52,6 +54,7 @@ import {
   MetaSequencialConfig,
   TipoValorBonus,
 } from '@/types'
+import { listCargos } from '@/services/rh'
 import {
   PERFIS_POLITICA,
   isLojaBonusPeFixo,
@@ -73,6 +76,7 @@ export function ParametrosLojaPerfilTab() {
   const { toast } = useToast()
 
   const [politicas, setPoliticas] = useState<PoliticaLojaPerfil[]>([])
+  const [cargos, setCargos] = useState<Cargo[]>([])
   const [lojas, setLojas] = useState<Loja[]>([])
   const [sindicatos, setSindicatos] = useState<Sindicato[]>([])
   const [beneficiosTipos, setBeneficiosTipos] = useState<BeneficioTipo[]>([])
@@ -85,16 +89,18 @@ export function ParametrosLojaPerfilTab() {
   // Modal Política Loja + Perfil
   const [modalPoliticaAberto, setModalPoliticaAberto] = useState(false)
   const [salvandoPolitica, setSalvandoPolitica] = useState(false)
-  const [abaModalAtiva, setAbaModalAtiva] = useState<'fixa' | 'bonificacoes' | 'beneficios'>('fixa')
+  const [abaModalAtiva, setAbaModalAtiva] = useState<
+    'fixa' | 'bonificacoes' | 'beneficios' | 'resumo'
+  >('fixa')
   const [politicaEdicao, setPoliticaEdicao] = useState<Partial<PoliticaLojaPerfil> | null>(null)
 
   // Estado local para as 5 metas sequenciais
   const [metasEdicao, setMetasEdicao] = useState<MetaSequencialConfig[]>([
-    { numero: 1, nome: 'PE', tipo: 'valor_fixo', valor: 100, regra: 'Ponto de Equilíbrio' },
-    { numero: 2, nome: 'M1', tipo: 'percentual', valor: 1.0, regra: '100% da Meta 1' },
-    { numero: 3, nome: 'M2', tipo: 'percentual', valor: 1.5, regra: 'Meta 2 Superada' },
-    { numero: 4, nome: 'M3', tipo: 'percentual', valor: 2.0, regra: 'Meta 3 Superada' },
-    { numero: 5, nome: 'Meta Premium', tipo: 'valor_fixo', valor: 300, regra: 'Meta Premium' },
+    { numero: 1, nome: '', tipo: 'valor_fixo', valor: '' as any, regra: '' },
+    { numero: 2, nome: '', tipo: 'percentual', valor: '' as any, regra: '' },
+    { numero: 3, nome: '', tipo: 'percentual', valor: '' as any, regra: '' },
+    { numero: 4, nome: '', tipo: 'percentual', valor: '' as any, regra: '' },
+    { numero: 5, nome: '', tipo: 'valor_fixo', valor: '' as any, regra: '' },
   ])
 
   // Modal Benefícios da Política (Catálogo Completo)
@@ -135,16 +141,18 @@ export function ParametrosLojaPerfilTab() {
   const carregarDadosIniciais = async () => {
     try {
       setLoading(true)
-      const [pols, ljList, sindList, benfList] = await Promise.all([
+      const [pols, ljList, sindList, benfList, crgsList] = await Promise.all([
         listPoliticasLojaPerfil(),
         pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
         listSindicatos(true),
         listBeneficiosTipos(true),
+        listCargos(false),
       ])
       setPoliticas(pols)
       setLojas(ljList)
       setSindicatos(sindList)
       setBeneficiosTipos(benfList)
+      setCargos(crgsList)
     } catch (err: any) {
       toast({
         title: 'Erro ao carregar parâmetros de política',
@@ -188,43 +196,31 @@ export function ParametrosLojaPerfilTab() {
     })
   }, [politicas, lojaSelecionadaId, busca])
 
-  // Helper para montar metas de um registro
+  // Helper para montar metas de um registro — sem pré-preenchimento (valores vazios)
   const inicializarMetas = (p?: Partial<PoliticaLojaPerfil>): MetaSequencialConfig[] => {
     if (
       p?.metas_sequenciais &&
       Array.isArray(p.metas_sequenciais) &&
       p.metas_sequenciais.length > 0
     ) {
-      return p.metas_sequenciais
+      return p.metas_sequenciais.map((m, idx) => ({
+        numero: m.numero || idx + 1,
+        nome: m.nome || '',
+        tipo: m.tipo || 'percentual',
+        valor: !m.valor || Number(m.valor) === 0 ? ('' as any) : m.valor,
+        regra: m.regra || '',
+      }))
     }
     // Caso venha dos campos diretos meta_1 ... meta_5
     const metas: MetaSequencialConfig[] = []
-    const defaults = [
-      {
-        nome: 'PE',
-        tipo: 'valor_fixo' as TipoValorBonus,
-        valor: 100,
-        regra: 'Ponto de Equilíbrio',
-      },
-      { nome: 'M1', tipo: 'percentual' as TipoValorBonus, valor: 1.0, regra: '100% da Meta 1' },
-      { nome: 'M2', tipo: 'percentual' as TipoValorBonus, valor: 1.5, regra: 'Meta 2' },
-      { nome: 'M3', tipo: 'percentual' as TipoValorBonus, valor: 2.0, regra: 'Meta 3' },
-      {
-        nome: 'Meta Premium',
-        tipo: 'valor_fixo' as TipoValorBonus,
-        valor: 300,
-        regra: 'Meta Premium',
-      },
-    ]
     for (let i = 1; i <= 5; i++) {
-      const def = defaults[i - 1]
-      const nomeVal = (p as any)?.[`meta_${i}_nome`] || def.nome
-      const tipoVal = ((p as any)?.[`meta_${i}_tipo`] as TipoValorBonus) || def.tipo
-      const valorVal =
-        (p as any)?.[`meta_${i}_valor`] !== undefined
-          ? Number((p as any)[`meta_${i}_valor`])
-          : def.valor
-      const regraVal = (p as any)?.[`meta_${i}_regra`] || def.regra
+      const nomeVal = (p as any)?.[`meta_${i}_nome`] || ''
+      const tipoVal =
+        ((p as any)?.[`meta_${i}_tipo`] as TipoValorBonus) ||
+        (i === 1 || i === 5 ? 'valor_fixo' : 'percentual')
+      const rawValor = (p as any)?.[`meta_${i}_valor`]
+      const valorVal = !rawValor || Number(rawValor) === 0 ? ('' as any) : rawValor
+      const regraVal = (p as any)?.[`meta_${i}_regra`] || ''
       metas.push({
         numero: i,
         nome: nomeVal,
@@ -293,33 +289,16 @@ export function ParametrosLojaPerfilTab() {
   // Abrir criação de Política
   const handleAbrirNovaPolitica = () => {
     const lojaInicial = lojas.find((l) => l.id === lojaSelecionadaId) || lojas[0]
-    const lojaCodigo = lojaInicial?.codigo || ''
-    const temBonusPeFixo = isLojaBonusPeFixo(lojaCodigo)
+    const cargoCorrespondente = cargos.find((c) => c.perfil_politica_chave === 'funcionario')
+    const nomePerfilInicial = cargoCorrespondente?.nome || 'Funcionário'
 
-    const metas = [
-      {
-        numero: 1,
-        nome: 'PE',
-        tipo: (temBonusPeFixo ? 'valor_fixo' : 'percentual') as TipoValorBonus,
-        valor: temBonusPeFixo ? VALOR_BONUS_PE_FIXO : 95,
-        regra: temBonusPeFixo ? 'R$ 100 fixo L04/L09/L10' : '95% da Meta 1',
-      },
-      {
-        numero: 2,
-        nome: 'M1',
-        tipo: 'percentual' as TipoValorBonus,
-        valor: 1.0,
-        regra: '100% da Meta 1',
-      },
-      { numero: 3, nome: 'M2', tipo: 'percentual' as TipoValorBonus, valor: 1.5, regra: 'Meta 2' },
-      { numero: 4, nome: 'M3', tipo: 'percentual' as TipoValorBonus, valor: 2.0, regra: 'Meta 3' },
-      {
-        numero: 5,
-        nome: 'Meta Premium',
-        tipo: 'valor_fixo' as TipoValorBonus,
-        valor: 300,
-        regra: 'Superação contínua',
-      },
+    // Sem pré-preenchimento nos campos de bonificações: valores iniciam vazios ('')
+    const metas: MetaSequencialConfig[] = [
+      { numero: 1, nome: '', tipo: 'valor_fixo', valor: '' as any, regra: '' },
+      { numero: 2, nome: '', tipo: 'percentual', valor: '' as any, regra: '' },
+      { numero: 3, nome: '', tipo: 'percentual', valor: '' as any, regra: '' },
+      { numero: 4, nome: '', tipo: 'percentual', valor: '' as any, regra: '' },
+      { numero: 5, nome: '', tipo: 'valor_fixo', valor: '' as any, regra: '' },
     ]
 
     setMetasEdicao(metas)
@@ -327,23 +306,21 @@ export function ParametrosLojaPerfilTab() {
     setPoliticaEdicao({
       loja_id: lojaInicial?.id || '',
       perfil_chave: 'funcionario',
-      perfil_nome: 'Funcionário / Atendente / Vendedor',
+      perfil_nome: nomePerfilInicial,
       sindicato_id: sindicatos[0]?.id || '',
       piso_6h: 0,
       piso_8h: 0,
       percentual_cargo_confianca: 0,
-      vt_ativo: true,
+      vt_ativo: false,
       vt_desconto_percentual: 6,
       vt_regra: 'Dias trabalhados (desconto legal 6%)',
       referencia_inss: 'Tabela Progressiva INSS',
       referencia_fgts: '8% sobre remuneração bruta',
       referencia_dsr: 'DSR sobre variáveis e domingos conforme escala',
       referencia_salario_familia: 'Conforme faixa legal de dependentes',
-      bonus_pe_tipo: temBonusPeFixo ? 'valor_fixo' : 'percentual',
-      bonus_pe_fixo: temBonusPeFixo ? VALOR_BONUS_PE_FIXO : 0,
-      bonus_pe_regra: temBonusPeFixo
-        ? 'Bônus PE Fixo R$ 100,00 (Regra específica L04/L09/L10)'
-        : '95% da Meta 1 de Faturamento',
+      bonus_pe_tipo: 'percentual',
+      bonus_pe_fixo: 0,
+      bonus_pe_regra: '',
       vigencia_inicio: new Date().toISOString().slice(0, 10),
       ativo: true,
     })
@@ -373,7 +350,11 @@ export function ParametrosLojaPerfilTab() {
 
   // Abrir edição de Política
   const handleAbrirEditarPolitica = (item: PoliticaLojaPerfil) => {
-    setPoliticaEdicao({ ...item })
+    const cargoCorrespondente = cargos.find((c) => c.perfil_politica_chave === item.perfil_chave)
+    setPoliticaEdicao({
+      ...item,
+      perfil_nome: cargoCorrespondente?.nome || item.perfil_nome,
+    })
     setMetasEdicao(inicializarMetas(item))
     setDescricaoAlteracao('')
     carregarBeneficiosCatalogoParaEdicao(item.id)
@@ -409,11 +390,12 @@ export function ParametrosLojaPerfilTab() {
 
       const secaoSalva =
         abaModalAtiva === 'fixa'
-          ? 'Fixa Obrigatória'
+          ? 'Parte Fixa Obrigatória'
           : abaModalAtiva === 'bonificacoes'
             ? 'Bonificações'
-            : 'Benefícios'
-
+            : abaModalAtiva === 'resumo'
+              ? 'Resumo'
+              : 'Benefícios'
       const payload: Partial<PoliticaLojaPerfil> = {
         loja_id: politicaEdicao.loja_id,
         perfil_chave: politicaEdicao.perfil_chave as PerfilPoliticaChave,
@@ -470,7 +452,9 @@ export function ParametrosLojaPerfilTab() {
           ? 'Atualização dos parâmetros de Parte Fixa (holerite)'
           : abaModalAtiva === 'bonificacoes'
             ? 'Atualização de Bonificações e Metas Sequenciais'
-            : 'Atualização dos Benefícios da Política'
+            : abaModalAtiva === 'resumo'
+              ? 'Atualização de Parâmetros e Resumo Consolidado'
+              : 'Atualização dos Benefícios da Política'
 
       let politicaIdSalva = politicaEdicao.id
       if (politicaIdSalva) {
@@ -773,11 +757,6 @@ export function ParametrosLojaPerfilTab() {
               <Store className="w-4 h-4 text-amber-600" />
               Parâmetros da Política por Loja + Perfil
             </CardTitle>
-            <CardDescription className="text-xs text-slate-500 mt-0.5">
-              Estrutura separada em Parte Fixa Obrigatória no Holerite (pisos 6h/8h, 40% cargo de
-              confiança, VT 6%, DSR/INSS/FGTS), Bonificações (até 5 metas sequenciais: PE, M1, M2,
-              M3, Premium) e Benefícios do Catálogo. Histórico de alterações auditado.
-            </CardDescription>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -914,7 +893,10 @@ export function ParametrosLojaPerfilTab() {
                         </td>
 
                         <td className="p-3">
-                          <div className="font-medium text-slate-900">{item.perfil_nome}</div>
+                          <div className="font-medium text-slate-900">
+                            {cargos.find((c) => c.perfil_politica_chave === item.perfil_chave)
+                              ?.nome || item.perfil_nome}
+                          </div>
                           {item.vigencia_inicio && (
                             <div className="text-[10px] text-slate-400 font-mono">
                               Início: {formatarDataBR(item.vigencia_inicio)}
@@ -990,9 +972,14 @@ export function ParametrosLojaPerfilTab() {
                           item.percentual_cargo_confianca > 0 ? (
                             <div>
                               <div className="font-semibold text-amber-800">
-                                {item.percentual_cargo_confianca}% (+ R${' '}
+                                {Number(item.percentual_cargo_confianca).toLocaleString('pt-BR', {
+                                  minimumFractionDigits: 0,
+                                  maximumFractionDigits: 2,
+                                })}
+                                % (+ R${' '}
                                 {confiancaCalc.adicional.toLocaleString('pt-BR', {
                                   minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
                                 })}
                                 )
                               </div>
@@ -1000,6 +987,7 @@ export function ParametrosLojaPerfilTab() {
                                 Total: R${' '}
                                 {confiancaCalc.totalComAdicional.toLocaleString('pt-BR', {
                                   minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
                                 })}
                               </div>
                             </div>
@@ -1145,8 +1133,7 @@ export function ParametrosLojaPerfilTab() {
             </DialogDescription>
           </DialogHeader>
 
-          {/* Abas internas do formulário da política: Parte Fixa vs Bonificações vs Benefícios */}
-          {/* Abas internas do formulário da política: Parte Fixa vs Bonificações vs Benefícios */}
+          {/* Abas internas do formulário da política: Parte Fixa vs Bonificações vs Benefícios vs Resumo */}
           <div className="flex border-b border-slate-200 gap-2 pt-1">
             <button
               type="button"
@@ -1183,6 +1170,18 @@ export function ParametrosLojaPerfilTab() {
             >
               <PackageCheck className="w-3.5 h-3.5" />
               Benefícios
+            </button>
+            <button
+              type="button"
+              onClick={() => setAbaModalAtiva('resumo')}
+              className={`pb-2 px-3 text-xs font-semibold border-b-2 transition-colors flex items-center gap-1.5 ${
+                abaModalAtiva === 'resumo'
+                  ? 'border-amber-600 text-amber-700'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Scale className="w-3.5 h-3.5" />
+              Resumo
             </button>
           </div>
 
@@ -1235,25 +1234,39 @@ export function ParametrosLojaPerfilTab() {
                     value={politicaEdicao?.perfil_chave || 'funcionario'}
                     onChange={(e) => {
                       const chave = e.target.value as PerfilPoliticaChave
+                      const cargoCorrespondente = cargos.find(
+                        (c) => c.perfil_politica_chave === chave,
+                      )
                       const perfilInfo = PERFIS_POLITICA.find((p) => p.chave === chave)
+                      const nomeResolvido =
+                        cargoCorrespondente?.nome || (perfilInfo ? perfilInfo.nome : chave)
                       setPoliticaEdicao((prev) =>
                         prev
                           ? {
                               ...prev,
                               perfil_chave: chave,
-                              perfil_nome: perfilInfo ? perfilInfo.nome : chave,
-                              percentual_cargo_confianca: chave === 'gerente' ? 40 : 0,
+                              perfil_nome: nomeResolvido,
+                              percentual_cargo_confianca:
+                                chave === 'gerente' ? 40 : prev.percentual_cargo_confianca || 0,
                             }
                           : null,
                       )
                     }}
                     className="w-full text-xs h-9 mt-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-slate-800 shadow-sm focus:border-amber-500 focus:outline-none"
                   >
-                    {PERFIS_POLITICA.map((p) => (
-                      <option key={p.chave} value={p.chave}>
-                        {p.nome}
-                      </option>
-                    ))}
+                    {PERFIS_POLITICA.map((p) => {
+                      const cargoCorrespondente = cargos.find(
+                        (c) => c.perfil_politica_chave === p.chave,
+                      )
+                      const label = cargoCorrespondente?.nome
+                        ? `${cargoCorrespondente.nome} (${p.nome})`
+                        : p.nome
+                      return (
+                        <option key={p.chave} value={p.chave}>
+                          {label}
+                        </option>
+                      )
+                    })}
                   </select>
                 </div>
 
@@ -1377,7 +1390,7 @@ export function ParametrosLojaPerfilTab() {
                       </Label>
                       <Input
                         type="number"
-                        step="1"
+                        step="0.01"
                         min="0"
                         max="100"
                         placeholder="40"
@@ -1385,14 +1398,18 @@ export function ParametrosLojaPerfilTab() {
                         onChange={(e) =>
                           setPoliticaEdicao((prev) =>
                             prev
-                              ? { ...prev, percentual_cargo_confianca: Number(e.target.value) }
+                              ? {
+                                  ...prev,
+                                  percentual_cargo_confianca:
+                                    e.target.value === '' ? ('' as any) : Number(e.target.value),
+                                }
                               : null,
                           )
                         }
                         className="text-xs mt-1 font-mono"
                       />
                       <p className="text-[10px] text-slate-500 mt-1">
-                        Padrão CLT: 40% sobre o piso
+                        Padrão CLT: 40% sobre o piso (até 2 casas decimais)
                       </p>
                     </div>
                   </div>
@@ -1404,19 +1421,28 @@ export function ParametrosLojaPerfilTab() {
                         <Percent className="w-4 h-4 text-amber-700 shrink-0" />
                         <span>
                           Adicional de Confiança Calculado (
-                          {politicaEdicao?.percentual_cargo_confianca}% sobre o piso base):
+                          {Number(politicaEdicao?.percentual_cargo_confianca || 0).toLocaleString(
+                            'pt-BR',
+                            {
+                              minimumFractionDigits: 0,
+                              maximumFractionDigits: 2,
+                            },
+                          )}
+                          % sobre o piso base):
                         </span>
                       </div>
                       <div className="text-right font-mono font-bold">
                         + R${' '}
                         {calculoConfiancaEdicao.adicional.toLocaleString('pt-BR', {
                           minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
                         })}{' '}
                         →{' '}
                         <span className="underline">
                           Total R${' '}
                           {calculoConfiancaEdicao.totalComAdicional.toLocaleString('pt-BR', {
                             minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
                           })}
                         </span>
                       </div>
@@ -1645,9 +1671,14 @@ export function ParametrosLojaPerfilTab() {
                             type="number"
                             step="0.01"
                             min="0"
+                            placeholder="0.00"
                             value={meta.valor ?? ''}
                             onChange={(e) =>
-                              handleAtualizarMeta(idx, 'valor', Number(e.target.value))
+                              handleAtualizarMeta(
+                                idx,
+                                'valor',
+                                e.target.value === '' ? ('' as any) : Number(e.target.value),
+                              )
                             }
                             className="text-xs font-mono h-8"
                           />
@@ -1850,6 +1881,312 @@ export function ParametrosLojaPerfilTab() {
                 </div>
               </div>
             )}
+
+            {/* CONTEÚDO DA ABA (D): RESUMO CONSOLIDADO DA REMUNERAÇÃO */}
+            {abaModalAtiva === 'resumo' &&
+              (() => {
+                const piso6h = Number(politicaEdicao?.piso_6h) || 0
+                const piso8h = Number(politicaEdicao?.piso_8h) || 0
+                const pisoBase = piso8h > 0 ? piso8h : piso6h
+                const percConfianca = Number(politicaEdicao?.percentual_cargo_confianca) || 0
+                const adicionalConfianca = (pisoBase * percConfianca) / 100
+                const subtotalFixaObrigatoria = pisoBase + adicionalConfianca
+
+                // Bonificações ativas com valor definido
+                const metasValidas = metasEdicao.filter(
+                  (m) =>
+                    Boolean(m.nome?.trim()) &&
+                    m.valor !== undefined &&
+                    m.valor !== null &&
+                    String(m.valor).trim() !== '' &&
+                    Number(m.valor) > 0,
+                )
+                const subtotalBonusFixo = metasValidas
+                  .filter((m) => m.tipo === 'valor_fixo')
+                  .reduce((acc, m) => acc + Number(m.valor || 0), 0)
+                const percentualBonusTotal = metasValidas
+                  .filter((m) => m.tipo === 'percentual')
+                  .reduce((acc, m) => acc + Number(m.valor || 0), 0)
+
+                // Benefícios ativos
+                const beneficiosSelecionados = beneficiosTipos
+                  .filter((bt) => beneficiosCatalogoForm[bt.id]?.selecionado)
+                  .map((bt) => {
+                    const cfg = beneficiosCatalogoForm[bt.id]
+                    return {
+                      bt,
+                      tipo_valor: cfg?.tipo_valor || 'moeda',
+                      valor: Number(cfg?.valor_padrao) || 0,
+                      percentual: Number(cfg?.percentual_padrao) || 0,
+                      regra: cfg?.regra_customizada || '',
+                    }
+                  })
+
+                const benPorDentro = beneficiosSelecionados.filter(
+                  (b) => b.bt.incidencia === 'por_dentro',
+                )
+                const benPorFora = beneficiosSelecionados.filter(
+                  (b) => b.bt.incidencia !== 'por_dentro',
+                )
+
+                const subtotalBenPorDentroFixo = benPorDentro
+                  .filter((b) => b.tipo_valor === 'moeda')
+                  .reduce((acc, b) => acc + b.valor, 0)
+                const subtotalBenPorForaFixo = benPorFora
+                  .filter((b) => b.tipo_valor === 'moeda')
+                  .reduce((acc, b) => acc + b.valor, 0)
+
+                const subtotalFixoGeral =
+                  subtotalFixaObrigatoria +
+                  subtotalBonusFixo +
+                  subtotalBenPorDentroFixo +
+                  subtotalBenPorForaFixo
+
+                return (
+                  <div className="space-y-4">
+                    <div className="bg-slate-50 p-3 rounded border border-slate-200">
+                      <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2">
+                        Composição Salarial Consolidada — {politicaEdicao?.perfil_nome || 'Perfil'}
+                      </h4>
+
+                      {/* Grupo 1: Parte Fixa Obrigatória no Holerite */}
+                      <div className="border-t border-slate-200 pt-2 pb-2">
+                        <div className="text-[11px] font-bold text-slate-800 uppercase mb-1 flex justify-between">
+                          <span>1. Parte Fixa Obrigatória (Holerite)</span>
+                          <span className="font-mono">
+                            Subtotal: R${' '}
+                            {subtotalFixaObrigatoria.toLocaleString('pt-BR', {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}
+                          </span>
+                        </div>
+                        <div className="space-y-1 text-xs text-slate-700 pl-2">
+                          <div className="flex justify-between">
+                            <span>Piso Salarial (8h)</span>
+                            <span className="font-mono">
+                              R${' '}
+                              {piso8h.toLocaleString('pt-BR', {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })}
+                            </span>
+                          </div>
+                          {piso6h > 0 && (
+                            <div className="flex justify-between text-slate-500">
+                              <span>Piso Salarial Referência 6h</span>
+                              <span className="font-mono">
+                                R${' '}
+                                {piso6h.toLocaleString('pt-BR', {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })}
+                              </span>
+                            </div>
+                          )}
+                          {percConfianca > 0 && (
+                            <div className="flex justify-between text-slate-700">
+                              <span>
+                                Cargo de Confiança (
+                                {percConfianca.toLocaleString('pt-BR', {
+                                  maximumFractionDigits: 2,
+                                })}
+                                %)
+                              </span>
+                              <span className="font-mono">
+                                + R${' '}
+                                {adicionalConfianca.toLocaleString('pt-BR', {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })}
+                              </span>
+                            </div>
+                          )}
+                          {politicaEdicao?.vt_ativo ? (
+                            <div className="flex justify-between text-slate-600">
+                              <span>Vale Transporte (VT)</span>
+                              <span>
+                                {politicaEdicao.vt_desconto_percentual || 6}% desconto legal (
+                                {politicaEdicao.vt_regra || 'Dias trabalhados'})
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="flex justify-between text-slate-400">
+                              <span>Vale Transporte (VT)</span>
+                              <span>Não optante</span>
+                            </div>
+                          )}
+                          <div className="text-[10px] text-slate-500 pt-0.5">
+                            Encargos de referência: INSS (
+                            {politicaEdicao?.referencia_inss || 'Tabela Progressiva'}), FGTS (
+                            {politicaEdicao?.referencia_fgts || '8%'}), DSR (
+                            {politicaEdicao?.referencia_dsr || 'Escala'}), Salário Família (
+                            {politicaEdicao?.referencia_salario_familia || 'Faixa legal'}).
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Grupo 2: Bonificações e Metas */}
+                      <div className="border-t border-slate-200 pt-2 pb-2">
+                        <div className="text-[11px] font-bold text-slate-800 uppercase mb-1 flex justify-between">
+                          <span>2. Bonificações / Metas</span>
+                          <span className="font-mono">
+                            {subtotalBonusFixo > 0
+                              ? `Fixo: R$ ${subtotalBonusFixo.toLocaleString('pt-BR', {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })}`
+                              : ''}
+                            {subtotalBonusFixo > 0 && percentualBonusTotal > 0 ? ' + ' : ''}
+                            {percentualBonusTotal > 0
+                              ? `Variável: ${percentualBonusTotal.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`
+                              : ''}
+                            {subtotalBonusFixo === 0 && percentualBonusTotal === 0
+                              ? 'Sem bonificações ativas'
+                              : ''}
+                          </span>
+                        </div>
+                        {metasValidas.length === 0 ? (
+                          <p className="text-xs text-slate-400 italic pl-2">
+                            Nenhuma bonificação configurada com valor.
+                          </p>
+                        ) : (
+                          <div className="space-y-1 text-xs text-slate-700 pl-2">
+                            {metasValidas.map((m) => (
+                              <div key={m.numero} className="flex justify-between items-center">
+                                <div>
+                                  <span className="font-medium">{m.nome}</span>
+                                  {m.regra && (
+                                    <span className="text-slate-500 text-[10px] ml-1.5">
+                                      — {m.regra}
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="font-mono">
+                                  {m.tipo === 'percentual'
+                                    ? `${Number(m.valor).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`
+                                    : `R$ ${Number(m.valor).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Grupo 3: Benefícios do Catálogo (Por Dentro vs Por Fora) */}
+                      <div className="border-t border-slate-200 pt-2 pb-2">
+                        <div className="text-[11px] font-bold text-slate-800 uppercase mb-1">
+                          3. Benefícios do Catálogo
+                        </div>
+
+                        {/* Por dentro do holerite */}
+                        <div className="pl-2 mb-2">
+                          <div className="text-[10px] font-semibold text-slate-600 uppercase mb-0.5 flex justify-between">
+                            <span>Por Dentro do Holerite</span>
+                            <span className="font-mono">
+                              Subtotal fixo: R${' '}
+                              {subtotalBenPorDentroFixo.toLocaleString('pt-BR', {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })}
+                            </span>
+                          </div>
+                          {benPorDentro.length === 0 ? (
+                            <p className="text-[11px] text-slate-400 italic">
+                              Nenhum benefício por dentro selecionado.
+                            </p>
+                          ) : (
+                            <div className="space-y-0.5 text-xs text-slate-700">
+                              {benPorDentro.map((b) => (
+                                <div key={b.bt.id} className="flex justify-between items-center">
+                                  <div>
+                                    <span>
+                                      {b.bt.codigo} - {b.bt.nome}
+                                    </span>
+                                    {b.regra && (
+                                      <span className="text-slate-500 text-[10px] ml-1.5">
+                                        — {b.regra}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="font-mono">
+                                    {b.tipo_valor === 'percentual'
+                                      ? `${b.percentual.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`
+                                      : `R$ ${b.valor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Por fora do holerite */}
+                        <div className="pl-2">
+                          <div className="text-[10px] font-semibold text-slate-600 uppercase mb-0.5 flex justify-between">
+                            <span>Por Fora do Holerite</span>
+                            <span className="font-mono">
+                              Subtotal fixo: R${' '}
+                              {subtotalBenPorForaFixo.toLocaleString('pt-BR', {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })}
+                            </span>
+                          </div>
+                          {benPorFora.length === 0 ? (
+                            <p className="text-[11px] text-slate-400 italic">
+                              Nenhum benefício por fora selecionado.
+                            </p>
+                          ) : (
+                            <div className="space-y-0.5 text-xs text-slate-700">
+                              {benPorFora.map((b) => (
+                                <div key={b.bt.id} className="flex justify-between items-center">
+                                  <div>
+                                    <span>
+                                      {b.bt.codigo} - {b.bt.nome}
+                                    </span>
+                                    {b.regra && (
+                                      <span className="text-slate-500 text-[10px] ml-1.5">
+                                        — {b.regra}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="font-mono">
+                                    {b.tipo_valor === 'percentual'
+                                      ? `${b.percentual.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`
+                                      : `R$ ${b.valor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Total Consolidado */}
+                      <div className="border-t-2 border-slate-300 pt-2 mt-2 flex justify-between items-center text-xs font-bold text-slate-900">
+                        <span>Total Consolidado Fixo (Base + Adicional + Benefícios Fixos):</span>
+                        <span className="font-mono text-sm">
+                          R${' '}
+                          {subtotalFixoGeral.toLocaleString('pt-BR', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
+                        </span>
+                      </div>
+                      {percentualBonusTotal > 0 && (
+                        <div className="text-right text-[11px] text-slate-600 font-mono">
+                          +{' '}
+                          {percentualBonusTotal.toLocaleString('pt-BR', {
+                            maximumFractionDigits: 2,
+                          })}
+                          % em metas / bonificações variáveis
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )
+              })()}
+
             {/* Registro da Alteração e Vigência (Sem fim de vigência, com data da última alteração e registro) */}
             <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

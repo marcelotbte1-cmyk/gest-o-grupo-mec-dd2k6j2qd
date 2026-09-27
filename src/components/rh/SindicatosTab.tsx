@@ -218,11 +218,6 @@ export function SindicatosTab() {
               <Building className="w-4 h-4 text-amber-600" />
               Cadastro de Sindicatos e Cláusulas Coletivas
             </CardTitle>
-            <CardDescription className="text-xs text-slate-500 mt-0.5">
-              Convenções coletivas por segmento com parâmetros normativos: pisos 6h/8h, cesta
-              básica, VR diário, VR diferenciado para domingo/feriado (peculiaridade da L01),
-              data-base e vigência.
-            </CardDescription>
           </div>
           <div className="flex items-center gap-2">
             <div className="relative w-full sm:w-64">

@@ -200,11 +200,6 @@ export function BeneficiosTiposTab() {
               <SlidersHorizontal className="w-4 h-4 text-amber-600" />
               Catálogo de Tipos de Benefício e Remuneração
             </CardTitle>
-            <CardDescription className="text-xs text-slate-500 mt-0.5">
-              Definição de regras de cálculo (Fixo mensal, % do faturamento/metas, por dia
-              trabalhado, por loja gerenciada) e enquadramento tributário ("Por dentro do holerite"
-              / "Por fora do holerite").
-            </CardDescription>
           </div>
           <div className="flex items-center gap-2">
             <div className="relative w-full sm:w-64">

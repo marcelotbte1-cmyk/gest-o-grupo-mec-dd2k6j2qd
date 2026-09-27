@@ -149,6 +149,38 @@ export async function updateCargo(id: string, data: Partial<Cargo>): Promise<Car
   }
   const res = await pb.collection('cargos').update<Cargo>(id, payload)
   await registrarAuditoriaRH('EDITAR', 'cargos', id, { anterior: ant, novo: res })
+
+  // Se o nome do cargo foi alterado e o cargo possui vínculo com perfil da política salarial,
+  // sincroniza em lote a coluna perfil_nome em rh_politica_loja_perfil
+  if (payload.nome && (res.perfil_politica_chave || ant?.perfil_politica_chave)) {
+    const chavePerfil = res.perfil_politica_chave || ant?.perfil_politica_chave
+    try {
+      const politicasVinculadas = await pb
+        .collection('rh_politica_loja_perfil')
+        .getFullList<{ id: string; perfil_nome: string }>({
+          filter: `perfil_chave = "${chavePerfil}"`,
+        })
+
+      for (const pol of politicasVinculadas) {
+        if (pol.perfil_nome !== payload.nome) {
+          await pb.collection('rh_politica_loja_perfil').update(pol.id, {
+            perfil_nome: payload.nome,
+          })
+          await registrarAuditoriaRH('EDITAR', 'rh_politica_loja_perfil', pol.id, {
+            motivo: `Sincronização automática do nome do perfil a partir do cargo ${payload.nome}`,
+            anterior: pol.perfil_nome,
+            novo: payload.nome,
+          })
+        }
+      }
+    } catch (errSync) {
+      console.warn(
+        'Aviso: falha na sincronização de perfil_nome em rh_politica_loja_perfil:',
+        errSync,
+      )
+    }
+  }
+
   return res
 }
 

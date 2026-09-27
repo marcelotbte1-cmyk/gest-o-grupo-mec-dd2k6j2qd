@@ -47,32 +47,6 @@ export function PoliticaSalarial() {
             <Scale className="w-6 h-6 text-amber-600" />
             Política Salarial — Camada 1: Configuração
           </h1>
-          <p className="text-xs text-slate-500 mt-1 max-w-3xl">
-            Gestão estrutural da política salarial do Grupo MeC (59 colaboradores: 19 lideranças +
-            40 funcionários). Parametrização das lojas L01 a L11 + Matriz/Escritório, pisos por
-            carga horária (6h/8h), cargo de confiança (40% calculado automaticamente), sindicatos,
-            catálogo de benefícios ("por dentro" e "por fora") e regras de bônus.
-          </p>
-        </div>
-      </div>
-
-      {/* Box de Instrução e Regras da Etapa 1 */}
-      <div className="bg-amber-50/70 border border-amber-200 rounded-lg p-3 text-xs text-slate-700 flex items-start gap-2.5">
-        <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-        <div className="space-y-1">
-          <p className="font-semibold text-slate-900">
-            Estrutura da Camada 1 (Configuração da Matriz Salarial)
-          </p>
-          <p className="text-slate-600">
-            • <strong>Catálogo de Benefícios:</strong> 4 tipos de cálculo (fixo mensal, %
-            faturamento, por dia trabalhado, por loja gerenciada) e flag tributária (por dentro /
-            por fora).
-            <br />• <strong>Sindicatos:</strong> Convenções coletivas com pisos 6h/8h, cesta básica
-            compulsória, VR diário e VR diferenciado domingo/feriado (L01).
-            <br />• <strong>Parâmetros por Loja + Perfil:</strong> Vigência, pisos, adicionais de
-            confiança automáticos e regra de bônus PE fixo (R$ 100,00 nas Lojas 04, 09 e 10). Itens
-            "a negociar" são campos livres para ajuste contínuo pelo RH.
-          </p>
         </div>
       </div>
 
