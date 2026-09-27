@@ -209,7 +209,11 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           label: 'Política Salarial',
           path: '/rh/politica-salarial',
           icon: Sliders,
-          visible: can('colaboradores', 'visualizar') || isAdmin,
+          visible:
+            can('colaboradores', 'visualizar') ||
+            isAdmin ||
+            perfil === 'Financeiro' ||
+            perfil === 'Administrador',
         },
         {
           label: 'Relatório de Gestão',

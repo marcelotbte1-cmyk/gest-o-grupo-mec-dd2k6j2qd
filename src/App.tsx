@@ -282,7 +282,7 @@ export function App() {
           <Route
             path="/rh/politica-salarial"
             element={
-              <ProtectedRoute submodulo="colaboradores" acao="visualizar">
+              <ProtectedRoute>
                 <PoliticaSalarial />
               </ProtectedRoute>
             }

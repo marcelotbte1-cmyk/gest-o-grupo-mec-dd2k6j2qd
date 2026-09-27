@@ -167,14 +167,14 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     cadastros_gerais: { visualizar: true, criar: true, editar: true, excluir: true },
   },
   Financeiro: {
-    colaboradores: { visualizar: true, criar: true, editar: true, excluir: false },
+    colaboradores: { visualizar: true, criar: true, editar: true, excluir: true },
     contratos: { visualizar: true, criar: true, editar: true, excluir: false },
     ferias: { visualizar: true, criar: true, editar: true, excluir: false },
     folgas: { visualizar: true, criar: true, editar: true, excluir: false },
     documentos: { visualizar: true, criar: true, editar: true, excluir: false },
     ponto: { visualizar: true, criar: true, editar: true, excluir: false },
     fechamentos: { visualizar: true, criar: true, editar: true, excluir: true },
-    cadastros_gerais: { visualizar: true, criar: false, editar: false, excluir: false },
+    cadastros_gerais: { visualizar: true, criar: true, editar: true, excluir: true },
   },
   'Auxiliar Financeiro': {
     colaboradores: { visualizar: true, criar: false, editar: false, excluir: false },

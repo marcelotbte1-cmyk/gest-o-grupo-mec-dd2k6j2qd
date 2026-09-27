@@ -21,14 +21,18 @@ export function PoliticaSalarial() {
     'parametros_lojas',
   )
 
-  if (!hasAccessRH) {
+  const { perfil, isAdmin } = useAuth()
+  const temAcessoPolitica =
+    hasAccessRH || perfil === 'Financeiro' || perfil === 'Administrador' || isAdmin
+
+  if (!temAcessoPolitica) {
     return (
       <div className="flex flex-col items-center justify-center p-12 text-center space-y-4">
         <ShieldCheck className="w-12 h-12 text-slate-300" />
-        <h2 className="text-lg font-bold text-slate-800">Acesso Restrito ao RH</h2>
+        <h2 className="text-lg font-bold text-slate-800">Acesso Restrito</h2>
         <p className="text-sm text-slate-500 max-w-md">
-          Apenas usuários com perfil Administrador, Master ou Recursos Humanos têm permissão para
-          gerenciar as políticas salariais e parâmetros de remuneração do Grupo MeC.
+          Apenas usuários com perfil Administrador, Financeiro ou Recursos Humanos têm permissão
+          para gerenciar as políticas salariais e parâmetros de remuneração do Grupo MeC.
         </p>
       </div>
     )

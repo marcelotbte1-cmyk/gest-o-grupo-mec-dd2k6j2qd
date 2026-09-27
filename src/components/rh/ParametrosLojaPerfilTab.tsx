@@ -85,7 +85,7 @@ export function ParametrosLojaPerfilTab() {
   // Modal Política Loja + Perfil
   const [modalPoliticaAberto, setModalPoliticaAberto] = useState(false)
   const [salvandoPolitica, setSalvandoPolitica] = useState(false)
-  const [abaModalAtiva, setAbaModalAtiva] = useState<'fixa' | 'bonificacoes'>('fixa')
+  const [abaModalAtiva, setAbaModalAtiva] = useState<'fixa' | 'bonificacoes' | 'beneficios'>('fixa')
   const [politicaEdicao, setPoliticaEdicao] = useState<Partial<PoliticaLojaPerfil> | null>(null)
 
   // Estado local para as 5 metas sequenciais
@@ -236,6 +236,60 @@ export function ParametrosLojaPerfilTab() {
     return metas
   }
 
+  // Carregar mapa de benefícios do catálogo para edição
+  const carregarBeneficiosCatalogoParaEdicao = async (politicaId?: string) => {
+    try {
+      const todosTipos =
+        beneficiosTipos.length > 0 ? beneficiosTipos : await listBeneficiosTipos(true)
+      if (beneficiosTipos.length === 0) setBeneficiosTipos(todosTipos)
+
+      const bens = politicaId ? await listBeneficiosPadraoPorPolitica(politicaId) : []
+      setBeneficiosDaPolitica(bens)
+
+      const mapaForm: Record<
+        string,
+        {
+          selecionado: boolean
+          recordId?: string
+          tipo_valor: 'moeda' | 'percentual'
+          valor_padrao: number
+          percentual_padrao: number
+          regra_customizada: string
+        }
+      > = {}
+
+      todosTipos.forEach((bt) => {
+        const existente = bens.find((b) => b.beneficio_tipo_id === bt.id)
+        if (existente) {
+          const ehPercentual =
+            existente.tipo_valor === 'percentual' ||
+            (!existente.valor_padrao && Boolean(existente.percentual_padrao))
+          mapaForm[bt.id] = {
+            selecionado: true,
+            recordId: existente.id,
+            tipo_valor: ehPercentual ? 'percentual' : 'moeda',
+            valor_padrao: Number(existente.valor_padrao) || 0,
+            percentual_padrao: Number(existente.percentual_padrao) || 0,
+            regra_customizada: existente.regra_customizada || '',
+          }
+        } else {
+          const ehPercPadrao = bt.tipo_calculo === 'percentual_faturamento'
+          mapaForm[bt.id] = {
+            selecionado: false,
+            tipo_valor: ehPercPadrao ? 'percentual' : 'moeda',
+            valor_padrao: 0,
+            percentual_padrao: 0,
+            regra_customizada: '',
+          }
+        }
+      })
+
+      setBeneficiosCatalogoForm(mapaForm)
+    } catch (err: any) {
+      console.warn('Erro ao preparar formulário de benefícios:', err)
+    }
+  }
+
   // Abrir criação de Política
   const handleAbrirNovaPolitica = () => {
     const lojaInicial = lojas.find((l) => l.id === lojaSelecionadaId) || lojas[0]
@@ -293,6 +347,7 @@ export function ParametrosLojaPerfilTab() {
       vigencia_inicio: new Date().toISOString().slice(0, 10),
       ativo: true,
     })
+    carregarBeneficiosCatalogoParaEdicao()
     setAbaModalAtiva('fixa')
     setModalPoliticaAberto(true)
   }
@@ -321,6 +376,7 @@ export function ParametrosLojaPerfilTab() {
     setPoliticaEdicao({ ...item })
     setMetasEdicao(inicializarMetas(item))
     setDescricaoAlteracao('')
+    carregarBeneficiosCatalogoParaEdicao(item.id)
     setAbaModalAtiva('fixa')
     setModalPoliticaAberto(true)
   }
@@ -334,7 +390,7 @@ export function ParametrosLojaPerfilTab() {
     })
   }
 
-  // Salvar Política
+  // Salvar Política (incluindo sincronização dos benefícios padrão da política)
   const handleSalvarPolitica = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!politicaEdicao || !politicaEdicao.loja_id || !politicaEdicao.perfil_chave) {
@@ -351,15 +407,12 @@ export function ParametrosLojaPerfilTab() {
       const perfilConfig = PERFIS_POLITICA.find((p) => p.chave === politicaEdicao.perfil_chave)
       const nomePerfil = perfilConfig ? perfilConfig.nome : politicaEdicao.perfil_nome || 'Perfil'
 
-      // Verificar regra de loja para bônus PE
-      const lojaAlvo = lojas.find((l) => l.id === politicaEdicao.loja_id)
-      const ehLojaPeFixo = isLojaBonusPeFixo(lojaAlvo?.codigo)
-      const valorBonusPe = ehLojaPeFixo
-        ? VALOR_BONUS_PE_FIXO
-        : Number(politicaEdicao.bonus_pe_fixo) || 0
-      const tipoBonusPe: TipoValorBonus = ehLojaPeFixo
-        ? 'valor_fixo'
-        : (politicaEdicao.bonus_pe_tipo as TipoValorBonus) || 'valor_fixo'
+      const secaoSalva =
+        abaModalAtiva === 'fixa'
+          ? 'Fixa Obrigatória'
+          : abaModalAtiva === 'bonificacoes'
+            ? 'Bonificações'
+            : 'Benefícios'
 
       const payload: Partial<PoliticaLojaPerfil> = {
         loja_id: politicaEdicao.loja_id,
@@ -384,11 +437,6 @@ export function ParametrosLojaPerfilTab() {
         referencia_salario_familia:
           politicaEdicao.referencia_salario_familia || 'Conforme faixa de dependentes',
         // Parte de Bonificações e Metas (R$ ou %)
-        bonus_pe_tipo: tipoBonusPe,
-        bonus_pe_fixo: valorBonusPe,
-        bonus_pe_regra: ehLojaPeFixo
-          ? 'Bônus PE Fixo R$ 100,00 (Regra específica L04/L09/L10)'
-          : politicaEdicao.bonus_pe_regra || '95% da Meta 1 de Faturamento',
         metas_sequenciais: metasEdicao,
         // Espelhar metas 1 a 5 para conveniência
         meta_1_nome: metasEdicao[0]?.nome || 'PE',
@@ -413,23 +461,66 @@ export function ParametrosLojaPerfilTab() {
         meta_5_regra: metasEdicao[4]?.regra || '',
         vigencia_inicio: politicaEdicao.vigencia_inicio || new Date().toISOString().slice(0, 10),
         ativo: politicaEdicao.ativo !== false,
-        ultima_alteracao_secao:
-          abaModalAtiva === 'fixa' ? 'Fixa Obrigatória' : 'Bonificações/Benefícios',
+        ultima_alteracao_secao: secaoSalva,
       }
 
       const motivoTexto = descricaoAlteracao.trim()
         ? descricaoAlteracao.trim()
         : abaModalAtiva === 'fixa'
           ? 'Atualização dos parâmetros de Parte Fixa (holerite)'
-          : 'Atualização de Bonificações e Metas'
+          : abaModalAtiva === 'bonificacoes'
+            ? 'Atualização de Bonificações e Metas Sequenciais'
+            : 'Atualização dos Benefícios da Política'
 
-      if (politicaEdicao.id) {
-        await updatePoliticaLojaPerfil(politicaEdicao.id, payload, motivoTexto)
-        toast({ title: 'Parâmetros de política atualizados com sucesso' })
+      let politicaIdSalva = politicaEdicao.id
+      if (politicaIdSalva) {
+        await updatePoliticaLojaPerfil(politicaIdSalva, payload, motivoTexto)
       } else {
-        await createPoliticaLojaPerfil(payload as any, motivoTexto)
-        toast({ title: 'Política cadastrada para a loja e perfil' })
+        const criada = await createPoliticaLojaPerfil(payload as any, motivoTexto)
+        politicaIdSalva = criada.id
       }
+
+      // Sincronizar benefícios da política na coleção rh_politica_beneficios_padrao
+      if (politicaIdSalva && Object.keys(beneficiosCatalogoForm).length > 0) {
+        for (const bt of beneficiosTipos) {
+          const itemForm = beneficiosCatalogoForm[bt.id]
+          if (!itemForm) continue
+
+          const ehPercentual = itemForm.tipo_valor === 'percentual'
+
+          if (itemForm.selecionado) {
+            if (itemForm.recordId) {
+              await pb.collection('rh_politica_beneficios_padrao').update(itemForm.recordId, {
+                tipo_valor: itemForm.tipo_valor,
+                valor_padrao: ehPercentual ? 0 : Number(itemForm.valor_padrao) || 0,
+                percentual_padrao: ehPercentual ? Number(itemForm.percentual_padrao) || 0 : 0,
+                regra_customizada: itemForm.regra_customizada || '',
+                ativo: true,
+              })
+            } else {
+              await createBeneficioPadrao({
+                politica_id: politicaIdSalva,
+                beneficio_tipo_id: bt.id,
+                tipo_valor: itemForm.tipo_valor,
+                valor_padrao: ehPercentual ? 0 : Number(itemForm.valor_padrao) || 0,
+                percentual_padrao: ehPercentual ? Number(itemForm.percentual_padrao) || 0 : 0,
+                regra_customizada: itemForm.regra_customizada || '',
+                a_negociar: false,
+                valor_negociado: '',
+                ativo: true,
+              })
+            }
+          } else if (itemForm.recordId) {
+            await deleteBeneficioPadrao(itemForm.recordId)
+          }
+        }
+      }
+
+      toast({
+        title: politicaEdicao.id
+          ? 'Parâmetros de política atualizados com sucesso'
+          : 'Política cadastrada para a loja e perfil',
+      })
 
       setModalPoliticaAberto(false)
       setPoliticaEdicao(null)
@@ -936,31 +1027,22 @@ export function ParametrosLojaPerfilTab() {
 
                         <td className="p-3">
                           <div className="space-y-1 max-w-[220px]">
-                            <div className="text-[11px]">
-                              <span className="font-semibold text-slate-700">PE: </span>
-                              {ehPeFixo ||
-                              (item.bonus_pe_tipo === 'valor_fixo' &&
-                                item.bonus_pe_fixo &&
-                                item.bonus_pe_fixo > 0) ? (
-                                <span className="font-mono font-medium text-slate-900">
-                                  R$ {Number(item.bonus_pe_fixo || VALOR_BONUS_PE_FIXO).toFixed(2)}
+                            {metasExibir.length > 0 ? (
+                              <div className="text-[11px] text-slate-800 font-mono">
+                                Metas ({metasExibir.length}):{' '}
+                                <span className="text-slate-600">
+                                  {metasExibir
+                                    .map(
+                                      (m: any) =>
+                                        `${m.nome}(${m.tipo === 'percentual' ? `${m.valor}%` : `R$${m.valor}`})`,
+                                    )
+                                    .join(', ')}
                                 </span>
-                              ) : (
-                                <span className="font-mono font-medium text-slate-900">
-                                  {Number(item.bonus_pe_fixo || 95)}% Meta 1
-                                </span>
-                              )}
-                            </div>
-                            {metasExibir.length > 0 && (
-                              <div className="text-[10px] text-slate-500 font-mono truncate">
-                                Metas:{' '}
-                                {metasExibir
-                                  .map(
-                                    (m: any) =>
-                                      `${m.nome}(${m.tipo === 'percentual' ? `${m.valor}%` : `R$${m.valor}`})`,
-                                  )
-                                  .join(', ')}
                               </div>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">
+                                Sem metas cadastradas
+                              </span>
                             )}
                           </div>
                         </td>
@@ -1063,7 +1145,8 @@ export function ParametrosLojaPerfilTab() {
             </DialogDescription>
           </DialogHeader>
 
-          {/* Abas internas do formulário da política: Parte Fixa vs Bonificações */}
+          {/* Abas internas do formulário da política: Parte Fixa vs Bonificações vs Benefícios */}
+          {/* Abas internas do formulário da política: Parte Fixa vs Bonificações vs Benefícios */}
           <div className="flex border-b border-slate-200 gap-2 pt-1">
             <button
               type="button"
@@ -1075,7 +1158,7 @@ export function ParametrosLojaPerfilTab() {
               }`}
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
-              (A) Parte Fixa Obrigatória no Holerite
+              Parte Fixa Obrigatória no Holerite
             </button>
             <button
               type="button"
@@ -1087,7 +1170,19 @@ export function ParametrosLojaPerfilTab() {
               }`}
             >
               <Layers className="w-3.5 h-3.5" />
-              (B) Bonificações (Metas Sequenciais)
+              Bonificações
+            </button>
+            <button
+              type="button"
+              onClick={() => setAbaModalAtiva('beneficios')}
+              className={`pb-2 px-3 text-xs font-semibold border-b-2 transition-colors flex items-center gap-1.5 ${
+                abaModalAtiva === 'beneficios'
+                  ? 'border-amber-600 text-amber-700'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <PackageCheck className="w-3.5 h-3.5" />
+              Benefícios
             </button>
           </div>
 
@@ -1198,6 +1293,44 @@ export function ParametrosLojaPerfilTab() {
             {/* CONTEÚDO DA ABA (A): PARTE FIXA OBRIGATÓRIA NO HOLERITE */}
             {abaModalAtiva === 'fixa' && (
               <div className="space-y-4">
+                {/* Trilha e status de última alteração da seção */}
+                {politicaEdicao?.id && (
+                  <div className="p-2.5 bg-slate-50 rounded border border-slate-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <span className="font-semibold text-slate-700 uppercase tracking-wider text-[10px] block">
+                        Última alteração desta seção:
+                      </span>
+                      <div className="text-slate-600 text-[11px]">
+                        <strong>Data:</strong>{' '}
+                        {politicaEdicao.ultima_alteracao_data
+                          ? formatarDataBR(politicaEdicao.ultima_alteracao_data)
+                          : 'Não registrada'}{' '}
+                        • <strong>Quem:</strong>{' '}
+                        {politicaEdicao.expand?.ultima_alteracao_usuario_id?.name ||
+                          politicaEdicao.expand?.ultima_alteracao_usuario_id?.email ||
+                          'RH / Administrador'}
+                      </div>
+                      {politicaEdicao.ultima_alteracao_resumo && (
+                        <div className="text-slate-500 text-[10px] italic">
+                          "{politicaEdicao.ultima_alteracao_resumo}"
+                        </div>
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        handleAbrirHistoricoAuditoria(politicaEdicao as PoliticaLojaPerfil)
+                      }
+                      className="h-7 text-[11px] text-slate-700 shrink-0"
+                    >
+                      <History className="w-3 h-3 mr-1 text-amber-600" />
+                      Trilha de Auditoria
+                    </Button>
+                  </div>
+                )}
+
                 <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-3">
                   <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
                     <FileSpreadsheet className="w-3.5 h-3.5 text-amber-600" />
@@ -1420,6 +1553,44 @@ export function ParametrosLojaPerfilTab() {
             {/* CONTEÚDO DA ABA (B): BONIFICAÇÕES (R$ OU % E 5 METAS SEQUENCIAIS) */}
             {abaModalAtiva === 'bonificacoes' && (
               <div className="space-y-4">
+                {/* Trilha e status de última alteração da seção */}
+                {politicaEdicao?.id && (
+                  <div className="p-2.5 bg-slate-50 rounded border border-slate-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <span className="font-semibold text-slate-700 uppercase tracking-wider text-[10px] block">
+                        Última alteração desta seção:
+                      </span>
+                      <div className="text-slate-600 text-[11px]">
+                        <strong>Data:</strong>{' '}
+                        {politicaEdicao.ultima_alteracao_data
+                          ? formatarDataBR(politicaEdicao.ultima_alteracao_data)
+                          : 'Não registrada'}{' '}
+                        • <strong>Quem:</strong>{' '}
+                        {politicaEdicao.expand?.ultima_alteracao_usuario_id?.name ||
+                          politicaEdicao.expand?.ultima_alteracao_usuario_id?.email ||
+                          'RH / Administrador'}
+                      </div>
+                      {politicaEdicao.ultima_alteracao_resumo && (
+                        <div className="text-slate-500 text-[10px] italic">
+                          "{politicaEdicao.ultima_alteracao_resumo}"
+                        </div>
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        handleAbrirHistoricoAuditoria(politicaEdicao as PoliticaLojaPerfil)
+                      }
+                      className="h-7 text-[11px] text-slate-700 shrink-0"
+                    >
+                      <History className="w-3 h-3 mr-1 text-amber-600" />
+                      Trilha de Auditoria
+                    </Button>
+                  </div>
+                )}
+
                 {/* Seção BONIFICAÇÕES: até 5 metas sequenciais (PE, M1, M2, M3, Meta Premium) */}
                 <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
@@ -1495,78 +1666,187 @@ export function ParametrosLojaPerfilTab() {
                     ))}
                   </div>
                 </div>
+              </div>
+            )}
 
-                {/* Configuração de Ponto de Equilíbrio complementar */}
+            {/* CONTEÚDO DA ABA (C): BENEFÍCIOS DO CATÁLOGO (MESMO LAYOUT DIRETO NA TELA) */}
+            {abaModalAtiva === 'beneficios' && (
+              <div className="space-y-4">
+                {/* Trilha e status de última alteração da seção */}
+                {politicaEdicao?.id && (
+                  <div className="p-2.5 bg-slate-50 rounded border border-slate-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <span className="font-semibold text-slate-700 uppercase tracking-wider text-[10px] block">
+                        Última alteração desta seção:
+                      </span>
+                      <div className="text-slate-600 text-[11px]">
+                        <strong>Data:</strong>{' '}
+                        {politicaEdicao.ultima_alteracao_data
+                          ? formatarDataBR(politicaEdicao.ultima_alteracao_data)
+                          : 'Não registrada'}{' '}
+                        • <strong>Quem:</strong>{' '}
+                        {politicaEdicao.expand?.ultima_alteracao_usuario_id?.name ||
+                          politicaEdicao.expand?.ultima_alteracao_usuario_id?.email ||
+                          'RH / Administrador'}
+                      </div>
+                      {politicaEdicao.ultima_alteracao_resumo && (
+                        <div className="text-slate-500 text-[10px] italic">
+                          "{politicaEdicao.ultima_alteracao_resumo}"
+                        </div>
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        handleAbrirHistoricoAuditoria(politicaEdicao as PoliticaLojaPerfil)
+                      }
+                      className="h-7 text-[11px] text-slate-700 shrink-0"
+                    >
+                      <History className="w-3 h-3 mr-1 text-amber-600" />
+                      Trilha de Auditoria
+                    </Button>
+                  </div>
+                )}
+
                 <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                     <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-                      <Calculator className="w-3.5 h-3.5 text-amber-600" />
-                      Regra de Ponto de Equilíbrio (PE)
+                      <PackageCheck className="w-3.5 h-3.5 text-amber-600" />
+                      BENEFÍCIOS DO CATÁLOGO
                     </h4>
                     <span className="text-[10px] text-slate-500">
-                      * L04, L09 e L10 = R$ 100,00 fixo
+                      {
+                        Object.values(beneficiosCatalogoForm).filter((v) => v.selecionado).length
+                      } de{' '}
+                      {beneficiosTipos.length} selecionado(s) na política
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <Label className="text-xs font-semibold text-slate-700">Tipo de PE</Label>
-                      <select
-                        value={politicaEdicao?.bonus_pe_tipo || 'percentual'}
-                        onChange={(e) =>
-                          setPoliticaEdicao((prev) =>
-                            prev
-                              ? {
-                                  ...prev,
-                                  bonus_pe_tipo: e.target.value as 'valor_fixo' | 'percentual',
+                  {beneficiosTipos.length === 0 ? (
+                    <div className="p-4 bg-white rounded border border-dashed border-slate-200 text-center text-xs text-slate-500">
+                      Nenhum tipo de benefício cadastrado no catálogo. Cadastre na aba "Tipos de
+                      Benefício".
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {beneficiosTipos.map((bt) => {
+                        const itemForm = beneficiosCatalogoForm[bt.id] || {
+                          selecionado: false,
+                          tipo_valor: 'moeda',
+                          valor_padrao: 0,
+                          percentual_padrao: 0,
+                          regra_customizada: '',
+                        }
+                        const ehPercentual = itemForm.tipo_valor === 'percentual'
+
+                        return (
+                          <div
+                            key={bt.id}
+                            className={`p-2.5 rounded border grid grid-cols-1 sm:grid-cols-12 gap-2 items-center text-xs transition-colors ${
+                              itemForm.selecionado
+                                ? 'bg-amber-50/40 border-amber-200'
+                                : 'bg-white border-slate-200'
+                            }`}
+                          >
+                            <div className="sm:col-span-1 flex items-center justify-center">
+                              <input
+                                type="checkbox"
+                                id={`modal_pol_ben_${bt.id}`}
+                                checked={itemForm.selecionado}
+                                onChange={(e) =>
+                                  handleAtualizarItemCatalogo(
+                                    bt.id,
+                                    'selecionado',
+                                    e.target.checked,
+                                  )
                                 }
-                              : null,
-                          )
-                        }
-                        className="w-full text-xs h-9 mt-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-slate-800 shadow-sm focus:border-amber-500 focus:outline-none"
-                      >
-                        <option value="percentual">% do Faturamento (95% Meta 1)</option>
-                        <option value="valor_fixo">Valor Fixo em R$</option>
-                      </select>
-                    </div>
+                                className="rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                              />
+                            </div>
 
-                    <div>
-                      <Label className="text-xs font-semibold text-slate-700">
-                        {politicaEdicao?.bonus_pe_tipo === 'valor_fixo'
-                          ? 'Valor Fixo (R$)'
-                          : 'Percentual / % Ref'}
-                      </Label>
-                      <Input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        placeholder="0.00"
-                        value={politicaEdicao?.bonus_pe_fixo ?? ''}
-                        onChange={(e) =>
-                          setPoliticaEdicao((prev) =>
-                            prev ? { ...prev, bonus_pe_fixo: Number(e.target.value) } : null,
-                          )
-                        }
-                        className="text-xs mt-1 font-mono"
-                      />
-                    </div>
+                            <div className="sm:col-span-4">
+                              <label
+                                htmlFor={`modal_pol_ben_${bt.id}`}
+                                className="font-semibold text-slate-900 cursor-pointer block leading-tight"
+                              >
+                                {bt.codigo} - {bt.nome}
+                              </label>
+                              <span className="text-[10px] text-slate-500 block">
+                                {bt.incidencia === 'por_dentro'
+                                  ? 'Por dentro do holerite'
+                                  : 'Por fora do holerite'}
+                              </span>
+                            </div>
 
-                    <div>
-                      <Label className="text-xs font-semibold text-slate-700">
-                        Descrição da Regra
-                      </Label>
-                      <Input
-                        placeholder="Ex: Fixo R$ 100 ou 95% meta 1"
-                        value={politicaEdicao?.bonus_pe_regra || ''}
-                        onChange={(e) =>
-                          setPoliticaEdicao((prev) =>
-                            prev ? { ...prev, bonus_pe_regra: e.target.value } : null,
-                          )
-                        }
-                        className="text-xs mt-1"
-                      />
+                            <div className="sm:col-span-2">
+                              <Label className="text-[10px] text-slate-500">Tipo</Label>
+                              <select
+                                disabled={!itemForm.selecionado}
+                                value={itemForm.tipo_valor}
+                                onChange={(e) =>
+                                  handleAtualizarItemCatalogo(
+                                    bt.id,
+                                    'tipo_valor',
+                                    e.target.value as 'moeda' | 'percentual',
+                                  )
+                                }
+                                className="w-full text-xs h-8 rounded border border-slate-300 bg-white px-2 text-slate-800 disabled:opacity-50"
+                              >
+                                <option value="moeda">R$ (Fixo)</option>
+                                <option value="percentual">% (Percentual)</option>
+                              </select>
+                            </div>
+
+                            <div className="sm:col-span-2">
+                              <Label className="text-[10px] text-slate-500">
+                                {ehPercentual ? 'Valor (%)' : 'Valor (R$)'}
+                              </Label>
+                              <Input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                disabled={!itemForm.selecionado}
+                                value={
+                                  ehPercentual
+                                    ? (itemForm.percentual_padrao ?? '')
+                                    : (itemForm.valor_padrao ?? '')
+                                }
+                                onChange={(e) =>
+                                  handleAtualizarItemCatalogo(
+                                    bt.id,
+                                    ehPercentual ? 'percentual_padrao' : 'valor_padrao',
+                                    Number(e.target.value),
+                                  )
+                                }
+                                className="text-xs font-mono h-8 disabled:opacity-50"
+                              />
+                            </div>
+
+                            <div className="sm:col-span-3">
+                              <Label className="text-[10px] text-slate-500">
+                                Observação / Regra
+                              </Label>
+                              <Input
+                                disabled={!itemForm.selecionado}
+                                value={itemForm.regra_customizada || ''}
+                                onChange={(e) =>
+                                  handleAtualizarItemCatalogo(
+                                    bt.id,
+                                    'regra_customizada',
+                                    e.target.value,
+                                  )
+                                }
+                                placeholder="Observação..."
+                                className="text-xs h-8 disabled:opacity-50"
+                              />
+                            </div>
+                          </div>
+                        )
+                      })}
                     </div>
-                  </div>
+                  )}
                 </div>
               </div>
             )}
