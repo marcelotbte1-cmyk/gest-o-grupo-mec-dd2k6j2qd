@@ -287,6 +287,7 @@ export const ColaboradorDetalhe: React.FC = () => {
       const [
         colab,
         cList,
+        todosCargos,
         lList,
         empList,
         contrList,
@@ -301,6 +302,7 @@ export const ColaboradorDetalhe: React.FC = () => {
       ] = await Promise.all([
         getColaboradorById(id),
         listCargos(true),
+        listCargos(false),
         pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
         pb.collection('empresas').getFullList<Empresa>({ sort: 'nome_fantasia' }),
         listContratosByColaborador(id, true), // incluir todos para filtro na aba
@@ -321,8 +323,16 @@ export const ColaboradorDetalhe: React.FC = () => {
       setEditColabData(colab)
       setCargos(cList)
 
-      // Carregar política salarial herdada da loja + perfil do colaborador
-      const cargoColab = cList.find((c) => c.id === colab.cargo_id)
+      // Se o colaborador tem um cargo legado/inativo, incluir no seletor de edição para não perder a seleção
+      if (colab.cargo_id && !cList.some((c) => c.id === colab.cargo_id)) {
+        const cargoInativo = todosCargos.find((c) => c.id === colab.cargo_id)
+        if (cargoInativo) {
+          setCargos([cargoInativo, ...cList])
+        }
+      }
+
+      // Carregar política salarial herdada da loja + perfil do colaborador (buscar no conjunto total para resolver legados também)
+      const cargoColab = todosCargos.find((c) => c.id === colab.cargo_id)
       const perfilChave = cargoColab?.perfil_politica_chave
       if (colab.loja_atuante_id && perfilChave) {
         setLoadingPoliticaHerdada(true)
@@ -2872,12 +2882,15 @@ export const ColaboradorDetalhe: React.FC = () => {
                     <SelectValue placeholder="Selecione" />
                   </SelectTrigger>
                   <SelectContent>
-                    {cargos.map((cg) => (
-                      <SelectItem key={cg.id} value={cg.id}>
-                        {cg.nome}
-                        {cg.perfil_politica_chave ? ` (Perfil: ${cg.perfil_politica_chave})` : ''}
-                      </SelectItem>
-                    ))}
+                    {cargos
+                      .filter((cg) => cg.ativo !== false || cg.id === editColabData.cargo_id)
+                      .map((cg) => (
+                        <SelectItem key={cg.id} value={cg.id}>
+                          {cg.nome}
+                          {cg.ativo === false ? ' (Inativo)' : ''}
+                          {cg.perfil_politica_chave ? ` (Perfil: ${cg.perfil_politica_chave})` : ''}
+                        </SelectItem>
+                      ))}
                   </SelectContent>
                 </Select>
               </div>
@@ -3456,11 +3469,16 @@ export const ColaboradorDetalhe: React.FC = () => {
                         <SelectValue placeholder="Selecione ou confirme o cargo da nova loja" />
                       </SelectTrigger>
                       <SelectContent>
-                        {cargos.map((cg) => (
-                          <SelectItem key={cg.id} value={cg.id}>
-                            {cg.nome}
-                          </SelectItem>
-                        ))}
+                        {cargos
+                          .filter(
+                            (cg) => cg.ativo !== false || cg.id === movimentacaoForm.cargo_novo_id,
+                          )
+                          .map((cg) => (
+                            <SelectItem key={cg.id} value={cg.id}>
+                              {cg.nome}
+                              {cg.ativo === false ? ' (Inativo)' : ''}
+                            </SelectItem>
+                          ))}
                       </SelectContent>
                     </Select>
                     <span className="text-[10px] text-slate-500 mt-1 block">
@@ -3541,11 +3559,16 @@ export const ColaboradorDetalhe: React.FC = () => {
                         <SelectValue placeholder="Selecione ou confirme o cargo da nova loja" />
                       </SelectTrigger>
                       <SelectContent>
-                        {cargos.map((cg) => (
-                          <SelectItem key={cg.id} value={cg.id}>
-                            {cg.nome}
-                          </SelectItem>
-                        ))}
+                        {cargos
+                          .filter(
+                            (cg) => cg.ativo !== false || cg.id === movimentacaoForm.cargo_novo_id,
+                          )
+                          .map((cg) => (
+                            <SelectItem key={cg.id} value={cg.id}>
+                              {cg.nome}
+                              {cg.ativo === false ? ' (Inativo)' : ''}
+                            </SelectItem>
+                          ))}
                       </SelectContent>
                     </Select>
                   </div>
@@ -3646,6 +3669,7 @@ export const ColaboradorDetalhe: React.FC = () => {
                         {cargos.map((cg) => (
                           <SelectItem key={cg.id} value={cg.id}>
                             {cg.nome}
+                            {cg.ativo === false ? ' (Inativo)' : ''}
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -3663,11 +3687,16 @@ export const ColaboradorDetalhe: React.FC = () => {
                         <SelectValue placeholder="Selecione o novo cargo" />
                       </SelectTrigger>
                       <SelectContent>
-                        {cargos.map((cg) => (
-                          <SelectItem key={cg.id} value={cg.id}>
-                            {cg.nome}
-                          </SelectItem>
-                        ))}
+                        {cargos
+                          .filter(
+                            (cg) => cg.ativo !== false || cg.id === movimentacaoForm.cargo_novo_id,
+                          )
+                          .map((cg) => (
+                            <SelectItem key={cg.id} value={cg.id}>
+                              {cg.nome}
+                              {cg.ativo === false ? ' (Inativo)' : ''}
+                            </SelectItem>
+                          ))}
                       </SelectContent>
                     </Select>
                   </div>
@@ -3724,11 +3753,16 @@ export const ColaboradorDetalhe: React.FC = () => {
                         <SelectValue placeholder="Selecione" />
                       </SelectTrigger>
                       <SelectContent>
-                        {cargos.map((cg) => (
-                          <SelectItem key={cg.id} value={cg.id}>
-                            {cg.nome}
-                          </SelectItem>
-                        ))}
+                        {cargos
+                          .filter(
+                            (cg) => cg.ativo !== false || cg.id === movimentacaoForm.cargo_novo_id,
+                          )
+                          .map((cg) => (
+                            <SelectItem key={cg.id} value={cg.id}>
+                              {cg.nome}
+                              {cg.ativo === false ? ' (Inativo)' : ''}
+                            </SelectItem>
+                          ))}
                       </SelectContent>
                     </Select>
                   </div>

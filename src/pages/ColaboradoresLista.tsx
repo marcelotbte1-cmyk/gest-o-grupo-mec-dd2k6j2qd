@@ -1026,11 +1026,13 @@ export const ColaboradoresLista: React.FC = () => {
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="all">Todos os Cargos</SelectItem>
-                      {cargos.map((c) => (
-                        <SelectItem key={c.id} value={c.id}>
-                          {c.nome} {!c.ativo && '(Inativo)'}
-                        </SelectItem>
-                      ))}
+                      {cargos
+                        .filter((c) => c.ativo || c.id === filtroCargo)
+                        .map((c) => (
+                          <SelectItem key={c.id} value={c.id}>
+                            {c.nome} {!c.ativo && '(Inativo)'}
+                          </SelectItem>
+                        ))}
                     </SelectContent>
                   </Select>
                 </div>
