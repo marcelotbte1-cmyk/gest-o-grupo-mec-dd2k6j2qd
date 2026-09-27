@@ -1500,9 +1500,9 @@ export const ColaboradorDetalhe: React.FC = () => {
 
                   <div className="p-2 bg-white rounded border border-slate-200">
                     <span className="text-[10px] text-slate-400 uppercase block font-semibold">
-                      Bônus PE / Metas da Loja
+                      Bonificações / Metas da Loja
                     </span>
-                    <div className="text-emerald-800 font-mono font-medium mt-0.5">
+                    <div className="text-slate-900 font-mono font-medium mt-0.5">
                       {politicaHerdada.bonus_pe_tipo === 'percentual'
                         ? `${politicaHerdada.bonus_pe_fixo || 95}% da Meta 1`
                         : `R$ ${Number(politicaHerdada.bonus_pe_fixo || 0).toFixed(2)}`}
@@ -1510,6 +1510,11 @@ export const ColaboradorDetalhe: React.FC = () => {
                         <span className="text-[10px] text-slate-500 block truncate font-sans">
                           Metas: {politicaHerdada.meta_1_nome},{' '}
                           {politicaHerdada.meta_2_nome || 'M2'}...
+                        </span>
+                      )}
+                      {politicaHerdada.ultima_alteracao_data && (
+                        <span className="text-[9px] text-slate-400 block font-sans">
+                          Alt: {formatarData(politicaHerdada.ultima_alteracao_data)}
                         </span>
                       )}
                     </div>

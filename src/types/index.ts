@@ -928,8 +928,12 @@ export interface PoliticaLojaPerfil {
   meta_5_tipo?: TipoValorBonus
   meta_5_valor?: number
   meta_5_regra?: string
-  vigencia_inicio: string
-  vigencia_fim?: string
+  vigencia_inicio?: string
+  vigencia_fim?: string // Legado / retrocompatibilidade
+  ultima_alteracao_data?: string
+  ultima_alteracao_usuario_id?: string
+  ultima_alteracao_resumo?: string
+  ultima_alteracao_secao?: string
   observacoes_negociar?: string
   itens_negociar?: Record<string, any>
   ativo: boolean
@@ -938,6 +942,11 @@ export interface PoliticaLojaPerfil {
   expand?: {
     loja_id?: Loja
     sindicato_id?: Sindicato
+    ultima_alteracao_usuario_id?: {
+      id?: string
+      name?: string
+      email?: string
+    }
   }
 }
 

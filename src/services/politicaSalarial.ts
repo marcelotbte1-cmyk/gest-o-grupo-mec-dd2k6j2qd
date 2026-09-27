@@ -62,13 +62,14 @@ export const TIPOS_CALCULO_BENEFICIO = [
 export const TIPOS_INCIDENCIA = [
   {
     valor: 'por_dentro',
-    rotulo: 'Por dentro (Holerite / INSS / FGTS)',
+    rotulo: 'Por dentro do holerite',
     descricao: 'Entra na folha de pagamento oficial, sujeito a encargos de INSS, FGTS e IRRF.',
   },
   {
     valor: 'por_fora',
-    rotulo: 'Por fora (Ajuda de custo / Premiação não salarial / Bônus)',
-    descricao: 'Pago como verba indenizatória ou premiação por fora, sem incidência de INSS/FGTS.',
+    rotulo: 'Por fora do holerite',
+    descricao:
+      'Pago como verba indenizatória, benefício ou premiação, sem incidência de INSS/FGTS.',
   },
 ] as const
 
@@ -214,7 +215,7 @@ export async function listPoliticasLojaPerfil(lojaId?: string): Promise<Politica
     return await pb.collection('rh_politica_loja_perfil').getFullList<PoliticaLojaPerfil>({
       sort: 'loja_id.codigo,perfil_nome',
       filter,
-      expand: 'loja_id,sindicato_id',
+      expand: 'loja_id,sindicato_id,ultima_alteracao_usuario_id',
     })
   } catch (err) {
     console.warn('Erro ao listar rh_politica_loja_perfil:', err)
@@ -225,7 +226,7 @@ export async function listPoliticasLojaPerfil(lojaId?: string): Promise<Politica
 export async function getPoliticaLojaPerfil(id: string): Promise<PoliticaLojaPerfil | null> {
   try {
     return await pb.collection('rh_politica_loja_perfil').getOne<PoliticaLojaPerfil>(id, {
-      expand: 'loja_id,sindicato_id',
+      expand: 'loja_id,sindicato_id,ultima_alteracao_usuario_id',
     })
   } catch {
     return null
@@ -244,8 +245,8 @@ export async function findPoliticaPorLojaEPerfil(
   try {
     const list = await pb.collection('rh_politica_loja_perfil').getFullList<PoliticaLojaPerfil>({
       filter: `loja_id = "${lojaId}" && perfil_chave = "${perfilChave}" && ativo = true`,
-      expand: 'loja_id,sindicato_id',
-      sort: '-vigencia_inicio',
+      expand: 'loja_id,sindicato_id,ultima_alteracao_usuario_id',
+      sort: '-created',
     })
     return list[0] || null
   } catch (err) {
@@ -256,6 +257,7 @@ export async function findPoliticaPorLojaEPerfil(
 
 export async function createPoliticaLojaPerfil(
   data: Omit<PoliticaLojaPerfil, 'id' | 'created' | 'updated'>,
+  descricaoAlteracao?: string,
 ): Promise<PoliticaLojaPerfil> {
   // Ajuste automático caso seja cargo com % de confiança padrão
   const percentualConfianca =
@@ -265,26 +267,53 @@ export async function createPoliticaLojaPerfil(
         ? 40
         : 0
 
+  const authUser = pb.authStore.model
+  const agoraIso = new Date().toISOString()
+  const resumo = descricaoAlteracao || 'Criação inicial da política'
+
   const payload = {
     ...data,
     percentual_cargo_confianca: percentualConfianca,
     ativo: data.ativo ?? true,
+    ultima_alteracao_data: agoraIso,
+    ultima_alteracao_usuario_id: authUser?.id || undefined,
+    ultima_alteracao_resumo: resumo,
   }
   const res = await pb.collection('rh_politica_loja_perfil').create<PoliticaLojaPerfil>(payload)
-  await registrarAuditoriaRH('CRIAR', 'rh_politica_loja_perfil', res.id, { novo: res })
+  await registrarAuditoriaRH('CRIAR', 'rh_politica_loja_perfil', res.id, {
+    novo: res,
+    motivo: resumo,
+  })
   return res
 }
 
 export async function updatePoliticaLojaPerfil(
   id: string,
   data: Partial<PoliticaLojaPerfil>,
+  descricaoAlteracao?: string,
 ): Promise<PoliticaLojaPerfil> {
   const ant = await pb
     .collection('rh_politica_loja_perfil')
     .getOne<PoliticaLojaPerfil>(id)
     .catch(() => null)
-  const res = await pb.collection('rh_politica_loja_perfil').update<PoliticaLojaPerfil>(id, data)
-  await registrarAuditoriaRH('EDITAR', 'rh_politica_loja_perfil', id, { anterior: ant, novo: res })
+
+  const authUser = pb.authStore.model
+  const agoraIso = new Date().toISOString()
+  const resumo = descricaoAlteracao || data.ultima_alteracao_resumo || 'Atualização de parâmetros'
+
+  const payload = {
+    ...data,
+    ultima_alteracao_data: agoraIso,
+    ultima_alteracao_usuario_id: authUser?.id || ant?.ultima_alteracao_usuario_id,
+    ultima_alteracao_resumo: resumo,
+  }
+
+  const res = await pb.collection('rh_politica_loja_perfil').update<PoliticaLojaPerfil>(id, payload)
+  await registrarAuditoriaRH('EDITAR', 'rh_politica_loja_perfil', id, {
+    anterior: ant,
+    novo: res,
+    motivo: resumo,
+  })
   return res
 }
 
@@ -308,12 +337,29 @@ export async function listBeneficiosPadraoPorPolitica(
     return await pb
       .collection('rh_politica_beneficios_padrao')
       .getFullList<PoliticaBeneficioPadrao>({
-        sort: 'beneficio_tipo_id.codigo',
+        sort: 'created,beneficio_tipo_id.codigo',
         filter: `politica_id = "${politicaId}"`,
         expand: 'beneficio_tipo_id',
       })
   } catch (err) {
     console.warn('Erro ao listar rh_politica_beneficios_padrao:', err)
+    return []
+  }
+}
+
+/**
+ * Busca histórico de auditoria para um registro da política salarial
+ */
+export async function listAuditoriaPolitica(registroId: string): Promise<any[]> {
+  if (!registroId) return []
+  try {
+    return await pb.collection('auditoria').getFullList({
+      filter: `entidade = "rh_politica_loja_perfil" && registro_id = "${registroId}"`,
+      sort: '-created',
+      expand: 'usuario_id',
+    })
+  } catch (err) {
+    console.warn('Erro ao listar auditoria da política:', err)
     return []
   }
 }

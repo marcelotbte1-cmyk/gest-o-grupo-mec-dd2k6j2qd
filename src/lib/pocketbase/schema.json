@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-27T01:38:10.440Z",
+  "generatedAt": "2026-09-27T02:10:10.219Z",
   "collections": [
     {
       "name": "users",
@@ -4331,6 +4331,31 @@
         {
           "name": "vt_desconto_percentual",
           "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ultima_alteracao_data",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ultima_alteracao_usuario_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "ultima_alteracao_resumo",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ultima_alteracao_secao",
+          "type": "text",
           "required": false,
           "system": false
         }

@@ -202,8 +202,8 @@ export function BeneficiosTiposTab() {
             </CardTitle>
             <CardDescription className="text-xs text-slate-500 mt-0.5">
               Definição de regras de cálculo (Fixo mensal, % do faturamento/metas, por dia
-              trabalhado, por loja gerenciada) e enquadramento tributário ("por dentro" em folha /
-              "por fora" não salarial).
+              trabalhado, por loja gerenciada) e enquadramento tributário ("Por dentro do holerite"
+              / "Por fora do holerite").
             </CardDescription>
           </div>
           <div className="flex items-center gap-2">
@@ -272,13 +272,13 @@ export function BeneficiosTiposTab() {
                         <span
                           className={
                             item.incidencia === 'por_dentro'
-                              ? 'text-blue-700 font-medium'
-                              : 'text-emerald-700 font-medium'
+                              ? 'text-slate-800 font-medium'
+                              : 'text-slate-700 font-medium'
                           }
                         >
                           {item.incidencia === 'por_dentro'
-                            ? 'Por dentro (Folha/INSS/FGTS)'
-                            : 'Por fora (Não salarial/Bônus)'}
+                            ? 'Por dentro do holerite'
+                            : 'Por fora do holerite'}
                         </span>
                       </td>
                       <td className="p-3">

@@ -12,6 +12,9 @@ import {
   FileSpreadsheet,
   Layers,
   Calculator,
+  History,
+  Clock,
+  User,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -63,6 +66,7 @@ import {
   deleteBeneficioPadrao,
   listSindicatos,
   listBeneficiosTipos,
+  listAuditoriaPolitica,
 } from '@/services/politicaSalarial'
 
 export function ParametrosLojaPerfilTab() {
@@ -93,25 +97,35 @@ export function ParametrosLojaPerfilTab() {
     { numero: 5, nome: 'Meta Premium', tipo: 'valor_fixo', valor: 300, regra: 'Meta Premium' },
   ])
 
-  // Modal Benefícios da Política
+  // Modal Benefícios da Política (Catálogo Completo)
   const [modalBeneficiosAberto, setModalBeneficiosAberto] = useState(false)
   const [politicaSelecionada, setPoliticaSelecionada] = useState<PoliticaLojaPerfil | null>(null)
   const [beneficiosDaPolitica, setBeneficiosDaPolitica] = useState<PoliticaBeneficioPadrao[]>([])
   const [loadingBeneficios, setLoadingBeneficios] = useState(false)
+  // Estado local para edição em lote de todos os benefícios do catálogo
+  const [beneficiosCatalogoForm, setBeneficiosCatalogoForm] = useState<
+    Record<
+      string,
+      {
+        selecionado: boolean
+        recordId?: string
+        tipo_valor: 'moeda' | 'percentual'
+        valor_padrao: number
+        percentual_padrao: number
+        regra_customizada: string
+      }
+    >
+  >({})
+  const [salvandoBeneficiosCatalogo, setSalvandoBeneficiosCatalogo] = useState(false)
 
-  // Sub-modal adicionar benefício padrão à política
-  const [modalNovoBeneficioAberto, setModalNovoBeneficioAberto] = useState(false)
-  const [novoBeneficioData, setNovoBeneficioData] = useState<Partial<PoliticaBeneficioPadrao>>({
-    beneficio_tipo_id: '',
-    tipo_valor: 'moeda',
-    valor_padrao: 0,
-    percentual_padrao: 0,
-    regra_customizada: '',
-    a_negociar: false,
-    valor_negociado: '',
-    ativo: true,
-  })
-  const [salvandoBeneficio, setSalvandoBeneficio] = useState(false)
+  // Histórico de auditoria / Última alteração detalhada
+  const [modalAuditoriaAberto, setModalAuditoriaAberto] = useState(false)
+  const [politicaAuditoria, setPoliticaAuditoria] = useState<PoliticaLojaPerfil | null>(null)
+  const [historicoAuditoria, setHistoricoAuditoria] = useState<any[]>([])
+  const [loadingAuditoria, setLoadingAuditoria] = useState(false)
+
+  // Resumo descritivo da alteração ao salvar (auditabilidade)
+  const [descricaoAlteracao, setDescricaoAlteracao] = useState('')
 
   // Confirmação Exclusão Política
   const [alertaExcluirAberto, setAlertaExcluirAberto] = useState(false)
@@ -255,6 +269,7 @@ export function ParametrosLojaPerfilTab() {
     ]
 
     setMetasEdicao(metas)
+    setDescricaoAlteracao('Criação da política salarial')
     setPoliticaEdicao({
       loja_id: lojaInicial?.id || '',
       perfil_chave: 'funcionario',
@@ -276,17 +291,36 @@ export function ParametrosLojaPerfilTab() {
         ? 'Bônus PE Fixo R$ 100,00 (Regra específica L04/L09/L10)'
         : '95% da Meta 1 de Faturamento',
       vigencia_inicio: new Date().toISOString().slice(0, 10),
-      vigencia_fim: '',
       ativo: true,
     })
     setAbaModalAtiva('fixa')
     setModalPoliticaAberto(true)
   }
 
+  // Abrir histórico de auditoria
+  const handleAbrirHistoricoAuditoria = async (item: PoliticaLojaPerfil) => {
+    setPoliticaAuditoria(item)
+    setModalAuditoriaAberto(true)
+    setLoadingAuditoria(true)
+    try {
+      const hist = await listAuditoriaPolitica(item.id)
+      setHistoricoAuditoria(hist)
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao carregar histórico de auditoria',
+        description: err?.message,
+        variant: 'destructive',
+      })
+    } finally {
+      setLoadingAuditoria(false)
+    }
+  }
+
   // Abrir edição de Política
   const handleAbrirEditarPolitica = (item: PoliticaLojaPerfil) => {
     setPoliticaEdicao({ ...item })
     setMetasEdicao(inicializarMetas(item))
+    setDescricaoAlteracao('')
     setAbaModalAtiva('fixa')
     setModalPoliticaAberto(true)
   }
@@ -378,15 +412,22 @@ export function ParametrosLojaPerfilTab() {
         meta_5_valor: Number(metasEdicao[4]?.valor) || 0,
         meta_5_regra: metasEdicao[4]?.regra || '',
         vigencia_inicio: politicaEdicao.vigencia_inicio || new Date().toISOString().slice(0, 10),
-        vigencia_fim: politicaEdicao.vigencia_fim || undefined,
         ativo: politicaEdicao.ativo !== false,
+        ultima_alteracao_secao:
+          abaModalAtiva === 'fixa' ? 'Fixa Obrigatória' : 'Bonificações/Benefícios',
       }
 
+      const motivoTexto = descricaoAlteracao.trim()
+        ? descricaoAlteracao.trim()
+        : abaModalAtiva === 'fixa'
+          ? 'Atualização dos parâmetros de Parte Fixa (holerite)'
+          : 'Atualização de Bonificações e Metas'
+
       if (politicaEdicao.id) {
-        await updatePoliticaLojaPerfil(politicaEdicao.id, payload)
+        await updatePoliticaLojaPerfil(politicaEdicao.id, payload, motivoTexto)
         toast({ title: 'Parâmetros de política atualizados com sucesso' })
       } else {
-        await createPoliticaLojaPerfil(payload as any)
+        await createPoliticaLojaPerfil(payload as any, motivoTexto)
         toast({ title: 'Política cadastrada para a loja e perfil' })
       }
 
@@ -443,14 +484,60 @@ export function ParametrosLojaPerfilTab() {
     }
   }
 
-  // Gerenciar Benefícios Padrão da Política Selecionada
+  // Gerenciar Benefícios Padrão da Política Selecionada (Catálogo Completo)
   const handleAbrirBeneficios = async (item: PoliticaLojaPerfil) => {
     setPoliticaSelecionada(item)
     setModalBeneficiosAberto(true)
     setLoadingBeneficios(true)
     try {
-      const bens = await listBeneficiosPadraoPorPolitica(item.id)
+      const [bens, todosTipos] = await Promise.all([
+        listBeneficiosPadraoPorPolitica(item.id),
+        beneficiosTipos.length > 0 ? Promise.resolve(beneficiosTipos) : listBeneficiosTipos(true),
+      ])
       setBeneficiosDaPolitica(bens)
+      if (beneficiosTipos.length === 0) setBeneficiosTipos(todosTipos)
+
+      // Montar mapa do catálogo para edição
+      const mapaForm: Record<
+        string,
+        {
+          selecionado: boolean
+          recordId?: string
+          tipo_valor: 'moeda' | 'percentual'
+          valor_padrao: number
+          percentual_padrao: number
+          regra_customizada: string
+        }
+      > = {}
+
+      todosTipos.forEach((bt) => {
+        const existente = bens.find((b) => b.beneficio_tipo_id === bt.id)
+        if (existente) {
+          const ehPercentual =
+            existente.tipo_valor === 'percentual' ||
+            (!existente.valor_padrao && Boolean(existente.percentual_padrao))
+          mapaForm[bt.id] = {
+            selecionado: true,
+            recordId: existente.id,
+            tipo_valor: ehPercentual ? 'percentual' : 'moeda',
+            valor_padrao: Number(existente.valor_padrao) || 0,
+            percentual_padrao: Number(existente.percentual_padrao) || 0,
+            regra_customizada: existente.regra_customizada || '',
+          }
+        } else {
+          // Valores padrão sugeridos pelo catálogo
+          const ehPercPadrao = bt.tipo_calculo === 'percentual_faturamento'
+          mapaForm[bt.id] = {
+            selecionado: false,
+            tipo_valor: ehPercPadrao ? 'percentual' : 'moeda',
+            valor_padrao: 0,
+            percentual_padrao: 0,
+            regra_customizada: '',
+          }
+        }
+      })
+
+      setBeneficiosCatalogoForm(mapaForm)
     } catch (err: any) {
       toast({
         title: 'Erro ao carregar benefícios da política',
@@ -462,62 +549,119 @@ export function ParametrosLojaPerfilTab() {
     }
   }
 
-  const handleSalvarBeneficioPadrao = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!politicaSelecionada || !novoBeneficioData.beneficio_tipo_id) {
-      toast({
-        title: 'Selecione o benefício',
-        description: 'Escolha um item do catálogo para vincular.',
-        variant: 'destructive',
-      })
-      return
-    }
+  // Atualizar campo de um item no formulário do catálogo
+  const handleAtualizarItemCatalogo = (
+    tipoId: string,
+    campo:
+      | 'selecionado'
+      | 'tipo_valor'
+      | 'valor_padrao'
+      | 'percentual_padrao'
+      | 'regra_customizada',
+    valor: any,
+  ) => {
+    setBeneficiosCatalogoForm((prev) => {
+      const atual = prev[tipoId] || {
+        selecionado: false,
+        tipo_valor: 'moeda',
+        valor_padrao: 0,
+        percentual_padrao: 0,
+        regra_customizada: '',
+      }
+      return {
+        ...prev,
+        [tipoId]: {
+          ...atual,
+          [campo]: valor,
+        },
+      }
+    })
+  }
 
-    setSalvandoBeneficio(true)
+  // Salvar alterações de todos os benefícios da política (criar novos selecionados, atualizar existentes, excluir desmarcados)
+  const handleSalvarBeneficiosCatalogo = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!politicaSelecionada) return
+
+    setSalvandoBeneficiosCatalogo(true)
     try {
-      const ehPercentual = novoBeneficioData.tipo_valor === 'percentual'
-      const payload: Omit<PoliticaBeneficioPadrao, 'id' | 'created' | 'updated'> = {
-        politica_id: politicaSelecionada.id,
-        beneficio_tipo_id: novoBeneficioData.beneficio_tipo_id,
-        tipo_valor: novoBeneficioData.tipo_valor || 'moeda',
-        valor_padrao: ehPercentual ? 0 : Number(novoBeneficioData.valor_padrao) || 0,
-        percentual_padrao: ehPercentual ? Number(novoBeneficioData.percentual_padrao) || 0 : 0,
-        regra_customizada: novoBeneficioData.regra_customizada || '',
-        a_negociar: false,
-        valor_negociado: '',
-        ativo: novoBeneficioData.ativo !== false,
+      const nomesAdicionados: string[] = []
+      const nomesRemovidos: string[] = []
+
+      for (const bt of beneficiosTipos) {
+        const itemForm = beneficiosCatalogoForm[bt.id]
+        if (!itemForm) continue
+
+        const ehPercentual = itemForm.tipo_valor === 'percentual'
+
+        if (itemForm.selecionado) {
+          if (itemForm.recordId) {
+            // Atualizar existente
+            await pb.collection('rh_politica_beneficios_padrao').update(itemForm.recordId, {
+              tipo_valor: itemForm.tipo_valor,
+              valor_padrao: ehPercentual ? 0 : Number(itemForm.valor_padrao) || 0,
+              percentual_padrao: ehPercentual ? Number(itemForm.percentual_padrao) || 0 : 0,
+              regra_customizada: itemForm.regra_customizada || '',
+              ativo: true,
+            })
+          } else {
+            // Criar novo
+            const res = await createBeneficioPadrao({
+              politica_id: politicaSelecionada.id,
+              beneficio_tipo_id: bt.id,
+              tipo_valor: itemForm.tipo_valor,
+              valor_padrao: ehPercentual ? 0 : Number(itemForm.valor_padrao) || 0,
+              percentual_padrao: ehPercentual ? Number(itemForm.percentual_padrao) || 0 : 0,
+              regra_customizada: itemForm.regra_customizada || '',
+              a_negociar: false,
+              valor_negociado: '',
+              ativo: true,
+            })
+            // Marcar recordId no estado
+            setBeneficiosCatalogoForm((prev) => ({
+              ...prev,
+              [bt.id]: { ...prev[bt.id], recordId: res.id },
+            }))
+            nomesAdicionados.push(bt.nome)
+          }
+        } else if (itemForm.recordId) {
+          // Estava vinculado e foi desmarcado -> remover
+          await deleteBeneficioPadrao(itemForm.recordId)
+          nomesRemovidos.push(bt.nome)
+        }
       }
 
-      await createBeneficioPadrao(payload)
-      toast({ title: 'Benefício / Bonificação vinculado com sucesso' })
-      setModalNovoBeneficioAberto(false)
-      const bens = await listBeneficiosPadraoPorPolitica(politicaSelecionada.id)
-      setBeneficiosDaPolitica(bens)
+      // Registrar auditoria na política pai com registro da alteração
+      const totalSelecionados = Object.values(beneficiosCatalogoForm).filter(
+        (v) => v.selecionado,
+      ).length
+      let resumo = `Benefícios da política atualizados (${totalSelecionados} ativo(s))`
+      if (nomesAdicionados.length > 0) resumo += `; Adicionados: ${nomesAdicionados.join(', ')}`
+      if (nomesRemovidos.length > 0) resumo += `; Removidos: ${nomesRemovidos.join(', ')}`
+
+      await updatePoliticaLojaPerfil(
+        politicaSelecionada.id,
+        {
+          ultima_alteracao_secao: 'Benefícios',
+        },
+        resumo,
+      )
+
+      toast({
+        title: 'Benefícios da política salvos com sucesso',
+        description: `${totalSelecionados} benefício(s) configurado(s) para este perfil.`,
+      })
+
+      setModalBeneficiosAberto(false)
+      await recarregarPoliticas()
     } catch (err: any) {
       toast({
-        title: 'Erro ao vincular benefício',
-        description: err?.message,
+        title: 'Erro ao salvar benefícios',
+        description: err?.message || 'Falha ao gravar opções selecionadas.',
         variant: 'destructive',
       })
     } finally {
-      setSalvandoBeneficio(false)
-    }
-  }
-
-  const handleExcluirBeneficioPadrao = async (id: string) => {
-    try {
-      await deleteBeneficioPadrao(id)
-      toast({ title: 'Item removido da política' })
-      if (politicaSelecionada) {
-        const bens = await listBeneficiosPadraoPorPolitica(politicaSelecionada.id)
-        setBeneficiosDaPolitica(bens)
-      }
-    } catch (err: any) {
-      toast({
-        title: 'Erro ao remover item',
-        description: err?.message,
-        variant: 'destructive',
-      })
+      setSalvandoBeneficiosCatalogo(false)
     }
   }
 
@@ -539,9 +683,9 @@ export function ParametrosLojaPerfilTab() {
               Parâmetros da Política por Loja + Perfil
             </CardTitle>
             <CardDescription className="text-xs text-slate-500 mt-0.5">
-              Estrutura separada em (a) Parte Fixa Obrigatória no Holerite (pisos 6h/8h, 40% cargo
-              de confiança, VT 6%, DSR/INSS/FGTS) e (b) Bonificações e Benefícios (R$ ou %, até 5
-              metas sequenciais: PE, M1, M2, M3, Meta Premium).
+              Estrutura separada em Parte Fixa Obrigatória no Holerite (pisos 6h/8h, 40% cargo de
+              confiança, VT 6%, DSR/INSS/FGTS), Bonificações (até 5 metas sequenciais: PE, M1, M2,
+              M3, Premium) e Benefícios do Catálogo. Histórico de alterações auditado.
             </CardDescription>
           </div>
 
@@ -587,13 +731,13 @@ export function ParametrosLojaPerfilTab() {
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] font-semibold">
                 <tr>
                   <th className="p-3">Loja / Unidade</th>
-                  <th className="p-3">Perfil / Função do Quadro</th>
+                  <th className="p-3">Perfil / Função</th>
+                  <th className="p-3">Última Alteração</th>
                   <th className="p-3">Sindicato</th>
                   <th className="p-3 text-right">Pisos (6h / 8h)</th>
                   <th className="p-3 text-right">Cargo de Confiança</th>
-                  <th className="p-3">Parte Fixa (VT / DSR)</th>
-                  <th className="p-3">Bônus PE</th>
-                  <th className="p-3">Metas Sequenciais (Até 5)</th>
+                  <th className="p-3">Parte Fixa Obrigatória</th>
+                  <th className="p-3">Benefícios & Bonificações</th>
                   <th className="p-3">Status</th>
                   <th className="p-3 text-right">Ações</th>
                 </tr>
@@ -680,8 +824,45 @@ export function ParametrosLojaPerfilTab() {
 
                         <td className="p-3">
                           <div className="font-medium text-slate-900">{item.perfil_nome}</div>
-                          <div className="text-[10px] text-slate-400 font-mono">
-                            Vigência: {formatarDataBR(item.vigencia_inicio)}
+                          {item.vigencia_inicio && (
+                            <div className="text-[10px] text-slate-400 font-mono">
+                              Início: {formatarDataBR(item.vigencia_inicio)}
+                            </div>
+                          )}
+                        </td>
+
+                        {/* Coluna ÚLTIMA ALTERAÇÃO com data e registro (quem alterou e o que mudou) */}
+                        <td className="p-3">
+                          <div className="space-y-0.5 max-w-[220px]">
+                            <div className="flex items-center gap-1 text-[11px] text-slate-700 font-mono">
+                              <Clock className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span>
+                                {item.ultima_alteracao_data
+                                  ? formatarDataBR(item.ultima_alteracao_data)
+                                  : item.updated
+                                    ? formatarDataBR(item.updated)
+                                    : item.created
+                                      ? formatarDataBR(item.created)
+                                      : '-'}
+                              </span>
+                            </div>
+                            <div
+                              className="text-[10px] text-slate-600 line-clamp-1"
+                              title={item.ultima_alteracao_resumo || 'Parâmetros definidos'}
+                            >
+                              {item.ultima_alteracao_resumo ||
+                                (item.ultima_alteracao_secao
+                                  ? `Seção: ${item.ultima_alteracao_secao}`
+                                  : 'Parâmetros definidos')}
+                            </div>
+                            <div className="flex items-center gap-1 text-[10px] text-slate-400 truncate">
+                              <User className="w-2.5 h-2.5 shrink-0" />
+                              <span className="truncate">
+                                {item.expand?.ultima_alteracao_usuario_id?.name ||
+                                  item.expand?.ultima_alteracao_usuario_id?.email ||
+                                  'RH / Administrador'}
+                              </span>
+                            </div>
                           </div>
                         </td>
 
@@ -754,64 +935,34 @@ export function ParametrosLojaPerfilTab() {
                         </td>
 
                         <td className="p-3">
-                          {ehPeFixo ||
-                          (item.bonus_pe_tipo === 'valor_fixo' &&
-                            item.bonus_pe_fixo &&
-                            item.bonus_pe_fixo > 0) ? (
-                            <div>
-                              <span className="font-semibold text-emerald-800 font-mono">
-                                FIXO R${' '}
-                                {Number(item.bonus_pe_fixo || VALOR_BONUS_PE_FIXO).toLocaleString(
-                                  'pt-BR',
-                                  { minimumFractionDigits: 2 },
-                                )}
-                              </span>
-                              <div className="text-[10px] text-slate-500">
-                                {ehPeFixo ? 'Regra L04/L09/L10' : 'Valor em R$'}
-                              </div>
-                            </div>
-                          ) : item.bonus_pe_tipo === 'percentual' ? (
-                            <div>
-                              <span className="font-semibold text-emerald-800 font-mono">
-                                {Number(item.bonus_pe_fixo || 95)}%
-                              </span>
-                              <div className="text-[10px] text-slate-500">Percentual Meta 1</div>
-                            </div>
-                          ) : (
-                            <div>
-                              <span className="text-slate-800">95% Meta 1</span>
-                              <div className="text-[10px] text-slate-500">% faturamento</div>
-                            </div>
-                          )}
-                        </td>
-
-                        <td className="p-3">
-                          {metasExibir.length > 0 ? (
-                            <div className="space-y-0.5 max-w-[200px]">
-                              {metasExibir.slice(0, 3).map((m: any, idx: number) => (
-                                <div
-                                  key={idx}
-                                  className="text-[11px] text-slate-700 font-mono truncate"
-                                >
-                                  <span className="font-semibold text-slate-800">
-                                    {m.nome || `M${idx + 1}`}:
-                                  </span>{' '}
-                                  {m.tipo === 'percentual'
-                                    ? `${m.valor}%`
-                                    : `R$ ${Number(m.valor || 0).toFixed(2)}`}
-                                </div>
-                              ))}
-                              {metasExibir.length > 3 && (
-                                <div className="text-[10px] text-slate-400">
-                                  +{metasExibir.length - 3} outra(s) meta(s)
-                                </div>
+                          <div className="space-y-1 max-w-[220px]">
+                            <div className="text-[11px]">
+                              <span className="font-semibold text-slate-700">PE: </span>
+                              {ehPeFixo ||
+                              (item.bonus_pe_tipo === 'valor_fixo' &&
+                                item.bonus_pe_fixo &&
+                                item.bonus_pe_fixo > 0) ? (
+                                <span className="font-mono font-medium text-slate-900">
+                                  R$ {Number(item.bonus_pe_fixo || VALOR_BONUS_PE_FIXO).toFixed(2)}
+                                </span>
+                              ) : (
+                                <span className="font-mono font-medium text-slate-900">
+                                  {Number(item.bonus_pe_fixo || 95)}% Meta 1
+                                </span>
                               )}
                             </div>
-                          ) : (
-                            <span className="text-slate-400 italic text-[11px]">
-                              Metas padrão L4
-                            </span>
-                          )}
+                            {metasExibir.length > 0 && (
+                              <div className="text-[10px] text-slate-500 font-mono truncate">
+                                Metas:{' '}
+                                {metasExibir
+                                  .map(
+                                    (m: any) =>
+                                      `${m.nome}(${m.tipo === 'percentual' ? `${m.valor}%` : `R$${m.valor}`})`,
+                                  )
+                                  .join(', ')}
+                              </div>
+                            )}
+                          </div>
                         </td>
 
                         <td className="p-3">
@@ -826,16 +977,27 @@ export function ParametrosLojaPerfilTab() {
                         </td>
 
                         <td className="p-3 text-right space-x-1 shrink-0">
-                          {/* Botão para gerenciar benefícios padrão desta política */}
+                          {/* Histórico / Registro de Auditoria */}
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => handleAbrirHistoricoAuditoria(item)}
+                            className="h-7 w-7 text-slate-500 hover:text-amber-700"
+                            title="Histórico de alterações e auditoria"
+                          >
+                            <History className="w-3.5 h-3.5" />
+                          </Button>
+
+                          {/* Botão para gerenciar benefícios da política */}
                           <Button
                             variant="outline"
                             size="sm"
                             onClick={() => handleAbrirBeneficios(item)}
                             className="h-7 text-[11px] px-2 text-slate-700 border-slate-300 hover:bg-slate-100"
-                            title="Ver e adicionar bonificações e benefícios"
+                            title="Ver e selecionar benefícios do catálogo"
                           >
                             <PackageCheck className="w-3.5 h-3.5 mr-1 text-amber-600" />
-                            Bonificações
+                            Benefícios
                           </Button>
 
                           <Button
@@ -897,11 +1059,11 @@ export function ParametrosLojaPerfilTab() {
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500">
               Política parametrizada conforme decisão do usuário, dividida em Parte Fixa Obrigatória
-              (holerite) e Bonificações/Benefícios com até 5 metas sequenciais e opções de R$ ou %.
+              no Holerite e Bonificações (com até 5 metas sequenciais e opções de R$ ou %).
             </DialogDescription>
           </DialogHeader>
 
-          {/* Abas internas do formulário da política: Parte Fixa vs Bonificações/Benefícios */}
+          {/* Abas internas do formulário da política: Parte Fixa vs Bonificações */}
           <div className="flex border-b border-slate-200 gap-2 pt-1">
             <button
               type="button"
@@ -925,7 +1087,7 @@ export function ParametrosLojaPerfilTab() {
               }`}
             >
               <Layers className="w-3.5 h-3.5" />
-              (B) Bonificações e Benefícios (R$ / % e 5 Metas)
+              (B) Bonificações (Metas Sequenciais)
             </button>
           </div>
 
@@ -1255,91 +1417,18 @@ export function ParametrosLojaPerfilTab() {
               </div>
             )}
 
-            {/* CONTEÚDO DA ABA (B): BONIFICAÇÕES E BENEFÍCIOS (R$ OU % E 5 METAS SEQUENCIAIS) */}
+            {/* CONTEÚDO DA ABA (B): BONIFICAÇÕES (R$ OU % E 5 METAS SEQUENCIAIS) */}
             {abaModalAtiva === 'bonificacoes' && (
               <div className="space-y-4">
-                {/* Bônus PE */}
-                <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-                      <Calculator className="w-3.5 h-3.5 text-amber-600" />
-                      Bônus Ponto de Equilíbrio (PE) — Escolha entre R$ ou %
-                    </h4>
-                    <span className="text-[10px] text-slate-500">
-                      * L04, L09 e L10 = R$ 100,00 fixo
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <Label className="text-xs font-semibold text-slate-700">Tipo de Bônus</Label>
-                      <select
-                        value={politicaEdicao?.bonus_pe_tipo || 'valor_fixo'}
-                        onChange={(e) =>
-                          setPoliticaEdicao((prev) =>
-                            prev
-                              ? {
-                                  ...prev,
-                                  bonus_pe_tipo: e.target.value as TipoValorBonus,
-                                }
-                              : null,
-                          )
-                        }
-                        className="w-full text-xs h-9 mt-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-slate-800 shadow-sm focus:border-amber-500 focus:outline-none"
-                      >
-                        <option value="valor_fixo">Valor Fixo em R$</option>
-                        <option value="percentual">Percentual em %</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <Label className="text-xs font-semibold text-slate-700">
-                        {politicaEdicao?.bonus_pe_tipo === 'percentual'
-                          ? 'Percentual (%)'
-                          : 'Valor em R$'}
-                      </Label>
-                      <Input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        placeholder="Ex: 100.00"
-                        value={politicaEdicao?.bonus_pe_fixo ?? ''}
-                        onChange={(e) =>
-                          setPoliticaEdicao((prev) =>
-                            prev ? { ...prev, bonus_pe_fixo: Number(e.target.value) } : null,
-                          )
-                        }
-                        className="text-xs font-mono mt-1"
-                      />
-                    </div>
-
-                    <div>
-                      <Label className="text-xs font-semibold text-slate-700">
-                        Descrição da Regra
-                      </Label>
-                      <Input
-                        placeholder="Ex: Fixo R$ 100 ou 95% meta 1"
-                        value={politicaEdicao?.bonus_pe_regra || ''}
-                        onChange={(e) =>
-                          setPoliticaEdicao((prev) =>
-                            prev ? { ...prev, bonus_pe_regra: e.target.value } : null,
-                          )
-                        }
-                        className="text-xs mt-1"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Até 5 Metas Sequenciais (exemplo L4: PE, M1, M2, M3 e Meta Premium) */}
+                {/* Seção BONIFICAÇÕES: até 5 metas sequenciais (PE, M1, M2, M3, Meta Premium) */}
                 <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                     <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
                       <Layers className="w-3.5 h-3.5 text-amber-600" />
-                      Até 5 Metas Sequenciais Configuráveis (PE, M1, M2, M3, Meta Premium)
+                      BONIFICAÇÕES
                     </h4>
                     <span className="text-[10px] text-slate-500">
-                      Permite escolher R$ ou % em cada meta
+                      Até 5 metas sequenciais configuráveis (PE, M1, M2, M3, Premium) com R$ ou %
                     </span>
                   </div>
 
@@ -1354,7 +1443,7 @@ export function ParametrosLojaPerfilTab() {
                         </div>
 
                         <div className="sm:col-span-3">
-                          <Label className="text-[10px] text-slate-500">Nome da Meta</Label>
+                          <Label className="text-[10px] text-slate-500">Nome da Bonificação</Label>
                           <Input
                             value={meta.nome}
                             onChange={(e) => handleAtualizarMeta(idx, 'nome', e.target.value)}
@@ -1406,15 +1495,87 @@ export function ParametrosLojaPerfilTab() {
                     ))}
                   </div>
                 </div>
+
+                {/* Configuração de Ponto de Equilíbrio complementar */}
+                <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                      <Calculator className="w-3.5 h-3.5 text-amber-600" />
+                      Regra de Ponto de Equilíbrio (PE)
+                    </h4>
+                    <span className="text-[10px] text-slate-500">
+                      * L04, L09 e L10 = R$ 100,00 fixo
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <Label className="text-xs font-semibold text-slate-700">Tipo de PE</Label>
+                      <select
+                        value={politicaEdicao?.bonus_pe_tipo || 'percentual'}
+                        onChange={(e) =>
+                          setPoliticaEdicao((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  bonus_pe_tipo: e.target.value as 'valor_fixo' | 'percentual',
+                                }
+                              : null,
+                          )
+                        }
+                        className="w-full text-xs h-9 mt-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-slate-800 shadow-sm focus:border-amber-500 focus:outline-none"
+                      >
+                        <option value="percentual">% do Faturamento (95% Meta 1)</option>
+                        <option value="valor_fixo">Valor Fixo em R$</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <Label className="text-xs font-semibold text-slate-700">
+                        {politicaEdicao?.bonus_pe_tipo === 'valor_fixo'
+                          ? 'Valor Fixo (R$)'
+                          : 'Percentual / % Ref'}
+                      </Label>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        placeholder="0.00"
+                        value={politicaEdicao?.bonus_pe_fixo ?? ''}
+                        onChange={(e) =>
+                          setPoliticaEdicao((prev) =>
+                            prev ? { ...prev, bonus_pe_fixo: Number(e.target.value) } : null,
+                          )
+                        }
+                        className="text-xs mt-1 font-mono"
+                      />
+                    </div>
+
+                    <div>
+                      <Label className="text-xs font-semibold text-slate-700">
+                        Descrição da Regra
+                      </Label>
+                      <Input
+                        placeholder="Ex: Fixo R$ 100 ou 95% meta 1"
+                        value={politicaEdicao?.bonus_pe_regra || ''}
+                        onChange={(e) =>
+                          setPoliticaEdicao((prev) =>
+                            prev ? { ...prev, bonus_pe_regra: e.target.value } : null,
+                          )
+                        }
+                        className="text-xs mt-1"
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
-
-            {/* Vigência e Status (Rodapé comum às duas abas) */}
-            <div className="bg-slate-50 p-3 rounded border border-slate-200">
+            {/* Registro da Alteração e Vigência (Sem fim de vigência, com data da última alteração e registro) */}
+            <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <Label className="text-xs font-semibold text-slate-700">
-                    Início de Vigência *
+                    Data de Início da Vigência *
                   </Label>
                   <Input
                     type="date"
@@ -1432,26 +1593,47 @@ export function ParametrosLojaPerfilTab() {
                     className="text-xs mt-1 font-mono"
                   />
                 </div>
+
                 <div>
-                  <Label className="text-xs font-semibold text-slate-700">
-                    Fim de Vigência (Opcional)
+                  <Label className="text-xs font-semibold text-slate-700 flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5 text-amber-600" />
+                    Data e Registro da Última Alteração
                   </Label>
-                  <Input
-                    type="date"
-                    value={
-                      politicaEdicao?.vigencia_fim ? politicaEdicao.vigencia_fim.slice(0, 10) : ''
-                    }
-                    onChange={(e) =>
-                      setPoliticaEdicao((prev) =>
-                        prev ? { ...prev, vigencia_fim: e.target.value } : null,
-                      )
-                    }
-                    className="text-xs mt-1 font-mono"
-                  />
+                  <div className="mt-1 p-2 bg-white rounded border border-slate-200 text-xs text-slate-700">
+                    <div className="font-mono text-[11px] text-slate-900 font-semibold">
+                      {politicaEdicao?.ultima_alteracao_data
+                        ? formatarDataBR(politicaEdicao.ultima_alteracao_data)
+                        : 'Nova alteração será gravada agora'}
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                      {politicaEdicao?.expand?.ultima_alteracao_usuario_id?.name ||
+                        politicaEdicao?.expand?.ultima_alteracao_usuario_id?.email ||
+                        'Usuário logado atual'}
+                      {politicaEdicao?.ultima_alteracao_resumo
+                        ? ` — ${politicaEdicao.ultima_alteracao_resumo}`
+                        : ''}
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 pt-3">
+              {/* Campo para o RH descrever o que mudou nesta alteração */}
+              <div>
+                <Label className="text-xs font-semibold text-slate-700">
+                  Motivo / Descrição do que mudou nesta alteração (Auditoria)
+                </Label>
+                <Input
+                  placeholder="Ex: Atualização dos pisos salariais; inclusão de meta premium; ajuste de bônus PE..."
+                  value={descricaoAlteracao}
+                  onChange={(e) => setDescricaoAlteracao(e.target.value)}
+                  className="text-xs mt-1 bg-white"
+                />
+                <p className="text-[10px] text-slate-500 mt-0.5">
+                  Ficará salvo no registro permanente da política e na trilha de auditoria do RH.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1 border-t border-slate-200">
                 <input
                   type="checkbox"
                   id="pol_ativo"
@@ -1492,252 +1674,293 @@ export function ParametrosLojaPerfilTab() {
         </DialogContent>
       </Dialog>
 
-      {/* MODAL GERENCIAR BONIFICAÇÕES E BENEFÍCIOS DA POLÍTICA (OPÇÕES R$ E %) */}
+      {/* MODAL BENEFÍCIOS DA POLÍTICA — CATÁLOGO COMPLETO COM TODAS AS OPÇÕES */}
       <Dialog open={modalBeneficiosAberto} onOpenChange={setModalBeneficiosAberto}>
-        <DialogContent className="max-w-2xl max-h-[88vh] overflow-y-auto">
+        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-sm font-bold flex items-center justify-between text-slate-900">
               <div className="flex items-center gap-2">
                 <PackageCheck className="w-4 h-4 text-amber-600" />
                 <span>
-                  Bonificações e Benefícios: {politicaSelecionada?.perfil_nome} —{' '}
+                  BENEFÍCIOS: {politicaSelecionada?.perfil_nome} —{' '}
                   {politicaSelecionada?.expand?.loja_id?.codigo || 'Loja'}
                 </span>
               </div>
-              <Button
-                size="sm"
-                onClick={() => {
-                  setNovoBeneficioData({
-                    beneficio_tipo_id: beneficiosTipos[0]?.id || '',
-                    tipo_valor: 'moeda',
-                    valor_padrao: 0,
-                    percentual_padrao: 0,
-                    regra_customizada: '',
-                    a_negociar: false,
-                    valor_negociado: '',
-                    ativo: true,
-                  })
-                  setModalNovoBeneficioAberto(true)
-                }}
-                className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-7"
-              >
-                <Plus className="w-3 h-3 mr-1" />
-                Adicionar Item
-              </Button>
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500">
-              Itens do plano da planilha (cesta básica, lanche, aux. combustível substituindo VT,
-              cartão alimentação, crédito Pingo Doce, etc.). Cada item aceita valor em R$ ou %.
+              Selecione quais benefícios do catálogo entram na política desta loja e perfil. Um
+              funcionário pode ter múltiplos benefícios simultâneos (ex: cesta básica, lanche, aux.
+              combustível, cartão alimentação). Edite o valor em R$ ou % diretamente em cada item.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="py-2">
+          <form onSubmit={handleSalvarBeneficiosCatalogo} className="space-y-4 py-2">
             {loadingBeneficios ? (
-              <p className="text-xs text-slate-500 text-center py-4">
-                Carregando benefícios vinculados...
+              <p className="text-xs text-slate-500 text-center py-6">
+                Carregando catálogo de benefícios...
               </p>
-            ) : beneficiosDaPolitica.length === 0 ? (
+            ) : beneficiosTipos.length === 0 ? (
               <div className="p-6 text-center bg-slate-50 rounded border border-dashed border-slate-200">
                 <p className="text-xs text-slate-600 font-medium">
-                  Nenhum benefício ou bonificação vinculado a este perfil.
+                  Nenhum tipo de benefício cadastrado no catálogo.
                 </p>
                 <p className="text-[11px] text-slate-400 mt-1">
-                  Clique em "Adicionar Item" acima para escolher itens do catálogo (Cesta, VR,
-                  Cartão Alimentação, etc.).
+                  Cadastre itens na aba "Tipos de Benefício" primeiro.
                 </p>
               </div>
             ) : (
-              <div className="divide-y divide-slate-100 border border-slate-200 rounded overflow-hidden">
-                {beneficiosDaPolitica.map((ben) => {
-                  const tipo = ben.expand?.beneficio_tipo_id
-                  const ehPercentual =
-                    ben.tipo_valor === 'percentual' ||
-                    (!ben.valor_padrao && Boolean(ben.percentual_padrao))
-                  return (
-                    <div
-                      key={ben.id}
-                      className="p-3 bg-white hover:bg-slate-50 transition-colors flex items-center justify-between gap-3 text-xs"
-                    >
-                      <div>
-                        <div className="font-semibold text-slate-900 flex items-center gap-1.5">
-                          <span>
-                            {tipo?.codigo} - {tipo?.nome || 'Benefício'}
-                          </span>
-                          {/* Texto linear simples sem balão */}
-                          <span className="text-[11px] text-slate-500">
-                            (
-                            {tipo?.incidencia === 'por_dentro'
-                              ? 'No holerite'
-                              : 'Por fora / Benefício'}
-                            )
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-600 mt-0.5">
-                          {ehPercentual ? (
-                            <span>
-                              Percentual: <strong>{ben.percentual_padrao}%</strong>
-                            </span>
-                          ) : (
-                            <span>
-                              Valor em R$:{' '}
-                              <strong>R$ {Number(ben.valor_padrao || 0).toFixed(2)}</strong>
-                            </span>
-                          )}
-                          {ben.regra_customizada && (
-                            <span className="text-slate-500 ml-2 italic">
-                              — {ben.regra_customizada}
-                            </span>
-                          )}
-                        </div>
-                      </div>
+              <div className="space-y-3">
+                <div className="text-[11px] font-semibold text-slate-700 uppercase tracking-wide flex items-center justify-between">
+                  <span>Todas as opções cadastradas no catálogo:</span>
+                  <span className="text-slate-500 font-normal">
+                    {Object.values(beneficiosCatalogoForm).filter((v) => v.selecionado).length} de{' '}
+                    {beneficiosTipos.length} selecionado(s)
+                  </span>
+                </div>
 
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => handleExcluirBeneficioPadrao(ben.id)}
-                        className="h-7 w-7 text-slate-400 hover:text-red-600 shrink-0"
-                        title="Desvincular benefício"
+                <div className="divide-y divide-slate-200 border border-slate-200 rounded-md overflow-hidden bg-white">
+                  {beneficiosTipos.map((bt) => {
+                    const itemForm = beneficiosCatalogoForm[bt.id] || {
+                      selecionado: false,
+                      tipo_valor: 'moeda',
+                      valor_padrao: 0,
+                      percentual_padrao: 0,
+                      regra_customizada: '',
+                    }
+                    const ehPercentual = itemForm.tipo_valor === 'percentual'
+
+                    return (
+                      <div
+                        key={bt.id}
+                        className={`p-3 transition-colors ${
+                          itemForm.selecionado ? 'bg-amber-50/40' : 'bg-white hover:bg-slate-50'
+                        }`}
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </Button>
-                    </div>
-                  )
-                })}
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div className="flex items-start gap-2.5">
+                            <input
+                              type="checkbox"
+                              id={`ben_chk_${bt.id}`}
+                              checked={itemForm.selecionado}
+                              onChange={(e) =>
+                                handleAtualizarItemCatalogo(bt.id, 'selecionado', e.target.checked)
+                              }
+                              className="mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                            />
+                            <div>
+                              <label
+                                htmlFor={`ben_chk_${bt.id}`}
+                                className="font-semibold text-slate-900 cursor-pointer flex items-center gap-1.5 text-xs"
+                              >
+                                <span>
+                                  {bt.codigo} - {bt.nome}
+                                </span>
+                                {/* Texto linear simples sem balão */}
+                                <span className="text-[11px] text-slate-500 font-normal">
+                                  (
+                                  {bt.incidencia === 'por_dentro'
+                                    ? 'Por dentro do holerite'
+                                    : 'Por fora do holerite'}
+                                  )
+                                </span>
+                              </label>
+                              {bt.descricao && (
+                                <p className="text-[11px] text-slate-500 mt-0.5">{bt.descricao}</p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="text-[11px] text-slate-500 shrink-0 font-mono">
+                            Base: {bt.tipo_calculo}
+                          </div>
+                        </div>
+
+                        {/* Campos de configuração do benefício se estiver selecionado */}
+                        {itemForm.selecionado && (
+                          <div className="mt-3 pt-3 border-t border-slate-200/80 grid grid-cols-1 sm:grid-cols-12 gap-2 text-xs">
+                            <div className="sm:col-span-3">
+                              <Label className="text-[10px] text-slate-600">
+                                Tipo de Parâmetro
+                              </Label>
+                              <select
+                                value={itemForm.tipo_valor}
+                                onChange={(e) =>
+                                  handleAtualizarItemCatalogo(
+                                    bt.id,
+                                    'tipo_valor',
+                                    e.target.value as 'moeda' | 'percentual',
+                                  )
+                                }
+                                className="w-full text-xs h-8 rounded border border-slate-300 bg-white px-2 text-slate-800 mt-0.5"
+                              >
+                                <option value="moeda">Valor em R$ (Fixo)</option>
+                                <option value="percentual">Percentual em %</option>
+                              </select>
+                            </div>
+
+                            <div className="sm:col-span-3">
+                              <Label className="text-[10px] text-slate-600">
+                                {ehPercentual ? 'Percentual (%)' : 'Valor (R$)'}
+                              </Label>
+                              <Input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                value={
+                                  ehPercentual
+                                    ? (itemForm.percentual_padrao ?? '')
+                                    : (itemForm.valor_padrao ?? '')
+                                }
+                                onChange={(e) =>
+                                  handleAtualizarItemCatalogo(
+                                    bt.id,
+                                    ehPercentual ? 'percentual_padrao' : 'valor_padrao',
+                                    Number(e.target.value),
+                                  )
+                                }
+                                className="text-xs font-mono h-8 mt-0.5"
+                              />
+                            </div>
+
+                            <div className="sm:col-span-6">
+                              <Label className="text-[10px] text-slate-600">
+                                Regra Customizada / Observação
+                              </Label>
+                              <Input
+                                value={itemForm.regra_customizada || ''}
+                                onChange={(e) =>
+                                  handleAtualizarItemCatalogo(
+                                    bt.id,
+                                    'regra_customizada',
+                                    e.target.value,
+                                  )
+                                }
+                                placeholder="Ex: Substitui VT; pago no cartão dia 20..."
+                                className="text-xs h-8 mt-0.5"
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
               </div>
             )}
-          </div>
-
-          <DialogFooter>
-            <Button size="sm" variant="outline" onClick={() => setModalBeneficiosAberto(false)}>
-              Fechar
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* SUB-MODAL ADICIONAR NOVO BENEFÍCIO À POLÍTICA COM ESCOLHA ENTRE R$ OU % */}
-      <Dialog open={modalNovoBeneficioAberto} onOpenChange={setModalNovoBeneficioAberto}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-sm font-bold flex items-center gap-2 text-slate-900">
-              <Plus className="w-4 h-4 text-amber-600" />
-              Adicionar Bonificação / Benefício
-            </DialogTitle>
-            <DialogDescription className="text-xs text-slate-500">
-              Escolha o item do catálogo e configure se o valor é em R$ ou %.
-            </DialogDescription>
-          </DialogHeader>
-
-          <form onSubmit={handleSalvarBeneficioPadrao} className="space-y-3 py-2">
-            <div>
-              <Label className="text-xs font-semibold text-slate-700">Item do Catálogo *</Label>
-              <select
-                required
-                value={novoBeneficioData.beneficio_tipo_id || ''}
-                onChange={(e) =>
-                  setNovoBeneficioData((prev) => ({ ...prev, beneficio_tipo_id: e.target.value }))
-                }
-                className="w-full text-xs h-9 mt-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-slate-800 shadow-sm focus:border-amber-500 focus:outline-none"
-              >
-                <option value="">Selecione o benefício...</option>
-                {beneficiosTipos.map((bt) => (
-                  <option key={bt.id} value={bt.id}>
-                    {bt.codigo} - {bt.nome} ({bt.tipo_calculo})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <Label className="text-xs font-semibold text-slate-700">Tipo de Parâmetro *</Label>
-              <select
-                value={novoBeneficioData.tipo_valor || 'moeda'}
-                onChange={(e) =>
-                  setNovoBeneficioData((prev) => ({
-                    ...prev,
-                    tipo_valor: e.target.value as 'moeda' | 'percentual',
-                  }))
-                }
-                className="w-full text-xs h-9 mt-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-slate-800 shadow-sm focus:border-amber-500 focus:outline-none"
-              >
-                <option value="moeda">Valor em Reais (R$)</option>
-                <option value="percentual">Percentual (%)</option>
-              </select>
-            </div>
-
-            {novoBeneficioData.tipo_valor === 'percentual' ? (
-              <div>
-                <Label className="text-xs font-semibold text-slate-700">Percentual (%)</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  placeholder="0.00"
-                  value={novoBeneficioData.percentual_padrao ?? ''}
-                  onChange={(e) =>
-                    setNovoBeneficioData((prev) => ({
-                      ...prev,
-                      percentual_padrao: Number(e.target.value),
-                    }))
-                  }
-                  className="text-xs mt-1 font-mono"
-                />
-              </div>
-            ) : (
-              <div>
-                <Label className="text-xs font-semibold text-slate-700">Valor em R$</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  placeholder="0.00"
-                  value={novoBeneficioData.valor_padrao ?? ''}
-                  onChange={(e) =>
-                    setNovoBeneficioData((prev) => ({
-                      ...prev,
-                      valor_padrao: Number(e.target.value),
-                    }))
-                  }
-                  className="text-xs mt-1 font-mono"
-                />
-              </div>
-            )}
-
-            <div>
-              <Label className="text-xs font-semibold text-slate-700">
-                Regra Customizada / Observações
-              </Label>
-              <Textarea
-                rows={2}
-                placeholder="Ex: Auxílio combustível substitui VT; cesta paga no dia 20..."
-                value={novoBeneficioData.regra_customizada || ''}
-                onChange={(e) =>
-                  setNovoBeneficioData((prev) => ({ ...prev, regra_customizada: e.target.value }))
-                }
-                className="text-xs mt-1"
-              />
-            </div>
 
             <DialogFooter className="pt-2">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setModalNovoBeneficioAberto(false)}
-                disabled={salvandoBeneficio}
+                onClick={() => setModalBeneficiosAberto(false)}
+                disabled={salvandoBeneficiosCatalogo}
               >
                 Cancelar
               </Button>
               <Button
                 type="submit"
                 size="sm"
-                disabled={salvandoBeneficio}
+                disabled={salvandoBeneficiosCatalogo}
                 className="bg-amber-600 hover:bg-amber-700 text-white"
               >
-                {salvandoBeneficio ? 'Vinculando...' : 'Confirmar Item'}
+                {salvandoBeneficiosCatalogo ? 'Salvando...' : 'Salvar Benefícios da Política'}
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL HISTÓRICO DE AUDITORIA E REGISTRO DA POLÍTICA */}
+      <Dialog open={modalAuditoriaAberto} onOpenChange={setModalAuditoriaAberto}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold flex items-center gap-2 text-slate-900">
+              <History className="w-4 h-4 text-amber-600" />
+              Histórico de Alterações e Auditoria da Política
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Registro completo de quem alterou e o que mudou nos parâmetros de{' '}
+              <strong>{politicaAuditoria?.perfil_nome}</strong> (Loja{' '}
+              {politicaAuditoria?.expand?.loja_id?.codigo}).
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="py-2 space-y-3">
+            {/* Registro atual */}
+            <div className="bg-slate-50 p-3 rounded border border-slate-200 text-xs">
+              <div className="font-semibold text-slate-800 uppercase tracking-wide text-[10px]">
+                Última Alteração Registrada
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-700">
+                <div>
+                  <strong>Data:</strong>{' '}
+                  {politicaAuditoria?.ultima_alteracao_data
+                    ? formatarDataBR(politicaAuditoria.ultima_alteracao_data)
+                    : politicaAuditoria?.updated
+                      ? formatarDataBR(politicaAuditoria.updated)
+                      : '-'}
+                </div>
+                <div>
+                  <strong>Quem alterou:</strong>{' '}
+                  {politicaAuditoria?.expand?.ultima_alteracao_usuario_id?.name ||
+                    politicaAuditoria?.expand?.ultima_alteracao_usuario_id?.email ||
+                    'RH / Administrador'}
+                </div>
+                <div>
+                  <strong>Seção:</strong> {politicaAuditoria?.ultima_alteracao_secao || 'Geral'}
+                </div>
+              </div>
+              {politicaAuditoria?.ultima_alteracao_resumo && (
+                <div className="mt-1.5 text-slate-600 italic">
+                  "{politicaAuditoria.ultima_alteracao_resumo}"
+                </div>
+              )}
+            </div>
+
+            {/* Trilha de auditoria gravada na collection auditoria */}
+            <div className="space-y-2">
+              <div className="text-[11px] font-semibold text-slate-700 uppercase tracking-wide">
+                Trilha Completa de Eventos Auditados
+              </div>
+              {loadingAuditoria ? (
+                <p className="text-xs text-slate-500 text-center py-4">Carregando eventos...</p>
+              ) : historicoAuditoria.length === 0 ? (
+                <div className="p-4 bg-slate-50 rounded border text-center text-xs text-slate-500">
+                  Nenhum evento registrado ainda para esta política. As próximas alterações
+                  aparecerão aqui.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100 border border-slate-200 rounded overflow-hidden">
+                  {historicoAuditoria.map((aud) => (
+                    <div key={aud.id} className="p-3 bg-white text-xs space-y-1">
+                      <div className="flex items-center justify-between text-slate-800">
+                        <span className="font-semibold font-mono">
+                          {aud.acao} • {formatarDataBR(aud.created)}
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          {aud.expand?.usuario_id?.name ||
+                            aud.expand?.usuario_id?.email ||
+                            'Sistema'}
+                        </span>
+                      </div>
+                      {aud.detalhes?.motivo && (
+                        <p className="text-slate-600 text-[11px]">
+                          <strong>Motivo/Resumo:</strong> {aud.detalhes.motivo}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button size="sm" variant="outline" onClick={() => setModalAuditoriaAberto(false)}>
+              Fechar
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
