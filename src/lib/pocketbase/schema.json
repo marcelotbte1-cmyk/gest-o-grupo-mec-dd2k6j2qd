@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-27T00:32:10.486Z",
+  "generatedAt": "2026-09-27T00:44:06.927Z",
   "collections": [
     {
       "name": "users",
@@ -2886,6 +2886,12 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "excluido_em",
+          "type": "date",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [

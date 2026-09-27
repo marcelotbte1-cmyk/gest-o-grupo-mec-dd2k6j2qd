@@ -96,6 +96,7 @@ import {
   listMovimentacoesByColaborador,
   createColaboradorMovimentacao,
   updateColaboradorMovimentacao,
+  deleteColaboradorMovimentacao,
   listTiposMovimentacaoRH,
   AuxiliarRHItem,
   listTiposDocumentos,
@@ -150,6 +151,10 @@ export const ColaboradorDetalhe: React.FC = () => {
   const [movimentacoes, setMovimentacoes] = useState<ColaboradorMovimentacao[]>([])
   const [movimentacaoEmEdicaoId, setMovimentacaoEmEdicaoId] = useState<string | null>(null)
   const [movArquivoUpload, setMovArquivoUpload] = useState<File | null>(null)
+  const [movimentacaoParaExcluir, setMovimentacaoParaExcluir] =
+    useState<ColaboradorMovimentacao | null>(null)
+  const [justificativaExclusaoMov, setJustificativaExclusaoMov] = useState('')
+  const [excluindoMovimentacao, setExcluindoMovimentacao] = useState(false)
 
   const [folgas, setFolgas] = useState<FolgaMovimento[]>([])
   const [feriasPeriodos, setFeriasPeriodos] = useState<FeriasPeriodo[]>([])
@@ -691,6 +696,48 @@ export const ColaboradorDetalhe: React.FC = () => {
         description: err?.message || 'Falha ao salvar no banco.',
         variant: 'destructive',
       })
+    }
+  }
+
+  const handleAbrirExcluirMovimentacao = (mov: ColaboradorMovimentacao) => {
+    setMovimentacaoParaExcluir(mov)
+    setJustificativaExclusaoMov('')
+  }
+
+  const handleConfirmarExclusaoMovimentacao = async () => {
+    if (!movimentacaoParaExcluir || !justificativaExclusaoMov.trim()) return
+
+    setExcluindoMovimentacao(true)
+    try {
+      const res = await deleteColaboradorMovimentacao(movimentacaoParaExcluir.id, {
+        justificativa: justificativaExclusaoMov.trim(),
+        responsavelId: user?.id,
+        softDelete: true,
+      })
+
+      if (res.reversao.revertido && res.reversao.camposRevertidos.length > 0) {
+        toast({
+          title: 'Movimentação excluída e cadastro revertido!',
+          description: res.reversao.camposRevertidos.join('; '),
+        })
+      } else {
+        toast({
+          title: 'Movimentação excluída com sucesso',
+          description: 'A ação foi registrada na auditoria do RH.',
+        })
+      }
+
+      setMovimentacaoParaExcluir(null)
+      setJustificativaExclusaoMov('')
+      await carregarTudo()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao excluir movimentação',
+        description: err?.message || 'Não foi possível excluir a movimentação.',
+        variant: 'destructive',
+      })
+    } finally {
+      setExcluindoMovimentacao(false)
     }
   }
 
@@ -1944,6 +1991,17 @@ export const ColaboradorDetalhe: React.FC = () => {
                             >
                               <Edit3 className="w-3 h-3" />
                             </Button>
+                            {isAdmin && (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => handleAbrirExcluirMovimentacao(mov)}
+                                className="h-6 w-6 text-slate-400 hover:text-red-600"
+                                title="Excluir movimentação (apenas Administrador)"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </Button>
+                            )}
                           </div>
                         </CardHeader>
                         <CardContent className="p-3.5 space-y-3 text-xs">
@@ -4726,6 +4784,97 @@ export const ColaboradorDetalhe: React.FC = () => {
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* DIÁLOGO DE CONFIRMAÇÃO DE EXCLUSÃO DE MOVIMENTAÇÃO (COM JUSTIFICATIVA OBRIGATÓRIA) */}
+      <AlertDialog
+        open={!!movimentacaoParaExcluir}
+        onOpenChange={(aberto) => {
+          if (!aberto) {
+            setMovimentacaoParaExcluir(null)
+            setJustificativaExclusaoMov('')
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-sm font-bold text-red-600 flex items-center gap-1.5">
+              <Trash2 className="w-4 h-4" /> Excluir Movimentação Funcional
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-slate-600 space-y-3">
+              <p>A movimentação será excluída e a ação registrada na auditoria.</p>
+              {movimentacaoParaExcluir && (
+                <div className="bg-slate-50 p-2.5 rounded border border-slate-200 text-[11px] space-y-1 text-slate-800">
+                  <div>
+                    <span className="font-semibold">Tipo:</span> {movimentacaoParaExcluir.tipo}
+                  </div>
+                  <div>
+                    <span className="font-semibold">Vigência:</span>{' '}
+                    {formatarData(movimentacaoParaExcluir.data_vigencia)}
+                  </div>
+                  {movimentacaoParaExcluir.expand?.cargo_novo_id && (
+                    <div>
+                      <span className="font-semibold">Cargo:</span>{' '}
+                      {movimentacaoParaExcluir.expand?.cargo_novo_id?.nome}
+                    </div>
+                  )}
+                  {movimentacaoParaExcluir.expand?.loja_atuante_nova_id && (
+                    <div>
+                      <span className="font-semibold">Loja Atuante:</span>{' '}
+                      {getNomeCurtoLoja(movimentacaoParaExcluir.expand.loja_atuante_nova_id)}
+                    </div>
+                  )}
+                  {movimentacaoParaExcluir.expand?.loja_registro_nova_id && (
+                    <div>
+                      <span className="font-semibold">Loja Registro:</span>{' '}
+                      {getNomeCurtoLoja(movimentacaoParaExcluir.expand.loja_registro_nova_id)}
+                    </div>
+                  )}
+                </div>
+              )}
+              <div className="space-y-1.5 pt-1">
+                <Label
+                  htmlFor="justificativa-exclusao-mov"
+                  className="text-xs font-semibold text-slate-800"
+                >
+                  Justificativa da Exclusão <span className="text-red-600">*</span>
+                </Label>
+                <Input
+                  id="justificativa-exclusao-mov"
+                  value={justificativaExclusaoMov}
+                  onChange={(e) => setJustificativaExclusaoMov(e.target.value)}
+                  placeholder="Informe o motivo da exclusão desta movimentação..."
+                  className="text-xs"
+                  autoFocus
+                />
+                {!justificativaExclusaoMov.trim() && (
+                  <p className="text-[10px] text-amber-600">
+                    * O preenchimento da justificativa é obrigatório para confirmar a exclusão.
+                  </p>
+                )}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel
+              disabled={excluindoMovimentacao}
+              className="text-xs"
+              onClick={() => {
+                setMovimentacaoParaExcluir(null)
+                setJustificativaExclusaoMov('')
+              }}
+            >
+              Cancelar
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={!justificativaExclusaoMov.trim() || excluindoMovimentacao}
+              onClick={handleConfirmarExclusaoMovimentacao}
+              className="bg-red-600 hover:bg-red-700 text-white text-xs disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {excluindoMovimentacao ? 'Excluindo...' : 'Confirmar exclusão'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* DIÁLOGO DE CONFIRMAÇÃO DE EXCLUSÃO DE PERÍODO DE FÉRIAS */}
       <AlertDialog

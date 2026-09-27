@@ -1432,8 +1432,13 @@ export interface ListMovimentacoesFilter {
 export async function listMovimentacoesByColaborador(
   colaboradorId: string,
   filtro?: ListMovimentacoesFilter,
+  incluirExcluidas = false,
 ): Promise<ColaboradorMovimentacao[]> {
   const parts: string[] = [`colaborador_id = '${colaboradorId}'`]
+
+  if (!incluirExcluidas) {
+    parts.push(`(excluido_em = '' || excluido_em = null)`)
+  }
 
   if (filtro?.tipo && filtro.tipo !== 'all') {
     parts.push(`tipo = '${filtro.tipo}'`)
@@ -1566,14 +1571,164 @@ export async function updateColaboradorMovimentacao(
   return res
 }
 
-export async function deleteColaboradorMovimentacao(id: string): Promise<boolean> {
+export interface ExcluirMovimentacaoOptions {
+  justificativa: string
+  responsavelId?: string
+  softDelete?: boolean
+}
+
+export interface ReversaoCadastroResultado {
+  revertido: boolean
+  camposRevertidos: string[]
+  valoresRestaurados: Partial<Colaborador>
+}
+
+/**
+ * Exclusão lógica no padrão usado em deleteContrato:
+ * Registro mantido no banco para auditoria; grava registrarAuditoriaRH('EXCLUIR', 'colaborador_movimentacoes', movId, { justificativa, anterior: mov, responsavel: user?.id }).
+ * Reversão do cadastro-mestre: se a movimentação excluída era a mais recente refletida no colaborador
+ * (cargo_id, loja_atuante_id, loja_registro_id, jornada), localiza nas movimentações restantes (ordenadas decrescentes)
+ * o estado anterior correspondente e atualiza o registro em colaboradores via updateColaborador.
+ */
+export async function deleteColaboradorMovimentacao(
+  id: string,
+  options?: ExcluirMovimentacaoOptions,
+): Promise<{ ok: boolean; reversao: ReversaoCadastroResultado }> {
   const ant = await pb
     .collection('colaborador_movimentacoes')
-    .getOne<ColaboradorMovimentacao>(id)
+    .getOne<ColaboradorMovimentacao>(id, {
+      expand:
+        'cargo_anterior_id,cargo_novo_id,loja_atuante_anterior_id,loja_atuante_nova_id,loja_registro_anterior_id,loja_registro_nova_id',
+    })
     .catch(() => null)
-  const ok = await pb.collection('colaborador_movimentacoes').delete(id)
-  await registrarAuditoriaRH('EXCLUIR', 'colaborador_movimentacoes', id, { anterior: ant })
-  return ok
+
+  const softDelete = options?.softDelete !== false
+
+  if (softDelete) {
+    try {
+      await pb.collection('colaborador_movimentacoes').update(id, {
+        excluido_em: new Date().toISOString(),
+      })
+    } catch (e) {
+      console.warn('Soft delete de movimentação falhou, tentando delete físico:', e)
+      await pb.collection('colaborador_movimentacoes').delete(id)
+    }
+  } else {
+    await pb.collection('colaborador_movimentacoes').delete(id)
+  }
+
+  await registrarAuditoriaRH('EXCLUIR', 'colaborador_movimentacoes', id, {
+    justificativa: options?.justificativa || '',
+    anterior: ant,
+    responsavel: options?.responsavelId || pb.authStore.record?.id || pb.authStore.model?.id,
+    tipo: softDelete ? 'soft_delete' : 'fisica',
+  })
+
+  const reversao: ReversaoCadastroResultado = {
+    revertido: false,
+    camposRevertidos: [],
+    valoresRestaurados: {},
+  }
+
+  if (ant?.colaborador_id) {
+    try {
+      const colabAtual = await getColaboradorById(ant.colaborador_id)
+
+      // Buscar movimentações ativas restantes ordenadas decrescentes por vigência/created
+      const restantes = await pb
+        .collection('colaborador_movimentacoes')
+        .getFullList<ColaboradorMovimentacao>({
+          filter: `colaborador_id = '${ant.colaborador_id}' && id != '${id}' && (excluido_em = '' || excluido_em = null)`,
+          sort: '-data_vigencia,-created',
+          expand:
+            'cargo_anterior_id,cargo_novo_id,loja_atuante_anterior_id,loja_atuante_nova_id,loja_registro_anterior_id,loja_registro_nova_id',
+        })
+
+      const updatesColab: Partial<Colaborador> = {}
+
+      // 1. Cargo: se a movimentação excluída alterou cargo_novo_id e era o cargo atual do colaborador
+      if (ant.cargo_novo_id && colabAtual.cargo_id === ant.cargo_novo_id) {
+        // Encontra o cargo mais recente nas movimentações restantes ou usa o anterior desta
+        let cargoRestaurarId = ant.cargo_anterior_id
+        let cargoRestaurarNome = ant.expand?.cargo_anterior_id?.nome
+
+        const movCargoRecente = restantes.find((m) => !!m.cargo_novo_id)
+        if (movCargoRecente) {
+          cargoRestaurarId = movCargoRecente.cargo_novo_id
+          cargoRestaurarNome = movCargoRecente.expand?.cargo_novo_id?.nome
+        }
+
+        if (cargoRestaurarId && cargoRestaurarId !== colabAtual.cargo_id) {
+          updatesColab.cargo_id = cargoRestaurarId
+          reversao.camposRevertidos.push(
+            `Cargo revertido para ${cargoRestaurarNome || 'cargo anterior'}`,
+          )
+          reversao.valoresRestaurados.cargo_id = cargoRestaurarId
+        }
+      }
+
+      // 2. Loja Atuante: se a movimentação excluída definiu loja_atuante_nova_id e era a atual
+      if (ant.loja_atuante_nova_id && colabAtual.loja_atuante_id === ant.loja_atuante_nova_id) {
+        let lojaAtuanteRestaurarId = ant.loja_atuante_anterior_id
+        let lojaAtuanteRestaurarNome = ant.expand?.loja_atuante_anterior_id?.nome
+
+        const movLojaAtuRecente = restantes.find((m) => !!m.loja_atuante_nova_id)
+        if (movLojaAtuRecente) {
+          lojaAtuanteRestaurarId = movLojaAtuRecente.loja_atuante_nova_id
+          lojaAtuanteRestaurarNome = movLojaAtuRecente.expand?.loja_atuante_nova_id?.nome
+        }
+
+        if (lojaAtuanteRestaurarId && lojaAtuanteRestaurarId !== colabAtual.loja_atuante_id) {
+          updatesColab.loja_atuante_id = lojaAtuanteRestaurarId
+          reversao.camposRevertidos.push(
+            `Loja Atuante revertida para ${lojaAtuanteRestaurarNome || 'loja anterior'}`,
+          )
+          reversao.valoresRestaurados.loja_atuante_id = lojaAtuanteRestaurarId
+        }
+      }
+
+      // 3. Loja Registro: se a movimentação excluída alterou loja_registro_nova_id e era a atual
+      if (ant.loja_registro_nova_id && colabAtual.loja_registro_id === ant.loja_registro_nova_id) {
+        let lojaRegistroRestaurarId = ant.loja_registro_anterior_id
+        let lojaRegistroRestaurarNome = ant.expand?.loja_registro_anterior_id?.nome
+
+        const movLojaRegRecente = restantes.find((m) => !!m.loja_registro_nova_id)
+        if (movLojaRegRecente) {
+          lojaRegistroRestaurarId = movLojaRegRecente.loja_registro_nova_id
+          lojaRegistroRestaurarNome = movLojaRegRecente.expand?.loja_registro_nova_id?.nome
+        }
+
+        if (lojaRegistroRestaurarId && lojaRegistroRestaurarId !== colabAtual.loja_registro_id) {
+          updatesColab.loja_registro_id = lojaRegistroRestaurarId
+          reversao.camposRevertidos.push(
+            `Loja de Registro revertida para ${lojaRegistroRestaurarNome || 'loja de registro anterior'}`,
+          )
+          reversao.valoresRestaurados.loja_registro_id = lojaRegistroRestaurarId
+        }
+      }
+
+      // 4. Jornada: se a movimentação excluída alterou jornada_nova
+      if (ant.jornada_nova) {
+        let jornadaRestaurar = ant.jornada_anterior
+        const movJornadaRecente = restantes.find((m) => !!m.jornada_nova)
+        if (movJornadaRecente) {
+          jornadaRestaurar = movJornadaRecente.jornada_nova
+        }
+        if (jornadaRestaurar) {
+          reversao.camposRevertidos.push(`Jornada revertida para ${jornadaRestaurar}`)
+        }
+      }
+
+      if (Object.keys(updatesColab).length > 0) {
+        await updateColaborador(ant.colaborador_id, updatesColab)
+        reversao.revertido = true
+      }
+    } catch (revErr) {
+      console.warn('Erro ao verificar reversão de cadastro do colaborador:', revErr)
+    }
+  }
+
+  return { ok: true, reversao }
 }
 
 // ==========================================

@@ -35,7 +35,6 @@ import {
   CalendarCheck,
   Palmtree,
   CalendarDays,
-  FileSpreadsheet,
   Sliders,
   FileText,
   Check,
@@ -235,12 +234,6 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           path: '/rh/mapa-ferias',
           icon: CalendarDays,
           visible: can('ferias', 'visualizar'),
-        },
-        {
-          label: 'Importação de Planilha RH',
-          path: '/rh/importacao',
-          icon: FileSpreadsheet,
-          visible: can('colaboradores', 'criar') || isAdmin,
         },
         {
           label: 'Administração RH',

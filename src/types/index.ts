@@ -793,6 +793,7 @@ export interface ColaboradorMovimentacao {
   observacoes?: string
   documento_id?: string
   responsavel_id?: string
+  excluido_em?: string
   created?: string
   updated?: string
   expand?: {
