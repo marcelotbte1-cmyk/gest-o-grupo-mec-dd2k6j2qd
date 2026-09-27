@@ -417,4 +417,185 @@ describe('metasImportParser', () => {
     expect(linhas[1].competencia).toBe('2024-02')
     expect(linhas[2].competencia).toBe('2025-12')
   })
+
+  it('Blocos anuais empilhados verticalmente (2022 a 2026): detecta ano de cada seção e não assume ano vigente', () => {
+    // Simula uma aba L06 (Pingo Doce) com 5 blocos anuais de 2022 a 2026 empilhados
+    const wb = XLSX.utils.book_new()
+    const l06Matriz: any[][] = [
+      // Bloco 2022
+      ['2022'],
+      ['Mês', 'Meta 1', 'Meta 2', 'Fat Realizado', 'Tickets', 'TM'],
+      ['Janeiro', 95000, 99750, 121662.13, 9776, 12.45],
+      ['Fevereiro', 105000, 110000, 108124.88, 8470, 12.77],
+      // Bloco 2023
+      ['2023'],
+      ['Mês', 'Meta 1', 'Meta 2', 'Fat Realizado', 'Tickets', 'TM'],
+      ['Janeiro', 110000, 115500, 130000.0, 9200, 14.13],
+      ['Fevereiro', 115000, 120750, 125000.0, 8900, 14.04],
+      // Bloco 2024
+      ['2024'],
+      ['Mês', 'Meta 1', 'Meta 2', 'Fat Realizado', 'Tickets', 'TM'],
+      ['Janeiro', 130000, 136500, 145000.0, 9500, 15.26],
+      // Bloco 2025
+      ['2025'],
+      ['Mês', 'Meta 1', 'Meta 2', 'Fat Realizado', 'Tickets', 'TM'],
+      ['Janeiro', 140000, 147000, 155000.0, 9800, 15.82],
+      // Bloco 2026
+      ['2026'],
+      ['Mês', 'Meta 1', 'Meta 2', 'Fat Realizado', 'Tickets', 'TM'],
+      ['Janeiro', 160000, 168000, 0, 0, 0],
+    ]
+    const ws = XLSX.utils.aoa_to_sheet(l06Matriz)
+    XLSX.utils.book_append_sheet(wb, ws, 'L6')
+
+    const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+    const abas = lerWorkbookMetas(buf, mockLojas)
+
+    expect(abas.length).toBe(1)
+    const abaL6 = abas[0]
+    expect(abaL6.blocos?.length).toBe(5)
+
+    const resultado = processarTodasAbasLojas(abas, mockLojas, mockModelos, 2026)
+    const consol = resultado.consolidadoLojas.find((c) => c.loja.codigo === 'Loja 06')
+    expect(consol).toBeDefined()
+
+    // Todos os anos de 2022 a 2026 devem existir como registros distintos
+    expect(consol?.anosDetectados).toContain(2022)
+    expect(consol?.anosDetectados).toContain(2023)
+    expect(consol?.anosDetectados).toContain(2024)
+    expect(consol?.anosDetectados).toContain(2025)
+    expect(consol?.anosDetectados).toContain(2026)
+
+    // O registro de 2022-01 deve ter a meta de 2022 (95.000), e o de 2026-01 deve ter a de 2026 (160.000)
+    const jan2022 = consol?.linhas.find((l) => l.competencia === '2022-01')
+    expect(jan2022).toBeDefined()
+    expect(jan2022?.meta_1).toBe(95000)
+    expect(jan2022?.realizado_faturamento).toBe(121662.13)
+
+    const jan2026 = consol?.linhas.find((l) => l.competencia === '2026-01')
+    expect(jan2026).toBeDefined()
+    expect(jan2026?.meta_1).toBe(160000) // Metas reais de 2026, NÃO as de 2022!
+  })
+
+  it('Havaianas (L04, L09, L10): lê cabeçalhos mesclados, PIN como volume e metas não zeradas', () => {
+    // Simula layout real de Havaianas com PIN, colunas mescladas de faturamento e metas 1/2/3
+    const wb = XLSX.utils.book_new()
+    const l04Matriz: any[][] = [
+      ['2024'],
+      [
+        'Mês',
+        'Meta 1',
+        'Meta 2',
+        'Meta 3',
+        'Fat Realizado',
+        'Tickets',
+        'TM',
+        'Volume PIN',
+        'PM',
+        'P/A',
+      ],
+      ['Janeiro', 90000, 95000, 100000, 88473, 1350, 65.54, 1753, 50.47, 1.3],
+      ['Fevereiro', 85000, 90000, 95000, 80627, 1087, 74.17, 1555, 51.85, 1.43],
+      ['2025'],
+      ['Mês', 'Meta 1', 'Meta 2', 'Meta 3', 'Fat Realizado', 'Tickets', 'TM', 'PIN', 'PM', 'P/A'],
+      ['Janeiro', 100000, 105000, 110000, 95216, 1307, 72.85, 1882, 50.59, 1.44],
+    ]
+    const ws = XLSX.utils.aoa_to_sheet(l04Matriz)
+    XLSX.utils.book_append_sheet(wb, ws, 'L4')
+
+    const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+    const abas = lerWorkbookMetas(buf, mockLojas)
+    const resultado = processarTodasAbasLojas(abas, mockLojas, mockModelos, 2026)
+    const consol = resultado.consolidadoLojas.find((c) => c.loja.codigo === 'Loja 04')
+    expect(consol).toBeDefined()
+
+    const linhas = consol?.linhas || []
+    expect(linhas.length).toBe(3)
+
+    // Metas NÃO podem ficar zeradas!
+    for (const l of linhas) {
+      expect(l.meta_1).toBeGreaterThan(0)
+      expect(l.meta_2).toBeGreaterThan(0)
+      expect(l.meta_3).toBeGreaterThan(0)
+      expect(l.realizado_faturamento).toBeGreaterThan(0)
+      expect(l.realizado_volume).toBeGreaterThan(0) // PIN lido como volume
+      expect(l.realizado_pm).toBeGreaterThan(0)
+      expect(l.realizado_pa).toBeGreaterThan(0)
+    }
+
+    expect(linhas[0].competencia).toBe('2024-01')
+    expect(linhas[0].meta_1).toBe(90000)
+    expect(linhas[0].meta_2).toBe(95000)
+    expect(linhas[0].meta_3).toBe(100000)
+    expect(linhas[0].realizado_volume).toBe(1753)
+
+    expect(linhas[2].competencia).toBe('2025-01')
+    expect(linhas[2].meta_1).toBe(100000)
+    expect(linhas[2].realizado_volume).toBe(1882)
+  })
+
+  it('Under Down (L03): lê cabeçalhos mesclados, metas 1/2/3, TM e descontos sem zerar metas', () => {
+    // Simula layout real de Under Down com cabeçalhos mesclados tipo "Meta Fat 1" ou linha dupla
+    const wb = XLSX.utils.book_new()
+    const l03Matriz: any[][] = [
+      ['2023'],
+      [
+        'Mês',
+        'Meta Fat 1',
+        'Meta Fat 2',
+        'Meta Fat 3',
+        'Faturamento Realizado',
+        'Tickets',
+        'TM',
+        'Desconto R$',
+        '% Desconto',
+      ],
+      ['Janeiro', 75000, 80000, 85000, 68978.21, 212, 415.53, 16805, '24.36%'],
+      ['2024'],
+      ['Mês', 'Meta 1', 'Meta 2', 'Meta 3', 'Realizado', 'Tickets', 'TM', 'Desconto', '% Desc'],
+      ['Janeiro', 90000, 95000, 100000, 85000, 240, 420.0, 12000, 0.12],
+    ]
+    const ws = XLSX.utils.aoa_to_sheet(l03Matriz)
+    XLSX.utils.book_append_sheet(wb, ws, 'L3')
+
+    const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+    const abas = lerWorkbookMetas(buf, mockLojas)
+    const resultado = processarTodasAbasLojas(abas, mockLojas, mockModelos, 2026)
+    const consol = resultado.consolidadoLojas.find((c) => c.loja.codigo === 'Loja 03')
+    expect(consol).toBeDefined()
+
+    const linhas = consol?.linhas || []
+    expect(linhas.length).toBe(2)
+
+    // Metas NÃO podem ficar zeradas na Under Down!
+    expect(linhas[0].meta_1).toBe(75000)
+    expect(linhas[0].meta_2).toBe(80000)
+    expect(linhas[0].meta_3).toBe(85000)
+    expect(linhas[0].realizado_faturamento).toBe(68978.21)
+    expect(linhas[0].realizado_tickets).toBe(212)
+    expect(linhas[0].realizado_tm).toBe(415.53)
+    expect(linhas[0].realizado_desconto_valor).toBe(16805)
+    expect(linhas[0].realizado_desconto_percentual).toBe(24.36)
+
+    expect(linhas[1].competencia).toBe('2024-01')
+    expect(linhas[1].meta_1).toBe(90000)
+    expect(linhas[1].meta_2).toBe(95000)
+    expect(linhas[1].meta_3).toBe(100000)
+    expect(linhas[1].realizado_desconto_percentual).toBe(12)
+  })
+
+  it('Sinaliza erro quando ano não for detectável em vez de assumir cegamente o ano vigente', () => {
+    // Linha sem nenhum ano no bloco, sem ano na competência e sem ano na linha
+    const colunas = ['Mês', 'Meta 1', 'Realizado']
+    const map = autoMapearColunas(colunas, 'cacau_pingo')
+
+    const linhas = processarLinhasMapeadas(
+      [{ Mês: 'Janeiro', 'Meta 1': '100000', Realizado: '105000' }],
+      map,
+      0, // sem ano padrão
+    )
+
+    expect(linhas[0].statusValido).toBe(false)
+    expect(linhas[0].erros.some((e) => e.includes('Ano não identificado'))).toBe(true)
+  })
 })

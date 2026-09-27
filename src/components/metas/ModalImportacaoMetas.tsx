@@ -196,7 +196,16 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
 
     const auto = autoMapearColunas(aba.colunas, codModelo)
     setMapeamentoManual(auto)
-    const proc = processarLinhasMapeadas(aba.linhasBrutas, auto, anoReferencia, lj, aba.nome)
+    let proc: LinhaMetaImportada[] = []
+    if (aba.blocos && aba.blocos.length > 0) {
+      for (const bloco of aba.blocos) {
+        const mapB = autoMapearColunas(bloco.colunas, codModelo)
+        const aB = bloco.anoDetectado || anoReferencia
+        proc.push(...processarLinhasMapeadas(bloco.linhasBrutas, mapB, aB, lj, aba.nome))
+      }
+    } else {
+      proc = processarLinhasMapeadas(aba.linhasBrutas, auto, anoReferencia, lj, aba.nome)
+    }
     setLinhasManuais(proc)
     setEtapa('mapeamento_manual')
   }
@@ -218,13 +227,23 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
     if (!aba) return
 
     const lj = reconciliarAbaComLoja(aba.nome, lojasDisponiveis) || lojaAtual
-    const linhasAtualizadas = processarLinhasMapeadas(
-      aba.linhasBrutas,
-      mapeamentoManual,
-      anoReferencia,
-      lj,
-      aba.nome,
-    )
+    let linhasAtualizadas: LinhaMetaImportada[] = []
+    if (aba.blocos && aba.blocos.length > 0) {
+      for (const bloco of aba.blocos) {
+        const aB = bloco.anoDetectado || anoReferencia
+        linhasAtualizadas.push(
+          ...processarLinhasMapeadas(bloco.linhasBrutas, mapeamentoManual, aB, lj, aba.nome),
+        )
+      }
+    } else {
+      linhasAtualizadas = processarLinhasMapeadas(
+        aba.linhasBrutas,
+        mapeamentoManual,
+        anoReferencia,
+        lj,
+        aba.nome,
+      )
+    }
 
     // Atualiza o item correspondente no consolidado
     setConsolidadoLojas((prev) => {
@@ -419,19 +438,27 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
                 Selecione a planilha de Metas (Excel com abas L1 a L12)
               </p>
               <p className="text-xs text-slate-500 mt-1 max-w-lg text-center">
-                O sistema lê automaticamente as abas de cada loja, identifica histórico de até 48
-                meses (ex.: 2022 a 2025), filtra colunas de porcentagem e calcula os totais antes de
-                gravar.
+                O sistema lê automaticamente as abas de cada loja, detecta os blocos de anos
+                empilhados verticalmente (2022 a 2026) com cabeçalhos mesclados e linhas anuais,
+                filtra colunas de porcentagem e grava todas as competências.
               </p>
 
-              <div className="mt-4 flex items-center gap-3">
-                <Label className="text-xs text-slate-600">Ano de Referência / Padrão:</Label>
-                <Input
-                  type="number"
-                  value={anoReferencia}
-                  onChange={(e) => setAnoReferencia(parseInt(e.target.value, 10) || anoPadrao)}
-                  className="w-24 text-xs h-8 bg-white"
-                />
+              <div className="mt-4 flex flex-col items-center gap-1.5">
+                <div className="flex items-center gap-3">
+                  <Label className="text-xs text-slate-600">
+                    Ano de Referência (fallback apenas se não detectável):
+                  </Label>
+                  <Input
+                    type="number"
+                    value={anoReferencia}
+                    onChange={(e) => setAnoReferencia(parseInt(e.target.value, 10) || anoPadrao)}
+                    className="w-24 text-xs h-8 bg-white"
+                  />
+                </div>
+                <span className="text-[11px] text-slate-500">
+                  Os blocos de anos (2022, 2023, 2024, 2025, 2026) são identificados individualmente
+                  dentro de cada aba.
+                </span>
               </div>
 
               <label className="mt-5 cursor-pointer">

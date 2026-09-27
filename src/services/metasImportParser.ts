@@ -41,12 +41,20 @@ export interface LinhaMetaImportada {
   valoresOriginais: Record<string, any>
 }
 
+export interface BlocoAnualPlanilhaMeta {
+  anoDetectado?: number
+  headerRowIndex: number
+  colunas: string[]
+  linhasBrutas: Record<string, any>[]
+}
+
 export interface AbaPlanilhaMeta {
   nome: string
   colunas: string[]
   linhasBrutas: Record<string, any>[]
   lojaDetectada?: Loja
   headerRowIndex: number
+  blocos?: BlocoAnualPlanilhaMeta[]
 }
 
 export interface ConsolidadoPorLoja {
@@ -182,7 +190,37 @@ export function parseNumeroBR(val: any): number {
 /**
  * Converte texto ou valor serial para objeto { ano, mes }
  */
-export function parseMesAno(val: any, anoPadrao: number): { ano: number; mes: number } | null {
+export function extrairAnoDeTextoOuCelula(val: any): number | null {
+  if (val === null || val === undefined || val === '') return null
+  if (typeof val === 'number') {
+    if (val >= 2020 && val <= 2035 && Number.isInteger(val)) return val
+    if (val >= 20 && val <= 35 && Number.isInteger(val)) return 2000 + val
+    return null
+  }
+  const s = String(val).trim()
+  if (!s) return null
+
+  // 1. Número de 4 dígitos isolado ou com delimitadores: "2022", "Ano 2023", "2024 - Metas", "Exercício 2025"
+  const m4 = s.match(/(?:^|[^\d])(202[0-9]|203[0-5])(?:[^\d]|$)/)
+  if (m4) {
+    const a = parseInt(m4[1], 10)
+    if (a >= 2020 && a <= 2035) return a
+  }
+
+  // 2. Formato tipo "2023 Jan", "2024/Dez", "2025-Mar"
+  const mAnoMes = s.match(/^(202[0-9]|203[0-5])[\s/._-]+[a-zçãé]+/i)
+  if (mAnoMes) {
+    const a = parseInt(mAnoMes[1], 10)
+    if (a >= 2020 && a <= 2035) return a
+  }
+
+  return null
+}
+
+export function parseMesAno(
+  val: any,
+  anoPadrao?: number | null,
+): { ano: number; mes: number } | null {
   if (val === null || val === undefined || val === '') return null
 
   // Se for objeto Date JS
@@ -285,7 +323,10 @@ export function parseMesAno(val: any, anoPadrao: number): { ano: number; mes: nu
   // Apenas número 1 a 12
   const num = parseInt(s, 10)
   if (!isNaN(num) && num >= 1 && num <= 12 && /^\d{1,2}$/.test(s)) {
-    return { ano: anoPadrao, mes: num }
+    if (anoPadrao) {
+      return { ano: anoPadrao, mes: num }
+    }
+    return { ano: 0, mes: num }
   }
 
   return null
@@ -365,6 +406,79 @@ export function reconciliarAbaComLoja(nomeAba: string, lojas: Loja[]): Loja | un
  * Lê o arquivo ArrayBuffer usando SheetJS com detecção inteligente de cabeçalho
  * Suporta planilhas onde o cabeçalho não está na linha 0 (ex.: título na linha 1 ou 2)
  */
+/**
+ * Detecta se uma linha da matriz é um cabeçalho de colunas (mês, metas, realizado, tickets, etc.)
+ */
+function ehLinhaCabecalho(row: any[]): boolean {
+  if (!Array.isArray(row)) return false
+  const rowStr = row.map((cell) =>
+    String(cell || '')
+      .trim()
+      .toLowerCase(),
+  )
+  const temMes = rowStr.some((c) =>
+    /^(mês|mes|competencia|competência|periodo|período|data|mes\/ano)/i.test(c),
+  )
+  const temMetaOuFat = rowStr.some(
+    (c) =>
+      /meta/i.test(c) ||
+      /realizado/i.test(c) ||
+      /faturamento/i.test(c) ||
+      /fat/i.test(c) ||
+      /ticket/i.test(c) ||
+      /volume/i.test(c) ||
+      /pin\b/i.test(c),
+  )
+  return temMes || (temMetaOuFat && rowStr.filter((c) => c.length > 0).length >= 3)
+}
+
+/**
+ * Normaliza os nomes de colunas mesclando a linha de subcabeçalho com linha pai ou tratando nomes duplicados
+ */
+function comporNomesColunas(linhaSuperior: any[] | null, linhaCabecalho: any[]): string[] {
+  const colunas: string[] = []
+  const contagemNomes: Record<string, number> = {}
+
+  for (let c = 0; c < linhaCabecalho.length; c++) {
+    const celulaCab = String(linhaCabecalho[c] || '').trim()
+    const celulaSup =
+      linhaSuperior && linhaSuperior[c] !== undefined ? String(linhaSuperior[c] || '').trim() : ''
+
+    let nome = celulaCab
+    // Se a célula superior tem informação relevante que não é o ano (ex: "Realizado", "Meta", "Volume") e a inferior é genérica
+    if (celulaSup && celulaSup !== celulaCab && !/^\d{4}$/.test(celulaSup)) {
+      if (!celulaCab) {
+        nome = celulaSup
+      } else if (
+        !celulaCab.toLowerCase().includes(celulaSup.toLowerCase()) &&
+        !celulaSup.toLowerCase().includes(celulaCab.toLowerCase())
+      ) {
+        nome = `${celulaSup} ${celulaCab}`
+      }
+    }
+
+    if (!nome) {
+      nome = `__COLUNA_${c}__`
+    }
+
+    // Desambiguação de nomes de coluna duplicados (ex: dois "Volume", dois "R$")
+    if (contagemNomes[nome] !== undefined) {
+      contagemNomes[nome]++
+      nome = `${nome}_${contagemNomes[nome]}`
+    } else {
+      contagemNomes[nome] = 0
+    }
+
+    colunas.push(nome)
+  }
+
+  return colunas
+}
+
+/**
+ * Lê o arquivo ArrayBuffer usando SheetJS com detecção inteligente de cabeçalhos
+ * e suporte nativo a BLOCOS ANUAIS EMPILHADOS VERTICALMENTE (2022 a 2026) e células mescladas
+ */
 export function lerWorkbookMetas(buffer: ArrayBuffer, lojas: Loja[] = []): AbaPlanilhaMeta[] {
   const wb = XLSX.read(buffer, { type: 'array', cellDates: true })
   const abas: AbaPlanilhaMeta[] = []
@@ -377,85 +491,160 @@ export function lerWorkbookMetas(buffer: ArrayBuffer, lojas: Loja[] = []): AbaPl
     const matriz = XLSX.utils.sheet_to_json<any[]>(ws, { header: 1, defval: '' })
     if (!matriz || matriz.length === 0) continue
 
-    // Procura qual linha é a mais provável linha de cabeçalho
-    let headerRowIdx = 0
-    let colunas: string[] = []
-
-    for (let i = 0; i < Math.min(10, matriz.length); i++) {
+    // 1. Identificar todas as linhas candidatas a cabeçalho ou separador de bloco
+    const indicesCabecalho: number[] = []
+    for (let i = 0; i < matriz.length; i++) {
       const row = matriz[i]
-      if (!Array.isArray(row)) continue
-
-      const rowStr = row.map((cell) =>
-        String(cell || '')
-          .trim()
-          .toLowerCase(),
-      )
-      // Verifica se a linha tem indícios claros de cabeçalho de metas
-      const temMes = rowStr.some((c) => /^(mês|mes|competencia|periodo|data|mes\/ano)/i.test(c))
-      const temMetaOuFat = rowStr.some(
-        (c) =>
-          /meta/i.test(c) ||
-          /realizado/i.test(c) ||
-          /faturamento/i.test(c) ||
-          /fat/i.test(c) ||
-          /ticket/i.test(c),
-      )
-
-      if (temMes || temMetaOuFat) {
-        headerRowIdx = i
-        colunas = row.map((cell, colIdx) => {
-          const s = String(cell || '').trim()
-          return s ? s : `__COLUNA_${colIdx}__`
-        })
-        break
+      if (ehLinhaCabecalho(row)) {
+        indicesCabecalho.push(i)
       }
     }
 
-    // Se não encontrou linha com 'mês' ou 'meta', usa a primeira linha não vazia
-    if (colunas.length === 0) {
+    // Se nenhuma linha atendeu ao critério estrito, procura a primeira linha não vazia
+    if (indicesCabecalho.length === 0) {
       for (let i = 0; i < matriz.length; i++) {
         const row = matriz[i]
         if (Array.isArray(row) && row.some((c) => String(c).trim() !== '')) {
-          headerRowIdx = i
-          colunas = row.map((cell, colIdx) => {
-            const s = String(cell || '').trim()
-            return s ? s : `__COLUNA_${colIdx}__`
-          })
+          indicesCabecalho.push(i)
           break
         }
       }
     }
 
-    if (colunas.length === 0) continue
+    if (indicesCabecalho.length === 0) continue
 
-    // Converte as linhas abaixo do cabeçalho em objetos
-    const rows: Record<string, any>[] = []
-    for (let i = headerRowIdx + 1; i < matriz.length; i++) {
-      const row = matriz[i]
-      if (!Array.isArray(row)) continue
-      // Linha vazia?
-      const temConteudo = row.some((c) => c !== '' && c !== null && c !== undefined)
-      if (!temConteudo) continue
+    const blocos: BlocoAnualPlanilhaMeta[] = []
+    const todasLinhasBrutasDaAba: Record<string, any>[] = []
+    let colunasGerais: string[] = []
 
-      const obj: Record<string, any> = {}
-      colunas.forEach((colName, colIdx) => {
-        if (!colName.startsWith('__COLUNA_')) {
-          obj[colName] = row[colIdx] !== undefined ? row[colIdx] : ''
+    // 2. Processar cada bloco identificado na folha
+    for (let b = 0; b < indicesCabecalho.length; b++) {
+      const cabIdx = indicesCabecalho[b]
+      const proximoCabIdx =
+        b + 1 < indicesCabecalho.length ? indicesCabecalho[b + 1] : matriz.length
+
+      // Linha imediatamente acima do cabeçalho pode ser título de seção, ano mesclado ou categoria
+      const linhaSuperior = cabIdx > 0 ? matriz[cabIdx - 1] : null
+      const linhaCabecalho = matriz[cabIdx]
+
+      // Detectar ano do bloco:
+      // A) Linha imediatamente acima do cabeçalho (ex: célula mesclada "2022", "Metas 2023", etc.)
+      let anoBloco: number | null = null
+      if (linhaSuperior && Array.isArray(linhaSuperior)) {
+        for (const cell of linhaSuperior) {
+          const a = extrairAnoDeTextoOuCelula(cell)
+          if (a) {
+            anoBloco = a
+            break
+          }
         }
+      }
+
+      // B) Células na própria linha do cabeçalho ou até 2 linhas acima
+      if (!anoBloco && cabIdx >= 2) {
+        const linhaSup2 = matriz[cabIdx - 2]
+        if (Array.isArray(linhaSup2)) {
+          for (const cell of linhaSup2) {
+            const a = extrairAnoDeTextoOuCelula(cell)
+            if (a) {
+              anoBloco = a
+              break
+            }
+          }
+        }
+      }
+
+      // C) Verificar na própria linha de cabeçalho (ex: cabeçalho com coluna "2024" ou "Meta 2024")
+      if (!anoBloco && Array.isArray(linhaCabecalho)) {
+        for (const cell of linhaCabecalho) {
+          const a = extrairAnoDeTextoOuCelula(cell)
+          if (a) {
+            anoBloco = a
+            break
+          }
+        }
+      }
+
+      // D) Se ainda não detectou, escanear as primeiras 5 linhas de dados deste bloco
+      if (!anoBloco) {
+        for (let r = cabIdx + 1; r < Math.min(cabIdx + 6, proximoCabIdx); r++) {
+          const rowData = matriz[r]
+          if (!Array.isArray(rowData)) continue
+          for (const cell of rowData) {
+            const a = extrairAnoDeTextoOuCelula(cell)
+            if (a) {
+              anoBloco = a
+              break
+            }
+          }
+          if (anoBloco) break
+        }
+      }
+
+      const colunasBloco = comporNomesColunas(linhaSuperior, linhaCabecalho)
+      if (colunasGerais.length === 0) {
+        colunasGerais = colunasBloco.filter((c) => !c.startsWith('__COLUNA_'))
+      } else {
+        colunasGerais = Array.from(
+          new Set([...colunasGerais, ...colunasBloco.filter((c) => !c.startsWith('__COLUNA_'))]),
+        )
+      }
+
+      const linhasBloco: Record<string, any>[] = []
+
+      // Converter as linhas deste bloco
+      for (let r = cabIdx + 1; r < proximoCabIdx; r++) {
+        const row = matriz[r]
+        if (!Array.isArray(row)) continue
+
+        const temConteudo = row.some((c) => c !== '' && c !== null && c !== undefined)
+        if (!temConteudo) continue
+
+        // Se a linha tem indício de ser um separador de ano sem linha de cabeçalho nova
+        // Ex: uma linha com "2023" sozinho na primeira coluna antes dos próximos meses
+        const anoIsolado = extrairAnoDeTextoOuCelula(row[0])
+        const temApenasAno =
+          anoIsolado && row.filter((c) => c !== '' && c !== null && c !== undefined).length <= 2
+        if (temApenasAno) {
+          anoBloco = anoIsolado
+          continue
+        }
+
+        const obj: Record<string, any> = {}
+        colunasBloco.forEach((colName, colIdx) => {
+          if (!colName.startsWith('__COLUNA_')) {
+            obj[colName] = row[colIdx] !== undefined ? row[colIdx] : ''
+          }
+        })
+
+        // Guardar o ano detectado do bloco na linha para uso prioritário pelo processador
+        if (anoBloco) {
+          obj.__ANO_BLOCO__ = anoBloco
+        }
+
+        linhasBloco.push(obj)
+        todasLinhasBrutasDaAba.push(obj)
+      }
+
+      blocos.push({
+        anoDetectado: anoBloco || undefined,
+        headerRowIndex: cabIdx,
+        colunas: colunasBloco.filter((c) => !c.startsWith('__COLUNA_')),
+        linhasBrutas: linhasBloco,
       })
-      rows.push(obj)
     }
 
-    if (rows.length === 0) continue
+    if (todasLinhasBrutasDaAba.length === 0) continue
 
     const lojaDetectada = reconciliarAbaComLoja(sheetName, lojas)
 
     abas.push({
       nome: sheetName,
-      colunas: colunas.filter((c) => !c.startsWith('__COLUNA_')),
-      linhasBrutas: rows,
+      colunas: colunasGerais,
+      linhasBrutas: todasLinhasBrutasDaAba,
       lojaDetectada,
-      headerRowIndex: headerRowIdx,
+      headerRowIndex: indicesCabecalho[0],
+      blocos,
     })
   }
 
@@ -497,39 +686,44 @@ export function autoMapearColunas(
     }
     // 2. Metas (M1, M2, M3, MEC, Cacau)
     // ATENÇÃO: Diferenciar rigidamente Meta 3 de Realizado! Meta 3 NÃO pode ser mapeada para realizado
+    // Na Under Down e Havaianas os cabeçalhos podem ser mesclados como:
+    // "Meta 1", "Meta1", "M1", "Meta R$ 1", "Meta (1)", "Meta 01", "Meta Fat 1", "Planejado 1"
     else if (
-      /(meta\s*1|m1(\s|$)|meta\s*m1|meta_1)/i.test(c) &&
+      /(meta\s*(?:r\$|fat)?\s*0?1\b|\bm1\b|meta_1|planejado\s*1)/i.test(c) &&
       !c.includes('%') &&
       !c.includes('realiz')
     ) {
       if (!mapeamento.meta_1) mapeamento.meta_1 = col
     } else if (
-      /(meta\s*2|m2(\s|$)|meta\s*m2|meta_2)/i.test(c) &&
+      /(meta\s*(?:r\$|fat)?\s*0?2\b|\bm2\b|meta_2|planejado\s*2)/i.test(c) &&
       !c.includes('%') &&
       !c.includes('realiz')
     ) {
       if (!mapeamento.meta_2) mapeamento.meta_2 = col
     } else if (
-      /(meta\s*3|m3(\s|$)|meta\s*m3|meta_3)/i.test(c) &&
+      /(meta\s*(?:r\$|fat)?\s*0?3\b|\bm3\b|meta_3|planejado\s*3)/i.test(c) &&
       !c.includes('%') &&
       !c.includes('realiz') &&
       !c.includes('fat.*real')
     ) {
       if (!mapeamento.meta_3) mapeamento.meta_3 = col
-    } else if (/(meta\s*mec|mec(\s|$))/i.test(c) && !c.includes('%')) {
+    } else if (/(meta\s*mec|\bmec\b)/i.test(c) && !c.includes('%')) {
       if (!mapeamento.meta_mec) mapeamento.meta_mec = col
-    } else if (/(meta\s*cacau|cacau(\s|$))/i.test(c) && !c.includes('%')) {
+    } else if (/(meta\s*cacau|\bcacau\b)/i.test(c) && !c.includes('%')) {
       if (!mapeamento.meta_cacau) mapeamento.meta_cacau = col
     }
     // 3. Faturamento Realizado / Venda Realizada / Realizado
-    // ATENÇÃO: NUNCA classificar como realizado_faturamento se o cabeçalho tiver 'meta', 'm3', 'm1', 'm2', 'ticket', 'tm', 'desc', 'peça', 'pm'
+    // ATENÇÃO: NUNCA classificar como realizado_faturamento se o cabeçalho tiver 'meta', 'm3', 'm1', 'm2', 'ticket', 'tm', 'desc', 'peça', 'pm', 'pin'
     else if (
-      (/(realizado.*fat|fat.*realizado|fat.*liq|faturamento.*real|venda\s*realizada)/i.test(c) ||
+      (/(realizado.*fat|fat.*realizado|fat.*liq|faturamento.*real|venda\s*realizada|fat\s*r\$)/i.test(
+        c,
+      ) ||
         (/(realizado|faturamento|fat\b)/i.test(c) &&
           !c.includes('meta') &&
           !c.includes('m1') &&
           !c.includes('m2') &&
-          !c.includes('m3'))) &&
+          !c.includes('m3') &&
+          !c.includes('planejado'))) &&
       !c.includes('%') &&
       !c.includes('anterior') &&
       !c.includes('ant') &&
@@ -540,7 +734,8 @@ export function autoMapearColunas(
       !c.includes('peç') &&
       !c.includes('vol') &&
       !c.includes('pm') &&
-      !c.includes('pa')
+      !c.includes('pa') &&
+      !c.includes('pin')
     ) {
       if (!mapeamento.realizado_faturamento) mapeamento.realizado_faturamento = col
     }
@@ -579,12 +774,19 @@ export function autoMapearColunas(
         if (!mapeamento.realizado_tm) mapeamento.realizado_tm = col
       }
     }
-    // 7. Volume de Peças (Havaianas)
-    else if (/(volume|peças|pecas|qtd\s*pe[cç]as)/i.test(c) && !c.includes('%')) {
-      if (c.includes('meta')) {
+    // 7. Volume de Peças (Havaianas / Under Down / Geral)
+    // Suporta 'pin', 'volume pin', 'vol pin', 'volume', 'peças', 'pares', 'qtd peças', 'pin realizado', 'meta pin'
+    else if (
+      /(volume|pin\b|peças|pecas|pares|qtd\s*(pe[cç]as|pares))/i.test(c) &&
+      !c.includes('%')
+    ) {
+      if (c.includes('meta') || c.includes('plan')) {
         if (!mapeamento.meta_volume) mapeamento.meta_volume = col
       } else {
-        if (!mapeamento.realizado_volume) mapeamento.realizado_volume = col
+        // Se já tiver mapeamento de volume mas a nova for explicitamente 'pin' (específica Havaianas)
+        if (!mapeamento.realizado_volume || c.includes('pin')) {
+          mapeamento.realizado_volume = col
+        }
       }
     }
     // 8. Preço Médio (PM) (Havaianas)
@@ -627,7 +829,12 @@ export function processarLinhasMapeadas(
     const avisos: string[] = []
 
     // 1. Descobrir ano e mês
-    let ano = anoPadrao
+    // Prioridade de Ano:
+    // A) Ano detectado no bloco (__ANO_BLOCO__)
+    // B) Ano explícito na coluna de ano mapeada ou presente na linha
+    // C) Ano extraído da string da competência (ex: "2023 Jan", "Jan/24", "2024-05")
+    // D) Ano padrão passado (apenas se nenhum bloco/ano for detectado)
+    let ano = raw.__ANO_BLOCO__ ? Number(raw.__ANO_BLOCO__) : 0
     let mes = 0
 
     const campoComp = mapeamento.competencia ? raw[mapeamento.competencia] : null
@@ -635,7 +842,9 @@ export function processarLinhasMapeadas(
 
     // Se não há mapeamento explícito de coluna 'ano', verificar se existe alguma coluna chamada 'ano' no objeto
     if ((campoAno === null || campoAno === undefined || campoAno === '') && raw) {
-      const chaveAno = Object.keys(raw).find((k) => /^ano\b/i.test(k.trim()) && !/ant/i.test(k))
+      const chaveAno = Object.keys(raw).find(
+        (k) => /^ano\b/i.test(k.trim()) && !/ant/i.test(k) && k !== '__ANO_BLOCO__',
+      )
       if (chaveAno) {
         campoAno = raw[chaveAno]
       }
@@ -683,14 +892,30 @@ export function processarLinhasMapeadas(
         continue
       }
 
-      const parsedMesAno = parseMesAno(campoComp, ano)
+      const parsedMesAno = parseMesAno(campoComp, ano || anoPadrao)
       if (parsedMesAno) {
-        ano = parsedMesAno.ano
+        // Se a competência trouxe um ano real (>= 2000), ela prevalece; caso contrário mantém o ano do bloco
+        if (parsedMesAno.ano >= 2000) {
+          ano = parsedMesAno.ano
+        }
         mes = parsedMesAno.mes
       }
     } else if (index >= 1 && index <= 12) {
       // Se não tem coluna explícita, pode ser a ordem natural 1..12
       mes = index
+    }
+
+    // Se após todas as tentativas o ano ainda for 0, e anoPadrao não foi fornecido
+    const anoNaoDetectavel = !ano || ano < 2000
+    if (anoNaoDetectavel && anoPadrao) {
+      // ATENÇÃO: De acordo com a tarefa, não assumir cegamente o ano vigente se o ano do bloco não for detectável.
+      // Sinalizar explicitamente erro/aviso de ano não detectável para a pré-visualização.
+      erros.push(
+        `Ano do bloco não identificado para este mês (ano ausente ou não detectado na seção)`,
+      )
+      ano = anoPadrao
+    } else if (anoNaoDetectavel) {
+      erros.push(`Ano não identificado nesta seção da planilha`)
     }
 
     // Se não conseguiu identificar o mês, verificar se os valores de faturamento são zerados (linha em branco no fim da planilha)
@@ -856,8 +1081,27 @@ export function processarTodasAbasLojas(
       codModelo = 'havaianas'
     }
 
-    const mapeamento = autoMapearColunas(aba.colunas, codModelo)
-    const linhas = processarLinhasMapeadas(aba.linhasBrutas, mapeamento, anoPadrao, loja, aba.nome)
+    // Se a aba foi dividida em blocos com cabeçalhos/colunas próprios, processamos bloco a bloco
+    // para garantir o mapeamento perfeito e o ano exato de cada bloco!
+    let linhas: LinhaMetaImportada[] = []
+
+    if (aba.blocos && aba.blocos.length > 0) {
+      for (const bloco of aba.blocos) {
+        const mapBloco = autoMapearColunas(bloco.colunas, codModelo)
+        const anoBloco = bloco.anoDetectado || anoPadrao
+        const linhasBloco = processarLinhasMapeadas(
+          bloco.linhasBrutas,
+          mapBloco,
+          anoBloco,
+          loja,
+          aba.nome,
+        )
+        linhas.push(...linhasBloco)
+      }
+    } else {
+      const mapeamento = autoMapearColunas(aba.colunas, codModelo)
+      linhas = processarLinhasMapeadas(aba.linhasBrutas, mapeamento, anoPadrao, loja, aba.nome)
+    }
 
     if (linhas.length > 0) {
       colunasDetectadasGeral = Array.from(new Set([...colunasDetectadasGeral, ...aba.colunas]))
