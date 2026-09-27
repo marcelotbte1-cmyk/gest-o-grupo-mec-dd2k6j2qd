@@ -299,4 +299,122 @@ describe('metasImportParser', () => {
     expect(linhas[0].mes).toBe(4)
     expect(linhas[0].meta_1).toBe(150000)
   })
+
+  it('Histórico multianual (2023, 2024, 2025 e 2026): lê competências com anos anteriores e diferentes formatos', () => {
+    const colunas = ['Competência', 'Meta 1', 'Meta 2', 'Realizado Faturamento', 'Tickets', 'TM']
+    const map = autoMapearColunas(colunas, 'cacau_pingo')
+
+    const linhasBrutas = [
+      // 2023: formato YYYY-MM
+      {
+        Competência: '2023-01',
+        'Meta 1': '80000',
+        'Meta 2': '85000',
+        'Realizado Faturamento': '82000',
+        Tickets: '1000',
+        TM: '82',
+      },
+      {
+        Competência: '2023-12',
+        'Meta 1': '150000',
+        'Meta 2': '160000',
+        'Realizado Faturamento': '158000',
+        Tickets: '2000',
+        TM: '79',
+      },
+      // 2024: formato MM/YYYY
+      {
+        Competência: '06/2024',
+        'Meta 1': '95000',
+        'Meta 2': '100000',
+        'Realizado Faturamento': '97000',
+        Tickets: '1200',
+        TM: '80.83',
+      },
+      // 2024: formato Jan/24
+      {
+        Competência: 'Out/24',
+        'Meta 1': '90000',
+        'Meta 2': '95000',
+        'Realizado Faturamento': '92000',
+        Tickets: '1100',
+        TM: '83.64',
+      },
+      // 2025: formato Texto "Janeiro 2025"
+      {
+        Competência: 'Janeiro 2025',
+        'Meta 1': '110000',
+        'Meta 2': '120000',
+        'Realizado Faturamento': '115000',
+        Tickets: '1400',
+        TM: '82.14',
+      },
+      // 2025: formato "2025/Dez"
+      {
+        Competência: '2025/Dez',
+        'Meta 1': '180000',
+        'Meta 2': '190000',
+        'Realizado Faturamento': '185000',
+        Tickets: '2200',
+        TM: '84.09',
+      },
+      // 2026: formato mês puro (assume ano padrão 2026)
+      {
+        Competência: 'Fevereiro',
+        'Meta 1': '120000',
+        'Meta 2': '130000',
+        'Realizado Faturamento': '125000',
+        Tickets: '1500',
+        TM: '83.33',
+      },
+    ]
+
+    const linhas = processarLinhasMapeadas(linhasBrutas, map, 2026)
+    expect(linhas.length).toBe(7)
+    expect(linhas.every((l) => l.statusValido)).toBe(true)
+
+    // Verificar anos
+    const anos = linhas.map((l) => l.ano)
+    expect(anos).toContain(2023)
+    expect(anos).toContain(2024)
+    expect(anos).toContain(2025)
+    expect(anos).toContain(2026)
+
+    // Verificar competências geradas
+    const comps = linhas.map((l) => l.competencia)
+    expect(comps).toEqual([
+      '2023-01',
+      '2023-12',
+      '2024-06',
+      '2024-10',
+      '2025-01',
+      '2025-12',
+      '2026-02',
+    ])
+
+    // Verificar valores numéricos gravados
+    expect(linhas[0].realizado_faturamento).toBe(82000)
+    expect(linhas[1].realizado_faturamento).toBe(158000)
+    expect(linhas[4].meta_1).toBe(110000)
+    expect(linhas[5].meta_1).toBe(180000)
+  })
+
+  it('Suporta coluna "Ano" e coluna "Mês" separadas na mesma planilha', () => {
+    const colunas = ['Ano', 'Mês', 'Meta 1', 'Faturamento Realizado']
+    const map = autoMapearColunas(colunas, 'under_down')
+    expect(map.ano).toBe('Ano')
+    expect(map.competencia).toBe('Mês')
+
+    const linhasBrutas = [
+      { Ano: '2023', Mês: 'Janeiro', 'Meta 1': '50000', 'Faturamento Realizado': '48000' },
+      { Ano: '2024', Mês: '2', 'Meta 1': '55000', 'Faturamento Realizado': '53000' },
+      { Ano: '2025', Mês: 'Dezembro', 'Meta 1': '90000', 'Faturamento Realizado': '92000' },
+    ]
+
+    const linhas = processarLinhasMapeadas(linhasBrutas, map, 2026)
+    expect(linhas.length).toBe(3)
+    expect(linhas[0].competencia).toBe('2023-01')
+    expect(linhas[1].competencia).toBe('2024-02')
+    expect(linhas[2].competencia).toBe('2025-12')
+  })
 })

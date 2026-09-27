@@ -60,10 +60,13 @@ const MESES = [
 export const Metas: React.FC = () => {
   const { user, perfil, isAdmin } = useAuth()
 
-  // Permissões: Admin e Financeiro têm acesso pleno de edição e importação
+  // Permissões: Admin e Financeiro têm acesso pleno de edição e importação (restringir conforme regra de negócio)
   const perfilNome = (user?.perfil || perfil || '').toLowerCase()
   const podeEditarMetas =
-    isAdmin || perfilNome.includes('financeiro') || perfilNome.includes('admin')
+    isAdmin ||
+    perfilNome.includes('financeiro') ||
+    perfilNome.includes('admin') ||
+    perfilNome === 'administrador'
 
   // Estado geral
   const [lojas, setLojas] = useState<Loja[]>([])

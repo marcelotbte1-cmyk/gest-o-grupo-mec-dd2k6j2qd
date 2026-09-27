@@ -259,8 +259,25 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
     setEtapa('consolidado')
   }
 
+  // Verificação de permissão estrita: apenas Administrador e Financeiro
+  const perfilStr = (user?.perfil || '').toLowerCase()
+  const podeImportar =
+    isAdmin ||
+    perfilStr === 'administrador' ||
+    perfilStr.includes('admin') ||
+    perfilStr.includes('financeiro')
+
   // Confirmar Importação em Lote (TODAS AS LOJAS ou APENAS LOJA SELECIONADA)
   const handleConfirmarImportacaoLote = async () => {
+    if (!podeImportar) {
+      toast({
+        title: 'Permissão negada',
+        description:
+          'Apenas os perfis Administrador e Financeiro possuem permissão para importar metas.',
+        variant: 'destructive',
+      })
+      return
+    }
     const alvos =
       modoImportacao === 'todas_lojas'
         ? consolidadoLojas

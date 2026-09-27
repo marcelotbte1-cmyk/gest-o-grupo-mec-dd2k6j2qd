@@ -321,7 +321,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 async function executarComRetry<T>(
   fn: () => Promise<T>,
   tentativasMax = 4,
-  delayInicial = 300,
+  delayInicial = 1000,
 ): Promise<T> {
   let tentativa = 0
   let delay = delayInicial
@@ -340,14 +340,29 @@ async function executarComRetry<T>(
           .includes('too many requests')
 
       if (isRateLimit && tentativa < tentativasMax) {
-        // Backoff exponencial com jitter aleatório
-        const jitter = Math.floor(Math.random() * 200)
-        const tempoEspera = delay + jitter
+        // Verificar header Retry-After se fornecido pela resposta HTTP
+        let tempoEspera = delay
+        const retryAfterHeader =
+          err?.response?.headers?.get?.('retry-after') ||
+          err?.headers?.['retry-after'] ||
+          err?.response?.headers?.['retry-after']
+
+        if (retryAfterHeader) {
+          const parsedSec = parseInt(String(retryAfterHeader), 10)
+          if (!isNaN(parsedSec) && parsedSec > 0) {
+            tempoEspera = parsedSec * 1000
+          }
+        } else {
+          // Backoff exponencial real (1s -> 2s -> 4s) com jitter aleatório
+          const jitter = Math.floor(Math.random() * 300)
+          tempoEspera = delay + jitter
+          delay *= 2
+        }
+
         console.warn(
-          `[Metas Import] 429 Rate Limit detectado. Tentativa ${tentativa}/${tentativasMax}. Aguardando ${tempoEspera}ms...`,
+          `[Metas Import] 429 Rate Limit detectado. Tentativa ${tentativa}/${tentativasMax}. Aguardando ${tempoEspera}ms antes de retentar...`,
         )
         await sleep(tempoEspera)
-        delay *= 2
       } else {
         throw err
       }
@@ -377,8 +392,11 @@ export function arredondarParaGravacao(val: any, casas: number = 2): number {
 }
 
 /**
- * Salvar registros de metas em lote de forma idempotente e consolidada
- * Utiliza espaçamento (throttle), lotes graduais e retry com backoff contra erros 429
+ * Salvar registros de metas em lote de forma idempotente e consolidada.
+ * PREFERENCIAL: Dispara endpoint server-side pb_hooks (/backend/v1/metas/importar-lote),
+ * imune ao rate limit HTTP do cliente (429) e executando upsert internamente no SQLite.
+ * FALLBACK: Se o endpoint falhar por rede/indisponibilidade, recorre à fila sequencial
+ * com backoff exponencial real (1s -> 2s -> 4s) e respeito a Retry-After.
  */
 export async function salvarMetasEmLote(
   itensPorLoja: {
@@ -398,11 +416,80 @@ export async function salvarMetasEmLote(
   usuarioId?: string,
   onProgresso?: (progresso: { lojaAtual: string; concluidos: number; total: number }) => void,
 ): Promise<ResultadoImportacaoLote> {
+  // 1. TENTATIVA VIA ENDPOINT BACKEND (pb_hooks)
+  try {
+    if (onProgresso) {
+      onProgresso({
+        lojaAtual: 'Enviando pacote consolidado ao servidor...',
+        concluidos: 0,
+        total: itensPorLoja.reduce(
+          (acc, g) => acc + g.linhas.filter((l) => l.statusValido).length,
+          0,
+        ),
+      })
+    }
+
+    const payloadBackend = {
+      itensPorLoja: itensPorLoja.map((grupo) => ({
+        loja: grupo.loja,
+        abaNome: grupo.abaNome,
+        linhas: grupo.linhas.map((l) => ({
+          ano: l.ano,
+          mes: l.mes,
+          competencia: l.competencia,
+          statusValido: l.statusValido,
+          erros: l.erros,
+          meta_1: l.meta_1,
+          meta_2: l.meta_2,
+          meta_3: l.meta_3,
+          meta_mec: l.meta_mec,
+          meta_cacau: l.meta_cacau,
+          meta_tickets: l.meta_tickets,
+          meta_tm: l.meta_tm,
+          meta_volume: l.meta_volume,
+          meta_pm: l.meta_pm,
+          meta_pa: l.meta_pa,
+          realizado_faturamento: l.realizado_faturamento,
+          realizado_tickets: l.realizado_tickets,
+          realizado_tm: l.realizado_tm,
+          realizado_desconto_valor: l.realizado_desconto_valor,
+          realizado_desconto_percentual: l.realizado_desconto_percentual,
+          realizado_volume: l.realizado_volume,
+          realizado_pm: l.realizado_pm,
+          realizado_pa: l.realizado_pa,
+        })),
+      })),
+      origemArquivo,
+      usuarioId,
+    }
+
+    const res = await pb.send<ResultadoImportacaoLote>('/backend/v1/metas/importar-lote', {
+      method: 'POST',
+      body: payloadBackend,
+    })
+
+    if (res && typeof res.totalGeralMeses === 'number') {
+      if (onProgresso) {
+        onProgresso({
+          lojaAtual: 'Importação concluída pelo servidor',
+          concluidos: res.totalGeralMeses,
+          total: res.totalGeralMeses,
+        })
+      }
+      return res
+    }
+  } catch (errBackend: any) {
+    console.warn(
+      '[Metas Import] Falha ao gravar via endpoint backend, iniciando fallback cliente sequencial:',
+      errBackend,
+    )
+  }
+
+  // 2. FALLBACK SEGURO DO CLIENTE (Fila estritamente sequencial com backoff real 1s -> 2s -> 4s)
   const relatorio: RelatorioImportacaoLoja[] = []
   let totalGeral = 0
   const errosGerais: string[] = []
 
-  // Calcular total de linhas válidas para acompanhamento
   const totalLinhasGeral = itensPorLoja.reduce(
     (acc, g) => acc + g.linhas.filter((l) => l.statusValido).length,
     0,
@@ -423,21 +510,24 @@ export async function salvarMetasEmLote(
 
     try {
       // 1. Carregar registros existentes com retry e throttle
-      const registrosExistentes = await executarComRetry(async () => {
-        return await pb.collection('metas_mensais').getFullList<MetaMensal>({
-          filter: `loja_id = '${loja.id}'`,
-        })
-      })
+      const registrosExistentes = await executarComRetry(
+        async () => {
+          return await pb.collection('metas_mensais').getFullList<MetaMensal>({
+            filter: `loja_id = '${loja.id}'`,
+          })
+        },
+        4,
+        1000,
+      )
 
       const mapExistentes = new Map<string, MetaMensal>()
       for (const reg of registrosExistentes) {
         mapExistentes.set(reg.competencia, reg)
       }
 
-      // Pequena pausa entre requisições de leitura de lojas para evitar burst inicial
-      await sleep(100)
+      await sleep(200)
 
-      // 2. Processar cada linha de forma idempotente com espaçamento (throttle)
+      // 2. Processar cada linha sequencialmente
       for (const linha of linhas) {
         if (!linha.statusValido) {
           itemRelatorio.mesesIgnorados.push({
@@ -501,15 +591,19 @@ export async function salvarMetasEmLote(
 
         const existente = mapExistentes.get(comp)
 
-        // Gravação idempotente com retry contra 429
-        await executarComRetry(async () => {
-          if (existente?.id) {
-            await pb.collection('metas_mensais').update(existente.id, payload)
-          } else {
-            const novo = await pb.collection('metas_mensais').create<MetaMensal>(payload)
-            mapExistentes.set(comp, novo)
-          }
-        })
+        // Gravação idempotente com backoff real
+        await executarComRetry(
+          async () => {
+            if (existente?.id) {
+              await pb.collection('metas_mensais').update(existente.id, payload)
+            } else {
+              const novo = await pb.collection('metas_mensais').create<MetaMensal>(payload)
+              mapExistentes.set(comp, novo)
+            }
+          },
+          4,
+          1000,
+        )
 
         itemRelatorio.mesesInseridosOuAtualizados++
         totalGeral++
@@ -523,25 +617,28 @@ export async function salvarMetasEmLote(
           })
         }
 
-        // Throttle constante: espaçamento de 100ms entre escritas consecutivas
-        // Evita ultrapassar o rate limiter de 10 req/s da API PocketBase
-        await sleep(100)
+        // Espaçamento seguro
+        await sleep(150)
       }
 
       // Registrar auditoria consolidada para a loja
       if (usuarioId && itemRelatorio.mesesInseridosOuAtualizados > 0) {
         try {
-          await executarComRetry(async () => {
-            return await pb.collection('auditoria').create({
-              usuario_id: usuarioId,
-              entidade: 'metas_mensais',
-              registro_id: loja.id,
-              campo: 'importacao_lote',
-              valor_anterior: '',
-              valor_novo: `${itemRelatorio.mesesInseridosOuAtualizados} meses importados via planilha ${origemArquivo} (Aba: ${abaNome})`,
-              justificativa: `Importação em lote de metas para loja ${loja.codigo}`,
-            })
-          })
+          await executarComRetry(
+            async () => {
+              return await pb.collection('auditoria').create({
+                usuario_id: usuarioId,
+                entidade: 'metas_mensais',
+                registro_id: loja.id,
+                campo: 'importacao_lote',
+                valor_anterior: '',
+                valor_novo: `${itemRelatorio.mesesInseridosOuAtualizados} meses importados via planilha ${origemArquivo} (Aba: ${abaNome})`,
+                justificativa: `Importação em lote de metas para loja ${loja.codigo}`,
+              })
+            },
+            3,
+            1000,
+          )
         } catch (e) {
           console.warn('Erro ao gravar auditoria:', e)
         }

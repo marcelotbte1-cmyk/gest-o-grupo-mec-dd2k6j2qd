@@ -245,7 +245,8 @@ export function parseMesAno(val: any, anoPadrao: number): { ano: number; mes: nu
     }
   }
 
-  // Formato texto "Jan/2024" ou "Janeiro 2024" ou "Jan/24" ou "Jan-24"
+  // Formato texto "Jan/2024", "Janeiro 2024", "Jan/24", "Jan-24", "Jan/23", "2024/Jan" ou "2024-Jan"
+  // Caso 1: Mês antes e Ano depois (ex: Jan/2024, Janeiro 2023, Fev/25)
   const matchTextoAno = s.match(/^([a-zçãé]+)[\s/._-]*(\d{2,4})?/)
   if (matchTextoAno) {
     const nomeMes = matchTextoAno[1]
@@ -259,6 +260,23 @@ export function parseMesAno(val: any, anoPadrao: number): { ano: number; mes: nu
         } else if (anoStr.length === 4) {
           ano = parseInt(anoStr, 10)
         }
+      }
+      return { ano, mes: mesNum }
+    }
+  }
+
+  // Caso 2: Ano antes e Mês depois (ex: "2023 Jan", "2024/Fev", "2025-Mar")
+  const matchAnoTexto = s.match(/^(\d{2,4})[\s/._-]+([a-zçãé]+)/)
+  if (matchAnoTexto) {
+    const anoStr = matchAnoTexto[1]
+    const nomeMes = matchAnoTexto[2]
+    const mesNum = MESES_ABREV[nomeMes]
+    if (mesNum) {
+      let ano = anoPadrao
+      if (anoStr.length === 2) {
+        ano = 2000 + parseInt(anoStr, 10)
+      } else if (anoStr.length === 4) {
+        ano = parseInt(anoStr, 10)
       }
       return { ano, mes: mesNum }
     }
@@ -613,7 +631,15 @@ export function processarLinhasMapeadas(
     let mes = 0
 
     const campoComp = mapeamento.competencia ? raw[mapeamento.competencia] : null
-    const campoAno = mapeamento.ano ? raw[mapeamento.ano] : null
+    let campoAno = mapeamento.ano ? raw[mapeamento.ano] : null
+
+    // Se não há mapeamento explícito de coluna 'ano', verificar se existe alguma coluna chamada 'ano' no objeto
+    if ((campoAno === null || campoAno === undefined || campoAno === '') && raw) {
+      const chaveAno = Object.keys(raw).find((k) => /^ano\b/i.test(k.trim()) && !/ant/i.test(k))
+      if (chaveAno) {
+        campoAno = raw[chaveAno]
+      }
+    }
 
     if (campoAno !== null && campoAno !== undefined && campoAno !== '') {
       const a = parseInt(String(campoAno).trim(), 10)
@@ -741,6 +767,11 @@ export function processarLinhasMapeadas(
 
     if (mes < 1 || mes > 12) {
       erros.push(`Mês inválido ou não identificado na linha ${index}`)
+    }
+
+    // Se ano for menor que 2020 ou maior que 2035, alerta de validação
+    if (ano < 2020 || ano > 2035) {
+      erros.push(`Ano ${ano} fora do intervalo válido de histórico (2020-2035)`)
     }
 
     if (!temAlgumDado) {
