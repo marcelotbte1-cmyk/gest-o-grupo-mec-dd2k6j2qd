@@ -60,6 +60,7 @@ export interface ConsolidadoPorLoja {
   totalFaturamentoRealizado: number
   totalMeta1: number
   modeloOperacao: CodigoModeloOperacao | string
+  outliersDetectados?: { competencia: string; motivo: string; valor: number }[]
 }
 
 export interface ResultadoParsePlanilhaMetas {
@@ -119,9 +120,34 @@ const MESES_ABREV: Record<string, number> = {
  * Converte valor numérico em moeda/número pt-BR para number
  * Trata R$, %, pontos de milhar, vírgulas, parênteses negativos (123)
  */
+/**
+ * Arredonda números para eliminar artefatos de ponto flutuante do JS / IEEE 754
+ * Ex.: 184999.99997 -> 185000, 194249.9999685 -> 194250, 200000.00002 -> 200000
+ */
+export function arredondarPrecisao(valor: number, casasDecimais: number = 2): number {
+  if (!valor || isNaN(valor)) return 0
+
+  // Se a diferença para o inteiro mais próximo for ínfima (< 0.0005), ajusta para o inteiro
+  const maisProximo = Math.round(valor)
+  if (Math.abs(valor - maisProximo) < 0.0005) {
+    return maisProximo
+  }
+
+  // Arredondamento padrão para N casas decimais
+  const fator = Math.pow(10, casasDecimais)
+  return Math.round((valor + Number.EPSILON) * fator) / fator
+}
+
+/**
+ * Converte valor numérico em moeda/número pt-BR para number
+ * Trata R$, %, pontos de milhar, vírgulas, parênteses negativos (123)
+ * e aplica arredondamento de precisão para evitar ruídos de ponto flutuante
+ */
 export function parseNumeroBR(val: any): number {
   if (val === null || val === undefined || val === '') return 0
-  if (typeof val === 'number') return isNaN(val) ? 0 : val
+  if (typeof val === 'number') {
+    return isNaN(val) ? 0 : arredondarPrecisao(val, 4)
+  }
 
   const s = String(val).trim()
   if (!s || s === '-' || s === '—' || s === 'N/A' || s === 'n/a') return 0
@@ -133,7 +159,8 @@ export function parseNumeroBR(val: any): number {
   // Se já for formato puro '1234.56' ou '-1234.56'
   if (/^-?\d+(\.\d+)?$/.test(clean)) {
     const n = parseFloat(clean)
-    return isParenthesesNegative ? -Math.abs(n) : n
+    const valFinal = isParenthesesNegative ? -Math.abs(n) : n
+    return arredondarPrecisao(valFinal, 4)
   }
 
   // Remove R$, espaços, símbolos de porcentagem
@@ -148,7 +175,8 @@ export function parseNumeroBR(val: any): number {
 
   const num = parseFloat(limpo)
   if (isNaN(num)) return 0
-  return isParenthesesNegative ? -Math.abs(num) : num
+  const res = isParenthesesNegative ? -Math.abs(num) : num
+  return arredondarPrecisao(res, 4)
 }
 
 /**
@@ -429,7 +457,7 @@ export function autoMapearColunas(
   for (const col of colunas) {
     const c = col.trim().toLowerCase()
 
-    // Regra de segurança: Se for coluna de variação/crescimento vs ano anterior, NÃO mapear para metas ou realizados
+    // Regra de segurança: Se for coluna de variação/crescimento vs ano anterior ou atingimento %, NÃO mapear para metas ou realizados
     const ehPercentualVariacao =
       c.includes('%') &&
       (c.includes('ano') ||
@@ -450,28 +478,51 @@ export function autoMapearColunas(
       if (!mapeamento.ano) mapeamento.ano = col
     }
     // 2. Metas (M1, M2, M3, MEC, Cacau)
-    else if (/(meta\s*1|m1(\s|$)|meta\s*m1|meta_1)/i.test(c) && !c.includes('%')) {
+    // ATENÇÃO: Diferenciar rigidamente Meta 3 de Realizado! Meta 3 NÃO pode ser mapeada para realizado
+    else if (
+      /(meta\s*1|m1(\s|$)|meta\s*m1|meta_1)/i.test(c) &&
+      !c.includes('%') &&
+      !c.includes('realiz')
+    ) {
       if (!mapeamento.meta_1) mapeamento.meta_1 = col
-    } else if (/(meta\s*2|m2(\s|$)|meta\s*m2|meta_2)/i.test(c) && !c.includes('%')) {
+    } else if (
+      /(meta\s*2|m2(\s|$)|meta\s*m2|meta_2)/i.test(c) &&
+      !c.includes('%') &&
+      !c.includes('realiz')
+    ) {
       if (!mapeamento.meta_2) mapeamento.meta_2 = col
-    } else if (/(meta\s*3|m3(\s|$)|meta\s*m3|meta_3)/i.test(c) && !c.includes('%')) {
+    } else if (
+      /(meta\s*3|m3(\s|$)|meta\s*m3|meta_3)/i.test(c) &&
+      !c.includes('%') &&
+      !c.includes('realiz') &&
+      !c.includes('fat.*real')
+    ) {
       if (!mapeamento.meta_3) mapeamento.meta_3 = col
     } else if (/(meta\s*mec|mec(\s|$))/i.test(c) && !c.includes('%')) {
       if (!mapeamento.meta_mec) mapeamento.meta_mec = col
     } else if (/(meta\s*cacau|cacau(\s|$))/i.test(c) && !c.includes('%')) {
       if (!mapeamento.meta_cacau) mapeamento.meta_cacau = col
     }
-    // 3. Faturamento Realizado / Venda Realizada
+    // 3. Faturamento Realizado / Venda Realizada / Realizado
+    // ATENÇÃO: NUNCA classificar como realizado_faturamento se o cabeçalho tiver 'meta', 'm3', 'm1', 'm2', 'ticket', 'tm', 'desc', 'peça', 'pm'
     else if (
-      /(realizado.*fat|fat.*realizado|fat.*liq|faturamento.*real|faturamento|venda\s*realizada|realizado)/i.test(
-        c,
-      ) &&
+      (/(realizado.*fat|fat.*realizado|fat.*liq|faturamento.*real|venda\s*realizada)/i.test(c) ||
+        (/(realizado|faturamento|fat\b)/i.test(c) &&
+          !c.includes('meta') &&
+          !c.includes('m1') &&
+          !c.includes('m2') &&
+          !c.includes('m3'))) &&
       !c.includes('%') &&
       !c.includes('anterior') &&
-      !c.includes('meta') &&
+      !c.includes('ant') &&
       !c.includes('ticket') &&
       !c.includes('tm') &&
-      !c.includes('desc')
+      !c.includes('desc') &&
+      !c.includes('pec') &&
+      !c.includes('peç') &&
+      !c.includes('vol') &&
+      !c.includes('pm') &&
+      !c.includes('pa')
     ) {
       if (!mapeamento.realizado_faturamento) mapeamento.realizado_faturamento = col
     }
@@ -486,19 +537,29 @@ export function autoMapearColunas(
     ) {
       if (!mapeamento.realizado_tickets) mapeamento.realizado_tickets = col
     }
-    // 5. Ticket Médio (TM)
-    else if (/(tm|ticket\s*m[eé]dio|ticket\s*medio)/i.test(c) && !c.includes('%')) {
+    // 5. Descontos (% e Valor R$) - Testar antes de TM para evitar falsos positivos
+    // Suporta: % Desconto, Desconto %, % Desc, Perc Desc, Desconto R$, Desc R$, etc.
+    // Também se a coluna for em fração decimal na planilha (0.012 -> 1.2%)
+    else if (
+      /(desconto.*%|%\s*desconto|perc.*desc|desc.*%|%\s*desc)/i.test(c) ||
+      (c.includes('%') && (c.includes('desc') || c.includes('desconto')))
+    ) {
+      if (!mapeamento.realizado_desconto_percentual) mapeamento.realizado_desconto_percentual = col
+    } else if (/(desconto|desc)/i.test(c) && !c.includes('%')) {
+      if (!mapeamento.realizado_desconto_valor) mapeamento.realizado_desconto_valor = col
+    }
+    // 6. Ticket Médio (TM)
+    // Na Under Down e outras abas, TM Realizado pode vir como: TM, TM Real, Ticket Medio, Ticket Médio, TM (R$)
+    else if (
+      /(ticket\s*m[eé]dio|ticket\s*medio|\btm\b)/i.test(c) &&
+      !c.includes('%') &&
+      !c.includes('desc')
+    ) {
       if (c.includes('meta')) {
         if (!mapeamento.meta_tm) mapeamento.meta_tm = col
       } else {
         if (!mapeamento.realizado_tm) mapeamento.realizado_tm = col
       }
-    }
-    // 6. Descontos (Under Down)
-    else if (/(desconto.*%|%\s*desconto|perc.*desc)/i.test(c)) {
-      if (!mapeamento.realizado_desconto_percentual) mapeamento.realizado_desconto_percentual = col
-    } else if (/(desconto|desc)/i.test(c) && !c.includes('%')) {
-      if (!mapeamento.realizado_desconto_valor) mapeamento.realizado_desconto_valor = col
     }
     // 7. Volume de Peças (Havaianas)
     else if (/(volume|peças|pecas|qtd\s*pe[cç]as)/i.test(c) && !c.includes('%')) {
@@ -509,7 +570,7 @@ export function autoMapearColunas(
       }
     }
     // 8. Preço Médio (PM) (Havaianas)
-    else if (/(pm|pre[cç]o\s*m[eé]dio|preco\s*medio)/i.test(c) && !c.includes('%')) {
+    else if (/(pm\b|pre[cç]o\s*m[eé]dio|preco\s*medio)/i.test(c) && !c.includes('%')) {
       if (c.includes('meta')) {
         if (!mapeamento.meta_pm) mapeamento.meta_pm = col
       } else {
@@ -517,7 +578,7 @@ export function autoMapearColunas(
       }
     }
     // 9. P/A - Peças por Atendimento (Havaianas)
-    else if (/(p\/a|pe[cç]as\s*por\s*atendimento|pa)/i.test(c) && !c.includes('%')) {
+    else if (/(p\/a|\bpa\b|pe[cç]as\s*por\s*atendimento)/i.test(c) && !c.includes('%')) {
       if (c.includes('meta')) {
         if (!mapeamento.meta_pa) mapeamento.meta_pa = col
       } else {
@@ -559,9 +620,33 @@ export function processarLinhasMapeadas(
       if (!isNaN(a) && a >= 2000 && a <= 2100) ano = a
     }
 
+    // Verificar se qualquer coluna da linha contém menção a Total, Soma, Média, Acumulado
+    const valoresLinhaStr = Object.values(raw).map((v) =>
+      String(v || '')
+        .trim()
+        .toLowerCase(),
+    )
+    const ehLinhaTotal = valoresLinhaStr.some(
+      (v) =>
+        v === 'total' ||
+        v === 'total geral' ||
+        v === 'soma' ||
+        v === 'média' ||
+        v === 'media' ||
+        v.startsWith('total ') ||
+        v.startsWith('soma ') ||
+        v.startsWith('acumulad') ||
+        v.includes('subtotal') ||
+        v === 'geral',
+    )
+
+    if (ehLinhaTotal) {
+      continue
+    }
+
     if (campoComp !== null && campoComp !== undefined && campoComp !== '') {
       const sComp = String(campoComp).trim().toLowerCase()
-      // Se a linha for linha de total, ignorar silenciosamente sem gerar linha inválida de erro
+      // Se a competência for linha de total, ignorar silenciosamente sem gerar linha inválida de erro
       if (
         sComp.includes('total') ||
         sComp.includes('soma') ||
@@ -588,46 +673,55 @@ export function processarLinhasMapeadas(
       return col ? parseNumeroBR(raw[col]) : 0
     }
 
-    const meta_1 = getVal('meta_1')
-    const meta_2 = getVal('meta_2')
-    const meta_3 = getVal('meta_3')
-    const meta_mec = getVal('meta_mec')
-    const meta_cacau = getVal('meta_cacau')
-    const meta_tickets = getVal('meta_tickets')
-    const meta_tm = getVal('meta_tm')
-    const meta_volume = getVal('meta_volume')
-    const meta_pm = getVal('meta_pm')
-    const meta_pa = getVal('meta_pa')
+    const meta_1 = arredondarPrecisao(getVal('meta_1'), 2)
+    const meta_2 = arredondarPrecisao(getVal('meta_2'), 2)
+    const meta_3 = arredondarPrecisao(getVal('meta_3'), 2)
+    const meta_mec = arredondarPrecisao(getVal('meta_mec'), 2)
+    const meta_cacau = arredondarPrecisao(getVal('meta_cacau'), 2)
+    const meta_tickets = arredondarPrecisao(getVal('meta_tickets'), 0)
+    const meta_tm = arredondarPrecisao(getVal('meta_tm'), 2)
+    const meta_volume = arredondarPrecisao(getVal('meta_volume'), 0)
+    const meta_pm = arredondarPrecisao(getVal('meta_pm'), 2)
+    const meta_pa = arredondarPrecisao(getVal('meta_pa'), 2)
 
-    const realizado_faturamento = getVal('realizado_faturamento')
-    const realizado_tickets = getVal('realizado_tickets')
-    let realizado_tm = getVal('realizado_tm')
+    const realizado_faturamento = arredondarPrecisao(getVal('realizado_faturamento'), 2)
+    const realizado_tickets = arredondarPrecisao(getVal('realizado_tickets'), 0)
+    let realizado_tm = arredondarPrecisao(getVal('realizado_tm'), 2)
+
+    // Se TM veio zerado na coluna mas temos faturamento e tickets
     if (!realizado_tm && realizado_faturamento > 0 && realizado_tickets > 0) {
-      realizado_tm = Math.round((realizado_faturamento / realizado_tickets) * 100) / 100
+      realizado_tm = arredondarPrecisao(realizado_faturamento / realizado_tickets, 2)
     }
 
-    const realizado_desconto_valor = getVal('realizado_desconto_valor')
-    let realizado_desconto_percentual = getVal('realizado_desconto_percentual')
+    const realizado_desconto_valor = arredondarPrecisao(getVal('realizado_desconto_valor'), 2)
+    let rawDescPerc = getVal('realizado_desconto_percentual')
+
+    // Se o desconto percentual veio como fração (ex.: 0.024 para 2.4% ou 0.05 para 5%), converter para porcentagem cheia
+    if (rawDescPerc > 0 && rawDescPerc < 1) {
+      rawDescPerc = rawDescPerc * 100
+    }
+    let realizado_desconto_percentual = arredondarPrecisao(rawDescPerc, 2)
+
     if (
       !realizado_desconto_percentual &&
       realizado_desconto_valor > 0 &&
       realizado_faturamento > 0
     ) {
-      realizado_desconto_percentual =
-        Math.round(
-          (realizado_desconto_valor / (realizado_faturamento + realizado_desconto_valor)) * 10000,
-        ) / 100
+      realizado_desconto_percentual = arredondarPrecisao(
+        (realizado_desconto_valor / (realizado_faturamento + realizado_desconto_valor)) * 100,
+        2,
+      )
     }
 
-    const realizado_volume = getVal('realizado_volume')
-    let realizado_pm = getVal('realizado_pm')
+    const realizado_volume = arredondarPrecisao(getVal('realizado_volume'), 0)
+    let realizado_pm = arredondarPrecisao(getVal('realizado_pm'), 2)
     if (!realizado_pm && realizado_faturamento > 0 && realizado_volume > 0) {
-      realizado_pm = Math.round((realizado_faturamento / realizado_volume) * 100) / 100
+      realizado_pm = arredondarPrecisao(realizado_faturamento / realizado_volume, 2)
     }
 
-    let realizado_pa = getVal('realizado_pa')
+    let realizado_pa = arredondarPrecisao(getVal('realizado_pa'), 2)
     if (!realizado_pa && realizado_volume > 0 && realizado_tickets > 0) {
-      realizado_pa = Math.round((realizado_volume / realizado_tickets) * 100) / 100
+      realizado_pa = arredondarPrecisao(realizado_volume / realizado_tickets, 2)
     }
 
     const temAlgumDado =
@@ -745,6 +839,23 @@ export function processarTodasAbasLojas(
       const totalFat = validas.reduce((acc, l) => acc + (l.realizado_faturamento || 0), 0)
       const totalM1 = validas.reduce((acc, l) => acc + (l.meta_1 || 0), 0)
 
+      // Detecção de Outliers e Anomalias (ex.: linha de total/trimestre lida como mês normal)
+      const outliers: { competencia: string; motivo: string; valor: number }[] = []
+      const mediaM1 = validas.length > 0 ? totalM1 / validas.length : 0
+
+      for (const lin of validas) {
+        // Se a meta_1 for > 3.2x a média dos meses da loja e houver pelo menos 4 meses no ano
+        if (validas.length >= 4 && mediaM1 > 0 && (lin.meta_1 || 0) > mediaM1 * 3.2) {
+          const motivo = `Valor muito acima da média (R$ ${Math.round(lin.meta_1 || 0).toLocaleString('pt-BR')} vs média R$ ${Math.round(mediaM1).toLocaleString('pt-BR')}) - provável linha de total/soma anual`
+          lin.avisos.push(`Alerta de anomalia/outlier: ${motivo}`)
+          outliers.push({
+            competencia: lin.competencia,
+            motivo,
+            valor: lin.meta_1 || 0,
+          })
+        }
+      }
+
       consolidadoLojas.push({
         loja,
         abaNome: aba.nome,
@@ -756,6 +867,7 @@ export function processarTodasAbasLojas(
         totalFaturamentoRealizado: totalFat,
         totalMeta1: totalM1,
         modeloOperacao: codModelo,
+        outliersDetectados: outliers,
       })
 
       todasLinhasMapeadas.push(...linhas)

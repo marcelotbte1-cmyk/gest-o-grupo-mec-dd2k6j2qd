@@ -200,8 +200,46 @@ export async function salvarMetaMensal(
   usuarioId?: string,
 ): Promise<MetaMensal> {
   const competencia = `${dados.ano}-${String(dados.mes).padStart(2, '0')}`
+
+  // Arredondar valores numéricos na gravação individual
+  const dadosNormalizados = { ...dados }
+  const camposArredondar = [
+    'meta_1',
+    'meta_2',
+    'meta_3',
+    'meta_mec',
+    'meta_cacau',
+    'meta_tm',
+    'meta_pm',
+    'meta_pa',
+    'realizado_faturamento',
+    'realizado_tm',
+    'realizado_desconto_valor',
+    'realizado_desconto_percentual',
+    'realizado_pm',
+    'realizado_pa',
+  ] as const
+
+  for (const campo of camposArredondar) {
+    if (dadosNormalizados[campo] !== undefined) {
+      ;(dadosNormalizados as any)[campo] = arredondarParaGravacao(dadosNormalizados[campo], 2)
+    }
+  }
+
+  const camposInteiros = [
+    'meta_tickets',
+    'meta_volume',
+    'realizado_tickets',
+    'realizado_volume',
+  ] as const
+  for (const campo of camposInteiros) {
+    if (dadosNormalizados[campo] !== undefined) {
+      ;(dadosNormalizados as any)[campo] = arredondarParaGravacao(dadosNormalizados[campo], 0)
+    }
+  }
+
   const payload = {
-    ...dados,
+    ...dadosNormalizados,
     competencia,
   }
 
@@ -274,9 +312,73 @@ export interface ResultadoImportacaoLote {
   errosGerais: string[]
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * Função utilitária para executar operações com retry inteligente e backoff exponencial
+ * para absorver erros 429 (Rate Limit / Too Many Requests) de forma transparente
+ */
+async function executarComRetry<T>(
+  fn: () => Promise<T>,
+  tentativasMax = 4,
+  delayInicial = 300,
+): Promise<T> {
+  let tentativa = 0
+  let delay = delayInicial
+
+  while (tentativa < tentativasMax) {
+    try {
+      return await fn()
+    } catch (err: any) {
+      tentativa++
+      const status = err?.status || err?.response?.status || err?.statusCode
+      const isRateLimit =
+        status === 429 ||
+        String(err?.message || '').includes('429') ||
+        String(err?.message || '')
+          .toLowerCase()
+          .includes('too many requests')
+
+      if (isRateLimit && tentativa < tentativasMax) {
+        // Backoff exponencial com jitter aleatório
+        const jitter = Math.floor(Math.random() * 200)
+        const tempoEspera = delay + jitter
+        console.warn(
+          `[Metas Import] 429 Rate Limit detectado. Tentativa ${tentativa}/${tentativasMax}. Aguardando ${tempoEspera}ms...`,
+        )
+        await sleep(tempoEspera)
+        delay *= 2
+      } else {
+        throw err
+      }
+    }
+  }
+
+  throw new Error('Número máximo de tentativas excedido')
+}
+
+/**
+ * Arredonda números para eliminar imprecisões decimais de ponto flutuante antes da gravação
+ * Ex.: 184999.99997 -> 185000, 26.250421145374453 -> 26.25
+ */
+export function arredondarParaGravacao(val: any, casas: number = 2): number {
+  if (val === undefined || val === null || val === '') return 0
+  const n = Number(val)
+  if (isNaN(n)) return 0
+
+  // Se muito próximo de um inteiro (< 0.0005)
+  const arredInt = Math.round(n)
+  if (Math.abs(n - arredInt) < 0.0005) {
+    return arredInt
+  }
+
+  const fator = Math.pow(10, casas)
+  return Math.round((n + Number.EPSILON) * fator) / fator
+}
+
 /**
  * Salvar registros de metas em lote de forma idempotente e consolidada
- * Busca os registros existentes de cada loja em lote para alta performance e segurança
+ * Utiliza espaçamento (throttle), lotes graduais e retry com backoff contra erros 429
  */
 export async function salvarMetasEmLote(
   itensPorLoja: {
@@ -294,10 +396,18 @@ export async function salvarMetasEmLote(
   }[],
   origemArquivo: string,
   usuarioId?: string,
+  onProgresso?: (progresso: { lojaAtual: string; concluidos: number; total: number }) => void,
 ): Promise<ResultadoImportacaoLote> {
   const relatorio: RelatorioImportacaoLoja[] = []
   let totalGeral = 0
   const errosGerais: string[] = []
+
+  // Calcular total de linhas válidas para acompanhamento
+  const totalLinhasGeral = itensPorLoja.reduce(
+    (acc, g) => acc + g.linhas.filter((l) => l.statusValido).length,
+    0,
+  )
+  let processadasCount = 0
 
   for (const grupo of itensPorLoja) {
     const { loja, abaNome, linhas } = grupo
@@ -312,9 +422,11 @@ export async function salvarMetasEmLote(
     }
 
     try {
-      // 1. Carregar todos os registros já existentes desta loja de uma só vez
-      const registrosExistentes = await pb.collection('metas_mensais').getFullList<MetaMensal>({
-        filter: `loja_id = '${loja.id}'`,
+      // 1. Carregar registros existentes com retry e throttle
+      const registrosExistentes = await executarComRetry(async () => {
+        return await pb.collection('metas_mensais').getFullList<MetaMensal>({
+          filter: `loja_id = '${loja.id}'`,
+        })
       })
 
       const mapExistentes = new Map<string, MetaMensal>()
@@ -322,7 +434,10 @@ export async function salvarMetasEmLote(
         mapExistentes.set(reg.competencia, reg)
       }
 
-      // 2. Processar cada linha de forma idempotente
+      // Pequena pausa entre requisições de leitura de lojas para evitar burst inicial
+      await sleep(100)
+
+      // 2. Processar cada linha de forma idempotente com espaçamento (throttle)
       for (const linha of linhas) {
         if (!linha.statusValido) {
           itemRelatorio.mesesIgnorados.push({
@@ -344,56 +459,88 @@ export async function salvarMetasEmLote(
           origem_dados: `importacao_${origemArquivo}`,
         }
 
-        // Metas
-        if (linha.meta_1 !== undefined) payload.meta_1 = linha.meta_1
-        if (linha.meta_2 !== undefined) payload.meta_2 = linha.meta_2
-        if (linha.meta_3 !== undefined) payload.meta_3 = linha.meta_3
-        if (linha.meta_mec !== undefined) payload.meta_mec = linha.meta_mec
-        if (linha.meta_cacau !== undefined) payload.meta_cacau = linha.meta_cacau
-        if (linha.meta_tickets !== undefined) payload.meta_tickets = linha.meta_tickets
-        if (linha.meta_tm !== undefined) payload.meta_tm = linha.meta_tm
-        if (linha.meta_volume !== undefined) payload.meta_volume = linha.meta_volume
-        if (linha.meta_pm !== undefined) payload.meta_pm = linha.meta_pm
-        if (linha.meta_pa !== undefined) payload.meta_pa = linha.meta_pa
+        // Metas com arredondamento preciso
+        if (linha.meta_1 !== undefined) payload.meta_1 = arredondarParaGravacao(linha.meta_1, 2)
+        if (linha.meta_2 !== undefined) payload.meta_2 = arredondarParaGravacao(linha.meta_2, 2)
+        if (linha.meta_3 !== undefined) payload.meta_3 = arredondarParaGravacao(linha.meta_3, 2)
+        if (linha.meta_mec !== undefined)
+          payload.meta_mec = arredondarParaGravacao(linha.meta_mec, 2)
+        if (linha.meta_cacau !== undefined)
+          payload.meta_cacau = arredondarParaGravacao(linha.meta_cacau, 2)
+        if (linha.meta_tickets !== undefined)
+          payload.meta_tickets = arredondarParaGravacao(linha.meta_tickets, 0)
+        if (linha.meta_tm !== undefined) payload.meta_tm = arredondarParaGravacao(linha.meta_tm, 2)
+        if (linha.meta_volume !== undefined)
+          payload.meta_volume = arredondarParaGravacao(linha.meta_volume, 0)
+        if (linha.meta_pm !== undefined) payload.meta_pm = arredondarParaGravacao(linha.meta_pm, 2)
+        if (linha.meta_pa !== undefined) payload.meta_pa = arredondarParaGravacao(linha.meta_pa, 2)
 
-        // Realizados
+        // Realizados com arredondamento preciso
         if (linha.realizado_faturamento !== undefined)
-          payload.realizado_faturamento = linha.realizado_faturamento
+          payload.realizado_faturamento = arredondarParaGravacao(linha.realizado_faturamento, 2)
         if (linha.realizado_tickets !== undefined)
-          payload.realizado_tickets = linha.realizado_tickets
-        if (linha.realizado_tm !== undefined) payload.realizado_tm = linha.realizado_tm
+          payload.realizado_tickets = arredondarParaGravacao(linha.realizado_tickets, 0)
+        if (linha.realizado_tm !== undefined)
+          payload.realizado_tm = arredondarParaGravacao(linha.realizado_tm, 2)
         if (linha.realizado_desconto_valor !== undefined)
-          payload.realizado_desconto_valor = linha.realizado_desconto_valor
+          payload.realizado_desconto_valor = arredondarParaGravacao(
+            linha.realizado_desconto_valor,
+            2,
+          )
         if (linha.realizado_desconto_percentual !== undefined)
-          payload.realizado_desconto_percentual = linha.realizado_desconto_percentual
-        if (linha.realizado_volume !== undefined) payload.realizado_volume = linha.realizado_volume
-        if (linha.realizado_pm !== undefined) payload.realizado_pm = linha.realizado_pm
-        if (linha.realizado_pa !== undefined) payload.realizado_pa = linha.realizado_pa
+          payload.realizado_desconto_percentual = arredondarParaGravacao(
+            linha.realizado_desconto_percentual,
+            2,
+          )
+        if (linha.realizado_volume !== undefined)
+          payload.realizado_volume = arredondarParaGravacao(linha.realizado_volume, 0)
+        if (linha.realizado_pm !== undefined)
+          payload.realizado_pm = arredondarParaGravacao(linha.realizado_pm, 2)
+        if (linha.realizado_pa !== undefined)
+          payload.realizado_pa = arredondarParaGravacao(linha.realizado_pa, 2)
 
         const existente = mapExistentes.get(comp)
 
-        if (existente?.id) {
-          await pb.collection('metas_mensais').update(existente.id, payload)
-        } else {
-          const novo = await pb.collection('metas_mensais').create<MetaMensal>(payload)
-          mapExistentes.set(comp, novo)
-        }
+        // Gravação idempotente com retry contra 429
+        await executarComRetry(async () => {
+          if (existente?.id) {
+            await pb.collection('metas_mensais').update(existente.id, payload)
+          } else {
+            const novo = await pb.collection('metas_mensais').create<MetaMensal>(payload)
+            mapExistentes.set(comp, novo)
+          }
+        })
 
         itemRelatorio.mesesInseridosOuAtualizados++
         totalGeral++
+        processadasCount++
+
+        if (onProgresso) {
+          onProgresso({
+            lojaAtual: `${loja.codigo} (${abaNome})`,
+            concluidos: processadasCount,
+            total: totalLinhasGeral,
+          })
+        }
+
+        // Throttle constante: espaçamento de 100ms entre escritas consecutivas
+        // Evita ultrapassar o rate limiter de 10 req/s da API PocketBase
+        await sleep(100)
       }
 
       // Registrar auditoria consolidada para a loja
       if (usuarioId && itemRelatorio.mesesInseridosOuAtualizados > 0) {
         try {
-          await pb.collection('auditoria').create({
-            usuario_id: usuarioId,
-            entidade: 'metas_mensais',
-            registro_id: loja.id,
-            campo: 'importacao_lote',
-            valor_anterior: '',
-            valor_novo: `${itemRelatorio.mesesInseridosOuAtualizados} meses importados via planilha ${origemArquivo} (Aba: ${abaNome})`,
-            justificativa: `Importação em lote de metas para loja ${loja.codigo}`,
+          await executarComRetry(async () => {
+            return await pb.collection('auditoria').create({
+              usuario_id: usuarioId,
+              entidade: 'metas_mensais',
+              registro_id: loja.id,
+              campo: 'importacao_lote',
+              valor_anterior: '',
+              valor_novo: `${itemRelatorio.mesesInseridosOuAtualizados} meses importados via planilha ${origemArquivo} (Aba: ${abaNome})`,
+              justificativa: `Importação em lote de metas para loja ${loja.codigo}`,
+            })
           })
         } catch (e) {
           console.warn('Erro ao gravar auditoria:', e)

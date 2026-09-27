@@ -144,7 +144,7 @@ describe('metasImportParser', () => {
     const l1Data = [
       ['RELATORIO METAS CACAU SHOW - LOJA 1'],
       ['Mês', 'Meta 1', 'Meta 2', 'Fat Realizado', '% vs Ano Ant', 'Tickets', 'TM'],
-      ['Janeiro/2024', 100000, 110000, 105000, '5%', 1500, 70],
+      ['Janeiro/2024', 100000.00002, 110000, 105000, '5%', 1500, 70],
       ['Fevereiro/2024', 120000, 130000, 115000, '-4%', 1600, 71.88],
       ['Total', 220000, 240000, 220000, '0%', 3100, 70.96],
     ]
@@ -177,9 +177,126 @@ describe('metasImportParser', () => {
     expect(loja1Consol).toBeDefined()
     expect(loja1Consol?.linhasValidasCount).toBe(2) // Janeiro e Fevereiro (Total ignorado)
     expect(loja1Consol?.totalFaturamentoRealizado).toBe(220000)
+    // Verifica arredondamento de float 100000.00002 -> 100000
+    expect(loja1Consol?.linhas[0].meta_1).toBe(100000)
 
     const loja3Consol = resultado.consolidadoLojas.find((c) => c.loja.codigo === 'Loja 03')
     expect(loja3Consol).toBeDefined()
     expect(loja3Consol?.linhasValidasCount).toBe(2)
+  })
+
+  it('Havaianas: mapeamento distingue rigidamente Meta 3 de Realizado Faturamento', () => {
+    const colunasHavaianas = [
+      'Mês',
+      'Meta 1',
+      'Meta 2',
+      'Meta 3',
+      'Fat Realizado',
+      'Tickets',
+      'TM',
+      'Volume',
+      'PM',
+      'P/A',
+    ]
+    const map = autoMapearColunas(colunasHavaianas, 'havaianas')
+    expect(map.meta_1).toBe('Meta 1')
+    expect(map.meta_2).toBe('Meta 2')
+    expect(map.meta_3).toBe('Meta 3')
+    expect(map.realizado_faturamento).toBe('Fat Realizado')
+    expect(map.meta_3).not.toBe(map.realizado_faturamento)
+
+    const linhas = processarLinhasMapeadas(
+      [
+        {
+          Mês: '01/2026',
+          'Meta 1': '100.000',
+          'Meta 2': '110.000',
+          'Meta 3': '120.000',
+          'Fat Realizado': '115.000',
+          Tickets: 1200,
+          TM: 95.83,
+          Volume: 1500,
+          PM: 76.67,
+          'P/A': 1.25,
+        },
+      ],
+      map,
+      2026,
+    )
+
+    expect(linhas[0].meta_3).toBe(120000)
+    expect(linhas[0].realizado_faturamento).toBe(115000)
+  })
+
+  it('Under Down: mapeamento correto de TM, % Desconto e Desconto R$', () => {
+    const colunasUnderDown = [
+      'Mês',
+      'Meta 1',
+      'Meta 2',
+      'Meta 3',
+      'Faturamento Realizado',
+      'Tickets',
+      'TM',
+      'Desconto R$',
+      '% Desconto',
+    ]
+    const map = autoMapearColunas(colunasUnderDown, 'under_down')
+    expect(map.realizado_tm).toBe('TM')
+    expect(map.realizado_desconto_valor).toBe('Desconto R$')
+    expect(map.realizado_desconto_percentual).toBe('% Desconto')
+
+    const linhas = processarLinhasMapeadas(
+      [
+        {
+          Mês: '01/2026',
+          'Meta 1': '200000',
+          'Meta 2': '210000',
+          'Meta 3': '220000',
+          'Faturamento Realizado': '210000',
+          Tickets: '300',
+          TM: '700',
+          'Desconto R$': '15000',
+          '% Desconto': '6.67%',
+        },
+        {
+          Mês: '02/2026',
+          'Meta 1': '200000',
+          'Meta 2': '210000',
+          'Meta 3': '220000',
+          'Faturamento Realizado': '210000',
+          Tickets: '300',
+          TM: '700',
+          'Desconto R$': '10000',
+          '% Desconto': 0.045, // Como fração do Excel
+        },
+      ],
+      map,
+      2026,
+    )
+
+    expect(linhas[0].realizado_tm).toBe(700)
+    expect(linhas[0].realizado_desconto_percentual).toBe(6.67)
+    expect(linhas[0].realizado_desconto_valor).toBe(15000)
+
+    expect(linhas[1].realizado_desconto_percentual).toBe(4.5)
+  })
+
+  it('Ignora linhas com Total/Soma deslocadas ou em colunas adjacentes', () => {
+    const colunas = ['Mês', 'Meta 1', 'Meta 2', 'Realizado']
+    const map = autoMapearColunas(colunas, 'cacau_pingo')
+
+    const linhas = processarLinhasMapeadas(
+      [
+        { Mês: 'Abril/2026', 'Meta 1': '150000', 'Meta 2': '160000', Realizado: '155000' },
+        { Mês: 'Total Geral', 'Meta 1': '680000', 'Meta 2': '720000', Realizado: '650000' },
+        { Mês: '', 'Meta 1': 'Total 2026', 'Meta 2': '720000', Realizado: '650000' },
+      ],
+      map,
+      2026,
+    )
+
+    expect(linhas.length).toBe(1)
+    expect(linhas[0].mes).toBe(4)
+    expect(linhas[0].meta_1).toBe(150000)
   })
 })

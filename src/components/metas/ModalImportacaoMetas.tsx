@@ -71,6 +71,11 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
   )
   const [loading, setLoading] = useState(false)
   const [salvando, setSalvando] = useState(false)
+  const [progressoGravacao, setProgressoGravacao] = useState<{
+    lojaAtual: string
+    concluidos: number
+    total: number
+  } | null>(null)
 
   const [nomeArquivo, setNomeArquivo] = useState('')
   const [abas, setAbas] = useState<AbaPlanilhaMeta[]>([])
@@ -293,7 +298,16 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
         linhas: item.linhas,
       }))
 
-      const resultado = await salvarMetasEmLote(payloadLote, nomeArquivo, user?.id)
+      setProgressoGravacao({
+        lojaAtual: 'Iniciando gravação...',
+        concluidos: 0,
+        total: totalLinhasValidas,
+      })
+
+      const resultado = await salvarMetasEmLote(payloadLote, nomeArquivo, user?.id, (p) =>
+        setProgressoGravacao(p),
+      )
+
       setResultadoFinal(resultado)
       setEtapa('relatorio')
 
@@ -522,6 +536,16 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
                             <span className="text-amber-600">
                               {item.linhasComErroCount} inconsistência(s)
                             </span>
+                          ) : item.outliersDetectados && item.outliersDetectados.length > 0 ? (
+                            <span
+                              className="text-amber-700 font-medium flex items-center gap-0.5"
+                              title={item.outliersDetectados
+                                .map((o) => `${o.competencia}: ${o.motivo}`)
+                                .join('; ')}
+                            >
+                              <AlertTriangle className="w-3 h-3 text-amber-600" />{' '}
+                              {item.outliersDetectados.length} alerta(s)
+                            </span>
                           ) : (
                             <span className="text-emerald-700 flex items-center gap-0.5">
                               <Check className="w-3 h-3" /> 100% OK
@@ -582,7 +606,29 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
                     </Button>
                   </div>
 
+                  {/* Notificação de Outliers / Anomalias detectadas na loja */}
+                  {lojaAtivaConsolidada.outliersDetectados &&
+                    lojaAtivaConsolidada.outliersDetectados.length > 0 && (
+                      <div className="p-2.5 bg-amber-50 border-b border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <div>
+                          <span className="font-semibold text-amber-800">
+                            Atenção para valores discrepantes / possíveis linhas de total ou
+                            trimestre:
+                          </span>
+                          <ul className="list-disc pl-4 mt-1 space-y-0.5">
+                            {lojaAtivaConsolidada.outliersDetectados.map((out, idx) => (
+                              <li key={idx}>
+                                <strong>{out.competencia}:</strong> {out.motivo}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
+                    )}
+
                   <div className="overflow-x-auto max-h-[300px]">
+                    {' '}
                     <table className="w-full text-xs text-left">
                       <thead className="bg-slate-50 text-slate-700 font-semibold sticky top-0 z-10 border-b border-slate-200">
                         <tr>
@@ -828,26 +874,34 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
             )}
 
             {etapa === 'consolidado' && (
-              <Button
-                size="sm"
-                onClick={handleConfirmarImportacaoLote}
-                disabled={salvando || consolidadoLojas.length === 0}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs"
-              >
-                {salvando ? (
-                  <>
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin mr-2" />
-                    Gravando Lote no Banco...
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-3.5 h-3.5 mr-1" />
-                    {modoImportacao === 'todas_lojas'
-                      ? `Importar Tudo de Uma Vez (${totaisGerais.totalLinhasValidas} meses / ${consolidadoLojas.length} lojas)`
-                      : `Importar Loja Atual (${consolidadoLojas.find((c) => c.loja.id === lojaAtual.id)?.linhasValidasCount || 0} meses)`}
-                  </>
+              <div className="flex items-center gap-3">
+                {salvando && progressoGravacao && (
+                  <span className="text-xs text-slate-600 font-medium">
+                    {progressoGravacao.lojaAtual} ({progressoGravacao.concluidos}/
+                    {progressoGravacao.total})
+                  </span>
                 )}
-              </Button>
+                <Button
+                  size="sm"
+                  onClick={handleConfirmarImportacaoLote}
+                  disabled={salvando || consolidadoLojas.length === 0}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs"
+                >
+                  {salvando ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin mr-2" />
+                      Gravando Lote no Banco...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3.5 h-3.5 mr-1" />
+                      {modoImportacao === 'todas_lojas'
+                        ? `Importar Tudo de Uma Vez (${totaisGerais.totalLinhasValidas} meses / ${consolidadoLojas.length} lojas)`
+                        : `Importar Loja Atual (${consolidadoLojas.find((c) => c.loja.id === lojaAtual.id)?.linhasValidasCount || 0} meses)`}
+                    </>
+                  )}
+                </Button>
+              </div>
             )}
 
             {etapa === 'relatorio' && (
