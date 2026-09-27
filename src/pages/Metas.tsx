@@ -964,8 +964,9 @@ export const Metas: React.FC = () => {
         <ModalImportacaoMetas
           open={modalImportacaoOpen}
           onOpenChange={setModalImportacaoOpen}
-          loja={lojaAtiva}
-          modelo={modeloAtivo}
+          lojaAtual={lojaAtiva}
+          lojasDisponiveis={lojas}
+          modelos={modelos}
           anoPadrao={anoSelecionado}
           onSucesso={carregarDadosLoja}
         />

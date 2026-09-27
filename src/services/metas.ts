@@ -257,6 +257,165 @@ export async function salvarMetaMensal(
   return res
 }
 
+export interface RelatorioImportacaoLoja {
+  lojaId: string
+  lojaCodigo: string
+  lojaNome: string
+  abaNome: string
+  totalMesesProcessados: number
+  mesesInseridosOuAtualizados: number
+  mesesIgnorados: { competencia: string; motivo: string }[]
+}
+
+export interface ResultadoImportacaoLote {
+  sucesso: boolean
+  totalGeralMeses: number
+  lojasProcessadas: RelatorioImportacaoLoja[]
+  errosGerais: string[]
+}
+
+/**
+ * Salvar registros de metas em lote de forma idempotente e consolidada
+ * Busca os registros existentes de cada loja em lote para alta performance e segurança
+ */
+export async function salvarMetasEmLote(
+  itensPorLoja: {
+    loja: { id: string; codigo: string; nome: string }
+    abaNome: string
+    linhas: Array<
+      Partial<MetaMensal> & {
+        ano: number
+        mes: number
+        competencia: string
+        statusValido: boolean
+        erros?: string[]
+      }
+    >
+  }[],
+  origemArquivo: string,
+  usuarioId?: string,
+): Promise<ResultadoImportacaoLote> {
+  const relatorio: RelatorioImportacaoLoja[] = []
+  let totalGeral = 0
+  const errosGerais: string[] = []
+
+  for (const grupo of itensPorLoja) {
+    const { loja, abaNome, linhas } = grupo
+    const itemRelatorio: RelatorioImportacaoLoja = {
+      lojaId: loja.id,
+      lojaCodigo: loja.codigo,
+      lojaNome: loja.nome,
+      abaNome,
+      totalMesesProcessados: linhas.length,
+      mesesInseridosOuAtualizados: 0,
+      mesesIgnorados: [],
+    }
+
+    try {
+      // 1. Carregar todos os registros já existentes desta loja de uma só vez
+      const registrosExistentes = await pb.collection('metas_mensais').getFullList<MetaMensal>({
+        filter: `loja_id = '${loja.id}'`,
+      })
+
+      const mapExistentes = new Map<string, MetaMensal>()
+      for (const reg of registrosExistentes) {
+        mapExistentes.set(reg.competencia, reg)
+      }
+
+      // 2. Processar cada linha de forma idempotente
+      for (const linha of linhas) {
+        if (!linha.statusValido) {
+          itemRelatorio.mesesIgnorados.push({
+            competencia: linha.competencia || `Mês ${linha.mes}/${linha.ano}`,
+            motivo:
+              linha.erros && linha.erros.length > 0
+                ? linha.erros.join(', ')
+                : 'Linha com validação inválida',
+          })
+          continue
+        }
+
+        const comp = linha.competencia || `${linha.ano}-${String(linha.mes).padStart(2, '0')}`
+        const payload: Record<string, any> = {
+          loja_id: loja.id,
+          ano: linha.ano,
+          mes: linha.mes,
+          competencia: comp,
+          origem_dados: `importacao_${origemArquivo}`,
+        }
+
+        // Metas
+        if (linha.meta_1 !== undefined) payload.meta_1 = linha.meta_1
+        if (linha.meta_2 !== undefined) payload.meta_2 = linha.meta_2
+        if (linha.meta_3 !== undefined) payload.meta_3 = linha.meta_3
+        if (linha.meta_mec !== undefined) payload.meta_mec = linha.meta_mec
+        if (linha.meta_cacau !== undefined) payload.meta_cacau = linha.meta_cacau
+        if (linha.meta_tickets !== undefined) payload.meta_tickets = linha.meta_tickets
+        if (linha.meta_tm !== undefined) payload.meta_tm = linha.meta_tm
+        if (linha.meta_volume !== undefined) payload.meta_volume = linha.meta_volume
+        if (linha.meta_pm !== undefined) payload.meta_pm = linha.meta_pm
+        if (linha.meta_pa !== undefined) payload.meta_pa = linha.meta_pa
+
+        // Realizados
+        if (linha.realizado_faturamento !== undefined)
+          payload.realizado_faturamento = linha.realizado_faturamento
+        if (linha.realizado_tickets !== undefined)
+          payload.realizado_tickets = linha.realizado_tickets
+        if (linha.realizado_tm !== undefined) payload.realizado_tm = linha.realizado_tm
+        if (linha.realizado_desconto_valor !== undefined)
+          payload.realizado_desconto_valor = linha.realizado_desconto_valor
+        if (linha.realizado_desconto_percentual !== undefined)
+          payload.realizado_desconto_percentual = linha.realizado_desconto_percentual
+        if (linha.realizado_volume !== undefined) payload.realizado_volume = linha.realizado_volume
+        if (linha.realizado_pm !== undefined) payload.realizado_pm = linha.realizado_pm
+        if (linha.realizado_pa !== undefined) payload.realizado_pa = linha.realizado_pa
+
+        const existente = mapExistentes.get(comp)
+
+        if (existente?.id) {
+          await pb.collection('metas_mensais').update(existente.id, payload)
+        } else {
+          const novo = await pb.collection('metas_mensais').create<MetaMensal>(payload)
+          mapExistentes.set(comp, novo)
+        }
+
+        itemRelatorio.mesesInseridosOuAtualizados++
+        totalGeral++
+      }
+
+      // Registrar auditoria consolidada para a loja
+      if (usuarioId && itemRelatorio.mesesInseridosOuAtualizados > 0) {
+        try {
+          await pb.collection('auditoria').create({
+            usuario_id: usuarioId,
+            entidade: 'metas_mensais',
+            registro_id: loja.id,
+            campo: 'importacao_lote',
+            valor_anterior: '',
+            valor_novo: `${itemRelatorio.mesesInseridosOuAtualizados} meses importados via planilha ${origemArquivo} (Aba: ${abaNome})`,
+            justificativa: `Importação em lote de metas para loja ${loja.codigo}`,
+          })
+        } catch (e) {
+          console.warn('Erro ao gravar auditoria:', e)
+        }
+      }
+    } catch (err: any) {
+      errosGerais.push(
+        `Erro na loja ${loja.codigo} (${abaNome}): ${err.message || 'Erro desconhecido'}`,
+      )
+    }
+
+    relatorio.push(itemRelatorio)
+  }
+
+  return {
+    sucesso: errosGerais.length === 0,
+    totalGeralMeses: totalGeral,
+    lojasProcessadas: relatorio,
+    errosGerais,
+  }
+}
+
 /**
  * Listar distribuição diária de uma competência
  */

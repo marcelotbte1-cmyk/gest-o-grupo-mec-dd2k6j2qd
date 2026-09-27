@@ -1,8 +1,12 @@
 import * as XLSX from 'xlsx'
-import type { MetaMensal, CodigoModeloOperacao } from '@/types'
+import type { CodigoModeloOperacao, Loja, MetaMensal, MetaModeloOperacao } from '@/types'
 
 export interface LinhaMetaImportada {
   idTemp: string
+  lojaId?: string
+  lojaCodigo?: string
+  lojaNome?: string
+  abaOrigem: string
   ano: number
   mes: number
   competencia: string // 'YYYY-MM'
@@ -33,6 +37,7 @@ export interface LinhaMetaImportada {
   // Status de validação da linha
   statusValido: boolean
   erros: string[]
+  avisos: string[]
   valoresOriginais: Record<string, any>
 }
 
@@ -40,6 +45,21 @@ export interface AbaPlanilhaMeta {
   nome: string
   colunas: string[]
   linhasBrutas: Record<string, any>[]
+  lojaDetectada?: Loja
+  headerRowIndex: number
+}
+
+export interface ConsolidadoPorLoja {
+  loja: Loja
+  abaNome: string
+  linhas: LinhaMetaImportada[]
+  linhasValidasCount: number
+  linhasComErroCount: number
+  competencias: string[] // ex: ['2023-01', '2023-02'...]
+  anosDetectados: number[]
+  totalFaturamentoRealizado: number
+  totalMeta1: number
+  modeloOperacao: CodigoModeloOperacao | string
 }
 
 export interface ResultadoParsePlanilhaMetas {
@@ -48,6 +68,8 @@ export interface ResultadoParsePlanilhaMetas {
   colunasDetectadas: string[]
   linhasValidasCount: number
   linhasComErroCount: number
+  consolidadoLojas: ConsolidadoPorLoja[]
+  abasSemLoja: string[]
 }
 
 const MESES_NOMES = [
@@ -93,20 +115,30 @@ const MESES_ABREV: Record<string, number> = {
   dezembro: 12,
 }
 
+/**
+ * Converte valor numérico em moeda/número pt-BR para number
+ * Trata R$, %, pontos de milhar, vírgulas, parênteses negativos (123)
+ */
 export function parseNumeroBR(val: any): number {
   if (val === null || val === undefined || val === '') return 0
   if (typeof val === 'number') return isNaN(val) ? 0 : val
 
   const s = String(val).trim()
-  if (!s) return 0
+  if (!s || s === '-' || s === '—' || s === 'N/A' || s === 'n/a') return 0
 
-  // Se já for formato puro '1234.56'
-  if (/^-?\d+(\.\d+)?$/.test(s)) {
-    return parseFloat(s)
+  // Tratamento de formato negativo entre parênteses: (1.234,50) -> -1234.50
+  const isParenthesesNegative = /^\((.*)\)$/.test(s)
+  let clean = isParenthesesNegative ? s.replace(/^\((.*)\)$/, '$1').trim() : s
+
+  // Se já for formato puro '1234.56' ou '-1234.56'
+  if (/^-?\d+(\.\d+)?$/.test(clean)) {
+    const n = parseFloat(clean)
+    return isParenthesesNegative ? -Math.abs(n) : n
   }
 
-  // Se for moeda BR tipo 'R$ 1.250,50' ou '12,5%'
-  let limpo = s.replace(/[R$\s%]/g, '')
+  // Remove R$, espaços, símbolos de porcentagem
+  let limpo = clean.replace(/[R$\s%]/g, '')
+
   // Troca ponto separador de milhar por nada, e vírgula por ponto
   if (limpo.includes(',') && limpo.includes('.')) {
     limpo = limpo.replace(/\./g, '').replace(',', '.')
@@ -115,36 +147,78 @@ export function parseNumeroBR(val: any): number {
   }
 
   const num = parseFloat(limpo)
-  return isNaN(num) ? 0 : num
+  if (isNaN(num)) return 0
+  return isParenthesesNegative ? -Math.abs(num) : num
 }
 
+/**
+ * Converte texto ou valor serial para objeto { ano, mes }
+ */
 export function parseMesAno(val: any, anoPadrao: number): { ano: number; mes: number } | null {
   if (val === null || val === undefined || val === '') return null
 
+  // Se for objeto Date JS
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    return { ano: val.getUTCFullYear(), mes: val.getUTCMonth() + 1 }
+  }
+
   // Se for número serial de data do Excel
   if (typeof val === 'number') {
+    // Número inteiro 1 a 12
+    if (val >= 1 && val <= 12 && Number.isInteger(val)) {
+      return { ano: anoPadrao, mes: val }
+    }
+    // Serial date
     const dataJs = new Date(Math.round((val - 25569) * 86400 * 1000))
-    if (!isNaN(dataJs.getTime())) {
+    if (!isNaN(dataJs.getTime()) && dataJs.getUTCFullYear() >= 2000) {
       return { ano: dataJs.getUTCFullYear(), mes: dataJs.getUTCMonth() + 1 }
     }
   }
 
   const s = String(val).trim().toLowerCase()
+  if (
+    !s ||
+    s === 'total' ||
+    s === 'total geral' ||
+    s === 'soma' ||
+    s === 'média' ||
+    s === 'media'
+  ) {
+    return null
+  }
 
   // Formato ISO YYYY-MM ou YYYY-MM-DD
   const matchIso = s.match(/^(\d{4})[-/](\d{1,2})/)
   if (matchIso) {
-    return { ano: parseInt(matchIso[1], 10), mes: parseInt(matchIso[2], 10) }
+    const a = parseInt(matchIso[1], 10)
+    const m = parseInt(matchIso[2], 10)
+    if (a >= 2000 && a <= 2100 && m >= 1 && m <= 12) {
+      return { ano: a, mes: m }
+    }
   }
 
   // Formato MM/YYYY ou MM-YYYY
   const matchMmYyyy = s.match(/^(\d{1,2})[-/](\d{4})/)
   if (matchMmYyyy) {
-    return { ano: parseInt(matchMmYyyy[2], 10), mes: parseInt(matchMmYyyy[1], 10) }
+    const m = parseInt(matchMmYyyy[1], 10)
+    const a = parseInt(matchMmYyyy[2], 10)
+    if (a >= 2000 && a <= 2100 && m >= 1 && m <= 12) {
+      return { ano: a, mes: m }
+    }
   }
 
-  // Formato texto "Jan/2024" ou "Janeiro 2024" ou "Jan/24"
-  const matchTextoAno = s.match(/^([a-zçãé]+)[\s/-]*(\d{2,4})?/)
+  // Formato MM/YY ou MM-YY (ex: 01/24)
+  const matchMmYy = s.match(/^(\d{1,2})[-/](\d{2})$/)
+  if (matchMmYy) {
+    const m = parseInt(matchMmYy[1], 10)
+    const yy = parseInt(matchMmYy[2], 10)
+    if (m >= 1 && m <= 12) {
+      return { ano: 2000 + yy, mes: m }
+    }
+  }
+
+  // Formato texto "Jan/2024" ou "Janeiro 2024" ou "Jan/24" ou "Jan-24"
+  const matchTextoAno = s.match(/^([a-zçãé]+)[\s/._-]*(\d{2,4})?/)
   if (matchTextoAno) {
     const nomeMes = matchTextoAno[1]
     const anoStr = matchTextoAno[2]
@@ -164,7 +238,7 @@ export function parseMesAno(val: any, anoPadrao: number): { ano: number; mes: nu
 
   // Apenas número 1 a 12
   const num = parseInt(s, 10)
-  if (!isNaN(num) && num >= 1 && num <= 12) {
+  if (!isNaN(num) && num >= 1 && num <= 12 && /^\d{1,2}$/.test(s)) {
     return { ano: anoPadrao, mes: num }
   }
 
@@ -172,22 +246,170 @@ export function parseMesAno(val: any, anoPadrao: number): { ano: number; mes: nu
 }
 
 /**
- * Lê o arquivo ArrayBuffer usando SheetJS
+ * Reconcilia o nome de uma aba do Excel com a lista de Lojas do sistema
+ * Suporta L1..L12, L01..L12, Loja 1, Loja 01, nomes de shopping ou marcas
  */
-export function lerWorkbookMetas(buffer: ArrayBuffer): AbaPlanilhaMeta[] {
+export function reconciliarAbaComLoja(nomeAba: string, lojas: Loja[]): Loja | undefined {
+  if (!nomeAba || !lojas || lojas.length === 0) return undefined
+
+  const norm = nomeAba
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+
+  // 1. Abas a ignorar com certeza (resumos, consolidados, parametros)
+  if (
+    norm.includes('resumo') ||
+    norm.includes('consolid') ||
+    norm.includes('param') ||
+    norm.includes('total') ||
+    norm.includes('grafic') ||
+    norm.includes('dashboard') ||
+    norm.includes('indice') ||
+    norm.includes('instruco')
+  ) {
+    return undefined
+  }
+
+  // 2. Extrair código direto tipo L1, L01, L10, L12 ou Loja 1, Loja 01
+  const matchCodigoAba = norm.match(/^(?:l|loja)\s*0*([1-9]|1[0-2])(?:\b|_|-|\s|$)/i)
+  if (matchCodigoAba) {
+    const numLoja = parseInt(matchCodigoAba[1], 10)
+    const porNum = lojas.find((l) => {
+      const dig = (l.codigo || '').replace(/\D/g, '')
+      return dig && parseInt(dig, 10) === numLoja
+    })
+    if (porNum) return porNum
+  }
+
+  // 3. Match por número contido em qualquer parte da aba se começar com L ou LOJA
+  const matchEmQualquerParte = norm.match(/\b(?:l|loja)\s*0*([1-9]|1[0-2])\b/i)
+  if (matchEmQualquerParte) {
+    const numLoja = parseInt(matchEmQualquerParte[1], 10)
+    const porNum = lojas.find((l) => {
+      const dig = (l.codigo || '').replace(/\D/g, '')
+      return dig && parseInt(dig, 10) === numLoja
+    })
+    if (porNum) return porNum
+  }
+
+  // 4. Match por código da loja exato (ex: "Loja 01", "RET")
+  const porCodigoExato = lojas.find((l) => {
+    const c = (l.codigo || '').toLowerCase().trim()
+    return c === norm
+  })
+  if (porCodigoExato) return porCodigoExato
+
+  // 5. Match por nome da loja contido na aba ou vice-versa
+  const porNome = lojas.find((l) => {
+    const n = (l.nome || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+    return n && (norm.includes(n) || n.includes(norm))
+  })
+  if (porNome) return porNome
+
+  return undefined
+}
+
+/**
+ * Lê o arquivo ArrayBuffer usando SheetJS com detecção inteligente de cabeçalho
+ * Suporta planilhas onde o cabeçalho não está na linha 0 (ex.: título na linha 1 ou 2)
+ */
+export function lerWorkbookMetas(buffer: ArrayBuffer, lojas: Loja[] = []): AbaPlanilhaMeta[] {
   const wb = XLSX.read(buffer, { type: 'array', cellDates: true })
   const abas: AbaPlanilhaMeta[] = []
 
   for (const sheetName of wb.SheetNames) {
     const ws = wb.Sheets[sheetName]
-    const rows = XLSX.utils.sheet_to_json<Record<string, any>>(ws, { defval: '' })
+    if (!ws || !ws['!ref']) continue
+
+    // Converte a folha como matriz bidimensional 2D (linhas x colunas)
+    const matriz = XLSX.utils.sheet_to_json<any[]>(ws, { header: 1, defval: '' })
+    if (!matriz || matriz.length === 0) continue
+
+    // Procura qual linha é a mais provável linha de cabeçalho
+    let headerRowIdx = 0
+    let colunas: string[] = []
+
+    for (let i = 0; i < Math.min(10, matriz.length); i++) {
+      const row = matriz[i]
+      if (!Array.isArray(row)) continue
+
+      const rowStr = row.map((cell) =>
+        String(cell || '')
+          .trim()
+          .toLowerCase(),
+      )
+      // Verifica se a linha tem indícios claros de cabeçalho de metas
+      const temMes = rowStr.some((c) => /^(mês|mes|competencia|periodo|data|mes\/ano)/i.test(c))
+      const temMetaOuFat = rowStr.some(
+        (c) =>
+          /meta/i.test(c) ||
+          /realizado/i.test(c) ||
+          /faturamento/i.test(c) ||
+          /fat/i.test(c) ||
+          /ticket/i.test(c),
+      )
+
+      if (temMes || temMetaOuFat) {
+        headerRowIdx = i
+        colunas = row.map((cell, colIdx) => {
+          const s = String(cell || '').trim()
+          return s ? s : `__COLUNA_${colIdx}__`
+        })
+        break
+      }
+    }
+
+    // Se não encontrou linha com 'mês' ou 'meta', usa a primeira linha não vazia
+    if (colunas.length === 0) {
+      for (let i = 0; i < matriz.length; i++) {
+        const row = matriz[i]
+        if (Array.isArray(row) && row.some((c) => String(c).trim() !== '')) {
+          headerRowIdx = i
+          colunas = row.map((cell, colIdx) => {
+            const s = String(cell || '').trim()
+            return s ? s : `__COLUNA_${colIdx}__`
+          })
+          break
+        }
+      }
+    }
+
+    if (colunas.length === 0) continue
+
+    // Converte as linhas abaixo do cabeçalho em objetos
+    const rows: Record<string, any>[] = []
+    for (let i = headerRowIdx + 1; i < matriz.length; i++) {
+      const row = matriz[i]
+      if (!Array.isArray(row)) continue
+      // Linha vazia?
+      const temConteudo = row.some((c) => c !== '' && c !== null && c !== undefined)
+      if (!temConteudo) continue
+
+      const obj: Record<string, any> = {}
+      colunas.forEach((colName, colIdx) => {
+        if (!colName.startsWith('__COLUNA_')) {
+          obj[colName] = row[colIdx] !== undefined ? row[colIdx] : ''
+        }
+      })
+      rows.push(obj)
+    }
+
     if (rows.length === 0) continue
 
-    const colunas = Object.keys(rows[0] || {})
+    const lojaDetectada = reconciliarAbaComLoja(sheetName, lojas)
+
     abas.push({
       nome: sheetName,
-      colunas,
+      colunas: colunas.filter((c) => !c.startsWith('__COLUNA_')),
       linhasBrutas: rows,
+      lojaDetectada,
+      headerRowIndex: headerRowIdx,
     })
   }
 
@@ -196,6 +418,7 @@ export function lerWorkbookMetas(buffer: ArrayBuffer): AbaPlanilhaMeta[] {
 
 /**
  * Mapeamento sugerido inteligente de colunas da planilha para campos de MetaMensal
+ * IMPORTANTE: Nunca mapeia colunas de "%" vs ano anterior ou variações para campos de valor absoluto!
  */
 export function autoMapearColunas(
   colunas: string[],
@@ -206,53 +429,99 @@ export function autoMapearColunas(
   for (const col of colunas) {
     const c = col.trim().toLowerCase()
 
-    if (/^(mês|mes|competencia|periodo|data|mes\/ano)/i.test(c)) {
-      mapeamento.competencia = col
-    } else if (/^(ano)/i.test(c)) {
-      mapeamento.ano = col
-    } else if (/(meta\s*1|m1(\s|$)|meta\s*m1)/i.test(c)) {
-      mapeamento.meta_1 = col
-    } else if (/(meta\s*2|m2(\s|$)|meta\s*m2)/i.test(c)) {
-      mapeamento.meta_2 = col
-    } else if (/(meta\s*3|m3(\s|$)|meta\s*m3)/i.test(c)) {
-      mapeamento.meta_3 = col
-    } else if (/(meta\s*mec)/i.test(c)) {
-      mapeamento.meta_mec = col
-    } else if (/(meta\s*cacau)/i.test(c)) {
-      mapeamento.meta_cacau = col
-    } else if (/(realizado.*fat|fat.*liq|faturamento|venda\s*realizada)/i.test(c)) {
-      mapeamento.realizado_faturamento = col
-    } else if (/(meta.*ticket|meta.*tiquete)/i.test(c)) {
-      mapeamento.meta_tickets = col
-    } else if (/(qtd.*ticket|quantidade.*ticket|tíquetes|tickets|ticket\s*total)/i.test(c)) {
-      mapeamento.realizado_tickets = col
-    } else if (/(tm|ticket\s*m[eé]dio|ticket\s*medio)/i.test(c)) {
+    // Regra de segurança: Se for coluna de variação/crescimento vs ano anterior, NÃO mapear para metas ou realizados
+    const ehPercentualVariacao =
+      c.includes('%') &&
+      (c.includes('ano') ||
+        c.includes('ant') ||
+        c.includes('cresc') ||
+        c.includes('ating') ||
+        c.includes('var') ||
+        c.includes('evol'))
+
+    if (ehPercentualVariacao) {
+      continue
+    }
+
+    // 1. Competência / Mês / Ano
+    if (/^(mês|mes|competencia|competência|periodo|período|data|mes\/ano)/i.test(c)) {
+      if (!mapeamento.competencia) mapeamento.competencia = col
+    } else if (/^(ano)/i.test(c) && !c.includes('anterior')) {
+      if (!mapeamento.ano) mapeamento.ano = col
+    }
+    // 2. Metas (M1, M2, M3, MEC, Cacau)
+    else if (/(meta\s*1|m1(\s|$)|meta\s*m1|meta_1)/i.test(c) && !c.includes('%')) {
+      if (!mapeamento.meta_1) mapeamento.meta_1 = col
+    } else if (/(meta\s*2|m2(\s|$)|meta\s*m2|meta_2)/i.test(c) && !c.includes('%')) {
+      if (!mapeamento.meta_2) mapeamento.meta_2 = col
+    } else if (/(meta\s*3|m3(\s|$)|meta\s*m3|meta_3)/i.test(c) && !c.includes('%')) {
+      if (!mapeamento.meta_3) mapeamento.meta_3 = col
+    } else if (/(meta\s*mec|mec(\s|$))/i.test(c) && !c.includes('%')) {
+      if (!mapeamento.meta_mec) mapeamento.meta_mec = col
+    } else if (/(meta\s*cacau|cacau(\s|$))/i.test(c) && !c.includes('%')) {
+      if (!mapeamento.meta_cacau) mapeamento.meta_cacau = col
+    }
+    // 3. Faturamento Realizado / Venda Realizada
+    else if (
+      /(realizado.*fat|fat.*realizado|fat.*liq|faturamento.*real|faturamento|venda\s*realizada|realizado)/i.test(
+        c,
+      ) &&
+      !c.includes('%') &&
+      !c.includes('anterior') &&
+      !c.includes('meta') &&
+      !c.includes('ticket') &&
+      !c.includes('tm') &&
+      !c.includes('desc')
+    ) {
+      if (!mapeamento.realizado_faturamento) mapeamento.realizado_faturamento = col
+    }
+    // 4. Tickets
+    else if (/(meta.*ticket|meta.*tiquete)/i.test(c) && !c.includes('%')) {
+      if (!mapeamento.meta_tickets) mapeamento.meta_tickets = col
+    } else if (
+      /(qtd.*ticket|quantidade.*ticket|tíquetes|tickets|ticket\s*total)/i.test(c) &&
+      !c.includes('%') &&
+      !c.includes('médio') &&
+      !c.includes('medio')
+    ) {
+      if (!mapeamento.realizado_tickets) mapeamento.realizado_tickets = col
+    }
+    // 5. Ticket Médio (TM)
+    else if (/(tm|ticket\s*m[eé]dio|ticket\s*medio)/i.test(c) && !c.includes('%')) {
       if (c.includes('meta')) {
-        mapeamento.meta_tm = col
+        if (!mapeamento.meta_tm) mapeamento.meta_tm = col
       } else {
-        mapeamento.realizado_tm = col
+        if (!mapeamento.realizado_tm) mapeamento.realizado_tm = col
       }
-    } else if (/(desconto.*%|%\s*desconto)/i.test(c)) {
-      mapeamento.realizado_desconto_percentual = col
-    } else if (/(desconto|desc)/i.test(c)) {
-      mapeamento.realizado_desconto_valor = col
-    } else if (/(volume|peças|pecas|qtd\s*pe[cç]as)/i.test(c)) {
+    }
+    // 6. Descontos (Under Down)
+    else if (/(desconto.*%|%\s*desconto|perc.*desc)/i.test(c)) {
+      if (!mapeamento.realizado_desconto_percentual) mapeamento.realizado_desconto_percentual = col
+    } else if (/(desconto|desc)/i.test(c) && !c.includes('%')) {
+      if (!mapeamento.realizado_desconto_valor) mapeamento.realizado_desconto_valor = col
+    }
+    // 7. Volume de Peças (Havaianas)
+    else if (/(volume|peças|pecas|qtd\s*pe[cç]as)/i.test(c) && !c.includes('%')) {
       if (c.includes('meta')) {
-        mapeamento.meta_volume = col
+        if (!mapeamento.meta_volume) mapeamento.meta_volume = col
       } else {
-        mapeamento.realizado_volume = col
+        if (!mapeamento.realizado_volume) mapeamento.realizado_volume = col
       }
-    } else if (/(pm|pre[cç]o\s*m[eé]dio|preco\s*medio)/i.test(c)) {
+    }
+    // 8. Preço Médio (PM) (Havaianas)
+    else if (/(pm|pre[cç]o\s*m[eé]dio|preco\s*medio)/i.test(c) && !c.includes('%')) {
       if (c.includes('meta')) {
-        mapeamento.meta_pm = col
+        if (!mapeamento.meta_pm) mapeamento.meta_pm = col
       } else {
-        mapeamento.realizado_pm = col
+        if (!mapeamento.realizado_pm) mapeamento.realizado_pm = col
       }
-    } else if (/(p\/a|pe[cç]as\s*por\s*atendimento|pa)/i.test(c)) {
+    }
+    // 9. P/A - Peças por Atendimento (Havaianas)
+    else if (/(p\/a|pe[cç]as\s*por\s*atendimento|pa)/i.test(c) && !c.includes('%')) {
       if (c.includes('meta')) {
-        mapeamento.meta_pa = col
+        if (!mapeamento.meta_pa) mapeamento.meta_pa = col
       } else {
-        mapeamento.realizado_pa = col
+        if (!mapeamento.realizado_pa) mapeamento.realizado_pa = col
       }
     }
   }
@@ -261,12 +530,14 @@ export function autoMapearColunas(
 }
 
 /**
- * Processa as linhas brutas mapeando para o formato LinhaMetaImportada com validação
+ * Processa as linhas brutas mapeando para o formato LinhaMetaImportada com validação resiliente
  */
 export function processarLinhasMapeadas(
   linhasBrutas: Record<string, any>[],
   mapeamento: Record<string, string>,
   anoPadrao: number,
+  loja?: Loja,
+  abaOrigem = '',
 ): LinhaMetaImportada[] {
   const resultado: LinhaMetaImportada[] = []
 
@@ -274,20 +545,33 @@ export function processarLinhasMapeadas(
   for (const raw of linhasBrutas) {
     index++
     const erros: string[] = []
+    const avisos: string[] = []
 
-    // Descobrir ano e mês
+    // 1. Descobrir ano e mês
     let ano = anoPadrao
     let mes = 0
 
     const campoComp = mapeamento.competencia ? raw[mapeamento.competencia] : null
     const campoAno = mapeamento.ano ? raw[mapeamento.ano] : null
 
-    if (campoAno) {
+    if (campoAno !== null && campoAno !== undefined && campoAno !== '') {
       const a = parseInt(String(campoAno).trim(), 10)
       if (!isNaN(a) && a >= 2000 && a <= 2100) ano = a
     }
 
     if (campoComp !== null && campoComp !== undefined && campoComp !== '') {
+      const sComp = String(campoComp).trim().toLowerCase()
+      // Se a linha for linha de total, ignorar silenciosamente sem gerar linha inválida de erro
+      if (
+        sComp.includes('total') ||
+        sComp.includes('soma') ||
+        sComp.includes('média') ||
+        sComp.includes('media') ||
+        sComp.includes('acumulad')
+      ) {
+        continue
+      }
+
       const parsedMesAno = parseMesAno(campoComp, ano)
       if (parsedMesAno) {
         ano = parsedMesAno.ano
@@ -298,13 +582,7 @@ export function processarLinhasMapeadas(
       mes = index
     }
 
-    if (mes < 1 || mes > 12) {
-      erros.push(`Mês inválido (${mes})`)
-    }
-
-    const competencia = `${ano}-${String(mes).padStart(2, '0')}`
-    const mesNome = mes >= 1 && mes <= 12 ? MESES_NOMES[mes - 1] : `Mês ${mes}`
-
+    // Se não conseguiu identificar o mês, verificar se os valores de faturamento são zerados (linha em branco no fim da planilha)
     const getVal = (chave: string) => {
       const col = mapeamento[chave]
       return col ? parseNumeroBR(raw[col]) : 0
@@ -352,7 +630,6 @@ export function processarLinhasMapeadas(
       realizado_pa = Math.round((realizado_volume / realizado_tickets) * 100) / 100
     }
 
-    // Se a linha for totalmente zerada em tudo, descartar ou marcar erro
     const temAlgumDado =
       meta_1 > 0 ||
       meta_2 > 0 ||
@@ -360,14 +637,31 @@ export function processarLinhasMapeadas(
       meta_mec > 0 ||
       meta_cacau > 0 ||
       realizado_faturamento > 0 ||
-      realizado_tickets > 0
+      realizado_tickets > 0 ||
+      realizado_volume > 0
 
-    if (!temAlgumDado) {
-      erros.push('Nenhum valor numérico preenchido na linha')
+    // Se for uma linha sem mês e sem dado nenhum, apenas pula
+    if ((mes < 1 || mes > 12) && !temAlgumDado) {
+      continue
     }
 
+    if (mes < 1 || mes > 12) {
+      erros.push(`Mês inválido ou não identificado na linha ${index}`)
+    }
+
+    if (!temAlgumDado) {
+      avisos.push('Mês com valores zerados (planejamento/realizado vazio)')
+    }
+
+    const competencia = `${ano}-${String(mes).padStart(2, '0')}`
+    const mesNome = mes >= 1 && mes <= 12 ? MESES_NOMES[mes - 1] : `Mês ${mes}`
+
     resultado.push({
-      idTemp: `import_${ano}_${mes}_${Math.random().toString(36).substring(2, 6)}`,
+      idTemp: `import_${abaOrigem}_${ano}_${mes}_${Math.random().toString(36).substring(2, 6)}`,
+      lojaId: loja?.id,
+      lojaCodigo: loja?.codigo,
+      lojaNome: loja?.nome,
+      abaOrigem,
       ano,
       mes,
       competencia,
@@ -392,9 +686,92 @@ export function processarLinhasMapeadas(
       realizado_pa,
       statusValido: erros.length === 0,
       erros,
+      avisos,
       valoresOriginais: raw,
     })
   }
 
   return resultado
+}
+
+/**
+ * Processa TODAS as abas do workbook mapeando automaticamente cada loja detectada
+ * Permite a importação global/consolidada em uma única operação
+ */
+export function processarTodasAbasLojas(
+  abas: AbaPlanilhaMeta[],
+  lojas: Loja[],
+  modelos: MetaModeloOperacao[],
+  anoPadrao: number,
+): ResultadoParsePlanilhaMetas {
+  const consolidadoLojas: ConsolidadoPorLoja[] = []
+  const abasSemLoja: string[] = []
+  const todasLinhasMapeadas: LinhaMetaImportada[] = []
+  let colunasDetectadasGeral: string[] = []
+
+  for (const aba of abas) {
+    const loja = aba.lojaDetectada || reconciliarAbaComLoja(aba.nome, lojas)
+    if (!loja) {
+      abasSemLoja.push(aba.nome)
+      continue
+    }
+
+    // Descobre o modelo padrão para a loja
+    const cod = (loja.codigo || '').toUpperCase()
+    const seg = (loja.segmento || '').toLowerCase()
+    let codModelo: CodigoModeloOperacao = 'cacau_pingo'
+    if (cod.includes('03') || cod.includes('UNDER') || seg.includes('multimarcas')) {
+      codModelo = 'under_down'
+    } else if (
+      cod.includes('04') ||
+      cod.includes('09') ||
+      cod.includes('10') ||
+      seg.includes('havaianas')
+    ) {
+      codModelo = 'havaianas'
+    }
+
+    const mapeamento = autoMapearColunas(aba.colunas, codModelo)
+    const linhas = processarLinhasMapeadas(aba.linhasBrutas, mapeamento, anoPadrao, loja, aba.nome)
+
+    if (linhas.length > 0) {
+      colunasDetectadasGeral = Array.from(new Set([...colunasDetectadasGeral, ...aba.colunas]))
+
+      const validas = linhas.filter((l) => l.statusValido)
+      const erros = linhas.filter((l) => !l.statusValido)
+      const anos = Array.from(new Set(linhas.map((l) => l.ano))).sort()
+      const comps = Array.from(new Set(linhas.map((l) => l.competencia))).sort()
+
+      const totalFat = validas.reduce((acc, l) => acc + (l.realizado_faturamento || 0), 0)
+      const totalM1 = validas.reduce((acc, l) => acc + (l.meta_1 || 0), 0)
+
+      consolidadoLojas.push({
+        loja,
+        abaNome: aba.nome,
+        linhas,
+        linhasValidasCount: validas.length,
+        linhasComErroCount: erros.length,
+        competencias: comps,
+        anosDetectados: anos,
+        totalFaturamentoRealizado: totalFat,
+        totalMeta1: totalM1,
+        modeloOperacao: codModelo,
+      })
+
+      todasLinhasMapeadas.push(...linhas)
+    }
+  }
+
+  const linhasValidasCount = todasLinhasMapeadas.filter((l) => l.statusValido).length
+  const linhasComErroCount = todasLinhasMapeadas.filter((l) => !l.statusValido).length
+
+  return {
+    abas,
+    linhasMapeadas: todasLinhasMapeadas,
+    colunasDetectadas: colunasDetectadasGeral,
+    linhasValidasCount,
+    linhasComErroCount,
+    consolidadoLojas,
+    abasSemLoja,
+  }
 }

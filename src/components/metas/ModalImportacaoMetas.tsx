@@ -25,23 +25,31 @@ import {
   AlertTriangle,
   ArrowRight,
   RefreshCw,
+  Building2,
+  Check,
+  Layers,
+  Sparkles,
 } from 'lucide-react'
 import type { Loja, MetaModeloOperacao } from '@/types'
 import {
   lerWorkbookMetas,
   autoMapearColunas,
   processarLinhasMapeadas,
+  processarTodasAbasLojas,
+  reconciliarAbaComLoja,
   type AbaPlanilhaMeta,
   type LinhaMetaImportada,
+  type ConsolidadoPorLoja,
 } from '@/services/metasImportParser'
-import { salvarMetaMensal } from '@/services/metas'
+import { salvarMetasEmLote, type ResultadoImportacaoLote, salvarMetaMensal } from '@/services/metas'
 import { useAuth } from '@/contexts/AuthContext'
 
 interface ModalImportacaoMetasProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  loja: Loja
-  modelo: MetaModeloOperacao | null
+  lojaAtual: Loja
+  lojasDisponiveis: Loja[]
+  modelos: MetaModeloOperacao[]
   anoPadrao: number
   onSucesso: () => void
 }
@@ -49,26 +57,40 @@ interface ModalImportacaoMetasProps {
 export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
   open,
   onOpenChange,
-  loja,
-  modelo,
+  lojaAtual,
+  lojasDisponiveis,
+  modelos,
   anoPadrao,
   onSucesso,
 }) => {
   const { user } = useAuth()
   const { toast } = useToast()
 
-  const [etapa, setEtapa] = useState<'upload' | 'mapeamento' | 'preview'>('upload')
+  const [etapa, setEtapa] = useState<'upload' | 'consolidado' | 'mapeamento_manual' | 'relatorio'>(
+    'upload',
+  )
   const [loading, setLoading] = useState(false)
   const [salvando, setSalvando] = useState(false)
 
   const [nomeArquivo, setNomeArquivo] = useState('')
   const [abas, setAbas] = useState<AbaPlanilhaMeta[]>([])
-  const [abaSelecionada, setAbaSelecionada] = useState<string>('')
   const [anoReferencia, setAnoReferencia] = useState<number>(anoPadrao)
 
-  // Mapeamento de colunas do sistema -> coluna da planilha
-  const [mapeamento, setMapeamento] = useState<Record<string, string>>({})
-  const [linhasProcessadas, setLinhasProcessadas] = useState<LinhaMetaImportada[]>([])
+  // Modo de visualização/importação: 'todas_lojas' (lote global) ou 'loja_atual' (apenas loja ativa)
+  const [modoImportacao, setModoImportacao] = useState<'todas_lojas' | 'loja_atual'>('todas_lojas')
+
+  // Dados consolidados de todas as lojas detectadas no arquivo
+  const [consolidadoLojas, setConsolidadoLojas] = useState<ConsolidadoPorLoja[]>([])
+  const [abasSemLoja, setAbasSemLoja] = useState<string[]>([])
+  const [lojaExpandidaId, setLojaExpandidaId] = useState<string | null>(null)
+
+  // Para modo manual de ajuste de uma aba específica
+  const [abaSelecionada, setAbaSelecionada] = useState<string>('')
+  const [mapeamentoManual, setMapeamentoManual] = useState<Record<string, string>>({})
+  const [linhasManuais, setLinhasManuais] = useState<LinhaMetaImportada[]>([])
+
+  // Resultado final da importação
+  const [resultadoFinal, setResultadoFinal] = useState<ResultadoImportacaoLote | null>(null)
 
   const camposSistemaDisponiveis = [
     { chave: 'competencia', label: 'Mês/Ano ou Competência (ex: Jan/2024 ou 01/2024)' },
@@ -93,6 +115,11 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
     { chave: 'realizado_pa', label: 'Realizado P/A (Peças por Atendimento)' },
   ]
 
+  const formatBRL = (v?: number) => {
+    if (!v) return '-'
+    return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v)
+  }
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
@@ -101,12 +128,12 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
       setLoading(true)
       setNomeArquivo(file.name)
       const buffer = await file.arrayBuffer()
-      const abasLidas = lerWorkbookMetas(buffer)
+      const abasLidas = lerWorkbookMetas(buffer, lojasDisponiveis)
 
       if (abasLidas.length === 0) {
         toast({
           title: 'Planilha vazia',
-          description: 'Não foi possível encontrar dados ou abas válidas no arquivo.',
+          description: 'Não foi possível encontrar dados ou abas válidas no arquivo selecionado.',
           variant: 'destructive',
         })
         return
@@ -114,25 +141,31 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
 
       setAbas(abasLidas)
 
-      // Seleciona a primeira aba ou tenta encontrar aba pelo nome da loja
-      let abaInicial = abasLidas[0].nome
-      const codLojaLimpo = (loja.codigo || '').replace(/\D/g, '')
-      const matchLoja = abasLidas.find((a) => {
-        const n = a.nome.toLowerCase()
-        return (
-          n.includes(loja.codigo.toLowerCase()) ||
-          n.includes(`l${codLojaLimpo}`) ||
-          n.includes(loja.nome.toLowerCase())
-        )
-      })
+      // Processar todas as abas das lojas automaticamente
+      const resultadoConsolidado = processarTodasAbasLojas(
+        abasLidas,
+        lojasDisponiveis,
+        modelos,
+        anoReferencia,
+      )
 
-      if (matchLoja) {
-        abaInicial = matchLoja.nome
+      setConsolidadoLojas(resultadoConsolidado.consolidadoLojas)
+      setAbasSemLoja(resultadoConsolidado.abasSemLoja)
+
+      // Se encontrou múltiplas lojas, padrão é importar todas de uma vez
+      if (resultadoConsolidado.consolidadoLojas.length > 1) {
+        setModoImportacao('todas_lojas')
+      } else if (resultadoConsolidado.consolidadoLojas.length === 1) {
+        // Se só tem 1 loja ou aba específica da loja atual
+        setModoImportacao('loja_atual')
       }
 
-      setAbaSelecionada(abaInicial)
-      aplicarAba(abaInicial, abasLidas)
-      setEtapa('mapeamento')
+      // Expande a primeira loja para pré-visualização imediata
+      if (resultadoConsolidado.consolidadoLojas.length > 0) {
+        setLojaExpandidaId(resultadoConsolidado.consolidadoLojas[0].loja.id)
+      }
+
+      setEtapa('consolidado')
     } catch (err: any) {
       toast({
         title: 'Erro ao ler arquivo',
@@ -144,21 +177,27 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
     }
   }
 
-  const aplicarAba = (nomeAba: string, listaAbas: AbaPlanilhaMeta[]) => {
-    const aba = listaAbas.find((a) => a.nome === nomeAba)
+  // Permite abrir uma aba para ajuste manual de mapeamento de colunas se necessário
+  const handleAbrirMapeamentoManual = (nomeAba: string) => {
+    const aba = abas.find((a) => a.nome === nomeAba)
     if (!aba) return
 
-    const auto = autoMapearColunas(aba.colunas, modelo?.codigo || 'cacau_pingo')
-    setMapeamento(auto)
+    setAbaSelecionada(nomeAba)
+    const lj = reconciliarAbaComLoja(nomeAba, lojasDisponiveis) || lojaAtual
+    const cod = (lj.codigo || '').toUpperCase()
+    let codModelo = 'cacau_pingo'
+    if (cod.includes('03') || cod.includes('UNDER')) codModelo = 'under_down'
+    else if (cod.includes('04') || cod.includes('09') || cod.includes('10')) codModelo = 'havaianas'
+
+    const auto = autoMapearColunas(aba.colunas, codModelo)
+    setMapeamentoManual(auto)
+    const proc = processarLinhasMapeadas(aba.linhasBrutas, auto, anoReferencia, lj, aba.nome)
+    setLinhasManuais(proc)
+    setEtapa('mapeamento_manual')
   }
 
-  const handleMudarAba = (novaAba: string) => {
-    setAbaSelecionada(novaAba)
-    aplicarAba(novaAba, abas)
-  }
-
-  const handleAtualizarMapeamento = (campoChave: string, colunaPlanilha: string) => {
-    setMapeamento((prev) => {
+  const handleAtualizarMapeamentoManual = (campoChave: string, colunaPlanilha: string) => {
+    setMapeamentoManual((prev) => {
       const copy = { ...prev }
       if (!colunaPlanilha || colunaPlanilha === '__IGNORAR__') {
         delete copy[campoChave]
@@ -169,21 +208,73 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
     })
   }
 
-  const handleAvancarParaPreview = () => {
+  const handleSalvarMapeamentoManualEVoltar = () => {
     const aba = abas.find((a) => a.nome === abaSelecionada)
     if (!aba) return
 
-    const linhas = processarLinhasMapeadas(aba.linhasBrutas, mapeamento, anoReferencia)
-    setLinhasProcessadas(linhas)
-    setEtapa('preview')
+    const lj = reconciliarAbaComLoja(aba.nome, lojasDisponiveis) || lojaAtual
+    const linhasAtualizadas = processarLinhasMapeadas(
+      aba.linhasBrutas,
+      mapeamentoManual,
+      anoReferencia,
+      lj,
+      aba.nome,
+    )
+
+    // Atualiza o item correspondente no consolidado
+    setConsolidadoLojas((prev) => {
+      const idx = prev.findIndex((c) => c.abaNome === aba.nome)
+      const validas = linhasAtualizadas.filter((l) => l.statusValido)
+      const erros = linhasAtualizadas.filter((l) => !l.statusValido)
+      const totalFat = validas.reduce((acc, l) => acc + (l.realizado_faturamento || 0), 0)
+      const totalM1 = validas.reduce((acc, l) => acc + (l.meta_1 || 0), 0)
+
+      const novoItem: ConsolidadoPorLoja = {
+        loja: lj,
+        abaNome: aba.nome,
+        linhas: linhasAtualizadas,
+        linhasValidasCount: validas.length,
+        linhasComErroCount: erros.length,
+        competencias: Array.from(new Set(linhasAtualizadas.map((l) => l.competencia))).sort(),
+        anosDetectados: Array.from(new Set(linhasAtualizadas.map((l) => l.ano))).sort(),
+        totalFaturamentoRealizado: totalFat,
+        totalMeta1: totalM1,
+        modeloOperacao: prev[idx]?.modeloOperacao || 'cacau_pingo',
+      }
+
+      if (idx >= 0) {
+        const copy = [...prev]
+        copy[idx] = novoItem
+        return copy
+      } else {
+        return [...prev, novoItem]
+      }
+    })
+
+    setEtapa('consolidado')
   }
 
-  const handleConfirmarImportacao = async () => {
-    const validas = linhasProcessadas.filter((l) => l.statusValido)
-    if (validas.length === 0) {
+  // Confirmar Importação em Lote (TODAS AS LOJAS ou APENAS LOJA SELECIONADA)
+  const handleConfirmarImportacaoLote = async () => {
+    const alvos =
+      modoImportacao === 'todas_lojas'
+        ? consolidadoLojas
+        : consolidadoLojas.filter((c) => c.loja.id === lojaAtual.id)
+
+    if (alvos.length === 0) {
       toast({
-        title: 'Nenhuma linha válida',
-        description: 'Corrija o mapeamento para importar pelo menos um mês válido.',
+        title: 'Nenhuma loja selecionada',
+        description: 'Não há dados válidos de lojas para importar.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    const totalLinhasValidas = alvos.reduce((acc, c) => acc + c.linhasValidasCount, 0)
+    if (totalLinhasValidas === 0) {
+      toast({
+        title: 'Nenhum mês válido',
+        description: 'Todas as linhas das lojas selecionadas apresentam erro ou valores vazios.',
         variant: 'destructive',
       })
       return
@@ -191,54 +282,31 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
 
     try {
       setSalvando(true)
-      let importadas = 0
 
-      for (const linha of validas) {
-        await salvarMetaMensal(
-          {
-            loja_id: loja.id,
-            ano: linha.ano,
-            mes: linha.mes,
-            meta_1: linha.meta_1,
-            meta_2: linha.meta_2,
-            meta_3: linha.meta_3,
-            meta_mec: linha.meta_mec,
-            meta_cacau: linha.meta_cacau,
-            meta_tickets: linha.meta_tickets,
-            meta_tm: linha.meta_tm,
-            meta_volume: linha.meta_volume,
-            meta_pm: linha.meta_pm,
-            meta_pa: linha.meta_pa,
-            realizado_faturamento: linha.realizado_faturamento,
-            realizado_tickets: linha.realizado_tickets,
-            realizado_tm: linha.realizado_tm,
-            realizado_desconto_valor: linha.realizado_desconto_valor,
-            realizado_desconto_percentual: linha.realizado_desconto_percentual,
-            realizado_volume: linha.realizado_volume,
-            realizado_pm: linha.realizado_pm,
-            realizado_pa: linha.realizado_pa,
-            origem_dados: `importacao_${nomeArquivo}`,
-          },
-          user?.id,
-        )
-        importadas++
-      }
+      const payloadLote = alvos.map((item) => ({
+        loja: {
+          id: item.loja.id,
+          codigo: item.loja.codigo,
+          nome: item.loja.nome,
+        },
+        abaNome: item.abaNome,
+        linhas: item.linhas,
+      }))
+
+      const resultado = await salvarMetasEmLote(payloadLote, nomeArquivo, user?.id)
+      setResultadoFinal(resultado)
+      setEtapa('relatorio')
 
       toast({
         title: 'Importação concluída com sucesso!',
-        description: `${importadas} mês(es) importados para a loja ${loja.codigo} - ${loja.nome}.`,
+        description: `${resultado.totalGeralMeses} registros mensais foram salvos/atualizados no banco de dados.`,
       })
 
       onSucesso()
-      onOpenChange(false)
-      // Reset
-      setEtapa('upload')
-      setAbas([])
-      setLinhasProcessadas([])
     } catch (err: any) {
       toast({
-        title: 'Erro ao salvar importação',
-        description: err.message || 'Falha ao gravar registros no banco de dados',
+        title: 'Erro ao gravar no banco',
+        description: err.message || 'Falha ao salvar registros de metas em lote.',
         variant: 'destructive',
       })
     } finally {
@@ -246,59 +314,91 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
     }
   }
 
-  const colunasDaAbaAtual = abas.find((a) => a.nome === abaSelecionada)?.colunas || []
+  // Totais gerais para a pré-visualização
+  const totaisGerais = consolidadoLojas.reduce(
+    (acc, c) => {
+      acc.totalLojas++
+      acc.totalLinhasValidas += c.linhasValidasCount
+      acc.totalLinhasComErro += c.linhasComErroCount
+      acc.totalFat += c.totalFaturamentoRealizado
+      acc.totalM1 += c.totalMeta1
+      return acc
+    },
+    {
+      totalLojas: 0,
+      totalLinhasValidas: 0,
+      totalLinhasComErro: 0,
+      totalFat: 0,
+      totalM1: 0,
+    },
+  )
 
-  const formatBRL = (v?: number) => {
-    if (!v) return '-'
-    return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v)
-  }
+  const lojaAtivaConsolidada = consolidadoLojas.find((c) => c.loja.id === lojaExpandidaId)
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-4xl max-h-[90vh] flex flex-col p-6 overflow-hidden">
+      <DialogContent className="max-w-5xl max-h-[90vh] flex flex-col p-6 overflow-hidden">
+        {/* CABEÇALHO */}
         <DialogHeader className="border-b border-slate-100 pb-3">
-          <DialogTitle className="text-base font-semibold text-slate-900 flex items-center gap-2">
-            <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
-            Importar Histórico e Metas da Loja
+          <DialogTitle className="text-base font-semibold text-slate-900 flex items-center justify-between">
+            <span className="flex items-center gap-2">
+              <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
+              Importação Consolidada de Metas Mensais
+            </span>
+            {etapa === 'consolidado' && (
+              <span className="text-xs font-normal text-slate-500 bg-slate-100 px-2.5 py-1 rounded">
+                Arquivo: <strong>{nomeArquivo}</strong>
+              </span>
+            )}
           </DialogTitle>
           <DialogDescription className="text-xs text-slate-500">
-            {loja.codigo} • {loja.nome} — Modelo:{' '}
-            <span className="font-semibold text-slate-800">{modelo?.nome || 'Padrão'}</span>.
-            Carregue planilhas do Excel (.xlsx, .xls, .csv) com histórico do ano anterior ou
-            planejamento.
+            Importe o histórico de metas e realizados de todas as lojas (L1 a L12) de uma única vez
+            direto para o banco de dados. A importação é idempotente (atualiza os meses existentes
+            sem duplicar).
           </DialogDescription>
         </DialogHeader>
 
-        {/* Stepper simples em texto */}
+        {/* STEPPER SIMPLES EM TEXTO (sem badges coloridos) */}
         <div className="flex items-center gap-4 text-xs font-medium py-2 border-b border-slate-100 text-slate-500">
           <span className={etapa === 'upload' ? 'text-emerald-700 font-bold' : 'text-slate-600'}>
-            1. Arquivo
+            1. Carregar Arquivo Excel
           </span>
           <ArrowRight className="w-3.5 h-3.5 text-slate-300" />
           <span
-            className={etapa === 'mapeamento' ? 'text-emerald-700 font-bold' : 'text-slate-600'}
+            className={etapa === 'consolidado' ? 'text-emerald-700 font-bold' : 'text-slate-600'}
           >
-            2. Mapeamento de Colunas
+            2. Pré-visualização Consolidada por Loja
           </span>
           <ArrowRight className="w-3.5 h-3.5 text-slate-300" />
-          <span className={etapa === 'preview' ? 'text-emerald-700 font-bold' : 'text-slate-600'}>
-            3. Pré-visualização & Gravação
+          <span className={etapa === 'relatorio' ? 'text-emerald-700 font-bold' : 'text-slate-600'}>
+            3. Gravação e Relatório Final
           </span>
         </div>
 
-        {/* Conteúdo Dinâmico */}
+        {/* CONTEÚDO PRINCIPAL */}
         <div className="flex-1 overflow-y-auto py-4 space-y-4">
           {/* ETAPA 1: UPLOAD */}
           {etapa === 'upload' && (
             <div className="flex flex-col items-center justify-center border-2 border-dashed border-slate-200 rounded-xl p-10 hover:border-slate-300 transition-colors">
               <Upload className="w-10 h-10 text-slate-400 mb-3" />
-              <p className="text-sm font-semibold text-slate-700">
-                Selecione a planilha de Metas (Excel ou CSV)
+              <p className="text-sm font-semibold text-slate-800">
+                Selecione a planilha de Metas (Excel com abas L1 a L12)
               </p>
-              <p className="text-xs text-slate-500 mt-1 max-w-md text-center">
-                Você pode usar o arquivo modelo do Grupo MeC (com abas de lojas L1 a L12 e histórico
-                mensal).
+              <p className="text-xs text-slate-500 mt-1 max-w-lg text-center">
+                O sistema lê automaticamente as abas de cada loja, identifica histórico de até 48
+                meses (ex.: 2022 a 2025), filtra colunas de porcentagem e calcula os totais antes de
+                gravar.
               </p>
+
+              <div className="mt-4 flex items-center gap-3">
+                <Label className="text-xs text-slate-600">Ano de Referência / Padrão:</Label>
+                <Input
+                  type="number"
+                  value={anoReferencia}
+                  onChange={(e) => setAnoReferencia(parseInt(e.target.value, 10) || anoPadrao)}
+                  className="w-24 text-xs h-8 bg-white"
+                />
+              </div>
 
               <label className="mt-5 cursor-pointer">
                 <Input
@@ -315,7 +415,7 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
                   {loading ? (
                     <>
                       <RefreshCw className="w-3.5 h-3.5 animate-spin mr-2" />
-                      Lendo planilha...
+                      Lendo abas e processando lojas...
                     </>
                   ) : (
                     'Escolher Arquivo do Computador'
@@ -325,44 +425,248 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
             </div>
           )}
 
-          {/* ETAPA 2: MAPEAMENTO */}
-          {etapa === 'mapeamento' && (
+          {/* ETAPA 2: PRÉ-VISUALIZAÇÃO CONSOLIDADA POR LOJA */}
+          {etapa === 'consolidado' && (
             <div className="space-y-4">
+              {/* Opções de Escopo da Importação */}
               <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-3 rounded-lg border border-slate-200">
-                <div className="text-xs">
-                  <span className="text-slate-500">Arquivo:</span>{' '}
-                  <strong className="text-slate-800">{nomeArquivo}</strong>
+                <div className="flex items-center gap-4">
+                  <span className="text-xs font-semibold text-slate-700">Importar:</span>
+                  <label className="flex items-center gap-1.5 text-xs text-slate-800 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="modoImportacao"
+                      value="todas_lojas"
+                      checked={modoImportacao === 'todas_lojas'}
+                      onChange={() => setModoImportacao('todas_lojas')}
+                      className="text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <strong>Tudo de uma vez</strong> ({consolidadoLojas.length} lojas detectadas)
+                  </label>
+                  <label className="flex items-center gap-1.5 text-xs text-slate-800 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="modoImportacao"
+                      value="loja_atual"
+                      checked={modoImportacao === 'loja_atual'}
+                      onChange={() => setModoImportacao('loja_atual')}
+                      className="text-emerald-600 focus:ring-emerald-500"
+                    />
+                    Apenas a loja ativa ({lojaAtual.codigo} — {lojaAtual.nome})
+                  </label>
                 </div>
 
-                <div className="flex items-center gap-4">
-                  {abas.length > 1 && (
-                    <div className="flex items-center gap-2">
-                      <Label className="text-xs text-slate-600">Aba / Planilha:</Label>
-                      <Select value={abaSelecionada} onValueChange={handleMudarAba}>
-                        <SelectTrigger className="w-48 text-xs h-8 bg-white">
-                          <SelectValue placeholder="Selecione a aba" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {abas.map((a) => (
-                            <SelectItem key={a.nome} value={a.nome}>
-                              {a.nome} ({a.linhasBrutas.length} linhas)
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  )}
+                <div className="text-xs text-slate-600">
+                  Total Geral a Gravar:{' '}
+                  <strong className="text-emerald-700">
+                    {modoImportacao === 'todas_lojas'
+                      ? totaisGerais.totalLinhasValidas
+                      : consolidadoLojas.find((c) => c.loja.id === lojaAtual.id)
+                          ?.linhasValidasCount || 0}
+                  </strong>{' '}
+                  meses
+                </div>
+              </div>
 
-                  <div className="flex items-center gap-2">
-                    <Label className="text-xs text-slate-600">Ano Padrão:</Label>
-                    <Input
-                      type="number"
-                      value={anoReferencia}
-                      onChange={(e) => setAnoReferencia(parseInt(e.target.value, 10) || anoPadrao)}
-                      className="w-24 text-xs h-8 bg-white"
-                    />
+              {/* Grid / Lista de Lojas Detectadas no Arquivo */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-700 px-1">
+                  <span>Resumo das Lojas e Abas Identificadas ({consolidadoLojas.length})</span>
+                  <span className="text-slate-400 font-normal">
+                    Clique em uma loja para ver a grade detalhada mês a mês
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {consolidadoLojas.map((item) => {
+                    const isSelected = lojaExpandidaId === item.loja.id
+                    const isLojaAtual = item.loja.id === lojaAtual.id
+
+                    return (
+                      <div
+                        key={item.loja.id}
+                        onClick={() => setLojaExpandidaId(item.loja.id)}
+                        className={`p-3 rounded-lg border text-xs cursor-pointer transition-all ${
+                          isSelected
+                            ? 'border-emerald-600 bg-emerald-50/40 shadow-sm ring-1 ring-emerald-500'
+                            : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between mb-1.5">
+                          <span className="font-bold text-slate-900 flex items-center gap-1.5">
+                            <Building2 className="w-3.5 h-3.5 text-slate-500" />
+                            {item.loja.codigo}
+                            {isLojaAtual && (
+                              <span className="text-[10px] bg-slate-200 text-slate-700 px-1 rounded">
+                                Atual
+                              </span>
+                            )}
+                          </span>
+                          <span className="text-[11px] text-slate-500 font-mono">
+                            Aba: [{item.abaNome}]
+                          </span>
+                        </div>
+
+                        <div className="text-slate-600 truncate mb-2 font-medium">
+                          {item.loja.nome}
+                        </div>
+
+                        <div className="flex items-center justify-between text-[11px] border-t border-slate-100 pt-1.5 text-slate-500">
+                          <span>
+                            Válidos:{' '}
+                            <strong className="text-emerald-700">
+                              {item.linhasValidasCount} meses
+                            </strong>
+                          </span>
+                          {item.linhasComErroCount > 0 ? (
+                            <span className="text-amber-600">
+                              {item.linhasComErroCount} inconsistência(s)
+                            </span>
+                          ) : (
+                            <span className="text-emerald-700 flex items-center gap-0.5">
+                              <Check className="w-3 h-3" /> 100% OK
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
+                          <span>Anos: {item.anosDetectados.join(', ') || 'N/D'}</span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              handleAbrirMapeamentoManual(item.abaNome)
+                            }}
+                            className="text-slate-600 hover:text-slate-900 underline"
+                          >
+                            Revisar Colunas
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+
+              {/* Alerta de Abas Não Vinculadas a Nenhuma Loja */}
+              {abasSemLoja.length > 0 && (
+                <div className="text-xs text-slate-500 bg-slate-50 p-2.5 rounded border border-slate-200">
+                  <span className="font-semibold text-slate-700">
+                    Abas ignoradas (não são lojas):
+                  </span>{' '}
+                  {abasSemLoja.join(', ')}
+                </div>
+              )}
+
+              {/* Grade de Detalhes da Loja Selecionada */}
+              {lojaAtivaConsolidada && (
+                <div className="border border-slate-200 rounded-lg overflow-hidden bg-white">
+                  <div className="bg-slate-100/80 p-2.5 border-b border-slate-200 flex items-center justify-between">
+                    <div className="text-xs font-semibold text-slate-800 flex items-center gap-2">
+                      <span>
+                        Pré-visualização da Loja: {lojaAtivaConsolidada.loja.codigo} —{' '}
+                        {lojaAtivaConsolidada.loja.nome}
+                      </span>
+                      <span className="text-[11px] font-normal text-slate-500">
+                        ({lojaAtivaConsolidada.linhasValidasCount} meses válidos)
+                      </span>
+                    </div>
+
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => handleAbrirMapeamentoManual(lojaAtivaConsolidada.abaNome)}
+                      className="text-xs h-7 text-slate-600 hover:text-slate-900"
+                    >
+                      Ajustar mapeamento de colunas desta aba
+                    </Button>
+                  </div>
+
+                  <div className="overflow-x-auto max-h-[300px]">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-slate-50 text-slate-700 font-semibold sticky top-0 z-10 border-b border-slate-200">
+                        <tr>
+                          <th className="p-2">Status</th>
+                          <th className="p-2">Competência</th>
+                          <th className="p-2 text-right">Meta 1</th>
+                          <th className="p-2 text-right">Meta 2</th>
+                          <th className="p-2 text-right">Realizado Fat.</th>
+                          <th className="p-2 text-right">Tickets</th>
+                          <th className="p-2 text-right">TM</th>
+                          <th className="p-2">Obs / Avisos</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {lojaAtivaConsolidada.linhas.map((l) => (
+                          <tr
+                            key={l.idTemp}
+                            className={
+                              l.statusValido
+                                ? 'hover:bg-slate-50/60'
+                                : 'bg-rose-50/50 hover:bg-rose-50'
+                            }
+                          >
+                            <td className="p-2 whitespace-nowrap">
+                              {l.statusValido ? (
+                                <span className="flex items-center gap-1 text-emerald-700 font-medium">
+                                  <CheckCircle2 className="w-3.5 h-3.5" /> Ok
+                                </span>
+                              ) : (
+                                <span
+                                  className="flex items-center gap-1 text-rose-600 font-medium"
+                                  title={l.erros.join(', ')}
+                                >
+                                  <AlertTriangle className="w-3.5 h-3.5" /> Erro
+                                </span>
+                              )}
+                            </td>
+                            <td className="p-2 font-medium text-slate-800 whitespace-nowrap">
+                              {l.mesNome} / {l.ano}
+                            </td>
+                            <td className="p-2 text-right text-slate-700">{formatBRL(l.meta_1)}</td>
+                            <td className="p-2 text-right text-slate-700">{formatBRL(l.meta_2)}</td>
+                            <td className="p-2 text-right font-medium text-slate-900">
+                              {formatBRL(l.realizado_faturamento)}
+                            </td>
+                            <td className="p-2 text-right text-slate-700">
+                              {l.realizado_tickets || '-'}
+                            </td>
+                            <td className="p-2 text-right text-slate-700">
+                              {formatBRL(l.realizado_tm)}
+                            </td>
+                            <td className="p-2 text-slate-500 text-[11px]">
+                              {l.erros.length > 0 ? (
+                                <span className="text-rose-600">{l.erros.join(', ')}</span>
+                              ) : l.avisos.length > 0 ? (
+                                <span className="text-amber-700">{l.avisos.join(', ')}</span>
+                              ) : (
+                                '-'
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
+              )}
+            </div>
+          )}
+
+          {/* ETAPA OPCIONAL: MAPEAMENTO MANUAL DE UMA ABA ESPECÍFICA */}
+          {etapa === 'mapeamento_manual' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between bg-slate-50 p-3 rounded-lg border border-slate-200">
+                <div className="text-xs">
+                  Aba em edição: <strong className="text-slate-800">{abaSelecionada}</strong>
+                </div>
+                <Button
+                  size="sm"
+                  onClick={handleSalvarMapeamentoManualEVoltar}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs"
+                >
+                  Confirmar Ajuste e Voltar ao Consolidado
+                </Button>
               </div>
 
               <div className="border border-slate-200 rounded-lg overflow-hidden">
@@ -375,7 +679,8 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {camposSistemaDisponiveis.map((campo) => {
-                      const valorMapeado = mapeamento[campo.chave] || '__IGNORAR__'
+                      const valorMapeado = mapeamentoManual[campo.chave] || '__IGNORAR__'
+                      const colunasAba = abas.find((a) => a.nome === abaSelecionada)?.colunas || []
 
                       return (
                         <tr key={campo.chave} className="hover:bg-slate-50/70">
@@ -388,7 +693,9 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
                           <td className="p-2">
                             <Select
                               value={valorMapeado}
-                              onValueChange={(val) => handleAtualizarMapeamento(campo.chave, val)}
+                              onValueChange={(val) =>
+                                handleAtualizarMapeamentoManual(campo.chave, val)
+                              }
                             >
                               <SelectTrigger className="text-xs h-8 bg-white border-slate-200">
                                 <SelectValue placeholder="-- Não importar este campo --" />
@@ -397,7 +704,7 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
                                 <SelectItem value="__IGNORAR__">
                                   -- Não importar este campo --
                                 </SelectItem>
-                                {colunasDaAbaAtual.map((col) => (
+                                {colunasAba.map((col) => (
                                   <SelectItem key={col} value={col}>
                                     {col}
                                   </SelectItem>
@@ -414,117 +721,66 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
             </div>
           )}
 
-          {/* ETAPA 3: PREVIEW */}
-          {etapa === 'preview' && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between text-xs text-slate-600 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-                <div>
-                  Total detectado: <strong>{linhasProcessadas.length}</strong> meses | Válidos para
-                  gravação:{' '}
-                  <strong className="text-emerald-700">
-                    {linhasProcessadas.filter((l) => l.statusValido).length}
-                  </strong>{' '}
-                  | Inconsistentes:{' '}
-                  <strong className="text-amber-700">
-                    {linhasProcessadas.filter((l) => !l.statusValido).length}
-                  </strong>
+          {/* ETAPA 3: RELATÓRIO FINAL DA GRAVAÇÃO */}
+          {etapa === 'relatorio' && resultadoFinal && (
+            <div className="space-y-4">
+              <div className="p-4 bg-emerald-50 rounded-lg border border-emerald-200 text-xs text-emerald-900 space-y-1">
+                <div className="flex items-center gap-2 font-bold text-sm text-emerald-800">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                  Importação Finalizada com Sucesso!
                 </div>
-                <div className="text-slate-500">
-                  Ano base: <strong>{anoReferencia}</strong>
-                </div>
+                <p>
+                  Foram gravados/atualizados <strong>{resultadoFinal.totalGeralMeses} meses</strong>{' '}
+                  no banco de dados através da operação consolidada em lote.
+                </p>
               </div>
 
-              <div className="border border-slate-200 rounded-lg overflow-x-auto max-h-[380px]">
+              {resultadoFinal.errosGerais.length > 0 && (
+                <div className="p-3 bg-rose-50 rounded-lg border border-rose-200 text-xs text-rose-800 space-y-1">
+                  <strong className="block font-semibold">Ocorrências registradas:</strong>
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    {resultadoFinal.errosGerais.map((err, i) => (
+                      <li key={i}>{err}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Tabela do Relatório por Loja */}
+              <div className="border border-slate-200 rounded-lg overflow-hidden bg-white">
+                <div className="bg-slate-100 p-2.5 font-semibold text-xs text-slate-800 border-b border-slate-200">
+                  Detalhamento por Loja Importada
+                </div>
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-100 text-slate-700 font-semibold sticky top-0 z-10 border-b border-slate-200">
+                  <thead className="bg-slate-50 text-slate-700 font-semibold border-b border-slate-200">
                     <tr>
-                      <th className="p-2">Status</th>
-                      <th className="p-2">Mês/Ano</th>
-                      <th className="p-2 text-right">Meta 1</th>
-                      <th className="p-2 text-right">Meta 2</th>
-                      <th className="p-2 text-right">Meta 3</th>
-                      <th className="p-2 text-right">Realizado Fat.</th>
-                      <th className="p-2 text-right">Tickets</th>
-                      <th className="p-2 text-right">TM</th>
-                      {modelo?.codigo === 'under_down' && (
-                        <>
-                          <th className="p-2 text-right">Desconto R$</th>
-                          <th className="p-2 text-right">% Desc</th>
-                        </>
-                      )}
-                      {modelo?.codigo === 'havaianas' && (
-                        <>
-                          <th className="p-2 text-right">Volume</th>
-                          <th className="p-2 text-right">PM</th>
-                          <th className="p-2 text-right">P/A</th>
-                        </>
-                      )}
+                      <th className="p-2">Loja</th>
+                      <th className="p-2">Aba Origem</th>
+                      <th className="p-2 text-right">Meses Importados</th>
+                      <th className="p-2">Meses Ignorados / Motivo</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {linhasProcessadas.map((l) => (
-                      <tr
-                        key={l.idTemp}
-                        className={
-                          l.statusValido ? 'hover:bg-slate-50/60' : 'bg-rose-50/50 hover:bg-rose-50'
-                        }
-                      >
-                        <td className="p-2">
-                          {l.statusValido ? (
-                            <span className="flex items-center gap-1 text-emerald-700 font-medium">
-                              <CheckCircle2 className="w-3.5 h-3.5" /> Ok
-                            </span>
+                    {resultadoFinal.lojasProcessadas.map((r) => (
+                      <tr key={r.lojaId} className="hover:bg-slate-50/60">
+                        <td className="p-2 font-medium text-slate-800">
+                          {r.lojaCodigo} — {r.lojaNome}
+                        </td>
+                        <td className="p-2 text-slate-600 font-mono">[{r.abaNome}]</td>
+                        <td className="p-2 text-right font-bold text-emerald-700">
+                          {r.mesesInseridosOuAtualizados} meses
+                        </td>
+                        <td className="p-2 text-slate-500 text-[11px]">
+                          {r.mesesIgnorados.length === 0 ? (
+                            <span className="text-emerald-700">Nenhum</span>
                           ) : (
-                            <span
-                              className="flex items-center gap-1 text-rose-600 font-medium"
-                              title={l.erros.join(', ')}
-                            >
-                              <AlertTriangle className="w-3.5 h-3.5" /> Erro
-                            </span>
+                            r.mesesIgnorados.map((ign, idx) => (
+                              <span key={idx} className="block text-amber-700">
+                                {ign.competencia}: {ign.motivo}
+                              </span>
+                            ))
                           )}
                         </td>
-                        <td className="p-2 font-medium text-slate-800">
-                          {l.mesNome} / {l.ano}
-                        </td>
-                        <td className="p-2 text-right text-slate-700">{formatBRL(l.meta_1)}</td>
-                        <td className="p-2 text-right text-slate-700">{formatBRL(l.meta_2)}</td>
-                        <td className="p-2 text-right text-slate-700">{formatBRL(l.meta_3)}</td>
-                        <td className="p-2 text-right font-medium text-slate-900">
-                          {formatBRL(l.realizado_faturamento)}
-                        </td>
-                        <td className="p-2 text-right text-slate-700">
-                          {l.realizado_tickets || '-'}
-                        </td>
-                        <td className="p-2 text-right text-slate-700">
-                          {formatBRL(l.realizado_tm)}
-                        </td>
-
-                        {modelo?.codigo === 'under_down' && (
-                          <>
-                            <td className="p-2 text-right text-slate-700">
-                              {formatBRL(l.realizado_desconto_valor)}
-                            </td>
-                            <td className="p-2 text-right text-slate-700">
-                              {l.realizado_desconto_percentual
-                                ? `${l.realizado_desconto_percentual}%`
-                                : '-'}
-                            </td>
-                          </>
-                        )}
-
-                        {modelo?.codigo === 'havaianas' && (
-                          <>
-                            <td className="p-2 text-right text-slate-700">
-                              {l.realizado_volume || '-'}
-                            </td>
-                            <td className="p-2 text-right text-slate-700">
-                              {formatBRL(l.realizado_pm)}
-                            </td>
-                            <td className="p-2 text-right text-slate-700">
-                              {l.realizado_pa ? l.realizado_pa.toFixed(2) : '-'}
-                            </td>
-                          </>
-                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -534,10 +790,10 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
           )}
         </div>
 
-        {/* Rodapé com Ações */}
+        {/* RODAPÉ DO MODAL */}
         <DialogFooter className="border-t border-slate-100 pt-3 flex items-center justify-between">
           <div>
-            {etapa === 'mapeamento' && (
+            {etapa === 'consolidado' && (
               <Button
                 variant="outline"
                 size="sm"
@@ -547,53 +803,63 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
                 Voltar
               </Button>
             )}
-            {etapa === 'preview' && (
+            {etapa === 'mapeamento_manual' && (
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setEtapa('mapeamento')}
+                onClick={() => setEtapa('consolidado')}
                 className="text-xs"
               >
-                Ajustar Mapeamento
+                Cancelar Ajuste
               </Button>
             )}
           </div>
 
           <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => onOpenChange(false)}
-              className="text-xs"
-            >
-              Cancelar
-            </Button>
-
-            {etapa === 'mapeamento' && (
+            {etapa !== 'relatorio' && (
               <Button
+                variant="outline"
                 size="sm"
-                onClick={handleAvancarParaPreview}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs"
+                onClick={() => onOpenChange(false)}
+                className="text-xs"
               >
-                Pré-visualizar Linhas
+                Fechar
               </Button>
             )}
 
-            {etapa === 'preview' && (
+            {etapa === 'consolidado' && (
               <Button
                 size="sm"
-                onClick={handleConfirmarImportacao}
-                disabled={salvando || linhasProcessadas.filter((l) => l.statusValido).length === 0}
+                onClick={handleConfirmarImportacaoLote}
+                disabled={salvando || consolidadoLojas.length === 0}
                 className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs"
               >
                 {salvando ? (
                   <>
                     <RefreshCw className="w-3.5 h-3.5 animate-spin mr-2" />
-                    Gravando no Banco...
+                    Gravando Lote no Banco...
                   </>
                 ) : (
-                  `Gravar no Banco (${linhasProcessadas.filter((l) => l.statusValido).length} meses)`
+                  <>
+                    <Sparkles className="w-3.5 h-3.5 mr-1" />
+                    {modoImportacao === 'todas_lojas'
+                      ? `Importar Tudo de Uma Vez (${totaisGerais.totalLinhasValidas} meses / ${consolidadoLojas.length} lojas)`
+                      : `Importar Loja Atual (${consolidadoLojas.find((c) => c.loja.id === lojaAtual.id)?.linhasValidasCount || 0} meses)`}
+                  </>
                 )}
+              </Button>
+            )}
+
+            {etapa === 'relatorio' && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  onOpenChange(false)
+                  setEtapa('upload')
+                }}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs"
+              >
+                Concluir
               </Button>
             )}
           </div>
