@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-27T00:44:06.927Z",
+  "generatedAt": "2026-09-27T01:05:45.241Z",
   "collections": [
     {
       "name": "users",
@@ -1960,6 +1960,25 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "perfil_politica_chave",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": [
+            "funcionario",
+            "gerente",
+            "confeiteira",
+            "supervisor_1",
+            "supervisor_2",
+            "area_financeiro",
+            "area_comercial",
+            "area_marketing",
+            "area_logistica_manutencao",
+            "area_compras_ti",
+            "area_aux_escritorio"
+          ]
         }
       ],
       "indexes": ["CREATE UNIQUE INDEX idx_cargos_nome ON cargos (nome)"]
@@ -4146,6 +4165,174 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "bonus_pe_tipo",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["valor_fixo", "percentual"]
+        },
+        {
+          "name": "metas_sequenciais",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_1_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_1_tipo",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["valor_fixo", "percentual"]
+        },
+        {
+          "name": "meta_1_valor",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_1_regra",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_2_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_2_tipo",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["valor_fixo", "percentual"]
+        },
+        {
+          "name": "meta_2_valor",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_2_regra",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_3_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_3_tipo",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["valor_fixo", "percentual"]
+        },
+        {
+          "name": "meta_3_valor",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_3_regra",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_4_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_4_tipo",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["valor_fixo", "percentual"]
+        },
+        {
+          "name": "meta_4_valor",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_4_regra",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_5_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_5_tipo",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["valor_fixo", "percentual"]
+        },
+        {
+          "name": "meta_5_valor",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_5_regra",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "referencia_inss",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "referencia_fgts",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "referencia_dsr",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "referencia_salario_familia",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "vt_desconto_percentual",
+          "type": "number",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -4227,6 +4414,13 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "tipo_valor",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["moeda", "percentual"]
         }
       ],
       "indexes": [

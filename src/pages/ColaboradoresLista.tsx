@@ -1326,9 +1326,10 @@ export const ColaboradoresLista: React.FC = () => {
                       {cargosAtivos.map((cg) => (
                         <SelectItem key={cg.id} value={cg.id}>
                           {cg.nome}
+                          {cg.perfil_politica_chave ? ` (Perfil: ${cg.perfil_politica_chave})` : ''}
                         </SelectItem>
                       ))}
-                    </SelectContent>
+                    </SelectContent>{' '}
                   </Select>
                 </div>
 

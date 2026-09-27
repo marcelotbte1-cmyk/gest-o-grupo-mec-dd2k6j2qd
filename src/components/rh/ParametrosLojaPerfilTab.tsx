@@ -1,16 +1,30 @@
-import { useEffect, useState, useMemo } from 'react'
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
+import React, { useState, useEffect, useMemo } from 'react'
+import {
+  Store,
+  Plus,
+  Search,
+  Edit2,
+  Trash2,
+  CheckCircle2,
+  XCircle,
+  PackageCheck,
+  Percent,
+  FileSpreadsheet,
+  Layers,
+  Calculator,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogDescription,
+  DialogFooter,
 } from '@/components/ui/dialog'
 import {
   AlertDialog,
@@ -22,47 +36,34 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import {
-  Plus,
-  Edit2,
-  Trash2,
-  Search,
-  Store,
-  CheckCircle2,
-  XCircle,
-  HelpCircle,
-  Percent,
-  DollarSign,
-  PackageCheck,
-  ChevronRight,
-} from 'lucide-react'
+import pb from '@/lib/pocketbase/client'
 import { useToast } from '@/hooks/use-toast'
+import { formatarDataBR } from '@/lib/formatters'
 import {
-  PoliticaLojaPerfil,
-  PoliticaBeneficioPadrao,
   Loja,
   Sindicato,
   BeneficioTipo,
+  PoliticaLojaPerfil,
+  PoliticaBeneficioPadrao,
   PerfilPoliticaChave,
+  MetaSequencialConfig,
+  TipoValorBonus,
 } from '@/types'
 import {
+  PERFIS_POLITICA,
+  isLojaBonusPeFixo,
+  VALOR_BONUS_PE_FIXO,
+  calcularAdicionalConfianca,
   listPoliticasLojaPerfil,
   createPoliticaLojaPerfil,
   updatePoliticaLojaPerfil,
   deletePoliticaLojaPerfil,
   listBeneficiosPadraoPorPolitica,
   createBeneficioPadrao,
-  updateBeneficioPadrao,
   deleteBeneficioPadrao,
   listSindicatos,
   listBeneficiosTipos,
-  calcularAdicionalConfianca,
-  isLojaBonusPeFixo,
-  PERFIS_POLITICA,
-  VALOR_BONUS_PE_FIXO,
 } from '@/services/politicaSalarial'
-import pb from '@/lib/pocketbase/client'
-import { formatarDataBR } from '@/lib/formatters'
 
 export function ParametrosLojaPerfilTab() {
   const { toast } = useToast()
@@ -74,13 +75,23 @@ export function ParametrosLojaPerfilTab() {
   const [loading, setLoading] = useState(true)
 
   // Filtros
-  const [lojaSelecionadaId, setLojaSelecionadaId] = useState<string>('todas')
   const [busca, setBusca] = useState('')
+  const [lojaSelecionadaId, setLojaSelecionadaId] = useState<string>('todas')
 
   // Modal Política Loja + Perfil
   const [modalPoliticaAberto, setModalPoliticaAberto] = useState(false)
   const [salvandoPolitica, setSalvandoPolitica] = useState(false)
+  const [abaModalAtiva, setAbaModalAtiva] = useState<'fixa' | 'bonificacoes'>('fixa')
   const [politicaEdicao, setPoliticaEdicao] = useState<Partial<PoliticaLojaPerfil> | null>(null)
+
+  // Estado local para as 5 metas sequenciais
+  const [metasEdicao, setMetasEdicao] = useState<MetaSequencialConfig[]>([
+    { numero: 1, nome: 'PE', tipo: 'valor_fixo', valor: 100, regra: 'Ponto de Equilíbrio' },
+    { numero: 2, nome: 'M1', tipo: 'percentual', valor: 1.0, regra: '100% da Meta 1' },
+    { numero: 3, nome: 'M2', tipo: 'percentual', valor: 1.5, regra: 'Meta 2 Superada' },
+    { numero: 4, nome: 'M3', tipo: 'percentual', valor: 2.0, regra: 'Meta 3 Superada' },
+    { numero: 5, nome: 'Meta Premium', tipo: 'valor_fixo', valor: 300, regra: 'Meta Premium' },
+  ])
 
   // Modal Benefícios da Política
   const [modalBeneficiosAberto, setModalBeneficiosAberto] = useState(false)
@@ -92,6 +103,7 @@ export function ParametrosLojaPerfilTab() {
   const [modalNovoBeneficioAberto, setModalNovoBeneficioAberto] = useState(false)
   const [novoBeneficioData, setNovoBeneficioData] = useState<Partial<PoliticaBeneficioPadrao>>({
     beneficio_tipo_id: '',
+    tipo_valor: 'moeda',
     valor_padrao: 0,
     percentual_padrao: 0,
     regra_customizada: '',
@@ -158,14 +170,57 @@ export function ParametrosLojaPerfilTab() {
         ? `${p.expand.loja_id.codigo} ${p.expand.loja_id.nome}`.toLowerCase()
         : ''
       const sindNome = p.expand?.sindicato_id?.nome?.toLowerCase() || ''
-      return (
-        p.perfil_nome.toLowerCase().includes(b) ||
-        lojaNome.includes(b) ||
-        sindNome.includes(b) ||
-        (p.observacoes_negociar && p.observacoes_negociar.toLowerCase().includes(b))
-      )
+      return p.perfil_nome.toLowerCase().includes(b) || lojaNome.includes(b) || sindNome.includes(b)
     })
   }, [politicas, lojaSelecionadaId, busca])
+
+  // Helper para montar metas de um registro
+  const inicializarMetas = (p?: Partial<PoliticaLojaPerfil>): MetaSequencialConfig[] => {
+    if (
+      p?.metas_sequenciais &&
+      Array.isArray(p.metas_sequenciais) &&
+      p.metas_sequenciais.length > 0
+    ) {
+      return p.metas_sequenciais
+    }
+    // Caso venha dos campos diretos meta_1 ... meta_5
+    const metas: MetaSequencialConfig[] = []
+    const defaults = [
+      {
+        nome: 'PE',
+        tipo: 'valor_fixo' as TipoValorBonus,
+        valor: 100,
+        regra: 'Ponto de Equilíbrio',
+      },
+      { nome: 'M1', tipo: 'percentual' as TipoValorBonus, valor: 1.0, regra: '100% da Meta 1' },
+      { nome: 'M2', tipo: 'percentual' as TipoValorBonus, valor: 1.5, regra: 'Meta 2' },
+      { nome: 'M3', tipo: 'percentual' as TipoValorBonus, valor: 2.0, regra: 'Meta 3' },
+      {
+        nome: 'Meta Premium',
+        tipo: 'valor_fixo' as TipoValorBonus,
+        valor: 300,
+        regra: 'Meta Premium',
+      },
+    ]
+    for (let i = 1; i <= 5; i++) {
+      const def = defaults[i - 1]
+      const nomeVal = (p as any)?.[`meta_${i}_nome`] || def.nome
+      const tipoVal = ((p as any)?.[`meta_${i}_tipo`] as TipoValorBonus) || def.tipo
+      const valorVal =
+        (p as any)?.[`meta_${i}_valor`] !== undefined
+          ? Number((p as any)[`meta_${i}_valor`])
+          : def.valor
+      const regraVal = (p as any)?.[`meta_${i}_regra`] || def.regra
+      metas.push({
+        numero: i,
+        nome: nomeVal,
+        tipo: tipoVal,
+        valor: valorVal,
+        regra: regraVal,
+      })
+    }
+    return metas
+  }
 
   // Abrir criação de Política
   const handleAbrirNovaPolitica = () => {
@@ -173,6 +228,33 @@ export function ParametrosLojaPerfilTab() {
     const lojaCodigo = lojaInicial?.codigo || ''
     const temBonusPeFixo = isLojaBonusPeFixo(lojaCodigo)
 
+    const metas = [
+      {
+        numero: 1,
+        nome: 'PE',
+        tipo: (temBonusPeFixo ? 'valor_fixo' : 'percentual') as TipoValorBonus,
+        valor: temBonusPeFixo ? VALOR_BONUS_PE_FIXO : 95,
+        regra: temBonusPeFixo ? 'R$ 100 fixo L04/L09/L10' : '95% da Meta 1',
+      },
+      {
+        numero: 2,
+        nome: 'M1',
+        tipo: 'percentual' as TipoValorBonus,
+        valor: 1.0,
+        regra: '100% da Meta 1',
+      },
+      { numero: 3, nome: 'M2', tipo: 'percentual' as TipoValorBonus, valor: 1.5, regra: 'Meta 2' },
+      { numero: 4, nome: 'M3', tipo: 'percentual' as TipoValorBonus, valor: 2.0, regra: 'Meta 3' },
+      {
+        numero: 5,
+        nome: 'Meta Premium',
+        tipo: 'valor_fixo' as TipoValorBonus,
+        valor: 300,
+        regra: 'Superação contínua',
+      },
+    ]
+
+    setMetasEdicao(metas)
     setPoliticaEdicao({
       loja_id: lojaInicial?.id || '',
       perfil_chave: 'funcionario',
@@ -182,24 +264,40 @@ export function ParametrosLojaPerfilTab() {
       piso_8h: 0,
       percentual_cargo_confianca: 0,
       vt_ativo: true,
+      vt_desconto_percentual: 6,
       vt_regra: 'Dias trabalhados (desconto legal 6%)',
+      referencia_inss: 'Tabela Progressiva INSS',
+      referencia_fgts: '8% sobre remuneração bruta',
+      referencia_dsr: 'DSR sobre variáveis e domingos conforme escala',
+      referencia_salario_familia: 'Conforme faixa legal de dependentes',
+      bonus_pe_tipo: temBonusPeFixo ? 'valor_fixo' : 'percentual',
       bonus_pe_fixo: temBonusPeFixo ? VALOR_BONUS_PE_FIXO : 0,
       bonus_pe_regra: temBonusPeFixo
         ? 'Bônus PE Fixo R$ 100,00 (Regra específica L04/L09/L10)'
         : '95% da Meta 1 de Faturamento',
       vigencia_inicio: new Date().toISOString().slice(0, 10),
       vigencia_fim: '',
-      observacoes_negociar: '',
-      itens_negociar: {},
       ativo: true,
     })
+    setAbaModalAtiva('fixa')
     setModalPoliticaAberto(true)
   }
 
   // Abrir edição de Política
   const handleAbrirEditarPolitica = (item: PoliticaLojaPerfil) => {
     setPoliticaEdicao({ ...item })
+    setMetasEdicao(inicializarMetas(item))
+    setAbaModalAtiva('fixa')
     setModalPoliticaAberto(true)
+  }
+
+  // Atualizar uma das 5 metas no modal
+  const handleAtualizarMeta = (index: number, campo: keyof MetaSequencialConfig, valor: any) => {
+    setMetasEdicao((prev) => {
+      const clone = [...prev]
+      clone[index] = { ...clone[index], [campo]: valor }
+      return clone
+    })
   }
 
   // Salvar Política
@@ -225,15 +323,18 @@ export function ParametrosLojaPerfilTab() {
       const valorBonusPe = ehLojaPeFixo
         ? VALOR_BONUS_PE_FIXO
         : Number(politicaEdicao.bonus_pe_fixo) || 0
+      const tipoBonusPe: TipoValorBonus = ehLojaPeFixo
+        ? 'valor_fixo'
+        : (politicaEdicao.bonus_pe_tipo as TipoValorBonus) || 'valor_fixo'
 
-      const payload: Omit<PoliticaLojaPerfil, 'id' | 'created' | 'updated'> = {
+      const payload: Partial<PoliticaLojaPerfil> = {
         loja_id: politicaEdicao.loja_id,
         perfil_chave: politicaEdicao.perfil_chave as PerfilPoliticaChave,
         perfil_nome: nomePerfil,
         sindicato_id: politicaEdicao.sindicato_id || undefined,
+        // Parte Fixa Obrigatória no Holerite
         piso_6h: Number(politicaEdicao.piso_6h) || 0,
         piso_8h: Number(politicaEdicao.piso_8h) || 0,
-        // Cargo de confiança: usuário definiu padrão 40% calculado pelo sistema
         percentual_cargo_confianca:
           politicaEdicao.perfil_chave === 'gerente'
             ? politicaEdicao.percentual_cargo_confianca !== undefined
@@ -241,15 +342,43 @@ export function ParametrosLojaPerfilTab() {
               : 40
             : Number(politicaEdicao.percentual_cargo_confianca || 0),
         vt_ativo: Boolean(politicaEdicao.vt_ativo),
+        vt_desconto_percentual: Number(politicaEdicao.vt_desconto_percentual) || 6,
         vt_regra: politicaEdicao.vt_regra || 'Dias trabalhados (desconto legal 6%)',
+        referencia_inss: politicaEdicao.referencia_inss || 'Tabela Progressiva INSS',
+        referencia_fgts: politicaEdicao.referencia_fgts || '8% sobre remuneração bruta',
+        referencia_dsr: politicaEdicao.referencia_dsr || 'DSR conforme escala',
+        referencia_salario_familia:
+          politicaEdicao.referencia_salario_familia || 'Conforme faixa de dependentes',
+        // Parte de Bonificações e Metas (R$ ou %)
+        bonus_pe_tipo: tipoBonusPe,
         bonus_pe_fixo: valorBonusPe,
         bonus_pe_regra: ehLojaPeFixo
           ? 'Bônus PE Fixo R$ 100,00 (Regra específica L04/L09/L10)'
           : politicaEdicao.bonus_pe_regra || '95% da Meta 1 de Faturamento',
+        metas_sequenciais: metasEdicao,
+        // Espelhar metas 1 a 5 para conveniência
+        meta_1_nome: metasEdicao[0]?.nome || 'PE',
+        meta_1_tipo: metasEdicao[0]?.tipo || 'valor_fixo',
+        meta_1_valor: Number(metasEdicao[0]?.valor) || 0,
+        meta_1_regra: metasEdicao[0]?.regra || '',
+        meta_2_nome: metasEdicao[1]?.nome || 'M1',
+        meta_2_tipo: metasEdicao[1]?.tipo || 'percentual',
+        meta_2_valor: Number(metasEdicao[1]?.valor) || 0,
+        meta_2_regra: metasEdicao[1]?.regra || '',
+        meta_3_nome: metasEdicao[2]?.nome || 'M2',
+        meta_3_tipo: metasEdicao[2]?.tipo || 'percentual',
+        meta_3_valor: Number(metasEdicao[2]?.valor) || 0,
+        meta_3_regra: metasEdicao[2]?.regra || '',
+        meta_4_nome: metasEdicao[3]?.nome || 'M3',
+        meta_4_tipo: metasEdicao[3]?.tipo || 'percentual',
+        meta_4_valor: Number(metasEdicao[3]?.valor) || 0,
+        meta_4_regra: metasEdicao[3]?.regra || '',
+        meta_5_nome: metasEdicao[4]?.nome || 'Meta Premium',
+        meta_5_tipo: metasEdicao[4]?.tipo || 'valor_fixo',
+        meta_5_valor: Number(metasEdicao[4]?.valor) || 0,
+        meta_5_regra: metasEdicao[4]?.regra || '',
         vigencia_inicio: politicaEdicao.vigencia_inicio || new Date().toISOString().slice(0, 10),
         vigencia_fim: politicaEdicao.vigencia_fim || undefined,
-        observacoes_negociar: politicaEdicao.observacoes_negociar || '',
-        itens_negociar: politicaEdicao.itens_negociar || {},
         ativo: politicaEdicao.ativo !== false,
       }
 
@@ -257,7 +386,7 @@ export function ParametrosLojaPerfilTab() {
         await updatePoliticaLojaPerfil(politicaEdicao.id, payload)
         toast({ title: 'Parâmetros de política atualizados com sucesso' })
       } else {
-        await createPoliticaLojaPerfil(payload)
+        await createPoliticaLojaPerfil(payload as any)
         toast({ title: 'Política cadastrada para a loja e perfil' })
       }
 
@@ -324,7 +453,7 @@ export function ParametrosLojaPerfilTab() {
       setBeneficiosDaPolitica(bens)
     } catch (err: any) {
       toast({
-        title: 'Erro ao carregar benefícios padrão',
+        title: 'Erro ao carregar benefícios da política',
         description: err?.message,
         variant: 'destructive',
       })
@@ -346,21 +475,22 @@ export function ParametrosLojaPerfilTab() {
 
     setSalvandoBeneficio(true)
     try {
+      const ehPercentual = novoBeneficioData.tipo_valor === 'percentual'
       const payload: Omit<PoliticaBeneficioPadrao, 'id' | 'created' | 'updated'> = {
         politica_id: politicaSelecionada.id,
         beneficio_tipo_id: novoBeneficioData.beneficio_tipo_id,
-        valor_padrao: Number(novoBeneficioData.valor_padrao) || 0,
-        percentual_padrao: Number(novoBeneficioData.percentual_padrao) || 0,
+        tipo_valor: novoBeneficioData.tipo_valor || 'moeda',
+        valor_padrao: ehPercentual ? 0 : Number(novoBeneficioData.valor_padrao) || 0,
+        percentual_padrao: ehPercentual ? Number(novoBeneficioData.percentual_padrao) || 0 : 0,
         regra_customizada: novoBeneficioData.regra_customizada || '',
-        a_negociar: Boolean(novoBeneficioData.a_negociar),
-        valor_negociado: novoBeneficioData.valor_negociado || '',
+        a_negociar: false,
+        valor_negociado: '',
         ativo: novoBeneficioData.ativo !== false,
       }
 
       await createBeneficioPadrao(payload)
-      toast({ title: 'Benefício vinculado à política com sucesso' })
+      toast({ title: 'Benefício / Bonificação vinculado com sucesso' })
       setModalNovoBeneficioAberto(false)
-      // Recarregar
       const bens = await listBeneficiosPadraoPorPolitica(politicaSelecionada.id)
       setBeneficiosDaPolitica(bens)
     } catch (err: any) {
@@ -377,14 +507,14 @@ export function ParametrosLojaPerfilTab() {
   const handleExcluirBeneficioPadrao = async (id: string) => {
     try {
       await deleteBeneficioPadrao(id)
-      toast({ title: 'Benefício removido da política' })
+      toast({ title: 'Item removido da política' })
       if (politicaSelecionada) {
         const bens = await listBeneficiosPadraoPorPolitica(politicaSelecionada.id)
         setBeneficiosDaPolitica(bens)
       }
     } catch (err: any) {
       toast({
-        title: 'Erro ao remover benefício',
+        title: 'Erro ao remover item',
         description: err?.message,
         variant: 'destructive',
       })
@@ -409,9 +539,9 @@ export function ParametrosLojaPerfilTab() {
               Parâmetros da Política por Loja + Perfil
             </CardTitle>
             <CardDescription className="text-xs text-slate-500 mt-0.5">
-              Configurações parametrizáveis para as Lojas (L01 a L11) e Matriz/Escritório por perfil
-              de colaborador. Inclui pisos 6h/8h, % de cargo de confiança calculado automaticamente
-              (40% do piso), VT, bônus PE e itens a negociar.
+              Estrutura separada em (a) Parte Fixa Obrigatória no Holerite (pisos 6h/8h, 40% cargo
+              de confiança, VT 6%, DSR/INSS/FGTS) e (b) Bonificações e Benefícios (R$ ou %, até 5
+              metas sequenciais: PE, M1, M2, M3, Meta Premium).
             </CardDescription>
           </div>
 
@@ -457,13 +587,13 @@ export function ParametrosLojaPerfilTab() {
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] font-semibold">
                 <tr>
                   <th className="p-3">Loja / Unidade</th>
-                  <th className="p-3">Perfil Funcional</th>
+                  <th className="p-3">Perfil / Função do Quadro</th>
                   <th className="p-3">Sindicato</th>
                   <th className="p-3 text-right">Pisos (6h / 8h)</th>
                   <th className="p-3 text-right">Cargo de Confiança</th>
-                  <th className="p-3">Vale Transporte</th>
-                  <th className="p-3">Bônus PE (Meta 1)</th>
-                  <th className="p-3">Itens a Negociar</th>
+                  <th className="p-3">Parte Fixa (VT / DSR)</th>
+                  <th className="p-3">Bônus PE</th>
+                  <th className="p-3">Metas Sequenciais (Até 5)</th>
                   <th className="p-3">Status</th>
                   <th className="p-3 text-right">Ações</th>
                 </tr>
@@ -493,6 +623,47 @@ export function ParametrosLojaPerfilTab() {
                     const ehGerente = item.perfil_chave === 'gerente'
                     const ehPeFixo = isLojaBonusPeFixo(loja?.codigo)
 
+                    const metasExibir =
+                      item.metas_sequenciais && item.metas_sequenciais.length > 0
+                        ? item.metas_sequenciais
+                        : [
+                            item.meta_1_nome
+                              ? {
+                                  nome: item.meta_1_nome,
+                                  tipo: item.meta_1_tipo,
+                                  valor: item.meta_1_valor,
+                                }
+                              : null,
+                            item.meta_2_nome
+                              ? {
+                                  nome: item.meta_2_nome,
+                                  tipo: item.meta_2_tipo,
+                                  valor: item.meta_2_valor,
+                                }
+                              : null,
+                            item.meta_3_nome
+                              ? {
+                                  nome: item.meta_3_nome,
+                                  tipo: item.meta_3_tipo,
+                                  valor: item.meta_3_valor,
+                                }
+                              : null,
+                            item.meta_4_nome
+                              ? {
+                                  nome: item.meta_4_nome,
+                                  tipo: item.meta_4_tipo,
+                                  valor: item.meta_4_valor,
+                                }
+                              : null,
+                            item.meta_5_nome
+                              ? {
+                                  nome: item.meta_5_nome,
+                                  tipo: item.meta_5_tipo,
+                                  valor: item.meta_5_valor,
+                                }
+                              : null,
+                          ].filter(Boolean)
+
                     return (
                       <tr key={item.id} className="hover:bg-slate-50 transition-colors">
                         <td className="p-3">
@@ -516,7 +687,10 @@ export function ParametrosLojaPerfilTab() {
 
                         <td className="p-3 text-slate-700">
                           {sindicato ? (
-                            <span title={sindicato.nome} className="truncate max-w-[130px] block">
+                            <span
+                              title={sindicato.nome}
+                              className="truncate max-w-[130px] block font-medium"
+                            >
                               {sindicato.nome}
                             </span>
                           ) : (
@@ -567,18 +741,23 @@ export function ParametrosLojaPerfilTab() {
                         <td className="p-3">
                           {item.vt_ativo ? (
                             <div>
-                              <span className="text-slate-800 font-medium">Ativo</span>
+                              <span className="text-slate-800 font-medium">
+                                VT ({item.vt_desconto_percentual || 6}% desc)
+                              </span>
                               <div className="text-[10px] text-slate-500 line-clamp-1">
                                 {item.vt_regra || 'Dias trabalhados'}
                               </div>
                             </div>
                           ) : (
-                            <span className="text-slate-400">Não optante</span>
+                            <span className="text-slate-400">VT não optante</span>
                           )}
                         </td>
 
                         <td className="p-3">
-                          {ehPeFixo || (item.bonus_pe_fixo && item.bonus_pe_fixo > 0) ? (
+                          {ehPeFixo ||
+                          (item.bonus_pe_tipo === 'valor_fixo' &&
+                            item.bonus_pe_fixo &&
+                            item.bonus_pe_fixo > 0) ? (
                             <div>
                               <span className="font-semibold text-emerald-800 font-mono">
                                 FIXO R${' '}
@@ -587,7 +766,16 @@ export function ParametrosLojaPerfilTab() {
                                   { minimumFractionDigits: 2 },
                                 )}
                               </span>
-                              <div className="text-[10px] text-slate-500">Regra L04/L09/L10</div>
+                              <div className="text-[10px] text-slate-500">
+                                {ehPeFixo ? 'Regra L04/L09/L10' : 'Valor em R$'}
+                              </div>
+                            </div>
+                          ) : item.bonus_pe_tipo === 'percentual' ? (
+                            <div>
+                              <span className="font-semibold text-emerald-800 font-mono">
+                                {Number(item.bonus_pe_fixo || 95)}%
+                              </span>
+                              <div className="text-[10px] text-slate-500">Percentual Meta 1</div>
                             </div>
                           ) : (
                             <div>
@@ -597,17 +785,31 @@ export function ParametrosLojaPerfilTab() {
                           )}
                         </td>
 
-                        <td className="p-3 max-w-[140px]">
-                          {item.observacoes_negociar ? (
-                            <div
-                              className="text-slate-700 line-clamp-2 text-[11px]"
-                              title={item.observacoes_negociar}
-                            >
-                              {item.observacoes_negociar}
+                        <td className="p-3">
+                          {metasExibir.length > 0 ? (
+                            <div className="space-y-0.5 max-w-[200px]">
+                              {metasExibir.slice(0, 3).map((m: any, idx: number) => (
+                                <div
+                                  key={idx}
+                                  className="text-[11px] text-slate-700 font-mono truncate"
+                                >
+                                  <span className="font-semibold text-slate-800">
+                                    {m.nome || `M${idx + 1}`}:
+                                  </span>{' '}
+                                  {m.tipo === 'percentual'
+                                    ? `${m.valor}%`
+                                    : `R$ ${Number(m.valor || 0).toFixed(2)}`}
+                                </div>
+                              ))}
+                              {metasExibir.length > 3 && (
+                                <div className="text-[10px] text-slate-400">
+                                  +{metasExibir.length - 3} outra(s) meta(s)
+                                </div>
+                              )}
                             </div>
                           ) : (
                             <span className="text-slate-400 italic text-[11px]">
-                              Nenhum item em aberto
+                              Metas padrão L4
                             </span>
                           )}
                         </td>
@@ -630,10 +832,10 @@ export function ParametrosLojaPerfilTab() {
                             size="sm"
                             onClick={() => handleAbrirBeneficios(item)}
                             className="h-7 text-[11px] px-2 text-slate-700 border-slate-300 hover:bg-slate-100"
-                            title="Ver e adicionar benefícios padrão"
+                            title="Ver e adicionar bonificações e benefícios"
                           >
                             <PackageCheck className="w-3.5 h-3.5 mr-1 text-amber-600" />
-                            Benefícios
+                            Bonificações
                           </Button>
 
                           <Button
@@ -683,29 +885,54 @@ export function ParametrosLojaPerfilTab() {
         </CardContent>
       </Card>
 
-      {/* MODAL CRIAR / EDITAR POLÍTICA */}
+      {/* MODAL CRIAR / EDITAR POLÍTICA — ESTRUTURA EM 2 PARTES (FIXA OBRIGATÓRIA E BONIFICAÇÕES/BENEFÍCIOS) */}
       <Dialog open={modalPoliticaAberto} onOpenChange={setModalPoliticaAberto}>
-        <DialogContent className="max-w-2xl max-h-[92vh] overflow-y-auto">
+        <DialogContent className="max-w-3xl max-h-[92vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-sm font-bold flex items-center gap-2 text-slate-900">
               <Store className="w-4 h-4 text-amber-600" />
               {politicaEdicao?.id
-                ? 'Editar Parâmetros por Loja + Perfil'
-                : 'Nova Configuração por Loja + Perfil'}
+                ? 'Editar Política Salarial por Loja + Perfil'
+                : 'Nova Política Salarial por Loja + Perfil'}
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500">
-              Defina os pisos salariais, sindicato aplicável, regras de cargo de confiança e bônus
-              da loja.
+              Política parametrizada conforme decisão do usuário, dividida em Parte Fixa Obrigatória
+              (holerite) e Bonificações/Benefícios com até 5 metas sequenciais e opções de R$ ou %.
             </DialogDescription>
           </DialogHeader>
 
+          {/* Abas internas do formulário da política: Parte Fixa vs Bonificações/Benefícios */}
+          <div className="flex border-b border-slate-200 gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setAbaModalAtiva('fixa')}
+              className={`pb-2 px-3 text-xs font-semibold border-b-2 transition-colors flex items-center gap-1.5 ${
+                abaModalAtiva === 'fixa'
+                  ? 'border-amber-600 text-amber-700'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              (A) Parte Fixa Obrigatória no Holerite
+            </button>
+            <button
+              type="button"
+              onClick={() => setAbaModalAtiva('bonificacoes')}
+              className={`pb-2 px-3 text-xs font-semibold border-b-2 transition-colors flex items-center gap-1.5 ${
+                abaModalAtiva === 'bonificacoes'
+                  ? 'border-amber-600 text-amber-700'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              (B) Bonificações e Benefícios (R$ / % e 5 Metas)
+            </button>
+          </div>
+
           <form onSubmit={handleSalvarPolitica} className="space-y-4 py-2">
-            {/* Bloco 1: Loja e Perfil */}
+            {/* Bloco Geral: Loja, Perfil e Sindicato */}
             <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-3">
-              <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                1. Loja e Perfil Funcional
-              </h4>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <Label className="text-xs font-semibold text-slate-700">
                     Loja de Referência *
@@ -722,10 +949,11 @@ export function ParametrosLojaPerfilTab() {
                           ? {
                               ...prev,
                               loja_id: novaLojaId,
+                              bonus_pe_tipo: ehPeFixo ? 'valor_fixo' : prev.bonus_pe_tipo,
                               bonus_pe_fixo: ehPeFixo ? VALOR_BONUS_PE_FIXO : prev.bonus_pe_fixo,
                               bonus_pe_regra: ehPeFixo
                                 ? 'Bônus PE Fixo R$ 100,00 (Regra específica L04/L09/L10)'
-                                : '95% da Meta 1 de Faturamento',
+                                : prev.bonus_pe_regra,
                             }
                           : null,
                       )
@@ -739,10 +967,6 @@ export function ParametrosLojaPerfilTab() {
                       </option>
                     ))}
                   </select>
-                  <p className="text-[10px] text-slate-500 mt-1">
-                    * Matriz/Escritório (RET) funciona como loja de referência para as áreas
-                    administrativas.
-                  </p>
                 </div>
 
                 <div>
@@ -775,215 +999,418 @@ export function ParametrosLojaPerfilTab() {
                     ))}
                   </select>
                 </div>
-              </div>
-
-              <div>
-                <Label className="text-xs font-semibold text-slate-700">Sindicato Aplicável</Label>
-                <select
-                  value={politicaEdicao?.sindicato_id || ''}
-                  onChange={(e) => {
-                    const sindId = e.target.value
-                    const sind = sindicatos.find((s) => s.id === sindId)
-                    setPoliticaEdicao((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            sindicato_id: sindId,
-                            // Sugerir pisos do sindicato caso estejam em branco
-                            piso_6h: prev.piso_6h || sind?.piso_salarial_6h || 0,
-                            piso_8h: prev.piso_8h || sind?.piso_salarial_8h || 0,
-                          }
-                        : null,
-                    )
-                  }}
-                  className="w-full text-xs h-9 mt-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-slate-800 shadow-sm focus:border-amber-500 focus:outline-none"
-                >
-                  <option value="">Selecione o sindicato correspondente...</option>
-                  {sindicatos.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.nome} ({s.segmento || 'Geral'} - {s.cidade_base || 'Base'})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {/* Bloco 2: Pisos Salariais e Cargo de Confiança CALCULADO */}
-            <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-3">
-              <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                2. Pisos Salariais e Cargo de Confiança
-              </h4>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <Label className="text-xs font-semibold text-slate-700">Piso 6h (R$)</Label>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    placeholder="0.00"
-                    value={politicaEdicao?.piso_6h ?? ''}
-                    onChange={(e) =>
-                      setPoliticaEdicao((prev) =>
-                        prev ? { ...prev, piso_6h: Number(e.target.value) } : null,
-                      )
-                    }
-                    className="text-xs mt-1 font-mono"
-                  />
-                </div>
-
-                <div>
-                  <Label className="text-xs font-semibold text-slate-700">Piso 8h (R$)</Label>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    placeholder="0.00"
-                    value={politicaEdicao?.piso_8h ?? ''}
-                    onChange={(e) =>
-                      setPoliticaEdicao((prev) =>
-                        prev ? { ...prev, piso_8h: Number(e.target.value) } : null,
-                      )
-                    }
-                    className="text-xs mt-1 font-mono"
-                  />
-                </div>
 
                 <div>
                   <Label className="text-xs font-semibold text-slate-700">
-                    % Cargo de Confiança
+                    Sindicato Aplicável
                   </Label>
-                  <Input
-                    type="number"
-                    step="1"
-                    min="0"
-                    max="100"
-                    placeholder="40"
-                    value={politicaEdicao?.percentual_cargo_confianca ?? ''}
-                    onChange={(e) =>
+                  <select
+                    value={politicaEdicao?.sindicato_id || ''}
+                    onChange={(e) => {
+                      const sindId = e.target.value
+                      const sind = sindicatos.find((s) => s.id === sindId)
                       setPoliticaEdicao((prev) =>
                         prev
-                          ? { ...prev, percentual_cargo_confianca: Number(e.target.value) }
+                          ? {
+                              ...prev,
+                              sindicato_id: sindId,
+                              piso_6h: prev.piso_6h || sind?.piso_salarial_6h || 0,
+                              piso_8h: prev.piso_8h || sind?.piso_salarial_8h || 0,
+                            }
                           : null,
                       )
-                    }
-                    className="text-xs mt-1 font-mono"
-                  />
-                  <p className="text-[10px] text-slate-500 mt-1">Padrão CLT: 40% sobre o piso</p>
+                    }}
+                    className="w-full text-xs h-9 mt-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-slate-800 shadow-sm focus:border-amber-500 focus:outline-none"
+                  >
+                    <option value="">Selecione o sindicato...</option>
+                    {sindicatos.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.nome} ({s.segmento || 'Geral'})
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
-
-              {/* Box de cálculo automático do cargo de confiança (decisão do usuário: CALCULADO pelo sistema) */}
-              {Number(politicaEdicao?.percentual_cargo_confianca || 0) > 0 && (
-                <div className="bg-amber-100/70 p-2.5 rounded border border-amber-300 text-xs text-amber-900 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Percent className="w-4 h-4 text-amber-700 shrink-0" />
-                    <span>
-                      Adicional de Confiança Calculado ({politicaEdicao?.percentual_cargo_confianca}
-                      % sobre o piso base):
-                    </span>
-                  </div>
-                  <div className="text-right font-mono font-bold">
-                    + R${' '}
-                    {calculoConfiancaEdicao.adicional.toLocaleString('pt-BR', {
-                      minimumFractionDigits: 2,
-                    })}{' '}
-                    →{' '}
-                    <span className="underline">
-                      Total R${' '}
-                      {calculoConfiancaEdicao.totalComAdicional.toLocaleString('pt-BR', {
-                        minimumFractionDigits: 2,
-                      })}
-                    </span>
-                  </div>
-                </div>
-              )}
             </div>
 
-            {/* Bloco 3: Vale Transporte e Bônus PE */}
-            <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-3">
-              <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                3. Vale Transporte e Bônus Ponto de Equilíbrio (PE)
-              </h4>
+            {/* CONTEÚDO DA ABA (A): PARTE FIXA OBRIGATÓRIA NO HOLERITE */}
+            {abaModalAtiva === 'fixa' && (
+              <div className="space-y-4">
+                <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-3">
+                  <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-amber-600" />
+                    Pisos Salariais e Cargo de Confiança (40% do Piso Base)
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <Label className="text-xs font-semibold text-slate-700">Piso 6h (R$)</Label>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        placeholder="0.00"
+                        value={politicaEdicao?.piso_6h ?? ''}
+                        onChange={(e) =>
+                          setPoliticaEdicao((prev) =>
+                            prev ? { ...prev, piso_6h: Number(e.target.value) } : null,
+                          )
+                        }
+                        className="text-xs mt-1 font-mono"
+                      />
+                    </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      id="vt_ativo_pol"
-                      checked={Boolean(politicaEdicao?.vt_ativo)}
-                      onChange={(e) =>
-                        setPoliticaEdicao((prev) =>
-                          prev ? { ...prev, vt_ativo: e.target.checked } : null,
-                        )
-                      }
-                      className="rounded border-slate-300 text-amber-600"
-                    />
-                    <label
-                      htmlFor="vt_ativo_pol"
-                      className="text-xs font-semibold text-slate-700 cursor-pointer"
-                    >
-                      Elegível a Vale Transporte (VT)
-                    </label>
+                    <div>
+                      <Label className="text-xs font-semibold text-slate-700">Piso 8h (R$)</Label>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        placeholder="0.00"
+                        value={politicaEdicao?.piso_8h ?? ''}
+                        onChange={(e) =>
+                          setPoliticaEdicao((prev) =>
+                            prev ? { ...prev, piso_8h: Number(e.target.value) } : null,
+                          )
+                        }
+                        className="text-xs mt-1 font-mono"
+                      />
+                    </div>
+
+                    <div>
+                      <Label className="text-xs font-semibold text-slate-700">
+                        % Cargo de Confiança
+                      </Label>
+                      <Input
+                        type="number"
+                        step="1"
+                        min="0"
+                        max="100"
+                        placeholder="40"
+                        value={politicaEdicao?.percentual_cargo_confianca ?? ''}
+                        onChange={(e) =>
+                          setPoliticaEdicao((prev) =>
+                            prev
+                              ? { ...prev, percentual_cargo_confianca: Number(e.target.value) }
+                              : null,
+                          )
+                        }
+                        className="text-xs mt-1 font-mono"
+                      />
+                      <p className="text-[10px] text-slate-500 mt-1">
+                        Padrão CLT: 40% sobre o piso
+                      </p>
+                    </div>
                   </div>
-                  {politicaEdicao?.vt_ativo && (
-                    <Input
-                      placeholder="Regra: sobre dias trabalhados..."
-                      value={politicaEdicao?.vt_regra || ''}
-                      onChange={(e) =>
-                        setPoliticaEdicao((prev) =>
-                          prev ? { ...prev, vt_regra: e.target.value } : null,
-                        )
-                      }
-                      className="text-xs"
-                    />
+
+                  {/* Adicional de Confiança Calculado */}
+                  {Number(politicaEdicao?.percentual_cargo_confianca || 0) > 0 && (
+                    <div className="bg-amber-100/70 p-2.5 rounded border border-amber-300 text-xs text-amber-900 flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Percent className="w-4 h-4 text-amber-700 shrink-0" />
+                        <span>
+                          Adicional de Confiança Calculado (
+                          {politicaEdicao?.percentual_cargo_confianca}% sobre o piso base):
+                        </span>
+                      </div>
+                      <div className="text-right font-mono font-bold">
+                        + R${' '}
+                        {calculoConfiancaEdicao.adicional.toLocaleString('pt-BR', {
+                          minimumFractionDigits: 2,
+                        })}{' '}
+                        →{' '}
+                        <span className="underline">
+                          Total R${' '}
+                          {calculoConfiancaEdicao.totalComAdicional.toLocaleString('pt-BR', {
+                            minimumFractionDigits: 2,
+                          })}
+                        </span>
+                      </div>
+                    </div>
                   )}
                 </div>
 
-                <div className="space-y-2">
-                  <Label className="text-xs font-semibold text-slate-700">
-                    Regra de Bônus PE (Meta 1)
-                  </Label>
-                  <div className="flex items-center gap-2">
-                    <DollarSign className="w-4 h-4 text-emerald-700 shrink-0" />
-                    <Input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      placeholder="Ex: 100.00"
-                      value={politicaEdicao?.bonus_pe_fixo ?? ''}
-                      onChange={(e) =>
-                        setPoliticaEdicao((prev) =>
-                          prev ? { ...prev, bonus_pe_fixo: Number(e.target.value) } : null,
-                        )
-                      }
-                      className="text-xs font-mono w-28"
-                    />
-                    <Input
-                      placeholder="Regra: Fixo R$ 100 ou 95% meta 1"
-                      value={politicaEdicao?.bonus_pe_regra || ''}
-                      onChange={(e) =>
-                        setPoliticaEdicao((prev) =>
-                          prev ? { ...prev, bonus_pe_regra: e.target.value } : null,
-                        )
-                      }
-                      className="text-xs flex-1"
-                    />
+                {/* Vale Transporte e Desconto Legal */}
+                <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-3">
+                  <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                    Vale Transporte e Descontos Obrigatórios
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          id="vt_ativo_pol"
+                          checked={Boolean(politicaEdicao?.vt_ativo)}
+                          onChange={(e) =>
+                            setPoliticaEdicao((prev) =>
+                              prev ? { ...prev, vt_ativo: e.target.checked } : null,
+                            )
+                          }
+                          className="rounded border-slate-300 text-amber-600"
+                        />
+                        <label
+                          htmlFor="vt_ativo_pol"
+                          className="text-xs font-semibold text-slate-700 cursor-pointer"
+                        >
+                          Elegível a Vale Transporte (VT no Holerite)
+                        </label>
+                      </div>
+                      {politicaEdicao?.vt_ativo && (
+                        <div className="grid grid-cols-3 gap-2">
+                          <div className="col-span-1">
+                            <Label className="text-[11px] text-slate-600">% Desconto</Label>
+                            <Input
+                              type="number"
+                              min="0"
+                              max="100"
+                              value={politicaEdicao?.vt_desconto_percentual ?? 6}
+                              onChange={(e) =>
+                                setPoliticaEdicao((prev) =>
+                                  prev
+                                    ? { ...prev, vt_desconto_percentual: Number(e.target.value) }
+                                    : null,
+                                )
+                              }
+                              className="text-xs font-mono mt-0.5"
+                            />
+                          </div>
+                          <div className="col-span-2">
+                            <Label className="text-[11px] text-slate-600">Regra de Concessão</Label>
+                            <Input
+                              placeholder="Regra: sobre dias trabalhados..."
+                              value={politicaEdicao?.vt_regra || ''}
+                              onChange={(e) =>
+                                setPoliticaEdicao((prev) =>
+                                  prev ? { ...prev, vt_regra: e.target.value } : null,
+                                )
+                              }
+                              className="text-xs mt-0.5"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label className="text-xs font-semibold text-slate-700">
+                        Encargos e Referências de Folha
+                      </Label>
+                      <div className="grid grid-cols-2 gap-2 text-xs">
+                        <div>
+                          <span className="text-[10px] text-slate-500 block">INSS</span>
+                          <Input
+                            value={politicaEdicao?.referencia_inss || 'Tabela Progressiva'}
+                            onChange={(e) =>
+                              setPoliticaEdicao((prev) =>
+                                prev ? { ...prev, referencia_inss: e.target.value } : null,
+                              )
+                            }
+                            className="text-xs font-mono h-8"
+                          />
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-slate-500 block">FGTS</span>
+                          <Input
+                            value={politicaEdicao?.referencia_fgts || '8% sobre remuneração'}
+                            onChange={(e) =>
+                              setPoliticaEdicao((prev) =>
+                                prev ? { ...prev, referencia_fgts: e.target.value } : null,
+                              )
+                            }
+                            className="text-xs font-mono h-8"
+                          />
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-slate-500 block">
+                            DSR (Desc. Semanal)
+                          </span>
+                          <Input
+                            value={politicaEdicao?.referencia_dsr || 'Conforme escala'}
+                            onChange={(e) =>
+                              setPoliticaEdicao((prev) =>
+                                prev ? { ...prev, referencia_dsr: e.target.value } : null,
+                              )
+                            }
+                            className="text-xs font-mono h-8"
+                          />
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-slate-500 block">Salário Família</span>
+                          <Input
+                            value={politicaEdicao?.referencia_salario_familia || 'Faixa legal'}
+                            onChange={(e) =>
+                              setPoliticaEdicao((prev) =>
+                                prev
+                                  ? { ...prev, referencia_salario_familia: e.target.value }
+                                  : null,
+                              )
+                            }
+                            className="text-xs font-mono h-8"
+                          />
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                  <p className="text-[10px] text-slate-500">
-                    * Lojas 04, 09 e 10 têm Bônus PE FIXO em R$ 100,00 (decisão validada pelo
-                    usuário).
-                  </p>
                 </div>
               </div>
-            </div>
+            )}
 
-            {/* Bloco 4: Itens "A Negociar" e Vigência */}
-            <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-3">
-              <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                4. Itens "A Negociar" (Campos Livres e Editáveis pelo RH) e Vigência
-              </h4>
+            {/* CONTEÚDO DA ABA (B): BONIFICAÇÕES E BENEFÍCIOS (R$ OU % E 5 METAS SEQUENCIAIS) */}
+            {abaModalAtiva === 'bonificacoes' && (
+              <div className="space-y-4">
+                {/* Bônus PE */}
+                <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                      <Calculator className="w-3.5 h-3.5 text-amber-600" />
+                      Bônus Ponto de Equilíbrio (PE) — Escolha entre R$ ou %
+                    </h4>
+                    <span className="text-[10px] text-slate-500">
+                      * L04, L09 e L10 = R$ 100,00 fixo
+                    </span>
+                  </div>
 
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <Label className="text-xs font-semibold text-slate-700">Tipo de Bônus</Label>
+                      <select
+                        value={politicaEdicao?.bonus_pe_tipo || 'valor_fixo'}
+                        onChange={(e) =>
+                          setPoliticaEdicao((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  bonus_pe_tipo: e.target.value as TipoValorBonus,
+                                }
+                              : null,
+                          )
+                        }
+                        className="w-full text-xs h-9 mt-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-slate-800 shadow-sm focus:border-amber-500 focus:outline-none"
+                      >
+                        <option value="valor_fixo">Valor Fixo em R$</option>
+                        <option value="percentual">Percentual em %</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <Label className="text-xs font-semibold text-slate-700">
+                        {politicaEdicao?.bonus_pe_tipo === 'percentual'
+                          ? 'Percentual (%)'
+                          : 'Valor em R$'}
+                      </Label>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        placeholder="Ex: 100.00"
+                        value={politicaEdicao?.bonus_pe_fixo ?? ''}
+                        onChange={(e) =>
+                          setPoliticaEdicao((prev) =>
+                            prev ? { ...prev, bonus_pe_fixo: Number(e.target.value) } : null,
+                          )
+                        }
+                        className="text-xs font-mono mt-1"
+                      />
+                    </div>
+
+                    <div>
+                      <Label className="text-xs font-semibold text-slate-700">
+                        Descrição da Regra
+                      </Label>
+                      <Input
+                        placeholder="Ex: Fixo R$ 100 ou 95% meta 1"
+                        value={politicaEdicao?.bonus_pe_regra || ''}
+                        onChange={(e) =>
+                          setPoliticaEdicao((prev) =>
+                            prev ? { ...prev, bonus_pe_regra: e.target.value } : null,
+                          )
+                        }
+                        className="text-xs mt-1"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Até 5 Metas Sequenciais (exemplo L4: PE, M1, M2, M3 e Meta Premium) */}
+                <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                    <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5 text-amber-600" />
+                      Até 5 Metas Sequenciais Configuráveis (PE, M1, M2, M3, Meta Premium)
+                    </h4>
+                    <span className="text-[10px] text-slate-500">
+                      Permite escolher R$ ou % em cada meta
+                    </span>
+                  </div>
+
+                  <div className="space-y-2">
+                    {metasEdicao.map((meta, idx) => (
+                      <div
+                        key={meta.numero}
+                        className="p-2.5 bg-white rounded border border-slate-200 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center text-xs"
+                      >
+                        <div className="sm:col-span-1 font-bold text-slate-700 text-center bg-slate-100 py-1 rounded">
+                          #{meta.numero}
+                        </div>
+
+                        <div className="sm:col-span-3">
+                          <Label className="text-[10px] text-slate-500">Nome da Meta</Label>
+                          <Input
+                            value={meta.nome}
+                            onChange={(e) => handleAtualizarMeta(idx, 'nome', e.target.value)}
+                            placeholder={`Meta ${meta.numero}`}
+                            className="text-xs h-8"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-2">
+                          <Label className="text-[10px] text-slate-500">Tipo de Bônus</Label>
+                          <select
+                            value={meta.tipo}
+                            onChange={(e) =>
+                              handleAtualizarMeta(idx, 'tipo', e.target.value as TipoValorBonus)
+                            }
+                            className="w-full text-xs h-8 rounded border border-slate-300 bg-white px-2 text-slate-800"
+                          >
+                            <option value="valor_fixo">R$ (Fixo)</option>
+                            <option value="percentual">% (Percentual)</option>
+                          </select>
+                        </div>
+
+                        <div className="sm:col-span-2">
+                          <Label className="text-[10px] text-slate-500">
+                            {meta.tipo === 'percentual' ? 'Valor (%)' : 'Valor (R$)'}
+                          </Label>
+                          <Input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={meta.valor ?? ''}
+                            onChange={(e) =>
+                              handleAtualizarMeta(idx, 'valor', Number(e.target.value))
+                            }
+                            className="text-xs font-mono h-8"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-4">
+                          <Label className="text-[10px] text-slate-500">Regra / Gatilho</Label>
+                          <Input
+                            value={meta.regra || ''}
+                            onChange={(e) => handleAtualizarMeta(idx, 'regra', e.target.value)}
+                            placeholder="Condição para atingimento..."
+                            className="text-xs h-8"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Vigência e Status (Rodapé comum às duas abas) */}
+            <div className="bg-slate-50 p-3 rounded border border-slate-200">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <Label className="text-xs font-semibold text-slate-700">
@@ -1024,28 +1451,7 @@ export function ParametrosLojaPerfilTab() {
                 </div>
               </div>
 
-              <div>
-                <Label className="text-xs font-semibold text-slate-700">
-                  Anotações de Itens "A Negociar" / Condições Singulares
-                </Label>
-                <Textarea
-                  rows={2}
-                  placeholder="Ex: PJ Comercial a negociar R$ 2.500 fixo + % carteira; bonificação de abertura aos domingos pendente de validação..."
-                  value={politicaEdicao?.observacoes_negociar || ''}
-                  onChange={(e) =>
-                    setPoliticaEdicao((prev) =>
-                      prev ? { ...prev, observacoes_negociar: e.target.value } : null,
-                    )
-                  }
-                  className="text-xs mt-1"
-                />
-                <p className="text-[10px] text-slate-500 mt-1">
-                  * Itens marcados "a negociar" na planilha não ficam travados: o RH pode editar
-                  livremente a qualquer momento.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2 pt-1">
+              <div className="flex items-center gap-2 pt-3">
                 <input
                   type="checkbox"
                   id="pol_ativo"
@@ -1086,7 +1492,7 @@ export function ParametrosLojaPerfilTab() {
         </DialogContent>
       </Dialog>
 
-      {/* MODAL GERENCIAR BENEFÍCIOS PADRÃO DA POLÍTICA */}
+      {/* MODAL GERENCIAR BONIFICAÇÕES E BENEFÍCIOS DA POLÍTICA (OPÇÕES R$ E %) */}
       <Dialog open={modalBeneficiosAberto} onOpenChange={setModalBeneficiosAberto}>
         <DialogContent className="max-w-2xl max-h-[88vh] overflow-y-auto">
           <DialogHeader>
@@ -1094,7 +1500,7 @@ export function ParametrosLojaPerfilTab() {
               <div className="flex items-center gap-2">
                 <PackageCheck className="w-4 h-4 text-amber-600" />
                 <span>
-                  Benefícios Padrão: {politicaSelecionada?.perfil_nome} —{' '}
+                  Bonificações e Benefícios: {politicaSelecionada?.perfil_nome} —{' '}
                   {politicaSelecionada?.expand?.loja_id?.codigo || 'Loja'}
                 </span>
               </div>
@@ -1103,6 +1509,7 @@ export function ParametrosLojaPerfilTab() {
                 onClick={() => {
                   setNovoBeneficioData({
                     beneficio_tipo_id: beneficiosTipos[0]?.id || '',
+                    tipo_valor: 'moeda',
                     valor_padrao: 0,
                     percentual_padrao: 0,
                     regra_customizada: '',
@@ -1115,12 +1522,12 @@ export function ParametrosLojaPerfilTab() {
                 className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-7"
               >
                 <Plus className="w-3 h-3 mr-1" />
-                Vincular Benefício
+                Adicionar Item
               </Button>
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500">
-              Valores pré-definidos para este perfil na loja (VR diário, cesta básica, bônus
-              faturamento, etc.). O RH poderá preencher valores padrão ou marcar como "a negociar".
+              Itens do plano da planilha (cesta básica, lanche, aux. combustível substituindo VT,
+              cartão alimentação, crédito Pingo Doce, etc.). Cada item aceita valor em R$ ou %.
             </DialogDescription>
           </DialogHeader>
 
@@ -1132,17 +1539,20 @@ export function ParametrosLojaPerfilTab() {
             ) : beneficiosDaPolitica.length === 0 ? (
               <div className="p-6 text-center bg-slate-50 rounded border border-dashed border-slate-200">
                 <p className="text-xs text-slate-600 font-medium">
-                  Nenhum benefício vinculado a este perfil.
+                  Nenhum benefício ou bonificação vinculado a este perfil.
                 </p>
                 <p className="text-[11px] text-slate-400 mt-1">
-                  Clique em "Vincular Benefício" acima para escolher itens do catálogo (Cesta, VR,
-                  Metas, etc.).
+                  Clique em "Adicionar Item" acima para escolher itens do catálogo (Cesta, VR,
+                  Cartão Alimentação, etc.).
                 </p>
               </div>
             ) : (
               <div className="divide-y divide-slate-100 border border-slate-200 rounded overflow-hidden">
                 {beneficiosDaPolitica.map((ben) => {
                   const tipo = ben.expand?.beneficio_tipo_id
+                  const ehPercentual =
+                    ben.tipo_valor === 'percentual' ||
+                    (!ben.valor_padrao && Boolean(ben.percentual_padrao))
                   return (
                     <div
                       key={ben.id}
@@ -1155,25 +1565,28 @@ export function ParametrosLojaPerfilTab() {
                           </span>
                           {/* Texto linear simples sem balão */}
                           <span className="text-[11px] text-slate-500">
-                            ({tipo?.incidencia === 'por_dentro' ? 'Por dentro' : 'Por fora'})
+                            (
+                            {tipo?.incidencia === 'por_dentro'
+                              ? 'No holerite'
+                              : 'Por fora / Benefício'}
+                            )
                           </span>
                         </div>
                         <div className="text-[11px] text-slate-600 mt-0.5">
-                          {ben.a_negociar ? (
-                            <span className="text-amber-800 font-medium">
-                              A negociar: {ben.valor_negociado || 'Valor pendente'}
-                            </span>
-                          ) : ben.valor_padrao ? (
+                          {ehPercentual ? (
                             <span>
-                              Valor padrão:{' '}
-                              <strong>R$ {Number(ben.valor_padrao).toFixed(2)}</strong>
-                            </span>
-                          ) : ben.percentual_padrao ? (
-                            <span>
-                              Percentual padrão: <strong>{ben.percentual_padrao}%</strong>
+                              Percentual: <strong>{ben.percentual_padrao}%</strong>
                             </span>
                           ) : (
-                            <span>{ben.regra_customizada || 'Regra conforme convenção'}</span>
+                            <span>
+                              Valor em R$:{' '}
+                              <strong>R$ {Number(ben.valor_padrao || 0).toFixed(2)}</strong>
+                            </span>
+                          )}
+                          {ben.regra_customizada && (
+                            <span className="text-slate-500 ml-2 italic">
+                              — {ben.regra_customizada}
+                            </span>
                           )}
                         </div>
                       </div>
@@ -1202,16 +1615,16 @@ export function ParametrosLojaPerfilTab() {
         </DialogContent>
       </Dialog>
 
-      {/* SUB-MODAL VINCULAR NOVO BENEFÍCIO À POLÍTICA */}
+      {/* SUB-MODAL ADICIONAR NOVO BENEFÍCIO À POLÍTICA COM ESCOLHA ENTRE R$ OU % */}
       <Dialog open={modalNovoBeneficioAberto} onOpenChange={setModalNovoBeneficioAberto}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="text-sm font-bold flex items-center gap-2 text-slate-900">
               <Plus className="w-4 h-4 text-amber-600" />
-              Vincular Benefício à Política
+              Adicionar Bonificação / Benefício
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500">
-              Escolha o item do catálogo e configure seu valor ou percentual padrão.
+              Escolha o item do catálogo e configure se o valor é em R$ ou %.
             </DialogDescription>
           </DialogHeader>
 
@@ -1235,74 +1648,58 @@ export function ParametrosLojaPerfilTab() {
               </select>
             </div>
 
-            <div className="flex items-center gap-2 pt-1">
-              <input
-                type="checkbox"
-                id="ben_a_negociar"
-                checked={Boolean(novoBeneficioData.a_negociar)}
+            <div>
+              <Label className="text-xs font-semibold text-slate-700">Tipo de Parâmetro *</Label>
+              <select
+                value={novoBeneficioData.tipo_valor || 'moeda'}
                 onChange={(e) =>
-                  setNovoBeneficioData((prev) => ({ ...prev, a_negociar: e.target.checked }))
+                  setNovoBeneficioData((prev) => ({
+                    ...prev,
+                    tipo_valor: e.target.value as 'moeda' | 'percentual',
+                  }))
                 }
-                className="rounded border-slate-300 text-amber-600"
-              />
-              <label
-                htmlFor="ben_a_negociar"
-                className="text-xs font-medium text-slate-800 cursor-pointer"
+                className="w-full text-xs h-9 mt-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-slate-800 shadow-sm focus:border-amber-500 focus:outline-none"
               >
-                Item "A Negociar" (valor em aberto a ser ajustado pelo RH)
-              </label>
+                <option value="moeda">Valor em Reais (R$)</option>
+                <option value="percentual">Percentual (%)</option>
+              </select>
             </div>
 
-            {novoBeneficioData.a_negociar ? (
+            {novoBeneficioData.tipo_valor === 'percentual' ? (
               <div>
-                <Label className="text-xs font-semibold text-slate-700">
-                  Texto / Proposta a Negociar
-                </Label>
+                <Label className="text-xs font-semibold text-slate-700">Percentual (%)</Label>
                 <Input
-                  placeholder="Ex: A negociar com a diretoria (est. R$ 500,00)"
-                  value={novoBeneficioData.valor_negociado || ''}
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="0.00"
+                  value={novoBeneficioData.percentual_padrao ?? ''}
                   onChange={(e) =>
-                    setNovoBeneficioData((prev) => ({ ...prev, valor_negociado: e.target.value }))
+                    setNovoBeneficioData((prev) => ({
+                      ...prev,
+                      percentual_padrao: Number(e.target.value),
+                    }))
                   }
-                  className="text-xs mt-1"
+                  className="text-xs mt-1 font-mono"
                 />
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <Label className="text-xs font-semibold text-slate-700">Valor Padrão (R$)</Label>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    placeholder="0.00"
-                    value={novoBeneficioData.valor_padrao ?? ''}
-                    onChange={(e) =>
-                      setNovoBeneficioData((prev) => ({
-                        ...prev,
-                        valor_padrao: Number(e.target.value),
-                      }))
-                    }
-                    className="text-xs mt-1 font-mono"
-                  />
-                </div>
-                <div>
-                  <Label className="text-xs font-semibold text-slate-700">Ou Percentual (%)</Label>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    placeholder="0.00"
-                    value={novoBeneficioData.percentual_padrao ?? ''}
-                    onChange={(e) =>
-                      setNovoBeneficioData((prev) => ({
-                        ...prev,
-                        percentual_padrao: Number(e.target.value),
-                      }))
-                    }
-                    className="text-xs mt-1 font-mono"
-                  />
-                </div>
+              <div>
+                <Label className="text-xs font-semibold text-slate-700">Valor em R$</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="0.00"
+                  value={novoBeneficioData.valor_padrao ?? ''}
+                  onChange={(e) =>
+                    setNovoBeneficioData((prev) => ({
+                      ...prev,
+                      valor_padrao: Number(e.target.value),
+                    }))
+                  }
+                  className="text-xs mt-1 font-mono"
+                />
               </div>
             )}
 
@@ -1312,7 +1709,7 @@ export function ParametrosLojaPerfilTab() {
               </Label>
               <Textarea
                 rows={2}
-                placeholder="Ex: Pago quinzenalmente no dia 20..."
+                placeholder="Ex: Auxílio combustível substitui VT; cesta paga no dia 20..."
                 value={novoBeneficioData.regra_customizada || ''}
                 onChange={(e) =>
                   setNovoBeneficioData((prev) => ({ ...prev, regra_customizada: e.target.value }))
@@ -1337,7 +1734,7 @@ export function ParametrosLojaPerfilTab() {
                 disabled={salvandoBeneficio}
                 className="bg-amber-600 hover:bg-amber-700 text-white"
               >
-                {salvandoBeneficio ? 'Vinculando...' : 'Confirmar Vínculo'}
+                {salvandoBeneficio ? 'Vinculando...' : 'Confirmar Item'}
               </Button>
             </DialogFooter>
           </form>
@@ -1378,4 +1775,5 @@ export function ParametrosLojaPerfilTab() {
     </div>
   )
 }
+
 export default ParametrosLojaPerfilTab

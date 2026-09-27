@@ -334,6 +334,7 @@ export type ModuloAcesso = 'RH' | 'Financeiro' | 'Ambos' | 'Administrador'
 export interface Cargo {
   id: string
   nome: string
+  perfil_politica_chave?: PerfilPoliticaChave
   ativo: boolean
   created?: string
   updated?: string
@@ -875,19 +876,58 @@ export type PerfilPoliticaChave =
   | 'area_compras_ti'
   | 'area_aux_escritorio'
 
+export type TipoValorBonus = 'valor_fixo' | 'percentual'
+
+export interface MetaSequencialConfig {
+  numero: number // 1 a 5
+  nome: string // ex: "PE", "Meta 1", "Meta 2", "Meta 3", "Meta Premium"
+  tipo: TipoValorBonus // 'valor_fixo' (R$) ou 'percentual' (%)
+  valor: number
+  regra?: string
+}
+
 export interface PoliticaLojaPerfil {
   id: string
   loja_id: string
   perfil_chave: PerfilPoliticaChave
   perfil_nome: string
   sindicato_id?: string
+  // Parte Fixa Obrigatória (Holerite)
   piso_6h?: number
   piso_8h?: number
   percentual_cargo_confianca?: number // padrão 40% sobre o piso
   vt_ativo?: boolean
   vt_regra?: string
-  bonus_pe_fixo?: number // lojas 04, 09, 10 = R$ 100,00 fixo
+  vt_desconto_percentual?: number // padrão legal 6%
+  referencia_inss?: string
+  referencia_fgts?: string
+  referencia_dsr?: string
+  referencia_salario_familia?: string
+  // Parte de Bonificações e Metas (R$ ou %)
+  bonus_pe_tipo?: TipoValorBonus // 'valor_fixo' ou 'percentual'
+  bonus_pe_fixo?: number // lojas 04, 09, 10 = R$ 100,00 fixo ou valor definido
   bonus_pe_regra?: string
+  metas_sequenciais?: MetaSequencialConfig[]
+  meta_1_nome?: string
+  meta_1_tipo?: TipoValorBonus
+  meta_1_valor?: number
+  meta_1_regra?: string
+  meta_2_nome?: string
+  meta_2_tipo?: TipoValorBonus
+  meta_2_valor?: number
+  meta_2_regra?: string
+  meta_3_nome?: string
+  meta_3_tipo?: TipoValorBonus
+  meta_3_valor?: number
+  meta_3_regra?: string
+  meta_4_nome?: string
+  meta_4_tipo?: TipoValorBonus
+  meta_4_valor?: number
+  meta_4_regra?: string
+  meta_5_nome?: string
+  meta_5_tipo?: TipoValorBonus
+  meta_5_valor?: number
+  meta_5_regra?: string
   vigencia_inicio: string
   vigencia_fim?: string
   observacoes_negociar?: string
@@ -905,6 +945,7 @@ export interface PoliticaBeneficioPadrao {
   id: string
   politica_id: string
   beneficio_tipo_id: string
+  tipo_valor?: 'moeda' | 'percentual'
   valor_padrao?: number
   percentual_padrao?: number
   regra_customizada?: string

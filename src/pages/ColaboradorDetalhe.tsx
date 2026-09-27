@@ -64,7 +64,9 @@ import type {
   TipoMovimentoFolga,
   ColaboradorMovimentacao,
   TipoColaboradorMovimentacao,
+  PoliticaLojaPerfil,
 } from '@/types'
+import { findPoliticaPorLojaEPerfil } from '@/services/politicaSalarial'
 import {
   getColaboradorById,
   updateColaborador,
@@ -136,6 +138,8 @@ export const ColaboradorDetalhe: React.FC = () => {
   const [colaborador, setColaborador] = useState<Colaborador | null>(null)
   const [loading, setLoading] = useState(true)
   const [cargos, setCargos] = useState<Cargo[]>([])
+  const [politicaHerdada, setPoliticaHerdada] = useState<PoliticaLojaPerfil | null>(null)
+  const [loadingPoliticaHerdada, setLoadingPoliticaHerdada] = useState(false)
   const [lojas, setLojas] = useState<Loja[]>([])
   const [empresas, setEmpresas] = useState<Empresa[]>([])
   const [exibirSensivel, setExibirSensivel] = useState(false)
@@ -316,6 +320,20 @@ export const ColaboradorDetalhe: React.FC = () => {
       setColaborador(colab)
       setEditColabData(colab)
       setCargos(cList)
+
+      // Carregar política salarial herdada da loja + perfil do colaborador
+      const cargoColab = cList.find((c) => c.id === colab.cargo_id)
+      const perfilChave = cargoColab?.perfil_politica_chave
+      if (colab.loja_atuante_id && perfilChave) {
+        setLoadingPoliticaHerdada(true)
+        findPoliticaPorLojaEPerfil(colab.loja_atuante_id, perfilChave)
+          .then((pol) => setPoliticaHerdada(pol))
+          .catch((e) => console.warn('Erro ao herdar política salarial:', e))
+          .finally(() => setLoadingPoliticaHerdada(false))
+      } else {
+        setPoliticaHerdada(null)
+      }
+
       setLojas(lList)
       setEmpresas(empList)
       setContratos(contrList)
@@ -1406,6 +1424,105 @@ export const ColaboradorDetalhe: React.FC = () => {
 
         {/* ABA 1: DADOS PESSOAIS COMPLETO */}
         <TabsContent value="dados" className="space-y-4">
+          {/* Card de Herança da Política Salarial da Loja + Perfil */}
+          <Card className="border-slate-200 shadow-sm bg-slate-50/70">
+            <CardHeader className="p-3 pb-2 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-amber-600" />
+                <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                  Parâmetros Herdados da Política Salarial (Loja + Função do Quadro)
+                </CardTitle>
+              </div>
+              <div className="text-[11px] text-slate-500 font-mono">
+                {colaborador.expand?.loja_atuante_id?.codigo || 'Loja'} +{' '}
+                {colaborador.expand?.cargo_id?.nome || 'Cargo'}
+              </div>
+            </CardHeader>
+            <CardContent className="p-3 text-xs">
+              {loadingPoliticaHerdada ? (
+                <p className="text-slate-400 italic">Buscando política aplicável...</p>
+              ) : politicaHerdada ? (
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div className="p-2 bg-white rounded border border-slate-200">
+                    <span className="text-[10px] text-slate-400 uppercase block font-semibold">
+                      Pisos Salariais (Sindicato:{' '}
+                      {politicaHerdada.expand?.sindicato_id?.nome || 'Padrão'})
+                    </span>
+                    <div className="text-slate-900 font-mono mt-0.5">
+                      <strong>8h:</strong> R${' '}
+                      {Number(politicaHerdada.piso_8h || 0).toLocaleString('pt-BR', {
+                        minimumFractionDigits: 2,
+                      })}{' '}
+                      | <strong>6h:</strong> R${' '}
+                      {Number(politicaHerdada.piso_6h || 0).toLocaleString('pt-BR', {
+                        minimumFractionDigits: 2,
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="p-2 bg-white rounded border border-slate-200">
+                    <span className="text-[10px] text-slate-400 uppercase block font-semibold">
+                      Cargo de Confiança
+                    </span>
+                    <div className="text-slate-900 font-mono mt-0.5">
+                      {politicaHerdada.percentual_cargo_confianca ? (
+                        <span className="font-semibold text-amber-800">
+                          {politicaHerdada.percentual_cargo_confianca}% sobre o piso base
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">Não aplicável a este perfil</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="p-2 bg-white rounded border border-slate-200">
+                    <span className="text-[10px] text-slate-400 uppercase block font-semibold">
+                      Vale Transporte (Holerite)
+                    </span>
+                    <div className="text-slate-900 font-mono mt-0.5">
+                      {politicaHerdada.vt_ativo ? (
+                        <span>Ativo (Desc. {politicaHerdada.vt_desconto_percentual || 6}%)</span>
+                      ) : (
+                        <span className="text-slate-500">Não optante</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="p-2 bg-white rounded border border-slate-200">
+                    <span className="text-[10px] text-slate-400 uppercase block font-semibold">
+                      Bônus PE / Metas da Loja
+                    </span>
+                    <div className="text-emerald-800 font-mono font-medium mt-0.5">
+                      {politicaHerdada.bonus_pe_tipo === 'percentual'
+                        ? `${politicaHerdada.bonus_pe_fixo || 95}% da Meta 1`
+                        : `R$ ${Number(politicaHerdada.bonus_pe_fixo || 0).toFixed(2)}`}
+                      {politicaHerdada.meta_1_nome && (
+                        <span className="text-[10px] text-slate-500 block truncate font-sans">
+                          Metas: {politicaHerdada.meta_1_nome},{' '}
+                          {politicaHerdada.meta_2_nome || 'M2'}...
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-slate-500 text-[11px] flex items-center justify-between">
+                  <span>
+                    Nenhuma política salarial ativa cadastrada para a combinação da loja{' '}
+                    <strong>{colaborador.expand?.loja_atuante_id?.codigo || 'atual'}</strong> com o
+                    cargo <strong>{colaborador.expand?.cargo_id?.nome || 'atual'}</strong>.
+                  </span>
+                  <Link
+                    to="/rh/politica-salarial"
+                    className="text-amber-700 hover:underline font-semibold ml-2 shrink-0"
+                  >
+                    Configurar em Política Salarial →
+                  </Link>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {/* Bloco 1: Vínculo */}
             <Card className="border-slate-200 shadow-sm">
@@ -2758,6 +2875,7 @@ export const ColaboradorDetalhe: React.FC = () => {
                     {cargos.map((cg) => (
                       <SelectItem key={cg.id} value={cg.id}>
                         {cg.nome}
+                        {cg.perfil_politica_chave ? ` (Perfil: ${cg.perfil_politica_chave})` : ''}
                       </SelectItem>
                     ))}
                   </SelectContent>

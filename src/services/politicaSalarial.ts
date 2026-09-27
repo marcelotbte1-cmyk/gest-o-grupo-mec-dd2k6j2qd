@@ -5,6 +5,8 @@ import {
   PoliticaLojaPerfil,
   PoliticaBeneficioPadrao,
   PerfilPoliticaChave,
+  MetaSequencialConfig,
+  TipoValorBonus,
 } from '@/types'
 import { registrarAuditoriaRH } from '@/services/rh'
 
@@ -73,6 +75,29 @@ export const TIPOS_INCIDENCIA = [
 // Regra de negócio: Bônus PE das lojas 04, 09 e 10 é fixo R$ 100,00
 export const LOJAS_BONUS_PE_FIXO = ['Loja 04', 'Loja 09', 'Loja 10']
 export const VALOR_BONUS_PE_FIXO = 100.0
+
+/**
+ * Metas sequenciais padrão (exemplo fornecido pelo usuário: L4 tem PE, M1, M2, M3 e Meta Premium)
+ */
+export const METAS_SEQUENCIAIS_PADRAO: MetaSequencialConfig[] = [
+  {
+    numero: 1,
+    nome: 'PE (Ponto de Equilíbrio)',
+    tipo: 'valor_fixo',
+    valor: 100,
+    regra: 'PE atingido na competência',
+  },
+  { numero: 2, nome: 'Meta 1 (M1)', tipo: 'percentual', valor: 1.0, regra: '100% da Meta 1' },
+  { numero: 3, nome: 'Meta 2 (M2)', tipo: 'percentual', valor: 1.5, regra: 'Superação Meta 2' },
+  { numero: 4, nome: 'Meta 3 (M3)', tipo: 'percentual', valor: 2.0, regra: 'Superação Meta 3' },
+  {
+    numero: 5,
+    nome: 'Meta Premium',
+    tipo: 'valor_fixo',
+    valor: 300,
+    regra: 'Superação contínua / Meta Premium',
+  },
+]
 
 // ==========================================
 // 1. CATÁLOGO DE BENEFÍCIOS / REMUNERAÇÃO
@@ -203,6 +228,28 @@ export async function getPoliticaLojaPerfil(id: string): Promise<PoliticaLojaPer
       expand: 'loja_id,sindicato_id',
     })
   } catch {
+    return null
+  }
+}
+
+/**
+ * Busca a política salarial correspondente para um colaborador pela sua loja atuante e cargo/perfil.
+ * Permite herdar parâmetros salariais (piso 6h/8h, adicional de confiança, VT, bônus PE, metas).
+ */
+export async function findPoliticaPorLojaEPerfil(
+  lojaId: string,
+  perfilChave: PerfilPoliticaChave,
+): Promise<PoliticaLojaPerfil | null> {
+  if (!lojaId || !perfilChave) return null
+  try {
+    const list = await pb.collection('rh_politica_loja_perfil').getFullList<PoliticaLojaPerfil>({
+      filter: `loja_id = "${lojaId}" && perfil_chave = "${perfilChave}" && ativo = true`,
+      expand: 'loja_id,sindicato_id',
+      sort: '-vigencia_inicio',
+    })
+    return list[0] || null
+  } catch (err) {
+    console.warn('Erro ao buscar política loja+perfil:', err)
     return null
   }
 }
