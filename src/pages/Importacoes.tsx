@@ -9,6 +9,7 @@ import {
   AlertCircle,
   RefreshCw,
   Building2,
+  FileText,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -21,6 +22,12 @@ import {
   type ResultadoParseSimplesNacional,
 } from '@/services/impostosImportParser'
 import { salvarLoteImportacaoSimples } from '@/services/impostos'
+import {
+  lerWorkbookContratosLocacao,
+  type ResultadoParseContratosLocacao,
+} from '@/services/contratosImportParser'
+import { salvarLoteContratosLocacao } from '@/services/contratosLocacao'
+import { formatarDataBR } from '@/lib/formatters'
 
 export const Importacoes: React.FC = () => {
   const { lojaAtiva } = useAuth()
@@ -40,6 +47,13 @@ export const Importacoes: React.FC = () => {
   )
   const [arquivoSimplesNome, setArquivoSimplesNome] = useState('')
   const [historicoImports, setHistoricoImports] = useState<any[]>([])
+
+  // Estado para importação de Contratos de Locação (10.CONTRATOS LOCAÇÃO.xlsx)
+  const [importandoContratos, setImportandoContratos] = useState(false)
+  const [progressoContratos, setProgressoContratos] = useState<string>('')
+  const [resultadoContratos, setResultadoContratos] =
+    useState<ResultadoParseContratosLocacao | null>(null)
+  const [arquivoContratosNome, setArquivoContratosNome] = useState('')
 
   const { toast } = useToast()
 
@@ -195,6 +209,71 @@ export const Importacoes: React.FC = () => {
     }
   }
 
+  const handleUploadContratosLocacao = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    setImportandoContratos(true)
+    setArquivoContratosNome(file.name)
+    try {
+      const arrayBuffer = await file.arrayBuffer()
+      const wb = XLSX.read(arrayBuffer, { type: 'array' })
+      const parsed = lerWorkbookContratosLocacao(wb)
+
+      if (!parsed.sucesso || parsed.itens.length === 0) {
+        toast({
+          title: 'Aviso na leitura do arquivo',
+          description: 'Não foram encontradas linhas válidas na planilha de contratos.',
+          variant: 'destructive',
+        })
+        setResultadoContratos(null)
+      } else {
+        setResultadoContratos(parsed)
+        toast({
+          title: 'Planilha lida com sucesso',
+          description: `${parsed.itens.length} contratos de locação mapeados para conferência.`,
+        })
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao processar planilha',
+        description: err.message || 'Falha ao ler o arquivo XLSX de contratos.',
+        variant: 'destructive',
+      })
+      setResultadoContratos(null)
+    } finally {
+      setImportandoContratos(false)
+    }
+  }
+
+  const handleConfirmarImportacaoContratos = async () => {
+    if (!resultadoContratos) return
+    setImportandoContratos(true)
+    setProgressoContratos('Gravando contratos no servidor em lote...')
+    try {
+      const res = await salvarLoteContratosLocacao(
+        resultadoContratos.itens,
+        arquivoContratosNome || '10.CONTRATOS LOCAÇÃO.xlsx',
+      )
+
+      toast({
+        title: 'Contratos importados com sucesso!',
+        description: `${res.total} contratos processados (${res.criados} criados, ${res.atualizados} atualizados) no módulo de Contratos.`,
+      })
+      setResultadoContratos(null)
+      setArquivoContratosNome('')
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao gravar contratos',
+        description: err.message || 'Ocorreu um erro ao gravar os contratos.',
+        variant: 'destructive',
+      })
+    } finally {
+      setImportandoContratos(false)
+      setProgressoContratos('')
+    }
+  }
+
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
       <div>
@@ -206,6 +285,124 @@ export const Importacoes: React.FC = () => {
           Carregamento de relatórios de PDV, dados de vendas e planilha fiscal do Simples Nacional
         </p>
       </div>
+
+      {/* SEÇÃO 0: IMPORTAÇÃO DE CONTRATOS DE LOCAÇÃO */}
+      <Card className="border-amber-300 bg-amber-50/30 shadow-sm">
+        <CardHeader className="pb-3 border-b border-amber-200">
+          <CardTitle className="text-xs font-bold uppercase tracking-wider text-amber-950 flex items-center justify-between">
+            <span className="flex items-center gap-2">
+              <FileText className="w-4 h-4 text-amber-700" />
+              Importar Contratos de Locação (10.CONTRATOS LOCAÇÃO.xlsx)
+            </span>
+            <Badge className="bg-amber-600 text-white text-[10px] font-mono">Novo Módulo</Badge>
+          </CardTitle>
+          <CardDescription className="text-xs text-amber-900/80">
+            Importação determinística da planilha com 14 colunas fixas: Loja, Metragem, Reajuste,
+            Aluguel mínimo, Alug/m², Vigências, Negociação Renovatória e Reajustes 1 a 5.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="p-4 space-y-3 text-xs">
+          <div className="border-2 border-dashed border-amber-300 rounded-lg p-5 text-center bg-white hover:bg-amber-50/40 transition-colors">
+            <FileSpreadsheet className="w-8 h-8 text-amber-600 mx-auto mb-2 opacity-90" />
+            <p className="font-semibold text-slate-800">
+              Selecione o arquivo de Contratos de Locação (.xlsx)
+            </p>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              14 colunas: Loja | Metragem | Reajuste | Aluguel Min. | Alug/m² | Início | Vencimento
+              | Neg. Renovatória | Mês base | 1º ao 5º Reajuste
+            </p>
+            <input
+              type="file"
+              accept=".xlsx,.xls"
+              onChange={handleUploadContratosLocacao}
+              className="mt-3 text-xs block mx-auto text-slate-500 file:mr-2 file:py-1 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-amber-100 file:text-amber-800 hover:file:bg-amber-200 cursor-pointer"
+            />
+          </div>
+
+          {resultadoContratos && (
+            <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-emerald-950 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  Pré-visualização da Planilha de Contratos:
+                </span>
+                <span className="text-xs font-bold text-emerald-900">
+                  {resultadoContratos.itens.length} contratos identificados
+                </span>
+              </div>
+
+              {/* Tabela de Pré-visualização antes de gravar */}
+              <div className="max-h-60 overflow-y-auto border border-emerald-200 rounded bg-white">
+                <table className="w-full text-[11px] text-left border-collapse">
+                  <thead>
+                    <tr className="bg-emerald-100/60 text-emerald-950 border-b border-emerald-200 sticky top-0">
+                      <th className="p-2 font-semibold">Loja</th>
+                      <th className="p-2 font-semibold">Metragem</th>
+                      <th className="p-2 font-semibold">Reajuste</th>
+                      <th className="p-2 font-semibold text-right">Aluguel Mín.</th>
+                      <th className="p-2 font-semibold text-center">Início</th>
+                      <th className="p-2 font-semibold text-center">Vencimento</th>
+                      <th className="p-2 font-semibold text-center">Neg. Renovatória</th>
+                      <th className="p-2 font-semibold">Mês Base</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-emerald-100">
+                    {resultadoContratos.itens.map((it, idx) => (
+                      <tr key={idx} className="hover:bg-emerald-50/50">
+                        <td className="p-2 font-bold text-slate-900">{it.lojaCodigo}</td>
+                        <td className="p-2 text-slate-700">
+                          {it.metragem ? `${it.metragem} m²` : '—'}
+                        </td>
+                        <td className="p-2 text-slate-700">
+                          {it.tipo_reajuste === 'percentual_fixo' &&
+                          it.percentual_reajuste !== undefined
+                            ? `${(it.percentual_reajuste * 100).toFixed(1).replace('.0', '')}%`
+                            : it.indice_reajuste || '—'}
+                        </td>
+                        <td className="p-2 text-right font-mono text-slate-800">
+                          {it.aluguel_minimo
+                            ? new Intl.NumberFormat('pt-BR', {
+                                style: 'currency',
+                                currency: 'BRL',
+                              }).format(it.aluguel_minimo)
+                            : '—'}
+                        </td>
+                        <td className="p-2 text-center text-slate-600 font-mono">
+                          {formatarDataBR(it.data_inicio || '')}
+                        </td>
+                        <td className="p-2 text-center text-slate-900 font-bold font-mono">
+                          {formatarDataBR(it.data_vencimento || '')}
+                        </td>
+                        <td className="p-2 text-center text-slate-600 font-mono">
+                          {formatarDataBR(it.data_negociacao_renovatoria || '')}
+                        </td>
+                        <td className="p-2 text-slate-600">{it.mes_base_reajuste || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {progressoContratos && (
+                <div className="text-[11px] text-amber-700 font-medium flex items-center gap-1.5 animate-pulse">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-600" />
+                  <span>{progressoContratos}</span>
+                </div>
+              )}
+
+              <Button
+                onClick={handleConfirmarImportacaoContratos}
+                disabled={importandoContratos}
+                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8 font-semibold"
+              >
+                {importandoContratos
+                  ? progressoContratos || 'Gravando no servidor em lote...'
+                  : 'Confirmar e Integrar ao Módulo Contratos'}
+              </Button>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {/* SEÇÃO 1: IMPORTAÇÃO DA PLANILHA FISCAL / SIMPLES NACIONAL */}
       <Card className="border-amber-200 bg-amber-50/20 shadow-sm">

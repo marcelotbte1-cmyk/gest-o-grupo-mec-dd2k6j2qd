@@ -30,6 +30,7 @@ import type { PerfilUsuario } from '@/types'
 export type SubmoduloPermissao =
   | 'colaboradores'
   | 'contratos'
+  | 'contratos_locacao'
   | 'ferias'
   | 'folgas'
   | 'documentos'
@@ -76,8 +77,13 @@ export const SUBMODULOS_CONFIG: {
   },
   {
     id: 'contratos',
-    nome: 'Contratos',
-    descricao: 'Contratos de experiência, prorrogações e rescisões',
+    nome: 'Contratos de Trabalho',
+    descricao: 'Contratos de experiência, prorrogações e rescisões de colaboradores',
+  },
+  {
+    id: 'contratos_locacao',
+    nome: 'Contratos de Locação',
+    descricao: 'Gestão de contratos imobiliários das lojas, reajustes e alertas de renovatória',
   },
   {
     id: 'ferias',
@@ -171,6 +177,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
   Administrador: {
     colaboradores: { visualizar: true, criar: true, editar: true, excluir: true },
     contratos: { visualizar: true, criar: true, editar: true, excluir: true },
+    contratos_locacao: { visualizar: true, criar: true, editar: true, excluir: true },
     ferias: { visualizar: true, criar: true, editar: true, excluir: true },
     folgas: { visualizar: true, criar: true, editar: true, excluir: true },
     documentos: { visualizar: true, criar: true, editar: true, excluir: true },
@@ -183,6 +190,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
   Financeiro: {
     colaboradores: { visualizar: true, criar: true, editar: true, excluir: true },
     contratos: { visualizar: true, criar: true, editar: true, excluir: false },
+    contratos_locacao: { visualizar: true, criar: true, editar: true, excluir: true },
     ferias: { visualizar: true, criar: true, editar: true, excluir: false },
     folgas: { visualizar: true, criar: true, editar: true, excluir: false },
     documentos: { visualizar: true, criar: true, editar: true, excluir: false },
@@ -195,6 +203,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
   'Auxiliar Financeiro': {
     colaboradores: { visualizar: true, criar: false, editar: false, excluir: false },
     contratos: { visualizar: true, criar: false, editar: false, excluir: false },
+    contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
     ferias: { visualizar: true, criar: false, editar: false, excluir: false },
     folgas: { visualizar: true, criar: false, editar: false, excluir: false },
     documentos: { visualizar: true, criar: true, editar: false, excluir: false },
@@ -207,6 +216,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
   'Gerente de Loja': {
     colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
     contratos: { visualizar: false, criar: false, editar: false, excluir: false },
+    contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
     ferias: { visualizar: false, criar: false, editar: false, excluir: false },
     folgas: { visualizar: false, criar: false, editar: false, excluir: false },
     documentos: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -219,6 +229,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
   Funcionário: {
     colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
     contratos: { visualizar: false, criar: false, editar: false, excluir: false },
+    contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
     ferias: { visualizar: false, criar: false, editar: false, excluir: false },
     folgas: { visualizar: false, criar: false, editar: false, excluir: false },
     documentos: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -231,6 +242,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
   RH: {
     colaboradores: { visualizar: true, criar: true, editar: true, excluir: true },
     contratos: { visualizar: true, criar: true, editar: true, excluir: true },
+    contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
     ferias: { visualizar: true, criar: true, editar: true, excluir: true },
     folgas: { visualizar: true, criar: true, editar: true, excluir: true },
     documentos: { visualizar: true, criar: true, editar: true, excluir: true },
@@ -423,6 +435,7 @@ export async function salvarMatrizPermissoes(matriz: MatrizPermissoes): Promise<
       matriz[pKey] = {
         colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
         contratos: { visualizar: false, criar: false, editar: false, excluir: false },
+        contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
         ferias: { visualizar: false, criar: false, editar: false, excluir: false },
         folgas: { visualizar: false, criar: false, editar: false, excluir: false },
         documentos: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -475,6 +488,7 @@ function mesclarComPadrao(parcial: any): MatrizPermissoes {
         base[pKey] = {
           colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
           contratos: { visualizar: false, criar: false, editar: false, excluir: false },
+          contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
           ferias: { visualizar: false, criar: false, editar: false, excluir: false },
           folgas: { visualizar: false, criar: false, editar: false, excluir: false },
           documentos: { visualizar: false, criar: false, editar: false, excluir: false },

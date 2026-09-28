@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-28T21:27:05.529Z",
+  "generatedAt": "2026-09-28T22:44:21.242Z",
   "collections": [
     {
       "name": "users",
@@ -5209,6 +5209,148 @@
       ],
       "indexes": [
         "CREATE UNIQUE INDEX idx_metas_fiscais_empresa_ano ON metas_fiscais_cnpj (empresa_id, ano)"
+      ]
+    },
+    {
+      "name": "contratos_locacao",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro')",
+        "update": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro')",
+        "delete": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro')"
+      },
+      "fields": [
+        {
+          "name": "loja_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "metragem",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "tipo_reajuste",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["indice", "percentual_fixo"]
+        },
+        {
+          "name": "indice_reajuste",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "percentual_reajuste",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "mes_base_reajuste",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "aluguel_minimo",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "aluguel_m2_inicial",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "data_inicio",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "data_vencimento",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "data_negociacao_renovatoria",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "reajuste_1",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "reajuste_2",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "reajuste_3",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "reajuste_4",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "reajuste_5",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "origem_dados",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["planilha", "manual"]
+        },
+        {
+          "name": "observacoes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_contratos_locacao_loja ON contratos_locacao (loja_id)",
+        "CREATE INDEX idx_contratos_locacao_vencimento ON contratos_locacao (data_vencimento)"
       ]
     }
   ]

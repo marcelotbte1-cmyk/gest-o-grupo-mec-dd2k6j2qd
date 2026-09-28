@@ -68,6 +68,66 @@ export interface UsuarioLoja {
   }
 }
 
+// -------------------------------------------------------------
+// CONTRATOS DE LOCAÇÃO DE IMÓVEIS (LOJAS)
+// -------------------------------------------------------------
+
+export type TipoReajusteContrato = 'indice' | 'percentual_fixo'
+export type OrigemDadosContrato = 'planilha' | 'manual'
+
+export interface ContratoLocacao {
+  id: string
+  loja_id: string
+  metragem?: number
+  tipo_reajuste?: TipoReajusteContrato
+  indice_reajuste?: string // IPCA | IGP-DI | IGP-M
+  percentual_reajuste?: number // ex: 0.04 = 4%
+  mes_base_reajuste?: string // ex: "jul/2024"
+  aluguel_minimo?: number
+  aluguel_m2_inicial?: number
+  data_inicio?: string
+  data_vencimento?: string
+  data_negociacao_renovatoria?: string
+  reajuste_1?: number
+  reajuste_2?: number
+  reajuste_3?: number
+  reajuste_4?: number
+  reajuste_5?: number
+  origem_dados?: OrigemDadosContrato
+  observacoes?: string
+  created?: string
+  updated?: string
+  expand?: {
+    loja_id?: Loja
+  }
+}
+
+export type SituacaoContratoLocacao =
+  | 'VENCIDO'
+  | 'Negociação iniciada'
+  | 'Em negociação (urgente)'
+  | 'Em negociação (inicia em X dias)'
+  | 'Vigente'
+  | 'Sem data de vencimento'
+
+export interface ContratoLocacaoCalculado {
+  contrato: ContratoLocacao
+  loja?: Loja
+  aluguelAtual: number
+  aluguelM2Atual: number
+  diasAteVencimento: number | null
+  diasAteLimiteRenovacao: number | null // vencimento - 180 dias
+  situacaoTexto: string
+  situacaoTipo: 'vencido' | 'alerta_urgente' | 'alerta_janela' | 'iniciada' | 'vigente' | 'sem_data'
+  variacaoReajustes: {
+    deMinimoParaR1?: number
+    deR1ParaR2?: number
+    deR2ParaR3?: number
+    deR3ParaR4?: number
+    deR4ParaR5?: number
+  }
+}
+
 export interface PDV {
   id: string
   loja_id: string

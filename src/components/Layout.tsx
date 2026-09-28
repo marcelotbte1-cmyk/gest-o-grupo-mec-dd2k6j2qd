@@ -187,6 +187,16 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       icon: Building2,
       visible: can('impostos', 'visualizar') || can('fechamentos', 'visualizar') || isAdmin,
     },
+    {
+      label: 'Contratos',
+      path: '/contratos',
+      icon: FileText,
+      visible:
+        can('contratos_locacao', 'visualizar') ||
+        perfil === 'Administrador' ||
+        perfil === 'Financeiro' ||
+        isAdmin,
+    },
     { label: 'Conciliação PDV', path: '/conciliacao-pdv', icon: ArrowLeftRight, visible: true },
     { label: 'Importações', path: '/importacoes', icon: UploadCloud, visible: true },
     { label: 'Recebíveis', path: '/recebiveis', icon: CreditCard, visible: true },

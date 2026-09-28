@@ -180,6 +180,7 @@ export const AdminUsuarios: React.FC = () => {
       const perfilObj: Record<SubmoduloPermissao, AcoesPermissao> = {
         colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
         contratos: { visualizar: false, criar: false, editar: false, excluir: false },
+        contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
         ferias: { visualizar: false, criar: false, editar: false, excluir: false },
         folgas: { visualizar: false, criar: false, editar: false, excluir: false },
         documentos: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -211,6 +212,7 @@ export const AdminUsuarios: React.FC = () => {
       const perfilObj: Record<SubmoduloPermissao, AcoesPermissao> = {
         colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
         contratos: { visualizar: false, criar: false, editar: false, excluir: false },
+        contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
         ferias: { visualizar: false, criar: false, editar: false, excluir: false },
         folgas: { visualizar: false, criar: false, editar: false, excluir: false },
         documentos: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -240,6 +242,7 @@ export const AdminUsuarios: React.FC = () => {
       const perfilObj: Record<SubmoduloPermissao, AcoesPermissao> = {
         colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
         contratos: { visualizar: false, criar: false, editar: false, excluir: false },
+        contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
         ferias: { visualizar: false, criar: false, editar: false, excluir: false },
         folgas: { visualizar: false, criar: false, editar: false, excluir: false },
         documentos: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -335,6 +338,7 @@ export const AdminUsuarios: React.FC = () => {
     novaMatriz[novoPerfil.key] = {
       colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
       contratos: { visualizar: false, criar: false, editar: false, excluir: false },
+      contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
       ferias: { visualizar: false, criar: false, editar: false, excluir: false },
       folgas: { visualizar: false, criar: false, editar: false, excluir: false },
       documentos: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -435,6 +439,7 @@ export const AdminUsuarios: React.FC = () => {
       novaMatriz[newKey] = novaMatriz[oldKey] || {
         colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
         contratos: { visualizar: false, criar: false, editar: false, excluir: false },
+        contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
         ferias: { visualizar: false, criar: false, editar: false, excluir: false },
         folgas: { visualizar: false, criar: false, editar: false, excluir: false },
         documentos: { visualizar: false, criar: false, editar: false, excluir: false },
