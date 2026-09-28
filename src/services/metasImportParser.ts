@@ -994,9 +994,16 @@ export function autoMapearColunas(
       if (!map.meta_2) map.meta_2 = col
     } else if (/(meta\s*3\b|\bm3\b|meta_3)/i.test(c)) {
       if (!map.meta_3) map.meta_3 = col
-    } else if (/(realizado|fat.*real|fat.*liq|faturamento liquido|real)/i.test(c) && !c.includes('meta')) {
+    } else if (
+      /(realizado|fat.*real|fat.*liq|faturamento liquido|real)/i.test(c) &&
+      !c.includes('meta')
+    ) {
       if (!map.realizado_faturamento) map.realizado_faturamento = col
-    } else if (/(tíquetes|tiquetes|qtde.*ticket|tickets|ticket)/i.test(c) && !c.includes('médio') && !c.includes('medio')) {
+    } else if (
+      /(tíquetes|tiquetes|qtde.*ticket|tickets|ticket)/i.test(c) &&
+      !c.includes('médio') &&
+      !c.includes('medio')
+    ) {
       if (!map.realizado_tickets) map.realizado_tickets = col
     } else if (/(tm|ticket\s*médio|ticket\s*medio)/i.test(c)) {
       if (!map.realizado_tm) map.realizado_tm = col

@@ -1,13 +1,7 @@
-// Endpoint backend (pb_hooks) para importação em lote e consolidada de metas mensais e distribuição diária
+// Endpoint backend (pb_hooks) para importação em lote e consolidada de metas mensais e distribuição diária v1.0.1
 // Executa internamente no banco de dados, imune ao rate limit HTTP do cliente (429)
 // Garante idempotência: upsert (update se já existe por loja+competência, create se não existe)
 // Restrito a perfis Administrador e Financeiro
-
-
-
-
-
-
 
 routerAdd('POST', '/backend/v1/metas/importar-lote', (e) => {
   // 1. Verificação de permissões: apenas Administrador ou Financeiro
@@ -293,5 +287,3 @@ routerAdd('POST', '/backend/v1/metas/importar-lote', (e) => {
     errosGerais: errosGerais,
   })
 })
-
-
