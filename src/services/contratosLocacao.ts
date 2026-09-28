@@ -4,13 +4,11 @@
  * Regras do usuário:
  * 1. Janela de alerta para renegociação renovatória: 240 dias antes do vencimento do contrato.
  * 2. Início obrigatório da renovatória: até 180 dias antes do contrato.
- * 3. Situação:
- *    - Se passou da data de vencimento: "VENCIDO"
- *    - Se já tiver data_negociacao_renovatoria preenchida: "Negociação iniciada"
- *    - Se faltam <= 180 dias para o vencimento (e não iniciada): "Renovatória urgente (prazo limite atingido)"
- *    - Se está entre 181 e 240 dias até o vencimento: "Em negociação (inicia em X dias)"
- *      onde X = dias até a data limite (vencimento - 180 dias)
- *    - Caso contrário (> 240 dias): "Vigente"
+ * 3. Situação — estados alinhados à régua definida pelo usuário (sempre DERIVADOS das datas):
+ *    - "Vencido": passou do término do contrato sem renovação (diasAteVencimento < 0).
+ *    - "Em renovação": a 180 dias ou menos do término — e/ou com data_negociacao_renovatoria preenchida — até o término.
+ *    - "Iniciar renovatória": dentro da janela de 240 dias antes do vencimento (181 a 240 dias), sem negociação iniciada.
+ *    - "Vigente": fora da janela de renovação (> 240 dias antes do vencimento).
  *    - Usuário NÃO QUER balões/badges coloridos chamativos nas listagens: usar texto linear simples com peso/cor discreta.
  * 4. Aluguel atual: último reajuste preenchido (reajuste_5 down to reajuste_1), senão aluguel_minimo.
  * 5. Variações consecutivas entre reajustes: % de aumento entre cada degrau.
@@ -146,30 +144,25 @@ export function calcularDerivadosContrato(
     diasAteLimiteRenovacao = calcularDiferencaDias(dataLimiteRenovacao, ref)
 
     if (diasAteVencimento < 0) {
-      situacaoTexto = 'VENCIDO'
+      // Passou do término do contrato sem renovação
+      situacaoTexto = 'Vencido'
       situacaoTipo = 'vencido'
-    } else if (dataNeg) {
-      situacaoTexto = 'Negociação iniciada'
-      situacaoTipo = 'iniciada'
-    } else if (diasAteVencimento <= 180) {
-      // Já está no período mandatório de renovação (< 180 dias do vencimento)
-      situacaoTexto = `Em negociação (urgente - restam ${diasAteVencimento} dias de contrato)`
-      situacaoTipo = 'alerta_urgente'
+    } else if (diasAteVencimento <= 180 || Boolean(dataNeg)) {
+      // A 180 dias ou menos do término — e/ou com data_negociacao_renovatoria preenchida — até o término
+      situacaoTexto = 'Em renovação'
+      situacaoTipo = 'em_renovacao'
     } else if (diasAteVencimento <= 240) {
-      // Dentro da janela de alerta (240 a 181 dias)
-      const diasParaIniciar = Math.max(0, diasAteLimiteRenovacao)
-      situacaoTexto =
-        diasParaIniciar === 0
-          ? 'Em negociação (iniciar imediatamente)'
-          : `Em negociação (inicia em ${diasParaIniciar} dia${diasParaIniciar === 1 ? '' : 's'})`
-      situacaoTipo = 'alerta_janela'
+      // Dentro da janela de 240 dias antes do vencimento, sem negociação iniciada
+      situacaoTexto = 'Iniciar renovatória'
+      situacaoTipo = 'iniciar_renovatoria'
     } else {
+      // Fora da janela de renovação (> 240 dias)
       situacaoTexto = 'Vigente'
       situacaoTipo = 'vigente'
     }
   } else if (dataNeg) {
-    situacaoTexto = 'Negociação iniciada'
-    situacaoTipo = 'iniciada'
+    situacaoTexto = 'Em renovação'
+    situacaoTipo = 'em_renovacao'
   }
 
   const aluguelAtual = obterAluguelAtual(contrato)
@@ -276,14 +269,32 @@ export async function carregarGradeContratosCompleta(): Promise<{
 export async function salvarContratoLocacao(
   dados: Partial<ContratoLocacao> & { loja_id: string },
 ): Promise<ContratoLocacao> {
-  const payload: any = { ...dados }
+  const payload: Record<string, any> = { ...dados }
   delete payload.expand
 
-  if (dados.id) {
+  // Normalizar datas vazias para null para evitar erros de validação
+  const camposData: (keyof ContratoLocacao)[] = [
+    'data_inicio',
+    'data_vencimento',
+    'data_negociacao_renovatoria',
+  ]
+  for (const campo of camposData) {
+    if (payload[campo] !== undefined) {
+      const val = payload[campo]
+      if (typeof val === 'string') {
+        const v = val.trim()
+        payload[campo] = v ? (v.includes('T') ? v : `${v} 00:00:00.000Z`) : null
+      } else if (!val) {
+        payload[campo] = null
+      }
+    }
+  }
+
+  if (dados.id && dados.id.trim() !== '') {
     return await pb.collection('contratos_locacao').update<ContratoLocacao>(dados.id, payload)
   }
 
-  // Verificar se já existe por loja_id
+  // Verificar se já existe por loja_id antes de criar
   try {
     const existente = await pb
       .collection('contratos_locacao')

@@ -103,10 +103,9 @@ export interface ContratoLocacao {
 }
 
 export type SituacaoContratoLocacao =
-  | 'VENCIDO'
-  | 'Negociação iniciada'
-  | 'Em negociação (urgente)'
-  | 'Em negociação (inicia em X dias)'
+  | 'Vencido'
+  | 'Em renovação'
+  | 'Iniciar renovatória'
   | 'Vigente'
   | 'Sem data de vencimento'
 
@@ -118,7 +117,7 @@ export interface ContratoLocacaoCalculado {
   diasAteVencimento: number | null
   diasAteLimiteRenovacao: number | null // vencimento - 180 dias
   situacaoTexto: string
-  situacaoTipo: 'vencido' | 'alerta_urgente' | 'alerta_janela' | 'iniciada' | 'vigente' | 'sem_data'
+  situacaoTipo: 'vencido' | 'em_renovacao' | 'iniciar_renovatoria' | 'vigente' | 'sem_data'
   variacaoReajustes: {
     deMinimoParaR1?: number
     deR1ParaR2?: number

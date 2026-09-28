@@ -10,7 +10,9 @@ import {
   RefreshCw,
   Search,
   UploadCloud,
-  ChevronRight,
+  Check,
+  AlertCircle,
+  Loader2,
   TrendingUp,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
@@ -28,13 +30,15 @@ import { useAuth } from '@/contexts/AuthContext'
 import { useToast } from '@/hooks/use-toast'
 import {
   carregarGradeContratosCompleta,
+  salvarContratoLocacao,
+  calcularDerivadosContrato,
   type ContratoLocacaoCalculado,
 } from '@/services/contratosLocacao'
-import type { ContratoLocacao, Loja } from '@/types'
+import type { ContratoLocacao, Loja, SituacaoContratoLocacao } from '@/types'
 import { ModalEditarContrato } from '@/components/contratos/ModalEditarContrato'
-import { formatarDataBR } from '@/lib/formatters'
+import { formatarDataBR, toInputDate } from '@/lib/formatters'
 
-type FiltroHorizonte = 'todos' | 'janela_240' | 'urgente_180' | 'vencidos' | 'vencendo_ano'
+type FiltroSituacao = 'todos' | 'vencidos' | 'em_renovacao' | 'iniciar_renovatoria' | 'vigente'
 
 export const Contratos: React.FC = () => {
   const { isAdmin, perfil } = useAuth()
@@ -46,15 +50,24 @@ export const Contratos: React.FC = () => {
   const [calculados, setCalculados] = useState<ContratoLocacaoCalculado[]>([])
   const [lojas, setLojas] = useState<Loja[]>([])
 
-  // Filtros
-  const [filtroHorizonte, setFiltroHorizonte] = useState<FiltroHorizonte>('todos')
+  // Filtros alinhados à nova régua de Situação
+  const [filtroSituacao, setFiltroSituacao] = useState<FiltroSituacao>('todos')
   const [filtroLoja, setFiltroLoja] = useState<string>('todas')
   const [buscaTexto, setBuscaTexto] = useState<string>('')
 
-  // Modal de edição
+  // Modal de edição completa
   const [modalEditarAberto, setModalEditarAberto] = useState(false)
   const [contratoEditando, setContratoEditando] = useState<ContratoLocacao | null>(null)
   const [lojaEditando, setLojaEditando] = useState<Loja | null>(null)
+
+  // Estado de feedback por linha para edição inline na grade
+  // Chave: lojaId
+  const [statusSalvamento, setStatusSalvamento] = useState<
+    Record<string, { status: 'salvando' | 'sucesso' | 'erro'; mensagem?: string }>
+  >({})
+
+  // Valores temporários em edição para as células da grade (lojaId -> campo -> valor)
+  const [edicoesLocais, setEdicoesLocais] = useState<Record<string, Partial<ContratoLocacao>>>({})
 
   const carregarDados = useCallback(async () => {
     try {
@@ -62,6 +75,7 @@ export const Contratos: React.FC = () => {
       const res = await carregarGradeContratosCompleta()
       setLojas(res.lojas)
       setCalculados(res.calculados)
+      setEdicoesLocais({})
     } catch (err: any) {
       console.error('Erro ao carregar contratos de locação:', err)
       toast({
@@ -78,14 +92,113 @@ export const Contratos: React.FC = () => {
     carregarDados()
   }, [carregarDados])
 
-  // Métricas para os cartões de alerta no topo
-  const metricas = useMemo(() => {
-    const anoAtual = new Date().getFullYear()
+  // Trata alteração local de valor numa célula de data ou reajuste
+  const handleEdicaoLocal = (lojaId: string, campo: keyof ContratoLocacao, valor: any) => {
+    setEdicoesLocais((prev) => ({
+      ...prev,
+      [lojaId]: {
+        ...(prev[lojaId] || {}),
+        [campo]: valor,
+      },
+    }))
+  }
 
+  // Gravação determinística de célula ao perder o foco (blur) ou Enter
+  const salvarEdicaoLinha = async (
+    item: ContratoLocacaoCalculado,
+    campoAlterado: keyof ContratoLocacao,
+    novoValorStr: string,
+  ) => {
+    const lojaId = item.loja?.id
+    if (!lojaId || !podeEditar) return
+
+    // Valor atual gravado no contrato
+    const valorOriginal = item.contrato[campoAlterado]
+    const valorOriginalFormatado =
+      campoAlterado === 'data_vencimento' ||
+      campoAlterado === 'data_negociacao_renovatoria' ||
+      campoAlterado === 'data_inicio'
+        ? toInputDate(valorOriginal as string)
+        : String(valorOriginal ?? '')
+
+    const valorNormalizado = (novoValorStr ?? '').trim()
+
+    // Se o valor não mudou, não dispara requisição
+    if (valorOriginalFormatado === valorNormalizado) {
+      return
+    }
+
+    try {
+      // Feedback visual na linha
+      setStatusSalvamento((prev) => ({
+        ...prev,
+        [lojaId]: { status: 'salvando' },
+      }))
+
+      const payload: Partial<ContratoLocacao> & { loja_id: string } = {
+        loja_id: lojaId,
+        id: item.contrato.id || undefined,
+        [campoAlterado]: valorNormalizado ? valorNormalizado : null,
+      }
+
+      // Salva no banco PocketBase
+      const recordSalvo = await salvarContratoLocacao(payload)
+
+      // Atualiza o estado calculados imediatamente com o registro real vindo do banco
+      const contratoMesclado: ContratoLocacao = {
+        ...item.contrato,
+        ...recordSalvo,
+      }
+      const recalculaItem = calcularDerivadosContrato(contratoMesclado, item.loja)
+
+      setCalculados((prev) => prev.map((c) => (c.loja?.id === lojaId ? recalculaItem : c)))
+
+      // Limpa a edição local pendente deste campo
+      setEdicoesLocais((prev) => {
+        const copia = { ...(prev[lojaId] || {}) }
+        delete copia[campoAlterado]
+        return { ...prev, [lojaId]: copia }
+      })
+
+      // Feedback visual de sucesso
+      setStatusSalvamento((prev) => ({
+        ...prev,
+        [lojaId]: { status: 'sucesso', mensagem: 'Salvo com sucesso' },
+      }))
+
+      setTimeout(() => {
+        setStatusSalvamento((prev) => {
+          const copia = { ...prev }
+          if (copia[lojaId]?.status === 'sucesso') {
+            delete copia[lojaId]
+          }
+          return copia
+        })
+      }, 3000)
+    } catch (err: any) {
+      console.error(`Erro ao salvar campo ${String(campoAlterado)} para loja ${lojaId}:`, err)
+      setStatusSalvamento((prev) => ({
+        ...prev,
+        [lojaId]: { status: 'erro', mensagem: err.message || 'Erro ao persistir no banco' },
+      }))
+      toast({
+        title: 'Erro ao salvar alteração',
+        description:
+          err.message || `Não foi possível persistir a alteração para ${item.loja?.codigo}.`,
+        variant: 'destructive',
+      })
+    }
+  }
+
+  // Métricas para os cartões de alerta no topo alinhadas à régua definida pelo usuário:
+  // "Vigente", "Iniciar renovatória", "Em renovação", "Vencido"
+  const metricas = useMemo(() => {
     let totalLocacaoMensal = 0
-    let countJanela240 = 0
     let countVencidos = 0
-    let countVencendoNoAno = 0
+    let countEmRenovacao = 0
+    let countIniciarRenovatoria = 0
+    let countVigente = 0
+
     let maisUrgente: {
       lojaNome: string
       lojaCodigo: string
@@ -96,32 +209,32 @@ export const Contratos: React.FC = () => {
     for (const item of calculados) {
       totalLocacaoMensal += item.aluguelAtual || 0
 
-      const dias = item.diasAteVencimento
-
-      if (dias !== null) {
-        if (dias < 0) {
+      switch (item.situacaoTipo) {
+        case 'vencido':
           countVencidos++
-        } else if (dias <= 240) {
-          countJanela240++
-        }
+          break
+        case 'em_renovacao':
+          countEmRenovacao++
+          break
+        case 'iniciar_renovatoria':
+          countIniciarRenovatoria++
+          break
+        case 'vigente':
+          countVigente++
+          break
+        default:
+          break
+      }
 
-        // Vencendo no ano atual
-        if (item.contrato.data_vencimento) {
-          const anoVenc = parseInt(item.contrato.data_vencimento.slice(0, 4), 10)
-          if (anoVenc === anoAtual) {
-            countVencendoNoAno++
-          }
-        }
-
-        // Mais urgente não-vencido
-        if (dias >= 0) {
-          if (!maisUrgente || dias < maisUrgente.diasRestantes) {
-            maisUrgente = {
-              lojaNome: item.loja?.nome || '',
-              lojaCodigo: item.loja?.codigo || '',
-              diasRestantes: dias,
-              vencimentoStr: item.contrato.data_vencimento || '',
-            }
+      const dias = item.diasAteVencimento
+      // Mais urgente não-vencido
+      if (dias !== null && dias >= 0) {
+        if (!maisUrgente || dias < maisUrgente.diasRestantes) {
+          maisUrgente = {
+            lojaNome: item.loja?.nome || '',
+            lojaCodigo: item.loja?.codigo || '',
+            diasRestantes: dias,
+            vencimentoStr: item.contrato.data_vencimento || '',
           }
         }
       }
@@ -129,17 +242,16 @@ export const Contratos: React.FC = () => {
 
     return {
       totalLocacaoMensal,
-      countJanela240,
       countVencidos,
-      countVencendoNoAno,
+      countEmRenovacao,
+      countIniciarRenovatoria,
+      countVigente,
       maisUrgente,
     }
   }, [calculados])
 
-  // Filtragem da grade
+  // Filtragem da grade baseada na nova régua de situações
   const linhasFiltradas = useMemo(() => {
-    const anoAtual = new Date().getFullYear()
-
     return calculados.filter((item) => {
       // Filtro por Loja
       if (filtroLoja !== 'todas') {
@@ -160,26 +272,23 @@ export const Contratos: React.FC = () => {
         }
       }
 
-      // Filtro por Horizonte
-      const dias = item.diasAteVencimento
-      if (filtroHorizonte === 'janela_240') {
-        return dias !== null && dias >= 0 && dias <= 240
+      // Filtro por Situação da régua
+      if (filtroSituacao === 'vencidos') {
+        return item.situacaoTipo === 'vencido'
       }
-      if (filtroHorizonte === 'urgente_180') {
-        return dias !== null && dias >= 0 && dias <= 180
+      if (filtroSituacao === 'em_renovacao') {
+        return item.situacaoTipo === 'em_renovacao'
       }
-      if (filtroHorizonte === 'vencidos') {
-        return dias !== null && dias < 0
+      if (filtroSituacao === 'iniciar_renovatoria') {
+        return item.situacaoTipo === 'iniciar_renovatoria'
       }
-      if (filtroHorizonte === 'vencendo_ano') {
-        if (!item.contrato.data_vencimento) return false
-        const anoVenc = parseInt(item.contrato.data_vencimento.slice(0, 4), 10)
-        return anoVenc === anoAtual
+      if (filtroSituacao === 'vigente') {
+        return item.situacaoTipo === 'vigente'
       }
 
       return true
     })
-  }, [calculados, filtroHorizonte, filtroLoja, buscaTexto])
+  }, [calculados, filtroSituacao, filtroLoja, buscaTexto])
 
   const abrirModalEdicao = (item: ContratoLocacaoCalculado) => {
     setContratoEditando(item.contrato)
@@ -205,18 +314,21 @@ export const Contratos: React.FC = () => {
 
   /**
    * Renderização do texto linear discreto de situação
-   * Regra do usuário: SEM balões/badges chamativos — apenas texto linear simples com peso/cor discreta
+   * Regra do usuário: SEM balões/badges coloridos — apenas texto linear simples com peso/cor discreta
+   * Estados:
+   * - "Vencido": passou do término do contrato sem renovação
+   * - "Em renovação": a 180 dias ou menos do término — e/ou com data_negociacao_renovatoria preenchida
+   * - "Iniciar renovatória": dentro da janela de 240 dias antes do vencimento, sem negociação iniciada
+   * - "Vigente": fora da janela de renovação
    */
   const renderSituacaoLinear = (item: ContratoLocacaoCalculado) => {
     switch (item.situacaoTipo) {
       case 'vencido':
-        return <span className="font-semibold text-red-600">VENCIDO</span>
-      case 'iniciada':
-        return <span className="font-medium text-slate-700">Negociação iniciada</span>
-      case 'alerta_urgente':
-        return <span className="font-medium text-red-700">{item.situacaoTexto}</span>
-      case 'alerta_janela':
-        return <span className="font-medium text-amber-800">{item.situacaoTexto}</span>
+        return <span className="font-semibold text-red-600">Vencido</span>
+      case 'em_renovacao':
+        return <span className="font-semibold text-amber-700">Em renovação</span>
+      case 'iniciar_renovatoria':
+        return <span className="font-medium text-amber-900">Iniciar renovatória</span>
       case 'vigente':
         return <span className="text-slate-600">Vigente</span>
       default:
@@ -239,8 +351,8 @@ export const Contratos: React.FC = () => {
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Controle de reajustes, vigências, aluguel por m² e alerta de negociação renovatória (240
-            dias / limite 180 dias)
+            Régua determinística: Vigente (&gt;240d) → Iniciar renovatória (≤240d) → Em renovação
+            (≤180d ou iniciada) → Vencido
           </p>
         </div>
 
@@ -269,80 +381,74 @@ export const Contratos: React.FC = () => {
         </div>
       </div>
 
-      {/* CARTÕES DE ALERTA NO TOPO (Item 2a da especificação) */}
+      {/* CARTÕES DE ALERTA NO TOPO ALINHADOS À NOVA RÉGUA */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        {/* Card 1: Janela de Antecipação 240 dias */}
+        {/* Card 1: Em Renovação (≤ 180 dias ou com data_negociacao preenchida) */}
         <Card className="border-slate-200 shadow-sm">
           <CardHeader className="pb-1 pt-3.5 px-4 flex flex-row items-center justify-between space-y-0">
             <CardTitle className="text-xs font-semibold text-slate-600 uppercase tracking-wider">
-              Janela Renovatória (240d)
+              Em Renovação
+            </CardTitle>
+            <Clock className="w-4 h-4 text-amber-600" />
+          </CardHeader>
+          <CardContent className="px-4 pb-3.5 pt-1">
+            <div className="text-2xl font-bold text-slate-900">
+              {metricas.countEmRenovacao}{' '}
+              <span className="text-xs font-normal text-slate-500">
+                contrato{metricas.countEmRenovacao === 1 ? '' : 's'}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              A 180 dias ou menos do término ou com negociação iniciada
+            </p>
+          </CardContent>
+        </Card>
+
+        {/* Card 2: Iniciar renovatória (janela 240d sem negociação) */}
+        <Card className="border-slate-200 shadow-sm">
+          <CardHeader className="pb-1 pt-3.5 px-4 flex flex-row items-center justify-between space-y-0">
+            <CardTitle className="text-xs font-semibold text-slate-600 uppercase tracking-wider">
+              Iniciar Renovatória
             </CardTitle>
             <AlertTriangle className="w-4 h-4 text-amber-600" />
           </CardHeader>
           <CardContent className="px-4 pb-3.5 pt-1">
             <div className="text-2xl font-bold text-slate-900">
-              {metricas.countJanela240}{' '}
+              {metricas.countIniciarRenovatoria}{' '}
               <span className="text-xs font-normal text-slate-500">
-                contrato{metricas.countJanela240 === 1 ? '' : 's'}
+                contrato{metricas.countIniciarRenovatoria === 1 ? '' : 's'}
               </span>
             </div>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              Exigem início de negociação até 180 dias do término
+              Entre 181 e 240 dias do vencimento (janela preventiva)
             </p>
           </CardContent>
         </Card>
 
-        {/* Card 2: Contrato Mais Urgente */}
+        {/* Card 3: Vencidos */}
         <Card className="border-slate-200 shadow-sm">
           <CardHeader className="pb-1 pt-3.5 px-4 flex flex-row items-center justify-between space-y-0">
             <CardTitle className="text-xs font-semibold text-slate-600 uppercase tracking-wider">
-              Mais Urgente
-            </CardTitle>
-            <Clock className="w-4 h-4 text-amber-600" />
-          </CardHeader>
-          <CardContent className="px-4 pb-3.5 pt-1">
-            {metricas.maisUrgente ? (
-              <>
-                <div className="text-sm font-bold text-slate-900 truncate">
-                  {metricas.maisUrgente.lojaCodigo} • {metricas.maisUrgente.lojaNome}
-                </div>
-                <p className="text-[11px] text-slate-600 mt-0.5">
-                  Restam{' '}
-                  <strong className="text-amber-800">
-                    {metricas.maisUrgente.diasRestantes} dias
-                  </strong>{' '}
-                  para o vencimento ({formatarDataBR(metricas.maisUrgente.vencimentoStr)})
-                </p>
-              </>
-            ) : (
-              <>
-                <div className="text-sm font-medium text-slate-500">Nenhum contrato ativo</div>
-                <p className="text-[11px] text-slate-400 mt-0.5">Sem pendências imediatas</p>
-              </>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Card 3: Vencidos / Vencendo no Ano */}
-        <Card className="border-slate-200 shadow-sm">
-          <CardHeader className="pb-1 pt-3.5 px-4 flex flex-row items-center justify-between space-y-0">
-            <CardTitle className="text-xs font-semibold text-slate-600 uppercase tracking-wider">
-              Vencidos / No Ano
+              Vencidos / Vigentes
             </CardTitle>
             <Calendar className="w-4 h-4 text-slate-500" />
           </CardHeader>
           <CardContent className="px-4 pb-3.5 pt-1">
             <div className="text-2xl font-bold text-slate-900">
-              {metricas.countVencidos}{' '}
-              <span className="text-xs font-normal text-slate-500">vencidos</span>
+              <span className="text-red-600">{metricas.countVencidos}</span>{' '}
+              <span className="text-xs font-normal text-slate-500">
+                vencido{metricas.countVencidos === 1 ? '' : 's'}
+              </span>
               {' • '}
               <span className="text-lg font-semibold text-slate-700">
-                {metricas.countVencendoNoAno}
+                {metricas.countVigente}
               </span>{' '}
-              <span className="text-xs font-normal text-slate-500">no ano</span>
+              <span className="text-xs font-normal text-slate-500">vigentes</span>
             </div>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              Ano corrente ({new Date().getFullYear()})
+              {metricas.maisUrgente
+                ? `Próx. vencimento: ${metricas.maisUrgente.lojaCodigo} (${metricas.maisUrgente.diasRestantes}d)`
+                : 'Nenhum contrato ativo'}
             </p>
           </CardContent>
         </Card>
@@ -366,24 +472,24 @@ export const Contratos: React.FC = () => {
         </Card>
       </div>
 
-      {/* FILTROS E PESQUISA (Item 2d da especificação) */}
+      {/* FILTROS E PESQUISA ALINHADOS À NOVA RÉGUA */}
       <Card className="border-slate-200 shadow-sm bg-white">
         <CardContent className="p-3.5">
           <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-            {/* Seletor de Horizonte de Vencimento */}
+            {/* Seletor de Situação */}
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-xs font-semibold text-slate-600 flex items-center gap-1.5 shrink-0">
                 <Filter className="w-3.5 h-3.5 text-slate-500" />
-                Horizonte:
+                Situação:
               </span>
 
               <div className="flex items-center gap-1 flex-wrap">
                 <Button
-                  variant={filtroHorizonte === 'todos' ? 'default' : 'outline'}
+                  variant={filtroSituacao === 'todos' ? 'default' : 'outline'}
                   size="sm"
-                  onClick={() => setFiltroHorizonte('todos')}
+                  onClick={() => setFiltroSituacao('todos')}
                   className={`text-xs h-7 px-2.5 ${
-                    filtroHorizonte === 'todos'
+                    filtroSituacao === 'todos'
                       ? 'bg-amber-600 hover:bg-amber-700 text-white font-medium'
                       : 'text-slate-700'
                   }`}
@@ -391,47 +497,47 @@ export const Contratos: React.FC = () => {
                   Todos ({calculados.length})
                 </Button>
                 <Button
-                  variant={filtroHorizonte === 'janela_240' ? 'default' : 'outline'}
+                  variant={filtroSituacao === 'em_renovacao' ? 'default' : 'outline'}
                   size="sm"
-                  onClick={() => setFiltroHorizonte('janela_240')}
+                  onClick={() => setFiltroSituacao('em_renovacao')}
                   className={`text-xs h-7 px-2.5 ${
-                    filtroHorizonte === 'janela_240'
+                    filtroSituacao === 'em_renovacao'
                       ? 'bg-amber-600 hover:bg-amber-700 text-white font-medium'
                       : 'text-slate-700'
                   }`}
                 >
-                  Próximos 240 dias ({metricas.countJanela240})
+                  Em renovação ({metricas.countEmRenovacao})
                 </Button>
                 <Button
-                  variant={filtroHorizonte === 'urgente_180' ? 'default' : 'outline'}
+                  variant={filtroSituacao === 'iniciar_renovatoria' ? 'default' : 'outline'}
                   size="sm"
-                  onClick={() => setFiltroHorizonte('urgente_180')}
+                  onClick={() => setFiltroSituacao('iniciar_renovatoria')}
                   className={`text-xs h-7 px-2.5 ${
-                    filtroHorizonte === 'urgente_180'
+                    filtroSituacao === 'iniciar_renovatoria'
                       ? 'bg-amber-600 hover:bg-amber-700 text-white font-medium'
                       : 'text-slate-700'
                   }`}
                 >
-                  Próximos 180 dias
+                  Iniciar renovatória ({metricas.countIniciarRenovatoria})
                 </Button>
                 <Button
-                  variant={filtroHorizonte === 'vencendo_ano' ? 'default' : 'outline'}
+                  variant={filtroSituacao === 'vigente' ? 'default' : 'outline'}
                   size="sm"
-                  onClick={() => setFiltroHorizonte('vencendo_ano')}
+                  onClick={() => setFiltroSituacao('vigente')}
                   className={`text-xs h-7 px-2.5 ${
-                    filtroHorizonte === 'vencendo_ano'
+                    filtroSituacao === 'vigente'
                       ? 'bg-amber-600 hover:bg-amber-700 text-white font-medium'
                       : 'text-slate-700'
                   }`}
                 >
-                  Vencendo no ano ({metricas.countVencendoNoAno})
+                  Vigente ({metricas.countVigente})
                 </Button>
                 <Button
-                  variant={filtroHorizonte === 'vencidos' ? 'default' : 'outline'}
+                  variant={filtroSituacao === 'vencidos' ? 'default' : 'outline'}
                   size="sm"
-                  onClick={() => setFiltroHorizonte('vencidos')}
+                  onClick={() => setFiltroSituacao('vencidos')}
                   className={`text-xs h-7 px-2.5 ${
-                    filtroHorizonte === 'vencidos'
+                    filtroSituacao === 'vencidos'
                       ? 'bg-amber-600 hover:bg-amber-700 text-white font-medium'
                       : 'text-slate-700'
                   }`}
@@ -472,8 +578,18 @@ export const Contratos: React.FC = () => {
         </CardContent>
       </Card>
 
-      {/* GRADE EDITÁVEL DE CONTRATOS (Item 2b, 2c e 2e da especificação) */}
+      {/* GRADE EDITÁVEL DE CONTRATOS COM PERSISTÊNCIA DIRETA E FEEDBACK VISUAL */}
       <Card className="border-slate-200 shadow-sm overflow-hidden bg-white">
+        <div className="p-2.5 bg-slate-50/70 border-b border-slate-200 flex items-center justify-between text-xs text-slate-500">
+          <span>
+            Edição direta habilitada para datas de vencimento, renovatória e início. A situação
+            atualiza automaticamente conforme a nova régua.
+          </span>
+          <span className="text-[11px] text-slate-400">
+            Pressione Tab ou clique fora do campo para salvar imediatamente
+          </span>
+        </div>
+
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left border-collapse">
             <thead>
@@ -486,10 +602,14 @@ export const Contratos: React.FC = () => {
                 <th className="py-2.5 px-3 font-semibold">Mês Base</th>
                 <th className="py-2.5 px-3 font-semibold text-right">Aluguel Mín.</th>
                 <th className="py-2.5 px-3 font-semibold text-right">Alug./m² Inicial</th>
-                <th className="py-2.5 px-3 font-semibold text-center">Início</th>
-                <th className="py-2.5 px-3 font-semibold text-center">Vencimento</th>
-                <th className="py-2.5 px-3 font-semibold text-center">Neg. Renovatória</th>
-                <th className="py-2.5 px-3 font-semibold">Situação (Texto Linear)</th>
+                <th className="py-2.5 px-3 font-semibold text-center min-w-[130px]">Início</th>
+                <th className="py-2.5 px-3 font-semibold text-center min-w-[135px] bg-amber-50/50">
+                  Vencimento *
+                </th>
+                <th className="py-2.5 px-3 font-semibold text-center min-w-[135px] bg-amber-50/50">
+                  Neg. Renovatória
+                </th>
+                <th className="py-2.5 px-3 font-semibold min-w-[140px]">Situação (Derivada)</th>
                 <th className="py-2.5 px-3 font-semibold text-right bg-amber-50/50">
                   Aluguel Atual
                 </th>
@@ -498,7 +618,7 @@ export const Contratos: React.FC = () => {
                 <th className="py-2.5 px-3 font-semibold text-right">3º Reajuste</th>
                 <th className="py-2.5 px-3 font-semibold text-right">4º Reajuste</th>
                 <th className="py-2.5 px-3 font-semibold text-right">5º Reajuste</th>
-                <th className="py-2.5 px-3 font-semibold text-center">Ações</th>
+                <th className="py-2.5 px-3 font-semibold text-center">Ações / Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -519,6 +639,24 @@ export const Contratos: React.FC = () => {
                 linhasFiltradas.map((item) => {
                   const c = item.contrato
                   const l = item.loja
+                  const lojaId = l?.id || ''
+                  const stLinha = statusSalvamento[lojaId]
+
+                  // Valores de edição local ou valor salvo no banco
+                  const valInicioLocal =
+                    edicoesLocais[lojaId]?.data_inicio !== undefined
+                      ? (edicoesLocais[lojaId]?.data_inicio as string)
+                      : toInputDate(c.data_inicio)
+
+                  const valVencLocal =
+                    edicoesLocais[lojaId]?.data_vencimento !== undefined
+                      ? (edicoesLocais[lojaId]?.data_vencimento as string)
+                      : toInputDate(c.data_vencimento)
+
+                  const valNegLocal =
+                    edicoesLocais[lojaId]?.data_negociacao_renovatoria !== undefined
+                      ? (edicoesLocais[lojaId]?.data_negociacao_renovatoria as string)
+                      : toInputDate(c.data_negociacao_renovatoria)
 
                   // Formatação de reajuste (ex: 4% ou IPCA)
                   let reajusteTexto = '—'
@@ -534,10 +672,12 @@ export const Contratos: React.FC = () => {
                   return (
                     <tr
                       key={l?.id || c.id || Math.random()}
-                      className="hover:bg-slate-50/80 transition-colors whitespace-nowrap"
+                      className={`hover:bg-slate-50/80 transition-colors whitespace-nowrap ${
+                        stLinha?.status === 'sucesso' ? 'bg-emerald-50/40' : ''
+                      } ${stLinha?.status === 'erro' ? 'bg-red-50/40' : ''}`}
                     >
                       {/* Loja (Sticky) */}
-                      <td className="py-2.5 px-3 sticky left-0 bg-white group-hover:bg-slate-50 z-10 border-r border-slate-200 font-medium text-slate-900">
+                      <td className="py-2 px-3 sticky left-0 bg-white group-hover:bg-slate-50 z-10 border-r border-slate-200 font-medium text-slate-900">
                         <div className="flex flex-col">
                           <span className="font-bold text-slate-900">{l?.codigo || '—'}</span>
                           <span className="text-[11px] text-slate-500 font-normal truncate max-w-[150px]">
@@ -547,51 +687,119 @@ export const Contratos: React.FC = () => {
                       </td>
 
                       {/* Metragem */}
-                      <td className="py-2.5 px-3 text-center text-slate-700">
+                      <td className="py-2 px-3 text-center text-slate-700">
                         {c.metragem ? `${formatNumero(c.metragem, 2)} m²` : '—'}
                       </td>
 
                       {/* Reajuste */}
-                      <td className="py-2.5 px-3 text-slate-700 font-medium">{reajusteTexto}</td>
+                      <td className="py-2 px-3 text-slate-700 font-medium">{reajusteTexto}</td>
 
                       {/* Mês Base */}
-                      <td className="py-2.5 px-3 text-slate-600">{c.mes_base_reajuste || '—'}</td>
+                      <td className="py-2 px-3 text-slate-600">{c.mes_base_reajuste || '—'}</td>
 
                       {/* Aluguel Mínimo Inicial */}
-                      <td className="py-2.5 px-3 text-right font-mono text-slate-700">
+                      <td className="py-2 px-3 text-right font-mono text-slate-700">
                         {formatMoeda(c.aluguel_minimo)}
                       </td>
 
                       {/* Aluguel / m² Inicial */}
-                      <td className="py-2.5 px-3 text-right font-mono text-slate-600">
+                      <td className="py-2 px-3 text-right font-mono text-slate-600">
                         {c.aluguel_m2_inicial ? formatMoeda(c.aluguel_m2_inicial) : '—'}
                       </td>
 
-                      {/* Data Início */}
-                      <td className="py-2.5 px-3 text-center text-slate-600 font-mono text-[11px]">
-                        {formatarDataBR(c.data_inicio || '')}
+                      {/* Data Início (Editável na grade) */}
+                      <td className="py-1.5 px-2 text-center">
+                        {podeEditar ? (
+                          <input
+                            type="date"
+                            value={valInicioLocal}
+                            onChange={(e) =>
+                              handleEdicaoLocal(lojaId, 'data_inicio', e.target.value)
+                            }
+                            onBlur={(e) => salvarEdicaoLinha(item, 'data_inicio', e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                ;(e.target as HTMLInputElement).blur()
+                              }
+                            }}
+                            className="h-7 w-28 px-1.5 py-0.5 text-[11px] font-mono rounded border border-slate-300 focus:border-amber-500 focus:ring-1 focus:ring-amber-500 bg-white"
+                            title="Editar data de início do contrato"
+                          />
+                        ) : (
+                          <span className="font-mono text-[11px] text-slate-600">
+                            {formatarDataBR(c.data_inicio || '')}
+                          </span>
+                        )}
                       </td>
 
-                      {/* Data Vencimento */}
-                      <td className="py-2.5 px-3 text-center text-slate-800 font-mono text-[11px] font-semibold">
-                        {formatarDataBR(c.data_vencimento || '')}
+                      {/* Data Vencimento (Editável na grade) */}
+                      <td className="py-1.5 px-2 text-center bg-amber-50/30">
+                        {podeEditar ? (
+                          <input
+                            type="date"
+                            value={valVencLocal}
+                            onChange={(e) =>
+                              handleEdicaoLocal(lojaId, 'data_vencimento', e.target.value)
+                            }
+                            onBlur={(e) =>
+                              salvarEdicaoLinha(item, 'data_vencimento', e.target.value)
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                ;(e.target as HTMLInputElement).blur()
+                              }
+                            }}
+                            className="h-7 w-28 px-1.5 py-0.5 text-[11px] font-mono font-medium rounded border border-amber-300 focus:border-amber-600 focus:ring-1 focus:ring-amber-600 bg-white"
+                            title="Editar data de vencimento do contrato"
+                          />
+                        ) : (
+                          <span className="font-mono text-[11px] font-semibold text-slate-800">
+                            {formatarDataBR(c.data_vencimento || '')}
+                          </span>
+                        )}
                       </td>
 
-                      {/* Negociação Renovatória */}
-                      <td className="py-2.5 px-3 text-center text-slate-600 font-mono text-[11px]">
-                        {formatarDataBR(c.data_negociacao_renovatoria || '')}
+                      {/* Negociação Renovatória (Editável na grade) */}
+                      <td className="py-1.5 px-2 text-center bg-amber-50/30">
+                        {podeEditar ? (
+                          <input
+                            type="date"
+                            value={valNegLocal}
+                            onChange={(e) =>
+                              handleEdicaoLocal(
+                                lojaId,
+                                'data_negociacao_renovatoria',
+                                e.target.value,
+                              )
+                            }
+                            onBlur={(e) =>
+                              salvarEdicaoLinha(item, 'data_negociacao_renovatoria', e.target.value)
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                ;(e.target as HTMLInputElement).blur()
+                              }
+                            }}
+                            className="h-7 w-28 px-1.5 py-0.5 text-[11px] font-mono rounded border border-amber-300 focus:border-amber-600 focus:ring-1 focus:ring-amber-600 bg-white"
+                            title="Editar data de início da negociação renovatória"
+                          />
+                        ) : (
+                          <span className="font-mono text-[11px] text-slate-600">
+                            {formatarDataBR(c.data_negociacao_renovatoria || '')}
+                          </span>
+                        )}
                       </td>
 
-                      {/* Situação (Texto Linear Simples — Preferência Expressa do Usuário) */}
-                      <td className="py-2.5 px-3">{renderSituacaoLinear(item)}</td>
+                      {/* Situação (Texto Linear Simples — DERIVADA AUTOMATICAMENTE DAS DATAS) */}
+                      <td className="py-2 px-3">{renderSituacaoLinear(item)}</td>
 
                       {/* Aluguel Atual (Derivado) */}
-                      <td className="py-2.5 px-3 text-right font-mono font-bold text-amber-900 bg-amber-50/40">
+                      <td className="py-2 px-3 text-right font-mono font-bold text-amber-900 bg-amber-50/40">
                         {formatMoeda(item.aluguelAtual)}
                       </td>
 
                       {/* 1º Reajuste com variação */}
-                      <td className="py-2.5 px-3 text-right font-mono text-slate-700">
+                      <td className="py-2 px-3 text-right font-mono text-slate-700">
                         {c.reajuste_1 ? (
                           <div>
                             <span>{formatMoeda(c.reajuste_1)}</span>
@@ -607,7 +815,7 @@ export const Contratos: React.FC = () => {
                       </td>
 
                       {/* 2º Reajuste com variação */}
-                      <td className="py-2.5 px-3 text-right font-mono text-slate-700">
+                      <td className="py-2 px-3 text-right font-mono text-slate-700">
                         {c.reajuste_2 ? (
                           <div>
                             <span>{formatMoeda(c.reajuste_2)}</span>
@@ -623,7 +831,7 @@ export const Contratos: React.FC = () => {
                       </td>
 
                       {/* 3º Reajuste com variação */}
-                      <td className="py-2.5 px-3 text-right font-mono text-slate-700">
+                      <td className="py-2 px-3 text-right font-mono text-slate-700">
                         {c.reajuste_3 ? (
                           <div>
                             <span>{formatMoeda(c.reajuste_3)}</span>
@@ -639,7 +847,7 @@ export const Contratos: React.FC = () => {
                       </td>
 
                       {/* 4º Reajuste com variação */}
-                      <td className="py-2.5 px-3 text-right font-mono text-slate-700">
+                      <td className="py-2 px-3 text-right font-mono text-slate-700">
                         {c.reajuste_4 ? (
                           <div>
                             <span>{formatMoeda(c.reajuste_4)}</span>
@@ -655,7 +863,7 @@ export const Contratos: React.FC = () => {
                       </td>
 
                       {/* 5º Reajuste com variação */}
-                      <td className="py-2.5 px-3 text-right font-mono text-slate-700">
+                      <td className="py-2 px-3 text-right font-mono text-slate-700">
                         {c.reajuste_5 ? (
                           <div>
                             <span>{formatMoeda(c.reajuste_5)}</span>
@@ -670,19 +878,48 @@ export const Contratos: React.FC = () => {
                         )}
                       </td>
 
-                      {/* Botão de Edição */}
-                      <td className="py-2.5 px-3 text-center">
-                        {podeEditar && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => abrirModalEdicao(item)}
-                            className="h-7 w-7 p-0 text-slate-500 hover:text-amber-700 hover:bg-amber-50"
-                            title="Editar contrato de locação"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" />
-                          </Button>
-                        )}
+                      {/* Botão de Edição Completa / Indicador de Status */}
+                      <td className="py-2 px-3 text-center whitespace-nowrap">
+                        <div className="flex items-center justify-center gap-1">
+                          {stLinha?.status === 'salvando' && (
+                            <span
+                              className="inline-flex items-center text-[10px] text-amber-600 gap-0.5"
+                              title="Gravando no banco PocketBase..."
+                            >
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              Salvando
+                            </span>
+                          )}
+                          {stLinha?.status === 'sucesso' && (
+                            <span
+                              className="inline-flex items-center text-[10px] text-emerald-600 font-medium gap-0.5"
+                              title="Salvo com sucesso"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              Salvo
+                            </span>
+                          )}
+                          {stLinha?.status === 'erro' && (
+                            <span
+                              className="inline-flex items-center text-[10px] text-red-600 font-medium gap-0.5"
+                              title={stLinha.mensagem || 'Erro ao salvar'}
+                            >
+                              <AlertCircle className="w-3.5 h-3.5" />
+                              Erro
+                            </span>
+                          )}
+                          {podeEditar && !stLinha?.status && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => abrirModalEdicao(item)}
+                              className="h-7 w-7 p-0 text-slate-500 hover:text-amber-700 hover:bg-amber-50"
+                              title="Edição detalhada do contrato"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </Button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   )
@@ -693,7 +930,7 @@ export const Contratos: React.FC = () => {
         </div>
       </Card>
 
-      {/* Modal de Edição */}
+      {/* Modal de Edição Detalhada */}
       <ModalEditarContrato
         open={modalEditarAberto}
         onOpenChange={setModalEditarAberto}
