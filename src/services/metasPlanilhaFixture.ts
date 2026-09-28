@@ -7,17 +7,17 @@ import * as XLSX from 'xlsx'
 export function gerarWorkbookPlanilhaMetasFixture(): ArrayBuffer {
   const wb = XLSX.utils.book_new()
 
-  // Lista das 12 abas
+  // Lista das abas com nomenclatura real da planilha (ex: L1, L2, L5, L7...)
   const abasConfig = [
-    { nome: 'L01', modelo: 'cacau_pingo' },
-    { nome: 'L02', modelo: 'cacau_pingo' },
-    { nome: 'L03', modelo: 'under_down' },
-    { nome: 'L04', modelo: 'havaianas' },
-    { nome: 'L05', modelo: 'cacau_pingo' },
-    { nome: 'L06', modelo: 'cacau_pingo' },
-    { nome: 'L07', modelo: 'cacau_pingo' },
-    { nome: 'L08', modelo: 'cacau_pingo' },
-    { nome: 'L09', modelo: 'havaianas' },
+    { nome: 'L1', modelo: 'cacau_pingo' },
+    { nome: 'L2', modelo: 'cacau_pingo' },
+    { nome: 'L3', modelo: 'under_down' },
+    { nome: 'L4', modelo: 'havaianas' },
+    { nome: 'L5', modelo: 'cacau_pingo' },
+    { nome: 'L6', modelo: 'cacau_pingo' },
+    { nome: 'L7', modelo: 'cacau_pingo' },
+    { nome: 'L8', modelo: 'cacau_pingo' },
+    { nome: 'L9', modelo: 'havaianas' },
     { nome: 'L10', modelo: 'havaianas' }, // Vale Sul Havaianas
     { nome: 'L11', modelo: 'cacau_pingo' }, // Vale Sul Cacau Show
     { nome: 'L12', modelo: 'cacau_pingo' },

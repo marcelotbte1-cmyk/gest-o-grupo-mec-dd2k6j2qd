@@ -330,10 +330,11 @@ export function buscarMapaFixoPorAba(nomeAba: string): MapaAbaLojaFixa | undefin
     }
   }
 
-  // Match por regex para extrair L01..L12
+  // Match por regex para extrair L1..L12 ou L01..L12
   const match = limpo.match(/^L0*([1-9]|1[0-2])(?:\b|_|-|\s|$)/i)
   if (match) {
     const num = parseInt(match[1], 10)
+    // Atenção especial para Loja 10 (Havaianas) e Loja 11 (Cacau Show / Pingo Doce)
     const codFormatado = `Loja ${num < 10 ? '0' + num : num}`
     return MAPA_FIXO_PLANILHA_METAS.find((m) => m.lojaCodigo === codFormatado)
   }

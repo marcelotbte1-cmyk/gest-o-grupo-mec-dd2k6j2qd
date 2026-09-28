@@ -605,24 +605,33 @@ export function lerWorkbookMetas(buffer: ArrayBuffer, lojas: Loja[] = []): AbaPl
     // Se temos mapa fixo configurado, adaptamos a busca dinâmica de linhas dos blocos
     // para casar exatamente com a estrutura da planilha se os blocos estiverem deslocados
     let blocosAjustados: BlocoAnualFixo[] | undefined = undefined
+    let blocosDetectadosHeuristica: BlocoAnualPlanilhaMeta[] | undefined = undefined
     if (mapaFixo) {
-      // Localiza no arquivo as linhas exatas onde cada ano aparece
+      // Localiza no arquivo as linhas exatas onde cada ano aparece em títulos/seções
       const posicoesAnos: { ano: number; linha: number }[] = []
       for (let r = 0; r < matriz.length; r++) {
         const row = matriz[r]
         if (!Array.isArray(row)) continue
         for (const cell of row) {
           const a = extrairAnoDeTextoOuCelula(cell)
+          // Considera títulos de seções (onde ano aparece sem outros dados na mesma célula ou explicitamente)
+          // Aceita anos de 2022 a 2026 rigorosamente
           if (a && a >= 2022 && a <= 2026 && !posicoesAnos.some((p) => p.ano === a)) {
             posicoesAnos.push({ ano: a, linha: r })
             break
           }
         }
       }
-
       if (posicoesAnos.length >= 2) {
         posicoesAnos.sort((a, b) => a.ano - b.ano)
-        blocosAjustados = posicoesAnos.map((p, idx) => {
+        const colPadrao =
+          mapaFixo.modelo === 'under_down'
+            ? COLUNAS_FIXAS_UNDER_DOWN
+            : mapaFixo.modelo === 'havaianas'
+              ? COLUNAS_FIXAS_HAVAIANAS
+              : COLUNAS_FIXAS_CACAU_PINGO
+
+        blocosAjustados = posicoesAnos.map((p) => {
           // A linha onde começam os meses é logo abaixo do cabeçalho de colunas (linha + 2 ou linha + 1)
           let linhaInicio = p.linha + 1
           if (
@@ -632,19 +641,42 @@ export function lerWorkbookMetas(buffer: ArrayBuffer, lojas: Loja[] = []): AbaPl
             linhaInicio = linhaInicio + 1
           }
 
-          const colPadrao =
-            mapaFixo.modelo === 'under_down'
-              ? COLUNAS_FIXAS_UNDER_DOWN
-              : mapaFixo.modelo === 'havaianas'
-                ? COLUNAS_FIXAS_HAVAIANAS
-                : COLUNAS_FIXAS_CACAU_PINGO
-
           return {
             ano: p.ano,
             linhaInicioMeses: linhaInicio,
             linhaFimMeses: linhaInicio + 11,
             linhaCabecalho: linhaInicio - 1,
             colunas: colPadrao,
+          }
+        })
+
+        blocosDetectadosHeuristica = posicoesAnos.map((p) => {
+          let linhaInicio = p.linha + 1
+          let headerRow = p.linha
+          if (
+            linhaInicio < matriz.length &&
+            matriz[linhaInicio].some((c) => /^(mês|mes|competência|meta)/i.test(String(c || '')))
+          ) {
+            headerRow = linhaInicio
+            linhaInicio = linhaInicio + 1
+          }
+          const colunasBloco = (matriz[headerRow] || []).map((c: any) => String(c || ''))
+          const linhasDoBloco: Record<string, any>[] = []
+          for (let lr = linhaInicio; lr <= linhaInicio + 11 && lr < matriz.length; lr++) {
+            const rData = matriz[lr]
+            if (Array.isArray(rData)) {
+              const obj: Record<string, any> = { __ANO_BLOCO__: p.ano }
+              colunasBloco.forEach((colName, cIdx) => {
+                obj[colName || `Col_${cIdx}`] = rData[cIdx]
+              })
+              linhasDoBloco.push(obj)
+            }
+          }
+          return {
+            anoDetectado: p.ano,
+            headerRowIndex: headerRow,
+            colunas: colunasBloco,
+            linhasBrutas: linhasDoBloco,
           }
         })
       }
@@ -670,6 +702,7 @@ export function lerWorkbookMetas(buffer: ArrayBuffer, lojas: Loja[] = []): AbaPl
       linhasBrutas: matriz.map((row) => ({ ...row })),
       lojaDetectada,
       headerRowIndex: 0,
+      blocos: blocosDetectadosHeuristica,
       mapaFixo: mapaFinal,
     })
   }
