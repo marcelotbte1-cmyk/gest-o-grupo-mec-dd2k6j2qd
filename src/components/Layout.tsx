@@ -181,6 +181,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       : []),
     { label: 'Ocorrências', path: '/ocorrencias', icon: AlertTriangle, visible: true },
     { label: 'Metas', path: '/metas', icon: Target, visible: true },
+    {
+      label: 'Impostos',
+      path: '/impostos',
+      icon: Building2,
+      visible: can('impostos', 'visualizar') || can('fechamentos', 'visualizar') || isAdmin,
+    },
     { label: 'Conciliação PDV', path: '/conciliacao-pdv', icon: ArrowLeftRight, visible: true },
     { label: 'Importações', path: '/importacoes', icon: UploadCloud, visible: true },
     { label: 'Recebíveis', path: '/recebiveis', icon: CreditCard, visible: true },

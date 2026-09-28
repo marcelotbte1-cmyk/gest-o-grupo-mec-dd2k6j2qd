@@ -16,6 +16,7 @@ import Envelopes from '@/pages/Envelopes'
 import Fornecedor from '@/pages/Fornecedor'
 import Ocorrencias from '@/pages/Ocorrencias'
 import Metas from '@/pages/Metas'
+import Impostos from '@/pages/Impostos'
 import ConciliacaoPdv from '@/pages/ConciliacaoPdv'
 import Importacoes from '@/pages/Importacoes'
 import Recebiveis from '@/pages/Recebiveis'
@@ -167,6 +168,14 @@ export function App() {
             element={
               <ProtectedRoute submodulo="metas" acao="visualizar">
                 <Metas />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/impostos"
+            element={
+              <ProtectedRoute submodulo="impostos" acao="visualizar">
+                <Impostos />
               </ProtectedRoute>
             }
           />

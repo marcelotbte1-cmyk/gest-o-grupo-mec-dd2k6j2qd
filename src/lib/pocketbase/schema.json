@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-28T16:19:54.369Z",
+  "generatedAt": "2026-09-28T18:25:45.278Z",
   "collections": [
     {
       "name": "users",
@@ -4992,6 +4992,193 @@
       "indexes": [
         "CREATE UNIQUE INDEX idx_metas_distr_loja_data ON metas_distribuicao_diaria (loja_id, data)",
         "CREATE INDEX idx_metas_distr_loja_comp ON metas_distribuicao_diaria (loja_id, competencia)"
+      ]
+    },
+    {
+      "name": "darf_simples_mensais",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "loja_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "empresa_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "empresas"
+        },
+        {
+          "name": "ano",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "mes",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "competencia",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "data_vencimento",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "mes_pagamento",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "faturamento_base",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "valor_impostos",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "aliquota_efetiva",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "origem_dados",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacoes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_darf_loja_comp ON darf_simples_mensais (loja_id, competencia)",
+        "CREATE INDEX idx_darf_comp ON darf_simples_mensais (competencia)",
+        "CREATE INDEX idx_darf_ano ON darf_simples_mensais (ano)"
+      ]
+    },
+    {
+      "name": "metas_fiscais_cnpj",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "empresa_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "empresas"
+        },
+        {
+          "name": "loja_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "ano",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "meta_fiscal_anual",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "teto_rbt12",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fonte_faturamento",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["metas", "fechamentos", "planilha"]
+        },
+        {
+          "name": "socios_participacao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacoes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_metas_fiscais_empresa_ano ON metas_fiscais_cnpj (empresa_id, ano)"
       ]
     }
   ]

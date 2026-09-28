@@ -2,12 +2,25 @@ import React, { useState, useEffect } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
 import type { PDV } from '@/types'
-import { UploadCloud, FileSpreadsheet, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react'
+import {
+  UploadCloud,
+  FileSpreadsheet,
+  CheckCircle2,
+  AlertCircle,
+  RefreshCw,
+  Building2,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { useToast } from '@/hooks/use-toast'
+import * as XLSX from 'xlsx'
+import {
+  lerWorkbookSimplesNacional,
+  type ResultadoParseSimplesNacional,
+} from '@/services/impostosImportParser'
+import { salvarLoteImportacaoSimples } from '@/services/impostos'
 
 export const Importacoes: React.FC = () => {
   const { lojaAtiva } = useAuth()
@@ -18,6 +31,13 @@ export const Importacoes: React.FC = () => {
   const [ticketsImportados, setTicketsImportados] = useState<number>(0)
   const [nomeArquivo, setNomeArquivo] = useState('')
   const [importing, setImporting] = useState(false)
+
+  // Estado para importação da planilha de Simples Nacional / Impostos
+  const [importandoSimples, setImportandoSimples] = useState(false)
+  const [resultadoSimples, setResultadoSimples] = useState<ResultadoParseSimplesNacional | null>(
+    null,
+  )
+  const [arquivoSimplesNome, setArquivoSimplesNome] = useState('')
   const [historicoImports, setHistoricoImports] = useState<any[]>([])
 
   const { toast } = useToast()
@@ -111,18 +131,137 @@ export const Importacoes: React.FC = () => {
     }
   }
 
+  const handleUploadSimplesNacional = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    setImportandoSimples(true)
+    setArquivoSimplesNome(file.name)
+    try {
+      const arrayBuffer = await file.arrayBuffer()
+      const wb = XLSX.read(arrayBuffer, { type: 'array' })
+      const parsed = lerWorkbookSimplesNacional(wb)
+
+      if (!parsed.sucesso || parsed.itensMes.length === 0) {
+        toast({
+          title: 'Aviso na leitura',
+          description: 'Não foram localizadas as abas FATURAMENTO ou VALOR DA DAS no arquivo.',
+          variant: 'destructive',
+        })
+        setResultadoSimples(null)
+      } else {
+        setResultadoSimples(parsed)
+        toast({
+          title: 'Planilha lida com sucesso',
+          description: `${parsed.itensMes.length} registros mensais de ${parsed.totalLojas} lojas mapeados.`,
+        })
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao processar planilha',
+        description: err.message,
+        variant: 'destructive',
+      })
+    } finally {
+      setImportandoSimples(false)
+    }
+  }
+
+  const handleConfirmarImportacaoSimples = async () => {
+    if (!resultadoSimples) return
+    setImportandoSimples(true)
+    try {
+      const res = await salvarLoteImportacaoSimples(resultadoSimples, arquivoSimplesNome)
+      toast({
+        title: 'Impostos e DARFs importados!',
+        description: `${res.criadosDarf + res.atualizadosDarf} DARFs e ${res.metasAtualizadas} configurações fiscais integrados ao módulo Impostos.`,
+      })
+      setResultadoSimples(null)
+      setArquivoSimplesNome('')
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao gravar impostos',
+        description: err.message,
+        variant: 'destructive',
+      })
+    } finally {
+      setImportandoSimples(false)
+    }
+  }
+
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
       <div>
         <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
           <UploadCloud className="w-6 h-6 text-amber-600" />
-          Importação de Vendas de PDV (Excel/CSV)
+          Central de Importações
         </h1>
         <p className="text-xs text-slate-500">
-          Carregamento de relatórios diários de vendas por fornecedor (Software Show, Gestão Click,
-          CIGAM, Datacaixa)
+          Carregamento de relatórios de PDV, dados de vendas e planilha fiscal do Simples Nacional
         </p>
       </div>
+
+      {/* SEÇÃO 1: IMPORTAÇÃO DA PLANILHA FISCAL / SIMPLES NACIONAL */}
+      <Card className="border-amber-200 bg-amber-50/20 shadow-sm">
+        <CardHeader className="pb-3 border-b border-amber-100">
+          <CardTitle className="text-xs font-bold uppercase tracking-wider text-amber-950 flex items-center gap-2">
+            <Building2 className="w-4 h-4 text-amber-700" />
+            Importar Controle do Simples Nacional / DARF (3.controle-do-simples-federal.xlsx)
+          </CardTitle>
+          <CardDescription className="text-xs text-amber-800/80">
+            Importação determinística das abas FATURAMENTO, VALOR DA DAS e PERCENTUAL por CNPJ/loja
+            (L1 a L11)
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="p-4 space-y-3 text-xs">
+          <div className="border-2 border-dashed border-amber-300 rounded-lg p-5 text-center bg-white hover:bg-amber-50/40 transition-colors">
+            <FileSpreadsheet className="w-8 h-8 text-amber-600 mx-auto mb-2 opacity-90" />
+            <p className="font-semibold text-slate-800">
+              Selecione o arquivo da planilha do Simples Nacional (.xlsx)
+            </p>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Mapa determinístico das lojas L1 a L11 (competências jan/2025 a jul/2026)
+            </p>
+            <input
+              type="file"
+              accept=".xlsx,.xls"
+              onChange={handleUploadSimplesNacional}
+              className="mt-3 text-xs block mx-auto text-slate-500 file:mr-2 file:py-1 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-amber-100 file:text-amber-800 hover:file:bg-amber-200 cursor-pointer"
+            />
+          </div>
+
+          {resultadoSimples && (
+            <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-emerald-950 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  Planilha Fiscal Mapeada:
+                </span>
+                <span className="text-xs font-bold text-emerald-900">
+                  {resultadoSimples.totalLojas} Lojas identificadas
+                </span>
+              </div>
+              <div className="text-[11px] text-emerald-800 grid grid-cols-2 gap-2">
+                <div>
+                  Registros de competência: <strong>{resultadoSimples.itensMes.length}</strong>
+                </div>
+                <div>
+                  Metas Fiscais 2026: <strong>{resultadoSimples.metasFiscais.length} lojas</strong>
+                </div>
+              </div>
+              <Button
+                onClick={handleConfirmarImportacaoSimples}
+                disabled={importandoSimples}
+                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8 mt-1 font-semibold"
+              >
+                {importandoSimples
+                  ? 'Gravando no banco...'
+                  : 'Confirmar e Integrar ao Módulo Impostos'}
+              </Button>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* Upload Box */}

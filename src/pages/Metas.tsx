@@ -418,6 +418,8 @@ export const Metas: React.FC = () => {
     // Comparativo com o MESMO período do ano anterior:
     // Apenas meses com realizado no ano corrente (meses fechados)
     let fatAnoAnteriorMesmoPeriodo = 0
+    let tksAnoAnteriorMesmoPeriodo = 0
+    let volAnoAnteriorMesmoPeriodo = 0
 
     for (let mes = 1; mes <= 12; mes++) {
       const at = mapaMetasAtual.get(mes)
@@ -444,6 +446,8 @@ export const Metas: React.FC = () => {
           // Ponto 4: Soma no ano anterior SOMENTE os meses equivalentes aos que já fecharam
           if (ant && ant.realizado_faturamento && ant.realizado_faturamento > 0) {
             fatAnoAnteriorMesmoPeriodo += ant.realizado_faturamento
+            tksAnoAnteriorMesmoPeriodo += ant.realizado_tickets || 0
+            volAnoAnteriorMesmoPeriodo += ant.realizado_volume || 0
           }
         }
       }
@@ -467,7 +471,9 @@ export const Metas: React.FC = () => {
       realizadoFat,
       fatAnoAnteriorMesmoPeriodo,
       realizadoTickets,
+      tksAnoAnteriorMesmoPeriodo,
       realizadoVolume,
+      volAnoAnteriorMesmoPeriodo,
       mesesComRealizado,
       atingimentoGeral,
       crescimentoVsAnoAnterior,
@@ -743,15 +749,65 @@ export const Metas: React.FC = () => {
             </div>
 
             <div className="bg-white p-3 rounded-lg border border-slate-200">
-              <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-                Tickets / TM Médio
-              </span>
-              <strong className="text-sm font-bold text-slate-900">
-                {formatNumero(totaisAno.realizadoTickets)} tks
-              </strong>
-              <span className="text-[10px] text-slate-500 block">
-                TM: {formatBRL(totaisAno.tmGeral)}
-              </span>
+              {(() => {
+                const tksAnt = totaisAno.tksAnoAnteriorMesmoPeriodo || 0
+                const tksAtual = totaisAno.realizadoTickets || 0
+                const diffTksPct =
+                  tksAnt > 0 && tksAtual > 0 ? ((tksAtual - tksAnt) / tksAnt) * 100 : null
+
+                const tmAnt =
+                  tksAnt > 0 && totaisAno.fatAnoAnteriorMesmoPeriodo > 0
+                    ? totaisAno.fatAnoAnteriorMesmoPeriodo / tksAnt
+                    : 0
+                const tmAtual = totaisAno.tmGeral || 0
+                const diffTmPct =
+                  tmAnt > 0 && tmAtual > 0 ? ((tmAtual - tmAnt) / tmAnt) * 100 : null
+
+                return (
+                  <>
+                    <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                      Tickets vs Ant. ({anoSelecionado - 1})
+                    </span>
+                    <div className="flex items-baseline justify-between gap-1">
+                      <strong className="text-sm font-bold text-slate-900">
+                        {formatNumero(tksAtual)} tks
+                      </strong>
+                      {diffTksPct !== null && (
+                        <span
+                          className={`text-[11px] font-bold flex items-center gap-0.5 ${
+                            diffTksPct >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                          }`}
+                        >
+                          {diffTksPct >= 0 ? '+' : ''}
+                          {diffTksPct.toFixed(1)}%
+                        </span>
+                      )}
+                    </div>
+                    <span
+                      className="text-[10px] text-slate-500 block truncate"
+                      title={`Ant: ${formatNumero(tksAnt)} tks vs Atual: ${formatNumero(tksAtual)} tks`}
+                    >
+                      Ant: {formatNumero(tksAnt)} tks
+                    </span>
+                    <div className="mt-1 pt-1 border-t border-slate-100 flex items-center justify-between text-[10px]">
+                      <span className="text-slate-500">
+                        TM: <strong>{formatBRL(tmAtual)}</strong>
+                      </span>
+                      {diffTmPct !== null && (
+                        <span
+                          className={`font-semibold ${
+                            diffTmPct >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                          }`}
+                          title={`Ant: ${formatBRL(tmAnt)} vs Atual: ${formatBRL(tmAtual)}`}
+                        >
+                          {diffTmPct >= 0 ? '+' : ''}
+                          {diffTmPct.toFixed(1)}%
+                        </span>
+                      )}
+                    </div>
+                  </>
+                )
+              })()}
             </div>
 
             {modeloCodigo === 'havaianas' ? (
