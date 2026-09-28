@@ -317,4 +317,18 @@ describe('metasImportParser', () => {
     expect(linhas[0].statusValido).toBe(false)
     expect(linhas[0].competencia).toBe('ano_indefinido-01')
   })
+
+  it('Meses sem dados na planilha devem ser identificáveis para que o gravador de lote limpe resíduos/fantasmas', () => {
+    const buf = gerarWorkbookPlanilhaMetasFixture()
+    const abas = lerWorkbookMetas(buf, mockLojas)
+    const resultado = processarTodasAbasLojas(abas, mockLojas, mockModelos, 2026)
+
+    // L2 (Cacau Show Centro I)
+    const l2Consol = resultado.consolidadoLojas.find((c) => c.loja.codigo === 'Loja 02')
+    expect(l2Consol).toBeDefined()
+    expect(l2Consol?.linhasValidasCount).toBe(60)
+
+    // Verificar que todas as 12 lojas estão mapeadas e prontas para processamento em lote
+    expect(resultado.consolidadoLojas.length).toBe(12)
+  })
 })

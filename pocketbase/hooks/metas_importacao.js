@@ -122,9 +122,54 @@ routerAdd('POST', '/backend/v1/metas/importar-lote', (e) => {
         mapaExistentes[rec.getString('competencia')] = rec
       }
 
+      // Identificar os anos presentes no bloco importado da loja
+      // e quais competências possuem dados reais na planilha importada
+      const anosNoLote = {}
+      const competenciasComDadosNaPlanilha = {}
+
+      function linhaPossuiDados(lin) {
+        if (!lin || lin.statusValido === false) return false
+        const camposNumericos = [
+          'meta_1',
+          'meta_2',
+          'meta_3',
+          'meta_mec',
+          'meta_cacau',
+          'meta_tickets',
+          'meta_tm',
+          'meta_volume',
+          'meta_pm',
+          'meta_pa',
+          'realizado_faturamento',
+          'realizado_tickets',
+          'realizado_tm',
+          'realizado_desconto_valor',
+          'realizado_desconto_percentual',
+          'realizado_volume',
+          'realizado_pm',
+          'realizado_pa',
+        ]
+        for (let k = 0; k < camposNumericos.length; k++) {
+          const v = numVal(lin[camposNumericos[k]], 2)
+          if (v !== 0) return true
+        }
+        return false
+      }
+
+      for (let l = 0; l < linhas.length; l++) {
+        const lin = linhas[l]
+        const a = Number(lin?.ano)
+        if (a && a >= 2000 && a <= 2035) {
+          anosNoLote[a] = true
+          if (linhaPossuiDados(lin) && lin.competencia) {
+            competenciasComDadosNaPlanilha[lin.competencia] = true
+          }
+        }
+      }
+
       // Executar transação por loja para consistência
       $app.runInTransaction((txApp) => {
-        // A. Se existirem registros órfãos completamente zerados nesta loja para competências presentes no lote, ou inválidos
+        // A. Processar as linhas válidas com dados da planilha (upsert)
         for (let l = 0; l < linhas.length; l++) {
           const linha = linhas[l]
           const ano = Number(linha?.ano)
@@ -140,21 +185,6 @@ routerAdd('POST', '/backend/v1/metas/importar-lote', (e) => {
                   ? linha.erros.join(', ')
                   : 'Linha com validação inválida ou statusValido=false',
             })
-
-            // Se for linha inválida/descartada e existir um registro zerado antigo no banco para essa competência, expurgar
-            if (comp && mapaExistentes[comp]) {
-              const recAntigo = mapaExistentes[comp]
-              const m1 = recAntigo.getFloat('meta_1') || 0
-              const m2 = recAntigo.getFloat('meta_2') || 0
-              const m3 = recAntigo.getFloat('meta_3') || 0
-              const realFat = recAntigo.getFloat('realizado_faturamento') || 0
-              if (m1 === 0 && m2 === 0 && m3 === 0 && realFat === 0) {
-                try {
-                  txApp.delete(recAntigo)
-                  delete mapaExistentes[comp]
-                } catch (_) {}
-              }
-            }
             continue
           }
 
@@ -167,31 +197,16 @@ routerAdd('POST', '/backend/v1/metas/importar-lote', (e) => {
           }
 
           const competencia = comp || `${ano}-${mesStr}`
+          const temDados = linhaPossuiDados(linha)
 
-          // Checar se linha válida possui todos os valores zerados
-          const m1Val = numVal(linha.meta_1, 2)
-          const m2Val = numVal(linha.meta_2, 2)
-          const m3Val = numVal(linha.meta_3, 2)
-          const realFatVal = numVal(linha.realizado_faturamento, 2)
-          const ehLinhaTodaZerada = m1Val === 0 && m2Val === 0 && m3Val === 0 && realFatVal === 0
+          // Se a linha da planilha NÃO possui dados (meses sem metas e sem realizado):
+          // Ela será tratada na etapa de limpeza B abaixo (zerando ou removendo conforme regra)
+          if (!temDados) {
+            continue
+          }
 
           let record = mapaExistentes[competencia]
           const isNovo = !record
-
-          // Se a linha é 100% zerada (sem metas e sem realizado) e já existe registro no banco, expurgar o lixo órfão
-          if (ehLinhaTodaZerada && record) {
-            const oldM1 = record.getFloat('meta_1') || 0
-            const oldM2 = record.getFloat('meta_2') || 0
-            const oldM3 = record.getFloat('meta_3') || 0
-            const oldReal = record.getFloat('realizado_faturamento') || 0
-            if (oldM1 === 0 && oldM2 === 0 && oldM3 === 0 && oldReal === 0) {
-              try {
-                txApp.delete(record)
-                delete mapaExistentes[competencia]
-              } catch (_) {}
-              continue
-            }
-          }
 
           if (isNovo) {
             record = new Record(metasCol)
@@ -204,41 +219,31 @@ routerAdd('POST', '/backend/v1/metas/importar-lote', (e) => {
           record.set('origem_dados', `importacao_${origemArquivo}`)
 
           // Metas de Faturamento
-          if (linha.meta_1 !== undefined) record.set('meta_1', m1Val)
-          if (linha.meta_2 !== undefined) record.set('meta_2', m2Val)
-          if (linha.meta_3 !== undefined) record.set('meta_3', m3Val)
-          if (linha.meta_mec !== undefined) record.set('meta_mec', numVal(linha.meta_mec, 2))
-          if (linha.meta_cacau !== undefined) record.set('meta_cacau', numVal(linha.meta_cacau, 2))
+          record.set('meta_1', numVal(linha.meta_1, 2))
+          record.set('meta_2', numVal(linha.meta_2, 2))
+          record.set('meta_3', numVal(linha.meta_3, 2))
+          record.set('meta_mec', numVal(linha.meta_mec, 2))
+          record.set('meta_cacau', numVal(linha.meta_cacau, 2))
 
           // Metas Complementares
-          if (linha.meta_tickets !== undefined)
-            record.set('meta_tickets', numVal(linha.meta_tickets, 0))
-          if (linha.meta_tm !== undefined) record.set('meta_tm', numVal(linha.meta_tm, 2))
-          if (linha.meta_volume !== undefined)
-            record.set('meta_volume', numVal(linha.meta_volume, 0))
-          if (linha.meta_pm !== undefined) record.set('meta_pm', numVal(linha.meta_pm, 2))
-          if (linha.meta_pa !== undefined) record.set('meta_pa', numVal(linha.meta_pa, 2))
+          record.set('meta_tickets', numVal(linha.meta_tickets, 0))
+          record.set('meta_tm', numVal(linha.meta_tm, 2))
+          record.set('meta_volume', numVal(linha.meta_volume, 0))
+          record.set('meta_pm', numVal(linha.meta_pm, 2))
+          record.set('meta_pa', numVal(linha.meta_pa, 2))
 
           // Realizados
-          if (linha.realizado_faturamento !== undefined)
-            record.set('realizado_faturamento', realFatVal)
-          if (linha.realizado_tickets !== undefined)
-            record.set('realizado_tickets', numVal(linha.realizado_tickets, 0))
-          if (linha.realizado_tm !== undefined)
-            record.set('realizado_tm', numVal(linha.realizado_tm, 2))
-          if (linha.realizado_desconto_valor !== undefined)
-            record.set('realizado_desconto_valor', numVal(linha.realizado_desconto_valor, 2))
-          if (linha.realizado_desconto_percentual !== undefined)
-            record.set(
-              'realizado_desconto_percentual',
-              numVal(linha.realizado_desconto_percentual, 2),
-            )
-          if (linha.realizado_volume !== undefined)
-            record.set('realizado_volume', numVal(linha.realizado_volume, 0))
-          if (linha.realizado_pm !== undefined)
-            record.set('realizado_pm', numVal(linha.realizado_pm, 2))
-          if (linha.realizado_pa !== undefined)
-            record.set('realizado_pa', numVal(linha.realizado_pa, 2))
+          record.set('realizado_faturamento', numVal(linha.realizado_faturamento, 2))
+          record.set('realizado_tickets', numVal(linha.realizado_tickets, 0))
+          record.set('realizado_tm', numVal(linha.realizado_tm, 2))
+          record.set('realizado_desconto_valor', numVal(linha.realizado_desconto_valor, 2))
+          record.set(
+            'realizado_desconto_percentual',
+            numVal(linha.realizado_desconto_percentual, 2),
+          )
+          record.set('realizado_volume', numVal(linha.realizado_volume, 0))
+          record.set('realizado_pm', numVal(linha.realizado_pm, 2))
+          record.set('realizado_pa', numVal(linha.realizado_pa, 2))
 
           txApp.save(record)
           mapaExistentes[competencia] = record
@@ -246,8 +251,95 @@ routerAdd('POST', '/backend/v1/metas/importar-lote', (e) => {
           itemRelatorio.mesesInseridosOuAtualizados++
           totalGeral++
         }
-      })
 
+        // B. LIMPEZA / ZERAMENTO DOS MESES SEM DADOS DO BLOCO IMPORTADO
+        // Para cada ano presente no lote importado da loja, checar os 12 meses (ou registros existentes)
+        // Qualquer mês que NÃO esteja em competenciasComDadosNaPlanilha deve ser limpo/zerado.
+        // Preserva registros cuja origem seja edição manual LEGÍTIMA posterior à importação
+        // (excluindo os registros gerados com valor clonado pelo parser antigo).
+        const anosArray = Object.keys(anosNoLote).map(Number)
+        for (let ai = 0; ai < anosArray.length; ai++) {
+          const ano = anosArray[ai]
+          for (let m = 1; m <= 12; m++) {
+            const mesStr = m < 10 ? '0' + m : '' + m
+            const comp = `${ano}-${mesStr}`
+
+            // Se este mês possui dados na planilha importada, já foi gravado no passo A
+            if (competenciasComDadosNaPlanilha[comp]) {
+              continue
+            }
+
+            const recExistente = mapaExistentes[comp]
+            if (!recExistente) {
+              // Não existe no banco e não tem na planilha -> nada a fazer
+              continue
+            }
+
+            // Verificar se o registro tem origem manual e se é uma edição manual legítima
+            const origem = (recExistente.getString('origem_dados') || '').trim()
+            const isOrigemManual = origem === 'manual'
+
+            // Se origem for manual, checar se não se trata de clone de meta do ano anterior
+            // (metas fantasmas do parser antigo que foram salvas ou marcadas como manual)
+            let ehEdicaoManualLegitima = false
+            if (isOrigemManual) {
+              // Buscar se em ano - 1 existe meta idêntica indicando cópia/fantasma do parser antigo
+              const compAnoAnterior = `${ano - 1}-${mesStr}`
+              const recAnoAnt = mapaExistentes[compAnoAnterior]
+              if (recAnoAnt) {
+                const m1Ant = recAnoAnt.getFloat('meta_1') || 0
+                const m2Ant = recAnoAnt.getFloat('meta_2') || 0
+                const m1Cur = recExistente.getFloat('meta_1') || 0
+                const m2Cur = recExistente.getFloat('meta_2') || 0
+                // Se meta_1 e meta_2 forem idênticos ao ano anterior (> 0), é clone fantasma, NÃO é edição manual legítima
+                const ehCloneFantasma = m1Cur > 0 && m1Cur === m1Ant && m2Cur === m2Ant
+                if (!ehCloneFantasma) {
+                  ehEdicaoManualLegitima = true
+                }
+              } else {
+                // Sem ano anterior para comparação, consideramos edição legítima somente se houver dados
+                ehEdicaoManualLegitima = true
+              }
+            }
+
+            if (ehEdicaoManualLegitima) {
+              // Preservar edição manual legítima do usuário
+              continue
+            }
+
+            // Se veio de importação anterior ou é clone fantasma em mês sem dados da planilha:
+            // Excluir o registro órfão/fantasma (ou zerar se delete falhar)
+            try {
+              txApp.delete(recExistente)
+              delete mapaExistentes[comp]
+            } catch (_) {
+              // Fallback: se não puder deletar, zerar todos os campos de meta e realizado
+              try {
+                recExistente.set('meta_1', 0)
+                recExistente.set('meta_2', 0)
+                recExistente.set('meta_3', 0)
+                recExistente.set('meta_mec', 0)
+                recExistente.set('meta_cacau', 0)
+                recExistente.set('meta_tickets', 0)
+                recExistente.set('meta_tm', 0)
+                recExistente.set('meta_volume', 0)
+                recExistente.set('meta_pm', 0)
+                recExistente.set('meta_pa', 0)
+                recExistente.set('realizado_faturamento', 0)
+                recExistente.set('realizado_tickets', 0)
+                recExistente.set('realizado_tm', 0)
+                recExistente.set('realizado_desconto_valor', 0)
+                recExistente.set('realizado_desconto_percentual', 0)
+                recExistente.set('realizado_volume', 0)
+                recExistente.set('realizado_pm', 0)
+                recExistente.set('realizado_pa', 0)
+                recExistente.set('origem_dados', `importacao_${origemArquivo}_limpo`)
+                txApp.save(recExistente)
+              } catch (_) {}
+            }
+          }
+        }
+      })
       // Registrar auditoria consolidada para a loja
       if (usuarioId && itemRelatorio.mesesInseridosOuAtualizados > 0) {
         try {

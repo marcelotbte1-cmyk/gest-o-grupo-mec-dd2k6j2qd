@@ -529,7 +529,50 @@ export async function salvarMetasEmLote(
 
       await sleep(200)
 
-      // 2. Processar cada linha sequencialmente
+      // Identificar os anos presentes no lote e competências que têm dados reais
+      const anosNoLote = new Set<number>()
+      const competenciasComDadosNaPlanilha = new Set<string>()
+
+      const linhaPossuiDados = (lin: any) => {
+        if (!lin || !lin.statusValido) return false
+        const camposNumericos = [
+          'meta_1',
+          'meta_2',
+          'meta_3',
+          'meta_mec',
+          'meta_cacau',
+          'meta_tickets',
+          'meta_tm',
+          'meta_volume',
+          'meta_pm',
+          'meta_pa',
+          'realizado_faturamento',
+          'realizado_tickets',
+          'realizado_tm',
+          'realizado_desconto_valor',
+          'realizado_desconto_percentual',
+          'realizado_volume',
+          'realizado_pm',
+          'realizado_pa',
+        ]
+        for (const k of camposNumericos) {
+          const v = arredondarParaGravacao(lin[k], 2)
+          if (v !== 0) return true
+        }
+        return false
+      }
+
+      for (const lin of linhas) {
+        if (lin.ano && lin.ano >= 2000 && lin.ano <= 2035) {
+          anosNoLote.add(lin.ano)
+          if (linhaPossuiDados(lin)) {
+            const c = lin.competencia || `${lin.ano}-${String(lin.mes).padStart(2, '0')}`
+            competenciasComDadosNaPlanilha.add(c)
+          }
+        }
+      }
+
+      // 2. Processar cada linha com dados sequencialmente
       for (const linha of linhas) {
         if (!linha.statusValido) {
           itemRelatorio.mesesIgnorados.push({
@@ -543,6 +586,13 @@ export async function salvarMetasEmLote(
         }
 
         const comp = linha.competencia || `${linha.ano}-${String(linha.mes).padStart(2, '0')}`
+        const temDados = linhaPossuiDados(linha)
+
+        // Meses sem dados não são gravados aqui, serão limpos na etapa de expurgo abaixo
+        if (!temDados) {
+          continue
+        }
+
         const payload: Record<string, any> = {
           loja_id: loja.id,
           ano: linha.ano,
@@ -552,44 +602,29 @@ export async function salvarMetasEmLote(
         }
 
         // Metas com arredondamento preciso
-        if (linha.meta_1 !== undefined) payload.meta_1 = arredondarParaGravacao(linha.meta_1, 2)
-        if (linha.meta_2 !== undefined) payload.meta_2 = arredondarParaGravacao(linha.meta_2, 2)
-        if (linha.meta_3 !== undefined) payload.meta_3 = arredondarParaGravacao(linha.meta_3, 2)
-        if (linha.meta_mec !== undefined)
-          payload.meta_mec = arredondarParaGravacao(linha.meta_mec, 2)
-        if (linha.meta_cacau !== undefined)
-          payload.meta_cacau = arredondarParaGravacao(linha.meta_cacau, 2)
-        if (linha.meta_tickets !== undefined)
-          payload.meta_tickets = arredondarParaGravacao(linha.meta_tickets, 0)
-        if (linha.meta_tm !== undefined) payload.meta_tm = arredondarParaGravacao(linha.meta_tm, 2)
-        if (linha.meta_volume !== undefined)
-          payload.meta_volume = arredondarParaGravacao(linha.meta_volume, 0)
-        if (linha.meta_pm !== undefined) payload.meta_pm = arredondarParaGravacao(linha.meta_pm, 2)
-        if (linha.meta_pa !== undefined) payload.meta_pa = arredondarParaGravacao(linha.meta_pa, 2)
+        payload.meta_1 = arredondarParaGravacao(linha.meta_1, 2)
+        payload.meta_2 = arredondarParaGravacao(linha.meta_2, 2)
+        payload.meta_3 = arredondarParaGravacao(linha.meta_3, 2)
+        payload.meta_mec = arredondarParaGravacao(linha.meta_mec, 2)
+        payload.meta_cacau = arredondarParaGravacao(linha.meta_cacau, 2)
+        payload.meta_tickets = arredondarParaGravacao(linha.meta_tickets, 0)
+        payload.meta_tm = arredondarParaGravacao(linha.meta_tm, 2)
+        payload.meta_volume = arredondarParaGravacao(linha.meta_volume, 0)
+        payload.meta_pm = arredondarParaGravacao(linha.meta_pm, 2)
+        payload.meta_pa = arredondarParaGravacao(linha.meta_pa, 2)
 
         // Realizados com arredondamento preciso
-        if (linha.realizado_faturamento !== undefined)
-          payload.realizado_faturamento = arredondarParaGravacao(linha.realizado_faturamento, 2)
-        if (linha.realizado_tickets !== undefined)
-          payload.realizado_tickets = arredondarParaGravacao(linha.realizado_tickets, 0)
-        if (linha.realizado_tm !== undefined)
-          payload.realizado_tm = arredondarParaGravacao(linha.realizado_tm, 2)
-        if (linha.realizado_desconto_valor !== undefined)
-          payload.realizado_desconto_valor = arredondarParaGravacao(
-            linha.realizado_desconto_valor,
-            2,
-          )
-        if (linha.realizado_desconto_percentual !== undefined)
-          payload.realizado_desconto_percentual = arredondarParaGravacao(
-            linha.realizado_desconto_percentual,
-            2,
-          )
-        if (linha.realizado_volume !== undefined)
-          payload.realizado_volume = arredondarParaGravacao(linha.realizado_volume, 0)
-        if (linha.realizado_pm !== undefined)
-          payload.realizado_pm = arredondarParaGravacao(linha.realizado_pm, 2)
-        if (linha.realizado_pa !== undefined)
-          payload.realizado_pa = arredondarParaGravacao(linha.realizado_pa, 2)
+        payload.realizado_faturamento = arredondarParaGravacao(linha.realizado_faturamento, 2)
+        payload.realizado_tickets = arredondarParaGravacao(linha.realizado_tickets, 0)
+        payload.realizado_tm = arredondarParaGravacao(linha.realizado_tm, 2)
+        payload.realizado_desconto_valor = arredondarParaGravacao(linha.realizado_desconto_valor, 2)
+        payload.realizado_desconto_percentual = arredondarParaGravacao(
+          linha.realizado_desconto_percentual,
+          2,
+        )
+        payload.realizado_volume = arredondarParaGravacao(linha.realizado_volume, 0)
+        payload.realizado_pm = arredondarParaGravacao(linha.realizado_pm, 2)
+        payload.realizado_pa = arredondarParaGravacao(linha.realizado_pa, 2)
 
         const existente = mapExistentes.get(comp)
 
@@ -597,7 +632,10 @@ export async function salvarMetasEmLote(
         await executarComRetry(
           async () => {
             if (existente?.id) {
-              await pb.collection('metas_mensais').update(existente.id, payload)
+              const atualizado = await pb
+                .collection('metas_mensais')
+                .update<MetaMensal>(existente.id, payload)
+              mapExistentes.set(comp, atualizado)
             } else {
               const novo = await pb.collection('metas_mensais').create<MetaMensal>(payload)
               mapExistentes.set(comp, novo)
@@ -623,6 +661,81 @@ export async function salvarMetasEmLote(
         await sleep(150)
       }
 
+      // 3. LIMPEZA / ZERAMENTO DOS MESES SEM DADOS DO BLOCO IMPORTADO
+      // Para cada ano no lote importado, verifica os 12 meses
+      for (const ano of Array.from(anosNoLote)) {
+        for (let m = 1; m <= 12; m++) {
+          const comp = `${ano}-${String(m).padStart(2, '0')}`
+          if (competenciasComDadosNaPlanilha.has(comp)) {
+            continue
+          }
+
+          const recExistente = mapExistentes.get(comp)
+          if (!recExistente) {
+            continue
+          }
+
+          // Verificar se é edição manual legítima
+          const isOrigemManual = recExistente.origem_dados === 'manual'
+          let ehEdicaoManualLegitima = false
+          if (isOrigemManual) {
+            const compAnoAnt = `${ano - 1}-${String(m).padStart(2, '0')}`
+            const recAnoAnt = mapExistentes.get(compAnoAnt)
+            if (recAnoAnt) {
+              const m1Ant = recAnoAnt.meta_1 || 0
+              const m2Ant = recAnoAnt.meta_2 || 0
+              const m1Cur = recExistente.meta_1 || 0
+              const m2Cur = recExistente.meta_2 || 0
+              const ehCloneFantasma = m1Cur > 0 && m1Cur === m1Ant && m2Cur === m2Ant
+              if (!ehCloneFantasma) {
+                ehEdicaoManualLegitima = true
+              }
+            } else {
+              ehEdicaoManualLegitima = true
+            }
+          }
+
+          if (ehEdicaoManualLegitima) {
+            continue
+          }
+
+          // Deletar ou zerar registro sem dados
+          await executarComRetry(
+            async () => {
+              try {
+                await pb.collection('metas_mensais').delete(recExistente.id)
+                mapExistentes.delete(comp)
+              } catch (_) {
+                await pb.collection('metas_mensais').update(recExistente.id, {
+                  meta_1: 0,
+                  meta_2: 0,
+                  meta_3: 0,
+                  meta_mec: 0,
+                  meta_cacau: 0,
+                  meta_tickets: 0,
+                  meta_tm: 0,
+                  meta_volume: 0,
+                  meta_pm: 0,
+                  meta_pa: 0,
+                  realizado_faturamento: 0,
+                  realizado_tickets: 0,
+                  realizado_tm: 0,
+                  realizado_desconto_valor: 0,
+                  realizado_desconto_percentual: 0,
+                  realizado_volume: 0,
+                  realizado_pm: 0,
+                  realizado_pa: 0,
+                  origem_dados: `importacao_${origemArquivo}_limpo`,
+                })
+              }
+            },
+            4,
+            1000,
+          )
+
+          await sleep(150)
+        }
+      }
       // Registrar auditoria consolidada para a loja
       if (usuarioId && itemRelatorio.mesesInseridosOuAtualizados > 0) {
         try {
