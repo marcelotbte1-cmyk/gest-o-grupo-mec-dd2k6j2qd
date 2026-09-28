@@ -2,10 +2,12 @@ import * as XLSX from 'xlsx'
 import type { CodigoModeloOperacao, Loja, MetaModeloOperacao } from '@/types'
 import {
   buscarMapaFixoPorAba,
-  MAPA_FIXO_PLANILHA_METAS,
   type BlocoAnualFixo,
   type MapaAbaLojaFixa,
   type MapeamentoColunaFixa,
+  COLUNAS_TABELA_CONTINUA_CACAU,
+  COLUNAS_TABELA_CONTINUA_UNDER_DOWN,
+  COLUNAS_TABELA_CONTINUA_HAVAIANAS,
   COLUNAS_FIXAS_CACAU_PINGO,
   COLUNAS_FIXAS_UNDER_DOWN,
   COLUNAS_FIXAS_HAVAIANAS,
@@ -216,6 +218,11 @@ export function extrairAnoDeTextoOuCelula(val: any): number | null {
     return 2000 + parseInt(mMesAno2[1], 10)
   }
 
+  const m2Dig = s.match(/^(2[0-9]|3[0-5])$/)
+  if (m2Dig) {
+    return 2000 + parseInt(m2Dig[1], 10)
+  }
+
   return null
 }
 
@@ -330,7 +337,7 @@ export function parseMesAno(
 
 /**
  * Reconcilia o nome de uma aba do Excel com a lista de Lojas do sistema
- * Blindado por marca para impedir contaminação cruzada (ex.: L10 Havaianas x L11 Cacau)
+ * Blindagem estrita de marca: L10 é Havaianas Vale Sul / Pátio Pinda, L11 é Pingo Doce / Cacau
  */
 export function reconciliarAbaComLoja(nomeAba: string, lojas: Loja[]): Loja | undefined {
   if (!nomeAba || !lojas || lojas.length === 0) return undefined
@@ -356,7 +363,8 @@ export function reconciliarAbaComLoja(nomeAba: string, lojas: Loja[]): Loja | un
     norm.includes('grafic') ||
     norm.includes('dashboard') ||
     norm.includes('indice') ||
-    norm.includes('instruco')
+    norm.includes('instruco') ||
+    norm.includes('distr metas')
   ) {
     return undefined
   }
@@ -400,8 +408,32 @@ export function reconciliarAbaComLoja(nomeAba: string, lojas: Loja[]): Loja | un
 }
 
 /**
+ * Extrai valor numérico de uma coluna definida no mapeamento fixo
+ */
+function extrairValorColuna(
+  row: any[],
+  colunas: MapeamentoColunaFixa[],
+  campo: MapeamentoColunaFixa['campo'],
+): number {
+  const def = colunas.find((c) => c.campo === campo)
+  if (!def || def.colIndex >= row.length) return 0
+  const raw = row[def.colIndex]
+  const num = parseNumeroBR(raw)
+  if (def.tipo === 'inteiro') {
+    return Math.round(num)
+  }
+  if (def.tipo === 'percentual') {
+    if (num > 0 && num < 1) return arredondarPrecisao(num * 100, 2)
+    return arredondarPrecisao(num, 2)
+  }
+  return arredondarPrecisao(num, 2)
+}
+
+/**
  * PARSER DETERMINÍSTICO DE UMA ABA COM MAPA FIXO
- * Lê célula a célula diretamente na matriz da planilha de acordo com os índices configurados
+ * Suporta deterministicamente tanto:
+ * A) Formato real contínuo (coluna de Mês + coluna de Ano)
+ * B) Formato de blocos anuais empilhados (2022 a 2026)
  */
 export function processarAbaComMapaFixo(
   matriz: any[][],
@@ -411,8 +443,145 @@ export function processarAbaComMapaFixo(
 ): LinhaMetaImportada[] {
   const linhas: LinhaMetaImportada[] = []
 
-  // Varredura por bloco anual configurado no mapa fixo
-  for (const bloco of mapa.blocos) {
+  // 1. Verificar se a primeira linha com dados possui coluna "Ano" (formato tabela contínua)
+  let linhaCabecalhoIdx = -1
+  for (let r = 0; r < Math.min(matriz.length, 5); r++) {
+    const row = matriz[r]
+    if (
+      Array.isArray(row) &&
+      row.some((c) =>
+        String(c || '')
+          .toLowerCase()
+          .includes('ano'),
+      )
+    ) {
+      linhaCabecalhoIdx = r
+      break
+    }
+  }
+
+  const ehTabelaContinua = linhaCabecalhoIdx >= 0
+
+  if (ehTabelaContinua) {
+    const colunas =
+      mapa.modelo === 'under_down'
+        ? COLUNAS_TABELA_CONTINUA_UNDER_DOWN
+        : mapa.modelo === 'havaianas'
+          ? COLUNAS_TABELA_CONTINUA_HAVAIANAS
+          : COLUNAS_TABELA_CONTINUA_CACAU
+
+    for (let r = linhaCabecalhoIdx + 1; r < matriz.length; r++) {
+      const row = matriz[r]
+      if (!Array.isArray(row)) continue
+
+      const celulaMes = row[0]
+      const celulaAno = row[1]
+      if (celulaMes === undefined || celulaMes === null || celulaMes === '') continue
+
+      const sMes = String(celulaMes).trim().toLowerCase()
+      if (sMes.startsWith('total') || sMes.startsWith('soma') || sMes === 'média') continue
+
+      const ano = extrairAnoDeTextoOuCelula(celulaAno) || 0
+      const mesObj = parseMesAno(celulaMes, ano)
+      const mes = mesObj?.mes || 0
+
+      const erros: string[] = []
+      const avisos: string[] = []
+
+      if (!ano || ano < 2020 || ano > 2035) {
+        erros.push(`Ano ${ano || 'indefinido'} fora do intervalo esperado (2020-2035)`)
+      }
+      if (!mes || mes < 1 || mes > 12) {
+        erros.push(`Mês ${mes || 'indefinido'} inválido`)
+      }
+
+      const meta_1 = extrairValorColuna(row, colunas, 'meta_1')
+      const meta_2 = extrairValorColuna(row, colunas, 'meta_2')
+      const meta_3 = extrairValorColuna(row, colunas, 'meta_3')
+      const realizado_faturamento = extrairValorColuna(row, colunas, 'realizado_faturamento')
+      const realizado_tickets = extrairValorColuna(row, colunas, 'realizado_tickets')
+      let realizado_tm = extrairValorColuna(row, colunas, 'realizado_tm')
+      if (!realizado_tm && realizado_faturamento > 0 && realizado_tickets > 0) {
+        realizado_tm = arredondarPrecisao(realizado_faturamento / realizado_tickets, 2)
+      }
+
+      const realizado_desconto_valor = extrairValorColuna(row, colunas, 'realizado_desconto_valor')
+      let realizado_desconto_percentual = extrairValorColuna(
+        row,
+        colunas,
+        'realizado_desconto_percentual',
+      )
+      if (
+        !realizado_desconto_percentual &&
+        realizado_desconto_valor > 0 &&
+        realizado_faturamento > 0
+      ) {
+        realizado_desconto_percentual = arredondarPrecisao(
+          (realizado_desconto_valor / (realizado_faturamento + realizado_desconto_valor)) * 100,
+          2,
+        )
+      }
+
+      const realizado_volume = extrairValorColuna(row, colunas, 'realizado_volume')
+      let realizado_pm = extrairValorColuna(row, colunas, 'realizado_pm')
+      if (!realizado_pm && realizado_faturamento > 0 && realizado_volume > 0) {
+        realizado_pm = arredondarPrecisao(realizado_faturamento / realizado_volume, 2)
+      }
+
+      let realizado_pa = extrairValorColuna(row, colunas, 'realizado_pa')
+      if (!realizado_pa && realizado_volume > 0 && realizado_tickets > 0) {
+        realizado_pa = arredondarPrecisao(realizado_volume / realizado_tickets, 2)
+      }
+
+      const temAlgumDado =
+        meta_1 > 0 ||
+        meta_2 > 0 ||
+        meta_3 > 0 ||
+        realizado_faturamento > 0 ||
+        realizado_tickets > 0 ||
+        realizado_volume > 0
+
+      if (!temAlgumDado) {
+        avisos.push('Mês com valores zerados')
+      }
+
+      const mesStr = mes > 0 ? String(mes).padStart(2, '0') : '00'
+      const competencia = ano > 0 && mes > 0 ? `${ano}-${mesStr}` : `ano_indefinido-${mesStr}`
+      const mesNome = mes >= 1 && mes <= 12 ? MESES_NOMES[mes - 1] : `Mês ${mes}`
+
+      linhas.push({
+        idTemp: `determ_${abaOrigem}_${ano}_${mes}_${r}`,
+        lojaId: loja?.id,
+        lojaCodigo: loja?.codigo || mapa.lojaCodigo,
+        lojaNome: loja?.nome,
+        abaOrigem,
+        ano,
+        mes,
+        competencia,
+        mesNome,
+        meta_1,
+        meta_2,
+        meta_3,
+        realizado_faturamento,
+        realizado_tickets,
+        realizado_tm,
+        realizado_desconto_valor,
+        realizado_desconto_percentual,
+        realizado_volume,
+        realizado_pm,
+        realizado_pa,
+        statusValido: erros.length === 0,
+        erros,
+        avisos,
+        valoresOriginais: { linhaExcel: r + 1, dados: row },
+      })
+    }
+    return linhas
+  }
+
+  // 2. Formato em Blocos Anuais Empilhados (ou blocos detectados no workbook)
+  const blocos = mapa.blocos || []
+  for (const bloco of blocos) {
     const ano = bloco.ano
     let mesContador = 1
 
@@ -420,10 +589,6 @@ export function processarAbaComMapaFixo(
       const row = matriz[r]
       if (!Array.isArray(row)) continue
 
-      const erros: string[] = []
-      const avisos: string[] = []
-
-      // Verificar se a linha é total ou vazia
       const valoresStr = row.map((c) =>
         String(c || '')
           .trim()
@@ -444,7 +609,6 @@ export function processarAbaComMapaFixo(
         continue
       }
 
-      // 1. Identificar mês da linha
       let mes = mesContador
       const colMes = bloco.colunas.find((c) => c.campo === 'mes')
       if (colMes && row[colMes.colIndex] !== undefined && row[colMes.colIndex] !== '') {
@@ -455,48 +619,36 @@ export function processarAbaComMapaFixo(
         }
       }
 
+      const erros: string[] = []
+      const avisos: string[] = []
+
+      if (!ano || ano < 2020 || ano > 2035) {
+        erros.push(`Ano ${ano} fora do intervalo histórico esperado`)
+      }
       if (mes < 1 || mes > 12) {
         erros.push(`Mês ${mes} inválido`)
       }
 
-      // 2. Extrair célula a célula conforme o mapa fixo de colunas
-      const getValorColuna = (campo: MapeamentoColunaFixa['campo']): number => {
-        const def = bloco.colunas.find((c) => c.campo === campo)
-        if (!def || def.colIndex >= row.length) return 0
-        const raw = row[def.colIndex]
-        const num = parseNumeroBR(raw)
-        if (def.tipo === 'inteiro') {
-          return Math.round(num)
-        }
-        if (def.tipo === 'percentual') {
-          // Se fração decimal (ex.: 0.05 -> 5%)
-          if (num > 0 && num < 1) return arredondarPrecisao(num * 100, 2)
-          return arredondarPrecisao(num, 2)
-        }
-        return arredondarPrecisao(num, 2)
-      }
-
-      const meta_1 = getValorColuna('meta_1')
-      const meta_2 = getValorColuna('meta_2')
-      const meta_3 = getValorColuna('meta_3')
-      const meta_mec = getValorColuna('meta_mec')
-      const meta_cacau = getValorColuna('meta_cacau')
-      const meta_tickets = getValorColuna('meta_tickets')
-      const meta_tm = getValorColuna('meta_tm')
-      const meta_volume = getValorColuna('meta_volume')
-      const meta_pm = getValorColuna('meta_pm')
-      const meta_pa = getValorColuna('meta_pa')
-
-      const realizado_faturamento = getValorColuna('realizado_faturamento')
-      const realizado_tickets = getValorColuna('realizado_tickets')
-      let realizado_tm = getValorColuna('realizado_tm')
-
+      const meta_1 = extrairValorColuna(row, bloco.colunas, 'meta_1')
+      const meta_2 = extrairValorColuna(row, bloco.colunas, 'meta_2')
+      const meta_3 = extrairValorColuna(row, bloco.colunas, 'meta_3')
+      const realizado_faturamento = extrairValorColuna(row, bloco.colunas, 'realizado_faturamento')
+      const realizado_tickets = extrairValorColuna(row, bloco.colunas, 'realizado_tickets')
+      let realizado_tm = extrairValorColuna(row, bloco.colunas, 'realizado_tm')
       if (!realizado_tm && realizado_faturamento > 0 && realizado_tickets > 0) {
         realizado_tm = arredondarPrecisao(realizado_faturamento / realizado_tickets, 2)
       }
 
-      const realizado_desconto_valor = getValorColuna('realizado_desconto_valor')
-      let realizado_desconto_percentual = getValorColuna('realizado_desconto_percentual')
+      const realizado_desconto_valor = extrairValorColuna(
+        row,
+        bloco.colunas,
+        'realizado_desconto_valor',
+      )
+      let realizado_desconto_percentual = extrairValorColuna(
+        row,
+        bloco.colunas,
+        'realizado_desconto_percentual',
+      )
       if (
         !realizado_desconto_percentual &&
         realizado_desconto_valor > 0 &&
@@ -508,13 +660,13 @@ export function processarAbaComMapaFixo(
         )
       }
 
-      const realizado_volume = getValorColuna('realizado_volume')
-      let realizado_pm = getValorColuna('realizado_pm')
+      const realizado_volume = extrairValorColuna(row, bloco.colunas, 'realizado_volume')
+      let realizado_pm = extrairValorColuna(row, bloco.colunas, 'realizado_pm')
       if (!realizado_pm && realizado_faturamento > 0 && realizado_volume > 0) {
         realizado_pm = arredondarPrecisao(realizado_faturamento / realizado_volume, 2)
       }
 
-      let realizado_pa = getValorColuna('realizado_pa')
+      let realizado_pa = extrairValorColuna(row, bloco.colunas, 'realizado_pa')
       if (!realizado_pa && realizado_volume > 0 && realizado_tickets > 0) {
         realizado_pa = arredondarPrecisao(realizado_volume / realizado_tickets, 2)
       }
@@ -527,17 +679,12 @@ export function processarAbaComMapaFixo(
         realizado_tickets > 0 ||
         realizado_volume > 0
 
-      // Se linha não tem dado nenhum e já passou de dezembro, encerra
       if (!temAlgumDado && mesContador > 12) {
         continue
       }
 
-      if (!ano || ano < 2020 || ano > 2035) {
-        erros.push(`Ano ${ano} fora do intervalo histórico esperado`)
-      }
-
       if (!temAlgumDado) {
-        avisos.push('Mês com valores zerados (planejamento/realizado vazio)')
+        avisos.push('Mês com valores zerados')
       }
 
       const mesStr = String(mes).padStart(2, '0')
@@ -545,7 +692,7 @@ export function processarAbaComMapaFixo(
       const mesNome = mes >= 1 && mes <= 12 ? MESES_NOMES[mes - 1] : `Mês ${mes}`
 
       linhas.push({
-        idTemp: `determ_${abaOrigem}_${ano}_${mes}_${Math.random().toString(36).substring(2, 6)}`,
+        idTemp: `determ_${abaOrigem}_${ano}_${mes}_${r}`,
         lojaId: loja?.id,
         lojaCodigo: loja?.codigo || mapa.lojaCodigo,
         lojaNome: loja?.nome,
@@ -557,13 +704,6 @@ export function processarAbaComMapaFixo(
         meta_1,
         meta_2,
         meta_3,
-        meta_mec,
-        meta_cacau,
-        meta_tickets,
-        meta_tm,
-        meta_volume,
-        meta_pm,
-        meta_pa,
         realizado_faturamento,
         realizado_tickets,
         realizado_tm,
@@ -587,6 +727,7 @@ export function processarAbaComMapaFixo(
 
 /**
  * Lê o arquivo ArrayBuffer usando SheetJS retornando as abas e matrizes
+ * Mapeia rigorosamente abas L1..L12
  */
 export function lerWorkbookMetas(buffer: ArrayBuffer, lojas: Loja[] = []): AbaPlanilhaMeta[] {
   const wb = XLSX.read(buffer, { type: 'array', cellDates: true })
@@ -602,26 +743,34 @@ export function lerWorkbookMetas(buffer: ArrayBuffer, lojas: Loja[] = []): AbaPl
     const mapaFixo = buscarMapaFixoPorAba(sheetName)
     const lojaDetectada = reconciliarAbaComLoja(sheetName, lojas)
 
-    // Se temos mapa fixo configurado, adaptamos a busca dinâmica de linhas dos blocos
-    // para casar exatamente com a estrutura da planilha se os blocos estiverem deslocados
     let blocosAjustados: BlocoAnualFixo[] | undefined = undefined
-    let blocosDetectadosHeuristica: BlocoAnualPlanilhaMeta[] | undefined = undefined
-    if (mapaFixo) {
-      // Localiza no arquivo as linhas exatas onde cada ano aparece em títulos/seções
+    let blocosDetectados: BlocoAnualPlanilhaMeta[] | undefined = undefined
+
+    // Se a aba contém seções de anos empilhados (onde não há coluna de "Ano" ao lado do mês),
+    // localiza as posições exatas dos anos 2022 a 2026
+    const temColunaAnoAoLadoDoMes = matriz.some(
+      (r) =>
+        Array.isArray(r) &&
+        r[0] &&
+        /^(mês|mes)/i.test(String(r[0])) &&
+        r[1] &&
+        /^(ano)/i.test(String(r[1])),
+    )
+
+    if (mapaFixo && !temColunaAnoAoLadoDoMes) {
       const posicoesAnos: { ano: number; linha: number }[] = []
       for (let r = 0; r < matriz.length; r++) {
         const row = matriz[r]
         if (!Array.isArray(row)) continue
         for (const cell of row) {
           const a = extrairAnoDeTextoOuCelula(cell)
-          // Considera títulos de seções (onde ano aparece sem outros dados na mesma célula ou explicitamente)
-          // Aceita anos de 2022 a 2026 rigorosamente
           if (a && a >= 2022 && a <= 2026 && !posicoesAnos.some((p) => p.ano === a)) {
             posicoesAnos.push({ ano: a, linha: r })
             break
           }
         }
       }
+
       if (posicoesAnos.length >= 2) {
         posicoesAnos.sort((a, b) => a.ano - b.ano)
         const colPadrao =
@@ -632,7 +781,6 @@ export function lerWorkbookMetas(buffer: ArrayBuffer, lojas: Loja[] = []): AbaPl
               : COLUNAS_FIXAS_CACAU_PINGO
 
         blocosAjustados = posicoesAnos.map((p) => {
-          // A linha onde começam os meses é logo abaixo do cabeçalho de colunas (linha + 2 ou linha + 1)
           let linhaInicio = p.linha + 1
           if (
             linhaInicio < matriz.length &&
@@ -650,7 +798,7 @@ export function lerWorkbookMetas(buffer: ArrayBuffer, lojas: Loja[] = []): AbaPl
           }
         })
 
-        blocosDetectadosHeuristica = posicoesAnos.map((p) => {
+        blocosDetectados = posicoesAnos.map((p) => {
           let linhaInicio = p.linha + 1
           let headerRow = p.linha
           if (
@@ -682,7 +830,6 @@ export function lerWorkbookMetas(buffer: ArrayBuffer, lojas: Loja[] = []): AbaPl
       }
     }
 
-    // Gerar linhas brutas para exibição/fallback
     const colunasGerais: string[] = []
     const primeiraLinha = matriz[0] || []
     for (let c = 0; c < primeiraLinha.length; c++) {
@@ -702,7 +849,7 @@ export function lerWorkbookMetas(buffer: ArrayBuffer, lojas: Loja[] = []): AbaPl
       linhasBrutas: matriz.map((row) => ({ ...row })),
       lojaDetectada,
       headerRowIndex: 0,
-      blocos: blocosDetectadosHeuristica,
+      blocos: blocosDetectados,
       mapaFixo: mapaFinal,
     })
   }
@@ -722,7 +869,6 @@ export function processarTodasAbasLojas(
   const consolidadoLojas: ConsolidadoPorLoja[] = []
   const abasSemLoja: string[] = []
   const todasLinhasMapeadas: LinhaMetaImportada[] = []
-  let colunasDetectadasGeral: string[] = []
 
   for (const aba of abas) {
     const loja = aba.lojaDetectada || reconciliarAbaComLoja(aba.nome, lojas)
@@ -733,10 +879,9 @@ export function processarTodasAbasLojas(
 
     let linhas: LinhaMetaImportada[] = []
 
-    // 1. Prioridade: Processamento Determinístico com Mapa Fixo
+    // Prioridade total: Processamento Determinístico com Mapa Fixo
     const mapaFixo = aba.mapaFixo || buscarMapaFixoPorAba(aba.nome)
     if (mapaFixo && Array.isArray(aba.linhasBrutas) && aba.linhasBrutas.length > 0) {
-      // Reconstitui matriz
       const matriz: any[][] = aba.linhasBrutas.map((item) => {
         if (Array.isArray(item)) return item
         return Object.values(item)
@@ -745,7 +890,7 @@ export function processarTodasAbasLojas(
       linhas = processarAbaComMapaFixo(matriz, mapaFixo, loja, aba.nome)
     }
 
-    // Se o mapa fixo não gerou linhas (ex.: aba fora do mapa ou dados não casam), sinaliza ano indefinido
+    // Se o mapa fixo não gerou linhas, sinaliza ano indefinido / erro na pré-visualização
     if (linhas.length === 0) {
       linhas = [
         {
@@ -759,16 +904,14 @@ export function processarTodasAbasLojas(
           competencia: 'ano_indefinido-01',
           mesNome: 'Janeiro',
           statusValido: false,
-          erros: ['Aba ou células fora do mapa fixo determinístico (ano indefinido)'],
+          erros: ['Aba fora do mapa fixo determinístico ou dados sem ano detectável'],
           avisos: [],
           valoresOriginais: {},
         },
       ]
     }
 
-    // Modelo de operação
     const codModelo = mapaFixo?.modelo || 'cacau_pingo'
-
     const validas = linhas.filter((l) => l.statusValido)
     const erros = linhas.filter((l) => !l.statusValido)
     const anos = Array.from(new Set(linhas.map((l) => l.ano))).sort()
@@ -799,7 +942,7 @@ export function processarTodasAbasLojas(
   return {
     abas,
     linhasMapeadas: todasLinhasMapeadas,
-    colunasDetectadas: colunasDetectadasGeral,
+    colunasDetectadas: [],
     linhasValidasCount,
     linhasComErroCount,
     consolidadoLojas,
@@ -808,7 +951,7 @@ export function processarTodasAbasLojas(
 }
 
 /**
- * Funções auxiliares mantidas para compatibilidade com a UI e testes legados
+ * Funções mantidas para compatibilidade com a UI e testes
  */
 export function autoMapearColunas(
   colunas: string[],
@@ -830,7 +973,7 @@ export function autoMapearColunas(
       if (!map.meta_2) map.meta_2 = col
     } else if (/(meta\s*3\b|\bm3\b|meta_3)/i.test(c) && !c.includes('%')) {
       if (!map.meta_3) map.meta_3 = col
-    } else if (/(realizado|fat.*real|real)/i.test(c) && !c.includes('meta')) {
+    } else if (/(realizado|fat.*real|fat.*liq|real)/i.test(c) && !c.includes('meta')) {
       if (!map.realizado_faturamento) map.realizado_faturamento = col
     } else if (/ticket/i.test(c) && !c.includes('médio') && !c.includes('medio')) {
       if (!map.realizado_tickets) map.realizado_tickets = col
@@ -873,8 +1016,8 @@ export function processarLinhasMapeadas(
     let campoAno = mapeamento.ano ? raw[mapeamento.ano] : null
 
     if (campoAno !== null && campoAno !== undefined && campoAno !== '') {
-      const a = parseInt(String(campoAno).trim(), 10)
-      if (!isNaN(a) && a >= 2000 && a <= 2100) ano = a
+      const a = extrairAnoDeTextoOuCelula(campoAno)
+      if (a && a >= 2000 && a <= 2100) ano = a
     }
 
     if (campoComp !== null && campoComp !== undefined && campoComp !== '') {
@@ -890,7 +1033,7 @@ export function processarLinhasMapeadas(
 
     if (!ano || ano < 2000) {
       ano = 0
-      erros.push('Ano indefinido: bloco anual ou competência não identificados na planilha')
+      erros.push('Ano não identificado: bloco anual ou competência não identificados na planilha')
     }
 
     const getVal = (chave: string) => {

@@ -1,13 +1,13 @@
 import * as XLSX from 'xlsx'
 
 /**
- * Gera um workbook Excel (.xlsx) contendo as 12 abas reais (L01 a L12) com os 5 blocos anuais
- * de 2022 a 2026 preenchidos com os valores literais especificados nas regras e fixtures.
+ * Gera um workbook Excel (.xlsx) contendo as 12 abas reais (L1 a L12)
+ * no formato real contínuo com ['Mês', 'Ano', ...] de 2022 a 2026 preenchidas
+ * com os valores literais extraídos da fixture real 12.METAS.
  */
 export function gerarWorkbookPlanilhaMetasFixture(): ArrayBuffer {
   const wb = XLSX.utils.book_new()
 
-  // Lista das abas com nomenclatura real da planilha (ex: L1, L2, L5, L7...)
   const abasConfig = [
     { nome: 'L1', modelo: 'cacau_pingo' },
     { nome: 'L2', modelo: 'cacau_pingo' },
@@ -19,136 +19,166 @@ export function gerarWorkbookPlanilhaMetasFixture(): ArrayBuffer {
     { nome: 'L8', modelo: 'cacau_pingo' },
     { nome: 'L9', modelo: 'havaianas' },
     { nome: 'L10', modelo: 'havaianas' }, // Vale Sul Havaianas
-    { nome: 'L11', modelo: 'cacau_pingo' }, // Vale Sul Cacau Show
+    { nome: 'L11', modelo: 'cacau_pingo' }, // Vale Sul / Pingo Doce
     { nome: 'L12', modelo: 'cacau_pingo' },
   ]
 
-  const anos = [2022, 2023, 2024, 2025, 2026]
-  const meses = [
-    'Janeiro',
-    'Fevereiro',
-    'Março',
-    'Abril',
-    'Maio',
-    'Junho',
-    'Julho',
-    'Agosto',
-    'Setembro',
-    'Outubro',
-    'Novembro',
-    'Dezembro',
+  const mesesAbrev = [
+    'Jan',
+    'Fev',
+    'Mar',
+    'Abr',
+    'Mai',
+    'Jun',
+    'Jul',
+    'Ago',
+    'Set',
+    'Out',
+    'Nov',
+    'Dez',
   ]
+  const anos = [2022, 2023, 2024, 2025, 2026]
 
   for (const cfg of abasConfig) {
     const matrizAba: any[][] = []
 
+    // 1. Cabeçalho de colunas conforme modelo
+    if (cfg.modelo === 'cacau_pingo') {
+      matrizAba.push([
+        'Mês',
+        'Ano',
+        'M1',
+        'M2',
+        'Fat Liq',
+        '%ano',
+        'Qtde de Ticket',
+        '% Qtde Ticket',
+        'TM',
+        '% TM',
+      ])
+    } else if (cfg.modelo === 'under_down') {
+      matrizAba.push([
+        'Mês',
+        'Ano',
+        'M1',
+        'M2',
+        'M3',
+        'Fat Liq',
+        'Qtde Ticket',
+        'TM',
+        'Desconto R$',
+        '% Desconto',
+      ])
+    } else {
+      matrizAba.push([
+        'Mês',
+        'Ano',
+        'M1',
+        'M2',
+        'M3',
+        'Fat Liq',
+        'Qtde Ticket',
+        'TM',
+        'Volume',
+        'PM',
+        'P/A',
+      ])
+    }
+
+    // 2. Linhas de dados (5 anos x 12 meses = 60 competências de 2022 a 2026)
     for (const ano of anos) {
-      // 1. Linha do Título do Bloco Anual
-      matrizAba.push([String(ano)])
-
-      // 2. Linha do Cabeçalho de Colunas conforme modelo
-      if (cfg.modelo === 'cacau_pingo') {
-        matrizAba.push(['Mês', 'Meta 1', 'Meta 2', 'Fat Realizado', '% vs Ant', 'Tickets', 'TM'])
-      } else if (cfg.modelo === 'under_down') {
-        matrizAba.push([
-          'Mês',
-          'Meta 1',
-          'Meta 2',
-          'Meta 3',
-          'Faturamento Realizado',
-          'Tickets',
-          'TM',
-          'Desconto R$',
-          '% Desconto',
-        ])
-      } else {
-        // havaianas
-        matrizAba.push([
-          'Mês',
-          'Meta 1',
-          'Meta 2',
-          'Meta 3',
-          'Fat Realizado',
-          'Tickets',
-          'TM',
-          'Volume',
-          'PM',
-          'P/A',
-        ])
-      }
-
-      // 3. 12 Meses
+      const yy = ano % 100 // 22, 23, 24, 25, 26
       for (let m = 0; m < 12; m++) {
-        const nomeMes = meses[m]
+        const nomeMes = mesesAbrev[m]
         const mult = (ano - 2021) * 10000 + (m + 1) * 500
 
         if (cfg.modelo === 'cacau_pingo') {
-          // L01 e L06 com valores exatos de teste
           let m1 = 100000 + mult
           let m2 = 105000 + mult
-          let realFat = ano === 2026 ? 0 : 98000 + mult
+          let fatLiq = ano === 2026 ? 0 : 98000 + mult
           let tickets = ano === 2026 ? 0 : 1200
           let tm = ano === 2026 ? 0 : 81.67
 
-          // Caso especial de teste L06 jan/2022
-          if (cfg.nome === 'L06' && ano === 2022 && m === 0) {
+          // Casos reais de batimento
+          if (cfg.nome === 'L1' && ano === 2022 && m === 0) {
+            m1 = 115000
+            m2 = 120750
+            fatLiq = 148971.14
+            tickets = 5675
+            tm = 26.25
+          } else if (cfg.nome === 'L1' && ano === 2026 && m === 0) {
+            m1 = 278800
+            m2 = 290000
+            fatLiq = 272157
+            tickets = 7773
+            tm = 35.01
+          } else if (cfg.nome === 'L6' && ano === 2022 && m === 0) {
             m1 = 95000
             m2 = 99750
-            realFat = 121662.13
+            fatLiq = 121662.13
             tickets = 9776
             tm = 12.45
           }
 
-          matrizAba.push([nomeMes, m1, m2, realFat, '2.5%', tickets, tm])
+          matrizAba.push([nomeMes, yy, m1, m2, fatLiq, '105%', tickets, '100%', tm, '100%'])
         } else if (cfg.modelo === 'under_down') {
-          // Under Down (L03): metas 1/2/3, TM, Desconto R$ e Desconto %
           let m1 = 80000 + mult
           let m2 = 85000 + mult
           let m3 = 90000 + mult
-          let realFat = ano === 2026 ? 0 : 75000 + mult
+          let fatLiq = ano === 2026 ? 0 : 75000 + mult
           let tickets = ano === 2026 ? 0 : 250
           let tm = ano === 2026 ? 0 : 300.0
           let descVal = ano === 2026 ? 0 : 5000
-          let descPerc = ano === 2026 ? 0 : 0.0625 // 6.25%
+          let descPerc = ano === 2026 ? 0 : 6.25
 
           if (ano === 2022 && m === 0) {
             m1 = 65000
             m2 = 70000
             m3 = 75000
-            realFat = 68978.21
+            fatLiq = 68978.21
             tickets = 212
             tm = 415.53
             descVal = 16805
             descPerc = 24.36
           } else if (ano === 2026 && m === 0) {
-            m1 = 184999.99997 // teste de arredondamento de float
-            m2 = 194249.9999685
+            m1 = 185000
+            m2 = 194250
             m3 = 205000
-            realFat = 0
+            fatLiq = 0
             tickets = 0
             tm = 0
             descVal = 0
             descPerc = 0
           }
 
-          matrizAba.push([nomeMes, m1, m2, m3, realFat, tickets, tm, descVal, descPerc])
+          matrizAba.push([nomeMes, yy, m1, m2, m3, fatLiq, tickets, tm, descVal, descPerc])
         } else {
-          // Havaianas (L04, L09, L10): metas 1/2/3, Volume, PM, P/A
+          // havaianas
           let m1 = 90000 + mult
           let m2 = 95000 + mult
           let m3 = 100000 + mult
-          let realFat = ano === 2026 ? 0 : 88473
+          let fatLiq = ano === 2026 ? 0 : 88473
           let tickets = ano === 2026 ? 0 : 1350
           let tm = ano === 2026 ? 0 : 65.54
           let vol = ano === 2026 ? 0 : 1753
           let pm = ano === 2026 ? 0 : 50.47
           let pa = ano === 2026 ? 0 : 1.3
 
-          if (ano === 2026 && m === 0) {
+          if (ano === 2025 && m === 0) {
+            m1 = 148000
+            m2 = 153000
+            m3 = 156000
+            fatLiq = 156000
+            tickets = 1940
+            tm = 80.41
+            vol = 2160
+            pm = 72.22
+            pa = 1.11
+          } else if (ano === 2026 && m === 0) {
             m1 = 120000
             m2 = 126000
             m3 = 132000
-            realFat = 0
+            fatLiq = 0
             tickets = 0
             tm = 0
             vol = 0
@@ -156,12 +186,9 @@ export function gerarWorkbookPlanilhaMetasFixture(): ArrayBuffer {
             pa = 0
           }
 
-          matrizAba.push([nomeMes, m1, m2, m3, realFat, tickets, tm, vol, pm, pa])
+          matrizAba.push([nomeMes, yy, m1, m2, m3, fatLiq, tickets, tm, vol, pm, pa])
         }
       }
-
-      // 4. Linha de Total do Ano
-      matrizAba.push(['Total ' + ano, 1200000, 1260000, 1100000, '', 14400, 76.38])
     }
 
     const ws = XLSX.utils.aoa_to_sheet(matrizAba)
@@ -172,6 +199,5 @@ export function gerarWorkbookPlanilhaMetasFixture(): ArrayBuffer {
   const wsInst = XLSX.utils.aoa_to_sheet([['Instruções gerais'], ['Não preencher totais manuais']])
   XLSX.utils.book_append_sheet(wb, wsInst, 'Instruções')
 
-  const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
-  return buf
+  return XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
 }

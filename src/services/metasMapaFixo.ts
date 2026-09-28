@@ -9,6 +9,7 @@ export interface MapeamentoColunaFixa {
   /** Campo destino no modelo de MetaMensal */
   campo:
     | 'mes'
+    | 'ano'
     | 'meta_1'
     | 'meta_2'
     | 'meta_3'
@@ -32,7 +33,7 @@ export interface MapeamentoColunaFixa {
 }
 
 /**
- * Definição de um bloco anual vertical dentro da aba
+ * Definição de um bloco anual dentro da aba (pode ser empilhado verticalmente ou em tabela contínua)
  */
 export interface BlocoAnualFixo {
   ano: number
@@ -47,6 +48,16 @@ export interface BlocoAnualFixo {
 }
 
 /**
+ * Configuração de tabela contínua onde cada linha possui sua própria coluna de Mês e coluna de Ano (ex: Set/26, Ago/26...)
+ */
+export interface LayoutTabelaContinuaFixa {
+  linhaCabecalho: number
+  linhaInicioDados: number
+  linhaFimDados: number
+  colunas: MapeamentoColunaFixa[]
+}
+
+/**
  * Definição determinística de uma aba da planilha de metas
  */
 export interface MapaAbaLojaFixa {
@@ -56,21 +67,49 @@ export interface MapaAbaLojaFixa {
   lojaCodigo: string
   /** Modelo de operação vinculado */
   modelo: CodigoModeloOperacao
-  /** Lista ordenada de blocos anuais (2022 a 2026) */
-  blocos: BlocoAnualFixo[]
+  /** Lista ordenada de blocos anuais (2022 a 2026) se formato em blocos anuais empilhados */
+  blocos?: BlocoAnualFixo[]
+  /** Configuração se a aba estiver em formato de tabela contínua de linhas com coluna de ano */
+  tabelaContinua?: LayoutTabelaContinuaFixa
 }
 
+// =========================================================================================
+// DEFINIÇÃO DAS COLUNAS POR MODELO REAL EXTRAÍDAS DO DUMP DE "12.METAS (5).xlsx"
+// =========================================================================================
+
 /**
- * MAPAS PADRÃO DE COLUNAS POR MODELO DE LOJA
- *
- * 1. CACAU SHOW / PINGO DOCE:
- *    Col 0: Mês
- *    Col 1: Meta 1
- *    Col 2: Meta 2
- *    Col 3: Realizado Faturamento
- *    Col 5: Tickets
- *    Col 6: TM (Ticket Médio)
- *    (Col 4 é % vs ano anterior -> RIGIDAMENTE IGNORADA)
+ * 1. MODELO CACAU SHOW / PINGO DOCE - Formato Tabela Contínua (L1, L2, L5, L6, L7, L8, L11, L12)
+ * Cabeçalho real: ['Mês', 'Ano', 'M1', 'M2', 'Fat Liq', '%ano', 'Qtde de Ticket', '% Qtde Ticket', 'TM', '% TM']
+ * Col 0: Mês (Jan, Fev, Mar...)
+ * Col 1: Ano (22, 23, 24, 25, 26)
+ * Col 2: Meta 1 (M1)
+ * Col 3: Meta 2 (M2)
+ * Col 4: Fat Liq (Realizado Faturamento)
+ * Col 5: %ano (IGNORADA)
+ * Col 6: Qtde de Ticket (Realizado Tickets)
+ * Col 7: % Qtde Ticket (IGNORADA)
+ * Col 8: TM (Realizado Ticket Médio)
+ * Col 9: % TM (IGNORADA)
+ */
+export const COLUNAS_TABELA_CONTINUA_CACAU: MapeamentoColunaFixa[] = [
+  { colIndex: 0, campo: 'mes' },
+  { colIndex: 1, campo: 'ano' },
+  { colIndex: 2, campo: 'meta_1', tipo: 'moeda' },
+  { colIndex: 3, campo: 'meta_2', tipo: 'moeda' },
+  { colIndex: 4, campo: 'realizado_faturamento', tipo: 'moeda' },
+  { colIndex: 6, campo: 'realizado_tickets', tipo: 'inteiro' },
+  { colIndex: 8, campo: 'realizado_tm', tipo: 'moeda' },
+]
+
+/**
+ * 2. MODELO CACAU SHOW / PINGO DOCE - Formato Blocos Anuais Empilhados
+ * Usado quando a aba organiza 1 bloco por ano com cabeçalho ['Mês', 'Meta 1', 'Meta 2', 'Fat Realizado', ...]
+ * Col 0: Mês
+ * Col 1: Meta 1
+ * Col 2: Meta 2
+ * Col 3: Realizado Faturamento
+ * Col 5: Tickets
+ * Col 6: TM
  */
 export const COLUNAS_FIXAS_CACAU_PINGO: MapeamentoColunaFixa[] = [
   { colIndex: 0, campo: 'mes' },
@@ -82,16 +121,34 @@ export const COLUNAS_FIXAS_CACAU_PINGO: MapeamentoColunaFixa[] = [
 ]
 
 /**
- * 2. UNDER DOWN (L03):
- *    Col 0: Mês
- *    Col 1: Meta 1
- *    Col 2: Meta 2
- *    Col 3: Meta 3
- *    Col 4: Faturamento Realizado
- *    Col 5: Tickets
- *    Col 6: TM
- *    Col 7: Desconto R$
- *    Col 8: Desconto %
+ * 3. MODELO UNDER DOWN (L03) - Formato Tabela Contínua
+ * Acrescenta Meta 3, Desconto R$ e % Desconto
+ * Cabeçalho real: ['Mês', 'Ano', 'M1', 'M2', 'M3', 'Fat Liq', 'Qtde Ticket', 'TM', 'Desconto R$', '% Desconto']
+ */
+export const COLUNAS_TABELA_CONTINUA_UNDER_DOWN: MapeamentoColunaFixa[] = [
+  { colIndex: 0, campo: 'mes' },
+  { colIndex: 1, campo: 'ano' },
+  { colIndex: 2, campo: 'meta_1', tipo: 'moeda' },
+  { colIndex: 3, campo: 'meta_2', tipo: 'moeda' },
+  { colIndex: 4, campo: 'meta_3', tipo: 'moeda' },
+  { colIndex: 5, campo: 'realizado_faturamento', tipo: 'moeda' },
+  { colIndex: 6, campo: 'realizado_tickets', tipo: 'inteiro' },
+  { colIndex: 7, campo: 'realizado_tm', tipo: 'moeda' },
+  { colIndex: 8, campo: 'realizado_desconto_valor', tipo: 'moeda' },
+  { colIndex: 9, campo: 'realizado_desconto_percentual', tipo: 'percentual' },
+]
+
+/**
+ * 4. MODELO UNDER DOWN (L03) - Formato Blocos Anuais Empilhados
+ * Col 0: Mês
+ * Col 1: Meta 1
+ * Col 2: Meta 2
+ * Col 3: Meta 3
+ * Col 4: Faturamento Realizado
+ * Col 5: Tickets
+ * Col 6: TM
+ * Col 7: Desconto R$
+ * Col 8: Desconto %
  */
 export const COLUNAS_FIXAS_UNDER_DOWN: MapeamentoColunaFixa[] = [
   { colIndex: 0, campo: 'mes' },
@@ -106,17 +163,36 @@ export const COLUNAS_FIXAS_UNDER_DOWN: MapeamentoColunaFixa[] = [
 ]
 
 /**
- * 3. HAVAIANAS (L04, L09, L10):
- *    Col 0: Mês
- *    Col 1: Meta 1
- *    Col 2: Meta 2
- *    Col 3: Meta 3
- *    Col 4: Realizado Faturamento
- *    Col 5: Tickets
- *    Col 6: TM
- *    Col 7: Volume (PIN / Peças)
- *    Col 8: PM (Preço Médio)
- *    Col 9: P/A (Peças por Atendimento)
+ * 5. MODELO HAVAIANAS (L04, L09, L10) - Formato Tabela Contínua
+ * Acrescenta Volume (PIN / Peças), Preço Médio (PM) e Peças por Atendimento (P/A)
+ * Cabeçalho real: ['Mês', 'Ano', 'M1', 'M2', 'M3', 'Fat Liq', 'Qtde Ticket', 'TM', 'PIN', 'PM', 'P/A']
+ */
+export const COLUNAS_TABELA_CONTINUA_HAVAIANAS: MapeamentoColunaFixa[] = [
+  { colIndex: 0, campo: 'mes' },
+  { colIndex: 1, campo: 'ano' },
+  { colIndex: 2, campo: 'meta_1', tipo: 'moeda' },
+  { colIndex: 3, campo: 'meta_2', tipo: 'moeda' },
+  { colIndex: 4, campo: 'meta_3', tipo: 'moeda' },
+  { colIndex: 5, campo: 'realizado_faturamento', tipo: 'moeda' },
+  { colIndex: 6, campo: 'realizado_tickets', tipo: 'inteiro' },
+  { colIndex: 7, campo: 'realizado_tm', tipo: 'moeda' },
+  { colIndex: 8, campo: 'realizado_volume', tipo: 'inteiro' },
+  { colIndex: 9, campo: 'realizado_pm', tipo: 'moeda' },
+  { colIndex: 10, campo: 'realizado_pa', tipo: 'decimal' },
+]
+
+/**
+ * 6. MODELO HAVAIANAS (L04, L09, L10) - Formato Blocos Anuais Empilhados
+ * Col 0: Mês
+ * Col 1: Meta 1
+ * Col 2: Meta 2
+ * Col 3: Meta 3
+ * Col 4: Realizado Faturamento
+ * Col 5: Tickets
+ * Col 6: TM
+ * Col 7: Volume (PIN)
+ * Col 8: PM
+ * Col 9: P/A
  */
 export const COLUNAS_FIXAS_HAVAIANAS: MapeamentoColunaFixa[] = [
   { colIndex: 0, campo: 'mes' },
@@ -133,12 +209,7 @@ export const COLUNAS_FIXAS_HAVAIANAS: MapeamentoColunaFixa[] = [
 
 /**
  * Layout padrão das seções verticais (empilhadas) no arquivo 12.METAS:
- * Cada bloco ocupa 12 meses + linha de total + espaçamento entre blocos.
- * Bloco 2022: Jan..Dez
- * Bloco 2023: Jan..Dez
- * Bloco 2024: Jan..Dez
- * Bloco 2025: Jan..Dez
- * Bloco 2026: Jan..Dez
+ * Anos 2022, 2023, 2024, 2025, 2026.
  */
 export function gerarBlocosAnuaisPadrao(
   colunas: MapeamentoColunaFixa[],
@@ -161,6 +232,8 @@ export function gerarBlocosAnuaisPadrao(
 /**
  * MAPA DETERMINÍSTICO COMPLETO L01 A L12
  * Blindado por marca e código de loja para evitar contaminação cruzada (ex: L10 Havaianas x L11 Cacau)
+ * Configurado tanto com suporte a tabela contínua (linha 1 com 57 linhas mensais)
+ * quanto com blocos anuais empilhados (2022..2026).
  */
 export const MAPA_FIXO_PLANILHA_METAS: MapaAbaLojaFixa[] = [
   // L01 - Cacau Show Taubaté Shopping
@@ -168,6 +241,12 @@ export const MAPA_FIXO_PLANILHA_METAS: MapaAbaLojaFixa[] = [
     abaNomesAceitos: ['L01', 'L1', 'L01 - CACAU', 'L1 - CACAU', 'LOJA 01', 'LOJA 1'],
     lojaCodigo: 'Loja 01',
     modelo: 'cacau_pingo',
+    tabelaContinua: {
+      linhaCabecalho: 0,
+      linhaInicioDados: 1,
+      linhaFimDados: 70,
+      colunas: COLUNAS_TABELA_CONTINUA_CACAU,
+    },
     blocos: gerarBlocosAnuaisPadrao(COLUNAS_FIXAS_CACAU_PINGO),
   },
 
@@ -176,10 +255,16 @@ export const MAPA_FIXO_PLANILHA_METAS: MapaAbaLojaFixa[] = [
     abaNomesAceitos: ['L02', 'L2', 'L02 - CACAU', 'L2 - CACAU', 'LOJA 02', 'LOJA 2'],
     lojaCodigo: 'Loja 02',
     modelo: 'cacau_pingo',
+    tabelaContinua: {
+      linhaCabecalho: 0,
+      linhaInicioDados: 1,
+      linhaFimDados: 70,
+      colunas: COLUNAS_TABELA_CONTINUA_CACAU,
+    },
     blocos: gerarBlocosAnuaisPadrao(COLUNAS_FIXAS_CACAU_PINGO),
   },
 
-  // L03 - Under Down (Multimarcas)
+  // L03 - Under Down (Multimarcas Vestuário)
   {
     abaNomesAceitos: [
       'L03',
@@ -193,6 +278,12 @@ export const MAPA_FIXO_PLANILHA_METAS: MapaAbaLojaFixa[] = [
     ],
     lojaCodigo: 'Loja 03',
     modelo: 'under_down',
+    tabelaContinua: {
+      linhaCabecalho: 0,
+      linhaInicioDados: 1,
+      linhaFimDados: 75,
+      colunas: COLUNAS_TABELA_CONTINUA_UNDER_DOWN,
+    },
     blocos: gerarBlocosAnuaisPadrao(COLUNAS_FIXAS_UNDER_DOWN),
   },
 
@@ -210,6 +301,12 @@ export const MAPA_FIXO_PLANILHA_METAS: MapaAbaLojaFixa[] = [
     ],
     lojaCodigo: 'Loja 04',
     modelo: 'havaianas',
+    tabelaContinua: {
+      linhaCabecalho: 0,
+      linhaInicioDados: 1,
+      linhaFimDados: 75,
+      colunas: COLUNAS_TABELA_CONTINUA_HAVAIANAS,
+    },
     blocos: gerarBlocosAnuaisPadrao(COLUNAS_FIXAS_HAVAIANAS),
   },
 
@@ -218,6 +315,12 @@ export const MAPA_FIXO_PLANILHA_METAS: MapaAbaLojaFixa[] = [
     abaNomesAceitos: ['L05', 'L5', 'L05 - CACAU', 'L5 - CACAU', 'LOJA 05', 'LOJA 5'],
     lojaCodigo: 'Loja 05',
     modelo: 'cacau_pingo',
+    tabelaContinua: {
+      linhaCabecalho: 0,
+      linhaInicioDados: 1,
+      linhaFimDados: 70,
+      colunas: COLUNAS_TABELA_CONTINUA_CACAU,
+    },
     blocos: gerarBlocosAnuaisPadrao(COLUNAS_FIXAS_CACAU_PINGO),
   },
 
@@ -234,26 +337,44 @@ export const MAPA_FIXO_PLANILHA_METAS: MapaAbaLojaFixa[] = [
     ],
     lojaCodigo: 'Loja 06',
     modelo: 'cacau_pingo',
+    tabelaContinua: {
+      linhaCabecalho: 0,
+      linhaInicioDados: 1,
+      linhaFimDados: 70,
+      colunas: COLUNAS_TABELA_CONTINUA_CACAU,
+    },
     blocos: gerarBlocosAnuaisPadrao(COLUNAS_FIXAS_CACAU_PINGO),
   },
 
-  // L07 - Cacau Show Dutra
+  // L07 - Cacau Show Taubaté Centro II
   {
     abaNomesAceitos: ['L07', 'L7', 'L07 - CACAU', 'L7 - CACAU', 'LOJA 07', 'LOJA 7'],
     lojaCodigo: 'Loja 07',
     modelo: 'cacau_pingo',
+    tabelaContinua: {
+      linhaCabecalho: 0,
+      linhaInicioDados: 1,
+      linhaFimDados: 70,
+      colunas: COLUNAS_TABELA_CONTINUA_CACAU,
+    },
     blocos: gerarBlocosAnuaisPadrao(COLUNAS_FIXAS_CACAU_PINGO),
   },
 
-  // L08 - Cacau Show Taubaté Centro
+  // L08 - Cacau Show Santa Teresinha
   {
     abaNomesAceitos: ['L08', 'L8', 'L08 - CACAU', 'L8 - CACAU', 'LOJA 08', 'LOJA 8'],
     lojaCodigo: 'Loja 08',
     modelo: 'cacau_pingo',
+    tabelaContinua: {
+      linhaCabecalho: 0,
+      linhaInicioDados: 1,
+      linhaFimDados: 70,
+      colunas: COLUNAS_TABELA_CONTINUA_CACAU,
+    },
     blocos: gerarBlocosAnuaisPadrao(COLUNAS_FIXAS_CACAU_PINGO),
   },
 
-  // L09 - Havaianas Pinda Shopping
+  // L09 - Havaianas Taubaté Centro
   {
     abaNomesAceitos: [
       'L09',
@@ -266,10 +387,16 @@ export const MAPA_FIXO_PLANILHA_METAS: MapaAbaLojaFixa[] = [
     ],
     lojaCodigo: 'Loja 09',
     modelo: 'havaianas',
+    tabelaContinua: {
+      linhaCabecalho: 0,
+      linhaInicioDados: 1,
+      linhaFimDados: 75,
+      colunas: COLUNAS_TABELA_CONTINUA_HAVAIANAS,
+    },
     blocos: gerarBlocosAnuaisPadrao(COLUNAS_FIXAS_HAVAIANAS),
   },
 
-  // L10 - Havaianas Vale Sul Shopping (RIGIDAMENTE HAVAIANAS - NUNCA CACAU SHOW)
+  // L10 - Havaianas Shopping Pátio Pinda / Vale Sul (RIGIDAMENTE HAVAIANAS - NUNCA CACAU SHOW)
   {
     abaNomesAceitos: [
       'L10',
@@ -281,26 +408,38 @@ export const MAPA_FIXO_PLANILHA_METAS: MapaAbaLojaFixa[] = [
     ],
     lojaCodigo: 'Loja 10',
     modelo: 'havaianas',
+    tabelaContinua: {
+      linhaCabecalho: 0,
+      linhaInicioDados: 1,
+      linhaFimDados: 75,
+      colunas: COLUNAS_TABELA_CONTINUA_HAVAIANAS,
+    },
     blocos: gerarBlocosAnuaisPadrao(COLUNAS_FIXAS_HAVAIANAS),
   },
 
-  // L11 - Cacau Show Vale Sul (RIGIDAMENTE CACAU SHOW - NUNCA HAVAIANAS)
+  // L11 - Pingo Doce Taubaté Centro (RIGIDAMENTE DOCERIA/CACAU - NUNCA HAVAIANAS)
   {
     abaNomesAceitos: [
       'L11',
+      'L11 - PINGO DOCE',
+      'L11 PINGO DOCE',
       'L11 - CACAU',
       'L11 CACAU',
-      'L11 - CACAU SHOW',
       'LOJA 11',
-      'CACAU SHOW VALE SUL',
-      'CACAU VALE SUL',
+      'PINGO DOCE TAUBATE CENTRO',
     ],
     lojaCodigo: 'Loja 11',
     modelo: 'cacau_pingo',
+    tabelaContinua: {
+      linhaCabecalho: 0,
+      linhaInicioDados: 1,
+      linhaFimDados: 70,
+      colunas: COLUNAS_TABELA_CONTINUA_CACAU,
+    },
     blocos: gerarBlocosAnuaisPadrao(COLUNAS_FIXAS_CACAU_PINGO),
   },
 
-  // L12 - Cacau Show Jacareí Shopping
+  // L12 - Cacau Show Jacareí Shopping / Futura Expansão
   {
     abaNomesAceitos: [
       'L12',
@@ -312,12 +451,19 @@ export const MAPA_FIXO_PLANILHA_METAS: MapaAbaLojaFixa[] = [
     ],
     lojaCodigo: 'Loja 12',
     modelo: 'cacau_pingo',
+    tabelaContinua: {
+      linhaCabecalho: 0,
+      linhaInicioDados: 1,
+      linhaFimDados: 70,
+      colunas: COLUNAS_TABELA_CONTINUA_CACAU,
+    },
     blocos: gerarBlocosAnuaisPadrao(COLUNAS_FIXAS_CACAU_PINGO),
   },
 ]
 
 /**
  * Localiza a configuração de mapa fixo correspondente ao nome da aba do Excel
+ * Blindagem rigorosa: L10 é Havaianas, L11 é Pingo Doce / Cacau
  */
 export function buscarMapaFixoPorAba(nomeAba: string): MapaAbaLojaFixa | undefined {
   if (!nomeAba) return undefined
@@ -334,7 +480,6 @@ export function buscarMapaFixoPorAba(nomeAba: string): MapaAbaLojaFixa | undefin
   const match = limpo.match(/^L0*([1-9]|1[0-2])(?:\b|_|-|\s|$)/i)
   if (match) {
     const num = parseInt(match[1], 10)
-    // Atenção especial para Loja 10 (Havaianas) e Loja 11 (Cacau Show / Pingo Doce)
     const codFormatado = `Loja ${num < 10 ? '0' + num : num}`
     return MAPA_FIXO_PLANILHA_METAS.find((m) => m.lojaCodigo === codFormatado)
   }
