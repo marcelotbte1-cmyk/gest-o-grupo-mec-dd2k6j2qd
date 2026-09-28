@@ -70,4 +70,62 @@ describe('impostosImportParser', () => {
     expect(mfL1?.metaFiscal2026).toBe(5400000)
     expect(mfL1?.rbt12Planilha).toBe(1000000)
   })
+
+  it('lê workbook completo com 11 lojas e 19 competências (jan/2025 a jul/2026)', () => {
+    const wb = XLSX.utils.book_new()
+
+    // Gera as 19 competências: jan/2025 a dez/2025 (12) + jan/2026 a jul/2026 (7)
+    const comps = [
+      '2025-01-01',
+      '2025-02-01',
+      '2025-03-01',
+      '2025-04-01',
+      '2025-05-25',
+      '2025-06-25',
+      '2025-07-25',
+      '2025-08-26',
+      '2025-09-26',
+      '2025-10-01',
+      '2025-11-01',
+      '2025-12-01',
+      '2026-01-26',
+      '2026-02-26',
+      '2026-03-26',
+      '2026-04-26',
+      '2026-05-26',
+      '2026-06-26',
+      '2026-07-26',
+    ]
+
+    const lojasHeader = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8', 'L9', 'L10', 'L11']
+
+    const dataFat: any[][] = [
+      ['SÓCIOS:', ...lojasHeader.map((l) => `Sócio ${l}`)],
+      ['', ...lojasHeader],
+    ]
+    for (const comp of comps) {
+      dataFat.push([comp, ...lojasHeader.map((_, idx) => (idx + 1) * 10000)])
+    }
+    dataFat.push(['TOTAL GERAL', ...lojasHeader.map(() => 190000)])
+    dataFat.push(['12 MESES', ...lojasHeader.map(() => 120000)])
+    dataFat.push(['META FISCAL 2026', ...lojasHeader.map(() => 2000000)])
+
+    const dataDas: any[][] = [['COMP', ...lojasHeader]]
+    for (const comp of comps) {
+      dataDas.push([comp, ...lojasHeader.map((_, idx) => (idx + 1) * 800)])
+    }
+
+    const sheetFat = XLSX.utils.aoa_to_sheet(dataFat)
+    XLSX.utils.book_append_sheet(wb, sheetFat, 'FATURAMENTO')
+
+    const sheetDas = XLSX.utils.aoa_to_sheet(dataDas)
+    XLSX.utils.book_append_sheet(wb, sheetDas, 'VALOR DA DAS')
+
+    const resultado = lerWorkbookSimplesNacional(wb)
+
+    expect(resultado.sucesso).toBe(true)
+    expect(resultado.totalLojas).toBe(11)
+    expect(resultado.itensMes.length).toBe(11 * 19) // 209 registros
+    expect(resultado.metasFiscais.length).toBe(11)
+  })
 })

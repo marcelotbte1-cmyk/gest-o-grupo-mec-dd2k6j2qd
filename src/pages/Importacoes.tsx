@@ -34,6 +34,7 @@ export const Importacoes: React.FC = () => {
 
   // Estado para importação da planilha de Simples Nacional / Impostos
   const [importandoSimples, setImportandoSimples] = useState(false)
+  const [progressoSimples, setProgressoSimples] = useState<string>('')
   const [resultadoSimples, setResultadoSimples] = useState<ResultadoParseSimplesNacional | null>(
     null,
   )
@@ -170,22 +171,27 @@ export const Importacoes: React.FC = () => {
   const handleConfirmarImportacaoSimples = async () => {
     if (!resultadoSimples) return
     setImportandoSimples(true)
+    setProgressoSimples('Enviando dados para processamento em lote no servidor...')
     try {
-      const res = await salvarLoteImportacaoSimples(resultadoSimples, arquivoSimplesNome)
+      const res = await salvarLoteImportacaoSimples(resultadoSimples, arquivoSimplesNome, (p) => {
+        setProgressoSimples(`${p.etapa} (${p.concluidos}/${p.total})`)
+      })
       toast({
-        title: 'Impostos e DARFs importados!',
-        description: `${res.criadosDarf + res.atualizadosDarf} DARFs e ${res.metasAtualizadas} configurações fiscais integrados ao módulo Impostos.`,
+        title: 'Impostos e DARFs importados com sucesso!',
+        description: `${res.criadosDarf + res.atualizadosDarf} DARFs (${res.criadosDarf} novos, ${res.atualizadosDarf} atualizados) e ${res.metasAtualizadas} configurações fiscais integrados com idempotência.`,
       })
       setResultadoSimples(null)
       setArquivoSimplesNome('')
+      setProgressoSimples('')
     } catch (err: any) {
       toast({
         title: 'Erro ao gravar impostos',
-        description: err.message,
+        description: err.message || 'Ocorreu um erro na gravação dos impostos.',
         variant: 'destructive',
       })
     } finally {
       setImportandoSimples(false)
+      setProgressoSimples('')
     }
   }
 
@@ -249,13 +255,19 @@ export const Importacoes: React.FC = () => {
                   Metas Fiscais 2026: <strong>{resultadoSimples.metasFiscais.length} lojas</strong>
                 </div>
               </div>
+              {progressoSimples && (
+                <div className="text-[11px] text-amber-700 font-medium flex items-center gap-1.5 animate-pulse">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-600" />
+                  <span>{progressoSimples}</span>
+                </div>
+              )}
               <Button
                 onClick={handleConfirmarImportacaoSimples}
                 disabled={importandoSimples}
                 className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8 mt-1 font-semibold"
               >
                 {importandoSimples
-                  ? 'Gravando no banco...'
+                  ? progressoSimples || 'Gravando no servidor em lote...'
                   : 'Confirmar e Integrar ao Módulo Impostos'}
               </Button>
             </div>

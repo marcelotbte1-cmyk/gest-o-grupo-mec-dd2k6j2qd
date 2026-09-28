@@ -321,20 +321,171 @@ export async function carregarGradeCompletaImpostosLoja(
 /**
  * Salva registros em lote vindos da importação determinística da planilha
  */
+/**
+ * Utilitário de sleep
+ */
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/**
+ * Função utilitária para executar operações com retry inteligente e backoff exponencial
+ * para absorver erros 429 (Rate Limit / Too Many Requests) de forma transparente
+ */
+async function executarComRetry<T>(
+  fn: () => Promise<T>,
+  tentativasMax = 4,
+  delayInicial = 1000,
+): Promise<T> {
+  let tentativa = 0
+  let delay = delayInicial
+
+  while (tentativa < tentativasMax) {
+    try {
+      return await fn()
+    } catch (err: any) {
+      tentativa++
+      const status = err?.status || err?.response?.status || err?.statusCode
+      const isRateLimit =
+        status === 429 ||
+        String(err?.message || '').includes('429') ||
+        String(err?.message || '')
+          .toLowerCase()
+          .includes('too many requests')
+
+      if (isRateLimit && tentativa < tentativasMax) {
+        let tempoEspera = delay
+        const retryAfterHeader =
+          err?.response?.headers?.get?.('retry-after') ||
+          err?.headers?.['retry-after'] ||
+          err?.response?.headers?.['retry-after']
+
+        if (retryAfterHeader) {
+          const parsedSec = parseInt(String(retryAfterHeader), 10)
+          if (!isNaN(parsedSec) && parsedSec > 0) {
+            tempoEspera = parsedSec * 1000
+          }
+        } else {
+          const jitter = Math.floor(Math.random() * 300)
+          tempoEspera = delay + jitter
+          delay *= 2
+        }
+
+        console.warn(
+          `[Impostos Import] 429 Rate Limit detectado. Tentativa ${tentativa}/${tentativasMax}. Aguardando ${tempoEspera}ms antes de retentar...`,
+        )
+        await sleep(tempoEspera)
+      } else {
+        throw err
+      }
+    }
+  }
+
+  throw new Error('Número máximo de tentativas excedido')
+}
+
+export interface ResultadoImportacaoImpostosLote {
+  sucesso: boolean
+  totalProcessadosDarf: number
+  criadosDarf: number
+  atualizadosDarf: number
+  metasCriadas: number
+  metasAtualizadas: number
+  totalMetasFiscais: number
+  erros?: string[]
+}
+
+/**
+ * Salva registros em lote vindos da importação determinística da planilha.
+ * PREFERENCIAL: Endpoint server-side em lote (/backend/v1/impostos/importar-lote)
+ * imune a 429 Too Many Requests, executando upsert atômico e idempotente no SQLite.
+ * FALLBACK: Gravação sequencial controlada pelo cliente com retry e backoff exponencial real.
+ */
 export async function salvarLoteImportacaoSimples(
   resultado: ResultadoParseSimplesNacional,
   origemArquivo: string = '3.controle-do-simples-federal.xlsx',
+  onProgresso?: (progresso: { etapa: string; concluidos: number; total: number }) => void,
 ): Promise<{ criadosDarf: number; atualizadosDarf: number; metasAtualizadas: number }> {
-  // Carrega lojas e empresas do banco para mapear códigos
-  const lojas = await pb.collection('lojas').getFullList({ sort: 'codigo' })
+  // 1. TENTATIVA PREFERENCIAL: ENDPOINT EM LOTE NO SERVIDOR (HOOK PB_HOOKS)
+  try {
+    if (onProgresso) {
+      onProgresso({
+        etapa: 'Enviando lote completo ao servidor...',
+        concluidos: 0,
+        total: resultado.itensMes.length,
+      })
+    }
+
+    const payloadBackend = {
+      origemArquivo,
+      tetoPadrao: resultado.tetoPadrao || 4800000,
+      itensMes: resultado.itensMes.map((it) => ({
+        lojaCodigo: it.lojaCodigo,
+        abaLojaKey: it.abaLojaKey,
+        competencia: it.competencia,
+        ano: it.ano,
+        mes: it.mes,
+        dataVencimento: it.dataVencimento,
+        mesPagamento: it.mesPagamento,
+        faturamentoBase: it.faturamentoBase,
+        valorImpostos: it.valorImpostos,
+        aliquotaEfetivaOriginal: it.aliquotaEfetivaOriginal,
+      })),
+      metasFiscais: resultado.metasFiscais.map((mf) => ({
+        lojaCodigo: mf.lojaCodigo,
+        abaLojaKey: mf.abaLojaKey,
+        sociosParticipacao: mf.sociosParticipacao,
+        metaFiscal2026: mf.metaFiscal2026,
+        rbt12Planilha: mf.rbt12Planilha,
+        ano: 2026,
+      })),
+    }
+
+    const resHook = await pb.send<ResultadoImportacaoImpostosLote>(
+      '/backend/v1/impostos/importar-lote',
+      {
+        method: 'POST',
+        body: payloadBackend,
+      },
+    )
+
+    if (resHook && typeof resHook.totalProcessadosDarf === 'number') {
+      if (onProgresso) {
+        onProgresso({
+          etapa: 'Concluído pelo servidor',
+          concluidos: resHook.totalProcessadosDarf,
+          total: resHook.totalProcessadosDarf,
+        })
+      }
+      return {
+        criadosDarf: resHook.criadosDarf,
+        atualizadosDarf: resHook.atualizadosDarf,
+        metasAtualizadas: resHook.totalMetasFiscais,
+      }
+    }
+  } catch (errHook: any) {
+    console.warn(
+      '[Impostos Import] Falha ao gravar via endpoint hook backend, iniciando fallback cliente sequencial:',
+      errHook,
+    )
+  }
+
+  // 2. FALLBACK SEGURO DO CLIENTE COM RETRY E BACKOFF EXPONENCIAL
+  const lojas = await executarComRetry(
+    async () => await pb.collection('lojas').getFullList({ sort: 'codigo' }),
+    3,
+    500,
+  )
   const mapaLojas = new Map<string, any>()
   lojas.forEach((l) => {
     mapaLojas.set(l.codigo, l)
-    // Map L01, L02..
+    mapaLojas.set(l.codigo.toUpperCase(), l)
     const num = l.codigo.replace(/\D/g, '')
     if (num) {
       mapaLojas.set(`L${parseInt(num, 10)}`, l)
+      mapaLojas.set(`L${parseInt(num, 10)}`.toUpperCase(), l)
       mapaLojas.set(`Loja ${num.padStart(2, '0')}`, l)
+      mapaLojas.set(`Loja ${num.padStart(2, '0')}`.toUpperCase(), l)
     }
   })
 
@@ -342,24 +493,36 @@ export async function salvarLoteImportacaoSimples(
   let atualizadosDarf = 0
   let metasAtualizadas = 0
 
+  const totalGeral = resultado.itensMes.length
+  let indexDarf = 0
+
   // 1. Gravar/atualizar itens mensais de DARF
   for (const item of resultado.itensMes) {
-    const loja = mapaLojas.get(item.lojaCodigo) || mapaLojas.get(item.abaLojaKey)
+    indexDarf++
+    const loja =
+      mapaLojas.get(item.lojaCodigo) ||
+      mapaLojas.get(item.lojaCodigo.toUpperCase()) ||
+      mapaLojas.get(item.abaLojaKey) ||
+      mapaLojas.get(item.abaLojaKey.toUpperCase())
     if (!loja) continue
 
     const empresaId = loja.empresa_id || undefined
 
-    // Verifica se já existe
+    // Verifica se já existe com retry
     let existente: any = null
     try {
-      existente = await pb
-        .collection('darf_simples_mensais')
-        .getFirstListItem(`loja_id = '${loja.id}' && competencia = '${item.competencia}'`)
+      existente = await executarComRetry(
+        async () =>
+          await pb
+            .collection('darf_simples_mensais')
+            .getFirstListItem(`loja_id = '${loja.id}' && competencia = '${item.competencia}'`),
+        3,
+        500,
+      )
     } catch {
       /* intentionally ignored */
     }
 
-    // Percentual derivado
     const aliquota =
       item.faturamentoBase > 0 ? (item.valorImpostos / item.faturamentoBase) * 100 : 0
 
@@ -380,25 +543,50 @@ export async function salvarLoteImportacaoSimples(
         : '',
     }
 
-    if (existente?.id) {
-      await pb.collection('darf_simples_mensais').update(existente.id, payload)
-      atualizadosDarf++
-    } else {
-      await pb.collection('darf_simples_mensais').create(payload)
-      criadosDarf++
+    await executarComRetry(
+      async () => {
+        if (existente?.id) {
+          await pb.collection('darf_simples_mensais').update(existente.id, payload)
+          atualizadosDarf++
+        } else {
+          await pb.collection('darf_simples_mensais').create(payload)
+          criadosDarf++
+        }
+      },
+      4,
+      1000,
+    )
+
+    if (onProgresso && indexDarf % 10 === 0) {
+      onProgresso({
+        etapa: `Gravando DARFs (${indexDarf}/${totalGeral})...`,
+        concluidos: indexDarf,
+        total: totalGeral,
+      })
     }
+
+    await sleep(60)
   }
 
   // 2. Gravar metas fiscais e sócios por empresa/loja
   for (const mf of resultado.metasFiscais) {
-    const loja = mapaLojas.get(mf.lojaCodigo) || mapaLojas.get(mf.abaLojaKey)
+    const loja =
+      mapaLojas.get(mf.lojaCodigo) ||
+      mapaLojas.get(mf.lojaCodigo.toUpperCase()) ||
+      mapaLojas.get(mf.abaLojaKey) ||
+      mapaLojas.get(mf.abaLojaKey.toUpperCase())
     if (!loja || !loja.empresa_id) continue
 
     let existente: any = null
     try {
-      existente = await pb
-        .collection('metas_fiscais_cnpj')
-        .getFirstListItem(`empresa_id = '${loja.empresa_id}' && ano = 2026`)
+      existente = await executarComRetry(
+        async () =>
+          await pb
+            .collection('metas_fiscais_cnpj')
+            .getFirstListItem(`empresa_id = '${loja.empresa_id}' && ano = 2026`),
+        3,
+        500,
+      )
     } catch {
       /* intentionally ignored */
     }
@@ -414,12 +602,19 @@ export async function salvarLoteImportacaoSimples(
       observacoes: `RBT12 Planilha ref: ${mf.rbt12Planilha}`,
     }
 
-    if (existente?.id) {
-      await pb.collection('metas_fiscais_cnpj').update(existente.id, payload)
-    } else {
-      await pb.collection('metas_fiscais_cnpj').create(payload)
-    }
+    await executarComRetry(
+      async () => {
+        if (existente?.id) {
+          await pb.collection('metas_fiscais_cnpj').update(existente.id, payload)
+        } else {
+          await pb.collection('metas_fiscais_cnpj').create(payload)
+        }
+      },
+      4,
+      1000,
+    )
     metasAtualizadas++
+    await sleep(60)
   }
 
   return { criadosDarf, atualizadosDarf, metasAtualizadas }
