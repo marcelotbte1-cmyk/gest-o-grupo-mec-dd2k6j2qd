@@ -605,7 +605,6 @@ export async function salvarMetasEmLote(
         payload.meta_1 = arredondarParaGravacao(linha.meta_1, 2)
         payload.meta_2 = arredondarParaGravacao(linha.meta_2, 2)
         payload.meta_3 = arredondarParaGravacao(linha.meta_3, 2)
-        payload.meta_mec = arredondarParaGravacao(linha.meta_mec, 2)
         payload.meta_cacau = arredondarParaGravacao(linha.meta_cacau, 2)
         payload.meta_tickets = arredondarParaGravacao(linha.meta_tickets, 0)
         payload.meta_tm = arredondarParaGravacao(linha.meta_tm, 2)
@@ -613,18 +612,47 @@ export async function salvarMetasEmLote(
         payload.meta_pm = arredondarParaGravacao(linha.meta_pm, 2)
         payload.meta_pa = arredondarParaGravacao(linha.meta_pa, 2)
 
+        // Regra PE = 95% da Meta 1 em Under Down (L03) e Havaianas (L04, L09, L10)
+        const codLojaUpper = (loja.codigo || '').toUpperCase()
+        const ehLojaPE95 = ['L03', 'L3', 'L04', 'L4', 'L09', 'L9', 'L10'].some((c) =>
+          codLojaUpper.includes(c),
+        )
+        if (ehLojaPE95) {
+          payload.meta_mec =
+            payload.meta_1 > 0 ? arredondarParaGravacao(payload.meta_1 * 0.95, 2) : 0
+        } else {
+          payload.meta_mec = arredondarParaGravacao(linha.meta_mec, 2)
+        }
+
         // Realizados com arredondamento preciso
         payload.realizado_faturamento = arredondarParaGravacao(linha.realizado_faturamento, 2)
         payload.realizado_tickets = arredondarParaGravacao(linha.realizado_tickets, 0)
-        payload.realizado_tm = arredondarParaGravacao(linha.realizado_tm, 2)
         payload.realizado_desconto_valor = arredondarParaGravacao(linha.realizado_desconto_valor, 2)
         payload.realizado_desconto_percentual = arredondarParaGravacao(
           linha.realizado_desconto_percentual,
           2,
         )
         payload.realizado_volume = arredondarParaGravacao(linha.realizado_volume, 0)
-        payload.realizado_pm = arredondarParaGravacao(linha.realizado_pm, 2)
-        payload.realizado_pa = arredondarParaGravacao(linha.realizado_pa, 2)
+
+        // Parâmetros derivados automáticos em Havaianas e Under Down
+        if (ehLojaPE95) {
+          payload.realizado_tm =
+            payload.realizado_tickets > 0 && payload.realizado_faturamento > 0
+              ? arredondarParaGravacao(payload.realizado_faturamento / payload.realizado_tickets, 2)
+              : 0
+          payload.realizado_pm =
+            payload.realizado_volume > 0 && payload.realizado_faturamento > 0
+              ? arredondarParaGravacao(payload.realizado_faturamento / payload.realizado_volume, 2)
+              : 0
+          payload.realizado_pa =
+            payload.realizado_tickets > 0 && payload.realizado_volume > 0
+              ? arredondarParaGravacao(payload.realizado_volume / payload.realizado_tickets, 2)
+              : 0
+        } else {
+          payload.realizado_tm = arredondarParaGravacao(linha.realizado_tm, 2)
+          payload.realizado_pm = arredondarParaGravacao(linha.realizado_pm, 2)
+          payload.realizado_pa = arredondarParaGravacao(linha.realizado_pa, 2)
+        }
 
         const existente = mapExistentes.get(comp)
 

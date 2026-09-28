@@ -219,11 +219,22 @@ routerAdd('POST', '/backend/v1/metas/importar-lote', (e) => {
           record.set('origem_dados', `importacao_${origemArquivo}`)
 
           // Metas de Faturamento
-          record.set('meta_1', numVal(linha.meta_1, 2))
+          const m1Val = numVal(linha.meta_1, 2)
+          record.set('meta_1', m1Val)
           record.set('meta_2', numVal(linha.meta_2, 2))
           record.set('meta_3', numVal(linha.meta_3, 2))
-          record.set('meta_mec', numVal(linha.meta_mec, 2))
           record.set('meta_cacau', numVal(linha.meta_cacau, 2))
+
+          // Regra PE = 95% da Meta 1 em Under Down (L03) e Havaianas (L04, L09, L10)
+          const codLojaUpper = String(lojaCodigo || '').toUpperCase()
+          const ehLojaPE95 = ['L03', 'L3', 'L04', 'L4', 'L09', 'L9', 'L10'].some((c) =>
+            codLojaUpper.includes(c),
+          )
+          if (ehLojaPE95) {
+            record.set('meta_mec', m1Val > 0 ? numVal(m1Val * 0.95, 2) : 0)
+          } else {
+            record.set('meta_mec', numVal(linha.meta_mec, 2))
+          }
 
           // Metas Complementares
           record.set('meta_tickets', numVal(linha.meta_tickets, 0))
@@ -233,17 +244,38 @@ routerAdd('POST', '/backend/v1/metas/importar-lote', (e) => {
           record.set('meta_pa', numVal(linha.meta_pa, 2))
 
           // Realizados
-          record.set('realizado_faturamento', numVal(linha.realizado_faturamento, 2))
-          record.set('realizado_tickets', numVal(linha.realizado_tickets, 0))
-          record.set('realizado_tm', numVal(linha.realizado_tm, 2))
+          const realFatVal = numVal(linha.realizado_faturamento, 2)
+          const realTksVal = numVal(linha.realizado_tickets, 0)
+          const realVolVal = numVal(linha.realizado_volume, 0)
+
+          record.set('realizado_faturamento', realFatVal)
+          record.set('realizado_tickets', realTksVal)
           record.set('realizado_desconto_valor', numVal(linha.realizado_desconto_valor, 2))
           record.set(
             'realizado_desconto_percentual',
             numVal(linha.realizado_desconto_percentual, 2),
           )
-          record.set('realizado_volume', numVal(linha.realizado_volume, 0))
-          record.set('realizado_pm', numVal(linha.realizado_pm, 2))
-          record.set('realizado_pa', numVal(linha.realizado_pa, 2))
+          record.set('realizado_volume', realVolVal)
+
+          // Parâmetros derivados automáticos em Havaianas e Under Down
+          if (ehLojaPE95) {
+            record.set(
+              'realizado_tm',
+              realTksVal > 0 && realFatVal > 0 ? numVal(realFatVal / realTksVal, 2) : 0,
+            )
+            record.set(
+              'realizado_pm',
+              realVolVal > 0 && realFatVal > 0 ? numVal(realFatVal / realVolVal, 2) : 0,
+            )
+            record.set(
+              'realizado_pa',
+              realTksVal > 0 && realVolVal > 0 ? numVal(realVolVal / realTksVal, 2) : 0,
+            )
+          } else {
+            record.set('realizado_tm', numVal(linha.realizado_tm, 2))
+            record.set('realizado_pm', numVal(linha.realizado_pm, 2))
+            record.set('realizado_pa', numVal(linha.realizado_pa, 2))
+          }
 
           txApp.save(record)
           mapaExistentes[competencia] = record

@@ -88,13 +88,17 @@ export const ModalEditarDiaDistribuicao: React.FC<ModalEditarDiaDistribuicaoProp
         setMetaMec(diaItem.meta_mec_dia || 0)
         setMetaCacau(diaItem.meta_cacau_dia || 0)
       }
-      setMetaPe(diaItem.meta_pe_dia || (ehUnderDown || ehHavaianas ? diaItem.meta_mec_dia || 0 : 0))
-      setMeta1(
+      const m1Inicial =
         diaItem.meta_1_dia ||
-          (ehPingoDoce
-            ? diaItem.meta_faturamento_dia || 0
-            : diaItem.meta_1_dia || diaItem.meta_faturamento_dia || 0),
-      )
+        (ehPingoDoce
+          ? diaItem.meta_faturamento_dia || 0
+          : diaItem.meta_1_dia || diaItem.meta_faturamento_dia || 0)
+      setMeta1(m1Inicial)
+      if (ehUnderDown || ehHavaianas) {
+        setMetaPe(m1Inicial > 0 ? Math.round(m1Inicial * 0.95 * 100) / 100 : 0)
+      } else {
+        setMetaPe(diaItem.meta_pe_dia || 0)
+      }
       setMeta2(diaItem.meta_2_dia || 0)
       setMeta3(diaItem.meta_3_dia || 0)
       setMetaTm(diaItem.meta_tm_dia || 0)
@@ -132,13 +136,14 @@ export const ModalEditarDiaDistribuicao: React.FC<ModalEditarDiaDistribuicaoProp
         payload.meta_2_dia = meta2
         payload.meta_faturamento_dia = meta1 > 0 ? meta1 : metaFat
       } else {
-        // Under Down ou Havaianas
-        payload.meta_pe_dia = metaPe
+        // Under Down ou Havaianas: PE sempre 95% da Meta 1
+        const peCalculado = meta1 > 0 ? Math.round(meta1 * 0.95 * 100) / 100 : 0
+        payload.meta_pe_dia = peCalculado
         payload.meta_1_dia = meta1
         payload.meta_2_dia = meta2
         payload.meta_3_dia = meta3
-        payload.meta_mec_dia = metaPe // compatibilidade de schema legado
-        payload.meta_faturamento_dia = meta1 > 0 ? meta1 : metaPe > 0 ? metaPe : metaFat
+        payload.meta_mec_dia = peCalculado // compatibilidade de schema legado
+        payload.meta_faturamento_dia = meta1 > 0 ? meta1 : peCalculado > 0 ? peCalculado : metaFat
       }
 
       await atualizarDiaDistribuicao(diaItem.id, payload)
@@ -255,14 +260,18 @@ export const ModalEditarDiaDistribuicao: React.FC<ModalEditarDiaDistribuicaoProp
           {(ehUnderDown || ehHavaianas) && (
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <Label className="text-xs font-semibold text-blue-900">PE do Dia (R$)</Label>
+                <Label className="text-xs font-semibold text-blue-900">
+                  PE do Dia (95% Meta 1)
+                </Label>
                 <Input
                   type="number"
                   step="0.01"
                   value={metaPe || ''}
-                  onChange={(e) => setMetaPe(parseFloat(e.target.value) || 0)}
-                  className="text-xs h-8 font-semibold text-blue-900"
+                  readOnly
+                  disabled
+                  className="text-xs h-8 font-semibold text-blue-900 bg-slate-50 cursor-not-allowed"
                 />
+                <span className="text-[10px] text-blue-600 block">Derivado: 95% da Meta 1</span>
               </div>
               <div className="space-y-1">
                 <Label className="text-xs font-semibold text-emerald-900">Meta 1 do Dia (R$)</Label>
@@ -274,6 +283,7 @@ export const ModalEditarDiaDistribuicao: React.FC<ModalEditarDiaDistribuicaoProp
                     const v = parseFloat(e.target.value) || 0
                     setMeta1(v)
                     setMetaFat(v)
+                    setMetaPe(v > 0 ? Math.round(v * 0.95 * 100) / 100 : 0)
                   }}
                   className="text-xs h-8 font-semibold text-emerald-900"
                 />

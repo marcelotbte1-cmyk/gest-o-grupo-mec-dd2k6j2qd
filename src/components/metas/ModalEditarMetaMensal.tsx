@@ -119,8 +119,9 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
         setMetaMec(metaExistente.meta_mec || metaExistente.meta_1 || 0)
         setMetaCacau(metaExistente.meta_cacau || metaExistente.meta_2 || 0)
       } else if (ehUnderDown || ehHavaianas) {
-        // Nas lojas Under Down e Havaianas: PE é salvo em meta_mec
-        setMetaMec(metaExistente.meta_mec || 0)
+        // Nas lojas Under Down e Havaianas: PE é sempre derivado (95% da Meta 1)
+        const m1 = metaExistente.meta_1 || 0
+        setMetaMec(m1 > 0 ? Math.round(m1 * 0.95 * 100) / 100 : metaExistente.meta_mec || 0)
         setMetaCacau(metaExistente.meta_cacau || 0)
       } else {
         setMetaMec(metaExistente.meta_mec || 0)
@@ -158,6 +159,61 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
     }
   }, [metaExistente, open, ehCacauShow, ehUnderDown, ehHavaianas])
 
+  // Atualização em tempo real de Meta 1 para Under Down e Havaianas (PE = 95% da Meta 1)
+  const handleMeta1Change = (val: number) => {
+    setMeta1(val)
+    if (ehUnderDown || ehHavaianas) {
+      setMetaMec(val > 0 ? Math.round(val * 0.95 * 100) / 100 : 0)
+    }
+  }
+
+  // Atualização dos realizados com cálculo automático de TM, PM, PA
+  const handleRealizadoFatChange = (val: number) => {
+    setRealizadoFat(val)
+    if (ehUnderDown || ehHavaianas) {
+      if (realizadoTickets > 0) {
+        setRealizadoTm(Math.round((val / realizadoTickets) * 100) / 100)
+      }
+      if (ehHavaianas && realizadoVolume > 0) {
+        setRealizadoPm(Math.round((val / realizadoVolume) * 100) / 100)
+      }
+    }
+  }
+
+  const handleRealizadoTicketsChange = (val: number) => {
+    setRealizadoTickets(val)
+    if (ehUnderDown || ehHavaianas) {
+      if (val > 0 && realizadoFat > 0) {
+        setRealizadoTm(Math.round((realizadoFat / val) * 100) / 100)
+      } else if (val === 0) {
+        setRealizadoTm(0)
+      }
+      if (ehHavaianas) {
+        if (val > 0 && realizadoVolume > 0) {
+          setRealizadoPa(Math.round((realizadoVolume / val) * 100) / 100)
+        } else if (val === 0) {
+          setRealizadoPa(0)
+        }
+      }
+    }
+  }
+
+  const handleRealizadoVolumeChange = (val: number) => {
+    setRealizadoVolume(val)
+    if (ehHavaianas) {
+      if (val > 0 && realizadoFat > 0) {
+        setRealizadoPm(Math.round((realizadoFat / val) * 100) / 100)
+      } else if (val === 0) {
+        setRealizadoPm(0)
+      }
+      if (realizadoTickets > 0 && val > 0) {
+        setRealizadoPa(Math.round((val / realizadoTickets) * 100) / 100)
+      } else if (realizadoTickets === 0 || val === 0) {
+        setRealizadoPa(0)
+      }
+    }
+  }
+
   // Buscar sugestão de realizado baseada nos fechamentos de caixa existentes
   const handlePuxarFechamentos = async () => {
     try {
@@ -173,7 +229,22 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
 
       setRealizadoFat(res.faturamentoTotal)
       setRealizadoTickets(res.totalTickets)
-      setRealizadoTm(res.ticketMedio)
+
+      if (ehUnderDown || ehHavaianas) {
+        const tmAuto =
+          res.totalTickets > 0
+            ? Math.round((res.faturamentoTotal / res.totalTickets) * 100) / 100
+            : 0
+        setRealizadoTm(tmAuto)
+        if (ehHavaianas && realizadoVolume > 0) {
+          setRealizadoPm(Math.round((res.faturamentoTotal / realizadoVolume) * 100) / 100)
+          if (res.totalTickets > 0) {
+            setRealizadoPa(Math.round((realizadoVolume / res.totalTickets) * 100) / 100)
+          }
+        }
+      } else {
+        setRealizadoTm(res.ticketMedio)
+      }
 
       toast({
         title: 'Dados sugeridos aplicados!',
@@ -197,8 +268,34 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
       // Sincroniza meta_1 e meta_2 com meta_mec e meta_cacau para Cacau Show
       const m1Final = ehCacauShow ? metaMec || meta1 : meta1
       const m2Final = ehCacauShow ? metaCacau || meta2 : meta2
-      const mMecFinal = ehCacauShow ? metaMec || meta1 : metaMec
+      const mMecFinal = ehCacauShow
+        ? metaMec || meta1
+        : ehUnderDown || ehHavaianas
+          ? Math.round(m1Final * 0.95 * 100) / 100
+          : metaMec
       const mCacauFinal = ehCacauShow ? metaCacau || meta2 : metaCacau
+
+      // Derivados automáticos para Havaianas e Under Down
+      let tmFinal = realizadoTm
+      let pmFinal = realizadoPm
+      let paFinal = realizadoPa
+
+      if (ehUnderDown || ehHavaianas) {
+        tmFinal =
+          realizadoTickets > 0 && realizadoFat > 0
+            ? Math.round((realizadoFat / realizadoTickets) * 100) / 100
+            : 0
+      }
+      if (ehHavaianas) {
+        pmFinal =
+          realizadoVolume > 0 && realizadoFat > 0
+            ? Math.round((realizadoFat / realizadoVolume) * 100) / 100
+            : 0
+        paFinal =
+          realizadoTickets > 0 && realizadoVolume > 0
+            ? Math.round((realizadoVolume / realizadoTickets) * 100) / 100
+            : 0
+      }
 
       await salvarMetaMensal(
         {
@@ -214,12 +311,12 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
           meta_tm: metaTm,
           realizado_faturamento: realizadoFat,
           realizado_tickets: realizadoTickets,
-          realizado_tm: realizadoTm,
+          realizado_tm: tmFinal,
           realizado_desconto_valor: realizadoDescVal,
           realizado_desconto_percentual: realizadoDescPerc,
           realizado_volume: realizadoVolume,
-          realizado_pm: realizadoPm,
-          realizado_pa: realizadoPa,
+          realizado_pm: pmFinal,
+          realizado_pa: paFinal,
           observacoes,
           origem_dados: 'manual',
         },
@@ -347,16 +444,20 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
                 <>
                   <div className="space-y-1">
                     <Label className="text-xs text-slate-600 font-semibold">
-                      PE — Ponto de Equilíbrio (R$)
+                      PE — Ponto de Equilíbrio (95% da Meta 1)
                     </Label>
                     <Input
                       type="number"
                       step="0.01"
                       value={metaMec || ''}
-                      onChange={(e) => setMetaMec(parseFloat(e.target.value) || 0)}
-                      className="text-xs h-8 font-semibold text-blue-900"
-                      placeholder="0,00"
+                      readOnly
+                      disabled
+                      className="text-xs h-8 font-semibold text-blue-900 bg-slate-50 cursor-not-allowed"
+                      placeholder="Calculado (95% Meta 1)"
                     />
+                    <span className="text-[10px] text-blue-600 block">
+                      Derivado automático = 95% da Meta 1
+                    </span>
                   </div>
 
                   <div className="space-y-1">
@@ -365,7 +466,7 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
                       type="number"
                       step="0.01"
                       value={meta1 || ''}
-                      onChange={(e) => setMeta1(parseFloat(e.target.value) || 0)}
+                      onChange={(e) => handleMeta1Change(parseFloat(e.target.value) || 0)}
                       className="text-xs h-8 font-semibold"
                       placeholder="0,00"
                     />
@@ -442,7 +543,7 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
                   type="number"
                   step="0.01"
                   value={realizadoFat || ''}
-                  onChange={(e) => setRealizadoFat(parseFloat(e.target.value) || 0)}
+                  onChange={(e) => handleRealizadoFatChange(parseFloat(e.target.value) || 0)}
                   className="text-xs h-8 font-semibold text-emerald-800"
                   placeholder="0,00"
                 />
@@ -453,20 +554,26 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
                 <Input
                   type="number"
                   value={realizadoTickets || ''}
-                  onChange={(e) => setRealizadoTickets(parseInt(e.target.value, 10) || 0)}
+                  onChange={(e) => handleRealizadoTicketsChange(parseInt(e.target.value, 10) || 0)}
                   className="text-xs h-8"
                   placeholder="0"
                 />
               </div>
 
               <div className="space-y-1">
-                <Label className="text-xs text-slate-600">Ticket Médio (TM) (R$)</Label>
+                <Label className="text-xs text-slate-600">
+                  {ehUnderDown || ehHavaianas
+                    ? 'Ticket Médio (TM) (Auto)'
+                    : 'Ticket Médio (TM) (R$)'}
+                </Label>
                 <Input
                   type="number"
                   step="0.01"
                   value={realizadoTm || ''}
                   onChange={(e) => setRealizadoTm(parseFloat(e.target.value) || 0)}
-                  className="text-xs h-8"
+                  readOnly={ehUnderDown || ehHavaianas}
+                  disabled={ehUnderDown || ehHavaianas}
+                  className={`text-xs h-8 ${ehUnderDown || ehHavaianas ? 'bg-slate-50 cursor-not-allowed font-medium' : ''}`}
                   placeholder="0,00"
                 />
               </div>
@@ -509,34 +616,36 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
                     <Input
                       type="number"
                       value={realizadoVolume || ''}
-                      onChange={(e) => setRealizadoVolume(parseInt(e.target.value, 10) || 0)}
+                      onChange={(e) =>
+                        handleRealizadoVolumeChange(parseInt(e.target.value, 10) || 0)
+                      }
                       className="text-xs h-8"
                       placeholder="0"
                     />
                   </div>
                   <div className="space-y-1">
                     <Label className="text-xs text-slate-600 font-medium">
-                      Preço Médio (PM) (R$)
+                      Preço Médio (PM) (Auto)
                     </Label>
                     <Input
                       type="number"
                       step="0.01"
                       value={realizadoPm || ''}
-                      onChange={(e) => setRealizadoPm(parseFloat(e.target.value) || 0)}
-                      className="text-xs h-8"
+                      readOnly
+                      disabled
+                      className="text-xs h-8 bg-slate-50 cursor-not-allowed font-medium"
                       placeholder="0,00"
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label className="text-xs text-slate-600 font-medium">
-                      P/A (Peças por Atendimento)
-                    </Label>
+                    <Label className="text-xs text-slate-600 font-medium">P/A (Auto)</Label>
                     <Input
                       type="number"
                       step="0.01"
                       value={realizadoPa || ''}
-                      onChange={(e) => setRealizadoPa(parseFloat(e.target.value) || 0)}
-                      className="text-xs h-8"
+                      readOnly
+                      disabled
+                      className="text-xs h-8 bg-slate-50 cursor-not-allowed font-medium"
                       placeholder="Ex: 1.45"
                     />
                   </div>

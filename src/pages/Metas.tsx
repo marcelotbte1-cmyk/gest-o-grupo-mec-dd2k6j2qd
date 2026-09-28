@@ -148,28 +148,6 @@ export const Metas: React.FC = () => {
       setLojaConfig(cfg)
       setMetasAnoAtual(metasRes.atual)
       setMetasAnoAnterior(metasRes.anterior)
-
-      if (tipoPeriodo === 'personalizado' && dataInicioPersonalizada && dataFimPersonalizada) {
-        // Carrega distribuições diárias e fechamentos do intervalo personalizado
-        const dInicio = dataInicioPersonalizada.substring(0, 10)
-        const dFim = dataFimPersonalizada.substring(0, 10)
-        const [distRes, fechRes] = await Promise.all([
-          pb
-            .collection('metas_distribuicao_diaria')
-            .getFullList<MetaDistribuicaoDiaria>({
-              filter: `loja_id = '${lojaSelecionadaId}' && data >= '${dInicio} 00:00:00.000Z' && data <= '${dFim} 23:59:59.999Z'`,
-            })
-            .catch(() => []),
-          pb
-            .collection('fechamentos')
-            .getFullList<Fechamento>({
-              filter: `loja_id = '${lojaSelecionadaId}' && data >= '${dInicio} 00:00:00.000Z' && data <= '${dFim} 23:59:59.999Z'`,
-            })
-            .catch(() => []),
-        ])
-        setDistribuicoesIntervalo(distRes)
-        setFechamentosIntervalo(fechRes)
-      }
     } catch (err) {
       console.error('Erro ao carregar dados da loja:', err)
     } finally {
@@ -179,13 +157,7 @@ export const Metas: React.FC = () => {
 
   useEffect(() => {
     carregarDadosLoja()
-  }, [
-    lojaSelecionadaId,
-    anoSelecionado,
-    tipoPeriodo,
-    dataInicioPersonalizada,
-    dataFimPersonalizada,
-  ])
+  }, [lojaSelecionadaId, anoSelecionado])
 
   // Carregar distribuição diária se a aba estiver ativa
   const carregarDistribuicao = async () => {
@@ -287,106 +259,148 @@ export const Metas: React.FC = () => {
     return `${sinal}${val.toFixed(1)}%`
   }
 
+  // Lista de meses que devem ser exibidos na grade (todos os 12 no ano inteiro, ou filtrados pelo período livre)
+  const mesesExibidos = useMemo(() => {
+    if (tipoPeriodo === 'ano') {
+      return MESES
+    }
+
+    if (!dataInicioPersonalizada || !dataFimPersonalizada) {
+      return MESES
+    }
+
+    const dIni = new Date(`${dataInicioPersonalizada}T00:00:00`)
+    const dFim = new Date(`${dataFimPersonalizada}T00:00:00`)
+    const yIni = dIni.getFullYear()
+    const mIni = dIni.getMonth() + 1
+    const yFim = dFim.getFullYear()
+    const mFim = dFim.getMonth() + 1
+
+    return MESES.filter((m) => {
+      // Cria a chave YYYYMM do mês para o ano selecionado
+      const curVal = anoSelecionado * 100 + m.num
+      const startVal = yIni * 100 + mIni
+      const endVal = yFim * 100 + mFim
+      return curVal >= startVal && curVal <= endVal
+    })
+  }, [tipoPeriodo, dataInicioPersonalizada, dataFimPersonalizada, anoSelecionado])
+
   // Totais do período (seja ano inteiro ou período personalizado livre)
+  // Calcula rigorosamente para os meses/dias do período escolhido, inclusive o comparativo com o mesmo período do ano anterior
   const totaisAno = useMemo(() => {
     const tituloMetaPrincipal = ehCacauShow ? 'Meta MEC' : ehPingoDoce ? 'Meta 1' : 'Meta 1'
 
     if (tipoPeriodo === 'personalizado' && dataInicioPersonalizada && dataFimPersonalizada) {
-      // Intervalo personalizado livre (ex.: 15/03 a 14/04)
-      let realizadoFat = 0
-      let realizadoTickets = 0
-      let diasComFechamento = 0
-
-      for (const f of fechamentosIntervalo) {
-        if (f.total_dia && f.total_dia > 0) {
-          realizadoFat += f.total_dia
-          realizadoTickets += f.quantidade_tickets || 0
-          diasComFechamento++
-        }
-      }
-
-      // Meta do período: soma das metas diárias distribuídas para cada dia do intervalo.
-      // Se algum dia não possuir registro em metas_distribuicao_diaria, calcula pró-rata a partir da meta mensal daquele mês.
-      const mapaDist = new Map<string, MetaDistribuicaoDiaria>()
-      for (const d of distribuicoesIntervalo) {
-        if (d.data) {
-          const chave = d.data.substring(0, 10)
-          mapaDist.set(chave, d)
-        }
-      }
-
-      let metaPrincipalPeriodo = 0
-      let meta1 = 0
-      let meta2 = 0
-      let meta3 = 0
-
+      // Período livre com datas exatas de início e fim (ex.: 15/03 a 14/04)
       const dIni = new Date(`${dataInicioPersonalizada}T00:00:00`)
       const dFim = new Date(`${dataFimPersonalizada}T00:00:00`)
 
-      const cur = new Date(dIni)
-      while (cur <= dFim) {
-        const y = cur.getFullYear()
-        const m = cur.getMonth() + 1
-        const diaNum = cur.getDate()
-        const dtStr = `${y}-${String(m).padStart(2, '0')}-${String(diaNum).padStart(2, '0')}`
+      let metaPrincipal = 0
+      let meta1 = 0
+      let meta2 = 0
+      let meta3 = 0
+      let realizadoFat = 0
+      let fatAnoAnteriorMesmoPeriodo = 0
+      let realizadoTickets = 0
+      let tksAnoAnteriorMesmoPeriodo = 0
+      let realizadoVolume = 0
+      let volAnoAnteriorMesmoPeriodo = 0
+      let mesesComRealizado = 0
 
-        const distDia = mapaDist.get(dtStr)
-        if (distDia) {
-          let valDia = 0
-          if (ehCacauShow) {
-            valDia = distDia.meta_mec_dia || distDia.meta_faturamento_dia || 0
-          } else if (ehPingoDoce) {
-            valDia = distDia.meta_1_dia || distDia.meta_faturamento_dia || 0
-          } else {
-            valDia = distDia.meta_1_dia || distDia.meta_pe_dia || distDia.meta_faturamento_dia || 0
-          }
-          metaPrincipalPeriodo += valDia
-          meta1 += distDia.meta_1_dia || distDia.meta_faturamento_dia || 0
-          meta2 += distDia.meta_2_dia || 0
-          meta3 += distDia.meta_3_dia || 0
-        } else {
-          // Pró-rata da meta mensal proporcional
-          const metaMes = y === anoSelecionado ? mapaMetasAtual.get(m) : undefined
+      const dIniTime = dIni.getTime()
+      const dFimTime = dFim.getTime()
+
+      if (dIniTime <= dFimTime) {
+        // Itera dia a dia no período escolhido
+        const cur = new Date(dIni)
+        while (cur <= dFim) {
+          const y = cur.getFullYear()
+          const m = cur.getMonth() + 1
           const diasNoMes = new Date(y, m, 0).getDate()
-          let metaMesVal = 0
-          if (ehCacauShow) {
-            metaMesVal = metaMes?.meta_mec || metaMes?.meta_1 || 0
-          } else if (ehPingoDoce) {
-            metaMesVal = metaMes?.meta_1 || 0
-          } else {
-            metaMesVal = metaMes?.meta_1 || metaMes?.meta_mec || 0
+
+          // Metas e realizados do mês atual no período
+          const at = y === anoSelecionado ? mapaMetasAtual.get(m) : undefined
+          const ant = mapaMetasAnterior.get(m)
+
+          if (diasNoMes > 0 && at) {
+            const pesoDia = 1 / diasNoMes
+
+            let metaMesPrincipal = 0
+            if (ehCacauShow) {
+              metaMesPrincipal = at.meta_1 || at.meta_mec || 0
+            } else if (ehPingoDoce) {
+              metaMesPrincipal = at.meta_1 || 0
+            } else {
+              metaMesPrincipal = at.meta_1 || at.meta_mec || 0
+            }
+
+            metaPrincipal += metaMesPrincipal * pesoDia
+            meta1 += (at.meta_1 || 0) * pesoDia
+            meta2 += (at.meta_2 || 0) * pesoDia
+            meta3 += (at.meta_3 || 0) * pesoDia
+
+            if (at.realizado_faturamento && at.realizado_faturamento > 0) {
+              realizadoFat += at.realizado_faturamento * pesoDia
+              realizadoTickets += (at.realizado_tickets || 0) * pesoDia
+              realizadoVolume += (at.realizado_volume || 0) * pesoDia
+
+              // Comparativo proporcional com o mesmo período do ano anterior
+              if (ant && ant.realizado_faturamento && ant.realizado_faturamento > 0) {
+                const diasNoMesAnt = new Date(y - 1, m, 0).getDate()
+                const pesoDiaAnt = diasNoMesAnt > 0 ? 1 / diasNoMesAnt : pesoDia
+                fatAnoAnteriorMesmoPeriodo += ant.realizado_faturamento * pesoDiaAnt
+                tksAnoAnteriorMesmoPeriodo += (ant.realizado_tickets || 0) * pesoDiaAnt
+                volAnoAnteriorMesmoPeriodo += (ant.realizado_volume || 0) * pesoDiaAnt
+              }
+            }
           }
-          const m1 = metaMes?.meta_1 || 0
-          const m2 = metaMes?.meta_2 || 0
-          const m3 = metaMes?.meta_3 || 0
-          metaPrincipalPeriodo += diasNoMes > 0 ? metaMesVal / diasNoMes : 0
-          meta1 += diasNoMes > 0 ? m1 / diasNoMes : 0
-          meta2 += diasNoMes > 0 ? m2 / diasNoMes : 0
-          meta3 += diasNoMes > 0 ? m3 / diasNoMes : 0
+
+          cur.setDate(cur.getDate() + 1)
         }
 
-        cur.setDate(cur.getDate() + 1)
+        // Quantos meses no período tiveram realizado > 0
+        const mesesNoIntervalo = new Set<number>()
+        const cCur = new Date(dIni)
+        while (cCur <= dFim) {
+          if (cCur.getFullYear() === anoSelecionado) {
+            mesesNoIntervalo.add(cCur.getMonth() + 1)
+          }
+          cCur.setDate(cCur.getDate() + 1)
+        }
+        for (const mNum of mesesNoIntervalo) {
+          const at = mapaMetasAtual.get(mNum)
+          if (at?.realizado_faturamento && at.realizado_faturamento > 0) {
+            mesesComRealizado++
+          }
+        }
       }
 
-      const atingimentoGeral =
-        metaPrincipalPeriodo > 0 ? (realizadoFat / metaPrincipalPeriodo) * 100 : 0
+      const atingimentoGeral = metaPrincipal > 0 ? (realizadoFat / metaPrincipal) * 100 : 0
+      const crescimentoVsAnoAnterior =
+        fatAnoAnteriorMesmoPeriodo > 0
+          ? ((realizadoFat - fatAnoAnteriorMesmoPeriodo) / fatAnoAnteriorMesmoPeriodo) * 100
+          : 0
       const tmGeral = realizadoTickets > 0 ? realizadoFat / realizadoTickets : 0
+      const pmGeral = realizadoVolume > 0 ? realizadoFat / realizadoVolume : 0
+      const paGeral = realizadoTickets > 0 ? realizadoVolume / realizadoTickets : 0
 
       return {
         tituloMetaPrincipal,
-        metaPrincipal: metaPrincipalPeriodo,
+        metaPrincipal,
         meta1,
         meta2,
         meta3,
         realizadoFat,
-        realizadoTickets,
-        realizadoVolume: 0,
-        mesesComRealizado: diasComFechamento,
+        fatAnoAnteriorMesmoPeriodo,
+        realizadoTickets: Math.round(realizadoTickets),
+        tksAnoAnteriorMesmoPeriodo: Math.round(tksAnoAnteriorMesmoPeriodo),
+        realizadoVolume: Math.round(realizadoVolume),
+        mesesComRealizado,
         atingimentoGeral,
-        crescimentoVsAnoAnterior: 0,
+        crescimentoVsAnoAnterior,
         tmGeral,
-        pmGeral: 0,
-        paGeral: 0,
+        pmGeral,
+        paGeral,
         ehPersonalizado: true,
       }
     }
@@ -466,8 +480,6 @@ export const Metas: React.FC = () => {
     tipoPeriodo,
     dataInicioPersonalizada,
     dataFimPersonalizada,
-    distribuicoesIntervalo,
-    fechamentosIntervalo,
     anoSelecionado,
     mapaMetasAtual,
     mapaMetasAnterior,
@@ -698,37 +710,36 @@ export const Metas: React.FC = () => {
             <div className="bg-white p-3 rounded-lg border border-slate-200">
               <span className="text-[10px] text-slate-400 uppercase font-semibold block">
                 {totaisAno.ehPersonalizado
-                  ? 'Filtro Ativo'
+                  ? `Vs Mesmo Período (${anoSelecionado - 1})`
                   : `Vs Mesmo Período (${anoSelecionado - 1})`}
               </span>
-              {totaisAno.ehPersonalizado ? (
-                <div>
-                  <strong className="text-xs font-semibold text-indigo-900 block">
+              <div>
+                <strong
+                  className={`text-sm font-bold flex items-center gap-1 ${
+                    totaisAno.crescimentoVsAnoAnterior >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                  }`}
+                >
+                  {totaisAno.crescimentoVsAnoAnterior >= 0 ? (
+                    <TrendingUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <TrendingDown className="w-3.5 h-3.5" />
+                  )}
+                  {formatPercent(totaisAno.crescimentoVsAnoAnterior, true)}
+                </strong>
+                <span
+                  className="text-[10px] text-slate-500 block truncate"
+                  title={`Ant: ${formatBRL(totaisAno.fatAnoAnteriorMesmoPeriodo)} vs Atual: ${formatBRL(totaisAno.realizadoFat)}`}
+                >
+                  Ant: {formatBRL(totaisAno.fatAnoAnteriorMesmoPeriodo)} vs Atual:{' '}
+                  {formatBRL(totaisAno.realizadoFat)}
+                </span>
+                {totaisAno.ehPersonalizado && (
+                  <span className="text-[9px] text-indigo-600 font-medium block">
                     {dataInicioPersonalizada.split('-').reverse().join('/')} a{' '}
                     {dataFimPersonalizada.split('-').reverse().join('/')}
-                  </strong>
-                  <span className="text-[10px] text-slate-500 block">Personalizado livre</span>
-                </div>
-              ) : (
-                <div>
-                  <strong
-                    className={`text-sm font-bold flex items-center gap-1 ${
-                      totaisAno.crescimentoVsAnoAnterior >= 0 ? 'text-emerald-700' : 'text-rose-600'
-                    }`}
-                  >
-                    {totaisAno.crescimentoVsAnoAnterior >= 0 ? (
-                      <TrendingUp className="w-3.5 h-3.5" />
-                    ) : (
-                      <TrendingDown className="w-3.5 h-3.5" />
-                    )}
-                    {formatPercent(totaisAno.crescimentoVsAnoAnterior, true)}
-                  </strong>
-                  <span className="text-[10px] text-slate-500 block">
-                    Ant: {formatBRL(totaisAno.fatAnoAnteriorMesmoPeriodo)} vs Atual:{' '}
-                    {formatBRL(totaisAno.realizadoFat)}
                   </span>
-                </div>
-              )}
+                )}
+              </div>
             </div>
 
             <div className="bg-white p-3 rounded-lg border border-slate-200">
@@ -841,11 +852,14 @@ export const Metas: React.FC = () => {
                     {/* Indicadores complementares e comparativos com ano anterior */}
                     <th className="p-2.5 text-right border-r border-slate-200">Tickets</th>
 
-                    {/* Cacau Show e Pingo Doce: Tickets ano anterior ao lado dos tickets */}
+                    {/* Cacau Show e Pingo Doce: Tickets ano anterior ao lado dos tickets + % Tickets vs Ano Anterior */}
                     {(ehCacauShow || ehPingoDoce) && (
-                      <th className="p-2.5 text-right border-r border-slate-200 text-slate-500">
-                        Tks {anoSelecionado - 1}
-                      </th>
+                      <>
+                        <th className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                          Tks {anoSelecionado - 1}
+                        </th>
+                        <th className="p-2.5 text-center border-r border-slate-200">Tks vs Ant.</th>
+                      </>
                     )}
 
                     {/* Under Down (L03): coluna comparativa de tickets x ano anterior */}
@@ -896,7 +910,7 @@ export const Metas: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {MESES.map((mes) => {
+                  {mesesExibidos.map((mes) => {
                     const at = mapaMetasAtual.get(mes.num)
                     const ant = mapaMetasAnterior.get(mes.num)
 
@@ -904,14 +918,20 @@ export const Metas: React.FC = () => {
                     // Cacau Show: Meta MEC = meta_1, Meta Cacau = meta_2
                     // Pingo Doce: Meta 1 = meta_1, Meta 2 = meta_2
                     // Under Down e Havaianas: PE = meta_mec, Meta 1 = meta_1, Meta 2 = meta_2, Meta 3 = meta_3
+                    const meta1 = at?.meta_1 || 0
                     const metaMec = ehCacauShow
                       ? at?.meta_1 || at?.meta_mec || 0
                       : at?.meta_mec || 0
                     const metaCacau = ehCacauShow
                       ? at?.meta_2 || at?.meta_cacau || 0
                       : at?.meta_cacau || 0
-                    const metaPe = at?.meta_mec || 0
-                    const meta1 = at?.meta_1 || 0
+                    // Under Down e Havaianas: PE é sempre exatamente 95% da meta 1
+                    const metaPe =
+                      ehUnderDown || ehHavaianas
+                        ? meta1 > 0
+                          ? Math.round(meta1 * 0.95 * 100) / 100
+                          : at?.meta_mec || 0
+                        : at?.meta_mec || 0
                     const meta2 = at?.meta_2 || 0
                     const meta3 = at?.meta_3 || 0
                     const realizadoFat = at?.realizado_faturamento || 0
@@ -988,27 +1008,38 @@ export const Metas: React.FC = () => {
                     const tksVsAnt =
                       tksAnt > 0 && tksAtual > 0 ? ((tksAtual - tksAnt) / tksAnt) * 100 : null
 
-                    // TM
+                    // TM: para Under Down e Havaianas prevalece SEMPRE a derivação exata dos realizados para nunca dessincronizar
                     const tmAtual =
-                      at?.realizado_tm ||
-                      (at?.realizado_tickets && realizadoFat
-                        ? realizadoFat / at.realizado_tickets
-                        : 0)
-                    const tmAnt = ant?.realizado_tm || 0
+                      ehUnderDown || ehHavaianas
+                        ? at?.realizado_tickets && realizadoFat
+                          ? realizadoFat / at.realizado_tickets
+                          : 0
+                        : at?.realizado_tm ||
+                          (at?.realizado_tickets && realizadoFat
+                            ? realizadoFat / at.realizado_tickets
+                            : 0)
+                    const tmAnt =
+                      ehUnderDown || ehHavaianas
+                        ? ant?.realizado_tickets && (ant?.realizado_faturamento || 0)
+                          ? (ant.realizado_faturamento || 0) / ant.realizado_tickets
+                          : ant?.realizado_tm || 0
+                        : ant?.realizado_tm || 0
                     const tmVsAnt =
                       tmAnt > 0 && tmAtual > 0 ? ((tmAtual - tmAnt) / tmAnt) * 100 : null
 
-                    // P/A (Havaianas)
+                    // PM e P/A (Havaianas): derivados automáticos sempre calculados dos realizados
+                    const pmAtual =
+                      at?.realizado_volume && realizadoFat
+                        ? realizadoFat / at.realizado_volume
+                        : at?.realizado_pm || 0
                     const paAtual =
-                      at?.realizado_pa ||
-                      (at?.realizado_tickets && at?.realizado_volume
+                      at?.realizado_tickets && at?.realizado_volume
                         ? at.realizado_volume / at.realizado_tickets
-                        : 0)
+                        : at?.realizado_pa || 0
                     const paAnt =
-                      ant?.realizado_pa ||
-                      (ant?.realizado_tickets && ant?.realizado_volume
+                      ant?.realizado_tickets && ant?.realizado_volume
                         ? ant.realizado_volume / ant.realizado_tickets
-                        : 0)
+                        : ant?.realizado_pa || 0
                     const paVsAnt =
                       paAnt > 0 && paAtual > 0 ? ((paAtual - paAnt) / paAnt) * 100 : null
 
@@ -1183,11 +1214,24 @@ export const Metas: React.FC = () => {
                           {formatNumero(tksAtual)}
                         </td>
 
-                        {/* Cacau Show e Pingo Doce: Tickets ano anterior ao lado dos tickets */}
+                        {/* Cacau Show e Pingo Doce: Tickets ano anterior + % Tickets vs Ano Anterior */}
                         {(ehCacauShow || ehPingoDoce) && (
-                          <td className="p-2.5 text-right border-r border-slate-200 text-slate-500">
-                            {formatNumero(tksAnt)}
-                          </td>
+                          <>
+                            <td className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                              {formatNumero(tksAnt)}
+                            </td>
+                            <td
+                              className={`p-2.5 text-center border-r border-slate-200 ${
+                                tksVsAnt === null
+                                  ? 'text-slate-400'
+                                  : tksVsAnt >= 0
+                                    ? 'text-emerald-700 font-medium'
+                                    : 'text-rose-600 font-medium'
+                              }`}
+                            >
+                              {tksVsAnt !== null ? formatPercent(tksVsAnt, true) : '-'}
+                            </td>
+                          </>
                         )}
 
                         {/* Under Down (L03): Tickets ano anterior + comparativo */}
@@ -1269,8 +1313,8 @@ export const Metas: React.FC = () => {
                               {formatNumero(at?.realizado_volume)}
                             </td>
                             <td className="p-2.5 text-right border-r border-slate-200 text-slate-700 font-medium">
-                              {formatBRL(at?.realizado_pm)}
-                            </td>
+                              {formatBRL(pmAtual)}
+                            </td>{' '}
                             <td className="p-2.5 text-center border-r border-slate-200 text-slate-700 font-medium">
                               {paAtual ? paAtual.toFixed(2) : '-'}
                             </td>
