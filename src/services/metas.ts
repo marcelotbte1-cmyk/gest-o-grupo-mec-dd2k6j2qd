@@ -832,7 +832,7 @@ export async function gerarDistribuicaoDiaria(
     const diaSemanaNome = NOMES_DIAS_SEMANA[diaSemanaNum]
     const dataStr = `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`
 
-    const feriado = obterFeriado(dataStr, ano)
+    const feriado = obterFeriado(dataStr)
     const temCampanha = campanhasLoja.some((c) => c.data === dataStr)
 
     let aberto = true
@@ -846,7 +846,7 @@ export async function gerarDistribuicaoDiaria(
           motivoFechado =
             diaSemanaNum === 0
               ? 'Domingo (Loja de Rua fechada)'
-              : `Feriado: ${feriado?.nome || 'Feriado'}`
+              : `Feriado: ${feriado || 'Feriado'}`
         }
       }
     }
@@ -916,7 +916,7 @@ export async function gerarDistribuicaoDiaria(
       meta_cacau_dia: metaCacauDia,
       meta_tm_dia: metaTmDia,
       meta_tickets_dia: metaTicketsDia,
-      observacoes: d.motivoFechado || jaExiste?.observacoes,
+      observacao: d.motivoFechado || jaExiste?.observacao,
     }
 
     // Se houver realizado no fechamento e não houver realizado manual prevalecendo

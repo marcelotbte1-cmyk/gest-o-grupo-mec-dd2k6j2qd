@@ -7,6 +7,7 @@ import type {
   MetaLojaConfig,
   MetaMensal,
   MetaDistribuicaoDiaria,
+  Fechamento,
 } from '@/types'
 import {
   listarModelosOperacao,
