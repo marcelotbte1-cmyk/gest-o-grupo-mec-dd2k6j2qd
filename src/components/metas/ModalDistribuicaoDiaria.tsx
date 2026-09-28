@@ -186,14 +186,18 @@ export const ModalDistribuicaoDiaria: React.FC<ModalDistribuicaoDiariaProps> = (
           <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200 text-[11px] text-slate-600 space-y-1">
             <span className="font-semibold text-slate-800 block">Como é feito o cálculo:</span>
             <p>
-              1. Ponderação dos dias conforme o perfil da loja (segunda a domingo, fins de semana
-              com maior peso).
+              1. <strong>Casamento estrito por dia da semana</strong>: segundas comparadas apenas
+              com segundas, sábados com sábados.
             </p>
             <p>
-              2. Divisão proporcional dos alvos diários e cálculo da meta de tickets (Meta Fat /
-              TM).
+              2. <strong>Regras de funcionamento</strong>: Lojas de rua fecham aos domingos e
+              feriados (peso 0%), exceto com abertura de campanha marcada; Lojas de shopping
+              funcionam todos os dias.
             </p>
-            <p>3. Puxa automaticamente os fechamentos diários já submetidos no período.</p>
+            <p>
+              3. Divisão proporcional da meta apenas entre os dias abertos e importação de
+              fechamentos já realizados.
+            </p>
           </div>
         </div>
 

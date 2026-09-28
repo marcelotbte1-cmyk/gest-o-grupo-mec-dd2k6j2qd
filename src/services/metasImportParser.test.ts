@@ -195,9 +195,10 @@ describe('metasImportParser', () => {
     expect(l3Consol).toBeDefined()
     expect(l3Consol?.linhasValidasCount).toBe(60)
 
-    // L3 Jan/2022: Meta 1, Meta 2, Meta 3, Realizado, Tickets, TM, Desconto R$, Desconto %
+    // L3 Jan/2022: PE (meta_mec), Meta 1, Meta 2, Meta 3, Realizado, Tickets, TM, Desconto R$, Desconto %
     const l3Jan22 = l3Consol?.linhas.find((l) => l.competencia === '2022-01')
     expect(l3Jan22).toBeDefined()
+    expect(l3Jan22?.meta_mec).toBe(55000) // Ponto de Equilíbrio (PE)
     expect(l3Jan22?.meta_1).toBe(65000)
     expect(l3Jan22?.meta_2).toBe(70000)
     expect(l3Jan22?.meta_3).toBe(75000)
@@ -210,6 +211,7 @@ describe('metasImportParser', () => {
     // L3 Jan/2026: Metas planejadas sem faturamento realizado ainda
     const l3Jan26 = l3Consol?.linhas.find((l) => l.competencia === '2026-01')
     expect(l3Jan26).toBeDefined()
+    expect(l3Jan26?.meta_mec).toBe(170000)
     expect(l3Jan26?.meta_1).toBe(185000)
     expect(l3Jan26?.meta_2).toBe(194250)
     expect(l3Jan26?.meta_3).toBe(205000)
@@ -220,9 +222,10 @@ describe('metasImportParser', () => {
     expect(l4Consol).toBeDefined()
     expect(l4Consol?.linhasValidasCount).toBe(60)
 
-    // L4 Jan/2025: Metas 1/2/3, Fat, Tickets, TM, Volume, PM, P/A
+    // L4 Jan/2025: PE (meta_mec), Metas 1/2/3, Fat, Tickets, TM, Volume, PM, P/A
     const l4Jan25 = l4Consol?.linhas.find((l) => l.competencia === '2025-01')
     expect(l4Jan25).toBeDefined()
+    expect(l4Jan25?.meta_mec).toBe(135000) // PE
     expect(l4Jan25?.meta_1).toBe(148000)
     expect(l4Jan25?.meta_2).toBe(153000)
     expect(l4Jan25?.meta_3).toBe(156000)

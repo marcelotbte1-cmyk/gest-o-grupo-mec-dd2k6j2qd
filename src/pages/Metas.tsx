@@ -41,6 +41,7 @@ import { ModalDistribuicaoDiaria } from '@/components/metas/ModalDistribuicaoDia
 import { ModalEditarMetaMensal } from '@/components/metas/ModalEditarMetaMensal'
 import { ModalConfigurarModeloLoja } from '@/components/metas/ModalConfigurarModeloLoja'
 import { ModalEditarDiaDistribuicao } from '@/components/metas/ModalEditarDiaDistribuicao'
+import { ModalCampanhasLoja } from '@/components/metas/ModalCampanhasLoja'
 
 const MESES = [
   { num: 1, nome: 'Janeiro' },
@@ -72,6 +73,13 @@ export const Metas: React.FC = () => {
   const [lojas, setLojas] = useState<Loja[]>([])
   const [lojaSelecionadaId, setLojaSelecionadaId] = useState<string>('')
   const [anoSelecionado, setAnoSelecionado] = useState<number>(new Date().getFullYear())
+  const [tipoPeriodo, setTipoPeriodo] = useState<'ano' | 'personalizado'>('ano')
+  const [dataInicioPersonalizada, setDataInicioPersonalizada] = useState<string>(
+    `${new Date().getFullYear()}-01-01`,
+  )
+  const [dataFimPersonalizada, setDataFimPersonalizada] = useState<string>(
+    `${new Date().getFullYear()}-12-31`,
+  )
   const [abaAtiva, setAbaAtiva] = useState<'grade_mensal' | 'distribuicao_diaria'>('grade_mensal')
 
   // Configuração do modelo da loja
@@ -81,6 +89,8 @@ export const Metas: React.FC = () => {
   // Metas do ano atual e ano anterior (para cálculo de atingimento e % vs ano anterior)
   const [metasAnoAtual, setMetasAnoAtual] = useState<MetaMensal[]>([])
   const [metasAnoAnterior, setMetasAnoAnterior] = useState<MetaMensal[]>([])
+  const [distribuicoesIntervalo, setDistribuicoesIntervalo] = useState<MetaDistribuicaoDiaria[]>([])
+  const [fechamentosIntervalo, setFechamentosIntervalo] = useState<Fechamento[]>([])
   const [loading, setLoading] = useState(true)
 
   // Distribuição Diária
@@ -96,6 +106,7 @@ export const Metas: React.FC = () => {
   const [modalConfigModeloOpen, setModalConfigModeloOpen] = useState(false)
   const [modalEditarDiaOpen, setModalEditarDiaOpen] = useState(false)
   const [diaParaEditar, setDiaParaEditar] = useState<MetaDistribuicaoDiaria | null>(null)
+  const [modalCampanhasOpen, setModalCampanhasOpen] = useState(false)
 
   // Carregar lojas e modelos ao iniciar
   useEffect(() => {
@@ -136,6 +147,28 @@ export const Metas: React.FC = () => {
       setLojaConfig(cfg)
       setMetasAnoAtual(metasRes.atual)
       setMetasAnoAnterior(metasRes.anterior)
+
+      if (tipoPeriodo === 'personalizado' && dataInicioPersonalizada && dataFimPersonalizada) {
+        // Carrega distribuições diárias e fechamentos do intervalo personalizado
+        const dInicio = dataInicioPersonalizada.substring(0, 10)
+        const dFim = dataFimPersonalizada.substring(0, 10)
+        const [distRes, fechRes] = await Promise.all([
+          pb
+            .collection('metas_distribuicao_diaria')
+            .getFullList<MetaDistribuicaoDiaria>({
+              filter: `loja_id = '${lojaSelecionadaId}' && data >= '${dInicio} 00:00:00.000Z' && data <= '${dFim} 23:59:59.999Z'`,
+            })
+            .catch(() => []),
+          pb
+            .collection('fechamentos')
+            .getFullList<Fechamento>({
+              filter: `loja_id = '${lojaSelecionadaId}' && data >= '${dInicio} 00:00:00.000Z' && data <= '${dFim} 23:59:59.999Z'`,
+            })
+            .catch(() => []),
+        ])
+        setDistribuicoesIntervalo(distRes)
+        setFechamentosIntervalo(fechRes)
+      }
     } catch (err) {
       console.error('Erro ao carregar dados da loja:', err)
     } finally {
@@ -145,7 +178,13 @@ export const Metas: React.FC = () => {
 
   useEffect(() => {
     carregarDadosLoja()
-  }, [lojaSelecionadaId, anoSelecionado])
+  }, [
+    lojaSelecionadaId,
+    anoSelecionado,
+    tipoPeriodo,
+    dataInicioPersonalizada,
+    dataFimPersonalizada,
+  ])
 
   // Carregar distribuição diária se a aba estiver ativa
   const carregarDistribuicao = async () => {
@@ -221,8 +260,85 @@ export const Metas: React.FC = () => {
     return `${sinal}${val.toFixed(1)}%`
   }
 
-  // Totais anuais
+  // Totais do período (seja ano inteiro ou período personalizado)
   const totaisAno = useMemo(() => {
+    if (tipoPeriodo === 'personalizado' && dataInicioPersonalizada && dataFimPersonalizada) {
+      // Cálculo exato no intervalo personalizado:
+      // Realizado: soma dos fechamentos reais no intervalo
+      let realizadoFat = 0
+      let realizadoTickets = 0
+      let diasComFechamento = 0
+
+      for (const f of fechamentosIntervalo) {
+        if (f.total_dia && f.total_dia > 0) {
+          realizadoFat += f.total_dia
+          realizadoTickets += f.quantidade_tickets || 0
+          diasComFechamento++
+        }
+      }
+
+      // Meta do período: soma das metas diárias distribuídas no intervalo;
+      // se não houver distribuição diária para certos dias, usa pró-rata da meta mensal proporcional
+      const mapaDist = new Map<string, MetaDistribuicaoDiaria>()
+      for (const d of distribuicoesIntervalo) {
+        if (d.data) mapaDist.set(d.data.substring(0, 10), d)
+      }
+
+      let meta1 = 0
+      let meta2 = 0
+      let meta3 = 0
+
+      const dIni = new Date(`${dataInicioPersonalizada}T00:00:00`)
+      const dFim = new Date(`${dataFimPersonalizada}T00:00:00`)
+
+      // Itera dia a dia no intervalo
+      const cur = new Date(dIni)
+      while (cur <= dFim) {
+        const y = cur.getFullYear()
+        const m = cur.getMonth() + 1
+        const diaNum = cur.getDate()
+        const dtStr = `${y}-${String(m).padStart(2, '0')}-${String(diaNum).padStart(2, '0')}`
+
+        const distDia = mapaDist.get(dtStr)
+        if (distDia && distDia.meta_faturamento_dia !== undefined) {
+          meta1 += distDia.meta_faturamento_dia || 0
+          meta2 += distDia.meta_faturamento_dia || 0
+        } else {
+          // Pró-rata por dia do mês com fallback de peso
+          const metaMes = y === anoSelecionado ? mapaMetasAtual.get(m) : undefined
+          const diasNoMes = new Date(y, m, 0).getDate()
+          const m1 = metaMes?.meta_1 || 0
+          const m2 = metaMes?.meta_2 || 0
+          const m3 = metaMes?.meta_3 || 0
+          meta1 += diasNoMes > 0 ? m1 / diasNoMes : 0
+          meta2 += diasNoMes > 0 ? m2 / diasNoMes : 0
+          meta3 += diasNoMes > 0 ? m3 / diasNoMes : 0
+        }
+
+        cur.setDate(cur.getDate() + 1)
+      }
+
+      const atingimentoGeral = meta1 > 0 ? (realizadoFat / meta1) * 100 : 0
+      const tmGeral = realizadoTickets > 0 ? realizadoFat / realizadoTickets : 0
+
+      return {
+        meta1,
+        meta2,
+        meta3,
+        realizadoFat,
+        realizadoTickets,
+        realizadoVolume: 0,
+        mesesComRealizado: diasComFechamento,
+        atingimentoGeral,
+        crescimentoVsAnoAnterior: 0,
+        tmGeral,
+        pmGeral: 0,
+        paGeral: 0,
+        ehPersonalizado: true,
+      }
+    }
+
+    // Período Ano Inteiro (padrão)
     let meta1 = 0
     let meta2 = 0
     let meta3 = 0
@@ -274,8 +390,18 @@ export const Metas: React.FC = () => {
       tmGeral,
       pmGeral,
       paGeral,
+      ehPersonalizado: false,
     }
-  }, [mapaMetasAtual, mapaMetasAnterior])
+  }, [
+    tipoPeriodo,
+    dataInicioPersonalizada,
+    dataFimPersonalizada,
+    distribuicoesIntervalo,
+    fechamentosIntervalo,
+    anoSelecionado,
+    mapaMetasAtual,
+    mapaMetasAnterior,
+  ])
 
   return (
     <div className="space-y-5 max-w-[1500px] mx-auto pb-12">
@@ -349,7 +475,10 @@ export const Metas: React.FC = () => {
                 title="Configurar qual modelo de operação esta loja utiliza"
               >
                 <Settings2 className="w-3.5 h-3.5 text-slate-500" />
-                Modelo: {modeloAtivo?.nome?.split('/')[0] || 'Configurar'}
+                Modelo:{' '}
+                {lojaAtiva
+                  ? `${lojaAtiva.codigo} — ${modeloAtivo?.nome?.split('/')[0] || 'Configurar'}`
+                  : 'Configurar'}
               </Button>
             </>
           )}
@@ -480,11 +609,17 @@ export const Metas: React.FC = () => {
             ) : (
               <div className="bg-white p-3 rounded-lg border border-slate-200">
                 <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-                  Modelo Ativo
+                  Modelo Ativo — {lojaAtiva?.codigo}
                 </span>
-                <strong className="text-xs font-semibold text-slate-800">
-                  {modeloAtivo?.nome || 'Cacau / Pingo Doce'}
+                <strong
+                  className="text-xs font-semibold text-slate-800 block truncate"
+                  title={`${lojaAtiva?.codigo} — ${lojaAtiva?.nome}`}
+                >
+                  {lojaAtiva?.codigo} — {lojaAtiva?.nome}
                 </strong>
+                <span className="text-[10px] text-slate-500 block mt-0.5">
+                  {modeloAtivo?.nome || 'Cacau / Pingo Doce'}
+                </span>
               </div>
             )}
           </div>
@@ -791,14 +926,27 @@ export const Metas: React.FC = () => {
               </Button>
 
               {podeEditarMetas && (
-                <Button
-                  size="sm"
-                  onClick={() => setModalDistribuicaoOpen(true)}
-                  className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs h-8 gap-1.5"
-                >
-                  <CalendarDays className="w-3.5 h-3.5" />
-                  Gerar / Recalcular Distribuição Diária
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setModalCampanhasOpen(true)}
+                    className="text-xs h-8 gap-1.5 border-amber-300 text-amber-800 hover:bg-amber-50"
+                    title="Cadastrar domingos e feriados em que esta loja abrirá para campanhas"
+                  >
+                    <CalendarDays className="w-3.5 h-3.5 text-amber-600" />
+                    Aberturas de Campanha
+                  </Button>
+
+                  <Button
+                    size="sm"
+                    onClick={() => setModalDistribuicaoOpen(true)}
+                    className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs h-8 gap-1.5"
+                  >
+                    <CalendarDays className="w-3.5 h-3.5" />
+                    Gerar / Recalcular Distribuição Diária
+                  </Button>
+                </div>
               )}
             </div>
           </div>
@@ -1020,6 +1168,17 @@ export const Metas: React.FC = () => {
           onOpenChange={setModalEditarDiaOpen}
           loja={lojaAtiva}
           diaItem={diaParaEditar}
+          onSucesso={carregarDistribuicao}
+        />
+      )}
+
+      {/* MODAL 6: ABERTURAS DE CAMPANHA */}
+      {lojaAtiva && (
+        <ModalCampanhasLoja
+          open={modalCampanhasOpen}
+          onOpenChange={setModalCampanhasOpen}
+          loja={lojaAtiva}
+          ano={anoSelecionado}
           onSucesso={carregarDistribuicao}
         />
       )}

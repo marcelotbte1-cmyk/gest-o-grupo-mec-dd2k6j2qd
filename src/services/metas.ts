@@ -6,7 +6,9 @@ import type {
   MetaDistribuicaoDiaria,
   Fechamento,
   CodigoModeloOperacao,
+  Loja,
 } from '@/types'
+import { obterFeriado } from '@/lib/pontoCalculos'
 
 /**
  * Listar modelos de operação cadastrados
@@ -725,11 +727,15 @@ export async function calcularPesosDiasSemana(lojaId: string): Promise<Record<nu
       contagemPorDia[day]++
     }
 
-    // Média por dia da semana
+    // Casamento ESTRITO por dia da semana:
+    // A média de peso de cada dia da semana deve ser calculada exclusivamente com fechamentos
+    // do MESMO dia da semana (segundas só contra segundas, sábados só contra sábados), nunca misturando dias.
     const medias: Record<number, number> = {}
     let somaMedias = 0
     for (let d = 0; d <= 6; d++) {
-      const media = contagemPorDia[d] > 0 ? totaisPorDia[d] / contagemPorDia[d] : 1
+      // Casamento estrito: divide o total acumulado do dia d pelo número exato de ocorrências daquele dia d
+      const media =
+        contagemPorDia[d] > 0 ? totaisPorDia[d] / contagemPorDia[d] : pesosDefault[d] * 1000
       medias[d] = media
       somaMedias += media
     }
@@ -737,8 +743,10 @@ export async function calcularPesosDiasSemana(lojaId: string): Promise<Record<nu
     if (somaMedias <= 0) return pesosDefault
 
     const pesosCalculados: Record<number, number> = {}
+    let somaPesos = 0
     for (let d = 0; d <= 6; d++) {
       pesosCalculados[d] = Math.round((medias[d] / somaMedias) * 1000) / 1000
+      somaPesos += pesosCalculados[d]
     }
 
     return pesosCalculados
@@ -769,13 +777,50 @@ export async function gerarDistribuicaoDiaria(
 
   const pesosSemana = await calcularPesosDiasSemana(lojaId)
 
-  // 1. Montar os dias do mês e somar o peso total do mês
+  // Carregar dados da loja para identificar se é Rua ou Shopping
+  let tipoLocal: 'rua' | 'shopping' = 'shopping'
+  try {
+    const lojaObj = await pb.collection('lojas').getOne<Loja>(lojaId)
+    const cod = (lojaObj.codigo || '').toUpperCase()
+    const nome = (lojaObj.nome || '').toUpperCase()
+    // LOJAS DE RUA: L2, L7, L8, L9, L11
+    // LOJAS DE SHOPPING: L1, L3, L4, L5, L6, L10
+    const ehRua =
+      ['L02', 'L2', 'L07', 'L7', 'L08', 'L8', 'L09', 'L9', 'L11'].some(
+        (c) => cod.startsWith(c) || cod.includes(c),
+      ) ||
+      nome.includes('RUA') ||
+      nome.includes('CENTRO')
+    if (ehRua) {
+      tipoLocal = 'rua'
+    }
+  } catch (err) {
+    console.warn('Não foi possível carregar detalhes da loja para distribuição:', err)
+  }
+
+  // Buscar campanhas cadastradas para a loja nesta competência/ano
+  let campanhasLoja: { data: string; nome: string }[] = []
+  try {
+    const camps = await pb.collection('ponto_campanhas').getFullList({
+      filter: `loja_id = '${lojaId}' && ano = ${ano}`,
+    })
+    campanhasLoja = camps.map((c: any) => ({
+      data: (c.data || '').substring(0, 10),
+      nome: c.nome_campanha || 'Campanha',
+    }))
+  } catch (err) {
+    console.warn('Erro ao consultar ponto_campanhas para distribuição:', err)
+  }
+
+  // 1. Montar os dias do mês e somar o peso total do mês respeitando regras de abertura
   interface DiaInfo {
     dia: number
     dataStr: string
     diaSemanaNum: number
     diaSemanaNome: string
     pesoBruto: number
+    aberto: boolean
+    motivoFechado?: string
   }
 
   const dias: DiaInfo[] = []
@@ -785,16 +830,38 @@ export async function gerarDistribuicaoDiaria(
     const dt = new Date(ano, mes - 1, dia, 12)
     const diaSemanaNum = dt.getDay()
     const diaSemanaNome = NOMES_DIAS_SEMANA[diaSemanaNum]
-    const pesoBruto = pesosSemana[diaSemanaNum] || 0.14
+    const dataStr = `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`
+
+    const feriado = obterFeriado(dataStr, ano)
+    const temCampanha = campanhasLoja.some((c) => c.data === dataStr)
+
+    let aberto = true
+    let motivoFechado: string | undefined
+
+    if (tipoLocal === 'rua') {
+      // LOJAS DE RUA: FECHADAS aos domingos e feriados, exceto campanhas
+      if (diaSemanaNum === 0 || feriado) {
+        if (!temCampanha) {
+          aberto = false
+          motivoFechado =
+            diaSemanaNum === 0
+              ? 'Domingo (Loja de Rua fechada)'
+              : `Feriado: ${feriado?.nome || 'Feriado'}`
+        }
+      }
+    }
+
+    const pesoBruto = aberto ? pesosSemana[diaSemanaNum] || 0.14 : 0
     somaPesosMes += pesoBruto
 
-    const dataStr = `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`
     dias.push({
       dia,
       dataStr,
       diaSemanaNum,
       diaSemanaNome,
       pesoBruto,
+      aberto,
+      motivoFechado,
     })
   }
 
@@ -822,8 +889,8 @@ export async function gerarDistribuicaoDiaria(
   const resultados: MetaDistribuicaoDiaria[] = []
 
   for (const d of dias) {
-    const proporcao = somaPesosMes > 0 ? d.pesoBruto / somaPesosMes : 1 / totalDiasMes
-    const metaFatDia = Math.round(metaFaturamentoMensal * proporcao * 100) / 100
+    const proporcao = somaPesosMes > 0 && d.aberto ? d.pesoBruto / somaPesosMes : 0
+    const metaFatDia = d.aberto ? Math.round(metaFaturamentoMensal * proporcao * 100) / 100 : 0
     const metaMecDia = metaMecMensal ? Math.round(metaMecMensal * proporcao * 100) / 100 : 0
     const metaCacauDia = metaCacauMensal ? Math.round(metaCacauMensal * proporcao * 100) / 100 : 0
     const metaTmDia = metaTmMensal || 0
@@ -849,6 +916,7 @@ export async function gerarDistribuicaoDiaria(
       meta_cacau_dia: metaCacauDia,
       meta_tm_dia: metaTmDia,
       meta_tickets_dia: metaTicketsDia,
+      observacoes: d.motivoFechado || jaExiste?.observacoes,
     }
 
     // Se houver realizado no fechamento e não houver realizado manual prevalecendo

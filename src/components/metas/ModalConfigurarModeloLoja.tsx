@@ -89,10 +89,10 @@ export const ModalConfigurarModeloLoja: React.FC<ModalConfigurarModeloLojaProps>
         <DialogHeader className="border-b border-slate-100 pb-3">
           <DialogTitle className="text-base font-semibold text-slate-900 flex items-center gap-2">
             <Settings2 className="w-5 h-5 text-slate-700" />
-            Configurar Modelo de Metas da Loja
+            Configurar Modelo de Metas — {loja.codigo} — {loja.nome}
           </DialogTitle>
           <DialogDescription className="text-xs text-slate-500">
-            {loja.codigo} • {loja.nome} — Segmento cadastrado: {loja.segmento}
+            {loja.codigo} — {loja.nome} • Segmento cadastrado: {loja.segmento}
           </DialogDescription>
         </DialogHeader>
 

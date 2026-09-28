@@ -495,6 +495,7 @@ export function processarAbaComMapaFixo(
         erros.push(`Mês ${mes || 'indefinido'} inválido`)
       }
 
+      const meta_mec = extrairValorColuna(row, colunas, 'meta_mec')
       const meta_1 = extrairValorColuna(row, colunas, 'meta_1')
       const meta_2 = extrairValorColuna(row, colunas, 'meta_2')
       const meta_3 = extrairValorColuna(row, colunas, 'meta_3')
@@ -534,6 +535,7 @@ export function processarAbaComMapaFixo(
       }
 
       const temAlgumDado =
+        meta_mec > 0 ||
         meta_1 > 0 ||
         meta_2 > 0 ||
         meta_3 > 0 ||
@@ -562,6 +564,7 @@ export function processarAbaComMapaFixo(
         meta_1,
         meta_2,
         meta_3,
+        meta_mec: meta_mec > 0 ? meta_mec : undefined,
         realizado_faturamento,
         realizado_tickets,
         realizado_tm,
@@ -629,6 +632,7 @@ export function processarAbaComMapaFixo(
         erros.push(`Mês ${mes} inválido`)
       }
 
+      const meta_mec = extrairValorColuna(row, bloco.colunas, 'meta_mec')
       const meta_1 = extrairValorColuna(row, bloco.colunas, 'meta_1')
       const meta_2 = extrairValorColuna(row, bloco.colunas, 'meta_2')
       const meta_3 = extrairValorColuna(row, bloco.colunas, 'meta_3')
@@ -672,6 +676,7 @@ export function processarAbaComMapaFixo(
       }
 
       const temAlgumDado =
+        meta_mec > 0 ||
         meta_1 > 0 ||
         meta_2 > 0 ||
         meta_3 > 0 ||
@@ -704,6 +709,7 @@ export function processarAbaComMapaFixo(
         meta_1,
         meta_2,
         meta_3,
+        meta_mec: meta_mec > 0 ? meta_mec : undefined,
         realizado_faturamento,
         realizado_tickets,
         realizado_tm,

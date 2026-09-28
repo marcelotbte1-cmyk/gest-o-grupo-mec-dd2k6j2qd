@@ -60,11 +60,14 @@ export function gerarWorkbookPlanilhaMetasFixture(): ArrayBuffer {
       matrizAba.push([
         'Mês',
         'Ano',
+        'PE',
         'M1',
         'M2',
         'M3',
         'Fat Liq',
+        '%ano',
         'Qtde Ticket',
+        '% Ticket',
         'TM',
         'Desconto R$',
         '% Desconto',
@@ -73,13 +76,16 @@ export function gerarWorkbookPlanilhaMetasFixture(): ArrayBuffer {
       matrizAba.push([
         'Mês',
         'Ano',
+        'PE',
         'M1',
         'M2',
         'M3',
         'Fat Liq',
+        '%ano',
         'Qtde Ticket',
+        '% Qtde Ticket',
         'TM',
-        'Volume',
+        'PIN',
         'PM',
         'P/A',
       ])
@@ -122,6 +128,7 @@ export function gerarWorkbookPlanilhaMetasFixture(): ArrayBuffer {
 
           matrizAba.push([nomeMes, yy, m1, m2, fatLiq, '105%', tickets, '100%', tm, '100%'])
         } else if (cfg.modelo === 'under_down') {
+          let pe = 60000 + mult
           let m1 = 80000 + mult
           let m2 = 85000 + mult
           let m3 = 90000 + mult
@@ -132,6 +139,7 @@ export function gerarWorkbookPlanilhaMetasFixture(): ArrayBuffer {
           let descPerc = ano === 2026 ? 0 : 6.25
 
           if (ano === 2022 && m === 0) {
+            pe = 55000
             m1 = 65000
             m2 = 70000
             m3 = 75000
@@ -141,6 +149,7 @@ export function gerarWorkbookPlanilhaMetasFixture(): ArrayBuffer {
             descVal = 16805
             descPerc = 24.36
           } else if (ano === 2026 && m === 0) {
+            pe = 170000
             m1 = 185000
             m2 = 194250
             m3 = 205000
@@ -151,9 +160,24 @@ export function gerarWorkbookPlanilhaMetasFixture(): ArrayBuffer {
             descPerc = 0
           }
 
-          matrizAba.push([nomeMes, yy, m1, m2, m3, fatLiq, tickets, tm, descVal, descPerc])
+          matrizAba.push([
+            nomeMes,
+            yy,
+            pe,
+            m1,
+            m2,
+            m3,
+            fatLiq,
+            '102%',
+            tickets,
+            '100%',
+            tm,
+            descVal,
+            descPerc,
+          ])
         } else {
           // havaianas
+          let pe = 70000 + mult
           let m1 = 90000 + mult
           let m2 = 95000 + mult
           let m3 = 100000 + mult
@@ -165,6 +189,7 @@ export function gerarWorkbookPlanilhaMetasFixture(): ArrayBuffer {
           let pa = ano === 2026 ? 0 : 1.3
 
           if (ano === 2025 && m === 0) {
+            pe = 135000
             m1 = 148000
             m2 = 153000
             m3 = 156000
@@ -175,6 +200,7 @@ export function gerarWorkbookPlanilhaMetasFixture(): ArrayBuffer {
             pm = 72.22
             pa = 1.11
           } else if (ano === 2026 && m === 0) {
+            pe = 110000
             m1 = 120000
             m2 = 126000
             m3 = 132000
@@ -186,7 +212,22 @@ export function gerarWorkbookPlanilhaMetasFixture(): ArrayBuffer {
             pa = 0
           }
 
-          matrizAba.push([nomeMes, yy, m1, m2, m3, fatLiq, tickets, tm, vol, pm, pa])
+          matrizAba.push([
+            nomeMes,
+            yy,
+            pe,
+            m1,
+            m2,
+            m3,
+            fatLiq,
+            '104%',
+            tickets,
+            '100%',
+            tm,
+            vol,
+            pm,
+            pa,
+          ])
         }
       }
     }

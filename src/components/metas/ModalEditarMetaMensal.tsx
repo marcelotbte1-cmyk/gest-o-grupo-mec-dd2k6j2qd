@@ -196,7 +196,35 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
     }
   }
 
-  const modeloCodigo = modelo?.codigo || 'cacau_pingo'
+  // Determina o perfil exato da loja conforme diretriz do Grupo MeC:
+  // - Cacau Show (L1, L2, L5, L7, L8): META MEC e META CACAU
+  // - Pingo Doce (L6, L11): META 1 e META 2
+  // - Under Down (L3): PE, META 1, META 2, META 3, Desconto R$, Desconto %
+  // - Havaianas (L4, L9, L10): PE, META 1, META 2, META 3, Volume/PIN, PM, P/A
+  const codLojaLimpo = (loja.codigo || '').toUpperCase()
+  const nomeLojaLimpo = (loja.nome || '').toUpperCase()
+  const segmentoLojaLimpo = (loja.segmento || '').toUpperCase()
+
+  const ehPingoDoce =
+    ['LOJA 06', 'LOJA 6', 'L06', 'L6', 'LOJA 11', 'L11'].some((c) => codLojaLimpo.includes(c)) ||
+    nomeLojaLimpo.includes('PINGO DOCE') ||
+    segmentoLojaLimpo.includes('PINGO DOCE')
+
+  const ehUnderDown =
+    ['LOJA 03', 'LOJA 3', 'L03', 'L3'].some((c) => codLojaLimpo.includes(c)) ||
+    nomeLojaLimpo.includes('UNDER DOWN') ||
+    segmentoLojaLimpo.includes('UNDER DOWN') ||
+    modelo?.codigo === 'under_down'
+
+  const ehHavaianas =
+    ['LOJA 04', 'LOJA 4', 'L04', 'L4', 'LOJA 09', 'LOJA 9', 'L09', 'L9', 'LOJA 10', 'L10'].some(
+      (c) => codLojaLimpo.includes(c),
+    ) ||
+    nomeLojaLimpo.includes('HAVAIANAS') ||
+    segmentoLojaLimpo.includes('HAVAIANAS') ||
+    modelo?.codigo === 'havaianas'
+
+  const ehCacauShow = !ehPingoDoce && !ehUnderDown && !ehHavaianas
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -206,80 +234,150 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
             Lançamento Mensal — {MESES_NOMES[mes - 1]} de {ano}
           </DialogTitle>
           <DialogDescription className="text-xs text-slate-500">
-            {loja.codigo} • {loja.nome} — Modelo:{' '}
-            <span className="font-semibold text-slate-800">{modelo?.nome || 'Padrão'}</span>
+            {loja.codigo} — {loja.nome} • Perfil:{' '}
+            <span className="font-semibold text-slate-800">
+              {ehCacauShow
+                ? 'Cacau Show (Meta MEC e Meta Cacau)'
+                : ehPingoDoce
+                  ? 'Pingo Doce (Meta 1 e Meta 2)'
+                  : ehUnderDown
+                    ? 'Under Down (PE, Meta 1, 2, 3 e Descontos)'
+                    : 'Havaianas (PE, Meta 1, 2, 3, Volume, PM e P/A)'}
+            </span>
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 py-2">
-          {/* SEÇÃO PLANEJAMENTO (METAS) */}
+          {/* SEÇÃO PLANEJAMENTO (METAS ESPECÍFICAS DO PERFIL DA LOJA) */}
           <div className="space-y-2">
             <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center justify-between">
               <span>Planejamento de Metas (Mês)</span>
             </h3>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              <div className="space-y-1">
-                <Label className="text-xs text-slate-600">Meta 1 (R$)</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  value={meta1 || ''}
-                  onChange={(e) => setMeta1(parseFloat(e.target.value) || 0)}
-                  className="text-xs h-8 font-semibold"
-                  placeholder="0,00"
-                />
-              </div>
+              {/* CACAU SHOW: META MEC e META CACAU */}
+              {ehCacauShow && (
+                <>
+                  <div className="space-y-1">
+                    <Label className="text-xs text-slate-600 font-semibold">Meta MEC (R$)</Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      value={metaMec || ''}
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value) || 0
+                        setMetaMec(val)
+                        // Para compatibilidade, preenche meta1 se meta1 não estiver definida
+                        if (!meta1 || meta1 === 0) setMeta1(val)
+                      }}
+                      className="text-xs h-8 font-semibold text-amber-900"
+                      placeholder="0,00"
+                    />
+                  </div>
 
-              <div className="space-y-1">
-                <Label className="text-xs text-slate-600">Meta 2 (R$)</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  value={meta2 || ''}
-                  onChange={(e) => setMeta2(parseFloat(e.target.value) || 0)}
-                  className="text-xs h-8 font-semibold"
-                  placeholder="0,00"
-                />
-              </div>
-
-              {['under_down', 'havaianas'].includes(modeloCodigo) && (
-                <div className="space-y-1">
-                  <Label className="text-xs text-slate-600">Meta 3 (R$)</Label>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    value={meta3 || ''}
-                    onChange={(e) => setMeta3(parseFloat(e.target.value) || 0)}
-                    className="text-xs h-8 font-semibold"
-                    placeholder="0,00"
-                  />
-                </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs text-slate-600 font-semibold">
+                      Meta Cacau / Franquia (R$)
+                    </Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      value={metaCacau || ''}
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value) || 0
+                        setMetaCacau(val)
+                        if (!meta2 || meta2 === 0) setMeta2(val)
+                      }}
+                      className="text-xs h-8 font-semibold text-amber-900"
+                      placeholder="0,00"
+                    />
+                  </div>
+                </>
               )}
 
-              <div className="space-y-1">
-                <Label className="text-xs text-slate-600">Meta MEC (R$)</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  value={metaMec || ''}
-                  onChange={(e) => setMetaMec(parseFloat(e.target.value) || 0)}
-                  className="text-xs h-8"
-                  placeholder="Opcional"
-                />
-              </div>
+              {/* PINGO DOCE: META 1 e META 2 */}
+              {ehPingoDoce && (
+                <>
+                  <div className="space-y-1">
+                    <Label className="text-xs text-slate-600 font-semibold">Meta 1 (R$)</Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      value={meta1 || ''}
+                      onChange={(e) => setMeta1(parseFloat(e.target.value) || 0)}
+                      className="text-xs h-8 font-semibold"
+                      placeholder="0,00"
+                    />
+                  </div>
 
-              <div className="space-y-1">
-                <Label className="text-xs text-slate-600">Meta Franquia / Cacau</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  value={metaCacau || ''}
-                  onChange={(e) => setMetaCacau(parseFloat(e.target.value) || 0)}
-                  className="text-xs h-8"
-                  placeholder="Opcional"
-                />
-              </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs text-slate-600 font-semibold">Meta 2 (R$)</Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      value={meta2 || ''}
+                      onChange={(e) => setMeta2(parseFloat(e.target.value) || 0)}
+                      className="text-xs h-8 font-semibold"
+                      placeholder="0,00"
+                    />
+                  </div>
+                </>
+              )}
+
+              {/* UNDER DOWN E HAVAIANAS: PE, META 1, META 2, META 3 */}
+              {(ehUnderDown || ehHavaianas) && (
+                <>
+                  <div className="space-y-1">
+                    <Label className="text-xs text-slate-600 font-semibold">
+                      PE — Ponto de Equilíbrio (R$)
+                    </Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      value={metaMec || ''}
+                      onChange={(e) => setMetaMec(parseFloat(e.target.value) || 0)}
+                      className="text-xs h-8 font-semibold text-blue-900"
+                      placeholder="0,00"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label className="text-xs text-slate-600 font-semibold">Meta 1 (R$)</Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      value={meta1 || ''}
+                      onChange={(e) => setMeta1(parseFloat(e.target.value) || 0)}
+                      className="text-xs h-8 font-semibold"
+                      placeholder="0,00"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label className="text-xs text-slate-600 font-semibold">Meta 2 (R$)</Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      value={meta2 || ''}
+                      onChange={(e) => setMeta2(parseFloat(e.target.value) || 0)}
+                      className="text-xs h-8 font-semibold"
+                      placeholder="0,00"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label className="text-xs text-slate-600 font-semibold">Meta 3 (R$)</Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      value={meta3 || ''}
+                      onChange={(e) => setMeta3(parseFloat(e.target.value) || 0)}
+                      className="text-xs h-8 font-semibold"
+                      placeholder="0,00"
+                    />
+                  </div>
+                </>
+              )}
 
               <div className="space-y-1">
                 <Label className="text-xs text-slate-600">Meta Ticket Médio (R$)</Label>
@@ -355,11 +453,11 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
                 />
               </div>
 
-              {/* Campos específicos Under Down */}
-              {modeloCodigo === 'under_down' && (
+              {/* Campos específicos Under Down (Desconto R$ e Desconto %) */}
+              {ehUnderDown && (
                 <>
                   <div className="space-y-1">
-                    <Label className="text-xs text-slate-600">Desconto Concedido (R$)</Label>
+                    <Label className="text-xs text-slate-600 font-medium">Desconto R$</Label>
                     <Input
                       type="number"
                       step="0.01"
@@ -370,10 +468,10 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label className="text-xs text-slate-600">% Desconto Médio</Label>
+                    <Label className="text-xs text-slate-600 font-medium">% Desconto</Label>
                     <Input
                       type="number"
-                      step="0.1"
+                      step="0.01"
                       value={realizadoDescPerc || ''}
                       onChange={(e) => setRealizadoDescPerc(parseFloat(e.target.value) || 0)}
                       className="text-xs h-8"
@@ -383,11 +481,13 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
                 </>
               )}
 
-              {/* Campos específicos Havaianas */}
-              {modeloCodigo === 'havaianas' && (
+              {/* Campos específicos Havaianas (Volume/PIN, PM e P/A) */}
+              {ehHavaianas && (
                 <>
                   <div className="space-y-1">
-                    <Label className="text-xs text-slate-600">Volume Total (Pares/Peças)</Label>
+                    <Label className="text-xs text-slate-600 font-medium">
+                      Volume / PIN (Pares/Peças)
+                    </Label>
                     <Input
                       type="number"
                       value={realizadoVolume || ''}
@@ -397,7 +497,9 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label className="text-xs text-slate-600">Preço Médio (PM) (R$)</Label>
+                    <Label className="text-xs text-slate-600 font-medium">
+                      Preço Médio (PM) (R$)
+                    </Label>
                     <Input
                       type="number"
                       step="0.01"
@@ -408,7 +510,9 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label className="text-xs text-slate-600">P/A (Peças por Atendimento)</Label>
+                    <Label className="text-xs text-slate-600 font-medium">
+                      P/A (Peças por Atendimento)
+                    </Label>
                     <Input
                       type="number"
                       step="0.01"
