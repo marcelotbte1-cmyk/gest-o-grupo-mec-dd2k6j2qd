@@ -16,8 +16,8 @@ async function inspecionar() {
     const ws = wb.Sheets[name]
     const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' })
     console.log(`\n=================== ABA: ${name} (${rows.length} linhas) ===================`)
-    // Mostra as primeiras 60 linhas e linhas onde aparece ano ou texto relevante
-    for (let i = 0; i < Math.min(rows.length, 80); i++) {
+    // Mostra as primeiras 120 linhas e linhas onde aparece ano ou texto relevante
+    for (let i = 0; i < Math.min(rows.length, 120); i++) {
       const r = rows[i]
       const rStr = JSON.stringify(r)
       // Se linha tem dados

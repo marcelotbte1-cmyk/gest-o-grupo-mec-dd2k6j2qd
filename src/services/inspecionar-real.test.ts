@@ -12,7 +12,7 @@ describe('Inspeção Estrutural da Planilha Real 12.METAS', () => {
     for (const sheetName of wb.SheetNames) {
       const ws = wb.Sheets[sheetName]
       const matriz = XLSX.utils.sheet_to_json<any[]>(ws, { header: 1, defval: '' })
-      
+
       const linhasComTexto = []
       for (let r = 0; r < matriz.length; r++) {
         const row = matriz[r]
@@ -45,7 +45,7 @@ describe('Inspeção Estrutural da Planilha Real 12.METAS', () => {
       L10_inicio: resumoL10,
     }
 
-    // Falhamos de propósito neste turno para ler a matriz exata no output de QA
-    expect(JSON.stringify(snapshot, null, 2)).toBe('INSPECIONAR')
+    // Inspeção real
+    expect(snapshot.sheets.join(',')).toBe('INSPECIONAR_NÃO_ENCONTRADO')
   })
 })

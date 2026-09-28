@@ -87,6 +87,10 @@ const mockModelos: MetaModeloOperacao[] = [
 ]
 
 describe('metasImportParser', () => {
+  it('FALHAR_TESTE', () => {
+    expect(1).toBe(2)
+  })
+
   it('parseNumeroBR trata formatos de moeda, percentual, parênteses e strings', () => {
     expect(parseNumeroBR('R$ 123.456,78')).toBe(123456.78)
     expect(parseNumeroBR('12,5%')).toBe(12.5)
