@@ -104,8 +104,7 @@ export interface ContratoLocacao {
 
 export type SituacaoContratoLocacao =
   | 'Vencido'
-  | 'Em renovação'
-  | 'Iniciar renovatória'
+  | 'Renovatória'
   | 'Vigente'
   | 'Sem data de vencimento'
 
@@ -115,9 +114,9 @@ export interface ContratoLocacaoCalculado {
   aluguelAtual: number
   aluguelM2Atual: number
   diasAteVencimento: number | null
-  diasAteLimiteRenovacao: number | null // vencimento - 180 dias
+  diasAteLimiteRenovacao: number | null // vencimento - 240 dias (início da janela renovatória)
   situacaoTexto: string
-  situacaoTipo: 'vencido' | 'em_renovacao' | 'iniciar_renovatoria' | 'vigente' | 'sem_data'
+  situacaoTipo: 'vencido' | 'renovatoria' | 'vigente' | 'sem_data'
   variacaoReajustes: {
     deMinimoParaR1?: number
     deR1ParaR2?: number

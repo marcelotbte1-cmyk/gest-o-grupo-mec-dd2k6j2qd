@@ -329,7 +329,7 @@ export const ModalEditarContrato: React.FC<ModalEditarContratoProps> = ({
           {/* Seção 2: Prazos e Negociação Renovatória */}
           <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-3">
             <h4 className="font-semibold text-slate-800 text-[11px] uppercase tracking-wider">
-              2. Vigência e Renovatória (Alerta 240 dias / Limite 180 dias)
+              2. Vigência e Renovatória (Janela a partir de 240 dias)
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1">
@@ -372,8 +372,8 @@ export const ModalEditarContrato: React.FC<ModalEditarContratoProps> = ({
               </div>
             </div>
             <p className="text-[11px] text-slate-500">
-              * A negociação deve ser iniciada até 180 dias antes do vencimento. O sistema aciona o
-              alerta a partir de 240 dias.
+              * A janela de renovatória se inicia a 240 dias do vencimento. A data de início da
+              negociação, quando informada, é exibida como texto complementar na situação.
             </p>
           </div>
 

@@ -38,7 +38,7 @@ import type { ContratoLocacao, Loja, SituacaoContratoLocacao } from '@/types'
 import { ModalEditarContrato } from '@/components/contratos/ModalEditarContrato'
 import { formatarDataBR, toInputDate } from '@/lib/formatters'
 
-type FiltroSituacao = 'todos' | 'vencidos' | 'em_renovacao' | 'iniciar_renovatoria' | 'vigente'
+type FiltroSituacao = 'todos' | 'renovatoria' | 'vigente' | 'vencidos'
 
 export const Contratos: React.FC = () => {
   const { isAdmin, perfil } = useAuth()
@@ -190,13 +190,13 @@ export const Contratos: React.FC = () => {
     }
   }
 
-  // Métricas para os cartões de alerta no topo alinhadas à régua definida pelo usuário:
-  // "Vigente", "Iniciar renovatória", "Em renovação", "Vencido"
+  // Métricas para os cartões de alerta no topo alinhadas à nova régua:
+  // "Renovatória" (< 240d até término), "Vigente" (> 240d), "Vencido" (< 0d)
   const metricas = useMemo(() => {
     let totalLocacaoMensal = 0
     let countVencidos = 0
-    let countEmRenovacao = 0
-    let countIniciarRenovatoria = 0
+    let countRenovatoria = 0
+    let countRenovatoriaComNegociacao = 0
     let countVigente = 0
 
     let maisUrgente: {
@@ -213,11 +213,11 @@ export const Contratos: React.FC = () => {
         case 'vencido':
           countVencidos++
           break
-        case 'em_renovacao':
-          countEmRenovacao++
-          break
-        case 'iniciar_renovatoria':
-          countIniciarRenovatoria++
+        case 'renovatoria':
+          countRenovatoria++
+          if (item.contrato.data_negociacao_renovatoria) {
+            countRenovatoriaComNegociacao++
+          }
           break
         case 'vigente':
           countVigente++
@@ -243,8 +243,8 @@ export const Contratos: React.FC = () => {
     return {
       totalLocacaoMensal,
       countVencidos,
-      countEmRenovacao,
-      countIniciarRenovatoria,
+      countRenovatoria,
+      countRenovatoriaComNegociacao,
       countVigente,
       maisUrgente,
     }
@@ -272,15 +272,12 @@ export const Contratos: React.FC = () => {
         }
       }
 
-      // Filtro por Situação da régua
+      // Filtro por Situação da nova régua
       if (filtroSituacao === 'vencidos') {
         return item.situacaoTipo === 'vencido'
       }
-      if (filtroSituacao === 'em_renovacao') {
-        return item.situacaoTipo === 'em_renovacao'
-      }
-      if (filtroSituacao === 'iniciar_renovatoria') {
-        return item.situacaoTipo === 'iniciar_renovatoria'
+      if (filtroSituacao === 'renovatoria') {
+        return item.situacaoTipo === 'renovatoria'
       }
       if (filtroSituacao === 'vigente') {
         return item.situacaoTipo === 'vigente'
@@ -315,22 +312,20 @@ export const Contratos: React.FC = () => {
   /**
    * Renderização do texto linear discreto de situação
    * Regra do usuário: SEM balões/badges coloridos — apenas texto linear simples com peso/cor discreta
-   * Exibe legenda + contador de dias calculado em situacaoTexto:
-   * - "Vencido — há {X} dias do término"
-   * - "Em renovação — restam {X} dias até o término"
-   * - "Iniciar renovatória — término em {X} dias (iniciar até {data limite, 180d antes})"
-   * - "Vigente — término em {X} dias"
+   * Exibe legenda calculada em situacaoTexto:
+   * - "Vigente — término em {X} dias" (> 240 dias)
+   * - "Renovatória — término em {X} dias" (< 240 dias até o término)
+   *   + "— negociação iniciada em {DD/MM/AAAA}" quando data_negociacao_renovatoria preenchida
+   * - "Renovatória — término hoje" (quando X=0)
+   * - "Vencido — há {X} dias do término" (quando data já passou)
    * - "Sem data de vencimento"
-   * - quando X=0, "término hoje"
    */
   const renderSituacaoLinear = (item: ContratoLocacaoCalculado) => {
     switch (item.situacaoTipo) {
       case 'vencido':
         return <span className="font-semibold text-red-600">{item.situacaoTexto}</span>
-      case 'em_renovacao':
+      case 'renovatoria':
         return <span className="font-semibold text-amber-700">{item.situacaoTexto}</span>
-      case 'iniciar_renovatoria':
-        return <span className="font-medium text-amber-900">{item.situacaoTexto}</span>
       case 'vigente':
         return <span className="text-slate-700">{item.situacaoTexto}</span>
       default:
@@ -353,8 +348,7 @@ export const Contratos: React.FC = () => {
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Régua determinística: Vigente (&gt;240d) → Iniciar renovatória (≤240d) → Em renovação
-            (≤180d ou iniciada) → Vencido
+            Régua determinística: Vigente (&gt;240d) → Renovatória (&lt;240d até término) → Vencido
           </p>
         </div>
 
@@ -385,45 +379,44 @@ export const Contratos: React.FC = () => {
 
       {/* CARTÕES DE ALERTA NO TOPO ALINHADOS À NOVA RÉGUA */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        {/* Card 1: Em Renovação (≤ 180 dias ou com data_negociacao preenchida) */}
+        {/* Card 1: Renovatória (menos de 240 dias para o término) */}
         <Card className="border-slate-200 shadow-sm">
           <CardHeader className="pb-1 pt-3.5 px-4 flex flex-row items-center justify-between space-y-0">
             <CardTitle className="text-xs font-semibold text-slate-600 uppercase tracking-wider">
-              Em Renovação
+              Renovatória
             </CardTitle>
             <Clock className="w-4 h-4 text-amber-600" />
           </CardHeader>
           <CardContent className="px-4 pb-3.5 pt-1">
             <div className="text-2xl font-bold text-slate-900">
-              {metricas.countEmRenovacao}{' '}
+              {metricas.countRenovatoria}{' '}
               <span className="text-xs font-normal text-slate-500">
-                contrato{metricas.countEmRenovacao === 1 ? '' : 's'}
+                contrato{metricas.countRenovatoria === 1 ? '' : 's'}
               </span>
             </div>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              A 180 dias ou menos do término ou com negociação iniciada
+              Menos de 240 dias para o término ({metricas.countRenovatoriaComNegociacao} com
+              negociação iniciada)
             </p>
           </CardContent>
         </Card>
 
-        {/* Card 2: Iniciar renovatória (janela 240d sem negociação) */}
+        {/* Card 2: Vigentes (> 240 dias) */}
         <Card className="border-slate-200 shadow-sm">
           <CardHeader className="pb-1 pt-3.5 px-4 flex flex-row items-center justify-between space-y-0">
             <CardTitle className="text-xs font-semibold text-slate-600 uppercase tracking-wider">
-              Iniciar Renovatória
+              Vigentes
             </CardTitle>
-            <AlertTriangle className="w-4 h-4 text-amber-600" />
+            <Calendar className="w-4 h-4 text-slate-500" />
           </CardHeader>
           <CardContent className="px-4 pb-3.5 pt-1">
             <div className="text-2xl font-bold text-slate-900">
-              {metricas.countIniciarRenovatoria}{' '}
+              {metricas.countVigente}{' '}
               <span className="text-xs font-normal text-slate-500">
-                contrato{metricas.countIniciarRenovatoria === 1 ? '' : 's'}
+                contrato{metricas.countVigente === 1 ? '' : 's'}
               </span>
             </div>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              Entre 181 e 240 dias do vencimento (janela preventiva)
-            </p>
+            <p className="text-[11px] text-slate-500 mt-0.5">Mais de 240 dias para o vencimento</p>
           </CardContent>
         </Card>
 
@@ -431,21 +424,16 @@ export const Contratos: React.FC = () => {
         <Card className="border-slate-200 shadow-sm">
           <CardHeader className="pb-1 pt-3.5 px-4 flex flex-row items-center justify-between space-y-0">
             <CardTitle className="text-xs font-semibold text-slate-600 uppercase tracking-wider">
-              Vencidos / Vigentes
+              Vencidos
             </CardTitle>
-            <Calendar className="w-4 h-4 text-slate-500" />
+            <AlertTriangle className="w-4 h-4 text-red-500" />
           </CardHeader>
           <CardContent className="px-4 pb-3.5 pt-1">
-            <div className="text-2xl font-bold text-slate-900">
-              <span className="text-red-600">{metricas.countVencidos}</span>{' '}
+            <div className="text-2xl font-bold text-red-600">
+              {metricas.countVencidos}{' '}
               <span className="text-xs font-normal text-slate-500">
                 vencido{metricas.countVencidos === 1 ? '' : 's'}
               </span>
-              {' • '}
-              <span className="text-lg font-semibold text-slate-700">
-                {metricas.countVigente}
-              </span>{' '}
-              <span className="text-xs font-normal text-slate-500">vigentes</span>
             </div>
             <p className="text-[11px] text-slate-500 mt-0.5">
               {metricas.maisUrgente
@@ -499,28 +487,16 @@ export const Contratos: React.FC = () => {
                   Todos ({calculados.length})
                 </Button>
                 <Button
-                  variant={filtroSituacao === 'em_renovacao' ? 'default' : 'outline'}
+                  variant={filtroSituacao === 'renovatoria' ? 'default' : 'outline'}
                   size="sm"
-                  onClick={() => setFiltroSituacao('em_renovacao')}
+                  onClick={() => setFiltroSituacao('renovatoria')}
                   className={`text-xs h-7 px-2.5 ${
-                    filtroSituacao === 'em_renovacao'
+                    filtroSituacao === 'renovatoria'
                       ? 'bg-amber-600 hover:bg-amber-700 text-white font-medium'
                       : 'text-slate-700'
                   }`}
                 >
-                  Em renovação ({metricas.countEmRenovacao})
-                </Button>
-                <Button
-                  variant={filtroSituacao === 'iniciar_renovatoria' ? 'default' : 'outline'}
-                  size="sm"
-                  onClick={() => setFiltroSituacao('iniciar_renovatoria')}
-                  className={`text-xs h-7 px-2.5 ${
-                    filtroSituacao === 'iniciar_renovatoria'
-                      ? 'bg-amber-600 hover:bg-amber-700 text-white font-medium'
-                      : 'text-slate-700'
-                  }`}
-                >
-                  Iniciar renovatória ({metricas.countIniciarRenovatoria})
+                  Renovatória ({metricas.countRenovatoria})
                 </Button>
                 <Button
                   variant={filtroSituacao === 'vigente' ? 'default' : 'outline'}

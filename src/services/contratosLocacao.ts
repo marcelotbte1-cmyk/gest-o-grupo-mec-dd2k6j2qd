@@ -1,17 +1,17 @@
 /**
  * Serviço de Negócio e Cálculos Determinísticos para Contratos de Locação
  *
- * Regras do usuário:
- * 1. Janela de alerta para renegociação renovatória: 240 dias antes do vencimento do contrato.
- * 2. Início obrigatório da renovatória: até 180 dias antes do contrato.
- * 3. Situação — estados alinhados à régua definida pelo usuário (sempre DERIVADOS das datas):
- *    - "Vencido": passou do término do contrato sem renovação (diasAteVencimento < 0).
- *    - "Em renovação": a 180 dias ou menos do término — e/ou com data_negociacao_renovatoria preenchida — até o término.
- *    - "Iniciar renovatória": dentro da janela de 240 dias antes do vencimento (181 a 240 dias), sem negociação iniciada.
- *    - "Vigente": fora da janela de renovação (> 240 dias antes do vencimento).
- *    - Usuário NÃO QUER balões/badges coloridos chamativos nas listagens: usar texto linear simples com peso/cor discreta.
- * 4. Aluguel atual: último reajuste preenchido (reajuste_5 down to reajuste_1), senão aluguel_minimo.
- * 5. Variações consecutivas entre reajustes: % de aumento entre cada degrau.
+ * Regras do usuário (Nova régua de Situação):
+ * 1. "Vigente" quando faltam MAIS de 240 dias para o vencimento; legenda "Vigente — término em {X} dias".
+ * 2. "Renovatória" quando faltam MENOS de 240 dias para o vencimento (até o término); legenda "Renovatória — término em {X} dias".
+ *    Quando data_negociacao_renovatoria estiver preenchida, acrescentar na mesma linha "— negociação iniciada em {DD/MM/AAAA}" (texto complementar, não cria estado novo).
+ * 3. "Vencido" quando a data de vencimento já passou (diasAteVencimento < 0); legenda "Vencido — há {X} dias do término".
+ * 4. Manter "Sem data de vencimento" e "término hoje" quando X=0:
+ *    - Se X=0: "Renovatória — término hoje" (com "— negociação iniciada em {DD/MM/AAAA}" se data preenchida).
+ * 5. Sem os estados "Iniciar renovatória" e "Em renovação" da régua anterior — a janela única de renovatória começa a 240 dias.
+ * 6. Texto linear, sem badges coloridos nas listagens.
+ * 7. Aluguel atual: último reajuste preenchido (reajuste_5 down to reajuste_1), senão aluguel_minimo.
+ * 8. Variações consecutivas entre reajustes: % de aumento entre cada degrau.
  */
 
 import pb from '@/lib/pocketbase/client'
@@ -139,42 +139,35 @@ export function calcularDerivadosContrato(
 
   if (dataVenc) {
     diasAteVencimento = calcularDiferencaDias(dataVenc, ref)
-    // Regra: Renovação deve iniciar até 180 dias antes do vencimento
-    // Data limite para iniciar renovação = dataVenc - 180 dias
-    const dataLimiteRenovacao = new Date(dataVenc.getTime() - 180 * 24 * 60 * 60 * 1000)
-    diasAteLimiteRenovacao = calcularDiferencaDias(dataLimiteRenovacao, ref)
-    const dataLimiteFormatada = formatarDataBR(dataLimiteRenovacao)
+    // Janela única de renovatória: começa a 240 dias antes do vencimento
+    const dataInicioRenovatoria = new Date(dataVenc.getTime() - 240 * 24 * 60 * 60 * 1000)
+    diasAteLimiteRenovacao = calcularDiferencaDias(dataInicioRenovatoria, ref)
+
+    const complementoNegociacao = dataNeg
+      ? ` — negociação iniciada em ${formatarDataBR(contrato.data_negociacao_renovatoria || '')}`
+      : ''
 
     if (diasAteVencimento < 0) {
-      // Passou do término do contrato sem renovação
+      // Passou do término do contrato
       const diasPassados = Math.abs(diasAteVencimento)
       situacaoTexto = `Vencido — há ${diasPassados} dias do término`
       situacaoTipo = 'vencido'
     } else if (diasAteVencimento === 0) {
-      // Vencimento hoje
-      if (Boolean(dataNeg) || diasAteVencimento <= 180) {
-        situacaoTexto = 'Em renovação — término hoje'
-        situacaoTipo = 'em_renovacao'
-      } else {
-        situacaoTexto = 'Vigente — término hoje'
-        situacaoTipo = 'vigente'
-      }
-    } else if (diasAteVencimento <= 180 || Boolean(dataNeg)) {
-      // A 180 dias ou menos do término — e/ou com data_negociacao_renovatoria preenchida — até o término
-      situacaoTexto = `Em renovação — restam ${diasAteVencimento} dias até o término`
-      situacaoTipo = 'em_renovacao'
+      // Vencimento hoje (X=0): manter 'término hoje'
+      situacaoTexto = `Renovatória — término hoje${complementoNegociacao}`
+      situacaoTipo = 'renovatoria'
     } else if (diasAteVencimento <= 240) {
-      // Dentro da janela de 240 dias antes do vencimento, sem negociação iniciada
-      situacaoTexto = `Iniciar renovatória — término em ${diasAteVencimento} dias (iniciar até ${dataLimiteFormatada})`
-      situacaoTipo = 'iniciar_renovatoria'
+      // Menos de 240 dias para o vencimento (até o término): Renovatória
+      situacaoTexto = `Renovatória — término em ${diasAteVencimento} dias${complementoNegociacao}`
+      situacaoTipo = 'renovatoria'
     } else {
-      // Fora da janela de renovação (> 240 dias)
+      // Mais de 240 dias para o vencimento: Vigente
       situacaoTexto = `Vigente — término em ${diasAteVencimento} dias`
       situacaoTipo = 'vigente'
     }
   } else if (dataNeg) {
-    situacaoTexto = 'Em renovação'
-    situacaoTipo = 'em_renovacao'
+    situacaoTexto = `Renovatória — negociação iniciada em ${formatarDataBR(contrato.data_negociacao_renovatoria || '')}`
+    situacaoTipo = 'renovatoria'
   }
 
   const aluguelAtual = obterAluguelAtual(contrato)

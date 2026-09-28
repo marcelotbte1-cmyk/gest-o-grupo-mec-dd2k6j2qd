@@ -142,91 +142,116 @@ describe('Cálculos Determinísticos de Contratos de Locação', () => {
     expect(calcularVariacaoPercentual(100, 105)).toBe(5)
   })
 
-  it('aplica regra de situação linear conforme dias até o vencimento', () => {
+  it('aplica a nova régua de situação linear definida pelo usuário', () => {
     const hoje = new Date(2026, 5, 1) // 2026-06-01
 
-    // 1. Contrato vencido (passou do término sem renovação, 31 dias atrás)
-    const vencido: ContratoLocacao = {
-      id: '1',
-      loja_id: 'l1',
-      data_vencimento: '2026-05-01',
-    }
-    const c1 = calcularDerivadosContrato(vencido, undefined, hoje)
-    expect(c1.situacaoTexto).toBe('Vencido — há 31 dias do término')
-    expect(c1.situacaoTipo).toBe('vencido')
-
-    // 2. Contrato com negociação iniciada (data_negociacao_renovatoria preenchida) -> "Em renovação" com contador
-    const negociacaoIniciada: ContratoLocacao = {
-      id: '2',
-      loja_id: 'l2',
-      data_vencimento: '2027-01-01',
-      data_negociacao_renovatoria: '2026-05-15',
-    }
-    const c2 = calcularDerivadosContrato(negociacaoIniciada, undefined, hoje)
-    expect(c2.situacaoTexto).toBe('Em renovação — restam 214 dias até o término')
-    expect(c2.situacaoTipo).toBe('em_renovacao')
-
-    // 3. Contrato a 150 dias do vencimento (<= 180 dias do término, sem data_negociacao) -> "Em renovação"
-    const em150Dias = new Date(hoje.getTime() + 150 * 24 * 60 * 60 * 1000)
-    const ano150 = em150Dias.getFullYear()
-    const mes150 = String(em150Dias.getMonth() + 1).padStart(2, '0')
-    const dia150 = String(em150Dias.getDate()).padStart(2, '0')
-    const renovacaoUrgente: ContratoLocacao = {
-      id: '3a',
-      loja_id: 'l3a',
-      data_vencimento: `${ano150}-${mes150}-${dia150}`,
-    }
-    const c3a = calcularDerivadosContrato(renovacaoUrgente, undefined, hoje)
-    expect(c3a.situacaoTexto).toBe('Em renovação — restam 150 dias até o término')
-    expect(c3a.situacaoTipo).toBe('em_renovacao')
-
-    // 4. Contrato a 200 dias do vencimento (dentro da janela de 240 dias, sem negociacao iniciada) -> "Iniciar renovatória"
-    const em200Dias = new Date(hoje.getTime() + 200 * 24 * 60 * 60 * 1000)
-    const ano = em200Dias.getFullYear()
-    const mes = String(em200Dias.getMonth() + 1).padStart(2, '0')
-    const dia = String(em200Dias.getDate()).padStart(2, '0')
-    const emAlerta: ContratoLocacao = {
-      id: '3',
-      loja_id: 'l3',
-      data_vencimento: `${ano}-${mes}-${dia}`,
-    }
-    const c3 = calcularDerivadosContrato(emAlerta, undefined, hoje)
-    expect(c3.situacaoTipo).toBe('iniciar_renovatoria')
-    expect(c3.situacaoTexto).toMatch(
-      /^Iniciar renovatória — término em 200 dias \(iniciar até \d{2}\/\d{2}\/\d{4}\)$/,
-    )
-
-    // 5. Contrato a 300 dias do vencimento (> 240 dias) -> "Vigente" com contador
+    // Cenário 1: 300d → Vigente; legenda "Vigente — término em 300 dias"
     const em300Dias = new Date(hoje.getTime() + 300 * 24 * 60 * 60 * 1000)
     const ano300 = em300Dias.getFullYear()
     const mes300 = String(em300Dias.getMonth() + 1).padStart(2, '0')
     const dia300 = String(em300Dias.getDate()).padStart(2, '0')
     const vigente300: ContratoLocacao = {
-      id: '4a',
-      loja_id: 'l4a',
+      id: '1',
+      loja_id: 'l1',
       data_vencimento: `${ano300}-${mes300}-${dia300}`,
     }
-    const c4a = calcularDerivadosContrato(vigente300, undefined, hoje)
-    expect(c4a.situacaoTexto).toBe('Vigente — término em 300 dias')
-    expect(c4a.situacaoTipo).toBe('vigente')
+    const c1 = calcularDerivadosContrato(vigente300, undefined, hoje)
+    expect(c1.situacaoTipo).toBe('vigente')
+    expect(c1.situacaoTexto).toBe('Vigente — término em 300 dias')
 
-    // 6. Contrato com término hoje (diasAteVencimento === 0)
+    // Cenário 2: 200d → Renovatória; legenda "Renovatória — término em 200 dias"
+    const em200Dias = new Date(hoje.getTime() + 200 * 24 * 60 * 60 * 1000)
+    const ano200 = em200Dias.getFullYear()
+    const mes200 = String(em200Dias.getMonth() + 1).padStart(2, '0')
+    const dia200 = String(em200Dias.getDate()).padStart(2, '0')
+    const renovatoria200: ContratoLocacao = {
+      id: '2',
+      loja_id: 'l2',
+      data_vencimento: `${ano200}-${mes200}-${dia200}`,
+    }
+    const c2 = calcularDerivadosContrato(renovatoria200, undefined, hoje)
+    expect(c2.situacaoTipo).toBe('renovatoria')
+    expect(c2.situacaoTexto).toBe('Renovatória — término em 200 dias')
+
+    // Cenário 3: 200d com data de negociação → Renovatória com "negociação iniciada em {DD/MM/AAAA}"
+    const renovatoria200ComNeg: ContratoLocacao = {
+      id: '3',
+      loja_id: 'l3',
+      data_vencimento: `${ano200}-${mes200}-${dia200}`,
+      data_negociacao_renovatoria: '2026-05-15',
+    }
+    const c3 = calcularDerivadosContrato(renovatoria200ComNeg, undefined, hoje)
+    expect(c3.situacaoTipo).toBe('renovatoria')
+    expect(c3.situacaoTexto).toBe(
+      'Renovatória — término em 200 dias — negociação iniciada em 15/05/2026',
+    )
+
+    // Cenário 4: Passada → Vencido; legenda "Vencido — há {X} dias do término"
+    const vencido31Dias: ContratoLocacao = {
+      id: '4',
+      loja_id: 'l4',
+      data_vencimento: '2026-05-01',
+    }
+    const c4 = calcularDerivadosContrato(vencido31Dias, undefined, hoje)
+    expect(c4.situacaoTipo).toBe('vencido')
+    expect(c4.situacaoTexto).toBe('Vencido — há 31 dias do término')
+
+    // Cenário 5: 0d → término hoje; legenda "Renovatória — término hoje"
     const terminoHoje: ContratoLocacao = {
       id: '5',
       loja_id: 'l5',
       data_vencimento: '2026-06-01',
     }
     const c5 = calcularDerivadosContrato(terminoHoje, undefined, hoje)
-    expect(c5.situacaoTexto).toBe('Em renovação — término hoje')
-    expect(c5.situacaoTipo).toBe('em_renovacao')
+    expect(c5.situacaoTipo).toBe('renovatoria')
+    expect(c5.situacaoTexto).toBe('Renovatória — término hoje')
 
-    // 7. Contrato sem data de vencimento
+    // Cenário 5b: 0d com data de negociação
+    const terminoHojeComNeg: ContratoLocacao = {
+      id: '5b',
+      loja_id: 'l5b',
+      data_vencimento: '2026-06-01',
+      data_negociacao_renovatoria: '2026-05-20',
+    }
+    const c5b = calcularDerivadosContrato(terminoHojeComNeg, undefined, hoje)
+    expect(c5b.situacaoTipo).toBe('renovatoria')
+    expect(c5b.situacaoTexto).toBe('Renovatória — término hoje — negociação iniciada em 20/05/2026')
+
+    // Cenário 6: Sem data de vencimento
     const semData: ContratoLocacao = {
       id: '6',
       loja_id: 'l6',
     }
     const c6 = calcularDerivadosContrato(semData, undefined, hoje)
-    expect(c6.situacaoTexto).toBe('Sem data de vencimento')
     expect(c6.situacaoTipo).toBe('sem_data')
+    expect(c6.situacaoTexto).toBe('Sem data de vencimento')
+
+    // Cenário 7: Limite exato de 240 dias
+    const em240Dias = new Date(hoje.getTime() + 240 * 24 * 60 * 60 * 1000)
+    const ano240 = em240Dias.getFullYear()
+    const mes240 = String(em240Dias.getMonth() + 1).padStart(2, '0')
+    const dia240 = String(em240Dias.getDate()).padStart(2, '0')
+    const limite240: ContratoLocacao = {
+      id: '7',
+      loja_id: 'l7',
+      data_vencimento: `${ano240}-${mes240}-${dia240}`,
+    }
+    const c7 = calcularDerivadosContrato(limite240, undefined, hoje)
+    expect(c7.situacaoTipo).toBe('renovatoria')
+    expect(c7.situacaoTexto).toBe('Renovatória — término em 240 dias')
+
+    // Cenário 8: 241 dias (> 240 dias) → Vigente
+    const em241Dias = new Date(hoje.getTime() + 241 * 24 * 60 * 60 * 1000)
+    const ano241 = em241Dias.getFullYear()
+    const mes241 = String(em241Dias.getMonth() + 1).padStart(2, '0')
+    const dia241 = String(em241Dias.getDate()).padStart(2, '0')
+    const vigente241: ContratoLocacao = {
+      id: '8',
+      loja_id: 'l8',
+      data_vencimento: `${ano241}-${mes241}-${dia241}`,
+    }
+    const c8 = calcularDerivadosContrato(vigente241, undefined, hoje)
+    expect(c8.situacaoTipo).toBe('vigente')
+    expect(c8.situacaoTexto).toBe('Vigente — término em 241 dias')
   })
 })
