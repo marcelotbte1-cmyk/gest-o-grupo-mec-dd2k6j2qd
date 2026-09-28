@@ -145,17 +145,17 @@ describe('Cálculos Determinísticos de Contratos de Locação', () => {
   it('aplica regra de situação linear conforme dias até o vencimento', () => {
     const hoje = new Date(2026, 5, 1) // 2026-06-01
 
-    // 1. Contrato vencido (passou do término sem renovação)
+    // 1. Contrato vencido (passou do término sem renovação, 31 dias atrás)
     const vencido: ContratoLocacao = {
       id: '1',
       loja_id: 'l1',
       data_vencimento: '2026-05-01',
     }
     const c1 = calcularDerivadosContrato(vencido, undefined, hoje)
-    expect(c1.situacaoTexto).toBe('Vencido')
+    expect(c1.situacaoTexto).toBe('Vencido — há 31 dias do término')
     expect(c1.situacaoTipo).toBe('vencido')
 
-    // 2. Contrato com negociação iniciada (data_negociacao_renovatoria preenchida) -> "Em renovação"
+    // 2. Contrato com negociação iniciada (data_negociacao_renovatoria preenchida) -> "Em renovação" com contador
     const negociacaoIniciada: ContratoLocacao = {
       id: '2',
       loja_id: 'l2',
@@ -163,7 +163,7 @@ describe('Cálculos Determinísticos de Contratos de Locação', () => {
       data_negociacao_renovatoria: '2026-05-15',
     }
     const c2 = calcularDerivadosContrato(negociacaoIniciada, undefined, hoje)
-    expect(c2.situacaoTexto).toBe('Em renovação')
+    expect(c2.situacaoTexto).toBe('Em renovação — restam 214 dias até o término')
     expect(c2.situacaoTipo).toBe('em_renovacao')
 
     // 3. Contrato a 150 dias do vencimento (<= 180 dias do término, sem data_negociacao) -> "Em renovação"
@@ -177,7 +177,7 @@ describe('Cálculos Determinísticos de Contratos de Locação', () => {
       data_vencimento: `${ano150}-${mes150}-${dia150}`,
     }
     const c3a = calcularDerivadosContrato(renovacaoUrgente, undefined, hoje)
-    expect(c3a.situacaoTexto).toBe('Em renovação')
+    expect(c3a.situacaoTexto).toBe('Em renovação — restam 150 dias até o término')
     expect(c3a.situacaoTipo).toBe('em_renovacao')
 
     // 4. Contrato a 200 dias do vencimento (dentro da janela de 240 dias, sem negociacao iniciada) -> "Iniciar renovatória"
@@ -192,16 +192,41 @@ describe('Cálculos Determinísticos de Contratos de Locação', () => {
     }
     const c3 = calcularDerivadosContrato(emAlerta, undefined, hoje)
     expect(c3.situacaoTipo).toBe('iniciar_renovatoria')
-    expect(c3.situacaoTexto).toBe('Iniciar renovatória')
+    expect(c3.situacaoTexto).toMatch(
+      /^Iniciar renovatória — término em 200 dias \(iniciar até \d{2}\/\d{2}\/\d{4}\)$/,
+    )
 
-    // 5. Contrato vigente além de 240 dias
-    const vigente: ContratoLocacao = {
-      id: '4',
-      loja_id: 'l4',
-      data_vencimento: '2029-01-01',
+    // 5. Contrato a 300 dias do vencimento (> 240 dias) -> "Vigente" com contador
+    const em300Dias = new Date(hoje.getTime() + 300 * 24 * 60 * 60 * 1000)
+    const ano300 = em300Dias.getFullYear()
+    const mes300 = String(em300Dias.getMonth() + 1).padStart(2, '0')
+    const dia300 = String(em300Dias.getDate()).padStart(2, '0')
+    const vigente300: ContratoLocacao = {
+      id: '4a',
+      loja_id: 'l4a',
+      data_vencimento: `${ano300}-${mes300}-${dia300}`,
     }
-    const c4 = calcularDerivadosContrato(vigente, undefined, hoje)
-    expect(c4.situacaoTexto).toBe('Vigente')
-    expect(c4.situacaoTipo).toBe('vigente')
+    const c4a = calcularDerivadosContrato(vigente300, undefined, hoje)
+    expect(c4a.situacaoTexto).toBe('Vigente — término em 300 dias')
+    expect(c4a.situacaoTipo).toBe('vigente')
+
+    // 6. Contrato com término hoje (diasAteVencimento === 0)
+    const terminoHoje: ContratoLocacao = {
+      id: '5',
+      loja_id: 'l5',
+      data_vencimento: '2026-06-01',
+    }
+    const c5 = calcularDerivadosContrato(terminoHoje, undefined, hoje)
+    expect(c5.situacaoTexto).toBe('Em renovação — término hoje')
+    expect(c5.situacaoTipo).toBe('em_renovacao')
+
+    // 7. Contrato sem data de vencimento
+    const semData: ContratoLocacao = {
+      id: '6',
+      loja_id: 'l6',
+    }
+    const c6 = calcularDerivadosContrato(semData, undefined, hoje)
+    expect(c6.situacaoTexto).toBe('Sem data de vencimento')
+    expect(c6.situacaoTipo).toBe('sem_data')
   })
 })

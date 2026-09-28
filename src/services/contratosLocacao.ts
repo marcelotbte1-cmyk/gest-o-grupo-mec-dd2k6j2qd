@@ -16,6 +16,7 @@
 
 import pb from '@/lib/pocketbase/client'
 import type { ContratoLocacao, ContratoLocacaoCalculado, Loja } from '@/types'
+import { formatarDataBR } from '@/lib/formatters'
 
 /**
  * Normaliza uma data para início do dia UTC/Local sem deslocamento de fuso
@@ -142,22 +143,33 @@ export function calcularDerivadosContrato(
     // Data limite para iniciar renovação = dataVenc - 180 dias
     const dataLimiteRenovacao = new Date(dataVenc.getTime() - 180 * 24 * 60 * 60 * 1000)
     diasAteLimiteRenovacao = calcularDiferencaDias(dataLimiteRenovacao, ref)
+    const dataLimiteFormatada = formatarDataBR(dataLimiteRenovacao)
 
     if (diasAteVencimento < 0) {
       // Passou do término do contrato sem renovação
-      situacaoTexto = 'Vencido'
+      const diasPassados = Math.abs(diasAteVencimento)
+      situacaoTexto = `Vencido — há ${diasPassados} dias do término`
       situacaoTipo = 'vencido'
+    } else if (diasAteVencimento === 0) {
+      // Vencimento hoje
+      if (Boolean(dataNeg) || diasAteVencimento <= 180) {
+        situacaoTexto = 'Em renovação — término hoje'
+        situacaoTipo = 'em_renovacao'
+      } else {
+        situacaoTexto = 'Vigente — término hoje'
+        situacaoTipo = 'vigente'
+      }
     } else if (diasAteVencimento <= 180 || Boolean(dataNeg)) {
       // A 180 dias ou menos do término — e/ou com data_negociacao_renovatoria preenchida — até o término
-      situacaoTexto = 'Em renovação'
+      situacaoTexto = `Em renovação — restam ${diasAteVencimento} dias até o término`
       situacaoTipo = 'em_renovacao'
     } else if (diasAteVencimento <= 240) {
       // Dentro da janela de 240 dias antes do vencimento, sem negociação iniciada
-      situacaoTexto = 'Iniciar renovatória'
+      situacaoTexto = `Iniciar renovatória — término em ${diasAteVencimento} dias (iniciar até ${dataLimiteFormatada})`
       situacaoTipo = 'iniciar_renovatoria'
     } else {
       // Fora da janela de renovação (> 240 dias)
-      situacaoTexto = 'Vigente'
+      situacaoTexto = `Vigente — término em ${diasAteVencimento} dias`
       situacaoTipo = 'vigente'
     }
   } else if (dataNeg) {
@@ -237,7 +249,7 @@ export async function carregarGradeContratosCompleta(): Promise<{
   contratos: ContratoLocacao[]
   calculados: ContratoLocacaoCalculado[]
 }> {
-  const [lojas, contratos] = await Promise.all([listarLojas(), listarContratosLocacao()])
+  const [todasLojas, contratos] = await Promise.all([listarLojas(), listarContratosLocacao()])
 
   // Mapa de contratos por loja_id
   const mapaPorLoja = new Map<string, ContratoLocacao>()
@@ -245,22 +257,18 @@ export async function carregarGradeContratosCompleta(): Promise<{
     if (c.loja_id) mapaPorLoja.set(c.loja_id, c)
   })
 
-  // Criar visão para todas as lojas operacionais (L1 a L11 + RET se aplicável)
-  const calculados: ContratoLocacaoCalculado[] = lojas.map((loja) => {
-    const contratoExistente = mapaPorLoja.get(loja.id)
-    if (contratoExistente) {
-      return calcularDerivadosContrato(contratoExistente, loja)
-    }
-    // Cria objeto em branco para a loja
-    const contratoVazio: ContratoLocacao = {
-      id: '',
-      loja_id: loja.id,
-      origem_dados: 'manual',
-    }
-    return calcularDerivadosContrato(contratoVazio, loja)
+  // Regra de negócio (Item 3): listar apenas lojas com registro em contratos_locacao (excluindo RET e lojas sem contrato)
+  // Lojas filtradas que possuem contrato cadastrado
+  const lojasComContrato = todasLojas.filter(
+    (l) => l.codigo?.toUpperCase() !== 'RET' && mapaPorLoja.has(l.id),
+  )
+
+  const calculados: ContratoLocacaoCalculado[] = lojasComContrato.map((loja) => {
+    const contratoExistente = mapaPorLoja.get(loja.id)!
+    return calcularDerivadosContrato(contratoExistente, loja)
   })
 
-  return { lojas, contratos, calculados }
+  return { lojas: lojasComContrato, contratos, calculados }
 }
 
 /**

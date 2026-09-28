@@ -315,24 +315,26 @@ export const Contratos: React.FC = () => {
   /**
    * Renderização do texto linear discreto de situação
    * Regra do usuário: SEM balões/badges coloridos — apenas texto linear simples com peso/cor discreta
-   * Estados:
-   * - "Vencido": passou do término do contrato sem renovação
-   * - "Em renovação": a 180 dias ou menos do término — e/ou com data_negociacao_renovatoria preenchida
-   * - "Iniciar renovatória": dentro da janela de 240 dias antes do vencimento, sem negociação iniciada
-   * - "Vigente": fora da janela de renovação
+   * Exibe legenda + contador de dias calculado em situacaoTexto:
+   * - "Vencido — há {X} dias do término"
+   * - "Em renovação — restam {X} dias até o término"
+   * - "Iniciar renovatória — término em {X} dias (iniciar até {data limite, 180d antes})"
+   * - "Vigente — término em {X} dias"
+   * - "Sem data de vencimento"
+   * - quando X=0, "término hoje"
    */
   const renderSituacaoLinear = (item: ContratoLocacaoCalculado) => {
     switch (item.situacaoTipo) {
       case 'vencido':
-        return <span className="font-semibold text-red-600">Vencido</span>
+        return <span className="font-semibold text-red-600">{item.situacaoTexto}</span>
       case 'em_renovacao':
-        return <span className="font-semibold text-amber-700">Em renovação</span>
+        return <span className="font-semibold text-amber-700">{item.situacaoTexto}</span>
       case 'iniciar_renovatoria':
-        return <span className="font-medium text-amber-900">Iniciar renovatória</span>
+        return <span className="font-medium text-amber-900">{item.situacaoTexto}</span>
       case 'vigente':
-        return <span className="text-slate-600">Vigente</span>
+        return <span className="text-slate-700">{item.situacaoTexto}</span>
       default:
-        return <span className="text-slate-400">Sem data informada</span>
+        return <span className="text-slate-400">{item.situacaoTexto || 'Sem data informada'}</span>
     }
   }
 
@@ -609,7 +611,7 @@ export const Contratos: React.FC = () => {
                 <th className="py-2.5 px-3 font-semibold text-center min-w-[135px] bg-amber-50/50">
                   Neg. Renovatória
                 </th>
-                <th className="py-2.5 px-3 font-semibold min-w-[140px]">Situação (Derivada)</th>
+                <th className="py-2.5 px-3 font-semibold min-w-[280px]">Situação (Derivada)</th>
                 <th className="py-2.5 px-3 font-semibold text-right bg-amber-50/50">
                   Aluguel Atual
                 </th>

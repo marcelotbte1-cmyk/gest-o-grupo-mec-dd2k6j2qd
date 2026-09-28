@@ -21,6 +21,7 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/hooks/use-toast'
 import { salvarContratoLocacao } from '@/services/contratosLocacao'
+import { toInputDate } from '@/lib/formatters'
 
 interface ModalEditarContratoProps {
   open: boolean
@@ -84,13 +85,9 @@ export const ModalEditarContrato: React.FC<ModalEditarContratoProps> = ({
           ? String(contrato.aluguel_m2_inicial)
           : '',
       )
-      setDataInicio(contrato.data_inicio ? contrato.data_inicio.split('T')[0] : '')
-      setDataVencimento(contrato.data_vencimento ? contrato.data_vencimento.split('T')[0] : '')
-      setDataNegociacao(
-        contrato.data_negociacao_renovatoria
-          ? contrato.data_negociacao_renovatoria.split('T')[0]
-          : '',
-      )
+      setDataInicio(toInputDate(contrato.data_inicio))
+      setDataVencimento(toInputDate(contrato.data_vencimento))
+      setDataNegociacao(toInputDate(contrato.data_negociacao_renovatoria))
       setReajuste1(
         contrato.reajuste_1 !== undefined && contrato.reajuste_1 !== null
           ? String(contrato.reajuste_1)

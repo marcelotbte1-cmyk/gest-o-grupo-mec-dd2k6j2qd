@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest'
 import pb from '@/lib/pocketbase/client'
 import { salvarContratoLocacao } from './contratosLocacao'
+import { toInputDate } from '@/lib/formatters'
 import type { ContratoLocacao } from '@/types'
 
 describe('Validação E2E de Persistência de Contratos de Locação', () => {
@@ -83,5 +84,17 @@ describe('Validação E2E de Persistência de Contratos de Locação', () => {
     expect(rest1.data_vencimento).toBe(dataVenc1Original)
     expect(rest2.data_vencimento).toBe(dataVenc2Original)
     expect(rest3.data_negociacao_renovatoria).toBe(dataNeg3Original)
+  })
+
+  it('valida que toInputDate normaliza corretamente datas com espaço do PocketBase', () => {
+    // PocketBase salva com espaço: "2029-07-01 00:00:00.000Z"
+    const dataPbComEspaco = '2029-07-01 00:00:00.000Z'
+    // split('T')[0] falhava e retornava a string inteira "2029-07-01 00:00:00.000Z" (inválida para input type="date")
+    expect(dataPbComEspaco.split('T')[0]).toBe('2029-07-01 00:00:00.000Z')
+
+    // toInputDate corta corretamente em '2029-07-01'
+    expect(toInputDate(dataPbComEspaco)).toBe('2029-07-01')
+    expect(toInputDate('2026-06-30 00:00:00.000Z')).toBe('2026-06-30')
+    expect(toInputDate('2028-11-02T00:00:00.000Z')).toBe('2028-11-02')
   })
 })
