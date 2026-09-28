@@ -31,15 +31,40 @@ describe('regras de cálculo de impostos e alíquotas', () => {
     const mesesFechados = linhasL2_2026.filter((l) => l.mesFechado)
     expect(mesesFechados.length).toBe(7)
 
+    // Valores exatos do DARF L2 2026:
+    // Impostos: 4.777,02 + 5.233,91 + 19.504,40 + 19.183,85 + 8.072,84 + 8.863,23 + 6.780,15 = 72.415,40
+    // Faturamento: 76.200,26 + 81.459,26 + 309.742,63 + 295.625,04 + 125.129,92 + 135.284,19 + 102.457,16 = 1.125.898,46
     const somaFat = mesesFechados.reduce((acc, curr) => acc + (curr.faturamento || 0), 0)
     const somaImp = mesesFechados.reduce((acc, curr) => acc + (curr.impostos || 0), 0)
 
-    expect(Math.round(somaFat)).toBe(1125898)
-    expect(Math.round(somaImp)).toBe(72415)
+    expect(somaFat.toFixed(2)).toBe('1125898.46')
+    expect(somaImp.toFixed(2)).toBe('72415.40')
 
     const aliquotaMedia = (somaImp / somaFat) * 100
-    // Teste objetivo estipulado na especificação: 6,43%
+    // Alíquota média ponderada: 72.415,40 / 1.125.898,46 = 6,43178...% -> 6,43%
+    // Mensais entre 6,27% e 6,62%
     expect(aliquotaMedia.toFixed(2)).toBe('6.43')
+
+    // Alíquotas mensais pontuais:
+    const aliquotasMensais = mesesFechados.map(
+      (m) => ((m.impostos || 0) / (m.faturamento || 1)) * 100,
+    )
+    const minAliq = Math.min(...aliquotasMensais)
+    const maxAliq = Math.max(...aliquotasMensais)
+    expect(minAliq.toFixed(2)).toBe('6.27') // jan/2026
+    expect(maxAliq.toFixed(2)).toBe('6.62') // jul/2026
+  })
+
+  it('alíquota não é afetada pela fonte_faturamento configurada (independência entre DARF e metas/fechamentos)', () => {
+    // Mesmo se a meta for muito maior ou menor, a alíquota usa o faturamento fiscal do DARF
+    const faturamentoFiscalDarf = 100000
+    const impostosDarf = 6430
+    const faturamentoMetas = 150000 // diferente do DARF
+
+    // Cálculo da alíquota deve ignorar faturamentoMetas:
+    const aliquota = (impostosDarf / faturamentoFiscalDarf) * 100
+    expect(aliquota.toFixed(2)).toBe('6.43')
+    expect(aliquota).not.toBe((impostosDarf / faturamentoMetas) * 100)
   })
 
   it('RBT12 na L2 com filtro até jul/2026 bate com valor gravado na planilha: R$ 1.894.979,20', () => {

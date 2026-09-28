@@ -47,12 +47,14 @@ export interface LinhaPeriodicidadeAgrupada {
   subtitulo?: string // Competências contempladas, ex: "jan/2026 a mar/2026"
   ano: number
   mesPagamento: string
-  faturamento: number
+  faturamento: number // faturamento fiscal da competência
+  faturamentoFonteSelecionada: number | null
+  temDadosFonteSelecionada: boolean
   fonteFaturamentoUsada: 'metas' | 'fechamentos' | 'planilha'
   impostos: number
-  percentualImpostos: number // alíquota pontual do período
+  percentualImpostos: number // alíquota pontual do período (% impostos ÷ faturamento fiscal)
   mediaMovel12Meses: number // média móvel calculada sobre a base mensal original
-  rbt12Acumulado: number // ancorado no último mês do agrupamento
+  rbt12Acumulado: number // ancorado no último mês do agrupamento (baseado na fonte_faturamento)
   mesesFechadosCount: number
 }
 
@@ -303,6 +305,8 @@ export const Impostos: React.FC = () => {
         ano: l.ano,
         mesPagamento: l.mesPagamento,
         faturamento: l.faturamento,
+        faturamentoFonteSelecionada: l.faturamentoFonteSelecionada,
+        temDadosFonteSelecionada: l.temDadosFonteSelecionada,
         fonteFaturamentoUsada: l.fonteFaturamentoUsada,
         impostos: l.impostos,
         percentualImpostos: l.percentualImpostos,
@@ -374,6 +378,7 @@ export const Impostos: React.FC = () => {
       const rbt12 = ultimoMes?.rbt12Acumulado || 0
       const mediaMovel = ultimoMes?.mediaMovel12Meses || 0
       const fonteUsada = meses[0]?.fonteFaturamentoUsada || 'planilha'
+      const todosTemDados = meses.every((m) => m.temDadosFonteSelecionada)
 
       resultado.push({
         chave: grupo.chave,
@@ -381,6 +386,8 @@ export const Impostos: React.FC = () => {
         ano: grupo.ano,
         mesPagamento: ultimoMes?.mesPagamento || '—',
         faturamento: fatTotal,
+        faturamentoFonteSelecionada: ultimoMes?.faturamentoFonteSelecionada ?? null,
+        temDadosFonteSelecionada: todosTemDados,
         fonteFaturamentoUsada: fonteUsada,
         impostos: impTotal,
         percentualImpostos: pctPontual,
@@ -555,22 +562,18 @@ export const Impostos: React.FC = () => {
       {/* BLOCO DE INDICADORES: SINCRONIZADO COM O FILTRO ATIVO */}
       {resumo && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {/* Card 1: Faturamento do Período Filtrado */}
+          {/* Card 1: Faturamento Fiscal do Período Filtrado */}
           <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
             <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-              Faturamento no Período ({mesesFechadosFiltrados.length} meses fechados)
+              Faturamento Fiscal no Período ({mesesFechadosFiltrados.length} meses fechados)
             </span>
             <strong className="text-base font-bold text-slate-900 block mt-0.5 font-mono">
               {formatBRL(totalFaturamentoPeriodoFiltrado)}
             </strong>
             <span className="text-[10px] text-slate-500 block mt-1">
-              Fonte:{' '}
-              <span className="font-semibold text-slate-700 capitalize">
-                {resumo.fonteFaturamento === 'metas'
-                  ? 'Metas Mensais'
-                  : resumo.fonteFaturamento === 'fechamentos'
-                    ? 'Fechamentos Diários'
-                    : 'Planilha Fiscal'}
+              Origem da alíquota:{' '}
+              <span className="font-semibold text-slate-700">
+                Base DARF Fiscal ({mesesFechadosFiltrados.length} comp.)
               </span>
             </span>
           </div>
@@ -601,7 +604,17 @@ export const Impostos: React.FC = () => {
                   {formatBRL(rbt12Ancorado)}
                 </strong>
                 <div className="mt-1 flex items-center justify-between text-[10px]">
-                  <span className="text-slate-500">Teto {formatBRL(resumo.tetoRbt12)}:</span>
+                  <span className="text-slate-500">
+                    Fonte RBT12:{' '}
+                    <span className="font-semibold text-slate-700 capitalize">
+                      {resumo.fonteFaturamento === 'metas'
+                        ? 'Metas'
+                        : resumo.fonteFaturamento === 'fechamentos'
+                          ? 'Fechamentos'
+                          : 'Planilha'}
+                    </span>{' '}
+                    | Teto:
+                  </span>
                   <span
                     className={`font-bold font-mono ${
                       percentualTetoUtilizadoFiltrado >= 90
@@ -611,7 +624,7 @@ export const Impostos: React.FC = () => {
                           : 'text-emerald-700'
                     }`}
                   >
-                    {formatPct(percentualTetoUtilizadoFiltrado)}
+                    {formatPct(percentualTetoUtilizadoFiltrado)} do teto
                   </span>
                 </div>
               </>
@@ -658,6 +671,22 @@ export const Impostos: React.FC = () => {
         </div>
       )}
 
+      {/* Alerta quando a fonte de RBT12/teto configurada tem meses sem dados */}
+      {resumo &&
+        !ehL1LucroPresumido &&
+        linhasFiltradasPeriodo.some((l) => !l.temDadosFonteSelecionada) && (
+          <div className="flex items-center gap-2.5 p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-xs">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <div>
+              <strong>Atenção sobre a fonte de RBT12/teto:</strong> A fonte selecionada (
+              <span className="font-semibold underline capitalize">{resumo.fonteFaturamento}</span>)
+              não possui lançamentos em alguns meses do período. O cálculo de RBT12 e teto não usa
+              outra fonte silenciosamente — meses sem registro constam como sem dados na fonte. As
+              alíquotas e faturamentos fiscais da grade continuam íntegros com base no DARF.
+            </div>
+          </div>
+        )}
+
       {/* TABELA GRADE CNPJ / LOJA CONFORME A PERIODICIDADE (MENSAL / TRIMESTRAL / SEMESTRAL / ANUAL) */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="p-3.5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -701,9 +730,9 @@ export const Impostos: React.FC = () => {
                 </th>
                 <th className="p-2.5 text-center border-r border-slate-200 w-24">Mês Pagto</th>
                 <th className="p-2.5 text-right border-r border-slate-200 font-bold">
-                  Faturamento (R$)
+                  Faturamento Fiscal (R$)
                 </th>
-                <th className="p-2.5 text-center border-r border-slate-200 w-20">Fonte</th>
+                <th className="p-2.5 text-center border-r border-slate-200 w-28">Fonte RBT12</th>
                 <th className="p-2.5 text-right border-r border-slate-200 text-rose-900 font-bold">
                   {ehL1LucroPresumido
                     ? 'Tributos (PIS/COFINS/IR/CSLL)'
@@ -746,28 +775,37 @@ export const Impostos: React.FC = () => {
                         {l.mesPagamento}
                       </td>
 
-                      {/* Faturamento */}
+                      {/* Faturamento Fiscal */}
                       <td className="p-2.5 text-right border-r border-slate-200 font-bold text-slate-900 font-mono">
                         {formatBRL(l.faturamento)}
                       </td>
 
-                      {/* Fonte usada */}
+                      {/* Status da Fonte RBT12 */}
                       <td className="p-2.5 text-center border-r border-slate-200">
-                        <span
-                          className={`text-[9px] font-semibold px-1.5 py-0.5 rounded ${
-                            l.fonteFaturamentoUsada === 'metas'
-                              ? 'bg-blue-100 text-blue-800'
+                        {l.temDadosFonteSelecionada ? (
+                          <span
+                            className={`text-[9px] font-semibold px-1.5 py-0.5 rounded ${
+                              l.fonteFaturamentoUsada === 'metas'
+                                ? 'bg-blue-100 text-blue-800'
+                                : l.fonteFaturamentoUsada === 'fechamentos'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {l.fonteFaturamentoUsada === 'metas'
+                              ? 'Metas'
                               : l.fonteFaturamentoUsada === 'fechamentos'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-slate-100 text-slate-600'
-                          }`}
-                        >
-                          {l.fonteFaturamentoUsada === 'metas'
-                            ? 'Metas'
-                            : l.fonteFaturamentoUsada === 'fechamentos'
-                              ? 'Fechamentos'
-                              : 'Planilha'}
-                        </span>
+                                ? 'Fechamentos'
+                                : 'Planilha'}
+                          </span>
+                        ) : (
+                          <span
+                            className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 inline-block cursor-help"
+                            title="Sem dados na fonte selecionada para esta competência"
+                          >
+                            sem dados na fonte
+                          </span>
+                        )}
                       </td>
 
                       {/* Impostos */}
@@ -876,24 +914,27 @@ export const Impostos: React.FC = () => {
 
             <div className="space-y-1">
               <label className="font-semibold text-slate-700">
-                Fonte de Faturamento para Cálculo de Alíquotas e RBT12
+                Fonte de Faturamento (RBT12, % Teto e Projeção)
               </label>
               <Select value={fonteConfig} onValueChange={(val: any) => setFonteConfig(val)}>
                 <SelectTrigger className="text-xs h-8">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="metas" className="text-xs">
-                    Metas Mensais (realizado_faturamento) — Recomendado
-                  </SelectItem>
                   <SelectItem value="planilha" className="text-xs">
                     Planilha Fiscal Importada (faturamento original)
+                  </SelectItem>
+                  <SelectItem value="metas" className="text-xs">
+                    Metas Mensais (realizado_faturamento)
                   </SelectItem>
                   <SelectItem value="fechamentos" className="text-xs">
                     Fechamentos Diários (Futura grade de fechamento)
                   </SelectItem>
                 </SelectContent>
               </Select>
+              <span className="text-[10px] text-slate-400">
+                A alíquota pontual e média usa sempre o faturamento fiscal da competência do DARF.
+              </span>
             </div>
           </div>
 

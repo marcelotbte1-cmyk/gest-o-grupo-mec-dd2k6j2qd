@@ -230,7 +230,7 @@ routerAdd('POST', '/backend/v1/impostos/importar-lote', (e) => {
           2,
         )
         const tetoRbt12 = numVal(mf.teto_rbt12 !== undefined ? mf.teto_rbt12 : tetoPadrao, 2)
-        const fonteFaturamento = (mf.fonte_faturamento || 'metas').trim()
+        const fonteFaturamento = (mf.fonte_faturamento || 'planilha').trim()
         const sociosParticipacao = (mf.socios_participacao || mf.sociosParticipacao || '')
           .toString()
           .trim()
