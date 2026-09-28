@@ -12,8 +12,13 @@ export interface DarfSimplesRegistro {
   mes_pagamento: string // YYYY-MM
   faturamento_base: number
   valor_impostos: number
+  valor_pis?: number
+  valor_cofins?: number
+  valor_cpp?: number
+  valor_irpj?: number
+  valor_csll?: number
   aliquota_efetiva: number
-  origem_dados?: string
+  origem_dados?: 'planilha_simples' | 'boletos_despesas' | 'manual' | string
   observacoes?: string
 }
 
@@ -36,11 +41,17 @@ export interface LinhaGradeImpostosView {
   dataVencimento: string
   mesPagamento: string
   faturamento: number
-  fonteFaturamentoUsada: 'metas' | 'planilha'
+  fonteFaturamentoUsada: 'metas' | 'fechamentos' | 'planilha'
   impostos: number
+  valorPis?: number
+  valorCofins?: number
+  valorCpp?: number
+  valorIrpj?: number
+  valorCsll?: number
   percentualImpostos: number // DERIVADO: impostos / faturamento * 100
-  mediaMovel12Meses: number // DERIVADA: média dos % dos últimos 12 meses encerrados
+  mediaMovel12Meses: number // DERIVADA: soma impostos / soma faturamento da janela de meses fechados (ponderada)
   rbt12Acumulado: number // DERIVADO: soma faturamento últimos 12 meses
+  mesFechado: boolean // Indica se o mês tem impostos / faturamento efetivamente preenchidos
 }
 
 export interface ResumoImpostosLoja {
@@ -158,7 +169,15 @@ export async function carregarGradeCompletaImpostosLoja(
   // 1. Busca DARFs da loja
   const darfs = await listarDarfPorLoja(lojaId)
 
-  // 2. Busca metas_mensais da mesma loja para derivar faturamento realizado
+  // 2. Busca config fiscal para conhecer a fonte_faturamento configurada
+  const configFiscal = await obterConfigFiscalLoja(lojaId, empresaId, 2026)
+  const metaFiscal2026 = configFiscal?.meta_fiscal_anual || 0
+  const tetoRbt12 = configFiscal?.teto_rbt12 || 4800000
+  const fonteConfig: 'metas' | 'fechamentos' | 'planilha' =
+    configFiscal?.fonte_faturamento || 'planilha'
+  const sociosParticipacao = configFiscal?.socios_participacao || ''
+
+  // 3. Busca metas_mensais se necessário ou para fallback
   let metasMensais: any[] = []
   try {
     metasMensais = await pb.collection('metas_mensais').getFullList({
@@ -176,20 +195,37 @@ export async function carregarGradeCompletaImpostosLoja(
     }
   }
 
-  // 3. Busca config fiscal
-  const configFiscal = await obterConfigFiscalLoja(lojaId, empresaId, 2026)
-  const metaFiscal2026 = configFiscal?.meta_fiscal_anual || 0
-  const tetoRbt12 = configFiscal?.teto_rbt12 || 4800000
-  const fonteConfig = configFiscal?.fonte_faturamento || 'metas'
-  const sociosParticipacao = configFiscal?.socios_participacao || ''
+  // 4. Busca fechamentos diários para agregar por competência (suporte futuro dinâmico)
+  const mapaFechamentosMes = new Map<string, number>()
+  if (fonteConfig === 'fechamentos') {
+    try {
+      const fechamentos = await pb.collection('fechamentos').getFullList({
+        filter: `loja_id = '${lojaId}'`,
+        sort: 'data',
+      })
+      for (const f of fechamentos) {
+        if (f.data && f.total_dia > 0) {
+          const comp = String(f.data).substring(0, 7) // YYYY-MM
+          const atual = mapaFechamentosMes.get(comp) || 0
+          mapaFechamentosMes.set(comp, atual + f.total_dia)
+        }
+      }
+    } catch {
+      /* intentionally ignored */
+    }
+  }
 
-  // 4. Montar lista ordenada de competências disponíveis
-  // Unifica competências vindas dos DARFs e das metas
+  // 5. Montar lista de competências única e ordenada
+  // Considera todas as competências com dados de DARF/tributos
   const compSet = new Set<string>()
   darfs.forEach((d) => compSet.add(d.competencia))
-  metasMensais.forEach((m) => {
-    if (m.competencia) compSet.add(m.competencia)
-  })
+  if (fonteConfig === 'metas') {
+    metasMensais.forEach((m) => {
+      if (m.competencia && m.realizado_faturamento > 0) compSet.add(m.competencia)
+    })
+  } else if (fonteConfig === 'fechamentos') {
+    mapaFechamentosMes.forEach((_, comp) => compSet.add(comp))
+  }
 
   const compsOrdenadas = Array.from(compSet).sort()
 
@@ -203,9 +239,15 @@ export async function carregarGradeCompletaImpostosLoja(
     dataVencimento: string
     mesPagamento: string
     faturamento: number
-    fonteFaturamentoUsada: 'metas' | 'planilha'
+    fonteFaturamentoUsada: 'metas' | 'fechamentos' | 'planilha'
     impostos: number
+    valorPis?: number
+    valorCofins?: number
+    valorCpp?: number
+    valorIrpj?: number
+    valorCsll?: number
     percentualImpostos: number
+    mesFechado: boolean
   }> = []
 
   for (const comp of compsOrdenadas) {
@@ -216,25 +258,60 @@ export async function carregarGradeCompletaImpostosLoja(
     const darf = mapaDarfs.get(comp)
     const fatPlanilha = darf?.faturamento_base || 0
     const fatMeta = mapaRealizadoMetas.get(comp) || 0
+    const fatFechamento = mapaFechamentosMes.get(comp) || 0
 
-    let faturamento = fatPlanilha
-    let fonteUsada: 'metas' | 'planilha' = 'planilha'
+    let faturamento = 0
+    let fonteUsada: 'metas' | 'fechamentos' | 'planilha' = fonteConfig
 
-    if (fonteConfig === 'metas' && fatMeta > 0) {
-      faturamento = fatMeta
-      fonteUsada = 'metas'
-    } else if (fatPlanilha > 0) {
-      faturamento = fatPlanilha
-      fonteUsada = 'planilha'
-    } else if (fatMeta > 0) {
-      faturamento = fatMeta
-      fonteUsada = 'metas'
+    // Respeitar estritamente a fonte_faturamento configurada com fallback gracioso
+    if (fonteConfig === 'planilha') {
+      if (fatPlanilha > 0) {
+        faturamento = fatPlanilha
+        fonteUsada = 'planilha'
+      } else if (fatMeta > 0) {
+        faturamento = fatMeta
+        fonteUsada = 'metas'
+      }
+    } else if (fonteConfig === 'fechamentos') {
+      if (fatFechamento > 0) {
+        faturamento = fatFechamento
+        fonteUsada = 'fechamentos'
+      } else if (fatPlanilha > 0) {
+        faturamento = fatPlanilha
+        fonteUsada = 'planilha'
+      } else if (fatMeta > 0) {
+        faturamento = fatMeta
+        fonteUsada = 'metas'
+      }
+    } else {
+      // 'metas'
+      if (fatMeta > 0) {
+        faturamento = fatMeta
+        fonteUsada = 'metas'
+      } else if (fatPlanilha > 0) {
+        faturamento = fatPlanilha
+        fonteUsada = 'planilha'
+      }
     }
 
-    const impostos = darf?.valor_impostos || 0
+    // Imposto total calculado ou gravado
+    let impostos = darf?.valor_impostos || 0
+    const valorPis = darf?.valor_pis || 0
+    const valorCofins = darf?.valor_cofins || 0
+    const valorCpp = darf?.valor_cpp || 0
+    const valorIrpj = darf?.valor_irpj || 0
+    const valorCsll = darf?.valor_csll || 0
+
+    const somaTributosIndividuais = valorPis + valorCofins + valorCpp + valorIrpj + valorCsll
+    if (somaTributosIndividuais > 0 && impostos === 0) {
+      impostos = somaTributosIndividuais
+    }
+
+    // Um mês é considerado efetivamente fechado quando possui impostos > 0 e faturamento > 0
+    const mesFechado = faturamento > 0 && impostos > 0
 
     // DERIVAÇÃO ESTRITA: % Impostos ÷ Faturamento (NUNCA digitado)
-    const percentualImpostos = faturamento > 0 ? (impostos / faturamento) * 100 : 0
+    const percentualImpostos = faturamento > 0 && impostos > 0 ? (impostos / faturamento) * 100 : 0
 
     // Vencimento dia 20 do mês seguinte
     let mesProx = mes + 1
@@ -256,13 +333,19 @@ export async function carregarGradeCompletaImpostosLoja(
       faturamento,
       fonteFaturamentoUsada: fonteUsada,
       impostos,
+      valorPis,
+      valorCofins,
+      valorCpp,
+      valorIrpj,
+      valorCsll,
       percentualImpostos,
+      mesFechado,
     })
   }
 
-  // 5. Calcula DERIVADOS de janela móvel 12 meses:
-  // - RBT12 (faturamento acumulado dos últimos 12 meses até a competência)
-  // - Média móvel 12 meses dos percentuais de impostos
+  // 6. Janela móvel 12 meses:
+  // - RBT12: faturamento acumulado dos últimos 12 meses até a competência
+  // - Média móvel 12 meses: PONDERADA (soma impostos ÷ soma faturamento) APENAS dos meses fechados na janela
   const linhas: LinhaGradeImpostosView[] = []
 
   for (let i = 0; i < linhasTemp.length; i++) {
@@ -274,12 +357,18 @@ export async function carregarGradeCompletaImpostosLoja(
 
     const rbt12Acumulado = janela.reduce((acc, curr) => acc + curr.faturamento, 0)
 
-    // Média móvel dos percentuais na janela
-    const itensComPct = janela.filter((j) => j.percentualImpostos > 0)
-    const mediaMovel12Meses =
-      itensComPct.length > 0
-        ? itensComPct.reduce((acc, curr) => acc + curr.percentualImpostos, 0) / itensComPct.length
-        : item.percentualImpostos
+    // Média móvel ponderada: soma impostos / soma faturamento nos meses fechados da janela
+    const mesesFechadosJanela = janela.filter(
+      (j) => j.mesFechado && j.faturamento > 0 && j.impostos > 0,
+    )
+    let mediaMovel12Meses = 0
+    if (mesesFechadosJanela.length > 0) {
+      const somaImpJanela = mesesFechadosJanela.reduce((acc, curr) => acc + curr.impostos, 0)
+      const somaFatJanela = mesesFechadosJanela.reduce((acc, curr) => acc + curr.faturamento, 0)
+      mediaMovel12Meses = somaFatJanela > 0 ? (somaImpJanela / somaFatJanela) * 100 : 0
+    } else {
+      mediaMovel12Meses = item.percentualImpostos
+    }
 
     linhas.push({
       ...item,
@@ -293,8 +382,10 @@ export async function carregarGradeCompletaImpostosLoja(
   const rbt12Atual = ultimos12.reduce((acc, curr) => acc + curr.faturamento, 0)
   const percentualTetoUtilizado = tetoRbt12 > 0 ? (rbt12Atual / tetoRbt12) * 100 : 0
 
-  const totalFaturamentoPeriodo = linhas.reduce((acc, curr) => acc + curr.faturamento, 0)
-  const totalImpostosPeriodo = linhas.reduce((acc, curr) => acc + curr.impostos, 0)
+  // Cálculo agregado SOMENTE sobre os meses efetivamente fechados (preenchidos)
+  const mesesFechados = linhas.filter((l) => l.mesFechado)
+  const totalFaturamentoPeriodo = mesesFechados.reduce((acc, curr) => acc + curr.faturamento, 0)
+  const totalImpostosPeriodo = mesesFechados.reduce((acc, curr) => acc + curr.impostos, 0)
   const aliquotaMediaPeriodo =
     totalFaturamentoPeriodo > 0 ? (totalImpostosPeriodo / totalFaturamentoPeriodo) * 100 : 0
 

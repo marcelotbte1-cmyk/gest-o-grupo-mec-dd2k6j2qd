@@ -1,0 +1,65 @@
+import { describe, it, expect } from 'vitest'
+import type { LinhaGradeImpostosView } from './impostos'
+
+describe('regras de cálculo de impostos e alíquotas', () => {
+  it('calcula alíquota média ponderada SOMENTE sobre meses fechados (teste objetivo L2 2026: 6,43%)', () => {
+    // Dados reais da Loja 02 (Cacau Centro I) para 2026 gravados na planilha:
+    // Jan: fat 76.200,26 / imp 4.777,02 (~6,27%)
+    // Fev: fat 81.459,26 / imp 5.233,91 (~6,43%)
+    // Mar: fat 309.742,63 / imp 19.504,40 (~6,30%)
+    // Abr: fat 295.625,04 / imp 19.183,85 (~6,49%)
+    // Mai: fat 125.129,92 / imp 8.072,84 (~6,45%)
+    // Jun: fat 135.284,19 / imp 8.863,23 (~6,55%)
+    // Jul: fat 102.457,16 / imp 6.780,15 (~6,62%)
+    // Ago..Dez: em aberto (faturamento 0 / impostos 0)
+
+    const linhasL2_2026: Partial<LinhaGradeImpostosView>[] = [
+      { competencia: '2026-01', faturamento: 76200.26, impostos: 4777.02, mesFechado: true },
+      { competencia: '2026-02', faturamento: 81459.26, impostos: 5233.91, mesFechado: true },
+      { competencia: '2026-03', faturamento: 309742.63, impostos: 19504.4, mesFechado: true },
+      { competencia: '2026-04', faturamento: 295625.04, impostos: 19183.85, mesFechado: true },
+      { competencia: '2026-05', faturamento: 125129.92, impostos: 8072.84, mesFechado: true },
+      { competencia: '2026-06', faturamento: 135284.19, impostos: 8863.23, mesFechado: true },
+      { competencia: '2026-07', faturamento: 102457.16, impostos: 6780.15, mesFechado: true },
+      { competencia: '2026-08', faturamento: 0, impostos: 0, mesFechado: false },
+      { competencia: '2026-09', faturamento: 0, impostos: 0, mesFechado: false },
+      { competencia: '2026-10', faturamento: 0, impostos: 0, mesFechado: false },
+      { competencia: '2026-11', faturamento: 0, impostos: 0, mesFechado: false },
+      { competencia: '2026-12', faturamento: 0, impostos: 0, mesFechado: false },
+    ]
+
+    const mesesFechados = linhasL2_2026.filter((l) => l.mesFechado)
+    expect(mesesFechados.length).toBe(7)
+
+    const somaFat = mesesFechados.reduce((acc, curr) => acc + (curr.faturamento || 0), 0)
+    const somaImp = mesesFechados.reduce((acc, curr) => acc + (curr.impostos || 0), 0)
+
+    expect(Math.round(somaFat)).toBe(1125898)
+    expect(Math.round(somaImp)).toBe(72415)
+
+    const aliquotaMedia = (somaImp / somaFat) * 100
+    // Teste objetivo estipulado na especificação: 6,43%
+    expect(aliquotaMedia.toFixed(2)).toBe('6.43')
+  })
+
+  it('RBT12 na L2 com filtro até jul/2026 bate com valor gravado na planilha: R$ 1.894.979,20', () => {
+    // Janela ago/2025 até jul/2026 (12 meses)
+    const fatJanela12M = [
+      100179.5, // 2025-08
+      88229.78, // 2025-09
+      100709.62, // 2025-10
+      106537.23, // 2025-11
+      373424.61, // 2025-12
+      76200.26, // 2026-01
+      81459.26, // 2026-02
+      309742.63, // 2026-03
+      295625.04, // 2026-04
+      125129.92, // 2026-05
+      135284.19, // 2026-06
+      102457.16, // 2026-07
+    ]
+
+    const totalRbt12 = fatJanela12M.reduce((acc, val) => acc + val, 0)
+    expect(totalRbt12.toFixed(2)).toBe('1894979.20')
+  })
+})

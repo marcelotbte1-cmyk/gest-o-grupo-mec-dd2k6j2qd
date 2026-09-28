@@ -6,6 +6,7 @@ import {
   carregarGradeCompletaImpostosLoja,
   salvarConfigFiscalLoja,
   type ResumoImpostosLoja,
+  type LinhaGradeImpostosView,
 } from '@/services/impostos'
 import {
   Building2,
@@ -39,6 +40,22 @@ import {
 import { Input } from '@/components/ui/input'
 import { useToast } from '@/hooks/use-toast'
 
+export type PeriodicidadeFiltro = 'mensal' | 'trimestral' | 'semestral' | 'anual'
+
+export interface LinhaPeriodicidadeAgrupada {
+  chave: string // Rótulo da periodicidade, ex: "2026-07" ou "1º Trimestre/2026" ou "2026"
+  subtitulo?: string // Competências contempladas, ex: "jan/2026 a mar/2026"
+  ano: number
+  mesPagamento: string
+  faturamento: number
+  fonteFaturamentoUsada: 'metas' | 'fechamentos' | 'planilha'
+  impostos: number
+  percentualImpostos: number // alíquota pontual do período
+  mediaMovel12Meses: number // média móvel calculada sobre a base mensal original
+  rbt12Acumulado: number // ancorado no último mês do agrupamento
+  mesesFechadosCount: number
+}
+
 export const Impostos: React.FC = () => {
   const { lojaAtiva, canAccessAllStores, isAdmin } = useAuth()
   const { toast } = useToast()
@@ -49,8 +66,13 @@ export const Impostos: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(true)
   const [resumo, setResumo] = useState<ResumoImpostosLoja | null>(null)
 
-  // Filtro de ano/competência
-  const [anoFiltro, setAnoFiltro] = useState<string>('todos')
+  // Filtros de período (início/fim livres e atalho de ano)
+  const [filtroPeriodoInicio, setFiltroPeriodoInicio] = useState<string>('')
+  const [filtroPeriodoFim, setFiltroPeriodoFim] = useState<string>('')
+  const [anoFiltro, setAnoFiltro] = useState<string>('2026')
+
+  // Novo filtro de Periodicidade: Mensal / Trimestral / Semestral / Anual
+  const [periodicidade, setPeriodicidade] = useState<PeriodicidadeFiltro>('mensal')
 
   // Modal de Configuração Fiscal
   const [modalConfigOpen, setModalConfigOpen] = useState(false)
@@ -82,6 +104,14 @@ export const Impostos: React.FC = () => {
     carregarCadastros()
   }, [lojaAtiva])
 
+  // Inicializa o filtro livre com o ano padrão 2026 (2026-01 a 2026-12)
+  useEffect(() => {
+    if (!filtroPeriodoInicio && !filtroPeriodoFim && anoFiltro === '2026') {
+      setFiltroPeriodoInicio('2026-01')
+      setFiltroPeriodoFim('2026-12')
+    }
+  }, [anoFiltro, filtroPeriodoInicio, filtroPeriodoFim])
+
   // 2. Carrega dados da loja selecionada
   const lojaAtual = useMemo(() => {
     return lojas.find((l) => l.id === lojaSelecionadaId) || lojas[0]
@@ -91,6 +121,19 @@ export const Impostos: React.FC = () => {
     if (!lojaAtual?.empresa_id) return null
     return empresas.find((e) => e.id === lojaAtual.empresa_id) || null
   }, [empresas, lojaAtual])
+
+  // L1 é Lucro Presumido, não Simples Nacional
+  const ehL1LucroPresumido = useMemo(() => {
+    if (!lojaAtual) return false
+    const cod = (lojaAtual.codigo || '').toLowerCase().replace(/\s+/g, '')
+    const nome = (lojaAtual.nome || '').toLowerCase()
+    return (
+      cod === 'loja01' ||
+      cod === 'l1' ||
+      cod === 'l01' ||
+      (nome.includes('taubaté shopping') && nome.includes('cacau'))
+    )
+  }, [lojaAtual])
 
   const carregarDadosLoja = async () => {
     if (!lojaAtual) return
@@ -107,7 +150,7 @@ export const Impostos: React.FC = () => {
       setResumo(res)
       setTetoConfig(String(res.tetoRbt12 || 4800000))
       setMetaFiscalConfig(String(res.metaFiscal2026 || 0))
-      setFonteConfig(res.fonteFaturamento || 'metas')
+      setFonteConfig(res.fonteFaturamento || 'planilha')
     } catch (err: any) {
       toast({
         title: 'Erro ao carregar impostos',
@@ -133,18 +176,222 @@ export const Impostos: React.FC = () => {
     return `${(val || 0).toFixed(2).replace('.', ',')}%`
   }
 
-  // Filtragem das linhas da grade
-  const linhasFiltradas = useMemo(() => {
-    if (!resumo) return []
-    if (anoFiltro === 'todos') return resumo.linhas
-    return resumo.linhas.filter((l) => String(l.ano) === anoFiltro)
-  }, [resumo, anoFiltro])
+  const formatCompetenciaExtenso = (comp: string) => {
+    if (!comp) return ''
+    const [ano, mes] = comp.split('-')
+    const nomes = [
+      '',
+      'Jan',
+      'Fev',
+      'Mar',
+      'Abr',
+      'Mai',
+      'Jun',
+      'Jul',
+      'Ago',
+      'Set',
+      'Out',
+      'Nov',
+      'Dez',
+    ]
+    const mNum = parseInt(mes, 10)
+    return `${nomes[mNum] || mes}/${ano}`
+  }
 
   const anosDisponiveis = useMemo(() => {
     if (!resumo) return []
     const setAnos = new Set(resumo.linhas.map((l) => String(l.ano)))
     return Array.from(setAnos).sort()
   }, [resumo])
+
+  // Sincroniza período inicial e final quando muda o atalho de ano
+  const handleAnoFiltroChange = (ano: string) => {
+    setAnoFiltro(ano)
+    if (ano === 'todos') {
+      setFiltroPeriodoInicio('')
+      setFiltroPeriodoFim('')
+    } else {
+      setFiltroPeriodoInicio(`${ano}-01`)
+      setFiltroPeriodoFim(`${ano}-12`)
+    }
+  }
+
+  // Filtragem estrita das linhas mensais conforme o período ativo
+  const linhasFiltradasPeriodo = useMemo(() => {
+    if (!resumo) return []
+    let base = resumo.linhas
+
+    if (anoFiltro !== 'todos' && !filtroPeriodoInicio && !filtroPeriodoFim) {
+      base = base.filter((l) => String(l.ano) === anoFiltro)
+    }
+
+    if (filtroPeriodoInicio) {
+      base = base.filter((l) => l.competencia >= filtroPeriodoInicio)
+    }
+    if (filtroPeriodoFim) {
+      base = base.filter((l) => l.competencia <= filtroPeriodoFim)
+    }
+
+    return base
+  }, [resumo, anoFiltro, filtroPeriodoInicio, filtroPeriodoFim])
+
+  // Meses efetivamente fechados dentro do período filtrado
+  const mesesFechadosFiltrados = useMemo(() => {
+    return linhasFiltradasPeriodo.filter((l) => l.mesFechado)
+  }, [linhasFiltradasPeriodo])
+
+  // Agregações do cabeçalho SINCRONIZADAS COM O FILTRO ATIVO:
+  // Faturamento total e Impostos totais do período
+  const totalFaturamentoPeriodoFiltrado = useMemo(() => {
+    return mesesFechadosFiltrados.reduce((acc, curr) => acc + curr.faturamento, 0)
+  }, [mesesFechadosFiltrados])
+
+  const totalImpostosPeriodoFiltrado = useMemo(() => {
+    return mesesFechadosFiltrados.reduce((acc, curr) => acc + curr.impostos, 0)
+  }, [mesesFechadosFiltrados])
+
+  // Alíquota média ponderada dos meses fechados (soma impostos / soma faturamento)
+  const aliquotaMediaPeriodoFiltrada = useMemo(() => {
+    if (totalFaturamentoPeriodoFiltrado > 0) {
+      return (totalImpostosPeriodoFiltrado / totalFaturamentoPeriodoFiltrado) * 100
+    }
+    return 0
+  }, [totalFaturamentoPeriodoFiltrado, totalImpostosPeriodoFiltrado])
+
+  // RBT12 Ancorado no ÚLTIMO mês com dados dentro do período filtrado
+  const ultimoMesComDados = useMemo(() => {
+    if (linhasFiltradasPeriodo.length === 0) return null
+    // Prioriza o último mês que esteja fechado, ou o último filtrado
+    const fechados = linhasFiltradasPeriodo.filter((l) => l.mesFechado)
+    if (fechados.length > 0) {
+      return fechados[fechados.length - 1]
+    }
+    return linhasFiltradasPeriodo[linhasFiltradasPeriodo.length - 1]
+  }, [linhasFiltradasPeriodo])
+
+  const rbt12Ancorado = useMemo(() => {
+    if (!ultimoMesComDados) return 0
+    return ultimoMesComDados.rbt12Acumulado || 0
+  }, [ultimoMesComDados])
+
+  const rotuloRbt12 = useMemo(() => {
+    if (!ultimoMesComDados) return 'RBT12 — últimos 12 meses'
+    return `RBT12 — últimos 12 meses até ${formatCompetenciaExtenso(ultimoMesComDados.competencia)}`
+  }, [ultimoMesComDados])
+
+  const percentualTetoUtilizadoFiltrado = useMemo(() => {
+    const teto = resumo?.tetoRbt12 || 4800000
+    if (ehL1LucroPresumido || teto <= 0) return 0
+    return (rbt12Ancorado / teto) * 100
+  }, [resumo, rbt12Ancorado, ehL1LucroPresumido])
+
+  // Média móvel média/âncora no período filtrado
+  const mediaMovelAncorada = useMemo(() => {
+    if (!ultimoMesComDados) return 0
+    return ultimoMesComDados.mediaMovel12Meses || 0
+  }, [ultimoMesComDados])
+
+  // Agrupamento das linhas da grade conforme a PERIODICIDADE selecionada:
+  // Mensal / Trimestral / Semestral / Anual
+  const linhasGradeAgrupadas = useMemo<LinhaPeriodicidadeAgrupada[]>(() => {
+    if (linhasFiltradasPeriodo.length === 0) return []
+
+    if (periodicidade === 'mensal') {
+      return linhasFiltradasPeriodo.map((l) => ({
+        chave: l.competencia,
+        subtitulo: formatCompetenciaExtenso(l.competencia),
+        ano: l.ano,
+        mesPagamento: l.mesPagamento,
+        faturamento: l.faturamento,
+        fonteFaturamentoUsada: l.fonteFaturamentoUsada,
+        impostos: l.impostos,
+        percentualImpostos: l.percentualImpostos,
+        mediaMovel12Meses: l.mediaMovel12Meses,
+        rbt12Acumulado: l.rbt12Acumulado,
+        mesesFechadosCount: l.mesFechado ? 1 : 0,
+      }))
+    }
+
+    // Função auxiliar para chave de agrupamento
+    const mapaGrupos = new Map<
+      string,
+      {
+        chave: string
+        subtitulo: string
+        ano: number
+        meses: LinhaGradeImpostosView[]
+      }
+    >()
+
+    for (const linha of linhasFiltradasPeriodo) {
+      let grupoId = ''
+      let rotuloGrupo = ''
+      let sub = ''
+
+      if (periodicidade === 'trimestral') {
+        const tri = Math.ceil(linha.mes / 3)
+        grupoId = `${linha.ano}-T${tri}`
+        rotuloGrupo = `${tri}º Trimestre/${linha.ano}`
+        const mesIni = (tri - 1) * 3 + 1
+        const mesFim = tri * 3
+        sub = `${String(mesIni).padStart(2, '0')}/${linha.ano} a ${String(mesFim).padStart(2, '0')}/${linha.ano}`
+      } else if (periodicidade === 'semestral') {
+        const sem = Math.ceil(linha.mes / 6)
+        grupoId = `${linha.ano}-S${sem}`
+        rotuloGrupo = `${sem}º Semestre/${linha.ano}`
+        const mesIni = (sem - 1) * 6 + 1
+        const mesFim = sem * 6
+        sub = `${String(mesIni).padStart(2, '0')}/${linha.ano} a ${String(mesFim).padStart(2, '0')}/${linha.ano}`
+      } else {
+        // anual
+        grupoId = `${linha.ano}`
+        rotuloGrupo = `Ano ${linha.ano}`
+        sub = `01/${linha.ano} a 12/${linha.ano}`
+      }
+
+      if (!mapaGrupos.has(grupoId)) {
+        mapaGrupos.set(grupoId, {
+          chave: rotuloGrupo,
+          subtitulo: sub,
+          ano: linha.ano,
+          meses: [],
+        })
+      }
+      mapaGrupos.get(grupoId)!.meses.push(linha)
+    }
+
+    const resultado: LinhaPeriodicidadeAgrupada[] = []
+
+    for (const [, grupo] of mapaGrupos) {
+      const meses = grupo.meses
+      const mesesFechados = meses.filter((m) => m.mesFechado)
+      const fatTotal = mesesFechados.reduce((acc, curr) => acc + curr.faturamento, 0)
+      const impTotal = mesesFechados.reduce((acc, curr) => acc + curr.impostos, 0)
+      const pctPontual = fatTotal > 0 ? (impTotal / fatTotal) * 100 : 0
+
+      // Último mês do grupo (para RBT12 e Média Móvel ancorados)
+      const ultimoMes = meses[meses.length - 1]
+      const rbt12 = ultimoMes?.rbt12Acumulado || 0
+      const mediaMovel = ultimoMes?.mediaMovel12Meses || 0
+      const fonteUsada = meses[0]?.fonteFaturamentoUsada || 'planilha'
+
+      resultado.push({
+        chave: grupo.chave,
+        subtitulo: `${grupo.subtitulo} (${mesesFechados.length} mês(es) fechado(s))`,
+        ano: grupo.ano,
+        mesPagamento: ultimoMes?.mesPagamento || '—',
+        faturamento: fatTotal,
+        fonteFaturamentoUsada: fonteUsada,
+        impostos: impTotal,
+        percentualImpostos: pctPontual,
+        mediaMovel12Meses: mediaMovel,
+        rbt12Acumulado: rbt12,
+        mesesFechadosCount: mesesFechados.length,
+      })
+    }
+
+    return resultado
+  }, [linhasFiltradasPeriodo, periodicidade])
 
   // Salvar configurações fiscais (teto, meta fiscal e fonte)
   const handleSalvarConfig = async () => {
@@ -180,17 +427,23 @@ export const Impostos: React.FC = () => {
         <div>
           <div className="flex items-center gap-2">
             <Building2 className="w-5 h-5 text-amber-600" />
-            <h1 className="text-lg font-bold text-slate-900">Impostos — Simples Nacional</h1>
+            <h1 className="text-lg font-bold text-slate-900">
+              {ehL1LucroPresumido
+                ? 'Impostos — Lucro Presumido (PIS/COFINS/IR/CSLL)'
+                : 'Impostos — Simples Nacional'}
+            </h1>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Gestão de tributos mensais, DARF/DAS com vencimento dia 20 do mês subsequente, alíquotas
-            efetivas e acompanhamento do RBT12 vs Teto de R$ 4,8M.
+            {ehL1LucroPresumido
+              ? 'Gestão de tributos federais da L1 (PIS, COFINS, IRPJ e CSLL), composição mensal e alíquotas efetivas sobre o faturamento.'
+              : 'Gestão de tributos mensais, alíquotas efetivas, média móvel 12 meses e acompanhamento do RBT12 vs Teto de R$ 4,8M.'}
           </p>
         </div>
 
-        {/* Seleção de Loja e Ações */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="w-60">
+        {/* Seleção de Loja, Filtros de Período e Ações */}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Seletor de Loja */}
+          <div className="w-56">
             <Select value={lojaSelecionadaId} onValueChange={setLojaSelecionadaId}>
               <SelectTrigger className="text-xs h-9 bg-white font-medium">
                 <SelectValue placeholder="Selecione a Loja" />
@@ -205,8 +458,9 @@ export const Impostos: React.FC = () => {
             </Select>
           </div>
 
-          <div className="w-32">
-            <Select value={anoFiltro} onValueChange={setAnoFiltro}>
+          {/* Atalho de Ano */}
+          <div className="w-28">
+            <Select value={anoFiltro} onValueChange={handleAnoFiltroChange}>
               <SelectTrigger className="text-xs h-9 bg-white font-medium">
                 <SelectValue placeholder="Ano" />
               </SelectTrigger>
@@ -223,6 +477,56 @@ export const Impostos: React.FC = () => {
             </Select>
           </div>
 
+          {/* Filtro Livre Início e Fim (YYYY-MM) */}
+          <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-md px-2 py-1 text-xs">
+            <span className="text-slate-400 text-[10px] font-semibold">DE</span>
+            <input
+              type="month"
+              value={filtroPeriodoInicio}
+              onChange={(e) => {
+                setFiltroPeriodoInicio(e.target.value)
+                setAnoFiltro('personalizado')
+              }}
+              className="bg-transparent text-xs text-slate-700 outline-none w-24 cursor-pointer"
+            />
+            <span className="text-slate-400 text-[10px] font-semibold">ATÉ</span>
+            <input
+              type="month"
+              value={filtroPeriodoFim}
+              onChange={(e) => {
+                setFiltroPeriodoFim(e.target.value)
+                setAnoFiltro('personalizado')
+              }}
+              className="bg-transparent text-xs text-slate-700 outline-none w-24 cursor-pointer"
+            />
+          </div>
+
+          {/* Seletor de Periodicidade: Mensal / Trimestral / Semestral / Anual */}
+          <div className="w-32">
+            <Select
+              value={periodicidade}
+              onValueChange={(val: PeriodicidadeFiltro) => setPeriodicidade(val)}
+            >
+              <SelectTrigger className="text-xs h-9 bg-white font-medium">
+                <SelectValue placeholder="Periodicidade" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="mensal" className="text-xs">
+                  Mensal
+                </SelectItem>
+                <SelectItem value="trimestral" className="text-xs">
+                  Trimestral
+                </SelectItem>
+                <SelectItem value="semestral" className="text-xs">
+                  Semestral
+                </SelectItem>
+                <SelectItem value="anual" className="text-xs">
+                  Anual
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
           <Button
             variant="outline"
             size="sm"
@@ -234,7 +538,7 @@ export const Impostos: React.FC = () => {
             Atualizar
           </Button>
 
-          {isAdmin && (
+          {isAdmin && !ehL1LucroPresumido && (
             <Button
               variant="outline"
               size="sm"
@@ -248,104 +552,142 @@ export const Impostos: React.FC = () => {
         </div>
       </div>
 
-      {/* BLOCO DE INDICADORES RBT12, TETO E PARÂMETROS FISCAIS */}
+      {/* BLOCO DE INDICADORES: SINCRONIZADO COM O FILTRO ATIVO */}
       {resumo && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {/* Card 1: RBT12 Acumulado */}
+          {/* Card 1: Faturamento do Período Filtrado */}
           <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
             <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-              RBT12 Atual (Últimos 12 Meses)
+              Faturamento no Período ({mesesFechadosFiltrados.length} meses fechados)
             </span>
-            <strong className="text-base font-bold text-slate-900 block mt-0.5">
-              {formatBRL(resumo.rbt12Atual)}
+            <strong className="text-base font-bold text-slate-900 block mt-0.5 font-mono">
+              {formatBRL(totalFaturamentoPeriodoFiltrado)}
             </strong>
             <span className="text-[10px] text-slate-500 block mt-1">
               Fonte:{' '}
               <span className="font-semibold text-slate-700 capitalize">
-                {resumo.fonteFaturamento === 'metas' ? 'Metas Mensais' : 'Planilha Fiscal'}
+                {resumo.fonteFaturamento === 'metas'
+                  ? 'Metas Mensais'
+                  : resumo.fonteFaturamento === 'fechamentos'
+                    ? 'Fechamentos Diários'
+                    : 'Planilha Fiscal'}
               </span>
             </span>
           </div>
 
-          {/* Card 2: Teto RBT12 R$ 4,8M */}
+          {/* Card 2: RBT12 Ancorado vs Teto Simples (ou Regime L1 Lucro Presumido) */}
+          <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
+            {ehL1LucroPresumido ? (
+              <>
+                <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                  Regime Tributário
+                </span>
+                <strong className="text-base font-bold text-indigo-900 block mt-0.5">
+                  Lucro Presumido
+                </strong>
+                <span className="text-[10px] text-slate-500 block mt-1">
+                  Composição: PIS, COFINS, IRPJ e CSLL (Teto Simples N/A)
+                </span>
+              </>
+            ) : (
+              <>
+                <span
+                  className="text-[10px] text-slate-400 uppercase font-semibold block truncate"
+                  title={rotuloRbt12}
+                >
+                  {rotuloRbt12}
+                </span>
+                <strong className="text-base font-bold text-slate-900 block mt-0.5 font-mono">
+                  {formatBRL(rbt12Ancorado)}
+                </strong>
+                <div className="mt-1 flex items-center justify-between text-[10px]">
+                  <span className="text-slate-500">Teto {formatBRL(resumo.tetoRbt12)}:</span>
+                  <span
+                    className={`font-bold font-mono ${
+                      percentualTetoUtilizadoFiltrado >= 90
+                        ? 'text-rose-600'
+                        : percentualTetoUtilizadoFiltrado >= 75
+                          ? 'text-amber-600'
+                          : 'text-emerald-700'
+                    }`}
+                  >
+                    {formatPct(percentualTetoUtilizadoFiltrado)}
+                  </span>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Card 3: % Impostos / Faturamento do Período (Alíquota Pontual Ponderada) */}
           <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
             <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-              Teto Máximo RBT12 (Simples)
+              % Impostos / Faturamento do Período
             </span>
-            <strong className="text-base font-bold text-slate-900 block mt-0.5">
-              {formatBRL(resumo.tetoRbt12)}
+            <strong className="text-base font-bold text-slate-900 block mt-0.5 font-mono">
+              {formatPct(aliquotaMediaPeriodoFiltrada)}
             </strong>
-            <div className="mt-1 flex items-center justify-between text-[10px]">
-              <span className="text-slate-500">Utilização do Teto:</span>
-              <span
-                className={`font-bold ${
-                  resumo.percentualTetoUtilizado >= 90
-                    ? 'text-rose-600'
-                    : resumo.percentualTetoUtilizado >= 75
-                      ? 'text-amber-600'
-                      : 'text-emerald-700'
-                }`}
-              >
-                {formatPct(resumo.percentualTetoUtilizado)}
+            <div className="mt-1 text-[10px] text-slate-500 flex items-center justify-between">
+              <span>Total Impostos:</span>
+              <span className="font-semibold text-slate-700 font-mono">
+                {formatBRL(totalImpostosPeriodoFiltrado)}
               </span>
             </div>
           </div>
 
-          {/* Card 3: Meta Fiscal 2026 */}
+          {/* Card 4: Média Móvel 12 Meses (Estrutural, Janela Deslizante) */}
           <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
             <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-              Meta Fiscal 2026
+              Média Móvel 12 Meses (Estrutural)
             </span>
-            <strong className="text-base font-bold text-indigo-950 block mt-0.5">
-              {formatBRL(resumo.metaFiscal2026)}
+            <strong className="text-base font-bold text-slate-900 block mt-0.5 font-mono">
+              {formatPct(mediaMovelAncorada)}
             </strong>
             <span
               className="text-[10px] text-slate-500 block mt-1 truncate"
-              title={resumo.sociosParticipacao}
+              title={
+                ultimoMesComDados
+                  ? `Janela deslizante encerrada em ${formatCompetenciaExtenso(ultimoMesComDados.competencia)}`
+                  : 'Janela deslizante 12 meses'
+              }
             >
-              {resumo.sociosParticipacao
-                ? `Sócios: ${resumo.sociosParticipacao}`
-                : 'Planejamento anual'}
+              {ultimoMesComDados
+                ? `Janela até ${formatCompetenciaExtenso(ultimoMesComDados.competencia)}`
+                : 'Janela deslizante'}
             </span>
-          </div>
-
-          {/* Card 4: Alíquota Média Efetiva */}
-          <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
-            <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-              Alíquota Média no Período
-            </span>
-            <strong className="text-base font-bold text-slate-900 block mt-0.5">
-              {formatPct(resumo.aliquotaMediaPeriodo)}
-            </strong>
-            <div className="mt-1 text-[10px] text-slate-500 flex items-center justify-between">
-              <span>Total DARFs:</span>
-              <span className="font-semibold text-slate-700">
-                {formatBRL(resumo.totalImpostosPeriodo)}
-              </span>
-            </div>
           </div>
         </div>
       )}
 
-      {/* TABELA GRADE CNPJ / LOJA × COMPETÊNCIA */}
+      {/* TABELA GRADE CNPJ / LOJA CONFORME A PERIODICIDADE (MENSAL / TRIMESTRAL / SEMESTRAL / ANUAL) */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="p-3.5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
               <FileSpreadsheet className="w-4 h-4 text-amber-600" />
-              Grade Mensal de Faturamento, DARF e Alíquotas Efetivas
+              {ehL1LucroPresumido
+                ? `Grade de Tributos — Lucro Presumido (PIS/COFINS/IR/CSLL) [Visão ${periodicidade.toUpperCase()}]`
+                : `Grade Tributária — Simples Nacional [Visão ${periodicidade.toUpperCase()}]`}
             </h2>
             <div className="text-[11px] text-slate-500 mt-0.5">
-              Loja: <strong>{lojaAtual?.codigo}</strong> — {lojaAtual?.nome} | CNPJ:{' '}
-              <strong>{empresaAtual?.cnpj || 'Não vinculado'}</strong> (
+              Loja: <strong>{lojaAtual?.codigo}</strong> — {lojaAtual?.nome}{' '}
+              {ehL1LucroPresumido && (
+                <span className="ml-1 text-indigo-700 font-semibold bg-indigo-50 px-1.5 py-0.5 rounded text-[10px]">
+                  Optante Lucro Presumido
+                </span>
+              )}{' '}
+              | CNPJ: <strong>{empresaAtual?.cnpj || 'Não vinculado'}</strong> (
               {empresaAtual?.razao_social || '—'})
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-[11px] text-slate-500">
+          <div className="flex items-center gap-3 text-[11px] text-slate-500">
             <span className="flex items-center gap-1">
               <Clock className="w-3.5 h-3.5 text-amber-600" />
-              Vencimento: Dia 20 (mês seguinte)
+              Vencimento: Dia 20 do mês seguinte à competência
+            </span>
+            <span className="text-slate-400">|</span>
+            <span className="font-semibold text-slate-600">
+              Periodicidade: <span className="capitalize text-amber-700">{periodicidade}</span>
             </span>
           </div>
         </div>
@@ -354,11 +696,8 @@ export const Impostos: React.FC = () => {
           <table className="w-full text-xs text-left border-collapse">
             <thead className="bg-slate-100/80 text-slate-700 font-semibold border-b border-slate-200">
               <tr>
-                <th className="p-2.5 border-r border-slate-200 sticky left-0 bg-slate-100 z-10 w-28">
-                  Competência
-                </th>
-                <th className="p-2.5 text-center border-r border-slate-200 w-28">
-                  Vencimento DARF
+                <th className="p-2.5 border-r border-slate-200 sticky left-0 bg-slate-100 z-10 w-36">
+                  {periodicidade === 'mensal' ? 'Competência' : 'Período Agrupado'}
                 </th>
                 <th className="p-2.5 text-center border-r border-slate-200 w-24">Mês Pagto</th>
                 <th className="p-2.5 text-right border-r border-slate-200 font-bold">
@@ -366,55 +705,45 @@ export const Impostos: React.FC = () => {
                 </th>
                 <th className="p-2.5 text-center border-r border-slate-200 w-20">Fonte</th>
                 <th className="p-2.5 text-right border-r border-slate-200 text-rose-900 font-bold">
-                  Impostos / DARF (R$)
+                  {ehL1LucroPresumido
+                    ? 'Tributos (PIS/COFINS/IR/CSLL)'
+                    : 'Impostos / Simples Federal'}
                 </th>
                 <th className="p-2.5 text-center border-r border-slate-200 font-bold bg-amber-50/50">
-                  % Impostos ÷ Fat. (Derivado)
+                  % Impostos ÷ Faturamento (Alíquota Pontual)
                 </th>
                 <th className="p-2.5 text-center border-r border-slate-200">
-                  Média Móvel 12 Meses
+                  Média Móvel 12 Meses (Estrutural)
                 </th>
-                <th className="p-2.5 text-right font-medium">RBT12 Acumulado (R$)</th>
+                <th className="p-2.5 text-right font-medium">
+                  {ehL1LucroPresumido ? 'Faturamento 12M' : 'RBT12 Acumulado (R$)'}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {linhasFiltradas.length === 0 ? (
+              {linhasGradeAgrupadas.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="p-8 text-center text-slate-400">
-                    Nenhum registro de imposto ou faturamento encontrado para esta loja.
+                  <td colSpan={8} className="p-8 text-center text-slate-400">
+                    Nenhum registro de imposto ou faturamento encontrado no período filtrado.
                   </td>
                 </tr>
               ) : (
-                linhasFiltradas.map((l) => {
-                  const dataParts = l.dataVencimento.split('-')
-                  const dataVencBr =
-                    dataParts.length === 3
-                      ? `${dataParts[2]}/${dataParts[1]}/${dataParts[0]}`
-                      : l.dataVencimento
-
-                  const compParts = l.competencia.split('-')
-                  const compBr =
-                    compParts.length === 2 ? `${compParts[1]}/${compParts[0]}` : l.competencia
-                  const pagtoBr =
-                    l.mesPagamento.split('-').length === 2
-                      ? `${l.mesPagamento.split('-')[1]}/${l.mesPagamento.split('-')[0]}`
-                      : l.mesPagamento
-
+                linhasGradeAgrupadas.map((l) => {
                   return (
-                    <tr key={l.competencia} className="transition-colors hover:bg-slate-50/70">
-                      {/* Competência */}
+                    <tr key={l.chave} className="transition-colors hover:bg-slate-50/70">
+                      {/* Competência / Período Agrupado */}
                       <td className="p-2.5 font-semibold text-slate-900 border-r border-slate-200 sticky left-0 bg-inherit z-10">
-                        {compBr}
-                      </td>
-
-                      {/* Vencimento DARF (Dia 20 mês seguinte) */}
-                      <td className="p-2.5 text-center border-r border-slate-200 font-medium text-slate-700">
-                        {dataVencBr}
+                        <div>{l.chave}</div>
+                        {l.subtitulo && l.subtitulo !== l.chave && (
+                          <div className="text-[10px] text-slate-400 font-normal">
+                            {l.subtitulo}
+                          </div>
+                        )}
                       </td>
 
                       {/* Mês Pagamento */}
                       <td className="p-2.5 text-center border-r border-slate-200 text-slate-500 font-mono text-[11px]">
-                        {pagtoBr}
+                        {l.mesPagamento}
                       </td>
 
                       {/* Faturamento */}
@@ -428,24 +757,30 @@ export const Impostos: React.FC = () => {
                           className={`text-[9px] font-semibold px-1.5 py-0.5 rounded ${
                             l.fonteFaturamentoUsada === 'metas'
                               ? 'bg-blue-100 text-blue-800'
-                              : 'bg-slate-100 text-slate-600'
+                              : l.fonteFaturamentoUsada === 'fechamentos'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-slate-100 text-slate-600'
                           }`}
                         >
-                          {l.fonteFaturamentoUsada === 'metas' ? 'Metas' : 'Planilha'}
+                          {l.fonteFaturamentoUsada === 'metas'
+                            ? 'Metas'
+                            : l.fonteFaturamentoUsada === 'fechamentos'
+                              ? 'Fechamentos'
+                              : 'Planilha'}
                         </span>
                       </td>
 
-                      {/* Impostos / DARF */}
+                      {/* Impostos */}
                       <td className="p-2.5 text-right border-r border-slate-200 font-bold text-slate-800 font-mono">
                         {l.impostos > 0 ? formatBRL(l.impostos) : 'R$ 0,00'}
                       </td>
 
-                      {/* % Impostos / Faturamento DERIVADO */}
+                      {/* % Impostos / Faturamento Pontual do período */}
                       <td className="p-2.5 text-center border-r border-slate-200 font-bold bg-amber-50/40 text-amber-950 font-mono">
                         {formatPct(l.percentualImpostos)}
                       </td>
 
-                      {/* Média Móvel 12 Meses */}
+                      {/* Média Móvel 12 Meses (estrutural) */}
                       <td className="p-2.5 text-center border-r border-slate-200 text-slate-700 font-medium font-mono">
                         {formatPct(l.mediaMovel12Meses)}
                       </td>
@@ -459,45 +794,32 @@ export const Impostos: React.FC = () => {
                 })
               )}
             </tbody>
-            {linhasFiltradas.length > 0 && (
+            {linhasGradeAgrupadas.length > 0 && (
               <tfoot className="bg-slate-50 font-bold text-slate-900 border-t-2 border-slate-200">
                 <tr>
                   <td
                     className="p-2.5 border-r border-slate-200 sticky left-0 bg-slate-50 z-10"
-                    colSpan={3}
+                    colSpan={2}
                   >
-                    TOTAL DO PERÍODO
+                    TOTAL DO PERÍODO FILTRADO ({mesesFechadosFiltrados.length} meses fechados)
                   </td>
                   <td className="p-2.5 text-right border-r border-slate-200 font-mono">
-                    {formatBRL(linhasFiltradas.reduce((acc, curr) => acc + curr.faturamento, 0))}
+                    {formatBRL(totalFaturamentoPeriodoFiltrado)}
                   </td>
-                  <td className="p-2.5 border-r border-slate-200"></td>
-                  <td className="p-2.5 text-right border-r border-slate-200 font-mono">
-                    {formatBRL(linhasFiltradas.reduce((acc, curr) => acc + curr.impostos, 0))}
+                  <td className="p-2.5 border-r border-slate-200 text-center text-[10px] text-slate-400">
+                    —
+                  </td>
+                  <td className="p-2.5 text-right border-r border-slate-200 font-mono text-rose-900">
+                    {formatBRL(totalImpostosPeriodoFiltrado)}
                   </td>
                   <td className="p-2.5 text-center border-r border-slate-200 font-mono bg-amber-100/50">
-                    {(() => {
-                      const totFat = linhasFiltradas.reduce(
-                        (acc, curr) => acc + curr.faturamento,
-                        0,
-                      )
-                      const totImp = linhasFiltradas.reduce((acc, curr) => acc + curr.impostos, 0)
-                      return formatPct(totFat > 0 ? (totImp / totFat) * 100 : 0)
-                    })()}
+                    {formatPct(aliquotaMediaPeriodoFiltrada)}
                   </td>
-                  <td className="p-2.5 text-center border-r border-slate-200 font-mono">
-                    {(() => {
-                      const itens = linhasFiltradas.filter((l) => l.percentualImpostos > 0)
-                      const media =
-                        itens.length > 0
-                          ? itens.reduce((acc, curr) => acc + curr.percentualImpostos, 0) /
-                            itens.length
-                          : 0
-                      return formatPct(media)
-                    })()}
+                  <td className="p-2.5 text-center border-r border-slate-200 font-mono text-slate-700">
+                    {formatPct(mediaMovelAncorada)}
                   </td>
-                  <td className="p-2.5 text-right font-mono">
-                    {resumo ? formatBRL(resumo.rbt12Atual) : '—'}
+                  <td className="p-2.5 text-right font-mono text-slate-900">
+                    {formatBRL(rbt12Ancorado)}
                   </td>
                 </tr>
               </tfoot>

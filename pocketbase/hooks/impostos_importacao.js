@@ -47,6 +47,7 @@ routerAdd('POST', '/backend/v1/impostos/importar-lote', (e) => {
   const darfCol = $app.findCollectionByNameOrId('darf_simples_mensais')
   const metasFiscaisCol = $app.findCollectionByNameOrId('metas_fiscais_cnpj')
   const auditCol = $app.findCollectionByNameOrId('auditoria')
+  const origemPadronizada = 'planilha_simples'
 
   function numVal(val, decimais) {
     if (val === undefined || val === null || val === '') return 0
@@ -190,7 +191,7 @@ routerAdd('POST', '/backend/v1/impostos/importar-lote', (e) => {
         darfRecord.set('faturamento_base', faturamentoBase)
         darfRecord.set('valor_impostos', valorImpostos)
         darfRecord.set('aliquota_efetiva', aliquotaEfetiva)
-        darfRecord.set('origem_dados', origemArquivo)
+        darfRecord.set('origem_dados', origemPadronizada)
 
         const obsOriginal = (
           item.observacoes ||

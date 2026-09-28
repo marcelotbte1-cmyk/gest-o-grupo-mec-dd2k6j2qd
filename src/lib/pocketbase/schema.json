@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-28T18:57:36.862Z",
+  "generatedAt": "2026-09-28T19:52:18.510Z",
   "collections": [
     {
       "name": "users",
@@ -5092,6 +5092,36 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "valor_pis",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "valor_cofins",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "valor_cpp",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "valor_irpj",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "valor_csll",
+          "type": "number",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
