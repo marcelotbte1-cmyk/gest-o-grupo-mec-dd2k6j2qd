@@ -60,34 +60,37 @@ export function gerarWorkbookPlanilhaMetasFixture(): ArrayBuffer {
       matrizAba.push([
         'Mês',
         'Ano',
-        'PE',
         'M1',
         'M2',
         'M3',
-        'Fat Liq',
-        '%ano',
-        'Qtde Ticket',
-        '% Ticket',
+        'Faturamento Liquido',
+        '%AA/AT',
+        'Tíquetes',
+        '%26/25',
         'TM',
-        'Desconto R$',
-        '% Desconto',
+        '%26/25',
+        'Desc',
+        '% Desc',
       ])
     } else {
       matrizAba.push([
         'Mês',
         'Ano',
-        'PE',
         'M1',
         'M2',
         'M3',
         'Fat Liq',
-        '%ano',
-        'Qtde Ticket',
-        '% Qtde Ticket',
-        'TM',
-        'PIN',
+        '2025/2024%',
+        'Volume com pin',
+        '2025/2024%',
+        'Qtde Tickets',
+        '2025/2024%',
         'PM',
+        '2025/2024%',
+        'Ticket médio',
+        '2025/2024%',
         'P/A',
+        '2025/2024%',
       ])
     }
 
@@ -128,7 +131,6 @@ export function gerarWorkbookPlanilhaMetasFixture(): ArrayBuffer {
 
           matrizAba.push([nomeMes, yy, m1, m2, fatLiq, '105%', tickets, '100%', tm, '100%'])
         } else if (cfg.modelo === 'under_down') {
-          let pe = 60000 + mult
           let m1 = 80000 + mult
           let m2 = 85000 + mult
           let m3 = 90000 + mult
@@ -138,32 +140,30 @@ export function gerarWorkbookPlanilhaMetasFixture(): ArrayBuffer {
           let descVal = ano === 2026 ? 0 : 5000
           let descPerc = ano === 2026 ? 0 : 6.25
 
+          // Valores literais da planilha real 12.METAS
           if (ano === 2022 && m === 0) {
-            pe = 55000
-            m1 = 65000
-            m2 = 70000
-            m3 = 75000
+            m1 = 0
+            m2 = 0
+            m3 = 0
             fatLiq = 68978.21
             tickets = 212
             tm = 415.53
             descVal = 16805
-            descPerc = 24.36
+            descPerc = 0.243627661547031
           } else if (ano === 2026 && m === 0) {
-            pe = 170000
-            m1 = 185000
-            m2 = 194250
-            m3 = 205000
-            fatLiq = 0
-            tickets = 0
-            tm = 0
-            descVal = 0
-            descPerc = 0
+            m1 = 180000
+            m2 = 190000
+            m3 = 200000
+            fatLiq = 150600
+            tickets = 269
+            tm = 559.851301115242
+            descVal = 27418
+            descPerc = 0.182058432934927
           }
 
           matrizAba.push([
             nomeMes,
             yy,
-            pe,
             m1,
             m2,
             m3,
@@ -172,61 +172,83 @@ export function gerarWorkbookPlanilhaMetasFixture(): ArrayBuffer {
             tickets,
             '100%',
             tm,
+            '100%',
             descVal,
             descPerc,
           ])
         } else {
           // havaianas
-          let pe = 70000 + mult
           let m1 = 90000 + mult
           let m2 = 95000 + mult
           let m3 = 100000 + mult
           let fatLiq = ano === 2026 ? 0 : 88473
-          let tickets = ano === 2026 ? 0 : 1350
-          let tm = ano === 2026 ? 0 : 65.54
           let vol = ano === 2026 ? 0 : 1753
+          let tickets = ano === 2026 ? 0 : 1350
           let pm = ano === 2026 ? 0 : 50.47
+          let tm = ano === 2026 ? 0 : 65.54
           let pa = ano === 2026 ? 0 : 1.3
 
-          if (ano === 2025 && m === 0) {
-            pe = 135000
-            m1 = 148000
-            m2 = 153000
-            m3 = 156000
-            fatLiq = 156000
-            tickets = 1940
-            tm = 80.41
-            vol = 2160
-            pm = 72.22
-            pa = 1.11
-          } else if (ano === 2026 && m === 0) {
-            pe = 110000
-            m1 = 120000
-            m2 = 126000
-            m3 = 132000
-            fatLiq = 0
-            tickets = 0
-            tm = 0
-            vol = 0
-            pm = 0
-            pa = 0
+          // Valores literais da planilha real 12.METAS
+          if (cfg.nome === 'L4' && ano === 2022 && m === 0) {
+            m1 = 0
+            m2 = 0
+            m3 = 0
+            fatLiq = 88473
+            vol = 1753
+            tickets = 1350
+            pm = 50.47
+            tm = 65.54
+            pa = 1.3
+          } else if (cfg.nome === 'L4' && ano === 2026 && m === 0) {
+            m1 = 130000
+            m2 = 135000
+            m3 = 140000
+            fatLiq = 132933
+            vol = 2085
+            tickets = 1877
+            pm = 63.7568345323741
+            tm = 70.8220564730954
+            pa = 1.11081513052744
+          } else if (cfg.nome === 'L9' && ano === 2026 && m === 0) {
+            m1 = 40000
+            m2 = 42500
+            m3 = 45000
+            fatLiq = 42547
+            vol = 726
+            tickets = 660
+            pm = 58.6046831955923
+            tm = 64.4651515151515
+            pa = 1.1
+          } else if (cfg.nome === 'L10' && ano === 2026 && m === 0) {
+            m1 = 45000
+            m2 = 47500
+            m3 = 50000
+            fatLiq = 59689
+            vol = 935
+            tickets = 742
+            pm = 63.8385026737968
+            tm = 80.4433962264151
+            pa = 1.26010781671159
           }
 
           matrizAba.push([
             nomeMes,
             yy,
-            pe,
             m1,
             m2,
             m3,
             fatLiq,
             '104%',
+            vol,
+            '100%',
             tickets,
             '100%',
-            tm,
-            vol,
             pm,
+            '100%',
+            tm,
+            '100%',
             pa,
+            '100%',
           ])
         }
       }

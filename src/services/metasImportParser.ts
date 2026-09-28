@@ -502,6 +502,7 @@ export function processarAbaComMapaFixo(
       const realizado_faturamento = extrairValorColuna(row, colunas, 'realizado_faturamento')
       const realizado_tickets = extrairValorColuna(row, colunas, 'realizado_tickets')
       let realizado_tm = extrairValorColuna(row, colunas, 'realizado_tm')
+      // Cálculo de TM somente se a coluna não foi informada ou veio zerada com fat e tickets presentes
       if (!realizado_tm && realizado_faturamento > 0 && realizado_tickets > 0) {
         realizado_tm = arredondarPrecisao(realizado_faturamento / realizado_tickets, 2)
       }
@@ -525,15 +526,16 @@ export function processarAbaComMapaFixo(
 
       const realizado_volume = extrairValorColuna(row, colunas, 'realizado_volume')
       let realizado_pm = extrairValorColuna(row, colunas, 'realizado_pm')
+      // Cálculo de PM somente se não veio preenchido
       if (!realizado_pm && realizado_faturamento > 0 && realizado_volume > 0) {
         realizado_pm = arredondarPrecisao(realizado_faturamento / realizado_volume, 2)
       }
 
       let realizado_pa = extrairValorColuna(row, colunas, 'realizado_pa')
+      // Cálculo de P/A somente se não veio preenchido
       if (!realizado_pa && realizado_volume > 0 && realizado_tickets > 0) {
         realizado_pa = arredondarPrecisao(realizado_volume / realizado_tickets, 2)
       }
-
       const temAlgumDado =
         meta_mec > 0 ||
         meta_1 > 0 ||
@@ -639,6 +641,7 @@ export function processarAbaComMapaFixo(
       const realizado_faturamento = extrairValorColuna(row, bloco.colunas, 'realizado_faturamento')
       const realizado_tickets = extrairValorColuna(row, bloco.colunas, 'realizado_tickets')
       let realizado_tm = extrairValorColuna(row, bloco.colunas, 'realizado_tm')
+      // Cálculo de TM somente se o valor da planilha for 0
       if (!realizado_tm && realizado_faturamento > 0 && realizado_tickets > 0) {
         realizado_tm = arredondarPrecisao(realizado_faturamento / realizado_tickets, 2)
       }
@@ -666,11 +669,13 @@ export function processarAbaComMapaFixo(
 
       const realizado_volume = extrairValorColuna(row, bloco.colunas, 'realizado_volume')
       let realizado_pm = extrairValorColuna(row, bloco.colunas, 'realizado_pm')
+      // Cálculo de PM somente se o valor da planilha for 0
       if (!realizado_pm && realizado_faturamento > 0 && realizado_volume > 0) {
         realizado_pm = arredondarPrecisao(realizado_faturamento / realizado_volume, 2)
       }
 
       let realizado_pa = extrairValorColuna(row, bloco.colunas, 'realizado_pa')
+      // Cálculo de P/A somente se o valor da planilha for 0
       if (!realizado_pa && realizado_volume > 0 && realizado_tickets > 0) {
         realizado_pa = arredondarPrecisao(realizado_volume / realizado_tickets, 2)
       }
@@ -727,7 +732,6 @@ export function processarAbaComMapaFixo(
       mesContador++
     }
   }
-
   return linhas
 }
 
@@ -966,28 +970,37 @@ export function autoMapearColunas(
   const map: Record<string, string> = {}
   for (const col of colunas) {
     const c = col.trim().toLowerCase()
-    if (c.includes('%') && (c.includes('ano') || c.includes('ant') || c.includes('cresc'))) {
+    // Ignora qualquer coluna percentual de comparativo / atingimento
+    if (
+      c.includes('%') ||
+      c.includes('ating') ||
+      c.includes('cresc') ||
+      c.includes('2025/2024') ||
+      c.includes('26/25') ||
+      c.includes('aa/at')
+    ) {
+      if (/(desconto.*%|%\s*desconto|% desc)/i.test(c)) {
+        if (!map.realizado_desconto_percentual) map.realizado_desconto_percentual = col
+      }
       continue
     }
     if (/^(mês|mes|competencia|competência|periodo)/i.test(c)) {
       if (!map.competencia) map.competencia = col
     } else if (/^ano\b/i.test(c)) {
       if (!map.ano) map.ano = col
-    } else if (/(meta\s*1\b|\bm1\b|meta_1)/i.test(c) && !c.includes('%')) {
+    } else if (/(meta\s*1\b|\bm1\b|meta_1)/i.test(c)) {
       if (!map.meta_1) map.meta_1 = col
-    } else if (/(meta\s*2\b|\bm2\b|meta_2)/i.test(c) && !c.includes('%')) {
+    } else if (/(meta\s*2\b|\bm2\b|meta_2)/i.test(c)) {
       if (!map.meta_2) map.meta_2 = col
-    } else if (/(meta\s*3\b|\bm3\b|meta_3)/i.test(c) && !c.includes('%')) {
+    } else if (/(meta\s*3\b|\bm3\b|meta_3)/i.test(c)) {
       if (!map.meta_3) map.meta_3 = col
-    } else if (/(realizado|fat.*real|fat.*liq|real)/i.test(c) && !c.includes('meta')) {
+    } else if (/(realizado|fat.*real|fat.*liq|faturamento liquido|real)/i.test(c) && !c.includes('meta')) {
       if (!map.realizado_faturamento) map.realizado_faturamento = col
-    } else if (/ticket/i.test(c) && !c.includes('médio') && !c.includes('medio')) {
+    } else if (/(tíquetes|tiquetes|qtde.*ticket|tickets|ticket)/i.test(c) && !c.includes('médio') && !c.includes('medio')) {
       if (!map.realizado_tickets) map.realizado_tickets = col
     } else if (/(tm|ticket\s*médio|ticket\s*medio)/i.test(c)) {
       if (!map.realizado_tm) map.realizado_tm = col
-    } else if (/(desconto.*%|%\s*desconto|% desc)/i.test(c)) {
-      if (!map.realizado_desconto_percentual) map.realizado_desconto_percentual = col
-    } else if (/desconto/i.test(c) && !c.includes('%')) {
+    } else if (/desc/i.test(c)) {
       if (!map.realizado_desconto_valor) map.realizado_desconto_valor = col
     } else if (/(volume|pin\b)/i.test(c)) {
       if (!map.realizado_volume) map.realizado_volume = col

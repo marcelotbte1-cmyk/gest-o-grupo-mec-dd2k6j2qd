@@ -3,6 +3,12 @@
 // Garante idempotência: upsert (update se já existe por loja+competência, create se não existe)
 // Restrito a perfis Administrador e Financeiro
 
+
+
+
+
+
+
 routerAdd('POST', '/backend/v1/metas/importar-lote', (e) => {
   // 1. Verificação de permissões: apenas Administrador ou Financeiro
   const authRecord = e.auth
@@ -287,3 +293,5 @@ routerAdd('POST', '/backend/v1/metas/importar-lote', (e) => {
     errosGerais: errosGerais,
   })
 })
+
+

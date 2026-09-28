@@ -125,97 +125,130 @@ export const COLUNAS_FIXAS_CACAU_PINGO: MapeamentoColunaFixa[] = [
  * Acrescenta Meta 3, Desconto R$ e % Desconto
  * Cabeçalho real: ['Mês', 'Ano', 'M1', 'M2', 'M3', 'Fat Liq', 'Qtde Ticket', 'TM', 'Desconto R$', '% Desconto']
  */
+/**
+ * 3. MODELO UNDER DOWN (L03) - Formato Tabela Contínua
+ * Cabeçalho real verificado na planilha 12.METAS:
+ * ['Mês', 'Ano', 'M1', 'M2', 'M3', 'Faturamento Liquido', '%AA/AT', 'Tíquetes', '%26/25', 'TM', '%26/25', 'Desc', '% Desc']
+ * Col 0: Mês
+ * Col 1: Ano
+ * Col 2: Meta 1 (M1)
+ * Col 3: Meta 2 (M2)
+ * Col 4: Meta 3 (M3)
+ * Col 5: Faturamento Liquido (Realizado Faturamento)
+ * Col 6: %AA/AT (IGNORADA)
+ * Col 7: Tíquetes (Realizado Tickets)
+ * Col 8: %26/25 (IGNORADA)
+ * Col 9: TM (Realizado TM)
+ * Col 10: %26/25 (IGNORADA)
+ * Col 11: Desc (Realizado Desconto Valor R$)
+ * Col 12: % Desc (Realizado Desconto Percentual)
+ */
 export const COLUNAS_TABELA_CONTINUA_UNDER_DOWN: MapeamentoColunaFixa[] = [
   { colIndex: 0, campo: 'mes' },
   { colIndex: 1, campo: 'ano' },
-  { colIndex: 2, campo: 'meta_mec', tipo: 'moeda' }, // PE (Ponto de Equilíbrio mapeado para meta_mec/PE)
-  { colIndex: 3, campo: 'meta_1', tipo: 'moeda' },
-  { colIndex: 4, campo: 'meta_2', tipo: 'moeda' },
-  { colIndex: 5, campo: 'meta_3', tipo: 'moeda' },
-  { colIndex: 6, campo: 'realizado_faturamento', tipo: 'moeda' },
-  // colIndex 7: %ano (IGNORADA)
-  { colIndex: 8, campo: 'realizado_tickets', tipo: 'inteiro' },
-  // colIndex 9: % Ticket (IGNORADA)
-  { colIndex: 10, campo: 'realizado_tm', tipo: 'moeda' },
+  { colIndex: 2, campo: 'meta_1', tipo: 'moeda' },
+  { colIndex: 3, campo: 'meta_2', tipo: 'moeda' },
+  { colIndex: 4, campo: 'meta_3', tipo: 'moeda' },
+  { colIndex: 5, campo: 'realizado_faturamento', tipo: 'moeda' },
+  // colIndex 6: %AA/AT (IGNORADA - nunca gravar no lugar de tickets)
+  { colIndex: 7, campo: 'realizado_tickets', tipo: 'inteiro' },
+  // colIndex 8: % ating/ano (IGNORADA - nunca gravar no lugar de TM)
+  { colIndex: 9, campo: 'realizado_tm', tipo: 'moeda' },
+  // colIndex 10: % ating/ano (IGNORADA - nunca gravar no lugar de descontos)
   { colIndex: 11, campo: 'realizado_desconto_valor', tipo: 'moeda' },
   { colIndex: 12, campo: 'realizado_desconto_percentual', tipo: 'percentual' },
 ]
 
 /**
- * 4. MODELO UNDER DOWN (L03) - Formato Blocos Anuais Empilhados
+ * 4. MODELO UNDER DOWN (L03) - Formato Blocos Anuais Empilhados (legado/alternativo)
  * Col 0: Mês
- * Col 1: PE (Ponto de Equilíbrio / meta_mec)
- * Col 2: Meta 1
- * Col 3: Meta 2
- * Col 4: Meta 3
- * Col 5: Faturamento Realizado
- * Col 6: Tickets
- * Col 7: TM
- * Col 8: Desconto R$
- * Col 9: Desconto %
+ * Col 1: Meta 1
+ * Col 2: Meta 2
+ * Col 3: Meta 3
+ * Col 4: Faturamento Realizado
+ * Col 5: Tickets
+ * Col 6: TM
+ * Col 7: Desconto R$
+ * Col 8: Desconto %
  */
 export const COLUNAS_FIXAS_UNDER_DOWN: MapeamentoColunaFixa[] = [
   { colIndex: 0, campo: 'mes' },
-  { colIndex: 1, campo: 'meta_mec', tipo: 'moeda' },
-  { colIndex: 2, campo: 'meta_1', tipo: 'moeda' },
-  { colIndex: 3, campo: 'meta_2', tipo: 'moeda' },
-  { colIndex: 4, campo: 'meta_3', tipo: 'moeda' },
-  { colIndex: 5, campo: 'realizado_faturamento', tipo: 'moeda' },
-  { colIndex: 6, campo: 'realizado_tickets', tipo: 'inteiro' },
-  { colIndex: 7, campo: 'realizado_tm', tipo: 'moeda' },
-  { colIndex: 8, campo: 'realizado_desconto_valor', tipo: 'moeda' },
-  { colIndex: 9, campo: 'realizado_desconto_percentual', tipo: 'percentual' },
+  { colIndex: 1, campo: 'meta_1', tipo: 'moeda' },
+  { colIndex: 2, campo: 'meta_2', tipo: 'moeda' },
+  { colIndex: 3, campo: 'meta_3', tipo: 'moeda' },
+  { colIndex: 4, campo: 'realizado_faturamento', tipo: 'moeda' },
+  { colIndex: 5, campo: 'realizado_tickets', tipo: 'inteiro' },
+  { colIndex: 6, campo: 'realizado_tm', tipo: 'moeda' },
+  { colIndex: 7, campo: 'realizado_desconto_valor', tipo: 'moeda' },
+  { colIndex: 8, campo: 'realizado_desconto_percentual', tipo: 'percentual' },
 ]
 
 /**
  * 5. MODELO HAVAIANAS (L04, L09, L10) - Formato Tabela Contínua
- * col0: Mês, col1: Ano, col2: PE, col3: Meta1, col4: Meta2, col5: Meta3,
- * col6: Fat Liq, col7: %ano (ignorar), col8: Qtde Ticket, col9: % Qtde Ticket (ignorar),
- * col10: TM, col11: PIN (volume), col12: PM, col13: P/A
+ * Cabeçalho real verificado na planilha 12.METAS:
+ * ['Mês', 'Ano', 'M1', 'M2', 'M3', 'Fat Liq', '2025/2024%', 'Volume com pin', '2025/2024%', 'Qtde Tickets', '2025/2024%', 'PM', '2025/2024%', 'Ticket médio', '2025/2024%', 'P/A', '2025/2024%']
+ * Col 0: Mês
+ * Col 1: Ano
+ * Col 2: Meta 1 (M1)
+ * Col 3: Meta 2 (M2)
+ * Col 4: Meta 3 (M3)
+ * Col 5: Fat Liq (Realizado Faturamento)
+ * Col 6: %ano (IGNORADA)
+ * Col 7: Volume com pin (Realizado Volume)
+ * Col 8: %ano (IGNORADA)
+ * Col 9: Qtde Tickets (Realizado Tickets)
+ * Col 10: %ano (IGNORADA)
+ * Col 11: PM (Realizado PM)
+ * Col 12: %ano (IGNORADA)
+ * Col 13: Ticket médio (Realizado TM)
+ * Col 14: %ano (IGNORADA)
+ * Col 15: P/A (Realizado P/A)
+ * Col 16: %ano (IGNORADA)
  */
 export const COLUNAS_TABELA_CONTINUA_HAVAIANAS: MapeamentoColunaFixa[] = [
   { colIndex: 0, campo: 'mes' },
   { colIndex: 1, campo: 'ano' },
-  { colIndex: 2, campo: 'meta_mec', tipo: 'moeda' }, // PE (Ponto de Equilíbrio mapeado para meta_mec/PE)
-  { colIndex: 3, campo: 'meta_1', tipo: 'moeda' },
-  { colIndex: 4, campo: 'meta_2', tipo: 'moeda' },
-  { colIndex: 5, campo: 'meta_3', tipo: 'moeda' },
-  { colIndex: 6, campo: 'realizado_faturamento', tipo: 'moeda' },
-  // colIndex 7: %ano (IGNORADA)
-  { colIndex: 8, campo: 'realizado_tickets', tipo: 'inteiro' },
-  // colIndex 9: % Qtde Ticket (IGNORADA)
-  { colIndex: 10, campo: 'realizado_tm', tipo: 'moeda' },
-  { colIndex: 11, campo: 'realizado_volume', tipo: 'inteiro' }, // PIN
-  { colIndex: 12, campo: 'realizado_pm', tipo: 'moeda' },
-  { colIndex: 13, campo: 'realizado_pa', tipo: 'decimal' },
-]
-
-/**
- * 6. MODELO HAVAIANAS (L04, L09, L10) - Formato Blocos Anuais Empilhados
- * Col 0: Mês
- * Col 1: PE
- * Col 2: Meta 1
- * Col 3: Meta 2
- * Col 4: Meta 3
- * Col 5: Realizado Faturamento
- * Col 6: Tickets
- * Col 7: TM
- * Col 8: Volume (PIN)
- * Col 9: PM
- * Col 10: P/A
- */
-export const COLUNAS_FIXAS_HAVAIANAS: MapeamentoColunaFixa[] = [
-  { colIndex: 0, campo: 'mes' },
-  { colIndex: 1, campo: 'meta_mec', tipo: 'moeda' },
   { colIndex: 2, campo: 'meta_1', tipo: 'moeda' },
   { colIndex: 3, campo: 'meta_2', tipo: 'moeda' },
   { colIndex: 4, campo: 'meta_3', tipo: 'moeda' },
   { colIndex: 5, campo: 'realizado_faturamento', tipo: 'moeda' },
+  // colIndex 6: 2025/2024% (IGNORADA)
+  { colIndex: 7, campo: 'realizado_volume', tipo: 'inteiro' }, // Volume com pin
+  // colIndex 8: 2025/2024% (IGNORADA)
+  { colIndex: 9, campo: 'realizado_tickets', tipo: 'inteiro' },
+  // colIndex 10: 2025/2024% (IGNORADA)
+  { colIndex: 11, campo: 'realizado_pm', tipo: 'moeda' },
+  // colIndex 12: 2025/2024% (IGNORADA)
+  { colIndex: 13, campo: 'realizado_tm', tipo: 'moeda' }, // Ticket médio
+  // colIndex 14: 2025/2024% (IGNORADA)
+  { colIndex: 15, campo: 'realizado_pa', tipo: 'decimal' },
+  // colIndex 16: 2025/2024% (IGNORADA)
+]
+
+/**
+ * 6. MODELO HAVAIANAS (L04, L09, L10) - Formato Blocos Anuais Empilhados (legado/alternativo)
+ * Col 0: Mês
+ * Col 1: Meta 1
+ * Col 2: Meta 2
+ * Col 3: Meta 3
+ * Col 4: Realizado Faturamento
+ * Col 5: Volume (PIN)
+ * Col 6: Tickets
+ * Col 7: PM
+ * Col 8: TM
+ * Col 9: P/A
+ */
+export const COLUNAS_FIXAS_HAVAIANAS: MapeamentoColunaFixa[] = [
+  { colIndex: 0, campo: 'mes' },
+  { colIndex: 1, campo: 'meta_1', tipo: 'moeda' },
+  { colIndex: 2, campo: 'meta_2', tipo: 'moeda' },
+  { colIndex: 3, campo: 'meta_3', tipo: 'moeda' },
+  { colIndex: 4, campo: 'realizado_faturamento', tipo: 'moeda' },
+  { colIndex: 5, campo: 'realizado_volume', tipo: 'inteiro' },
   { colIndex: 6, campo: 'realizado_tickets', tipo: 'inteiro' },
-  { colIndex: 7, campo: 'realizado_tm', tipo: 'moeda' },
-  { colIndex: 8, campo: 'realizado_volume', tipo: 'inteiro' },
-  { colIndex: 9, campo: 'realizado_pm', tipo: 'moeda' },
-  { colIndex: 10, campo: 'realizado_pa', tipo: 'decimal' },
+  { colIndex: 7, campo: 'realizado_pm', tipo: 'moeda' },
+  { colIndex: 8, campo: 'realizado_tm', tipo: 'moeda' },
+  { colIndex: 9, campo: 'realizado_pa', tipo: 'decimal' },
 ]
 
 /**

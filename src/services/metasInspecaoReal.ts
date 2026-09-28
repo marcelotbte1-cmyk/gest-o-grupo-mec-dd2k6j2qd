@@ -11,7 +11,7 @@ export async function inspecionarTudo() {
   for (const name of wb.SheetNames) {
     const ws = wb.Sheets[name]
     const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' })
-    relatorio[name] = rows.slice(0, 15)
+    relatorio[name] = rows.slice(0, 60)
   }
-  return relatorio
+  return { relatorio, wb }
 }
