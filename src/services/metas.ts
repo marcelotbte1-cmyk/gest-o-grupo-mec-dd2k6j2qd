@@ -769,6 +769,12 @@ export async function gerarDistribuicaoDiaria(
   metaCacauMensal?: number,
   metaTmMensal?: number,
   metaTicketsMensal?: number,
+  opcoesPerfil?: {
+    metaPeMensal?: number
+    meta1Mensal?: number
+    meta2Mensal?: number
+    meta3Mensal?: number
+  },
 ): Promise<MetaDistribuicaoDiaria[]> {
   const [anoStr, mesStr] = competencia.split('-')
   const ano = parseInt(anoStr, 10)
@@ -893,6 +899,18 @@ export async function gerarDistribuicaoDiaria(
     const metaFatDia = d.aberto ? Math.round(metaFaturamentoMensal * proporcao * 100) / 100 : 0
     const metaMecDia = metaMecMensal ? Math.round(metaMecMensal * proporcao * 100) / 100 : 0
     const metaCacauDia = metaCacauMensal ? Math.round(metaCacauMensal * proporcao * 100) / 100 : 0
+    const metaPeDia = opcoesPerfil?.metaPeMensal
+      ? Math.round(opcoesPerfil.metaPeMensal * proporcao * 100) / 100
+      : 0
+    const meta1Dia = opcoesPerfil?.meta1Mensal
+      ? Math.round(opcoesPerfil.meta1Mensal * proporcao * 100) / 100
+      : metaFatDia || 0
+    const meta2Dia = opcoesPerfil?.meta2Mensal
+      ? Math.round(opcoesPerfil.meta2Mensal * proporcao * 100) / 100
+      : 0
+    const meta3Dia = opcoesPerfil?.meta3Mensal
+      ? Math.round(opcoesPerfil.meta3Mensal * proporcao * 100) / 100
+      : 0
     const metaTmDia = metaTmMensal || 0
     const metaTicketsDia =
       metaTmDia > 0
@@ -914,6 +932,10 @@ export async function gerarDistribuicaoDiaria(
       meta_faturamento_dia: metaFatDia,
       meta_mec_dia: metaMecDia,
       meta_cacau_dia: metaCacauDia,
+      meta_pe_dia: metaPeDia,
+      meta_1_dia: meta1Dia,
+      meta_2_dia: meta2Dia,
+      meta_3_dia: meta3Dia,
       meta_tm_dia: metaTmDia,
       meta_tickets_dia: metaTicketsDia,
       observacao: d.motivoFechado || jaExiste?.observacao,

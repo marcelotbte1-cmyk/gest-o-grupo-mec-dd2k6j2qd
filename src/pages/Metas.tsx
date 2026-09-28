@@ -224,6 +224,32 @@ export const Metas: React.FC = () => {
 
   const modeloCodigo = modeloAtivo?.codigo || 'cacau_pingo'
 
+  // Perfil da loja para colunas e regras comparativas e diárias
+  const codLojaLimpo = (lojaAtiva?.codigo || '').toUpperCase()
+  const nomeLojaLimpo = (lojaAtiva?.nome || '').toUpperCase()
+  const segmentoLojaLimpo = (lojaAtiva?.segmento || '').toUpperCase()
+
+  const ehPingoDoce =
+    ['LOJA 06', 'LOJA 6', 'L06', 'L6', 'LOJA 11', 'L11'].some((c) => codLojaLimpo.includes(c)) ||
+    nomeLojaLimpo.includes('PINGO DOCE') ||
+    segmentoLojaLimpo.includes('PINGO DOCE')
+
+  const ehUnderDown =
+    ['LOJA 03', 'LOJA 3', 'L03', 'L3'].some((c) => codLojaLimpo.includes(c)) ||
+    nomeLojaLimpo.includes('UNDER DOWN') ||
+    segmentoLojaLimpo.includes('UNDER DOWN') ||
+    modeloCodigo === 'under_down'
+
+  const ehHavaianas =
+    ['LOJA 04', 'LOJA 4', 'L04', 'L4', 'LOJA 09', 'LOJA 9', 'L09', 'L9', 'LOJA 10', 'L10'].some(
+      (c) => codLojaLimpo.includes(c),
+    ) ||
+    nomeLojaLimpo.includes('HAVAIANAS') ||
+    segmentoLojaLimpo.includes('HAVAIANAS') ||
+    modeloCodigo === 'havaianas'
+
+  const ehCacauShow = !ehPingoDoce && !ehUnderDown && !ehHavaianas
+
   // Mapeamento dos 12 meses indexados
   const mapaMetasAtual = useMemo(() => {
     const map = new Map<number, MetaMensal>()
@@ -261,11 +287,12 @@ export const Metas: React.FC = () => {
     return `${sinal}${val.toFixed(1)}%`
   }
 
-  // Totais do período (seja ano inteiro ou período personalizado)
+  // Totais do período (seja ano inteiro ou período personalizado livre)
   const totaisAno = useMemo(() => {
+    const tituloMetaPrincipal = ehCacauShow ? 'Meta MEC' : ehPingoDoce ? 'Meta 1' : 'Meta 1'
+
     if (tipoPeriodo === 'personalizado' && dataInicioPersonalizada && dataFimPersonalizada) {
-      // Cálculo exato no intervalo personalizado:
-      // Realizado: soma dos fechamentos reais no intervalo
+      // Intervalo personalizado livre (ex.: 15/03 a 14/04)
       let realizadoFat = 0
       let realizadoTickets = 0
       let diasComFechamento = 0
@@ -278,13 +305,17 @@ export const Metas: React.FC = () => {
         }
       }
 
-      // Meta do período: soma das metas diárias distribuídas no intervalo;
-      // se não houver distribuição diária para certos dias, usa pró-rata da meta mensal proporcional
+      // Meta do período: soma das metas diárias distribuídas para cada dia do intervalo.
+      // Se algum dia não possuir registro em metas_distribuicao_diaria, calcula pró-rata a partir da meta mensal daquele mês.
       const mapaDist = new Map<string, MetaDistribuicaoDiaria>()
       for (const d of distribuicoesIntervalo) {
-        if (d.data) mapaDist.set(d.data.substring(0, 10), d)
+        if (d.data) {
+          const chave = d.data.substring(0, 10)
+          mapaDist.set(chave, d)
+        }
       }
 
+      let metaPrincipalPeriodo = 0
       let meta1 = 0
       let meta2 = 0
       let meta3 = 0
@@ -292,7 +323,6 @@ export const Metas: React.FC = () => {
       const dIni = new Date(`${dataInicioPersonalizada}T00:00:00`)
       const dFim = new Date(`${dataFimPersonalizada}T00:00:00`)
 
-      // Itera dia a dia no intervalo
       const cur = new Date(dIni)
       while (cur <= dFim) {
         const y = cur.getFullYear()
@@ -301,16 +331,35 @@ export const Metas: React.FC = () => {
         const dtStr = `${y}-${String(m).padStart(2, '0')}-${String(diaNum).padStart(2, '0')}`
 
         const distDia = mapaDist.get(dtStr)
-        if (distDia && distDia.meta_faturamento_dia !== undefined) {
-          meta1 += distDia.meta_faturamento_dia || 0
-          meta2 += distDia.meta_faturamento_dia || 0
+        if (distDia) {
+          let valDia = 0
+          if (ehCacauShow) {
+            valDia = distDia.meta_mec_dia || distDia.meta_faturamento_dia || 0
+          } else if (ehPingoDoce) {
+            valDia = distDia.meta_1_dia || distDia.meta_faturamento_dia || 0
+          } else {
+            valDia = distDia.meta_1_dia || distDia.meta_pe_dia || distDia.meta_faturamento_dia || 0
+          }
+          metaPrincipalPeriodo += valDia
+          meta1 += distDia.meta_1_dia || distDia.meta_faturamento_dia || 0
+          meta2 += distDia.meta_2_dia || 0
+          meta3 += distDia.meta_3_dia || 0
         } else {
-          // Pró-rata por dia do mês com fallback de peso
+          // Pró-rata da meta mensal proporcional
           const metaMes = y === anoSelecionado ? mapaMetasAtual.get(m) : undefined
           const diasNoMes = new Date(y, m, 0).getDate()
+          let metaMesVal = 0
+          if (ehCacauShow) {
+            metaMesVal = metaMes?.meta_mec || metaMes?.meta_1 || 0
+          } else if (ehPingoDoce) {
+            metaMesVal = metaMes?.meta_1 || 0
+          } else {
+            metaMesVal = metaMes?.meta_1 || metaMes?.meta_mec || 0
+          }
           const m1 = metaMes?.meta_1 || 0
           const m2 = metaMes?.meta_2 || 0
           const m3 = metaMes?.meta_3 || 0
+          metaPrincipalPeriodo += diasNoMes > 0 ? metaMesVal / diasNoMes : 0
           meta1 += diasNoMes > 0 ? m1 / diasNoMes : 0
           meta2 += diasNoMes > 0 ? m2 / diasNoMes : 0
           meta3 += diasNoMes > 0 ? m3 / diasNoMes : 0
@@ -319,10 +368,13 @@ export const Metas: React.FC = () => {
         cur.setDate(cur.getDate() + 1)
       }
 
-      const atingimentoGeral = meta1 > 0 ? (realizadoFat / meta1) * 100 : 0
+      const atingimentoGeral =
+        metaPrincipalPeriodo > 0 ? (realizadoFat / metaPrincipalPeriodo) * 100 : 0
       const tmGeral = realizadoTickets > 0 ? realizadoFat / realizadoTickets : 0
 
       return {
+        tituloMetaPrincipal,
+        metaPrincipal: metaPrincipalPeriodo,
         meta1,
         meta2,
         meta3,
@@ -340,6 +392,7 @@ export const Metas: React.FC = () => {
     }
 
     // Período Ano Inteiro (padrão)
+    let metaPrincipal = 0
     let meta1 = 0
     let meta2 = 0
     let meta3 = 0
@@ -355,6 +408,14 @@ export const Metas: React.FC = () => {
       const ant = mapaMetasAnterior.get(mes)
 
       if (at) {
+        if (ehCacauShow) {
+          metaPrincipal += at.meta_mec || at.meta_1 || 0
+        } else if (ehPingoDoce) {
+          metaPrincipal += at.meta_1 || 0
+        } else {
+          metaPrincipal += at.meta_1 || at.meta_mec || 0
+        }
+
         meta1 += at.meta_1 || 0
         meta2 += at.meta_2 || 0
         meta3 += at.meta_3 || 0
@@ -371,7 +432,7 @@ export const Metas: React.FC = () => {
       }
     }
 
-    const atingimentoGeral = meta1 > 0 ? (realizadoFat / meta1) * 100 : 0
+    const atingimentoGeral = metaPrincipal > 0 ? (realizadoFat / metaPrincipal) * 100 : 0
     const crescimentoVsAnoAnterior =
       fatAnteriorTotal > 0 ? ((realizadoFat - fatAnteriorTotal) / fatAnteriorTotal) * 100 : 0
     const tmGeral = realizadoTickets > 0 ? realizadoFat / realizadoTickets : 0
@@ -379,6 +440,8 @@ export const Metas: React.FC = () => {
     const paGeral = realizadoTickets > 0 ? realizadoVolume / realizadoTickets : 0
 
     return {
+      tituloMetaPrincipal,
+      metaPrincipal,
       meta1,
       meta2,
       meta3,
@@ -402,6 +465,8 @@ export const Metas: React.FC = () => {
     anoSelecionado,
     mapaMetasAtual,
     mapaMetasAnterior,
+    ehCacauShow,
+    ehPingoDoce,
   ])
 
   return (
@@ -436,25 +501,70 @@ export const Metas: React.FC = () => {
             </Select>
           </div>
 
-          <div className="flex items-center border border-slate-200 rounded-lg bg-white h-9 px-1">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 text-slate-600 hover:text-slate-900"
-              onClick={() => setAnoSelecionado((a) => a - 1)}
+          {/* Alternador de Período: Ano Inteiro ou Período Livre */}
+          <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+            <button
+              type="button"
+              onClick={() => setTipoPeriodo('ano')}
+              className={`text-xs px-2.5 py-1.5 rounded-md font-medium transition-colors ${
+                tipoPeriodo === 'ano'
+                  ? 'bg-white text-slate-900 shadow-sm font-semibold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
             >
-              <ChevronLeft className="w-4 h-4" />
-            </Button>
-            <span className="text-xs font-bold px-2 text-slate-800">{anoSelecionado}</span>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 text-slate-600 hover:text-slate-900"
-              onClick={() => setAnoSelecionado((a) => a + 1)}
+              Ano Inteiro
+            </button>
+            <button
+              type="button"
+              onClick={() => setTipoPeriodo('personalizado')}
+              className={`text-xs px-2.5 py-1.5 rounded-md font-medium transition-colors ${
+                tipoPeriodo === 'personalizado'
+                  ? 'bg-white text-slate-900 shadow-sm font-semibold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
             >
-              <ChevronRight className="w-4 h-4" />
-            </Button>
+              Período Livre
+            </button>
           </div>
+
+          {tipoPeriodo === 'ano' ? (
+            <div className="flex items-center border border-slate-200 rounded-lg bg-white h-9 px-1">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7 text-slate-600 hover:text-slate-900"
+                onClick={() => setAnoSelecionado((a) => a - 1)}
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </Button>
+              <span className="text-xs font-bold px-2 text-slate-800">{anoSelecionado}</span>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7 text-slate-600 hover:text-slate-900"
+                onClick={() => setAnoSelecionado((a) => a + 1)}
+              >
+                <ChevronRight className="w-4 h-4" />
+              </Button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-lg px-2 h-9">
+              <span className="text-[11px] text-slate-500 font-medium">De</span>
+              <input
+                type="date"
+                value={dataInicioPersonalizada}
+                onChange={(e) => setDataInicioPersonalizada(e.target.value)}
+                className="text-xs border-0 bg-transparent p-0 text-slate-800 focus:outline-none focus:ring-0 font-medium cursor-pointer"
+              />
+              <span className="text-[11px] text-slate-500 font-medium">até</span>
+              <input
+                type="date"
+                value={dataFimPersonalizada}
+                onChange={(e) => setDataFimPersonalizada(e.target.value)}
+                className="text-xs border-0 bg-transparent p-0 text-slate-800 focus:outline-none focus:ring-0 font-medium cursor-pointer"
+              />
+            </div>
+          )}
 
           {podeEditarMetas && (
             <>
@@ -529,32 +639,41 @@ export const Metas: React.FC = () => {
       {/* ABA 1: GRADE HISTÓRICA DE METAS */}
       {abaAtiva === 'grade_mensal' && (
         <div className="space-y-4">
-          {/* Card Resumo Anual */}
+          {/* Card Resumo Anual / Período Ajustável */}
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
             <div className="bg-white p-3 rounded-lg border border-slate-200">
               <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-                Meta 1 Anual
+                {totaisAno.ehPersonalizado
+                  ? `Meta do Período (${totaisAno.tituloMetaPrincipal})`
+                  : `${totaisAno.tituloMetaPrincipal} Anual`}
               </span>
               <strong className="text-sm font-bold text-slate-900">
-                {formatBRL(totaisAno.meta1)}
+                {formatBRL(totaisAno.metaPrincipal)}
               </strong>
+              {totaisAno.ehPersonalizado && (
+                <span className="text-[10px] text-indigo-600 font-medium block">
+                  Período recalculado
+                </span>
+              )}
             </div>
 
             <div className="bg-white p-3 rounded-lg border border-slate-200">
               <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-                Realizado Acumulado
+                {totaisAno.ehPersonalizado ? 'Realizado no Período' : 'Realizado Acumulado'}
               </span>
               <strong className="text-sm font-bold text-slate-900">
                 {formatBRL(totaisAno.realizadoFat)}
               </strong>
               <span className="text-[10px] text-slate-500 block">
-                {totaisAno.mesesComRealizado} mês(es) com fechamento
+                {totaisAno.ehPersonalizado
+                  ? `${totaisAno.mesesComRealizado} dia(s) com fechamento`
+                  : `${totaisAno.mesesComRealizado} mês(es) com fechamento`}
               </span>
             </div>
 
             <div className="bg-white p-3 rounded-lg border border-slate-200">
               <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-                Atingimento M1
+                Atingimento ({totaisAno.tituloMetaPrincipal})
               </span>
               <strong
                 className={`text-sm font-bold ${
@@ -563,24 +682,41 @@ export const Metas: React.FC = () => {
               >
                 {formatPercent(totaisAno.atingimentoGeral)}
               </strong>
+              {totaisAno.ehPersonalizado && (
+                <span className="text-[10px] text-slate-500 block">
+                  Faturamento x Meta no período
+                </span>
+              )}
             </div>
 
             <div className="bg-white p-3 rounded-lg border border-slate-200">
               <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-                Vs Ano Anterior ({anoSelecionado - 1})
+                {totaisAno.ehPersonalizado
+                  ? 'Filtro Ativo'
+                  : `Vs Ano Anterior (${anoSelecionado - 1})`}
               </span>
-              <strong
-                className={`text-sm font-bold flex items-center gap-1 ${
-                  totaisAno.crescimentoVsAnoAnterior >= 0 ? 'text-emerald-700' : 'text-rose-600'
-                }`}
-              >
-                {totaisAno.crescimentoVsAnoAnterior >= 0 ? (
-                  <TrendingUp className="w-3.5 h-3.5" />
-                ) : (
-                  <TrendingDown className="w-3.5 h-3.5" />
-                )}
-                {formatPercent(totaisAno.crescimentoVsAnoAnterior, true)}
-              </strong>
+              {totaisAno.ehPersonalizado ? (
+                <div>
+                  <strong className="text-xs font-semibold text-indigo-900 block">
+                    {dataInicioPersonalizada.split('-').reverse().join('/')} a{' '}
+                    {dataFimPersonalizada.split('-').reverse().join('/')}
+                  </strong>
+                  <span className="text-[10px] text-slate-500 block">Personalizado livre</span>
+                </div>
+              ) : (
+                <strong
+                  className={`text-sm font-bold flex items-center gap-1 ${
+                    totaisAno.crescimentoVsAnoAnterior >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                  }`}
+                >
+                  {totaisAno.crescimentoVsAnoAnterior >= 0 ? (
+                    <TrendingUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <TrendingDown className="w-3.5 h-3.5" />
+                  )}
+                  {formatPercent(totaisAno.crescimentoVsAnoAnterior, true)}
+                </strong>
+              )}
             </div>
 
             <div className="bg-white p-3 rounded-lg border border-slate-200">
@@ -644,10 +780,42 @@ export const Metas: React.FC = () => {
                     <th className="p-2.5 border-r border-slate-200 sticky left-0 bg-slate-100 z-10 w-28">
                       Mês / Ano
                     </th>
-                    <th className="p-2.5 text-right border-r border-slate-200">Meta 1</th>
-                    <th className="p-2.5 text-right border-r border-slate-200">Meta 2</th>
-                    {['under_down', 'havaianas'].includes(modeloCodigo) && (
-                      <th className="p-2.5 text-right border-r border-slate-200">Meta 3</th>
+                    {/* Cabeçalho dos tipos de meta por perfil */}
+                    {ehCacauShow && (
+                      <>
+                        <th className="p-2.5 text-right border-r border-slate-200 text-amber-950 font-bold">
+                          Meta MEC
+                        </th>
+                        <th className="p-2.5 text-right border-r border-slate-200 text-amber-950 font-bold">
+                          Meta Cacau
+                        </th>
+                      </>
+                    )}
+                    {ehPingoDoce && (
+                      <>
+                        <th className="p-2.5 text-right border-r border-slate-200 font-bold">
+                          Meta 1
+                        </th>
+                        <th className="p-2.5 text-right border-r border-slate-200 font-bold">
+                          Meta 2
+                        </th>
+                      </>
+                    )}
+                    {(ehUnderDown || ehHavaianas) && (
+                      <>
+                        <th className="p-2.5 text-right border-r border-slate-200 text-blue-900 font-bold">
+                          PE
+                        </th>
+                        <th className="p-2.5 text-right border-r border-slate-200 text-emerald-900 font-bold">
+                          Meta 1
+                        </th>
+                        <th className="p-2.5 text-right border-r border-slate-200 font-bold">
+                          Meta 2
+                        </th>
+                        <th className="p-2.5 text-right border-r border-slate-200 font-bold">
+                          Meta 3
+                        </th>
+                      </>
                     )}
                     <th className="p-2.5 text-right border-r border-slate-200 font-bold">
                       Realizado Fat.
@@ -658,13 +826,41 @@ export const Metas: React.FC = () => {
                     </th>
                     <th className="p-2.5 text-center border-r border-slate-200">% vs Ant.</th>
 
-                    {/* Indicadores complementares do modelo */}
+                    {/* Indicadores complementares e comparativos com ano anterior */}
                     <th className="p-2.5 text-right border-r border-slate-200">Tickets</th>
+
+                    {/* Cacau Show e Pingo Doce: Tickets ano anterior ao lado dos tickets */}
+                    {(ehCacauShow || ehPingoDoce) && (
+                      <th className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                        Tks {anoSelecionado - 1}
+                      </th>
+                    )}
+
+                    {/* Under Down (L03): coluna comparativa de tickets x ano anterior */}
+                    {ehUnderDown && (
+                      <>
+                        <th className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                          Tks {anoSelecionado - 1}
+                        </th>
+                        <th className="p-2.5 text-center border-r border-slate-200">Tks vs Ant.</th>
+                      </>
+                    )}
+
+                    {/* Havaianas (L04, L09, L10): DUAS colunas comparativas: tickets e P/A x ano anterior */}
+                    {ehHavaianas && (
+                      <>
+                        <th className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                          Tks {anoSelecionado - 1}
+                        </th>
+                        <th className="p-2.5 text-center border-r border-slate-200">Tks vs Ant.</th>
+                      </>
+                    )}
+
                     <th className="p-2.5 text-right border-r border-slate-200">TM (R$)</th>
                     <th className="p-2.5 text-center border-r border-slate-200">TM vs Ant.</th>
 
                     {/* Específicos Under Down */}
-                    {modeloCodigo === 'under_down' && (
+                    {ehUnderDown && (
                       <>
                         <th className="p-2.5 text-right border-r border-slate-200">Desconto R$</th>
                         <th className="p-2.5 text-center border-r border-slate-200">% Desconto</th>
@@ -672,11 +868,15 @@ export const Metas: React.FC = () => {
                     )}
 
                     {/* Específicos Havaianas */}
-                    {modeloCodigo === 'havaianas' && (
+                    {ehHavaianas && (
                       <>
                         <th className="p-2.5 text-right border-r border-slate-200">Volume (pçs)</th>
                         <th className="p-2.5 text-right border-r border-slate-200">PM (R$)</th>
                         <th className="p-2.5 text-center border-r border-slate-200">P/A</th>
+                        <th className="p-2.5 text-center border-r border-slate-200 text-slate-500">
+                          P/A {anoSelecionado - 1}
+                        </th>
+                        <th className="p-2.5 text-center border-r border-slate-200">P/A vs Ant.</th>
                       </>
                     )}
 
@@ -688,23 +888,55 @@ export const Metas: React.FC = () => {
                     const at = mapaMetasAtual.get(mes.num)
                     const ant = mapaMetasAnterior.get(mes.num)
 
+                    const metaMec = at?.meta_mec || 0
+                    const metaCacau = at?.meta_cacau || 0
+                    const metaPe = at?.meta_mec || 0
                     const meta1 = at?.meta_1 || 0
                     const meta2 = at?.meta_2 || 0
                     const meta3 = at?.meta_3 || 0
                     const realizadoFat = at?.realizado_faturamento || 0
 
-                    const atingimento =
-                      meta1 > 0 && realizadoFat > 0 ? (realizadoFat / meta1) * 100 : 0
-                    const bateuMeta = realizadoFat > 0 && meta1 > 0 && realizadoFat >= meta1
-                    // Destaque funcional em vermelho para meses futuros / em planejamento (meta lançada sem realizado)
-                    const ehPlanejamentoFuturo = meta1 > 0 && (!realizadoFat || realizadoFat === 0)
+                    // Meta de referência para atingimento do mês
+                    let metaRefMes = meta1
+                    if (ehCacauShow) {
+                      metaRefMes = metaMec > 0 ? metaMec : metaCacau
+                    } else if (ehPingoDoce) {
+                      metaRefMes = meta1 > 0 ? meta1 : meta2
+                    } else {
+                      // Under Down e Havaianas
+                      metaRefMes = meta1 > 0 ? meta1 : metaPe > 0 ? metaPe : meta2
+                    }
 
-                    // Comparativo com mesmo mês do ano anterior
+                    const atingimento =
+                      metaRefMes > 0 && realizadoFat > 0 ? (realizadoFat / metaRefMes) * 100 : 0
+                    const bateuMetaRef =
+                      realizadoFat > 0 && metaRefMes > 0 && realizadoFat >= metaRefMes
+
+                    // Bater cada meta individual (verde claro na célula correspondente)
+                    const bateuMec = realizadoFat > 0 && metaMec > 0 && realizadoFat >= metaMec
+                    const bateuCacau =
+                      realizadoFat > 0 && metaCacau > 0 && realizadoFat >= metaCacau
+                    const bateuPe = realizadoFat > 0 && metaPe > 0 && realizadoFat >= metaPe
+                    const bateuM1 = realizadoFat > 0 && meta1 > 0 && realizadoFat >= meta1
+                    const bateuM2 = realizadoFat > 0 && meta2 > 0 && realizadoFat >= meta2
+                    const bateuM3 = realizadoFat > 0 && meta3 > 0 && realizadoFat >= meta3
+
+                    // Destaque funcional em vermelho para meses futuros / em planejamento (meta lançada sem realizado)
+                    const ehPlanejamentoFuturo =
+                      metaRefMes > 0 && (!realizadoFat || realizadoFat === 0)
+
+                    // Comparativo de Faturamento com mesmo mês do ano anterior
                     const fatAnterior = ant?.realizado_faturamento || 0
                     const compVsAnt =
                       fatAnterior > 0 && realizadoFat > 0
                         ? ((realizadoFat - fatAnterior) / fatAnterior) * 100
                         : null
+
+                    // Tickets e comparativo
+                    const tksAtual = at?.realizado_tickets || 0
+                    const tksAnt = ant?.realizado_tickets || 0
+                    const tksVsAnt =
+                      tksAnt > 0 && tksAtual > 0 ? ((tksAtual - tksAnt) / tksAnt) * 100 : null
 
                     // TM
                     const tmAtual =
@@ -716,15 +948,25 @@ export const Metas: React.FC = () => {
                     const tmVsAnt =
                       tmAnt > 0 && tmAtual > 0 ? ((tmAtual - tmAnt) / tmAnt) * 100 : null
 
+                    // P/A (Havaianas)
+                    const paAtual =
+                      at?.realizado_pa ||
+                      (at?.realizado_tickets && at?.realizado_volume
+                        ? at.realizado_volume / at.realizado_tickets
+                        : 0)
+                    const paAnt =
+                      ant?.realizado_pa ||
+                      (ant?.realizado_tickets && ant?.realizado_volume
+                        ? ant.realizado_volume / ant.realizado_tickets
+                        : 0)
+                    const paVsAnt =
+                      paAnt > 0 && paAtual > 0 ? ((paAtual - paAnt) / paAnt) * 100 : null
+
                     return (
                       <tr
                         key={mes.num}
                         className={`transition-colors hover:bg-slate-50/70 ${
-                          bateuMeta
-                            ? 'bg-emerald-50/50'
-                            : ehPlanejamentoFuturo
-                              ? 'bg-rose-50/40'
-                              : ''
+                          ehPlanejamentoFuturo ? 'bg-rose-50/30' : ''
                         }`}
                       >
                         {/* Mês / Ano */}
@@ -732,7 +974,7 @@ export const Metas: React.FC = () => {
                           <span>
                             {mes.nome.substring(0, 3)}/{anoSelecionado}
                           </span>
-                          {bateuMeta && (
+                          {bateuMetaRef && (
                             <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100/80 px-1 py-0.5 rounded">
                               BATIDA
                             </span>
@@ -744,32 +986,109 @@ export const Metas: React.FC = () => {
                           )}
                         </td>
 
-                        {/* Meta 1 */}
-                        <td
-                          className={`p-2.5 text-right border-r border-slate-200 font-medium ${
-                            ehPlanejamentoFuturo ? 'text-rose-700 font-bold' : 'text-slate-800'
-                          }`}
-                        >
-                          {formatBRL(meta1)}
-                        </td>
+                        {/* Colunas de Meta por perfil — Iluminar em verde claro SOMENTE a célula da meta batida */}
 
-                        {/* Meta 2 */}
-                        <td className="p-2.5 text-right border-r border-slate-200 text-slate-700">
-                          {formatBRL(meta2)}
-                        </td>
+                        {/* 1. CACAU SHOW: Meta MEC + Meta Cacau */}
+                        {ehCacauShow && (
+                          <>
+                            <td
+                              className={`p-2.5 text-right border-r border-slate-200 font-medium ${
+                                bateuMec
+                                  ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                  : ehPlanejamentoFuturo
+                                    ? 'text-rose-700 font-bold'
+                                    : 'text-slate-800'
+                              }`}
+                            >
+                              {formatBRL(metaMec)}
+                            </td>
+                            <td
+                              className={`p-2.5 text-right border-r border-slate-200 font-medium ${
+                                bateuCacau
+                                  ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                  : 'text-slate-700'
+                              }`}
+                            >
+                              {formatBRL(metaCacau)}
+                            </td>
+                          </>
+                        )}
 
-                        {/* Meta 3 (Under Down e Havaianas) */}
-                        {['under_down', 'havaianas'].includes(modeloCodigo) && (
-                          <td className="p-2.5 text-right border-r border-slate-200 text-slate-700">
-                            {formatBRL(meta3)}
-                          </td>
+                        {/* 2. PINGO DOCE: Meta 1 + Meta 2 */}
+                        {ehPingoDoce && (
+                          <>
+                            <td
+                              className={`p-2.5 text-right border-r border-slate-200 font-medium ${
+                                bateuM1
+                                  ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                  : ehPlanejamentoFuturo
+                                    ? 'text-rose-700 font-bold'
+                                    : 'text-slate-800'
+                              }`}
+                            >
+                              {formatBRL(meta1)}
+                            </td>
+                            <td
+                              className={`p-2.5 text-right border-r border-slate-200 font-medium ${
+                                bateuM2
+                                  ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                  : 'text-slate-700'
+                              }`}
+                            >
+                              {formatBRL(meta2)}
+                            </td>
+                          </>
+                        )}
+
+                        {/* 3. UNDER DOWN & HAVAIANAS: PE + Meta 1 + Meta 2 + Meta 3 */}
+                        {(ehUnderDown || ehHavaianas) && (
+                          <>
+                            <td
+                              className={`p-2.5 text-right border-r border-slate-200 font-medium ${
+                                bateuPe
+                                  ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                  : 'text-blue-900'
+                              }`}
+                            >
+                              {formatBRL(metaPe)}
+                            </td>
+                            <td
+                              className={`p-2.5 text-right border-r border-slate-200 font-medium ${
+                                bateuM1
+                                  ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                  : ehPlanejamentoFuturo
+                                    ? 'text-rose-700 font-bold'
+                                    : 'text-emerald-900'
+                              }`}
+                            >
+                              {formatBRL(meta1)}
+                            </td>
+                            <td
+                              className={`p-2.5 text-right border-r border-slate-200 font-medium ${
+                                bateuM2
+                                  ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                  : 'text-slate-700'
+                              }`}
+                            >
+                              {formatBRL(meta2)}
+                            </td>
+                            <td
+                              className={`p-2.5 text-right border-r border-slate-200 font-medium ${
+                                bateuM3
+                                  ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                  : 'text-slate-700'
+                              }`}
+                            >
+                              {formatBRL(meta3)}
+                            </td>
+                          </>
                         )}
 
                         {/* Realizado Faturamento */}
                         <td
                           className={`p-2.5 text-right border-r border-slate-200 font-bold ${
-                            bateuMeta
-                              ? 'text-emerald-800 bg-emerald-100/40'
+                            bateuMetaRef
+                              ? 'text-emerald-800 bg-emerald-50'
                               : realizadoFat > 0
                                 ? 'text-slate-900'
                                 : 'text-slate-400'
@@ -781,7 +1100,7 @@ export const Metas: React.FC = () => {
                         {/* % Atingimento */}
                         <td
                           className={`p-2.5 text-center border-r border-slate-200 font-semibold ${
-                            bateuMeta
+                            bateuMetaRef
                               ? 'text-emerald-800'
                               : atingimento > 0
                                 ? 'text-slate-700'
@@ -811,8 +1130,55 @@ export const Metas: React.FC = () => {
 
                         {/* Tickets */}
                         <td className="p-2.5 text-right border-r border-slate-200 text-slate-700">
-                          {formatNumero(at?.realizado_tickets)}
+                          {formatNumero(tksAtual)}
                         </td>
+
+                        {/* Cacau Show e Pingo Doce: Tickets ano anterior ao lado dos tickets */}
+                        {(ehCacauShow || ehPingoDoce) && (
+                          <td className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                            {formatNumero(tksAnt)}
+                          </td>
+                        )}
+
+                        {/* Under Down (L03): Tickets ano anterior + comparativo */}
+                        {ehUnderDown && (
+                          <>
+                            <td className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                              {formatNumero(tksAnt)}
+                            </td>
+                            <td
+                              className={`p-2.5 text-center border-r border-slate-200 ${
+                                tksVsAnt === null
+                                  ? 'text-slate-400'
+                                  : tksVsAnt >= 0
+                                    ? 'text-emerald-700 font-medium'
+                                    : 'text-rose-600 font-medium'
+                              }`}
+                            >
+                              {tksVsAnt !== null ? formatPercent(tksVsAnt, true) : '-'}
+                            </td>
+                          </>
+                        )}
+
+                        {/* Havaianas (L04, L09, L10): Tickets ano anterior + comparativo */}
+                        {ehHavaianas && (
+                          <>
+                            <td className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                              {formatNumero(tksAnt)}
+                            </td>
+                            <td
+                              className={`p-2.5 text-center border-r border-slate-200 ${
+                                tksVsAnt === null
+                                  ? 'text-slate-400'
+                                  : tksVsAnt >= 0
+                                    ? 'text-emerald-700 font-medium'
+                                    : 'text-rose-600 font-medium'
+                              }`}
+                            >
+                              {tksVsAnt !== null ? formatPercent(tksVsAnt, true) : '-'}
+                            </td>
+                          </>
+                        )}
 
                         {/* TM */}
                         <td className="p-2.5 text-right border-r border-slate-200 text-slate-700 font-medium">
@@ -833,7 +1199,7 @@ export const Metas: React.FC = () => {
                         </td>
 
                         {/* Under Down Extras */}
-                        {modeloCodigo === 'under_down' && (
+                        {ehUnderDown && (
                           <>
                             <td className="p-2.5 text-right border-r border-slate-200 text-slate-700">
                               {formatBRL(at?.realizado_desconto_valor)}
@@ -847,7 +1213,7 @@ export const Metas: React.FC = () => {
                         )}
 
                         {/* Havaianas Extras */}
-                        {modeloCodigo === 'havaianas' && (
+                        {ehHavaianas && (
                           <>
                             <td className="p-2.5 text-right border-r border-slate-200 text-slate-700">
                               {formatNumero(at?.realizado_volume)}
@@ -856,7 +1222,21 @@ export const Metas: React.FC = () => {
                               {formatBRL(at?.realizado_pm)}
                             </td>
                             <td className="p-2.5 text-center border-r border-slate-200 text-slate-700 font-medium">
-                              {at?.realizado_pa ? at.realizado_pa.toFixed(2) : '-'}
+                              {paAtual ? paAtual.toFixed(2) : '-'}
+                            </td>
+                            <td className="p-2.5 text-center border-r border-slate-200 text-slate-500 font-medium">
+                              {paAnt ? paAnt.toFixed(2) : '-'}
+                            </td>
+                            <td
+                              className={`p-2.5 text-center border-r border-slate-200 ${
+                                paVsAnt === null
+                                  ? 'text-slate-400'
+                                  : paVsAnt >= 0
+                                    ? 'text-emerald-700 font-medium'
+                                    : 'text-rose-600 font-medium'
+                              }`}
+                            >
+                              {paVsAnt !== null ? formatPercent(paVsAnt, true) : '-'}
                             </td>
                           </>
                         )}
@@ -991,20 +1371,60 @@ export const Metas: React.FC = () => {
                     <tr>
                       <th className="p-2 border-r border-slate-200 w-24">Data</th>
                       <th className="p-2 border-r border-slate-200 w-24">Dia Semana</th>
-                      <th className="p-2 text-center border-r border-slate-200 w-20">Peso %</th>
-                      <th className="p-2 text-right border-r border-slate-200">Meta Dia (R$)</th>
-                      <th className="p-2 text-right border-r border-slate-200">Meta MEC</th>
-                      <th className="p-2 text-right border-r border-slate-200">Meta Cacau</th>
-                      <th className="p-2 text-right border-r border-slate-200">Meta TM</th>
-                      <th className="p-2 text-right border-r border-slate-200">Meta Tickets</th>
+                      <th className="p-2 text-center border-r border-slate-200 w-16">Peso %</th>
+
+                      {/* Colunas de Meta conforme perfil da loja */}
+                      {ehCacauShow && (
+                        <>
+                          <th className="p-2 text-right border-r border-slate-200 text-amber-950 font-bold">
+                            Meta MEC
+                          </th>
+                          <th className="p-2 text-right border-r border-slate-200 text-amber-950 font-bold">
+                            Meta Cacau
+                          </th>
+                        </>
+                      )}
+
+                      {ehPingoDoce && (
+                        <>
+                          <th className="p-2 text-right border-r border-slate-200 font-bold">
+                            Meta 1
+                          </th>
+                          <th className="p-2 text-right border-r border-slate-200 font-bold">
+                            Meta 2
+                          </th>
+                        </>
+                      )}
+
+                      {(ehUnderDown || ehHavaianas) && (
+                        <>
+                          <th className="p-2 text-right border-r border-slate-200 text-blue-900 font-bold">
+                            PE
+                          </th>
+                          <th className="p-2 text-right border-r border-slate-200 text-emerald-900 font-bold">
+                            Meta 1
+                          </th>
+                          <th className="p-2 text-right border-r border-slate-200 font-bold">
+                            Meta 2
+                          </th>
+                          <th className="p-2 text-right border-r border-slate-200 font-bold">
+                            Meta 3
+                          </th>
+                        </>
+                      )}
+
                       <th className="p-2 text-right border-r border-slate-200 font-bold">
                         Realizado Fat.
                       </th>
                       <th className="p-2 text-center border-r border-slate-200">% Ating.</th>
-                      <th className="p-2 text-right border-r border-slate-200">Tickets Real.</th>
+
+                      <th className="p-2 text-right border-r border-slate-200">Meta TM</th>
                       <th className="p-2 text-right border-r border-slate-200">TM Real.</th>
+                      <th className="p-2 text-right border-r border-slate-200">Meta Tickets</th>
+                      <th className="p-2 text-right border-r border-slate-200">Tickets Real.</th>
+
                       <th className="p-2 w-28">Observações</th>
-                      <th className="p-2 text-center w-20">Ações</th>
+                      <th className="p-2 text-center w-16">Ações</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1013,18 +1433,49 @@ export const Metas: React.FC = () => {
                         ? item.data.substring(0, 10).split('-').reverse().join('/')
                         : `Dia ${item.dia_mes}`
 
-                      const metaDia = item.meta_faturamento_dia || 0
+                      const metaDiaMec = item.meta_mec_dia || 0
+                      const metaDiaCacau = item.meta_cacau_dia || 0
+                      const metaDiaPe =
+                        item.meta_pe_dia ||
+                        (ehUnderDown || ehHavaianas ? item.meta_mec_dia || 0 : 0)
+                      const metaDia1 =
+                        item.meta_1_dia ||
+                        (ehPingoDoce || ehUnderDown || ehHavaianas
+                          ? item.meta_faturamento_dia || 0
+                          : item.meta_1_dia || 0)
+                      const metaDia2 = item.meta_2_dia || 0
+                      const metaDia3 = item.meta_3_dia || 0
+
                       const realDia = item.realizado_faturamento_dia || 0
-                      const ating = metaDia > 0 && realDia > 0 ? (realDia / metaDia) * 100 : 0
-                      const bateu = realDia > 0 && metaDia > 0 && realDia >= metaDia
+
+                      // Meta de referência para cálculo do atingimento do dia
+                      let metaRefDia = item.meta_faturamento_dia || 0
+                      if (ehCacauShow) {
+                        metaRefDia = metaDiaMec > 0 ? metaDiaMec : metaDiaCacau
+                      } else if (ehPingoDoce) {
+                        metaRefDia = metaDia1 > 0 ? metaDia1 : metaDia2
+                      } else {
+                        metaRefDia = metaDia1 > 0 ? metaDia1 : metaDiaPe > 0 ? metaDiaPe : metaDia2
+                      }
+
+                      const ating = metaRefDia > 0 && realDia > 0 ? (realDia / metaRefDia) * 100 : 0
+                      const bateuDia = realDia > 0 && metaRefDia > 0 && realDia >= metaRefDia
                       const ehFimDeSemana =
                         item.dia_semana === 'Sábado' || item.dia_semana === 'Domingo'
+
+                      // Coloração verde claro por célula da meta batida
+                      const bateuMec = realDia > 0 && metaDiaMec > 0 && realDia >= metaDiaMec
+                      const bateuCacau = realDia > 0 && metaDiaCacau > 0 && realDia >= metaDiaCacau
+                      const bateuPe = realDia > 0 && metaDiaPe > 0 && realDia >= metaDiaPe
+                      const bateuM1 = realDia > 0 && metaDia1 > 0 && realDia >= metaDia1
+                      const bateuM2 = realDia > 0 && metaDia2 > 0 && realDia >= metaDia2
+                      const bateuM3 = realDia > 0 && metaDia3 > 0 && realDia >= metaDia3
 
                       return (
                         <tr
                           key={item.id}
                           className={`hover:bg-slate-50/70 transition-colors ${
-                            bateu ? 'bg-emerald-50/40' : ehFimDeSemana ? 'bg-slate-50/30' : ''
+                            ehFimDeSemana ? 'bg-slate-50/40' : ''
                           }`}
                         >
                           <td className="p-2 font-medium text-slate-800 border-r border-slate-200">
@@ -1040,25 +1491,102 @@ export const Metas: React.FC = () => {
                           <td className="p-2 text-center border-r border-slate-200 text-slate-500 font-mono">
                             {item.peso_dia ? `${item.peso_dia}%` : '-'}
                           </td>
-                          <td className="p-2 text-right border-r border-slate-200 font-medium text-slate-900">
-                            {formatBRL(metaDia)}
-                          </td>
-                          <td className="p-2 text-right border-r border-slate-200 text-slate-600">
-                            {formatBRL(item.meta_mec_dia)}
-                          </td>
-                          <td className="p-2 text-right border-r border-slate-200 text-slate-600">
-                            {formatBRL(item.meta_cacau_dia)}
-                          </td>
-                          <td className="p-2 text-right border-r border-slate-200 text-slate-600">
-                            {formatBRL(item.meta_tm_dia)}
-                          </td>
-                          <td className="p-2 text-right border-r border-slate-200 text-slate-600">
-                            {formatNumero(item.meta_tickets_dia)}
-                          </td>
+
+                          {/* Cacau Show: Meta MEC + Meta Cacau */}
+                          {ehCacauShow && (
+                            <>
+                              <td
+                                className={`p-2 text-right border-r border-slate-200 font-medium ${
+                                  bateuMec
+                                    ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                    : 'text-slate-700'
+                                }`}
+                              >
+                                {formatBRL(metaDiaMec)}
+                              </td>
+                              <td
+                                className={`p-2 text-right border-r border-slate-200 font-medium ${
+                                  bateuCacau
+                                    ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                    : 'text-slate-700'
+                                }`}
+                              >
+                                {formatBRL(metaDiaCacau)}
+                              </td>
+                            </>
+                          )}
+
+                          {/* Pingo Doce: Meta 1 + Meta 2 */}
+                          {ehPingoDoce && (
+                            <>
+                              <td
+                                className={`p-2 text-right border-r border-slate-200 font-medium ${
+                                  bateuM1
+                                    ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                    : 'text-slate-700'
+                                }`}
+                              >
+                                {formatBRL(metaDia1)}
+                              </td>
+                              <td
+                                className={`p-2 text-right border-r border-slate-200 font-medium ${
+                                  bateuM2
+                                    ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                    : 'text-slate-700'
+                                }`}
+                              >
+                                {formatBRL(metaDia2)}
+                              </td>
+                            </>
+                          )}
+
+                          {/* Under Down e Havaianas: PE + Meta 1 + Meta 2 + Meta 3 */}
+                          {(ehUnderDown || ehHavaianas) && (
+                            <>
+                              <td
+                                className={`p-2 text-right border-r border-slate-200 font-medium ${
+                                  bateuPe
+                                    ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                    : 'text-blue-900'
+                                }`}
+                              >
+                                {formatBRL(metaDiaPe)}
+                              </td>
+                              <td
+                                className={`p-2 text-right border-r border-slate-200 font-medium ${
+                                  bateuM1
+                                    ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                    : 'text-emerald-900'
+                                }`}
+                              >
+                                {formatBRL(metaDia1)}
+                              </td>
+                              <td
+                                className={`p-2 text-right border-r border-slate-200 font-medium ${
+                                  bateuM2
+                                    ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                    : 'text-slate-700'
+                                }`}
+                              >
+                                {formatBRL(metaDia2)}
+                              </td>
+                              <td
+                                className={`p-2 text-right border-r border-slate-200 font-medium ${
+                                  bateuM3
+                                    ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                    : 'text-slate-700'
+                                }`}
+                              >
+                                {formatBRL(metaDia3)}
+                              </td>
+                            </>
+                          )}
+
+                          {/* Realizado Faturamento */}
                           <td
                             className={`p-2 text-right border-r border-slate-200 font-bold ${
-                              bateu
-                                ? 'text-emerald-800 bg-emerald-100/30'
+                              bateuDia
+                                ? 'text-emerald-800 bg-emerald-50'
                                 : realDia > 0
                                   ? 'text-slate-900'
                                   : 'text-slate-400'
@@ -1066,9 +1594,11 @@ export const Metas: React.FC = () => {
                           >
                             {formatBRL(realDia)}
                           </td>
+
+                          {/* % Atingimento */}
                           <td
                             className={`p-2 text-center border-r border-slate-200 font-semibold ${
-                              bateu
+                              bateuDia
                                 ? 'text-emerald-700'
                                 : ating > 0
                                   ? 'text-slate-700'
@@ -1077,12 +1607,20 @@ export const Metas: React.FC = () => {
                           >
                             {formatPercent(ating)}
                           </td>
-                          <td className="p-2 text-right border-r border-slate-200 text-slate-700">
-                            {formatNumero(item.realizado_tickets_dia)}
+
+                          <td className="p-2 text-right border-r border-slate-200 text-slate-600">
+                            {formatBRL(item.meta_tm_dia)}
                           </td>
                           <td className="p-2 text-right border-r border-slate-200 text-slate-700">
                             {formatBRL(item.realizado_tm_dia)}
                           </td>
+                          <td className="p-2 text-right border-r border-slate-200 text-slate-600">
+                            {formatNumero(item.meta_tickets_dia)}
+                          </td>
+                          <td className="p-2 text-right border-r border-slate-200 text-slate-700">
+                            {formatNumero(item.realizado_tickets_dia)}
+                          </td>
+
                           <td className="p-2 text-slate-500 truncate max-w-[120px]">
                             {item.observacao || '-'}
                           </td>
@@ -1130,6 +1668,7 @@ export const Metas: React.FC = () => {
           open={modalDistribuicaoOpen}
           onOpenChange={setModalDistribuicaoOpen}
           loja={lojaAtiva}
+          modelo={modeloAtivo}
           competencia={`${anoSelecionado}-${String(mesDistribuicao).padStart(2, '0')}`}
           metaMensal={mapaMetasAtual.get(mesDistribuicao) || null}
           onSucesso={carregarDistribuicao}
@@ -1168,6 +1707,7 @@ export const Metas: React.FC = () => {
           open={modalEditarDiaOpen}
           onOpenChange={setModalEditarDiaOpen}
           loja={lojaAtiva}
+          modelo={modeloAtivo}
           diaItem={diaParaEditar}
           onSucesso={carregarDistribuicao}
         />

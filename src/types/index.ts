@@ -1110,6 +1110,10 @@ export interface MetaDistribuicaoDiaria {
   meta_faturamento_dia?: number
   meta_mec_dia?: number
   meta_cacau_dia?: number
+  meta_pe_dia?: number
+  meta_1_dia?: number
+  meta_2_dia?: number
+  meta_3_dia?: number
   meta_tm_dia?: number
   meta_tickets_dia?: number
 

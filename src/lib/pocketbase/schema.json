@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-28T02:56:01.321Z",
+  "generatedAt": "2026-09-28T03:15:29.964Z",
   "collections": [
     {
       "name": "users",
@@ -4963,6 +4963,30 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "meta_pe_dia",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_1_dia",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_2_dia",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_3_dia",
+          "type": "number",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [

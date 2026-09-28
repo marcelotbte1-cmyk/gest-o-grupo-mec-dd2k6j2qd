@@ -12,13 +12,14 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/hooks/use-toast'
 import { Edit2, RefreshCw, Save } from 'lucide-react'
-import type { MetaDistribuicaoDiaria, Loja } from '@/types'
+import type { MetaDistribuicaoDiaria, Loja, MetaModeloOperacao } from '@/types'
 import { atualizarDiaDistribuicao } from '@/services/metas'
 
 interface ModalEditarDiaDistribuicaoProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   loja: Loja
+  modelo?: MetaModeloOperacao | null
   diaItem: MetaDistribuicaoDiaria | null
   onSucesso: () => void
 }
@@ -27,14 +28,46 @@ export const ModalEditarDiaDistribuicao: React.FC<ModalEditarDiaDistribuicaoProp
   open,
   onOpenChange,
   loja,
+  modelo,
   diaItem,
   onSucesso,
 }) => {
   const { toast } = useToast()
 
+  // Classificação do perfil da loja
+  const codLojaLimpo = (loja.codigo || '').toUpperCase()
+  const nomeLojaLimpo = (loja.nome || '').toUpperCase()
+  const segmentoLojaLimpo = (loja.segmento || '').toUpperCase()
+
+  const ehPingoDoce =
+    ['LOJA 06', 'LOJA 6', 'L06', 'L6', 'LOJA 11', 'L11'].some((c) => codLojaLimpo.includes(c)) ||
+    nomeLojaLimpo.includes('PINGO DOCE') ||
+    segmentoLojaLimpo.includes('PINGO DOCE')
+
+  const ehUnderDown =
+    ['LOJA 03', 'LOJA 3', 'L03', 'L3'].some((c) => codLojaLimpo.includes(c)) ||
+    nomeLojaLimpo.includes('UNDER DOWN') ||
+    segmentoLojaLimpo.includes('UNDER DOWN') ||
+    modelo?.codigo === 'under_down'
+
+  const ehHavaianas =
+    ['LOJA 04', 'LOJA 4', 'L04', 'L4', 'LOJA 09', 'LOJA 9', 'L09', 'L9', 'LOJA 10', 'L10'].some(
+      (c) => codLojaLimpo.includes(c),
+    ) ||
+    nomeLojaLimpo.includes('HAVAIANAS') ||
+    segmentoLojaLimpo.includes('HAVAIANAS') ||
+    modelo?.codigo === 'havaianas'
+
+  const ehCacauShow = !ehPingoDoce && !ehUnderDown && !ehHavaianas
+
+  // Campos por perfil
   const [metaFat, setMetaFat] = useState<number>(0)
   const [metaMec, setMetaMec] = useState<number>(0)
   const [metaCacau, setMetaCacau] = useState<number>(0)
+  const [metaPe, setMetaPe] = useState<number>(0)
+  const [meta1, setMeta1] = useState<number>(0)
+  const [meta2, setMeta2] = useState<number>(0)
+  const [meta3, setMeta3] = useState<number>(0)
   const [metaTm, setMetaTm] = useState<number>(0)
   const [metaTickets, setMetaTickets] = useState<number>(0)
 
@@ -50,6 +83,15 @@ export const ModalEditarDiaDistribuicao: React.FC<ModalEditarDiaDistribuicaoProp
       setMetaFat(diaItem.meta_faturamento_dia || 0)
       setMetaMec(diaItem.meta_mec_dia || 0)
       setMetaCacau(diaItem.meta_cacau_dia || 0)
+      setMetaPe(diaItem.meta_pe_dia || (ehUnderDown || ehHavaianas ? diaItem.meta_mec_dia || 0 : 0))
+      setMeta1(
+        diaItem.meta_1_dia ||
+          (ehPingoDoce
+            ? diaItem.meta_faturamento_dia || 0
+            : diaItem.meta_1_dia || diaItem.meta_faturamento_dia || 0),
+      )
+      setMeta2(diaItem.meta_2_dia || 0)
+      setMeta3(diaItem.meta_3_dia || 0)
       setMetaTm(diaItem.meta_tm_dia || 0)
       setMetaTickets(diaItem.meta_tickets_dia || 0)
 
@@ -58,28 +100,47 @@ export const ModalEditarDiaDistribuicao: React.FC<ModalEditarDiaDistribuicaoProp
       setRealTm(diaItem.realizado_tm_dia || 0)
       setObservacao(diaItem.observacao || '')
     }
-  }, [diaItem, open])
+  }, [diaItem, open, ehUnderDown, ehHavaianas, ehPingoDoce])
 
   const handleSalvar = async () => {
     if (!diaItem?.id) return
 
     try {
       setSalvando(true)
-      await atualizarDiaDistribuicao(diaItem.id, {
+
+      const payload: Partial<MetaDistribuicaoDiaria> = {
         meta_faturamento_dia: metaFat,
-        meta_mec_dia: metaMec,
-        meta_cacau_dia: metaCacau,
         meta_tm_dia: metaTm,
         meta_tickets_dia: metaTickets,
         realizado_faturamento_dia: realFat,
         realizado_tickets_dia: realTickets,
         realizado_tm_dia: realTm,
         observacao,
-      })
+      }
+
+      if (ehCacauShow) {
+        payload.meta_mec_dia = metaMec
+        payload.meta_cacau_dia = metaCacau
+        payload.meta_faturamento_dia = metaMec > 0 ? metaMec : metaFat
+      } else if (ehPingoDoce) {
+        payload.meta_1_dia = meta1
+        payload.meta_2_dia = meta2
+        payload.meta_faturamento_dia = meta1 > 0 ? meta1 : metaFat
+      } else {
+        // Under Down ou Havaianas
+        payload.meta_pe_dia = metaPe
+        payload.meta_1_dia = meta1
+        payload.meta_2_dia = meta2
+        payload.meta_3_dia = meta3
+        payload.meta_mec_dia = metaPe // compatibilidade de schema legado
+        payload.meta_faturamento_dia = meta1 > 0 ? meta1 : metaPe > 0 ? metaPe : metaFat
+      }
+
+      await atualizarDiaDistribuicao(diaItem.id, payload)
 
       toast({
         title: 'Dia atualizado com sucesso!',
-        description: `Metas e realizado do dia ${diaItem.dia_mes} foram gravados.`,
+        description: `Metas e realizado do dia ${diaItem.dia_mes} foram gravados conforme o perfil.`,
       })
 
       onSucesso()
@@ -99,6 +160,14 @@ export const ModalEditarDiaDistribuicao: React.FC<ModalEditarDiaDistribuicaoProp
     ? diaItem.data.substring(0, 10).split('-').reverse().join('/')
     : ''
 
+  const perfilDescricao = ehCacauShow
+    ? 'Cacau Show (Meta MEC + Meta Cacau)'
+    : ehPingoDoce
+      ? 'Pingo Doce (Meta 1 + Meta 2)'
+      : ehUnderDown
+        ? 'Under Down (PE + Meta 1 + Meta 2 + Meta 3)'
+        : 'Havaianas (PE + Meta 1 + Meta 2 + Meta 3)'
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
@@ -109,47 +178,125 @@ export const ModalEditarDiaDistribuicao: React.FC<ModalEditarDiaDistribuicaoProp
           </DialogTitle>
           <DialogDescription className="text-xs text-slate-500">
             {loja.codigo} • {loja.nome} — Ajuste manual das metas ou realizado do dia
+            <br />
+            Perfil: <span className="font-semibold text-slate-700">{perfilDescricao}</span>
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-3.5 py-2">
-          <div className="space-y-1">
-            <Label className="text-xs font-semibold text-slate-800">
-              Meta Faturamento do Dia (R$)
-            </Label>
-            <Input
-              type="number"
-              step="0.01"
-              value={metaFat || ''}
-              onChange={(e) => setMetaFat(parseFloat(e.target.value) || 0)}
-              className="text-xs h-8 font-semibold"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <Label className="text-xs text-slate-600">Meta MEC (R$)</Label>
-              <Input
-                type="number"
-                step="0.01"
-                value={metaMec || ''}
-                onChange={(e) => setMetaMec(parseFloat(e.target.value) || 0)}
-                className="text-xs h-8"
-              />
+          {/* CACAU SHOW: Meta MEC e Meta Cacau */}
+          {ehCacauShow && (
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold text-amber-950">Meta MEC do Dia (R$)</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  value={metaMec || ''}
+                  onChange={(e) => {
+                    const v = parseFloat(e.target.value) || 0
+                    setMetaMec(v)
+                    setMetaFat(v)
+                  }}
+                  className="text-xs h-8 font-semibold text-amber-900"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold text-amber-950">
+                  Meta Cacau do Dia (R$)
+                </Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  value={metaCacau || ''}
+                  onChange={(e) => setMetaCacau(parseFloat(e.target.value) || 0)}
+                  className="text-xs h-8 font-semibold text-amber-900"
+                />
+              </div>
             </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-slate-600">Meta Franquia / Cacau (R$)</Label>
-              <Input
-                type="number"
-                step="0.01"
-                value={metaCacau || ''}
-                onChange={(e) => setMetaCacau(parseFloat(e.target.value) || 0)}
-                className="text-xs h-8"
-              />
-            </div>
-          </div>
+          )}
 
-          <div className="grid grid-cols-2 gap-3">
+          {/* PINGO DOCE: Meta 1 e Meta 2 */}
+          {ehPingoDoce && (
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold text-slate-800">Meta 1 do Dia (R$)</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  value={meta1 || ''}
+                  onChange={(e) => {
+                    const v = parseFloat(e.target.value) || 0
+                    setMeta1(v)
+                    setMetaFat(v)
+                  }}
+                  className="text-xs h-8 font-semibold text-slate-900"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold text-slate-800">Meta 2 do Dia (R$)</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  value={meta2 || ''}
+                  onChange={(e) => setMeta2(parseFloat(e.target.value) || 0)}
+                  className="text-xs h-8 font-semibold text-slate-900"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* UNDER DOWN & HAVAIANAS: PE, Meta 1, Meta 2, Meta 3 */}
+          {(ehUnderDown || ehHavaianas) && (
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold text-blue-900">PE do Dia (R$)</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  value={metaPe || ''}
+                  onChange={(e) => setMetaPe(parseFloat(e.target.value) || 0)}
+                  className="text-xs h-8 font-semibold text-blue-900"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold text-emerald-900">Meta 1 do Dia (R$)</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  value={meta1 || ''}
+                  onChange={(e) => {
+                    const v = parseFloat(e.target.value) || 0
+                    setMeta1(v)
+                    setMetaFat(v)
+                  }}
+                  className="text-xs h-8 font-semibold text-emerald-900"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold text-slate-800">Meta 2 do Dia (R$)</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  value={meta2 || ''}
+                  onChange={(e) => setMeta2(parseFloat(e.target.value) || 0)}
+                  className="text-xs h-8 font-semibold text-slate-900"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold text-slate-800">Meta 3 do Dia (R$)</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  value={meta3 || ''}
+                  onChange={(e) => setMeta3(parseFloat(e.target.value) || 0)}
+                  className="text-xs h-8 font-semibold text-slate-900"
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-3 pt-1 border-t border-slate-100">
             <div className="space-y-1">
               <Label className="text-xs text-slate-600">Meta TM (R$)</Label>
               <Input
