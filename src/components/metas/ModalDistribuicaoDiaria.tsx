@@ -86,8 +86,13 @@ export const ModalDistribuicaoDiaria: React.FC<ModalDistribuicaoDiariaProps> = (
   // Atualiza se props mudarem
   React.useEffect(() => {
     if (metaMensal) {
-      setMetaMec(metaMensal.meta_mec || metaMensal.meta_1 || 0)
-      setMetaCacau(metaMensal.meta_cacau || metaMensal.meta_2 || 0)
+      if (ehCacauShow) {
+        setMetaMec(metaMensal.meta_1 || metaMensal.meta_mec || 0)
+        setMetaCacau(metaMensal.meta_2 || metaMensal.meta_cacau || 0)
+      } else {
+        setMetaMec(metaMensal.meta_mec || 0)
+        setMetaCacau(metaMensal.meta_cacau || 0)
+      }
       setMeta1(metaMensal.meta_1 || 0)
       setMeta2(metaMensal.meta_2 || 0)
       setMetaPe(ehUnderDown || ehHavaianas ? metaMensal.meta_mec || 0 : 0)
@@ -95,7 +100,7 @@ export const ModalDistribuicaoDiaria: React.FC<ModalDistribuicaoDiariaProps> = (
       setMetaTm(metaMensal.meta_tm || 0)
       setMetaTickets(metaMensal.meta_tickets || 0)
     }
-  }, [metaMensal, ehUnderDown, ehHavaianas])
+  }, [metaMensal, ehCacauShow, ehUnderDown, ehHavaianas])
 
   const handleGerar = async () => {
     // Determinar meta faturamento principal para distribuição base

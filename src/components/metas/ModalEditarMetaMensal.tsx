@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import {
   Dialog,
   DialogContent,
@@ -78,16 +78,57 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
   const [salvando, setSalvando] = useState(false)
   const [buscandoSugerido, setBuscandoSugerido] = useState(false)
 
-  React.useEffect(() => {
+  // Determina o perfil exato da loja conforme diretriz do Grupo MeC:
+  // - Cacau Show (L1, L2, L5, L7, L8): META MEC e META CACAU
+  // - Pingo Doce (L6, L11): META 1 e META 2
+  // - Under Down (L3): PE, META 1, META 2, META 3, Desconto R$, Desconto %
+  // - Havaianas (L4, L9, L10): PE, META 1, META 2, META 3, Volume/PIN, PM, P/A
+  const codLojaLimpo = (loja.codigo || '').toUpperCase()
+  const nomeLojaLimpo = (loja.nome || '').toUpperCase()
+  const segmentoLojaLimpo = (loja.segmento || '').toUpperCase()
+
+  const ehPingoDoce =
+    ['LOJA 06', 'LOJA 6', 'L06', 'L6', 'LOJA 11', 'L11'].some((c) => codLojaLimpo.includes(c)) ||
+    nomeLojaLimpo.includes('PINGO DOCE') ||
+    segmentoLojaLimpo.includes('PINGO DOCE')
+
+  const ehUnderDown =
+    ['LOJA 03', 'LOJA 3', 'L03', 'L3'].some((c) => codLojaLimpo.includes(c)) ||
+    nomeLojaLimpo.includes('UNDER DOWN') ||
+    segmentoLojaLimpo.includes('UNDER DOWN') ||
+    modelo?.codigo === 'under_down'
+
+  const ehHavaianas =
+    ['LOJA 04', 'LOJA 4', 'L04', 'L4', 'LOJA 09', 'LOJA 9', 'L09', 'L9', 'LOJA 10', 'L10'].some(
+      (c) => codLojaLimpo.includes(c),
+    ) ||
+    nomeLojaLimpo.includes('HAVAIANAS') ||
+    segmentoLojaLimpo.includes('HAVAIANAS') ||
+    modelo?.codigo === 'havaianas'
+
+  const ehCacauShow = !ehPingoDoce && !ehUnderDown && !ehHavaianas
+
+  useEffect(() => {
     if (metaExistente) {
       setMeta1(metaExistente.meta_1 || 0)
       setMeta2(metaExistente.meta_2 || 0)
       setMeta3(metaExistente.meta_3 || 0)
-      setMetaMec(metaExistente.meta_mec || 0)
-      setMetaCacau(metaExistente.meta_cacau || 0)
+
+      if (ehCacauShow) {
+        // Nas lojas Cacau Show: Meta MEC = meta_1, Meta Cacau = meta_2
+        setMetaMec(metaExistente.meta_mec || metaExistente.meta_1 || 0)
+        setMetaCacau(metaExistente.meta_cacau || metaExistente.meta_2 || 0)
+      } else if (ehUnderDown || ehHavaianas) {
+        // Nas lojas Under Down e Havaianas: PE é salvo em meta_mec
+        setMetaMec(metaExistente.meta_mec || 0)
+        setMetaCacau(metaExistente.meta_cacau || 0)
+      } else {
+        setMetaMec(metaExistente.meta_mec || 0)
+        setMetaCacau(metaExistente.meta_cacau || 0)
+      }
+
       setMetaTickets(metaExistente.meta_tickets || 0)
       setMetaTm(metaExistente.meta_tm || 0)
-
       setRealizadoFat(metaExistente.realizado_faturamento || 0)
       setRealizadoTickets(metaExistente.realizado_tickets || 0)
       setRealizadoTm(metaExistente.realizado_tm || 0)
@@ -115,7 +156,7 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
       setRealizadoPa(0)
       setObservacoes('')
     }
-  }, [metaExistente, open])
+  }, [metaExistente, open, ehCacauShow, ehUnderDown, ehHavaianas])
 
   // Buscar sugestão de realizado baseada nos fechamentos de caixa existentes
   const handlePuxarFechamentos = async () => {
@@ -152,16 +193,23 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
   const handleSalvar = async () => {
     try {
       setSalvando(true)
+
+      // Sincroniza meta_1 e meta_2 com meta_mec e meta_cacau para Cacau Show
+      const m1Final = ehCacauShow ? metaMec || meta1 : meta1
+      const m2Final = ehCacauShow ? metaCacau || meta2 : meta2
+      const mMecFinal = ehCacauShow ? metaMec || meta1 : metaMec
+      const mCacauFinal = ehCacauShow ? metaCacau || meta2 : metaCacau
+
       await salvarMetaMensal(
         {
           loja_id: loja.id,
           ano,
           mes,
-          meta_1: meta1,
-          meta_2: meta2,
+          meta_1: m1Final,
+          meta_2: m2Final,
           meta_3: meta3,
-          meta_mec: metaMec,
-          meta_cacau: metaCacau,
+          meta_mec: mMecFinal,
+          meta_cacau: mCacauFinal,
           meta_tickets: metaTickets,
           meta_tm: metaTm,
           realizado_faturamento: realizadoFat,
@@ -195,36 +243,6 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
       setSalvando(false)
     }
   }
-
-  // Determina o perfil exato da loja conforme diretriz do Grupo MeC:
-  // - Cacau Show (L1, L2, L5, L7, L8): META MEC e META CACAU
-  // - Pingo Doce (L6, L11): META 1 e META 2
-  // - Under Down (L3): PE, META 1, META 2, META 3, Desconto R$, Desconto %
-  // - Havaianas (L4, L9, L10): PE, META 1, META 2, META 3, Volume/PIN, PM, P/A
-  const codLojaLimpo = (loja.codigo || '').toUpperCase()
-  const nomeLojaLimpo = (loja.nome || '').toUpperCase()
-  const segmentoLojaLimpo = (loja.segmento || '').toUpperCase()
-
-  const ehPingoDoce =
-    ['LOJA 06', 'LOJA 6', 'L06', 'L6', 'LOJA 11', 'L11'].some((c) => codLojaLimpo.includes(c)) ||
-    nomeLojaLimpo.includes('PINGO DOCE') ||
-    segmentoLojaLimpo.includes('PINGO DOCE')
-
-  const ehUnderDown =
-    ['LOJA 03', 'LOJA 3', 'L03', 'L3'].some((c) => codLojaLimpo.includes(c)) ||
-    nomeLojaLimpo.includes('UNDER DOWN') ||
-    segmentoLojaLimpo.includes('UNDER DOWN') ||
-    modelo?.codigo === 'under_down'
-
-  const ehHavaianas =
-    ['LOJA 04', 'LOJA 4', 'L04', 'L4', 'LOJA 09', 'LOJA 9', 'L09', 'L9', 'LOJA 10', 'L10'].some(
-      (c) => codLojaLimpo.includes(c),
-    ) ||
-    nomeLojaLimpo.includes('HAVAIANAS') ||
-    segmentoLojaLimpo.includes('HAVAIANAS') ||
-    modelo?.codigo === 'havaianas'
-
-  const ehCacauShow = !ehPingoDoce && !ehUnderDown && !ehHavaianas
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

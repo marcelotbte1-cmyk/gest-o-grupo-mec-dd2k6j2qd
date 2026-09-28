@@ -81,8 +81,13 @@ export const ModalEditarDiaDistribuicao: React.FC<ModalEditarDiaDistribuicaoProp
   React.useEffect(() => {
     if (diaItem) {
       setMetaFat(diaItem.meta_faturamento_dia || 0)
-      setMetaMec(diaItem.meta_mec_dia || 0)
-      setMetaCacau(diaItem.meta_cacau_dia || 0)
+      if (ehCacauShow) {
+        setMetaMec(diaItem.meta_mec_dia || diaItem.meta_1_dia || diaItem.meta_faturamento_dia || 0)
+        setMetaCacau(diaItem.meta_cacau_dia || diaItem.meta_2_dia || 0)
+      } else {
+        setMetaMec(diaItem.meta_mec_dia || 0)
+        setMetaCacau(diaItem.meta_cacau_dia || 0)
+      }
       setMetaPe(diaItem.meta_pe_dia || (ehUnderDown || ehHavaianas ? diaItem.meta_mec_dia || 0 : 0))
       setMeta1(
         diaItem.meta_1_dia ||
@@ -100,7 +105,7 @@ export const ModalEditarDiaDistribuicao: React.FC<ModalEditarDiaDistribuicaoProp
       setRealTm(diaItem.realizado_tm_dia || 0)
       setObservacao(diaItem.observacao || '')
     }
-  }, [diaItem, open, ehUnderDown, ehHavaianas, ehPingoDoce])
+  }, [diaItem, open, ehUnderDown, ehHavaianas, ehPingoDoce, ehCacauShow])
 
   const handleSalvar = async () => {
     if (!diaItem?.id) return

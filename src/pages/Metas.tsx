@@ -401,7 +401,9 @@ export const Metas: React.FC = () => {
     let realizadoVolume = 0
     let mesesComRealizado = 0
 
-    let fatAnteriorTotal = 0
+    // Comparativo com o MESMO período do ano anterior:
+    // Apenas meses com realizado no ano corrente (meses fechados)
+    let fatAnoAnteriorMesmoPeriodo = 0
 
     for (let mes = 1; mes <= 12; mes++) {
       const at = mapaMetasAtual.get(mes)
@@ -409,7 +411,7 @@ export const Metas: React.FC = () => {
 
       if (at) {
         if (ehCacauShow) {
-          metaPrincipal += at.meta_mec || at.meta_1 || 0
+          metaPrincipal += at.meta_1 || at.meta_mec || 0
         } else if (ehPingoDoce) {
           metaPrincipal += at.meta_1 || 0
         } else {
@@ -424,17 +426,20 @@ export const Metas: React.FC = () => {
           realizadoTickets += at.realizado_tickets || 0
           realizadoVolume += at.realizado_volume || 0
           mesesComRealizado++
-        }
-      }
 
-      if (ant && ant.realizado_faturamento) {
-        fatAnteriorTotal += ant.realizado_faturamento
+          // Ponto 4: Soma no ano anterior SOMENTE os meses equivalentes aos que já fecharam
+          if (ant && ant.realizado_faturamento && ant.realizado_faturamento > 0) {
+            fatAnoAnteriorMesmoPeriodo += ant.realizado_faturamento
+          }
+        }
       }
     }
 
     const atingimentoGeral = metaPrincipal > 0 ? (realizadoFat / metaPrincipal) * 100 : 0
     const crescimentoVsAnoAnterior =
-      fatAnteriorTotal > 0 ? ((realizadoFat - fatAnteriorTotal) / fatAnteriorTotal) * 100 : 0
+      fatAnoAnteriorMesmoPeriodo > 0
+        ? ((realizadoFat - fatAnoAnteriorMesmoPeriodo) / fatAnoAnteriorMesmoPeriodo) * 100
+        : 0
     const tmGeral = realizadoTickets > 0 ? realizadoFat / realizadoTickets : 0
     const pmGeral = realizadoVolume > 0 ? realizadoFat / realizadoVolume : 0
     const paGeral = realizadoTickets > 0 ? realizadoVolume / realizadoTickets : 0
@@ -446,6 +451,7 @@ export const Metas: React.FC = () => {
       meta2,
       meta3,
       realizadoFat,
+      fatAnoAnteriorMesmoPeriodo,
       realizadoTickets,
       realizadoVolume,
       mesesComRealizado,
@@ -693,7 +699,7 @@ export const Metas: React.FC = () => {
               <span className="text-[10px] text-slate-400 uppercase font-semibold block">
                 {totaisAno.ehPersonalizado
                   ? 'Filtro Ativo'
-                  : `Vs Ano Anterior (${anoSelecionado - 1})`}
+                  : `Vs Mesmo Período (${anoSelecionado - 1})`}
               </span>
               {totaisAno.ehPersonalizado ? (
                 <div>
@@ -704,18 +710,24 @@ export const Metas: React.FC = () => {
                   <span className="text-[10px] text-slate-500 block">Personalizado livre</span>
                 </div>
               ) : (
-                <strong
-                  className={`text-sm font-bold flex items-center gap-1 ${
-                    totaisAno.crescimentoVsAnoAnterior >= 0 ? 'text-emerald-700' : 'text-rose-600'
-                  }`}
-                >
-                  {totaisAno.crescimentoVsAnoAnterior >= 0 ? (
-                    <TrendingUp className="w-3.5 h-3.5" />
-                  ) : (
-                    <TrendingDown className="w-3.5 h-3.5" />
-                  )}
-                  {formatPercent(totaisAno.crescimentoVsAnoAnterior, true)}
-                </strong>
+                <div>
+                  <strong
+                    className={`text-sm font-bold flex items-center gap-1 ${
+                      totaisAno.crescimentoVsAnoAnterior >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                    }`}
+                  >
+                    {totaisAno.crescimentoVsAnoAnterior >= 0 ? (
+                      <TrendingUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <TrendingDown className="w-3.5 h-3.5" />
+                    )}
+                    {formatPercent(totaisAno.crescimentoVsAnoAnterior, true)}
+                  </strong>
+                  <span className="text-[10px] text-slate-500 block">
+                    Ant: {formatBRL(totaisAno.fatAnoAnteriorMesmoPeriodo)} vs Atual:{' '}
+                    {formatBRL(totaisAno.realizadoFat)}
+                  </span>
+                </div>
               )}
             </div>
 
@@ -888,8 +900,16 @@ export const Metas: React.FC = () => {
                     const at = mapaMetasAtual.get(mes.num)
                     const ant = mapaMetasAnterior.get(mes.num)
 
-                    const metaMec = at?.meta_mec || 0
-                    const metaCacau = at?.meta_cacau || 0
+                    // Mapeamento por perfil:
+                    // Cacau Show: Meta MEC = meta_1, Meta Cacau = meta_2
+                    // Pingo Doce: Meta 1 = meta_1, Meta 2 = meta_2
+                    // Under Down e Havaianas: PE = meta_mec, Meta 1 = meta_1, Meta 2 = meta_2, Meta 3 = meta_3
+                    const metaMec = ehCacauShow
+                      ? at?.meta_1 || at?.meta_mec || 0
+                      : at?.meta_mec || 0
+                    const metaCacau = ehCacauShow
+                      ? at?.meta_2 || at?.meta_cacau || 0
+                      : at?.meta_cacau || 0
                     const metaPe = at?.meta_mec || 0
                     const meta1 = at?.meta_1 || 0
                     const meta2 = at?.meta_2 || 0
@@ -912,14 +932,44 @@ export const Metas: React.FC = () => {
                     const bateuMetaRef =
                       realizadoFat > 0 && metaRefMes > 0 && realizadoFat >= metaRefMes
 
-                    // Bater cada meta individual (verde claro na célula correspondente)
-                    const bateuMec = realizadoFat > 0 && metaMec > 0 && realizadoFat >= metaMec
-                    const bateuCacau =
-                      realizadoFat > 0 && metaCacau > 0 && realizadoFat >= metaCacau
-                    const bateuPe = realizadoFat > 0 && metaPe > 0 && realizadoFat >= metaPe
-                    const bateuM1 = realizadoFat > 0 && meta1 > 0 && realizadoFat >= meta1
-                    const bateuM2 = realizadoFat > 0 && meta2 > 0 && realizadoFat >= meta2
-                    const bateuM3 = realizadoFat > 0 && meta3 > 0 && realizadoFat >= meta3
+                    // REGRA: Iluminar SOMENTE a célula da MAIOR meta atingida
+                    let bateuMec = false
+                    let bateuCacau = false
+                    let bateuPe = false
+                    let bateuM1 = false
+                    let bateuM2 = false
+                    let bateuM3 = false
+
+                    if (realizadoFat > 0) {
+                      if (ehCacauShow) {
+                        // Ordem de patamar: Meta MEC (1) -> Meta Cacau (2)
+                        // Atingiu Meta Cacau (maior)? Ilumina SOMENTE Meta Cacau.
+                        // Senão, se atingiu Meta MEC? Ilumina SOMENTE Meta MEC.
+                        if (metaCacau > 0 && realizadoFat >= metaCacau) {
+                          bateuCacau = true
+                        } else if (metaMec > 0 && realizadoFat >= metaMec) {
+                          bateuMec = true
+                        }
+                      } else if (ehPingoDoce) {
+                        // Ordem: Meta 1 -> Meta 2
+                        if (meta2 > 0 && realizadoFat >= meta2) {
+                          bateuM2 = true
+                        } else if (meta1 > 0 && realizadoFat >= meta1) {
+                          bateuM1 = true
+                        }
+                      } else {
+                        // Under Down / Havaianas: PE -> Meta 1 -> Meta 2 -> Meta 3
+                        if (meta3 > 0 && realizadoFat >= meta3) {
+                          bateuM3 = true
+                        } else if (meta2 > 0 && realizadoFat >= meta2) {
+                          bateuM2 = true
+                        } else if (meta1 > 0 && realizadoFat >= meta1) {
+                          bateuM1 = true
+                        } else if (metaPe > 0 && realizadoFat >= metaPe) {
+                          bateuPe = true
+                        }
+                      }
+                    }
 
                     // Destaque funcional em vermelho para meses futuros / em planejamento (meta lançada sem realizado)
                     const ehPlanejamentoFuturo =
@@ -1433,8 +1483,13 @@ export const Metas: React.FC = () => {
                         ? item.data.substring(0, 10).split('-').reverse().join('/')
                         : `Dia ${item.dia_mes}`
 
-                      const metaDiaMec = item.meta_mec_dia || 0
-                      const metaDiaCacau = item.meta_cacau_dia || 0
+                      // Mapeamento por perfil na distribuição diária
+                      const metaDiaMec = ehCacauShow
+                        ? item.meta_mec_dia || item.meta_1_dia || item.meta_faturamento_dia || 0
+                        : item.meta_mec_dia || 0
+                      const metaDiaCacau = ehCacauShow
+                        ? item.meta_cacau_dia || item.meta_2_dia || 0
+                        : item.meta_cacau_dia || 0
                       const metaDiaPe =
                         item.meta_pe_dia ||
                         (ehUnderDown || ehHavaianas ? item.meta_mec_dia || 0 : 0)
@@ -1463,13 +1518,39 @@ export const Metas: React.FC = () => {
                       const ehFimDeSemana =
                         item.dia_semana === 'Sábado' || item.dia_semana === 'Domingo'
 
-                      // Coloração verde claro por célula da meta batida
-                      const bateuMec = realDia > 0 && metaDiaMec > 0 && realDia >= metaDiaMec
-                      const bateuCacau = realDia > 0 && metaDiaCacau > 0 && realDia >= metaDiaCacau
-                      const bateuPe = realDia > 0 && metaDiaPe > 0 && realDia >= metaDiaPe
-                      const bateuM1 = realDia > 0 && metaDia1 > 0 && realDia >= metaDia1
-                      const bateuM2 = realDia > 0 && metaDia2 > 0 && realDia >= metaDia2
-                      const bateuM3 = realDia > 0 && metaDia3 > 0 && realDia >= metaDia3
+                      // REGRA: Iluminar SOMENTE a célula da MAIOR meta atingida
+                      let bateuMec = false
+                      let bateuCacau = false
+                      let bateuPe = false
+                      let bateuM1 = false
+                      let bateuM2 = false
+                      let bateuM3 = false
+
+                      if (realDia > 0) {
+                        if (ehCacauShow) {
+                          if (metaDiaCacau > 0 && realDia >= metaDiaCacau) {
+                            bateuCacau = true
+                          } else if (metaDiaMec > 0 && realDia >= metaDiaMec) {
+                            bateuMec = true
+                          }
+                        } else if (ehPingoDoce) {
+                          if (metaDia2 > 0 && realDia >= metaDia2) {
+                            bateuM2 = true
+                          } else if (metaDia1 > 0 && realDia >= metaDia1) {
+                            bateuM1 = true
+                          }
+                        } else {
+                          if (metaDia3 > 0 && realDia >= metaDia3) {
+                            bateuM3 = true
+                          } else if (metaDia2 > 0 && realDia >= metaDia2) {
+                            bateuM2 = true
+                          } else if (metaDia1 > 0 && realDia >= metaDia1) {
+                            bateuM1 = true
+                          } else if (metaDiaPe > 0 && realDia >= metaDiaPe) {
+                            bateuPe = true
+                          }
+                        }
+                      }
 
                       return (
                         <tr

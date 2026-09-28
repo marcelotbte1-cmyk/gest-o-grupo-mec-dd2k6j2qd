@@ -289,6 +289,22 @@ describe('metasImportParser', () => {
     expect(jan26?.meta_1).toBe(160000)
   })
 
+  it('Meses futuros de 2026 devem ter realizado_faturamento zerado/nulo e não puxar do ano anterior', () => {
+    const buf = gerarWorkbookPlanilhaMetasFixture()
+    const abas = lerWorkbookMetas(buf, mockLojas)
+    const resultado = processarTodasAbasLojas(abas, mockLojas, mockModelos, 2026)
+
+    const l1Consol = resultado.consolidadoLojas.find((c) => c.loja.codigo === 'Loja 01')
+    const jun26 = l1Consol?.linhas.find((l) => l.competencia === '2026-06')
+    const dez26 = l1Consol?.linhas.find((l) => l.competencia === '2026-12')
+
+    // Em meses futuros, meta existe mas realizado deve ser 0
+    expect(jun26?.meta_1).toBeGreaterThan(0)
+    expect(jun26?.realizado_faturamento).toBe(0)
+    expect(dez26?.meta_1).toBeGreaterThan(0)
+    expect(dez26?.realizado_faturamento).toBe(0)
+  })
+
   it('Linha sem ano identificável é sinalizada como inválida (sem fallback para ano vigente)', () => {
     const linhas = processarLinhasMapeadas(
       [{ mes: 'Janeiro', meta1: 50000 }],

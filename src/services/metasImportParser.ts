@@ -759,12 +759,13 @@ export function lerWorkbookMetas(buffer: ArrayBuffer, lojas: Loja[] = []): AbaPl
     // Se a aba contém seções de anos empilhados (onde não há coluna de "Ano" ao lado do mês),
     // localiza as posições exatas dos anos 2022 a 2026
     const temColunaAnoAoLadoDoMes = matriz.some(
-      (r) =>
+      (r, rIdx) =>
+        rIdx < 5 &&
         Array.isArray(r) &&
         r[0] &&
-        /^(mês|mes)/i.test(String(r[0])) &&
+        /^(mês|mes)/i.test(String(r[0]).trim()) &&
         r[1] &&
-        /^(ano)/i.test(String(r[1])),
+        /^(ano)/i.test(String(r[1]).trim()),
     )
 
     if (mapaFixo && !temColunaAnoAoLadoDoMes) {

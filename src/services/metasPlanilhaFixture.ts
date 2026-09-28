@@ -104,9 +104,10 @@ export function gerarWorkbookPlanilhaMetasFixture(): ArrayBuffer {
         if (cfg.modelo === 'cacau_pingo') {
           let m1 = 100000 + mult
           let m2 = 105000 + mult
-          let fatLiq = ano === 2026 ? 0 : 98000 + mult
-          let tickets = ano === 2026 ? 0 : 1200
-          let tm = ano === 2026 ? 0 : 81.67
+          // Meses futuros de 2026 (apenas jan..mai têm realizado na fixture, jun..dez são futuros)
+          let fatLiq = ano === 2026 ? (m <= 4 ? 98000 + mult : 0) : 98000 + mult
+          let tickets = ano === 2026 ? (m <= 4 ? 1200 : 0) : 1200
+          let tm = ano === 2026 ? (m <= 4 ? 81.67 : 0) : 81.67
 
           // Casos reais de batimento
           if (cfg.nome === 'L1' && ano === 2022 && m === 0) {
