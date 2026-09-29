@@ -1546,9 +1546,9 @@ export function ParametrosLojaPerfilTab() {
                           })}{' '}
                           / dia trabalhado
                         </span>
-                        {sindVinculado.vr_regras_especificas && (
+                        {sindVinculado.clausulas_adicionais && (
                           <span className="text-slate-600 ml-1 italic">
-                            ({sindVinculado.vr_regras_especificas})
+                            ({sindVinculado.clausulas_adicionais})
                           </span>
                         )}
                       </div>
@@ -2530,8 +2530,8 @@ export function ParametrosLojaPerfilTab() {
                                   minimumFractionDigits: 2,
                                 })}{' '}
                                 por dia trabalhado
-                                {sindResumo.vr_regras_especificas
-                                  ? ` (${sindResumo.vr_regras_especificas})`
+                                {sindResumo.clausulas_adicionais
+                                  ? ` (${sindResumo.clausulas_adicionais})`
                                   : ''}
                               </div>
                             )}
