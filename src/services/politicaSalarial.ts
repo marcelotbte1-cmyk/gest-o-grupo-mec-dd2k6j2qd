@@ -77,6 +77,43 @@ export const TIPOS_INCIDENCIA = [
 export const LOJAS_BONUS_PE_FIXO = ['Loja 04', 'Loja 09', 'Loja 10']
 export const VALOR_BONUS_PE_FIXO = 100.0
 
+// Lojas vinculadas ao sindicato SINHORES (Pingo Doce: L6 / Loja 06 e L11 / Loja 11)
+export const LOJAS_SINHORES_OBRIGATORIAS = ['06', '6', '11', 'L06', 'L6', 'L11']
+
+/**
+ * Identifica se a loja pertence ao sindicato SINHORES (L06 / L11 - Pingo Doce)
+ */
+export function isLojaSinhores(codigoLoja?: string, nomeLoja?: string): boolean {
+  if (!codigoLoja && !nomeLoja) return false
+  const cod = (codigoLoja || '').toUpperCase().trim()
+  const nome = (nomeLoja || '').toLowerCase()
+
+  // Match por código exato ou sufixo
+  if (
+    cod === 'L06' ||
+    cod === 'L6' ||
+    cod === '06' ||
+    cod === 'LOJA 06' ||
+    cod === 'LOJA 6' ||
+    cod.endsWith('06') ||
+    cod.endsWith(' 06') ||
+    cod === 'L11' ||
+    cod === '11' ||
+    cod === 'LOJA 11' ||
+    cod.endsWith('11') ||
+    cod.endsWith(' 11')
+  ) {
+    return true
+  }
+
+  // Match por nome (Pingo Doce)
+  if (nome.includes('pingo doce')) {
+    return true
+  }
+
+  return false
+}
+
 /**
  * Metas sequenciais padrão (exemplo fornecido pelo usuário: L4 tem PE, M1, M2, M3 e Meta Premium)
  */

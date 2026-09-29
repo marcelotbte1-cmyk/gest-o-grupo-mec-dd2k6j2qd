@@ -58,6 +58,7 @@ import { listCargos } from '@/services/rh'
 import {
   PERFIS_POLITICA,
   isLojaBonusPeFixo,
+  isLojaSinhores,
   VALOR_BONUS_PE_FIXO,
   calcularAdicionalConfianca,
   listPoliticasLojaPerfil,
@@ -94,13 +95,15 @@ export function ParametrosLojaPerfilTab() {
   >('fixa')
   const [politicaEdicao, setPoliticaEdicao] = useState<Partial<PoliticaLojaPerfil> | null>(null)
 
-  // Estado local para as 5 metas sequenciais
+  // Estado local para as 7 metas sequenciais
   const [metasEdicao, setMetasEdicao] = useState<MetaSequencialConfig[]>([
     { numero: 1, nome: '', tipo: 'valor_fixo', valor: '' as any, regra: '' },
     { numero: 2, nome: '', tipo: 'percentual', valor: '' as any, regra: '' },
     { numero: 3, nome: '', tipo: 'percentual', valor: '' as any, regra: '' },
     { numero: 4, nome: '', tipo: 'percentual', valor: '' as any, regra: '' },
     { numero: 5, nome: '', tipo: 'valor_fixo', valor: '' as any, regra: '' },
+    { numero: 6, nome: '', tipo: 'percentual', valor: '' as any, regra: '' },
+    { numero: 7, nome: '', tipo: 'percentual', valor: '' as any, regra: '' },
   ])
 
   // Modal Benefícios da Política (Catálogo Completo)
@@ -196,24 +199,44 @@ export function ParametrosLojaPerfilTab() {
     })
   }, [politicas, lojaSelecionadaId, busca])
 
-  // Helper para montar metas de um registro — sem pré-preenchimento (valores vazios)
+  // Helper para montar metas de um registro — sem pré-preenchimento (valores vazios) percorrendo 1 a 7
   const inicializarMetas = (p?: Partial<PoliticaLojaPerfil>): MetaSequencialConfig[] => {
     if (
       p?.metas_sequenciais &&
       Array.isArray(p.metas_sequenciais) &&
       p.metas_sequenciais.length > 0
     ) {
-      return p.metas_sequenciais.map((m, idx) => ({
+      const existentes = p.metas_sequenciais.map((m, idx) => ({
         numero: m.numero || idx + 1,
         nome: m.nome || '',
         tipo: m.tipo || 'percentual',
         valor: !m.valor || Number(m.valor) === 0 ? ('' as any) : m.valor,
         regra: m.regra || '',
       }))
+      // Assegurar preenchimento até a meta 7
+      if (existentes.length < 7) {
+        for (let i = existentes.length + 1; i <= 7; i++) {
+          const nomeVal = (p as any)?.[`meta_${i}_nome`] || ''
+          const tipoVal =
+            ((p as any)?.[`meta_${i}_tipo`] as TipoValorBonus) ||
+            (i === 1 || i === 5 ? 'valor_fixo' : 'percentual')
+          const rawValor = (p as any)?.[`meta_${i}_valor`]
+          const valorVal = !rawValor || Number(rawValor) === 0 ? ('' as any) : rawValor
+          const regraVal = (p as any)?.[`meta_${i}_regra`] || ''
+          existentes.push({
+            numero: i,
+            nome: nomeVal,
+            tipo: tipoVal,
+            valor: valorVal,
+            regra: regraVal,
+          })
+        }
+      }
+      return existentes
     }
-    // Caso venha dos campos diretos meta_1 ... meta_5
+    // Caso venha dos campos diretos meta_1 ... meta_7
     const metas: MetaSequencialConfig[] = []
-    for (let i = 1; i <= 5; i++) {
+    for (let i = 1; i <= 7; i++) {
       const nomeVal = (p as any)?.[`meta_${i}_nome`] || ''
       const tipoVal =
         ((p as any)?.[`meta_${i}_tipo`] as TipoValorBonus) ||
@@ -233,7 +256,10 @@ export function ParametrosLojaPerfilTab() {
   }
 
   // Carregar mapa de benefícios do catálogo para edição
-  const carregarBeneficiosCatalogoParaEdicao = async (politicaId?: string) => {
+  const carregarBeneficiosCatalogoParaEdicao = async (
+    politicaId?: string,
+    lojaIdContexto?: string,
+  ) => {
     try {
       const todosTipos =
         beneficiosTipos.length > 0 ? beneficiosTipos : await listBeneficiosTipos(true)
@@ -241,6 +267,10 @@ export function ParametrosLojaPerfilTab() {
 
       const bens = politicaId ? await listBeneficiosPadraoPorPolitica(politicaId) : []
       setBeneficiosDaPolitica(bens)
+
+      // Verificar se a loja em questão pertence ao sindicato SINHORES (L6 / L11)
+      const lojaObj = lojas.find((l) => l.id === lojaIdContexto)
+      const ehSinhores = isLojaSinhores(lojaObj?.codigo, lojaObj?.nome)
 
       const mapaForm: Record<
         string,
@@ -256,6 +286,10 @@ export function ParametrosLojaPerfilTab() {
 
       todosTipos.forEach((bt) => {
         const existente = bens.find((b) => b.beneficio_tipo_id === bt.id)
+        const ehCestaBasica = bt.codigo === 'CESTA_BASICA'
+        const ehVrDiario = bt.codigo === 'VR_DIARIO'
+        const obrigatorioSinhores = ehSinhores && (ehCestaBasica || ehVrDiario)
+
         if (existente) {
           const ehPercentual =
             existente.tipo_valor === 'percentual' ||
@@ -266,7 +300,22 @@ export function ParametrosLojaPerfilTab() {
             tipo_valor: ehPercentual ? 'percentual' : 'moeda',
             valor_padrao: Number(existente.valor_padrao) || 0,
             percentual_padrao: Number(existente.percentual_padrao) || 0,
-            regra_customizada: existente.regra_customizada || '',
+            regra_customizada:
+              existente.regra_customizada ||
+              (obrigatorioSinhores && ehVrDiario
+                ? 'Pago por dia trabalhado (folgas não recebem VR) — CCT SINHORES'
+                : ''),
+          }
+        } else if (obrigatorioSinhores) {
+          // Se for SINHORES (L6/L11) e ainda não constava, garante como selecionado
+          mapaForm[bt.id] = {
+            selecionado: true,
+            tipo_valor: 'moeda',
+            valor_padrao: ehCestaBasica ? 371.8 : 23.5,
+            percentual_padrao: 0,
+            regra_customizada: ehVrDiario
+              ? 'Pago por dia trabalhado (folgas não recebem VR) — CCT SINHORES'
+              : 'Obrigatório por convenção coletiva — sindicato SINHORES',
           }
         } else {
           const ehPercPadrao = bt.tipo_calculo === 'percentual_faturamento'
@@ -299,12 +348,15 @@ export function ParametrosLojaPerfilTab() {
       { numero: 3, nome: '', tipo: 'percentual', valor: '' as any, regra: '' },
       { numero: 4, nome: '', tipo: 'percentual', valor: '' as any, regra: '' },
       { numero: 5, nome: '', tipo: 'valor_fixo', valor: '' as any, regra: '' },
+      { numero: 6, nome: '', tipo: 'percentual', valor: '' as any, regra: '' },
+      { numero: 7, nome: '', tipo: 'percentual', valor: '' as any, regra: '' },
     ]
 
     setMetasEdicao(metas)
     setDescricaoAlteracao('Criação da política salarial')
+    const lojaIdInit = lojaInicial?.id || ''
     setPoliticaEdicao({
-      loja_id: lojaInicial?.id || '',
+      loja_id: lojaIdInit,
       perfil_chave: 'funcionario',
       perfil_nome: nomePerfilInicial,
       sindicato_id: sindicatos[0]?.id || '',
@@ -324,7 +376,7 @@ export function ParametrosLojaPerfilTab() {
       vigencia_inicio: new Date().toISOString().slice(0, 10),
       ativo: true,
     })
-    carregarBeneficiosCatalogoParaEdicao()
+    carregarBeneficiosCatalogoParaEdicao(undefined, lojaIdInit)
     setAbaModalAtiva('fixa')
     setModalPoliticaAberto(true)
   }
@@ -357,12 +409,12 @@ export function ParametrosLojaPerfilTab() {
     })
     setMetasEdicao(inicializarMetas(item))
     setDescricaoAlteracao('')
-    carregarBeneficiosCatalogoParaEdicao(item.id)
+    carregarBeneficiosCatalogoParaEdicao(item.id, item.loja_id)
     setAbaModalAtiva('fixa')
     setModalPoliticaAberto(true)
   }
 
-  // Atualizar uma das 5 metas no modal
+  // Atualizar uma das 7 metas no modal
   const handleAtualizarMeta = (index: number, campo: keyof MetaSequencialConfig, valor: any) => {
     setMetasEdicao((prev) => {
       const clone = [...prev]
@@ -420,27 +472,35 @@ export function ParametrosLojaPerfilTab() {
           politicaEdicao.referencia_salario_familia || 'Conforme faixa de dependentes',
         // Parte de Bonificações e Metas (R$ ou %)
         metas_sequenciais: metasEdicao,
-        // Espelhar metas 1 a 5 para conveniência
-        meta_1_nome: metasEdicao[0]?.nome || 'PE',
+        // Espelhar metas 1 a 7 para conveniência
+        meta_1_nome: metasEdicao[0]?.nome || '',
         meta_1_tipo: metasEdicao[0]?.tipo || 'valor_fixo',
         meta_1_valor: Number(metasEdicao[0]?.valor) || 0,
         meta_1_regra: metasEdicao[0]?.regra || '',
-        meta_2_nome: metasEdicao[1]?.nome || 'M1',
+        meta_2_nome: metasEdicao[1]?.nome || '',
         meta_2_tipo: metasEdicao[1]?.tipo || 'percentual',
         meta_2_valor: Number(metasEdicao[1]?.valor) || 0,
         meta_2_regra: metasEdicao[1]?.regra || '',
-        meta_3_nome: metasEdicao[2]?.nome || 'M2',
+        meta_3_nome: metasEdicao[2]?.nome || '',
         meta_3_tipo: metasEdicao[2]?.tipo || 'percentual',
         meta_3_valor: Number(metasEdicao[2]?.valor) || 0,
         meta_3_regra: metasEdicao[2]?.regra || '',
-        meta_4_nome: metasEdicao[3]?.nome || 'M3',
+        meta_4_nome: metasEdicao[3]?.nome || '',
         meta_4_tipo: metasEdicao[3]?.tipo || 'percentual',
         meta_4_valor: Number(metasEdicao[3]?.valor) || 0,
         meta_4_regra: metasEdicao[3]?.regra || '',
-        meta_5_nome: metasEdicao[4]?.nome || 'Meta Premium',
+        meta_5_nome: metasEdicao[4]?.nome || '',
         meta_5_tipo: metasEdicao[4]?.tipo || 'valor_fixo',
         meta_5_valor: Number(metasEdicao[4]?.valor) || 0,
         meta_5_regra: metasEdicao[4]?.regra || '',
+        meta_6_nome: metasEdicao[5]?.nome || '',
+        meta_6_tipo: metasEdicao[5]?.tipo || 'percentual',
+        meta_6_valor: Number(metasEdicao[5]?.valor) || 0,
+        meta_6_regra: metasEdicao[5]?.regra || '',
+        meta_7_nome: metasEdicao[6]?.nome || '',
+        meta_7_tipo: metasEdicao[6]?.tipo || 'percentual',
+        meta_7_valor: Number(metasEdicao[6]?.valor) || 0,
+        meta_7_regra: metasEdicao[6]?.regra || '',
         vigencia_inicio: politicaEdicao.vigencia_inicio || new Date().toISOString().slice(0, 10),
         ativo: politicaEdicao.ativo !== false,
         ultima_alteracao_secao: secaoSalva,
@@ -466,19 +526,42 @@ export function ParametrosLojaPerfilTab() {
 
       // Sincronizar benefícios da política na coleção rh_politica_beneficios_padrao
       if (politicaIdSalva && Object.keys(beneficiosCatalogoForm).length > 0) {
+        const lojaAlvo = lojas.find((l) => l.id === politicaEdicao.loja_id)
+        const ehSinhores = isLojaSinhores(lojaAlvo?.codigo, lojaAlvo?.nome)
+
         for (const bt of beneficiosTipos) {
           const itemForm = beneficiosCatalogoForm[bt.id]
           if (!itemForm) continue
 
+          const ehCesta = bt.codigo === 'CESTA_BASICA'
+          const ehVr = bt.codigo === 'VR_DIARIO'
+          const ehObrigatorioSinhores = ehSinhores && (ehCesta || ehVr)
+
+          const selecionadoFinal = ehObrigatorioSinhores ? true : itemForm.selecionado
           const ehPercentual = itemForm.tipo_valor === 'percentual'
 
-          if (itemForm.selecionado) {
+          let regraFinal = itemForm.regra_customizada || ''
+          if (ehObrigatorioSinhores) {
+            if (ehVr && (!regraFinal || !regraFinal.includes('folgas'))) {
+              regraFinal =
+                'Pago por dia trabalhado (folgas não recebem VR) — obrigatório por convenção coletiva (sindicato SINHORES)'
+            } else if (ehCesta && !regraFinal) {
+              regraFinal = 'Obrigatório por convenção coletiva — sindicato SINHORES'
+            }
+          }
+
+          const valorPadraoFinal = ehPercentual
+            ? 0
+            : Number(itemForm.valor_padrao) ||
+              (ehObrigatorioSinhores ? (ehCesta ? 371.8 : 23.5) : 0)
+
+          if (selecionadoFinal) {
             if (itemForm.recordId) {
               await pb.collection('rh_politica_beneficios_padrao').update(itemForm.recordId, {
                 tipo_valor: itemForm.tipo_valor,
-                valor_padrao: ehPercentual ? 0 : Number(itemForm.valor_padrao) || 0,
+                valor_padrao: valorPadraoFinal,
                 percentual_padrao: ehPercentual ? Number(itemForm.percentual_padrao) || 0 : 0,
-                regra_customizada: itemForm.regra_customizada || '',
+                regra_customizada: regraFinal,
                 ativo: true,
               })
             } else {
@@ -486,9 +569,9 @@ export function ParametrosLojaPerfilTab() {
                 politica_id: politicaIdSalva,
                 beneficio_tipo_id: bt.id,
                 tipo_valor: itemForm.tipo_valor,
-                valor_padrao: ehPercentual ? 0 : Number(itemForm.valor_padrao) || 0,
+                valor_padrao: valorPadraoFinal,
                 percentual_padrao: ehPercentual ? Number(itemForm.percentual_padrao) || 0 : 0,
-                regra_customizada: itemForm.regra_customizada || '',
+                regra_customizada: regraFinal,
                 a_negociar: false,
                 valor_negociado: '',
                 ativo: true,
@@ -585,8 +668,15 @@ export function ParametrosLojaPerfilTab() {
         }
       > = {}
 
+      const lojaObj = item.expand?.loja_id || lojas.find((l) => l.id === item.loja_id)
+      const ehSinhores = isLojaSinhores(lojaObj?.codigo, lojaObj?.nome)
+
       todosTipos.forEach((bt) => {
         const existente = bens.find((b) => b.beneficio_tipo_id === bt.id)
+        const ehCestaBasica = bt.codigo === 'CESTA_BASICA'
+        const ehVrDiario = bt.codigo === 'VR_DIARIO'
+        const obrigatorioSinhores = ehSinhores && (ehCestaBasica || ehVrDiario)
+
         if (existente) {
           const ehPercentual =
             existente.tipo_valor === 'percentual' ||
@@ -597,7 +687,21 @@ export function ParametrosLojaPerfilTab() {
             tipo_valor: ehPercentual ? 'percentual' : 'moeda',
             valor_padrao: Number(existente.valor_padrao) || 0,
             percentual_padrao: Number(existente.percentual_padrao) || 0,
-            regra_customizada: existente.regra_customizada || '',
+            regra_customizada:
+              existente.regra_customizada ||
+              (obrigatorioSinhores && ehVrDiario
+                ? 'Pago por dia trabalhado (folgas não recebem VR) — CCT SINHORES'
+                : ''),
+          }
+        } else if (obrigatorioSinhores) {
+          mapaForm[bt.id] = {
+            selecionado: true,
+            tipo_valor: 'moeda',
+            valor_padrao: ehCestaBasica ? 371.8 : 23.5,
+            percentual_padrao: 0,
+            regra_customizada: ehVrDiario
+              ? 'Pago por dia trabalhado (folgas não recebem VR) — CCT SINHORES'
+              : 'Obrigatório por convenção coletiva — sindicato SINHORES',
           }
         } else {
           // Valores padrão sugeridos pelo catálogo
@@ -663,20 +767,45 @@ export function ParametrosLojaPerfilTab() {
       const nomesAdicionados: string[] = []
       const nomesRemovidos: string[] = []
 
+      const lojaObj =
+        politicaSelecionada.expand?.loja_id ||
+        lojas.find((l) => l.id === politicaSelecionada.loja_id)
+      const ehSinhores = isLojaSinhores(lojaObj?.codigo, lojaObj?.nome)
+
       for (const bt of beneficiosTipos) {
         const itemForm = beneficiosCatalogoForm[bt.id]
         if (!itemForm) continue
 
+        const ehCesta = bt.codigo === 'CESTA_BASICA'
+        const ehVr = bt.codigo === 'VR_DIARIO'
+        const ehObrigatorioSinhores = ehSinhores && (ehCesta || ehVr)
+
+        // Se for obrigatório pelo sindicato SINHORES (L6/L11), forçar selecionado
+        const selecionadoFinal = ehObrigatorioSinhores ? true : itemForm.selecionado
         const ehPercentual = itemForm.tipo_valor === 'percentual'
 
-        if (itemForm.selecionado) {
+        let regraFinal = itemForm.regra_customizada || ''
+        if (ehObrigatorioSinhores) {
+          if (ehVr && (!regraFinal || !regraFinal.includes('folgas'))) {
+            regraFinal =
+              'Pago por dia trabalhado (folgas não recebem VR) — obrigatório por convenção coletiva (sindicato SINHORES)'
+          } else if (ehCesta && !regraFinal) {
+            regraFinal = 'Obrigatório por convenção coletiva — sindicato SINHORES'
+          }
+        }
+
+        const valorPadraoFinal = ehPercentual
+          ? 0
+          : Number(itemForm.valor_padrao) || (ehObrigatorioSinhores ? (ehCesta ? 371.8 : 23.5) : 0)
+
+        if (selecionadoFinal) {
           if (itemForm.recordId) {
             // Atualizar existente
             await pb.collection('rh_politica_beneficios_padrao').update(itemForm.recordId, {
               tipo_valor: itemForm.tipo_valor,
-              valor_padrao: ehPercentual ? 0 : Number(itemForm.valor_padrao) || 0,
+              valor_padrao: valorPadraoFinal,
               percentual_padrao: ehPercentual ? Number(itemForm.percentual_padrao) || 0 : 0,
-              regra_customizada: itemForm.regra_customizada || '',
+              regra_customizada: regraFinal,
               ativo: true,
             })
           } else {
@@ -685,9 +814,9 @@ export function ParametrosLojaPerfilTab() {
               politica_id: politicaSelecionada.id,
               beneficio_tipo_id: bt.id,
               tipo_valor: itemForm.tipo_valor,
-              valor_padrao: ehPercentual ? 0 : Number(itemForm.valor_padrao) || 0,
+              valor_padrao: valorPadraoFinal,
               percentual_padrao: ehPercentual ? Number(itemForm.percentual_padrao) || 0 : 0,
-              regra_customizada: itemForm.regra_customizada || '',
+              regra_customizada: regraFinal,
               a_negociar: false,
               valor_negociado: '',
               ativo: true,
@@ -695,12 +824,12 @@ export function ParametrosLojaPerfilTab() {
             // Marcar recordId no estado
             setBeneficiosCatalogoForm((prev) => ({
               ...prev,
-              [bt.id]: { ...prev[bt.id], recordId: res.id },
+              [bt.id]: { ...prev[bt.id], recordId: res.id, selecionado: true },
             }))
             nomesAdicionados.push(bt.nome)
           }
         } else if (itemForm.recordId) {
-          // Estava vinculado e foi desmarcado -> remover
+          // Estava vinculado e foi desmarcado -> remover (somente permitido se NÃO for obrigatório SINHORES)
           await deleteBeneficioPadrao(itemForm.recordId)
           nomesRemovidos.push(bt.nome)
         }
@@ -839,41 +968,62 @@ export function ParametrosLojaPerfilTab() {
 
                     const metasExibir =
                       item.metas_sequenciais && item.metas_sequenciais.length > 0
-                        ? item.metas_sequenciais
+                        ? item.metas_sequenciais.filter(
+                            (m) =>
+                              Boolean(m.nome?.trim()) &&
+                              m.valor !== undefined &&
+                              m.valor !== null &&
+                              String(m.valor).trim() !== '' &&
+                              Number(m.valor) > 0,
+                          )
                         : [
-                            item.meta_1_nome
+                            item.meta_1_nome && Number(item.meta_1_valor) > 0
                               ? {
                                   nome: item.meta_1_nome,
                                   tipo: item.meta_1_tipo,
                                   valor: item.meta_1_valor,
                                 }
                               : null,
-                            item.meta_2_nome
+                            item.meta_2_nome && Number(item.meta_2_valor) > 0
                               ? {
                                   nome: item.meta_2_nome,
                                   tipo: item.meta_2_tipo,
                                   valor: item.meta_2_valor,
                                 }
                               : null,
-                            item.meta_3_nome
+                            item.meta_3_nome && Number(item.meta_3_valor) > 0
                               ? {
                                   nome: item.meta_3_nome,
                                   tipo: item.meta_3_tipo,
                                   valor: item.meta_3_valor,
                                 }
                               : null,
-                            item.meta_4_nome
+                            item.meta_4_nome && Number(item.meta_4_valor) > 0
                               ? {
                                   nome: item.meta_4_nome,
                                   tipo: item.meta_4_tipo,
                                   valor: item.meta_4_valor,
                                 }
                               : null,
-                            item.meta_5_nome
+                            item.meta_5_nome && Number(item.meta_5_valor) > 0
                               ? {
                                   nome: item.meta_5_nome,
                                   tipo: item.meta_5_tipo,
                                   valor: item.meta_5_valor,
+                                }
+                              : null,
+                            item.meta_6_nome && Number(item.meta_6_valor) > 0
+                              ? {
+                                  nome: item.meta_6_nome,
+                                  tipo: item.meta_6_tipo,
+                                  valor: item.meta_6_valor,
+                                }
+                              : null,
+                            item.meta_7_nome && Number(item.meta_7_valor) > 0
+                              ? {
+                                  nome: item.meta_7_nome,
+                                  tipo: item.meta_7_tipo,
+                                  valor: item.meta_7_valor,
                                 }
                               : null,
                           ].filter(Boolean)
@@ -1129,7 +1279,7 @@ export function ParametrosLojaPerfilTab() {
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500">
               Política parametrizada conforme decisão do usuário, dividida em Parte Fixa Obrigatória
-              no Holerite e Bonificações (com até 5 metas sequenciais e opções de R$ ou %).
+              no Holerite e Bonificações (com até 7 metas sequenciais e opções de R$ ou %).
             </DialogDescription>
           </DialogHeader>
 
@@ -1200,11 +1350,21 @@ export function ParametrosLojaPerfilTab() {
                       const novaLojaId = e.target.value
                       const lojaAlvo = lojas.find((l) => l.id === novaLojaId)
                       const ehPeFixo = isLojaBonusPeFixo(lojaAlvo?.codigo)
+                      const ehSinhores = isLojaSinhores(lojaAlvo?.codigo, lojaAlvo?.nome)
+
+                      // Se a loja pertencer ao sindicato SINHORES, sugere o sindicato automaticamente
+                      const sindSinhores = ehSinhores
+                        ? sindicatos.find((s) => s.nome.toUpperCase().includes('SINHORES'))
+                        : null
+
                       setPoliticaEdicao((prev) =>
                         prev
                           ? {
                               ...prev,
                               loja_id: novaLojaId,
+                              sindicato_id: sindSinhores ? sindSinhores.id : prev.sindicato_id,
+                              piso_6h: prev.piso_6h || sindSinhores?.piso_salarial_6h || 0,
+                              piso_8h: prev.piso_8h || sindSinhores?.piso_salarial_8h || 0,
                               bonus_pe_tipo: ehPeFixo ? 'valor_fixo' : prev.bonus_pe_tipo,
                               bonus_pe_fixo: ehPeFixo ? VALOR_BONUS_PE_FIXO : prev.bonus_pe_fixo,
                               bonus_pe_regra: ehPeFixo
@@ -1213,6 +1373,37 @@ export function ParametrosLojaPerfilTab() {
                             }
                           : null,
                       )
+
+                      // Se mudou de loja e for L6/L11, já assegura Cesta Básica e VR no formulário
+                      if (ehSinhores) {
+                        setBeneficiosCatalogoForm((prev) => {
+                          const atualizado = { ...prev }
+                          beneficiosTipos.forEach((bt) => {
+                            if (bt.codigo === 'CESTA_BASICA' || bt.codigo === 'VR_DIARIO') {
+                              const ehCesta = bt.codigo === 'CESTA_BASICA'
+                              const cur = atualizado[bt.id] || {
+                                selecionado: true,
+                                tipo_valor: 'moeda',
+                                valor_padrao: ehCesta ? 371.8 : 23.5,
+                                percentual_padrao: 0,
+                                regra_customizada: '',
+                              }
+                              atualizado[bt.id] = {
+                                ...cur,
+                                selecionado: true,
+                                tipo_valor: 'moeda',
+                                valor_padrao: cur.valor_padrao || (ehCesta ? 371.8 : 23.5),
+                                regra_customizada:
+                                  cur.regra_customizada ||
+                                  (ehCesta
+                                    ? 'Obrigatório por convenção coletiva — sindicato SINHORES'
+                                    : 'Pago por dia trabalhado (folgas não recebem VR) — CCT SINHORES'),
+                              }
+                            }
+                          })
+                          return atualizado
+                        })
+                      }
                     }}
                     className="w-full text-xs h-9 mt-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-slate-800 shadow-sm focus:border-amber-500 focus:outline-none"
                   >
@@ -1301,6 +1492,70 @@ export function ParametrosLojaPerfilTab() {
                   </select>
                 </div>
               </div>
+
+              {/* Informações da Convenção Coletiva do Sindicato Vinculado */}
+              {(() => {
+                const sindVinculado = sindicatos.find((s) => s.id === politicaEdicao?.sindicato_id)
+                if (!sindVinculado) return null
+
+                return (
+                  <div className="mt-2.5 p-2.5 bg-slate-100/70 rounded border border-slate-200 text-xs text-slate-700 space-y-1">
+                    <div className="font-semibold text-slate-800 text-[11px] uppercase tracking-wide">
+                      Parâmetros da CCT: {sindVinculado.nome} (
+                      {sindVinculado.cnpj || 'CNPJ não inf.'})
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                      <div>
+                        <span className="text-slate-500 block">Pisos CCT:</span>
+                        <span className="font-mono">
+                          6h: R${' '}
+                          {Number(sindVinculado.piso_salarial_6h || 0).toLocaleString('pt-BR', {
+                            minimumFractionDigits: 2,
+                          })}{' '}
+                          | 8h: R${' '}
+                          {Number(sindVinculado.piso_salarial_8h || 0).toLocaleString('pt-BR', {
+                            minimumFractionDigits: 2,
+                          })}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Cesta Básica CCT:</span>
+                        <span className="font-mono">
+                          {Number(sindVinculado.cesta_basica_valor || 0) > 0
+                            ? `R$ ${Number(sindVinculado.cesta_basica_valor).toLocaleString('pt-BR', { minimumFractionDigits: 2 })} / mês`
+                            : 'Não estipulada na CCT'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Vale Refeição (VR) CCT:</span>
+                        <span className="font-mono">
+                          {Number(sindVinculado.vr_valor_diario || 0) > 0
+                            ? `R$ ${Number(sindVinculado.vr_valor_diario).toLocaleString('pt-BR', { minimumFractionDigits: 2 })} / dia trabalhado`
+                            : 'Não estipulado na CCT'}
+                        </span>
+                      </div>
+                    </div>
+                    {/* VR diferenciado para domingos e feriados se configurado na CCT */}
+                    {sindVinculado.vr_diferenciado_dom_fer && (
+                      <div className="pt-1 border-t border-slate-200 text-[11px] text-amber-900">
+                        <strong>VR Diferenciado (Domingos/Feriados):</strong>{' '}
+                        <span className="font-mono">
+                          R${' '}
+                          {Number(sindVinculado.vr_valor_dom_fer || 0).toLocaleString('pt-BR', {
+                            minimumFractionDigits: 2,
+                          })}{' '}
+                          / dia trabalhado
+                        </span>
+                        {sindVinculado.vr_regras_especificas && (
+                          <span className="text-slate-600 ml-1 italic">
+                            ({sindVinculado.vr_regras_especificas})
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
             </div>
 
             {/* CONTEÚDO DA ABA (A): PARTE FIXA OBRIGATÓRIA NO HOLERITE */}
@@ -1617,7 +1872,7 @@ export function ParametrosLojaPerfilTab() {
                   </div>
                 )}
 
-                {/* Seção BONIFICAÇÕES: até 5 metas sequenciais (PE, M1, M2, M3, Meta Premium) */}
+                {/* Seção BONIFICAÇÕES: até 7 metas sequenciais */}
                 <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                     <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
@@ -1625,7 +1880,7 @@ export function ParametrosLojaPerfilTab() {
                       BONIFICAÇÕES
                     </h4>
                     <span className="text-[10px] text-slate-500">
-                      Até 5 metas sequenciais configuráveis (PE, M1, M2, M3, Premium) com R$ ou %
+                      Até 7 metas sequenciais configuráveis com R$ ou %
                     </span>
                   </div>
 
@@ -1755,129 +2010,158 @@ export function ParametrosLojaPerfilTab() {
                     </span>
                   </div>
 
-                  {beneficiosTipos.length === 0 ? (
-                    <div className="p-4 bg-white rounded border border-dashed border-slate-200 text-center text-xs text-slate-500">
-                      Nenhum tipo de benefício cadastrado no catálogo. Cadastre na aba "Tipos de
-                      Benefício".
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {beneficiosTipos.map((bt) => {
-                        const itemForm = beneficiosCatalogoForm[bt.id] || {
-                          selecionado: false,
-                          tipo_valor: 'moeda',
-                          valor_padrao: 0,
-                          percentual_padrao: 0,
-                          regra_customizada: '',
-                        }
-                        const ehPercentual = itemForm.tipo_valor === 'percentual'
+                  {(() => {
+                    const lojaModalAlvo = lojas.find((l) => l.id === politicaEdicao?.loja_id)
+                    const ehSinhoresModal = isLojaSinhores(
+                      lojaModalAlvo?.codigo,
+                      lojaModalAlvo?.nome,
+                    )
 
-                        return (
-                          <div
-                            key={bt.id}
-                            className={`p-2.5 rounded border grid grid-cols-1 sm:grid-cols-12 gap-2 items-center text-xs transition-colors ${
-                              itemForm.selecionado
-                                ? 'bg-amber-50/40 border-amber-200'
-                                : 'bg-white border-slate-200'
-                            }`}
-                          >
-                            <div className="sm:col-span-1 flex items-center justify-center">
-                              <input
-                                type="checkbox"
-                                id={`modal_pol_ben_${bt.id}`}
-                                checked={itemForm.selecionado}
-                                onChange={(e) =>
-                                  handleAtualizarItemCatalogo(
-                                    bt.id,
-                                    'selecionado',
-                                    e.target.checked,
-                                  )
-                                }
-                                className="rounded border-slate-300 text-amber-600 focus:ring-amber-500"
-                              />
-                            </div>
+                    return beneficiosTipos.length === 0 ? (
+                      <div className="p-4 bg-white rounded border border-dashed border-slate-200 text-center text-xs text-slate-500">
+                        Nenhum tipo de benefício cadastrado no catálogo. Cadastre na aba "Tipos de
+                        Benefício".
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {beneficiosTipos.map((bt) => {
+                          const itemForm = beneficiosCatalogoForm[bt.id] || {
+                            selecionado: false,
+                            tipo_valor: 'moeda',
+                            valor_padrao: 0,
+                            percentual_padrao: 0,
+                            regra_customizada: '',
+                          }
+                          const ehPercentual = itemForm.tipo_valor === 'percentual'
+                          const ehCesta = bt.codigo === 'CESTA_BASICA'
+                          const ehVr = bt.codigo === 'VR_DIARIO'
+                          const ehObrigatorioSinhores = ehSinhoresModal && (ehCesta || ehVr)
+                          const selecionadoEfetivo = ehObrigatorioSinhores || itemForm.selecionado
 
-                            <div className="sm:col-span-4">
-                              <label
-                                htmlFor={`modal_pol_ben_${bt.id}`}
-                                className="font-semibold text-slate-900 cursor-pointer block leading-tight"
-                              >
-                                {bt.codigo} - {bt.nome}
-                              </label>
-                              <span className="text-[10px] text-slate-500 block">
-                                {bt.incidencia === 'por_dentro'
-                                  ? 'Por dentro do holerite'
-                                  : 'Por fora do holerite'}
-                              </span>
-                            </div>
+                          return (
+                            <div
+                              key={bt.id}
+                              className={`p-2.5 rounded border grid grid-cols-1 sm:grid-cols-12 gap-2 items-center text-xs transition-colors ${
+                                selecionadoEfetivo
+                                  ? 'bg-amber-50/40 border-amber-200'
+                                  : 'bg-white border-slate-200'
+                              }`}
+                            >
+                              <div className="sm:col-span-1 flex items-center justify-center">
+                                <input
+                                  type="checkbox"
+                                  id={`modal_pol_ben_${bt.id}`}
+                                  checked={selecionadoEfetivo}
+                                  disabled={ehObrigatorioSinhores}
+                                  onChange={(e) => {
+                                    if (ehObrigatorioSinhores) return
+                                    handleAtualizarItemCatalogo(
+                                      bt.id,
+                                      'selecionado',
+                                      e.target.checked,
+                                    )
+                                  }}
+                                  className="rounded border-slate-300 text-amber-600 focus:ring-amber-500 disabled:opacity-75 disabled:cursor-not-allowed"
+                                />
+                              </div>
 
-                            <div className="sm:col-span-2">
-                              <Label className="text-[10px] text-slate-500">Tipo</Label>
-                              <select
-                                disabled={!itemForm.selecionado}
-                                value={itemForm.tipo_valor}
-                                onChange={(e) =>
-                                  handleAtualizarItemCatalogo(
-                                    bt.id,
-                                    'tipo_valor',
-                                    e.target.value as 'moeda' | 'percentual',
-                                  )
-                                }
-                                className="w-full text-xs h-8 rounded border border-slate-300 bg-white px-2 text-slate-800 disabled:opacity-50"
-                              >
-                                <option value="moeda">R$ (Fixo)</option>
-                                <option value="percentual">% (Percentual)</option>
-                              </select>
-                            </div>
+                              <div className="sm:col-span-4">
+                                <label
+                                  htmlFor={`modal_pol_ben_${bt.id}`}
+                                  className="font-semibold text-slate-900 cursor-pointer block leading-tight"
+                                >
+                                  {bt.codigo} - {bt.nome}
+                                </label>
+                                <span className="text-[10px] text-slate-500 block">
+                                  {bt.incidencia === 'por_dentro'
+                                    ? 'Por dentro do holerite'
+                                    : 'Por fora do holerite'}
+                                </span>
+                                {ehObrigatorioSinhores && (
+                                  <span className="text-[10px] text-amber-800 font-medium block mt-0.5">
+                                    Obrigatório por convenção coletiva — sindicato SINHORES
+                                    {ehVr &&
+                                      ' (pago por dia trabalhado; dias de folga não recebem VR)'}
+                                  </span>
+                                )}
+                              </div>
 
-                            <div className="sm:col-span-2">
-                              <Label className="text-[10px] text-slate-500">
-                                {ehPercentual ? 'Valor (%)' : 'Valor (R$)'}
-                              </Label>
-                              <Input
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                disabled={!itemForm.selecionado}
-                                value={
-                                  ehPercentual
-                                    ? (itemForm.percentual_padrao ?? '')
-                                    : (itemForm.valor_padrao ?? '')
-                                }
-                                onChange={(e) =>
-                                  handleAtualizarItemCatalogo(
-                                    bt.id,
-                                    ehPercentual ? 'percentual_padrao' : 'valor_padrao',
-                                    Number(e.target.value),
-                                  )
-                                }
-                                className="text-xs font-mono h-8 disabled:opacity-50"
-                              />
-                            </div>
+                              <div className="sm:col-span-2">
+                                <Label className="text-[10px] text-slate-500">Tipo</Label>
+                                <select
+                                  disabled={!selecionadoEfetivo}
+                                  value={itemForm.tipo_valor}
+                                  onChange={(e) =>
+                                    handleAtualizarItemCatalogo(
+                                      bt.id,
+                                      'tipo_valor',
+                                      e.target.value as 'moeda' | 'percentual',
+                                    )
+                                  }
+                                  className="w-full text-xs h-8 rounded border border-slate-300 bg-white px-2 text-slate-800 disabled:opacity-50"
+                                >
+                                  <option value="moeda">R$ (Fixo)</option>
+                                  <option value="percentual">% (Percentual)</option>
+                                </select>
+                              </div>
 
-                            <div className="sm:col-span-3">
-                              <Label className="text-[10px] text-slate-500">
-                                Observação / Regra
-                              </Label>
-                              <Input
-                                disabled={!itemForm.selecionado}
-                                value={itemForm.regra_customizada || ''}
-                                onChange={(e) =>
-                                  handleAtualizarItemCatalogo(
-                                    bt.id,
-                                    'regra_customizada',
-                                    e.target.value,
-                                  )
-                                }
-                                placeholder="Observação..."
-                                className="text-xs h-8 disabled:opacity-50"
-                              />
+                              <div className="sm:col-span-2">
+                                <Label className="text-[10px] text-slate-500">
+                                  {ehPercentual ? 'Valor (%)' : 'Valor (R$)'}
+                                </Label>
+                                <Input
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  disabled={!selecionadoEfetivo}
+                                  value={
+                                    ehPercentual
+                                      ? (itemForm.percentual_padrao ?? '')
+                                      : itemForm.valor_padrao ||
+                                        (ehObrigatorioSinhores ? (ehCesta ? 371.8 : 23.5) : '')
+                                  }
+                                  onChange={(e) =>
+                                    handleAtualizarItemCatalogo(
+                                      bt.id,
+                                      ehPercentual ? 'percentual_padrao' : 'valor_padrao',
+                                      Number(e.target.value),
+                                    )
+                                  }
+                                  className="text-xs font-mono h-8 disabled:opacity-50"
+                                />
+                              </div>
+
+                              <div className="sm:col-span-3">
+                                <Label className="text-[10px] text-slate-500">
+                                  Observação / Regra
+                                </Label>
+                                <Input
+                                  disabled={!selecionadoEfetivo}
+                                  value={
+                                    itemForm.regra_customizada ||
+                                    (ehObrigatorioSinhores
+                                      ? ehVr
+                                        ? 'Pago por dia trabalhado (folgas não recebem VR) — CCT SINHORES'
+                                        : 'Obrigatório por convenção coletiva — sindicato SINHORES'
+                                      : '')
+                                  }
+                                  onChange={(e) =>
+                                    handleAtualizarItemCatalogo(
+                                      bt.id,
+                                      'regra_customizada',
+                                      e.target.value,
+                                    )
+                                  }
+                                  placeholder="Observação..."
+                                  className="text-xs h-8 disabled:opacity-50"
+                                />
+                              </div>
                             </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
+                          )
+                        })}
+                      </div>
+                    )
+                  })()}
                 </div>
               </div>
             )}
@@ -2023,6 +2307,39 @@ export function ParametrosLojaPerfilTab() {
                             {politicaEdicao?.referencia_dsr || 'Escala'}), Salário Família (
                             {politicaEdicao?.referencia_salario_familia || 'Faixa legal'}).
                           </div>
+
+                          {/* Se houver sindicato vinculado com regras de VR diferenciado em domingos/feriados */}
+                          {(() => {
+                            const sindAtual = sindicatos.find(
+                              (s) => s.id === politicaEdicao?.sindicato_id,
+                            )
+                            if (!sindAtual?.vr_diferenciado_dom_fer && !sindAtual?.vr_valor_diario)
+                              return null
+                            return (
+                              <div className="mt-2 pt-2 border-t border-slate-200 text-[11px] text-slate-700 space-y-0.5">
+                                <div className="font-semibold text-slate-800">
+                                  VR por Convenção Coletiva ({sindAtual.nome}):
+                                </div>
+                                <div className="text-slate-600">
+                                  • Padrão: R${' '}
+                                  {Number(sindAtual.vr_valor_diario || 0).toLocaleString('pt-BR', {
+                                    minimumFractionDigits: 2,
+                                  })}{' '}
+                                  por dia trabalhado (dias de folga não recebem VR).
+                                </div>
+                                {sindAtual.vr_diferenciado_dom_fer && (
+                                  <div className="text-amber-900">
+                                    • Domingos e feriados: R${' '}
+                                    {Number(sindAtual.vr_valor_dom_fer || 0).toLocaleString(
+                                      'pt-BR',
+                                      { minimumFractionDigits: 2 },
+                                    )}{' '}
+                                    por dia trabalhado.
+                                  </div>
+                                )}
+                              </div>
+                            )
+                          })()}
                         </div>
                       </div>
 
@@ -2182,6 +2499,45 @@ export function ParametrosLojaPerfilTab() {
                           % em metas / bonificações variáveis
                         </div>
                       )}
+
+                      {/* Informações adicionais da CCT do sindicato selecionado (VR diário / dom e feriados) */}
+                      {(() => {
+                        const sindResumo = sindicatos.find(
+                          (s) => s.id === politicaEdicao?.sindicato_id,
+                        )
+                        if (!sindResumo) return null
+                        return (
+                          <div className="border-t border-slate-200 pt-2 mt-2 text-[11px] text-slate-600 space-y-0.5">
+                            <span className="font-semibold text-slate-700 block uppercase text-[10px]">
+                              Parâmetros da Convenção Coletiva ({sindResumo.nome})
+                            </span>
+                            <div>
+                              • Cesta Básica:{' '}
+                              {Number(sindResumo.cesta_basica_valor || 0) > 0
+                                ? `R$ ${Number(sindResumo.cesta_basica_valor).toLocaleString('pt-BR', { minimumFractionDigits: 2 })} / mês`
+                                : 'Não estipulada'}
+                            </div>
+                            <div>
+                              • VR Diário:{' '}
+                              {Number(sindResumo.vr_valor_diario || 0) > 0
+                                ? `R$ ${Number(sindResumo.vr_valor_diario).toLocaleString('pt-BR', { minimumFractionDigits: 2 })} por dia trabalhado (dias de folga não recebem VR)`
+                                : 'Não estipulado'}
+                            </div>
+                            {sindResumo.vr_diferenciado_dom_fer && (
+                              <div className="text-amber-900">
+                                • VR Domingos / Feriados: R${' '}
+                                {Number(sindResumo.vr_valor_dom_fer || 0).toLocaleString('pt-BR', {
+                                  minimumFractionDigits: 2,
+                                })}{' '}
+                                por dia trabalhado
+                                {sindResumo.vr_regras_especificas
+                                  ? ` (${sindResumo.vr_regras_especificas})`
+                                  : ''}
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })()}
                     </div>
                   </div>
                 )
@@ -2336,131 +2692,165 @@ export function ParametrosLojaPerfilTab() {
                 </div>
 
                 <div className="divide-y divide-slate-200 border border-slate-200 rounded-md overflow-hidden bg-white">
-                  {beneficiosTipos.map((bt) => {
-                    const itemForm = beneficiosCatalogoForm[bt.id] || {
-                      selecionado: false,
-                      tipo_valor: 'moeda',
-                      valor_padrao: 0,
-                      percentual_padrao: 0,
-                      regra_customizada: '',
-                    }
-                    const ehPercentual = itemForm.tipo_valor === 'percentual'
+                  {(() => {
+                    const lojaSel =
+                      politicaSelecionada?.expand?.loja_id ||
+                      lojas.find((l) => l.id === politicaSelecionada?.loja_id)
+                    const ehSinhoresSel = isLojaSinhores(lojaSel?.codigo, lojaSel?.nome)
 
-                    return (
-                      <div
-                        key={bt.id}
-                        className={`p-3 transition-colors ${
-                          itemForm.selecionado ? 'bg-amber-50/40' : 'bg-white hover:bg-slate-50'
-                        }`}
-                      >
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                          <div className="flex items-start gap-2.5">
-                            <input
-                              type="checkbox"
-                              id={`ben_chk_${bt.id}`}
-                              checked={itemForm.selecionado}
-                              onChange={(e) =>
-                                handleAtualizarItemCatalogo(bt.id, 'selecionado', e.target.checked)
-                              }
-                              className="mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
-                            />
-                            <div>
-                              <label
-                                htmlFor={`ben_chk_${bt.id}`}
-                                className="font-semibold text-slate-900 cursor-pointer flex items-center gap-1.5 text-xs"
-                              >
-                                <span>
-                                  {bt.codigo} - {bt.nome}
-                                </span>
-                                {/* Texto linear simples sem balão */}
-                                <span className="text-[11px] text-slate-500 font-normal">
-                                  (
-                                  {bt.incidencia === 'por_dentro'
-                                    ? 'Por dentro do holerite'
-                                    : 'Por fora do holerite'}
+                    return beneficiosTipos.map((bt) => {
+                      const itemForm = beneficiosCatalogoForm[bt.id] || {
+                        selecionado: false,
+                        tipo_valor: 'moeda',
+                        valor_padrao: 0,
+                        percentual_padrao: 0,
+                        regra_customizada: '',
+                      }
+                      const ehPercentual = itemForm.tipo_valor === 'percentual'
+                      const ehCesta = bt.codigo === 'CESTA_BASICA'
+                      const ehVr = bt.codigo === 'VR_DIARIO'
+                      const ehObrigatorioSinhores = ehSinhoresSel && (ehCesta || ehVr)
+                      const selecionadoEfetivo = ehObrigatorioSinhores || itemForm.selecionado
+
+                      return (
+                        <div
+                          key={bt.id}
+                          className={`p-3 transition-colors ${
+                            selecionadoEfetivo ? 'bg-amber-50/40' : 'bg-white hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div className="flex items-start gap-2.5">
+                              <input
+                                type="checkbox"
+                                id={`ben_chk_${bt.id}`}
+                                checked={selecionadoEfetivo}
+                                disabled={ehObrigatorioSinhores}
+                                onChange={(e) => {
+                                  if (ehObrigatorioSinhores) return
+                                  handleAtualizarItemCatalogo(
+                                    bt.id,
+                                    'selecionado',
+                                    e.target.checked,
                                   )
-                                </span>
-                              </label>
-                              {bt.descricao && (
-                                <p className="text-[11px] text-slate-500 mt-0.5">{bt.descricao}</p>
-                              )}
+                                }}
+                                className="mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500 disabled:opacity-75 disabled:cursor-not-allowed"
+                              />
+                              <div>
+                                <label
+                                  htmlFor={`ben_chk_${bt.id}`}
+                                  className="font-semibold text-slate-900 cursor-pointer flex items-center gap-1.5 text-xs"
+                                >
+                                  <span>
+                                    {bt.codigo} - {bt.nome}
+                                  </span>
+                                  {/* Texto linear simples sem balão */}
+                                  <span className="text-[11px] text-slate-500 font-normal">
+                                    (
+                                    {bt.incidencia === 'por_dentro'
+                                      ? 'Por dentro do holerite'
+                                      : 'Por fora do holerite'}
+                                    )
+                                  </span>
+                                </label>
+                                {bt.descricao && (
+                                  <p className="text-[11px] text-slate-500 mt-0.5">
+                                    {bt.descricao}
+                                  </p>
+                                )}
+                                {ehObrigatorioSinhores && (
+                                  <p className="text-[11px] text-amber-800 font-medium mt-0.5">
+                                    Obrigatório por convenção coletiva — sindicato SINHORES
+                                    {ehVr &&
+                                      ' (pago por dia trabalhado; dias de folga não recebem VR)'}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="text-[11px] text-slate-500 shrink-0 font-mono">
+                              Base: {bt.tipo_calculo}
                             </div>
                           </div>
 
-                          <div className="text-[11px] text-slate-500 shrink-0 font-mono">
-                            Base: {bt.tipo_calculo}
-                          </div>
+                          {/* Campos de configuração do benefício se estiver selecionado */}
+                          {selecionadoEfetivo && (
+                            <div className="mt-3 pt-3 border-t border-slate-200/80 grid grid-cols-1 sm:grid-cols-12 gap-2 text-xs">
+                              <div className="sm:col-span-3">
+                                <Label className="text-[10px] text-slate-600">
+                                  Tipo de Parâmetro
+                                </Label>
+                                <select
+                                  value={itemForm.tipo_valor}
+                                  onChange={(e) =>
+                                    handleAtualizarItemCatalogo(
+                                      bt.id,
+                                      'tipo_valor',
+                                      e.target.value as 'moeda' | 'percentual',
+                                    )
+                                  }
+                                  className="w-full text-xs h-8 rounded border border-slate-300 bg-white px-2 text-slate-800 mt-0.5"
+                                >
+                                  <option value="moeda">Valor em R$ (Fixo)</option>
+                                  <option value="percentual">Percentual em %</option>
+                                </select>
+                              </div>
+
+                              <div className="sm:col-span-3">
+                                <Label className="text-[10px] text-slate-600">
+                                  {ehPercentual ? 'Percentual (%)' : 'Valor (R$)'}
+                                </Label>
+                                <Input
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  value={
+                                    ehPercentual
+                                      ? (itemForm.percentual_padrao ?? '')
+                                      : itemForm.valor_padrao ||
+                                        (ehObrigatorioSinhores ? (ehCesta ? 371.8 : 23.5) : '')
+                                  }
+                                  onChange={(e) =>
+                                    handleAtualizarItemCatalogo(
+                                      bt.id,
+                                      ehPercentual ? 'percentual_padrao' : 'valor_padrao',
+                                      Number(e.target.value),
+                                    )
+                                  }
+                                  className="text-xs font-mono h-8 mt-0.5"
+                                />
+                              </div>
+
+                              <div className="sm:col-span-6">
+                                <Label className="text-[10px] text-slate-600">
+                                  Regra Customizada / Observação
+                                </Label>
+                                <Input
+                                  value={
+                                    itemForm.regra_customizada ||
+                                    (ehObrigatorioSinhores
+                                      ? ehVr
+                                        ? 'Pago por dia trabalhado (folgas não recebem VR) — CCT SINHORES'
+                                        : 'Obrigatório por convenção coletiva — sindicato SINHORES'
+                                      : '')
+                                  }
+                                  onChange={(e) =>
+                                    handleAtualizarItemCatalogo(
+                                      bt.id,
+                                      'regra_customizada',
+                                      e.target.value,
+                                    )
+                                  }
+                                  placeholder="Ex: Substitui VT; pago no cartão dia 20..."
+                                  className="text-xs h-8 mt-0.5"
+                                />
+                              </div>
+                            </div>
+                          )}
                         </div>
-
-                        {/* Campos de configuração do benefício se estiver selecionado */}
-                        {itemForm.selecionado && (
-                          <div className="mt-3 pt-3 border-t border-slate-200/80 grid grid-cols-1 sm:grid-cols-12 gap-2 text-xs">
-                            <div className="sm:col-span-3">
-                              <Label className="text-[10px] text-slate-600">
-                                Tipo de Parâmetro
-                              </Label>
-                              <select
-                                value={itemForm.tipo_valor}
-                                onChange={(e) =>
-                                  handleAtualizarItemCatalogo(
-                                    bt.id,
-                                    'tipo_valor',
-                                    e.target.value as 'moeda' | 'percentual',
-                                  )
-                                }
-                                className="w-full text-xs h-8 rounded border border-slate-300 bg-white px-2 text-slate-800 mt-0.5"
-                              >
-                                <option value="moeda">Valor em R$ (Fixo)</option>
-                                <option value="percentual">Percentual em %</option>
-                              </select>
-                            </div>
-
-                            <div className="sm:col-span-3">
-                              <Label className="text-[10px] text-slate-600">
-                                {ehPercentual ? 'Percentual (%)' : 'Valor (R$)'}
-                              </Label>
-                              <Input
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                value={
-                                  ehPercentual
-                                    ? (itemForm.percentual_padrao ?? '')
-                                    : (itemForm.valor_padrao ?? '')
-                                }
-                                onChange={(e) =>
-                                  handleAtualizarItemCatalogo(
-                                    bt.id,
-                                    ehPercentual ? 'percentual_padrao' : 'valor_padrao',
-                                    Number(e.target.value),
-                                  )
-                                }
-                                className="text-xs font-mono h-8 mt-0.5"
-                              />
-                            </div>
-
-                            <div className="sm:col-span-6">
-                              <Label className="text-[10px] text-slate-600">
-                                Regra Customizada / Observação
-                              </Label>
-                              <Input
-                                value={itemForm.regra_customizada || ''}
-                                onChange={(e) =>
-                                  handleAtualizarItemCatalogo(
-                                    bt.id,
-                                    'regra_customizada',
-                                    e.target.value,
-                                  )
-                                }
-                                placeholder="Ex: Substitui VT; pago no cartão dia 20..."
-                                className="text-xs h-8 mt-0.5"
-                              />
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })}
+                      )
+                    })
+                  })()}
                 </div>
               </div>
             )}
