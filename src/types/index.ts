@@ -945,8 +945,8 @@ export type PerfilPoliticaChave =
 export type TipoValorBonus = 'valor_fixo' | 'percentual'
 
 export interface MetaSequencialConfig {
-  numero: number // 1 a 5
-  nome: string // ex: "PE", "Meta 1", "Meta 2", "Meta 3", "Meta Premium"
+  numero: number // 1 a 7
+  nome: string // ex: "PE", "Meta 1", "Meta 2", "Meta 3", "Meta Premium", "Meta 6", "Meta 7"
   tipo: TipoValorBonus // 'valor_fixo' (R$) ou 'percentual' (%)
   valor: number
   regra?: string
@@ -994,6 +994,14 @@ export interface PoliticaLojaPerfil {
   meta_5_tipo?: TipoValorBonus
   meta_5_valor?: number
   meta_5_regra?: string
+  meta_6_nome?: string
+  meta_6_tipo?: TipoValorBonus
+  meta_6_valor?: number
+  meta_6_regra?: string
+  meta_7_nome?: string
+  meta_7_tipo?: TipoValorBonus
+  meta_7_valor?: number
+  meta_7_regra?: string
   vigencia_inicio?: string
   vigencia_fim?: string // Legado / retrocompatibilidade
   ultima_alteracao_data?: string

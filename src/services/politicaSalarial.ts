@@ -98,6 +98,14 @@ export const METAS_SEQUENCIAIS_PADRAO: MetaSequencialConfig[] = [
     valor: 300,
     regra: 'Superação contínua / Meta Premium',
   },
+  { numero: 6, nome: 'Meta 6', tipo: 'percentual', valor: 2.5, regra: 'Superação adicional 6' },
+  {
+    numero: 7,
+    nome: 'Meta 7',
+    tipo: 'percentual',
+    valor: 3.0,
+    regra: 'Superação extraordinária 7',
+  },
 ]
 
 // ==========================================

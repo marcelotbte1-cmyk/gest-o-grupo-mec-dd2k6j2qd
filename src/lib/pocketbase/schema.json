@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-29T14:01:13.738Z",
+  "generatedAt": "2026-09-29T15:23:58.429Z",
   "collections": [
     {
       "name": "users",
@@ -4392,6 +4392,56 @@
         },
         {
           "name": "ultima_alteracao_secao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_6_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_6_tipo",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["valor_fixo", "percentual"]
+        },
+        {
+          "name": "meta_6_valor",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_6_regra",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_7_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_7_tipo",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["valor_fixo", "percentual"]
+        },
+        {
+          "name": "meta_7_valor",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_7_regra",
           "type": "text",
           "required": false,
           "system": false
