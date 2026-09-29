@@ -60,6 +60,12 @@ import {
   rejeitarPreCadastro,
 } from '@/services/rh'
 import {
+  obterCamposIncompletos,
+  buscarIdsColaboradoresEmFerias,
+  buscarIdsColaboradoresDeFolga,
+  calcularIndicadoresColaboradores,
+} from '@/services/indicadoresRH'
+import {
   capitalizarNome,
   capitalizarCargo,
   limparCpf,
@@ -144,12 +150,17 @@ export const ColaboradoresLista: React.FC = () => {
     filtroBusca,
   ])
 
+  const [filtroApenasIncompletos, setFiltroApenasIncompletos] = useState<boolean>(false)
+  const [idsFeriasHoje, setIdsFeriasHoje] = useState<Set<string>>(new Set())
+  const [idsFolgaHoje, setIdsFolgaHoje] = useState<Set<string>>(new Set())
+
   const handleLimparFiltros = () => {
     setFiltroLojaRegistro('all')
     setFiltroLojaAtuante('all')
     setFiltroSituacao('all')
     setFiltroCargo('all')
     setFiltroVinculo('all')
+    setFiltroApenasIncompletos(false)
     setFiltroBusca('')
     try {
       sessionStorage.removeItem(FILTROS_STORAGE_KEY)
@@ -164,6 +175,7 @@ export const ColaboradoresLista: React.FC = () => {
     filtroSituacao !== 'all' ||
     filtroCargo !== 'all' ||
     filtroVinculo !== 'all' ||
+    filtroApenasIncompletos ||
     filtroBusca.trim() !== ''
 
   // Alerta Modal de Término de Experiência (Requisito 11)
@@ -339,19 +351,25 @@ export const ColaboradoresLista: React.FC = () => {
   const carregarDados = async () => {
     try {
       setLoading(true)
-      const [colabs, listaCargos, listaLojas, listaSits, todosContratos] = await Promise.all([
-        listColaboradores({
-          lojaRegistroId: filtroLojaRegistro,
-          lojaAtuanteId: filtroLojaAtuante,
-          situacao: filtroSituacao,
-          cargoId: filtroCargo,
-          busca: filtroBusca,
-        }),
-        listCargos(false), // todos os cargos para histórico/filtro
-        pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
-        listSituacoesColaborador(false),
-        listAllContratosAtivos().catch(() => [] as ContratoTrabalho[]),
-      ])
+      const [colabs, listaCargos, listaLojas, listaSits, todosContratos, feriasSet, folgaSet] =
+        await Promise.all([
+          listColaboradores({
+            lojaRegistroId: filtroLojaRegistro,
+            lojaAtuanteId: filtroLojaAtuante,
+            situacao: filtroSituacao,
+            cargoId: filtroCargo,
+            busca: filtroBusca,
+          }),
+          listCargos(false), // todos os cargos para histórico/filtro
+          pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
+          listSituacoesColaborador(false),
+          listAllContratosAtivos().catch(() => [] as ContratoTrabalho[]),
+          buscarIdsColaboradoresEmFerias(),
+          buscarIdsColaboradoresDeFolga(),
+        ])
+
+      setIdsFeriasHoje(feriasSet)
+      setIdsFolgaHoje(folgaSet)
 
       // Mapear o contrato mais recente por colaborador
       const cMap = new Map<string, ContratoTrabalho>()
@@ -420,15 +438,41 @@ export const ColaboradoresLista: React.FC = () => {
     carregarDados()
   }, [filtroLojaRegistro, filtroLojaAtuante, filtroSituacao, filtroCargo, filtroBusca])
 
-  // Filtragem local por Tipo de Vínculo (Experiência ou Efetivo) sobre o quadro regular
+  // Indicadores consolidados do topo
+  const indicadores = useMemo(() => {
+    return calcularIndicadoresColaboradores(
+      colaboradoresQuadro,
+      contratosMap,
+      idsFeriasHoje,
+      idsFolgaHoje,
+    )
+  }, [colaboradoresQuadro, contratosMap, idsFeriasHoje, idsFolgaHoje])
+
+  // Filtragem local por Tipo de Vínculo (Experiência ou Efetivo) e Cadastros Incompletos
   const colaboradoresFiltrados = useMemo(() => {
-    if (filtroVinculo === 'all') return colaboradoresQuadro
-    return colaboradoresQuadro.filter((c) => {
-      const ct = contratosMap.get(c.id)
-      const st = calcularStatusContrato(ct, c)
-      return st.tipoVinculo === filtroVinculo
-    })
-  }, [colaboradoresQuadro, contratosMap, filtroVinculo])
+    let lista = colaboradoresQuadro
+
+    if (filtroVinculo !== 'all') {
+      lista = lista.filter((c) => {
+        const ct = contratosMap.get(c.id)
+        const st = calcularStatusContrato(ct, c)
+        return st.tipoVinculo === filtroVinculo
+      })
+    }
+
+    if (filtroApenasIncompletos) {
+      lista = lista.filter((c) => {
+        const ct = contratosMap.get(c.id)
+        const stUnif = derivarStatusColaborador(c, ct)
+        const isAtivo = stUnif.situacao === 'Ativo' && !stUnif.isInativo
+        if (!isAtivo) return false
+        const faltantes = obterCamposIncompletos(c)
+        return faltantes.length > 0
+      })
+    }
+
+    return lista
+  }, [colaboradoresQuadro, contratosMap, filtroVinculo, filtroApenasIncompletos])
 
   // URL gerada para o link de admissão com origin atual
   const linkAdmissaoCompleto = useMemo(() => {
@@ -668,12 +712,7 @@ export const ColaboradoresLista: React.FC = () => {
               <Users className="w-6 h-6 text-amber-600" />
               Gestão de Colaboradores (RH)
             </h1>
-            <Badge
-              variant="outline"
-              className="text-xs bg-amber-50 text-amber-800 border-amber-300"
-            >
-              Cadastro Único
-            </Badge>
+            <span className="text-xs text-slate-500">— Cadastro Único</span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
             Cadastro mestre e unificado de pessoal do Grupo MeC. Todas as regras de contratos,
@@ -744,6 +783,81 @@ export const ColaboradoresLista: React.FC = () => {
               Novo Colaborador
             </Button>
           )}
+        </div>
+      </div>
+
+      {/* Painel de Indicadores do RH no Topo (Texto linear simples, sem badges/balões coloridos) */}
+      <div className="bg-white rounded-lg border border-slate-200 p-3 shadow-xs">
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:flex lg:flex-wrap lg:items-center gap-3 lg:gap-x-6 lg:gap-y-2 text-xs">
+          <div className="text-slate-700">
+            <strong className="text-slate-900 font-bold text-sm">
+              {indicadores.qtdeAtivos}
+            </strong>{' '}
+            <span>qtde de funcionarios ativos</span>
+          </div>
+
+          <div className="text-slate-300 hidden lg:inline select-none">|</div>
+
+          <div className="text-slate-700">
+            <strong className="text-slate-900 font-bold text-sm">
+              {indicadores.qtdePrimeiraExperiencia}
+            </strong>{' '}
+            <span>qtde de funcionarios em 1ª experiencia</span>
+          </div>
+
+          <div className="text-slate-300 hidden lg:inline select-none">|</div>
+
+          <div className="text-slate-700">
+            <strong className="text-slate-900 font-bold text-sm">
+              {indicadores.qtdeSegundaExperiencia}
+            </strong>{' '}
+            <span>qtde de funcionarios em 2ª experiencia</span>
+          </div>
+
+          <div className="text-slate-300 hidden lg:inline select-none">|</div>
+
+          <div className="text-slate-700">
+            <strong className="text-slate-900 font-bold text-sm">
+              {indicadores.qtdeFeriasNaData}
+            </strong>{' '}
+            <span>qtde funcionarios de férias na data</span>
+          </div>
+
+          <div className="text-slate-300 hidden lg:inline select-none">|</div>
+
+          <div className="text-slate-700">
+            <strong className="text-slate-900 font-bold text-sm">
+              {indicadores.qtdeFolgaNaData}
+            </strong>{' '}
+            <span>qtde funcionarios de folga na data</span>
+          </div>
+
+          <div className="text-slate-300 hidden lg:inline select-none">|</div>
+
+          <button
+            type="button"
+            onClick={() => setFiltroApenasIncompletos((prev) => !prev)}
+            title="Clique para filtrar a listagem somente pelos colaboradores com cadastro incompleto"
+            className={`cursor-pointer transition-colors text-left flex items-center gap-1.5 col-span-2 md:col-span-1 lg:col-auto ${
+              filtroApenasIncompletos
+                ? 'text-amber-800 font-medium underline underline-offset-4 decoration-amber-600'
+                : 'text-slate-700 hover:text-slate-900'
+            }`}
+          >
+            <strong
+              className={`font-bold text-sm ${
+                filtroApenasIncompletos ? 'text-amber-800' : 'text-slate-900'
+              }`}
+            >
+              {indicadores.qtdeCadastrosIncompletos}
+            </strong>{' '}
+            <span>
+              qtde funcionarios com cadastro incompletos
+              {filtroApenasIncompletos
+                ? ' (filtrando - clique para desativar)'
+                : ' (clique para filtrar)'}
+            </span>
+          </button>
         </div>
       </div>
 
@@ -1040,9 +1154,16 @@ export const ColaboradoresLista: React.FC = () => {
 
               {temFiltroAtivo && (
                 <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between">
-                  <span className="text-[11px] text-slate-500">
-                    Filtros aplicados (permanecem salvos ao abrir colaboradores)
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-slate-500">
+                      Filtros aplicados (permanecem salvos ao abrir colaboradores)
+                    </span>
+                    {filtroApenasIncompletos && (
+                      <span className="text-[11px] font-medium text-amber-800">
+                        • Apenas cadastros incompletos ({colaboradoresFiltrados.length})
+                      </span>
+                    )}
+                  </div>
                   <Button
                     type="button"
                     variant="ghost"
@@ -1113,13 +1234,24 @@ export const ColaboradoresLista: React.FC = () => {
                           <td className="p-3 font-semibold text-slate-900">
                             <Link
                               to={`/rh/colaboradores/${c.id}`}
-                              className="hover:text-amber-600 hover:underline flex items-center gap-1.5"
+                              className="hover:text-amber-600 hover:underline inline-flex items-center gap-1.5"
                             >
-                              <span className="w-6 h-6 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-[10px]">
+                              <span className="w-6 h-6 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-[10px] shrink-0">
                                 {c.nome_completo?.[0] || 'C'}
                               </span>
                               <span>{formatarPrimeiroESegundoNome(c.nome_completo)}</span>
                             </Link>
+                            {(() => {
+                              const faltantes = obterCamposIncompletos(c)
+                              if (faltantes.length > 0) {
+                                return (
+                                  <div className="text-[11px] text-amber-800 font-normal mt-0.5">
+                                    Faltam: {faltantes.join(', ')}
+                                  </div>
+                                )
+                              }
+                              return null
+                            })()}
                           </td>
                           <td className="p-3 text-slate-600">
                             <span className="inline-flex items-center gap-1">
