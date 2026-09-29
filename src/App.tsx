@@ -157,7 +157,7 @@ export function App() {
           <Route
             path="/ocorrencias"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute submodulo="ocorrencias" acao="visualizar">
                 <Ocorrencias />
               </ProtectedRoute>
             }
@@ -191,7 +191,7 @@ export function App() {
           <Route
             path="/conciliacao-pdv"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute submodulo="conciliacao_pdv" acao="visualizar">
                 <ConciliacaoPdv />
               </ProtectedRoute>
             }
@@ -199,7 +199,7 @@ export function App() {
           <Route
             path="/importacoes"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute submodulo="importacoes" acao="visualizar">
                 <Importacoes />
               </ProtectedRoute>
             }
@@ -207,7 +207,7 @@ export function App() {
           <Route
             path="/recebiveis"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute submodulo="recebiveis" acao="visualizar">
                 <Recebiveis />
               </ProtectedRoute>
             }
@@ -249,7 +249,7 @@ export function App() {
           <Route
             path="/rh/mapa-ferias"
             element={
-              <ProtectedRoute submodulo="ferias" acao="visualizar">
+              <ProtectedRoute submodulo="mapa_ferias" acao="visualizar">
                 <MapaFerias />
               </ProtectedRoute>
             }
@@ -275,7 +275,7 @@ export function App() {
           <Route
             path="/rh/relatorios"
             element={
-              <ProtectedRoute submodulo="colaboradores" acao="visualizar">
+              <ProtectedRoute submodulo="relatorio_gestao" acao="visualizar">
                 <RelatorioGestaoColaboradores />
               </ProtectedRoute>
             }
@@ -301,7 +301,7 @@ export function App() {
           <Route
             path="/rh/politica-salarial"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute submodulo="politica_salarial" acao="visualizar">
                 <PoliticaSalarial />
               </ProtectedRoute>
             }
@@ -310,7 +310,7 @@ export function App() {
           <Route
             path="/rh/resumo-contabilidade"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute submodulo="resumo_contabilidade" acao="visualizar">
                 <ResumoContabilidade />
               </ProtectedRoute>
             }
@@ -319,7 +319,7 @@ export function App() {
           <Route
             path="/rh/administracao"
             element={
-              <ProtectedRoute requireAdmin>
+              <ProtectedRoute submodulo="administracao_rh" acao="visualizar">
                 <AdminRH />
               </ProtectedRoute>
             }

@@ -54,10 +54,12 @@ const MESES = [
 ]
 
 export const ResumoContabilidade: React.FC = () => {
-  const { user, perfil } = useAuth()
+  const { user, perfil, can, isAdmin } = useAuth()
 
-  // Restrição de acesso: Administrador e Financeiro apenas
+  // Restrição de acesso: configurável por permissão ou Administrador
   const temPermissao =
+    isAdmin ||
+    can('resumo_contabilidade', 'visualizar') ||
     perfil === 'Administrador' ||
     perfil === 'Financeiro' ||
     user?.perfil === 'Administrador' ||

@@ -16,14 +16,12 @@ import { SindicatosTab } from '@/components/rh/SindicatosTab'
 import { ParametrosLojaPerfilTab } from '@/components/rh/ParametrosLojaPerfilTab'
 
 export function PoliticaSalarial() {
-  const { hasAccessRH } = useAuth()
+  const { can, isAdmin } = useAuth()
   const [activeTab, setActiveTab] = useState<'parametros_lojas' | 'beneficios' | 'sindicatos'>(
     'parametros_lojas',
   )
 
-  const { perfil, isAdmin } = useAuth()
-  const temAcessoPolitica =
-    hasAccessRH || perfil === 'Financeiro' || perfil === 'Administrador' || isAdmin
+  const temAcessoPolitica = isAdmin || can('politica_salarial', 'visualizar')
 
   if (!temAcessoPolitica) {
     return (

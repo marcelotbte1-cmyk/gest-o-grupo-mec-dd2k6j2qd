@@ -183,7 +183,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     can('ferias', 'visualizar') ||
     can('folgas', 'visualizar') ||
     can('documentos', 'visualizar') ||
-    can('ponto', 'visualizar')
+    can('ponto', 'visualizar') ||
+    can('politica_salarial', 'visualizar') ||
+    can('resumo_contabilidade', 'visualizar') ||
+    can('relatorio_gestao', 'visualizar') ||
+    can('mapa_ferias', 'visualizar') ||
+    can('administracao_rh', 'visualizar')
 
   const canViewSensibleRHData =
     isAdmin || perfil === 'Financeiro' || perfil === 'RH' || can('colaboradores', 'editar')

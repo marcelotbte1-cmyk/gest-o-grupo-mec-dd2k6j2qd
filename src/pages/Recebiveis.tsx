@@ -8,7 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Badge } from '@/components/ui/badge'
 
 export const Recebiveis: React.FC = () => {
-  const { lojaAtiva, canAccessAllStores } = useAuth()
+  const { lojaAtiva, canAccessAllStores, can, isAdmin } = useAuth()
   const [transacoes, setTransacoes] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
 
@@ -39,6 +39,16 @@ export const Recebiveis: React.FC = () => {
 
   const totalBruto = transacoes.reduce((acc, t) => acc + (t.valor_bruto || 0), 0)
   const totalLiquido = transacoes.reduce((acc, t) => acc + (t.valor_liquido || 0), 0)
+
+  const temPermissaoRecebiveis = isAdmin || can('recebiveis', 'visualizar')
+
+  if (!temPermissaoRecebiveis) {
+    return (
+      <div className="p-8 text-center text-slate-500">
+        Você não possui permissão para visualizar recebíveis.
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto">

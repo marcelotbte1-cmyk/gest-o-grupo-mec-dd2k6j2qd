@@ -25,7 +25,7 @@ import {
 import { useToast } from '@/hooks/use-toast'
 
 export const Ocorrencias: React.FC = () => {
-  const { lojaAtiva, canAccessAllStores, user } = useAuth()
+  const { lojaAtiva, canAccessAllStores, user, can, isAdmin } = useAuth()
   const [ocorrencias, setOcorrencias] = useState<Ocorrencia[]>([])
   const [loading, setLoading] = useState(true)
   const [statusFiltro, setStatusFiltro] = useState<string>('todos')
@@ -153,6 +153,16 @@ export const Ocorrencias: React.FC = () => {
           </Badge>
         )
     }
+  }
+
+  const temPermissaoOcorrencias = isAdmin || can('ocorrencias', 'visualizar')
+
+  if (!temPermissaoOcorrencias) {
+    return (
+      <div className="p-8 text-center text-slate-500">
+        Você não possui permissão para visualizar ocorrências.
+      </div>
+    )
   }
 
   return (

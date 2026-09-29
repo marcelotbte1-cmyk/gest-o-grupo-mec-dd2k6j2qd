@@ -39,6 +39,15 @@ export type SubmoduloPermissao =
   | 'metas'
   | 'impostos'
   | 'cadastros_gerais'
+  | 'politica_salarial'
+  | 'resumo_contabilidade'
+  | 'relatorio_gestao'
+  | 'mapa_ferias'
+  | 'administracao_rh'
+  | 'ocorrencias'
+  | 'conciliacao_pdv'
+  | 'importacoes'
+  | 'recebiveis'
 
 export interface AcoesPermissao {
   visualizar: boolean
@@ -125,6 +134,55 @@ export const SUBMODULOS_CONFIG: {
     nome: 'Cadastros Gerais',
     descricao: 'Lojas, CNPJs/Empresas, PDVs, Meios de Pagamento e Regras',
   },
+  {
+    id: 'politica_salarial',
+    nome: 'Política Salarial',
+    descricao:
+      'Configuração de parâmetros de remuneração por loja e perfil, benefícios e sindicatos',
+  },
+  {
+    id: 'resumo_contabilidade',
+    nome: 'Resumo para Contabilidade',
+    descricao: 'Apuração e fechamento contábil mensal de rubricas e encargos por colaborador',
+  },
+  {
+    id: 'relatorio_gestao',
+    nome: 'Relatório de Gestão de Colaboradores',
+    descricao:
+      'Quadro consolidado de colaboradores, vínculos, contratos de experiência e auditoria',
+  },
+  {
+    id: 'mapa_ferias',
+    nome: 'Mapa de Férias',
+    descricao: 'Calendário visual e escala mensal de períodos de férias da equipe',
+  },
+  {
+    id: 'administracao_rh',
+    nome: 'Administração RH',
+    descricao: 'Gestão de tabelas auxiliares de RH, cargos, situações e tipos de movimentação',
+  },
+  {
+    id: 'ocorrencias',
+    nome: 'Ocorrências',
+    descricao:
+      'Registro e acompanhamento de sobras, faltas, sangrias e inconsistências operacionais',
+  },
+  {
+    id: 'conciliacao_pdv',
+    nome: 'Conciliação PDV',
+    descricao: 'Conferência e batimento de vendas entre sistemas de frente de caixa e financeiro',
+  },
+  {
+    id: 'importacoes',
+    nome: 'Importações',
+    descricao:
+      'Importação em lote de planilhas de fechamento, contratos de locação e dados contábeis',
+  },
+  {
+    id: 'recebiveis',
+    nome: 'Recebíveis',
+    descricao: 'Controle de transações de cartões/adquirentes e previsão de liquidações',
+  },
 ]
 
 export const PERFIS_LISTA: PerfilInfo[] = [
@@ -186,6 +244,15 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     metas: { visualizar: true, criar: true, editar: true, excluir: true },
     impostos: { visualizar: true, criar: true, editar: true, excluir: true },
     cadastros_gerais: { visualizar: true, criar: true, editar: true, excluir: true },
+    politica_salarial: { visualizar: true, criar: true, editar: true, excluir: true },
+    resumo_contabilidade: { visualizar: true, criar: true, editar: true, excluir: true },
+    relatorio_gestao: { visualizar: true, criar: true, editar: true, excluir: true },
+    mapa_ferias: { visualizar: true, criar: true, editar: true, excluir: true },
+    administracao_rh: { visualizar: true, criar: true, editar: true, excluir: true },
+    ocorrencias: { visualizar: true, criar: true, editar: true, excluir: true },
+    conciliacao_pdv: { visualizar: true, criar: true, editar: true, excluir: true },
+    importacoes: { visualizar: true, criar: true, editar: true, excluir: true },
+    recebiveis: { visualizar: true, criar: true, editar: true, excluir: true },
   },
   Financeiro: {
     colaboradores: { visualizar: true, criar: true, editar: true, excluir: true },
@@ -199,6 +266,15 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     metas: { visualizar: true, criar: true, editar: true, excluir: true },
     impostos: { visualizar: true, criar: true, editar: true, excluir: true },
     cadastros_gerais: { visualizar: true, criar: true, editar: true, excluir: true },
+    politica_salarial: { visualizar: true, criar: true, editar: true, excluir: false },
+    resumo_contabilidade: { visualizar: true, criar: true, editar: true, excluir: true },
+    relatorio_gestao: { visualizar: true, criar: true, editar: true, excluir: false },
+    mapa_ferias: { visualizar: true, criar: true, editar: true, excluir: false },
+    administracao_rh: { visualizar: true, criar: true, editar: true, excluir: false },
+    ocorrencias: { visualizar: true, criar: true, editar: true, excluir: true },
+    conciliacao_pdv: { visualizar: true, criar: true, editar: true, excluir: true },
+    importacoes: { visualizar: true, criar: true, editar: true, excluir: true },
+    recebiveis: { visualizar: true, criar: true, editar: true, excluir: true },
   },
   'Auxiliar Financeiro': {
     colaboradores: { visualizar: true, criar: false, editar: false, excluir: false },
@@ -212,6 +288,15 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     metas: { visualizar: true, criar: false, editar: false, excluir: false },
     impostos: { visualizar: true, criar: false, editar: false, excluir: false },
     cadastros_gerais: { visualizar: true, criar: false, editar: false, excluir: false },
+    politica_salarial: { visualizar: true, criar: false, editar: false, excluir: false },
+    resumo_contabilidade: { visualizar: false, criar: false, editar: false, excluir: false },
+    relatorio_gestao: { visualizar: true, criar: false, editar: false, excluir: false },
+    mapa_ferias: { visualizar: true, criar: false, editar: false, excluir: false },
+    administracao_rh: { visualizar: false, criar: false, editar: false, excluir: false },
+    ocorrencias: { visualizar: true, criar: true, editar: false, excluir: false },
+    conciliacao_pdv: { visualizar: true, criar: false, editar: false, excluir: false },
+    importacoes: { visualizar: true, criar: true, editar: false, excluir: false },
+    recebiveis: { visualizar: true, criar: false, editar: false, excluir: false },
   },
   'Gerente de Loja': {
     colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -225,6 +310,15 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     metas: { visualizar: true, criar: false, editar: false, excluir: false },
     impostos: { visualizar: false, criar: false, editar: false, excluir: false },
     cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
+    politica_salarial: { visualizar: false, criar: false, editar: false, excluir: false },
+    resumo_contabilidade: { visualizar: false, criar: false, editar: false, excluir: false },
+    relatorio_gestao: { visualizar: false, criar: false, editar: false, excluir: false },
+    mapa_ferias: { visualizar: false, criar: false, editar: false, excluir: false },
+    administracao_rh: { visualizar: false, criar: false, editar: false, excluir: false },
+    ocorrencias: { visualizar: true, criar: true, editar: false, excluir: false },
+    conciliacao_pdv: { visualizar: true, criar: false, editar: false, excluir: false },
+    importacoes: { visualizar: true, criar: false, editar: false, excluir: false },
+    recebiveis: { visualizar: true, criar: false, editar: false, excluir: false },
   },
   Funcionário: {
     colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -238,6 +332,15 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     metas: { visualizar: false, criar: false, editar: false, excluir: false },
     impostos: { visualizar: false, criar: false, editar: false, excluir: false },
     cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
+    politica_salarial: { visualizar: false, criar: false, editar: false, excluir: false },
+    resumo_contabilidade: { visualizar: false, criar: false, editar: false, excluir: false },
+    relatorio_gestao: { visualizar: false, criar: false, editar: false, excluir: false },
+    mapa_ferias: { visualizar: false, criar: false, editar: false, excluir: false },
+    administracao_rh: { visualizar: false, criar: false, editar: false, excluir: false },
+    ocorrencias: { visualizar: true, criar: true, editar: false, excluir: false },
+    conciliacao_pdv: { visualizar: true, criar: false, editar: false, excluir: false },
+    importacoes: { visualizar: true, criar: false, editar: false, excluir: false },
+    recebiveis: { visualizar: true, criar: false, editar: false, excluir: false },
   },
   RH: {
     colaboradores: { visualizar: true, criar: true, editar: true, excluir: true },
@@ -251,6 +354,15 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     metas: { visualizar: false, criar: false, editar: false, excluir: false },
     impostos: { visualizar: false, criar: false, editar: false, excluir: false },
     cadastros_gerais: { visualizar: true, criar: false, editar: false, excluir: false },
+    politica_salarial: { visualizar: true, criar: true, editar: true, excluir: false },
+    resumo_contabilidade: { visualizar: false, criar: false, editar: false, excluir: false },
+    relatorio_gestao: { visualizar: true, criar: true, editar: true, excluir: false },
+    mapa_ferias: { visualizar: true, criar: true, editar: true, excluir: true },
+    administracao_rh: { visualizar: true, criar: true, editar: true, excluir: false },
+    ocorrencias: { visualizar: true, criar: true, editar: false, excluir: false },
+    conciliacao_pdv: { visualizar: true, criar: false, editar: false, excluir: false },
+    importacoes: { visualizar: true, criar: false, editar: false, excluir: false },
+    recebiveis: { visualizar: true, criar: false, editar: false, excluir: false },
   },
 }
 
@@ -432,18 +544,11 @@ export async function salvarMatrizPermissoes(matriz: MatrizPermissoes): Promise<
   // Garantir que todos os perfis customizados ou base tenham todas as chaves de submódulos
   for (const pKey of Object.keys(matriz)) {
     if (!matriz[pKey]) {
-      matriz[pKey] = {
-        colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
-        contratos: { visualizar: false, criar: false, editar: false, excluir: false },
-        contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
-        ferias: { visualizar: false, criar: false, editar: false, excluir: false },
-        folgas: { visualizar: false, criar: false, editar: false, excluir: false },
-        documentos: { visualizar: false, criar: false, editar: false, excluir: false },
-        ponto: { visualizar: false, criar: false, editar: false, excluir: false },
-        fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
-        metas: { visualizar: false, criar: false, editar: false, excluir: false },
-        impostos: { visualizar: false, criar: false, editar: false, excluir: false },
-        cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
+      matriz[pKey] = {} as Record<SubmoduloPermissao, AcoesPermissao>
+    }
+    for (const sub of SUBMODULOS_CONFIG.map((s) => s.id)) {
+      if (!matriz[pKey][sub]) {
+        matriz[pKey][sub] = { visualizar: false, criar: false, editar: false, excluir: false }
       }
     }
   }
@@ -485,18 +590,9 @@ function mesclarComPadrao(parcial: any): MatrizPermissoes {
     // Mesclar perfis existentes no parcial (inclusive customizados)
     for (const pKey of Object.keys(parcial)) {
       if (!base[pKey]) {
-        base[pKey] = {
-          colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
-          contratos: { visualizar: false, criar: false, editar: false, excluir: false },
-          contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
-          ferias: { visualizar: false, criar: false, editar: false, excluir: false },
-          folgas: { visualizar: false, criar: false, editar: false, excluir: false },
-          documentos: { visualizar: false, criar: false, editar: false, excluir: false },
-          ponto: { visualizar: false, criar: false, editar: false, excluir: false },
-          fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
-          metas: { visualizar: false, criar: false, editar: false, excluir: false },
-          impostos: { visualizar: false, criar: false, editar: false, excluir: false },
-          cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
+        base[pKey] = {} as Record<SubmoduloPermissao, AcoesPermissao>
+        for (const sub of SUBMODULOS_CONFIG.map((s) => s.id)) {
+          base[pKey][sub] = { visualizar: false, criar: false, editar: false, excluir: false }
         }
       }
 

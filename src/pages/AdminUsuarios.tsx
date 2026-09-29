@@ -56,6 +56,14 @@ import {
   normalizarPerfil,
 } from '@/lib/permissoes'
 
+function criarSubmodulosZerados(): Record<SubmoduloPermissao, AcoesPermissao> {
+  const result = {} as Record<SubmoduloPermissao, AcoesPermissao>
+  for (const s of SUBMODULOS_CONFIG) {
+    result[s.id] = { visualizar: false, criar: false, editar: false, excluir: false }
+  }
+  return result
+}
+
 interface UserItem {
   id: string
   name: string
@@ -178,17 +186,7 @@ export const AdminUsuarios: React.FC = () => {
     setMatriz((prev) => {
       const clone: MatrizPermissoes = { ...prev }
       const perfilObj: Record<SubmoduloPermissao, AcoesPermissao> = {
-        colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
-        contratos: { visualizar: false, criar: false, editar: false, excluir: false },
-        contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
-        ferias: { visualizar: false, criar: false, editar: false, excluir: false },
-        folgas: { visualizar: false, criar: false, editar: false, excluir: false },
-        documentos: { visualizar: false, criar: false, editar: false, excluir: false },
-        ponto: { visualizar: false, criar: false, editar: false, excluir: false },
-        fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
-        metas: { visualizar: false, criar: false, editar: false, excluir: false },
-        impostos: { visualizar: false, criar: false, editar: false, excluir: false },
-        cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
+        ...criarSubmodulosZerados(),
         ...(clone[perfilKey] || {}),
       }
       const subObj = { ...perfilObj[submoduloId] }
@@ -210,17 +208,7 @@ export const AdminUsuarios: React.FC = () => {
     setMatriz((prev) => {
       const clone: MatrizPermissoes = { ...prev }
       const perfilObj: Record<SubmoduloPermissao, AcoesPermissao> = {
-        colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
-        contratos: { visualizar: false, criar: false, editar: false, excluir: false },
-        contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
-        ferias: { visualizar: false, criar: false, editar: false, excluir: false },
-        folgas: { visualizar: false, criar: false, editar: false, excluir: false },
-        documentos: { visualizar: false, criar: false, editar: false, excluir: false },
-        ponto: { visualizar: false, criar: false, editar: false, excluir: false },
-        fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
-        metas: { visualizar: false, criar: false, editar: false, excluir: false },
-        impostos: { visualizar: false, criar: false, editar: false, excluir: false },
-        cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
+        ...criarSubmodulosZerados(),
         ...(clone[perfilKey] || {}),
       }
       perfilObj[submoduloId] = {
@@ -240,17 +228,7 @@ export const AdminUsuarios: React.FC = () => {
     setMatriz((prev) => {
       const clone: MatrizPermissoes = { ...prev }
       const perfilObj: Record<SubmoduloPermissao, AcoesPermissao> = {
-        colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
-        contratos: { visualizar: false, criar: false, editar: false, excluir: false },
-        contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
-        ferias: { visualizar: false, criar: false, editar: false, excluir: false },
-        folgas: { visualizar: false, criar: false, editar: false, excluir: false },
-        documentos: { visualizar: false, criar: false, editar: false, excluir: false },
-        ponto: { visualizar: false, criar: false, editar: false, excluir: false },
-        fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
-        metas: { visualizar: false, criar: false, editar: false, excluir: false },
-        impostos: { visualizar: false, criar: false, editar: false, excluir: false },
-        cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
+        ...criarSubmodulosZerados(),
         ...(clone[perfilKey] || {}),
       }
       for (const sub of SUBMODULOS_CONFIG) {
@@ -335,19 +313,7 @@ export const AdminUsuarios: React.FC = () => {
 
     // Inicializar permissões zeradas na matriz para o novo perfil
     const novaMatriz = { ...matriz }
-    novaMatriz[novoPerfil.key] = {
-      colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
-      contratos: { visualizar: false, criar: false, editar: false, excluir: false },
-      contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
-      ferias: { visualizar: false, criar: false, editar: false, excluir: false },
-      folgas: { visualizar: false, criar: false, editar: false, excluir: false },
-      documentos: { visualizar: false, criar: false, editar: false, excluir: false },
-      ponto: { visualizar: false, criar: false, editar: false, excluir: false },
-      fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
-      metas: { visualizar: false, criar: false, editar: false, excluir: false },
-      impostos: { visualizar: false, criar: false, editar: false, excluir: false },
-      cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
-    }
+    novaMatriz[novoPerfil.key] = criarSubmodulosZerados()
 
     try {
       await salvarPerfisCustomizados(novaListaCustom)
@@ -436,19 +402,7 @@ export const AdminUsuarios: React.FC = () => {
     // Atualizar matriz de permissões renomeando a chave
     const novaMatriz = { ...matriz }
     if (oldKey !== newKey) {
-      novaMatriz[newKey] = novaMatriz[oldKey] || {
-        colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
-        contratos: { visualizar: false, criar: false, editar: false, excluir: false },
-        contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
-        ferias: { visualizar: false, criar: false, editar: false, excluir: false },
-        folgas: { visualizar: false, criar: false, editar: false, excluir: false },
-        documentos: { visualizar: false, criar: false, editar: false, excluir: false },
-        ponto: { visualizar: false, criar: false, editar: false, excluir: false },
-        fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
-        metas: { visualizar: false, criar: false, editar: false, excluir: false },
-        impostos: { visualizar: false, criar: false, editar: false, excluir: false },
-        cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
-      }
+      novaMatriz[newKey] = novaMatriz[oldKey] || criarSubmodulosZerados()
       delete novaMatriz[oldKey]
     }
 

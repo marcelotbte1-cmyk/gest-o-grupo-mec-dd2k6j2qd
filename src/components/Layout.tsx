@@ -179,27 +179,48 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     ...(lojaAtiva?.modulo_fornecedor
       ? [{ label: 'Fornecedor', path: '/fornecedor', icon: Truck, visible: true }]
       : []),
-    { label: 'Ocorrências', path: '/ocorrencias', icon: AlertTriangle, visible: true },
-    { label: 'Metas', path: '/metas', icon: Target, visible: true },
+    {
+      label: 'Ocorrências',
+      path: '/ocorrencias',
+      icon: AlertTriangle,
+      visible: can('ocorrencias', 'visualizar') || isAdmin,
+    },
+    {
+      label: 'Metas',
+      path: '/metas',
+      icon: Target,
+      visible: can('metas', 'visualizar') || isAdmin,
+    },
     {
       label: 'Impostos',
       path: '/impostos',
       icon: Building2,
-      visible: can('impostos', 'visualizar') || can('fechamentos', 'visualizar') || isAdmin,
+      visible: can('impostos', 'visualizar') || isAdmin,
     },
     {
       label: 'Contratos',
       path: '/contratos',
       icon: FileText,
-      visible:
-        can('contratos_locacao', 'visualizar') ||
-        perfil === 'Administrador' ||
-        perfil === 'Financeiro' ||
-        isAdmin,
+      visible: can('contratos_locacao', 'visualizar') || isAdmin,
     },
-    { label: 'Conciliação PDV', path: '/conciliacao-pdv', icon: ArrowLeftRight, visible: true },
-    { label: 'Importações', path: '/importacoes', icon: UploadCloud, visible: true },
-    { label: 'Recebíveis', path: '/recebiveis', icon: CreditCard, visible: true },
+    {
+      label: 'Conciliação PDV',
+      path: '/conciliacao-pdv',
+      icon: ArrowLeftRight,
+      visible: can('conciliacao_pdv', 'visualizar') || isAdmin,
+    },
+    {
+      label: 'Importações',
+      path: '/importacoes',
+      icon: UploadCloud,
+      visible: can('importacoes', 'visualizar') || isAdmin,
+    },
+    {
+      label: 'Recebíveis',
+      path: '/recebiveis',
+      icon: CreditCard,
+      visible: can('recebiveis', 'visualizar') || isAdmin,
+    },
   ].filter((item) => item.visible !== false)
 
   const navRH = hasAccessRH
@@ -208,65 +229,61 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           label: 'Colaboradores',
           path: '/rh/colaboradores',
           icon: UserCheck,
-          visible: can('colaboradores', 'visualizar') || can('contratos', 'visualizar'),
+          visible: can('colaboradores', 'visualizar') || can('contratos', 'visualizar') || isAdmin,
         },
         {
           label: 'Modelos e Documentos',
           path: '/rh/modelos-documentos',
           icon: FileText,
-          visible: can('documentos', 'visualizar'),
+          visible: can('documentos', 'visualizar') || isAdmin,
         },
         {
           label: 'Folhas de Ponto',
           path: '/rh/folhas-ponto',
           icon: Clock,
-          visible: can('ponto', 'visualizar') || can('colaboradores', 'visualizar') || isAdmin,
+          visible: can('ponto', 'visualizar') || isAdmin,
         },
         {
           label: 'Política Salarial',
           path: '/rh/politica-salarial',
           icon: Sliders,
-          visible:
-            can('colaboradores', 'visualizar') ||
-            isAdmin ||
-            perfil === 'Financeiro' ||
-            perfil === 'Administrador',
+          visible: can('politica_salarial', 'visualizar') || isAdmin,
         },
         {
           label: 'Resumo para Contabilidade',
           path: '/rh/resumo-contabilidade',
           icon: FileSpreadsheet,
-          visible: isAdmin || perfil === 'Financeiro' || perfil === 'Administrador',
+          visible: can('resumo_contabilidade', 'visualizar') || isAdmin,
         },
         {
           label: 'Relatório de Gestão',
           path: '/rh/relatorios',
           icon: BarChart3,
-          visible: can('colaboradores', 'visualizar') || can('contratos', 'visualizar'),
+          visible: can('relatorio_gestao', 'visualizar') || isAdmin,
         },
         {
           label: 'Controle de Folgas',
           path: '/rh/folgas',
           icon: CalendarCheck,
-          visible: can('folgas', 'visualizar'),
+          visible: can('folgas', 'visualizar') || isAdmin,
         },
         {
           label: 'Férias (Períodos)',
           path: '/rh/ferias',
           icon: Palmtree,
-          visible: can('ferias', 'visualizar'),
+          visible: can('ferias', 'visualizar') || isAdmin,
         },
         {
           label: 'Mapa de Férias',
           path: '/rh/mapa-ferias',
           icon: CalendarDays,
-          visible: can('ferias', 'visualizar'),
+          visible: can('mapa_ferias', 'visualizar') || isAdmin,
         },
         {
           label: 'Administração RH',
           path: '/rh/administracao',
           icon: Sliders,
-          visible: isAdmin || canConfigure,
+          visible: can('administracao_rh', 'visualizar') || isAdmin,
         },
       ].filter((item) => item.visible !== false)
     : []

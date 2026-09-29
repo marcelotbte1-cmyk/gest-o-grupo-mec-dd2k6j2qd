@@ -84,7 +84,7 @@ type TabAuxiliar =
   | 'tipos_documentos'
 
 export function AdminRH() {
-  const { hasAccessRH } = useAuth()
+  const { can, isAdmin } = useAuth()
   const { toast } = useToast()
 
   const [activeTab, setActiveTab] = useState<TabAuxiliar>('cargos')
@@ -148,14 +148,16 @@ export function AdminRH() {
     carregarDados()
   }, [])
 
-  if (!hasAccessRH) {
+  const temPermissaoAdminRH = isAdmin || can('administracao_rh', 'visualizar')
+
+  if (!temPermissaoAdminRH) {
     return (
       <div className="flex flex-col items-center justify-center p-12 text-center space-y-4">
         <ShieldCheck className="w-12 h-12 text-slate-300" />
         <h2 className="text-lg font-bold text-slate-800">Acesso Restrito ao RH</h2>
         <p className="text-sm text-slate-500 max-w-md">
-          Apenas usuários com perfil Administrador, Master ou Recursos Humanos têm permissão para
-          gerenciar as tabelas auxiliares e cadastros do módulo RH.
+          Apenas usuários com permissão para o módulo Administração RH têm acesso para gerenciar as
+          tabelas auxiliares e cadastros de RH.
         </p>
       </div>
     )

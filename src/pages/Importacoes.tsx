@@ -30,7 +30,7 @@ import { salvarLoteContratosLocacao } from '@/services/contratosLocacao'
 import { formatarDataBR } from '@/lib/formatters'
 
 export const Importacoes: React.FC = () => {
-  const { lojaAtiva } = useAuth()
+  const { lojaAtiva, can, isAdmin } = useAuth()
   const [pdvs, setPdvs] = useState<PDV[]>([])
   const [selectedPdv, setSelectedPdv] = useState('')
   const [dataVenda, setDataVenda] = useState(new Date().toISOString().split('T')[0])
@@ -272,6 +272,16 @@ export const Importacoes: React.FC = () => {
       setImportandoContratos(false)
       setProgressoContratos('')
     }
+  }
+
+  const temPermissaoImportacoes = isAdmin || can('importacoes', 'visualizar')
+
+  if (!temPermissaoImportacoes) {
+    return (
+      <div className="p-8 text-center text-slate-500">
+        Você não possui permissão para visualizar importações.
+      </div>
+    )
   }
 
   return (

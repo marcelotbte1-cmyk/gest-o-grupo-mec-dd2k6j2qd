@@ -40,7 +40,7 @@ import { formatarDataBR, getNomeCurtoLoja, formatarPrimeiroESegundoNome } from '
 import { calcularStatusContrato } from '@/lib/contratos'
 
 export function RelatorioGestaoColaboradores() {
-  const { hasAccessRH } = useAuth()
+  const { can, isAdmin } = useAuth()
   const { toast } = useToast()
 
   const [loading, setLoading] = useState(true)
@@ -230,6 +230,20 @@ export function RelatorioGestaoColaboradores() {
 
   const handleImprimir = () => {
     window.print()
+  }
+
+  const temPermissaoRelatorio = isAdmin || can('relatorio_gestao', 'visualizar')
+
+  if (!temPermissaoRelatorio) {
+    return (
+      <div className="flex flex-col items-center justify-center p-12 text-center space-y-4">
+        <AlertTriangle className="w-12 h-12 text-slate-300" />
+        <h2 className="text-lg font-bold text-slate-800">Acesso Restrito</h2>
+        <p className="text-sm text-slate-500 max-w-md">
+          Você não possui permissão para visualizar o Relatório de Gestão de Colaboradores.
+        </p>
+      </div>
+    )
   }
 
   return (

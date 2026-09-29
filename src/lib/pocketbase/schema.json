@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-29T15:39:47.262Z",
+  "generatedAt": "2026-09-29T19:04:03.401Z",
   "collections": [
     {
       "name": "users",
@@ -254,14 +254,15 @@
         {
           "name": "perfil",
           "type": "select",
-          "required": true,
+          "required": false,
           "system": false,
           "selectValues": [
             "Funcionário",
             "Gerente",
             "Auxiliar financeiro",
             "Financeiro",
-            "Administrador"
+            "Administrador",
+            "RH"
           ]
         },
         {
