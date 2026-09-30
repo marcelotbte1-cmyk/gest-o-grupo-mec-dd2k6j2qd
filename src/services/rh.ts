@@ -1252,6 +1252,23 @@ export async function listAllFeriasPeriodos(): Promise<FeriasPeriodo[]> {
 }
 
 export async function createFeriasPeriodo(data: Partial<FeriasPeriodo>): Promise<FeriasPeriodo> {
+  // Prevenção de duplicidade: não criar se já houver período com mesmo colaborador_id + inicio_aquisitivo
+  if (data.colaborador_id && data.inicio_aquisitivo) {
+    const dataIni = data.inicio_aquisitivo.substring(0, 10)
+    try {
+      const existentes = await pb.collection('ferias_periodos').getList<FeriasPeriodo>(1, 1, {
+        filter: `colaborador_id = '${data.colaborador_id}' && inicio_aquisitivo ~ '${dataIni}'`,
+      })
+      if (existentes.items.length > 0) {
+        console.warn(
+          `[PREVENÇÃO] Período aquisitivo já existe para colaborador ${data.colaborador_id} em ${dataIni}. Retornando registro existente.`,
+        )
+        return existentes.items[0]
+      }
+    } catch (errCheck) {
+      console.warn('Aviso ao checar duplicidade de período aquisitivo:', errCheck)
+    }
+  }
   return pb.collection('ferias_periodos').create<FeriasPeriodo>(data)
 }
 

@@ -19,7 +19,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Badge } from '@/components/ui/badge'
+
 import {
   AlertDialog,
   AlertDialogAction,
@@ -76,6 +76,27 @@ export const FeriasPeriodos: React.FC = () => {
   const [filtroLoja, setFiltroLoja] = useState<string>('all')
   const [filtroSituacao, setFiltroSituacao] = useState<string>('all')
   const [filtroBusca, setFiltroBusca] = useState<string>('')
+
+  // Colaboradores ativos sem nenhum período aquisitivo cadastrado
+  const colaboradoresSemPeriodo = colaboradores.filter((c) => {
+    const temPeriodo = periodos.some((p) => p.colaborador_id === c.id)
+    if (temPeriodo) return false
+
+    if (filtroLoja !== 'all' && c.loja_atuante_id !== filtroLoja) {
+      return false
+    }
+    if (filtroBusca.trim()) {
+      const b = filtroBusca.toLowerCase()
+      if (!c.nome_completo?.toLowerCase().includes(b)) {
+        return false
+      }
+    }
+    // Se filtrar por situação de período específico, não exibe quem não tem período (a menos que seja "all")
+    if (filtroSituacao !== 'all') {
+      return false
+    }
+    return true
+  })
 
   // Modal Novo Período
   const [modalPeriodoAberto, setModalPeriodoAberto] = useState(false)
@@ -475,167 +496,238 @@ export const FeriasPeriodos: React.FC = () => {
                     Carregando períodos de férias...
                   </td>
                 </tr>
-              ) : periodosFiltrados.length === 0 ? (
+              ) : periodosFiltrados.length === 0 && colaboradoresSemPeriodo.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="p-6 text-center text-slate-500">
                     Nenhum período de férias encontrado com os filtros selecionados.
                   </td>
                 </tr>
               ) : (
-                periodosFiltrados.map((p) => {
-                  const colab = p.expand?.colaborador_id
-                  const direito = p.dias_direito || 30
-                  const p1 = Number(p.periodo1_dias) || 0
-                  const p2 = Number(p.periodo2_dias) || 0
-                  const p3 = Number(p.periodo3_dias) || 0
-                  const ab = Number(p.abono_pecuniario_dias) || 0
-                  const saldo = direito - (p1 + p2 + p3 + ab)
+                <>
+                  {periodosFiltrados.map((p) => {
+                    const colab = p.expand?.colaborador_id
+                    const direito = p.dias_direito || 30
+                    const p1 = Number(p.periodo1_dias) || 0
+                    const p2 = Number(p.periodo2_dias) || 0
+                    const p3 = Number(p.periodo3_dias) || 0
+                    const ab = Number(p.abono_pecuniario_dias) || 0
+                    const saldo = direito - (p1 + p2 + p3 + ab)
 
-                  return (
-                    <tr key={p.id} className="hover:bg-slate-50">
-                      <td className="p-3 font-semibold text-slate-900">
-                        <Link
-                          to={`/rh/colaboradores/${colab?.id}`}
-                          className="hover:text-amber-600 hover:underline block"
-                        >
-                          {colab?.nome_completo || 'Colaborador não identificado'}
-                        </Link>
-                        {p.necessita_revisao_manual && (
-                          <Badge variant="destructive" className="text-[9px] mt-0.5">
-                            Revisão manual
-                          </Badge>
-                        )}
-                      </td>
-                      <td className="p-3 text-slate-600">
-                        {colab?.expand?.loja_atuante_id?.codigo || '-'}
-                      </td>
-                      <td className="p-3 font-mono text-slate-700">
-                        {formatarData(p.inicio_aquisitivo)} até {formatarData(p.fim_aquisitivo)}
-                      </td>
-                      <td className="p-3 font-mono font-semibold">
-                        {(() => {
-                          let diasRestantes: number | null = null
-                          if (p.limite_concessao) {
-                            try {
-                              const hoje = new Date()
-                              hoje.setHours(0, 0, 0, 0)
-                              const dLimite = new Date(
-                                p.limite_concessao.split('T')[0] + 'T00:00:00',
-                              )
-                              if (!isNaN(dLimite.getTime())) {
-                                const diffMs = dLimite.getTime() - hoje.getTime()
-                                diasRestantes = Math.ceil(diffMs / (1000 * 60 * 60 * 24))
-                              }
-                            } catch (_) {
-                              // fallback
-                            }
-                          }
-
-                          // Alerta visual: se <= 90 dias restantes (ou já vencido), fonte laranja/alerta
-                          const isAlerta90Dias = diasRestantes !== null && diasRestantes <= 90
-
-                          return (
-                            <span
-                              className={
-                                p.situacaoDerivada === 'Vencido'
-                                  ? 'text-red-600 font-bold'
-                                  : isAlerta90Dias
-                                    ? 'text-orange-500 font-bold'
-                                    : 'text-slate-800'
-                              }
-                              title={
-                                diasRestantes !== null
-                                  ? diasRestantes < 0
-                                    ? `Vencido há ${Math.abs(diasRestantes)} dias`
-                                    : `${diasRestantes} dias restantes para o limite legal`
-                                  : undefined
-                              }
-                            >
-                              {formatarData(p.limite_concessao)}
-                            </span>
-                          )
-                        })()}
-                      </td>
-                      <td className="p-3 text-center font-mono">
-                        <div className="font-bold text-slate-800">{direito}d</div>
-                        <div
-                          className={`text-[10px] ${saldo < 0 ? 'text-red-600 font-bold' : saldo === 0 ? 'text-emerald-700' : 'text-amber-700'}`}
-                        >
-                          Saldo: {saldo}d
-                        </div>
-                      </td>
-                      <td className="p-3 text-[11px] font-mono text-slate-600 space-y-0.5">
-                        {p.periodo1_inicio && (
-                          <div>
-                            P1: {formatarData(p.periodo1_inicio)} a {formatarData(p.periodo1_fim)} (
-                            {p.periodo1_dias}d)
-                          </div>
-                        )}
-                        {p.periodo2_inicio && (
-                          <div>
-                            P2: {formatarData(p.periodo2_inicio)} a {formatarData(p.periodo2_fim)} (
-                            {p.periodo2_dias}d)
-                          </div>
-                        )}
-                        {p.periodo3_inicio && (
-                          <div>
-                            P3: {formatarData(p.periodo3_inicio)} a {formatarData(p.periodo3_fim)} (
-                            {p.periodo3_dias}d)
-                          </div>
-                        )}
-                        {ab > 0 && (
-                          <div className="text-purple-700 font-semibold">Abono: {ab}d</div>
-                        )}
-                        {!p.periodo1_inicio &&
-                          !p.periodo2_inicio &&
-                          !p.periodo3_inicio &&
-                          ab === 0 && (
-                            <span className="text-slate-400 italic">Sem períodos definidos</span>
-                          )}
-                      </td>
-                      <td className="p-3 text-center">
-                        <Badge
-                          className={
-                            p.situacaoDerivada === 'Usufruído'
-                              ? 'bg-emerald-600 text-white text-[10px]'
-                              : p.situacaoDerivada === 'Programado'
-                                ? 'bg-blue-600 text-white text-[10px]'
-                                : p.situacaoDerivada === 'Vencido'
-                                  ? 'bg-red-600 text-white text-[10px]'
-                                  : p.situacaoDerivada === 'A vencer'
-                                    ? 'bg-amber-600 text-white text-[10px]'
-                                    : 'bg-slate-600 text-white text-[10px]'
-                          }
-                        >
-                          {p.situacaoDerivada}
-                        </Badge>
-                      </td>
-                      <td className="p-3 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => handleAbrirEditar(p)}
-                            className="h-7 text-xs text-amber-700 border-amber-300 hover:bg-amber-50"
+                    return (
+                      <tr key={p.id} className="hover:bg-slate-50">
+                        <td className="p-3 font-semibold text-slate-900">
+                          <Link
+                            to={`/rh/colaboradores/${colab?.id}`}
+                            className="hover:text-amber-600 hover:underline block"
                           >
-                            <Edit3 className="w-3 h-3 mr-1" /> Editar Períodos
-                          </Button>
-                          {(isAdmin || can('ferias', 'excluir')) && (
+                            {colab?.nome_completo || 'Colaborador não identificado'}
+                          </Link>
+                          {p.necessita_revisao_manual && (
+                            <span className="text-[10px] text-red-600 block mt-0.5">
+                              (necessita revisão manual)
+                            </span>
+                          )}
+                        </td>
+                        <td className="p-3 text-slate-600">
+                          {colab?.expand?.loja_atuante_id?.codigo || '-'}
+                        </td>
+                        <td className="p-3 font-mono text-slate-700">
+                          {formatarData(p.inicio_aquisitivo)} até {formatarData(p.fim_aquisitivo)}
+                        </td>
+                        <td className="p-3 font-mono font-semibold">
+                          {(() => {
+                            let diasRestantes: number | null = null
+                            if (p.limite_concessao) {
+                              try {
+                                const hoje = new Date()
+                                hoje.setHours(0, 0, 0, 0)
+                                const dLimite = new Date(
+                                  p.limite_concessao.split('T')[0] + 'T00:00:00',
+                                )
+                                if (!isNaN(dLimite.getTime())) {
+                                  const diffMs = dLimite.getTime() - hoje.getTime()
+                                  diasRestantes = Math.ceil(diffMs / (1000 * 60 * 60 * 24))
+                                }
+                              } catch (_) {
+                                // fallback
+                              }
+                            }
+
+                            // Alerta visual: se <= 90 dias restantes (ou já vencido), fonte laranja/alerta
+                            const isAlerta90Dias = diasRestantes !== null && diasRestantes <= 90
+
+                            return (
+                              <span
+                                className={
+                                  p.situacaoDerivada === 'Vencido'
+                                    ? 'text-red-600 font-bold'
+                                    : isAlerta90Dias
+                                      ? 'text-orange-500 font-bold'
+                                      : 'text-slate-800'
+                                }
+                                title={
+                                  diasRestantes !== null
+                                    ? diasRestantes < 0
+                                      ? `Vencido há ${Math.abs(diasRestantes)} dias`
+                                      : `${diasRestantes} dias restantes para o limite legal`
+                                    : undefined
+                                }
+                              >
+                                {formatarData(p.limite_concessao)}
+                              </span>
+                            )
+                          })()}
+                        </td>
+                        <td className="p-3 text-center font-mono">
+                          <div className="font-bold text-slate-800">{direito}d</div>
+                          <div
+                            className={`text-[10px] ${saldo < 0 ? 'text-red-600 font-bold' : saldo === 0 ? 'text-emerald-700' : 'text-amber-700'}`}
+                          >
+                            Saldo: {saldo}d
+                          </div>
+                        </td>
+                        <td className="p-3 text-[11px] font-mono text-slate-600 space-y-0.5">
+                          {p.periodo1_inicio && (
+                            <div>
+                              P1: {formatarData(p.periodo1_inicio)} a {formatarData(p.periodo1_fim)}{' '}
+                              ({p.periodo1_dias}d)
+                            </div>
+                          )}
+                          {p.periodo2_inicio && (
+                            <div>
+                              P2: {formatarData(p.periodo2_inicio)} a {formatarData(p.periodo2_fim)}{' '}
+                              ({p.periodo2_dias}d)
+                            </div>
+                          )}
+                          {p.periodo3_inicio && (
+                            <div>
+                              P3: {formatarData(p.periodo3_inicio)} a {formatarData(p.periodo3_fim)}{' '}
+                              ({p.periodo3_dias}d)
+                            </div>
+                          )}
+                          {ab > 0 && (
+                            <div className="text-purple-700 font-semibold">Abono: {ab}d</div>
+                          )}
+                          {!p.periodo1_inicio &&
+                            !p.periodo2_inicio &&
+                            !p.periodo3_inicio &&
+                            ab === 0 && (
+                              <span className="text-slate-400 italic">Sem períodos definidos</span>
+                            )}
+                        </td>
+                        <td className="p-3 text-center text-xs text-slate-700">
+                          {p.situacaoDerivada}
+                        </td>
+                        <td className="p-3 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
                             <Button
                               variant="outline"
                               size="sm"
-                              onClick={() => setPeriodoParaExcluir(p)}
-                              className="h-7 text-xs border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 hover:border-red-300"
-                              title="Excluir período de férias"
+                              onClick={() => handleAbrirEditar(p)}
+                              className="h-7 text-xs text-amber-700 border-amber-300 hover:bg-amber-50"
                             >
-                              <Trash2 className="w-3 h-3 mr-1" /> Excluir
+                              <Edit3 className="w-3 h-3 mr-1" /> Editar Períodos
                             </Button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })
+                            {(isAdmin || can('ferias', 'excluir')) && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setPeriodoParaExcluir(p)}
+                                className="h-7 text-xs border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 hover:border-red-300"
+                                title="Excluir período de férias"
+                              >
+                                <Trash2 className="w-3 h-3 mr-1" /> Excluir
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+
+                  {/* Colaboradores ativos SEM período aquisitivo cadastrado */}
+                  {colaboradoresSemPeriodo.map((colab) => {
+                    const dataAdm = colab.data_admissao ? formatarData(colab.data_admissao) : '-'
+                    let data12Meses = '-'
+                    if (colab.data_admissao) {
+                      try {
+                        const dIni = new Date(colab.data_admissao.split('T')[0] + 'T00:00:00')
+                        if (!isNaN(dIni.getTime())) {
+                          const dComp = new Date(dIni)
+                          dComp.setFullYear(dComp.getFullYear() + 1)
+                          dComp.setDate(dComp.getDate() - 1)
+                          data12Meses = formatarData(dComp.toISOString().split('T')[0])
+                        }
+                      } catch {
+                        /* intentionally ignored */
+                      }
+                    }
+
+                    return (
+                      <tr
+                        key={`sem-periodo-${colab.id}`}
+                        className="hover:bg-slate-50/80 bg-slate-50/30"
+                      >
+                        <td className="p-3 font-semibold text-slate-900">
+                          <Link
+                            to={`/rh/colaboradores/${colab.id}`}
+                            className="hover:text-amber-600 hover:underline block"
+                          >
+                            {colab.nome_completo}
+                          </Link>
+                          <span className="text-[11px] text-slate-500 font-normal block mt-0.5">
+                            Sem período aquisitivo gerado (admissão {dataAdm}) — complete 12 meses
+                            em {data12Meses}
+                          </span>
+                        </td>
+                        <td className="p-3 text-slate-600">
+                          {colab.expand?.loja_atuante_id?.codigo || '-'}
+                        </td>
+                        <td className="p-3 text-slate-400 italic">Não iniciado</td>
+                        <td className="p-3 text-slate-400">-</td>
+                        <td className="p-3 text-center text-slate-400">-</td>
+                        <td className="p-3 text-slate-400 italic">-</td>
+                        <td className="p-3 text-center text-xs text-slate-500">Sem período</td>
+                        <td className="p-3 text-right">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              let dataIni = ''
+                              if (colab.data_admissao) {
+                                dataIni = colab.data_admissao.split('T')[0]
+                              }
+                              let dFimStr = ''
+                              let dLimStr = ''
+                              if (dataIni) {
+                                const dIni = new Date(dataIni + 'T00:00:00')
+                                const dFim = new Date(dIni)
+                                dFim.setFullYear(dFim.getFullYear() + 1)
+                                dFim.setDate(dFim.getDate() - 1)
+                                const dLim = new Date(dFim)
+                                dLim.setFullYear(dLim.getFullYear() + 1)
+                                dFimStr = dFim.toISOString().split('T')[0]
+                                dLimStr = dLim.toISOString().split('T')[0]
+                              }
+                              setPeriodoForm({
+                                colaborador_id: colab.id,
+                                inicio_aquisitivo: dataIni,
+                                fim_aquisitivo: dFimStr,
+                                limite_concessao: dLimStr,
+                                dias_direito: 30,
+                                situacao: 'Dentro do prazo',
+                              })
+                              setModalPeriodoAberto(true)
+                            }}
+                            className="h-7 text-xs text-amber-700 border-amber-300 hover:bg-amber-50"
+                          >
+                            <Plus className="w-3 h-3 mr-1" /> Gerar Período
+                          </Button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </>
               )}
             </tbody>
           </table>

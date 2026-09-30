@@ -2520,28 +2520,14 @@ export const ColaboradorDetalhe: React.FC = () => {
                           <span className="text-xs text-slate-600 font-mono">
                             Limite de Concessão: {formatarData(p.limite_concessao)}
                           </span>
-                          <Badge
-                            className={
-                              situacaoDerivada === 'Usufruído'
-                                ? 'bg-emerald-600 text-white text-[10px]'
-                                : situacaoDerivada === 'Programado'
-                                  ? 'bg-blue-600 text-white text-[10px]'
-                                  : situacaoDerivada === 'Vencido'
-                                    ? 'bg-red-600 text-white text-[10px]'
-                                    : situacaoDerivada === 'A vencer'
-                                      ? 'bg-amber-600 text-white text-[10px]'
-                                      : 'bg-slate-600 text-white text-[10px]'
-                            }
-                          >
+                          <span className="text-slate-400">•</span>
+                          <span className="text-xs text-slate-700 font-medium">
                             {situacaoDerivada}
-                          </Badge>
+                          </span>
                           {p.necessita_revisao_manual && (
-                            <Badge
-                              variant="destructive"
-                              className="text-[10px] bg-red-100 text-red-800 border-red-300"
-                            >
-                              Necessita Revisão Manual
-                            </Badge>
+                            <span className="text-[11px] text-red-600 font-medium">
+                              (necessita revisão manual)
+                            </span>
                           )}
                         </div>
 

@@ -4,7 +4,6 @@ import { CalendarDays, ChevronLeft, ChevronRight, Palmtree, AlertTriangle } from
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import { Badge } from '@/components/ui/badge'
 import {
   Select,
   SelectContent,
@@ -370,13 +369,12 @@ export const MapaFerias: React.FC = () => {
                             {colab.expand?.cargo_id?.nome || 'Geral'}
                           </span>
                           {temRevisaoManual && (
-                            <Badge
-                              variant="destructive"
-                              className="text-[9px] px-1 py-0 h-4 bg-red-100 text-red-800 border-red-300"
+                            <span
+                              className="text-[10px] text-red-600 font-medium"
                               title="Período migrado que necessita revisão manual"
                             >
-                              Revisão
-                            </Badge>
+                              (Revisão)
+                            </span>
                           )}
                         </div>
                       </td>
@@ -492,26 +490,20 @@ export const MapaFerias: React.FC = () => {
                     </td>
                     <td className="p-3 text-center font-mono">
                       {it.abonoDias ? (
-                        <Badge
-                          variant="outline"
-                          className="text-[10px] bg-purple-50 text-purple-700 border-purple-200"
-                        >
+                        <span className="text-[11px] text-purple-700 font-medium">
                           {it.abonoDias}d vendidos
-                        </Badge>
+                        </span>
                       ) : (
                         '-'
                       )}
                     </td>
                     <td className="p-3 text-center">
                       {it.necessitaRevisaoManual ? (
-                        <Badge
-                          variant="destructive"
-                          className="text-[10px] bg-red-100 text-red-800 border-red-300 flex items-center justify-center gap-1 mx-auto w-fit"
-                        >
-                          <AlertTriangle className="w-3 h-3 text-red-600" /> Necessita Revisão
-                        </Badge>
+                        <span className="text-[11px] text-red-600 font-medium">
+                          Necessita Revisão
+                        </span>
                       ) : (
-                        <Badge className="bg-emerald-600 text-white text-[10px]">Regular</Badge>
+                        <span className="text-[11px] text-slate-700">Regular</span>
                       )}
                     </td>
                   </tr>
