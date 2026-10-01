@@ -25,6 +25,7 @@
  */
 
 import pb from '@/lib/pocketbase/client'
+import { toast } from '@/hooks/use-toast'
 import type { PerfilUsuario } from '@/types'
 
 export type SubmoduloPermissao =
@@ -554,7 +555,6 @@ export async function salvarMatrizPermissoes(matriz: MatrizPermissoes): Promise<
   }
 
   const valorJson = JSON.stringify(matriz)
-  localStorage.setItem(STORAGE_KEY, valorJson)
 
   // Salva no banco em parametros_rh
   try {
@@ -575,8 +575,18 @@ export async function salvarMatrizPermissoes(matriz: MatrizPermissoes): Promise<
         descricao: 'Configuração de Permissões Granulares por Perfil e Submódulo',
       })
     }
+    // Salvar no localStorage apenas após confirmação de gravação bem-sucedida no banco
+    localStorage.setItem(STORAGE_KEY, valorJson)
   } catch (err) {
-    console.warn('Não foi possível persistir permissões no banco; salva localmente.', err)
+    console.error('Falha ao persistir permissões no banco:', err)
+    toast({
+      title: 'Aviso de persistência',
+      description: 'Não foi possível salvar no banco — a configuração vale apenas neste navegador.',
+      variant: 'destructive',
+    })
+    // Salva no localStorage como fallback para este navegador avisado
+    localStorage.setItem(STORAGE_KEY, valorJson)
+    throw err
   }
 }
 

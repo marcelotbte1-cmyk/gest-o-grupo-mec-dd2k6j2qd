@@ -815,18 +815,15 @@ export const AdminUsuarios: React.FC = () => {
                             : 'text-slate-600 hover:bg-slate-200/70'
                         }`}
                       >
-                        {p.nome}
+                        <span>{p.nome}</span>
                         {p.isAdmin ? (
-                          <Badge className="bg-amber-600 text-white text-[9px] py-0 px-1">
-                            Total
-                          </Badge>
+                          <span className="text-[11px] font-normal text-amber-700">
+                            — Acesso total (não configurável)
+                          </span>
                         ) : !p.isBase ? (
-                          <Badge
-                            variant="outline"
-                            className="text-indigo-600 border-indigo-200 text-[9px] py-0 px-1"
-                          >
-                            Custom
-                          </Badge>
+                          <span className="text-[11px] font-normal text-indigo-600">
+                            (Personalizado)
+                          </span>
                         ) : null}
                       </button>
                     )
@@ -867,12 +864,14 @@ export const AdminUsuarios: React.FC = () => {
                     <Shield className="w-8 h-8" />
                   </div>
                   <h3 className="text-sm font-bold text-amber-900">
-                    Perfil Administrador (Acesso Irrestrito Total)
+                    Perfil Administrador — Acesso Total Irrestrito
                   </h3>
-                  <p className="text-xs text-amber-700 max-w-lg mx-auto">
-                    Por regra fundamental de segurança e arquitetura do Grupo MeC, o Administrador
-                    possui permissão total (Visualizar, Criar, Editar, Excluir) em todos os
-                    submódulos e configurações. Ele é imune a bloqueios operacionais acidentais.
+                  <p className="text-xs text-amber-800 max-w-xl mx-auto leading-relaxed">
+                    Este perfil tem sempre acesso total a todos os recursos e não é configurável
+                    (quaisquer marcações ou desmarques são ignorados pelo sistema, que garante
+                    acesso completo por segurança). Para limitar o acesso a submódulos como Política
+                    Salarial, configure os perfis operacionais (RH, Financeiro, Gerente de Loja ou
+                    Funcionário) ou crie um perfil personalizado.
                   </p>
                 </div>
               ) : (
@@ -984,7 +983,7 @@ export const AdminUsuarios: React.FC = () => {
               )}
             </CardContent>
 
-            {perfilAtivoAba !== 'Administrador' && (
+            {perfilAtivoAba !== 'Administrador' ? (
               <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
                 <span className="text-xs text-slate-500">
                   Dica: Para persistir suas alterações no banco de dados e nos clientes, clique no
@@ -999,6 +998,11 @@ export const AdminUsuarios: React.FC = () => {
                   <Save className="w-3.5 h-3.5" />
                   {salvandoMatriz ? 'Salvando...' : 'Salvar Alterações da Matriz'}
                 </Button>
+              </div>
+            ) : (
+              <div className="p-4 bg-amber-50/70 border-t border-amber-200 text-xs text-amber-800">
+                Observação: O perfil Administrador possui acesso total por regra estrutural do
+                sistema e não requer gravação de permissões individuais.
               </div>
             )}
           </Card>
