@@ -444,6 +444,7 @@ export const ColaboradorDetalhe: React.FC = () => {
           estado_civil: editColabData.estado_civil,
           contato_emergencia: editColabData.contato_emergencia,
           telefone_emergencia: editColabData.telefone_emergencia,
+          nome_mae: editColabData.nome_mae,
           data_admissao: editColabData.data_admissao
             ? paraDataInput(editColabData.data_admissao)
             : undefined,
@@ -570,6 +571,7 @@ export const ColaboradorDetalhe: React.FC = () => {
         estado_civil: editColabData.estado_civil,
         contato_emergencia: editColabData.contato_emergencia,
         telefone_emergencia: editColabData.telefone_emergencia,
+        nome_mae: editColabData.nome_mae,
         data_admissao: editColabData.data_admissao
           ? paraDataInput(editColabData.data_admissao)
           : undefined,
@@ -3032,6 +3034,16 @@ export const ColaboradorDetalhe: React.FC = () => {
                   onChange={(e) =>
                     setEditColabData({ ...editColabData, data_nascimento: e.target.value })
                   }
+                  className="text-xs mt-1"
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">Nome da Mãe</Label>
+                <Input
+                  placeholder="Nome completo da mãe"
+                  value={editColabData.nome_mae || ''}
+                  onChange={(e) => setEditColabData({ ...editColabData, nome_mae: e.target.value })}
                   className="text-xs mt-1"
                 />
               </div>
