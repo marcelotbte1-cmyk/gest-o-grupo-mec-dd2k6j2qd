@@ -58,6 +58,10 @@ export const FechamentoForm: React.FC = () => {
 
   // Fundo Fixo Configurado
   const [fundoEsperadoTotal, setFundoEsperadoTotal] = useState(0)
+  const [fundoContado, setFundoContado] = useState<number>(0)
+  const [contagemPorPdv, setContagemPorPdv] = useState<{ [pdvId: string]: number }>({})
+  const [reforcoInformativo, setReforcoInformativo] = useState<number>(0)
+  const [sangriaCaixinha, setSangriaCaixinha] = useState<number>(0)
 
   // Anexos e Importação de Arquivo
   const [importModalOpen, setImportModalOpen] = useState(false)
@@ -95,6 +99,11 @@ export const FechamentoForm: React.FC = () => {
         // Fundo fixo somado dos PDVs
         const fundoTotal = pdvs.reduce((acc, p) => acc + (p.fundo_fixo || 0), 0)
         setFundoEsperadoTotal(fundoTotal)
+        const initContagem: { [pdvId: string]: number } = {}
+        pdvs.forEach((p) => {
+          initContagem[p.id] = p.fundo_fixo || 0
+        })
+        setContagemPorPdv(initContagem)
         if (!id) {
           setFundoContado(fundoTotal)
         }
@@ -227,6 +236,12 @@ export const FechamentoForm: React.FC = () => {
     }
     if (data.fundoContado !== undefined) {
       setFundoContado(data.fundoContado)
+    }
+    if ((data as any).reforcoIdentificado !== undefined) {
+      setReforcoInformativo((data as any).reforcoIdentificado)
+    }
+    if ((data as any).sangriaCaixinhaIdentificada !== undefined) {
+      setSangriaCaixinha((data as any).sangriaCaixinhaIdentificada)
     }
     if (data.dataSugerida && !id) {
       setDataFechamento(data.dataSugerida)
@@ -385,6 +400,49 @@ export const FechamentoForm: React.FC = () => {
             await pb.collection('anexos').create(formData)
           } catch (anxErr) {
             console.error('Erro ao salvar anexo de fechamento:', anxErr)
+          }
+        }
+      }
+
+      // 1. Criar movimento de caixinha se sangria para caixinha informada
+      if (sangriaCaixinha > 0) {
+        try {
+          await pb.collection('caixinha_movimentos').create({
+            loja_id: lojaAtiva.id,
+            tipo: 'Entrada',
+            valor: sangriaCaixinha,
+            descricao: `Sangria do caixa para alimentação de caixinha - Fechamento ${dataFechamento}`,
+            fechamento_id: fechRecord.id,
+          })
+        } catch (caixErr) {
+          console.warn('Erro ao gerar movimento de caixinha da sangria:', caixErr)
+        }
+      }
+
+      // 2. Se enviou pela loja, checar divergências de fundo fixo por PDV (> R$ 1,00)
+      if (enviar) {
+        for (const p of pdvsLoja) {
+          const fixo = p.fundo_fixo || 0
+          if (fixo > 0) {
+            const contado = contagemPorPdv[p.id] ?? fixo
+            const diff = Math.abs(contado - fixo)
+            if (diff > 1.0) {
+              try {
+                await pb.collection('ocorrencias').create({
+                  loja_id: lojaAtiva.id,
+                  tipo: 'Divergência de fundo de troco',
+                  categoria: 'Caixa',
+                  prioridade: 'Média',
+                  origem: 'Automática',
+                  valor: diff,
+                  descricao: `Divergência de fundo de troco no PDV ${p.codigo}: Fixo R$ ${fixo.toFixed(2)} vs Contado R$ ${contado.toFixed(2)} (dif: R$ ${(contado - fixo).toFixed(2)}) em ${dataFechamento}`,
+                  status: 'Aberta',
+                  fechamento_id: fechRecord.id,
+                })
+              } catch (ocFundoErr) {
+                console.warn('Erro ao criar ocorrência de divergência de fundo:', ocFundoErr)
+              }
+            }
           }
         }
       }
@@ -694,38 +752,153 @@ export const FechamentoForm: React.FC = () => {
             </CardContent>
           </Card>
 
-          {/* Seção 3: Fundo de Caixa */}
-          <Card className="border-slate-200 shadow-sm">
-            <CardHeader className="p-4 pb-2 border-b border-slate-100">
-              <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                3. Conferência de Fundo de Caixa
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="p-2.5 bg-slate-50 rounded border border-slate-100">
-                <span className="text-[10px] text-slate-400 block uppercase font-medium">
-                  Fundo Esperado (Config)
+          {/* Bloco Informativo de Reforço de Caixa / Fundo de Troco */}
+          {reforcoInformativo > 0 && (
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs space-y-1">
+              <div className="font-bold text-slate-800 flex items-center justify-between">
+                <span>Fundo de Troco em PDVs (Informativo)</span>
+                <span className="font-mono text-slate-900 font-bold">
+                  {formatBRL(reforcoInformativo)}
                 </span>
-                <strong className="text-sm text-slate-800">{formatBRL(fundoEsperadoTotal)}</strong>
               </div>
+              <p className="text-[11px] text-slate-500">
+                Reforço de caixa / fundo de troco identificado na importação. Não compõe o
+                faturamento de vendas do dia e não gera lançamento de caixinha.
+              </p>
+            </div>
+          )}
 
-              <div className="space-y-1 sm:col-span-2">
-                <label className="text-xs font-medium text-slate-700">
-                  Dinheiro Contado no Caixa (R$)
-                </label>
-                <div className="relative">
-                  <span className="absolute left-2.5 top-2 text-xs text-slate-400 font-medium">
-                    R$
-                  </span>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    disabled={isReadOnly}
-                    value={fundoContado}
-                    onChange={(e) => setFundoContado(parseFloat(e.target.value) || 0)}
-                    className="pl-8 text-xs h-8 font-semibold text-slate-900"
-                  />
-                </div>
+          {/* Sangria para caixinha */}
+          <div className="p-3 bg-amber-50/50 border border-amber-200 rounded-lg text-xs flex items-center justify-between gap-3">
+            <div>
+              <span className="font-bold text-amber-950 block">Sangria para Caixinha</span>
+              <span className="text-[11px] text-amber-800/80">
+                Alimentação de despesas miúdas. Reduz o dinheiro em espécie a recolher, sem abater o
+                faturamento de vendas.
+              </span>
+            </div>
+            <div className="w-36 shrink-0">
+              <Input
+                type="number"
+                step="0.01"
+                disabled={isReadOnly}
+                value={sangriaCaixinha || ''}
+                onChange={(e) => setSangriaCaixinha(parseFloat(e.target.value) || 0)}
+                placeholder="0,00"
+                className="h-8 text-xs font-mono font-bold text-right"
+              />
+            </div>
+          </div>
+
+          {/* Seção 3: Conferência do Fundo de Troco Fixo por PDV */}
+          <Card className="border-slate-200 shadow-sm">
+            <CardHeader className="p-4 pb-2 border-b border-slate-100 flex flex-row items-center justify-between">
+              <div>
+                <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                  3. Conferência do Fundo de Troco por PDV
+                </CardTitle>
+                <CardDescription className="text-xs text-slate-500">
+                  Comparação Fixo × Contado por PDV. Divergências acima de R$ 1,00 geram ocorrência
+                  automática.
+                </CardDescription>
+              </div>
+              <div className="text-xs text-slate-700">
+                Total Loja:{' '}
+                <span className="font-mono font-bold text-slate-900">
+                  {formatBRL(fundoContado)}
+                </span>{' '}
+                / {formatBRL(fundoEsperadoTotal)}
+              </div>
+            </CardHeader>
+            <CardContent className="p-4 space-y-3">
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
+                    <tr>
+                      <th className="p-2">PDV</th>
+                      <th className="p-2 text-right">Fundo Fixo</th>
+                      <th className="p-2 text-right">Contado (R$)</th>
+                      <th className="p-2 text-right">Diferença</th>
+                      <th className="p-2 text-center">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {pdvsLoja.map((p) => {
+                      const fixo = p.fundo_fixo || 0
+                      const contado = contagemPorPdv[p.id] ?? fixo
+                      const diff = contado - fixo
+                      const semFundo = fixo === 0
+
+                      return (
+                        <tr key={p.id}>
+                          <td className="p-2 font-bold text-slate-800">
+                            {p.codigo}
+                            {p.fornecedor && (
+                              <span className="text-[10px] text-slate-400 font-normal ml-1">
+                                ({p.fornecedor})
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-2 text-right font-mono text-slate-700">
+                            {semFundo ? '-' : formatBRL(fixo)}
+                          </td>
+                          <td className="p-2 text-right">
+                            {semFundo ? (
+                              <span className="text-slate-400 text-[11px] italic">sem fundo</span>
+                            ) : (
+                              <Input
+                                type="number"
+                                step="0.01"
+                                disabled={isReadOnly}
+                                value={contado}
+                                onChange={(e) => {
+                                  const val = parseFloat(e.target.value) || 0
+                                  setContagemPorPdv((prev) => {
+                                    const next = { ...prev, [p.id]: val }
+                                    const sum = pdvsLoja.reduce(
+                                      (acc, curr) =>
+                                        acc + (next[curr.id] ?? (curr.fundo_fixo || 0)),
+                                      0,
+                                    )
+                                    setFundoContado(sum)
+                                    return next
+                                  })
+                                }}
+                                className="w-24 h-7 text-xs font-mono font-semibold text-right inline-block"
+                              />
+                            )}
+                          </td>
+                          <td className="p-2 text-right font-mono">
+                            {semFundo ? (
+                              '-'
+                            ) : (
+                              <span
+                                className={
+                                  Math.abs(diff) > 1
+                                    ? diff > 0
+                                      ? 'text-emerald-700 font-semibold'
+                                      : 'text-red-700 font-semibold'
+                                    : 'text-slate-600'
+                                }
+                              >
+                                {diff > 0 ? `+${formatBRL(diff)}` : formatBRL(diff)}
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-2 text-center text-[11px]">
+                            {semFundo ? (
+                              <span className="text-slate-400">Dispensado</span>
+                            ) : Math.abs(diff) <= 1 ? (
+                              <span className="text-emerald-700">Conferido</span>
+                            ) : (
+                              <span className="text-red-700 font-medium">Divergente</span>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
               </div>
             </CardContent>
           </Card>

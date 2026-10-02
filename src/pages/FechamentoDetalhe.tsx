@@ -32,11 +32,12 @@ export const FechamentoDetalhe: React.FC = () => {
 
   const [fechamento, setFechamento] = useState<Fechamento | null>(null)
   const [itens, setItens] = useState<FechamentoItem[]>([])
-  const [auditorias, setAuditorias] = useState<AuditoriaRegistro[]>([])
-  const [ocorrencias, setOcorrencias] = useState<Ocorrencia[]>([])
   const [anexos, setAnexos] = useState<Anexo[]>([])
-  const [loading, setLoading] = useState(true)
-  const [processing, setProcessing] = useState(false)
+  const [ocorrencias, setOcorrencias] = useState<Ocorrencia[]>([])
+  const [auditorias, setAuditorias] = useState<Auditoria[]>([])
+  const [pdvsLoja, setPdvsLoja] = useState<PDV[]>([])
+  const [caixinhaMovs, setCaixinhaMovs] = useState<any[]>([])
+  const [loading, setLoading] = useState(true)  const [processing, setProcessing] = useState(false)
 
   const carregarDetalhes = async () => {
     if (!id) return
@@ -73,6 +74,23 @@ export const FechamentoDetalhe: React.FC = () => {
         sort: '-created',
       })
       setAnexos(anxs)
+
+      if (f.loja_id) {
+        try {
+          const [pdvsList, cxList] = await Promise.all([
+            pb.collection('pdvs').getFullList<PDV>({
+              filter: `loja_id = '${f.loja_id}' && ativo = true`,
+              sort: 'codigo',
+            }),
+            pb.collection('caixinha_movimentos').getFullList({
+              filter: `fechamento_id = '${f.id}'`,
+              sort: '-created',
+            }),
+          ])
+          setPdvsLoja(pdvsList)
+          setCaixinhaMovs(cxList)
+        } catch { /* intentionally ignored */ }
+      }
     } catch (err) {
       console.error('Erro ao carregar detalhe do fechamento:', err)
       toast({
@@ -326,6 +344,78 @@ export const FechamentoDetalhe: React.FC = () => {
           </span>
         </div>
       </div>
+
+      {/* Bloco Conferência de Fundo de Troco Fixo */}
+      {pdvsLoja.length > 0 && (
+        <Card className="border-slate-200 shadow-sm">
+          <CardHeader className="p-4 pb-2 border-b border-slate-100 flex flex-row items-center justify-between">
+            <div>
+              <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                Conferência do Fundo de Troco por PDV
+              </CardTitle>
+              <CardDescription className="text-xs text-slate-500">
+                Fundo fixo que permanece no caixa — não compõe faturamento de vendas
+              </CardDescription>
+            </div>
+            <div className="text-xs text-slate-700">
+              Total Fixo: <span className="font-mono font-bold text-slate-900">{formatBRL(fechamento.fundo_esperado)}</span> | Contado: <span className="font-mono font-bold text-slate-900">{formatBRL(fechamento.fundo_contado)}</span>
+            </div>
+          </CardHeader>
+          <CardContent className="p-4">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
+                  <tr>
+                    <th className="p-2">PDV</th>
+                    <th className="p-2 text-right">Fundo Fixo</th>
+                    <th className="p-2 text-center">Situação</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {pdvsLoja.map((p) => {
+                    const fixo = p.fundo_fixo || 0
+                    return (
+                      <tr key={p.id}>
+                        <td className="p-2 font-bold text-slate-800">
+                          {p.codigo} {p.fornecedor && <span className="text-[10px] text-slate-400 font-normal">({p.fornecedor})</span>}
+                        </td>
+                        <td className="p-2 text-right font-mono text-slate-700">
+                          {fixo > 0 ? formatBRL(fixo) : '-'}
+                        </td>
+                        <td className="p-2 text-center text-[11px] text-slate-600">
+                          {fixo > 0 ? 'Fundo configurado' : 'Sem fundo fixo (dispensado)'}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Sangrias para Caixinha Relacionadas */}
+      {caixinhaMovs.length > 0 && (
+        <Card className="border-amber-200 bg-amber-50/20 shadow-sm">
+          <CardHeader className="p-4 pb-2 border-b border-amber-100">
+            <CardTitle className="text-xs font-bold uppercase tracking-wider text-amber-900">
+              Sangria do Caixa para Caixinha
+            </CardTitle>
+            <CardDescription className="text-xs text-amber-800/80">
+              Movimento de entrada registrado automaticamente no caixinha da loja
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="p-4">
+            {caixinhaMovs.map((cx) => (
+              <div key={cx.id} className="flex items-center justify-between text-xs py-1">
+                <span className="text-slate-700">{cx.descricao}</span>
+                <span className="font-mono font-bold text-amber-900">{formatBRL(cx.valor)}</span>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Detalhamento dos Meios de Pagamento */}
       <Card className="border-slate-200 shadow-sm">

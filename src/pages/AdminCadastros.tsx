@@ -63,6 +63,10 @@ export const AdminCadastros: React.FC = () => {
   const [regras, setRegras] = useState<Regra[]>([])
   const [horariosLojas, setHorariosLojas] = useState<PontoLojaHorario[]>([])
   const [campanhas, setCampanhas] = useState<PontoCampanha[]>([])
+  const [pdvs, setPdvs] = useState<PDV[]>([])
+  const [lojaFiltroPdv, setLojaFiltroPdv] = useState<string>('todas')
+  const [modalPdvAberto, setModalPdvAberto] = useState(false)
+  const [pdvEditando, setPdvEditando] = useState<Partial<PDV> | null>(null)
   const [loading, setLoading] = useState(true)
   const { toast } = useToast()
 
@@ -77,20 +81,23 @@ export const AdminCadastros: React.FC = () => {
   const carregarTudo = async () => {
     try {
       setLoading(true)
-      const [empRes, ljRes, meiosRes, regRes, horariosRes, campanhasRes] = await Promise.all([
-        pb.collection('empresas').getFullList<Empresa>({ sort: 'cnpj' }),
-        pb.collection('lojas').getFullList<Loja>({ sort: 'codigo', expand: 'empresa_id' }),
-        pb.collection('meios_pagamento').getFullList<MeioPagamento>({ sort: 'categoria,nome' }),
-        pb.collection('regras').getFullList<Regra>({ sort: 'id_regra' }),
-        listarTodosHorariosLojas(),
-        listarCampanhas(),
-      ])
+      const [empRes, ljRes, meiosRes, regRes, horariosRes, campanhasRes, pdvsRes] =
+        await Promise.all([
+          pb.collection('empresas').getFullList<Empresa>({ sort: 'cnpj' }),
+          pb.collection('lojas').getFullList<Loja>({ sort: 'codigo', expand: 'empresa_id' }),
+          pb.collection('meios_pagamento').getFullList<MeioPagamento>({ sort: 'categoria,nome' }),
+          pb.collection('regras').getFullList<Regra>({ sort: 'id_regra' }),
+          listarTodosHorariosLojas(),
+          listarCampanhas(),
+          pb.collection('pdvs').getFullList<PDV>({ sort: 'codigo', expand: 'loja_id' }),
+        ])
       setEmpresas(empRes)
       setLojas(ljRes)
       setMeios(meiosRes)
       setRegras(regRes)
       setHorariosLojas(horariosRes)
       setCampanhas(campanhasRes)
+      setPdvs(pdvsRes)
     } catch (err) {
       console.error('Erro ao carregar cadastros:', err)
     } finally {
@@ -128,6 +135,9 @@ export const AdminCadastros: React.FC = () => {
           <TabsTrigger value="lojas" className="text-xs">
             11 Lojas
           </TabsTrigger>
+          <TabsTrigger value="pdvs" className="text-xs">
+            PDVs & Fundo de Troco
+          </TabsTrigger>
           <TabsTrigger value="horarios_ponto" className="text-xs">
             Horários de Ponto & Escalas
           </TabsTrigger>
@@ -144,6 +154,150 @@ export const AdminCadastros: React.FC = () => {
             Motor de Regras
           </TabsTrigger>
         </TabsList>
+
+        {/* Tab PDVs & Fundo de Troco Fixo */}
+        <TabsContent value="pdvs" className="space-y-4">
+          <Card className="border-slate-200 shadow-sm overflow-hidden">
+            <CardHeader className="p-4 pb-2 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                  Gestão de PDVs e Fundo de Troco Fixo por Loja
+                </CardTitle>
+                <CardDescription className="text-xs text-slate-500">
+                  O fundo de troco fixo não compõe faturamento e é verificado diariamente na
+                  conferência de caixa.
+                </CardDescription>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Select value={lojaFiltroPdv} onValueChange={setLojaFiltroPdv}>
+                  <SelectTrigger className="w-48 h-8 text-xs">
+                    <SelectValue placeholder="Filtrar por loja" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="todas">Todas as Lojas</SelectItem>
+                    {lojas.map((lj) => (
+                      <SelectItem key={lj.id} value={lj.id}>
+                        {lj.codigo} - {lj.nome}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setPdvEditando({
+                      loja_id: lojaFiltroPdv !== 'todas' ? lojaFiltroPdv : lojas[0]?.id || '',
+                      codigo: '',
+                      fundo_fixo: 0,
+                      fornecedor: '',
+                      ativo: true,
+                    })
+                    setModalPdvAberto(true)
+                  }}
+                  className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8 flex items-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Novo PDV</span>
+                </Button>
+              </div>
+            </CardHeader>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
+                  <tr>
+                    <th className="p-3">Loja</th>
+                    <th className="p-3">Código PDV</th>
+                    <th className="p-3">Fornecedor / Software</th>
+                    <th className="p-3 text-right">Fundo Fixo (R$)</th>
+                    <th className="p-3 text-center">Status</th>
+                    <th className="p-3 text-center">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {pdvs
+                    .filter((p) => lojaFiltroPdv === 'todas' || p.loja_id === lojaFiltroPdv)
+                    .map((p) => {
+                      const l = p.expand?.loja_id || lojas.find((lj) => lj.id === p.loja_id)
+                      return (
+                        <tr key={p.id} className="hover:bg-slate-50">
+                          <td className="p-3 font-semibold text-slate-800">
+                            {l ? `${l.codigo} - ${l.nome}` : p.loja_id}
+                          </td>
+                          <td className="p-3 font-mono font-bold text-slate-900">{p.codigo}</td>
+                          <td className="p-3 text-slate-600">{p.fornecedor || '-'}</td>
+                          <td className="p-3 text-right font-mono font-bold text-slate-900">
+                            {new Intl.NumberFormat('pt-BR', {
+                              style: 'currency',
+                              currency: 'BRL',
+                            }).format(p.fundo_fixo || 0)}
+                          </td>
+                          <td className="p-3 text-center">
+                            <span
+                              className={`text-[10px] ${
+                                p.ativo ? 'text-emerald-700 font-semibold' : 'text-slate-400'
+                              }`}
+                            >
+                              {p.ativo ? 'Ativo' : 'Inativo'}
+                            </span>
+                          </td>
+                          <td className="p-3 text-center space-x-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 w-7 p-0 text-slate-600 hover:text-amber-700"
+                              onClick={() => {
+                                setPdvEditando(p)
+                                setModalPdvAberto(true)
+                              }}
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 w-7 p-0 text-slate-600 hover:text-red-700"
+                              onClick={async () => {
+                                if (confirm(`Deseja inativar/remover o PDV ${p.codigo}?`)) {
+                                  try {
+                                    await pb.collection('pdvs').update(p.id, { ativo: !p.ativo })
+                                    setPdvs((prev) =>
+                                      prev.map((item) =>
+                                        item.id === p.id ? { ...item, ativo: !item.ativo } : item,
+                                      ),
+                                    )
+                                    toast({ title: 'Status do PDV atualizado' })
+                                  } catch (err: any) {
+                                    toast({
+                                      title: 'Erro ao alterar status',
+                                      description: err.message,
+                                      variant: 'destructive',
+                                    })
+                                  }
+                                }
+                              }}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  {pdvs.filter((p) => lojaFiltroPdv === 'todas' || p.loja_id === lojaFiltroPdv)
+                    .length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="p-8 text-center text-slate-400">
+                        Nenhum PDV cadastrado para o filtro selecionado.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </TabsContent>
 
         {/* Tab Lojas */}
         <TabsContent value="lojas" className="space-y-4">
@@ -885,6 +1039,162 @@ export const AdminCadastros: React.FC = () => {
                 className="bg-amber-600 hover:bg-amber-700 text-white text-xs"
               >
                 Salvar Campanha
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Gestão PDV */}
+      <Dialog open={modalPdvAberto} onOpenChange={setModalPdvAberto}>
+        <DialogContent className="max-w-md">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault()
+              if (!pdvEditando?.loja_id || !pdvEditando?.codigo) {
+                toast({
+                  title: 'Campos obrigatórios',
+                  description: 'Informe a loja e o código do PDV.',
+                  variant: 'destructive',
+                })
+                return
+              }
+              try {
+                if (pdvEditando.id) {
+                  const salvo = await pb.collection('pdvs').update<PDV>(pdvEditando.id, {
+                    loja_id: pdvEditando.loja_id,
+                    codigo: pdvEditando.codigo,
+                    fundo_fixo: Number(pdvEditando.fundo_fixo) || 0,
+                    fornecedor: pdvEditando.fornecedor || '',
+                    ativo: pdvEditando.ativo !== false,
+                  })
+                  setPdvs((prev) => prev.map((p) => (p.id === salvo.id ? salvo : p)))
+                  toast({ title: 'PDV atualizado com sucesso!' })
+                } else {
+                  const salvo = await pb.collection('pdvs').create<PDV>({
+                    loja_id: pdvEditando.loja_id,
+                    codigo: pdvEditando.codigo,
+                    fundo_fixo: Number(pdvEditando.fundo_fixo) || 0,
+                    fornecedor: pdvEditando.fornecedor || '',
+                    ativo: pdvEditando.ativo !== false,
+                  })
+                  setPdvs((prev) => [...prev, salvo])
+                  toast({ title: 'PDV cadastrado com sucesso!' })
+                }
+                setModalPdvAberto(false)
+              } catch (err: any) {
+                toast({
+                  title: 'Erro ao salvar PDV',
+                  description: err.message,
+                  variant: 'destructive',
+                })
+              }
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle className="text-sm font-bold text-slate-900">
+                {pdvEditando?.id ? 'Editar PDV e Fundo Fixo' : 'Novo PDV'}
+              </DialogTitle>
+              <DialogDescription className="text-xs text-slate-500">
+                Defina o código do PDV e o fundo de troco fixo que permanece no caixa.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-3 py-3 text-xs">
+              <div>
+                <Label className="text-xs">Loja *</Label>
+                <Select
+                  value={pdvEditando?.loja_id || ''}
+                  onValueChange={(val) => setPdvEditando((prev) => ({ ...prev, loja_id: val }))}
+                >
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue placeholder="Selecione a loja" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {lojas.map((l) => (
+                      <SelectItem key={l.id} value={l.id}>
+                        {l.codigo} - {l.nome}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <Label className="text-xs">Código do PDV *</Label>
+                  <Input
+                    type="text"
+                    placeholder="ex: PDV01"
+                    className="h-8 text-xs font-mono font-bold"
+                    value={pdvEditando?.codigo || ''}
+                    onChange={(e) =>
+                      setPdvEditando((prev) => ({ ...prev, codigo: e.target.value }))
+                    }
+                  />
+                </div>
+
+                <div>
+                  <Label className="text-xs">Fundo de Troco Fixo (R$)</Label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    placeholder="0,00"
+                    className="h-8 text-xs font-mono"
+                    value={pdvEditando?.fundo_fixo ?? 0}
+                    onChange={(e) =>
+                      setPdvEditando((prev) => ({
+                        ...prev,
+                        fundo_fixo: parseFloat(e.target.value) || 0,
+                      }))
+                    }
+                  />
+                </div>
+              </div>
+
+              <div>
+                <Label className="text-xs">Fornecedor / Software de Frente de Caixa</Label>
+                <Input
+                  type="text"
+                  placeholder="ex: Software Show, Linx, etc."
+                  className="h-8 text-xs"
+                  value={pdvEditando?.fornecedor || ''}
+                  onChange={(e) =>
+                    setPdvEditando((prev) => ({ ...prev, fornecedor: e.target.value }))
+                  }
+                />
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <input
+                  type="checkbox"
+                  id="pdv_ativo_chk"
+                  checked={pdvEditando?.ativo !== false}
+                  onChange={(e) => setPdvEditando((prev) => ({ ...prev, ativo: e.target.checked }))}
+                  className="rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                />
+                <label htmlFor="pdv_ativo_chk" className="text-xs text-slate-700">
+                  PDV ativo no fechamento
+                </label>
+              </div>
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalPdvAberto(false)}
+                className="text-xs"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                className="bg-amber-600 hover:bg-amber-700 text-white text-xs"
+              >
+                Salvar PDV
               </Button>
             </DialogFooter>
           </form>

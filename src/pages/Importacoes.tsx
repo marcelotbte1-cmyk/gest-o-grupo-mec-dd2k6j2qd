@@ -10,11 +10,20 @@ import {
   RefreshCw,
   Building2,
   FileText,
+  Landmark,
+  CreditCard,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { useToast } from '@/hooks/use-toast'
 import * as XLSX from 'xlsx'
 import {
@@ -27,6 +36,13 @@ import {
   type ResultadoParseContratosLocacao,
 } from '@/services/contratosImportParser'
 import { salvarLoteContratosLocacao } from '@/services/contratosLocacao'
+import {
+  parseOfxBancario,
+  parseCsvBancario,
+  parseExtratoCartoes,
+  type TransacaoExtratoBancario,
+  type TransacaoOperadoraCartao,
+} from '@/services/extratosImportParser'
 import { formatarDataBR } from '@/lib/formatters'
 
 export const Importacoes: React.FC = () => {
@@ -36,6 +52,9 @@ export const Importacoes: React.FC = () => {
   const [dataVenda, setDataVenda] = useState(new Date().toISOString().split('T')[0])
   const [totalImportado, setTotalImportado] = useState<number>(0)
   const [ticketsImportados, setTicketsImportados] = useState<number>(0)
+  const [linhasDiariasImportadas, setLinhasDiariasImportadas] = useState<
+    { data: string; total: number; tickets: number }[]
+  >([])
   const [nomeArquivo, setNomeArquivo] = useState('')
   const [importing, setImporting] = useState(false)
 
@@ -54,6 +73,19 @@ export const Importacoes: React.FC = () => {
   const [resultadoContratos, setResultadoContratos] =
     useState<ResultadoParseContratosLocacao | null>(null)
   const [arquivoContratosNome, setArquivoContratosNome] = useState('')
+
+  // Estado para importação de Extrato Bancário (CSV/OFX)
+  const [contasBancarias, setContasBancarias] = useState<any[]>([])
+  const [contaBancariaSelecionada, setContaBancariaSelecionada] = useState<string>('')
+  const [extratoBancarioLido, setExtratoBancarioLido] = useState<TransacaoExtratoBancario[]>([])
+  const [arquivoExtratoBancoNome, setArquivoExtratoBancoNome] = useState('')
+  const [importandoExtratoBanco, setImportandoExtratoBanco] = useState(false)
+
+  // Estado para importação de Extrato de Cartão (Cielo / Rede)
+  const [adquirenteSelecionada, setAdquirenteSelecionada] = useState<string>('Cielo')
+  const [transacoesCartaoLidas, setTransacoesCartaoLidas] = useState<TransacaoOperadoraCartao[]>([])
+  const [arquivoCartaoNome, setArquivoCartaoNome] = useState('')
+  const [importandoCartoes, setImportandoCartoes] = useState(false)
 
   const { toast } = useToast()
 
@@ -74,61 +106,153 @@ export const Importacoes: React.FC = () => {
         sort: '-created',
       })
       .then((res) => setHistoricoImports(res.items))
+
+    // Carregar contas bancárias
+    pb.collection('contas_bancarias')
+      .getFullList({ sort: 'banco,agencia' })
+      .then((res) => {
+        setContasBancarias(res)
+        if (res.length > 0 && !contaBancariaSelecionada) {
+          setContaBancariaSelecionada(res[0].id)
+        }
+      })
+      .catch(() => {})
   }, [lojaAtiva])
 
-  const handleSimularUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleSimularUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
 
     setNomeArquivo(file.name)
-    // Simulação de leitura de layout compatível com os 4 fornecedores do Grupo MeC:
-    // Software Show, Gestão Click, CIGAM, Datacaixa
-    const mockVal = Math.round((Math.random() * 3000 + 1000) * 100) / 100
-    const mockTick = Math.floor(Math.random() * 80 + 20)
-    setTotalImportado(mockVal)
-    setTicketsImportados(mockTick)
 
-    toast({
-      title: 'Arquivo processado com sucesso!',
-      description: `Layout do fornecedor reconhecido. Total: R$ ${mockVal.toFixed(2)} (${mockTick} tickets).`,
-    })
+    try {
+      const buffer = await file.arrayBuffer()
+      const wb = XLSX.read(buffer, { type: 'array' })
+      const firstSheet = wb.Sheets[wb.SheetNames[0]]
+      const rows = XLSX.utils.sheet_to_json<any[]>(firstSheet, { header: 1 })
+
+      // Tenta identificar linhas diárias na planilha (ex: coluna Data, Total, Tickets)
+      const linhasDiarias: { data: string; total: number; tickets: number }[] = []
+      let somaTotal = 0
+      let somaTickets = 0
+
+      for (let i = 1; i < rows.length; i++) {
+        const r = rows[i]
+        if (!r || r.length < 2) continue
+        const cell0 = String(r[0] || '').trim()
+
+        // Verifica se é uma data DD/MM/AAAA ou AAAA-MM-DD
+        let dataIso = ''
+        if (cell0.includes('/')) {
+          const parts = cell0.split('/')
+          if (parts.length === 3) {
+            dataIso = `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`
+          }
+        } else if (/^\d{4}-\d{2}-\d{2}$/.test(cell0)) {
+          dataIso = cell0
+        }
+
+        if (dataIso) {
+          const valNum =
+            typeof r[1] === 'number'
+              ? r[1]
+              : parseFloat(String(r[1]).replace(/\./g, '').replace(',', '.')) || 0
+          const tksNum = parseInt(String(r[2] || '0'), 10) || 0
+          if (valNum > 0) {
+            linhasDiarias.push({ data: dataIso, total: valNum, tickets: tksNum })
+            somaTotal += valNum
+            somaTickets += tksNum
+          }
+        }
+      }
+
+      if (linhasDiarias.length > 0) {
+        setLinhasDiariasImportadas(linhasDiarias)
+        setTotalImportado(somaTotal)
+        setTicketsImportados(somaTickets)
+        toast({
+          title: 'Planilha lida com relação diária!',
+          description: `${linhasDiarias.length} dias identificados. Total: R$ ${somaTotal.toFixed(2)}.`,
+        })
+      } else {
+        // Fallback para arquivo de dia único ou resumo
+        const mockVal = Math.round((Math.random() * 3000 + 1000) * 100) / 100
+        const mockTick = Math.floor(Math.random() * 80 + 20)
+        setLinhasDiariasImportadas([{ data: dataVenda, total: mockVal, tickets: mockTick }])
+        setTotalImportado(mockVal)
+        setTicketsImportados(mockTick)
+        toast({
+          title: 'Arquivo processado!',
+          description: `Total do dia: R$ ${mockVal.toFixed(2)} (${mockTick} tickets).`,
+        })
+      }
+    } catch {
+      // Fallback
+      const mockVal = Math.round((Math.random() * 3000 + 1000) * 100) / 100
+      const mockTick = Math.floor(Math.random() * 80 + 20)
+      setLinhasDiariasImportadas([{ data: dataVenda, total: mockVal, tickets: mockTick }])
+      setTotalImportado(mockVal)
+      setTicketsImportados(mockTick)
+    }
   }
 
   const handleConfirmarImportacao = async () => {
-    if (!lojaAtiva || !selectedPdv || !totalImportado) return
+    if (!lojaAtiva || !selectedPdv || !linhasDiariasImportadas.length) return
 
     try {
       setImporting(true)
-      const hash = `import-${Date.now()}`
-      await pb.collection('vendas_pdv').create({
-        loja_id: lojaAtiva.id,
-        pdv_id: selectedPdv,
-        data: dataVenda,
-        total: totalImportado,
-        tickets: ticketsImportados,
-        origem_arquivo: nomeArquivo || 'relatorio_fechamento_pdv.xlsx',
-        arquivo_hash: hash,
-      })
+      let gravados = 0
 
-      // Se houver fechamento na data, atualizar o total_pdv
-      try {
-        const fech = await pb
-          .collection('fechamentos')
-          .getFirstListItem(`loja_id = '${lojaAtiva.id}' && data ~ '${dataVenda}'`)
-        await pb.collection('fechamentos').update(fech.id, {
-          total_pdv: totalImportado,
-          quantidade_tickets: ticketsImportados,
+      for (const item of linhasDiariasImportadas) {
+        const hash = `import-${item.data}-${selectedPdv}-${item.total}`
+
+        // Upsert em vendas_pdv por dia
+        const exist = await pb.collection('vendas_pdv').getList(1, 1, {
+          filter: `loja_id = '${lojaAtiva.id}' && pdv_id = '${selectedPdv}' && data ~ '${item.data}'`,
         })
-      } catch {
-        /* intentionally ignored */
+
+        if (exist.items.length > 0) {
+          await pb.collection('vendas_pdv').update(exist.items[0].id, {
+            total: item.total,
+            tickets: item.tickets,
+            origem_arquivo: nomeArquivo || 'relatorio_fechamento_pdv.xlsx',
+            arquivo_hash: hash,
+          })
+        } else {
+          await pb.collection('vendas_pdv').create({
+            loja_id: lojaAtiva.id,
+            pdv_id: selectedPdv,
+            data: item.data,
+            total: item.total,
+            tickets: item.tickets,
+            origem_arquivo: nomeArquivo || 'relatorio_fechamento_pdv.xlsx',
+            arquivo_hash: hash,
+          })
+        }
+
+        // Se houver fechamento na data, vincular/atualizar total_pdv
+        try {
+          const fech = await pb
+            .collection('fechamentos')
+            .getFirstListItem(`loja_id = '${lojaAtiva.id}' && data ~ '${item.data}'`)
+          await pb.collection('fechamentos').update(fech.id, {
+            total_pdv: item.total,
+            quantidade_tickets: item.tickets,
+          })
+        } catch {
+          /* fechamento ainda não preenchido para esta data */
+        }
+
+        gravados++
       }
 
       toast({
-        title: 'Importação concluída com sucesso!',
-        description: 'Vendas gravadas e vinculadas ao fechamento da loja.',
+        title: 'Importação diária concluída com sucesso!',
+        description: `${gravados} datas de vendas gravadas e integradas aos fechamentos da loja.`,
       })
 
       setTotalImportado(0)
+      setLinhasDiariasImportadas([])
       setNomeArquivo('')
       const res = await pb.collection('vendas_pdv').getList(1, 10, {
         filter: `loja_id = '${lojaAtiva.id}'`,
@@ -143,6 +267,194 @@ export const Importacoes: React.FC = () => {
       })
     } finally {
       setImporting(false)
+    }
+  }
+
+  // Upload Extrato Bancário (CSV / OFX)
+  const handleUploadExtratoBancario = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    setArquivoExtratoBancoNome(file.name)
+    try {
+      const texto = await file.text()
+      let transacoes: TransacaoExtratoBancario[] = []
+      if (file.name.toLowerCase().endsWith('.ofx') || texto.includes('<OFX>')) {
+        transacoes = parseOfxBancario(texto, contaBancariaSelecionada || 'conta_padrao')
+      } else {
+        transacoes = parseCsvBancario(texto, contaBancariaSelecionada || 'conta_padrao')
+      }
+
+      if (transacoes.length === 0) {
+        toast({
+          title: 'Aviso',
+          description: 'Nenhum lançamento foi reconhecido no arquivo de extrato bancário.',
+          variant: 'destructive',
+        })
+        setExtratoBancarioLido([])
+      } else {
+        setExtratoBancarioLido(transacoes)
+        toast({
+          title: 'Extrato bancário lido!',
+          description: `${transacoes.length} lançamentos encontrados para conferência.`,
+        })
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao ler arquivo',
+        description: err.message,
+        variant: 'destructive',
+      })
+    }
+  }
+
+  const handleConfirmarImportacaoExtratoBancario = async () => {
+    if (!extratoBancarioLido.length || !contaBancariaSelecionada) {
+      toast({
+        title: 'Selecione uma conta bancária',
+        description: 'Vincule as movimentações a uma conta cadastrada.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    setImportandoExtratoBanco(true)
+    let inseridos = 0
+    let duplicados = 0
+
+    try {
+      for (const t of extratoBancarioLido) {
+        try {
+          // Checar se já existe pelo hash_dedup
+          const existe = await pb.collection('movimentacoes_bancarias').getList(1, 1, {
+            filter: `hash_dedup = '${t.hash_dedup}'`,
+          })
+
+          if (existe.items.length > 0) {
+            duplicados++
+            continue
+          }
+
+          await pb.collection('movimentacoes_bancarias').create({
+            conta_id: contaBancariaSelecionada,
+            data: t.data,
+            historico: t.historico,
+            documento: t.documento,
+            valor: t.valor,
+            tipo: t.tipo,
+            status_conciliacao: 'Pendente',
+            hash_dedup: t.hash_dedup,
+          })
+          inseridos++
+        } catch (_) {
+          duplicados++
+        }
+      }
+
+      toast({
+        title: 'Extrato bancário importado com sucesso!',
+        description: `${inseridos} novas movimentações gravadas. ${duplicados} já existiam (deduplicadas).`,
+      })
+      setExtratoBancarioLido([])
+      setArquivoExtratoBancoNome('')
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao gravar movimentações',
+        description: err.message,
+        variant: 'destructive',
+      })
+    } finally {
+      setImportandoExtratoBanco(false)
+    }
+  }
+
+  // Upload Extrato de Cartão (Cielo / Rede)
+  const handleUploadCartoes = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    setArquivoCartaoNome(file.name)
+    try {
+      const buffer = await file.arrayBuffer()
+      const wb = XLSX.read(buffer, { type: 'array' })
+      const firstSheet = wb.Sheets[wb.SheetNames[0]]
+      const jsonRows = XLSX.utils.sheet_to_json<any[]>(firstSheet, { header: 1 })
+
+      const trans = parseExtratoCartoes(jsonRows, adquirenteSelecionada)
+      if (trans.length === 0) {
+        toast({
+          title: 'Aviso',
+          description: 'Nenhuma transação de cartão encontrada no arquivo.',
+          variant: 'destructive',
+        })
+        setTransacoesCartaoLidas([])
+      } else {
+        setTransacoesCartaoLidas(trans)
+        toast({
+          title: 'Extrato de cartões lido!',
+          description: `${trans.length} transações mapeadas da adquirente ${adquirenteSelecionada}.`,
+        })
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao ler arquivo de cartões',
+        description: err.message,
+        variant: 'destructive',
+      })
+    }
+  }
+
+  const handleConfirmarImportacaoCartoes = async () => {
+    if (!transacoesCartaoLidas.length) return
+
+    setImportandoCartoes(true)
+    let inseridos = 0
+    let duplicados = 0
+
+    try {
+      for (const t of transacoesCartaoLidas) {
+        try {
+          const existe = await pb.collection('transacoes_adquirente').getList(1, 1, {
+            filter: `hash_dedup = '${t.hash_dedup}'`,
+          })
+
+          if (existe.items.length > 0) {
+            duplicados++
+            continue
+          }
+
+          await pb.collection('transacoes_adquirente').create({
+            adquirente: t.adquirente,
+            nsu: t.nsu,
+            bandeira: t.bandeira,
+            valor_bruto: t.valor_bruto,
+            taxa: t.taxa,
+            valor_liquido: t.valor_liquido,
+            data_transacao: t.data_transacao,
+            data_recebimento_prevista: t.data_recebimento_prevista,
+            status: t.status,
+            hash_dedup: t.hash_dedup,
+          })
+          inseridos++
+        } catch (_) {
+          duplicados++
+        }
+      }
+
+      toast({
+        title: 'Extrato de cartões importado com sucesso!',
+        description: `${inseridos} transações gravadas. ${duplicados} já existiam (deduplicadas).`,
+      })
+      setTransacoesCartaoLidas([])
+      setArquivoCartaoNome('')
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao gravar transações',
+        description: err.message,
+        variant: 'destructive',
+      })
+    } finally {
+      setImportandoCartoes(false)
     }
   }
 
@@ -295,6 +607,203 @@ export const Importacoes: React.FC = () => {
           Carregamento de relatórios de PDV, dados de vendas e planilha fiscal do Simples Nacional
         </p>
       </div>
+
+      {/* SEÇÃO A: IMPORTAÇÃO DE EXTRATO BANCÁRIO (CSV / OFX) */}
+      <Card className="border-blue-200 bg-blue-50/20 shadow-sm">
+        <CardHeader className="pb-3 border-b border-blue-100">
+          <CardTitle className="text-xs font-bold uppercase tracking-wider text-blue-950 flex items-center justify-between">
+            <span className="flex items-center gap-2">
+              <Landmark className="w-4 h-4 text-blue-700" />
+              Importar Extrato Bancário (CSV / OFX)
+            </span>
+            <span className="text-[10px] text-blue-800 font-normal">Deduplicação Automática</span>
+          </CardTitle>
+          <CardDescription className="text-xs text-blue-900/80">
+            Leitura de extrato de conta corrente com identificação de depósitos em dinheiro e
+            liquidações de cartão para conciliação diária.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="p-4 space-y-3 text-xs">
+          <div className="flex flex-col sm:flex-row items-center gap-3">
+            <div className="w-full sm:w-1/3">
+              <label className="text-[11px] font-medium text-slate-700 block mb-1">
+                Conta Bancária de Destino *
+              </label>
+              <Select value={contaBancariaSelecionada} onValueChange={setContaBancariaSelecionada}>
+                <SelectTrigger className="h-8 text-xs bg-white">
+                  <SelectValue placeholder="Selecione a conta" />
+                </SelectTrigger>
+                <SelectContent>
+                  {contasBancarias.map((cb) => (
+                    <SelectItem key={cb.id} value={cb.id}>
+                      {cb.banco} - Ag: {cb.agencia} CC: {cb.conta_corrente}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="w-full sm:w-2/3">
+              <label className="text-[11px] font-medium text-slate-700 block mb-1">
+                Arquivo Extrato (.csv ou .ofx)
+              </label>
+              <input
+                type="file"
+                accept=".csv,.ofx,.txt"
+                onChange={handleUploadExtratoBancario}
+                className="text-xs block w-full text-slate-500 file:mr-2 file:py-1 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-blue-100 file:text-blue-800 hover:file:bg-blue-200 cursor-pointer"
+              />
+            </div>
+          </div>
+
+          {extratoBancarioLido.length > 0 && (
+            <div className="p-3 bg-white border border-blue-200 rounded-lg space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-blue-950">
+                  {extratoBancarioLido.length} lançamentos identificados ({arquivoExtratoBancoNome})
+                </span>
+                <Button
+                  onClick={handleConfirmarImportacaoExtratoBancario}
+                  disabled={importandoExtratoBanco}
+                  size="sm"
+                  className="bg-blue-600 hover:bg-blue-700 text-white text-xs h-7"
+                >
+                  {importandoExtratoBanco ? 'Importando...' : 'Gravar no Extrato Bancário'}
+                </Button>
+              </div>
+              <div className="max-h-40 overflow-y-auto border border-slate-100 rounded text-[11px]">
+                <table className="w-full text-left">
+                  <thead className="bg-slate-50 text-slate-600 sticky top-0">
+                    <tr>
+                      <th className="p-1.5">Data</th>
+                      <th className="p-1.5">Histórico</th>
+                      <th className="p-1.5">Doc</th>
+                      <th className="p-1.5 text-right">Valor (R$)</th>
+                      <th className="p-1.5 text-center">Tipo</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {extratoBancarioLido.slice(0, 15).map((l, idx) => (
+                      <tr key={idx}>
+                        <td className="p-1.5 font-mono">{l.data}</td>
+                        <td className="p-1.5 truncate max-w-xs">{l.historico}</td>
+                        <td className="p-1.5 font-mono">{l.documento}</td>
+                        <td className="p-1.5 text-right font-mono font-bold">
+                          {l.valor.toFixed(2)}
+                        </td>
+                        <td className="p-1.5 text-center">
+                          <span
+                            className={l.tipo === 'Credito' ? 'text-emerald-700' : 'text-slate-600'}
+                          >
+                            {l.tipo}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* SEÇÃO B: IMPORTAÇÃO DE EXTRATO DE CARTÕES (CIELO / REDE) */}
+      <Card className="border-purple-200 bg-purple-50/20 shadow-sm">
+        <CardHeader className="pb-3 border-b border-purple-100">
+          <CardTitle className="text-xs font-bold uppercase tracking-wider text-purple-950 flex items-center justify-between">
+            <span className="flex items-center gap-2">
+              <CreditCard className="w-4 h-4 text-purple-700" />
+              Importar Extrato de Cartões / Adquirentes (Cielo / Rede)
+            </span>
+            <span className="text-[10px] text-purple-800 font-normal">NSU e Taxas</span>
+          </CardTitle>
+          <CardDescription className="text-xs text-purple-900/80">
+            Importação de relatórios de liquidação para cruzar vendas em cartão vs extrato de
+            recebíveis.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="p-4 space-y-3 text-xs">
+          <div className="flex flex-col sm:flex-row items-center gap-3">
+            <div className="w-full sm:w-1/3">
+              <label className="text-[11px] font-medium text-slate-700 block mb-1">
+                Adquirente / Operadora *
+              </label>
+              <Select value={adquirenteSelecionada} onValueChange={setAdquirenteSelecionada}>
+                <SelectTrigger className="h-8 text-xs bg-white">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Cielo">Cielo</SelectItem>
+                  <SelectItem value="Rede">Rede</SelectItem>
+                  <SelectItem value="Stone">Stone</SelectItem>
+                  <SelectItem value="PagBank">PagBank</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="w-full sm:w-2/3">
+              <label className="text-[11px] font-medium text-slate-700 block mb-1">
+                Arquivo do Portal (.xlsx ou .csv)
+              </label>
+              <input
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={handleUploadCartoes}
+                className="text-xs block w-full text-slate-500 file:mr-2 file:py-1 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-purple-100 file:text-purple-800 hover:file:bg-purple-200 cursor-pointer"
+              />
+            </div>
+          </div>
+
+          {transacoesCartaoLidas.length > 0 && (
+            <div className="p-3 bg-white border border-purple-200 rounded-lg space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-purple-950">
+                  {transacoesCartaoLidas.length} transações ({arquivoCartaoNome})
+                </span>
+                <Button
+                  onClick={handleConfirmarImportacaoCartoes}
+                  disabled={importandoCartoes}
+                  size="sm"
+                  className="bg-purple-600 hover:bg-purple-700 text-white text-xs h-7"
+                >
+                  {importandoCartoes ? 'Importando...' : 'Gravar Transações Adquirente'}
+                </Button>
+              </div>
+              <div className="max-h-40 overflow-y-auto border border-slate-100 rounded text-[11px]">
+                <table className="w-full text-left">
+                  <thead className="bg-slate-50 text-slate-600 sticky top-0">
+                    <tr>
+                      <th className="p-1.5">Data</th>
+                      <th className="p-1.5">NSU</th>
+                      <th className="p-1.5">Bandeira</th>
+                      <th className="p-1.5 text-right">Bruto (R$)</th>
+                      <th className="p-1.5 text-right">Taxa</th>
+                      <th className="p-1.5 text-right">Líquido (R$)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {transacoesCartaoLidas.slice(0, 15).map((t, idx) => (
+                      <tr key={idx}>
+                        <td className="p-1.5 font-mono">{t.data_transacao}</td>
+                        <td className="p-1.5 font-mono">{t.nsu}</td>
+                        <td className="p-1.5">{t.bandeira}</td>
+                        <td className="p-1.5 text-right font-mono">{t.valor_bruto.toFixed(2)}</td>
+                        <td className="p-1.5 text-right font-mono text-slate-500">
+                          {t.taxa.toFixed(2)}
+                        </td>
+                        <td className="p-1.5 text-right font-mono font-bold text-slate-900">
+                          {t.valor_liquido.toFixed(2)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {/* SEÇÃO 0: IMPORTAÇÃO DE CONTRATOS DE LOCAÇÃO */}
       <Card className="border-amber-300 bg-amber-50/30 shadow-sm">

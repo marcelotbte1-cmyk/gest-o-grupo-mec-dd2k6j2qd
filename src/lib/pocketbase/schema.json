@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-02T02:49:17.950Z",
+  "generatedAt": "2026-10-02T03:28:52.886Z",
   "collections": [
     {
       "name": "users",
@@ -219,6 +219,12 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "d_plus_deposito",
+          "type": "number",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -1098,6 +1104,12 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "hash_dedup",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -1507,6 +1519,12 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "hash_dedup",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -1705,6 +1723,7 @@
             "iFood",
             "Temperatura irregular",
             "Depósito/Envelope divergente",
+            "Divergência de fundo de troco",
             "Outros"
           ]
         },

@@ -65,6 +65,7 @@ export interface ParsedOcorrenciasResumo {
   reforcoQtd: number
   sangriaTotal: number
   sangriaQtd: number
+  sangriaCaixinhaTotal?: number
   cancelamentos: ParsedCancelamentosResumo
 }
 
@@ -100,6 +101,7 @@ export interface ParsedFechamentoResult {
   ticketsIdentificados?: number
   fundoIdentificado?: number
   sangriaIdentificada?: number
+  sangriaCaixinhaIdentificada?: number
   reforcoIdentificado?: number
   pdvsTurnos?: ParsedPdvTurno[]
   ocorrencias?: ParsedOcorrenciasResumo
@@ -990,6 +992,7 @@ export function interpretarSoftwareShow(
       reforcoQtd: 0,
       sangriaTotal: 0,
       sangriaQtd: 0,
+      sangriaCaixinhaTotal: 0,
       cancelamentos: {
         totalCupons: 0,
         qtdCupons: 0,
@@ -1134,6 +1137,20 @@ export function interpretarSoftwareShow(
 
       // Detalhes das ocorrências: PDV | Turno | Data | Hora | Recebimento | Valor | Supervisor | Observações
       // Colunas: col1=PDV, col2=Turno, col3=Data, col4=Hora, col5=Recebimento, col6=Valor, col7=Supervisor, col8=Observações
+      if (currentBlock === 'sangria' && row.length >= 6) {
+        if (normalizarTexto(row[1] || '').includes('pdv')) continue
+        const valDet = parseNumeroPtBr(row[5]) || parseNumeroPtBr(row[6])
+        const obs = row.slice(6).join(' ').toLowerCase()
+        if (valDet && obs.includes('sangria para caixinha')) {
+          if (!result.sangriaCaixinhaIdentificada) result.sangriaCaixinhaIdentificada = 0
+          result.sangriaCaixinhaIdentificada += valDet
+          if (result.ocorrencias) {
+            result.ocorrencias.sangriaCaixinhaTotal =
+              (result.ocorrencias.sangriaCaixinhaTotal || 0) + valDet
+          }
+        }
+      }
+
       if (
         (currentBlock === 'cancelamento_cupom' || currentBlock === 'cancelamento_item') &&
         row.length >= 7
@@ -1261,6 +1278,12 @@ export function interpretarSoftwareShow(
 
       // Linha de Meio de Pagamento: primeira coluna tem nome do meio (ex: "Dinheiro", "CARTAO CREDITO-TEF...")
       if (col0Limpo.length > 0) {
+        const normCol0SemEspaco = normalizarTexto(col0Limpo)
+        // Regra do Reforço de Caixa: NUNCA compõe faturamento / faturamento do dia
+        const isReforco =
+          normCol0SemEspaco.includes('reforco') ||
+          normCol0SemEspaco.includes('fundo de troco') ||
+          normCol0SemEspaco.includes('abertura de caixa')
         insideBandeirasSubBlock = false
         const valorNum = parseNumeroPtBr(row[1])
 
@@ -1276,6 +1299,23 @@ export function interpretarSoftwareShow(
         const valorLiquidoNum = parseNumeroPtBr(row[6]) || valorNum
         const realNum = parseNumeroPtBr(row[7]) || 0
         const diferencaNum = parseNumeroPtBr(row[8]) || 0
+
+        // Se for reforço de caixa, NUNCA entra em meios de pagamento que compõem venda/faturamento
+        if (isReforco) {
+          result.reforcoIdentificado = (result.reforcoIdentificado || 0) + valorBrutoNum
+          result.fundoIdentificado = result.reforcoIdentificado
+          if (result.ocorrencias) {
+            result.ocorrencias.reforcoTotal = result.reforcoIdentificado
+          }
+          result.todasLinhas.push({
+            tipo: 'fundo_troco',
+            labelOriginal: col0Limpo,
+            valorOriginal: String(row[1]),
+            valorNumerico: valorBrutoNum,
+            confianca: 'alta',
+          })
+          continue
+        }
 
         // Tenta mapear para um meio cadastrado na loja
         const mapped = mapearMeioParaLoja(col0Limpo, meiosLoja)
@@ -1526,10 +1566,16 @@ export function interpretarLinhasFechamento(
       }
     }
 
-    // 3. Checa se é Fundo / Troco
-    if (keywordsFundo.some((k) => normLabel.includes(k))) {
+    // 3. Checa se é Fundo / Troco / Reforço
+    if (
+      keywordsFundo.some((k) => normLabel.includes(k)) ||
+      normLabel.includes('reforco') ||
+      normLabel.includes('fundo de troco') ||
+      normLabel.includes('abertura de caixa')
+    ) {
       if (valueCandidate !== null) {
         result.fundoIdentificado = valueCandidate
+        result.reforcoIdentificado = valueCandidate
         result.todasLinhas.push({
           tipo: 'fundo_troco',
           labelOriginal: labelCandidate,
