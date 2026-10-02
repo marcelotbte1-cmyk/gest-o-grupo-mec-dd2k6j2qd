@@ -35,6 +35,7 @@ export interface MetaFiscalRegistro {
 }
 
 export interface LinhaGradeImpostosView {
+  id?: string // ID do registro darf_simples_mensais se existir
   competencia: string
   ano: number
   mes: number
@@ -50,6 +51,8 @@ export interface LinhaGradeImpostosView {
   valorCpp?: number
   valorIrpj?: number
   valorCsll?: number
+  origemDados?: string
+  observacoes?: string
   percentualImpostos: number // DERIVADO: impostos / faturamento_fiscal * 100
   mediaMovel12Meses: number // DERIVADA: soma impostos / soma faturamento_fiscal da janela de meses fechados (ponderada)
   rbt12Acumulado: number // DERIVADO: soma faturamento da fonte_faturamento configurada nos últimos 12 meses
@@ -243,6 +246,7 @@ export async function carregarGradeCompletaImpostosLoja(
   let mesesSemDadosFonteCount = 0
 
   const linhasTemp: Array<{
+    id?: string
     competencia: string
     ano: number
     mes: number
@@ -258,6 +262,8 @@ export async function carregarGradeCompletaImpostosLoja(
     valorCpp?: number
     valorIrpj?: number
     valorCsll?: number
+    origemDados?: string
+    observacoes?: string
     percentualImpostos: number
     mesFechado: boolean
   }> = []
@@ -346,6 +352,7 @@ export async function carregarGradeCompletaImpostosLoja(
     const mesPagamento = darf?.mes_pagamento || `${anoProx}-${String(mesProx).padStart(2, '0')}`
 
     linhasTemp.push({
+      id: darf?.id,
       competencia: comp,
       ano,
       mes,
@@ -361,6 +368,8 @@ export async function carregarGradeCompletaImpostosLoja(
       valorCpp,
       valorIrpj,
       valorCsll,
+      origemDados: darf?.origem_dados,
+      observacoes: darf?.observacoes,
       percentualImpostos,
       mesFechado,
     })
@@ -506,6 +515,196 @@ async function executarComRetry<T>(
   }
 
   throw new Error('Número máximo de tentativas excedido')
+}
+
+export interface SalvarDarfManualInput {
+  loja_id: string
+  empresa_id?: string
+  competencia: string // YYYY-MM
+  data_vencimento?: string // YYYY-MM-DD (padrão dia 20 do mês seguinte)
+  mes_pagamento?: string // YYYY-MM (padrão mês seguinte)
+  faturamento_base: number
+  valor_impostos?: number
+  valor_pis?: number
+  valor_cofins?: number
+  valor_cpp?: number
+  valor_irpj?: number
+  valor_csll?: number
+  observacoes?: string
+}
+
+/**
+ * Calcula os impostos e alíquota para lançamento manual:
+ * - Se os 5 tributos forem preenchidos (soma > 0), valor_impostos = soma deles.
+ * - Caso contrário, usa valor_impostos informado diretamente.
+ * - alíquota_efetiva = (valor_impostos ÷ faturamento_base) * 100
+ */
+export function calcularImpostosManual(input: {
+  faturamento_base: number
+  valor_impostos?: number
+  valor_pis?: number
+  valor_cofins?: number
+  valor_cpp?: number
+  valor_irpj?: number
+  valor_csll?: number
+}): {
+  valor_impostos: number
+  aliquota_efetiva: number
+  usouSomaParcelas: boolean
+} {
+  const pis = Math.max(0, input.valor_pis || 0)
+  const cofins = Math.max(0, input.valor_cofins || 0)
+  const cpp = Math.max(0, input.valor_cpp || 0)
+  const irpj = Math.max(0, input.valor_irpj || 0)
+  const csll = Math.max(0, input.valor_csll || 0)
+
+  const somaParcelas = pis + cofins + cpp + irpj + csll
+  const preencheuParcelas =
+    (input.valor_pis !== undefined && input.valor_pis > 0) ||
+    (input.valor_cofins !== undefined && input.valor_cofins > 0) ||
+    (input.valor_cpp !== undefined && input.valor_cpp > 0) ||
+    (input.valor_irpj !== undefined && input.valor_irpj > 0) ||
+    (input.valor_csll !== undefined && input.valor_csll > 0)
+
+  let valorFinalImpostos = 0
+  let usouSomaParcelas = false
+
+  if (preencheuParcelas && somaParcelas > 0) {
+    valorFinalImpostos = Math.round(somaParcelas * 100) / 100
+    usouSomaParcelas = true
+  } else {
+    valorFinalImpostos = Math.max(0, input.valor_impostos || 0)
+    valorFinalImpostos = Math.round(valorFinalImpostos * 100) / 100
+  }
+
+  const faturamento = Math.max(0, input.faturamento_base || 0)
+  const aliquota = faturamento > 0 ? (valorFinalImpostos / faturamento) * 100 : 0
+  const aliquotaArredondada = Math.round(aliquota * 10000) / 10000
+
+  return {
+    valor_impostos: valorFinalImpostos,
+    aliquota_efetiva: aliquotaArredondada,
+    usouSomaParcelas,
+  }
+}
+
+/**
+ * Sugere a data de vencimento padrão para uma competência YYYY-MM:
+ * Dia 20 do mês subsequente (YYYY-MM-20).
+ */
+export function sugerirVencimentoDarf(competencia: string): {
+  data_vencimento: string
+  mes_pagamento: string
+} {
+  if (!competencia || !competencia.includes('-')) {
+    const hoje = new Date()
+    const ano = hoje.getFullYear()
+    const mes = hoje.getMonth() + 1
+    return {
+      data_vencimento: `${ano}-${String(mes).padStart(2, '0')}-20`,
+      mes_pagamento: `${ano}-${String(mes).padStart(2, '0')}`,
+    }
+  }
+
+  const [anoStr, mesStr] = competencia.split('-')
+  let ano = parseInt(anoStr, 10)
+  let mes = parseInt(mesStr, 10) + 1
+  if (mes > 12) {
+    mes = 1
+    ano++
+  }
+
+  const mesFormatado = String(mes).padStart(2, '0')
+  return {
+    data_vencimento: `${ano}-${mesFormatado}-20`,
+    mes_pagamento: `${ano}-${mesFormatado}`,
+  }
+}
+
+/**
+ * Salva ou atualiza manualmente um registro na tabela darf_simples_mensais.
+ * - Faz upsert por loja_id + competencia (índice único existente).
+ * - Define origem_dados = 'manual'.
+ * - Se estava antes como 'planilha_simples' ou continha dados importados, marca origem_dados = 'manual'
+ *   e preserva/atualiza observacoes linear informando que foi alterado manualmente.
+ */
+export async function salvarDarfManual(input: SalvarDarfManualInput): Promise<DarfSimplesRegistro> {
+  if (!input.loja_id) {
+    throw new Error('A loja é obrigatória para o lançamento.')
+  }
+  if (!input.competencia || !/^\d{4}-\d{2}$/.test(input.competencia)) {
+    throw new Error('Competência inválida. Formato esperado: AAAA-MM.')
+  }
+
+  const [anoStr, mesStr] = input.competencia.split('-')
+  const ano = parseInt(anoStr, 10)
+  const mes = parseInt(mesStr, 10)
+
+  const calc = calcularImpostosManual({
+    faturamento_base: input.faturamento_base,
+    valor_impostos: input.valor_impostos,
+    valor_pis: input.valor_pis,
+    valor_cofins: input.valor_cofins,
+    valor_cpp: input.valor_cpp,
+    valor_irpj: input.valor_irpj,
+    valor_csll: input.valor_csll,
+  })
+
+  const defaults = sugerirVencimentoDarf(input.competencia)
+  const dataVencimento = input.data_vencimento || defaults.data_vencimento
+  const mesPagamento = input.mes_pagamento || defaults.mes_pagamento
+
+  // 1. Busca se já existe um registro para loja_id + competencia
+  let existente: DarfSimplesRegistro | null = null
+  try {
+    existente = await pb
+      .collection('darf_simples_mensais')
+      .getFirstListItem<DarfSimplesRegistro>(
+        `loja_id = '${input.loja_id}' && competencia = '${input.competencia}'`,
+      )
+  } catch {
+    existente = null
+  }
+
+  // Tratamento de observações se era planilha
+  let observacoesFinal = input.observacoes?.trim() || ''
+  if (existente && existente.origem_dados && existente.origem_dados !== 'manual') {
+    const avisoManual = `[Alterado manualmente sobre ${existente.origem_dados}]`
+    if (!observacoesFinal.includes(avisoManual)) {
+      observacoesFinal = observacoesFinal ? `${avisoManual} ${observacoesFinal}` : avisoManual
+    }
+  }
+
+  const payload: any = {
+    loja_id: input.loja_id,
+    ano,
+    mes,
+    competencia: input.competencia,
+    data_vencimento: dataVencimento,
+    mes_pagamento: mesPagamento,
+    faturamento_base: Math.round(input.faturamento_base * 100) / 100,
+    valor_impostos: calc.valor_impostos,
+    aliquota_efetiva: calc.aliquota_efetiva,
+    valor_pis: input.valor_pis !== undefined ? Math.round(input.valor_pis * 100) / 100 : 0,
+    valor_cofins: input.valor_cofins !== undefined ? Math.round(input.valor_cofins * 100) / 100 : 0,
+    valor_cpp: input.valor_cpp !== undefined ? Math.round(input.valor_cpp * 100) / 100 : 0,
+    valor_irpj: input.valor_irpj !== undefined ? Math.round(input.valor_irpj * 100) / 100 : 0,
+    valor_csll: input.valor_csll !== undefined ? Math.round(input.valor_csll * 100) / 100 : 0,
+    origem_dados: 'manual',
+    observacoes: observacoesFinal,
+  }
+
+  if (input.empresa_id) {
+    payload.empresa_id = input.empresa_id
+  }
+
+  if (existente?.id) {
+    return await pb
+      .collection('darf_simples_mensais')
+      .update<DarfSimplesRegistro>(existente.id, payload)
+  } else {
+    return await pb.collection('darf_simples_mensais').create<DarfSimplesRegistro>(payload)
+  }
 }
 
 export interface ResultadoImportacaoImpostosLote {

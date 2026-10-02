@@ -87,4 +87,49 @@ describe('regras de cálculo de impostos e alíquotas', () => {
     const totalRbt12 = fatJanela12M.reduce((acc, val) => acc + val, 0)
     expect(totalRbt12.toFixed(2)).toBe('1894979.20')
   })
+
+  it('calcularImpostosManual: soma dos 5 tributos quando preenchidos e derivação da alíquota', async () => {
+    const { calcularImpostosManual } = await import('./impostos')
+    const res = calcularImpostosManual({
+      faturamento_base: 100000,
+      valor_pis: 650,
+      valor_cofins: 3000,
+      valor_cpp: 4000,
+      valor_irpj: 1200,
+      valor_csll: 800,
+    })
+
+    // Soma = 650 + 3000 + 4000 + 1200 + 800 = 9650
+    expect(res.valor_impostos).toBe(9650)
+    expect(res.usouSomaParcelas).toBe(true)
+    // Alíquota = 9650 / 100000 * 100 = 9,65%
+    expect(res.aliquota_efetiva).toBe(9.65)
+  })
+
+  it('calcularImpostosManual: usa valor_impostos direto quando não detalhou parcelas', async () => {
+    const { calcularImpostosManual } = await import('./impostos')
+    const res = calcularImpostosManual({
+      faturamento_base: 80000,
+      valor_impostos: 5120,
+    })
+
+    expect(res.valor_impostos).toBe(5120)
+    expect(res.usouSomaParcelas).toBe(false)
+    // Alíquota = 5120 / 80000 * 100 = 6,40%
+    expect(res.aliquota_efetiva).toBe(6.4)
+  })
+
+  it('sugerirVencimentoDarf: sugere dia 20 do mês seguinte à competência', async () => {
+    const { sugerirVencimentoDarf } = await import('./impostos')
+
+    // Competência 2026-07 -> vencimento 2026-08-20, pagto 2026-08
+    const jul = sugerirVencimentoDarf('2026-07')
+    expect(jul.data_vencimento).toBe('2026-08-20')
+    expect(jul.mes_pagamento).toBe('2026-08')
+
+    // Competência 2026-12 -> virada de ano 2027-01-20, pagto 2027-01
+    const dez = sugerirVencimentoDarf('2026-12')
+    expect(dez.data_vencimento).toBe('2027-01-20')
+    expect(dez.mes_pagamento).toBe('2027-01')
+  })
 })

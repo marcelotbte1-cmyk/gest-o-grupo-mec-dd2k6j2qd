@@ -21,8 +21,13 @@ import {
   Clock,
   ShieldCheck,
   RefreshCw,
+  PlusCircle,
+  Pencil,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { ModalLancamentoDarf } from '@/components/impostos/ModalLancamentoDarf'
 import {
   Select,
   SelectContent,
@@ -75,6 +80,11 @@ export const Impostos: React.FC = () => {
 
   // Novo filtro de Periodicidade: Mensal / Trimestral / Semestral / Anual
   const [periodicidade, setPeriodicidade] = useState<PeriodicidadeFiltro>('mensal')
+
+  // Modal de Lançamento / Edição Manual
+  const [modalLancamentoOpen, setModalLancamentoOpen] = useState(false)
+  const [linhaEmEdicao, setLinhaEmEdicao] = useState<LinhaGradeImpostosView | null>(null)
+  const [competenciaNova, setCompetenciaNova] = useState<string>('')
 
   // Modal de Configuração Fiscal
   const [modalConfigOpen, setModalConfigOpen] = useState(false)
@@ -200,9 +210,28 @@ export const Impostos: React.FC = () => {
     return `${nomes[mNum] || mes}/${ano}`
   }
 
+  const { user, perfil } = useAuth()
+  const podeLancarOuEditar = useMemo(() => {
+    const perfilStr = (perfil || user?.perfil || '').toLowerCase()
+    return (
+      isAdmin ||
+      perfil === 'Administrador' ||
+      perfil === 'Financeiro' ||
+      perfilStr === 'administrador' ||
+      perfilStr.includes('admin') ||
+      perfilStr.includes('financeiro')
+    )
+  }, [isAdmin, perfil, user])
+
   const anosDisponiveis = useMemo(() => {
-    if (!resumo) return []
-    const setAnos = new Set(resumo.linhas.map((l) => String(l.ano)))
+    const setAnos = new Set<string>()
+    if (resumo) {
+      resumo.linhas.forEach((l) => setAnos.add(String(l.ano)))
+    }
+    // Inclui sempre 2025, 2026 e 2027 para permitir navegar para o futuro
+    setAnos.add('2025')
+    setAnos.add('2026')
+    setAnos.add('2027')
     return Array.from(setAnos).sort()
   }, [resumo])
 
@@ -218,20 +247,108 @@ export const Impostos: React.FC = () => {
     }
   }
 
-  // Filtragem estrita das linhas mensais conforme o período ativo
+  // Avançar / retroceder competência no período filtrado
+  const avancarAnoFiltro = () => {
+    const anoNum = parseInt(anoFiltro, 10)
+    if (!isNaN(anoNum)) {
+      const prox = String(anoNum + 1)
+      handleAnoFiltroChange(prox)
+    } else if (filtroPeriodoFim) {
+      const [anoStr, mesStr] = filtroPeriodoFim.split('-')
+      const anoNumFim = parseInt(anoStr, 10) + 1
+      handleAnoFiltroChange(String(anoNumFim))
+    }
+  }
+
+  const retrocederAnoFiltro = () => {
+    const anoNum = parseInt(anoFiltro, 10)
+    if (!isNaN(anoNum)) {
+      const ant = String(anoNum - 1)
+      handleAnoFiltroChange(ant)
+    } else if (filtroPeriodoInicio) {
+      const [anoStr] = filtroPeriodoInicio.split('-')
+      const anoNumIni = parseInt(anoStr, 10) - 1
+      handleAnoFiltroChange(String(anoNumIni))
+    }
+  }
+
+  // Filtragem estrita das linhas mensais conforme o período ativo,
+  // preenchendo competências vazias quando o usuário filtra um ano ou período futuro!
   const linhasFiltradasPeriodo = useMemo(() => {
     if (!resumo) return []
+    const mapaLinhasExistentes = new Map<string, LinhaGradeImpostosView>()
+    resumo.linhas.forEach((l) => mapaLinhasExistentes.set(l.competencia, l))
+
+    // Se houver filtro de início e fim, ou filtro por ano, podemos gerar as competências do intervalo
+    let compInicio = filtroPeriodoInicio
+    let compFim = filtroPeriodoFim
+
+    if (anoFiltro !== 'todos' && !compInicio && !compFim) {
+      compInicio = `${anoFiltro}-01`
+      compFim = `${anoFiltro}-12`
+    }
+
+    // Se temos intervalo delimitado, gera todos os meses do intervalo para permitir visualização futura
+    if (compInicio && compFim && compInicio <= compFim) {
+      const [anoIni, mesIni] = compInicio.split('-').map((v) => parseInt(v, 10))
+      const [anoFim, mesFim] = compFim.split('-').map((v) => parseInt(v, 10))
+
+      const linhasCompletas: LinhaGradeImpostosView[] = []
+      let curAno = anoIni
+      let curMes = mesIni
+
+      while (curAno < anoFim || (curAno === anoFim && curMes <= mesFim)) {
+        const comp = `${curAno}-${String(curMes).padStart(2, '0')}`
+        const existente = mapaLinhasExistentes.get(comp)
+
+        if (existente) {
+          linhasCompletas.push(existente)
+        } else {
+          // Linha futura / vazia: não fecha o mês, faturamento e impostos zerados
+          let mesProx = curMes + 1
+          let anoProx = curAno
+          if (mesProx > 12) {
+            mesProx = 1
+            anoProx++
+          }
+          const dataVencimento = `${anoProx}-${String(mesProx).padStart(2, '0')}-20`
+          const mesPagamento = `${anoProx}-${String(mesProx).padStart(2, '0')}`
+
+          linhasCompletas.push({
+            competencia: comp,
+            ano: curAno,
+            mes: curMes,
+            dataVencimento,
+            mesPagamento,
+            faturamento: 0,
+            faturamentoFonteSelecionada: null,
+            temDadosFonteSelecionada: false,
+            fonteFaturamentoUsada: resumo.fonteFaturamento || 'planilha',
+            impostos: 0,
+            percentualImpostos: 0,
+            mediaMovel12Meses: 0,
+            rbt12Acumulado: 0,
+            mesFechado: false,
+          })
+        }
+
+        curMes++
+        if (curMes > 12) {
+          curMes = 1
+          curAno++
+        }
+      }
+
+      return linhasCompletas
+    }
+
+    // Se for "todos os anos" sem início/fim delimitado, retorna todas as linhas existentes
     let base = resumo.linhas
-
-    if (anoFiltro !== 'todos' && !filtroPeriodoInicio && !filtroPeriodoFim) {
-      base = base.filter((l) => String(l.ano) === anoFiltro)
+    if (compInicio) {
+      base = base.filter((l) => l.competencia >= compInicio)
     }
-
-    if (filtroPeriodoInicio) {
-      base = base.filter((l) => l.competencia >= filtroPeriodoInicio)
-    }
-    if (filtroPeriodoFim) {
-      base = base.filter((l) => l.competencia <= filtroPeriodoFim)
+    if (compFim) {
+      base = base.filter((l) => l.competencia <= compFim)
     }
 
     return base
@@ -400,6 +517,37 @@ export const Impostos: React.FC = () => {
     return resultado
   }, [linhasFiltradasPeriodo, periodicidade])
 
+  // Ações de Lançamento / Edição Manual
+  const handleAbrirNovoLancamento = (compSugerida?: string) => {
+    if (!podeLancarOuEditar) {
+      toast({
+        title: 'Acesso restrito',
+        description:
+          'Lançamento e edição de impostos restrito aos perfis Administrador e Financeiro.',
+        variant: 'destructive',
+      })
+      return
+    }
+    setLinhaEmEdicao(null)
+    setCompetenciaNova(compSugerida || '')
+    setModalLancamentoOpen(true)
+  }
+
+  const handleAbrirEdicaoLinha = (linha: LinhaGradeImpostosView) => {
+    if (!podeLancarOuEditar) {
+      toast({
+        title: 'Acesso restrito',
+        description:
+          'Lançamento e edição de impostos restrito aos perfis Administrador e Financeiro.',
+        variant: 'destructive',
+      })
+      return
+    }
+    setLinhaEmEdicao(linha)
+    setCompetenciaNova(linha.competencia)
+    setModalLancamentoOpen(true)
+  }
+
   // Salvar configurações fiscais (teto, meta fiscal e fonte)
   const handleSalvarConfig = async () => {
     if (!lojaAtual || !empresaAtual) return
@@ -450,7 +598,7 @@ export const Impostos: React.FC = () => {
         {/* Seleção de Loja, Filtros de Período e Ações */}
         <div className="flex flex-wrap items-center gap-2">
           {/* Seletor de Loja */}
-          <div className="w-56">
+          <div className="w-52">
             <Select value={lojaSelecionadaId} onValueChange={setLojaSelecionadaId}>
               <SelectTrigger className="text-xs h-9 bg-white font-medium">
                 <SelectValue placeholder="Selecione a Loja" />
@@ -465,15 +613,26 @@ export const Impostos: React.FC = () => {
             </Select>
           </div>
 
-          {/* Atalho de Ano */}
-          <div className="w-28">
+          {/* Navegação Rápida de Período / Ano com setas para o Futuro e Passado */}
+          <div className="flex items-center border border-slate-200 rounded-md bg-white overflow-hidden h-9">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={retrocederAnoFiltro}
+              title="Ano anterior"
+              className="h-8 w-7 rounded-none text-slate-500 hover:text-slate-800"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </Button>
+
             <Select value={anoFiltro} onValueChange={handleAnoFiltroChange}>
-              <SelectTrigger className="text-xs h-9 bg-white font-medium">
+              <SelectTrigger className="text-xs h-8 border-0 shadow-none font-medium px-2 bg-transparent focus:ring-0">
                 <SelectValue placeholder="Ano" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="todos" className="text-xs">
-                  Todos os anos
+                  Todos
                 </SelectItem>
                 {anosDisponiveis.map((a) => (
                   <SelectItem key={a} value={a} className="text-xs">
@@ -482,10 +641,21 @@ export const Impostos: React.FC = () => {
                 ))}
               </SelectContent>
             </Select>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={avancarAnoFiltro}
+              title="Avançar para ano futuro"
+              className="h-8 w-7 rounded-none text-slate-500 hover:text-slate-800"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </Button>
           </div>
 
           {/* Filtro Livre Início e Fim (YYYY-MM) */}
-          <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-md px-2 py-1 text-xs">
+          <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-md px-2 py-1 text-xs h-9">
             <span className="text-slate-400 text-[10px] font-semibold">DE</span>
             <input
               type="month"
@@ -509,7 +679,7 @@ export const Impostos: React.FC = () => {
           </div>
 
           {/* Seletor de Periodicidade: Mensal / Trimestral / Semestral / Anual */}
-          <div className="w-32">
+          <div className="w-28">
             <Select
               value={periodicidade}
               onValueChange={(val: PeriodicidadeFiltro) => setPeriodicidade(val)}
@@ -533,6 +703,19 @@ export const Impostos: React.FC = () => {
               </SelectContent>
             </Select>
           </div>
+
+          {/* BOTÃO LANÇAR MÊS (Restrito a Administrador e Financeiro) */}
+          {podeLancarOuEditar && (
+            <Button
+              size="sm"
+              onClick={() => handleAbrirNovoLancamento()}
+              className="text-xs h-9 gap-1.5 bg-amber-600 hover:bg-amber-700 text-white font-medium"
+              title="Lançar competência manual ou pré-lançar mês futuro"
+            >
+              <PlusCircle className="w-3.5 h-3.5" />
+              Lançar Mês
+            </Button>
+          )}
 
           <Button
             variant="outline"
@@ -725,7 +908,7 @@ export const Impostos: React.FC = () => {
           <table className="w-full text-xs text-left border-collapse">
             <thead className="bg-slate-100/80 text-slate-700 font-semibold border-b border-slate-200">
               <tr>
-                <th className="p-2.5 border-r border-slate-200 sticky left-0 bg-slate-100 z-10 w-36">
+                <th className="p-2.5 border-r border-slate-200 sticky left-0 bg-slate-100 z-10 w-44">
                   {periodicidade === 'mensal' ? 'Competência' : 'Período Agrupado'}
                 </th>
                 <th className="p-2.5 text-center border-r border-slate-200 w-24">Mês Pagto</th>
@@ -744,25 +927,83 @@ export const Impostos: React.FC = () => {
                 <th className="p-2.5 text-center border-r border-slate-200">
                   Média Móvel 12 Meses (Estrutural)
                 </th>
-                <th className="p-2.5 text-right font-medium">
+                <th className="p-2.5 text-right border-r border-slate-200 font-medium">
                   {ehL1LucroPresumido ? 'Faturamento 12M' : 'RBT12 Acumulado (R$)'}
                 </th>
+                {podeLancarOuEditar && periodicidade === 'mensal' && (
+                  <th className="p-2.5 text-center w-20 font-medium">Ações</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {linhasGradeAgrupadas.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-8 text-center text-slate-400">
+                  <td
+                    colSpan={podeLancarOuEditar ? 9 : 8}
+                    className="p-8 text-center text-slate-400"
+                  >
                     Nenhum registro de imposto ou faturamento encontrado no período filtrado.
                   </td>
                 </tr>
               ) : (
                 linhasGradeAgrupadas.map((l) => {
+                  const compMensalOriginal =
+                    periodicidade === 'mensal'
+                      ? resumo?.linhas.find((r) => r.competencia === l.chave)
+                      : null
+
+                  const ehMesVazioOuFuturo =
+                    l.mesesFechadosCount === 0 && l.faturamento === 0 && l.impostos === 0
+                  const origemManual = compMensalOriginal?.origemDados === 'manual'
+                  const alteradoSobrePlanilha =
+                    origemManual &&
+                    compMensalOriginal?.observacoes &&
+                    compMensalOriginal.observacoes.includes('Alterado manualmente')
+
                   return (
-                    <tr key={l.chave} className="transition-colors hover:bg-slate-50/70">
-                      {/* Competência / Período Agrupado */}
+                    <tr
+                      key={l.chave}
+                      onDoubleClick={() => {
+                        if (periodicidade === 'mensal' && podeLancarOuEditar) {
+                          if (compMensalOriginal) {
+                            handleAbrirEdicaoLinha(compMensalOriginal)
+                          } else {
+                            handleAbrirNovoLancamento(l.chave)
+                          }
+                        }
+                      }}
+                      className={`transition-colors cursor-default ${
+                        ehMesVazioOuFuturo
+                          ? 'bg-slate-50/40 text-slate-400 hover:bg-slate-100/50'
+                          : 'hover:bg-slate-50/70'
+                      }`}
+                      title={
+                        periodicidade === 'mensal' && podeLancarOuEditar
+                          ? 'Dê duplo clique para editar este mês'
+                          : undefined
+                      }
+                    >
+                      {/* Competência / Período Agrupado com Texto Linear */}
                       <td className="p-2.5 font-semibold text-slate-900 border-r border-slate-200 sticky left-0 bg-inherit z-10">
-                        <div>{l.chave}</div>
+                        <div className="flex items-center gap-1.5">
+                          <span>{l.chave}</span>
+                          {/* TEXTO LINEAR (sem badges) para indicar origem ou status */}
+                          {origemManual && (
+                            <span
+                              className="text-[10px] text-amber-700 font-normal"
+                              title={
+                                alteradoSobrePlanilha
+                                  ? 'Valor alterado manualmente sobre a planilha'
+                                  : 'Lançamento manual'
+                              }
+                            >
+                              • {alteradoSobrePlanilha ? 'manual (alterado)' : 'manual'}
+                            </span>
+                          )}
+                          {ehMesVazioOuFuturo && (
+                            <span className="text-[10px] text-slate-400 font-normal">• aberto</span>
+                          )}
+                        </div>
                         {l.subtitulo && l.subtitulo !== l.chave && (
                           <div className="text-[10px] text-slate-400 font-normal">
                             {l.subtitulo}
@@ -772,26 +1013,18 @@ export const Impostos: React.FC = () => {
 
                       {/* Mês Pagamento */}
                       <td className="p-2.5 text-center border-r border-slate-200 text-slate-500 font-mono text-[11px]">
-                        {l.mesPagamento}
+                        {l.mesPagamento || '—'}
                       </td>
 
                       {/* Faturamento Fiscal */}
                       <td className="p-2.5 text-right border-r border-slate-200 font-bold text-slate-900 font-mono">
-                        {formatBRL(l.faturamento)}
+                        {l.faturamento > 0 ? formatBRL(l.faturamento) : '—'}
                       </td>
 
-                      {/* Status da Fonte RBT12 */}
-                      <td className="p-2.5 text-center border-r border-slate-200">
+                      {/* Status da Fonte RBT12 em TEXTO LINEAR simples */}
+                      <td className="p-2.5 text-center border-r border-slate-200 text-[11px]">
                         {l.temDadosFonteSelecionada ? (
-                          <span
-                            className={`text-[9px] font-semibold px-1.5 py-0.5 rounded ${
-                              l.fonteFaturamentoUsada === 'metas'
-                                ? 'bg-blue-100 text-blue-800'
-                                : l.fonteFaturamentoUsada === 'fechamentos'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : 'bg-slate-100 text-slate-600'
-                            }`}
-                          >
+                          <span className="text-slate-600 font-medium">
                             {l.fonteFaturamentoUsada === 'metas'
                               ? 'Metas'
                               : l.fonteFaturamentoUsada === 'fechamentos'
@@ -800,33 +1033,55 @@ export const Impostos: React.FC = () => {
                           </span>
                         ) : (
                           <span
-                            className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 inline-block cursor-help"
+                            className="text-slate-400 cursor-help"
                             title="Sem dados na fonte selecionada para esta competência"
                           >
-                            sem dados na fonte
+                            sem dados
                           </span>
                         )}
                       </td>
 
                       {/* Impostos */}
                       <td className="p-2.5 text-right border-r border-slate-200 font-bold text-slate-800 font-mono">
-                        {l.impostos > 0 ? formatBRL(l.impostos) : 'R$ 0,00'}
+                        {l.impostos > 0 ? formatBRL(l.impostos) : '—'}
                       </td>
 
                       {/* % Impostos / Faturamento Pontual do período */}
                       <td className="p-2.5 text-center border-r border-slate-200 font-bold bg-amber-50/40 text-amber-950 font-mono">
-                        {formatPct(l.percentualImpostos)}
+                        {l.percentualImpostos > 0 ? formatPct(l.percentualImpostos) : '—'}
                       </td>
 
                       {/* Média Móvel 12 Meses (estrutural) */}
                       <td className="p-2.5 text-center border-r border-slate-200 text-slate-700 font-medium font-mono">
-                        {formatPct(l.mediaMovel12Meses)}
+                        {l.mediaMovel12Meses > 0 ? formatPct(l.mediaMovel12Meses) : '—'}
                       </td>
 
                       {/* RBT12 Acumulado */}
-                      <td className="p-2.5 text-right font-medium text-slate-800 font-mono">
-                        {formatBRL(l.rbt12Acumulado)}
+                      <td className="p-2.5 text-right border-r border-slate-200 font-medium text-slate-800 font-mono">
+                        {l.rbt12Acumulado > 0 ? formatBRL(l.rbt12Acumulado) : '—'}
                       </td>
+
+                      {/* Ações: Botão Editar / Lançar mês */}
+                      {podeLancarOuEditar && periodicidade === 'mensal' && (
+                        <td className="p-1.5 text-center">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                              if (compMensalOriginal) {
+                                handleAbrirEdicaoLinha(compMensalOriginal)
+                              } else {
+                                handleAbrirNovoLancamento(l.chave)
+                              }
+                            }}
+                            className="h-7 px-2 text-[11px] text-amber-700 hover:text-amber-900 hover:bg-amber-50"
+                            title="Editar / Lançar competência"
+                          >
+                            <Pencil className="w-3 h-3 mr-1" />
+                            {ehMesVazioOuFuturo ? 'Lançar' : 'Editar'}
+                          </Button>
+                        </td>
+                      )}
                     </tr>
                   )
                 })
@@ -856,9 +1111,12 @@ export const Impostos: React.FC = () => {
                   <td className="p-2.5 text-center border-r border-slate-200 font-mono text-slate-700">
                     {formatPct(mediaMovelAncorada)}
                   </td>
-                  <td className="p-2.5 text-right font-mono text-slate-900">
+                  <td className="p-2.5 text-right border-r border-slate-200 font-mono text-slate-900">
                     {formatBRL(rbt12Ancorado)}
                   </td>
+                  {podeLancarOuEditar && periodicidade === 'mensal' && (
+                    <td className="p-2.5 text-center text-[10px] text-slate-400">—</td>
+                  )}
                 </tr>
               </tfoot>
             )}
@@ -958,6 +1216,24 @@ export const Impostos: React.FC = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* MODAL DE LANÇAMENTO E EDIÇÃO MANUAL DE DARF */}
+      {modalLancamentoOpen && lojaAtual && (
+        <ModalLancamentoDarf
+          open={modalLancamentoOpen}
+          onOpenChange={setModalLancamentoOpen}
+          lojaId={lojaAtual.id}
+          lojaNome={lojaAtual.nome}
+          lojaCodigo={lojaAtual.codigo}
+          empresaId={empresaAtual?.id}
+          linhaExistente={linhaEmEdicao}
+          competenciaPredefinida={competenciaNova}
+          ehLucroPresumido={ehL1LucroPresumido}
+          onSalvoComSucesso={() => {
+            carregarDadosLoja()
+          }}
+        />
+      )}
     </div>
   )
 }
