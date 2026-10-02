@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-02T03:44:57.858Z",
+  "generatedAt": "2026-10-02T15:42:43.515Z",
   "collections": [
     {
       "name": "users",
@@ -2677,20 +2677,6 @@
           "system": false
         },
         {
-          "name": "tipo",
-          "type": "select",
-          "required": false,
-          "system": false,
-          "selectValues": [
-            "Documento Pessoal",
-            "Contrato",
-            "Exame Admissional/Periódico",
-            "Atestado",
-            "Termo",
-            "Outro"
-          ]
-        },
-        {
           "name": "created",
           "type": "autodate",
           "required": false,
@@ -2710,6 +2696,12 @@
           "required": false,
           "system": false,
           "collectionRef": "rh_tipos_documentos"
+        },
+        {
+          "name": "tipo",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": ["CREATE INDEX idx_docs_colab ON documentos_colaborador (colaborador_id)"]

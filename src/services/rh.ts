@@ -1385,14 +1385,32 @@ export async function uploadDocumento(
   colaboradorId: string,
   file: File,
   descricao?: string,
-  tipo?: DocumentoColaborador['tipo'],
+  tipo?: string,
   tipoDocumentoId?: string,
 ): Promise<DocumentoColaborador> {
+  // Se o tipo textual não foi fornecido ou veio genérico, tentar resolver pelo tipoDocumentoId
+  let tipoResolvido = tipo?.trim() || ''
+  if ((!tipoResolvido || tipoResolvido === 'Outro') && tipoDocumentoId) {
+    try {
+      const tipoDocObj = await pb
+        .collection('rh_tipos_documentos')
+        .getOne<TipoDocumentoRH>(tipoDocumentoId)
+      if (tipoDocObj?.nome) {
+        tipoResolvido = tipoDocObj.nome
+      }
+    } catch {
+      /* intentionally ignored */
+    }
+  }
+  if (!tipoResolvido) {
+    tipoResolvido = 'Outro'
+  }
+
   const formData = new FormData()
   formData.append('colaborador_id', colaboradorId)
   formData.append('arquivo', file)
   if (descricao) formData.append('descricao', descricao)
-  if (tipo) formData.append('tipo', tipo)
+  formData.append('tipo', tipoResolvido)
   if (tipoDocumentoId) formData.append('tipo_documento_id', tipoDocumentoId)
 
   const res = await pb.collection('documentos_colaborador').create<DocumentoColaborador>(formData)
@@ -1402,7 +1420,7 @@ export async function uploadDocumento(
       colaborador_id: colaboradorId,
       arquivo: res.arquivo,
       descricao,
-      tipo,
+      tipo: tipoResolvido,
       tipo_documento_id: tipoDocumentoId,
     },
   })

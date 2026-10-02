@@ -1014,13 +1014,8 @@ export const ColaboradorDetalhe: React.FC = () => {
     }
     try {
       const tipoSel = tiposDocsCadastrados.find((t) => t.id === docTipoId)
-      await uploadDocumento(
-        id,
-        docFile,
-        docDescricao,
-        tipoSel?.nome || docTipo || 'Outro',
-        docTipoId || undefined,
-      )
+      const nomeTipo = tipoSel?.nome || docTipo || 'Outro'
+      await uploadDocumento(id, docFile, docDescricao, nomeTipo, docTipoId || undefined)
       toast({ title: 'Documento anexado com sucesso' })
       setModalDocAberto(false)
       setDocFile(null)
