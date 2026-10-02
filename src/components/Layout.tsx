@@ -39,6 +39,7 @@ import {
   FileText,
   FileSpreadsheet,
   Check,
+  CheckCircle2,
   Clock,
   ExternalLink,
 } from 'lucide-react'
@@ -202,6 +203,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       path: '/contratos',
       icon: FileText,
       visible: can('contratos_locacao', 'visualizar') || isAdmin,
+    },
+    {
+      label: 'Conciliação Diária',
+      path: '/conciliacao/diaria',
+      icon: CheckCircle2,
+      visible: can('conciliacao_diaria', 'visualizar') || isAdmin,
     },
     {
       label: 'Conciliação PDV',

@@ -1237,15 +1237,24 @@ export function interpretarSoftwareShow(
         }
 
         // Sugere o Total PDV da planilha (usa valorBruto se > 0, senão valorTotal)
+        // REGRA CRÍTICA: O reforço de caixa (ex: R$ 17.500) é fundo de troco fixo nos PDVs,
+        // NUNCA faturamento. Deduz o reforço de totalPdvIdentificado.
+        const valorBrutoOuTotal = valorBruto > 0 ? valorBruto : valorTotal
+        const reforcoDeduzir = result.reforcoIdentificado || result.ocorrencias?.reforcoTotal || 0
+        const totalPdvLiquidoReforco = Math.max(
+          0,
+          Math.round((valorBrutoOuTotal - reforcoDeduzir) * 100) / 100,
+        )
+
         if (!result.totalPdvIdentificado) {
-          result.totalPdvIdentificado = valorBruto > 0 ? valorBruto : valorTotal
+          result.totalPdvIdentificado = totalPdvLiquidoReforco
         }
 
         result.todasLinhas.push({
           tipo: 'total_pdv',
           labelOriginal: col0Raw || 'Totais da Planilha',
           valorOriginal: String(row[4] || row[1] || ''),
-          valorNumerico: valorBruto > 0 ? valorBruto : valorTotal,
+          valorNumerico: totalPdvLiquidoReforco,
           confianca: 'alta',
         })
         continue
@@ -1407,6 +1416,25 @@ export function interpretarSoftwareShow(
     result.itensMeios = Array.from(meiosMap.values())
   }
 
+  // REGRA DE PROTEÇÃO: Garantir que se houver reforço identificado após ou durante a leitura,
+  // totalPdvIdentificado nunca contenha o reforço
+  if (result.totalPdvIdentificado !== undefined && (result.reforcoIdentificado || 0) > 0) {
+    const reforcoVal = result.reforcoIdentificado || 0
+    if (result.totaisPlanilha) {
+      const brutoOuTotal =
+        result.totaisPlanilha.valorBruto > 0
+          ? result.totaisPlanilha.valorBruto
+          : result.totaisPlanilha.valor
+      // Se totalPdvIdentificado ainda for o bruto que inclui o reforço, deduz
+      if (Math.abs(result.totalPdvIdentificado - brutoOuTotal) < 0.05) {
+        result.totalPdvIdentificado = Math.max(
+          0,
+          Math.round((brutoOuTotal - reforcoVal) * 100) / 100,
+        )
+      }
+    }
+  }
+
   // Se a data ainda não foi identificada, tenta inferir pelo nome do arquivo
   // Ex: "07.09-fechamento.xlsx" -> dia 07, mês 09
   if (!result.dataIdentificada && nomeArquivo) {
@@ -1539,12 +1567,14 @@ export function interpretarLinhasFechamento(
       keywordsTotal.some((k) => normLabel === k || normLabel.startsWith(k) || normLabel.endsWith(k))
     ) {
       if (valueCandidate !== null && valueCandidate > 0) {
-        result.totalPdvIdentificado = valueCandidate
+        const refDeduzir = result.reforcoIdentificado || 0
+        const valLiquido = Math.max(0, Math.round((valueCandidate - refDeduzir) * 100) / 100)
+        result.totalPdvIdentificado = valLiquido
         result.todasLinhas.push({
           tipo: 'total_pdv',
           labelOriginal: labelCandidate,
           valorOriginal: rawValueStr,
-          valorNumerico: valueCandidate,
+          valorNumerico: valLiquido,
           confianca: 'alta',
         })
         return

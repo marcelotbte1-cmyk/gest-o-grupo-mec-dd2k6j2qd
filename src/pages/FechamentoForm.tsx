@@ -58,13 +58,13 @@ export const FechamentoForm: React.FC = () => {
 
   // Fundo Fixo Configurado
   const [fundoEsperadoTotal, setFundoEsperadoTotal] = useState(0)
-  const [fundoContado, setFundoContado] = useState<number>(0)
   const [contagemPorPdv, setContagemPorPdv] = useState<{ [pdvId: string]: number }>({})
   const [reforcoInformativo, setReforcoInformativo] = useState<number>(0)
   const [sangriaCaixinha, setSangriaCaixinha] = useState<number>(0)
 
   // Anexos e Importação de Arquivo
   const [importModalOpen, setImportModalOpen] = useState(false)
+  const [avisoImportacaoVisivel, setAvisoImportacaoVisivel] = useState(false)
   const [pendingFiles, setPendingFiles] = useState<{ file: File; descricao: string }[]>([])
   const [savedAnexos, setSavedAnexos] = useState<Anexo[]>([])
   const manualFileInputRef = useRef<HTMLInputElement | null>(null)
@@ -228,7 +228,13 @@ export const FechamentoForm: React.FC = () => {
     }))
 
     // 2. Atualizar totais e tickets se reconhecidos
+    const reforcoVal = (data as any).reforcoIdentificado || 0
+    if (reforcoVal > 0) {
+      setReforcoInformativo(reforcoVal)
+    }
+
     if (data.totalPdv !== undefined) {
+      // Garante que o totalPdv no formulário nunca inclua o reforço
       setTotalPdv(data.totalPdv)
     }
     if (data.tickets !== undefined) {
@@ -236,9 +242,6 @@ export const FechamentoForm: React.FC = () => {
     }
     if (data.fundoContado !== undefined) {
       setFundoContado(data.fundoContado)
-    }
-    if ((data as any).reforcoIdentificado !== undefined) {
-      setReforcoInformativo((data as any).reforcoIdentificado)
     }
     if ((data as any).sangriaCaixinhaIdentificada !== undefined) {
       setSangriaCaixinha((data as any).sangriaCaixinhaIdentificada)
@@ -255,6 +258,9 @@ export const FechamentoForm: React.FC = () => {
         descricao: `Planilha de Fechamento Diário da Loja (${data.nomeArquivo})`,
       },
     ])
+
+    // 4. Exibir aviso linear pós-importação esclarecendo que dados estão em tela
+    setAvisoImportacaoVisivel(true)
   }
 
   const handleAddManualAttachment = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -552,11 +558,40 @@ export const FechamentoForm: React.FC = () => {
               className="bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100 text-xs h-8 flex items-center gap-1.5 shadow-sm"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-amber-700" />
-              Importar Planilha Cacau
+              Importar Fechamento Diário
             </Button>
           )}
         </div>
       </div>
+
+      {/* Aviso linear claro pós-importação sobre persistência */}
+      {avisoImportacaoVisivel && (
+        <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-lg text-amber-950 text-xs flex items-start justify-between gap-3 shadow-xs">
+          <div className="flex items-start gap-2">
+            <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold text-amber-900">
+                Os dados estão preenchidos na tela — clique em "Salvar Rascunho" para guardar ou
+                "Enviar para Conferência" para concluir.
+              </p>
+              <p className="text-[11px] text-amber-800/90 mt-0.5">
+                A importação da planilha carrega os valores em memória para sua conferência. A
+                gravação oficial no banco só ocorre após o clique em um dos botões de salvamento
+                abaixo.
+              </p>
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setAvisoImportacaoVisivel(false)}
+            className="text-amber-800 hover:text-amber-950 text-xs h-6 px-2"
+          >
+            Entendido
+          </Button>
+        </div>
+      )}
 
       {/* Alerta de Edição Pós-Envio */}
       {fechamentoExistente && fechamentoExistente.status !== 'Em preenchimento' && (
@@ -574,21 +609,20 @@ export const FechamentoForm: React.FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Coluna 1 e 2: Formulário Operacional */}
         <div className="md:col-span-2 space-y-6">
-          {/* Banner de Importação Rápida de Planilha de Fechamento Cacau */}
+          {/* Banner de Importação Rápida de Fechamento Diário */}
           {!isReadOnly && (
-            <div className="bg-gradient-to-r from-amber-500/10 via-amber-50 to-orange-500/10 border border-amber-300 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
+            <div className="bg-slate-50 border border-slate-300 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
               <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-lg bg-amber-600 text-white flex items-center justify-center shrink-0 shadow-sm mt-0.5">
+                <div className="w-9 h-9 rounded-lg bg-slate-800 text-white flex items-center justify-center shrink-0 shadow-sm mt-0.5">
                   <FileSpreadsheet className="w-5 h-5" />
                 </div>
                 <div>
                   <h3 className="text-xs sm:text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                    Importar Arquivo de Fechamento da Cacau Show
-                    <Badge className="bg-amber-600 text-[10px] py-0 px-1.5">Recomendado</Badge>
+                    Importar Fechamento Diário
                   </h3>
                   <p className="text-[11px] text-slate-600 mt-0.5">
-                    Suba a planilha (.xlsx, .xls ou .csv) enviada pela loja para pré-preencher
-                    automaticamente tickets, total e formas de pagamento com prévia editável. O
+                    Formatos aceitos: .xlsx multi-aba ou .csv de fechamento diário de loja.
+                    Pré-preenche automaticamente tickets, total de vendas e formas de pagamento. O
                     arquivo original será registrado como anexo oficial.
                   </p>
                 </div>
@@ -596,10 +630,10 @@ export const FechamentoForm: React.FC = () => {
               <Button
                 type="button"
                 onClick={() => setImportModalOpen(true)}
-                className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8 px-3 shrink-0 shadow-sm font-medium w-full sm:w-auto"
+                className="bg-slate-900 hover:bg-slate-800 text-white text-xs h-8 px-3 shrink-0 shadow-sm font-medium w-full sm:w-auto"
               >
                 <UploadCloud className="w-3.5 h-3.5 mr-1.5" />
-                Adicionar Anexo / Importar
+                Importar Fechamento
               </Button>
             </div>
           )}

@@ -45,6 +45,7 @@ export interface Loja {
   responsavel_fechamento?: string
   qtd_caixas?: number
   percentual_gis?: number
+  d_plus_deposito?: number
   modulo_fornecedor?: boolean
   modulo_telemetria?: boolean
   token_admissao?: string
@@ -130,9 +131,12 @@ export interface PDV {
   id: string
   loja_id: string
   codigo: string
-  fornecedor: 'Software Show' | 'Gestão Click' | 'CIGAM' | 'Datacaixa'
+  fornecedor?: string
   fundo_fixo?: number
   ativo?: boolean
+  expand?: {
+    loja_id?: Loja
+  }
 }
 
 export interface MeioPagamento {
@@ -355,6 +359,33 @@ export interface Conciliacao {
   status: 'Conciliado' | 'Divergência'
   usuario_id?: string
   created: string
+}
+
+export interface MovimentacaoBancaria {
+  id: string
+  conta_bancaria_id?: string
+  data: string
+  documento?: string
+  historico?: string
+  tipo: 'Credito' | 'Debito'
+  valor: number
+  saldo?: number
+  conciliado?: boolean
+  envelope_id?: string
+  fechamento_id?: string
+  created?: string
+}
+
+export interface Recebivel {
+  id: string
+  loja_id: string
+  adquirente?: string
+  data_venda?: string
+  data_prevista: string
+  valor_bruto?: number
+  valor_liquido: number
+  status?: string
+  created?: string
 }
 
 export interface TransacaoAdquirente {

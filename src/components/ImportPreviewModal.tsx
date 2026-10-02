@@ -210,8 +210,7 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
                 Importar Arquivo de Fechamento Diário da Loja
               </DialogTitle>
               <DialogDescription className="text-xs text-slate-500">
-                Lê planilhas multi-aba do PDV Software Show (movimentos, recebimentos, ocorrências)
-                ou arquivos simples (.xlsx / .csv).
+                Lê planilhas multi-aba (.xlsx) ou arquivos .csv de fechamento diário de loja.{' '}
               </DialogDescription>
             </div>
           </div>
@@ -232,8 +231,8 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
                   Clique para selecionar o arquivo de fechamento
                 </p>
                 <p className="text-[11px] text-slate-500 mt-1">
-                  Formatos aceitos: <strong>.xlsx multi-aba (Software Show) ou .csv</strong> das
-                  lojas Cacau Show
+                  Formatos aceitos:{' '}
+                  <strong>.xlsx multi-aba ou .csv de fechamento diário de loja</strong>{' '}
                 </p>
               </div>
               <input

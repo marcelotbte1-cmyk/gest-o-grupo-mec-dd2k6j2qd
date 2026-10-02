@@ -47,6 +47,7 @@ export type SubmoduloPermissao =
   | 'administracao_rh'
   | 'ocorrencias'
   | 'conciliacao_pdv'
+  | 'conciliacao_diaria'
   | 'importacoes'
   | 'recebiveis'
 
@@ -174,6 +175,11 @@ export const SUBMODULOS_CONFIG: {
     descricao: 'Conferência e batimento de vendas entre sistemas de frente de caixa e financeiro',
   },
   {
+    id: 'conciliacao_diaria',
+    nome: 'Conciliação Diária',
+    descricao: 'Cruzamento loja × dia de Dinheiro (Envelope/Extrato) e Cartão (Liquidação/Extrato)',
+  },
+  {
     id: 'importacoes',
     nome: 'Importações',
     descricao:
@@ -252,6 +258,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     administracao_rh: { visualizar: true, criar: true, editar: true, excluir: true },
     ocorrencias: { visualizar: true, criar: true, editar: true, excluir: true },
     conciliacao_pdv: { visualizar: true, criar: true, editar: true, excluir: true },
+    conciliacao_diaria: { visualizar: true, criar: true, editar: true, excluir: true },
     importacoes: { visualizar: true, criar: true, editar: true, excluir: true },
     recebiveis: { visualizar: true, criar: true, editar: true, excluir: true },
   },
@@ -274,6 +281,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     administracao_rh: { visualizar: true, criar: true, editar: true, excluir: false },
     ocorrencias: { visualizar: true, criar: true, editar: true, excluir: true },
     conciliacao_pdv: { visualizar: true, criar: true, editar: true, excluir: true },
+    conciliacao_diaria: { visualizar: true, criar: true, editar: true, excluir: true },
     importacoes: { visualizar: true, criar: true, editar: true, excluir: true },
     recebiveis: { visualizar: true, criar: true, editar: true, excluir: true },
   },
@@ -296,6 +304,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     administracao_rh: { visualizar: false, criar: false, editar: false, excluir: false },
     ocorrencias: { visualizar: true, criar: true, editar: false, excluir: false },
     conciliacao_pdv: { visualizar: true, criar: false, editar: false, excluir: false },
+    conciliacao_diaria: { visualizar: true, criar: true, editar: true, excluir: false },
     importacoes: { visualizar: true, criar: true, editar: false, excluir: false },
     recebiveis: { visualizar: true, criar: false, editar: false, excluir: false },
   },
@@ -318,6 +327,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     administracao_rh: { visualizar: false, criar: false, editar: false, excluir: false },
     ocorrencias: { visualizar: true, criar: true, editar: false, excluir: false },
     conciliacao_pdv: { visualizar: true, criar: false, editar: false, excluir: false },
+    conciliacao_diaria: { visualizar: true, criar: false, editar: false, excluir: false },
     importacoes: { visualizar: true, criar: false, editar: false, excluir: false },
     recebiveis: { visualizar: true, criar: false, editar: false, excluir: false },
   },
@@ -340,6 +350,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     administracao_rh: { visualizar: false, criar: false, editar: false, excluir: false },
     ocorrencias: { visualizar: true, criar: true, editar: false, excluir: false },
     conciliacao_pdv: { visualizar: true, criar: false, editar: false, excluir: false },
+    conciliacao_diaria: { visualizar: false, criar: false, editar: false, excluir: false },
     importacoes: { visualizar: true, criar: false, editar: false, excluir: false },
     recebiveis: { visualizar: true, criar: false, editar: false, excluir: false },
   },
@@ -362,6 +373,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     administracao_rh: { visualizar: true, criar: true, editar: true, excluir: false },
     ocorrencias: { visualizar: true, criar: true, editar: false, excluir: false },
     conciliacao_pdv: { visualizar: true, criar: false, editar: false, excluir: false },
+    conciliacao_diaria: { visualizar: false, criar: false, editar: false, excluir: false },
     importacoes: { visualizar: true, criar: false, editar: false, excluir: false },
     recebiveis: { visualizar: true, criar: false, editar: false, excluir: false },
   },

@@ -19,6 +19,7 @@ import Metas from '@/pages/Metas'
 import Impostos from '@/pages/Impostos'
 import Contratos from '@/pages/Contratos'
 import ConciliacaoPdv from '@/pages/ConciliacaoPdv'
+import ConciliacaoDiaria from '@/pages/ConciliacaoDiaria'
 import Importacoes from '@/pages/Importacoes'
 import Recebiveis from '@/pages/Recebiveis'
 import DashboardLoja from '@/pages/DashboardLoja'
@@ -147,10 +148,18 @@ export function App() {
             }
           />
           <Route
-            path="/fornecedor"
+            path="/conciliacao-pdv"
             element={
               <ProtectedRoute>
-                <Fornecedor />
+                <ConciliacaoPdv />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/conciliacao/diaria"
+            element={
+              <ProtectedRoute>
+                <ConciliacaoDiaria />
               </ProtectedRoute>
             }
           />
@@ -164,6 +173,14 @@ export function App() {
           />
 
           {/* Gestão */}
+          <Route
+            path="/conciliacao/diaria"
+            element={
+              <ProtectedRoute submodulo="conciliacao_diaria" acao="visualizar">
+                <ConciliacaoDiaria />
+              </ProtectedRoute>
+            }
+          />
           <Route
             path="/metas"
             element={
