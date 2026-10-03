@@ -115,11 +115,15 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
   const [lojas, setLojas] = useState<any[]>([])
   const [lojaFiltro, setLojaFiltro] = useState<string>('todas')
   const [dataInicio, setDataInicio] = useState<string>(() => {
-    const d = new Date()
-    d.setDate(d.getDate() - 30)
-    return normalizarData(d)
+    const now = new Date()
+    const primeiroDia = new Date(now.getFullYear(), now.getMonth(), 1)
+    return normalizarData(primeiroDia)
   })
-  const [dataFim, setDataFim] = useState<string>(() => normalizarData(new Date()))
+  const [dataFim, setDataFim] = useState<string>(() => {
+    const now = new Date()
+    const ultimoDia = new Date(now.getFullYear(), now.getMonth() + 1, 0)
+    return normalizarData(ultimoDia)
+  })
   const [loading, setLoading] = useState(false)
 
   // Matriz de Conciliação
@@ -349,9 +353,11 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
     const rawVal = edicoesConciliacao[editKey]
     if (rawVal === undefined) return // Não houve alteração
 
-    // Normaliza input brasileiro (ex.: "1.250,50", "250,00", "250.00", "250")
+    // Normaliza input brasileiro (ex.: "1.250,50", "250,00", "250.00", "250", "—")
     let novoValor = 0
-    const strLimpa = String(rawVal).trim()
+    const strLimpa = String(rawVal)
+      .replace(/[—-]/g, '')
+      .trim()
     if (strLimpa !== '') {
       const parsed = parseFloat(
         strLimpa
@@ -388,7 +394,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
         }),
       )
 
-      // Limpa do mapa de edições
+      // Limpa do mapa de edições para que a célula volte a exibir formatBRL(val) ou "—"
       setEdicoesConciliacao((prev) => {
         const clone = { ...prev }
         delete clone[editKey]
@@ -757,7 +763,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
           </div>
 
           <div className="space-y-1">
-            <label className="text-slate-600 font-medium">Data Inicial (Padrão: 30 dias)</label>
+            <label className="text-slate-600 font-medium">Data Inicial (Mês Atual)</label>
             <Input
               type="date"
               value={dataInicio}
@@ -933,7 +939,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                   return (
                     <React.Fragment key={chaveLinha}>
                       {/* LINHA 1: FECHAMENTO (Master Retail + Mazza) */}
-                      <tr className="bg-white hover:bg-slate-50/60 border-t-2 border-slate-300">
+                      <tr className="bg-amber-50/70 hover:bg-amber-100/60 border-t-2 border-slate-300">
                         {/* Célula mesclada de Data / Loja */}
                         <td
                           rowSpan={3}
@@ -949,15 +955,25 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                           <div className="text-[10px] text-slate-400 mt-1">
                             Resp: {dia.responsavelNome}
                           </div>
+                          {/* Indicador linear sem badge/pílula */}
+                          <div className="mt-1 text-[11px] font-semibold">
+                            {dia.statusTipo === 'conciliado' ||
+                            dia.fechamentoRaw?.status === 'Conciliado' ||
+                            dia.fechamentoRaw?.status === 'Aprovado' ? (
+                              <span className="text-emerald-700">Auditado</span>
+                            ) : (
+                              <span className="text-amber-700">Em aberto</span>
+                            )}
+                          </div>
                           {dia.temOcorrenciaAberta && (
-                            <div className="text-[10px] text-rose-600 font-semibold mt-1">
+                            <div className="text-[10px] text-rose-600 font-semibold mt-0.5">
                               • Ocorrência
                             </div>
                           )}
                         </td>
 
                         {/* Rótulo Linha 1 */}
-                        <td className="p-2 border-r border-slate-200 font-bold text-slate-800 bg-slate-100/60 text-center text-[10px]">
+                        <td className="p-2 border-r border-slate-200 font-bold text-amber-950 bg-amber-200/60 text-center text-[10px]">
                           FECHAMENTO
                         </td>
 
@@ -969,9 +985,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                             <td
                               key={col.key}
                               className={`p-1.5 text-right font-mono border-r border-slate-200 ${
-                                isTotal
-                                  ? 'bg-slate-100/70 font-bold text-slate-900'
-                                  : 'text-slate-800'
+                                isTotal ? 'bg-amber-100 font-bold text-slate-900' : 'text-slate-800'
                               }`}
                             >
                               {val !== 0 ? formatBRL(val) : '—'}
@@ -1060,9 +1074,9 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                       </tr>
 
                       {/* LINHA 2: CONCILIAÇÃO (Relatórios Externos / Digitação Inline) */}
-                      <tr className="bg-amber-50/20 hover:bg-amber-50/40">
+                      <tr className="bg-slate-200/50 hover:bg-slate-200/70">
                         {/* Rótulo Linha 2 */}
-                        <td className="p-2 border-r border-slate-200 font-bold text-amber-900 bg-amber-100/50 text-center text-[10px]">
+                        <td className="p-2 border-r border-slate-200 font-bold text-slate-800 bg-slate-300 text-center text-[10px]">
                           CONCILIAÇÃO
                         </td>
 
@@ -1075,32 +1089,46 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                             edicoesConciliacao[editKey] !== undefined
                               ? edicoesConciliacao[editKey]
                               : valPersistido > 0
-                                ? String(valPersistido)
-                                : ''
+                                ? formatBRL(valPersistido)
+                                : '—'
 
                           if (isTotal) {
                             return (
                               <td
                                 key={col.key}
-                                className="p-1.5 text-right font-mono font-bold text-slate-900 bg-amber-100/40 border-r border-slate-200"
+                                className="p-1.5 text-right font-mono font-bold text-slate-900 bg-slate-300/60 border-r border-slate-200"
                               >
                                 {valPersistido > 0 ? formatBRL(valPersistido) : '—'}
                               </td>
                             )
                           }
 
-                          // Célula editável inline
+                          // Célula editável inline com mesmo formato moeda BR
                           const isSaving = salvandoCelula === editKey
                           return (
                             <td
                               key={col.key}
-                              className="p-1 border-r border-slate-200 text-right bg-white"
+                              className="p-1 border-r border-slate-200 text-right bg-transparent"
                             >
                               <input
                                 type="text"
-                                placeholder="0,00"
+                                placeholder="—"
                                 value={valorDisplay}
                                 disabled={isSaving}
+                                onFocus={(e) => {
+                                  // Ao focar, se não há edição pendente e há valor persistido > 0, normaliza para edição amigável
+                                  if (
+                                    edicoesConciliacao[editKey] === undefined &&
+                                    valPersistido > 0
+                                  ) {
+                                    setEdicoesConciliacao((prev) => ({
+                                      ...prev,
+                                      [editKey]: String(valPersistido).replace('.', ','),
+                                    }))
+                                    // Seleciona o conteúdo para facilitar a digitação
+                                    e.target.select()
+                                  }
+                                }}
                                 onChange={(e) => {
                                   const val = e.target.value
                                   setEdicoesConciliacao((prev) => ({
@@ -1116,7 +1144,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                                     ;(e.target as HTMLElement).blur()
                                   }
                                 }}
-                                className="w-full text-right font-mono text-xs px-1.5 py-0.5 rounded border border-transparent hover:border-slate-300 focus:border-amber-500 focus:bg-amber-50/50 outline-none transition-colors"
+                                className="w-full text-right font-mono text-xs px-1.5 py-0.5 rounded border border-transparent hover:border-slate-400 focus:border-slate-600 focus:bg-white outline-none transition-colors text-slate-800"
                               />
                             </td>
                           )
@@ -1124,9 +1152,9 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                       </tr>
 
                       {/* LINHA 3: RESULTADO (Conciliação − Fechamento, negativo em vermelho) */}
-                      <tr className="bg-slate-50/70 hover:bg-slate-100/60 font-mono">
+                      <tr className="bg-white hover:bg-slate-50 font-mono">
                         {/* Rótulo Linha 3 */}
-                        <td className="p-2 border-r border-slate-200 font-bold text-slate-900 bg-slate-200/50 text-center text-[10px]">
+                        <td className="p-2 border-r border-slate-200 font-bold text-slate-900 bg-slate-100 text-center text-[10px]">
                           RESULTADO
                         </td>
 

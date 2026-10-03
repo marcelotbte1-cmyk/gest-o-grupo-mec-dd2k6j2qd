@@ -843,9 +843,12 @@ export function parseIfoodConciliacaoWorkbook(
   )
   const idxValorItens = encontrarIndiceCabecalho(
     header,
+    'valor pago pelo cliente (r$)',
+    'total pago pelo cliente (r$)',
+    'total pago pelo cliente',
+    'valor pago pelo cliente',
     'valor dos itens (r$)',
     'valor dos itens',
-    'total pago pelo cliente (r$)',
     'total dos itens',
     'valor total dos itens',
     'valor pedido',
