@@ -19,7 +19,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { useToast } from '@/hooks/use-toast'
 
 export const FechamentoForm: React.FC = () => {
-  const { lojaAtiva, user, isAdmin, can } = useAuth()
+  const { lojaAtiva, user, isAdmin, canConciliate, can } = useAuth()
   const navigate = useNavigate()
   const { toast } = useToast()
 
@@ -161,7 +161,7 @@ export const FechamentoForm: React.FC = () => {
           </p>
         </div>
 
-        {(isAdmin || can('fechamentos', 'visualizar')) && (
+        {(isAdmin || canConciliate) && (
           <Button
             variant="outline"
             size="sm"

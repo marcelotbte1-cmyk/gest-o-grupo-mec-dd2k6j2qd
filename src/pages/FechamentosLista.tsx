@@ -30,7 +30,7 @@ interface SobraFaltaItem {
 }
 
 export const FechamentosLista: React.FC = () => {
-  const { lojaAtiva, canAccessAllStores, lojasAutorizadas, can, isAdmin } = useAuth()
+  const { lojaAtiva, canAccessAllStores, lojasAutorizadas, canConciliate, can, isAdmin } = useAuth()
   const [fechamentos, setFechamentos] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [statusFiltro, setStatusFiltro] = useState<string>('todos')
@@ -177,11 +177,13 @@ export const FechamentosLista: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          <Link to="/fechamento-auditoria">
-            <Button variant="outline" className="border-amber-300 text-amber-900 text-xs h-9">
-              Auditoria de Fechamento (Financeiro)
-            </Button>
-          </Link>
+          {(isAdmin || canConciliate) && (
+            <Link to="/fechamento-auditoria">
+              <Button variant="outline" className="border-amber-300 text-amber-900 text-xs h-9">
+                Auditoria de Fechamento (Financeiro)
+              </Button>
+            </Link>
+          )}
           {(isAdmin || can('fechamentos', 'criar')) && (
             <Link to="/fechamento/novo">
               <Button className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-9 shadow-sm">
@@ -436,15 +438,27 @@ export const FechamentosLista: React.FC = () => {
                           </span>
                         </td>
                         <td className="p-2.5 text-center whitespace-nowrap">
-                          <Link to="/fechamento-auditoria">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 text-xs text-amber-700 hover:text-amber-900"
-                            >
-                              <Eye className="w-3.5 h-3.5 mr-1" /> Auditar
-                            </Button>
-                          </Link>
+                          {isAdmin || canConciliate ? (
+                            <Link to="/fechamento-auditoria">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 text-xs text-amber-700 hover:text-amber-900"
+                              >
+                                <Eye className="w-3.5 h-3.5 mr-1" /> Auditar
+                              </Button>
+                            </Link>
+                          ) : (
+                            <Link to={`/fechamento/${f.id}`}>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 text-xs text-slate-600 hover:text-slate-900"
+                              >
+                                <Eye className="w-3.5 h-3.5 mr-1" /> Ver
+                              </Button>
+                            </Link>
+                          )}
                         </td>
                       </tr>
                     )

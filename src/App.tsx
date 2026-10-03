@@ -18,6 +18,7 @@ import Ocorrencias from '@/pages/Ocorrencias'
 import Metas from '@/pages/Metas'
 import Impostos from '@/pages/Impostos'
 import Contratos from '@/pages/Contratos'
+import AuditoriaFechamentoCacau from '@/pages/AuditoriaFechamentoCacau'
 import ConciliacaoPdv from '@/pages/ConciliacaoPdv'
 import ConciliacaoDiaria from '@/pages/ConciliacaoDiaria'
 import Importacoes from '@/pages/Importacoes'
@@ -52,6 +53,7 @@ interface ProtectedRouteProps {
   submodulo?: SubmoduloPermissao
   acao?: keyof AcoesPermissao
   requireAdmin?: boolean
+  requireFinanceiro?: boolean
 }
 
 const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
@@ -59,8 +61,9 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   submodulo,
   acao = 'visualizar',
   requireAdmin = false,
+  requireFinanceiro = false,
 }) => {
-  const { user, isLoading, isAdmin, can } = useAuth()
+  const { user, isLoading, isAdmin, canConciliate, can } = useAuth()
 
   if (isLoading) {
     return (
@@ -75,6 +78,10 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   }
 
   if (requireAdmin && !isAdmin) {
+    return <Navigate to="/" replace />
+  }
+
+  if (requireFinanceiro && !isAdmin && !canConciliate) {
     return <Navigate to="/" replace />
   }
 
@@ -132,6 +139,14 @@ export function App() {
             }
           />
           <Route
+            path="/fechamento-auditoria"
+            element={
+              <ProtectedRoute requireFinanceiro>
+                <AuditoriaFechamentoCacau />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/caixinha"
             element={
               <ProtectedRoute>
@@ -148,18 +163,10 @@ export function App() {
             }
           />
           <Route
-            path="/conciliacao-pdv"
+            path="/fornecedor"
             element={
               <ProtectedRoute>
-                <ConciliacaoPdv />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/conciliacao/diaria"
-            element={
-              <ProtectedRoute>
-                <ConciliacaoDiaria />
+                <Fornecedor />
               </ProtectedRoute>
             }
           />

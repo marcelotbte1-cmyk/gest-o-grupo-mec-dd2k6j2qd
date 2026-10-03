@@ -66,6 +66,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     canConfigure,
     hasAccessRH,
     isAdmin,
+    canConciliate,
     can,
   } = useAuth()
   const location = useLocation()
@@ -169,7 +170,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       label: 'Auditoria Cacau Show',
       path: '/fechamento-auditoria',
       icon: CheckCircle2,
-      visible: can('fechamentos', 'visualizar') || isAdmin,
+      visible: canConciliate || isAdmin,
     },
     {
       label: 'Caixinha',
