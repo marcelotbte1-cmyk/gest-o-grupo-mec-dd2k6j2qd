@@ -402,6 +402,29 @@ export const ModalImportarConciliacao: React.FC<ModalImportarConciliacaoProps> =
               </div>
             </div>
 
+            {/* Diagnóstico de Linhas Lidas e Descartadas (Texto Linear Sem Badges) */}
+            {resultadoParse.estatisticas && (
+              <div className="p-2 bg-slate-50 border border-slate-200 rounded text-[11px] text-slate-700 space-y-1">
+                <div>
+                  <strong>Diagnóstico da Planilha:</strong>{' '}
+                  {resultadoParse.estatisticas.totalLinhasArquivo} linhas no arquivo, cabeçalho
+                  detectado na linha {resultadoParse.estatisticas.linhaCabecalhoIndex + 1}. Linhas
+                  analisadas: {resultadoParse.estatisticas.linhasLidas} • Linhas válidas
+                  processadas: {resultadoParse.estatisticas.linhasValidas} • Linhas descartadas:{' '}
+                  {resultadoParse.estatisticas.linhasDescartadas}.
+                </div>
+                {resultadoParse.estatisticas.linhasDescartadas > 0 &&
+                  Object.keys(resultadoParse.estatisticas.motivosDescarte).length > 0 && (
+                    <div className="text-[10px] text-slate-500">
+                      Motivos de descarte:{' '}
+                      {Object.entries(resultadoParse.estatisticas.motivosDescarte)
+                        .map(([motivo, qtd]) => `${motivo} (${qtd})`)
+                        .join(' • ')}
+                    </div>
+                  )}
+              </div>
+            )}
+
             {/* Aviso de Deduplicação Determinística */}
             <div className="p-2 bg-blue-50 border border-blue-200 rounded text-[11px] text-blue-900 flex items-center justify-between">
               <span>

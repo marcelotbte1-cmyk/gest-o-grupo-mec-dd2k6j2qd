@@ -18,6 +18,15 @@ export interface ResumoConciliacaoDia {
   quantidadeTransacoes: number
 }
 
+export interface EstatisticasLinhasParse {
+  totalLinhasArquivo: number
+  linhaCabecalhoIndex: number
+  linhasLidas: number
+  linhasValidas: number
+  linhasDescartadas: number
+  motivosDescarte: Record<string, number>
+}
+
 export interface ResultadoParseConciliacaoOperadora {
   fonte: 'cielo' | 'alelo' | 'ifood'
   lojaIdentificada?: {
@@ -38,6 +47,7 @@ export interface ResultadoParseConciliacaoOperadora {
     totalLiquido: number
     totalTransacoes: number
   }
+  estatisticas?: EstatisticasLinhasParse
   linhasComErro?: string[]
 }
 
@@ -58,13 +68,35 @@ export function parseNumeroSeguro(val: any): number {
     return isNaN(num) ? 0 : num
   }
 
-  // Padrão brasileiro tipo "1.234,56" ou "- 1.234,56" ou "R$ 1.234,56"
-  const limpo = str
-    .replace(/[R$\s]/g, '')
-    .replace(/\./g, '')
-    .replace(',', '.')
-  const parsed = parseFloat(limpo)
-  return isNaN(parsed) ? 0 : parsed
+  // Se tem sinal negativo na frente ou atrás (ex.: "2644.44-" ou "- 2644.44" ou "(123,45)")
+  let isNegativo = false
+  let tratada = str
+  if (tratada.startsWith('(') && tratada.endsWith(')')) {
+    isNegativo = true
+    tratada = tratada.slice(1, -1)
+  }
+  if (tratada.includes('-')) {
+    isNegativo = true
+    tratada = tratada.replace(/-/g, '')
+  }
+
+  // Remove caracteres monetários, espaços não-quebráveis e símbolos
+  tratada = tratada.replace(/[R$\s\u00A0]/g, '')
+
+  // Se tem formato americano com vírgula de milhar tipo "1,234.56"
+  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(tratada)) {
+    tratada = tratada.replace(/,/g, '')
+  } else if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(tratada)) {
+    // Formato brasileiro com ponto de milhar tipo "1.234,56" ou "219.531,01"
+    tratada = tratada.replace(/\./g, '').replace(',', '.')
+  } else if (tratada.includes(',') && !tratada.includes('.')) {
+    // Apenas vírgula decimal tipo "123,45"
+    tratada = tratada.replace(',', '.')
+  }
+
+  const parsed = parseFloat(tratada)
+  if (isNaN(parsed)) return 0
+  return isNegativo ? -Math.abs(parsed) : parsed
 }
 
 /**
@@ -94,16 +126,30 @@ export function normalizarDataConciliacao(val: any): string {
   const str = String(val).trim()
   if (!str) return ''
 
-  // YYYY-MM-DD
-  const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/)
-  if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`
+  // YYYY-MM-DD ou YYYY/MM/DD
+  const isoMatch = str.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/)
+  if (isoMatch) {
+    const y = isoMatch[1]
+    const m = isoMatch[2].padStart(2, '0')
+    const d = isoMatch[3].padStart(2, '0')
+    return `${y}-${m}-${d}`
+  }
 
-  // DD/MM/AAAA
-  const brMatch = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/)
+  // DD/MM/AAAA ou DD-MM-AAAA
+  const brMatch = str.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/)
   if (brMatch) {
     const d = brMatch[1].padStart(2, '0')
     const m = brMatch[2].padStart(2, '0')
     const y = brMatch[3]
+    return `${y}-${m}-${d}`
+  }
+
+  // DD/MM/AA (ano com 2 dígitos)
+  const brMatch2 = str.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2})$/)
+  if (brMatch2) {
+    const d = brMatch2[1].padStart(2, '0')
+    const m = brMatch2[2].padStart(2, '0')
+    const y = parseInt(brMatch2[3], 10) > 50 ? `19${brMatch2[3]}` : `20${brMatch2[3]}`
     return `${y}-${m}-${d}`
   }
 
@@ -146,17 +192,32 @@ export function parseCieloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
     throw new Error('Arquivo Cielo está vazio.')
   }
 
-  // Localiza a linha do cabeçalho procurando "Data da venda" ou combinações comuns da Cielo
+  // Localiza a linha do cabeçalho procurando "Data da venda" ou combinações comuns da Cielo.
+  // Varre até 50 linhas para acomodar blocos de cabeçalho, ouvidoria, filtros e totalizadores no topo.
   let idxHeader = -1
-  for (let r = 0; r < Math.min(rows.length, 25); r++) {
-    const rowStr = rows[r].map((c) => String(c).toLowerCase()).join(' ')
-    if (
+  const limiteBusca = Math.min(rows.length, 50)
+  for (let r = 0; r < limiteBusca; r++) {
+    const rowStr = rows[r]
+      .map((c) =>
+        String(c)
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, ''),
+      )
+      .join(' ')
+    // Exclui a linha de resumo/filtros ("Filtros: Data da venda: ...")
+    if (rowStr.includes('filtros:') || rowStr.includes('totalizador')) {
+      continue
+    }
+    const temData =
       rowStr.includes('data da venda') ||
-      rowStr.includes('data venda') ||
-      (rowStr.includes('forma de pagamento') &&
-        (rowStr.includes('valor bruto') || rowStr.includes('bruto') || rowStr.includes('valor'))) ||
-      (rowStr.includes('bandeira') && rowStr.includes('valor'))
-    ) {
+      rowStr.includes('data de venda') ||
+      rowStr.includes('data venda')
+    const temFormaOuValor =
+      rowStr.includes('forma de pagamento') ||
+      rowStr.includes('valor bruto') ||
+      rowStr.includes('bandeira')
+    if (temData && temFormaOuValor) {
       idxHeader = r
       break
     }
@@ -169,37 +230,60 @@ export function parseCieloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
   }
 
   const header = rows[idxHeader].map((c) => String(c).trim())
-  const idxData = encontrarIndiceCabecalho(header, 'data da venda', 'data venda')
+  const idxData = encontrarIndiceCabecalho(header, 'data da venda', 'data de venda', 'data venda')
   const idxFormaPgto = encontrarIndiceCabecalho(header, 'forma de pagamento', 'forma pgto')
   const idxParcelas = encontrarIndiceCabecalho(
     header,
     'quantidade total de parcelas',
+    'total de parcelas',
     'qtd parcelas',
     'parcelas',
+    'parcela',
   )
   const idxBandeira = encontrarIndiceCabecalho(header, 'bandeira')
-  const idxValorBruto = encontrarIndiceCabecalho(header, 'valor bruto')
+  const idxValorBruto = encontrarIndiceCabecalho(header, 'valor bruto', 'vr bruto', 'vlr bruto')
   const idxTaxa = encontrarIndiceCabecalho(
     header,
     'taxa/tarifa',
+    'total de taxas',
+    'valor da taxa administrativa (mdr)',
+    'taxa de administracao',
     'taxa',
     'tarifa',
-    'valor taxa de administracao',
   )
-  const idxValorLiquido = encontrarIndiceCabecalho(header, 'valor liquido')
+  const idxValorLiquido = encontrarIndiceCabecalho(
+    header,
+    'valor liquido',
+    'vr liquido',
+    'vlr liquido',
+  )
   const idxTerminal = encontrarIndiceCabecalho(
     header,
+    'numero da maquina',
     'numero do terminal/logico',
     'terminal',
     'logico',
   )
-  const idxCanal = encontrarIndiceCabecalho(header, 'canal de venda')
-  const idxEstab = encontrarIndiceCabecalho(header, 'estabelecimento')
-  const idxCnpj = encontrarIndiceCabecalho(header, 'cpf/cnpj do estabelecimento', 'cnpj')
+  const idxCanal = encontrarIndiceCabecalho(
+    header,
+    'canal da venda',
+    'canal de venda',
+    'tipo de captura',
+    'modalidade',
+  )
+  const idxStatus = encontrarIndiceCabecalho(header, 'status da venda', 'status')
+  const idxEstab = encontrarIndiceCabecalho(header, 'estabelecimento', 'codigo do estabelecimento')
+  const idxCnpj = encontrarIndiceCabecalho(
+    header,
+    'cpf/cnpj do estabelecimento',
+    'cpf/cnpj',
+    'cnpj',
+  )
   const idxNomeDestino = encontrarIndiceCabecalho(
     header,
-    'nome da instituicao de destino',
     'instituicao de destino',
+    'nome da instituicao de destino',
+    'razao social',
   )
 
   let cnpjDetectado = ''
@@ -224,19 +308,54 @@ export function parseCieloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
   let totalTransacoesGeral = 0
   const linhasComErro: string[] = []
 
+  let linhasLidas = 0
+  let linhasValidas = 0
+  let linhasDescartadas = 0
+  const motivosDescarte: Record<string, number> = {}
+
+  const registrarDescarte = (motivo: string) => {
+    linhasDescartadas++
+    motivosDescarte[motivo] = (motivosDescarte[motivo] || 0) + 1
+  }
+
   for (let r = idxHeader + 1; r < rows.length; r++) {
+    linhasLidas++
     const row = rows[r]
-    if (!row || row.length === 0) continue
+    if (!row || row.length === 0 || row.every((c) => String(c || '').trim() === '')) {
+      registrarDescarte('Linha vazia')
+      continue
+    }
 
     const dataRaw = idxData >= 0 ? row[idxData] : ''
     const dataIso = normalizarDataConciliacao(dataRaw)
-    if (!dataIso) continue // Linha de rodapé ou vazia
+    if (!dataIso) {
+      registrarDescarte('Data inválida ou ausente (rodapé/totalizador)')
+      continue
+    }
 
     if (!cnpjDetectado && idxCnpj >= 0 && row[idxCnpj]) cnpjDetectado = String(row[idxCnpj]).trim()
     if (!estabDetectado && idxEstab >= 0 && row[idxEstab])
       estabDetectado = String(row[idxEstab]).trim()
     if (!nomeDestinoDetectado && idxNomeDestino >= 0 && row[idxNomeDestino])
       nomeDestinoDetectado = String(row[idxNomeDestino]).trim()
+
+    // Status da venda: se explicitamente reprovada/cancelada/não autorizada, descarta
+    if (idxStatus >= 0) {
+      const statusVenda = String(row[idxStatus] || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+      if (
+        statusVenda.includes('nao aprovad') ||
+        statusVenda.includes('cancelad') ||
+        statusVenda.includes('rejeitad') ||
+        statusVenda.includes('negad') ||
+        statusVenda.includes('desfeit')
+      ) {
+        registrarDescarte(`Venda não aprovada/cancelada (${row[idxStatus]})`)
+        continue
+      }
+    }
 
     const formaPgto = (idxFormaPgto >= 0 ? String(row[idxFormaPgto] || '') : '').toLowerCase()
     const bandeira = (idxBandeira >= 0 ? String(row[idxBandeira] || '') : '').toLowerCase()
@@ -248,12 +367,17 @@ export function parseCieloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
     const taxa = idxTaxa >= 0 ? Math.abs(parseNumeroSeguro(row[idxTaxa])) : 0
     const liquido = idxValorLiquido >= 0 ? parseNumeroSeguro(row[idxValorLiquido]) : bruto - taxa
 
-    if (bruto === 0 && taxa === 0) continue
+    if (bruto === 0 && taxa === 0) {
+      registrarDescarte('Valor bruto zerado sem taxa')
+      continue
+    }
 
     // Identificação de POS vs TEF:
-    // Terminais POS comuns começam com 'pos' ou canal 'pos' ou maquininha sem fio
+    // Na Cielo real: canal da venda = "TEF" ou "Máquina" / "POS"
+    // Terminais POS comuns começam com 'pos' ou canal 'maquina' ou 'pos'
     const isPos =
       canal.includes('pos') ||
+      canal.includes('maquina') ||
       terminal.includes('pos') ||
       terminal.startsWith('9') ||
       terminal.startsWith('8')
@@ -309,6 +433,7 @@ export function parseCieloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
     totalTaxasGeral += taxa
     totalLiquidoGeral += liquido
     totalTransacoesGeral++
+    linhasValidas++
   }
 
   const diasOrdenados: ResumoConciliacaoDia[] = Array.from(diasMap.entries())
@@ -346,6 +471,14 @@ export function parseCieloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
       totalLiquido: Math.round(totalLiquidoGeral * 100) / 100,
       totalTransacoes: totalTransacoesGeral,
     },
+    estatisticas: {
+      totalLinhasArquivo: rows.length,
+      linhaCabecalhoIndex: idxHeader,
+      linhasLidas,
+      linhasValidas,
+      linhasDescartadas,
+      motivosDescarte,
+    },
     linhasComErro,
   }
 }
@@ -366,15 +499,30 @@ export function parseAleloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
   }
 
   let idxHeader = -1
-  for (let r = 0; r < Math.min(rows.length, 25); r++) {
-    const rowStr = rows[r].map((c) => String(c).toLowerCase()).join(' ')
-    if (
+  const limiteBusca = Math.min(rows.length, 50)
+  for (let r = 0; r < limiteBusca; r++) {
+    const rowStr = rows[r]
+      .map((c) =>
+        String(c)
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, ''),
+      )
+      .join(' ')
+    // Exclui filtros ou totalizadores
+    if (rowStr.includes('filtros:') || rowStr.includes('totalizador')) {
+      continue
+    }
+    const temData =
       rowStr.includes('data da venda') ||
-      rowStr.includes('data venda') ||
-      (rowStr.includes('bandeira') &&
-        (rowStr.includes('valor bruto') || rowStr.includes('bruto') || rowStr.includes('valor'))) ||
-      (rowStr.includes('parceiro') && rowStr.includes('valor'))
-    ) {
+      rowStr.includes('data de venda') ||
+      rowStr.includes('data venda')
+    const temParceiroOuValor =
+      rowStr.includes('valor bruto') ||
+      rowStr.includes('parceiro') ||
+      rowStr.includes('bandeira') ||
+      rowStr.includes('forma de pagamento')
+    if (temData && temParceiroOuValor) {
       idxHeader = r
       break
     }
@@ -387,12 +535,31 @@ export function parseAleloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
   }
 
   const header = rows[idxHeader].map((c) => String(c).trim())
-  const idxData = encontrarIndiceCabecalho(header, 'data da venda', 'data venda')
-  const idxValorBruto = encontrarIndiceCabecalho(header, 'valor bruto')
-  const idxTaxa = encontrarIndiceCabecalho(header, 'taxa/tarifa', 'taxa', 'tarifa')
-  const idxValorLiquido = encontrarIndiceCabecalho(header, 'valor liquido')
-  const idxCnpj = encontrarIndiceCabecalho(header, 'cpf/cnpj do estabelecimento', 'cnpj')
-  const idxEstab = encontrarIndiceCabecalho(header, 'estabelecimento')
+  const idxData = encontrarIndiceCabecalho(header, 'data da venda', 'data de venda', 'data venda')
+  const idxValorBruto = encontrarIndiceCabecalho(header, 'valor bruto', 'vr bruto', 'vlr bruto')
+  const idxTaxa = encontrarIndiceCabecalho(
+    header,
+    'taxa/tarifa',
+    'total de taxas',
+    'valor da taxa administrativa (mdr)',
+    'taxa de administracao',
+    'taxa',
+    'tarifa',
+  )
+  const idxValorLiquido = encontrarIndiceCabecalho(
+    header,
+    'valor liquido',
+    'vr liquido',
+    'vlr liquido',
+  )
+  const idxStatus = encontrarIndiceCabecalho(header, 'status da venda', 'status')
+  const idxCnpj = encontrarIndiceCabecalho(
+    header,
+    'cpf/cnpj do estabelecimento',
+    'cpf/cnpj',
+    'cnpj',
+  )
+  const idxEstab = encontrarIndiceCabecalho(header, 'estabelecimento', 'codigo do estabelecimento')
 
   let cnpjDetectado = ''
   let estabDetectado = ''
@@ -412,23 +579,61 @@ export function parseAleloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
   let totalLiquidoGeral = 0
   let totalTransacoesGeral = 0
 
+  let linhasLidas = 0
+  let linhasValidas = 0
+  let linhasDescartadas = 0
+  const motivosDescarte: Record<string, number> = {}
+
+  const registrarDescarte = (motivo: string) => {
+    linhasDescartadas++
+    motivosDescarte[motivo] = (motivosDescarte[motivo] || 0) + 1
+  }
+
   for (let r = idxHeader + 1; r < rows.length; r++) {
+    linhasLidas++
     const row = rows[r]
-    if (!row || row.length === 0) continue
+    if (!row || row.length === 0 || row.every((c) => String(c || '').trim() === '')) {
+      registrarDescarte('Linha vazia')
+      continue
+    }
 
     const dataRaw = idxData >= 0 ? row[idxData] : ''
     const dataIso = normalizarDataConciliacao(dataRaw)
-    if (!dataIso) continue
+    if (!dataIso) {
+      registrarDescarte('Data inválida ou ausente (rodapé/totalizador)')
+      continue
+    }
 
     if (!cnpjDetectado && idxCnpj >= 0 && row[idxCnpj]) cnpjDetectado = String(row[idxCnpj]).trim()
     if (!estabDetectado && idxEstab >= 0 && row[idxEstab])
       estabDetectado = String(row[idxEstab]).trim()
 
+    // Status da venda no relatório Alelo: "Aprovada" vs "Não aprovada"
+    if (idxStatus >= 0) {
+      const statusVenda = String(row[idxStatus] || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+      if (
+        statusVenda.includes('nao aprovad') ||
+        statusVenda.includes('cancelad') ||
+        statusVenda.includes('rejeitad') ||
+        statusVenda.includes('negad') ||
+        statusVenda.includes('desfeit')
+      ) {
+        registrarDescarte(`Venda não aprovada/cancelada (${row[idxStatus]})`)
+        continue
+      }
+    }
+
     const bruto = idxValorBruto >= 0 ? parseNumeroSeguro(row[idxValorBruto]) : 0
     const taxa = idxTaxa >= 0 ? Math.abs(parseNumeroSeguro(row[idxTaxa])) : 0
     const liquido = idxValorLiquido >= 0 ? parseNumeroSeguro(row[idxValorLiquido]) : bruto - taxa
 
-    if (bruto === 0 && taxa === 0) continue
+    if (bruto === 0 && taxa === 0) {
+      registrarDescarte('Valor bruto zerado sem taxa')
+      continue
+    }
 
     if (!diasMap.has(dataIso)) {
       diasMap.set(dataIso, { bruto: 0, taxas: 0, liquido: 0, transacoes: 0 })
@@ -444,6 +649,7 @@ export function parseAleloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
     totalTaxasGeral += taxa
     totalLiquidoGeral += liquido
     totalTransacoesGeral++
+    linhasValidas++
   }
 
   const diasOrdenados: ResumoConciliacaoDia[] = Array.from(diasMap.entries())
@@ -483,6 +689,14 @@ export function parseAleloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
       totalTaxas: Math.round(totalTaxasGeral * 100) / 100,
       totalLiquido: Math.round(totalLiquidoGeral * 100) / 100,
       totalTransacoes: totalTransacoesGeral,
+    },
+    estatisticas: {
+      totalLinhasArquivo: rows.length,
+      linhaCabecalhoIndex: idxHeader,
+      linhasLidas,
+      linhasValidas,
+      linhasDescartadas,
+      motivosDescarte,
     },
   }
 }
@@ -580,13 +794,30 @@ export function parseIfoodConciliacaoWorkbook(
   let totalLiquidoGeral = 0
   let totalTransacoesGeral = 0
 
+  let linhasLidas = 0
+  let linhasValidas = 0
+  let linhasDescartadas = 0
+  const motivosDescarte: Record<string, number> = {}
+
+  const registrarDescarte = (motivo: string) => {
+    linhasDescartadas++
+    motivosDescarte[motivo] = (motivosDescarte[motivo] || 0) + 1
+  }
+
   for (let r = idxHeader + 1; r < rows.length; r++) {
+    linhasLidas++
     const row = rows[r]
-    if (!row || row.length === 0) continue
+    if (!row || row.length === 0 || row.every((c) => String(c || '').trim() === '')) {
+      registrarDescarte('Linha vazia')
+      continue
+    }
 
     const dataRaw = idxData >= 0 ? row[idxData] : ''
     const dataIso = normalizarDataConciliacao(dataRaw)
-    if (!dataIso) continue
+    if (!dataIso) {
+      registrarDescarte('Data inválida ou ausente')
+      continue
+    }
 
     if (!nomeLojaDetectada && idxNomeLoja >= 0 && row[idxNomeLoja])
       nomeLojaDetectada = String(row[idxNomeLoja]).trim()
@@ -596,7 +827,7 @@ export function parseIfoodConciliacaoWorkbook(
     const status = (idxStatus >= 0 ? String(row[idxStatus] || '') : '').toLowerCase()
     // Se cancelado explicitamente sem valor, pode ser ignorado
     if (status.includes('cancelad') && !status.includes('concl')) {
-      // Pedidos cancelados no iFood
+      registrarDescarte(`Pedido cancelado (${row[idxStatus]})`)
       continue
     }
 
@@ -604,7 +835,10 @@ export function parseIfoodConciliacaoWorkbook(
     const taxas = idxTaxasIfood >= 0 ? Math.abs(parseNumeroSeguro(row[idxTaxasIfood])) : 0
     const liquido = idxLiquido >= 0 ? parseNumeroSeguro(row[idxLiquido]) : valorItens - taxas
 
-    if (valorItens === 0 && taxas === 0) continue
+    if (valorItens === 0 && taxas === 0) {
+      registrarDescarte('Valor dos itens zerado')
+      continue
+    }
 
     if (!diasMap.has(dataIso)) {
       diasMap.set(dataIso, { bruto: 0, taxas: 0, liquido: 0, transacoes: 0 })
@@ -620,6 +854,7 @@ export function parseIfoodConciliacaoWorkbook(
     totalTaxasGeral += taxas
     totalLiquidoGeral += liquido
     totalTransacoesGeral++
+    linhasValidas++
   }
 
   const diasOrdenados: ResumoConciliacaoDia[] = Array.from(diasMap.entries())
@@ -659,6 +894,14 @@ export function parseIfoodConciliacaoWorkbook(
       totalTaxas: Math.round(totalTaxasGeral * 100) / 100,
       totalLiquido: Math.round(totalLiquidoGeral * 100) / 100,
       totalTransacoes: totalTransacoesGeral,
+    },
+    estatisticas: {
+      totalLinhasArquivo: rows.length,
+      linhaCabecalhoIndex: idxHeader,
+      linhasLidas,
+      linhasValidas,
+      linhasDescartadas,
+      motivosDescarte,
     },
   }
 }

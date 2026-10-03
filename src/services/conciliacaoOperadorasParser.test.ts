@@ -146,6 +146,267 @@ describe('conciliacaoOperadorasParser - Parser Cielo / Master', () => {
     expect(dia2).toBeDefined()
     expect(dia2?.valores.cartaoCred1x).toBe(150)
     expect(dia2?.totalBrutoDia).toBe(150)
+
+    expect(res.estatisticas).toBeDefined()
+    expect(res.estatisticas?.linhasValidas).toBe(5)
+  })
+
+  it('processa relatório Cielo no formato REAL com metadados no topo (linha 11)', () => {
+    // Simula a estrutura exata do relatório real da Cielo (vendascielohistoricodetalhe)
+    const data: any[][] = [
+      [''],
+      [
+        '',
+        'Ouvidoria: 0800 570 2288',
+        'Central 4002 5472',
+        'Informações de acesso: Estabelecimento: 1034691225 CPF/CNPJ: 14.497.797/0001-99',
+      ],
+      ['Detalhado de vendas Cielo'],
+      [''],
+      [
+        'Filtros: Data da venda: 01/09/2026 à 30/09/2026 Estabelecimento: Todos Forma de pagamento: Todas',
+      ],
+      [''],
+      ['Totalizador'],
+      ['Quantidade de vendas', 'Valor bruto', 'Taxa/tarifa', 'Valor líquido'],
+      ['4', 'R$ 500,00', '-10.00', 'R$ 490,00'],
+      [''],
+      [
+        'Data da venda',
+        'Hora da venda',
+        'Estabelecimento',
+        'CPF/CNPJ do estabelecimento',
+        'Forma de pagamento',
+        'Quantidade total de parcelas',
+        'Bandeira',
+        'Valor bruto',
+        'Taxa/tarifa',
+        'Valor líquido',
+        'Status da venda',
+        'Tipo de lançamento',
+        'Motivo',
+        'Data do lançamento',
+        'Data prevista do pagamento',
+        'Código de autorização',
+        'NSU/DOC',
+        'Código da venda',
+        'TID',
+        'Origem do cartão',
+        'ID Pix',
+        'TxID',
+        'ID de pagamento Pix',
+        'Número do cartão',
+        'Número do pedido',
+        'Nota fiscal',
+        'Número do lote',
+        'Canal da venda',
+        'Modalidade',
+        'Tipo de captura',
+        'Número da máquina',
+        'Total de taxas',
+      ],
+      // 1. Débito TEF
+      [
+        '01/09/2026',
+        '10:48',
+        '1034691225',
+        '14.497.797/0001-99',
+        'Débito à vista',
+        '',
+        'Visa',
+        '32.98',
+        '-0.23',
+        '32.75',
+        'Aprovada',
+        'Venda débito',
+        '',
+        '01/09/2026',
+        '02/09/2026',
+        '480461',
+        '10005',
+        '26090101',
+        '',
+        'Emitido no Brasil',
+        '',
+        '',
+        '',
+        '425850****3184',
+        '',
+        '',
+        '5260901',
+        'TEF',
+        'Dedicado',
+        'Contactless',
+        '41181832',
+        '0.69%',
+      ],
+      // 2. Crédito 1x TEF
+      [
+        '01/09/2026',
+        '11:20',
+        '1034691225',
+        '14.497.797/0001-99',
+        'Crédito à vista',
+        '1',
+        'Mastercard',
+        '100.00',
+        '-2.50',
+        '97.50',
+        'Aprovada',
+        'Venda crédito',
+        '',
+        '01/09/2026',
+        '01/10/2026',
+        '123456',
+        '10006',
+        '26090102',
+        '',
+        'Emitido no Brasil',
+        '',
+        '',
+        '',
+        '512345****1234',
+        '',
+        '',
+        '5260901',
+        'TEF',
+        'Dedicado',
+        'Contactless',
+        '41181832',
+        '2.50%',
+      ],
+      // 3. Crédito Parcelado TEF
+      [
+        '01/09/2026',
+        '14:00',
+        '1034691225',
+        '14.497.797/0001-99',
+        'Crédito parcelado',
+        '3',
+        'Visa',
+        '250.00',
+        '-7.50',
+        '242.50',
+        'Aprovada',
+        'Venda crédito',
+        '',
+        '01/09/2026',
+        '01/10/2026',
+        '654321',
+        '10007',
+        '26090103',
+        '',
+        'Emitido no Brasil',
+        '',
+        '',
+        '',
+        '456789****5678',
+        '',
+        '',
+        '5260901',
+        'TEF',
+        'Dedicado',
+        'Contactless',
+        '41181832',
+        '3.00%',
+      ],
+      // 4. POS Débito (Máquina)
+      [
+        '02/09/2026',
+        '15:30',
+        '1034691225',
+        '14.497.797/0001-99',
+        'Débito à vista',
+        '',
+        'Elo',
+        '50.00',
+        '-1.00',
+        '49.00',
+        'Aprovada',
+        'Venda débito',
+        '',
+        '02/09/2026',
+        '03/09/2026',
+        '789012',
+        '10008',
+        '26090201',
+        '',
+        'Emitido no Brasil',
+        '',
+        '',
+        '',
+        '650042****9104',
+        '',
+        '',
+        '5260902',
+        'Máquina',
+        'Móvel',
+        'Leitura de chip',
+        '02503457',
+        '2.00%',
+      ],
+      // 5. Linha reprovada (deve ser descartada)
+      [
+        '02/09/2026',
+        '16:00',
+        '1034691225',
+        '14.497.797/0001-99',
+        'Débito à vista',
+        '',
+        'Visa',
+        '70.00',
+        '0.00',
+        '70.00',
+        'Não aprovada',
+        'Venda débito',
+        'Saldo insuficiente',
+        '02/09/2026',
+        '03/09/2026',
+        '000000',
+        '10009',
+        '26090202',
+        '',
+        'Emitido no Brasil',
+        '',
+        '',
+        '',
+        '412345****9999',
+        '',
+        '',
+        '5260902',
+        'TEF',
+        'Dedicado',
+        'Contactless',
+        '41181832',
+        '0.00%',
+      ],
+    ]
+
+    const ws = XLSX.utils.aoa_to_sheet(data)
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Sheet 1')
+    const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+
+    const res = parseCieloWorkbook(buffer)
+
+    expect(res.fonte).toBe('cielo')
+    expect(res.lojaIdentificada?.cnpj).toBe('14.497.797/0001-99')
+    expect(res.lojaIdentificada?.estabelecimento).toBe('1034691225')
+    expect(res.dias.length).toBe(2)
+    // 32.98 + 100.00 + 250.00 + 50.00 = 432.98 (ignora os 70 reprovados)
+    expect(res.totais.totalBruto).toBe(432.98)
+    expect(res.totais.totalTransacoes).toBe(4)
+
+    const dia1 = res.dias.find((d) => d.dataIso === '2026-09-01')
+    expect(dia1?.valores.cartaoDebTef).toBe(32.98)
+    expect(dia1?.valores.cartaoCred1x).toBe(100)
+    expect(dia1?.valores.cartaoCredParc).toBe(250)
+
+    const dia2 = res.dias.find((d) => d.dataIso === '2026-09-02')
+    expect(dia2?.valores.posDeb).toBe(50)
+
+    expect(res.estatisticas?.linhasValidas).toBe(4)
+    expect(res.estatisticas?.linhasDescartadas).toBeGreaterThan(0)
   })
 })
 
@@ -187,6 +448,169 @@ describe('conciliacaoOperadorasParser - Parser Alelo (Vouchers)', () => {
     const dia2 = res.dias.find((d) => d.dataIso === '2026-09-02')
     expect(dia2?.valores.alimentacaoTef).toBe(120)
     expect(dia2?.taxas.totalTaxas).toBe(6)
+
+    expect(res.estatisticas?.linhasValidas).toBe(3)
+  })
+
+  it('processa relatório Alelo no formato REAL com metadados no topo (linha 11) e descartes', () => {
+    // Simula a estrutura exata do relatório real da Alelo (vendasparceiroshistoricodetalhe)
+    const data: any[][] = [
+      [''],
+      [
+        '',
+        'Ouvidoria: 0800 570 2288',
+        'Central 4002 5472',
+        'Informações de acesso: Estabelecimento: 1034691225 CPF/CNPJ: 14.497.797/0001-99',
+      ],
+      ['Detalhado de vendas Parceiros'],
+      [''],
+      [
+        'Filtros: Data da venda: 01/09/2026 à 30/09/2026 Estabelecimento: Todos Forma de pagamento: Todas',
+      ],
+      [''],
+      ['Totalizador'],
+      ['Quantidade de vendas', 'Valor bruto'],
+      ['3', '100.00'],
+      [''],
+      [
+        'Data da venda',
+        'Hora da venda',
+        'Estabelecimento',
+        'CPF/CNPJ do estabelecimento',
+        'Forma de pagamento',
+        'Bandeira',
+        'Parceiro',
+        'Valor bruto',
+        'Status da venda',
+        'Motivo',
+        'Código de autorização',
+        'NSU/DOC',
+        'TID',
+        'ID Pix',
+        'Número do cartão',
+        'Número do pedido',
+        'Canal da venda',
+        'Tipo de captura',
+        'Número da máquina',
+        'Nota fiscal',
+      ],
+      // 1. Alelo Aprovada dia 01
+      [
+        '01/09/2026',
+        '11:49',
+        '1034691225',
+        '14.497.797/0001-99',
+        'Débito à vista',
+        'Alelo',
+        'Alelo',
+        '24.21',
+        'Aprovada',
+        '',
+        '560518',
+        '010011',
+        '',
+        '',
+        '506755****5011',
+        '',
+        'TEF',
+        'Leitura de chip',
+        '41181832',
+        '',
+      ],
+      // 2. Alelo Aprovada dia 01
+      [
+        '01/09/2026',
+        '13:25',
+        '1034691225',
+        '14.497.797/0001-99',
+        'Débito à vista',
+        'Alelo',
+        'Alelo',
+        '11.98',
+        'Aprovada',
+        '',
+        '972756',
+        '010031',
+        '',
+        '',
+        '506755****2024',
+        '',
+        'TEF',
+        'Leitura de chip',
+        '41181832',
+        '',
+      ],
+      // 3. Alelo Não Aprovada dia 02 (descarte)
+      [
+        '02/09/2026',
+        '11:50',
+        '1034691225',
+        '14.497.797/0001-99',
+        'Débito à vista',
+        'Alelo',
+        'Alelo',
+        '24.21',
+        'Não aprovada',
+        'Senha inválida',
+        '',
+        '020014',
+        '',
+        '',
+        '506755****5011',
+        '',
+        'TEF',
+        'Leitura de chip',
+        '41181832',
+        '',
+      ],
+      // 4. Alelo Aprovada dia 02
+      [
+        '02/09/2026',
+        '11:51',
+        '1034691225',
+        '14.497.797/0001-99',
+        'Débito à vista',
+        'Alelo',
+        'Alelo',
+        '15.99',
+        'Aprovada',
+        '',
+        '281351',
+        '020016',
+        '',
+        '',
+        '506755****5011',
+        '',
+        'TEF',
+        'Leitura de chip',
+        '41181832',
+        '',
+      ],
+    ]
+
+    const ws = XLSX.utils.aoa_to_sheet(data)
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Sheet 1')
+    const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+
+    const res = parseAleloWorkbook(buffer)
+
+    expect(res.fonte).toBe('alelo')
+    expect(res.lojaIdentificada?.cnpj).toBe('14.497.797/0001-99')
+    expect(res.lojaIdentificada?.estabelecimento).toBe('1034691225')
+    expect(res.dias.length).toBe(2)
+    // 24.21 + 11.98 + 15.99 = 52.18
+    expect(res.totais.totalBruto).toBe(52.18)
+    expect(res.totais.totalTransacoes).toBe(3)
+
+    const dia1 = res.dias.find((d) => d.dataIso === '2026-09-01')
+    expect(dia1?.valores.alimentacaoTef).toBe(36.19) // 24.21 + 11.98
+
+    const dia2 = res.dias.find((d) => d.dataIso === '2026-09-02')
+    expect(dia2?.valores.alimentacaoTef).toBe(15.99)
+
+    expect(res.estatisticas?.linhasValidas).toBe(3)
+    expect(res.estatisticas?.linhasDescartadas).toBeGreaterThan(0)
   })
 })
 
