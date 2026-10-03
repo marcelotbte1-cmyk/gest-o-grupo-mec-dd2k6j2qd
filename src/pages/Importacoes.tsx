@@ -60,6 +60,11 @@ import {
   salvarFechamentoMazzaDetalhadoLote,
   type ResultadoParseMazzaDetalhado,
 } from '@/services/mazzaImportParser'
+import {
+  parseFinancas360Workbook,
+  salvarFechamentosFinancas360Lote,
+  type ResultadoParseFinancas360,
+} from '@/services/financas360ImportParser'
 import { formatarDataBR } from '@/lib/formatters'
 
 export const Importacoes: React.FC = () => {
@@ -107,6 +112,13 @@ export const Importacoes: React.FC = () => {
   // Estados para Fechamento de Caixa por Operação (Master Retail, Mazza e iFood)
   const [lojasDisponiveis, setLojasDisponiveis] = useState<any[]>([])
   const [lojaFechamentoId, setLojaFechamentoId] = useState<string>('')
+
+  // 0. Finanças 360 (Transacional Cacau Show com múltiplos dias em 1 arquivo)
+  const [resultadoFinancas360, setResultadoFinancas360] =
+    useState<ResultadoParseFinancas360 | null>(null)
+  const [arquivoFinancas360Nome, setArquivoFinancas360Nome] = useState('')
+  const [importandoFinancas360, setImportandoFinancas360] = useState(false)
+  const [progressoFinancas360, setProgressoFinancas360] = useState('')
 
   // 1. Master Retail
   const [resultadoMR, setResultadoMR] = useState<ResultadoParseMasterRetail | null>(null)
@@ -643,6 +655,98 @@ export const Importacoes: React.FC = () => {
     }
   }
 
+  // Handlers para Finanças 360
+  const handleUploadFinancas360 = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    setImportandoFinancas360(true)
+    setProgressoFinancas360('Lendo arquivo Finanças 360 e analisando transações...')
+    setArquivoFinancas360Nome(file.name)
+    try {
+      const arrayBuffer = await file.arrayBuffer()
+      const parsed = parseFinancas360Workbook(arrayBuffer, file.name)
+
+      if (!parsed.sucesso || parsed.dias.length === 0) {
+        toast({
+          title: 'Aviso na leitura',
+          description:
+            parsed.erros?.[0] || 'Nenhuma transação identificada no relatório Finanças 360.',
+          variant: 'destructive',
+        })
+        setResultadoFinancas360(null)
+      } else {
+        setResultadoFinancas360(parsed)
+
+        // Se identificou código de loja correspondente a uma das lojas cadastradas, já pré-seleciona
+        if (parsed.lojaSugeridaCodigo && lojasDisponiveis.length > 0) {
+          const ljEncontrada = lojasDisponiveis.find(
+            (l) =>
+              l.codigo?.trim().toLowerCase() === parsed.lojaSugeridaCodigo?.trim().toLowerCase() ||
+              l.nome?.toLowerCase().includes(parsed.nomeLojaIdentificado.toLowerCase()),
+          )
+          if (ljEncontrada) {
+            setLojaFechamentoId(ljEncontrada.id)
+          }
+        }
+
+        toast({
+          title: 'Relatório Finanças 360 processado!',
+          description: `${parsed.dias.length} dias identificados (${parsed.totalTransacoes} vendas). Total: R$ ${parsed.totalConsolidado.toFixed(2)}.`,
+        })
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao ler arquivo Finanças 360',
+        description: err.message || 'Falha ao processar planilha.',
+        variant: 'destructive',
+      })
+      setResultadoFinancas360(null)
+    } finally {
+      setImportandoFinancas360(false)
+      setProgressoFinancas360('')
+    }
+  }
+
+  const handleConfirmarImportacaoFinancas360 = async () => {
+    if (!resultadoFinancas360 || !lojaFechamentoId) {
+      toast({
+        title: 'Selecione a loja de destino',
+        description:
+          'É necessário indicar qual loja corresponde ao relatório Finanças 360 antes de gravar.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    setImportandoFinancas360(true)
+    setProgressoFinancas360('Gravando fechamentos dia a dia no banco de dados...')
+    try {
+      const res = await salvarFechamentosFinancas360Lote(
+        lojaFechamentoId,
+        resultadoFinancas360.dias,
+        arquivoFinancas360Nome || 'financas_360.xlsx',
+        pb.authStore.model?.id || '',
+      )
+
+      toast({
+        title: 'Fechamentos gravados com sucesso!',
+        description: `${res.gravados} novos dias gravados e ${res.atualizados} dias atualizados com deduplicação. Matriz de conciliação alimentada.`,
+      })
+      setResultadoFinancas360(null)
+      setArquivoFinancas360Nome('')
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao gravar fechamentos',
+        description: err.message || 'Erro inesperado na gravação.',
+        variant: 'destructive',
+      })
+    } finally {
+      setImportandoFinancas360(false)
+      setProgressoFinancas360('')
+    }
+  }
+
   // Handlers para Master Retail
   const handleUploadMasterRetail = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -963,6 +1067,215 @@ export const Importacoes: React.FC = () => {
               </Select>
             </div>
           </div>
+
+          {/* 0. FECHAMENTO FINANÇAS 360 (RETARGUARDA CACAU SHOW - 30 DIAS EM ARQUIVO ÚNICO) */}
+          <Card className="border-amber-400 bg-amber-50/30 shadow-sm">
+            <CardHeader className="pb-3 border-b border-amber-200">
+              <CardTitle className="text-xs font-bold uppercase tracking-wider text-amber-950 flex items-center justify-between">
+                <span className="flex items-center gap-2">
+                  <FileSpreadsheet className="w-4 h-4 text-amber-700" />
+                  Importar Finanças 360 (.xlsx)
+                </span>
+                <span className="text-[10px] text-amber-900 font-normal">
+                  Transacional Mês Inteiro (1 arquivo ~30 dias)
+                </span>
+              </CardTitle>
+              <CardDescription className="text-xs text-amber-900/80">
+                Relatório analítico de vendas e recebimentos (Cód Loja, Data Venda, Valor,
+                Tipo/Subtipo, NSU). Agrupa automaticamente dia a dia e mapeia para a matriz de
+                conciliação.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-4 space-y-3 text-xs">
+              <div className="border-2 border-dashed border-amber-400 rounded-lg p-5 text-center bg-white hover:bg-amber-50/50 transition-colors">
+                <FileSpreadsheet className="w-8 h-8 text-amber-600 mx-auto mb-2 opacity-90" />
+                <p className="font-semibold text-slate-800">
+                  Selecione o arquivo exportado do Finanças 360 (.xlsx)
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Lê transações individuais, detecta a loja pelo Cód Loja, agrupa dia a dia e
+                  alimenta a conciliação
+                </p>
+                <input
+                  type="file"
+                  accept=".xlsx,.xls"
+                  onChange={handleUploadFinancas360}
+                  className="mt-3 text-xs block mx-auto text-slate-500 file:mr-2 file:py-1 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-amber-100 file:text-amber-800 hover:file:bg-amber-200 cursor-pointer"
+                />
+              </div>
+
+              {importandoFinancas360 && progressoFinancas360 && (
+                <div className="p-2.5 bg-amber-50 border border-amber-300 rounded text-amber-950 text-xs flex items-center gap-2">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-700 shrink-0" />
+                  <span>{progressoFinancas360}</span>
+                </div>
+              )}
+
+              {resultadoFinancas360 && (
+                <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs">
+                    <span className="font-semibold text-emerald-950 flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                      Finanças 360 Lido: {resultadoFinancas360.dias.length} dias (
+                      {resultadoFinancas360.totalTransacoes} vendas)
+                    </span>
+                    <span className="font-bold text-emerald-900 font-mono">
+                      Total Consolidado: R$ {resultadoFinancas360.totalConsolidado.toFixed(2)}
+                    </span>
+                  </div>
+
+                  {/* Detecção da Loja */}
+                  <div className="p-2.5 bg-white border border-emerald-200 rounded text-slate-700 text-[11px] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <span className="font-semibold text-slate-900">
+                        Loja detectada no arquivo:{' '}
+                      </span>
+                      <span className="font-mono text-amber-800">
+                        Cód {resultadoFinancas360.codLojaIdentificado || '—'}
+                      </span>
+                      {resultadoFinancas360.nomeLojaIdentificado && (
+                        <span> — {resultadoFinancas360.nomeLojaIdentificado}</span>
+                      )}
+                      {resultadoFinancas360.lojaSugeridaCodigo ? (
+                        <span className="ml-1 text-emerald-700 font-medium">
+                          (associada a {resultadoFinancas360.lojaSugeridaCodigo})
+                        </span>
+                      ) : (
+                        <span className="ml-1 text-amber-700 font-medium">
+                          (código não associado previamente — confirme ou selecione a loja acima)
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      PDVs no arquivo: {resultadoFinancas360.pdvsEncontrados.join(', ') || '01'}
+                    </div>
+                  </div>
+
+                  {/* Resumo consolidado das modalidades */}
+                  <div className="p-2.5 bg-white border border-emerald-200 rounded text-slate-700 text-[11px] space-y-1.5">
+                    <div className="font-semibold text-slate-900">
+                      Totais por Modalidade Mapeada:
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {resultadoFinancas360.modalidadesPresentes.map((m) => (
+                        <div
+                          key={m.chave}
+                          className="p-1.5 bg-slate-50 border border-slate-200 rounded"
+                        >
+                          <span className="text-[10px] text-slate-500 block truncate">
+                            {m.label}
+                          </span>
+                          <span className="font-mono font-bold text-slate-900 block text-xs">
+                            R$ {m.valorTotal.toFixed(2)}
+                          </span>
+                          <span className="text-[10px] text-slate-500 block">
+                            {m.transacoesQtd} tx
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Alerta de modalidades não mapeadas */}
+                  {resultadoFinancas360.modalidadesNaoMapeadasUnicas.length > 0 && (
+                    <div className="p-2.5 bg-amber-50 border border-amber-300 rounded text-amber-950 text-xs space-y-1">
+                      <div className="font-semibold flex items-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                        Modalidades não mapeadas encontradas no arquivo (sinalizadas):
+                      </div>
+                      <div className="text-[11px] text-amber-900 space-y-0.5 font-mono">
+                        {resultadoFinancas360.modalidadesNaoMapeadasUnicas.map((m, mIdx) => (
+                          <div key={mIdx}>• {m}</div>
+                        ))}
+                      </div>
+                      <div className="text-[10px] text-amber-800">
+                        Os valores destas modalidades foram preservados na coluna de outros/não
+                        mapeados.
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Tabela de Preview Dia a Dia */}
+                  <div className="max-h-64 overflow-y-auto border border-emerald-200 rounded bg-white text-[11px]">
+                    <table className="w-full text-left border-collapse">
+                      <thead className="bg-emerald-100/60 text-emerald-950 border-b border-emerald-200 sticky top-0">
+                        <tr>
+                          <th className="p-1.5">Data</th>
+                          <th className="p-1.5 text-right font-bold">Total Venda (R$)</th>
+                          <th className="p-1.5 text-right">Débito TEF</th>
+                          <th className="p-1.5 text-right">Créd TEF 1x</th>
+                          <th className="p-1.5 text-right">Créd TEF Parc</th>
+                          <th className="p-1.5 text-right">Dinheiro</th>
+                          <th className="p-1.5 text-right">PIX TEF</th>
+                          <th className="p-1.5 text-right">PIX POS</th>
+                          <th className="p-1.5 text-right">Alimentação</th>
+                          <th className="p-1.5 text-right">POS Déb/Créd</th>
+                          <th className="p-1.5 text-right">iFood</th>
+                          <th className="p-1.5 text-center">Transações</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-emerald-100">
+                        {resultadoFinancas360.dias.map((d, idx) => {
+                          const v = d.valoresPorChave
+                          const posTotal = v.posDeb + v.posCred
+                          return (
+                            <tr key={idx} className="hover:bg-emerald-50/50">
+                              <td className="p-1.5 font-mono font-medium">
+                                {formatarDataBR(d.dataIso)}
+                              </td>
+                              <td className="p-1.5 text-right font-mono font-bold text-slate-900">
+                                {d.totalDia.toFixed(2)}
+                              </td>
+                              <td className="p-1.5 text-right font-mono text-slate-700">
+                                {v.cartaoDebTef.toFixed(2)}
+                              </td>
+                              <td className="p-1.5 text-right font-mono text-slate-700">
+                                {v.cartaoCred1x.toFixed(2)}
+                              </td>
+                              <td className="p-1.5 text-right font-mono text-slate-700">
+                                {v.cartaoCredParc.toFixed(2)}
+                              </td>
+                              <td className="p-1.5 text-right font-mono text-slate-700">
+                                {v.dinheiro.toFixed(2)}
+                              </td>
+                              <td className="p-1.5 text-right font-mono text-slate-700">
+                                {v.pixTef.toFixed(2)}
+                              </td>
+                              <td className="p-1.5 text-right font-mono text-slate-700">
+                                {v.pixPos.toFixed(2)}
+                              </td>
+                              <td className="p-1.5 text-right font-mono text-slate-700">
+                                {v.alimentacaoTef.toFixed(2)}
+                              </td>
+                              <td className="p-1.5 text-right font-mono text-slate-700">
+                                {posTotal.toFixed(2)}
+                              </td>
+                              <td className="p-1.5 text-right font-mono text-slate-700">
+                                {v.ifood.toFixed(2)}
+                              </td>
+                              <td className="p-1.5 text-center font-mono text-slate-600">
+                                {d.quantidadeTransacoes}
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <Button
+                    onClick={handleConfirmarImportacaoFinancas360}
+                    disabled={importandoFinancas360}
+                    className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8 font-semibold"
+                  >
+                    {importandoFinancas360
+                      ? 'Gravando Fechamentos Finanças 360...'
+                      : `Confirmar e Gravar ${resultadoFinancas360.dias.length} Dias na Matriz de Conciliação`}
+                  </Button>
+                </div>
+              )}
+            </CardContent>
+          </Card>
 
           {/* 1. FECHAMENTO MASTER RETAIL */}
           <Card className="border-amber-300 bg-amber-50/20 shadow-sm">
