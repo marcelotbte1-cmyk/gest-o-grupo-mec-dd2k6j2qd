@@ -166,6 +166,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       visible: can('fechamentos', 'visualizar'),
     },
     {
+      label: 'Auditoria Cacau Show',
+      path: '/fechamento-auditoria',
+      icon: CheckCircle2,
+      visible: can('fechamentos', 'visualizar') || isAdmin,
+    },
+    {
       label: 'Caixinha',
       path: '/caixinha',
       icon: Wallet,

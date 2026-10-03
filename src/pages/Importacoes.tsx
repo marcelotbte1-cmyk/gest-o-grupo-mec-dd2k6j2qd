@@ -43,6 +43,17 @@ import {
   type TransacaoExtratoBancario,
   type TransacaoOperadoraCartao,
 } from '@/services/extratosImportParser'
+import {
+  parseMasterRetailWorkbook,
+  salvarFechamentosMasterRetailLote,
+  parseMazzaWorkbook,
+  salvarFechamentoMazzaLote,
+  parseIfoodWorkbook,
+  salvarIfoodVendasLote,
+  type ResultadoParseMasterRetail,
+  type ItemMazzaImportado,
+  type ItemIfoodImportado,
+} from '@/services/masterRetailImportParser'
 import { formatarDataBR } from '@/lib/formatters'
 
 export const Importacoes: React.FC = () => {
@@ -87,6 +98,27 @@ export const Importacoes: React.FC = () => {
   const [arquivoCartaoNome, setArquivoCartaoNome] = useState('')
   const [importandoCartoes, setImportandoCartoes] = useState(false)
 
+  // Estados para Fechamento de Caixa por Operação (Master Retail, Mazza e iFood)
+  const [lojasDisponiveis, setLojasDisponiveis] = useState<any[]>([])
+  const [lojaFechamentoId, setLojaFechamentoId] = useState<string>('')
+
+  // 1. Master Retail
+  const [resultadoMR, setResultadoMR] = useState<ResultadoParseMasterRetail | null>(null)
+  const [arquivoMRNome, setArquivoMRNome] = useState('')
+  const [importandoMR, setImportandoMR] = useState(false)
+
+  // 2. Mazza (Revenda direta DANFE)
+  const [itensMazza, setItensMazza] = useState<ItemMazzaImportado[]>([])
+  const [totalMazza, setTotalMazza] = useState<number>(0)
+  const [arquivoMazzaNome, setArquivoMazzaNome] = useState('')
+  const [importandoMazza, setImportandoMazza] = useState(false)
+
+  // 3. Extrato iFood
+  const [itensIfood, setItensIfood] = useState<ItemIfoodImportado[]>([])
+  const [totalIfood, setTotalIfood] = useState<number>(0)
+  const [arquivoIfoodNome, setArquivoIfoodNome] = useState('')
+  const [importandoIfood, setImportandoIfood] = useState(false)
+
   const { toast } = useToast()
 
   useEffect(() => {
@@ -114,6 +146,19 @@ export const Importacoes: React.FC = () => {
         setContasBancarias(res)
         if (res.length > 0 && !contaBancariaSelecionada) {
           setContaBancariaSelecionada(res[0].id)
+        }
+      })
+      .catch(() => {})
+
+    // Carregar todas as lojas para seletor de fechamento
+    pb.collection('lojas')
+      .getFullList({ filter: 'ativa = true', sort: 'codigo' })
+      .then((res) => {
+        setLojasDisponiveis(res)
+        if (!lojaFechamentoId && lojaAtiva) {
+          setLojaFechamentoId(lojaAtiva.id)
+        } else if (!lojaFechamentoId && res.length > 0) {
+          setLojaFechamentoId(res[0].id)
         }
       })
       .catch(() => {})
@@ -586,6 +631,231 @@ export const Importacoes: React.FC = () => {
     }
   }
 
+  // Handlers para Master Retail
+  const handleUploadMasterRetail = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    setImportandoMR(true)
+    setArquivoMRNome(file.name)
+    try {
+      const arrayBuffer = await file.arrayBuffer()
+      const parsed = parseMasterRetailWorkbook(arrayBuffer, file.name)
+      if (!parsed.sucesso || parsed.dias.length === 0) {
+        toast({
+          title: 'Aviso na leitura',
+          description:
+            parsed.erros?.[0] ||
+            'Nenhum dia de fechamento identificado no relatório Master Retail.',
+          variant: 'destructive',
+        })
+        setResultadoMR(null)
+      } else {
+        setResultadoMR(parsed)
+        toast({
+          title: 'Relatório Master Retail lido!',
+          description: `${parsed.dias.length} dias identificados. Total consolidado: R$ ${parsed.totalConsolidado.toFixed(2)}.`,
+        })
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao ler arquivo',
+        description: err.message,
+        variant: 'destructive',
+      })
+      setResultadoMR(null)
+    } finally {
+      setImportandoMR(false)
+    }
+  }
+
+  const handleConfirmarImportacaoMasterRetail = async () => {
+    if (!resultadoMR || !lojaFechamentoId) {
+      toast({
+        title: 'Selecione a loja de destino',
+        description: 'É necessário indicar qual loja corresponde ao relatório Master Retail.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    setImportandoMR(true)
+    try {
+      const res = await salvarFechamentosMasterRetailLote(
+        lojaFechamentoId,
+        resultadoMR.dias,
+        arquivoMRNome || 'relatorio_master_retail.xlsx',
+        pb.authStore.model?.id || '',
+      )
+
+      toast({
+        title: 'Fechamentos gravados com sucesso!',
+        description: `${res.gravados} novos dias gravados, ${res.atualizados} dias atualizados com deduplicação.`,
+      })
+      setResultadoMR(null)
+      setArquivoMRNome('')
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao gravar fechamentos',
+        description: err.message || 'Erro inesperado',
+        variant: 'destructive',
+      })
+    } finally {
+      setImportandoMR(false)
+    }
+  }
+
+  // Handlers para Fechamento Mazza
+  const handleUploadMazza = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    setImportandoMazza(true)
+    setArquivoMazzaNome(file.name)
+    try {
+      const arrayBuffer = await file.arrayBuffer()
+      const parsed = parseMazzaWorkbook(arrayBuffer)
+      if (parsed.itens.length === 0) {
+        toast({
+          title: 'Aviso na leitura',
+          description: 'Nenhum lançamento de revenda Mazza identificado na planilha.',
+          variant: 'destructive',
+        })
+        setItensMazza([])
+        setTotalMazza(0)
+      } else {
+        setItensMazza(parsed.itens)
+        setTotalMazza(parsed.total)
+        toast({
+          title: 'Planilha Mazza lida com sucesso!',
+          description: `${parsed.itens.length} notas/lançamentos identificados. Total: R$ ${parsed.total.toFixed(2)}.`,
+        })
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao ler planilha Mazza',
+        description: err.message,
+        variant: 'destructive',
+      })
+      setItensMazza([])
+      setTotalMazza(0)
+    } finally {
+      setImportandoMazza(false)
+    }
+  }
+
+  const handleConfirmarImportacaoMazza = async () => {
+    if (!itensMazza.length || !lojaFechamentoId) {
+      toast({
+        title: 'Selecione a loja de destino',
+        description: 'Vincule as notas de revenda Mazza à loja correspondente.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    setImportandoMazza(true)
+    try {
+      const res = await salvarFechamentoMazzaLote(
+        lojaFechamentoId,
+        itensMazza,
+        arquivoMazzaNome || 'relatorio_mazza.xlsx',
+        pb.authStore.model?.id || '',
+      )
+
+      toast({
+        title: 'Revenda Mazza integrada com sucesso!',
+        description: `${res.gravados + res.atualizados} dias atualizados (${res.gravados} criados, ${res.atualizados} recalculados com metas e faturamento).`,
+      })
+      setItensMazza([])
+      setTotalMazza(0)
+      setArquivoMazzaNome('')
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao integrar Mazza',
+        description: err.message,
+        variant: 'destructive',
+      })
+    } finally {
+      setImportandoMazza(false)
+    }
+  }
+
+  // Handlers para Extrato iFood
+  const handleUploadIfood = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    setImportandoIfood(true)
+    setArquivoIfoodNome(file.name)
+    try {
+      const arrayBuffer = await file.arrayBuffer()
+      const parsed = parseIfoodWorkbook(arrayBuffer)
+      if (parsed.itens.length === 0) {
+        toast({
+          title: 'Aviso na leitura',
+          description: 'Nenhum pedido iFood identificado na planilha.',
+          variant: 'destructive',
+        })
+        setItensIfood([])
+        setTotalIfood(0)
+      } else {
+        setItensIfood(parsed.itens)
+        setTotalIfood(parsed.total)
+        toast({
+          title: 'Extrato iFood lido!',
+          description: `${parsed.itens.length} pedidos encontrados. Total bruto: R$ ${parsed.total.toFixed(2)}.`,
+        })
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao ler extrato iFood',
+        description: err.message,
+        variant: 'destructive',
+      })
+      setItensIfood([])
+      setTotalIfood(0)
+    } finally {
+      setImportandoIfood(false)
+    }
+  }
+
+  const handleConfirmarImportacaoIfood = async () => {
+    if (!itensIfood.length || !lojaFechamentoId) {
+      toast({
+        title: 'Selecione a loja de destino',
+        description: 'Vincule as vendas do iFood à loja correspondente.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    setImportandoIfood(true)
+    try {
+      const res = await salvarIfoodVendasLote(
+        lojaFechamentoId,
+        itensIfood,
+        arquivoIfoodNome || 'extrato_ifood.xlsx',
+      )
+
+      toast({
+        title: 'Vendas iFood importadas com sucesso!',
+        description: `${res.gravados} novos pedidos gravados, ${res.atualizados} atualizados. Fechamentos sincronizados.`,
+      })
+      setItensIfood([])
+      setTotalIfood(0)
+      setArquivoIfoodNome('')
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao gravar vendas iFood',
+        description: err.message,
+        variant: 'destructive',
+      })
+    } finally {
+      setImportandoIfood(false)
+    }
+  }
+
   const temPermissaoImportacoes = isAdmin || can('importacoes', 'visualizar')
 
   if (!temPermissaoImportacoes) {
@@ -596,6 +866,12 @@ export const Importacoes: React.FC = () => {
     )
   }
 
+  const podeImportarFechamentos =
+    isAdmin ||
+    can('fechamentos', 'criar') ||
+    can('fechamentos', 'visualizar') ||
+    can('importacoes', 'editar')
+
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
       <div>
@@ -604,9 +880,268 @@ export const Importacoes: React.FC = () => {
           Central de Importações
         </h1>
         <p className="text-xs text-slate-500">
-          Carregamento de relatórios de PDV, dados de vendas e planilha fiscal do Simples Nacional
+          Carregamento de relatórios de fechamento por operação, extratos bancários, cartões e
+          controle fiscal
         </p>
       </div>
+
+      {/* BLOCO EXCLUSIVO FINANCEIRO/ADMIN: IMPORTAÇÃO POR OPERAÇÃO (CACAU SHOW / MASTER RETAIL / MAZZA / IFOOD) */}
+      {podeImportarFechamentos && (
+        <div className="space-y-4 pt-2">
+          <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+            <div>
+              <span className="font-bold text-amber-950 block">Operação: Cacau Show (Ativa)</span>
+              <span className="text-amber-800 text-[11px]">
+                Havaianas, Pingo Doce e Under Down: em implantação. Selecione a loja antes de
+                importar relatórios diários, semanais ou mensais.
+              </span>
+            </div>
+            <div className="w-full sm:w-64">
+              <label className="text-[11px] font-semibold text-amber-950 block mb-1">
+                Loja de Destino do Fechamento:
+              </label>
+              <Select value={lojaFechamentoId} onValueChange={setLojaFechamentoId}>
+                <SelectTrigger className="h-8 text-xs bg-white border-amber-300">
+                  <SelectValue placeholder="Selecione a loja" />
+                </SelectTrigger>
+                <SelectContent>
+                  {lojasDisponiveis.map((lj) => (
+                    <SelectItem key={lj.id} value={lj.id}>
+                      {lj.codigo} — {lj.nome}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          {/* 1. FECHAMENTO MASTER RETAIL */}
+          <Card className="border-amber-300 bg-amber-50/20 shadow-sm">
+            <CardHeader className="pb-3 border-b border-amber-100">
+              <CardTitle className="text-xs font-bold uppercase tracking-wider text-amber-950 flex items-center justify-between">
+                <span className="flex items-center gap-2">
+                  <FileSpreadsheet className="w-4 h-4 text-amber-700" />
+                  Importar Fechamento Master Retail (.xlsx)
+                </span>
+                <span className="text-[10px] text-amber-900 font-normal">
+                  Diário, Semanal ou Mensal
+                </span>
+              </CardTitle>
+              <CardDescription className="text-xs text-amber-900/80">
+                Lê todos os meios de pagamento (Dinheiro, Cartão, TEF, POS, PIX, iFood, Moedas),
+                sangrias, fundo em PDV e cancelamentos com deduplicação dia a dia.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-4 space-y-3 text-xs">
+              <div className="border-2 border-dashed border-amber-300 rounded-lg p-5 text-center bg-white hover:bg-amber-50/40 transition-colors">
+                <FileSpreadsheet className="w-8 h-8 text-amber-600 mx-auto mb-2 opacity-90" />
+                <p className="font-semibold text-slate-800">
+                  Selecione o relatório exportado do Master Retail (.xlsx)
+                </p>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Gera fechamentos dia a dia, identifica sangria para caixinha e aponta
+                  sobras/faltas
+                </p>
+                <input
+                  type="file"
+                  accept=".xlsx,.xls"
+                  onChange={handleUploadMasterRetail}
+                  className="mt-3 text-xs block mx-auto text-slate-500 file:mr-2 file:py-1 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-amber-100 file:text-amber-800 hover:file:bg-amber-200 cursor-pointer"
+                />
+              </div>
+
+              {resultadoMR && (
+                <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-emerald-950 flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                      Relatório Master Retail Identificado:
+                    </span>
+                    <span className="text-xs font-bold text-emerald-900">
+                      {resultadoMR.dias.length} dias | Total: R${' '}
+                      {resultadoMR.totalConsolidado.toFixed(2)}
+                    </span>
+                  </div>
+
+                  <div className="max-h-48 overflow-y-auto border border-emerald-200 rounded bg-white text-[11px]">
+                    <table className="w-full text-left border-collapse">
+                      <thead className="bg-emerald-100/60 text-emerald-950 border-b border-emerald-200 sticky top-0">
+                        <tr>
+                          <th className="p-1.5">Data</th>
+                          <th className="p-1.5 text-right">Venda Loja (R$)</th>
+                          <th className="p-1.5 text-right">Dinheiro</th>
+                          <th className="p-1.5 text-right">Cartões/TEF</th>
+                          <th className="p-1.5 text-right">PIX</th>
+                          <th className="p-1.5 text-right">Sangria Caixinha</th>
+                          <th className="p-1.5 text-right">Envelope</th>
+                          <th className="p-1.5 text-right">Diferença</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-emerald-100">
+                        {resultadoMR.dias.map((d, idx) => {
+                          const dif = d.totais.diferenca
+                          const envelopeCalculado = Math.max(
+                            0,
+                            d.totalDinheiro -
+                              d.totais.deposito -
+                              d.ocorrencias.sangriaCaixinhaTotal,
+                          )
+                          return (
+                            <tr key={idx} className="hover:bg-emerald-50/50">
+                              <td className="p-1.5 font-mono font-medium">
+                                {formatarDataBR(d.data)}
+                              </td>
+                              <td className="p-1.5 text-right font-mono font-bold text-slate-900">
+                                {d.totalLojaSemMazza.toFixed(2)}
+                              </td>
+                              <td className="p-1.5 text-right font-mono">
+                                {d.totalDinheiro.toFixed(2)}
+                              </td>
+                              <td className="p-1.5 text-right font-mono">
+                                {d.totalCartao.toFixed(2)}
+                              </td>
+                              <td className="p-1.5 text-right font-mono">
+                                {d.totalPix.toFixed(2)}
+                              </td>
+                              <td className="p-1.5 text-right font-mono text-amber-700 font-medium">
+                                {d.ocorrencias.sangriaCaixinhaTotal.toFixed(2)}
+                              </td>
+                              <td className="p-1.5 text-right font-mono text-emerald-700 font-bold">
+                                {envelopeCalculado.toFixed(2)}
+                              </td>
+                              <td
+                                className={`p-1.5 text-right font-mono font-semibold ${
+                                  Math.abs(dif) > 0.05 ? 'text-rose-600' : 'text-slate-500'
+                                }`}
+                              >
+                                {dif.toFixed(2)}
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <Button
+                    onClick={handleConfirmarImportacaoMasterRetail}
+                    disabled={importandoMR}
+                    className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8 font-semibold"
+                  >
+                    {importandoMR
+                      ? 'Gravando e Deduplicando Fechamentos...'
+                      : 'Confirmar e Integrar Fechamento Master Retail'}
+                  </Button>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* 2. FECHAMENTO MAZZA (REVENDA) */}
+          <Card className="border-slate-300 bg-white shadow-sm">
+            <CardHeader className="pb-3 border-b border-slate-100">
+              <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-900 flex items-center justify-between">
+                <span className="flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-amber-700" />
+                  Importar Fechamento Mazza (Revenda DANFE)
+                </span>
+                <span className="text-[10px] text-slate-600 font-normal">
+                  Soma no Faturamento e na Meta
+                </span>
+              </CardTitle>
+              <CardDescription className="text-xs text-slate-600">
+                Importa notas fiscais e relatórios de revenda Mazza que compõem o faturamento total
+                da loja e o atingimento da Meta Mec/Cacau.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-4 space-y-3 text-xs">
+              <div className="flex flex-col sm:flex-row items-center gap-3">
+                <div className="w-full">
+                  <label className="text-[11px] font-medium text-slate-700 block mb-1">
+                    Arquivo de Revenda Mazza (.xlsx ou .xls)
+                  </label>
+                  <input
+                    type="file"
+                    accept=".xlsx,.xls"
+                    onChange={handleUploadMazza}
+                    className="text-xs block w-full text-slate-500 file:mr-2 file:py-1 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-amber-100 file:text-amber-800 hover:file:bg-amber-200 cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              {itensMazza.length > 0 && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-emerald-950">
+                      {itensMazza.length} lançamentos de revenda | Total: R$ {totalMazza.toFixed(2)}
+                    </span>
+                    <Button
+                      onClick={handleConfirmarImportacaoMazza}
+                      disabled={importandoMazza}
+                      size="sm"
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-7"
+                    >
+                      {importandoMazza ? 'Integrando...' : 'Gravar e Atualizar Metas'}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* 3. EXTRATO IFOOD */}
+          <Card className="border-red-200 bg-red-50/20 shadow-sm">
+            <CardHeader className="pb-3 border-b border-red-100">
+              <CardTitle className="text-xs font-bold uppercase tracking-wider text-red-950 flex items-center justify-between">
+                <span className="flex items-center gap-2">
+                  <Landmark className="w-4 h-4 text-red-600" />
+                  Importar Extrato iFood (.xlsx)
+                </span>
+                <span className="text-[10px] text-red-800 font-normal">
+                  Grava em ifood_vendas e concilia
+                </span>
+              </CardTitle>
+              <CardDescription className="text-xs text-red-900/80">
+                Relatório de pedidos do portal iFood com taxa de comissão e valor líquido repassado.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-4 space-y-3 text-xs">
+              <div className="flex flex-col sm:flex-row items-center gap-3">
+                <div className="w-full">
+                  <label className="text-[11px] font-medium text-slate-700 block mb-1">
+                    Arquivo do Portal iFood (.xlsx ou .xls)
+                  </label>
+                  <input
+                    type="file"
+                    accept=".xlsx,.xls"
+                    onChange={handleUploadIfood}
+                    className="text-xs block w-full text-slate-500 file:mr-2 file:py-1 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-red-100 file:text-red-800 hover:file:bg-red-200 cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              {itensIfood.length > 0 && (
+                <div className="p-3 bg-red-50 border border-red-200 rounded-lg space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-red-950">
+                      {itensIfood.length} pedidos identificados | Total bruto: R${' '}
+                      {totalIfood.toFixed(2)}
+                    </span>
+                    <Button
+                      onClick={handleConfirmarImportacaoIfood}
+                      disabled={importandoIfood}
+                      size="sm"
+                      className="bg-red-600 hover:bg-red-700 text-white text-xs h-7"
+                    >
+                      {importandoIfood ? 'Importando...' : 'Gravar Pedidos iFood'}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
 
       {/* SEÇÃO A: IMPORTAÇÃO DE EXTRATO BANCÁRIO (CSV / OFX) */}
       <Card className="border-blue-200 bg-blue-50/20 shadow-sm">

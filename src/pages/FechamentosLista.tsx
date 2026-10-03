@@ -3,20 +3,46 @@ import { Link } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
 import type { Fechamento } from '@/types'
-import { Receipt, Calendar, Plus, Filter, Eye, Download } from 'lucide-react'
+import {
+  Receipt,
+  Calendar,
+  Plus,
+  Filter,
+  Eye,
+  Download,
+  AlertTriangle,
+  FileSpreadsheet,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { formatarDataBR } from '@/lib/formatters'
+
+interface SobraFaltaItem {
+  lojaCodigo: string
+  lojaNome: string
+  responsavel: string
+  data: string
+  diferenca: number
+  tipo: 'sobra' | 'falta'
+  statusConciliacao: string
+  detalhes: string
+}
 
 export const FechamentosLista: React.FC = () => {
   const { lojaAtiva, canAccessAllStores, lojasAutorizadas, can, isAdmin } = useAuth()
-  const [fechamentos, setFechamentos] = useState<Fechamento[]>([])
+  const [fechamentos, setFechamentos] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [statusFiltro, setStatusFiltro] = useState<string>('todos')
+  const [modalidadeFiltro, setModalidadeFiltro] = useState<string>('todas')
+  const [conciliacaoFiltro, setConciliacaoFiltro] = useState<string>('todas')
   const [dataInicio, setDataInicio] = useState<string>('')
   const [dataFim, setDataFim] = useState<string>('')
   const [lojaFiltro, setLojaFiltro] = useState<string>('')
+
+  // Operação selecionada: Cacau Show ativa, demais em implantação
+  const [operacaoSelecionada, setOperacaoSelecionada] = useState<string>('cacau_show')
+  const [abaAtiva, setAbaAtiva] = useState<'historico' | 'sobras_faltas'>('historico')
 
   const carregarFechamentos = async () => {
     try {
@@ -42,12 +68,41 @@ export const FechamentosLista: React.FC = () => {
 
       const filterStr = filters.join(' && ')
 
-      const res = await pb.collection('fechamentos').getList<Fechamento>(1, 50, {
+      const res = await pb.collection('fechamentos').getList<any>(1, 100, {
         filter: filterStr || undefined,
         expand: 'loja_id,pdv_id',
         sort: '-data',
       })
-      setFechamentos(res.items)
+
+      let items = res.items
+
+      // Filtro em memória de modalidade se solicitado
+      if (modalidadeFiltro !== 'todas') {
+        items = items.filter((it) => {
+          if (modalidadeFiltro === 'dinheiro') return (it.total_dinheiro || 0) > 0
+          if (modalidadeFiltro === 'cartao') return (it.total_cartao || 0) > 0
+          if (modalidadeFiltro === 'pix') return (it.total_pix || 0) > 0
+          if (modalidadeFiltro === 'ifood') return (it.total_ifood || 0) > 0
+          if (modalidadeFiltro === 'mazza') return (it.total_mazza || 0) > 0
+          return true
+        })
+      }
+
+      // Filtro de status de conciliação
+      if (conciliacaoFiltro !== 'todas') {
+        items = items.filter((it) => {
+          const st = String(it.status_conciliacao_texto || it.status || '').toLowerCase()
+          if (conciliacaoFiltro === 'divergente')
+            return st.includes('divergência') || st.includes('sobra') || st.includes('falta')
+          if (conciliacaoFiltro === 'conciliado')
+            return st.includes('conciliado') || st.includes('aprovado')
+          if (conciliacaoFiltro === 'pendente')
+            return !st.includes('conciliado') && !st.includes('aprovado')
+          return true
+        })
+      }
+
+      setFechamentos(items)
     } catch (err) {
       console.error('Erro ao carregar fechamentos:', err)
     } finally {
@@ -57,32 +112,54 @@ export const FechamentosLista: React.FC = () => {
 
   useEffect(() => {
     carregarFechamentos()
-  }, [lojaAtiva, statusFiltro, dataInicio, dataFim, lojaFiltro])
+  }, [
+    lojaAtiva,
+    statusFiltro,
+    dataInicio,
+    dataFim,
+    lojaFiltro,
+    modalidadeFiltro,
+    conciliacaoFiltro,
+  ])
 
   const formatBRL = (val: number) => {
     return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0)
   }
 
-  const getStatusBadge = (status: string) => {
-    switch (status) {
-      case 'Aprovado':
-        return <Badge className="bg-emerald-600 text-white text-[10px]">Aprovado</Badge>
-      case 'Conciliado':
-        return <Badge className="bg-blue-600 text-white text-[10px]">Conciliado</Badge>
-      case 'Divergência':
-        return <Badge className="bg-red-600 text-white text-[10px]">Divergência</Badge>
-      case 'Enviado pela loja':
-        return <Badge className="bg-amber-600 text-white text-[10px]">Enviado</Badge>
-      case 'Em conferência':
-        return <Badge className="bg-purple-600 text-white text-[10px]">Em conferência</Badge>
-      default:
-        return (
-          <Badge variant="secondary" className="text-[10px]">
-            {status}
-          </Badge>
-        )
+  // Extrair relatório de sobras e faltas por loja e responsável
+  const sobrasEFaltas: SobraFaltaItem[] = []
+  fechamentos.forEach((f) => {
+    const conc = f.detalhes_conciliacao || {}
+    const dif = typeof conc.diferenca === 'number' ? conc.diferenca : 0
+    if (Math.abs(dif) > 0.05) {
+      sobrasEFaltas.push({
+        lojaCodigo: f.expand?.loja_id?.codigo || 'L01',
+        lojaNome: f.expand?.loja_id?.nome || '',
+        responsavel: f.responsavel_nome || 'Não informado',
+        data: f.data ? f.data.split('T')[0] : '',
+        diferenca: dif,
+        tipo: dif > 0 ? 'sobra' : 'falta',
+        statusConciliacao: f.status_conciliacao_texto || f.status,
+        detalhes:
+          f.observacoes ||
+          (dif > 0 ? `Sobra de R$ ${dif.toFixed(2)}` : `Falta de R$ ${Math.abs(dif).toFixed(2)}`),
+      })
     }
-  }
+  })
+
+  // Agrupamento de sobras/faltas por responsável
+  const resumoPorResponsavel = new Map<
+    string,
+    { totalSobra: number; totalFalta: number; qtd: number }
+  >()
+  sobrasEFaltas.forEach((s) => {
+    const resp = s.responsavel || 'Não informado'
+    const atual = resumoPorResponsavel.get(resp) || { totalSobra: 0, totalFalta: 0, qtd: 0 }
+    if (s.tipo === 'sobra') atual.totalSobra += s.diferenca
+    else atual.totalFalta += Math.abs(s.diferenca)
+    atual.qtd++
+    resumoPorResponsavel.set(resp, atual)
+  })
 
   return (
     <div className="space-y-6">
@@ -91,34 +168,121 @@ export const FechamentosLista: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <Receipt className="w-6 h-6 text-amber-600" />
-            Histórico de Fechamentos
+            Histórico de Fechamentos por Operação
           </h1>
           <p className="text-xs text-slate-500">
-            Registro unificado de fechamentos diários, totais, tickets e situação de conferência
+            Registro unificado de fechamentos diários, modalidades, conciliação e relatório de
+            sobras e faltas (texto linear)
           </p>
         </div>
 
-        {(isAdmin || can('fechamentos', 'criar')) && (
-          <Link to="/fechamento/novo">
-            <Button className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-9 shadow-sm">
-              <Plus className="w-4 h-4 mr-1.5" /> Novo Fechamento
+        <div className="flex items-center gap-2">
+          <Link to="/fechamento-auditoria">
+            <Button variant="outline" className="border-amber-300 text-amber-900 text-xs h-9">
+              Auditoria de Fechamento (Financeiro)
             </Button>
           </Link>
-        )}
+          {(isAdmin || can('fechamentos', 'criar')) && (
+            <Link to="/fechamento/novo">
+              <Button className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-9 shadow-sm">
+                <Plus className="w-4 h-4 mr-1.5" /> Registrar Fechamento Loja
+              </Button>
+            </Link>
+          )}
+        </div>
+      </div>
+
+      {/* SELETOR DE OPERAÇÃO: CACAU SHOW ATIVA, DEMAIS EM IMPLANTAÇÃO (TEXTO LINEAR, SEM BADGES) */}
+      <Card className="border-slate-200 bg-slate-50/60 shadow-sm p-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2">
+            <span className="font-semibold text-slate-800">Operação:</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setOperacaoSelecionada('cacau_show')}
+                className={`px-3 py-1 rounded text-xs font-semibold transition-colors ${
+                  operacaoSelecionada === 'cacau_show'
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                Cacau Show (ativa)
+              </button>
+
+              <button
+                type="button"
+                disabled
+                title="Módulo em implantação"
+                className="px-3 py-1 rounded text-xs bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-200"
+              >
+                Havaianas (em implantação)
+              </button>
+
+              <button
+                type="button"
+                disabled
+                title="Módulo em implantação"
+                className="px-3 py-1 rounded text-xs bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-200"
+              >
+                Pingo Doce (em implantação)
+              </button>
+
+              <button
+                type="button"
+                disabled
+                title="Módulo em implantação"
+                className="px-3 py-1 rounded text-xs bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-200"
+              >
+                Under Down (em implantação)
+              </button>
+            </div>
+          </div>
+
+          <div className="text-[11px] text-slate-500">
+            Softwares: Software Show + Mazza (Revenda) | Retaguarda: Master Retail
+          </div>
+        </div>
+      </Card>
+
+      {/* NAVEGAÇÃO DE ABAS: HISTÓRICO OU SOBRAS/FALTAS */}
+      <div className="flex border-b border-slate-200 text-xs">
+        <button
+          type="button"
+          onClick={() => setAbaAtiva('historico')}
+          className={`py-2 px-4 font-semibold border-b-2 transition-colors ${
+            abaAtiva === 'historico'
+              ? 'border-amber-600 text-amber-700'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Histórico e Conciliação ({fechamentos.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setAbaAtiva('sobras_faltas')}
+          className={`py-2 px-4 font-semibold border-b-2 transition-colors ${
+            abaAtiva === 'sobras_faltas'
+              ? 'border-amber-600 text-amber-700'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Relatório de Sobras e Faltas ({sobrasEFaltas.length})
+        </button>
       </div>
 
       {/* Barra de Filtros */}
       <Card className="border-slate-200 shadow-sm p-4">
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs">
           {canAccessAllStores && (
             <div className="space-y-1">
-              <label className="text-slate-600 font-medium">Filtrar por Loja</label>
+              <label className="text-slate-600 font-medium">Loja</label>
               <select
                 value={lojaFiltro}
                 onChange={(e) => setLojaFiltro(e.target.value)}
                 className="w-full h-8 px-2 rounded border border-slate-200 bg-white"
               >
-                <option value="">Todas as 11 Lojas</option>
+                <option value="">Todas as Lojas</option>
                 {lojasAutorizadas.map((l) => (
                   <option key={l.id} value={l.id}>
                     {l.codigo} - {l.nome}
@@ -129,19 +293,32 @@ export const FechamentosLista: React.FC = () => {
           )}
 
           <div className="space-y-1">
-            <label className="text-slate-600 font-medium">Status</label>
+            <label className="text-slate-600 font-medium">Modalidade</label>
             <select
-              value={statusFiltro}
-              onChange={(e) => setStatusFiltro(e.target.value)}
+              value={modalidadeFiltro}
+              onChange={(e) => setModalidadeFiltro(e.target.value)}
               className="w-full h-8 px-2 rounded border border-slate-200 bg-white"
             >
-              <option value="todos">Todos os Status</option>
-              <option value="Em preenchimento">Em preenchimento</option>
-              <option value="Enviado pela loja">Enviado pela loja</option>
-              <option value="Em conferência">Em conferência</option>
-              <option value="Conciliado">Conciliado</option>
-              <option value="Divergência">Divergência</option>
-              <option value="Aprovado">Aprovado</option>
+              <option value="todas">Todas as Modalidades</option>
+              <option value="dinheiro">Dinheiro</option>
+              <option value="cartao">Cartões / TEF / POS</option>
+              <option value="pix">PIX</option>
+              <option value="ifood">iFood</option>
+              <option value="mazza">Revenda Mazza</option>
+            </select>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-slate-600 font-medium">Status de Conciliação</label>
+            <select
+              value={conciliacaoFiltro}
+              onChange={(e) => setConciliacaoFiltro(e.target.value)}
+              className="w-full h-8 px-2 rounded border border-slate-200 bg-white"
+            >
+              <option value="todas">Todos os Status</option>
+              <option value="conciliado">Conciliado / Aprovado</option>
+              <option value="divergente">Com Divergência / Sobra / Falta</option>
+              <option value="pendente">Pendente / Em conferência</option>
             </select>
           </div>
 
@@ -167,82 +344,233 @@ export const FechamentosLista: React.FC = () => {
         </div>
       </Card>
 
-      {/* Tabela de Fechamentos */}
-      <Card className="border-slate-200 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider text-[10px]">
-              <tr>
-                <th className="p-3">Data</th>
-                <th className="p-3">Loja</th>
-                <th className="p-3">PDV</th>
-                <th className="p-3 text-right">Total do Dia</th>
-                <th className="p-3 text-right">Total PDV</th>
-                <th className="p-3 text-center">Tickets</th>
-                <th className="p-3 text-right">Ticket Médio</th>
-                <th className="p-3 text-center">Status</th>
-                <th className="p-3 text-center">Ações</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {loading ? (
+      {/* ABA 1: TABELA DE HISTÓRICO E CONCILIAÇÃO (TEXTO LINEAR SEM BADGES) */}
+      {abaAtiva === 'historico' && (
+        <Card className="border-slate-200 shadow-sm overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider text-[10px]">
                 <tr>
-                  <td colSpan={9} className="p-8 text-center text-slate-400">
-                    Carregando histórico...
-                  </td>
+                  <th className="p-2.5">Data</th>
+                  <th className="p-2.5">Loja</th>
+                  <th className="p-2.5">Responsável</th>
+                  <th className="p-2.5 text-right">Total Loja</th>
+                  <th className="p-2.5 text-right">Mazza (Revenda)</th>
+                  <th className="p-2.5 text-right font-bold">Faturamento Total</th>
+                  <th className="p-2.5 text-right">Dinheiro</th>
+                  <th className="p-2.5 text-right">Envelope</th>
+                  <th className="p-2.5 text-right">Sangria Caixinha</th>
+                  <th className="p-2.5">Situação Conciliação (Linear)</th>
+                  <th className="p-2.5 text-center">Ações</th>
                 </tr>
-              ) : fechamentos.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="p-8 text-center text-slate-400">
-                    Nenhum fechamento encontrado para os filtros selecionados.
-                  </td>
-                </tr>
-              ) : (
-                fechamentos.map((f) => (
-                  <tr key={f.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="p-3 font-medium text-slate-900 whitespace-nowrap">
-                      {f.data.split('T')[0]}
-                    </td>
-                    <td className="p-3 whitespace-nowrap">
-                      <span className="font-semibold text-slate-800">
-                        {f.expand?.loja_id?.codigo}
-                      </span>
-                      <span className="text-[10px] text-slate-400 block">
-                        {f.expand?.loja_id?.nome}
-                      </span>
-                    </td>
-                    <td className="p-3 whitespace-nowrap text-slate-600">
-                      {f.expand?.pdv_id?.codigo || 'PDV01'}
-                    </td>
-                    <td className="p-3 text-right font-bold text-slate-900">
-                      {formatBRL(f.total_dia)}
-                    </td>
-                    <td className="p-3 text-right font-medium text-slate-600">
-                      {formatBRL(f.total_pdv)}
-                    </td>
-                    <td className="p-3 text-center text-slate-700">{f.quantidade_tickets}</td>
-                    <td className="p-3 text-right text-slate-700 font-mono">
-                      {formatBRL(f.ticket_medio)}
-                    </td>
-                    <td className="p-3 text-center">{getStatusBadge(f.status)}</td>
-                    <td className="p-3 text-center">
-                      <Link to={`/fechamento/${f.id}`}>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 text-xs text-slate-600 hover:text-amber-700"
-                        >
-                          <Eye className="w-3.5 h-3.5 mr-1" /> Ver
-                        </Button>
-                      </Link>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {loading ? (
+                  <tr>
+                    <td colSpan={11} className="p-8 text-center text-slate-400">
+                      Carregando fechamentos...
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ) : fechamentos.length === 0 ? (
+                  <tr>
+                    <td colSpan={11} className="p-8 text-center text-slate-400">
+                      Nenhum fechamento encontrado para os filtros selecionados.
+                    </td>
+                  </tr>
+                ) : (
+                  fechamentos.map((f) => {
+                    const dataStr = f.data ? f.data.split('T')[0] : ''
+                    const totalLoja = f.total_loja ?? f.total_dia - (f.total_mazza || 0)
+                    const totalMazza = f.total_mazza || 0
+                    const faturamentoTotal = f.total_dia || totalLoja + totalMazza
+                    const statusLinear = f.status_conciliacao_texto || f.status || 'Pendente'
+
+                    return (
+                      <tr key={f.id} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="p-2.5 font-medium text-slate-900 whitespace-nowrap font-mono">
+                          {formatarDataBR(dataStr)}
+                        </td>
+                        <td className="p-2.5 whitespace-nowrap">
+                          <span className="font-semibold text-slate-800">
+                            {f.expand?.loja_id?.codigo || 'L01'}
+                          </span>
+                          <span className="text-[10px] text-slate-400 block truncate max-w-[120px]">
+                            {f.expand?.loja_id?.nome}
+                          </span>
+                        </td>
+                        <td className="p-2.5 text-slate-700 whitespace-nowrap">
+                          {f.responsavel_nome || '—'}
+                        </td>
+                        <td className="p-2.5 text-right font-mono text-slate-800">
+                          {formatBRL(totalLoja)}
+                        </td>
+                        <td className="p-2.5 text-right font-mono text-amber-800 font-medium">
+                          {totalMazza > 0 ? formatBRL(totalMazza) : '—'}
+                        </td>
+                        <td className="p-2.5 text-right font-mono font-bold text-slate-900">
+                          {formatBRL(faturamentoTotal)}
+                        </td>
+                        <td className="p-2.5 text-right font-mono text-slate-700">
+                          {formatBRL(f.total_dinheiro || 0)}
+                        </td>
+                        <td className="p-2.5 text-right font-mono text-emerald-800 font-semibold">
+                          {formatBRL(f.total_envelope || 0)}
+                        </td>
+                        <td className="p-2.5 text-right font-mono text-amber-700">
+                          {formatBRL(f.total_sangria_caixinha || 0)}
+                        </td>
+                        <td className="p-2.5 text-slate-800 font-normal">
+                          {/* Texto linear sem badges */}
+                          <span
+                            className={
+                              statusLinear.toLowerCase().includes('divergência') ||
+                              statusLinear.toLowerCase().includes('falta')
+                                ? 'text-rose-700 font-semibold'
+                                : statusLinear.toLowerCase().includes('conciliado') ||
+                                    statusLinear.toLowerCase().includes('aprovado')
+                                  ? 'text-emerald-700 font-medium'
+                                  : 'text-slate-600'
+                            }
+                          >
+                            {statusLinear}
+                          </span>
+                        </td>
+                        <td className="p-2.5 text-center whitespace-nowrap">
+                          <Link to="/fechamento-auditoria">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 text-xs text-amber-700 hover:text-amber-900"
+                            >
+                              <Eye className="w-3.5 h-3.5 mr-1" /> Auditar
+                            </Button>
+                          </Link>
+                        </td>
+                      </tr>
+                    )
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+
+      {/* ABA 2: RELATÓRIO DE SOBRAS E FALTAS POR LOJA E RESPONSÁVEL (TEXTO LINEAR SEM BADGES) */}
+      {abaAtiva === 'sobras_faltas' && (
+        <div className="space-y-4">
+          {/* Card Resumo por Responsável */}
+          <Card className="border-slate-200 shadow-sm p-4">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800 mb-3">
+              Apuração de Sobras e Faltas por Responsável no Período
+            </h3>
+            {resumoPorResponsavel.size === 0 ? (
+              <p className="text-xs text-slate-500">
+                Nenhuma divergência apurada nos filtros selecionados.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                {Array.from(resumoPorResponsavel.entries()).map(([resp, dados]) => {
+                  const saldoGeral = dados.totalSobra - dados.totalFalta
+                  return (
+                    <div
+                      key={resp}
+                      className="p-3 rounded border border-slate-200 bg-white space-y-1"
+                    >
+                      <div className="font-bold text-slate-900 truncate">{resp}</div>
+                      <div className="text-[11px] text-slate-600 flex justify-between">
+                        <span>Ocorrências:</span>
+                        <span>{dados.qtd} dia(s)</span>
+                      </div>
+                      <div className="text-[11px] text-emerald-700 flex justify-between">
+                        <span>Total Sobras:</span>
+                        <span className="font-mono">R$ {dados.totalSobra.toFixed(2)}</span>
+                      </div>
+                      <div className="text-[11px] text-rose-700 flex justify-between">
+                        <span>Total Faltas:</span>
+                        <span className="font-mono">R$ {dados.totalFalta.toFixed(2)}</span>
+                      </div>
+                      <div className="pt-1 border-t border-slate-100 text-[11px] font-semibold flex justify-between">
+                        <span>Saldo Líquido:</span>
+                        <span
+                          className={
+                            saldoGeral >= 0
+                              ? 'text-emerald-700 font-mono'
+                              : 'text-rose-700 font-mono'
+                          }
+                        >
+                          R$ {saldoGeral.toFixed(2)}
+                        </span>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </Card>
+
+          {/* Tabela Detalhada de Sobras/Faltas (Texto Linear) */}
+          <Card className="border-slate-200 shadow-sm overflow-hidden">
+            <div className="p-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs">
+              <span className="font-bold text-slate-800">
+                Detalhamento dos Lançamentos com Sobra ou Falta
+              </span>
+              <span className="text-slate-500">
+                {sobrasEFaltas.length} ocorrência(s) encontrada(s)
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider text-[10px]">
+                  <tr>
+                    <th className="p-2.5">Data</th>
+                    <th className="p-2.5">Loja</th>
+                    <th className="p-2.5">Responsável</th>
+                    <th className="p-2.5">Tipo (Linear)</th>
+                    <th className="p-2.5 text-right">Valor da Divergência</th>
+                    <th className="p-2.5">Justificativa / Ocorrência</th>
+                    <th className="p-2.5">Situação</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {sobrasEFaltas.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="p-6 text-center text-slate-400">
+                        Nenhuma sobra ou falta registrada no período selecionado.
+                      </td>
+                    </tr>
+                  ) : (
+                    sobrasEFaltas.map((sf, idx) => (
+                      <tr key={idx} className="hover:bg-slate-50/80">
+                        <td className="p-2.5 font-mono">{formatarDataBR(sf.data)}</td>
+                        <td className="p-2.5 font-semibold text-slate-800">{sf.lojaCodigo}</td>
+                        <td className="p-2.5 text-slate-900">{sf.responsavel}</td>
+                        <td className="p-2.5 font-medium">
+                          {/* Texto linear sem badge */}
+                          <span
+                            className={sf.tipo === 'sobra' ? 'text-emerald-700' : 'text-rose-700'}
+                          >
+                            {sf.tipo === 'sobra' ? 'Sobra de Caixa' : 'Falta de Caixa'}
+                          </span>
+                        </td>
+                        <td className="p-2.5 text-right font-mono font-bold">
+                          <span
+                            className={sf.tipo === 'sobra' ? 'text-emerald-700' : 'text-rose-700'}
+                          >
+                            {sf.tipo === 'sobra' ? '+' : '-'} R$ {Math.abs(sf.diferenca).toFixed(2)}
+                          </span>
+                        </td>
+                        <td className="p-2.5 text-slate-600 max-w-xs truncate">{sf.detalhes}</td>
+                        <td className="p-2.5 text-slate-600">{sf.statusConciliacao}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Card>
         </div>
-      </Card>
+      )}
     </div>
   )
 }

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-02T21:00:49.301Z",
+  "generatedAt": "2026-10-03T02:09:11.780Z",
   "collections": [
     {
       "name": "users",
@@ -893,6 +893,114 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "responsavel_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_loja",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_mazza",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_dinheiro",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_cartao",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_pix",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_ifood",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_moedas",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_sangria",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_sangria_caixinha",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_reforco",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_envelope",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_dia_esperada",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta_atingimento_pct",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "detalhes_conciliacao",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "detalhes_pdvs",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "status_conciliacao_texto",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "conciliado_financeiro",
+          "type": "bool",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -5414,6 +5522,131 @@
         "CREATE UNIQUE INDEX idx_contratos_locacao_loja ON contratos_locacao (loja_id)",
         "CREATE INDEX idx_contratos_locacao_vencimento ON contratos_locacao (data_vencimento)"
       ]
+    },
+    {
+      "name": "fechamento_operacoes",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "codigo",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "nome",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "software_pdv",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "software_retaguarda",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "status_implantacao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ativo",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "configuracoes",
+          "type": "json",
+          "required": false,
+          "system": false
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "ifood_vendas",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "loja_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "data",
+          "type": "date",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "pedido_id",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "valor_bruto",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "taxa_plataforma",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "valor_liquido",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "origem_arquivo",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "hash_dedup",
+          "type": "text",
+          "required": false,
+          "system": false
+        }
+      ],
+      "indexes": []
     }
   ]
 }
