@@ -40,19 +40,14 @@ import { salvarLoteContratosLocacao } from '@/services/contratosLocacao'
 import {
   parseOfxBancario,
   parseCsvBancario,
-  parseExtratoCartoes,
   type TransacaoExtratoBancario,
-  type TransacaoOperadoraCartao,
 } from '@/services/extratosImportParser'
 import {
   parseMasterRetailWorkbook,
   salvarFechamentosMasterRetailLote,
-  parseIfoodWorkbook,
-  salvarIfoodVendasLote,
   parseMazzaWorkbook,
   salvarFechamentoMazzaLote,
   type ResultadoParseMasterRetail,
-  type ItemIfoodImportado,
   type ItemMazzaImportado,
 } from '@/services/masterRetailImportParser'
 import {
@@ -103,13 +98,7 @@ export const Importacoes: React.FC = () => {
   const [arquivoExtratoBancoNome, setArquivoExtratoBancoNome] = useState('')
   const [importandoExtratoBanco, setImportandoExtratoBanco] = useState(false)
 
-  // Estado para importação de Extrato de Cartão (Cielo / Rede)
-  const [adquirenteSelecionada, setAdquirenteSelecionada] = useState<string>('Cielo')
-  const [transacoesCartaoLidas, setTransacoesCartaoLidas] = useState<TransacaoOperadoraCartao[]>([])
-  const [arquivoCartaoNome, setArquivoCartaoNome] = useState('')
-  const [importandoCartoes, setImportandoCartoes] = useState(false)
-
-  // Estados para Fechamento de Caixa por Operação (Master Retail, Mazza e iFood)
+  // Estados para Fechamento de Caixa por Operação (Master Retail e Mazza)
   const [lojasDisponiveis, setLojasDisponiveis] = useState<any[]>([])
   const [lojaFechamentoId, setLojaFechamentoId] = useState<string>('')
 
@@ -132,12 +121,6 @@ export const Importacoes: React.FC = () => {
   const [totalMazza, setTotalMazza] = useState<number>(0)
   const [arquivoMazzaNome, setArquivoMazzaNome] = useState('')
   const [importandoMazza, setImportandoMazza] = useState(false)
-
-  // 3. Extrato iFood
-  const [itensIfood, setItensIfood] = useState<ItemIfoodImportado[]>([])
-  const [totalIfood, setTotalIfood] = useState<number>(0)
-  const [arquivoIfoodNome, setArquivoIfoodNome] = useState('')
-  const [importandoIfood, setImportandoIfood] = useState(false)
 
   const { toast } = useToast()
 
@@ -434,96 +417,6 @@ export const Importacoes: React.FC = () => {
       })
     } finally {
       setImportandoExtratoBanco(false)
-    }
-  }
-
-  // Upload Extrato de Cartão (Cielo / Rede)
-  const handleUploadCartoes = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-
-    setArquivoCartaoNome(file.name)
-    try {
-      const buffer = await file.arrayBuffer()
-      const wb = XLSX.read(buffer, { type: 'array' })
-      const firstSheet = wb.Sheets[wb.SheetNames[0]]
-      const jsonRows = XLSX.utils.sheet_to_json<any[]>(firstSheet, { header: 1 })
-
-      const trans = parseExtratoCartoes(jsonRows, adquirenteSelecionada)
-      if (trans.length === 0) {
-        toast({
-          title: 'Aviso',
-          description: 'Nenhuma transação de cartão encontrada no arquivo.',
-          variant: 'destructive',
-        })
-        setTransacoesCartaoLidas([])
-      } else {
-        setTransacoesCartaoLidas(trans)
-        toast({
-          title: 'Extrato de cartões lido!',
-          description: `${trans.length} transações mapeadas da adquirente ${adquirenteSelecionada}.`,
-        })
-      }
-    } catch (err: any) {
-      toast({
-        title: 'Erro ao ler arquivo de cartões',
-        description: err.message,
-        variant: 'destructive',
-      })
-    }
-  }
-
-  const handleConfirmarImportacaoCartoes = async () => {
-    if (!transacoesCartaoLidas.length) return
-
-    setImportandoCartoes(true)
-    let inseridos = 0
-    let duplicados = 0
-
-    try {
-      for (const t of transacoesCartaoLidas) {
-        try {
-          const existe = await pb.collection('transacoes_adquirente').getList(1, 1, {
-            filter: `hash_dedup = '${t.hash_dedup}'`,
-          })
-
-          if (existe.items.length > 0) {
-            duplicados++
-            continue
-          }
-
-          await pb.collection('transacoes_adquirente').create({
-            adquirente: t.adquirente,
-            nsu: t.nsu,
-            bandeira: t.bandeira,
-            valor_bruto: t.valor_bruto,
-            taxa: t.taxa,
-            valor_liquido: t.valor_liquido,
-            data_transacao: t.data_transacao,
-            data_recebimento_prevista: t.data_recebimento_prevista,
-            status: t.status,
-            hash_dedup: t.hash_dedup,
-          })
-          inseridos++
-        } catch (_) {
-          duplicados++
-        }
-      }
-
-      toast({
-        title: 'Extrato de cartões importado com sucesso!',
-        description: `${inseridos} transações gravadas. ${duplicados} já existiam (deduplicadas).`,
-      })
-      setTransacoesCartaoLidas([])
-      setArquivoCartaoNome('')
-    } catch (err: any) {
-      toast({
-        title: 'Erro ao gravar transações',
-        description: err.message,
-        variant: 'destructive',
-      })
-    } finally {
-      setImportandoCartoes(false)
     }
   }
 
@@ -934,81 +827,6 @@ export const Importacoes: React.FC = () => {
     }
   }
 
-  // Handlers para Extrato iFood
-  const handleUploadIfood = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-
-    setImportandoIfood(true)
-    setArquivoIfoodNome(file.name)
-    try {
-      const arrayBuffer = await file.arrayBuffer()
-      const parsed = parseIfoodWorkbook(arrayBuffer)
-      if (parsed.itens.length === 0) {
-        toast({
-          title: 'Aviso na leitura',
-          description: 'Nenhum pedido iFood identificado na planilha.',
-          variant: 'destructive',
-        })
-        setItensIfood([])
-        setTotalIfood(0)
-      } else {
-        setItensIfood(parsed.itens)
-        setTotalIfood(parsed.total)
-        toast({
-          title: 'Extrato iFood lido!',
-          description: `${parsed.itens.length} pedidos encontrados. Total bruto: R$ ${parsed.total.toFixed(2)}.`,
-        })
-      }
-    } catch (err: any) {
-      toast({
-        title: 'Erro ao ler extrato iFood',
-        description: err.message,
-        variant: 'destructive',
-      })
-      setItensIfood([])
-      setTotalIfood(0)
-    } finally {
-      setImportandoIfood(false)
-    }
-  }
-
-  const handleConfirmarImportacaoIfood = async () => {
-    if (!itensIfood.length || !lojaFechamentoId) {
-      toast({
-        title: 'Selecione a loja de destino',
-        description: 'Vincule as vendas do iFood à loja correspondente.',
-        variant: 'destructive',
-      })
-      return
-    }
-
-    setImportandoIfood(true)
-    try {
-      const res = await salvarIfoodVendasLote(
-        lojaFechamentoId,
-        itensIfood,
-        arquivoIfoodNome || 'extrato_ifood.xlsx',
-      )
-
-      toast({
-        title: 'Vendas iFood importadas com sucesso!',
-        description: `${res.gravados} novos pedidos gravados, ${res.atualizados} atualizados. Fechamentos sincronizados.`,
-      })
-      setItensIfood([])
-      setTotalIfood(0)
-      setArquivoIfoodNome('')
-    } catch (err: any) {
-      toast({
-        title: 'Erro ao gravar vendas iFood',
-        description: err.message,
-        variant: 'destructive',
-      })
-    } finally {
-      setImportandoIfood(false)
-    }
-  }
-
   const temPermissaoImportacoes = isAdmin || can('importacoes', 'visualizar')
 
   if (!temPermissaoImportacoes) {
@@ -1038,7 +856,7 @@ export const Importacoes: React.FC = () => {
         </p>
       </div>
 
-      {/* BLOCO EXCLUSIVO FINANCEIRO/ADMIN: IMPORTAÇÃO POR OPERAÇÃO (CACAU SHOW / MASTER RETAIL / MAZZA / IFOOD) */}
+      {/* BLOCO EXCLUSIVO FINANCEIRO/ADMIN: IMPORTAÇÃO POR OPERAÇÃO (CACAU SHOW / MASTER RETAIL / MAZZA) */}
       {podeImportarFechamentos && (
         <div className="space-y-4 pt-2">
           <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
@@ -1551,58 +1369,6 @@ export const Importacoes: React.FC = () => {
               )}
             </CardContent>
           </Card>
-
-          {/* 3. EXTRATO IFOOD */}
-          <Card className="border-red-200 bg-red-50/20 shadow-sm">
-            <CardHeader className="pb-3 border-b border-red-100">
-              <CardTitle className="text-xs font-bold uppercase tracking-wider text-red-950 flex items-center justify-between">
-                <span className="flex items-center gap-2">
-                  <Landmark className="w-4 h-4 text-red-600" />
-                  Importar Extrato iFood (.xlsx)
-                </span>
-                <span className="text-[10px] text-red-800 font-normal">
-                  Grava em ifood_vendas e concilia
-                </span>
-              </CardTitle>
-              <CardDescription className="text-xs text-red-900/80">
-                Relatório de pedidos do portal iFood com taxa de comissão e valor líquido repassado.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="p-4 space-y-3 text-xs">
-              <div className="flex flex-col sm:flex-row items-center gap-3">
-                <div className="w-full">
-                  <label className="text-[11px] font-medium text-slate-700 block mb-1">
-                    Arquivo do Portal iFood (.xlsx ou .xls)
-                  </label>
-                  <input
-                    type="file"
-                    accept=".xlsx,.xls"
-                    onChange={handleUploadIfood}
-                    className="text-xs block w-full text-slate-500 file:mr-2 file:py-1 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-red-100 file:text-red-800 hover:file:bg-red-200 cursor-pointer"
-                  />
-                </div>
-              </div>
-
-              {itensIfood.length > 0 && (
-                <div className="p-3 bg-red-50 border border-red-200 rounded-lg space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-red-950">
-                      {itensIfood.length} pedidos identificados | Total bruto: R${' '}
-                      {totalIfood.toFixed(2)}
-                    </span>
-                    <Button
-                      onClick={handleConfirmarImportacaoIfood}
-                      disabled={importandoIfood}
-                      size="sm"
-                      className="bg-red-600 hover:bg-red-700 text-white text-xs h-7"
-                    >
-                      {importandoIfood ? 'Importando...' : 'Gravar Pedidos iFood'}
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
         </div>
       )}
 
@@ -1695,103 +1461,6 @@ export const Importacoes: React.FC = () => {
                           >
                             {l.tipo}
                           </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* SEÇÃO B: IMPORTAÇÃO DE EXTRATO DE CARTÕES (CIELO / REDE) */}
-      <Card className="border-purple-200 bg-purple-50/20 shadow-sm">
-        <CardHeader className="pb-3 border-b border-purple-100">
-          <CardTitle className="text-xs font-bold uppercase tracking-wider text-purple-950 flex items-center justify-between">
-            <span className="flex items-center gap-2">
-              <CreditCard className="w-4 h-4 text-purple-700" />
-              Importar Extrato de Cartões / Adquirentes (Cielo / Rede)
-            </span>
-            <span className="text-[10px] text-purple-800 font-normal">NSU e Taxas</span>
-          </CardTitle>
-          <CardDescription className="text-xs text-purple-900/80">
-            Importação de relatórios de liquidação para cruzar vendas em cartão vs extrato de
-            recebíveis.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="p-4 space-y-3 text-xs">
-          <div className="flex flex-col sm:flex-row items-center gap-3">
-            <div className="w-full sm:w-1/3">
-              <label className="text-[11px] font-medium text-slate-700 block mb-1">
-                Adquirente / Operadora *
-              </label>
-              <Select value={adquirenteSelecionada} onValueChange={setAdquirenteSelecionada}>
-                <SelectTrigger className="h-8 text-xs bg-white">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="Cielo">Cielo</SelectItem>
-                  <SelectItem value="Rede">Rede</SelectItem>
-                  <SelectItem value="Stone">Stone</SelectItem>
-                  <SelectItem value="PagBank">PagBank</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="w-full sm:w-2/3">
-              <label className="text-[11px] font-medium text-slate-700 block mb-1">
-                Arquivo do Portal (.xlsx ou .csv)
-              </label>
-              <input
-                type="file"
-                accept=".xlsx,.xls,.csv"
-                onChange={handleUploadCartoes}
-                className="text-xs block w-full text-slate-500 file:mr-2 file:py-1 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-purple-100 file:text-purple-800 hover:file:bg-purple-200 cursor-pointer"
-              />
-            </div>
-          </div>
-
-          {transacoesCartaoLidas.length > 0 && (
-            <div className="p-3 bg-white border border-purple-200 rounded-lg space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-purple-950">
-                  {transacoesCartaoLidas.length} transações ({arquivoCartaoNome})
-                </span>
-                <Button
-                  onClick={handleConfirmarImportacaoCartoes}
-                  disabled={importandoCartoes}
-                  size="sm"
-                  className="bg-purple-600 hover:bg-purple-700 text-white text-xs h-7"
-                >
-                  {importandoCartoes ? 'Importando...' : 'Gravar Transações Adquirente'}
-                </Button>
-              </div>
-              <div className="max-h-40 overflow-y-auto border border-slate-100 rounded text-[11px]">
-                <table className="w-full text-left">
-                  <thead className="bg-slate-50 text-slate-600 sticky top-0">
-                    <tr>
-                      <th className="p-1.5">Data</th>
-                      <th className="p-1.5">NSU</th>
-                      <th className="p-1.5">Bandeira</th>
-                      <th className="p-1.5 text-right">Bruto (R$)</th>
-                      <th className="p-1.5 text-right">Taxa</th>
-                      <th className="p-1.5 text-right">Líquido (R$)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {transacoesCartaoLidas.slice(0, 15).map((t, idx) => (
-                      <tr key={idx}>
-                        <td className="p-1.5 font-mono">{t.data_transacao}</td>
-                        <td className="p-1.5 font-mono">{t.nsu}</td>
-                        <td className="p-1.5">{t.bandeira}</td>
-                        <td className="p-1.5 text-right font-mono">{t.valor_bruto.toFixed(2)}</td>
-                        <td className="p-1.5 text-right font-mono text-slate-500">
-                          {t.taxa.toFixed(2)}
-                        </td>
-                        <td className="p-1.5 text-right font-mono font-bold text-slate-900">
-                          {t.valor_liquido.toFixed(2)}
                         </td>
                       </tr>
                     ))}

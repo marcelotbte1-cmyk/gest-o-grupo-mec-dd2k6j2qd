@@ -16,7 +16,9 @@ import {
   TrendingUp,
   X,
   Calendar,
+  UploadCloud,
 } from 'lucide-react'
+import { ModalImportarConciliacao } from '@/components/conciliacao/ModalImportarConciliacao'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent } from '@/components/ui/card'
@@ -101,6 +103,9 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
     user?.perfil === 'Financeiro' ||
     can('fechamentos', 'excluir') ||
     can('fechamentos', 'editar')
+
+  // Modal Importar Conciliação (Cielo / Alelo / iFood)
+  const [modalImportarConciliacaoAberto, setModalImportarConciliacaoAberto] = useState(false)
 
   // Operação ativa: Cacau Show padrão
   const [operacoes, setOperacoes] = useState<OperacaoItem[]>([])
@@ -593,6 +598,17 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
+          {podeGerenciarFechamentos && (
+            <Button
+              onClick={() => setModalImportarConciliacaoAberto(true)}
+              size="sm"
+              className="text-xs h-8 bg-amber-600 hover:bg-amber-700 text-white font-semibold shadow-sm"
+            >
+              <UploadCloud className="w-3.5 h-3.5 mr-1.5" />
+              Importar conciliação
+            </Button>
+          )}
+
           {podeGerenciarFechamentos && (
             <Button
               onClick={() => {
@@ -1465,6 +1481,15 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {/* MODAL ÚNICO: IMPORTAR CONCILIAÇÃO (CIELO / ALELO / IFOOD) */}
+      <ModalImportarConciliacao
+        aberto={modalImportarConciliacaoAberto}
+        onOpenChange={setModalImportarConciliacaoAberto}
+        lojas={lojas}
+        lojaPadraoId={lojaFiltro}
+        usuarioId={user?.id}
+        onImportadoSucesso={carregarMatriz}
+      />
     </div>
   )
 }
