@@ -37,7 +37,7 @@ export interface ConciliacaoValoresMatriz {
 }
 
 export interface ResultadoValoresMatriz {
-  dinheiro: number // Fechamento - Conciliação
+  dinheiro: number // Conciliação - Fechamento
   cartaoCred1x: number
   cartaoCredParc: number
   cartaoDebTef: number
@@ -245,13 +245,15 @@ export function extrairFechamentoValores(fech: any): FechamentoValoresMatriz {
 }
 
 /**
- * Calcula a linha RESULTADO: Fechamento − Conciliação
+ * Calcula a linha RESULTADO: Conciliação − Fechamento
+ * Base: relatórios de conciliação das operadoras; subtrai o fechamento Master Retail.
+ * Diferença negativa (em falta) fica com sinal negativo.
  */
 export function calcularResultadoMatriz(
   fech: FechamentoValoresMatriz,
   conc: ConciliacaoValoresMatriz,
 ): ResultadoValoresMatriz {
-  const calc = (f: number, c: number) => Math.round((f - c) * 100) / 100
+  const calc = (f: number, c: number) => Math.round((c - f) * 100) / 100
 
   return {
     dinheiro: calc(fech.dinheiro, conc.dinheiro),

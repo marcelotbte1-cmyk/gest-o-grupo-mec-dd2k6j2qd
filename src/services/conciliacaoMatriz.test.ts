@@ -30,12 +30,12 @@ describe('conciliacaoMatrizService', () => {
     expect(chaves).toContain('totalDia')
   })
 
-  it('calcula o resultado (Fechamento − Conciliação) com resultado negativo em falta', () => {
+  it('calcula o resultado (Conciliação − Fechamento) com diferença negativa quando conciliação é menor (falta)', () => {
     const fech: FechamentoValoresMatriz = {
       dinheiro: 1000,
       cartaoCred1x: 500,
       cartaoCredParc: 300,
-      cartaoDebTef: 200,
+      cartaoDebTef: 250,
       pixTef: 150,
       pixPos: 50,
       alimentacaoTef: 0,
@@ -46,14 +46,14 @@ describe('conciliacaoMatrizService', () => {
       ecommerce: 0,
       mazzaDinheiro: 120,
       boleto: 0,
-      totalDia: 2400,
+      totalDia: 2450,
     }
 
     const conc: ConciliacaoValoresMatriz = {
-      dinheiro: 1050, // Sobra de 50 no dinheiro físico
+      dinheiro: 950, // Conciliação menor que fechamento (-50, falta)
       cartaoCred1x: 500,
       cartaoCredParc: 300,
-      cartaoDebTef: 250, // Divergência
+      cartaoDebTef: 200, // Conciliação menor que fechamento (-50, falta)
       pixTef: 150,
       pixPos: 50,
       alimentacaoTef: 0,
@@ -64,14 +64,14 @@ describe('conciliacaoMatrizService', () => {
       ecommerce: 0,
       mazzaDinheiro: 120,
       boleto: 0,
-      totalDia: 2500,
+      totalDia: 2350,
     }
 
     const res = calcularResultadoMatriz(fech, conc)
-    expect(res.dinheiro).toBe(-50) // 1000 - 1050 = -50
+    expect(res.dinheiro).toBe(-50) // 950 - 1000 = -50 (Conciliação - Fechamento)
     expect(res.cartaoCred1x).toBe(0)
-    expect(res.cartaoDebTef).toBe(-50)
-    expect(res.totalDia).toBe(-100) // 2400 - 2500 = -100
+    expect(res.cartaoDebTef).toBe(-50) // 200 - 250 = -50
+    expect(res.totalDia).toBe(-100) // 2350 - 2450 = -100
   })
 
   it('extrai corretamente os valores do fechamento com recebimentos discriminados', () => {

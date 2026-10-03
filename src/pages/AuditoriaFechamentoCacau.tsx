@@ -279,7 +279,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
         })
         concValores.totalDia = Math.round(somaConc * 100) / 100
 
-        // Linha C: RESULTADO (Fechamento − Conciliação)
+        // Linha C: RESULTADO (Conciliação − Fechamento)
         const resultadoValores = calcularResultadoMatriz(fechValores, concValores)
 
         // Ocorrência aberta
@@ -757,7 +757,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
 
         <div className="p-2.5 bg-white border border-slate-200 rounded-lg">
           <span className="text-[10px] text-slate-500 uppercase tracking-wider block">
-            Diferença Geral (Fechamento − Conciliação)
+            Diferença Geral (Conciliação − Fechamento)
           </span>
           <span
             className={`text-sm font-bold font-mono ${
@@ -1019,7 +1019,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                         })}
                       </tr>
 
-                      {/* LINHA 3: RESULTADO (Fechamento − Conciliação, negativo em vermelho) */}
+                      {/* LINHA 3: RESULTADO (Conciliação − Fechamento, negativo em vermelho) */}
                       <tr className="bg-slate-50/70 hover:bg-slate-100/60 font-mono">
                         {/* Rótulo Linha 3 */}
                         <td className="p-2 border-r border-slate-200 font-bold text-slate-900 bg-slate-200/50 text-center text-[10px]">
