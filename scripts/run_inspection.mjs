@@ -45,11 +45,13 @@ for (const [key, filePath] of Object.entries(files)) {
 
     const rawHeaders = headerIdx >= 0 ? rows[headerIdx] : []
     const headers = rawHeaders.map((h, i) =>
-      h !== undefined && h !== null && String(h).trim() !== '' ? String(h).trim() : `COL_${i}`
+      h !== undefined && h !== null && String(h).trim() !== '' ? String(h).trim() : `COL_${i}`,
     )
     const dataRows =
       headerIdx >= 0
-        ? rows.slice(headerIdx + 1).filter((r) => r.some((c) => c !== '' && c !== null && c !== undefined))
+        ? rows
+            .slice(headerIdx + 1)
+            .filter((r) => r.some((c) => c !== '' && c !== null && c !== undefined))
         : []
 
     // Coleta informacoes de colunas
@@ -75,10 +77,43 @@ for (const [key, filePath] of Object.entries(files)) {
 
     headers.forEach((h) => {
       const hLower = h.toLowerCase()
-      if (hLower.includes('data') || hLower.includes('periodo') || hLower.includes('dt') || hLower.includes('venda')) dateCols.push(h)
-      if (hLower.includes('loja') || hLower.includes('estabelecimento') || hLower.includes('cnpj') || hLower.includes('filial') || hLower.includes('restaurante')) storeCols.push(h)
-      if (hLower.includes('forma') || hLower.includes('pagamento') || hLower.includes('modalidade') || hLower.includes('produto') || hLower.includes('bandeira') || hLower.includes('canal') || hLower.includes('cartao') || hLower.includes('tipo')) modalityCols.push(h)
-      if (hLower.includes('valor') || hLower.includes('taxa') || hLower.includes('total') || hLower.includes('liquido') || hLower.includes('bruto') || hLower.includes('desconto') || hLower.includes('comissao') || hLower.includes('mdr')) valueCols.push(h)
+      if (
+        hLower.includes('data') ||
+        hLower.includes('periodo') ||
+        hLower.includes('dt') ||
+        hLower.includes('venda')
+      )
+        dateCols.push(h)
+      if (
+        hLower.includes('loja') ||
+        hLower.includes('estabelecimento') ||
+        hLower.includes('cnpj') ||
+        hLower.includes('filial') ||
+        hLower.includes('restaurante')
+      )
+        storeCols.push(h)
+      if (
+        hLower.includes('forma') ||
+        hLower.includes('pagamento') ||
+        hLower.includes('modalidade') ||
+        hLower.includes('produto') ||
+        hLower.includes('bandeira') ||
+        hLower.includes('canal') ||
+        hLower.includes('cartao') ||
+        hLower.includes('tipo')
+      )
+        modalityCols.push(h)
+      if (
+        hLower.includes('valor') ||
+        hLower.includes('taxa') ||
+        hLower.includes('total') ||
+        hLower.includes('liquido') ||
+        hLower.includes('bruto') ||
+        hLower.includes('desconto') ||
+        hLower.includes('comissao') ||
+        hLower.includes('mdr')
+      )
+        valueCols.push(h)
     })
 
     sheets[sheetName] = {

@@ -1,5 +1,5 @@
 // Executa imediatamente na inicialização para inspecionar
-(() => {
+;(() => {
   try {
     const urls = {
       ifood:
