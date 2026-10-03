@@ -1007,12 +1007,32 @@ export const Importacoes: React.FC = () => {
                       Relatório Master Retail Identificado:
                     </span>
                     <span className="text-xs font-bold text-emerald-900">
-                      {resultadoMR.dias.length} dias | Total: R${' '}
+                      {resultadoMR.dias.length} dia(s) identificado(s) | Total: R${' '}
                       {resultadoMR.totalConsolidado.toFixed(2)}
                     </span>
                   </div>
 
-                  <div className="max-h-48 overflow-y-auto border border-emerald-200 rounded bg-white text-[11px]">
+                  {resultadoMR.datasNaoIdentificadas && (
+                    <div className="p-2.5 bg-amber-50 border border-amber-300 rounded text-amber-900 text-xs flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>
+                        <strong>Atenção:</strong> Datas não identificadas nas linhas do arquivo —
+                        confira antes de gravar.
+                      </span>
+                    </div>
+                  )}
+
+                  {resultadoMR.avisos &&
+                    resultadoMR.avisos.length > 0 &&
+                    !resultadoMR.datasNaoIdentificadas && (
+                      <div className="p-2 bg-blue-50 border border-blue-200 rounded text-blue-900 text-[11px] space-y-0.5">
+                        {resultadoMR.avisos.map((av, avIdx) => (
+                          <div key={avIdx}>• {av}</div>
+                        ))}
+                      </div>
+                    )}
+
+                  <div className="max-h-64 overflow-y-auto border border-emerald-200 rounded bg-white text-[11px]">
                     <table className="w-full text-left border-collapse">
                       <thead className="bg-emerald-100/60 text-emerald-950 border-b border-emerald-200 sticky top-0">
                         <tr>

@@ -81,6 +81,7 @@ export interface ResultadoParseMasterRetail {
   formato: 'master_retail_multiaba' | 'master_retail_dia_a_dia' | 'simples'
   dias: DiaMasterRetailParsed[]
   totalConsolidado: number
+  datasNaoIdentificadas?: boolean
   avisos: string[]
   erros: string[]
 }
@@ -113,13 +114,20 @@ export function parseMasterRetailWorkbook(
   const temOcorrencias = sheetNamesNorm.some((s) => s.includes('ocorrencia'))
 
   if (temRecebimentos || (temMovimentos && temOcorrencias)) {
-    // Formato dia único (ou multi-dia na mesma aba)
-    const diaParsed = parseMasterRetailStandardSheets(wb, nomeArquivo)
-    if (diaParsed) {
-      resultado.dias.push(diaParsed)
-      resultado.totalConsolidado = diaParsed.totalFaturamentoGeral
+    // Formato padrão das 3 abas clássicas (pode conter 1 dia ou MULTI-DIA explodido)
+    const parsedStandard = parseMasterRetailStandardSheets(wb, nomeArquivo)
+    if (parsedStandard && parsedStandard.dias.length > 0) {
+      resultado.dias = parsedStandard.dias
+      resultado.formato = 'master_retail_multiaba'
+      resultado.totalConsolidado =
+        Math.round(parsedStandard.dias.reduce((acc, d) => acc + d.totalFaturamentoGeral, 0) * 100) /
+        100
       resultado.sucesso = true
+      resultado.avisos = parsedStandard.avisos || []
       return resultado
+    }
+    if (parsedStandard?.avisos?.length) {
+      resultado.avisos.push(...parsedStandard.avisos)
     }
   }
 
@@ -149,13 +157,29 @@ export function parseMasterRetailWorkbook(
   if (sheetNames.length >= 1) {
     const ws = wb.Sheets[sheetNames[0]]
     const rows: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' })
-    const dataInvertida = parseDataBr(nomeArquivo) || new Date().toISOString().split('T')[0]
-    const diaParsed = parseLinhasDiaAvulso(rows, dataInvertida)
-    if (diaParsed) {
-      resultado.dias.push(diaParsed)
-      resultado.totalConsolidado = diaParsed.totalFaturamentoGeral
-      resultado.sucesso = true
-      return resultado
+    const dataEncontradaNome = parseDataBr(nomeArquivo)
+    if (dataEncontradaNome) {
+      const diaParsed = parseLinhasDiaAvulso(rows, dataEncontradaNome)
+      if (diaParsed) {
+        resultado.dias.push(diaParsed)
+        resultado.totalConsolidado = diaParsed.totalFaturamentoGeral
+        resultado.sucesso = true
+        return resultado
+      }
+    } else {
+      // Data não identificada no nome nem na aba
+      const hoje = new Date().toISOString().split('T')[0]
+      const diaParsed = parseLinhasDiaAvulso(rows, hoje)
+      if (diaParsed) {
+        resultado.dias.push(diaParsed)
+        resultado.totalConsolidado = diaParsed.totalFaturamentoGeral
+        resultado.sucesso = true
+        resultado.datasNaoIdentificadas = true
+        resultado.avisos.push(
+          'Datas não identificadas no arquivo — confira e edite antes de gravar.',
+        )
+        return resultado
+      }
     }
   }
 
@@ -166,12 +190,52 @@ export function parseMasterRetailWorkbook(
 }
 
 /**
- * Processa as abas clássicas 'movimentos', 'recebimentos', 'ocorrencias' do Master Retail
+ * Extrai qualquer data no formato DD/MM/YYYY, YYYY-MM-DD ou DD.MM.YYYY de um texto qualquer
+ * Retorna no padrão ISO YYYY-MM-DD ou null
  */
-function parseMasterRetailStandardSheets(
+export function extrairDataDeTexto(texto: any): string | null {
+  if (!texto) return null
+  const str = String(texto).trim()
+
+  // Procura padrão DD/MM/YYYY ou DD-MM-YYYY ou DD.MM.YYYY
+  const matchBr = str.match(/(?:^|[^\d])(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})(?:[^\d]|$)/)
+  if (matchBr) {
+    const dia = matchBr[1].padStart(2, '0')
+    const mes = matchBr[2].padStart(2, '0')
+    const ano = matchBr[3]
+    const dNum = parseInt(dia, 10)
+    const mNum = parseInt(mes, 10)
+    if (dNum >= 1 && dNum <= 31 && mNum >= 1 && mNum <= 12) {
+      return `${ano}-${mes}-${dia}`
+    }
+  }
+
+  // Procura padrão YYYY-MM-DD ou YYYY/MM/DD
+  const matchIso = str.match(/(?:^|[^\d])(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})(?:[^\d]|$)/)
+  if (matchIso) {
+    const ano = matchIso[1]
+    const mes = matchIso[2].padStart(2, '0')
+    const dia = matchIso[3].padStart(2, '0')
+    const dNum = parseInt(dia, 10)
+    const mNum = parseInt(mes, 10)
+    if (dNum >= 1 && dNum <= 31 && mNum >= 1 && mNum <= 12) {
+      return `${ano}-${mes}-${dia}`
+    }
+  }
+
+  // Tenta parseDataBr direto
+  return parseDataBr(str)
+}
+
+/**
+ * Processa as abas clássicas 'movimentos', 'recebimentos', 'ocorrencias' do Master Retail
+ * MULTI-DIA: detecta se o arquivo cobre um único dia ou um período com múltiplos dias (ex.: 01/09 a 30/09)
+ * e gera um DiaMasterRetailParsed para CADA dia detectado.
+ */
+export function parseMasterRetailStandardSheets(
   wb: XLSX.WorkBook,
   nomeArquivo?: string,
-): DiaMasterRetailParsed | null {
+): { dias: DiaMasterRetailParsed[]; avisos: string[]; datasNaoIdentificadas?: boolean } | null {
   const getSheetRows = (keyword: string): any[][] | null => {
     for (const name of wb.SheetNames) {
       if (normalizarTexto(name).includes(keyword)) {
@@ -186,18 +250,28 @@ function parseMasterRetailStandardSheets(
   const rowsRecebimentos = getSheetRows('recebimento') || []
   const rowsOcorrencias = getSheetRows('ocorrencia') || []
 
-  const pdvs: DetalhePdvFechamento[] = []
-  let dataIdentificada: string | null = null
-  let lojaIdentificada: string = ''
+  if (
+    rowsMovimentos.length === 0 &&
+    rowsRecebimentos.length === 0 &&
+    rowsOcorrencias.length === 0
+  ) {
+    return null
+  }
 
-  // 1. Parse Movimentos
+  // 1. Identificar loja e analisar movimentos com agrupamento por dia
+  let lojaIdentificada = ''
+  const pdvsPorDia = new Map<string, DetalhePdvFechamento[]>()
+  const pdvsSemData: DetalhePdvFechamento[] = []
+
   for (let r = 0; r < rowsMovimentos.length; r++) {
     const row = rowsMovimentos[r]
     const c0 = String(row[0] || '').trim()
     const c1 = String(row[1] || '').trim()
     const normC0 = normalizarTexto(c0)
 
-    if (r === 0 || normC0.includes('loja') || normC0.includes('movimentos')) continue
+    if (r === 0 || normC0.includes('loja') || normC0.includes('movimentos')) {
+      continue
+    }
 
     if (c0 && !lojaIdentificada) {
       lojaIdentificada = c0
@@ -211,63 +285,116 @@ function parseMasterRetailStandardSheets(
     const fechamento = String(row[6] || '').trim()
 
     if (pdv || c0) {
-      pdvs.push({ pdv, turno, operador, situacao, abertura, fechamento })
-      if (!dataIdentificada) {
-        dataIdentificada = parseDataBr(abertura) || parseDataBr(fechamento)
+      const detalhe: DetalhePdvFechamento = { pdv, turno, operador, situacao, abertura, fechamento }
+      const dataAbertura = extrairDataDeTexto(abertura)
+      const dataFechamento = extrairDataDeTexto(fechamento)
+      const dataPdv = dataAbertura || dataFechamento
+
+      if (dataPdv) {
+        if (!pdvsPorDia.has(dataPdv)) pdvsPorDia.set(dataPdv, [])
+        pdvsPorDia.get(dataPdv)!.push(detalhe)
+      } else {
+        pdvsSemData.push(detalhe)
       }
     }
   }
 
   // 2. Parse Ocorrências (Reforço, Sangria, Cancelamento)
-  let reforcoTotal = 0
-  let reforcoQtd = 0
-  let sangriaTotal = 0
-  let sangriaQtd = 0
-  let sangriaCaixinhaTotal = 0
-  let cancelamentoCuponsTotal = 0
-  let cancelamentoCuponsQtd = 0
-  let cancelamentoItensTotal = 0
-  let cancelamentoItensQtd = 0
-  const detalhesCancelamentos: DetalheCancelamento[] = []
+  // Agrupa por dia quando houver data em linhas ou em cabeçalhos de seção
+  interface OcorrenciasAcumulador {
+    reforcoTotal: number
+    reforcoQtd: number
+    sangriaTotal: number
+    sangriaQtd: number
+    sangriaCaixinhaTotal: number
+    cancelamentoCuponsTotal: number
+    cancelamentoCuponsQtd: number
+    cancelamentoItensTotal: number
+    cancelamentoItensQtd: number
+    detalhesCancelamentos: DetalheCancelamento[]
+  }
 
+  const criarOcorrenciasVazias = (): OcorrenciasAcumulador => ({
+    reforcoTotal: 0,
+    reforcoQtd: 0,
+    sangriaTotal: 0,
+    sangriaQtd: 0,
+    sangriaCaixinhaTotal: 0,
+    cancelamentoCuponsTotal: 0,
+    cancelamentoCuponsQtd: 0,
+    cancelamentoItensTotal: 0,
+    cancelamentoItensQtd: 0,
+    detalhesCancelamentos: [],
+  })
+
+  const ocorrenciasPorDia = new Map<string, OcorrenciasAcumulador>()
+  const ocorrenciasGlobais = criarOcorrenciasVazias()
+  let diaOcorrenciaAtual: string | null = null
   let currentBlock = ''
+
   for (let r = 0; r < rowsOcorrencias.length; r++) {
     const row = rowsOcorrencias[r]
-    const c0 = String(row[0] || '')
-      .replace(/^(ocorrencias|ocorrências)\s*:\s*/i, '')
-      .trim()
+    const c0Raw = String(row[0] || '').trim()
+
+    // Verifica se há cabeçalho de seção de ocorrências com data (ex.: "Ocorrências: 01/09/2026")
+    const dataNoCabecalhoOc = extrairDataDeTexto(c0Raw)
+    if (dataNoCabecalhoOc) {
+      diaOcorrenciaAtual = dataNoCabecalhoOc
+      if (!ocorrenciasPorDia.has(diaOcorrenciaAtual)) {
+        ocorrenciasPorDia.set(diaOcorrenciaAtual, criarOcorrenciasVazias())
+      }
+    }
+
+    const c0 = c0Raw.replace(/^(ocorrencias|ocorrências)\s*:\s*/i, '').trim()
     const normC0 = normalizarTexto(c0)
     const valCol = parseNumeroPtBr(row[1]) || 0
     const qtdCol = parseInt(String(row[2] || '0'), 10) || 0
 
+    const targetOc = diaOcorrenciaAtual
+      ? ocorrenciasPorDia.get(diaOcorrenciaAtual)!
+      : ocorrenciasGlobais
+
     if (normC0.includes('reforco')) {
       currentBlock = 'reforco'
-      reforcoTotal = valCol
-      reforcoQtd = qtdCol
+      targetOc.reforcoTotal += valCol
+      targetOc.reforcoQtd += qtdCol
       continue
     } else if (normC0.includes('sangria')) {
       currentBlock = 'sangria'
-      sangriaTotal = valCol
-      sangriaQtd = qtdCol
+      targetOc.sangriaTotal += valCol
+      targetOc.sangriaQtd += qtdCol
       continue
     } else if (normC0.includes('cancelamento de cupom') || normC0.includes('cancelamento cupom')) {
       currentBlock = 'cancelamento_cupom'
-      cancelamentoCuponsTotal = valCol
-      cancelamentoCuponsQtd = qtdCol
+      targetOc.cancelamentoCuponsTotal += valCol
+      targetOc.cancelamentoCuponsQtd += qtdCol
       continue
     } else if (normC0.includes('cancelamento de item') || normC0.includes('cancelamento item')) {
       currentBlock = 'cancelamento_item'
-      cancelamentoItensTotal = valCol
-      cancelamentoItensQtd = qtdCol
+      targetOc.cancelamentoItensTotal += valCol
+      targetOc.cancelamentoItensQtd += qtdCol
       continue
     }
 
-    // Detalhe de sangrias para caixinha
+    // Detalhe de sangrias para caixinha (procura data na linha de detalhe se houver)
     if (currentBlock === 'sangria' && row.length >= 6) {
       const obs = row.join(' ').toLowerCase()
       const valDet = parseNumeroPtBr(row[5]) || parseNumeroPtBr(row[6])
       if (valDet && obs.includes('sangria para caixinha')) {
-        sangriaCaixinhaTotal += valDet
+        // Tenta achar data na linha
+        const dataLinha =
+          extrairDataDeTexto(row[3]) ||
+          extrairDataDeTexto(row[2]) ||
+          extrairDataDeTexto(row[4]) ||
+          diaOcorrenciaAtual
+        if (dataLinha) {
+          if (!ocorrenciasPorDia.has(dataLinha)) {
+            ocorrenciasPorDia.set(dataLinha, criarOcorrenciasVazias())
+          }
+          ocorrenciasPorDia.get(dataLinha)!.sangriaCaixinhaTotal += valDet
+        } else {
+          ocorrenciasGlobais.sangriaCaixinhaTotal += valDet
+        }
       }
     }
 
@@ -279,65 +406,129 @@ function parseMasterRetailStandardSheets(
       if (normalizarTexto(String(row[1] || '')).includes('pdv')) continue
       const valDet = parseNumeroPtBr(row[6]) || parseNumeroPtBr(row[5])
       if (valDet !== null && valDet > 0) {
-        const dDet = parseDataBr(row[3])
-        if (!dataIdentificada && dDet) dataIdentificada = dDet
-        detalhesCancelamentos.push({
+        const dDet = extrairDataDeTexto(row[3]) || diaOcorrenciaAtual
+        const detCancelamento: DetalheCancelamento = {
           pdv: String(row[1] || '').trim(),
           turno: String(row[2] || '').trim(),
           data: dDet || String(row[3] || '').trim(),
           hora: String(row[4] || '').trim(),
           valor: valDet,
           observacoes: String(row[8] || row[5] || '').trim(),
-        })
+        }
+
+        if (dDet) {
+          if (!ocorrenciasPorDia.has(dDet)) {
+            ocorrenciasPorDia.set(dDet, criarOcorrenciasVazias())
+          }
+          ocorrenciasPorDia.get(dDet)!.detalhesCancelamentos.push(detCancelamento)
+        } else {
+          ocorrenciasGlobais.detalhesCancelamentos.push(detCancelamento)
+        }
       }
     }
   }
 
-  // 3. Parse Recebimentos (Fonte Primária)
-  const recebimentos: ItemRecebimentoMasterRetail[] = []
-  const totais = {
-    valor: 0,
-    deposito: 0,
-    sangria: 0,
-    valorBruto: 0,
-    taxa: 0,
-    valorLiquido: 0,
-    real: 0,
-    diferenca: 0,
+  // 3. Parse Recebimentos com detecção de blocos multi-dia
+  interface RecebimentosBlocoDia {
+    data: string | null
+    recebimentos: ItemRecebimentoMasterRetail[]
+    totais: {
+      valor: number
+      deposito: number
+      sangria: number
+      valorBruto: number
+      taxa: number
+      valorLiquido: number
+      real: number
+      diferenca: number
+    }
+    reforcoTotalLinhas: number
+    totalDinheiro: number
+    totalCartao: number
+    totalPix: number
+    totalIfood: number
+    totalMoedas: number
+    totalEcommerce: number
+    totalCorpComNf: number
+    totalCorpSemNf: number
+    totalGremios: number
+    totalMazza: number
   }
 
-  let totalDinheiro = 0
-  let totalCartao = 0
-  let totalPix = 0
-  let totalIfood = 0
-  let totalMoedas = 0
-  let totalEcommerce = 0
-  let totalCorpComNf = 0
-  let totalCorpSemNf = 0
-  let totalGremios = 0
-  let totalMazza = 0
+  const criarBlocoRecebimentos = (dataStr: string | null): RecebimentosBlocoDia => ({
+    data: dataStr,
+    recebimentos: [],
+    totais: {
+      valor: 0,
+      deposito: 0,
+      sangria: 0,
+      valorBruto: 0,
+      taxa: 0,
+      valorLiquido: 0,
+      real: 0,
+      diferenca: 0,
+    },
+    reforcoTotalLinhas: 0,
+    totalDinheiro: 0,
+    totalCartao: 0,
+    totalPix: 0,
+    totalIfood: 0,
+    totalMoedas: 0,
+    totalEcommerce: 0,
+    totalCorpComNf: 0,
+    totalCorpSemNf: 0,
+    totalGremios: 0,
+    totalMazza: 0,
+  })
 
+  const blocosRecebimentos: RecebimentosBlocoDia[] = []
+  let blocoAtual: RecebimentosBlocoDia = criarBlocoRecebimentos(null)
   let itemAtual: ItemRecebimentoMasterRetail | null = null
 
   for (let r = 0; r < rowsRecebimentos.length; r++) {
     const row = rowsRecebimentos[r]
     const c0Raw = String(row[0] || '').trim()
+
+    // Detecta repetição de cabeçalho de seção com data (ex.: "Recebimentos: 01/09/2026" ou "Data: 02/09/2026")
+    const dataCabecalho = extrairDataDeTexto(c0Raw) || extrairDataDeTexto(row[1])
+    const normRowAll = normalizarTexto(row.join(' '))
+    const isNovoCabecalhoRecebimentos =
+      (normRowAll.includes('recebimentos') || normRowAll.includes('tp recebimento')) &&
+      (dataCabecalho !== null || r > 0)
+
+    if (dataCabecalho && isNovoCabecalhoRecebimentos) {
+      if (blocoAtual.recebimentos.length > 0 || blocoAtual.totais.valorBruto > 0) {
+        blocosRecebimentos.push(blocoAtual)
+      }
+      blocoAtual = criarBlocoRecebimentos(dataCabecalho)
+      itemAtual = null
+      continue
+    }
+
+    if (r === 0 || normRowAll.includes('tp recebimento')) {
+      if (dataCabecalho && !blocoAtual.data) {
+        blocoAtual.data = dataCabecalho
+      }
+      continue
+    }
+
     const c0Limpo = c0Raw.replace(/^recebimentos\s*:\s*/i, '').trim()
     const normC0 = normalizarTexto(c0Limpo)
     const c1 = String(row[1] || '').trim()
 
-    if (r === 0 || normC0.includes('tp recebimento')) continue
-
     // Linha de Totais da Planilha
     if (normC0.includes('totais') || normC0.includes('total =')) {
-      totais.valor = parseNumeroPtBr(row[1]) || 0
-      totais.deposito = parseNumeroPtBr(row[2]) || 0
-      totais.sangria = parseNumeroPtBr(row[3]) || 0
-      totais.valorBruto = parseNumeroPtBr(row[4]) || 0
-      totais.taxa = parseNumeroPtBr(row[5]) || 0
-      totais.valorLiquido = parseNumeroPtBr(row[6]) || 0
-      totais.real = parseNumeroPtBr(row[7]) || 0
-      totais.diferenca = parseNumeroPtBr(row[8]) || 0
+      blocoAtual.totais.valor = parseNumeroPtBr(row[1]) || 0
+      blocoAtual.totais.deposito = parseNumeroPtBr(row[2]) || 0
+      blocoAtual.totais.sangria = parseNumeroPtBr(row[3]) || 0
+      blocoAtual.totais.valorBruto = parseNumeroPtBr(row[4]) || 0
+      blocoAtual.totais.taxa = parseNumeroPtBr(row[5]) || 0
+      blocoAtual.totais.valorLiquido = parseNumeroPtBr(row[6]) || 0
+      blocoAtual.totais.real = parseNumeroPtBr(row[7]) || 0
+      blocoAtual.totais.diferenca = parseNumeroPtBr(row[8]) || 0
+
+      // Se houver múltiplos blocos de totais no mesmo arquivo com ou sem cabeçalho explícito
+      // Prepara fechamento deste bloco se a próxima seção for outro dia
       continue
     }
 
@@ -371,16 +562,16 @@ function parseMasterRetailStandardSheets(
 
       if (isReforco) {
         // Reforço não entra em vendas
-        reforcoTotal += valBruto
+        blocoAtual.reforcoTotalLinhas += valBruto
         continue
       }
 
       if (normC0.includes('dinheiro')) {
         categoria = 'Dinheiro'
-        totalDinheiro += valBruto
+        blocoAtual.totalDinheiro += valBruto
       } else if (normC0.includes('pix')) {
         categoria = 'PIX'
-        totalPix += valBruto
+        blocoAtual.totalPix += valBruto
       } else if (
         normC0.includes('debito') ||
         normC0.includes('credito') ||
@@ -388,32 +579,32 @@ function parseMasterRetailStandardSheets(
         normC0.includes('pos')
       ) {
         categoria = 'Cartão'
-        totalCartao += valBruto
+        blocoAtual.totalCartao += valBruto
       } else if (normC0.includes('ifood')) {
         categoria = 'iFood'
-        totalIfood += valBruto
+        blocoAtual.totalIfood += valBruto
       } else if (normC0.includes('moeda')) {
         categoria = 'Moedas'
-        totalMoedas += valBruto
+        blocoAtual.totalMoedas += valBruto
       } else if (normC0.includes('ecommerce')) {
         categoria = 'Ecommerce'
-        totalEcommerce += valBruto
+        blocoAtual.totalEcommerce += valBruto
       } else if (normC0.includes('corporativo') && normC0.includes('com nf')) {
         categoria = 'Corporativo c/ NF'
-        totalCorpComNf += valBruto
+        blocoAtual.totalCorpComNf += valBruto
       } else if (
         normC0.includes('corporativo') &&
         (normC0.includes('sem nf') || normC0.includes('s/ nf'))
       ) {
         categoria = 'Corporativo s/ NF'
-        totalCorpSemNf += valBruto
+        blocoAtual.totalCorpSemNf += valBruto
       } else if (normC0.includes('gremio')) {
         categoria = 'Grêmios'
-        totalGremios += valBruto
+        blocoAtual.totalGremios += valBruto
       }
 
       if (isMazza) {
-        totalMazza += valBruto
+        blocoAtual.totalMazza += valBruto
       }
 
       const itemRec: ItemRecebimentoMasterRetail = {
@@ -429,58 +620,212 @@ function parseMasterRetailStandardSheets(
         diferenca: dif,
         bandeiras: [],
       }
-      recebimentos.push(itemRec)
+      blocoAtual.recebimentos.push(itemRec)
       itemAtual = itemRec
     }
   }
 
-  if (!dataIdentificada && nomeArquivo) {
-    dataIdentificada = parseDataBr(nomeArquivo)
-  }
-  if (!dataIdentificada) {
-    dataIdentificada = new Date().toISOString().split('T')[0]
+  if (blocoAtual.recebimentos.length > 0 || blocoAtual.totais.valorBruto > 0) {
+    blocosRecebimentos.push(blocoAtual)
   }
 
-  const totalGeral =
-    Math.round((totais.valorBruto > 0 ? totais.valorBruto : totais.valor) * 100) / 100
-  // Faturamento = soma de todos os meios com faturamento real (inclui Mazza, deduz reforço)
-  const faturamentoSemMazza = Math.max(
-    0,
-    Math.round((totalGeral - totalMazza - reforcoTotal) * 100) / 100,
-  )
-  const totalFaturamento = Math.max(0, Math.round((totalGeral - reforcoTotal) * 100) / 100)
-
-  return {
-    data: dataIdentificada,
-    lojaCodigoOuNome: lojaIdentificada,
-    pdvs,
-    recebimentos,
-    ocorrencias: {
-      reforcoTotal,
-      reforcoQtd,
-      sangriaTotal,
-      sangriaQtd,
-      sangriaCaixinhaTotal,
-      cancelamentoCuponsTotal,
-      cancelamentoCuponsQtd,
-      cancelamentoItensTotal,
-      cancelamentoItensQtd,
-      detalhesCancelamentos,
-    },
-    totais,
-    totalDinheiro: Math.round(totalDinheiro * 100) / 100,
-    totalCartao: Math.round(totalCartao * 100) / 100,
-    totalPix: Math.round(totalPix * 100) / 100,
-    totalIfood: Math.round(totalIfood * 100) / 100,
-    totalMoedas: Math.round(totalMoedas * 100) / 100,
-    totalEcommerce: Math.round(totalEcommerce * 100) / 100,
-    totalCorpComNf: Math.round(totalCorpComNf * 100) / 100,
-    totalCorpSemNf: Math.round(totalCorpSemNf * 100) / 100,
-    totalGremios: Math.round(totalGremios * 100) / 100,
-    totalMazza: Math.round(totalMazza * 100) / 100,
-    totalLojaSemMazza: faturamentoSemMazza,
-    totalFaturamentoGeral: totalFaturamento,
+  // 4. Coletar todas as datas detectadas no arquivo (PDVs, Ocorrências, Cabeçalhos de Recebimento)
+  const todasDatasSet = new Set<string>()
+  for (const d of pdvsPorDia.keys()) todasDatasSet.add(d)
+  for (const d of ocorrenciasPorDia.keys()) todasDatasSet.add(d)
+  for (const b of blocosRecebimentos) {
+    if (b.data) todasDatasSet.add(b.data)
   }
+
+  const avisos: string[] = []
+  let datasNaoIdentificadas = false
+
+  // Se nenhuma data foi identificada nas linhas/cabeçalhos
+  if (todasDatasSet.size === 0) {
+    const dataArquivo = parseDataBr(nomeArquivo)
+    if (dataArquivo) {
+      todasDatasSet.add(dataArquivo)
+      avisos.push(`Data inferida pelo nome do arquivo: ${dataArquivo}.`)
+    } else {
+      // NÃO usar silenciosamente a data de hoje sem aviso explícito!
+      datasNaoIdentificadas = true
+      const hoje = new Date().toISOString().split('T')[0]
+      todasDatasSet.add(hoje)
+      avisos.push('Datas não identificadas no arquivo — confira antes de gravar.')
+    }
+  }
+
+  const datasOrdenadas = Array.from(todasDatasSet).sort()
+  const diasParsed: DiaMasterRetailParsed[] = []
+
+  // Cenário A: Múltiplos blocos de recebimento já delimitados por data
+  const mapBlocosPorData = new Map<string, RecebimentosBlocoDia>()
+  for (const b of blocosRecebimentos) {
+    if (b.data) {
+      mapBlocosPorData.set(b.data, b)
+    }
+  }
+
+  // Se houver exatamente 1 bloco de recebimentos sem data ou arquivo de período onde recebimentos é consolidado
+  // ou recebimentos já explodido por cabeçalho
+  const temMapeamentoExatoRecebimentos =
+    datasOrdenadas.length > 1 && datasOrdenadas.every((d) => mapBlocosPorData.has(d))
+
+  if (temMapeamentoExatoRecebimentos) {
+    // Cada dia tem seu próprio bloco de recebimentos identificado
+    for (const dataDia of datasOrdenadas) {
+      const bRec = mapBlocosPorData.get(dataDia)!
+      const pdvsDoDia = pdvsPorDia.get(dataDia) || []
+      const ocDoDia = ocorrenciasPorDia.get(dataDia) || criarOcorrenciasVazias()
+      const reforcoTotal = Math.max(ocDoDia.reforcoTotal, bRec.reforcoTotalLinhas)
+
+      const totalGeral =
+        Math.round(
+          (bRec.totais.valorBruto > 0 ? bRec.totais.valorBruto : bRec.totais.valor) * 100,
+        ) / 100
+      const faturamentoSemMazza = Math.max(
+        0,
+        Math.round((totalGeral - bRec.totalMazza - reforcoTotal) * 100) / 100,
+      )
+      const totalFaturamento = Math.max(0, Math.round((totalGeral - reforcoTotal) * 100) / 100)
+
+      diasParsed.push({
+        data: dataDia,
+        lojaCodigoOuNome: lojaIdentificada,
+        pdvs: pdvsDoDia,
+        recebimentos: bRec.recebimentos,
+        ocorrencias: {
+          reforcoTotal,
+          reforcoQtd: ocDoDia.reforcoQtd,
+          sangriaTotal: ocDoDia.sangriaTotal,
+          sangriaQtd: ocDoDia.sangriaQtd,
+          sangriaCaixinhaTotal: ocDoDia.sangriaCaixinhaTotal,
+          cancelamentoCuponsTotal: ocDoDia.cancelamentoCuponsTotal,
+          cancelamentoCuponsQtd: ocDoDia.cancelamentoCuponsQtd,
+          cancelamentoItensTotal: ocDoDia.cancelamentoItensTotal,
+          cancelamentoItensQtd: ocDoDia.cancelamentoItensQtd,
+          detalhesCancelamentos: ocDoDia.detalhesCancelamentos,
+        },
+        totais: bRec.totais,
+        totalDinheiro: Math.round(bRec.totalDinheiro * 100) / 100,
+        totalCartao: Math.round(bRec.totalCartao * 100) / 100,
+        totalPix: Math.round(bRec.totalPix * 100) / 100,
+        totalIfood: Math.round(bRec.totalIfood * 100) / 100,
+        totalMoedas: Math.round(bRec.totalMoedas * 100) / 100,
+        totalEcommerce: Math.round(bRec.totalEcommerce * 100) / 100,
+        totalCorpComNf: Math.round(bRec.totalCorpComNf * 100) / 100,
+        totalCorpSemNf: Math.round(bRec.totalCorpSemNf * 100) / 100,
+        totalGremios: Math.round(bRec.totalGremios * 100) / 100,
+        totalMazza: Math.round(bRec.totalMazza * 100) / 100,
+        totalLojaSemMazza: faturamentoSemMazza,
+        totalFaturamentoGeral: totalFaturamento,
+      })
+    }
+  } else if (datasOrdenadas.length > 1) {
+    // Cenário B: Múltiplos dias detectados (ex.: 30 dias de movimentos / ocorrências),
+    // mas os recebimentos vieram em blocos sequenciais ou em bloco único
+    const qtdDias = datasOrdenadas.length
+
+    for (let i = 0; i < qtdDias; i++) {
+      const dataDia = datasOrdenadas[i]
+      const bRec = blocosRecebimentos[i] || blocosRecebimentos[0] || criarBlocoRecebimentos(dataDia)
+      const pdvsDoDia = pdvsPorDia.get(dataDia) || []
+      const ocDoDia = ocorrenciasPorDia.get(dataDia) || criarOcorrenciasVazias()
+      const reforcoTotal = Math.max(ocDoDia.reforcoTotal, bRec.reforcoTotalLinhas)
+
+      const totalGeral =
+        Math.round(
+          (bRec.totais.valorBruto > 0 ? bRec.totais.valorBruto : bRec.totais.valor) * 100,
+        ) / 100
+      const faturamentoSemMazza = Math.max(
+        0,
+        Math.round((totalGeral - bRec.totalMazza - reforcoTotal) * 100) / 100,
+      )
+      const totalFaturamento = Math.max(0, Math.round((totalGeral - reforcoTotal) * 100) / 100)
+
+      diasParsed.push({
+        data: dataDia,
+        lojaCodigoOuNome: lojaIdentificada,
+        pdvs: pdvsDoDia,
+        recebimentos: bRec.recebimentos,
+        ocorrencias: {
+          reforcoTotal,
+          reforcoQtd: ocDoDia.reforcoQtd,
+          sangriaTotal: ocDoDia.sangriaTotal,
+          sangriaQtd: ocDoDia.sangriaQtd,
+          sangriaCaixinhaTotal: ocDoDia.sangriaCaixinhaTotal,
+          cancelamentoCuponsTotal: ocDoDia.cancelamentoCuponsTotal,
+          cancelamentoCuponsQtd: ocDoDia.cancelamentoCuponsQtd,
+          cancelamentoItensTotal: ocDoDia.cancelamentoItensTotal,
+          cancelamentoItensQtd: ocDoDia.cancelamentoItensQtd,
+          detalhesCancelamentos: ocDoDia.detalhesCancelamentos,
+        },
+        totais: bRec.totais,
+        totalDinheiro: Math.round(bRec.totalDinheiro * 100) / 100,
+        totalCartao: Math.round(bRec.totalCartao * 100) / 100,
+        totalPix: Math.round(bRec.totalPix * 100) / 100,
+        totalIfood: Math.round(bRec.totalIfood * 100) / 100,
+        totalMoedas: Math.round(bRec.totalMoedas * 100) / 100,
+        totalEcommerce: Math.round(bRec.totalEcommerce * 100) / 100,
+        totalCorpComNf: Math.round(bRec.totalCorpComNf * 100) / 100,
+        totalCorpSemNf: Math.round(bRec.totalCorpSemNf * 100) / 100,
+        totalGremios: Math.round(bRec.totalGremios * 100) / 100,
+        totalMazza: Math.round(bRec.totalMazza * 100) / 100,
+        totalLojaSemMazza: faturamentoSemMazza,
+        totalFaturamentoGeral: totalFaturamento,
+      })
+    }
+  } else {
+    // Cenário C: Um único dia detectado
+    const dataUnica = datasOrdenadas[0]
+    const bRec = blocosRecebimentos[0] || criarBlocoRecebimentos(dataUnica)
+    const pdvsDoDia = pdvsPorDia.get(dataUnica) || pdvsSemData
+    const ocDoDia = ocorrenciasPorDia.get(dataUnica) || ocorrenciasGlobais
+    const reforcoTotal = Math.max(ocDoDia.reforcoTotal, bRec.reforcoTotalLinhas)
+
+    const totalGeral =
+      Math.round((bRec.totais.valorBruto > 0 ? bRec.totais.valorBruto : bRec.totais.valor) * 100) /
+      100
+    const faturamentoSemMazza = Math.max(
+      0,
+      Math.round((totalGeral - bRec.totalMazza - reforcoTotal) * 100) / 100,
+    )
+    const totalFaturamento = Math.max(0, Math.round((totalGeral - reforcoTotal) * 100) / 100)
+
+    diasParsed.push({
+      data: dataUnica,
+      lojaCodigoOuNome: lojaIdentificada,
+      pdvs: pdvsDoDia,
+      recebimentos: bRec.recebimentos,
+      ocorrencias: {
+        reforcoTotal,
+        reforcoQtd: ocDoDia.reforcoQtd,
+        sangriaTotal: ocDoDia.sangriaTotal,
+        sangriaQtd: ocDoDia.sangriaQtd,
+        sangriaCaixinhaTotal: ocDoDia.sangriaCaixinhaTotal,
+        cancelamentoCuponsTotal: ocDoDia.cancelamentoCuponsTotal,
+        cancelamentoCuponsQtd: ocDoDia.cancelamentoCuponsQtd,
+        cancelamentoItensTotal: ocDoDia.cancelamentoItensTotal,
+        cancelamentoItensQtd: ocDoDia.cancelamentoItensQtd,
+        detalhesCancelamentos: ocDoDia.detalhesCancelamentos,
+      },
+      totais: bRec.totais,
+      totalDinheiro: Math.round(bRec.totalDinheiro * 100) / 100,
+      totalCartao: Math.round(bRec.totalCartao * 100) / 100,
+      totalPix: Math.round(bRec.totalPix * 100) / 100,
+      totalIfood: Math.round(bRec.totalIfood * 100) / 100,
+      totalMoedas: Math.round(bRec.totalMoedas * 100) / 100,
+      totalEcommerce: Math.round(bRec.totalEcommerce * 100) / 100,
+      totalCorpComNf: Math.round(bRec.totalCorpComNf * 100) / 100,
+      totalCorpSemNf: Math.round(bRec.totalCorpSemNf * 100) / 100,
+      totalGremios: Math.round(bRec.totalGremios * 100) / 100,
+      totalMazza: Math.round(bRec.totalMazza * 100) / 100,
+      totalLojaSemMazza: faturamentoSemMazza,
+      totalFaturamentoGeral: totalFaturamento,
+    })
+  }
+
+  return { dias: diasParsed, avisos, datasNaoIdentificadas }
 }
 
 /**
