@@ -1,24 +1,10 @@
 {
-  "sheets": [
-    "Finanças 360"
-  ],
+  "sheets": ["Finanças 360"],
   "details": {
     "Finanças 360": {
       "totalRows": 8214,
       "first30": [
-        [
-          "Finanças 360",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          ""
-        ],
+        ["Finanças 360", "", "", "", "", "", "", "", "", "", ""],
         [
           "Cód Loja",
           "Nome Loja",
