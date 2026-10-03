@@ -11,7 +11,6 @@
     "build:dev": "vite build --mode development",
     "lint": "oxlint src",
     "lint:fix": "oxlint src --fix",
-    "prebuild": "node scripts/analise.cjs",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "preview": "vite preview",
