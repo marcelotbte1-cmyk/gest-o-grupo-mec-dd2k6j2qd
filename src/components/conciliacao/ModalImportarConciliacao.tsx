@@ -51,19 +51,34 @@ export const ModalImportarConciliacao: React.FC<ModalImportarConciliacaoProps> =
   const { toast } = useToast()
 
   const [fonteAtiva, setFonteAtiva] = useState<FonteOperadora>('cielo')
+  // Garante que o lojaSelecionadaId seja sempre o ID real da coleção 'lojas'
+  const resolverLojaIdValido = (idOuCodigo?: string): string => {
+    if (!idOuCodigo || idOuCodigo === 'todas') {
+      return lojas[0]?.id || ''
+    }
+    const achada = lojas.find((l) => l.id === idOuCodigo || l.codigo === idOuCodigo)
+    return achada ? achada.id : lojas[0]?.id || ''
+  }
+
   const [lojaSelecionadaId, setLojaSelecionadaId] = useState<string>(() => {
-    if (lojaPadraoId && lojaPadraoId !== 'todas') return lojaPadraoId
-    return lojas[0]?.id || ''
+    return resolverLojaIdValido(lojaPadraoId)
   })
 
   // Se lojaPadraoId mudar de fora ou lojas forem carregadas
   React.useEffect(() => {
-    if (lojaPadraoId && lojaPadraoId !== 'todas') {
-      setLojaSelecionadaId(lojaPadraoId)
-    } else if ((!lojaSelecionadaId || lojaSelecionadaId === 'todas') && lojas.length > 0) {
-      setLojaSelecionadaId(lojas[0].id)
+    if (lojas.length > 0) {
+      if (lojaPadraoId && lojaPadraoId !== 'todas') {
+        const idValido = resolverLojaIdValido(lojaPadraoId)
+        if (idValido) setLojaSelecionadaId(idValido)
+      } else if (
+        !lojaSelecionadaId ||
+        lojaSelecionadaId === 'todas' ||
+        !lojas.some((l) => l.id === lojaSelecionadaId)
+      ) {
+        setLojaSelecionadaId(lojas[0].id)
+      }
     }
-  }, [lojaPadraoId, lojas, lojaSelecionadaId])
+  }, [lojaPadraoId, lojas])
 
   // Arquivo lido e resultado
   const [arquivoNome, setArquivoNome] = useState<string>('')

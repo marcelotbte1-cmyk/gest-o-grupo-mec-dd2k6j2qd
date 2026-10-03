@@ -361,7 +361,24 @@ export async function salvarConciliacaoCelula(
     }
   } catch (err: any) {
     console.error(`Erro ao salvar conciliação para ${chaveDedup}:`, err)
-    throw err
+    // Captura detalhe exato da validação 400
+    const dataDetails = err.response?.data || err.data?.data || err.data
+    let detalheValidacao = ''
+    if (dataDetails && typeof dataDetails === 'object') {
+      detalheValidacao = Object.entries(dataDetails)
+        .map(([k, v]: [string, any]) => `${k}: ${v?.message || JSON.stringify(v)}`)
+        .join('; ')
+    }
+    const finalMsg =
+      detalheValidacao ||
+      err.response?.message ||
+      err.data?.message ||
+      err.message ||
+      'Falha na validação do registro'
+    const customErr = new Error(finalMsg)
+    ;(customErr as any).response = err.response
+    ;(customErr as any).data = err.data
+    throw customErr
   }
 }
 

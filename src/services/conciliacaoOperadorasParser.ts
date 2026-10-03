@@ -770,7 +770,20 @@ export async function salvarConciliacaoOperadoraLote(
       diasAtualizados++
     } catch (err: any) {
       console.error(`Erro ao salvar conciliação para ${chaveDedup}:`, err)
-      const msg = err.data?.message || err.message || JSON.stringify(err)
+      // Captura detalhe exato do 400 do PocketBase (err.response.data ou err.data)
+      const dataDetails = err.response?.data || err.data?.data || err.data
+      let detalheValidacao = ''
+      if (dataDetails && typeof dataDetails === 'object') {
+        detalheValidacao = Object.entries(dataDetails)
+          .map(([k, v]: [string, any]) => `${k}: ${v?.message || JSON.stringify(v)}`)
+          .join('; ')
+      }
+      const msg =
+        detalheValidacao ||
+        err.response?.message ||
+        err.data?.message ||
+        err.message ||
+        JSON.stringify(err)
       erros.push(`Dia ${dia.dataIso}: ${msg}`)
     }
   }
