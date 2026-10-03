@@ -713,7 +713,84 @@ describe('conciliacaoOperadorasParser - Parser iFood (Pedidos)', () => {
     const res = parseCieloWorkbook(buffer)
     expect(res.totais.totalBruto).toBe(230)
     expect(res.dias.length).toBe(1)
-    expect(res.dias[0].valores.posCred).toBe(150)
-    expect(res.dias[0].valores.posDeb).toBe(80)
+    expect(res.dias[0].valores.cartaoCred1x).toBe(150)
+    expect(res.dias[0].valores.cartaoDebTef).toBe(80)
+  })
+
+  it('classifica CARTAO CREDITO e CARTAO DEBITO por parcelas sem truncar centavos e sem duplicar', () => {
+    // Cenário específico do ITEM 1 do usuário:
+    // "CARTAO CREDITO" parcelas=1 → Créd TEF 1x; parcelas>1 → Créd TEF Parc; "CARTAO DEBITO" → Débito TEF
+    // Conversão de valores texto BR ("1.234,56", "2.644,44", etc.) sem truncar centavos
+    const rows = [
+      [
+        'Data da venda',
+        'Forma de pagamento',
+        'Quantidade total de parcelas',
+        'Bandeira',
+        'Valor bruto',
+        'Taxa/tarifa',
+        'Valor liquido',
+        'Status da venda',
+        'Canal da venda',
+      ],
+      // 1. Débito à vista com valor BR e centavos
+      [
+        '10/09/2026',
+        'CARTAO DEBITO',
+        '1',
+        'Mastercard',
+        '1.234,56',
+        '-12,34',
+        '1.222,22',
+        'Aprovada',
+        'TEF',
+      ],
+      // 2. Crédito à vista (parcelas = 1) com valor BR e centavos
+      [
+        '10/09/2026',
+        'CARTAO CREDITO',
+        '1',
+        'Visa',
+        '2.644,44',
+        '-52,88',
+        '2.591,56',
+        'Aprovada',
+        'TEF',
+      ],
+      // 3. Crédito parcelado (parcelas = 3) com valor BR e centavos
+      ['10/09/2026', 'CARTAO CREDITO', '3', 'Elo', '789,12', '-23,67', '765,45', 'Aprovada', 'TEF'],
+      // 4. Mais uma venda no mesmo dia em débito
+      ['10/09/2026', 'CARTAO DEBITO', '', 'Visa', '65,44', '-0,65', '64,79', 'Aprovada', 'TEF'],
+    ]
+
+    const wb = XLSX.utils.book_new()
+    const ws = XLSX.utils.aoa_to_sheet(rows)
+    XLSX.utils.book_append_sheet(wb, ws, 'Sheet 1')
+    const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+
+    const res = parseCieloWorkbook(buffer)
+
+    expect(res.dias.length).toBe(1)
+    const dia = res.dias[0]
+    expect(dia.dataIso).toBe('2026-09-10')
+
+    // Débito TEF: 1234.56 + 65.44 = 1300.00 EXATO (sem truncar)
+    expect(dia.valores.cartaoDebTef).toBe(1300.0)
+
+    // Créd TEF 1x: 2644.44 EXATO
+    expect(dia.valores.cartaoCred1x).toBe(2644.44)
+
+    // Créd TEF Parc: 789.12 EXATO
+    expect(dia.valores.cartaoCredParc).toBe(789.12)
+
+    // Total Bruto Dia: 1234.56 + 2644.44 + 789.12 + 65.44 = 4733.56
+    expect(dia.totalBrutoDia).toBe(4733.56)
+    expect(res.totais.totalBruto).toBe(4733.56)
+
+    // Item 2: Coleta de taxas por bandeira
+    expect(dia.taxas.taxasPorBandeira?.Mastercard).toBe(12.34)
+    expect(dia.taxas.taxasPorBandeira?.Visa).toBe(53.53) // 52.88 + 0.65
+    expect(dia.taxas.taxasPorBandeira?.Elo).toBe(23.67)
+    expect(res.totais.taxasPorBandeira?.Visa).toBe(53.53)
   })
 })

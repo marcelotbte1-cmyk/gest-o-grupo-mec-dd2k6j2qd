@@ -54,6 +54,28 @@ export interface ResultadoValoresMatriz {
   totalDia: number
 }
 
+export interface TaxasOperadorasRegistro {
+  cielo?: {
+    totalTaxas: number
+    taxasPorColuna?: Record<string, number>
+    taxasPorBandeira?: Record<string, number>
+    atualizadoEm?: string
+  }
+  alelo?: {
+    totalTaxas: number
+    taxasPorColuna?: Record<string, number>
+    taxasPorBandeira?: Record<string, number>
+    atualizadoEm?: string
+  }
+  ifood?: {
+    totalTaxas: number
+    taxasPorColuna?: Record<string, number>
+    taxasPorBandeira?: Record<string, number>
+    atualizadoEm?: string
+  }
+  [key: string]: any
+}
+
 export interface DiaMatrizConciliacao {
   data: string // YYYY-MM-DD
   lojaId: string
@@ -65,6 +87,8 @@ export interface DiaMatrizConciliacao {
   fechamento: FechamentoValoresMatriz
   conciliacao: ConciliacaoValoresMatriz
   resultado: ResultadoValoresMatriz
+  // Taxas das operadoras (Cielo, Alelo, iFood) para futura despesa
+  taxasOperadoras?: TaxasOperadorasRegistro
   // Status e ocorrências
   sobraFaltaReal: number
   statusTexto: string

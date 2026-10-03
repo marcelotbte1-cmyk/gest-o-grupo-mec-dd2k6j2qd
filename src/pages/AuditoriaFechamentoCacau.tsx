@@ -314,6 +314,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
           fechamento: fechValores,
           conciliacao: concValores,
           resultado: resultadoValores,
+          taxasOperadoras: concSalva?.taxas_operadoras,
           sobraFaltaReal: sobraFalta,
           statusTexto,
           statusTipo,
@@ -573,23 +574,67 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
     }).format(val || 0)
   }
 
-  // Totais do período
+  // Totais do período e consolidação linear de taxas por tipo/bandeira (Item 2)
   const resumoPeriodo = useMemo(() => {
     let totFechamento = 0
     let totConciliacao = 0
     let totResultado = 0
+    let totTaxasCielo = 0
+    let totTaxasAlelo = 0
+    let totTaxasIfood = 0
+    const bandeirasCieloMap: Record<string, number> = {}
+    const bandeirasAleloMap: Record<string, number> = {}
+    const bandeirasIfoodMap: Record<string, number> = {}
 
     matrizDias.forEach((d) => {
       totFechamento += d.fechamento.totalDia
       totConciliacao += d.conciliacao.totalDia
       totResultado += d.resultado.totalDia
+
+      if (d.taxasOperadoras) {
+        if (d.taxasOperadoras.cielo) {
+          totTaxasCielo += d.taxasOperadoras.cielo.totalTaxas || 0
+          if (d.taxasOperadoras.cielo.taxasPorBandeira) {
+            Object.entries(d.taxasOperadoras.cielo.taxasPorBandeira).forEach(([band, val]) => {
+              bandeirasCieloMap[band] = (bandeirasCieloMap[band] || 0) + (val || 0)
+            })
+          }
+        }
+        if (d.taxasOperadoras.alelo) {
+          totTaxasAlelo += d.taxasOperadoras.alelo.totalTaxas || 0
+          if (d.taxasOperadoras.alelo.taxasPorBandeira) {
+            Object.entries(d.taxasOperadoras.alelo.taxasPorBandeira).forEach(([band, val]) => {
+              bandeirasAleloMap[band] = (bandeirasAleloMap[band] || 0) + (val || 0)
+            })
+          }
+        }
+        if (d.taxasOperadoras.ifood) {
+          totTaxasIfood += d.taxasOperadoras.ifood.totalTaxas || 0
+          if (d.taxasOperadoras.ifood.taxasPorBandeira) {
+            Object.entries(d.taxasOperadoras.ifood.taxasPorBandeira).forEach(([band, val]) => {
+              bandeirasIfoodMap[band] = (bandeirasIfoodMap[band] || 0) + (val || 0)
+            })
+          }
+        }
+      }
     })
+
+    const totalTaxasGeral = totTaxasCielo + totTaxasAlelo + totTaxasIfood
 
     return {
       fechamento: Math.round(totFechamento * 100) / 100,
       conciliacao: Math.round(totConciliacao * 100) / 100,
       resultado: Math.round(totResultado * 100) / 100,
       totalDias: matrizDias.length,
+      taxas: {
+        totalGeral: Math.round(totalTaxasGeral * 100) / 100,
+        cielo: Math.round(totTaxasCielo * 100) / 100,
+        alelo: Math.round(totTaxasAlelo * 100) / 100,
+        ifood: Math.round(totTaxasIfood * 100) / 100,
+        cieloBandeiras: bandeirasCieloMap,
+        aleloBandeiras: bandeirasAleloMap,
+        ifoodBandeiras: bandeirasIfoodMap,
+      },
     }
   }, [matrizDias])
 
@@ -783,6 +828,65 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
             Digite valores na linha <strong>CONCILIAÇÃO</strong>. O recálculo da linha{' '}
             <strong>RESULTADO</strong> é automático com resultado negativo em vermelho.
           </p>
+        </div>
+      </div>
+
+      {/* ITEM 2: Cabeçalho Linear das Taxas das Operadoras (SEM badges/balões) */}
+      <div className="p-3 bg-white border border-slate-200 rounded-lg text-xs space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-1.5">
+          <span className="font-semibold text-slate-800 text-xs">
+            Taxas Retidas pelas Operadoras no Período (Base para Futuro Modelo de Despesas):
+          </span>
+          <span className="font-mono font-bold text-slate-900 text-xs">
+            Total de Taxas Retidas: {formatBRL(resumoPeriodo.taxas.totalGeral)}
+          </span>
+        </div>
+
+        <div className="space-y-1 text-[11px] text-slate-600 font-sans">
+          {/* Cielo */}
+          <div>
+            <strong className="text-slate-700">Cielo:</strong>{' '}
+            {formatBRL(resumoPeriodo.taxas.cielo)}
+            {Object.keys(resumoPeriodo.taxas.cieloBandeiras).length > 0 && (
+              <span className="text-slate-500">
+                {' '}
+                — por bandeira:{' '}
+                {Object.entries(resumoPeriodo.taxas.cieloBandeiras)
+                  .map(([band, val]) => `${band}: ${formatBRL(val)}`)
+                  .join(' • ')}
+              </span>
+            )}
+          </div>
+
+          {/* Alelo */}
+          <div>
+            <strong className="text-slate-700">Alelo:</strong>{' '}
+            {formatBRL(resumoPeriodo.taxas.alelo)}
+            {Object.keys(resumoPeriodo.taxas.aleloBandeiras).length > 0 && (
+              <span className="text-slate-500">
+                {' '}
+                — por bandeira:{' '}
+                {Object.entries(resumoPeriodo.taxas.aleloBandeiras)
+                  .map(([band, val]) => `${band}: ${formatBRL(val)}`)
+                  .join(' • ')}
+              </span>
+            )}
+          </div>
+
+          {/* iFood */}
+          <div>
+            <strong className="text-slate-700">iFood:</strong>{' '}
+            {formatBRL(resumoPeriodo.taxas.ifood)}
+            {Object.keys(resumoPeriodo.taxas.ifoodBandeiras).length > 0 && (
+              <span className="text-slate-500">
+                {' '}
+                — por forma de pagamento:{' '}
+                {Object.entries(resumoPeriodo.taxas.ifoodBandeiras)
+                  .map(([forma, val]) => `${forma}: ${formatBRL(val)}`)
+                  .join(' • ')}
+              </span>
+            )}
+          </div>
         </div>
       </div>
 

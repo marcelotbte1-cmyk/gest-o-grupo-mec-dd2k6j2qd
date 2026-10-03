@@ -11,6 +11,7 @@ export interface ResumoConciliacaoDia {
   taxas: {
     totalTaxas: number
     taxasPorColuna?: Partial<Record<ColunaMatrizKey, number>>
+    taxasPorBandeira?: Record<string, number>
     detalhesTaxas?: Record<string, number>
   }
   totalBrutoDia: number
@@ -46,6 +47,7 @@ export interface ResultadoParseConciliacaoOperadora {
     totalTaxas: number
     totalLiquido: number
     totalTransacoes: number
+    taxasPorBandeira?: Record<string, number>
   }
   estatisticas?: EstatisticasLinhasParse
   linhasComErro?: string[]
@@ -83,15 +85,30 @@ export function parseNumeroSeguro(val: any): number {
   // Remove caracteres monetários, espaços não-quebráveis e símbolos
   tratada = tratada.replace(/[R$\s\u00A0]/g, '')
 
-  // Se tem formato americano com vírgula de milhar tipo "1,234.56"
-  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(tratada)) {
-    tratada = tratada.replace(/,/g, '')
-  } else if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(tratada)) {
-    // Formato brasileiro com ponto de milhar tipo "1.234,56" ou "219.531,01"
-    tratada = tratada.replace(/\./g, '').replace(',', '.')
+  // Formato com ambos separadores (, e .)
+  if (tratada.includes(',') && tratada.includes('.')) {
+    const lastComma = tratada.lastIndexOf(',')
+    const lastDot = tratada.lastIndexOf('.')
+    if (lastComma > lastDot) {
+      // Padrão brasileiro tipo "1.234,56" ou "219.531,01"
+      tratada = tratada.replace(/\./g, '').replace(',', '.')
+    } else {
+      // Padrão americano tipo "1,234.56"
+      tratada = tratada.replace(/,/g, '')
+    }
   } else if (tratada.includes(',') && !tratada.includes('.')) {
-    // Apenas vírgula decimal tipo "123,45"
+    // Apenas vírgula: "1234,56" ou "150,50" -> vírgula decimal
     tratada = tratada.replace(',', '.')
+  } else if (tratada.includes('.') && !tratada.includes(',')) {
+    // Apenas ponto: pode ser decimal "1234.56" ou milhar puro "1.234"
+    // Se tiver múltiplos pontos (ex: "1.234.567"), são pontos de milhar
+    const partes = tratada.split('.')
+    if (partes.length > 2) {
+      tratada = tratada.replace(/\./g, '')
+    }
+    // Se tiver exatamente um ponto e 3 dígitos após o ponto sem outra pista,
+    // mas na Cielo os valores são decimais com 2 casas (ex: "32.98", "100.00").
+    // O padrão float JS já trata adequadamente.
   }
 
   const parsed = parseFloat(tratada)
@@ -235,8 +252,10 @@ export function parseCieloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
   const idxParcelas = encontrarIndiceCabecalho(
     header,
     'quantidade total de parcelas',
+    'quantidade de parcelas',
     'total de parcelas',
     'qtd parcelas',
+    'total parcelas',
     'parcelas',
     'parcela',
   )
@@ -295,6 +314,7 @@ export function parseCieloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
     {
       valores: Partial<Record<ColunaMatrizKey, number>>
       taxasPorColuna: Partial<Record<ColunaMatrizKey, number>>
+      taxasPorBandeira: Record<string, number>
       totalTaxas: number
       totalBruto: number
       totalLiquido: number
@@ -306,6 +326,7 @@ export function parseCieloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
   let totalTaxasGeral = 0
   let totalLiquidoGeral = 0
   let totalTransacoesGeral = 0
+  const taxasPorBandeiraGeral: Record<string, number> = {}
   const linhasComErro: string[] = []
 
   let linhasLidas = 0
@@ -361,7 +382,42 @@ export function parseCieloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
     const bandeira = (idxBandeira >= 0 ? String(row[idxBandeira] || '') : '').toLowerCase()
     const canal = (idxCanal >= 0 ? String(row[idxCanal] || '') : '').toLowerCase()
     const terminal = (idxTerminal >= 0 ? String(row[idxTerminal] || '') : '').toLowerCase()
-    const parcelasNum = idxParcelas >= 0 ? parseInt(String(row[idxParcelas] || '1'), 10) || 1 : 1
+    // Normalização sem acentos para classificação determinística
+    const normForma = formaPgto
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+    const normBandeira = bandeira
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+    const normCanal = canal
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+    const normTerminal = terminal
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+
+    // Extração segura do número de parcelas:
+    // Se a coluna for "Parcela" (ex: "1/3"), extrai o denominador total ou o valor numérico
+    let parcelasNum = 1
+    if (idxParcelas >= 0 && row[idxParcelas] !== undefined && row[idxParcelas] !== '') {
+      const strParc = String(row[idxParcelas]).trim()
+      if (strParc.includes('/')) {
+        const partes = strParc.split('/')
+        const denom = parseInt(partes[1], 10)
+        if (!isNaN(denom) && denom > 0) {
+          parcelasNum = denom
+        }
+      } else {
+        const pVal = parseInt(strParc, 10)
+        if (!isNaN(pVal) && pVal > 0) {
+          parcelasNum = pVal
+        }
+      }
+    }
 
     const bruto = idxValorBruto >= 0 ? parseNumeroSeguro(row[idxValorBruto]) : 0
     const taxa = idxTaxa >= 0 ? Math.abs(parseNumeroSeguro(row[idxTaxa])) : 0
@@ -376,43 +432,53 @@ export function parseCieloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
     // Na Cielo real: canal da venda = "TEF" ou "Máquina" / "POS"
     // Terminais POS comuns começam com 'pos' ou canal 'maquina' ou 'pos'
     const isPos =
-      canal.includes('pos') ||
-      canal.includes('maquina') ||
-      terminal.includes('pos') ||
-      terminal.startsWith('9') ||
-      terminal.startsWith('8')
+      normCanal.includes('pos') ||
+      normCanal.includes('maquina') ||
+      normTerminal.includes('pos') ||
+      normTerminal.startsWith('pos')
 
-    // Mapeamento exato de ColunaMatrizKey
+    // Mapeamento exato de ColunaMatrizKey:
+    // "CARTAO CREDITO" parcelas=1 → Créd TEF 1x; parcelas>1 → Créd TEF Parc;
+    // "CARTAO DEBITO" → Débito TEF
     let colKey: ColunaMatrizKey = 'cartaoCred1x'
 
-    if (formaPgto.includes('pix') || bandeira.includes('pix')) {
+    if (normForma.includes('pix') || normBandeira.includes('pix')) {
       colKey = isPos ? 'pixPos' : 'pixTef'
     } else if (
-      formaPgto.includes('voucher') ||
-      formaPgto.includes('refeicao') ||
-      formaPgto.includes('alimentacao') ||
-      bandeira.includes('alelo') ||
-      bandeira.includes('ticket') ||
-      bandeira.includes('sodexo')
+      normForma.includes('voucher') ||
+      normForma.includes('refeicao') ||
+      normForma.includes('alimentacao') ||
+      normBandeira.includes('alelo') ||
+      normBandeira.includes('ticket') ||
+      normBandeira.includes('sodexo')
     ) {
       colKey = 'alimentacaoTef'
-    } else if (formaPgto.includes('deb') || formaPgto.includes('debito')) {
+    } else if (normForma.includes('debito') || normForma.includes('deb')) {
       colKey = isPos ? 'posDeb' : 'cartaoDebTef'
-    } else if (formaPgto.includes('cred') || formaPgto.includes('credito')) {
-      if (parcelasNum > 1 || formaPgto.includes('parc') || formaPgto.includes('parcelado')) {
+    } else if (normForma.includes('credito') || normForma.includes('cred')) {
+      // Regra explícita do usuário:
+      // "CARTAO CREDITO" parcelas=1 → Créd TEF 1x; parcelas>1 → Créd TEF Parc
+      const isParcelado =
+        parcelasNum > 1 || normForma.includes('parc') || normForma.includes('parcelad')
+      if (isParcelado) {
         colKey = isPos ? 'posCredParc' : 'cartaoCredParc'
       } else {
         colKey = isPos ? 'posCred' : 'cartaoCred1x'
       }
     } else {
-      // Fallback padrão se não discriminado
+      // Fallback determinístico
       colKey = parcelasNum > 1 ? 'cartaoCredParc' : 'cartaoCred1x'
     }
+
+    // Nome padronizado da bandeira para taxas por tipo/bandeira
+    const nomeBandeira =
+      (idxBandeira >= 0 && row[idxBandeira] ? String(row[idxBandeira]).trim() : '') || 'Outras'
 
     if (!diasMap.has(dataIso)) {
       diasMap.set(dataIso, {
         valores: {},
         taxasPorColuna: {},
+        taxasPorBandeira: {},
         totalTaxas: 0,
         totalBruto: 0,
         totalLiquido: 0,
@@ -424,6 +490,12 @@ export function parseCieloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
     diaRec.valores[colKey] = Math.round(((diaRec.valores[colKey] || 0) + bruto) * 100) / 100
     diaRec.taxasPorColuna[colKey] =
       Math.round(((diaRec.taxasPorColuna[colKey] || 0) + taxa) * 100) / 100
+    if (taxa > 0) {
+      diaRec.taxasPorBandeira[nomeBandeira] =
+        Math.round(((diaRec.taxasPorBandeira[nomeBandeira] || 0) + taxa) * 100) / 100
+      taxasPorBandeiraGeral[nomeBandeira] =
+        Math.round(((taxasPorBandeiraGeral[nomeBandeira] || 0) + taxa) * 100) / 100
+    }
     diaRec.totalTaxas = Math.round((diaRec.totalTaxas + taxa) * 100) / 100
     diaRec.totalBruto = Math.round((diaRec.totalBruto + bruto) * 100) / 100
     diaRec.totalLiquido = Math.round((diaRec.totalLiquido + liquido) * 100) / 100
@@ -444,6 +516,7 @@ export function parseCieloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
       taxas: {
         totalTaxas: info.totalTaxas,
         taxasPorColuna: info.taxasPorColuna,
+        taxasPorBandeira: info.taxasPorBandeira,
       },
       totalBrutoDia: info.totalBruto,
       totalLiquidoDia: info.totalLiquido,
@@ -470,6 +543,7 @@ export function parseCieloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
       totalTaxas: Math.round(totalTaxasGeral * 100) / 100,
       totalLiquido: Math.round(totalLiquidoGeral * 100) / 100,
       totalTransacoes: totalTransacoesGeral,
+      taxasPorBandeira: taxasPorBandeiraGeral,
     },
     estatisticas: {
       totalLinhasArquivo: rows.length,
@@ -536,6 +610,7 @@ export function parseAleloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
 
   const header = rows[idxHeader].map((c) => String(c).trim())
   const idxData = encontrarIndiceCabecalho(header, 'data da venda', 'data de venda', 'data venda')
+  const idxBandeira = encontrarIndiceCabecalho(header, 'bandeira', 'parceiro')
   const idxValorBruto = encontrarIndiceCabecalho(header, 'valor bruto', 'vr bruto', 'vlr bruto')
   const idxTaxa = encontrarIndiceCabecalho(
     header,
@@ -569,6 +644,7 @@ export function parseAleloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
     {
       bruto: number
       taxas: number
+      taxasPorBandeira: Record<string, number>
       liquido: number
       transacoes: number
     }
@@ -578,6 +654,7 @@ export function parseAleloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
   let totalTaxasGeral = 0
   let totalLiquidoGeral = 0
   let totalTransacoesGeral = 0
+  const taxasPorBandeiraGeral: Record<string, number> = {}
 
   let linhasLidas = 0
   let linhasValidas = 0
@@ -635,13 +712,22 @@ export function parseAleloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
       continue
     }
 
+    const nomeBandeira =
+      (idxBandeira >= 0 && row[idxBandeira] ? String(row[idxBandeira]).trim() : '') || 'Alelo'
+
     if (!diasMap.has(dataIso)) {
-      diasMap.set(dataIso, { bruto: 0, taxas: 0, liquido: 0, transacoes: 0 })
+      diasMap.set(dataIso, { bruto: 0, taxas: 0, taxasPorBandeira: {}, liquido: 0, transacoes: 0 })
     }
 
     const diaRec = diasMap.get(dataIso)!
     diaRec.bruto = Math.round((diaRec.bruto + bruto) * 100) / 100
     diaRec.taxas = Math.round((diaRec.taxas + taxa) * 100) / 100
+    if (taxa > 0) {
+      diaRec.taxasPorBandeira[nomeBandeira] =
+        Math.round(((diaRec.taxasPorBandeira[nomeBandeira] || 0) + taxa) * 100) / 100
+      taxasPorBandeiraGeral[nomeBandeira] =
+        Math.round(((taxasPorBandeiraGeral[nomeBandeira] || 0) + taxa) * 100) / 100
+    }
     diaRec.liquido = Math.round((diaRec.liquido + liquido) * 100) / 100
     diaRec.transacoes++
 
@@ -664,6 +750,7 @@ export function parseAleloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
         taxasPorColuna: {
           alimentacaoTef: info.taxas,
         },
+        taxasPorBandeira: info.taxasPorBandeira,
       },
       totalBrutoDia: info.bruto,
       totalLiquidoDia: info.liquido,
@@ -689,6 +776,7 @@ export function parseAleloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
       totalTaxas: Math.round(totalTaxasGeral * 100) / 100,
       totalLiquido: Math.round(totalLiquidoGeral * 100) / 100,
       totalTransacoes: totalTransacoesGeral,
+      taxasPorBandeira: taxasPorBandeiraGeral,
     },
     estatisticas: {
       totalLinhasArquivo: rows.length,
@@ -747,6 +835,12 @@ export function parseIfoodConciliacaoWorkbook(
     'data do pedido',
     'data',
   )
+  const idxFormaPgto = encontrarIndiceCabecalho(
+    header,
+    'forma de pagamento',
+    'forma pgto',
+    'pagamento',
+  )
   const idxValorItens = encontrarIndiceCabecalho(
     header,
     'valor dos itens (r$)',
@@ -784,6 +878,7 @@ export function parseIfoodConciliacaoWorkbook(
     {
       bruto: number
       taxas: number
+      taxasPorBandeira: Record<string, number>
       liquido: number
       transacoes: number
     }
@@ -793,6 +888,7 @@ export function parseIfoodConciliacaoWorkbook(
   let totalTaxasGeral = 0
   let totalLiquidoGeral = 0
   let totalTransacoesGeral = 0
+  const taxasPorBandeiraGeral: Record<string, number> = {}
 
   let linhasLidas = 0
   let linhasValidas = 0
@@ -840,13 +936,22 @@ export function parseIfoodConciliacaoWorkbook(
       continue
     }
 
+    const formaPgtoStr =
+      (idxFormaPgto >= 0 && row[idxFormaPgto] ? String(row[idxFormaPgto]).trim() : '') || 'iFood'
+
     if (!diasMap.has(dataIso)) {
-      diasMap.set(dataIso, { bruto: 0, taxas: 0, liquido: 0, transacoes: 0 })
+      diasMap.set(dataIso, { bruto: 0, taxas: 0, taxasPorBandeira: {}, liquido: 0, transacoes: 0 })
     }
 
     const diaRec = diasMap.get(dataIso)!
     diaRec.bruto = Math.round((diaRec.bruto + valorItens) * 100) / 100
     diaRec.taxas = Math.round((diaRec.taxas + taxas) * 100) / 100
+    if (taxas > 0) {
+      diaRec.taxasPorBandeira[formaPgtoStr] =
+        Math.round(((diaRec.taxasPorBandeira[formaPgtoStr] || 0) + taxas) * 100) / 100
+      taxasPorBandeiraGeral[formaPgtoStr] =
+        Math.round(((taxasPorBandeiraGeral[formaPgtoStr] || 0) + taxas) * 100) / 100
+    }
     diaRec.liquido = Math.round((diaRec.liquido + liquido) * 100) / 100
     diaRec.transacoes++
 
@@ -869,6 +974,7 @@ export function parseIfoodConciliacaoWorkbook(
         taxasPorColuna: {
           ifood: info.taxas,
         },
+        taxasPorBandeira: info.taxasPorBandeira,
       },
       totalBrutoDia: info.bruto,
       totalLiquidoDia: info.liquido,
@@ -894,6 +1000,7 @@ export function parseIfoodConciliacaoWorkbook(
       totalTaxas: Math.round(totalTaxasGeral * 100) / 100,
       totalLiquido: Math.round(totalLiquidoGeral * 100) / 100,
       totalTransacoes: totalTransacoesGeral,
+      taxasPorBandeira: taxasPorBandeiraGeral,
     },
     estatisticas: {
       totalLinhasArquivo: rows.length,
@@ -978,10 +1085,11 @@ export async function salvarConciliacaoOperadoraLote(
         }
       }
 
-      // 2. Registra taxas à parte sob a chave da operadora
+      // 2. Registra taxas à parte sob a chave da operadora com detalhamento por tipo/bandeira
       taxasExistentes[resultado.fonte] = {
         totalTaxas: dia.taxas.totalTaxas,
         taxasPorColuna: dia.taxas.taxasPorColuna || {},
+        taxasPorBandeira: dia.taxas.taxasPorBandeira || {},
         atualizadoEm: new Date().toISOString(),
       }
 
