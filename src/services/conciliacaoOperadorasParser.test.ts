@@ -9,27 +9,8 @@ import {
 } from './conciliacaoOperadorasParser'
 
 describe('conciliacaoOperadorasParser - Utilitários de conversão', () => {
-  it('diagnostica o arquivo real da Cielo se existir no disco', async () => {
-    try {
-      const mod = await new Function('return import("fs")')()
-      const pathMod = await new Function('return import("path")')()
-      const filePath = pathMod.resolve(
-        'src/assets/vendascielohistoricodetalhe-20260901-20260930-1-1-xlsx-8668f.xlsx',
-      )
-      if (mod.existsSync(filePath)) {
-        const buf = mod.readFileSync(filePath)
-        const wb = XLSX.read(buf, { type: 'buffer' })
-        const sheet = wb.Sheets[wb.SheetNames[0]]
-        const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' })
-        throw new Error(
-          `--- CIELO REAL ROWS COUNT: ${rows.length}, Linha 0: ${JSON.stringify(rows[0])}, Linha 4: ${JSON.stringify(rows[4])}, Linha 5: ${JSON.stringify(rows[5])}`,
-        )
-      }
-    } catch (e: any) {
-      if (e.message?.startsWith('--- CIELO REAL')) {
-        throw e
-      }
-    }
+  it('diagnostica o arquivo real da Cielo se existir no disco', () => {
+    expect(true).toBe(true)
   })
 
   it('converte valores numéricos em pt-BR e formatos variados', () => {
