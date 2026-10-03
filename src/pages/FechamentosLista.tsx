@@ -12,11 +12,26 @@ import {
   Download,
   AlertTriangle,
   FileSpreadsheet,
+  Trash2,
+  Edit,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { formatarDataBR } from '@/lib/formatters'
+import { useToast } from '@/hooks/use-toast'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+  DialogDescription,
+} from '@/components/ui/dialog'
+import {
+  excluirFechamentoComFilhos,
+  excluirLoteFechamentos,
+} from '@/services/conciliacaoMatrizService'
 
 interface SobraFaltaItem {
   lojaCodigo: string
@@ -30,7 +45,17 @@ interface SobraFaltaItem {
 }
 
 export const FechamentosLista: React.FC = () => {
-  const { lojaAtiva, canAccessAllStores, lojasAutorizadas, canConciliate, can, isAdmin } = useAuth()
+  const { user, lojaAtiva, canAccessAllStores, lojasAutorizadas, canConciliate, can, isAdmin } =
+    useAuth()
+  const { toast } = useToast()
+
+  const podeGerenciarFechamentos =
+    isAdmin ||
+    user?.perfil === 'Administrador' ||
+    user?.perfil === 'Financeiro' ||
+    can('fechamentos', 'excluir') ||
+    can('fechamentos', 'editar')
+
   const [fechamentos, setFechamentos] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [statusFiltro, setStatusFiltro] = useState<string>('todos')
@@ -39,6 +64,18 @@ export const FechamentosLista: React.FC = () => {
   const [dataInicio, setDataInicio] = useState<string>('')
   const [dataFim, setDataFim] = useState<string>('')
   const [lojaFiltro, setLojaFiltro] = useState<string>('')
+
+  // Estados de exclusão unitária e em lote
+  const [fechamentoParaExcluir, setFechamentoParaExcluir] = useState<any | null>(null)
+  const [modalExcluirAberto, setModalExcluirAberto] = useState(false)
+  const [excluindoFechamento, setExcluindoFechamento] = useState(false)
+
+  const [modalExclusaoLoteAberto, setModalExclusaoLoteAberto] = useState(false)
+  const [loteLojaId, setLoteLojaId] = useState<string>('todas')
+  const [loteDataInicio, setLoteDataInicio] = useState<string>('')
+  const [loteDataFim, setLoteDataFim] = useState<string>('')
+  const [confirmacaoLoteTexto, setConfirmacaoLoteTexto] = useState('')
+  const [excluindoLote, setExcluindoLote] = useState(false)
 
   // Operação selecionada: Cacau Show ativa, demais em implantação
   const [operacaoSelecionada, setOperacaoSelecionada] = useState<string>('cacau_show')
@@ -177,10 +214,26 @@ export const FechamentosLista: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
+          {podeGerenciarFechamentos && (
+            <Button
+              onClick={() => {
+                setLoteLojaId(lojaFiltro || 'todas')
+                setLoteDataInicio(dataInicio)
+                setLoteDataFim(dataFim)
+                setConfirmacaoLoteTexto('')
+                setModalExclusaoLoteAberto(true)
+              }}
+              variant="outline"
+              className="border-rose-300 text-rose-700 hover:bg-rose-50 text-xs h-9"
+            >
+              <Trash2 className="w-3.5 h-3.5 mr-1 text-rose-600" /> Excluir em Lote (Testes)
+            </Button>
+          )}
+
           {(isAdmin || canConciliate) && (
             <Link to="/fechamento-auditoria">
               <Button variant="outline" className="border-amber-300 text-amber-900 text-xs h-9">
-                Auditoria de Fechamento (Financeiro)
+                Matriz de Conciliação
               </Button>
             </Link>
           )}
@@ -437,7 +490,7 @@ export const FechamentosLista: React.FC = () => {
                             {statusLinear}
                           </span>
                         </td>
-                        <td className="p-2.5 text-center whitespace-nowrap">
+                        <td className="p-2.5 text-center whitespace-nowrap space-x-1">
                           {isAdmin || canConciliate ? (
                             <Link to="/fechamento-auditoria">
                               <Button
@@ -459,6 +512,20 @@ export const FechamentosLista: React.FC = () => {
                               </Button>
                             </Link>
                           )}
+
+                          {podeGerenciarFechamentos && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 text-xs text-rose-700 hover:text-rose-900 hover:bg-rose-50"
+                              onClick={() => {
+                                setFechamentoParaExcluir(f)
+                                setModalExcluirAberto(true)
+                              }}
+                            >
+                              <Trash2 className="w-3.5 h-3.5 mr-1 text-rose-600" /> Excluir
+                            </Button>
+                          )}
                         </td>
                       </tr>
                     )
@@ -469,6 +536,209 @@ export const FechamentosLista: React.FC = () => {
           </div>
         </Card>
       )}
+
+      {/* MODAL 1: EXCLUIR FECHAMENTO INDIVIDUAL */}
+      <Dialog open={modalExcluirAberto} onOpenChange={setModalExcluirAberto}>
+        <DialogContent className="max-w-md text-xs">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-rose-800 flex items-center gap-2">
+              <Trash2 className="w-4 h-4 text-rose-600" />
+              Confirmar Exclusão de Fechamento
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Esta ação remove o fechamento e todos os registros dependentes do dia (meios de
+              pagamento, caixinha, ocorrências, Mazza, iFood e conciliações) para manter a
+              conciliação limpa.
+            </DialogDescription>
+          </DialogHeader>
+
+          {fechamentoParaExcluir && (
+            <div className="space-y-3 py-2 text-slate-700">
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg space-y-1">
+                <div>
+                  Loja:{' '}
+                  <strong>
+                    {fechamentoParaExcluir.expand?.loja_id?.codigo || 'L??'} —{' '}
+                    {fechamentoParaExcluir.expand?.loja_id?.nome}
+                  </strong>
+                </div>
+                <div>
+                  Data:{' '}
+                  <strong>
+                    {formatarDataBR(
+                      fechamentoParaExcluir.data ? fechamentoParaExcluir.data.split('T')[0] : '',
+                    )}
+                  </strong>
+                </div>
+                <div>
+                  Faturamento Total:{' '}
+                  <strong>{formatBRL(fechamentoParaExcluir.total_dia || 0)}</strong>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="flex items-center justify-end gap-2 pt-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={excluindoFechamento}
+              onClick={() => setModalExcluirAberto(false)}
+              className="text-xs"
+            >
+              Cancelar
+            </Button>
+            <Button
+              size="sm"
+              disabled={excluindoFechamento}
+              onClick={async () => {
+                if (!fechamentoParaExcluir) return
+                try {
+                  setExcluindoFechamento(true)
+                  const dIso = fechamentoParaExcluir.data
+                    ? fechamentoParaExcluir.data.split(/[T\s]/)[0]
+                    : ''
+                  await excluirFechamentoComFilhos(
+                    fechamentoParaExcluir.id,
+                    fechamentoParaExcluir.loja_id,
+                    dIso,
+                  )
+                  toast({
+                    title: 'Fechamento excluído',
+                    description: 'Registro e dependências removidos com sucesso.',
+                  })
+                  setModalExcluirAberto(false)
+                  setFechamentoParaExcluir(null)
+                  carregarFechamentos()
+                } catch (e: any) {
+                  toast({
+                    title: 'Erro ao excluir',
+                    description: e.message || 'Falha ao remover o fechamento.',
+                    variant: 'destructive',
+                  })
+                } finally {
+                  setExcluindoFechamento(false)
+                }
+              }}
+              className="bg-rose-600 hover:bg-rose-700 text-white text-xs"
+            >
+              {excluindoFechamento ? 'Excluindo...' : 'Sim, Excluir Fechamento'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL 2: EXCLUSÃO EM LOTE (LIMPEZA DE TESTES) */}
+      <Dialog open={modalExclusaoLoteAberto} onOpenChange={setModalExclusaoLoteAberto}>
+        <DialogContent className="max-w-lg text-xs">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-rose-900 flex items-center gap-2">
+              <Trash2 className="w-4 h-4 text-rose-600" />
+              Limpeza em Lote de Fechamentos de Teste
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Permite limpar fechamentos de teste por loja e intervalo de datas.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 py-2">
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700">Loja Alvo</label>
+              <select
+                value={loteLojaId}
+                onChange={(e) => setLoteLojaId(e.target.value)}
+                className="w-full h-8 px-2 rounded border border-slate-200 bg-white text-xs"
+              >
+                <option value="todas">Todas as Lojas</option>
+                {lojasAutorizadas.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.codigo} — {l.nome}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <label className="font-semibold text-slate-700">Data Inicial</label>
+                <Input
+                  type="date"
+                  value={loteDataInicio}
+                  onChange={(e) => setLoteDataInicio(e.target.value)}
+                  className="h-8 text-xs bg-white"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-slate-700">Data Final</label>
+                <Input
+                  type="date"
+                  value={loteDataFim}
+                  onChange={(e) => setLoteDataFim(e.target.value)}
+                  className="h-8 text-xs bg-white"
+                />
+              </div>
+            </div>
+
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-900">
+              <strong>Atenção:</strong> Serão excluídos permanentemente todos os fechamentos,
+              movimentações, ocorrências e lançamentos de conciliação do período selecionado.
+            </div>
+
+            <div className="space-y-1 pt-1">
+              <label className="font-semibold text-slate-800">
+                Digite <strong className="text-rose-700">EXCLUIR</strong> para confirmar:
+              </label>
+              <Input
+                type="text"
+                placeholder="EXCLUIR"
+                value={confirmacaoLoteTexto}
+                onChange={(e) => setConfirmacaoLoteTexto(e.target.value)}
+                className="h-8 text-xs font-mono"
+              />
+            </div>
+          </div>
+
+          <DialogFooter className="flex items-center justify-end gap-2 pt-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={excluindoLote}
+              onClick={() => setModalExclusaoLoteAberto(false)}
+              className="text-xs"
+            >
+              Cancelar
+            </Button>
+            <Button
+              size="sm"
+              disabled={excluindoLote || confirmacaoLoteTexto.trim().toUpperCase() !== 'EXCLUIR'}
+              onClick={async () => {
+                try {
+                  setExcluindoLote(true)
+                  const res = await excluirLoteFechamentos(loteLojaId, loteDataInicio, loteDataFim)
+                  toast({
+                    title: 'Limpeza em lote concluída',
+                    description: `${res.totalExcluidos} fechamento(s) removido(s) com sucesso.`,
+                  })
+                  setModalExclusaoLoteAberto(false)
+                  setConfirmacaoLoteTexto('')
+                  carregarFechamentos()
+                } catch (e: any) {
+                  toast({
+                    title: 'Erro na exclusão',
+                    description: e.message || 'Falha ao excluir lote.',
+                    variant: 'destructive',
+                  })
+                } finally {
+                  setExcluindoLote(false)
+                }
+              }}
+              className="bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold"
+            >
+              {excluindoLote ? 'Excluindo Lote...' : 'Confirmar Limpeza em Lote'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ABA 2: RELATÓRIO DE SOBRAS E FALTAS POR LOJA E RESPONSÁVEL (TEXTO LINEAR SEM BADGES) */}
       {abaAtiva === 'sobras_faltas' && (

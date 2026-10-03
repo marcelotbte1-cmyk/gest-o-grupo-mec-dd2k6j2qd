@@ -7,6 +7,7 @@ import {
   FileSpreadsheet,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   RefreshCw,
   Building2,
   FileText,
@@ -46,14 +47,19 @@ import {
 import {
   parseMasterRetailWorkbook,
   salvarFechamentosMasterRetailLote,
-  parseMazzaWorkbook,
-  salvarFechamentoMazzaLote,
   parseIfoodWorkbook,
   salvarIfoodVendasLote,
+  parseMazzaWorkbook,
+  salvarFechamentoMazzaLote,
   type ResultadoParseMasterRetail,
-  type ItemMazzaImportado,
   type ItemIfoodImportado,
+  type ItemMazzaImportado,
 } from '@/services/masterRetailImportParser'
+import {
+  parseMazzaRelatorioDetalhado,
+  salvarFechamentoMazzaDetalhadoLote,
+  type ResultadoParseMazzaDetalhado,
+} from '@/services/mazzaImportParser'
 import { formatarDataBR } from '@/lib/formatters'
 
 export const Importacoes: React.FC = () => {
@@ -107,8 +113,10 @@ export const Importacoes: React.FC = () => {
   const [arquivoMRNome, setArquivoMRNome] = useState('')
   const [importandoMR, setImportandoMR] = useState(false)
 
-  // 2. Mazza (Revenda direta DANFE)
+  // 2. Mazza (Revenda direta DANFE e Resumo de Caixa Detalhado com Sessões)
   const [itensMazza, setItensMazza] = useState<ItemMazzaImportado[]>([])
+  const [resultadoMazzaDetalhado, setResultadoMazzaDetalhado] =
+    useState<ResultadoParseMazzaDetalhado | null>(null)
   const [totalMazza, setTotalMazza] = useState<number>(0)
   const [arquivoMazzaNome, setArquivoMazzaNome] = useState('')
   const [importandoMazza, setImportandoMazza] = useState(false)
@@ -709,7 +717,7 @@ export const Importacoes: React.FC = () => {
     }
   }
 
-  // Handlers para Fechamento Mazza
+  // Handlers para Fechamento Mazza Detalhado (Resumo de Caixa com Sessões e Meios de Pagamento)
   const handleUploadMazza = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
@@ -718,22 +726,40 @@ export const Importacoes: React.FC = () => {
     setArquivoMazzaNome(file.name)
     try {
       const arrayBuffer = await file.arrayBuffer()
-      const parsed = parseMazzaWorkbook(arrayBuffer)
-      if (parsed.itens.length === 0) {
-        toast({
-          title: 'Aviso na leitura',
-          description: 'Nenhum lançamento de revenda Mazza identificado na planilha.',
-          variant: 'destructive',
-        })
+
+      // 1. Tentar parser detalhado (Controle / Resumo de Caixa do Mazza com sessões e meios de pagamento)
+      const parsedDetalhado = parseMazzaRelatorioDetalhado(arrayBuffer, file.name)
+      if (parsedDetalhado.sucesso && parsedDetalhado.dias.length > 0) {
+        setResultadoMazzaDetalhado(parsedDetalhado)
+        setTotalMazza(parsedDetalhado.totalGeralFaturamento)
         setItensMazza([])
-        setTotalMazza(0)
-      } else {
-        setItensMazza(parsed.itens)
-        setTotalMazza(parsed.total)
+
         toast({
-          title: 'Planilha Mazza lida com sucesso!',
-          description: `${parsed.itens.length} notas/lançamentos identificados. Total: R$ ${parsed.total.toFixed(2)}.`,
+          title: 'Relatório Detalhado Mazza identificado!',
+          description: `${parsedDetalhado.todasSessoes.length} sessão(ões) em ${parsedDetalhado.dias.length} dia(s). Total: R$ ${parsedDetalhado.totalGeralFaturamento.toFixed(2)}.`,
         })
+      } else {
+        // Fallback: parser de notas de revenda diretas se for o layout clássico
+        const parsedClassico = parseMazzaWorkbook(arrayBuffer)
+        if (parsedClassico.itens.length > 0) {
+          setItensMazza(parsedClassico.itens)
+          setTotalMazza(parsedClassico.total)
+          setResultadoMazzaDetalhado(null)
+          toast({
+            title: 'Planilha de Revenda Mazza lida!',
+            description: `${parsedClassico.itens.length} notas identificadas. Total: R$ ${parsedClassico.total.toFixed(2)}.`,
+          })
+        } else {
+          toast({
+            title: 'Aviso na leitura Mazza',
+            description:
+              'Não foi possível identificar seções de sessões/meios de pagamento nem itens de revenda.',
+            variant: 'destructive',
+          })
+          setItensMazza([])
+          setResultadoMazzaDetalhado(null)
+          setTotalMazza(0)
+        }
       }
     } catch (err: any) {
       toast({
@@ -742,6 +768,7 @@ export const Importacoes: React.FC = () => {
         variant: 'destructive',
       })
       setItensMazza([])
+      setResultadoMazzaDetalhado(null)
       setTotalMazza(0)
     } finally {
       setImportandoMazza(false)
@@ -749,10 +776,10 @@ export const Importacoes: React.FC = () => {
   }
 
   const handleConfirmarImportacaoMazza = async () => {
-    if (!itensMazza.length || !lojaFechamentoId) {
+    if ((!itensMazza.length && !resultadoMazzaDetalhado) || !lojaFechamentoId) {
       toast({
         title: 'Selecione a loja de destino',
-        description: 'Vincule as notas de revenda Mazza à loja correspondente.',
+        description: 'Vincule os lançamentos do Mazza à loja correspondente.',
         variant: 'destructive',
       })
       return
@@ -760,18 +787,36 @@ export const Importacoes: React.FC = () => {
 
     setImportandoMazza(true)
     try {
-      const res = await salvarFechamentoMazzaLote(
-        lojaFechamentoId,
-        itensMazza,
-        arquivoMazzaNome || 'relatorio_mazza.xlsx',
-        pb.authStore.model?.id || '',
-      )
+      if (resultadoMazzaDetalhado && resultadoMazzaDetalhado.dias.length > 0) {
+        // Salva sessões detalhadas com meios de pagamento (Boleto, Cartão Créd, Déb, Dinheiro, PIX)
+        const res = await salvarFechamentoMazzaDetalhadoLote(
+          lojaFechamentoId,
+          resultadoMazzaDetalhado.dias,
+          arquivoMazzaNome || 'relatorio_mazza.xlsx',
+          pb.authStore.model?.id || '',
+        )
 
-      toast({
-        title: 'Revenda Mazza integrada com sucesso!',
-        description: `${res.gravados + res.atualizados} dias atualizados (${res.gravados} criados, ${res.atualizados} recalculados com metas e faturamento).`,
-      })
+        toast({
+          title: 'Mazza Detalhado integrado com sucesso!',
+          description: `${res.gravadosSessoes} sessão(ões) gravada(s) em ${res.diasAtualizados} dia(s) com colunas do Mazza na matriz e metas atualizadas.`,
+        })
+      } else {
+        // Salva revenda por lista de notas
+        const res = await salvarFechamentoMazzaLote(
+          lojaFechamentoId,
+          itensMazza,
+          arquivoMazzaNome || 'relatorio_mazza.xlsx',
+          pb.authStore.model?.id || '',
+        )
+
+        toast({
+          title: 'Revenda Mazza integrada com sucesso!',
+          description: `${res.gravados + res.atualizados} dia(s) atualizados com faturamento e metas.`,
+        })
+      }
+
       setItensMazza([])
+      setResultadoMazzaDetalhado(null)
       setTotalMazza(0)
       setArquivoMazzaNome('')
     } catch (err: any) {
@@ -1073,7 +1118,88 @@ export const Importacoes: React.FC = () => {
                 </div>
               </div>
 
-              {itensMazza.length > 0 && (
+              {/* Preview Mazza Detalhado (Sessões + Meios de Pagamento) */}
+              {resultadoMazzaDetalhado && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-emerald-950">
+                      {resultadoMazzaDetalhado.todasSessoes.length} sessão(ões) em{' '}
+                      {resultadoMazzaDetalhado.dias.length} dia(s) | Faturamento Total: R${' '}
+                      {totalMazza.toFixed(2)}
+                    </span>
+                    <Button
+                      onClick={handleConfirmarImportacaoMazza}
+                      disabled={importandoMazza}
+                      size="sm"
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-7"
+                    >
+                      {importandoMazza ? 'Integrando...' : 'Gravar e Alimentar Matriz'}
+                    </Button>
+                  </div>
+
+                  <div className="max-h-48 overflow-y-auto border border-emerald-200 rounded bg-white text-[11px]">
+                    <table className="w-full text-left border-collapse">
+                      <thead className="bg-emerald-100/60 text-emerald-950 border-b border-emerald-200 sticky top-0">
+                        <tr>
+                          <th className="p-1.5">Data</th>
+                          <th className="p-1.5">Sessão / Caixa</th>
+                          <th className="p-1.5">Operador</th>
+                          <th className="p-1.5 text-right">Dinheiro</th>
+                          <th className="p-1.5 text-right">Cartão Créd</th>
+                          <th className="p-1.5 text-right">Cartão Déb</th>
+                          <th className="p-1.5 text-right">PIX</th>
+                          <th className="p-1.5 text-right font-bold">Total Vendas</th>
+                          <th className="p-1.5 text-right">Sangria Caixinha</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-emerald-100">
+                        {resultadoMazzaDetalhado.todasSessoes.map((s, idx) => (
+                          <tr key={idx} className="hover:bg-emerald-50/50">
+                            <td className="p-1.5 font-mono">{formatarDataBR(s.dataIso)}</td>
+                            <td className="p-1.5 font-semibold">
+                              Sessão {s.sessao} ({s.caixa})
+                            </td>
+                            <td className="p-1.5">{s.operador}</td>
+                            <td className="p-1.5 text-right font-mono">
+                              R$ {s.dinheiro.toFixed(2)}
+                            </td>
+                            <td className="p-1.5 text-right font-mono">
+                              R$ {s.cartaoCredito.toFixed(2)}
+                            </td>
+                            <td className="p-1.5 text-right font-mono">
+                              R$ {s.cartaoDebito.toFixed(2)}
+                            </td>
+                            <td className="p-1.5 text-right font-mono">R$ {s.pix.toFixed(2)}</td>
+                            <td className="p-1.5 text-right font-mono font-bold text-slate-900">
+                              R$ {s.totalMeios.toFixed(2)}
+                            </td>
+                            <td className="p-1.5 text-right font-mono text-amber-700">
+                              R$ {s.sangriasCaixinha.toFixed(2)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {resultadoMazzaDetalhado.linhasNaoReconhecidas.length > 0 && (
+                    <div className="p-2 bg-amber-50 border border-amber-200 rounded text-[11px] text-amber-900 space-y-1">
+                      <div className="font-semibold flex items-center gap-1">
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                        Linhas não reconhecidas no arquivo (sinalizadas para conferência):
+                      </div>
+                      <div className="max-h-24 overflow-y-auto space-y-0.5 font-mono text-[10px] text-slate-600">
+                        {resultadoMazzaDetalhado.linhasNaoReconhecidas.map((l, lIdx) => (
+                          <div key={lIdx}>• {l}</div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Preview Clássico por Notas de Revenda */}
+              {itensMazza.length > 0 && !resultadoMazzaDetalhado && (
                 <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-emerald-950">

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-03T02:36:57.134Z",
+  "generatedAt": "2026-10-03T17:25:14.344Z",
   "collections": [
     {
       "name": "users",
@@ -999,6 +999,42 @@
         {
           "name": "conciliado_financeiro",
           "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_mazza_dinheiro",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_mazza_cartao_cred",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_mazza_cartao_deb",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_mazza_pix",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_mazza_boleto",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "detalhes_mazza_sessoes",
+          "type": "json",
           "required": false,
           "system": false
         }
@@ -5647,6 +5683,38 @@
         }
       ],
       "indexes": []
+    },
+    {
+      "name": "conciliacao_lancamentos",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [],
+      "indexes": [
+        "CREATE UNIQUE INDEX `idx_conc_lanc_chave` ON `conciliacao_lancamentos` (chave_dedup)",
+        "CREATE INDEX `idx_conc_lanc_loja_data` ON `conciliacao_lancamentos` (loja_id, data)"
+      ]
+    },
+    {
+      "name": "mazza_sessoes",
+      "type": "base",
+      "apiRules": {
+        "list": null,
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [],
+      "indexes": [
+        "CREATE INDEX `idx_mazza_sess_hash` ON `mazza_sessoes` (hash_dedup)",
+        "CREATE INDEX `idx_mazza_sess_loja_data` ON `mazza_sessoes` (loja_id, data)"
+      ]
     }
   ]
 }
