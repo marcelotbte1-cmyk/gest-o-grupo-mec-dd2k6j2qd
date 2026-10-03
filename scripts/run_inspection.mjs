@@ -1,0 +1,73 @@
+import * as XLSX from 'xlsx'
+import * as fs from 'fs'
+
+const files = {
+  ifood:
+    'src/assets/relatorio-pedidos45b6e9ce17bd994b2ff891ef3399900c5e88bcbedd7d137814aa2f85541ac1a02026-09-01-2026-09-30-18900.xlsx',
+  cielo: 'src/assets/vendascielohistoricodetalhe-20260901-20260930-1-1-xlsx-8668f.xlsx',
+  alelo: 'src/assets/vendasparceiroshistoricodetalhe-20260901-20260930-1-1-xlsx-a7856.xlsx',
+}
+
+const summary = {}
+
+for (const [key, filePath] of Object.entries(files)) {
+  if (!fs.existsSync(filePath)) {
+    summary[key] = { error: 'Arquivo nao encontrado' }
+    continue
+  }
+  const buf = fs.readFileSync(filePath)
+  const wb = XLSX.read(buf, { type: 'buffer' })
+  const sheets = {}
+
+  for (const sheetName of wb.SheetNames) {
+    const ws = wb.Sheets[sheetName]
+    const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' })
+
+    // Procura cabecalho
+    let headerIdx = -1
+    for (let i = 0; i < Math.min(rows.length, 15); i++) {
+      const nonEmpties = rows[i].filter((c) => c !== '' && c !== null && c !== undefined)
+      if (nonEmpties.length >= 3) {
+        headerIdx = i
+        break
+      }
+    }
+
+    const headers = headerIdx >= 0 ? rows[headerIdx].map(String) : []
+    const dataRows = headerIdx >= 0 ? rows.slice(headerIdx + 1) : []
+
+    // Coleta informacoes de colunas
+    const colStats = {}
+    headers.forEach((h, colIdx) => {
+      if (!h || h.trim() === '') return
+      const colValues = dataRows
+        .map((r) => r[colIdx])
+        .filter((v) => v !== '' && v !== null && v !== undefined)
+      const distinct = Array.from(new Set(colValues))
+      colStats[h] = {
+        colIndex: colIdx,
+        count: colValues.length,
+        distinctCount: distinct.length,
+        samples: distinct.slice(0, 10),
+      }
+    })
+
+    sheets[sheetName] = {
+      totalRows: rows.length,
+      headerRowIdx: headerIdx,
+      metaRows: rows.slice(0, Math.max(0, headerIdx)),
+      headers,
+      dataRowCount: dataRows.length,
+      sampleRows: dataRows.slice(0, 3),
+      colStats,
+    }
+  }
+
+  summary[key] = {
+    sheetNames: wb.SheetNames,
+    sheets,
+  }
+}
+
+fs.writeFileSync('scripts/inspect_result.json', JSON.stringify(summary, null, 2))
+console.log('Inspeção concluída com sucesso! Resultado salvo em scripts/inspect_result.json')

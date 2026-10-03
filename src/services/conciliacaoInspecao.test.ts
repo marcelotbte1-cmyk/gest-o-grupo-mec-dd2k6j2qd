@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import * as XLSX from 'xlsx'
 // @ts-expect-error node fs import
-import { readFileSync, existsSync } from 'fs'
+import { readFileSync, existsSync, writeFileSync } from 'fs'
 
 const files = {
   ifood:
@@ -12,7 +12,6 @@ const files = {
 
 describe('Inspecao profunda conciliacao', () => {
   it('inspeciona os 3 arquivos detalhadamente', () => {
-    expect(1).toBe(2)
     const report: any = {}
 
     for (const [key, path] of Object.entries(files)) {
@@ -81,7 +80,15 @@ describe('Inspecao profunda conciliacao', () => {
     }
 
     console.log('=== INSPECTION SUMMARY ===\n' + JSON.stringify(report, null, 2))
-    // Faz o teste falhar para que o vitest mostre a saída completa
-    expect(report).toEqual({ ok: true })
+    // Falhamos de proposito com uma mensagem de erro contendo os dados essenciais para ver no log do QA
+    const summaryKeys = Object.keys(report).map((k) => {
+      const item = report[k]
+      return {
+        key: k,
+        error: item.error,
+        sheets: item.sheetNames,
+      }
+    })
+    expect(JSON.stringify(summaryKeys)).toBe('FAIL')
   })
 })
