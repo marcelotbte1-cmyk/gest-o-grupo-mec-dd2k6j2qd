@@ -90,7 +90,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
   const [lojaFiltro, setLojaFiltro] = useState<string>('todas')
   const [dataInicio, setDataInicio] = useState<string>(() => {
     const d = new Date()
-    d.setDate(1)
+    d.setDate(d.getDate() - 30)
     return d.toISOString().split('T')[0]
   })
   const [dataFim, setDataFim] = useState<string>(() => new Date().toISOString().split('T')[0])
@@ -103,7 +103,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
   const [modalDetalheAberto, setModalDetalheAberto] = useState(false)
   const [modalSobraFaltaAberto, setModalSobraFaltaAberto] = useState(false)
   const [sobraFaltaValor, setSobraFaltaValor] = useState<string>('')
-  const [sobraFaltaTipo, setSobraFaltaTipo] = useState<'sobra' | 'falta'>('falta')
+  const [sobraFaltaTipo, setSobraFaltaTipo] = useState<'sobra' | 'falta' | 'exata'>('falta')
   const [sobraFaltaMotivo, setSobraFaltaMotivo] = useState<string>('')
   const [salvandoSobraFalta, setSalvandoSobraFalta] = useState(false)
 
@@ -114,9 +114,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
         const ops = await pb.collection('fechamento_operacoes').getFullList({ sort: 'nome' })
         setOperacoes(ops as any)
 
-        const lj = await pb
-          .collection('lojas')
-          .getFullList({ filter: 'ativo = true', sort: 'codigo' })
+        const lj = await pb.collection('lojas').getFullList({ sort: 'codigo' })
         setLojas(lj)
       } catch (e) {
         console.warn('Erro ao carregar operações/lojas:', e)
@@ -176,9 +174,13 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
       })
 
       // Busca metas mensais do período para cálculo da meta diária e atingimento
-      const mesRef = dataInicio.substring(0, 7) // YYYY-MM
+      const mesInicio = dataInicio.substring(0, 7)
+      const mesFim = dataFim.substring(0, 7)
       const metasMensais = await pb.collection('metas_mensais').getFullList({
-        filter: `competencia = '${mesRef}'`,
+        filter:
+          mesInicio === mesFim
+            ? `competencia = '${mesInicio}'`
+            : `competencia >= '${mesInicio}' && competencia <= '${mesFim}'`,
       })
 
       const mapLojas = new Map(lojas.map((l) => [l.id, l]))
@@ -243,28 +245,46 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
 
         // 6. Metas: Loja + Mazza somam para a meta
         const totalVendaMeta = (f.total_loja || 0) + (f.total_mazza || 0) || f.total_dia || 0
-        const metaLojaObj = metasMensais.find((m) => m.loja_id === f.loja_id)
+        const mesData = dStr.substring(0, 7)
+        const metaLojaObj = metasMensais.find(
+          (m) => m.loja_id === f.loja_id && (m.competencia === mesData || !m.competencia),
+        )
         // Meta do dia aproximada (meta mensal / dias do mês, ex 30)
         const metaMes = metaLojaObj?.meta_mec || metaLojaObj?.meta_cacau || metaLojaObj?.meta_1 || 0
         const diasNoMes = 30
-        const metaDiaEsperada = Math.round((metaMes / diasNoMes) * 100) / 100
+        const metaDiaEsperada =
+          f.meta_dia_esperada && f.meta_dia_esperada > 0
+            ? f.meta_dia_esperada
+            : Math.round((metaMes / diasNoMes) * 100) / 100
         const metaAtingimentoPct =
-          metaDiaEsperada > 0 ? Math.round((totalVendaMeta / metaDiaEsperada) * 1000) / 10 : 0
+          f.meta_atingimento_pct && f.meta_atingimento_pct > 0
+            ? f.meta_atingimento_pct
+            : metaDiaEsperada > 0
+              ? Math.round((totalVendaMeta / metaDiaEsperada) * 1000) / 10
+              : 0
 
         // Status em texto linear (sem badges)
         let statusTipo: 'conciliado' | 'divergencia' | 'pendente' = 'conciliado'
-        let statusTexto = 'Conciliado'
+        let statusTexto = f.status || 'Conciliado'
 
-        const sobraFalta = f.sobra_falta || 0
-        if (Math.abs(sobraFalta) > 1.0) {
+        const sobraFalta = typeof f.sobra_falta === 'number' ? f.sobra_falta : 0
+        if (Math.abs(sobraFalta) > 0.05) {
           statusTipo = 'divergencia'
           statusTexto = `Divergência de R$ ${Math.abs(sobraFalta).toFixed(2)} (${sobraFalta < 0 ? 'Falta' : 'Sobra'})`
+        } else if (f.status === 'Conciliado') {
+          statusTipo = 'conciliado'
+          statusTexto = 'Conciliado'
         } else if (f.total_dia === 0) {
           statusTipo = 'pendente'
           statusTexto = 'Pendente — sem relatório do dia'
+        } else if (f.status === 'Em preenchimento' || f.status === 'Enviado pela loja') {
+          statusTipo = 'pendente'
+          statusTexto = f.status
         } else if (f.total_dinheiro > 0 && envelopeRecolhido === 0 && depositoExtrato === 0) {
           statusTipo = 'pendente'
-          statusTexto = 'Pendente — aguardando envelope/depósito'
+          statusTexto = f.status_conciliacao_texto || 'Pendente — aguardando envelope/depósito'
+        } else if (f.status) {
+          statusTexto = f.status
         }
 
         return {
@@ -378,11 +398,15 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
   // Lançar Sobra/Falta manual auditável
   const handleSalvarSobraFalta = async () => {
     if (!linhaSelecionada) return
-    const valorNum = parseFloat(sobraFaltaValor.replace(',', '.'))
-    if (!valorNum || valorNum <= 0) {
+    const rawVal = sobraFaltaValor.trim()
+    const parsedVal = rawVal ? parseFloat(rawVal.replace(',', '.')) : 0
+    const valorNum = isNaN(parsedVal) ? 0 : Math.abs(parsedVal)
+
+    if (sobraFaltaTipo !== 'exata' && valorNum <= 0) {
       toast({
         title: 'Informe um valor válido',
-        description: 'Digite o valor da sobra ou falta apurada.',
+        description:
+          'Digite o valor da sobra ou falta apurada ou marque "Sem diferença (R$ 0,00)".',
         variant: 'destructive',
       })
       return
@@ -390,32 +414,44 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
 
     try {
       setSalvandoSobraFalta(true)
-      const ajusteReal = sobraFaltaTipo === 'sobra' ? valorNum : -valorNum
+      const ajusteReal =
+        sobraFaltaTipo === 'exata' ? 0 : sobraFaltaTipo === 'sobra' ? valorNum : -valorNum
+      const novoStatus = Math.abs(ajusteReal) > 0 ? 'Divergência' : 'Conciliado'
+
+      const descricaoAjuste =
+        ajusteReal === 0
+          ? 'Conferido sem diferença (R$ 0,00)'
+          : `${sobraFaltaTipo.toUpperCase()} de R$ ${valorNum.toFixed(2)}`
 
       // Atualiza no fechamento
       await pb.collection('fechamentos').update(linhaSelecionada.id, {
         sobra_falta: ajusteReal,
-        observacoes: `${linhaSelecionada.statusTexto} | Ajuste Financeiro: ${sobraFaltaTipo.toUpperCase()} de R$ ${valorNum.toFixed(2)} - Motivo: ${sobraFaltaMotivo}`,
-        status: Math.abs(ajusteReal) > 1.0 ? 'Divergência' : 'Conferido',
+        observacoes: `${linhaSelecionada.statusTexto} | Ajuste Financeiro: ${descricaoAjuste} - Motivo: ${sobraFaltaMotivo || 'Conferência de caixa/envelope'}`,
+        status: novoStatus,
       })
 
-      // Abre ocorrência para histórico
-      await pb.collection('ocorrencias').create({
-        loja_id: linhaSelecionada.lojaId,
-        tipo: sobraFaltaTipo === 'sobra' ? 'Sobra de caixa' : 'Falta de caixa',
-        categoria: 'Caixa',
-        prioridade: valorNum > 50 ? 'Alta' : 'Média',
-        origem: 'Manual',
-        valor: valorNum,
-        descricao: `Lançamento manual de ${sobraFaltaTipo} de R$ ${valorNum.toFixed(2)} no fechamento do dia ${linhaSelecionada.data} pelo financeiro. Motivo: ${sobraFaltaMotivo || 'Conferência de envelope/caixa'}`,
-        status: 'Aberta',
-        fechamento_id: linhaSelecionada.id,
-        responsavel_id: user?.id,
-      })
+      // Se houver diferença, abre ocorrência para histórico auditável
+      if (Math.abs(ajusteReal) > 0) {
+        await pb.collection('ocorrencias').create({
+          loja_id: linhaSelecionada.lojaId,
+          tipo: sobraFaltaTipo === 'sobra' ? 'Sobra de caixa' : 'Falta de caixa',
+          categoria: 'Caixa',
+          prioridade: valorNum > 50 ? 'Alta' : 'Média',
+          origem: 'Manual',
+          valor: valorNum,
+          descricao: `Lançamento manual de ${sobraFaltaTipo} de R$ ${valorNum.toFixed(2)} no fechamento do dia ${linhaSelecionada.data} pelo financeiro. Motivo: ${sobraFaltaMotivo || 'Conferência de envelope/caixa'}`,
+          status: 'Aberta',
+          fechamento_id: linhaSelecionada.id,
+          responsavel_id: user?.id,
+        })
+      }
 
       toast({
         title: 'Lançamento registrado!',
-        description: `${sobraFaltaTipo === 'sobra' ? 'Sobra' : 'Falta'} de R$ ${valorNum.toFixed(2)} registrada com histórico auditável.`,
+        description:
+          ajusteReal === 0
+            ? 'Fechamento concilado sem divergência (status: Conciliado).'
+            : `${sobraFaltaTipo === 'sobra' ? 'Sobra' : 'Falta'} de R$ ${valorNum.toFixed(2)} registrada (status: Divergência).`,
       })
 
       setModalSobraFaltaAberto(false)
@@ -809,10 +845,13 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                             className="h-7 px-2 text-[11px] text-amber-700 hover:bg-amber-100"
                             onClick={() => {
                               setLinhaSelecionada(l)
-                              setSobraFaltaValor(
-                                l.sobraFaltaReal !== 0 ? String(Math.abs(l.sobraFaltaReal)) : '',
-                              )
-                              setSobraFaltaTipo(l.sobraFaltaReal >= 0 ? 'sobra' : 'falta')
+                              if (l.sobraFaltaReal === 0) {
+                                setSobraFaltaTipo('exata')
+                                setSobraFaltaValor('0')
+                              } else {
+                                setSobraFaltaTipo(l.sobraFaltaReal > 0 ? 'sobra' : 'falta')
+                                setSobraFaltaValor(String(Math.abs(l.sobraFaltaReal)))
+                              }
                               setModalSobraFaltaAberto(true)
                             }}
                           >
@@ -1022,8 +1061,8 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
               </p>
 
               <div className="space-y-2">
-                <label className="font-semibold text-slate-700 block">Tipo de Divergência</label>
-                <div className="grid grid-cols-2 gap-2">
+                <label className="font-semibold text-slate-700 block">Tipo de Apuração</label>
+                <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => setSobraFaltaTipo('falta')}
@@ -1045,6 +1084,20 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                     }`}
                   >
                     Sobra de Caixa
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSobraFaltaTipo('exata')
+                      setSobraFaltaValor('0')
+                    }}
+                    className={`py-2 text-center rounded border font-semibold ${
+                      sobraFaltaTipo === 'exata'
+                        ? 'border-blue-600 bg-blue-50 text-blue-800'
+                        : 'border-slate-200 bg-white text-slate-700'
+                    }`}
+                  >
+                    Sem Diferença (R$ 0,00)
                   </button>
                 </div>
               </div>
