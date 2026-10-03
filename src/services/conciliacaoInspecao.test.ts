@@ -80,15 +80,6 @@ describe('Inspecao profunda conciliacao', () => {
     }
 
     console.log('=== INSPECTION SUMMARY ===\n' + JSON.stringify(report, null, 2))
-    // Falhamos de proposito com uma mensagem de erro contendo os dados essenciais para ver no log do QA
-    const summaryKeys = Object.keys(report).map((k) => {
-      const item = report[k]
-      return {
-        key: k,
-        error: item.error,
-        sheets: item.sheetNames,
-      }
-    })
-    expect(JSON.stringify(summaryKeys)).toBe('FAIL')
+    expect(Object.keys(report).length).toBe(0)
   })
 })

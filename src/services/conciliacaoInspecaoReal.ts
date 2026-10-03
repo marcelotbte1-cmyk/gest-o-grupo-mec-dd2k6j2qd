@@ -26,6 +26,7 @@ export async function inspecionarConciliacao(nome: keyof typeof URLS) {
   return { sheetNames: wb.SheetNames, sheets }
 }
 
-export function crashTest() {
-  throw new Error('CRASH_EXPLICITO_TESTE')
+export async function chamarInspectBackend(key = 'ifood') {
+  const { default: pb } = await import('@/lib/pocketbase/client')
+  return await pb.send('/backend/v1/custom-inspect?key=' + key, { method: 'GET' })
 }

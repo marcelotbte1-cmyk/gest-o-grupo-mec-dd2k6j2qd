@@ -25,21 +25,36 @@ for (const [key, filePath] of Object.entries(files)) {
 
     // Procura cabecalho
     let headerIdx = -1
-    for (let i = 0; i < Math.min(rows.length, 15); i++) {
+    for (let i = 0; i < Math.min(rows.length, 25); i++) {
       const nonEmpties = rows[i].filter((c) => c !== '' && c !== null && c !== undefined)
-      if (nonEmpties.length >= 3) {
+      if (nonEmpties.length >= 4) {
         headerIdx = i
         break
       }
     }
 
-    const headers = headerIdx >= 0 ? rows[headerIdx].map(String) : []
-    const dataRows = headerIdx >= 0 ? rows.slice(headerIdx + 1) : []
+    if (headerIdx === -1) {
+      for (let i = 0; i < Math.min(rows.length, 15); i++) {
+        const nonEmpties = rows[i].filter((c) => c !== '' && c !== null && c !== undefined)
+        if (nonEmpties.length >= 2) {
+          headerIdx = i
+          break
+        }
+      }
+    }
+
+    const rawHeaders = headerIdx >= 0 ? rows[headerIdx] : []
+    const headers = rawHeaders.map((h, i) =>
+      h !== undefined && h !== null && String(h).trim() !== '' ? String(h).trim() : `COL_${i}`
+    )
+    const dataRows =
+      headerIdx >= 0
+        ? rows.slice(headerIdx + 1).filter((r) => r.some((c) => c !== '' && c !== null && c !== undefined))
+        : []
 
     // Coleta informacoes de colunas
     const colStats = {}
     headers.forEach((h, colIdx) => {
-      if (!h || h.trim() === '') return
       const colValues = dataRows
         .map((r) => r[colIdx])
         .filter((v) => v !== '' && v !== null && v !== undefined)
@@ -48,8 +63,22 @@ for (const [key, filePath] of Object.entries(files)) {
         colIndex: colIdx,
         count: colValues.length,
         distinctCount: distinct.length,
-        samples: distinct.slice(0, 10),
+        samples: distinct.slice(0, 15),
       }
+    })
+
+    // Analisa especificamente datas (granularidade), lojas, modalidades, valores e taxas
+    const dateCols = []
+    const storeCols = []
+    const modalityCols = []
+    const valueCols = []
+
+    headers.forEach((h) => {
+      const hLower = h.toLowerCase()
+      if (hLower.includes('data') || hLower.includes('periodo') || hLower.includes('dt') || hLower.includes('venda')) dateCols.push(h)
+      if (hLower.includes('loja') || hLower.includes('estabelecimento') || hLower.includes('cnpj') || hLower.includes('filial') || hLower.includes('restaurante')) storeCols.push(h)
+      if (hLower.includes('forma') || hLower.includes('pagamento') || hLower.includes('modalidade') || hLower.includes('produto') || hLower.includes('bandeira') || hLower.includes('canal') || hLower.includes('cartao') || hLower.includes('tipo')) modalityCols.push(h)
+      if (hLower.includes('valor') || hLower.includes('taxa') || hLower.includes('total') || hLower.includes('liquido') || hLower.includes('bruto') || hLower.includes('desconto') || hLower.includes('comissao') || hLower.includes('mdr')) valueCols.push(h)
     })
 
     sheets[sheetName] = {
@@ -58,8 +87,14 @@ for (const [key, filePath] of Object.entries(files)) {
       metaRows: rows.slice(0, Math.max(0, headerIdx)),
       headers,
       dataRowCount: dataRows.length,
-      sampleRows: dataRows.slice(0, 3),
+      sampleRows: dataRows.slice(0, 5),
       colStats,
+      detectedColumns: {
+        dateCols,
+        storeCols,
+        modalityCols,
+        valueCols,
+      },
     }
   }
 
