@@ -1,2 +1,1 @@
-// Arquivo vazio
 export {}
