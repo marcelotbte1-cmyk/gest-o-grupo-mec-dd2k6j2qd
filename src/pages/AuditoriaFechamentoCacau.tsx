@@ -77,6 +77,43 @@ interface LinhaAuditoriaCacau {
   projecaoMes: number
 }
 
+/**
+ * Normaliza qualquer formato de data retornado pelo PocketBase ("2026-09-09 00:00:00.000Z",
+ * "2026-09-09T00:00:00.000Z", "2026-09-09", Date ou DD/MM/AAAA) para estritamente "AAAA-MM-DD".
+ */
+export function normalizarData(valor?: string | Date | null): string {
+  if (!valor) return ''
+  if (valor instanceof Date) {
+    if (isNaN(valor.getTime())) return ''
+    const ano = valor.getUTCFullYear()
+    const mes = String(valor.getUTCMonth() + 1).padStart(2, '0')
+    const dia = String(valor.getUTCDate()).padStart(2, '0')
+    return `${ano}-${mes}-${dia}`
+  }
+
+  const str = String(valor).trim()
+  if (!str) return ''
+
+  // PocketBase / ISO com espaço ou 'T': "YYYY-MM-DD..."
+  const corte = str.split(/[T\s]/)[0]
+  if (/^\d{4}-\d{2}-\d{2}$/.test(corte)) {
+    return corte
+  }
+
+  // Padrão brasileiro DD/MM/AAAA
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(corte)) {
+    const [d, m, y] = corte.split('/')
+    return `${y}-${m}-${d}`
+  }
+
+  // Tenta substring direta de 10 caracteres se começar com 4 dígitos
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+    return str.substring(0, 10)
+  }
+
+  return corte
+}
+
 export const AuditoriaFechamentoCacau: React.FC = () => {
   const { user, isAdmin, lojaAtiva } = useAuth()
   const { toast } = useToast()
@@ -91,9 +128,9 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
   const [dataInicio, setDataInicio] = useState<string>(() => {
     const d = new Date()
     d.setDate(d.getDate() - 30)
-    return d.toISOString().split('T')[0]
+    return normalizarData(d)
   })
-  const [dataFim, setDataFim] = useState<string>(() => new Date().toISOString().split('T')[0])
+  const [dataFim, setDataFim] = useState<string>(() => normalizarData(new Date()))
   const [filtroStatus, setFiltroStatus] = useState<string>('todos')
   const [loading, setLoading] = useState(false)
   const [linhas, setLinhas] = useState<LinhaAuditoriaCacau[]>([])
@@ -142,7 +179,10 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
       )
       const lojasCacauIds = lojasCacau.map((l) => l.id)
 
-      let filterFech = `data >= '${dataInicio} 00:00:00.000Z' && data <= '${dataFim} 23:59:59.999Z'`
+      const dtIniNorm = normalizarData(dataInicio)
+      const dtFimNorm = normalizarData(dataFim)
+
+      let filterFech = `data >= '${dtIniNorm} 00:00:00.000Z' && data <= '${dtFimNorm} 23:59:59.999Z'`
       if (lojaFiltro !== 'todas') {
         filterFech += ` && loja_id = '${lojaFiltro}'`
       }
@@ -155,17 +195,17 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
 
       // Busca envelopes recolhidos no período
       const envelopes = await pb.collection('envelopes').getFullList({
-        filter: `data >= '${dataInicio} 00:00:00.000Z' && data <= '${dataFim} 23:59:59.999Z'`,
+        filter: `data >= '${dtIniNorm} 00:00:00.000Z' && data <= '${dtFimNorm} 23:59:59.999Z'`,
       })
 
       // Busca movimentações bancárias (extrato)
       const movBancarias = await pb.collection('movimentacoes_bancarias').getFullList({
-        filter: `data >= '${dataInicio} 00:00:00.000Z' && data <= '${dataFim} 23:59:59.999Z'`,
+        filter: `data >= '${dtIniNorm} 00:00:00.000Z' && data <= '${dtFimNorm} 23:59:59.999Z'`,
       })
 
       // Busca transações de adquirentes (Cielo/Master)
       const transAdquirente = await pb.collection('transacoes_adquirente').getFullList({
-        filter: `data_transacao >= '${dataInicio} 00:00:00.000Z' && data_transacao <= '${dataFim} 23:59:59.999Z'`,
+        filter: `data_transacao >= '${dtIniNorm} 00:00:00.000Z' && data_transacao <= '${dtFimNorm} 23:59:59.999Z'`,
       })
 
       // Busca ocorrências abertas
@@ -174,8 +214,8 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
       })
 
       // Busca metas mensais do período para cálculo da meta diária e atingimento
-      const mesInicio = dataInicio.substring(0, 7)
-      const mesFim = dataFim.substring(0, 7)
+      const mesInicio = dtIniNorm.substring(0, 7)
+      const mesFim = dtFimNorm.substring(0, 7)
       const metasMensais = await pb.collection('metas_mensais').getFullList({
         filter:
           mesInicio === mesFim
@@ -186,23 +226,23 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
       const mapLojas = new Map(lojas.map((l) => [l.id, l]))
 
       const linhasProcessadas: LinhaAuditoriaCacau[] = fechamentos.map((f: any) => {
-        const dStr = f.data.split('T')[0]
+        const dStr = normalizarData(f.data)
         const lj = mapLojas.get(f.loja_id)
-        const dPlus = lj?.d_plus_deposito || 1
+        const dPlus = typeof lj?.d_plus_deposito === 'number' ? lj.d_plus_deposito : 1
 
         // 1. Envelope recolhido para a loja e data
         const envsDia = envelopes.filter(
-          (e) => e.loja_id === f.loja_id && e.data.split('T')[0] === dStr,
+          (e) => e.loja_id === f.loja_id && normalizarData(e.data) === dStr,
         )
         const envelopeRecolhido = envsDia.reduce((acc, e) => acc + (e.valor || 0), 0)
 
         // 2. Depósito bancário D+1
         const dataDepositoDPlus = new Date(`${dStr}T12:00:00Z`)
         dataDepositoDPlus.setDate(dataDepositoDPlus.getDate() + dPlus)
-        const dataDepositoIso = dataDepositoDPlus.toISOString().split('T')[0]
+        const dataDepositoIso = normalizarData(dataDepositoDPlus)
 
         const movsDep = movBancarias.filter((m) => {
-          const mData = m.data.split('T')[0]
+          const mData = normalizarData(m.data)
           const hist = (m.historico || '').toLowerCase()
           return (
             mData === dataDepositoIso &&
@@ -214,7 +254,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
 
         // 3. Cartão previsto adquirente Cielo/Master
         const transDia = transAdquirente.filter(
-          (t) => t.loja_id === f.loja_id && t.data_transacao.split('T')[0] === dStr,
+          (t) => t.loja_id === f.loja_id && normalizarData(t.data_transacao) === dStr,
         )
         const somaCartaoPrevisto = transDia.reduce(
           (acc, t) => acc + (t.valor_liquido || t.valor_bruto || 0),
@@ -223,7 +263,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
 
         // 4. Cartão extrato bancário
         const movsCartao = movBancarias.filter((m) => {
-          const mData = m.data.split('T')[0]
+          const mData = normalizarData(m.data)
           const hist = (m.historico || '').toLowerCase()
           return (
             mData === dStr &&
