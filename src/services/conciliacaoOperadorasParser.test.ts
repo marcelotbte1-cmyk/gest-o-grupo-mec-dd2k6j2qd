@@ -702,6 +702,38 @@ describe('conciliacaoOperadorasParser - Parser iFood (Pedidos)', () => {
     expect(dia2?.taxas.totalTaxas).toBe(23)
   })
 
+  it('garante que VALOR PAGO PELO CLIENTE tem prioridade sobre VALOR DOS ITENS mesmo quando VALOR DOS ITENS vem antes', () => {
+    // Cenário do BUG relatado no Item 1:
+    // O relatório do iFood contém "VALOR DOS ITENS (R$)" antes de "VALOR PAGO PELO CLIENTE (R$)".
+    // O parser DEVE capturar "VALOR PAGO PELO CLIENTE (R$)" (ex: 30/09 bate com valor pago pelo cliente).
+    const rows = [
+      [
+        'Data e hora do pedido',
+        'STATUS FINAL DO PEDIDO',
+        'VALOR DOS ITENS (R$)',
+        'VALOR PAGO PELO CLIENTE (R$)',
+        'TAXAS DO IFOOD (R$)',
+      ],
+      ['30/09/2026 12:00:00', 'CONCLUÍDO', '80,00', '95,50', '12,00'],
+      ['30/09/2026 18:30:00', 'CONCLUÍDO', '50,00', '58,00', '8,50'],
+    ]
+
+    const ws = XLSX.utils.aoa_to_sheet(rows)
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Pedidos')
+    const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+
+    const res = parseIfoodConciliacaoWorkbook(buffer)
+    expect(res.dias.length).toBe(1)
+    const dia30 = res.dias[0]
+    expect(dia30.dataIso).toBe('2026-09-30')
+
+    // Deve usar 95.50 + 58.00 = 153.50 (VALOR PAGO PELO CLIENTE), e NÃO 80.00 + 50.00 = 130.00 (VALOR DOS ITENS)
+    expect(dia30.valores.ifood).toBe(153.5)
+    expect(dia30.totalBrutoDia).toBe(153.5)
+    expect(res.totais.totalBruto).toBe(153.5)
+  })
+
   it('deve reconhecer layout alternativo com colunas de data venda e cabeçalho na linha 3', () => {
     const rows = [
       ['RELATÓRIO FINANCEIRO'],

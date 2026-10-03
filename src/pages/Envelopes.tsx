@@ -123,22 +123,18 @@ export const Envelopes: React.FC = () => {
     return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0)
   }
 
-  const getStatusBadge = (status: string) => {
+  const getStatusTexto = (status: string) => {
     switch (status) {
       case 'Conciliado':
-        return <Badge className="bg-emerald-600 text-white text-[10px]">Conciliado</Badge>
+        return <span className="font-semibold text-emerald-700">Conciliado</span>
       case 'Depositado':
-        return <Badge className="bg-blue-600 text-white text-[10px]">Depositado no Banco</Badge>
+        return <span className="font-semibold text-blue-700">Depositado no Banco</span>
       case 'Entregue':
-        return <Badge className="bg-purple-600 text-white text-[10px]">Entregue c/ Protocolo</Badge>
+        return <span className="font-semibold text-purple-700">Entregue c/ Protocolo</span>
       case 'Recolhido':
-        return <Badge className="bg-amber-600 text-white text-[10px]">Recolhido</Badge>
+        return <span className="font-semibold text-amber-700">Recolhido</span>
       default:
-        return (
-          <Badge variant="outline" className="text-[10px] text-slate-600">
-            {status}
-          </Badge>
-        )
+        return <span className="text-slate-600">{status}</span>
     }
   }
 
@@ -223,7 +219,7 @@ export const Envelopes: React.FC = () => {
                     <td className="p-3 text-slate-700 font-mono text-xs">
                       {env.protocolo || <span className="text-slate-400 italic">Pendente</span>}
                     </td>
-                    <td className="p-3 text-center">{getStatusBadge(env.status)}</td>
+                    <td className="p-3 text-center">{getStatusTexto(env.status)}</td>
                     <td className="p-3 text-center">
                       <div className="flex items-center justify-center gap-1.5">
                         {env.status === 'Aberto' && (

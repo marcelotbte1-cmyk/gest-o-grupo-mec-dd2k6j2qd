@@ -149,7 +149,7 @@ export function App() {
           <Route
             path="/caixinha"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute requireFinanceiro>
                 <Caixinha />
               </ProtectedRoute>
             }

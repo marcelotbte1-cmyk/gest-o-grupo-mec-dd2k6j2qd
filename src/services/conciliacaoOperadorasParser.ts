@@ -176,22 +176,40 @@ export function normalizarDataConciliacao(val: any): string {
 /**
  * Encontra índice de cabeçalho por correspondência parcial ou exata (case insensitive)
  */
+/**
+ * Encontra índice de cabeçalho respeitando estritamente a PRIORIDADE DOS TERMOS:
+ * Para cada termo na ordem fornecida, varre todas as colunas do cabeçalho
+ * (primeiro correspondência exata, depois parcial). Só avança para o próximo termo
+ * se nenhum casar. Garante que "VALOR PAGO PELO CLIENTE (R$)" tenha precedência
+ * sobre "VALOR DOS ITENS (R$)", evitando captura de coluna errada independente da ordem das colunas.
+ */
 function encontrarIndiceCabecalho(cabecalho: string[], ...termos: string[]): number {
-  const normTermos = termos.map((t) =>
-    t
+  const normCols = cabecalho.map((col) =>
+    String(col || '')
       .toLowerCase()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .trim(),
   )
-  return cabecalho.findIndex((col) => {
-    const colNorm = String(col || '')
+
+  for (const t of termos) {
+    const normT = t
       .toLowerCase()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .trim()
-    return normTermos.some((t) => colNorm === t || colNorm.includes(t))
-  })
+    if (!normT) continue
+
+    // 1ª tentativa para este termo: correspondência exata
+    const idxExato = normCols.findIndex((c) => c === normT)
+    if (idxExato >= 0) return idxExato
+
+    // 2ª tentativa para este termo: coluna contém o termo ou termo contém a coluna
+    const idxParcial = normCols.findIndex((c) => c.includes(normT))
+    if (idxParcial >= 0) return idxParcial
+  }
+
+  return -1
 }
 
 // ============================================================================

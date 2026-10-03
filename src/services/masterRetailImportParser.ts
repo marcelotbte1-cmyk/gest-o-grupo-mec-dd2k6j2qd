@@ -1087,20 +1087,29 @@ export async function salvarFechamentosMasterRetailLote(
       }
 
       // 3. Regra de Negócio: Se houver sangria identificada com "sangria para caixinha", dá entrada automática no Caixinha
+      // Alimenta o livro de caixinha com crédito, data e observação vinculada
       if (dia.ocorrencias.sangriaCaixinhaTotal > 0 && fechamentoSalvoId) {
         try {
+          const chaveSangria = `caixinha_sangria_${lojaId}_${dataIso}`
           const cxExistente = await pb.collection('caixinha_movimentos').getFullList({
-            filter: `fechamento_id = '${fechamentoSalvoId}' && tipo = 'Entrada' && descricao ~ 'Sangria do Caixa'`,
+            filter: `fechamento_id = '${fechamentoSalvoId}' || chave_dedup = '${chaveSangria}'`,
             limit: 1,
           })
           if (cxExistente.length === 0) {
+            const [anoS, mesS] = dataIso.split('-')
+            const mesRef = `${mesS}/${anoS.substring(2)}`
             await pb.collection('caixinha_movimentos').create({
               loja_id: lojaId,
               tipo: 'Entrada',
-              descricao: `Entrada automática: Sangria do Caixa (${dataIso})`,
+              mes_ref: mesRef,
+              data: `${dataIso} 00:00:00.000Z`,
+              descricao: `Sangria do Caixa para Caixinha (${dataIso})`,
+              credito: dia.ocorrencias.sangriaCaixinhaTotal,
+              debito: 0,
               valor: dia.ocorrencias.sangriaCaixinhaTotal,
               fechamento_id: fechamentoSalvoId,
               usuario_id: usuarioId,
+              chave_dedup: chaveSangria,
             })
           }
         } catch (errCx) {

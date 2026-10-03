@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-03T22:37:43.494Z",
+  "generatedAt": "2026-10-03T22:55:32.303Z",
   "collections": [
     {
       "name": "users",
@@ -1037,6 +1037,37 @@
           "type": "json",
           "required": false,
           "system": false
+        },
+        {
+          "name": "auditado",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "auditado_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "auditado_por_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "auditado_por_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "valor_final_auditado",
+          "type": "number",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -1172,11 +1203,55 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "mes_ref",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "data",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "credito",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "debito",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "numero_recibo_debito",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "saldo_corrente",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "chave_dedup",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
         "CREATE INDEX idx_caixinha_loja ON caixinha_movimentos (loja_id)",
-        "CREATE INDEX idx_caixinha_created ON caixinha_movimentos (created DESC)"
+        "CREATE INDEX idx_caixinha_created ON caixinha_movimentos (created DESC)",
+        "CREATE INDEX `idx_caixinha_loja_data` ON `caixinha_movimentos` (loja_id, data)",
+        "CREATE INDEX `idx_caixinha_chave_dedup` ON `caixinha_movimentos` (chave_dedup)"
       ]
     },
     {

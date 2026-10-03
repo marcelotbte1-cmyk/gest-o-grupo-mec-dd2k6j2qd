@@ -41,6 +41,7 @@ import {
   salvarConciliacaoCelula,
   excluirFechamentoComFilhos,
   excluirLoteFechamentos,
+  auditarDiaFechamento,
   FechamentoValoresMatriz,
   ConciliacaoValoresMatriz,
 } from '@/services/conciliacaoMatrizService'
@@ -142,6 +143,11 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
   const [sobraFaltaTipo, setSobraFaltaTipo] = useState<'sobra' | 'falta' | 'exata'>('falta')
   const [sobraFaltaMotivo, setSobraFaltaMotivo] = useState<string>('')
   const [salvandoSobraFalta, setSalvandoSobraFalta] = useState(false)
+
+  // Auditoria explícita (Item 2 e 3)
+  const [modalAuditoriaAberto, setModalAuditoriaAberto] = useState(false)
+  const [justificativaAuditoria, setJustificativaAuditoria] = useState('')
+  const [executandoAuditoria, setExecutandoAuditoria] = useState(false)
 
   // Modais de Exclusão (Unitária e em Lote)
   const [modalExcluirAberto, setModalExcluirAberto] = useState(false)
@@ -325,6 +331,10 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
           temOcorrenciaAberta: temOc,
           responsavelNome: f.responsavel_nome || '—',
           detalhesMazza: f.detalhes_mazza_sessoes,
+          auditado: !!f.auditado,
+          auditadoEm: f.auditado_em,
+          auditadoPorNome: f.auditado_por_nome,
+          valorFinalAuditado: f.valor_final_auditado,
         }
       })
 
@@ -578,6 +588,43 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
       style: 'currency',
       currency: 'BRL',
     }).format(val || 0)
+  }
+
+  // Executar Auditoria Explícita do Dia (Item 2 e 3)
+  const handleAbrirModalAuditoria = (dia: DiaMatrizConciliacao) => {
+    setDiaSelecionado(dia)
+    setJustificativaAuditoria(dia.fechamentoRaw?.justificativa || '')
+    setModalAuditoriaAberto(true)
+  }
+
+  const handleConfirmarAuditoria = async () => {
+    if (!diaSelecionado) return
+
+    try {
+      setExecutandoAuditoria(true)
+      const res = await auditarDiaFechamento({
+        dia: diaSelecionado,
+        usuarioId: user?.id || '',
+        usuarioNome: user?.name || user?.email || 'Financeiro',
+        justificativaAuditoria,
+      })
+
+      toast({
+        title: 'Dia auditado com sucesso!',
+        description: `Valor final conferido de ${formatBRL(res.valorAuditado)} gravado. Fluxos de metas, impostos e envelopes atualizados automaticamente.`,
+      })
+
+      setModalAuditoriaAberto(false)
+      carregarMatriz()
+    } catch (err: any) {
+      toast({
+        title: 'Não foi possível auditar o dia',
+        description: err.message || 'Verifique se há diferenças sem justificativa.',
+        variant: 'destructive',
+      })
+    } finally {
+      setExecutandoAuditoria(false)
+    }
   }
 
   // Totais do período e consolidação linear de taxas por tipo/bandeira (Item 2)
@@ -955,14 +1002,19 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                           <div className="text-[10px] text-slate-400 mt-1">
                             Resp: {dia.responsavelNome}
                           </div>
-                          {/* Indicador linear sem badge/pílula */}
-                          <div className="mt-1 text-[11px] font-semibold">
-                            {dia.statusTipo === 'conciliado' ||
-                            dia.fechamentoRaw?.status === 'Conciliado' ||
-                            dia.fechamentoRaw?.status === 'Aprovado' ? (
-                              <span className="text-emerald-700">Auditado</span>
+                          {/* Indicador linear sem badge/pílula (Item 2: Regra do Auditado explícito) */}
+                          <div className="mt-1 text-[11px]">
+                            {dia.auditado ? (
+                              <div>
+                                <span className="font-semibold text-emerald-700">Auditado</span>
+                                {dia.auditadoPorNome && (
+                                  <div className="text-[10px] text-slate-500 font-normal">
+                                    por {dia.auditadoPorNome}
+                                  </div>
+                                )}
+                              </div>
                             ) : (
-                              <span className="text-amber-700">Em aberto</span>
+                              <span className="font-semibold text-amber-700">Em aberto</span>
                             )}
                           </div>
                           {dia.temOcorrenciaAberta && (
@@ -1001,13 +1053,26 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="h-6 px-1.5 text-[11px] text-slate-700 hover:bg-slate-200 w-full justify-start"
+                            className={`h-6 px-1.5 text-[11px] w-full justify-start ${
+                              dia.auditado
+                                ? 'text-emerald-700 font-semibold hover:bg-emerald-50'
+                                : 'text-slate-800 font-semibold hover:bg-slate-200'
+                            }`}
+                            onClick={() => handleAbrirModalAuditoria(dia)}
+                          >
+                            {dia.auditado ? '✓ Auditado' : 'Auditar Dia'}
+                          </Button>
+
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 px-1.5 text-[11px] text-slate-600 hover:bg-slate-200 w-full justify-start"
                             onClick={() => {
                               setDiaSelecionado(dia)
                               setModalDetalheAberto(true)
                             }}
                           >
-                            Auditar
+                            Ver Detalhes
                           </Button>
 
                           {podeGerenciarFechamentos && (
@@ -1624,6 +1689,139 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {/* MODAL 6: AUDITORIA EXPLÍCITA PELO FINANCEIRO (Item 2 e 3) */}
+      <Dialog open={modalAuditoriaAberto} onOpenChange={setModalAuditoriaAberto}>
+        <DialogContent className="max-w-md text-xs">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              Auditoria Final do Dia — Ação do Financeiro
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              O dia só recebe o status "Auditado" com esta ação explícita. Todas as sobras e
+              diferenças devem estar justificadas.
+            </DialogDescription>
+          </DialogHeader>
+
+          {diaSelecionado && (
+            <div className="space-y-3 py-2 text-slate-700">
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1.5">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Loja / Data:</span>
+                  <span className="font-semibold text-slate-900">
+                    {diaSelecionado.lojaCodigo} — {diaSelecionado.data}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Total Fechamento (Master Retail):</span>
+                  <span className="font-mono font-semibold text-slate-800">
+                    {formatBRL(diaSelecionado.fechamento.totalDia)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Total Conciliação (Operadoras):</span>
+                  <span className="font-mono font-semibold text-slate-800">
+                    {formatBRL(diaSelecionado.conciliacao.totalDia)}
+                  </span>
+                </div>
+                <div className="flex justify-between pt-1 border-t border-slate-200">
+                  <span className="font-semibold text-slate-700">Diferença (RESULTADO):</span>
+                  <span
+                    className={`font-mono font-bold ${
+                      Math.abs(diaSelecionado.resultado.totalDia) > 0.05
+                        ? 'text-rose-600'
+                        : 'text-emerald-700'
+                    }`}
+                  >
+                    {formatBRL(diaSelecionado.resultado.totalDia)}
+                  </span>
+                </div>
+                {diaSelecionado.sobraFaltaReal !== 0 && (
+                  <div className="flex justify-between">
+                    <span className="font-semibold text-slate-700">Sobra / Falta Física:</span>
+                    <span
+                      className={`font-mono font-bold ${
+                        diaSelecionado.sobraFaltaReal < 0 ? 'text-rose-600' : 'text-emerald-700'
+                      }`}
+                    >
+                      {formatBRL(diaSelecionado.sobraFaltaReal)}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Status da Auditoria Atual se já foi auditado antes */}
+              {diaSelecionado.auditado && (
+                <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded text-emerald-900 text-[11px]">
+                  <strong>Dia já auditado</strong> por{' '}
+                  {diaSelecionado.auditadoPorNome || 'financeiro'}
+                  {diaSelecionado.auditadoEm &&
+                    ` em ${new Date(diaSelecionado.auditadoEm).toLocaleString('pt-BR')}`}
+                  . Re-auditar atualizará o valor final nos módulos vinculados.
+                </div>
+              )}
+
+              {/* Campo de Justificativa Auditável (Obrigatório se houver diferença) */}
+              <div className="space-y-1">
+                <label className="font-semibold text-slate-700 block">
+                  Justificativa de Sobras e Diferenças{' '}
+                  {(Math.abs(diaSelecionado.resultado.totalDia) > 0.05 ||
+                    Math.abs(diaSelecionado.sobraFaltaReal) > 0.05) && (
+                    <span className="text-rose-600 font-bold">* (Obrigatório para auditar)</span>
+                  )}
+                </label>
+                <textarea
+                  rows={3}
+                  placeholder={
+                    Math.abs(diaSelecionado.resultado.totalDia) > 0.05 ||
+                    Math.abs(diaSelecionado.sobraFaltaReal) > 0.05
+                      ? 'Descreva claramente o motivo da sobra/falta ou diferença de conciliação para liberação...'
+                      : 'Observação opcional da auditoria...'
+                  }
+                  value={justificativaAuditoria}
+                  onChange={(e) => setJustificativaAuditoria(e.target.value)}
+                  className="w-full text-xs p-2 rounded border border-slate-300 bg-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                />
+              </div>
+
+              <div className="text-[11px] text-slate-500 bg-slate-50 p-2.5 rounded border border-slate-200 space-y-1">
+                <span className="font-semibold text-slate-700 block">
+                  Fluxos disparados após confirmação:
+                </span>
+                <div>
+                  • O valor final auditado alimenta o FAT realizado em Metas e FAT fiscal em
+                  Impostos.
+                </div>
+                <div>
+                  • O menu Envelopes/Depósitos é alimentado com a relação de envelopes de dinheiro
+                  da loja.
+                </div>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="flex items-center justify-end gap-2 pt-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={executandoAuditoria}
+              onClick={() => setModalAuditoriaAberto(false)}
+              className="text-xs"
+            >
+              Cancelar
+            </Button>
+            <Button
+              size="sm"
+              disabled={executandoAuditoria}
+              onClick={handleConfirmarAuditoria}
+              className="bg-emerald-700 hover:bg-emerald-800 text-white text-xs"
+            >
+              {executandoAuditoria ? 'Auditando...' : 'Confirmar e Auditar Dia'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* MODAL ÚNICO: IMPORTAR CONCILIAÇÃO (CIELO / ALELO / IFOOD) */}
       <ModalImportarConciliacao
         aberto={modalImportarConciliacaoAberto}

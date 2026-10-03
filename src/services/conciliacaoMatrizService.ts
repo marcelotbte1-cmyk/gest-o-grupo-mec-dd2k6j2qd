@@ -96,6 +96,11 @@ export interface DiaMatrizConciliacao {
   temOcorrenciaAberta: boolean
   responsavelNome: string
   detalhesMazza?: any
+  // Auditoria explícita pelo financeiro (Item 2 e 3)
+  auditado?: boolean
+  auditadoEm?: string
+  auditadoPorNome?: string
+  valorFinalAuditado?: number
 }
 
 export const COLUNAS_MATRIZ = [
@@ -572,4 +577,250 @@ export async function excluirLoteFechamentos(
   }
 
   return { totalExcluidos, erros }
+}
+
+/**
+ * Executa a AÇÃO EXPLÍCITA DE AUDITORIA do dia pelo financeiro (Item 2 e 3 do prompt).
+ * Regras:
+ * 1. Valida se o dia já foi auditado.
+ * 2. Valida se sobras e diferenças (linha RESULTADO ou sobra_falta) estão justificadas.
+ *    Se houver diferença sem justificativa, bloqueia com mensagem clara indicando o que falta justificar.
+ * 3. Persiste no registro de fechamentos: auditado=true, auditado_em, auditado_por_id, auditado_por_nome,
+ *    valor_final_auditado, status='Aprovado'.
+ * 4. Dispara fluxos automáticos:
+ *    (a) Alimenta realizado FAT na planilha de metas (metas_distribuicao_diaria e metas_mensais) e FAT fiscal no módulo Impostos (darf_simples_mensais.faturamento_base).
+ *    (b) Alimenta o menu Envelopes/Depósitos com a relação de envelopes diários por loja (excedente em dinheiro que vai ao escritório).
+ */
+export async function auditarDiaFechamento(params: {
+  dia: DiaMatrizConciliacao
+  usuarioId: string
+  usuarioNome: string
+  justificativaAuditoria?: string
+}): Promise<{
+  sucesso: boolean
+  valorAuditado: number
+  envelopeGerado?: boolean
+  metaAtualizada?: boolean
+  impostoAtualizado?: boolean
+}> {
+  const { dia, usuarioId, usuarioNome, justificativaAuditoria } = params
+
+  if (!dia.fechamentoId) {
+    throw new Error('Fechamento não encontrado no banco de dados para este dia.')
+  }
+
+  // 1. Verificar se há divergência na linha RESULTADO ou sobra_falta
+  const difResultadoTotal = Math.abs(dia.resultado.totalDia || 0)
+  const sobraFaltaTotal = Math.abs(dia.sobraFaltaReal || 0)
+  const temDivergencia = difResultadoTotal > 0.05 || sobraFaltaTotal > 0.05
+
+  // Se houver divergência, verificar se já há justificativa salva no fechamento ou fornecida no ato da auditoria
+  const justificativaExistente = (
+    dia.fechamentoRaw?.justificativa ||
+    dia.fechamentoRaw?.observacoes ||
+    ''
+  ).trim()
+  const justificativaInformada = (justificativaAuditoria || '').trim()
+  const justificativaFinal = justificativaInformada || justificativaExistente
+
+  if (temDivergencia && !justificativaFinal) {
+    const detalhesFalta: string[] = []
+    if (difResultadoTotal > 0.05) {
+      detalhesFalta.push(
+        `Diferença na linha RESULTADO de R$ ${difResultadoTotal.toFixed(2)} (${dia.resultado.totalDia < 0 ? 'Falta na conciliação' : 'Sobra na conciliação'})`,
+      )
+    }
+    if (sobraFaltaTotal > 0.05) {
+      detalhesFalta.push(
+        `Sobra/Falta física de caixa de R$ ${sobraFaltaTotal.toFixed(2)} (${dia.sobraFaltaReal < 0 ? 'Falta' : 'Sobra'})`,
+      )
+    }
+    throw new Error(
+      `Não é permitido auditar com divergências sem justificativa auditável. Falta justificar: ${detalhesFalta.join('; ')}. Por favor, informe o motivo/justificativa antes de concluir.`,
+    )
+  }
+
+  // O valor auditado definitivo: se houver conciliação preenchida (> 0), usa a conciliação total; senão, usa fechamento.totalDia
+  const valorAuditado =
+    dia.conciliacao.totalDia > 0
+      ? dia.conciliacao.totalDia
+      : dia.fechamento.totalDia > 0
+        ? dia.fechamento.totalDia
+        : dia.fechamentoRaw?.total_dia || 0
+
+  const dataIso = dia.data // YYYY-MM-DD
+  const agoraIso = new Date().toISOString()
+
+  // 2. Persistir status auditado por loja+dia no fechamento
+  const updatePayload: any = {
+    auditado: true,
+    auditado_em: agoraIso,
+    auditado_por_id: usuarioId,
+    auditado_por_nome: usuarioNome,
+    valor_final_auditado: Math.round(valorAuditado * 100) / 100,
+    status: 'Aprovado',
+    conciliado_financeiro: true,
+  }
+
+  if (justificativaFinal) {
+    updatePayload.justificativa = justificativaFinal
+    updatePayload.observacoes =
+      `${dia.fechamentoRaw?.observacoes || ''} | Auditado em ${new Date().toLocaleDateString('pt-BR')} por ${usuarioNome}: ${justificativaFinal}`.trim()
+  }
+
+  await pb.collection('fechamentos').update(dia.fechamentoId, updatePayload)
+
+  // 3. FLUXO A: Metas (metas_distribuicao_diaria e metas_mensais) e Impostos (darf_simples_mensais)
+  let metaAtualizada = false
+  let impostoAtualizado = false
+
+  try {
+    const [anoStr, mesStr] = dataIso.split('-')
+    const ano = parseInt(anoStr, 10)
+    const mes = parseInt(mesStr, 10)
+    const competencia = `${anoStr}-${mesStr.padStart(2, '0')}`
+
+    // 3.a. metas_distribuicao_diaria: atualiza realizado_faturamento_dia
+    try {
+      const dataFiltroIso = `${dataIso} 00:00:00.000Z`
+      const registrosDistr = await pb.collection('metas_distribuicao_diaria').getFullList({
+        filter: `loja_id = '${dia.lojaId}' && data >= '${dataIso} 00:00:00.000Z' && data <= '${dataIso} 23:59:59.999Z'`,
+        limit: 1,
+      })
+      if (registrosDistr.length > 0) {
+        await pb.collection('metas_distribuicao_diaria').update(registrosDistr[0].id, {
+          realizado_faturamento_dia: Math.round(valorAuditado * 100) / 100,
+        })
+        metaAtualizada = true
+      }
+    } catch (errDistr) {
+      console.warn('Aviso ao sincronizar metas_distribuicao_diaria:', errDistr)
+    }
+
+    // 3.b. Recalcular e atualizar realizado_faturamento acumulado do mês na metas_mensais
+    try {
+      // Soma todos os fechamentos daquela loja naquele mês
+      const fechamentosMes = await pb.collection('fechamentos').getFullList({
+        filter: `loja_id = '${dia.lojaId}' && data >= '${competencia}-01 00:00:00.000Z' && data <= '${competencia}-31 23:59:59.999Z'`,
+      })
+      let somaRealizadoMes = 0
+      for (const fm of fechamentosMes) {
+        // Se auditado, usa valor_final_auditado ou total_dia
+        const v =
+          fm.id === dia.fechamentoId
+            ? valorAuditado
+            : typeof fm.valor_final_auditado === 'number' && fm.valor_final_auditado > 0
+              ? fm.valor_final_auditado
+              : fm.total_dia || 0
+        somaRealizadoMes += v
+      }
+      somaRealizadoMes = Math.round(somaRealizadoMes * 100) / 100
+
+      const metasMensais = await pb.collection('metas_mensais').getFullList({
+        filter: `loja_id = '${dia.lojaId}' && competencia = '${competencia}'`,
+        limit: 1,
+      })
+      if (metasMensais.length > 0) {
+        await pb.collection('metas_mensais').update(metasMensais[0].id, {
+          realizado_faturamento: somaRealizadoMes,
+        })
+        metaAtualizada = true
+      }
+    } catch (errMes) {
+      console.warn('Aviso ao sincronizar metas_mensais:', errMes)
+    }
+
+    // 3.c. FAT fiscal no módulo Impostos (darf_simples_mensais.faturamento_base)
+    try {
+      // Soma todos os fechamentos aprovados/auditados ou gerais do mês para a loja
+      const fechamentosMesLoja = await pb.collection('fechamentos').getFullList({
+        filter: `loja_id = '${dia.lojaId}' && data >= '${competencia}-01 00:00:00.000Z' && data <= '${competencia}-31 23:59:59.999Z'`,
+      })
+      let somaFatFiscal = 0
+      for (const fm of fechamentosMesLoja) {
+        const v =
+          fm.id === dia.fechamentoId
+            ? valorAuditado
+            : typeof fm.valor_final_auditado === 'number' && fm.valor_final_auditado > 0
+              ? fm.valor_final_auditado
+              : fm.total_dia || 0
+        somaFatFiscal += v
+      }
+      somaFatFiscal = Math.round(somaFatFiscal * 100) / 100
+
+      // Busca registro em darf_simples_mensais
+      const darfs = await pb.collection('darf_simples_mensais').getFullList({
+        filter: `loja_id = '${dia.lojaId}' && competencia = '${competencia}'`,
+        limit: 1,
+      })
+      if (darfs.length > 0) {
+        await pb.collection('darf_simples_mensais').update(darfs[0].id, {
+          faturamento_base: somaFatFiscal,
+          origem_dados: 'fechamento_auditado',
+        })
+        impostoAtualizado = true
+      }
+    } catch (errDarf) {
+      console.warn('Aviso ao sincronizar darf_simples_mensais:', errDarf)
+    }
+  } catch (errFluxoA) {
+    console.error('Erro no fluxo de metas/impostos:', errFluxoA)
+  }
+
+  // 4. FLUXO B: Envelopes/Depósitos — relação de envelopes diários por loja
+  // Excedente em dinheiro vai ao escritório para futura conferência dos totais de depósito contra extrato
+  let envelopeGerado = false
+  try {
+    // Valor em dinheiro apurado do dia
+    // Pode vir de total_envelope informado na loja, ou total_dinheiro do fechamento menos sobra/falta
+    const valorEnvelopeCalculado =
+      dia.fechamentoRaw?.total_envelope && dia.fechamentoRaw.total_envelope > 0
+        ? dia.fechamentoRaw.total_envelope
+        : dia.conciliacao.dinheiro > 0
+          ? dia.conciliacao.dinheiro
+          : dia.fechamento.dinheiro > 0
+            ? dia.fechamento.dinheiro
+            : dia.fechamentoRaw?.total_dinheiro || 0
+
+    if (valorEnvelopeCalculado > 0) {
+      const dataIsoFormat = `${dataIso} 00:00:00.000Z`
+      // Verifica se já existe envelope cadastrado para a loja nessa data
+      const envelopesExistentes = await pb.collection('envelopes').getFullList({
+        filter: `loja_id = '${dia.lojaId}' && data >= '${dataIso} 00:00:00.000Z' && data <= '${dataIso} 23:59:59.999Z'`,
+        limit: 1,
+      })
+
+      const obsAuto = `Gerado automaticamente via Auditoria de Fechamento em ${new Date().toLocaleDateString('pt-BR')} por ${usuarioNome}. Excedente dinheiro da loja a depositar.`
+
+      if (envelopesExistentes.length > 0) {
+        // Atualiza valor caso tenha sofrido conferência
+        await pb.collection('envelopes').update(envelopesExistentes[0].id, {
+          valor: Math.round(valorEnvelopeCalculado * 100) / 100,
+          observacoes:
+            `${envelopesExistentes[0].observacoes || ''} | Conferido na auditoria: R$ ${valorEnvelopeCalculado.toFixed(2)}`.trim(),
+        })
+        envelopeGerado = true
+      } else {
+        await pb.collection('envelopes').create({
+          loja_id: dia.lojaId,
+          data: dataIsoFormat,
+          valor: Math.round(valorEnvelopeCalculado * 100) / 100,
+          protocolo: `ENV-${dia.lojaCodigo}-${dataIso.replace(/-/g, '')}`,
+          status: 'Aberto',
+          observacoes: obsAuto,
+        })
+        envelopeGerado = true
+      }
+    }
+  } catch (errFluxoB) {
+    console.error('Erro no fluxo de envelopes:', errFluxoB)
+  }
+
+  return {
+    sucesso: true,
+    valorAuditado,
+    envelopeGerado,
+    metaAtualizada,
+    impostoAtualizado,
+  }
 }

@@ -1,349 +1,946 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useState, useMemo, useRef } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
-import type { CaixinhaMovimento } from '@/types'
-import { Wallet, Plus, ArrowDownRight, ArrowUpRight, FileText, Download, Coins } from 'lucide-react'
+import {
+  Wallet,
+  Plus,
+  ArrowDownRight,
+  ArrowUpRight,
+  FileSpreadsheet,
+  Upload,
+  CheckCircle,
+  AlertTriangle,
+  RefreshCw,
+  Trash2,
+  Filter,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
+import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
   DialogFooter,
+  DialogDescription,
 } from '@/components/ui/dialog'
 import { useToast } from '@/hooks/use-toast'
+import {
+  LinhaCaixinhaItem,
+  ResultadoParseCaixinha,
+  parseCaixinhaWorkbook,
+  salvarLoteCaixinha,
+} from '@/services/caixinhaImportParser'
 
 export const Caixinha: React.FC = () => {
-  const { lojaAtiva, user } = useAuth()
-  const [movimentos, setMovimentos] = useState<CaixinhaMovimento[]>([])
-  const [saldoAtual, setSaldoAtual] = useState<number>(0)
-  const [totalEntradas, setTotalEntradas] = useState<number>(0)
-  const [totalSaidas, setTotalSaidas] = useState<number>(0)
-  const [modalOpen, setModalOpen] = useState(false)
-  const [loading, setLoading] = useState(true)
-
-  // Form Movimento
-  const [tipo, setTipo] = useState<'Entrada' | 'Saída'>('Saída')
-  const [descricao, setDescricao] = useState('')
-  const [valor, setValor] = useState<number>(0)
-  const [comprovante, setComprovante] = useState<File | null>(null)
-  const [saving, setSaving] = useState(false)
-
+  const { user, lojasAutorizadas, lojaAtiva, setLojaAtiva, isAdmin } = useAuth()
   const { toast } = useToast()
 
-  const carregarCaixinha = async () => {
-    if (!lojaAtiva) return
+  // Seleção de Loja
+  const [lojaSelecionadaId, setLojaSelecionadaId] = useState<string>(lojaAtiva?.id || '')
+
+  // Lista de Movimentos da Loja Selecionada
+  const [movimentos, setMovimentos] = useState<LinhaCaixinhaItem[]>([])
+  const [loading, setLoading] = useState(true)
+
+  // Filtro de Mês Ref
+  const [filtroMesRef, setFiltroMesRef] = useState<string>('todos')
+
+  // Modais
+  const [modalNovoAberto, setModalNovoAberto] = useState(false)
+  const [modalImportarAberto, setModalImportarAberto] = useState(false)
+  const [modalExcluirAberto, setModalExcluirAberto] = useState(false)
+  const [itemParaExcluir, setItemParaExcluir] = useState<LinhaCaixinhaItem | null>(null)
+  const [excluindo, setExcluindo] = useState(false)
+
+  // Form Novo Lançamento Manual
+  const [novoMesRef, setNovoMesRef] = useState(() => {
+    const d = new Date()
+    const mes = String(d.getMonth() + 1).padStart(2, '0')
+    const ano = String(d.getFullYear()).substring(2)
+    return `${mes}/${ano}`
+  })
+  const [novaData, setNovaData] = useState(() => new Date().toISOString().split('T')[0])
+  const [novaDescricao, setNovaDescricao] = useState('')
+  const [novoTipo, setNovoTipo] = useState<'debito' | 'credito'>('debito')
+  const [novoValor, setNovoValor] = useState<string>('')
+  const [novoRecibo, setNovoRecibo] = useState('')
+  const [salvandoManual, setSalvandoManual] = useState(false)
+
+  // Estado de Importação de Arquivo XLSX
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [arquivoUpload, setArquivoUpload] = useState<File | null>(null)
+  const [parseResultado, setParseResultado] = useState<ResultadoParseCaixinha | null>(null)
+  const [processandoArquivo, setProcessandoArquivo] = useState(false)
+  const [salvandoImportacao, setSalvandoImportacao] = useState(false)
+
+  // Atualiza loja ativa inicial
+  useEffect(() => {
+    if (lojaAtiva && !lojaSelecionadaId) {
+      setLojaSelecionadaId(lojaAtiva.id)
+    } else if (lojasAutorizadas.length > 0 && !lojaSelecionadaId) {
+      setLojaSelecionadaId(lojasAutorizadas[0].id)
+    }
+  }, [lojaAtiva, lojasAutorizadas, lojaSelecionadaId])
+
+  // Busca loja atual
+  const lojaAtual = useMemo(() => {
+    return lojasAutorizadas.find((l) => l.id === lojaSelecionadaId) || lojaAtiva || null
+  }, [lojasAutorizadas, lojaSelecionadaId, lojaAtiva])
+
+  // Carrega movimentações da loja selecionada do banco de dados
+  const carregarMovimentos = async () => {
+    if (!lojaSelecionadaId) return
     try {
       setLoading(true)
-      const res = await pb.collection('caixinha_movimentos').getFullList<CaixinhaMovimento>({
-        filter: `loja_id = '${lojaAtiva.id}'`,
-        sort: '-created',
-      })
-      setMovimentos(res)
-
-      let ent = 0
-      let sai = 0
-      res.forEach((m) => {
-        if (m.tipo === 'Entrada') ent += m.valor
-        else sai += m.valor
+      const records = await pb.collection('caixinha_movimentos').getFullList({
+        filter: `loja_id = '${lojaSelecionadaId}'`,
+        sort: 'data,created',
       })
 
-      setTotalEntradas(ent)
-      setTotalSaidas(sai)
-      setSaldoAtual(ent - sai)
-    } catch (err) {
+      // Mapeia e recalcula saldo corrente linha a linha
+      let saldoAcumulado = 0
+      const itensMapeados: LinhaCaixinhaItem[] = records.map((r: any) => {
+        const credito =
+          typeof r.credito === 'number' ? r.credito : r.tipo === 'Entrada' ? r.valor : 0
+        const debito = typeof r.debito === 'number' ? r.debito : r.tipo === 'Saída' ? r.valor : 0
+        const dataIso = r.data ? r.data.split(/[T\s]/)[0] : ''
+
+        saldoAcumulado = Math.round((saldoAcumulado + credito - debito) * 100) / 100
+
+        return {
+          id: r.id,
+          mesRef: r.mes_ref || '',
+          data: dataIso,
+          descricao: r.descricao || '',
+          credito,
+          debito,
+          numeroReciboDebito: r.numero_recibo_debito || '',
+          saldoCorrente: saldoAcumulado,
+          tipo: r.tipo,
+          fechamentoId: r.fechamento_id,
+          chaveDedup: r.chave_dedup,
+        }
+      })
+
+      setMovimentos(itensMapeados)
+    } catch (err: any) {
       console.error('Erro ao carregar caixinha:', err)
+      toast({
+        title: 'Erro ao carregar livro de caixinha',
+        description: err.message || 'Falha na consulta ao banco.',
+        variant: 'destructive',
+      })
     } finally {
       setLoading(false)
     }
   }
 
   useEffect(() => {
-    carregarCaixinha()
-  }, [lojaAtiva])
+    carregarMovimentos()
+  }, [lojaSelecionadaId])
 
-  const handleSalvarMovimento = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!lojaAtiva || !valor || !descricao) {
-      toast({
-        title: 'Dados incompletos',
-        description: 'Informe a descrição e o valor da movimentação.',
-        variant: 'destructive',
-      })
-      return
+  // Lista de meses de referência disponíveis para filtro
+  const listaMesesRef = useMemo(() => {
+    const s = new Set<string>()
+    movimentos.forEach((m) => {
+      if (m.mesRef) s.add(m.mesRef)
+    })
+    return Array.from(s).sort()
+  }, [movimentos])
+
+  // Movimentos filtrados
+  const movimentosExibidos = useMemo(() => {
+    if (filtroMesRef === 'todos') return movimentos
+    return movimentos.filter((m) => m.mesRef === filtroMesRef)
+  }, [movimentos, filtroMesRef])
+
+  // Totais consolidados
+  const totais = useMemo(() => {
+    let totCred = 0
+    let totDeb = 0
+    movimentos.forEach((m) => {
+      totCred += m.credito
+      totDeb += m.debito
+    })
+    const saldoFinal = Math.round((totCred - totDeb) * 100) / 100
+    return {
+      totalCredito: Math.round(totCred * 100) / 100,
+      totalDebito: Math.round(totDeb * 100) / 100,
+      saldoFinal,
+      totalLancamentos: movimentos.length,
     }
-
-    try {
-      setSaving(true)
-      const formData = new FormData()
-      formData.append('loja_id', lojaAtiva.id)
-      formData.append('tipo', tipo)
-      formData.append('descricao', descricao)
-      formData.append('valor', String(valor))
-      if (user?.id) formData.append('usuario_id', user.id)
-      if (comprovante) formData.append('comprovante', comprovante)
-
-      await pb.collection('caixinha_movimentos').create(formData)
-
-      toast({
-        title: 'Movimentação registrada com sucesso!',
-        description: `${tipo} de R$ ${valor.toFixed(2)} lançada na caixinha.`,
-      })
-
-      setModalOpen(false)
-      setDescricao('')
-      setValor(0)
-      setComprovante(null)
-      await carregarCaixinha()
-    } catch (err: any) {
-      toast({
-        title: 'Erro ao salvar',
-        description: err.message || 'Falha ao registrar movimentação.',
-        variant: 'destructive',
-      })
-    } finally {
-      setSaving(false)
-    }
-  }
+  }, [movimentos])
 
   const formatBRL = (val: number) => {
     return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0)
   }
 
+  // Handler de Novo Lançamento Manual
+  const handleSalvarManual = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!lojaSelecionadaId) {
+      toast({ title: 'Selecione uma loja', variant: 'destructive' })
+      return
+    }
+    const valorNum = parseFloat(novoValor.replace(',', '.'))
+    if (isNaN(valorNum) || valorNum <= 0) {
+      toast({
+        title: 'Valor inválido',
+        description: 'Informe um valor maior que zero.',
+        variant: 'destructive',
+      })
+      return
+    }
+    if (!novaDescricao.trim()) {
+      toast({ title: 'Descrição obrigatória', variant: 'destructive' })
+      return
+    }
+
+    try {
+      setSalvandoManual(true)
+      const credito = novoTipo === 'credito' ? valorNum : 0
+      const debito = novoTipo === 'debito' ? valorNum : 0
+      const dataPb = `${novaData} 00:00:00.000Z`
+      const descLimpa = novaDescricao.trim().toLowerCase().replace(/\s+/g, '_').substring(0, 40)
+      const chaveDedup = `cx_man_${lojaSelecionadaId}_${novaData}_${descLimpa}_${Date.now()}`
+
+      await pb.collection('caixinha_movimentos').create({
+        loja_id: lojaSelecionadaId,
+        tipo: novoTipo === 'credito' ? 'Entrada' : 'Saída',
+        mes_ref: novoMesRef.trim(),
+        data: dataPb,
+        descricao: novaDescricao.trim(),
+        credito,
+        debito,
+        valor: valorNum,
+        numero_recibo_debito: novoTipo === 'debito' ? novoRecibo.trim() : '',
+        usuario_id: user?.id,
+        chave_dedup: chaveDedup,
+      })
+
+      toast({
+        title: 'Lançamento salvo com sucesso!',
+        description: `${novoTipo === 'credito' ? 'Crédito' : 'Débito'} de ${formatBRL(valorNum)} incluído no livro de caixinha.`,
+      })
+
+      setModalNovoAberto(false)
+      setNovaDescricao('')
+      setNovoValor('')
+      setNovoRecibo('')
+      await carregarMovimentos()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao salvar lançamento',
+        description: err.message || 'Falha ao registrar.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoManual(false)
+    }
+  }
+
+  // Handler de Exclusão de Lançamento Manual
+  const handleExcluirLancamento = async () => {
+    if (!itemParaExcluir?.id) return
+    try {
+      setExcluindo(true)
+      await pb.collection('caixinha_movimentos').delete(itemParaExcluir.id)
+      toast({
+        title: 'Lançamento excluído',
+        description: 'Item removido do livro de caixinha e saldo recalculado.',
+      })
+      setModalExcluirAberto(false)
+      setItemParaExcluir(null)
+      await carregarMovimentos()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao excluir',
+        description: err.message || 'Falha na exclusão.',
+        variant: 'destructive',
+      })
+    } finally {
+      setExcluindo(false)
+    }
+  }
+
+  // Handler de Arquivo XLSX
+  const handleSelecionarArquivo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    try {
+      setProcessandoArquivo(true)
+      setArquivoUpload(file)
+      const buffer = await file.arrayBuffer()
+      const resultado = parseCaixinhaWorkbook(buffer)
+      setParseResultado(resultado)
+      toast({
+        title: 'Planilha lida com sucesso!',
+        description: `${resultado.linhasValidas} lançamentos identificados. Saldo inicial: ${formatBRL(resultado.saldoInicialDetectado)}.`,
+      })
+    } catch (err: any) {
+      console.error('Erro ao processar arquivo caixinha:', err)
+      toast({
+        title: 'Erro ao ler arquivo',
+        description: err.message || 'Formato de planilha inválido.',
+        variant: 'destructive',
+      })
+      setParseResultado(null)
+    } finally {
+      setProcessandoArquivo(false)
+    }
+  }
+
+  // Handler de Confirmação da Importação
+  const handleConfirmarImportacao = async () => {
+    if (!parseResultado || !lojaSelecionadaId) return
+
+    try {
+      setSalvandoImportacao(true)
+      const res = await salvarLoteCaixinha({
+        lojaId: lojaSelecionadaId,
+        linhas: parseResultado.linhas,
+        usuarioId: user?.id,
+      })
+
+      toast({
+        title: 'Importação concluída!',
+        description: `${res.inseridos} lançamentos inseridos e ${res.atualizados} atualizados por upsert para ${lojaAtual?.codigo}.`,
+      })
+
+      setModalImportarAberto(false)
+      setArquivoUpload(null)
+      setParseResultado(null)
+      await carregarMovimentos()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao gravar importação',
+        description: err.message || 'Falha no upsert das linhas.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoImportacao(false)
+    }
+  }
+
   return (
-    <div className="space-y-6 max-w-5xl mx-auto">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="space-y-5 max-w-full mx-auto pb-20 px-2 sm:px-4">
+      {/* Header Linear sem badges */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <Wallet className="w-6 h-6 text-amber-600" />
-            Livro de Caixinha
+            <Wallet className="w-5 h-5 text-amber-600" />
+            Planilha de Caixinha — Débito e Crédito por Loja
           </h1>
-          <p className="text-xs text-slate-500">
-            {lojaAtiva?.codigo} • {lojaAtiva?.nome} — Controle de despesas rápidas, entradas e
-            moedas semanais
+          <p className="text-xs text-slate-500 mt-0.5">
+            MÊS REF • DATA • DESCRIÇÃO • CRÉDITO • DÉBITO • Nº RECIBO DÉBITO • SALDO (recalculado
+            linha a linha)
           </p>
         </div>
 
-        <Button
-          onClick={() => setModalOpen(true)}
-          className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-9 shadow-sm"
-        >
-          <Plus className="w-4 h-4 mr-1.5" /> Nova Movimentação
-        </Button>
-      </div>
-
-      {/* Cards de Saldo R008 */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <Card className="border-slate-200 shadow-sm p-4 bg-white">
-          <span className="text-[10px] text-slate-400 uppercase font-semibold">
-            Saldo Atual da Caixinha (R008)
-          </span>
-          <div
-            className={`text-2xl font-bold ${saldoAtual < 0 ? 'text-red-600' : 'text-slate-900'}`}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Seletor de Loja */}
+          <select
+            value={lojaSelecionadaId}
+            aria-label="Selecionar Loja"
+            onChange={(e) => {
+              setLojaSelecionadaId(e.target.value)
+              const lj = lojasAutorizadas.find((l) => l.id === e.target.value)
+              if (lj) setLojaAtiva(lj)
+            }}
+            className="h-8 px-2.5 rounded border border-slate-300 bg-white text-xs font-semibold text-slate-800"
           >
-            {formatBRL(saldoAtual)}
-          </div>
-          <span className="text-[11px] text-slate-500">Entradas − Saídas acumuladas</span>
-        </Card>
+            {lojasAutorizadas.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.codigo} — {l.nome}
+              </option>
+            ))}
+          </select>
 
-        <Card className="border-slate-200 shadow-sm p-4 bg-white">
-          <span className="text-[10px] text-slate-400 uppercase font-semibold">
-            Total de Entradas
-          </span>
-          <div className="text-xl font-bold text-emerald-600 flex items-center gap-1">
-            <ArrowDownRight className="w-5 h-5 text-emerald-500" />
-            {formatBRL(totalEntradas)}
-          </div>
-          <span className="text-[11px] text-slate-500">Reforços de caixa e moedas</span>
-        </Card>
+          <Button
+            onClick={() => setModalImportarAberto(true)}
+            size="sm"
+            className="h-8 text-xs bg-slate-800 hover:bg-slate-900 text-white font-semibold"
+          >
+            <Upload className="w-3.5 h-3.5 mr-1.5" />
+            Importar XLSX
+          </Button>
 
-        <Card className="border-slate-200 shadow-sm p-4 bg-white">
-          <span className="text-[10px] text-slate-400 uppercase font-semibold">
-            Total de Saídas
-          </span>
-          <div className="text-xl font-bold text-amber-700 flex items-center gap-1">
-            <ArrowUpRight className="w-5 h-5 text-amber-600" />
-            {formatBRL(totalSaidas)}
-          </div>
-          <span className="text-[11px] text-slate-500">Despesas e suprimentos</span>
-        </Card>
-      </div>
+          <Button
+            onClick={() => setModalNovoAberto(true)}
+            size="sm"
+            className="h-8 text-xs bg-amber-600 hover:bg-amber-700 text-white font-semibold"
+          >
+            <Plus className="w-3.5 h-3.5 mr-1" />
+            Novo Lançamento
+          </Button>
 
-      {/* Aviso R010 Entrada de Moedas */}
-      <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-900 text-xs flex items-center gap-2">
-        <Coins className="w-4 h-4 text-amber-700 shrink-0" />
-        <div>
-          <strong>Regra de Moedas (R010):</strong> O recolhimento de moedas do fechamento deve dar
-          entrada semanalmente na caixinha mantendo o vínculo com os fechamentos de origem.
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={carregarMovimentos}
+            className="h-8 px-2 text-xs text-slate-700 hover:bg-slate-100"
+            title="Recarregar"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          </Button>
         </div>
       </div>
 
-      {/* Tabela de Movimentações */}
+      {/* Cards de Resumo Linear do Livro */}
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+        <Card className="p-3 border-slate-200 shadow-sm bg-white">
+          <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+            Saldo Atual da Loja
+          </span>
+          <div
+            className={`text-xl font-bold font-mono ${
+              totais.saldoFinal < 0 ? 'text-rose-600' : 'text-slate-900'
+            }`}
+          >
+            {formatBRL(totais.saldoFinal)}
+          </div>
+          <span className="text-[10px] text-slate-500 font-normal">
+            {lojaAtual?.codigo} — Crumb acumulado
+          </span>
+        </Card>
+
+        <Card className="p-3 border-slate-200 shadow-sm bg-white">
+          <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+            Total de Créditos (Entradas)
+          </span>
+          <div className="text-xl font-bold font-mono text-emerald-700">
+            {formatBRL(totais.totalCredito)}
+          </div>
+          <span className="text-[10px] text-slate-500 font-normal">
+            Sangrias do caixa, escritório e transf.
+          </span>
+        </Card>
+
+        <Card className="p-3 border-slate-200 shadow-sm bg-white">
+          <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+            Total de Débitos (Saídas)
+          </span>
+          <div className="text-xl font-bold font-mono text-slate-800">
+            {formatBRL(totais.totalDebito)}
+          </div>
+          <span className="text-[10px] text-slate-500 font-normal">
+            Despesas, VR, material, transporte
+          </span>
+        </Card>
+
+        <Card className="p-3 border-slate-200 shadow-sm bg-white">
+          <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+            Lançamentos Registrados
+          </span>
+          <div className="text-xl font-bold font-mono text-slate-800">
+            {totais.totalLancamentos}
+          </div>
+          <div className="flex items-center gap-1.5 mt-0.5">
+            <span className="text-[10px] text-slate-500">Filtrar Mês:</span>
+            <select
+              value={filtroMesRef}
+              onChange={(e) => setFiltroMesRef(e.target.value)}
+              className="text-[11px] h-6 px-1 rounded border border-slate-200 bg-white font-mono"
+            >
+              <option value="todos">Todos ({movimentos.length})</option>
+              {listaMesesRef.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </div>
+        </Card>
+      </div>
+
+      {/* Regra de Negócio Linear sem badges */}
+      <div className="p-2.5 bg-amber-50/60 border border-amber-200 rounded text-slate-700 text-xs">
+        <span className="font-semibold text-amber-900">Alimentação Automática:</span> Sangria do
+        caixa com observação "sangria para caixinha" entra automaticamente como crédito no livro da
+        loja. Entradas por transferência (ex: ENTRADA CX L3) e escritório somam como crédito. Saídas
+        manuais registram o número de recibo de débito com recálculo automático do saldo linha a
+        linha.
+      </div>
+
+      {/* Tabela Oficial de Caixinha */}
       <Card className="border-slate-200 shadow-sm overflow-hidden">
-        <CardHeader className="p-4 pb-2 border-b border-slate-100 flex flex-row items-center justify-between">
-          <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-700">
-            Histórico de Movimentações ({movimentos.length})
+        <CardHeader className="p-3 border-b border-slate-200 bg-slate-50/80 flex flex-row items-center justify-between">
+          <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-2">
+            <FileSpreadsheet className="w-4 h-4 text-amber-600" />
+            Livro de Caixinha — {lojaAtual?.codigo} ({movimentosExibidos.length} linhas)
           </CardTitle>
+          {filtroMesRef !== 'todos' && (
+            <span className="text-xs text-slate-600 font-mono">
+              Filtro ativo: <strong>{filtroMesRef}</strong>
+            </span>
+          )}
         </CardHeader>
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider text-[10px]">
+
+        <div className="overflow-x-auto max-h-[650px]">
+          <table className="w-full text-xs text-left border-collapse">
+            <thead className="bg-slate-100 text-slate-700 uppercase tracking-wider text-[10px] sticky top-0 z-10 border-b border-slate-200">
               <tr>
-                <th className="p-3">Data/Hora</th>
-                <th className="p-3">Tipo</th>
-                <th className="p-3">Descrição</th>
-                <th className="p-3 text-right">Valor</th>
-                <th className="p-3 text-center">Comprovante</th>
+                <th className="p-2.5 border-r border-slate-200 text-center w-24">MÊS REF</th>
+                <th className="p-2.5 border-r border-slate-200 text-center w-24">DATA</th>
+                <th className="p-2.5 border-r border-slate-200">DESCRIÇÃO</th>
+                <th className="p-2.5 border-r border-slate-200 text-right w-28">CREDITO</th>
+                <th className="p-2.5 border-r border-slate-200 text-right w-28">DEBITO</th>
+                <th className="p-2.5 border-r border-slate-200 text-center w-32">
+                  Nº RECIBO DEBITO
+                </th>
+                <th className="p-2.5 border-r border-slate-200 text-right w-32 bg-slate-200/70 font-bold">
+                  SALDO
+                </th>
+                <th className="p-2.5 text-center w-16">AÇÕES</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-100 font-mono">
               {loading ? (
                 <tr>
-                  <td colSpan={5} className="p-8 text-center text-slate-400">
-                    Carregando caixinha...
+                  <td colSpan={8} className="p-8 text-center text-slate-400">
+                    Carregando livro de caixinha da {lojaAtual?.codigo}...
                   </td>
                 </tr>
-              ) : movimentos.length === 0 ? (
+              ) : movimentosExibidos.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="p-8 text-center text-slate-400">
-                    Nenhuma movimentação registrada na caixinha desta loja.
+                  <td colSpan={8} className="p-8 text-center text-slate-400">
+                    Nenhum lançamento no caixinha desta loja. Importe a planilha XLSX ou adicione um
+                    novo lançamento.
                   </td>
                 </tr>
               ) : (
-                movimentos.map((m) => (
-                  <tr key={m.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="p-3 whitespace-nowrap text-slate-600">
-                      {new Date(m.created).toLocaleString('pt-BR')}
-                    </td>
-                    <td className="p-3">
-                      <Badge className={m.tipo === 'Entrada' ? 'bg-emerald-600' : 'bg-amber-600'}>
-                        {m.tipo}
-                      </Badge>
-                    </td>
-                    <td className="p-3 font-medium text-slate-800">{m.descricao}</td>
-                    <td
-                      className={`p-3 text-right font-bold ${m.tipo === 'Entrada' ? 'text-emerald-700' : 'text-slate-800'}`}
+                movimentosExibidos.map((m, idx) => {
+                  const isSaldoInicial =
+                    m.tipo === 'Saldo Inicial' ||
+                    m.descricao.toUpperCase().includes('SALDO CAIXINHA')
+
+                  return (
+                    <tr
+                      key={m.id || idx}
+                      className={`hover:bg-slate-50 transition-colors ${
+                        isSaldoInicial ? 'bg-amber-50/70 font-semibold' : ''
+                      }`}
                     >
-                      {m.tipo === 'Entrada' ? '+' : '-'} {formatBRL(m.valor)}
-                    </td>
-                    <td className="p-3 text-center">
-                      {m.comprovante ? (
-                        <a
-                          href={pb.files.getUrl(m as any, m.comprovante)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-amber-700 hover:underline inline-flex items-center gap-1 font-medium text-[11px]"
-                        >
-                          <FileText className="w-3.5 h-3.5" /> Ver anexo
-                        </a>
-                      ) : (
-                        <span className="text-slate-400 text-[10px]">Sem anexo</span>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                      {/* MÊS REF */}
+                      <td className="p-2 border-r border-slate-200 text-center text-slate-700 font-sans">
+                        {m.mesRef || '—'}
+                      </td>
+
+                      {/* DATA */}
+                      <td className="p-2 border-r border-slate-200 text-center text-slate-800 whitespace-nowrap">
+                        {m.data ? m.data.split('-').reverse().join('/') : '—'}
+                      </td>
+
+                      {/* DESCRIÇÃO */}
+                      <td className="p-2 border-r border-slate-200 text-slate-900 font-sans font-medium">
+                        {m.descricao}
+                      </td>
+
+                      {/* CREDITO */}
+                      <td className="p-2 border-r border-slate-200 text-right text-emerald-700 font-bold">
+                        {m.credito > 0 ? formatBRL(m.credito) : ''}
+                      </td>
+
+                      {/* DEBITO */}
+                      <td className="p-2 border-r border-slate-200 text-right text-rose-600 font-semibold">
+                        {m.debito > 0 ? formatBRL(m.debito) : ''}
+                      </td>
+
+                      {/* Nº RECIBO DEBITO */}
+                      <td className="p-2 border-r border-slate-200 text-center text-slate-700">
+                        {m.numeroReciboDebito || ''}
+                      </td>
+
+                      {/* SALDO CORRENTE RECALCULADO */}
+                      <td
+                        className={`p-2 border-r border-slate-200 text-right font-bold bg-slate-50/60 ${
+                          (m.saldoCorrente || 0) < 0 ? 'text-rose-600' : 'text-slate-900'
+                        }`}
+                      >
+                        {formatBRL(m.saldoCorrente || 0)}
+                      </td>
+
+                      {/* AÇÕES */}
+                      <td className="p-1.5 text-center">
+                        {m.id && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setItemParaExcluir(m)
+                              setModalExcluirAberto(true)
+                            }}
+                            className="p-1 text-slate-400 hover:text-rose-600 transition-colors"
+                            title="Excluir lançamento"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })
               )}
             </tbody>
           </table>
         </div>
       </Card>
 
-      {/* Modal Nova Movimentação */}
-      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent className="sm:max-w-md">
+      {/* MODAL 1: NOVO LANÇAMENTO MANUAL */}
+      <Dialog open={modalNovoAberto} onOpenChange={setModalNovoAberto}>
+        <DialogContent className="max-w-md text-xs">
           <DialogHeader>
-            <DialogTitle className="text-sm font-bold text-slate-900">
-              Nova Movimentação de Caixinha
+            <DialogTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Plus className="w-4 h-4 text-amber-600" />
+              Novo Lançamento no Caixinha — {lojaAtual?.codigo}
             </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Lançamento manual de entrada (crédito) ou saída rápida (débito) com recálculo imediato
+              do saldo.
+            </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleSalvarMovimento} className="space-y-3.5 pt-2">
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-700">Tipo de Movimento</label>
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant={tipo === 'Saída' ? 'default' : 'outline'}
-                  size="sm"
-                  onClick={() => setTipo('Saída')}
-                  className={`flex-1 text-xs ${tipo === 'Saída' ? 'bg-amber-700 hover:bg-amber-800' : ''}`}
-                >
-                  <ArrowUpRight className="w-3.5 h-3.5 mr-1" /> Saída (Gasto)
-                </Button>
-                <Button
-                  type="button"
-                  variant={tipo === 'Entrada' ? 'default' : 'outline'}
-                  size="sm"
-                  onClick={() => setTipo('Entrada')}
-                  className={`flex-1 text-xs ${tipo === 'Entrada' ? 'bg-emerald-600 hover:bg-emerald-700' : ''}`}
-                >
-                  <ArrowDownRight className="w-3.5 h-3.5 mr-1" /> Entrada (Reforço/Moedas)
-                </Button>
+
+          <form onSubmit={handleSalvarManual} className="space-y-3 py-2 text-slate-700">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <label className="font-semibold text-slate-700 block">Tipo de Movimento</label>
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setNovoTipo('debito')}
+                    className={`py-1.5 text-center rounded border font-semibold ${
+                      novoTipo === 'debito'
+                        ? 'border-rose-600 bg-rose-50 text-rose-800'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    Débito (Saída)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNovoTipo('credito')}
+                    className={`py-1.5 text-center rounded border font-semibold ${
+                      novoTipo === 'credito'
+                        ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    Crédito (Entrada)
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-semibold text-slate-700 block">Mês Referência</label>
+                <Input
+                  type="text"
+                  placeholder="Ex: mar.-21 ou 03/21"
+                  value={novoMesRef}
+                  onChange={(e) => setNovoMesRef(e.target.value)}
+                  className="h-8 text-xs font-mono"
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <label className="font-semibold text-slate-700 block">Data</label>
+                <Input
+                  type="date"
+                  value={novaData}
+                  onChange={(e) => setNovaData(e.target.value)}
+                  className="h-8 text-xs"
+                  required
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-semibold text-slate-700 block">Valor (R$)</label>
+                <Input
+                  type="text"
+                  placeholder="0,00"
+                  value={novoValor}
+                  onChange={(e) => setNovoValor(e.target.value)}
+                  className="h-8 text-xs font-mono font-bold"
+                  required
+                />
               </div>
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-700">Descrição do Movimento</label>
+              <label className="font-semibold text-slate-700 block">Descrição</label>
               <Input
-                placeholder="Ex: Compra de materiais, troco de moedas..."
-                value={descricao}
-                onChange={(e) => setDescricao(e.target.value)}
-                className="text-xs h-8"
+                type="text"
+                placeholder="Ex: VR Domingo/Feriado, Material de Escritório, Uber, Correio, Água..."
+                value={novaDescricao}
+                onChange={(e) => setNovaDescricao(e.target.value)}
+                className="h-8 text-xs"
                 required
               />
             </div>
 
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-700">Valor (R$)</label>
-              <Input
-                type="number"
-                step="0.01"
-                placeholder="0,00"
-                value={valor || ''}
-                onChange={(e) => setValor(parseFloat(e.target.value) || 0)}
-                className="text-xs h-8 font-semibold"
-                required
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-700">
-                Comprovante / Recibo (R009)
-              </label>
-              <Input
-                type="file"
-                accept="image/*,application/pdf"
-                onChange={(e) => setComprovante(e.target.files?.[0] || null)}
-                className="text-xs h-9 cursor-pointer"
-              />
-              <span className="text-[10px] text-slate-400">PDF ou foto do cupom/recibo</span>
-            </div>
+            {novoTipo === 'debito' && (
+              <div className="space-y-1">
+                <label className="font-semibold text-slate-700 block">
+                  Nº Recibo Débito (Opcional)
+                </label>
+                <Input
+                  type="text"
+                  placeholder="Ex: 1, 2, 3..."
+                  value={novoRecibo}
+                  onChange={(e) => setNovoRecibo(e.target.value)}
+                  className="h-8 text-xs font-mono"
+                />
+              </div>
+            )}
 
             <DialogFooter className="pt-2">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setModalOpen(false)}
+                onClick={() => setModalNovoAberto(false)}
                 className="text-xs"
               >
                 Cancelar
               </Button>
               <Button
                 type="submit"
-                disabled={saving}
-                className="bg-amber-600 hover:bg-amber-700 text-white text-xs"
+                size="sm"
+                disabled={salvandoManual}
+                className="bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold"
               >
-                {saving ? 'Registrando...' : 'Confirmar Lançamento'}
+                {salvandoManual ? 'Salvando...' : 'Registrar Lançamento'}
               </Button>
             </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* MODAL 2: IMPORTAÇÃO XLSX NA PRÓPRIA TELA */}
+      <Dialog open={modalImportarAberto} onOpenChange={setModalImportarAberto}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto text-xs">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+              Importar Planilha XLSX de Caixinha — {lojaAtual?.codigo}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Lê as colunas MÊS REF, DATA, DESCRIÇÃO, CREDITO, DEBITO, Nº RECIBO DEBITO e SALDO. A
+              primeira linha "SALDO CAIXINHA" define o saldo inicial. Os dados são persistidos via
+              upsert.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            {/* Upload Input */}
+            <div className="p-4 border-2 border-dashed border-slate-300 rounded-lg text-center bg-slate-50 hover:bg-slate-100 transition-colors">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".xlsx, .xls"
+                onChange={handleSelecionarArquivo}
+                className="hidden"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={processandoArquivo}
+                onClick={() => fileInputRef.current?.click()}
+                className="text-xs font-semibold bg-white"
+              >
+                <Upload className="w-3.5 h-3.5 mr-1.5" />
+                {processandoArquivo
+                  ? 'Lendo planilha...'
+                  : arquivoUpload
+                    ? arquivoUpload.name
+                    : 'Selecionar Arquivo CAIXINHA.xlsx'}
+              </Button>
+              <p className="text-[11px] text-slate-500 mt-2">
+                Suporta planilhas oficiais com abas CAIXINHA e VALORES CONSOLIDADOS.
+              </p>
+            </div>
+
+            {/* Pré-visualização do Parse */}
+            {parseResultado && (
+              <div className="space-y-3">
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg grid grid-cols-2 sm:grid-cols-4 gap-2 text-emerald-950 font-mono text-[11px]">
+                  <div>
+                    <span className="text-emerald-700 block font-sans text-[10px]">
+                      Lançamentos
+                    </span>
+                    <strong>{parseResultado.linhasValidas} linhas</strong>
+                  </div>
+                  <div>
+                    <span className="text-emerald-700 block font-sans text-[10px]">
+                      Saldo Inicial
+                    </span>
+                    <strong>{formatBRL(parseResultado.saldoInicialDetectado)}</strong>
+                  </div>
+                  <div>
+                    <span className="text-emerald-700 block font-sans text-[10px]">
+                      Total Créditos
+                    </span>
+                    <strong>{formatBRL(parseResultado.totalCreditos)}</strong>
+                  </div>
+                  <div>
+                    <span className="text-emerald-700 block font-sans text-[10px]">
+                      Saldo Final
+                    </span>
+                    <strong>{formatBRL(parseResultado.saldoFinalCalculado)}</strong>
+                  </div>
+                </div>
+
+                {/* Aba de Valores Consolidados para Conferência se existir */}
+                {parseResultado.abaConsolidados && parseResultado.abaConsolidados.length > 0 && (
+                  <div className="p-2.5 bg-slate-100 border border-slate-200 rounded text-slate-800 text-[11px]">
+                    <span className="font-semibold block font-sans text-[10px] uppercase text-slate-600 mb-1">
+                      Conferência — Aba Valores Consolidados (
+                      {parseResultado.abaConsolidados.length} lojas):
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      {parseResultado.abaConsolidados.slice(0, 10).map((c, idx) => (
+                        <span
+                          key={idx}
+                          className="bg-white px-2 py-0.5 rounded border border-slate-200 font-mono"
+                        >
+                          {c.lojaIdentificador}: {formatBRL(c.saldoFinal)}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Amostra das Primeiras Linhas */}
+                <div className="border border-slate-200 rounded overflow-hidden max-h-56 overflow-y-auto">
+                  <table className="w-full text-[11px] text-left border-collapse font-mono">
+                    <thead className="bg-slate-100 text-slate-600 text-[9px] uppercase border-b border-slate-200 sticky top-0">
+                      <tr>
+                        <th className="p-1.5 border-r border-slate-200">Mês Ref</th>
+                        <th className="p-1.5 border-r border-slate-200">Data</th>
+                        <th className="p-1.5 border-r border-slate-200">Descrição</th>
+                        <th className="p-1.5 border-r border-slate-200 text-right">Crédito</th>
+                        <th className="p-1.5 border-r border-slate-200 text-right">Débito</th>
+                        <th className="p-1.5 text-right bg-slate-200/60">Saldo</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {parseResultado.linhas.slice(0, 15).map((l, idx) => (
+                        <tr key={idx} className="hover:bg-slate-50">
+                          <td className="p-1.5 border-r border-slate-200">{l.mesRef}</td>
+                          <td className="p-1.5 border-r border-slate-200">{l.data}</td>
+                          <td className="p-1.5 border-r border-slate-200 truncate max-w-[150px]">
+                            {l.descricao}
+                          </td>
+                          <td className="p-1.5 border-r border-slate-200 text-right text-emerald-700">
+                            {l.credito > 0 ? formatBRL(l.credito) : ''}
+                          </td>
+                          <td className="p-1.5 border-r border-slate-200 text-right text-rose-600">
+                            {l.debito > 0 ? formatBRL(l.debito) : ''}
+                          </td>
+                          <td className="p-1.5 text-right font-bold bg-slate-50/60">
+                            {formatBRL(l.saldoCorrente || 0)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {parseResultado.linhas.length > 15 && (
+                  <p className="text-[10px] text-slate-400 italic text-right">
+                    Exibindo 15 de {parseResultado.linhas.length} linhas lidas.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="flex items-center justify-end gap-2 pt-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={salvandoImportacao}
+              onClick={() => setModalImportarAberto(false)}
+              className="text-xs"
+            >
+              Cancelar
+            </Button>
+            <Button
+              size="sm"
+              disabled={!parseResultado || salvandoImportacao}
+              onClick={handleConfirmarImportacao}
+              className="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
+            >
+              {salvandoImportacao
+                ? 'Gravando no Banco...'
+                : `Confirmar e Importar (${parseResultado?.linhasValidas || 0} lançamentos)`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL 3: EXCLUIR LANÇAMENTO */}
+      <Dialog open={modalExcluirAberto} onOpenChange={setModalExcluirAberto}>
+        <DialogContent className="max-w-md text-xs">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-rose-800 flex items-center gap-2">
+              <Trash2 className="w-4 h-4 text-rose-600" />
+              Confirmar Exclusão de Lançamento
+            </DialogTitle>
+          </DialogHeader>
+
+          {itemParaExcluir && (
+            <div className="space-y-2 py-2 text-slate-700">
+              <p>Deseja remover este lançamento do livro de caixinha da {lojaAtual?.codigo}?</p>
+              <div className="p-2.5 bg-slate-50 border border-slate-200 rounded font-mono space-y-1">
+                <div>
+                  Data: <strong>{itemParaExcluir.data}</strong>
+                </div>
+                <div>
+                  Descrição: <strong>{itemParaExcluir.descricao}</strong>
+                </div>
+                <div>
+                  Valor:{' '}
+                  <strong>
+                    {itemParaExcluir.credito > 0
+                      ? `+ ${formatBRL(itemParaExcluir.credito)}`
+                      : `- ${formatBRL(itemParaExcluir.debito)}`}
+                  </strong>
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                O saldo corrente das linhas subsequentes será recalculado automaticamente.
+              </p>
+            </div>
+          )}
+
+          <DialogFooter className="pt-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={excluindo}
+              onClick={() => setModalExcluirAberto(false)}
+              className="text-xs"
+            >
+              Cancelar
+            </Button>
+            <Button
+              size="sm"
+              disabled={excluindo}
+              onClick={handleExcluirLancamento}
+              className="bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold"
+            >
+              {excluindo ? 'Excluindo...' : 'Sim, Excluir'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
+
 export default Caixinha
