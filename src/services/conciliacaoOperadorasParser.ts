@@ -146,13 +146,16 @@ export function parseCieloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
     throw new Error('Arquivo Cielo está vazio.')
   }
 
-  // Localiza a linha do cabeçalho procurando "Data da venda" ou "Valor bruto"
+  // Localiza a linha do cabeçalho procurando "Data da venda" ou combinações comuns da Cielo
   let idxHeader = -1
-  for (let r = 0; r < Math.min(rows.length, 15); r++) {
+  for (let r = 0; r < Math.min(rows.length, 25); r++) {
     const rowStr = rows[r].map((c) => String(c).toLowerCase()).join(' ')
     if (
       rowStr.includes('data da venda') ||
-      (rowStr.includes('forma de pagamento') && rowStr.includes('valor bruto'))
+      rowStr.includes('data venda') ||
+      (rowStr.includes('forma de pagamento') &&
+        (rowStr.includes('valor bruto') || rowStr.includes('bruto') || rowStr.includes('valor'))) ||
+      (rowStr.includes('bandeira') && rowStr.includes('valor'))
     ) {
       idxHeader = r
       break
@@ -161,7 +164,7 @@ export function parseCieloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
 
   if (idxHeader === -1) {
     throw new Error(
-      'Cabeçalho da Cielo não identificado. Esperado: "Data da venda", "Forma de pagamento", "Valor bruto".',
+      'Cabeçalho da Cielo não identificado. Esperado colunas como: "Data da venda", "Forma de pagamento", "Valor bruto".',
     )
   }
 
@@ -363,11 +366,14 @@ export function parseAleloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
   }
 
   let idxHeader = -1
-  for (let r = 0; r < Math.min(rows.length, 15); r++) {
+  for (let r = 0; r < Math.min(rows.length, 25); r++) {
     const rowStr = rows[r].map((c) => String(c).toLowerCase()).join(' ')
     if (
       rowStr.includes('data da venda') ||
-      (rowStr.includes('bandeira') && rowStr.includes('valor bruto'))
+      rowStr.includes('data venda') ||
+      (rowStr.includes('bandeira') &&
+        (rowStr.includes('valor bruto') || rowStr.includes('bruto') || rowStr.includes('valor'))) ||
+      (rowStr.includes('parceiro') && rowStr.includes('valor'))
     ) {
       idxHeader = r
       break
@@ -376,7 +382,7 @@ export function parseAleloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
 
   if (idxHeader === -1) {
     throw new Error(
-      'Cabeçalho da Alelo não identificado. Esperado: "Data da venda", "Valor bruto", "Bandeira".',
+      'Cabeçalho da Alelo não identificado. Esperado colunas como: "Data da venda", "Valor bruto", "Bandeira".',
     )
   }
 
@@ -500,11 +506,14 @@ export function parseIfoodConciliacaoWorkbook(
   }
 
   let idxHeader = -1
-  for (let r = 0; r < Math.min(rows.length, 10); r++) {
+  for (let r = 0; r < Math.min(rows.length, 20); r++) {
     const rowStr = rows[r].map((c) => String(c).toLowerCase()).join(' ')
     if (
       rowStr.includes('id completo do pedido') ||
-      (rowStr.includes('valor dos itens') && rowStr.includes('taxas do ifood'))
+      rowStr.includes('id do pedido') ||
+      (rowStr.includes('valor dos itens') &&
+        (rowStr.includes('taxa') || rowStr.includes('pedido'))) ||
+      (rowStr.includes('status final') && rowStr.includes('total'))
     ) {
       idxHeader = r
       break
@@ -529,17 +538,25 @@ export function parseIfoodConciliacaoWorkbook(
     'valor dos itens (r$)',
     'valor dos itens',
     'total pago pelo cliente (r$)',
+    'total dos itens',
+    'valor total dos itens',
+    'valor pedido',
   )
   const idxTaxasIfood = encontrarIndiceCabecalho(
     header,
     'taxas do ifood (r$)',
     'taxas do ifood',
     'taxa ifood',
+    'taxas e comissoes',
+    'total de taxas',
+    'taxa',
   )
   const idxLiquido = encontrarIndiceCabecalho(
     header,
     'total liquido do pedido (r$)',
     'total liquido',
+    'valor liquido (r$)',
+    'valor liquido',
   )
   const idxNomeLoja = encontrarIndiceCabecalho(header, 'nome da loja')
   const idxIdLoja = encontrarIndiceCabecalho(header, 'id da loja')
@@ -688,21 +705,24 @@ export async function salvarConciliacaoOperadoraLote(
     const dataPb = `${dia.dataIso} 00:00:00.000Z`
 
     try {
-      const existentes = await pb.collection('conciliacao_lancamentos').getFullList({
-        filter: `chave_dedup = '${chaveDedup}'`,
-        limit: 1,
-      })
-
       let idRegistro = ''
       let valores: Record<string, number> = {}
       let taxasExistentes: Record<string, any> = {}
 
-      if (existentes.length > 0) {
-        idRegistro = existentes[0].id
-        valores = existentes[0].valores ? { ...existentes[0].valores } : {}
-        taxasExistentes = existentes[0].taxas_operadoras
-          ? { ...existentes[0].taxas_operadoras }
-          : {}
+      try {
+        const existentes = await pb.collection('conciliacao_lancamentos').getFullList({
+          filter: `chave_dedup = '${chaveDedup}'`,
+          limit: 1,
+        })
+        if (existentes.length > 0) {
+          idRegistro = existentes[0].id
+          valores = existentes[0].valores ? { ...existentes[0].valores } : {}
+          taxasExistentes = existentes[0].taxas_operadoras
+            ? { ...existentes[0].taxas_operadoras }
+            : {}
+        }
+      } catch (findErr) {
+        console.warn(`Aviso na busca por chave_dedup ${chaveDedup}:`, findErr)
       }
 
       // 1. Zera/substitui apenas as colunas sob responsabilidade desta fonte para garantir deduplicação
@@ -750,7 +770,8 @@ export async function salvarConciliacaoOperadoraLote(
       diasAtualizados++
     } catch (err: any) {
       console.error(`Erro ao salvar conciliação para ${chaveDedup}:`, err)
-      erros.push(`Dia ${dia.dataIso}: ${err.message || String(err)}`)
+      const msg = err.data?.message || err.message || JSON.stringify(err)
+      erros.push(`Dia ${dia.dataIso}: ${msg}`)
     }
   }
 

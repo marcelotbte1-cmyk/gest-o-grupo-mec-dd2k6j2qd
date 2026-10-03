@@ -56,14 +56,14 @@ export const ModalImportarConciliacao: React.FC<ModalImportarConciliacaoProps> =
     return lojas[0]?.id || ''
   })
 
-  // Se lojaPadraoId mudar de fora
+  // Se lojaPadraoId mudar de fora ou lojas forem carregadas
   React.useEffect(() => {
     if (lojaPadraoId && lojaPadraoId !== 'todas') {
       setLojaSelecionadaId(lojaPadraoId)
-    } else if (!lojaSelecionadaId && lojas.length > 0) {
+    } else if ((!lojaSelecionadaId || lojaSelecionadaId === 'todas') && lojas.length > 0) {
       setLojaSelecionadaId(lojas[0].id)
     }
-  }, [lojaPadraoId, lojas])
+  }, [lojaPadraoId, lojas, lojaSelecionadaId])
 
   // Arquivo lido e resultado
   const [arquivoNome, setArquivoNome] = useState<string>('')
@@ -155,14 +155,25 @@ export const ModalImportarConciliacao: React.FC<ModalImportarConciliacaoProps> =
       setGravandoLote(true)
       const res = await salvarConciliacaoOperadoraLote(lojaSelecionadaId, resultadoParse, usuarioId)
 
+      if (res.erros && res.erros.length > 0 && res.diasAtualizados === 0) {
+        toast({
+          title: 'Erro ao gravar conciliação',
+          description: `Falha ao gravar os lançamentos: ${res.erros[0]}`,
+          variant: 'destructive',
+        })
+        return
+      }
+
       toast({
         title: 'Conciliação gravada com sucesso!',
-        description: `${res.diasAtualizados} dia(s) atualizado(s) na linha CONCILIAÇÃO. Reimportações substituem apenas esta fonte sem duplicar.`,
+        description: `${res.diasAtualizados} dia(s) gravado(s) na linha CONCILIAÇÃO.${
+          res.erros.length > 0 ? ` (${res.erros.length} erros parciais)` : ''
+        }`,
       })
 
       handleFechar()
       if (onImportadoSucesso) {
-        onImportadoSucesso()
+        await onImportadoSucesso()
       }
     } catch (err: any) {
       console.error('Erro ao gravar conciliação:', err)

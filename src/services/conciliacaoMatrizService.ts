@@ -319,20 +319,23 @@ export async function salvarConciliacaoCelula(
   const dataPb = `${dataIso} 00:00:00.000Z`
 
   try {
-    const existentes = await pb.collection('conciliacao_lancamentos').getFullList({
-      filter: `chave_dedup = '${chaveDedup}'`,
-      limit: 1,
-    })
-
-    let valores: Record<string, number> = {}
     let idRegistro = ''
+    let valores: Record<string, number> = {}
 
-    if (existentes.length > 0) {
-      idRegistro = existentes[0].id
-      valores = existentes[0].valores || {}
+    try {
+      const existentes = await pb.collection('conciliacao_lancamentos').getFullList({
+        filter: `chave_dedup = '${chaveDedup}'`,
+        limit: 1,
+      })
+      if (existentes.length > 0) {
+        idRegistro = existentes[0].id
+        valores = existentes[0].valores ? { ...existentes[0].valores } : {}
+      }
+    } catch (findErr) {
+      console.warn(`Aviso ao buscar registro existente para ${chaveDedup}:`, findErr)
     }
 
-    valores[colunaKey] = novoValor
+    valores[colunaKey] = Math.round(novoValor * 100) / 100
 
     // Recalcula o totalDia da conciliação
     let totalConc = 0
@@ -356,7 +359,7 @@ export async function salvarConciliacaoCelula(
     } else {
       return await pb.collection('conciliacao_lancamentos').create(payload)
     }
-  } catch (err) {
+  } catch (err: any) {
     console.error(`Erro ao salvar conciliação para ${chaveDedup}:`, err)
     throw err
   }

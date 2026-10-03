@@ -268,4 +268,24 @@ describe('conciliacaoOperadorasParser - Parser iFood (Pedidos)', () => {
     expect(dia2?.valores.ifood).toBe(100)
     expect(dia2?.taxas.totalTaxas).toBe(23)
   })
+
+  it('deve reconhecer layout alternativo com colunas de data venda e cabeçalho na linha 3', () => {
+    const rows = [
+      ['RELATÓRIO FINANCEIRO'],
+      ['Extrato de transações'],
+      ['Data venda', 'Forma de pagamento', 'Bandeira', 'Valor bruto', 'Taxa'],
+      ['05/09/2026', 'Crédito à vista', 'Visa', '150,00', '3,50'],
+      ['05/09/2026', 'Débito', 'Mastercard', '80,00', '1,60'],
+    ]
+    const wb = XLSX.utils.book_new()
+    const ws = XLSX.utils.aoa_to_sheet(rows)
+    XLSX.utils.book_append_sheet(wb, ws, 'Vendas')
+    const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+
+    const res = parseCieloWorkbook(buffer)
+    expect(res.totais.totalBruto).toBe(230)
+    expect(res.dias.length).toBe(1)
+    expect(res.dias[0].valores.posCred).toBe(150)
+    expect(res.dias[0].valores.posDeb).toBe(80)
+  })
 })

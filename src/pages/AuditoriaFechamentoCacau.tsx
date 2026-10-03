@@ -348,8 +348,18 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
     const rawVal = edicoesConciliacao[editKey]
     if (rawVal === undefined) return // Não houve alteração
 
-    const parsed = parseFloat(rawVal.replace(/\./g, '').replace(',', '.'))
-    const novoValor = isNaN(parsed) ? 0 : Math.round(parsed * 100) / 100
+    // Normaliza input brasileiro (ex.: "1.250,50", "250,00", "250.00", "250")
+    let novoValor = 0
+    const strLimpa = String(rawVal).trim()
+    if (strLimpa !== '') {
+      const parsed = parseFloat(
+        strLimpa
+          .replace(/[R$\s]/g, '')
+          .replace(/\./g, '')
+          .replace(',', '.'),
+      )
+      novoValor = isNaN(parsed) ? 0 : Math.round(parsed * 100) / 100
+    }
 
     try {
       setSalvandoCelula(editKey)
@@ -385,13 +395,14 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
       })
 
       toast({
-        title: 'Valor salvo',
+        title: 'Valor salvo com sucesso!',
         description: `Conciliação atualizada para o dia ${dia.data}.`,
       })
     } catch (e: any) {
+      console.error('Erro ao salvar conciliação manual:', e)
       toast({
         title: 'Erro ao salvar valor',
-        description: e.message || 'Falha na persistência da célula.',
+        description: e.message || 'Falha na persistência da célula de conciliação.',
         variant: 'destructive',
       })
     } finally {
