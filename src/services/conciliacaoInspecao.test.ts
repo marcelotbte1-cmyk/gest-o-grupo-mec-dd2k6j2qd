@@ -1,27 +1,87 @@
 import { describe, it, expect } from 'vitest'
 import * as XLSX from 'xlsx'
-// @ts-expect-error
-import { readFileSync } from 'node:fs'
+// @ts-expect-error node fs import
+import { readFileSync, existsSync } from 'fs'
 
-describe('Inspecao conciliacao real', () => {
-  it('inspeciona ifood pontual', () => {
-    const p =
-      'src/assets/relatorio-pedidos45b6e9ce17bd994b2ff891ef3399900c5e88bcbedd7d137814aa2f85541ac1a02026-09-01-2026-09-30-18900.xlsx'
-    const buf = readFileSync(p)
-    const wb = XLSX.read(buf, { type: 'buffer' })
-    const sheetName = wb.SheetNames[0]
-    const ws = wb.Sheets[sheetName]
-    const rows = XLSX.utils.sheet_to_json<any[]>(ws, { header: 1, defval: '' })
+const files = {
+  ifood:
+    'src/assets/relatorio-pedidos45b6e9ce17bd994b2ff891ef3399900c5e88bcbedd7d137814aa2f85541ac1a02026-09-01-2026-09-30-18900.xlsx',
+  cielo: 'src/assets/vendascielohistoricodetalhe-20260901-20260930-1-1-xlsx-8668f.xlsx',
+  alelo: 'src/assets/vendasparceiroshistoricodetalhe-20260901-20260930-1-1-xlsx-a7856.xlsx',
+}
 
-    // Mostra as 3 primeiras linhas e primeiras 20 colunas
-    const info = {
-      sheets: wb.SheetNames,
-      totalRows: rows.length,
-      row0: rows[0]?.slice(0, 30),
-      row1: rows[1]?.slice(0, 30),
-      row2: rows[2]?.slice(0, 30),
-      row3: rows[3]?.slice(0, 30),
+describe('Inspecao profunda conciliacao', () => {
+  it('inspeciona os 3 arquivos detalhadamente', () => {
+    expect(1).toBe(2)
+    const report: any = {}
+
+    for (const [key, path] of Object.entries(files)) {
+      if (!existsSync(path)) {
+        report[key] = { error: `Arquivo não existe: ${path}` }
+        continue
+      }
+      const buf = readFileSync(path)
+      const wb = XLSX.read(buf, { type: 'buffer' })
+      const sheetsInfo: any = {}
+
+      for (const sName of wb.SheetNames) {
+        const ws = wb.Sheets[sName]
+        const rows = XLSX.utils.sheet_to_json<any[]>(ws, { header: 1, defval: '' })
+
+        // Localiza linha de cabeçalho
+        let headerIdx = -1
+        for (let i = 0; i < Math.min(rows.length, 15); i++) {
+          const filled = rows[i].filter((c) => c !== '' && c !== null && c !== undefined)
+          if (filled.length >= 3) {
+            headerIdx = i
+            break
+          }
+        }
+
+        const headers = headerIdx >= 0 ? rows[headerIdx] : []
+        const dataRows = headerIdx >= 0 ? rows.slice(headerIdx + 1) : []
+
+        // Metadados das linhas anteriores ao cabeçalho (se houver títulos, filtros, CNPJ)
+        const metaRows = headerIdx > 0 ? rows.slice(0, headerIdx) : []
+
+        // Amostragem de linhas
+        const sampleRows = dataRows.slice(0, 3)
+
+        // Resumo de colunas e valores distintos
+        const colSummary: any = {}
+        headers.forEach((h, colIdx) => {
+          if (!h) return
+          const values = dataRows
+            .map((r) => r[colIdx])
+            .filter((v) => v !== '' && v !== null && v !== undefined)
+          const distinctValues = Array.from(new Set(values))
+          colSummary[`col_${colIdx}_${h}`] = {
+            totalNonEmpty: values.length,
+            distinctCount: distinctValues.length,
+            sampleValues: distinctValues.slice(0, 8),
+            types: Array.from(new Set(values.map((v) => typeof v))),
+          }
+        })
+
+        sheetsInfo[sName] = {
+          totalRows: rows.length,
+          headerRowIdx: headerIdx,
+          metaRows: metaRows.filter((r) => r.some((c) => c !== '')),
+          headersCount: headers.filter((h) => h !== '').length,
+          headers: headers.map((h, i) => `[${i}] ${h}`).filter((h) => !h.endsWith(' ')),
+          sampleRows,
+          colSummary,
+        }
+      }
+
+      report[key] = {
+        sheetNames: wb.SheetNames,
+        sheetsInfo,
+      }
     }
-    expect(info).toEqual({})
+
+    console.log('=== INSPECTION SUMMARY ===\n' + JSON.stringify(report, null, 2))
+    // Faz o teste falhar para que o vitest mostre a saída completa
+    expect(report).toEqual({ ok: true })
   })
 })
