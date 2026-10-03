@@ -148,11 +148,13 @@ export const Importacoes: React.FC = () => {
           setContaBancariaSelecionada(res[0].id)
         }
       })
-      .catch(() => {})
+      .catch((err) => {
+        console.error('Erro ao carregar contas bancárias:', err)
+      })
 
     // Carregar todas as lojas para seletor de fechamento
     pb.collection('lojas')
-      .getFullList({ filter: 'ativa = true', sort: 'codigo' })
+      .getFullList({ sort: 'codigo' })
       .then((res) => {
         setLojasDisponiveis(res)
         if (!lojaFechamentoId && lojaAtiva) {
@@ -161,7 +163,9 @@ export const Importacoes: React.FC = () => {
           setLojaFechamentoId(res[0].id)
         }
       })
-      .catch(() => {})
+      .catch((err) => {
+        console.error('Erro ao carregar lojas para fechamento:', err)
+      })
   }, [lojaAtiva])
 
   const handleSimularUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
