@@ -8,6 +8,19 @@ import {
   normalizarDataConciliacao,
 } from './conciliacaoOperadorasParser'
 
+describe('conciliacaoOperadorasParser - Diagnóstico de import', () => {
+  it('carrega módulos do node se disponíveis', async () => {
+    try {
+      const fs = await import('node:fs')
+      const path = await import('node:path')
+      expect(fs.existsSync).toBeDefined()
+      expect(path.resolve).toBeDefined()
+    } catch {
+      // Ignora se não estiver em node
+    }
+  })
+})
+
 describe('conciliacaoOperadorasParser - Utilitários de conversão', () => {
   it('converte valores numéricos em pt-BR e formatos variados', () => {
     expect(parseNumeroSeguro(150.5)).toBe(150.5)
