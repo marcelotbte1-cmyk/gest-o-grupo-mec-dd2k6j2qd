@@ -33,6 +33,34 @@ import {
   salvarLoteCaixinha,
 } from '@/services/caixinhaImportParser'
 
+// Sugestões recorrentes padrão (baseadas no histórico do livro de caixinha)
+const SUGESTOES_DESCRICAO_PADRAO = [
+  'VR DOMINGO/FERIADO',
+  'MATERIAL DE ESCRITÓRIO',
+  'VALE TRANSPORTE',
+  'UBER',
+  'CORREIO',
+  'ÁGUA',
+  'ENTRADA CX',
+  'ENTRADA CX L1',
+  'ENTRADA CX L2',
+  'ENTRADA CX L3',
+  'ENTRADA CX L4',
+  'ENTRADA CX L5',
+  'ENTRADA CX L6',
+  'ENTRADA CX L7',
+  'ENTRADA CX L8',
+  'ENTRADA CX L9',
+  'ENTRADA CX L10',
+  'ENTRADA CX L11',
+  'MATERIAL DE LIMPEZA',
+  'MANUTENÇÃO / REPAROS',
+  'ALIMENTAÇÃO / LANCHE',
+  'RECARGA / INTERNET',
+  'SANGRIA PARA CAIXINHA',
+  'SALDO CAIXINHA',
+]
+
 export const Caixinha: React.FC = () => {
   const { user, lojasAutorizadas, lojaAtiva, setLojaAtiva, isAdmin } = useAuth()
   const { toast } = useToast()
@@ -67,6 +95,18 @@ export const Caixinha: React.FC = () => {
   const [novoValor, setNovoValor] = useState<string>('')
   const [novoRecibo, setNovoRecibo] = useState('')
   const [salvandoManual, setSalvandoManual] = useState(false)
+
+  // Lista unificada de descrições recorrentes (padrão + histórico real do banco)
+  const sugestoesDescricao = useMemo(() => {
+    const conjunto = new Set<string>(SUGESTOES_DESCRICAO_PADRAO)
+    movimentos.forEach((m) => {
+      const d = m.descricao?.trim()
+      if (d && d.length > 2) {
+        conjunto.add(d)
+      }
+    })
+    return Array.from(conjunto).sort((a, b) => a.localeCompare(b, 'pt-BR'))
+  }, [movimentos])
 
   // Estado de Importação de Arquivo XLSX
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -670,16 +710,67 @@ export const Caixinha: React.FC = () => {
               </div>
             </div>
 
-            <div className="space-y-1">
-              <label className="font-semibold text-slate-700 block">Descrição</label>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="font-semibold text-slate-700 block">Descrição</label>
+                <span className="text-[10px] text-slate-400">Selecione ou digite livremente</span>
+              </div>
+
+              {/* Seletor rápido de sugestões recorrentes */}
+              <select
+                aria-label="Sugestões de descrição recorrente"
+                value={sugestoesDescricao.includes(novaDescricao) ? novaDescricao : ''}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    setNovaDescricao(e.target.value)
+                  }
+                }}
+                className="w-full h-8 text-xs px-2 rounded border border-slate-300 bg-white text-slate-700"
+              >
+                <option value="">-- Seleção rápida de descrição recorrente --</option>
+                {sugestoesDescricao.map((sug) => (
+                  <option key={sug} value={sug}>
+                    {sug}
+                  </option>
+                ))}
+              </select>
+
+              {/* Campo com datalist para digitação livre e autocomplete */}
               <Input
                 type="text"
-                placeholder="Ex: VR Domingo/Feriado, Material de Escritório, Uber, Correio, Água..."
+                list="caixinha-descricoes-list"
+                placeholder="Ou digite livremente (ex: VR DOMINGO/FERIADO, UBER, MATERIAL...)"
                 value={novaDescricao}
                 onChange={(e) => setNovaDescricao(e.target.value)}
                 className="h-8 text-xs"
                 required
               />
+              <datalist id="caixinha-descricoes-list">
+                {sugestoesDescricao.map((sug) => (
+                  <option key={sug} value={sug} />
+                ))}
+              </datalist>
+
+              {/* Chips de clique rápido das descrições mais comuns */}
+              <div className="flex flex-wrap gap-1 pt-1">
+                {[
+                  'VR DOMINGO/FERIADO',
+                  'MATERIAL DE ESCRITÓRIO',
+                  'VALE TRANSPORTE',
+                  'UBER',
+                  'CORREIO',
+                  'ÁGUA',
+                ].map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => setNovaDescricao(chip)}
+                    className="px-1.5 py-0.5 text-[10px] rounded border border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+                  >
+                    {chip}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {novoTipo === 'debito' && (

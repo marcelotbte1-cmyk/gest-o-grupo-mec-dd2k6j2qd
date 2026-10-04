@@ -19,10 +19,7 @@ import Metas from '@/pages/Metas'
 import Impostos from '@/pages/Impostos'
 import Contratos from '@/pages/Contratos'
 import AuditoriaFechamentoCacau from '@/pages/AuditoriaFechamentoCacau'
-import ConciliacaoPdv from '@/pages/ConciliacaoPdv'
-import ConciliacaoDiaria from '@/pages/ConciliacaoDiaria'
 import Importacoes from '@/pages/Importacoes'
-import Recebiveis from '@/pages/Recebiveis'
 import DashboardLoja from '@/pages/DashboardLoja'
 import DashboardFinanceiro from '@/pages/DashboardFinanceiro'
 import DashboardExecutivo from '@/pages/DashboardExecutivo'
@@ -181,14 +178,6 @@ export function App() {
 
           {/* Gestão */}
           <Route
-            path="/conciliacao/diaria"
-            element={
-              <ProtectedRoute submodulo="conciliacao_diaria" acao="visualizar">
-                <ConciliacaoDiaria />
-              </ProtectedRoute>
-            }
-          />
-          <Route
             path="/metas"
             element={
               <ProtectedRoute submodulo="metas" acao="visualizar">
@@ -213,14 +202,6 @@ export function App() {
             }
           />
           <Route
-            path="/conciliacao-pdv"
-            element={
-              <ProtectedRoute submodulo="conciliacao_pdv" acao="visualizar">
-                <ConciliacaoPdv />
-              </ProtectedRoute>
-            }
-          />
-          <Route
             path="/importacoes"
             element={
               <ProtectedRoute submodulo="importacoes" acao="visualizar">
@@ -228,14 +209,16 @@ export function App() {
               </ProtectedRoute>
             }
           />
+          {/* Redirecionamentos para rotas descontinuadas substituídas pela Auditoria */}
           <Route
-            path="/recebiveis"
-            element={
-              <ProtectedRoute submodulo="recebiveis" acao="visualizar">
-                <Recebiveis />
-              </ProtectedRoute>
-            }
+            path="/conciliacao/diaria"
+            element={<Navigate to="/fechamento-auditoria" replace />}
           />
+          <Route
+            path="/conciliacao-pdv"
+            element={<Navigate to="/fechamento-auditoria" replace />}
+          />
+          <Route path="/recebiveis" element={<Navigate to="/fechamento-auditoria" replace />} />
 
           {/* Recursos Humanos (RH) — Módulo Aditivo */}
           <Route

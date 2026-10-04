@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-03T22:55:32.303Z",
+  "generatedAt": "2026-10-04T00:43:34.684Z",
   "collections": [
     {
       "name": "users",
@@ -1405,6 +1405,13 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "forma_destinacao",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["Entregue via protocolo", "Depósito banco"]
         }
       ],
       "indexes": [

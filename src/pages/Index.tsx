@@ -27,10 +27,15 @@ export const Index: React.FC = () => {
   const [hojeFechamento, setHojeFechamento] = useState<Fechamento | null>(null)
   const [ocorrenciasAbertas, setOcorrenciasAbertas] = useState<Ocorrencia[]>([])
   const [metasMes, setMetasMes] = useState<Meta[]>([])
+  const [metaMecMensal, setMetaMecMensal] = useState<number>(0)
+  const [metaTmMensal, setMetaTmMensal] = useState<number>(0)
+  const [metaMecDia, setMetaMecDia] = useState<number>(0)
+  const [metaTmDia, setMetaTmDia] = useState<number>(0)
   const [loading, setLoading] = useState(true)
 
   const hoje = new Date().toISOString().split('T')[0]
-  const mesAtual = hoje.substring(0, 7)
+  const mesAtual = hoje.substring(0, 7) // YYYY-MM
+  const diaDoMes = new Date().getDate()
 
   useEffect(() => {
     if (!lojaAtiva) return
@@ -39,12 +44,13 @@ export const Index: React.FC = () => {
       try {
         setLoading(true)
 
-        // 1. Fechamento de hoje
+        // 1. Fechamento de hoje (prioriza auditado se houver)
         try {
-          const fech = await pb
-            .collection('fechamentos')
-            .getFirstListItem<Fechamento>(`loja_id = '${lojaAtiva.id}' && data ~ '${hoje}'`)
-          setHojeFechamento(fech)
+          const fechamentosHoje = await pb.collection('fechamentos').getFullList<Fechamento>({
+            filter: `loja_id = '${lojaAtiva.id}' && data >= '${hoje} 00:00:00.000Z' && data <= '${hoje} 23:59:59.999Z'`,
+            sort: '-auditado,-updated',
+          })
+          setHojeFechamento(fechamentosHoje[0] || null)
         } catch (_) {
           setHojeFechamento(null)
         }
@@ -56,12 +62,56 @@ export const Index: React.FC = () => {
         })
         setOcorrenciasAbertas(ocorrs.items)
 
-        // 3. Metas do mês
+        // 3. Metas do mês (metas legadas)
         const metas = await pb.collection('metas').getFullList<Meta>({
           filter: `loja_id = '${lojaAtiva.id}' && periodo = '${mesAtual}' && status = 'Ativa'`,
           sort: 'nome',
         })
         setMetasMes(metas)
+
+        // 4. Metas do Módulo Metas: meta_mensal (META MEC e META TM)
+        try {
+          const resMetaMensal = await pb.collection('metas_mensais').getFullList({
+            filter: `loja_id = '${lojaAtiva.id}' && competencia = '${mesAtual}'`,
+            limit: 1,
+          })
+
+          if (resMetaMensal.length > 0) {
+            const mm: any = resMetaMensal[0]
+            const mecVal = mm.meta_mec || mm.meta_1 || 0
+            const tmVal = mm.meta_tm || 0
+            setMetaMecMensal(mecVal)
+            setMetaTmMensal(tmVal)
+          } else {
+            setMetaMecMensal(0)
+            setMetaTmMensal(0)
+          }
+        } catch (_) {
+          setMetaMecMensal(0)
+          setMetaTmMensal(0)
+        }
+
+        // 5. Metas do Módulo Metas: distribuição diária de hoje
+        try {
+          const resDistrDia = await pb.collection('metas_distribuicao_diaria').getFullList({
+            filter: `loja_id = '${lojaAtiva.id}' && data >= '${hoje} 00:00:00.000Z' && data <= '${hoje} 23:59:59.999Z'`,
+            limit: 1,
+          })
+
+          if (resDistrDia.length > 0) {
+            const dd: any = resDistrDia[0]
+            const mecDia = dd.meta_mec_dia || dd.meta_1_dia || dd.meta_faturamento_dia || 0
+            const tmDia = dd.meta_tm_dia || 0
+            setMetaMecDia(mecDia)
+            setMetaTmDia(tmDia)
+          } else {
+            setMetaMecDia(0)
+            setMetaTmDia(0)
+          }
+        } catch (_) {
+          setMetaMecDia(0)
+          setMetaTmDia(0)
+        }
       } catch (err) {
         console.error('Erro ao carregar Meu Dia:', err)
       } finally {
@@ -76,59 +126,150 @@ export const Index: React.FC = () => {
     return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0)
   }
 
-  const getStatusBadge = (status?: string) => {
-    if (!status)
+  // Faturamento do dia: se estiver auditado, usa valor_final_auditado (valor real conferido pela auditoria)
+  const isAuditado = Boolean(hojeFechamento?.auditado)
+  const faturamentoDoDiaAuditado =
+    isAuditado && typeof hojeFechamento?.valor_final_auditado === 'number'
+      ? hojeFechamento.valor_final_auditado
+      : hojeFechamento?.total_dia || 0
+
+  const getStatusTextoLinear = (fech?: Fechamento | null) => {
+    if (!fech) {
+      return <span className="text-slate-500 font-medium">Fechamento não iniciado</span>
+    }
+    if (fech.auditado) {
       return (
-        <Badge variant="outline" className="text-slate-500">
-          Não iniciado
-        </Badge>
+        <span className="text-emerald-700 font-semibold">Auditado pelo financeiro (conferido)</span>
       )
-    switch (status) {
+    }
+    switch (fech.status) {
       case 'Aprovado':
-        return <Badge className="bg-emerald-600 text-white">Aprovado</Badge>
+        return <span className="text-emerald-700 font-semibold">Aprovado</span>
       case 'Conciliado':
-        return <Badge className="bg-blue-600 text-white">Conciliado</Badge>
+        return <span className="text-blue-700 font-semibold">Conciliado</span>
       case 'Divergência':
-        return <Badge className="bg-red-600 text-white">Divergência</Badge>
+        return <span className="text-rose-700 font-semibold">Divergência apurada</span>
       case 'Enviado pela loja':
-        return <Badge className="bg-amber-600 text-white">Enviado</Badge>
+        return (
+          <span className="text-amber-700 font-semibold">
+            Enviado pela loja (aguardando auditoria)
+          </span>
+        )
       case 'Em conferência':
-        return <Badge className="bg-purple-600 text-white">Em conferência</Badge>
+        return <span className="text-purple-700 font-semibold">Em conferência</span>
       default:
-        return <Badge className="bg-slate-500 text-white">{status}</Badge>
+        return <span className="text-slate-600 font-medium">{fech.status}</span>
     }
   }
 
   return (
     <div className="space-y-6">
-      {/* Top Greeting */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-bold text-slate-900">Olá, {user?.name || 'Operador'}!</h1>
-            <Badge
-              variant="secondary"
-              className="text-xs font-semibold bg-amber-100 text-amber-900 border-amber-200"
-            >
-              {perfil}
-            </Badge>
+      {/* Top Greeting com indicadores lineares (META MEC, META TM e FATURAMENTO DO DIA AUDITADO) */}
+      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <h1 className="text-xl font-bold text-slate-900">Olá, {user?.name || 'Operador'}!</h1>
+              <span className="text-xs text-slate-600 font-medium border-l border-slate-300 pl-2">
+                Perfil: <strong>{perfil}</strong>
+              </span>
+            </div>
+            <p className="text-xs text-slate-500">
+              Painel Operacional —{' '}
+              <strong className="text-slate-800">
+                {lojaAtiva?.codigo}: {lojaAtiva?.nome}
+              </strong>{' '}
+              • {lojaAtiva?.segmento}
+            </p>
           </div>
-          <p className="text-xs text-slate-500">
-            Painel Operacional —{' '}
-            <strong className="text-slate-800">
-              {lojaAtiva?.codigo}: {lojaAtiva?.nome}
-            </strong>{' '}
-            ({lojaAtiva?.segmento})
-          </p>
+
+          <div className="flex items-center gap-2">
+            <Link to="/fechamento/novo">
+              <Button className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-9 shadow-sm">
+                <Receipt className="w-4 h-4 mr-1.5" />
+                {hojeFechamento ? 'Continuar Fechamento de Hoje' : 'Iniciar Fechamento de Hoje'}
+              </Button>
+            </Link>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <Link to="/fechamento/novo">
-            <Button className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-9 shadow-sm">
-              <Receipt className="w-4 h-4 mr-1.5" />
-              {hojeFechamento ? 'Continuar Fechamento de Hoje' : 'Iniciar Fechamento de Hoje'}
-            </Button>
-          </Link>
+        {/* Faixa Linear de Cabeçalho: Metas e Faturamento Auditado */}
+        <div className="pt-3 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          {/* META MEC */}
+          <div className="p-3 bg-slate-50 border border-slate-200 rounded">
+            <span className="text-[10px] text-slate-500 uppercase font-semibold block">
+              Meta MEC (Módulo Metas)
+            </span>
+            <div className="text-lg font-bold font-mono text-slate-900 mt-0.5">
+              {formatBRL(metaMecMensal)}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              {metaMecDia > 0 ? (
+                <span>
+                  Meta do dia ({hoje.split('-').reverse().join('/')}):{' '}
+                  <strong className="font-mono text-slate-800">{formatBRL(metaMecDia)}</strong>
+                </span>
+              ) : (
+                <span>Competência: {mesAtual}</span>
+              )}
+            </div>
+          </div>
+
+          {/* META TICKET MÉDIO */}
+          <div className="p-3 bg-slate-50 border border-slate-200 rounded">
+            <span className="text-[10px] text-slate-500 uppercase font-semibold block">
+              Meta Ticket Médio (TM)
+            </span>
+            <div className="text-lg font-bold font-mono text-slate-900 mt-0.5">
+              {formatBRL(metaTmMensal)}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              {metaTmDia > 0 ? (
+                <span>
+                  Meta TM do dia:{' '}
+                  <strong className="font-mono text-slate-800">{formatBRL(metaTmDia)}</strong>
+                </span>
+              ) : (
+                <span>Média planejada para o mês</span>
+              )}
+            </div>
+          </div>
+
+          {/* FATURAMENTO DO DIA AUDITADO */}
+          <div className="p-3 bg-slate-50 border border-slate-200 rounded">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] text-slate-500 uppercase font-semibold">
+                Faturamento do Dia
+              </span>
+              <span className="text-[10px] text-slate-500">
+                {isAuditado ? 'Auditado pelo financeiro' : 'Conferência pendente'}
+              </span>
+            </div>
+            <div
+              className={`text-lg font-bold font-mono mt-0.5 ${
+                isAuditado ? 'text-emerald-700' : 'text-slate-900'
+              }`}
+            >
+              {formatBRL(faturamentoDoDiaAuditado)}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+              {isAuditado ? (
+                <span>
+                  Valor real conferido em /fechamento-auditoria
+                  {hojeFechamento?.auditado_por_nome
+                    ? ` por ${hojeFechamento.auditado_por_nome}`
+                    : ''}
+                </span>
+              ) : hojeFechamento ? (
+                <span>
+                  Aguardando auditoria em /fechamento-auditoria (bruto loja:{' '}
+                  {formatBRL(hojeFechamento.total_dia)})
+                </span>
+              ) : (
+                <span>Fechamento do dia ainda não lançado</span>
+              )}
+            </div>
+          </div>
         </div>
       </div>
 
@@ -142,11 +283,10 @@ export const Index: React.FC = () => {
           </CardHeader>
           <CardContent className="p-4 pt-0 space-y-1">
             <div className="text-lg font-bold text-slate-800">
-              {hojeFechamento ? formatBRL(hojeFechamento.total_dia) : 'R$ 0,00'}
+              {formatBRL(faturamentoDoDiaAuditado)}
             </div>
-            <div className="flex items-center gap-2">
-              {getStatusBadge(hojeFechamento?.status)}
-              <span className="text-[11px] text-slate-400">{hoje}</span>
+            <div className="flex items-center gap-2 text-xs">
+              {getStatusTextoLinear(hojeFechamento)}
             </div>
           </CardContent>
         </Card>
@@ -170,17 +310,23 @@ export const Index: React.FC = () => {
         {/* Metas Ativas */}
         <Card className="border-slate-200 shadow-sm">
           <CardHeader className="p-4 pb-2 flex flex-row items-center justify-between space-y-0">
-            <span className="text-xs font-medium text-slate-500">Metas do Mês</span>
+            <span className="text-xs font-medium text-slate-500">Metas Cadastradas</span>
             <Target className="w-4 h-4 text-blue-600" />
           </CardHeader>
           <CardContent className="p-4 pt-0 space-y-1">
             <div className="text-lg font-bold text-slate-800">
-              {metasMes.length > 0 ? `${metasMes.length} cadastradas` : 'Em definição'}
+              {metaMecMensal > 0
+                ? formatBRL(metaMecMensal)
+                : metasMes.length > 0
+                  ? `${metasMes.length} ativas`
+                  : 'Em definição'}
             </div>
             <p className="text-[11px] text-slate-500 truncate">
-              {metasMes[0]?.nome
-                ? `${metasMes[0].nome}: ${formatBRL(metasMes[0].valor_meta)}`
-                : 'Consulte o módulo de metas'}
+              {metaMecMensal > 0
+                ? `Meta MEC para ${mesAtual}`
+                : metasMes[0]?.nome
+                  ? `${metasMes[0].nome}: ${formatBRL(metasMes[0].valor_meta)}`
+                  : 'Consulte o módulo de metas'}
             </p>
           </CardContent>
         </Card>
@@ -216,9 +362,9 @@ export const Index: React.FC = () => {
             <div className="flex items-center justify-between">
               <CardTitle className="text-sm font-bold text-slate-800 flex items-center gap-2">
                 <Receipt className="w-4 h-4 text-amber-600" />
-                Status do Fechamento de Hoje ({hoje})
+                Status do Fechamento de Hoje ({hoje.split('-').reverse().join('/')})
               </CardTitle>
-              {getStatusBadge(hojeFechamento?.status)}
+              <div className="text-xs">{getStatusTextoLinear(hojeFechamento)}</div>
             </div>
             <CardDescription className="text-xs text-slate-500">
               Controle do caixa diário, meios de pagamento e validações operacionais
@@ -229,9 +375,13 @@ export const Index: React.FC = () => {
               <div className="space-y-3">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                   <div className="bg-slate-50 p-2.5 rounded border border-slate-100">
-                    <span className="text-slate-400 block text-[10px]">TOTAL DO DIA</span>
-                    <strong className="text-sm text-slate-800">
-                      {formatBRL(hojeFechamento.total_dia)}
+                    <span className="text-slate-400 block text-[10px]">
+                      {isAuditado ? 'FATURAMENTO AUDITADO' : 'TOTAL DO DIA'}
+                    </span>
+                    <strong
+                      className={`text-sm ${isAuditado ? 'text-emerald-700 font-bold' : 'text-slate-800'}`}
+                    >
+                      {formatBRL(faturamentoDoDiaAuditado)}
                     </strong>
                   </div>
                   <div className="bg-slate-50 p-2.5 rounded border border-slate-100">
@@ -249,9 +399,9 @@ export const Index: React.FC = () => {
                     </strong>
                   </div>
                   <div className="bg-slate-50 p-2.5 rounded border border-slate-100">
-                    <span className="text-slate-400 block text-[10px]">GIS (70%)</span>
+                    <span className="text-slate-400 block text-[10px]">TICKET MÉDIO</span>
                     <strong className="text-sm text-slate-800">
-                      {formatBRL(hojeFechamento.valor_gis || 0)}
+                      {formatBRL(hojeFechamento.ticket_medio || 0)}
                     </strong>
                   </div>
                 </div>
@@ -261,11 +411,22 @@ export const Index: React.FC = () => {
                     Última atualização:{' '}
                     {new Date(hojeFechamento.updated).toLocaleTimeString('pt-BR')}
                   </span>
-                  <Link to={`/fechamento/${hojeFechamento.id}`}>
-                    <Button variant="outline" size="sm" className="text-xs h-8">
-                      Ver Detalhes do Fechamento <ArrowRight className="w-3.5 h-3.5 ml-1" />
-                    </Button>
-                  </Link>
+                  <div className="flex items-center gap-2">
+                    <Link to="/fechamento-auditoria">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-xs h-8 text-slate-700 hover:bg-slate-100"
+                      >
+                        Auditoria de Fechamento
+                      </Button>
+                    </Link>
+                    <Link to={`/fechamento/${hojeFechamento.id}`}>
+                      <Button variant="outline" size="sm" className="text-xs h-8">
+                        Ver Detalhes do Fechamento <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                      </Button>
+                    </Link>
+                  </div>
                 </div>
               </div>
             ) : (
@@ -383,17 +544,15 @@ export const Index: React.FC = () => {
               {ocorrenciasAbertas.map((o) => (
                 <div key={o.id} className="py-2.5 flex items-center justify-between text-xs">
                   <div>
-                    <div className="flex items-center gap-2">
-                      <Badge
-                        variant="outline"
-                        className="text-[10px] text-red-700 border-red-300 bg-red-50"
-                      >
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="font-semibold text-red-800 uppercase text-[11px]">
                         {o.tipo}
-                      </Badge>
-                      <span className="font-semibold text-slate-800">{o.descricao}</span>
+                      </span>
+                      <span className="text-slate-400">•</span>
+                      <span className="font-medium text-slate-800">{o.descricao}</span>
                     </div>
                     {o.valor != null && (
-                      <span className="text-[11px] text-slate-500">
+                      <span className="text-[11px] text-slate-500 block mt-0.5">
                         Valor envolvido: {formatBRL(o.valor)}
                       </span>
                     )}

@@ -199,6 +199,11 @@ export interface Fechamento {
   fornecedor_saldo?: number
   observacoes?: string
   justificativa?: string
+  auditado?: boolean
+  valor_final_auditado?: number
+  auditado_por_id?: string
+  auditado_por_nome?: string
+  auditado_em?: string
   expand?: {
     loja_id?: Loja
     pdv_id?: PDV
@@ -226,6 +231,7 @@ export interface Envelope {
   valor: number
   protocolo?: string
   status: 'Aberto' | 'Recolhido' | 'Entregue' | 'Depositado' | 'Conciliado'
+  forma_destinacao?: 'Entregue via protocolo' | 'Depósito banco'
   deposito_id?: string
   observacoes?: string
   expand?: {

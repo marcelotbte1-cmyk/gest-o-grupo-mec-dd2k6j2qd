@@ -2,11 +2,10 @@ import React, { useEffect, useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
 import type { Envelope } from '@/types'
-import { Mail, Plus, Send, CheckCircle2, ShieldCheck, ArrowRight } from 'lucide-react'
+import { Mail, Plus, ShieldCheck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
+import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
@@ -15,19 +14,26 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog'
 import { useToast } from '@/hooks/use-toast'
+import { formatarDataBR, paraDataInput } from '@/lib/formatters'
 
 export const Envelopes: React.FC = () => {
-  const { lojaAtiva, canAccessAllStores } = useAuth()
+  const { lojaAtiva, canAccessAllStores, isAdmin } = useAuth()
   const [envelopes, setEnvelopes] = useState<Envelope[]>([])
   const [loading, setLoading] = useState(true)
   const [modalOpen, setModalOpen] = useState(false)
 
   // Form novo envelope
-  const [dataEnvelope, setDataEnvelope] = useState(new Date().toISOString().split('T')[0])
+  const [dataEnvelope, setDataEnvelope] = useState(() => paraDataInput(new Date()))
   const [valor, setValor] = useState<number>(0)
   const [protocolo, setProtocolo] = useState('')
+  const [formaDestinacao, setFormaDestinacao] = useState<
+    'Entregue via protocolo' | 'Depósito banco'
+  >('Depósito banco')
   const [observacoes, setObservacoes] = useState('')
   const [saving, setSaving] = useState(false)
+
+  // Atualização rápida de destinação
+  const [atualizandoId, setAtualizandoId] = useState<string | null>(null)
 
   const { toast } = useToast()
 
@@ -69,9 +75,10 @@ export const Envelopes: React.FC = () => {
       setSaving(true)
       await pb.collection('envelopes').create({
         loja_id: lojaAtiva.id,
-        data: dataEnvelope,
+        data: `${dataEnvelope} 00:00:00.000Z`,
         valor,
         protocolo,
+        forma_destinacao: formaDestinacao,
         status: 'Aberto',
         observacoes,
       })
@@ -85,6 +92,7 @@ export const Envelopes: React.FC = () => {
       setValor(0)
       setProtocolo('')
       setObservacoes('')
+      setFormaDestinacao('Depósito banco')
       await carregarEnvelopes()
     } catch (err: any) {
       toast({
@@ -94,6 +102,33 @@ export const Envelopes: React.FC = () => {
       })
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handleAlterarDestinacao = async (
+    envelope: Envelope,
+    novaDestinacao: 'Entregue via protocolo' | 'Depósito banco',
+  ) => {
+    try {
+      setAtualizandoId(envelope.id)
+      await pb.collection('envelopes').update(envelope.id, {
+        forma_destinacao: novaDestinacao,
+      })
+      setEnvelopes((prev) =>
+        prev.map((e) => (e.id === envelope.id ? { ...e, forma_destinacao: novaDestinacao } : e)),
+      )
+      toast({
+        title: 'Destinação atualizada',
+        description: `Forma de destinação definida como: ${novaDestinacao}`,
+      })
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao atualizar destinação',
+        description: err.message,
+        variant: 'destructive',
+      })
+    } finally {
+      setAtualizandoId(null)
     }
   }
 
@@ -128,9 +163,9 @@ export const Envelopes: React.FC = () => {
       case 'Conciliado':
         return <span className="font-semibold text-emerald-700">Conciliado</span>
       case 'Depositado':
-        return <span className="font-semibold text-blue-700">Depositado no Banco</span>
+        return <span className="font-semibold text-blue-700">Depositado</span>
       case 'Entregue':
-        return <span className="font-semibold text-purple-700">Entregue c/ Protocolo</span>
+        return <span className="font-semibold text-purple-700">Entregue via protocolo</span>
       case 'Recolhido':
         return <span className="font-semibold text-amber-700">Recolhido</span>
       default:
@@ -185,79 +220,112 @@ export const Envelopes: React.FC = () => {
               <tr>
                 <th className="p-3">Data</th>
                 <th className="p-3">Loja</th>
-                <th className="p-3 text-right">Valor do Envelope</th>
+                <th className="p-3 text-right">Valor</th>
                 <th className="p-3">Protocolo</th>
+                <th className="p-3">Destinação</th>
                 <th className="p-3 text-center">Status</th>
-                <th className="p-3 text-center">Ações de Fluxo</th>
+                <th className="p-3 text-center">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="p-8 text-center text-slate-400">
+                  <td colSpan={7} className="p-8 text-center text-slate-400">
                     Carregando envelopes...
                   </td>
                 </tr>
               ) : envelopes.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="p-8 text-center text-slate-400">
+                  <td colSpan={7} className="p-8 text-center text-slate-400">
                     Nenhum envelope registrado até o momento.
                   </td>
                 </tr>
               ) : (
-                envelopes.map((env) => (
-                  <tr key={env.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="p-3 whitespace-nowrap text-slate-800 font-medium">
-                      {env.data.split('T')[0]}
-                    </td>
-                    <td className="p-3 whitespace-nowrap text-slate-600">
-                      {env.expand?.loja_id?.codigo || lojaAtiva?.codigo}
-                    </td>
-                    <td className="p-3 text-right font-bold text-slate-900 text-sm">
-                      {formatBRL(env.valor)}
-                    </td>
-                    <td className="p-3 text-slate-700 font-mono text-xs">
-                      {env.protocolo || <span className="text-slate-400 italic">Pendente</span>}
-                    </td>
-                    <td className="p-3 text-center">{getStatusTexto(env.status)}</td>
-                    <td className="p-3 text-center">
-                      <div className="flex items-center justify-center gap-1.5">
-                        {env.status === 'Aberto' && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => handleAvancarStatus(env, 'Recolhido')}
-                            className="h-7 text-[11px] text-amber-700 hover:bg-amber-50"
-                          >
-                            Recolher
-                          </Button>
-                        )}
-                        {env.status === 'Recolhido' && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              handleAvancarStatus(env, isFluxoMarcelo ? 'Entregue' : 'Depositado')
-                            }
-                            className="h-7 text-[11px] text-blue-700 hover:bg-blue-50"
-                          >
-                            {isFluxoMarcelo ? 'Entregar ao Marcelo' : 'Depositar'}
-                          </Button>
-                        )}
-                        {(env.status === 'Entregue' || env.status === 'Depositado') && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => handleAvancarStatus(env, 'Conciliado')}
-                            className="h-7 text-[11px] text-emerald-700 hover:bg-emerald-50"
-                          >
-                            Conciliar
-                          </Button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                envelopes.map((env) => {
+                  const destinacaoAtual =
+                    env.forma_destinacao ||
+                    (isFluxoMarcelo ? 'Entregue via protocolo' : 'Depósito banco')
+
+                  return (
+                    <tr key={env.id} className="hover:bg-slate-50 transition-colors">
+                      <td className="p-3 whitespace-nowrap text-slate-800 font-medium">
+                        {formatarDataBR(env.data)}
+                      </td>
+                      <td className="p-3 whitespace-nowrap text-slate-600">
+                        {env.expand?.loja_id?.codigo || lojaAtiva?.codigo}
+                      </td>
+                      <td className="p-3 text-right font-bold text-slate-900 text-sm">
+                        {formatBRL(env.valor)}
+                      </td>
+                      <td className="p-3 text-slate-700 font-mono text-xs">
+                        {env.protocolo || <span className="text-slate-400 italic">Pendente</span>}
+                      </td>
+                      <td className="p-3 whitespace-nowrap">
+                        <select
+                          aria-label={`Destinação do envelope ${env.protocolo || env.id}`}
+                          value={destinacaoAtual}
+                          disabled={atualizandoId === env.id}
+                          onChange={(e) =>
+                            handleAlterarDestinacao(
+                              env,
+                              e.target.value as 'Entregue via protocolo' | 'Depósito banco',
+                            )
+                          }
+                          className="h-7 px-2 text-xs rounded border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-slate-400"
+                        >
+                          <option value="Entregue via protocolo">Entregue via protocolo</option>
+                          <option value="Depósito banco">Depósito banco</option>
+                        </select>
+                      </td>
+                      <td className="p-3 text-center whitespace-nowrap">
+                        {getStatusTexto(env.status)}
+                      </td>
+                      <td className="p-3 text-center whitespace-nowrap">
+                        <div className="flex items-center justify-center gap-1.5">
+                          {env.status === 'Aberto' && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleAvancarStatus(env, 'Recolhido')}
+                              className="h-7 text-[11px] text-amber-700 hover:bg-amber-50"
+                            >
+                              Recolher
+                            </Button>
+                          )}
+                          {env.status === 'Recolhido' && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                handleAvancarStatus(
+                                  env,
+                                  destinacaoAtual === 'Entregue via protocolo'
+                                    ? 'Entregue'
+                                    : 'Depositado',
+                                )
+                              }
+                              className="h-7 text-[11px] text-blue-700 hover:bg-blue-50"
+                            >
+                              {destinacaoAtual === 'Entregue via protocolo'
+                                ? 'Confirmar Entrega'
+                                : 'Confirmar Depósito'}
+                            </Button>
+                          )}
+                          {(env.status === 'Entregue' || env.status === 'Depositado') && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleAvancarStatus(env, 'Conciliado')}
+                              className="h-7 text-[11px] text-emerald-700 hover:bg-emerald-50"
+                            >
+                              Conciliar
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })
               )}
             </tbody>
           </table>
@@ -307,6 +375,21 @@ export const Envelopes: React.FC = () => {
                 onChange={(e) => setProtocolo(e.target.value)}
                 className="text-xs h-8 font-mono"
               />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-700">Forma de Destinação</label>
+              <select
+                aria-label="Forma de Destinação"
+                value={formaDestinacao}
+                onChange={(e) =>
+                  setFormaDestinacao(e.target.value as 'Entregue via protocolo' | 'Depósito banco')
+                }
+                className="w-full text-xs h-8 px-2 rounded border border-slate-200 bg-white text-slate-800"
+              >
+                <option value="Entregue via protocolo">Entregue via protocolo</option>
+                <option value="Depósito banco">Depósito banco</option>
+              </select>
             </div>
 
             <div className="space-y-1">

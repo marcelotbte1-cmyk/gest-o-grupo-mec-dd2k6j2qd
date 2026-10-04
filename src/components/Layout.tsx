@@ -212,28 +212,10 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       visible: can('contratos_locacao', 'visualizar') || isAdmin,
     },
     {
-      label: 'Conciliação Diária',
-      path: '/conciliacao/diaria',
-      icon: CheckCircle2,
-      visible: can('conciliacao_diaria', 'visualizar') || isAdmin,
-    },
-    {
-      label: 'Conciliação PDV',
-      path: '/conciliacao-pdv',
-      icon: ArrowLeftRight,
-      visible: can('conciliacao_pdv', 'visualizar') || isAdmin,
-    },
-    {
       label: 'Importações',
       path: '/importacoes',
       icon: UploadCloud,
       visible: can('importacoes', 'visualizar') || isAdmin,
-    },
-    {
-      label: 'Recebíveis',
-      path: '/recebiveis',
-      icon: CreditCard,
-      visible: can('recebiveis', 'visualizar') || isAdmin,
     },
   ].filter((item) => item.visible !== false)
 

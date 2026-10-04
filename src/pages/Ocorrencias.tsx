@@ -2,18 +2,10 @@ import React, { useEffect, useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
 import type { Ocorrencia } from '@/types'
-import {
-  AlertTriangle,
-  Plus,
-  CheckCircle2,
-  Filter,
-  AlertCircle,
-  FileText,
-  ArrowRight,
-} from 'lucide-react'
+import { AlertTriangle, Plus, CheckCircle2, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
+import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import {
   Dialog,
@@ -21,8 +13,10 @@ import {
   DialogHeader,
   DialogTitle,
   DialogFooter,
+  DialogDescription,
 } from '@/components/ui/dialog'
 import { useToast } from '@/hooks/use-toast'
+import { formatarDataBR } from '@/lib/formatters'
 
 export const Ocorrencias: React.FC = () => {
   const { lojaAtiva, canAccessAllStores, user, can, isAdmin } = useAuth()
@@ -30,6 +24,9 @@ export const Ocorrencias: React.FC = () => {
   const [loading, setLoading] = useState(true)
   const [statusFiltro, setStatusFiltro] = useState<string>('todos')
   const [modalOpen, setModalOpen] = useState(false)
+  const [modalExcluirAberto, setModalExcluirAberto] = useState(false)
+  const [ocorrenciaParaExcluir, setOcorrenciaParaExcluir] = useState<Ocorrencia | null>(null)
+  const [excluindo, setExcluindo] = useState(false)
 
   // Form
   const [tipo, setTipo] = useState<Ocorrencia['tipo']>('Falta de caixa')
@@ -107,6 +104,39 @@ export const Ocorrencias: React.FC = () => {
       })
     } finally {
       setSaving(false)
+    }
+  }
+
+  const podeExcluirOcorrencia = (oc: Ocorrencia): boolean => {
+    if (isAdmin) return true
+    if (can('ocorrencias', 'excluir')) {
+      return oc.responsavel_id === user?.id
+    }
+    // Em fase de testes, o autor da ocorrência também pode excluí-la
+    return Boolean(user?.id && oc.responsavel_id === user?.id)
+  }
+
+  const handleExcluirOcorrencia = async () => {
+    if (!ocorrenciaParaExcluir) return
+
+    try {
+      setExcluindo(true)
+      await pb.collection('ocorrencias').delete(ocorrenciaParaExcluir.id)
+      toast({
+        title: 'Ocorrência excluída',
+        description: 'Registro removido com sucesso.',
+      })
+      setModalExcluirAberto(false)
+      setOcorrenciaParaExcluir(null)
+      await carregarOcorrencias()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao excluir ocorrência',
+        description: err.message || 'Falha na exclusão.',
+        variant: 'destructive',
+      })
+    } finally {
+      setExcluindo(false)
     }
   }
 
@@ -223,7 +253,7 @@ export const Ocorrencias: React.FC = () => {
                 <th className="p-3 text-right">Valor</th>
                 <th className="p-3 text-center">Prioridade</th>
                 <th className="p-3 text-center">Status</th>
-                <th className="p-3 text-center">Ação</th>
+                <th className="p-3 text-center">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -240,61 +270,83 @@ export const Ocorrencias: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                ocorrencias.map((oc) => (
-                  <tr key={oc.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="p-3 whitespace-nowrap text-slate-600">
-                      {new Date(oc.created).toLocaleDateString('pt-BR')}
-                    </td>
-                    <td className="p-3 whitespace-nowrap font-medium text-slate-800">
-                      {oc.expand?.loja_id?.codigo || lojaAtiva?.codigo}
-                    </td>
-                    <td className="p-3">
-                      <div className="flex flex-col gap-0.5">
-                        <span className="font-semibold text-slate-900">{oc.tipo}</span>
-                        <span className="text-[10px] text-slate-400">
-                          {oc.categoria} ({oc.origem})
-                        </span>
-                      </div>
-                    </td>
-                    <td className="p-3 text-slate-700 max-w-xs">
-                      <p className="truncate">{oc.descricao}</p>
-                      {oc.justificativa && (
-                        <p className="text-[11px] text-slate-500 italic truncate mt-0.5">
-                          Justificativa: "{oc.justificativa}"
-                        </p>
-                      )}
-                    </td>
-                    <td className="p-3 text-right font-bold text-slate-900">
-                      {oc.valor != null ? formatBRL(oc.valor) : '-'}
-                    </td>
-                    <td className="p-3 text-center">{getPriorityBadge(oc.prioridade)}</td>
-                    <td className="p-3 text-center">
-                      <Badge
-                        className={
-                          oc.status === 'Resolvida'
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-red-600 text-white'
-                        }
-                      >
-                        {oc.status}
-                      </Badge>
-                    </td>
-                    <td className="p-3 text-center">
-                      {oc.status !== 'Resolvida' ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleResolver(oc)}
-                          className="h-7 text-[11px] text-emerald-700 hover:bg-emerald-50 border-emerald-300"
+                ocorrencias.map((oc) => {
+                  const podeExcluir = podeExcluirOcorrencia(oc)
+
+                  return (
+                    <tr key={oc.id} className="hover:bg-slate-50 transition-colors">
+                      <td className="p-3 whitespace-nowrap text-slate-600">
+                        {formatarDataBR(oc.created)}
+                      </td>
+                      <td className="p-3 whitespace-nowrap font-medium text-slate-800">
+                        {oc.expand?.loja_id?.codigo || lojaAtiva?.codigo}
+                      </td>
+                      <td className="p-3">
+                        <div className="flex flex-col gap-0.5">
+                          <span className="font-semibold text-slate-900">{oc.tipo}</span>
+                          <span className="text-[10px] text-slate-400">
+                            {oc.categoria} ({oc.origem})
+                          </span>
+                        </div>
+                      </td>
+                      <td className="p-3 text-slate-700 max-w-xs">
+                        <p className="truncate">{oc.descricao}</p>
+                        {oc.justificativa && (
+                          <p className="text-[11px] text-slate-500 italic truncate mt-0.5">
+                            Justificativa: "{oc.justificativa}"
+                          </p>
+                        )}
+                      </td>
+                      <td className="p-3 text-right font-bold text-slate-900">
+                        {oc.valor != null ? formatBRL(oc.valor) : '-'}
+                      </td>
+                      <td className="p-3 text-center whitespace-nowrap">
+                        {getPriorityBadge(oc.prioridade)}
+                      </td>
+                      <td className="p-3 text-center whitespace-nowrap">
+                        <Badge
+                          className={
+                            oc.status === 'Resolvida'
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-red-600 text-white'
+                          }
                         >
-                          Resolver
-                        </Button>
-                      ) : (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600 mx-auto" />
-                      )}
-                    </td>
-                  </tr>
-                ))
+                          {oc.status}
+                        </Badge>
+                      </td>
+                      <td className="p-3 text-center whitespace-nowrap">
+                        <div className="flex items-center justify-center gap-1.5">
+                          {oc.status !== 'Resolvida' ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleResolver(oc)}
+                              className="h-7 text-[11px] text-emerald-700 hover:bg-emerald-50 border-emerald-300"
+                            >
+                              Resolver
+                            </Button>
+                          ) : (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                          )}
+                          {podeExcluir && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => {
+                                setOcorrenciaParaExcluir(oc)
+                                setModalExcluirAberto(true)
+                              }}
+                              className="h-7 px-2 text-[11px] text-rose-600 hover:text-rose-700 hover:bg-rose-50"
+                              title="Excluir ocorrência"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })
               )}
             </tbody>
           </table>
@@ -403,6 +455,66 @@ export const Ocorrencias: React.FC = () => {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Confirmação de Exclusão */}
+      <Dialog open={modalExcluirAberto} onOpenChange={setModalExcluirAberto}>
+        <DialogContent className="max-w-md text-xs">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-rose-800 flex items-center gap-2">
+              <Trash2 className="w-4 h-4 text-rose-600" />
+              Confirmar Exclusão de Ocorrência
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              O sistema está em fase de testes. Esta ação removerá a ocorrência definitivamente.
+            </DialogDescription>
+          </DialogHeader>
+
+          {ocorrenciaParaExcluir && (
+            <div className="space-y-2 py-2 text-slate-700">
+              <p>Deseja realmente excluir esta ocorrência?</p>
+              <div className="p-2.5 bg-slate-50 border border-slate-200 rounded text-xs space-y-1">
+                <div>
+                  <strong>Tipo:</strong> {ocorrenciaParaExcluir.tipo} (
+                  {ocorrenciaParaExcluir.categoria})
+                </div>
+                <div>
+                  <strong>Descrição:</strong> {ocorrenciaParaExcluir.descricao}
+                </div>
+                {ocorrenciaParaExcluir.valor != null && (
+                  <div>
+                    <strong>Valor:</strong> {formatBRL(ocorrenciaParaExcluir.valor)}
+                  </div>
+                )}
+                <div>
+                  <strong>Status:</strong> {ocorrenciaParaExcluir.status}
+                </div>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={excluindo}
+              onClick={() => setModalExcluirAberto(false)}
+              className="text-xs"
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={excluindo}
+              onClick={handleExcluirOcorrencia}
+              className="bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold"
+            >
+              {excluindo ? 'Excluindo...' : 'Sim, Excluir'}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

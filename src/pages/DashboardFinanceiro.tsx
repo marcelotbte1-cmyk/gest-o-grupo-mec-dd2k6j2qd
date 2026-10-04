@@ -75,9 +75,9 @@ export const DashboardFinanceiro: React.FC = () => {
           </p>
         </div>
 
-        <Link to="/conciliacao-pdv">
+        <Link to="/fechamento-auditoria">
           <Button className="bg-purple-600 hover:bg-purple-700 text-white text-xs h-9 shadow-sm">
-            Ir para Conciliação PDV
+            Ir para Auditoria Financeira
           </Button>
         </Link>
       </div>
