@@ -10,7 +10,7 @@
 @layer base {
   :root {
     /* Change the colors to match the design system */
-    --background: 0 0% 100%;
+    --background: 238.7 83.5% 66.7%;
     --foreground: 222.2 84% 4.9%;
 
     --card: 0 0% 100%;
