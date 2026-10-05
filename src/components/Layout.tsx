@@ -26,6 +26,7 @@ import {
   Settings,
   Users,
   ShieldCheck,
+  Palette,
   LogOut,
   Menu,
   X,
@@ -310,6 +311,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             visible: isAdmin || canConfigure,
           },
           {
+            label: 'Aparência',
+            path: '/admin/aparencia',
+            icon: Palette,
+            visible: isAdmin,
+          },
+          {
             label: 'Trilha de Auditoria',
             path: '/admin/auditoria',
             icon: ShieldCheck,
@@ -324,16 +331,36 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row text-slate-900 font-sans">
+    <div
+      className="min-h-screen flex flex-col md:flex-row font-sans"
+      style={{
+        backgroundColor: 'var(--theme-page-bg, #f8fafc)',
+        color: 'hsl(var(--foreground))',
+      }}
+    >
       {/* Sidebar Desktop */}
-      <aside className="hidden md:flex flex-col w-64 bg-slate-900 text-slate-200 border-r border-slate-800 shrink-0">
-        <div className="p-3 border-b border-slate-800 flex items-center justify-between gap-1.5">
+      <aside
+        className="hidden md:flex flex-col w-64 border-r shrink-0"
+        style={{
+          backgroundColor: 'var(--theme-sidebar-bg, #0f172a)',
+          color: 'var(--theme-sidebar-text, #e2e8f0)',
+          borderColor: 'rgba(255, 255, 255, 0.08)',
+        }}
+      >
+        <div
+          className="p-3 border-b flex items-center justify-between gap-1.5"
+          style={{ borderColor: 'rgba(255, 255, 255, 0.08)' }}
+        >
           <Link
             to="/"
-            className="flex items-center gap-2 font-bold text-sm text-amber-500 hover:text-amber-400 transition-colors truncate"
+            className="flex items-center gap-2 font-bold text-sm hover:opacity-80 transition-opacity truncate"
+            style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
             title="Gestão Grupo MeC"
           >
-            <Building2 className="w-5 h-5 text-amber-500 shrink-0" />
+            <Building2
+              className="w-5 h-5 shrink-0"
+              style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
+            />
             <span className="truncate">Gestão Grupo MeC</span>
           </Link>
 
@@ -346,9 +373,10 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                   size="icon"
                   className={`h-7 w-7 rounded transition-colors ${
                     navDashboards.some((item) => isActive(item.path))
-                      ? 'bg-amber-600/30 text-amber-300 ring-1 ring-amber-500/50'
-                      : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                      ? 'bg-white/20 ring-1 ring-white/30'
+                      : 'hover:bg-white/10'
                   }`}
+                  style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
                   title="Dashboards"
                 >
                   <BarChart3 className="w-4 h-4" />
@@ -356,12 +384,20 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               </DropdownMenuTrigger>
               <DropdownMenuContent
                 align="end"
-                className="w-52 bg-slate-900 border-slate-800 text-slate-200"
+                className="w-52 border text-slate-200"
+                style={{
+                  backgroundColor: 'var(--theme-sidebar-bg, #0f172a)',
+                  color: 'var(--theme-sidebar-text, #e2e8f0)',
+                  borderColor: 'rgba(255, 255, 255, 0.15)',
+                }}
               >
-                <DropdownMenuLabel className="text-xs text-slate-400 font-semibold uppercase tracking-wider">
+                <DropdownMenuLabel
+                  className="text-xs font-semibold uppercase tracking-wider opacity-70"
+                  style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
+                >
                   Dashboards
                 </DropdownMenuLabel>
-                <DropdownMenuSeparator className="bg-slate-800" />
+                <DropdownMenuSeparator className="bg-white/10" />
                 {navDashboards.map((item) => {
                   const Icon = item.icon
                   const active = isActive(item.path)
@@ -370,10 +406,9 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                       key={item.path}
                       onClick={() => navigate(item.path)}
                       className={`text-xs cursor-pointer flex items-center gap-2 ${
-                        active
-                          ? 'bg-amber-600/30 text-amber-300 font-semibold'
-                          : 'hover:bg-slate-800 text-slate-300 hover:text-white'
+                        active ? 'bg-white/20 font-semibold' : 'hover:bg-white/10'
                       }`}
+                      style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
                     >
                       <Icon className="w-3.5 h-3.5" />
                       <span>{item.label}</span>
@@ -392,9 +427,10 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                     size="icon"
                     className={`h-7 w-7 rounded transition-colors ${
                       navAdmin.some((item) => isActive(item.path))
-                        ? 'bg-amber-600/30 text-amber-300 ring-1 ring-amber-500/50'
-                        : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                        ? 'bg-white/20 ring-1 ring-white/30'
+                        : 'hover:bg-white/10'
                     }`}
+                    style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
                     title="Administração"
                   >
                     <Settings className="w-4 h-4" />
@@ -402,12 +438,20 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
                   align="end"
-                  className="w-52 bg-slate-900 border-slate-800 text-slate-200"
+                  className="w-52 border text-slate-200"
+                  style={{
+                    backgroundColor: 'var(--theme-sidebar-bg, #0f172a)',
+                    color: 'var(--theme-sidebar-text, #e2e8f0)',
+                    borderColor: 'rgba(255, 255, 255, 0.15)',
+                  }}
                 >
-                  <DropdownMenuLabel className="text-xs text-slate-400 font-semibold uppercase tracking-wider">
+                  <DropdownMenuLabel
+                    className="text-xs font-semibold uppercase tracking-wider opacity-70"
+                    style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
+                  >
                     Administração
                   </DropdownMenuLabel>
-                  <DropdownMenuSeparator className="bg-slate-800" />
+                  <DropdownMenuSeparator className="bg-white/10" />
                   {navAdmin.map((item) => {
                     const Icon = item.icon
                     const active = isActive(item.path)
@@ -416,10 +460,9 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                         key={item.path}
                         onClick={() => navigate(item.path)}
                         className={`text-xs cursor-pointer flex items-center gap-2 ${
-                          active
-                            ? 'bg-amber-600/30 text-amber-300 font-semibold'
-                            : 'hover:bg-slate-800 text-slate-300 hover:text-white'
+                          active ? 'bg-white/20 font-semibold' : 'hover:bg-white/10'
                         }`}
+                        style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
                       >
                         <Icon className="w-3.5 h-3.5" />
                         <span>{item.label}</span>
@@ -430,21 +473,33 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               </DropdownMenu>
             )}
 
-            <Badge
-              variant="outline"
-              className="text-[10px] px-1.5 py-0.5 text-amber-400 border-amber-600 bg-amber-950/40"
+            <span
+              className="text-[10px] px-1.5 py-0.5 rounded border font-medium"
+              style={{
+                color: 'var(--theme-sidebar-text, #e2e8f0)',
+                borderColor: 'rgba(255, 255, 255, 0.25)',
+                backgroundColor: 'rgba(255, 255, 255, 0.05)',
+              }}
               title={`Perfil: ${perfil}`}
             >
               {perfil}
-            </Badge>
+            </span>
           </div>
         </div>
 
         {/* Loja Selector */}
-        <div className="p-3 border-b border-slate-800 bg-slate-950/60">
-          <div className="text-xs font-medium text-slate-400 mb-1 flex items-center justify-between">
+        <div
+          className="p-3 border-b"
+          style={{
+            borderColor: 'rgba(255, 255, 255, 0.08)',
+            backgroundColor: 'rgba(0, 0, 0, 0.2)',
+          }}
+        >
+          <div className="text-xs font-medium mb-1 flex items-center justify-between opacity-80">
             <span>Loja Ativa:</span>
-            {canAccessAllStores && <span className="text-[10px] text-amber-400">Multiloja</span>}
+            {canAccessAllStores && (
+              <span className="text-[10px] font-semibold opacity-90">Multiloja</span>
+            )}
           </div>
           {canAccessAllStores && lojasAutorizadas.length > 1 ? (
             <DropdownMenu>
@@ -452,7 +507,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 <Button
                   variant="outline"
                   size="sm"
-                  className="w-full justify-between bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800 hover:text-white text-xs h-8"
+                  className="w-full justify-between text-xs h-8 border"
+                  style={{
+                    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+                    borderColor: 'rgba(255, 255, 255, 0.15)',
+                    color: 'var(--theme-sidebar-text, #e2e8f0)',
+                  }}
                 >
                   <span className="truncate">
                     {lojaAtiva ? `${lojaAtiva.codigo} - ${lojaAtiva.nome}` : 'Selecione a Loja'}
@@ -460,22 +520,30 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                   <ChevronDown className="w-3.5 h-3.5 ml-1 opacity-70 shrink-0" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent className="w-60 max-h-72 overflow-y-auto bg-slate-900 border-slate-800 text-slate-200">
-                <DropdownMenuLabel className="text-xs text-slate-400">
-                  Trocar de Loja
-                </DropdownMenuLabel>
-                <DropdownMenuSeparator className="bg-slate-800" />
+              <DropdownMenuContent
+                className="w-60 max-h-72 overflow-y-auto border"
+                style={{
+                  backgroundColor: 'var(--theme-sidebar-bg, #0f172a)',
+                  borderColor: 'rgba(255, 255, 255, 0.15)',
+                  color: 'var(--theme-sidebar-text, #e2e8f0)',
+                }}
+              >
+                <DropdownMenuLabel className="text-xs opacity-75">Trocar de Loja</DropdownMenuLabel>
+                <DropdownMenuSeparator className="bg-white/10" />
                 {lojasAutorizadas.map((l) => (
                   <DropdownMenuItem
                     key={l.id}
                     onClick={() => setLojaAtiva(l)}
-                    className={`text-xs cursor-pointer ${lojaAtiva?.id === l.id ? 'bg-amber-600/30 text-amber-300 font-semibold' : 'hover:bg-slate-800'}`}
+                    className={`text-xs cursor-pointer ${
+                      lojaAtiva?.id === l.id ? 'bg-white/20 font-semibold' : 'hover:bg-white/10'
+                    }`}
+                    style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
                   >
                     <div className="flex flex-col">
                       <span>
                         {l.codigo} - {l.nome}
                       </span>
-                      <span className="text-[10px] text-slate-400">
+                      <span className="text-[10px] opacity-70">
                         {l.segmento} ({l.cidade})
                       </span>
                     </div>
@@ -484,7 +552,14 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               </DropdownMenuContent>
             </DropdownMenu>
           ) : (
-            <div className="text-xs font-semibold text-slate-100 bg-slate-900/80 p-2 rounded border border-slate-800">
+            <div
+              className="text-xs font-semibold p-2 rounded border"
+              style={{
+                backgroundColor: 'rgba(255, 255, 255, 0.05)',
+                borderColor: 'rgba(255, 255, 255, 0.1)',
+                color: 'var(--theme-sidebar-text, #e2e8f0)',
+              }}
+            >
               {lojaAtiva ? `${lojaAtiva.codigo} - ${lojaAtiva.nome}` : 'Nenhuma loja vinculada'}
             </div>
           )}
@@ -493,7 +568,10 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         {/* Navigation Items */}
         <div className="flex-1 overflow-y-auto py-2 px-3 space-y-4">
           <div>
-            <div className="px-2 mb-1 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+            <div
+              className="px-2 mb-1 text-[11px] font-semibold tracking-wider uppercase opacity-70"
+              style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
+            >
               Financeiro
             </div>
             <div className="space-y-0.5">
@@ -504,14 +582,17 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                   <Link
                     key={item.path}
                     to={item.path}
-                    className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                      active
-                        ? 'bg-amber-600/20 text-amber-400 border-l-2 border-amber-500'
-                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                    }`}
+                    className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors"
+                    style={{
+                      color: 'var(--theme-sidebar-text, #e2e8f0)',
+                      backgroundColor: active ? 'rgba(255, 255, 255, 0.15)' : 'transparent',
+                      borderLeft: active
+                        ? '3px solid rgba(255, 255, 255, 0.8)'
+                        : '3px solid transparent',
+                    }}
                   >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span>{item.label}</span>
+                    <Icon className="w-4 h-4 shrink-0 opacity-90" />
+                    <span className={active ? 'font-semibold' : 'opacity-90'}>{item.label}</span>
                   </Link>
                 )
               })}
@@ -520,10 +601,13 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
           {navRH.length > 0 && (
             <div>
-              <div className="px-2 mb-1 text-[11px] font-semibold tracking-wider text-slate-400 uppercase flex items-center justify-between">
+              <div
+                className="px-2 mb-1 text-[11px] font-semibold tracking-wider uppercase flex items-center justify-between opacity-70"
+                style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
+              >
                 <span>Recursos Humanos (RH)</span>
-                <span className="text-[9px] bg-amber-500/20 text-amber-300 px-1 py-0.2 rounded font-mono">
-                  Novo
+                <span className="text-[9px] px-1 py-0.2 rounded font-mono border border-white/20">
+                  RH
                 </span>
               </div>
               <div className="space-y-0.5">
@@ -534,14 +618,17 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                     <Link
                       key={item.path}
                       to={item.path}
-                      className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                        active
-                          ? 'bg-amber-600/20 text-amber-400 border-l-2 border-amber-500'
-                          : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                      }`}
+                      className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors"
+                      style={{
+                        color: 'var(--theme-sidebar-text, #e2e8f0)',
+                        backgroundColor: active ? 'rgba(255, 255, 255, 0.15)' : 'transparent',
+                        borderLeft: active
+                          ? '3px solid rgba(255, 255, 255, 0.8)'
+                          : '3px solid transparent',
+                      }}
                     >
-                      <Icon className="w-4 h-4 shrink-0" />
-                      <span>{item.label}</span>
+                      <Icon className="w-4 h-4 shrink-0 opacity-90" />
+                      <span className={active ? 'font-semibold' : 'opacity-90'}>{item.label}</span>
                     </Link>
                   )
                 })}
@@ -551,18 +638,28 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         </div>
 
         {/* User Footer */}
-        <div className="p-3 border-t border-slate-800 bg-slate-950 flex items-center justify-between">
+        <div
+          className="p-3 border-t flex items-center justify-between"
+          style={{
+            borderColor: 'rgba(255, 255, 255, 0.08)',
+            backgroundColor: 'rgba(0, 0, 0, 0.25)',
+          }}
+        >
           <div className="flex flex-col truncate pr-2">
-            <span className="text-xs font-medium text-slate-200 truncate">
+            <span
+              className="text-xs font-medium truncate"
+              style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
+            >
               {user?.name || user?.email}
             </span>
-            <span className="text-[10px] text-slate-400 truncate">{user?.email}</span>
+            <span className="text-[10px] opacity-70 truncate">{user?.email}</span>
           </div>
           <Button
             variant="ghost"
             size="icon"
             onClick={handleLogout}
-            className="text-slate-400 hover:text-red-400 h-8 w-8 shrink-0"
+            className="hover:text-red-400 h-8 w-8 shrink-0 hover:bg-white/10"
+            style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
           >
             <LogOut className="w-4 h-4" />
           </Button>
@@ -754,10 +851,25 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
         {/* Mobile Navigation Drawer */}
         {mobileMenuOpen && (
-          <div className="md:hidden bg-slate-900 text-slate-200 border-b border-slate-800 p-4 space-y-4">
+          <div
+            className="md:hidden border-b p-4 space-y-4"
+            style={{
+              backgroundColor: 'var(--theme-sidebar-bg, #0f172a)',
+              color: 'var(--theme-sidebar-text, #e2e8f0)',
+              borderColor: 'rgba(255, 255, 255, 0.08)',
+            }}
+          >
             {/* Topo no mobile com Dashboards e Administração */}
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <span className="font-bold text-sm text-amber-500">Gestão Grupo MeC</span>
+            <div
+              className="flex items-center justify-between pb-3 border-b"
+              style={{ borderColor: 'rgba(255, 255, 255, 0.08)' }}
+            >
+              <span
+                className="font-bold text-sm"
+                style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
+              >
+                Gestão Grupo MeC
+              </span>
               <div className="flex items-center gap-1.5">
                 {/* Dashboards mobile dropdown */}
                 <DropdownMenu>
@@ -767,9 +879,10 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                       size="sm"
                       className={`h-7 px-2 text-xs flex items-center gap-1 ${
                         navDashboards.some((item) => isActive(item.path))
-                          ? 'bg-amber-600/30 text-amber-300'
-                          : 'text-slate-300 hover:bg-slate-800'
+                          ? 'bg-white/20'
+                          : 'hover:bg-white/10'
                       }`}
+                      style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
                     >
                       <BarChart3 className="w-3.5 h-3.5" />
                       <span>Dashboards</span>
@@ -777,7 +890,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent
                     align="end"
-                    className="w-48 bg-slate-900 border-slate-800 text-slate-200"
+                    className="w-48 border text-slate-200"
+                    style={{
+                      backgroundColor: 'var(--theme-sidebar-bg, #0f172a)',
+                      color: 'var(--theme-sidebar-text, #e2e8f0)',
+                      borderColor: 'rgba(255, 255, 255, 0.15)',
+                    }}
                   >
                     {navDashboards.map((item) => (
                       <DropdownMenuItem
@@ -787,10 +905,9 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                           navigate(item.path)
                         }}
                         className={`text-xs cursor-pointer ${
-                          isActive(item.path)
-                            ? 'bg-amber-600/30 text-amber-300 font-semibold'
-                            : 'hover:bg-slate-800 text-slate-300'
+                          isActive(item.path) ? 'bg-white/20 font-semibold' : 'hover:bg-white/10'
                         }`}
+                        style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
                       >
                         {item.label}
                       </DropdownMenuItem>
@@ -807,9 +924,10 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                         size="sm"
                         className={`h-7 px-2 text-xs flex items-center gap-1 ${
                           navAdmin.some((item) => isActive(item.path))
-                            ? 'bg-amber-600/30 text-amber-300'
-                            : 'text-slate-300 hover:bg-slate-800'
+                            ? 'bg-white/20'
+                            : 'hover:bg-white/10'
                         }`}
+                        style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
                       >
                         <Settings className="w-3.5 h-3.5" />
                         <span>Admin</span>
@@ -817,7 +935,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent
                       align="end"
-                      className="w-48 bg-slate-900 border-slate-800 text-slate-200"
+                      className="w-48 border text-slate-200"
+                      style={{
+                        backgroundColor: 'var(--theme-sidebar-bg, #0f172a)',
+                        color: 'var(--theme-sidebar-text, #e2e8f0)',
+                        borderColor: 'rgba(255, 255, 255, 0.15)',
+                      }}
                     >
                       {navAdmin.map((item) => (
                         <DropdownMenuItem
@@ -827,10 +950,9 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                             navigate(item.path)
                           }}
                           className={`text-xs cursor-pointer ${
-                            isActive(item.path)
-                              ? 'bg-amber-600/30 text-amber-300 font-semibold'
-                              : 'hover:bg-slate-800 text-slate-300'
+                            isActive(item.path) ? 'bg-white/20 font-semibold' : 'hover:bg-white/10'
                           }`}
+                          style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
                         >
                           {item.label}
                         </DropdownMenuItem>
@@ -842,7 +964,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             </div>
 
             <div className="space-y-1">
-              <p className="text-xs font-semibold uppercase text-slate-400">Financeiro</p>
+              <p className="text-xs font-semibold uppercase opacity-70">Financeiro</p>
               {navFinanceiro.map((item) => {
                 const Icon = item.icon
                 const active = isActive(item.path)
@@ -851,11 +973,11 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                     key={item.path}
                     to={item.path}
                     onClick={() => setMobileMenuOpen(false)}
-                    className={`flex items-center gap-2 px-2 py-1.5 text-xs rounded transition-colors ${
-                      active
-                        ? 'bg-amber-600/20 text-amber-400 font-medium'
-                        : 'text-slate-300 hover:text-white hover:bg-slate-800'
-                    }`}
+                    className="flex items-center gap-2 px-2 py-1.5 text-xs rounded transition-colors"
+                    style={{
+                      color: 'var(--theme-sidebar-text, #e2e8f0)',
+                      backgroundColor: active ? 'rgba(255, 255, 255, 0.15)' : 'transparent',
+                    }}
                   >
                     <Icon className="w-3.5 h-3.5" />
                     <span>{item.label}</span>
@@ -866,9 +988,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
             {navRH.length > 0 && (
               <div className="space-y-1">
-                <p className="text-xs font-semibold uppercase text-slate-400">
-                  Recursos Humanos (RH)
-                </p>
+                <p className="text-xs font-semibold uppercase opacity-70">Recursos Humanos (RH)</p>
                 {navRH.map((item) => {
                   const Icon = item.icon
                   const active = isActive(item.path)
@@ -877,11 +997,11 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                       key={item.path}
                       to={item.path}
                       onClick={() => setMobileMenuOpen(false)}
-                      className={`flex items-center gap-2 px-2 py-1.5 text-xs rounded transition-colors ${
-                        active
-                          ? 'bg-amber-600/20 text-amber-400 font-medium'
-                          : 'text-slate-300 hover:text-white hover:bg-slate-800'
-                      }`}
+                      className="flex items-center gap-2 px-2 py-1.5 text-xs rounded transition-colors"
+                      style={{
+                        color: 'var(--theme-sidebar-text, #e2e8f0)',
+                        backgroundColor: active ? 'rgba(255, 255, 255, 0.15)' : 'transparent',
+                      }}
                     >
                       <Icon className="w-3.5 h-3.5" />
                       <span>{item.label}</span>

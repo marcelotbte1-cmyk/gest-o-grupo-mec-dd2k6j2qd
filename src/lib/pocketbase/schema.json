@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-04T00:43:34.684Z",
+  "generatedAt": "2026-10-05T23:21:41.428Z",
   "collections": [
     {
       "name": "users",
@@ -5862,6 +5862,83 @@
         "CREATE INDEX `idx_mazza_sess_hash` ON `mazza_sessoes` (hash_dedup)",
         "CREATE INDEX `idx_mazza_sess_loja_data` ON `mazza_sessoes` (loja_id, data)"
       ]
+    },
+    {
+      "name": "configuracoes_aparencia",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "chave",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "cor_fundo",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "cor_primaria",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "cor_sidebar_fundo",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "cor_sidebar_texto",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "cor_erro",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "atualizado_por_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "atualizado_por_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": ["CREATE UNIQUE INDEX idx_conf_aparencia_chave ON configuracoes_aparencia (chave)"]
     }
   ]
 }
