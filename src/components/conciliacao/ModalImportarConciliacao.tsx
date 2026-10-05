@@ -22,10 +22,13 @@ import {
 } from 'lucide-react'
 import {
   parseCieloWorkbook,
+  parsePixCielo,
+  parseRedeWorkbook,
   parseAleloWorkbook,
   parseIfoodConciliacaoWorkbook,
   salvarConciliacaoOperadoraLote,
   ResultadoParseConciliacaoOperadora,
+  FonteConciliacaoOperadora,
 } from '@/services/conciliacaoOperadorasParser'
 import { COLUNAS_MATRIZ, ColunaMatrizKey } from '@/services/conciliacaoMatrizService'
 
@@ -38,7 +41,7 @@ export interface ModalImportarConciliacaoProps {
   onImportadoSucesso?: () => void
 }
 
-type FonteOperadora = 'cielo' | 'alelo' | 'ifood'
+type FonteOperadora = FonteConciliacaoOperadora
 
 export const ModalImportarConciliacao: React.FC<ModalImportarConciliacaoProps> = ({
   aberto,
@@ -118,12 +121,18 @@ export const ModalImportarConciliacao: React.FC<ModalImportarConciliacaoProps> =
       const buffer = await file.arrayBuffer()
       let parsed: ResultadoParseConciliacaoOperadora
 
-      if (fonteAtiva === 'cielo') {
+      if (fonteAtiva === 'pix_rede') {
+        parsed = parseRedeWorkbook(buffer)
+      } else if (fonteAtiva === 'pix_cielo') {
+        parsed = parsePixCielo(buffer)
+      } else if (fonteAtiva === 'cielo') {
         parsed = parseCieloWorkbook(buffer)
       } else if (fonteAtiva === 'alelo') {
         parsed = parseAleloWorkbook(buffer)
-      } else {
+      } else if (fonteAtiva === 'ifood') {
         parsed = parseIfoodConciliacaoWorkbook(buffer)
+      } else {
+        parsed = parseCieloWorkbook(buffer)
       }
 
       if (parsed.dias.length === 0) {
@@ -229,45 +238,71 @@ export const ModalImportarConciliacao: React.FC<ModalImportarConciliacaoProps> =
           </DialogDescription>
         </DialogHeader>
 
-        {/* 1. Seleção das 3 Fontes (Abas Lineares) */}
-        <div className="flex border-b border-slate-200 gap-1 pt-1">
+        {/* 1. Seleção das 5 Fontes de Operadoras (Abas Lineares Sem Badges) */}
+        <div className="flex border-b border-slate-200 gap-1 pt-1 overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => handleTrocarFonte('pix_rede')}
+            className={`px-3 py-2 text-xs font-semibold flex items-center gap-1.5 border-b-2 whitespace-nowrap transition-colors ${
+              fonteAtiva === 'pix_rede'
+                ? 'border-orange-600 text-orange-700 bg-orange-50/50'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Landmark className="w-4 h-4 text-orange-600" />
+            PIX Rede (→ PIX POS)
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleTrocarFonte('pix_cielo')}
+            className={`px-3 py-2 text-xs font-semibold flex items-center gap-1.5 border-b-2 whitespace-nowrap transition-colors ${
+              fonteAtiva === 'pix_cielo'
+                ? 'border-cyan-600 text-cyan-700 bg-cyan-50/50'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Landmark className="w-4 h-4 text-cyan-600" />
+            PIX Cielo (→ PIX TEF)
+          </button>
+
           <button
             type="button"
             onClick={() => handleTrocarFonte('cielo')}
-            className={`px-3 py-2 text-xs font-semibold flex items-center gap-1.5 border-b-2 transition-colors ${
+            className={`px-3 py-2 text-xs font-semibold flex items-center gap-1.5 border-b-2 whitespace-nowrap transition-colors ${
               fonteAtiva === 'cielo'
                 ? 'border-blue-600 text-blue-700 bg-blue-50/50'
                 : 'border-transparent text-slate-600 hover:text-slate-900'
             }`}
           >
             <CreditCard className="w-4 h-4 text-blue-600" />
-            Cielo / Master
+            Cartão Cielo (→ Cartões TEF)
           </button>
 
           <button
             type="button"
             onClick={() => handleTrocarFonte('alelo')}
-            className={`px-3 py-2 text-xs font-semibold flex items-center gap-1.5 border-b-2 transition-colors ${
+            className={`px-3 py-2 text-xs font-semibold flex items-center gap-1.5 border-b-2 whitespace-nowrap transition-colors ${
               fonteAtiva === 'alelo'
                 ? 'border-emerald-600 text-emerald-700 bg-emerald-50/50'
                 : 'border-transparent text-slate-600 hover:text-slate-900'
             }`}
           >
             <Landmark className="w-4 h-4 text-emerald-600" />
-            Alelo (Voucher / Alimentação)
+            Alelo (→ Alimentação TEF)
           </button>
 
           <button
             type="button"
             onClick={() => handleTrocarFonte('ifood')}
-            className={`px-3 py-2 text-xs font-semibold flex items-center gap-1.5 border-b-2 transition-colors ${
+            className={`px-3 py-2 text-xs font-semibold flex items-center gap-1.5 border-b-2 whitespace-nowrap transition-colors ${
               fonteAtiva === 'ifood'
                 ? 'border-red-600 text-red-700 bg-red-50/50'
                 : 'border-transparent text-slate-600 hover:text-slate-900'
             }`}
           >
             <UtensilsCrossed className="w-4 h-4 text-red-600" />
-            iFood (Delivery)
+            iFood (→ iFood)
           </button>
         </div>
 
@@ -289,25 +324,38 @@ export const ModalImportarConciliacao: React.FC<ModalImportarConciliacaoProps> =
           </div>
 
           <div className="sm:col-span-2 p-2.5 bg-slate-50 border border-slate-200 rounded text-[11px] text-slate-600 flex flex-col justify-center">
+            {fonteAtiva === 'pix_rede' && (
+              <div>
+                <strong>Fonte PIX Rede:</strong> Extrato para Simples Conferência (aba vendas).
+                Ignora metadados do cabeçalho, considera transações com status "pago" e grava na
+                coluna <strong>PIX POS</strong> da linha CONCILIAÇÃO. Taxas alimentam o cabeçalho de
+                taxas.
+              </div>
+            )}
+            {fonteAtiva === 'pix_cielo' && (
+              <div>
+                <strong>Fonte PIX Cielo:</strong> Relatório em CSV ou XLSX. Ignora metadados do
+                topo, soma transações aprovadas por dia e grava na coluna <strong>PIX TEF</strong>{' '}
+                da linha CONCILIAÇÃO. Taxas alimentam o cabeçalho de taxas.
+              </div>
+            )}
             {fonteAtiva === 'cielo' && (
               <div>
-                <strong>Fonte Cielo:</strong> Agrupa por dia e modalidade/parcelas → Débito TEF,
-                Créd TEF 1x, Créd TEF Parc, PIX TEF/POS, POS Débito/Crédito. Substitui apenas as
-                colunas de cartões Cielo no período.
+                <strong>Fonte Cartão Cielo:</strong> Agrupa por dia e parcelas → Débito TEF, Créd
+                TEF 1x (parcelas=1), Créd TEF Parc (parcelas&gt;1). Grava na coluna{' '}
+                <strong>CARTÕES TEF</strong>.
               </div>
             )}
             {fonteAtiva === 'alelo' && (
               <div>
                 <strong>Fonte Alelo:</strong> Soma o Valor Bruto de todos os vouchers por dia →
-                Coluna <strong>Alimentação TEF</strong>. Substitui apenas a coluna Alimentação TEF
-                no período.
+                Coluna <strong>Alimentação TEF</strong>.
               </div>
             )}
             {fonteAtiva === 'ifood' && (
               <div>
-                <strong>Fonte iFood:</strong> Soma o Valor dos Itens (R$) faturados por dia → Coluna{' '}
-                <strong>iFood</strong>. Taxas da plataforma gravadas à parte sem misturar no
-                faturamento bruto.
+                <strong>Fonte iFood:</strong> Soma o Valor Pago pelo Cliente / Total faturado por
+                dia → Coluna <strong>iFood</strong>.
               </div>
             )}
           </div>
@@ -317,12 +365,22 @@ export const ModalImportarConciliacao: React.FC<ModalImportarConciliacaoProps> =
         <div className="border-2 border-dashed border-slate-300 rounded-lg p-5 text-center bg-slate-50 hover:bg-slate-100/60 transition-colors">
           <Upload className="w-7 h-7 text-slate-400 mx-auto mb-1.5" />
           <p className="font-semibold text-slate-800">
-            Selecione o arquivo XLSX da{' '}
-            {fonteAtiva === 'cielo' ? 'Cielo' : fonteAtiva === 'alelo' ? 'Alelo' : 'iFood'}
+            Selecione o arquivo de{' '}
+            {fonteAtiva === 'pix_rede'
+              ? 'PIX Rede (.xlsx)'
+              : fonteAtiva === 'pix_cielo'
+                ? 'PIX Cielo (.csv ou .xlsx)'
+                : fonteAtiva === 'cielo'
+                  ? 'Cartão Cielo (.xlsx)'
+                  : fonteAtiva === 'alelo'
+                    ? 'Alelo (.xlsx)'
+                    : 'iFood (.xlsx)'}
           </p>
           <p className="text-[11px] text-slate-500 mt-0.5">
-            {fonteAtiva === 'cielo' &&
-              'Relatório Vendas Cielo Histórico Detalhe (.xlsx) — formato padrão Cielo'}
+            {fonteAtiva === 'pix_rede' &&
+              'Extrato para Simples Conferência Rede — aba vendas (.xlsx)'}
+            {fonteAtiva === 'pix_cielo' && 'Relatório de Transações PIX Cielo (.csv ou .xlsx)'}
+            {fonteAtiva === 'cielo' && 'Relatório Vendas Cielo Histórico Detalhe (.xlsx)'}
             {fonteAtiva === 'alelo' &&
               'Relatório Vendas Parceiros Histórico Detalhe (.xlsx) — extrato Alelo'}
             {fonteAtiva === 'ifood' && 'Relatório de Pedidos do Portal do Parceiro iFood (.xlsx)'}
@@ -330,7 +388,7 @@ export const ModalImportarConciliacao: React.FC<ModalImportarConciliacaoProps> =
 
           <input
             type="file"
-            accept=".xlsx,.xls"
+            accept=".xlsx,.xls,.csv"
             disabled={lendoArquivo || gravandoLote}
             onChange={handleUploadArquivo}
             className="mt-3 text-xs block mx-auto text-slate-600 file:mr-2 file:py-1 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-amber-100 file:text-amber-800 hover:file:bg-amber-200 cursor-pointer"

@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest'
 import * as XLSX from 'xlsx'
 import {
   parseCieloWorkbook,
+  parsePixCielo,
+  parseRedeWorkbook,
   parseAleloWorkbook,
   parseIfoodConciliacaoWorkbook,
   parseNumeroSeguro,
@@ -829,5 +831,179 @@ describe('conciliacaoOperadorasParser - Parser iFood (Pedidos)', () => {
     expect(dia.taxas.taxasPorBandeira?.Visa).toBe(53.53) // 52.88 + 0.65
     expect(dia.taxas.taxasPorBandeira?.Elo).toBe(23.67)
     expect(res.totais.taxasPorBandeira?.Visa).toBe(53.53)
+  })
+
+  // ==========================================================================
+  // TESTES: Parser REDE ("EXTRATO PARA SIMPLES CONFERÊNCIA", aba vendas)
+  // Tarefa (1): PIX REDE → coluna PIX POS da CONCILIAÇÃO
+  // Metadados no topo ignorados, apenas linhas "pago", taxas MDR alimentam cabeçalho.
+  // ==========================================================================
+  describe('parseRedeWorkbook', () => {
+    it('ignora metadados do topo, filtra linhas "pago", grava na coluna pixPos e calcula taxas', () => {
+      const rows = [
+        ['EXTRATO PARA SIMPLES CONFERÊNCIA', '', '', '', '', '', '', '', '', ''],
+        ['PERÍODO: 01/10/2026 A 05/10/2026', '', '', '', '', '', '', '', '', ''],
+        ['DATA DE EMISSÃO: 06/10/2026 14:30:00', '', '', '', '', '', '', '', '', ''],
+        [
+          'Observação: Relatório gerado para conferência de vendas com cartões e pix',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+        ],
+        ['', '', '', '', '', '', '', '', '', ''],
+        // Cabeçalho real da aba Vendas da Rede
+        [
+          'Data da Venda',
+          'Hora',
+          'Status da Venda',
+          'Modalidade',
+          'Bandeira',
+          'Valor da Venda Atualizado',
+          'Taxa MDR',
+          'Valor MDR',
+          'Valor Líquido',
+          'NSU/CV',
+          'ID Transação',
+        ],
+        // Transação 1: 01/10/2026 - PAGO (Pix)
+        [
+          '01/10/2026',
+          '10:15:00',
+          'Pago',
+          'PIX',
+          'Pix Rede',
+          '150,00',
+          '0,00',
+          '0,00',
+          '150,00',
+          '123456',
+          'TX1001',
+        ],
+        // Transação 2: 01/10/2026 - PAGO (Pix)
+        [
+          '01/10/2026',
+          '11:20:00',
+          'pago',
+          'PIX',
+          'Pix Rede',
+          '85,50',
+          '0,00',
+          '0,00',
+          '85,50',
+          '123457',
+          'TX1002',
+        ],
+        // Transação 3: 01/10/2026 - CANCELADO (deve ser descartada)
+        [
+          '01/10/2026',
+          '12:00:00',
+          'Cancelado',
+          'PIX',
+          'Pix Rede',
+          '200,00',
+          '0,00',
+          '0,00',
+          '200,00',
+          '123458',
+          'TX1003',
+        ],
+        // Transação 4: 02/10/2026 - PAGO com pequena taxa MDR (se aplicável)
+        [
+          '02/10/2026',
+          '15:30:00',
+          'Pago',
+          'PIX',
+          'Pix Rede',
+          '320,00',
+          '0,50%',
+          '1,60',
+          '318,40',
+          '123459',
+          'TX1004',
+        ],
+        // Rodapé / totalizador
+        ['Total Geral', '', '', '', '', '755,50', '', '1,60', '753,90', '', ''],
+      ]
+
+      const wb = XLSX.utils.book_new()
+      const ws = XLSX.utils.aoa_to_sheet(rows)
+      XLSX.utils.book_append_sheet(wb, ws, 'Vendas')
+      const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+
+      const res = parseRedeWorkbook(buffer)
+
+      expect(res.fonte).toBe('pix_rede')
+      expect(res.dias.length).toBe(2)
+
+      // Dia 01/10/2026: 150.00 + 85.50 = 235.50 (cancelado de 200 ignorado)
+      const dia1 = res.dias.find((d) => d.dataIso === '2026-10-01')
+      expect(dia1).toBeDefined()
+      expect(dia1?.valores.pixPos).toBe(235.5)
+      expect(dia1?.totalBrutoDia).toBe(235.5)
+      expect(dia1?.quantidadeTransacoes).toBe(2)
+
+      // Dia 02/10/2026: 320.00 bruto, 1.60 de taxas
+      const dia2 = res.dias.find((d) => d.dataIso === '2026-10-02')
+      expect(dia2).toBeDefined()
+      expect(dia2?.valores.pixPos).toBe(320.0)
+      expect(dia2?.taxas.totalTaxas).toBe(1.6)
+      expect(dia2?.taxas.taxasPorBandeira?.['Pix Rede']).toBe(1.6)
+
+      // Totais gerais
+      expect(res.totais.totalBruto).toBe(555.5) // 235.50 + 320.00
+      expect(res.totais.totalTaxas).toBe(1.6)
+      expect(res.totais.totalLiquido).toBe(553.9)
+      expect(res.totais.totalTransacoes).toBe(3)
+    })
+  })
+
+  // ==========================================================================
+  // TESTES: Parser PIX CIELO (CSV / XLSX)
+  // Tarefa (2): PIX CIELO → coluna PIX TEF da CONCILIAÇÃO
+  // Ignora metadados do topo, filtra canceladas, soma por dia, taxas no cabeçalho.
+  // ==========================================================================
+  describe('parsePixCielo', () => {
+    it('lê CSV do PIX Cielo ignorando metadados, grava na coluna pixTef e totaliza por dia', () => {
+      const csvContent = [
+        'Relatório de Transações Pix Cielo',
+        'Filtros: Período 01/10/2026 a 02/10/2026',
+        '',
+        'Data da venda;ID Pix;TxID;Status da venda;Valor bruto;Taxa/tarifa;Valor liquido;Modalidade',
+        '01/10/2026 09:30:00;PIX001;TXID01;Aprovada;90,00;0,00;90,00;Pix',
+        '01/10/2026 14:15:22;PIX002;TXID02;Aprovada;110,50;0,00;110,50;Pix',
+        '01/10/2026 16:00:00;PIX003;TXID03;Cancelada;50,00;0,00;50,00;Pix',
+        '02/10/2026 10:00:00;PIX004;TXID04;Aprovada;300,00;1,50;298,50;Pix',
+        '',
+      ].join('\n')
+
+      const res = parsePixCielo(csvContent)
+
+      expect(res.fonte).toBe('pix_cielo')
+      expect(res.dias.length).toBe(2)
+
+      // Dia 01/10/2026: 90.00 + 110.50 = 200.50 (cancelado 50 ignorado)
+      const dia1 = res.dias.find((d) => d.dataIso === '2026-10-01')
+      expect(dia1).toBeDefined()
+      expect(dia1?.valores.pixTef).toBe(200.5)
+      expect(dia1?.totalBrutoDia).toBe(200.5)
+      expect(dia1?.quantidadeTransacoes).toBe(2)
+
+      // Dia 02/10/2026: 300.00 com taxa de 1.50
+      const dia2 = res.dias.find((d) => d.dataIso === '2026-10-02')
+      expect(dia2).toBeDefined()
+      expect(dia2?.valores.pixTef).toBe(300.0)
+      expect(dia2?.taxas.totalTaxas).toBe(1.5)
+
+      // Totais gerais
+      expect(res.totais.totalBruto).toBe(500.5)
+      expect(res.totais.totalTaxas).toBe(1.5)
+      expect(res.totais.totalLiquido).toBe(499.0)
+    })
   })
 })

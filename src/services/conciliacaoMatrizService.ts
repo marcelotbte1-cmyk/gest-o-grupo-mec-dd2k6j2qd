@@ -61,6 +61,18 @@ export interface TaxasOperadorasRegistro {
     taxasPorBandeira?: Record<string, number>
     atualizadoEm?: string
   }
+  pix_cielo?: {
+    totalTaxas: number
+    taxasPorColuna?: Record<string, number>
+    taxasPorBandeira?: Record<string, number>
+    atualizadoEm?: string
+  }
+  pix_rede?: {
+    totalTaxas: number
+    taxasPorColuna?: Record<string, number>
+    taxasPorBandeira?: Record<string, number>
+    atualizadoEm?: string
+  }
   alelo?: {
     totalTaxas: number
     taxasPorColuna?: Record<string, number>

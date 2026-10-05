@@ -28,8 +28,10 @@ export interface EstatisticasLinhasParse {
   motivosDescarte: Record<string, number>
 }
 
+export type FonteConciliacaoOperadora = 'cielo' | 'pix_cielo' | 'pix_rede' | 'alelo' | 'ifood'
+
 export interface ResultadoParseConciliacaoOperadora {
-  fonte: 'cielo' | 'alelo' | 'ifood'
+  fonte: FonteConciliacaoOperadora
   lojaIdentificada?: {
     cnpj?: string
     estabelecimento?: string
@@ -461,6 +463,7 @@ export function parseCieloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
     let colKey: ColunaMatrizKey = 'cartaoCred1x'
 
     if (normForma.includes('pix') || normBandeira.includes('pix')) {
+      // PIX Cielo mapeado para PIX TEF (conforme decisão do usuário)
       colKey = isPos ? 'pixPos' : 'pixTef'
     } else if (
       normForma.includes('voucher') ||
@@ -472,6 +475,7 @@ export function parseCieloWorkbook(fileBuffer: ArrayBuffer): ResultadoParseConci
     ) {
       colKey = 'alimentacaoTef'
     } else if (normForma.includes('debito') || normForma.includes('deb')) {
+      // Regra do usuário: CARTAO CIELO grava em CARTÕES TEF (Débito TEF)
       colKey = isPos ? 'posDeb' : 'cartaoDebTef'
     } else if (normForma.includes('credito') || normForma.includes('cred')) {
       // Regra explícita do usuário:
@@ -1035,6 +1039,572 @@ export function parseIfoodConciliacaoWorkbook(
 }
 
 // ============================================================================
+// 4. PARSER REDE ("EXTRATO PARA SIMPLES CONFERÊNCIA", aba vendas)
+// Conforme Tarefa (1):
+// Arquivo transacional linha a linha, com metadados no topo (período, data de emissão,
+// observações) antes do cabeçalho real — ignorar os metadados e localizar o cabeçalho verdadeiro.
+// Colunas observadas: data da venda, hora, status da venda (considerar apenas linhas "pago"),
+// valor da venda atualizado, modalidade/tipo (pix), taxa MDR, valor MDR, valor líquido, NSU/CV, ID Transação.
+// Somar por dia da loja o valor e gravar na coluna PIX POS da CONCILIAÇÃO;
+// taxas MDR por bandeira/tipo alimentam o cabeçalho de taxas por bandeira (no Pix é 0).
+// ============================================================================
+
+export function parseRedeWorkbook(
+  fileBuffer: ArrayBuffer | string,
+): ResultadoParseConciliacaoOperadora {
+  let wb: XLSX.WorkBook
+  if (typeof fileBuffer === 'string') {
+    wb = XLSX.read(fileBuffer, { type: 'string' })
+  } else {
+    wb = XLSX.read(fileBuffer, { type: 'array' })
+  }
+
+  // Tenta localizar a aba "vendas" (case insensitive) ou usa a primeira aba
+  let sheetName = wb.SheetNames[0]
+  const abaVendas = wb.SheetNames.find((s) => s.toLowerCase().includes('venda'))
+  if (abaVendas) {
+    sheetName = abaVendas
+  }
+  const sheet = wb.Sheets[sheetName]
+  const rows: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' })
+
+  if (rows.length === 0) {
+    throw new Error('Arquivo Rede está vazio.')
+  }
+
+  // Localizar o cabeçalho real ignorando metadados no topo
+  // ("EXTRATO PARA SIMPLES CONFERÊNCIA", "PERÍODO:", "DATA DE EMISSÃO:", "Observação:...")
+  let idxHeader = -1
+  const limiteBusca = Math.min(rows.length, 50)
+  for (let r = 0; r < limiteBusca; r++) {
+    const rowStr = rows[r]
+      .map((c) =>
+        String(c || '')
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, ''),
+      )
+      .join(' ')
+
+    // Ignora linhas de metadados
+    if (
+      rowStr.includes('extrato para simples') ||
+      rowStr.includes('periodo:') ||
+      rowStr.includes('data de emissao:') ||
+      rowStr.includes('observacao:')
+    ) {
+      continue
+    }
+
+    const temDataVenda =
+      rowStr.includes('data da venda') ||
+      rowStr.includes('data de venda') ||
+      rowStr.includes('data venda')
+    const temStatusOuValor =
+      rowStr.includes('status') ||
+      rowStr.includes('valor da venda') ||
+      rowStr.includes('modalidade') ||
+      rowStr.includes('valor mdr') ||
+      rowStr.includes('taxa mdr')
+
+    if (temDataVenda && temStatusOuValor) {
+      idxHeader = r
+      break
+    }
+  }
+
+  if (idxHeader === -1) {
+    throw new Error(
+      'Cabeçalho do relatório Rede não identificado. Esperado: "Data da venda", "Status da venda", "Valor da venda atualizado" ou "Modalidade".',
+    )
+  }
+
+  const header = rows[idxHeader].map((c) => String(c).trim())
+  const idxData = encontrarIndiceCabecalho(
+    header,
+    'data da venda',
+    'data de venda',
+    'data venda',
+    'data',
+  )
+  const idxStatus = encontrarIndiceCabecalho(header, 'status da venda', 'status venda', 'status')
+  const idxValorAtualizado = encontrarIndiceCabecalho(
+    header,
+    'valor da venda atualizado',
+    'valor atualizado',
+    'valor da venda original',
+    'valor da venda',
+    'valor bruto',
+    'valor',
+  )
+  const idxModalidade = encontrarIndiceCabecalho(header, 'modalidade', 'tipo', 'forma de pagamento')
+  const idxTaxaMdr = encontrarIndiceCabecalho(header, 'taxa mdr', 'taxa', 'taxa/tarifa')
+  const idxValorMdr = encontrarIndiceCabecalho(
+    header,
+    'valor total das taxas descontadas',
+    'valor mdr',
+    'mdr',
+    'total de taxas',
+    'taxa mdr valor',
+  )
+  const idxValorLiquido = encontrarIndiceCabecalho(
+    header,
+    'valor liquido',
+    'vr liquido',
+    'vlr liquido',
+  )
+  const idxBandeira = encontrarIndiceCabecalho(header, 'bandeira')
+  const idxEstab = encontrarIndiceCabecalho(
+    header,
+    'numero do estabelecimento',
+    'estabelecimento',
+    'pv',
+  )
+  const idxIdTransacao = encontrarIndiceCabecalho(
+    header,
+    'id transacao',
+    'id da transacao',
+    'tid',
+    'nsu/cv',
+  )
+
+  let estabDetectado = ''
+
+  const diasMap = new Map<
+    string,
+    {
+      bruto: number
+      taxas: number
+      taxasPorBandeira: Record<string, number>
+      liquido: number
+      transacoes: number
+    }
+  >()
+
+  let totalBrutoGeral = 0
+  let totalTaxasGeral = 0
+  let totalLiquidoGeral = 0
+  let totalTransacoesGeral = 0
+  const taxasPorBandeiraGeral: Record<string, number> = {}
+
+  let linhasLidas = 0
+  let linhasValidas = 0
+  let linhasDescartadas = 0
+  const motivosDescarte: Record<string, number> = {}
+
+  const registrarDescarte = (motivo: string) => {
+    linhasDescartadas++
+    motivosDescarte[motivo] = (motivosDescarte[motivo] || 0) + 1
+  }
+
+  for (let r = idxHeader + 1; r < rows.length; r++) {
+    linhasLidas++
+    const row = rows[r]
+    if (!row || row.length === 0 || row.every((c) => String(c || '').trim() === '')) {
+      registrarDescarte('Linha vazia')
+      continue
+    }
+
+    const dataRaw = idxData >= 0 ? row[idxData] : ''
+    const dataIso = normalizarDataConciliacao(dataRaw)
+    if (!dataIso) {
+      registrarDescarte('Data inválida ou ausente (rodapé/totalizador)')
+      continue
+    }
+
+    if (!estabDetectado && idxEstab >= 0 && row[idxEstab]) {
+      estabDetectado = String(row[idxEstab]).trim()
+    }
+
+    // Regra da Tarefa (1): "considerar apenas linhas 'pago'" (ou 'aprovada'/'liquidada')
+    if (idxStatus >= 0) {
+      const statusVenda = String(row[idxStatus] || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+
+      const isValido =
+        statusVenda.includes('pago') ||
+        statusVenda.includes('paga') ||
+        statusVenda.includes('aprovad') ||
+        statusVenda.includes('liquid') ||
+        statusVenda.includes('concl')
+
+      if (!isValido) {
+        registrarDescarte(`Status não aprovado/não pago (${row[idxStatus]})`)
+        continue
+      }
+    }
+
+    const bruto = idxValorAtualizado >= 0 ? parseNumeroSeguro(row[idxValorAtualizado]) : 0
+    const taxa = idxValorMdr >= 0 ? Math.abs(parseNumeroSeguro(row[idxValorMdr])) : 0
+    const liquido = idxValorLiquido >= 0 ? parseNumeroSeguro(row[idxValorLiquido]) : bruto - taxa
+
+    if (bruto === 0 && taxa === 0) {
+      registrarDescarte('Valor da venda zerado')
+      continue
+    }
+
+    // Bandeira / modalidade para composição do cabeçalho de taxas
+    let nomeBandeira = idxBandeira >= 0 && row[idxBandeira] ? String(row[idxBandeira]).trim() : ''
+    if (!nomeBandeira && idxModalidade >= 0 && row[idxModalidade]) {
+      nomeBandeira = String(row[idxModalidade]).trim()
+    }
+    if (!nomeBandeira) nomeBandeira = 'PIX Rede'
+
+    if (!diasMap.has(dataIso)) {
+      diasMap.set(dataIso, { bruto: 0, taxas: 0, taxasPorBandeira: {}, liquido: 0, transacoes: 0 })
+    }
+
+    const diaRec = diasMap.get(dataIso)!
+    diaRec.bruto = Math.round((diaRec.bruto + bruto) * 100) / 100
+    diaRec.taxas = Math.round((diaRec.taxas + taxa) * 100) / 100
+    if (taxa > 0) {
+      diaRec.taxasPorBandeira[nomeBandeira] =
+        Math.round(((diaRec.taxasPorBandeira[nomeBandeira] || 0) + taxa) * 100) / 100
+      taxasPorBandeiraGeral[nomeBandeira] =
+        Math.round(((taxasPorBandeiraGeral[nomeBandeira] || 0) + taxa) * 100) / 100
+    }
+    diaRec.liquido = Math.round((diaRec.liquido + liquido) * 100) / 100
+    diaRec.transacoes++
+
+    totalBrutoGeral += bruto
+    totalTaxasGeral += taxa
+    totalLiquidoGeral += liquido
+    totalTransacoesGeral++
+    linhasValidas++
+  }
+
+  // Regra da Tarefa (1): "Somar por dia da loja o valor e gravar na coluna PIX POS da CONCILIAÇÃO"
+  const diasOrdenados: ResumoConciliacaoDia[] = Array.from(diasMap.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([dataIso, info]) => ({
+      dataIso,
+      valores: {
+        pixPos: info.bruto,
+      },
+      taxas: {
+        totalTaxas: info.taxas,
+        taxasPorColuna: {
+          pixPos: info.taxas,
+        },
+        taxasPorBandeira: info.taxasPorBandeira,
+      },
+      totalBrutoDia: info.bruto,
+      totalLiquidoDia: info.liquido,
+      quantidadeTransacoes: info.transacoes,
+    }))
+
+  const datas = diasOrdenados.map((d) => d.dataIso)
+
+  return {
+    fonte: 'pix_rede',
+    lojaIdentificada: {
+      estabelecimento: estabDetectado,
+      nome: 'Rede',
+    },
+    periodo: {
+      dataInicio: datas[0] || '',
+      dataFim: datas[datas.length - 1] || '',
+      diasTotal: diasOrdenados.length,
+    },
+    dias: diasOrdenados,
+    totais: {
+      totalBruto: Math.round(totalBrutoGeral * 100) / 100,
+      totalTaxas: Math.round(totalTaxasGeral * 100) / 100,
+      totalLiquido: Math.round(totalLiquidoGeral * 100) / 100,
+      totalTransacoes: totalTransacoesGeral,
+      taxasPorBandeira: taxasPorBandeiraGeral,
+    },
+    estatisticas: {
+      totalLinhasArquivo: rows.length,
+      linhaCabecalhoIndex: idxHeader,
+      linhasLidas,
+      linhasValidas,
+      linhasDescartadas,
+      motivosDescarte,
+    },
+  }
+}
+
+// ============================================================================
+// 5. PARSER PIX CIELO (CSV / XLSX)
+// Conforme Tarefa (2):
+// Novo parser do relatório PIX CIELO para a coluna PIX TEF, mesmo padrão:
+// ignorar metadados do topo, somar por dia, taxas por bandeira no cabeçalho.
+// Suporta arquivos CSV e XLSX transparentemente.
+// ============================================================================
+
+export function parsePixCielo(
+  fileBuffer: ArrayBuffer | string,
+): ResultadoParseConciliacaoOperadora {
+  let wb: XLSX.WorkBook
+  if (typeof fileBuffer === 'string') {
+    wb = XLSX.read(fileBuffer, { type: 'string' })
+  } else {
+    wb = XLSX.read(fileBuffer, { type: 'array' })
+  }
+
+  const sheetName = wb.SheetNames[0]
+  const sheet = wb.Sheets[sheetName]
+  const rows: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' })
+
+  if (rows.length === 0) {
+    throw new Error('Arquivo PIX Cielo está vazio.')
+  }
+
+  // Localiza a linha do cabeçalho procurando "Data da venda", "ID Pix", "TxID", etc.
+  // Varre até 50 linhas para acomodar blocos de cabeçalho, ouvidoria, filtros e totalizadores no topo.
+  let idxHeader = -1
+  const limiteBusca = Math.min(rows.length, 50)
+  for (let r = 0; r < limiteBusca; r++) {
+    const rowStr = rows[r]
+      .map((c) =>
+        String(c || '')
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, ''),
+      )
+      .join(' ')
+
+    if (rowStr.includes('filtros:') || rowStr.includes('totalizador')) {
+      continue
+    }
+
+    const temData =
+      rowStr.includes('data da venda') ||
+      rowStr.includes('data de venda') ||
+      rowStr.includes('data venda') ||
+      rowStr.includes('data do lancamento') ||
+      rowStr.includes('data')
+    const temPixOuValor =
+      rowStr.includes('id pix') ||
+      rowStr.includes('txid') ||
+      rowStr.includes('valor bruto') ||
+      rowStr.includes('forma de pagamento') ||
+      rowStr.includes('valor') ||
+      rowStr.includes('pix')
+
+    if (temData && temPixOuValor) {
+      idxHeader = r
+      break
+    }
+  }
+
+  if (idxHeader === -1) {
+    throw new Error(
+      'Cabeçalho do relatório PIX Cielo não identificado. Esperado colunas como: "Data da venda", "Valor bruto", "ID Pix" ou "TxID".',
+    )
+  }
+
+  const header = rows[idxHeader].map((c) => String(c).trim())
+  const idxData = encontrarIndiceCabecalho(
+    header,
+    'data da venda',
+    'data de venda',
+    'data venda',
+    'data do lancamento',
+    'data lancamento',
+    'data',
+  )
+  const idxStatus = encontrarIndiceCabecalho(header, 'status da venda', 'status venda', 'status')
+  const idxValorBruto = encontrarIndiceCabecalho(
+    header,
+    'valor bruto',
+    'valor da venda',
+    'vr bruto',
+    'vlr bruto',
+    'valor',
+  )
+  const idxTaxa = encontrarIndiceCabecalho(
+    header,
+    'taxa/tarifa',
+    'total de taxas',
+    'valor da taxa administrativa (mdr)',
+    'taxa de administracao',
+    'tarifa',
+    'taxa',
+  )
+  const idxValorLiquido = encontrarIndiceCabecalho(
+    header,
+    'valor liquido',
+    'vr liquido',
+    'vlr liquido',
+  )
+  const idxEstab = encontrarIndiceCabecalho(header, 'estabelecimento', 'codigo do estabelecimento')
+  const idxCnpj = encontrarIndiceCabecalho(
+    header,
+    'cpf/cnpj do estabelecimento',
+    'cpf/cnpj',
+    'cnpj',
+  )
+  const idxBandeira = encontrarIndiceCabecalho(
+    header,
+    'bandeira',
+    'forma de pagamento',
+    'modalidade',
+  )
+
+  let cnpjDetectado = ''
+  let estabDetectado = ''
+
+  const diasMap = new Map<
+    string,
+    {
+      bruto: number
+      taxas: number
+      taxasPorBandeira: Record<string, number>
+      liquido: number
+      transacoes: number
+    }
+  >()
+
+  let totalBrutoGeral = 0
+  let totalTaxasGeral = 0
+  let totalLiquidoGeral = 0
+  let totalTransacoesGeral = 0
+  const taxasPorBandeiraGeral: Record<string, number> = {}
+
+  let linhasLidas = 0
+  let linhasValidas = 0
+  let linhasDescartadas = 0
+  const motivosDescarte: Record<string, number> = {}
+
+  const registrarDescarte = (motivo: string) => {
+    linhasDescartadas++
+    motivosDescarte[motivo] = (motivosDescarte[motivo] || 0) + 1
+  }
+
+  for (let r = idxHeader + 1; r < rows.length; r++) {
+    linhasLidas++
+    const row = rows[r]
+    if (!row || row.length === 0 || row.every((c) => String(c || '').trim() === '')) {
+      registrarDescarte('Linha vazia')
+      continue
+    }
+
+    const dataRaw = idxData >= 0 ? row[idxData] : ''
+    const dataIso = normalizarDataConciliacao(dataRaw)
+    if (!dataIso) {
+      registrarDescarte('Data inválida ou ausente (rodapé/totalizador)')
+      continue
+    }
+
+    if (!cnpjDetectado && idxCnpj >= 0 && row[idxCnpj]) cnpjDetectado = String(row[idxCnpj]).trim()
+    if (!estabDetectado && idxEstab >= 0 && row[idxEstab])
+      estabDetectado = String(row[idxEstab]).trim()
+
+    // Status da venda no PIX Cielo: descartar se cancelado/reprovado/não aprovado/expirado
+    if (idxStatus >= 0) {
+      const statusVenda = String(row[idxStatus] || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+
+      if (
+        statusVenda.includes('nao aprovad') ||
+        statusVenda.includes('cancelad') ||
+        statusVenda.includes('rejeitad') ||
+        statusVenda.includes('negad') ||
+        statusVenda.includes('desfeit') ||
+        statusVenda.includes('expirad')
+      ) {
+        registrarDescarte(`Venda não aprovada/cancelada/expirada (${row[idxStatus]})`)
+        continue
+      }
+    }
+
+    const bruto = idxValorBruto >= 0 ? parseNumeroSeguro(row[idxValorBruto]) : 0
+    const taxa = idxTaxa >= 0 ? Math.abs(parseNumeroSeguro(row[idxTaxa])) : 0
+    const liquido = idxValorLiquido >= 0 ? parseNumeroSeguro(row[idxValorLiquido]) : bruto - taxa
+
+    if (bruto === 0 && taxa === 0) {
+      registrarDescarte('Valor bruto zerado sem taxa')
+      continue
+    }
+
+    const nomeBandeira =
+      (idxBandeira >= 0 && row[idxBandeira] ? String(row[idxBandeira]).trim() : '') || 'PIX Cielo'
+
+    if (!diasMap.has(dataIso)) {
+      diasMap.set(dataIso, { bruto: 0, taxas: 0, taxasPorBandeira: {}, liquido: 0, transacoes: 0 })
+    }
+
+    const diaRec = diasMap.get(dataIso)!
+    diaRec.bruto = Math.round((diaRec.bruto + bruto) * 100) / 100
+    diaRec.taxas = Math.round((diaRec.taxas + taxa) * 100) / 100
+    if (taxa > 0) {
+      diaRec.taxasPorBandeira[nomeBandeira] =
+        Math.round(((diaRec.taxasPorBandeira[nomeBandeira] || 0) + taxa) * 100) / 100
+      taxasPorBandeiraGeral[nomeBandeira] =
+        Math.round(((taxasPorBandeiraGeral[nomeBandeira] || 0) + taxa) * 100) / 100
+    }
+    diaRec.liquido = Math.round((diaRec.liquido + liquido) * 100) / 100
+    diaRec.transacoes++
+
+    totalBrutoGeral += bruto
+    totalTaxasGeral += taxa
+    totalLiquidoGeral += liquido
+    totalTransacoesGeral++
+    linhasValidas++
+  }
+
+  // Regra da Tarefa (2): PIX CIELO grava na coluna PIX TEF da CONCILIAÇÃO
+  const diasOrdenados: ResumoConciliacaoDia[] = Array.from(diasMap.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([dataIso, info]) => ({
+      dataIso,
+      valores: {
+        pixTef: info.bruto,
+      },
+      taxas: {
+        totalTaxas: info.taxas,
+        taxasPorColuna: {
+          pixTef: info.taxas,
+        },
+        taxasPorBandeira: info.taxasPorBandeira,
+      },
+      totalBrutoDia: info.bruto,
+      totalLiquidoDia: info.liquido,
+      quantidadeTransacoes: info.transacoes,
+    }))
+
+  const datas = diasOrdenados.map((d) => d.dataIso)
+
+  return {
+    fonte: 'pix_cielo',
+    lojaIdentificada: {
+      cnpj: cnpjDetectado,
+      estabelecimento: estabDetectado,
+      nome: 'Cielo PIX',
+    },
+    periodo: {
+      dataInicio: datas[0] || '',
+      dataFim: datas[datas.length - 1] || '',
+      diasTotal: diasOrdenados.length,
+    },
+    dias: diasOrdenados,
+    totais: {
+      totalBruto: Math.round(totalBrutoGeral * 100) / 100,
+      totalTaxas: Math.round(totalTaxasGeral * 100) / 100,
+      totalLiquido: Math.round(totalLiquidoGeral * 100) / 100,
+      totalTransacoes: totalTransacoesGeral,
+      taxasPorBandeira: taxasPorBandeiraGeral,
+    },
+    estatisticas: {
+      totalLinhasArquivo: rows.length,
+      linhaCabecalhoIndex: idxHeader,
+      linhasLidas,
+      linhasValidas,
+      linhasDescartadas,
+      motivosDescarte,
+    },
+  }
+}
+
+// ============================================================================
 // PERSISTÊNCIA DEDUP: Gravação na linha CONCILIAÇÃO com deduplicação por fonte
 // ============================================================================
 
@@ -1042,17 +1612,10 @@ export function parseIfoodConciliacaoWorkbook(
  * Mapeamento das colunas pertencentes a cada fonte para permitir
  * substituição/deduplicação determinística da mesma fonte no mesmo período
  */
-export const COLUNAS_POR_FONTE: Record<'cielo' | 'alelo' | 'ifood', ColunaMatrizKey[]> = {
-  cielo: [
-    'cartaoCred1x',
-    'cartaoCredParc',
-    'cartaoDebTef',
-    'pixTef',
-    'pixPos',
-    'posDeb',
-    'posCred',
-    'posCredParc',
-  ],
+export const COLUNAS_POR_FONTE: Record<FonteConciliacaoOperadora, ColunaMatrizKey[]> = {
+  cielo: ['cartaoCred1x', 'cartaoCredParc', 'cartaoDebTef', 'posDeb', 'posCred', 'posCredParc'],
+  pix_cielo: ['pixTef'],
+  pix_rede: ['pixPos'],
   alelo: ['alimentacaoTef'],
   ifood: ['ifood'],
 }

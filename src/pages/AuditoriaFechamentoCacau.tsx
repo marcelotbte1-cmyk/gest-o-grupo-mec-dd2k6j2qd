@@ -633,9 +633,13 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
     let totConciliacao = 0
     let totResultado = 0
     let totTaxasCielo = 0
+    let totTaxasPixCielo = 0
+    let totTaxasPixRede = 0
     let totTaxasAlelo = 0
     let totTaxasIfood = 0
     const bandeirasCieloMap: Record<string, number> = {}
+    const bandeirasPixCieloMap: Record<string, number> = {}
+    const bandeirasPixRedeMap: Record<string, number> = {}
     const bandeirasAleloMap: Record<string, number> = {}
     const bandeirasIfoodMap: Record<string, number> = {}
 
@@ -650,6 +654,22 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
           if (d.taxasOperadoras.cielo.taxasPorBandeira) {
             Object.entries(d.taxasOperadoras.cielo.taxasPorBandeira).forEach(([band, val]) => {
               bandeirasCieloMap[band] = (bandeirasCieloMap[band] || 0) + (val || 0)
+            })
+          }
+        }
+        if (d.taxasOperadoras.pix_cielo) {
+          totTaxasPixCielo += d.taxasOperadoras.pix_cielo.totalTaxas || 0
+          if (d.taxasOperadoras.pix_cielo.taxasPorBandeira) {
+            Object.entries(d.taxasOperadoras.pix_cielo.taxasPorBandeira).forEach(([band, val]) => {
+              bandeirasPixCieloMap[band] = (bandeirasPixCieloMap[band] || 0) + (val || 0)
+            })
+          }
+        }
+        if (d.taxasOperadoras.pix_rede) {
+          totTaxasPixRede += d.taxasOperadoras.pix_rede.totalTaxas || 0
+          if (d.taxasOperadoras.pix_rede.taxasPorBandeira) {
+            Object.entries(d.taxasOperadoras.pix_rede.taxasPorBandeira).forEach(([band, val]) => {
+              bandeirasPixRedeMap[band] = (bandeirasPixRedeMap[band] || 0) + (val || 0)
             })
           }
         }
@@ -672,7 +692,8 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
       }
     })
 
-    const totalTaxasGeral = totTaxasCielo + totTaxasAlelo + totTaxasIfood
+    const totalTaxasGeral =
+      totTaxasCielo + totTaxasPixCielo + totTaxasPixRede + totTaxasAlelo + totTaxasIfood
 
     return {
       fechamento: Math.round(totFechamento * 100) / 100,
@@ -682,9 +703,13 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
       taxas: {
         totalGeral: Math.round(totalTaxasGeral * 100) / 100,
         cielo: Math.round(totTaxasCielo * 100) / 100,
+        pixCielo: Math.round(totTaxasPixCielo * 100) / 100,
+        pixRede: Math.round(totTaxasPixRede * 100) / 100,
         alelo: Math.round(totTaxasAlelo * 100) / 100,
         ifood: Math.round(totTaxasIfood * 100) / 100,
         cieloBandeiras: bandeirasCieloMap,
+        pixCieloBandeiras: bandeirasPixCieloMap,
+        pixRedeBandeiras: bandeirasPixRedeMap,
         aleloBandeiras: bandeirasAleloMap,
         ifoodBandeiras: bandeirasIfoodMap,
       },
@@ -896,9 +921,39 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
         </div>
 
         <div className="space-y-1 text-[11px] text-slate-600 font-sans">
-          {/* Cielo */}
+          {/* PIX Rede */}
           <div>
-            <strong className="text-slate-700">Cielo:</strong>{' '}
+            <strong className="text-slate-700">PIX Rede:</strong>{' '}
+            {formatBRL(resumoPeriodo.taxas.pixRede)}
+            {Object.keys(resumoPeriodo.taxas.pixRedeBandeiras).length > 0 && (
+              <span className="text-slate-500">
+                {' '}
+                — por tipo/modalidade:{' '}
+                {Object.entries(resumoPeriodo.taxas.pixRedeBandeiras)
+                  .map(([band, val]) => `${band}: ${formatBRL(val)}`)
+                  .join(' • ')}
+              </span>
+            )}
+          </div>
+
+          {/* PIX Cielo */}
+          <div>
+            <strong className="text-slate-700">PIX Cielo:</strong>{' '}
+            {formatBRL(resumoPeriodo.taxas.pixCielo)}
+            {Object.keys(resumoPeriodo.taxas.pixCieloBandeiras).length > 0 && (
+              <span className="text-slate-500">
+                {' '}
+                — por tipo/modalidade:{' '}
+                {Object.entries(resumoPeriodo.taxas.pixCieloBandeiras)
+                  .map(([band, val]) => `${band}: ${formatBRL(val)}`)
+                  .join(' • ')}
+              </span>
+            )}
+          </div>
+
+          {/* Cartão Cielo */}
+          <div>
+            <strong className="text-slate-700">Cartão Cielo:</strong>{' '}
             {formatBRL(resumoPeriodo.taxas.cielo)}
             {Object.keys(resumoPeriodo.taxas.cieloBandeiras).length > 0 && (
               <span className="text-slate-500">
