@@ -151,7 +151,7 @@ export function extrairFechamentoValores(fech: any): FechamentoValoresMatriz {
       posDeb: 0,
       posCred: 0,
       posCredParc: 0,
-      ifood: 0,
+      ifood: fech.total_ifood || 0,
       ecommerce: 0,
       mazzaDinheiro: 0,
       boleto: 0,
@@ -160,8 +160,8 @@ export function extrairFechamentoValores(fech: any): FechamentoValoresMatriz {
   }
 
   const recebimentos: any[] = fech.detalhes_conciliacao?.recebimentos || []
-  const mazzaDinheiro = fech.total_mazza_dinheiro || 0
-  const mazzaBoleto = fech.total_mazza_boleto || 0
+  let mazzaDinheiro = fech.total_mazza_dinheiro || 0
+  let boleto = fech.total_mazza_boleto || 0
 
   let dinheiro = 0
   let cartaoCred1x = 0
@@ -174,32 +174,33 @@ export function extrairFechamentoValores(fech: any): FechamentoValoresMatriz {
   let posCred = 0
   let posCredParc = 0
   let ifood = fech.total_ifood || 0
-  let ecommerce = 0
-  let boleto = mazzaBoleto
+  let ecommerce = fech.total_ecommerce || 0
 
   if (recebimentos.length > 0) {
     for (const r of recebimentos) {
-      const nome = String(r.meioNome || '').toLowerCase()
+      const nome = String(r.meioNome || r.tipo || '').toLowerCase()
       const val =
         typeof r.valor === 'number' ? r.valor : typeof r.valorBruto === 'number' ? r.valorBruto : 0
 
       if (nome.includes('reforco') || nome.includes('fundo')) continue
 
-      if (nome.includes('dinheiro')) {
-        dinheiro += val
-      } else if (nome.includes('pix')) {
-        if (nome.includes('pos')) pixPos += val
-        else pixTef += val
-      } else if (nome.includes('ifood')) {
-        ifood = Math.max(ifood, val)
+      if (nome.includes('mazza')) {
+        mazzaDinheiro += val
+      } else if (nome.includes('boleto')) {
+        boleto += val
       } else if (
         nome.includes('ecommerce') ||
         nome.includes('e-commerce') ||
         nome.includes('site')
       ) {
         ecommerce += val
-      } else if (nome.includes('boleto')) {
-        boleto += val
+      } else if (nome.includes('dinheiro')) {
+        dinheiro += val
+      } else if (nome.includes('pix')) {
+        if (nome.includes('pos')) pixPos += val
+        else pixTef += val
+      } else if (nome.includes('ifood')) {
+        ifood = Math.max(ifood, val)
       } else if (
         nome.includes('alimentacao') ||
         nome.includes('refeicao') ||
@@ -210,7 +211,13 @@ export function extrairFechamentoValores(fech: any): FechamentoValoresMatriz {
         alimentacaoTef += val
       } else if (nome.includes('pos')) {
         if (nome.includes('deb')) posDeb += val
-        else if (nome.includes('parc')) posCredParc += val
+        else if (
+          nome.includes('parc') ||
+          nome.includes('2x') ||
+          nome.includes('3x') ||
+          nome.includes('4x')
+        )
+          posCredParc += val
         else posCred += val
       } else if (nome.includes('debito') || nome.includes('deb')) {
         cartaoDebTef += val
@@ -219,14 +226,14 @@ export function extrairFechamentoValores(fech: any): FechamentoValoresMatriz {
           nome.includes('parc') ||
           nome.includes('2x') ||
           nome.includes('3x') ||
+          nome.includes('4x') ||
+          nome.includes('rotativo') ||
           nome.includes('parcelado')
         ) {
           cartaoCredParc += val
         } else {
           cartaoCred1x += val
         }
-      } else if (nome.includes('mazza')) {
-        // Mazza especificado
       } else {
         // Se for outro cartão sem discriminação
         cartaoCred1x += val

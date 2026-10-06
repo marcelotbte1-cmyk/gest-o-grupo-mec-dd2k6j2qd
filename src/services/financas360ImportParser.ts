@@ -18,16 +18,20 @@ export const MAPA_CODIGOS_FRANQUIA_PADRAO: Record<string, string> = {
  * Chaves da matriz de conciliação / fechamento
  */
 export type ModalidadeFinancas360Key =
-  | 'cartaoDebTef'
+  | 'dinheiro'
   | 'cartaoCred1x'
   | 'cartaoCredParc'
-  | 'dinheiro'
+  | 'cartaoDebTef'
   | 'pixTef'
   | 'pixPos'
   | 'alimentacaoTef'
   | 'posDeb'
   | 'posCred'
+  | 'posCredParc'
   | 'ifood'
+  | 'ecommerce'
+  | 'mazzaDinheiro'
+  | 'boleto'
   | 'outros'
 
 export interface TransacaoFinancas360 {
@@ -39,6 +43,8 @@ export interface TransacaoFinancas360 {
   dataIso: string // YYYY-MM-DD
   hora: string // HH:mm:ss
   valorVenda: number
+  taxa?: number
+  bandeira?: string
   tipoRecebimento: string
   subtipoRecebimento: string
   parcelamentoRecebimento: string
@@ -65,6 +71,8 @@ export interface DiaFinancas360Agrupado {
   pdvs: string[]
   modalidades: ModalidadeDiaResumo[]
   valoresPorChave: Record<ModalidadeFinancas360Key, number>
+  taxasPorBandeira: Record<string, number>
+  totalTaxasDia: number
   transacoes: TransacaoFinancas360[]
   modalidadesNaoMapeadas: string[]
 }
@@ -84,6 +92,8 @@ export interface ResultadoParseFinancas360 {
     valorTotal: number
     transacoesQtd: number
   }[]
+  taxasConsolidadasPorBandeira: Record<string, number>
+  totalTaxasConsolidado: number
   modalidadesNaoMapeadasUnicas: string[]
   avisos: string[]
   erros: string[]
@@ -147,97 +157,176 @@ export function parseDataHoraFinancas360(val: any): { dataIso: string; hora: str
 }
 
 /**
- * Mapeia Tipo + Subtipo + Parcelamento para as colunas da matriz de conciliação.
- * Regras conforme especificação do usuário e análise em ANALISE_FINANCAS360.md:
- * - CARTAO DEBITO -> Débito TEF
- * - CARTAO CREDITO À vista -> Créd TEF 1x
- * - CARTAO CREDITO Rotativo / Parcelado -> Créd TEF Parc
- * - Dinheiro -> Dinheiro
- * - PIX -> PIX TEF
- * - PIX POS -> PIX POS
- * - CARTAO ALIMENT -> Alimentação TEF
- * - POS DEBITO -> POS Débito
- * - POS CREDITO -> POS Créd
- * - iFood -> iFood
+ * Mapeamento dos 14 tipos exatos de recebimento do relatório Finanças 360 → colunas do FECHAMENTO
+ * Conforme especificação da tarefa:
+ * - dinheiro = Dinheiro
+ * - cartao cred tef 1x = Créd TEF 1x
+ * - cartão credito parc.2x, parc.3x, parc.4x = Créd TEF Parc
+ * - cartao debito = Débito TEF
+ * - pix = PIX TEF
+ * - pix pos = PIX POS
+ * - cartao alimentação = Alimentação TEF
+ * - pos debito = PÓS Débito
+ * - pos credito = PÓS Crédito
+ * - pos cred parc2x, parc3x, parc4x = PÓS Créd Parc
+ * - ifood = IFOOD
+ * - ecommerce = E-commerce
+ * - mazza = Mazza (revenda — soma no faturamento/meta)
+ * - boleto = Boleto
  */
 export function classificarModalidadeFinancas360(
   tipoRaw: string,
-  subtipoRaw: string,
-  parcRaw: string,
+  subtipoRaw = '',
+  parcRaw = '',
 ): { chave: ModalidadeFinancas360Key; label: string; naoMapeada: boolean } {
   const tipo = normalizarTexto(tipoRaw || '')
   const subtipo = normalizarTexto(subtipoRaw || '')
   const parc = normalizarTexto(parcRaw || '')
 
+  const conjunto = `${tipo} ${subtipo} ${parc}`.trim()
+
   // 1. Dinheiro
-  if (tipo.includes('dinheiro') || subtipo.includes('dinheiro')) {
+  if (tipo.includes('dinheiro') || subtipo.includes('dinheiro') || conjunto.includes('dinheiro')) {
     return { chave: 'dinheiro', label: 'Dinheiro', naoMapeada: false }
   }
 
-  // 2. iFood
-  if (tipo.includes('ifood') || subtipo.includes('ifood')) {
-    return { chave: 'ifood', label: 'iFood', naoMapeada: false }
+  // 2. Mazza (revenda — soma no faturamento/meta)
+  if (tipo.includes('mazza') || subtipo.includes('mazza') || conjunto.includes('mazza')) {
+    return { chave: 'mazzaDinheiro', label: 'Mazza', naoMapeada: false }
   }
 
-  // 3. PIX POS
+  // 3. Boleto
+  if (tipo.includes('boleto') || subtipo.includes('boleto') || conjunto.includes('boleto')) {
+    return { chave: 'boleto', label: 'Boleto', naoMapeada: false }
+  }
+
+  // 4. E-commerce / ecommerce
   if (
-    (tipo.includes('pix') && (tipo.includes('pos') || subtipo.includes('pos'))) ||
+    tipo.includes('ecommerce') ||
+    tipo.includes('e commerce') ||
+    subtipo.includes('ecommerce') ||
+    subtipo.includes('e commerce') ||
+    conjunto.includes('ecommerce') ||
+    conjunto.includes('e commerce')
+  ) {
+    return { chave: 'ecommerce', label: 'E-commerce', naoMapeada: false }
+  }
+
+  // 5. iFood
+  if (tipo.includes('ifood') || subtipo.includes('ifood') || conjunto.includes('ifood')) {
+    return { chave: 'ifood', label: 'IFOOD', naoMapeada: false }
+  }
+
+  // 6. PIX POS
+  if (
     tipo === 'pix pos' ||
-    subtipo === 'pix pos'
+    subtipo === 'pix pos' ||
+    (tipo.includes('pix') && (tipo.includes('pos') || subtipo.includes('pos'))) ||
+    conjunto.includes('pix pos')
   ) {
     return { chave: 'pixPos', label: 'PIX POS', naoMapeada: false }
   }
 
-  // 4. PIX TEF / PIX comum integrado
-  if (tipo.includes('pix') || subtipo.includes('pix')) {
+  // 7. PIX (PIX TEF)
+  if (tipo.includes('pix') || subtipo.includes('pix') || conjunto.includes('pix')) {
     return { chave: 'pixTef', label: 'PIX TEF', naoMapeada: false }
   }
 
-  // 5. Alimentação / Refeição (TEF ou POS)
+  // 8. Cartão Alimentação / Refeição (Alimentação TEF)
   if (
     tipo.includes('aliment') ||
     tipo.includes('refeic') ||
     tipo.includes('voucher') ||
+    tipo.includes('sodexo') ||
+    tipo.includes('alelo') ||
     subtipo.includes('refeic') ||
-    subtipo.includes('aliment')
+    subtipo.includes('aliment') ||
+    conjunto.includes('alimentacao') ||
+    conjunto.includes('refeicao')
   ) {
     return { chave: 'alimentacaoTef', label: 'Alimentação TEF', naoMapeada: false }
   }
 
-  // 6. POS Débito
+  // 9. POS Débito
   if (
     tipo === 'pos debito' ||
     (tipo.includes('pos') && tipo.includes('deb')) ||
-    (subtipo.includes('pos') && subtipo.includes('deb'))
+    (subtipo.includes('pos') && subtipo.includes('deb')) ||
+    conjunto.includes('pos debito')
   ) {
-    return { chave: 'posDeb', label: 'POS Débito', naoMapeada: false }
+    return { chave: 'posDeb', label: 'PÓS Débito', naoMapeada: false }
   }
 
-  // 7. POS Crédito
+  // 10. POS Crédito Parcelado (pos cred parc2x, parc3x, parc4x, etc.)
+  if (
+    (tipo.includes('pos') &&
+      tipo.includes('cred') &&
+      (conjunto.includes('parc') ||
+        conjunto.includes('2x') ||
+        conjunto.includes('3x') ||
+        conjunto.includes('4x') ||
+        conjunto.includes('rotativo'))) ||
+    (subtipo.includes('pos') &&
+      subtipo.includes('cred') &&
+      (conjunto.includes('parc') ||
+        conjunto.includes('2x') ||
+        conjunto.includes('3x') ||
+        conjunto.includes('4x') ||
+        conjunto.includes('rotativo'))) ||
+    conjunto.includes('pos cred parc') ||
+    conjunto.includes('pos credito parc')
+  ) {
+    return { chave: 'posCredParc', label: 'PÓS Créd Parc', naoMapeada: false }
+  }
+
+  // 11. POS Crédito (à vista)
   if (
     tipo === 'pos credito' ||
     (tipo.includes('pos') && tipo.includes('cred')) ||
-    (subtipo.includes('pos') && subtipo.includes('cred'))
+    (subtipo.includes('pos') && subtipo.includes('cred')) ||
+    conjunto.includes('pos credito')
   ) {
-    return { chave: 'posCred', label: 'POS Créd', naoMapeada: false }
+    return { chave: 'posCred', label: 'PÓS Crédito', naoMapeada: false }
   }
 
-  // 8. Cartão Débito TEF
-  if (tipo.includes('cartao debito') || tipo === 'debito' || subtipo.includes('tef debito')) {
+  // 12. Cartão Débito (Débito TEF)
+  if (
+    tipo.includes('cartao debito') ||
+    tipo === 'debito' ||
+    subtipo.includes('tef debito') ||
+    conjunto.includes('debito tef') ||
+    conjunto.includes('cartao deb')
+  ) {
     return { chave: 'cartaoDebTef', label: 'Débito TEF', naoMapeada: false }
   }
 
-  // 9. Cartão Crédito TEF (distinção 1x vs Parcelado/Rotativo)
-  if (tipo.includes('cartao credito') || tipo === 'credito' || subtipo.includes('tef credito')) {
-    if (
-      parc.includes('rotativo') ||
-      parc.includes('parc') ||
-      parc.includes('2x') ||
-      parc.includes('3x')
-    ) {
+  // 13 e 14. Cartão Crédito TEF (1x vs Parcelado)
+  if (
+    tipo.includes('cartao cred') ||
+    tipo === 'credito' ||
+    subtipo.includes('tef cred') ||
+    conjunto.includes('cred tef') ||
+    conjunto.includes('cartao credito')
+  ) {
+    const isParcelado =
+      conjunto.includes('parc') ||
+      conjunto.includes('rotativo') ||
+      conjunto.includes('2x') ||
+      conjunto.includes('3x') ||
+      conjunto.includes('4x') ||
+      conjunto.includes('5x') ||
+      conjunto.includes('6x') ||
+      conjunto.includes('7x') ||
+      conjunto.includes('8x') ||
+      conjunto.includes('9x') ||
+      conjunto.includes('10x') ||
+      conjunto.includes('11x') ||
+      conjunto.includes('12x') ||
+      conjunto.includes('parcelado')
+
+    if (isParcelado) {
       return { chave: 'cartaoCredParc', label: 'Créd TEF Parc', naoMapeada: false }
     }
-    // Padrão à vista
     return { chave: 'cartaoCred1x', label: 'Créd TEF 1x', naoMapeada: false }
   }
 
@@ -268,6 +357,8 @@ export function parseFinancas360Workbook(
     totalTransacoes: 0,
     pdvsEncontrados: [],
     modalidadesPresentes: [],
+    taxasConsolidadasPorBandeira: {},
+    totalTaxasConsolidado: 0,
     modalidadesNaoMapeadasUnicas: [],
     avisos: [],
     erros: [],
@@ -307,6 +398,8 @@ export function parseFinancas360Workbook(
   let colSubtipoRec = -1
   let colParc = -1
   let colNsu = -1
+  let colTaxa = -1
+  let colBandeira = -1
 
   for (let r = 0; r < Math.min(rows.length, 10); r++) {
     const row = rows[r] || []
@@ -337,6 +430,12 @@ export function parseFinancas360Workbook(
       colParc = rowNorm.findIndex((c) => c.includes('parcelamento') || c.includes('plano'))
       colNsu = rowNorm.findIndex(
         (c) => c === 'nsu' || c.includes('autorizacao') || c.includes('transacao'),
+      )
+      colTaxa = rowNorm.findIndex(
+        (c) => c.includes('taxa') || c.includes('tarifa') || c.includes('mdr'),
+      )
+      colBandeira = rowNorm.findIndex(
+        (c) => c.includes('bandeira') || c.includes('rede') || c.includes('adquirente'),
       )
       break
     }
@@ -398,6 +497,20 @@ export function parseFinancas360Workbook(
     const parcRec = String(row[colParc] !== undefined ? row[colParc] : '').trim()
     const nsu = String(row[colNsu] !== undefined ? row[colNsu] : '').trim()
 
+    // Taxa / Tarifa opcional trazida pelo relatório
+    let taxaVal = 0
+    if (colTaxa !== -1 && row[colTaxa] !== undefined && row[colTaxa] !== '') {
+      const parsedTaxa = parseNumeroPtBr(row[colTaxa])
+      if (parsedTaxa !== null && !isNaN(parsedTaxa) && parsedTaxa > 0) {
+        taxaVal = parsedTaxa
+      }
+    }
+
+    let bandeiraNome = ''
+    if (colBandeira !== -1 && row[colBandeira] !== undefined && row[colBandeira] !== '') {
+      bandeiraNome = String(row[colBandeira]).trim()
+    }
+
     if (!lojaCodDetectado && codLoja) lojaCodDetectado = codLoja
     if (!lojaNomeDetectado && nomeLoja) lojaNomeDetectado = nomeLoja
 
@@ -419,6 +532,8 @@ export function parseFinancas360Workbook(
       dataIso: parsedData.dataIso,
       hora: parsedData.hora,
       valorVenda: valor,
+      taxa: taxaVal,
+      bandeira: bandeiraNome,
       tipoRecebimento: tipoRec,
       subtipoRecebimento: subtipoRec,
       parcelamentoRecebimento: parcRec,
@@ -462,18 +577,25 @@ export function parseFinancas360Workbook(
     const naoMapeadasDia = new Set<string>()
 
     const valoresPorChave: Record<ModalidadeFinancas360Key, number> = {
-      cartaoDebTef: 0,
+      dinheiro: 0,
       cartaoCred1x: 0,
       cartaoCredParc: 0,
-      dinheiro: 0,
+      cartaoDebTef: 0,
       pixTef: 0,
       pixPos: 0,
       alimentacaoTef: 0,
       posDeb: 0,
       posCred: 0,
+      posCredParc: 0,
       ifood: 0,
+      ecommerce: 0,
+      mazzaDinheiro: 0,
+      boleto: 0,
       outros: 0,
     }
+
+    const taxasDiaPorBandeira: Record<string, number> = {}
+    let totalTaxasDia = 0
 
     for (const tx of txs) {
       totalDia += tx.valorVenda
@@ -484,6 +606,13 @@ export function parseFinancas360Workbook(
 
       if (tx.naoMapeada) {
         naoMapeadasDia.add(`${tx.tipoRecebimento} / ${tx.subtipoRecebimento}`)
+      }
+
+      if (tx.taxa && tx.taxa > 0) {
+        totalTaxasDia = Math.round((totalTaxasDia + tx.taxa) * 100) / 100
+        const bandKey = tx.bandeira || tx.modalidadeLabel
+        taxasDiaPorBandeira[bandKey] =
+          Math.round(((taxasDiaPorBandeira[bandKey] || 0) + tx.taxa) * 100) / 100
       }
 
       const atual = modMap.get(tx.modalidade) || {
@@ -529,10 +658,23 @@ export function parseFinancas360Workbook(
       pdvs: Array.from(pdvsDiaSet).sort(),
       modalidades: modalidadesDia,
       valoresPorChave,
+      taxasPorBandeira: taxasDiaPorBandeira,
+      totalTaxasDia,
       transacoes: txs,
       modalidadesNaoMapeadas: Array.from(naoMapeadasDia),
     }
   })
+
+  // Consolidação de taxas por bandeira
+  const taxasGeraisPorBandeira: Record<string, number> = {}
+  let totalTaxasGeral = 0
+  for (const d of diasAgrupados) {
+    totalTaxasGeral = Math.round((totalTaxasGeral + d.totalTaxasDia) * 100) / 100
+    for (const [band, val] of Object.entries(d.taxasPorBandeira)) {
+      taxasGeraisPorBandeira[band] =
+        Math.round(((taxasGeraisPorBandeira[band] || 0) + val) * 100) / 100
+    }
+  }
 
   resultado.sucesso = true
   resultado.codLojaIdentificado = lojaCodDetectado
@@ -543,6 +685,8 @@ export function parseFinancas360Workbook(
   resultado.totalTransacoes = totalTransacoesGeral
   resultado.pdvsEncontrados = Array.from(pdvsSet).sort()
   resultado.modalidadesNaoMapeadasUnicas = Array.from(modalidadesNaoMapeadasSet)
+  resultado.taxasConsolidadasPorBandeira = taxasGeraisPorBandeira
+  resultado.totalTaxasConsolidado = totalTaxasGeral
 
   resultado.modalidadesPresentes = Array.from(totaisAcumuladosPorModalidade.entries()).map(
     ([chave, v]) => ({
@@ -684,6 +828,18 @@ export function converterFinancas360ParaMasterRetail(
       diferenca: 0,
     },
     {
+      tipo: 'POS Créd Parc',
+      meioNome: 'POS CRED PARC',
+      valor: v.posCredParc,
+      deposito: 0,
+      sangria: 0,
+      valorBruto: v.posCredParc,
+      taxa: 0,
+      valorLiquido: v.posCredParc,
+      real: v.posCredParc,
+      diferenca: 0,
+    },
+    {
       tipo: 'iFood',
       meioNome: 'IFOOD',
       valor: v.ifood,
@@ -693,6 +849,42 @@ export function converterFinancas360ParaMasterRetail(
       taxa: 0,
       valorLiquido: v.ifood,
       real: v.ifood,
+      diferenca: 0,
+    },
+    {
+      tipo: 'E-commerce',
+      meioNome: 'ECOMMERCE',
+      valor: v.ecommerce,
+      deposito: 0,
+      sangria: 0,
+      valorBruto: v.ecommerce,
+      taxa: 0,
+      valorLiquido: v.ecommerce,
+      real: v.ecommerce,
+      diferenca: 0,
+    },
+    {
+      tipo: 'Mazza Dinheiro',
+      meioNome: 'MAZZA DINHEIRO',
+      valor: v.mazzaDinheiro,
+      deposito: 0,
+      sangria: 0,
+      valorBruto: v.mazzaDinheiro,
+      taxa: 0,
+      valorLiquido: v.mazzaDinheiro,
+      real: v.mazzaDinheiro,
+      diferenca: 0,
+    },
+    {
+      tipo: 'Boleto',
+      meioNome: 'BOLETO',
+      valor: v.boleto,
+      deposito: 0,
+      sangria: 0,
+      valorBruto: v.boleto,
+      taxa: 0,
+      valorLiquido: v.boleto,
+      real: v.boleto,
       diferenca: 0,
     },
   ]
@@ -723,10 +915,15 @@ export function converterFinancas360ParaMasterRetail(
         v.cartaoDebTef +
         v.alimentacaoTef +
         v.posDeb +
-        v.posCred) *
+        v.posCred +
+        v.posCredParc) *
         100,
     ) / 100
   const totalPix = Math.round((v.pixTef + v.pixPos) * 100) / 100
+
+  // Mazza é revenda — soma no faturamento/meta geral
+  const totalMazza = v.mazzaDinheiro
+  const totalLojaSemMazza = Math.round((dia.totalDia - totalMazza) * 100) / 100
 
   const pdvsDetalhe: DetalhePdvFechamento[] = dia.pdvs.map((pdv) => ({
     pdv,
@@ -759,8 +956,8 @@ export function converterFinancas360ParaMasterRetail(
       deposito: fundoFixoAplicado,
       sangria: 0,
       valorBruto: dia.totalDia,
-      taxa: 0,
-      valorLiquido: dia.totalDia,
+      taxa: dia.totalTaxasDia || 0,
+      valorLiquido: Math.round((dia.totalDia - (dia.totalTaxasDia || 0)) * 100) / 100,
       real: dia.totalDia,
       diferenca: 0,
     },
@@ -769,13 +966,13 @@ export function converterFinancas360ParaMasterRetail(
     totalPix,
     totalIfood: v.ifood,
     totalMoedas: 0,
-    totalEcommerce: 0,
+    totalEcommerce: v.ecommerce,
     totalCorpComNf: 0,
     totalCorpSemNf: 0,
     totalGremeros: 0,
     totalGremios: 0,
-    totalMazza: 0,
-    totalLojaSemMazza: dia.totalDia,
+    totalMazza,
+    totalLojaSemMazza,
     totalFaturamentoGeral: dia.totalDia,
   } as any
 }
@@ -853,6 +1050,8 @@ export async function salvarFechamentosFinancas360Lote(
         sobra_falta: 0,
         total_loja: diaMR.totalLojaSemMazza,
         total_mazza: diaMR.totalMazza || 0,
+        total_mazza_dinheiro: dia.valoresPorChave.mazzaDinheiro || 0,
+        total_mazza_boleto: dia.valoresPorChave.boleto || 0,
         total_dinheiro: diaMR.totalDinheiro,
         total_cartao: diaMR.totalCartao,
         total_pix: diaMR.totalPix,
@@ -870,11 +1069,12 @@ export async function salvarFechamentosFinancas360Lote(
           financas360_transacoes_qtd: dia.quantidadeTransacoes,
           financas360_pdvs: dia.pdvs,
           financas360_modalidades: dia.modalidades,
+          financas360_taxas_dia: dia.taxasPorBandeira,
+          financas360_total_taxas: dia.totalTaxasDia,
         },
         detalhes_pdvs: diaMR.pdvs,
         status_conciliacao_texto: `Conciliado via Finanças 360 (${dia.quantidadeTransacoes} transações)`,
       }
-
       if (pdvId) payload.pdv_id = pdvId
 
       if (existentes.length > 0) {
@@ -907,6 +1107,45 @@ export async function salvarFechamentosFinancas360Lote(
       } else {
         await pb.collection('fechamentos').create(payload)
         gravados++
+      }
+
+      // Se o relatório trouxer taxas/tarifas por bandeira, alimentar o cabeçalho de taxas em conciliacao_lancamentos
+      if (dia.totalTaxasDia > 0 || Object.keys(dia.taxasPorBandeira).length > 0) {
+        try {
+          const chaveDedup = `${lojaId}_${dataIso}`
+          const concExistente = await pb.collection('conciliacao_lancamentos').getFullList({
+            filter: `chave_dedup = '${chaveDedup}'`,
+            limit: 1,
+          })
+
+          const taxasExistentes =
+            concExistente.length > 0 && concExistente[0].taxas_operadoras
+              ? { ...concExistente[0].taxas_operadoras }
+              : {}
+
+          taxasExistentes['financas_360'] = {
+            totalTaxas: dia.totalTaxasDia,
+            taxasPorBandeira: dia.taxasPorBandeira,
+            atualizadoEm: new Date().toISOString(),
+          }
+
+          if (concExistente.length > 0) {
+            await pb.collection('conciliacao_lancamentos').update(concExistente[0].id, {
+              taxas_operadoras: taxasExistentes,
+            })
+          } else {
+            await pb.collection('conciliacao_lancamentos').create({
+              loja_id: lojaId,
+              data: dataFormatadaPb,
+              chave_dedup: chaveDedup,
+              valores: { totalDia: 0 },
+              taxas_operadoras: taxasExistentes,
+              ultima_fonte_importada: 'financas_360',
+            })
+          }
+        } catch (errTaxa) {
+          console.warn(`Aviso ao registrar taxas Finanças 360 no dia ${dataIso}:`, errTaxa)
+        }
       }
 
       // 2. Grava ou atualiza registro correspondente em vendas_pdv

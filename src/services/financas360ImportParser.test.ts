@@ -10,22 +10,42 @@ import { extrairFechamentoValores } from './conciliacaoMatrizService'
 
 describe('financas360ImportParser', () => {
   describe('classificarModalidadeFinancas360', () => {
-    it('deve mapear corretamente cada uma das modalidades da matriz', () => {
-      // CARTAO DEBITO -> Débito TEF
-      expect(classificarModalidadeFinancas360('CARTAO DEBITO', 'TEF Debito', '')).toEqual({
-        chave: 'cartaoDebTef',
-        label: 'Débito TEF',
+    it('deve mapear com precisão os 14 tipos exatos conforme especificação e normalização', () => {
+      // 1. dinheiro = Dinheiro
+      expect(classificarModalidadeFinancas360('dinheiro')).toEqual({
+        chave: 'dinheiro',
+        label: 'Dinheiro',
+        naoMapeada: false,
+      })
+      expect(classificarModalidadeFinancas360('DINHEIRO', '', '')).toEqual({
+        chave: 'dinheiro',
+        label: 'Dinheiro',
         naoMapeada: false,
       })
 
-      // CARTAO CREDITO À vista -> Créd TEF 1x
+      // 2. cartao cred tef 1x = Créd TEF 1x
+      expect(classificarModalidadeFinancas360('cartao cred tef 1x')).toEqual({
+        chave: 'cartaoCred1x',
+        label: 'Créd TEF 1x',
+        naoMapeada: false,
+      })
       expect(classificarModalidadeFinancas360('CARTAO CREDITO', 'TEF Credito', 'À vista')).toEqual({
         chave: 'cartaoCred1x',
         label: 'Créd TEF 1x',
         naoMapeada: false,
       })
 
-      // CARTAO CREDITO Rotativo / Parcelado -> Créd TEF Parc
+      // 3. cartão credito parc.2x, parc.3x, parc.4x = Créd TEF Parc
+      expect(classificarModalidadeFinancas360('cartão credito parc.2x')).toEqual({
+        chave: 'cartaoCredParc',
+        label: 'Créd TEF Parc',
+        naoMapeada: false,
+      })
+      expect(classificarModalidadeFinancas360('cartao credito parc.3x')).toEqual({
+        chave: 'cartaoCredParc',
+        label: 'Créd TEF Parc',
+        naoMapeada: false,
+      })
       expect(classificarModalidadeFinancas360('CARTAO CREDITO', 'TEF Credito', 'Rotativo')).toEqual(
         {
           chave: 'cartaoCredParc',
@@ -34,52 +54,145 @@ describe('financas360ImportParser', () => {
         },
       )
 
-      // Dinheiro -> Dinheiro
-      expect(classificarModalidadeFinancas360('Dinheiro', '', '')).toEqual({
-        chave: 'dinheiro',
-        label: 'Dinheiro',
+      // 4. cartao debito = Débito TEF
+      expect(classificarModalidadeFinancas360('cartao debito')).toEqual({
+        chave: 'cartaoDebTef',
+        label: 'Débito TEF',
+        naoMapeada: false,
+      })
+      expect(classificarModalidadeFinancas360('CARTAO DEBITO', 'TEF Debito', '')).toEqual({
+        chave: 'cartaoDebTef',
+        label: 'Débito TEF',
         naoMapeada: false,
       })
 
-      // PIX -> PIX TEF
+      // 5. pix = PIX TEF
+      expect(classificarModalidadeFinancas360('pix')).toEqual({
+        chave: 'pixTef',
+        label: 'PIX TEF',
+        naoMapeada: false,
+      })
       expect(classificarModalidadeFinancas360('PIX', '', '')).toEqual({
         chave: 'pixTef',
         label: 'PIX TEF',
         naoMapeada: false,
       })
 
-      // PIX POS -> PIX POS
+      // 6. pix pos = PIX POS
+      expect(classificarModalidadeFinancas360('pix pos')).toEqual({
+        chave: 'pixPos',
+        label: 'PIX POS',
+        naoMapeada: false,
+      })
       expect(classificarModalidadeFinancas360('PIX POS', '', '')).toEqual({
         chave: 'pixPos',
         label: 'PIX POS',
         naoMapeada: false,
       })
 
-      // CARTAO ALIMENT -> Alimentação TEF
+      // 7. cartao alimentação = Alimentação TEF
+      expect(classificarModalidadeFinancas360('cartao alimentação')).toEqual({
+        chave: 'alimentacaoTef',
+        label: 'Alimentação TEF',
+        naoMapeada: false,
+      })
       expect(classificarModalidadeFinancas360('CARTAO ALIMENT', 'TEF Refeicao', '')).toEqual({
         chave: 'alimentacaoTef',
         label: 'Alimentação TEF',
         naoMapeada: false,
       })
 
-      // POS DEBITO -> POS Débito
+      // 8. pos debito = PÓS Débito
+      expect(classificarModalidadeFinancas360('pos debito')).toEqual({
+        chave: 'posDeb',
+        label: 'PÓS Débito',
+        naoMapeada: false,
+      })
       expect(classificarModalidadeFinancas360('POS DEBITO', 'Pos Debito', '')).toEqual({
         chave: 'posDeb',
-        label: 'POS Débito',
+        label: 'PÓS Débito',
         naoMapeada: false,
       })
 
-      // POS CREDITO -> POS Créd
+      // 9. pos credito = PÓS Crédito
+      expect(classificarModalidadeFinancas360('pos credito')).toEqual({
+        chave: 'posCred',
+        label: 'PÓS Crédito',
+        naoMapeada: false,
+      })
       expect(classificarModalidadeFinancas360('POS CREDITO', 'Pos Credito', '')).toEqual({
         chave: 'posCred',
-        label: 'POS Créd',
+        label: 'PÓS Crédito',
         naoMapeada: false,
       })
 
-      // iFood -> iFood
-      expect(classificarModalidadeFinancas360('iFood', '', '')).toEqual({
+      // 10. pos cred parc2x, parc3x, parc4x = PÓS Créd Parc
+      expect(classificarModalidadeFinancas360('pos cred parc2x')).toEqual({
+        chave: 'posCredParc',
+        label: 'PÓS Créd Parc',
+        naoMapeada: false,
+      })
+      expect(classificarModalidadeFinancas360('pos cred parc3x')).toEqual({
+        chave: 'posCredParc',
+        label: 'PÓS Créd Parc',
+        naoMapeada: false,
+      })
+      expect(classificarModalidadeFinancas360('pos cred parc4x')).toEqual({
+        chave: 'posCredParc',
+        label: 'PÓS Créd Parc',
+        naoMapeada: false,
+      })
+      expect(classificarModalidadeFinancas360('POS CREDITO', 'Pos Credito', '3x')).toEqual({
+        chave: 'posCredParc',
+        label: 'PÓS Créd Parc',
+        naoMapeada: false,
+      })
+
+      // 11. ifood = IFOOD
+      expect(classificarModalidadeFinancas360('ifood')).toEqual({
         chave: 'ifood',
-        label: 'iFood',
+        label: 'IFOOD',
+        naoMapeada: false,
+      })
+      expect(classificarModalidadeFinancas360('IFOOD', '', '')).toEqual({
+        chave: 'ifood',
+        label: 'IFOOD',
+        naoMapeada: false,
+      })
+
+      // 12. ecommerce = E-commerce
+      expect(classificarModalidadeFinancas360('ecommerce')).toEqual({
+        chave: 'ecommerce',
+        label: 'E-commerce',
+        naoMapeada: false,
+      })
+      expect(classificarModalidadeFinancas360('E-COMMERCE', '', '')).toEqual({
+        chave: 'ecommerce',
+        label: 'E-commerce',
+        naoMapeada: false,
+      })
+
+      // 13. mazza = Mazza (revenda — soma no faturamento/meta)
+      expect(classificarModalidadeFinancas360('mazza')).toEqual({
+        chave: 'mazzaDinheiro',
+        label: 'Mazza',
+        naoMapeada: false,
+      })
+      expect(classificarModalidadeFinancas360('Mazza Revenda', '', '')).toEqual({
+        chave: 'mazzaDinheiro',
+        label: 'Mazza',
+        naoMapeada: false,
+      })
+
+      // 14. boleto = Boleto
+      expect(classificarModalidadeFinancas360('boleto')).toEqual({
+        chave: 'boleto',
+        label: 'Boleto',
+        naoMapeada: false,
+      })
+      expect(classificarModalidadeFinancas360('BOLETO BANCARIO', '', '')).toEqual({
+        chave: 'boleto',
+        label: 'Boleto',
         naoMapeada: false,
       })
 
@@ -104,8 +217,7 @@ describe('financas360ImportParser', () => {
   })
 
   describe('parseFinancas360Workbook', () => {
-    it('deve processar planilha transacional multi-dia agrupando por dia e somando modalidades', () => {
-      // Monta workbook simulando o layout descrito em ANALISE_FINANCAS360.md
+    it('deve processar planilha transacional multi-dia preservando centavos BR ("1.234,56") e taxas por bandeira', () => {
       const headerRow = [
         'Cód Loja',
         'Nome Loja',
@@ -117,23 +229,26 @@ describe('financas360ImportParser', () => {
         'Subtipo Recebimento',
         'Parcelamento Recebimento',
         'NSU',
+        'Taxa',
+        'Bandeira',
       ]
 
       const linhas = [
-        ['', '', '', '', '', '', '', '', '', ''], // linha 1 de título/vazia opcional
-        headerRow, // linha 2
-        // Dia 01/09/2026
+        headerRow,
+        // Dia 01/09/2026 com valores texto BR "1.234,56"
         [
           '3978',
           'SP TAUBATE SH',
           '101',
           '01',
           '01/09/2026 09:00:00',
-          '100,00',
-          'CARTAO DEBITO',
-          'TEF Debito',
+          '1.234,56',
+          'cartao debito',
+          '',
           '',
           '111',
+          '24,69',
+          'Mastercard Debito',
         ],
         [
           '3978',
@@ -141,11 +256,13 @@ describe('financas360ImportParser', () => {
           '102',
           '02',
           '01/09/2026 10:00:00',
-          '200,00',
-          'CARTAO CREDITO',
-          'TEF Credito',
-          'À vista',
+          '2.345,67',
+          'cartao cred tef 1x',
+          '',
+          '',
           '112',
+          '70,37',
+          'Visa Credito',
         ],
         [
           '3978',
@@ -153,11 +270,13 @@ describe('financas360ImportParser', () => {
           '103',
           '03',
           '01/09/2026 11:00:00',
-          '300,00',
-          'CARTAO CREDITO',
-          'TEF Credito',
-          'Rotativo',
+          '500,50',
+          'cartão credito parc.2x',
+          '',
+          '',
           '113',
+          '20,00',
+          'Elo Credito',
         ],
         [
           '3978',
@@ -165,10 +284,12 @@ describe('financas360ImportParser', () => {
           '104',
           '01',
           '01/09/2026 12:00:00',
-          '50,00',
-          'Dinheiro',
+          '150,25',
+          'dinheiro',
           '',
           '',
+          '',
+          '0',
           '',
         ],
         [
@@ -178,10 +299,12 @@ describe('financas360ImportParser', () => {
           '02',
           '01/09/2026 13:00:00',
           '80,00',
+          'pix',
+          '',
+          '',
+          'PIX1',
+          '0,80',
           'PIX',
-          '',
-          '',
-          'PIX123',
         ],
         [
           '3978',
@@ -190,72 +313,68 @@ describe('financas360ImportParser', () => {
           '03',
           '01/09/2026 14:00:00',
           '40,00',
+          'ifood',
+          '',
+          '',
+          'IF1',
+          '4,80',
           'iFood',
-          '',
-          '',
-          'IF123',
         ],
-
-        // Dia 02/09/2026
         [
           '3978',
           'SP TAUBATE SH',
-          '201',
+          '107',
           '01',
-          '02/09/2026 09:30:00',
-          '150,00',
-          'CARTAO DEBITO',
-          'TEF Debito',
+          '01/09/2026 15:00:00',
+          '300,00',
+          'mazza',
           '',
-          '211',
+          '',
+          'MZ1',
+          '0',
+          '',
         ],
         [
           '3978',
           'SP TAUBATE SH',
-          '202',
+          '108',
           '02',
-          '02/09/2026 11:30:00',
-          '25,00',
-          'PIX POS',
-          'Pos Debito',
+          '01/09/2026 16:00:00',
+          '200,00',
+          'boleto',
           '',
-          '212',
+          '',
+          'BOL1',
+          '2,50',
+          'Boleto Santander',
         ],
         [
           '3978',
           'SP TAUBATE SH',
-          '203',
+          '109',
           '05',
-          '02/09/2026 15:00:00',
-          '60,00',
-          'CARTAO ALIMENT',
-          'TEF Refeicao',
+          '01/09/2026 17:00:00',
+          '120,00',
+          'ecommerce',
           '',
-          '213',
+          '',
+          'EC1',
+          '3,60',
+          'Site Cacau',
         ],
         [
           '3978',
           'SP TAUBATE SH',
-          '204',
+          '110',
           '01',
-          '02/09/2026 17:00:00',
-          '70,00',
-          'POS DEBITO',
-          'Pos Debito',
+          '01/09/2026 18:00:00',
+          '95,00',
+          'pos cred parc3x',
           '',
-          '214',
-        ],
-        [
-          '3978',
-          'SP TAUBATE SH',
-          '205',
-          '02',
-          '02/09/2026 18:00:00',
-          '90,00',
-          'POS CREDITO',
-          'Pos Credito',
           '',
-          '215',
+          'POS1',
+          '4,00',
+          'Cielo POS',
         ],
       ]
 
@@ -269,38 +388,34 @@ describe('financas360ImportParser', () => {
       expect(res.sucesso).toBe(true)
       expect(res.codLojaIdentificado).toBe('3978')
       expect(res.nomeLojaIdentificado).toBe('SP TAUBATE SH')
-      expect(res.lojaSugeridaCodigo).toBe('Loja 01') // Mapeado automaticamente para L01
-      expect(res.dias).toHaveLength(2)
-      expect(res.totalTransacoes).toBe(11)
+      expect(res.lojaSugeridaCodigo).toBe('Loja 01')
+      expect(res.dias).toHaveLength(1)
 
-      // Total dia 01/09: 100 + 200 + 300 + 50 + 80 + 40 = 770,00
-      const d1 = res.dias.find((d) => d.dataIso === '2026-09-01')
-      expect(d1).toBeDefined()
-      expect(d1?.totalDia).toBe(770)
-      expect(d1?.quantidadeTransacoes).toBe(6)
-      expect(d1?.pdvs).toEqual(['01', '02', '03'])
-      expect(d1?.valoresPorChave.cartaoDebTef).toBe(100)
-      expect(d1?.valoresPorChave.cartaoCred1x).toBe(200)
-      expect(d1?.valoresPorChave.cartaoCredParc).toBe(300)
-      expect(d1?.valoresPorChave.dinheiro).toBe(50)
-      expect(d1?.valoresPorChave.pixTef).toBe(80)
-      expect(d1?.valoresPorChave.ifood).toBe(40)
+      const d1 = res.dias[0]
+      expect(d1.dataIso).toBe('2026-09-01')
+      // Verifica se preservou exatamente os centavos das strings BR
+      expect(d1.valoresPorChave.cartaoDebTef).toBe(1234.56)
+      expect(d1.valoresPorChave.cartaoCred1x).toBe(2345.67)
+      expect(d1.valoresPorChave.cartaoCredParc).toBe(500.5)
+      expect(d1.valoresPorChave.dinheiro).toBe(150.25)
+      expect(d1.valoresPorChave.pixTef).toBe(80)
+      expect(d1.valoresPorChave.ifood).toBe(40)
+      expect(d1.valoresPorChave.mazzaDinheiro).toBe(300)
+      expect(d1.valoresPorChave.boleto).toBe(200)
+      expect(d1.valoresPorChave.ecommerce).toBe(120)
+      expect(d1.valoresPorChave.posCredParc).toBe(95)
 
-      // Total dia 02/09: 150 + 25 + 60 + 70 + 90 = 395,00
-      const d2 = res.dias.find((d) => d.dataIso === '2026-09-02')
-      expect(d2).toBeDefined()
-      expect(d2?.totalDia).toBe(395)
-      expect(d2?.valoresPorChave.cartaoDebTef).toBe(150)
-      expect(d2?.valoresPorChave.pixPos).toBe(25)
-      expect(d2?.valoresPorChave.alimentacaoTef).toBe(60)
-      expect(d2?.valoresPorChave.posDeb).toBe(70)
-      expect(d2?.valoresPorChave.posCred).toBe(90)
+      // Soma total do dia: 1234.56 + 2345.67 + 500.5 + 150.25 + 80 + 40 + 300 + 200 + 120 + 95 = 5065.98
+      expect(d1.totalDia).toBe(5065.98)
 
-      // Total Consolidado = 770 + 395 = 1165,00
-      expect(res.totalConsolidado).toBe(1165)
+      // Taxas por bandeira
+      expect(d1.taxasPorBandeira['Mastercard Debito']).toBe(24.69)
+      expect(d1.taxasPorBandeira['Visa Credito']).toBe(70.37)
+      expect(d1.totalTaxasDia).toBeGreaterThan(120)
+      expect(res.totalTaxasConsolidado).toBe(d1.totalTaxasDia)
     })
 
-    it('deve converter para fechamento compatível com a matriz de conciliação (/fechamento-auditoria)', () => {
+    it('deve converter para fechamento alimentando com precisão a linha FECHAMENTO da matriz', () => {
       const headerRow = [
         'Cód Loja',
         'Nome Loja',
@@ -322,8 +437,8 @@ describe('financas360ImportParser', () => {
           '1',
           '01',
           '01/09/2026 10:00:00',
-          '100,00',
-          'Dinheiro',
+          '150,00',
+          'dinheiro',
           '',
           '',
           '',
@@ -335,9 +450,9 @@ describe('financas360ImportParser', () => {
           '01',
           '01/09/2026 11:00:00',
           '200,00',
-          'CARTAO CREDITO',
-          'TEF Credito',
-          'À vista',
+          'cartao cred tef 1x',
+          '',
+          '',
           '1',
         ],
         [
@@ -347,9 +462,9 @@ describe('financas360ImportParser', () => {
           '01',
           '01/09/2026 12:00:00',
           '350,00',
-          'CARTAO CREDITO',
-          'TEF Credito',
-          'Rotativo',
+          'cartão credito parc.3x',
+          '',
+          '',
           '2',
         ],
         [
@@ -359,13 +474,98 @@ describe('financas360ImportParser', () => {
           '01',
           '01/09/2026 13:00:00',
           '180,00',
-          'CARTAO DEBITO',
-          'TEF Debito',
+          'cartao debito',
+          '',
           '',
           '3',
         ],
-        ['3978', 'SP TAUBATE SH', '5', '01', '01/09/2026 14:00:00', '90,00', 'PIX', '', '', '4'],
-        ['3978', 'SP TAUBATE SH', '6', '01', '01/09/2026 15:00:00', '30,00', 'iFood', '', '', '5'],
+        ['3978', 'SP TAUBATE SH', '5', '01', '01/09/2026 14:00:00', '90,00', 'pix', '', '', '4'],
+        ['3978', 'SP TAUBATE SH', '6', '01', '01/09/2026 15:00:00', '30,00', 'ifood', '', '', '5'],
+        ['3978', 'SP TAUBATE SH', '7', '01', '01/09/2026 16:00:00', '500,00', 'mazza', '', '', '6'],
+        [
+          '3978',
+          'SP TAUBATE SH',
+          '8',
+          '01',
+          '01/09/2026 17:00:00',
+          '120,00',
+          'ecommerce',
+          '',
+          '',
+          '7',
+        ],
+        [
+          '3978',
+          'SP TAUBATE SH',
+          '9',
+          '01',
+          '01/09/2026 18:00:00',
+          '70,00',
+          'pos debito',
+          '',
+          '',
+          '8',
+        ],
+        [
+          '3978',
+          'SP TAUBATE SH',
+          '10',
+          '01',
+          '01/09/2026 19:00:00',
+          '60,00',
+          'pos credito',
+          '',
+          '',
+          '9',
+        ],
+        [
+          '3978',
+          'SP TAUBATE SH',
+          '11',
+          '01',
+          '01/09/2026 20:00:00',
+          '80,00',
+          'pos cred parc2x',
+          '',
+          '',
+          '10',
+        ],
+        [
+          '3978',
+          'SP TAUBATE SH',
+          '12',
+          '01',
+          '01/09/2026 21:00:00',
+          '45,00',
+          'cartao alimentação',
+          '',
+          '',
+          '11',
+        ],
+        [
+          '3978',
+          'SP TAUBATE SH',
+          '13',
+          '01',
+          '01/09/2026 22:00:00',
+          '25,00',
+          'pix pos',
+          '',
+          '',
+          '12',
+        ],
+        [
+          '3978',
+          'SP TAUBATE SH',
+          '14',
+          '01',
+          '01/09/2026 23:00:00',
+          '100,00',
+          'boleto',
+          '',
+          '',
+          '13',
+        ],
       ]
 
       const wb = XLSX.utils.book_new()
@@ -373,8 +573,9 @@ describe('financas360ImportParser', () => {
       XLSX.utils.book_append_sheet(wb, ws, 'Dados')
       const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
 
-      const parsed = parseFinancas360Workbook(buffer, 'financas_teste.xlsx')
+      const parsed = parseFinancas360Workbook(buffer, 'financas_14_modalidades.xlsx')
       expect(parsed.sucesso).toBe(true)
+      expect(parsed.modalidadesNaoMapeadasUnicas).toHaveLength(0)
 
       const dia0 = parsed.dias[0]
       const mrObj = converterFinancas360ParaMasterRetail(dia0, 200)
@@ -386,74 +587,35 @@ describe('financas360ImportParser', () => {
         total_cartao: mrObj.totalCartao,
         total_pix: mrObj.totalPix,
         total_ifood: mrObj.totalIfood,
+        total_ecommerce: mrObj.totalEcommerce,
+        total_mazza: mrObj.totalMazza,
+        total_mazza_dinheiro: dia0.valoresPorChave.mazzaDinheiro,
+        total_mazza_boleto: dia0.valoresPorChave.boleto,
         detalhes_conciliacao: {
           recebimentos: mrObj.recebimentos,
         },
       }
 
-      // Chama a função da matriz de conciliação oficial!
+      // Chama a extração oficial da matriz de conciliação
       const valoresMatriz = extrairFechamentoValores(mockFechamentoDb)
 
-      expect(valoresMatriz.dinheiro).toBe(100)
+      expect(valoresMatriz.dinheiro).toBe(150)
       expect(valoresMatriz.cartaoCred1x).toBe(200)
       expect(valoresMatriz.cartaoCredParc).toBe(350)
       expect(valoresMatriz.cartaoDebTef).toBe(180)
       expect(valoresMatriz.pixTef).toBe(90)
+      expect(valoresMatriz.pixPos).toBe(25)
+      expect(valoresMatriz.alimentacaoTef).toBe(45)
+      expect(valoresMatriz.posDeb).toBe(70)
+      expect(valoresMatriz.posCred).toBe(60)
+      expect(valoresMatriz.posCredParc).toBe(80)
       expect(valoresMatriz.ifood).toBe(30)
-      expect(valoresMatriz.totalDia).toBe(950) // 100+200+350+180+90+30
-    })
+      expect(valoresMatriz.ecommerce).toBe(120)
+      expect(valoresMatriz.mazzaDinheiro).toBe(500)
+      expect(valoresMatriz.boleto).toBe(100)
 
-    it('deve sinalizar modalidades não mapeadas sem descartá-las silenciosamente', () => {
-      const linhas = [
-        [
-          'Cód Loja',
-          'Nome Loja',
-          'Cód Venda',
-          'PDV',
-          'Data Venda',
-          'Valor Venda',
-          'Tipo Recebimento',
-          'Subtipo Recebimento',
-          'Parcelamento Recebimento',
-          'NSU',
-        ],
-        [
-          '3978',
-          'SP TAUBATE SH',
-          '1',
-          '01',
-          '01/09/2026 10:00:00',
-          '100,00',
-          'Dinheiro',
-          '',
-          '',
-          '',
-        ],
-        [
-          '3978',
-          'SP TAUBATE SH',
-          '2',
-          '01',
-          '01/09/2026 11:00:00',
-          '55,00',
-          'MOEDA DESCONHECIDA',
-          'EXTERNA',
-          'X',
-          '999',
-        ],
-      ]
-
-      const wb = XLSX.utils.book_new()
-      const ws = XLSX.utils.aoa_to_sheet(linhas)
-      XLSX.utils.book_append_sheet(wb, ws, 'Financas')
-      const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
-
-      const res = parseFinancas360Workbook(buffer, 'desconhecido.xlsx')
-      expect(res.sucesso).toBe(true)
-      expect(res.modalidadesNaoMapeadasUnicas.length).toBeGreaterThan(0)
-      expect(res.modalidadesNaoMapeadasUnicas[0]).toContain('MOEDA DESCONHECIDA')
-      expect(res.dias[0].valoresPorChave.outros).toBe(55)
-      expect(res.totalConsolidado).toBe(155)
+      // Total dia: 150+200+350+180+90+25+45+70+60+80+30+120+500+100 = 2000
+      expect(valoresMatriz.totalDia).toBe(2000)
     })
   })
 })

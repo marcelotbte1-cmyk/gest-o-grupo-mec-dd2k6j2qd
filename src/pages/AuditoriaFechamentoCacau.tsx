@@ -19,6 +19,7 @@ import {
   UploadCloud,
 } from 'lucide-react'
 import { ModalImportarConciliacao } from '@/components/conciliacao/ModalImportarConciliacao'
+import { ModalImportarFinancas360 } from '@/components/conciliacao/ModalImportarFinancas360'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent } from '@/components/ui/card'
@@ -107,6 +108,9 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
 
   // Modal Importar Conciliação (Cielo / Alelo / iFood)
   const [modalImportarConciliacaoAberto, setModalImportarConciliacaoAberto] = useState(false)
+
+  // Modal Importar Finanças 360 (Retaguarda Cacau → linha FECHAMENTO)
+  const [modalImportarFinancas360Aberto, setModalImportarFinancas360Aberto] = useState(false)
 
   // Operação ativa: Cacau Show padrão
   const [operacoes, setOperacoes] = useState<OperacaoItem[]>([])
@@ -637,18 +641,46 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
     let totTaxasPixRede = 0
     let totTaxasAlelo = 0
     let totTaxasIfood = 0
+    let totTaxasFinancas360 = 0
     const bandeirasCieloMap: Record<string, number> = {}
     const bandeirasPixCieloMap: Record<string, number> = {}
     const bandeirasPixRedeMap: Record<string, number> = {}
     const bandeirasAleloMap: Record<string, number> = {}
     const bandeirasIfoodMap: Record<string, number> = {}
+    const bandeirasFinancas360Map: Record<string, number> = {}
 
     matrizDias.forEach((d) => {
       totFechamento += d.fechamento.totalDia
       totConciliacao += d.conciliacao.totalDia
       totResultado += d.resultado.totalDia
 
+      // Se houver taxas de Finanças 360 nos detalhes do fechamento
+      const f360Taxas = d.fechamentoRaw?.detalhes_conciliacao?.financas360_total_taxas
+      const f360TaxasBandeiras = d.fechamentoRaw?.detalhes_conciliacao?.financas360_taxas_dia
+      if (typeof f360Taxas === 'number' && f360Taxas > 0) {
+        totTaxasFinancas360 += f360Taxas
+      }
+      if (f360TaxasBandeiras && typeof f360TaxasBandeiras === 'object') {
+        Object.entries(f360TaxasBandeiras).forEach(([band, val]) => {
+          bandeirasFinancas360Map[band] = (bandeirasFinancas360Map[band] || 0) + (Number(val) || 0)
+        })
+      }
+
       if (d.taxasOperadoras) {
+        if (d.taxasOperadoras.financas_360) {
+          const tF360 = d.taxasOperadoras.financas_360.totalTaxas || 0
+          if (totTaxasFinancas360 === 0 && tF360 > 0) totTaxasFinancas360 += tF360
+          if (d.taxasOperadoras.financas_360.taxasPorBandeira) {
+            Object.entries(d.taxasOperadoras.financas_360.taxasPorBandeira).forEach(
+              ([band, val]) => {
+                if (!bandeirasFinancas360Map[band]) {
+                  bandeirasFinancas360Map[band] =
+                    (bandeirasFinancas360Map[band] || 0) + (Number(val) || 0)
+                }
+              },
+            )
+          }
+        }
         if (d.taxasOperadoras.cielo) {
           totTaxasCielo += d.taxasOperadoras.cielo.totalTaxas || 0
           if (d.taxasOperadoras.cielo.taxasPorBandeira) {
@@ -693,7 +725,12 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
     })
 
     const totalTaxasGeral =
-      totTaxasCielo + totTaxasPixCielo + totTaxasPixRede + totTaxasAlelo + totTaxasIfood
+      totTaxasCielo +
+      totTaxasPixCielo +
+      totTaxasPixRede +
+      totTaxasAlelo +
+      totTaxasIfood +
+      totTaxasFinancas360
 
     return {
       fechamento: Math.round(totFechamento * 100) / 100,
@@ -707,11 +744,13 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
         pixRede: Math.round(totTaxasPixRede * 100) / 100,
         alelo: Math.round(totTaxasAlelo * 100) / 100,
         ifood: Math.round(totTaxasIfood * 100) / 100,
+        financas360: Math.round(totTaxasFinancas360 * 100) / 100,
         cieloBandeiras: bandeirasCieloMap,
         pixCieloBandeiras: bandeirasPixCieloMap,
         pixRedeBandeiras: bandeirasPixRedeMap,
         aleloBandeiras: bandeirasAleloMap,
         ifoodBandeiras: bandeirasIfoodMap,
+        financas360Bandeiras: bandeirasFinancas360Map,
       },
     }
   }, [matrizDias])
@@ -732,6 +771,17 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
+          {podeGerenciarFechamentos && (
+            <Button
+              onClick={() => setModalImportarFinancas360Aberto(true)}
+              size="sm"
+              className="text-xs h-8 bg-amber-700 hover:bg-amber-800 text-white font-semibold shadow-sm"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 mr-1.5" />
+              Importar Finanças 360
+            </Button>
+          )}
+
           {podeGerenciarFechamentos && (
             <Button
               onClick={() => setModalImportarConciliacaoAberto(true)}
@@ -995,6 +1045,23 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
               </span>
             )}
           </div>
+
+          {/* Finanças 360 (se houver taxas) */}
+          {resumoPeriodo.taxas.financas360 > 0 && (
+            <div>
+              <strong className="text-slate-700">Finanças 360:</strong>{' '}
+              {formatBRL(resumoPeriodo.taxas.financas360)}
+              {Object.keys(resumoPeriodo.taxas.financas360Bandeiras).length > 0 && (
+                <span className="text-slate-500">
+                  {' '}
+                  — por bandeira:{' '}
+                  {Object.entries(resumoPeriodo.taxas.financas360Bandeiras)
+                    .map(([band, val]) => `${band}: ${formatBRL(val)}`)
+                    .join(' • ')}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -1877,10 +1944,20 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
         </DialogContent>
       </Dialog>
 
-      {/* MODAL ÚNICO: IMPORTAR CONCILIAÇÃO (CIELO / ALELO / IFOOD) */}
+      {/* MODAL IMPORTAR CONCILIAÇÃO (CIELO / ALELO / IFOOD) */}
       <ModalImportarConciliacao
         aberto={modalImportarConciliacaoAberto}
         onOpenChange={setModalImportarConciliacaoAberto}
+        lojas={lojas}
+        lojaPadraoId={lojaFiltro}
+        usuarioId={user?.id}
+        onImportadoSucesso={carregarMatriz}
+      />
+
+      {/* MODAL IMPORTAR FINANÇAS 360 (ALIMENTA A LINHA FECHAMENTO) */}
+      <ModalImportarFinancas360
+        aberto={modalImportarFinancas360Aberto}
+        onOpenChange={setModalImportarFinancas360Aberto}
         lojas={lojas}
         lojaPadraoId={lojaFiltro}
         usuarioId={user?.id}
