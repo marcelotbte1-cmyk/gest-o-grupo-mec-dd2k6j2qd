@@ -46,13 +46,34 @@ describe('financas360ImportParser', () => {
         label: 'Créd TEF Parc',
         naoMapeada: false,
       })
+      // "cartao credito rotativo" é à vista e deve ser Créd TEF 1x
       expect(classificarModalidadeFinancas360('CARTAO CREDITO', 'TEF Credito', 'Rotativo')).toEqual(
         {
-          chave: 'cartaoCredParc',
-          label: 'Créd TEF Parc',
+          chave: 'cartaoCred1x',
+          label: 'Créd TEF 1x',
           naoMapeada: false,
         },
       )
+      expect(classificarModalidadeFinancas360('cartao cred rotativo')).toEqual({
+        chave: 'cartaoCred1x',
+        label: 'Créd TEF 1x',
+        naoMapeada: false,
+      })
+      expect(classificarModalidadeFinancas360('cartao cred tef', '', '1x')).toEqual({
+        chave: 'cartaoCred1x',
+        label: 'Créd TEF 1x',
+        naoMapeada: false,
+      })
+      expect(classificarModalidadeFinancas360('cartao cred tef', '', '1')).toEqual({
+        chave: 'cartaoCred1x',
+        label: 'Créd TEF 1x',
+        naoMapeada: false,
+      })
+      expect(classificarModalidadeFinancas360('cartao credito', '', 'parc 1x')).toEqual({
+        chave: 'cartaoCred1x',
+        label: 'Créd TEF 1x',
+        naoMapeada: false,
+      })
 
       // 4. cartao debito = Débito TEF
       expect(classificarModalidadeFinancas360('cartao debito')).toEqual({
@@ -145,6 +166,27 @@ describe('financas360ImportParser', () => {
       expect(classificarModalidadeFinancas360('POS CREDITO', 'Pos Credito', '3x')).toEqual({
         chave: 'posCredParc',
         label: 'PÓS Créd Parc',
+        naoMapeada: false,
+      })
+      // POS Crédito com rotativo ou 1x é PÓS Crédito (à vista)
+      expect(classificarModalidadeFinancas360('POS CREDITO', 'Pos Credito', 'Rotativo')).toEqual({
+        chave: 'posCred',
+        label: 'PÓS Crédito',
+        naoMapeada: false,
+      })
+      expect(classificarModalidadeFinancas360('pos cred rotativo')).toEqual({
+        chave: 'posCred',
+        label: 'PÓS Crédito',
+        naoMapeada: false,
+      })
+      expect(classificarModalidadeFinancas360('pos cred', '', '1x')).toEqual({
+        chave: 'posCred',
+        label: 'PÓS Crédito',
+        naoMapeada: false,
+      })
+      expect(classificarModalidadeFinancas360('pos cred', '', '1')).toEqual({
+        chave: 'posCred',
+        label: 'PÓS Crédito',
         naoMapeada: false,
       })
 
@@ -413,6 +455,104 @@ describe('financas360ImportParser', () => {
       expect(d1.taxasPorBandeira['Visa Credito']).toBe(70.37)
       expect(d1.totalTaxasDia).toBeGreaterThan(120)
       expect(res.totalTaxasConsolidado).toBe(d1.totalTaxasDia)
+    })
+
+    it('deve validar o caso de teste exato do usuário: Créd TEF Parc 409,73 e Créd TEF 1x 3.129,38', () => {
+      // Simulação do conjunto de vendas onde o rotativo (3.129,38) compõe Créd TEF 1x
+      // e o parcelado real (2x..12x) compõe Créd TEF Parc (409,73)
+      const headerRow = [
+        'Cód Loja',
+        'Nome Loja',
+        'Cód Venda',
+        'PDV',
+        'Data Venda',
+        'Valor Venda',
+        'Tipo Recebimento',
+        'Subtipo Recebimento',
+        'Parcelamento Recebimento',
+        'NSU',
+      ]
+
+      const linhas = [
+        headerRow,
+        // Rotativo / 1x totalizando 3.129,38
+        [
+          '3978',
+          'SP TAUBATE SH',
+          'V01',
+          '02',
+          '15/09/2026 10:00:00',
+          '2000,00',
+          'CARTAO CREDITO',
+          'TEF Credito',
+          'Rotativo',
+          'N01',
+        ],
+        [
+          '3978',
+          'SP TAUBATE SH',
+          'V02',
+          '02',
+          '15/09/2026 11:00:00',
+          '1129,38',
+          'CARTAO CREDITO',
+          'TEF Credito',
+          'Rotativo',
+          'N02',
+        ],
+        // Parcelado totalizando 409,73
+        [
+          '3978',
+          'SP TAUBATE SH',
+          'V03',
+          '03',
+          '15/09/2026 12:00:00',
+          '200,00',
+          'CARTAO CREDITO',
+          'TEF Credito',
+          'parc.2x',
+          'N03',
+        ],
+        [
+          '3978',
+          'SP TAUBATE SH',
+          'V04',
+          '03',
+          '15/09/2026 13:00:00',
+          '209,73',
+          'CARTAO CREDITO',
+          'TEF Credito',
+          'parc.3x',
+          'N04',
+        ],
+      ]
+
+      const wb = XLSX.utils.book_new()
+      const ws = XLSX.utils.aoa_to_sheet(linhas)
+      XLSX.utils.book_append_sheet(wb, ws, 'Finanças 360')
+      const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+
+      const res = parseFinancas360Workbook(buffer, 'financas_360_caso_usuario.xlsx')
+      expect(res.sucesso).toBe(true)
+      expect(res.dias).toHaveLength(1)
+
+      const dia = res.dias[0]
+      expect(dia.valoresPorChave.cartaoCredParc).toBe(409.73)
+      expect(dia.valoresPorChave.cartaoCred1x).toBe(3129.38)
+
+      // Conversão para Fechamento e Matriz
+      const mrObj = converterFinancas360ParaMasterRetail(dia)
+      const mockFechamentoDb = {
+        total_dia: mrObj.totalFaturamentoGeral,
+        total_dinheiro: mrObj.totalDinheiro,
+        total_cartao: mrObj.totalCartao,
+        detalhes_conciliacao: {
+          recebimentos: mrObj.recebimentos,
+        },
+      }
+      const valoresMatriz = extrairFechamentoValores(mockFechamentoDb)
+      expect(valoresMatriz.cartaoCredParc).toBe(409.73)
+      expect(valoresMatriz.cartaoCred1x).toBe(3129.38)
     })
 
     it('deve converter para fechamento alimentando com precisão a linha FECHAMENTO da matriz', () => {

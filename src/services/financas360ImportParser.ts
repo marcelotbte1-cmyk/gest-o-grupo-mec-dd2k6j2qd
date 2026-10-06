@@ -257,35 +257,40 @@ export function classificarModalidadeFinancas360(
     return { chave: 'posDeb', label: 'PÓS Débito', naoMapeada: false }
   }
 
-  // 10. POS Crédito Parcelado (pos cred parc2x, parc3x, parc4x, etc.)
-  if (
-    (tipo.includes('pos') &&
-      tipo.includes('cred') &&
-      (conjunto.includes('parc') ||
-        conjunto.includes('2x') ||
-        conjunto.includes('3x') ||
-        conjunto.includes('4x') ||
-        conjunto.includes('rotativo'))) ||
-    (subtipo.includes('pos') &&
-      subtipo.includes('cred') &&
-      (conjunto.includes('parc') ||
-        conjunto.includes('2x') ||
-        conjunto.includes('3x') ||
-        conjunto.includes('4x') ||
-        conjunto.includes('rotativo'))) ||
-    conjunto.includes('pos cred parc') ||
-    conjunto.includes('pos credito parc')
-  ) {
-    return { chave: 'posCredParc', label: 'PÓS Créd Parc', naoMapeada: false }
-  }
-
-  // 11. POS Crédito (à vista)
+  // 10 e 11. POS Crédito (1x / à vista vs Parcelado)
+  // Regra do usuário:
+  // - 'rotativo', 'a vista', parcelamento '1' ou '1x' -> PÓS Crédito (à vista)
+  // - apenas 'parc' + numeração (2x..12x) e 'parcelado' -> PÓS Créd Parc
   if (
     tipo === 'pos credito' ||
     (tipo.includes('pos') && tipo.includes('cred')) ||
     (subtipo.includes('pos') && subtipo.includes('cred')) ||
-    conjunto.includes('pos credito')
+    conjunto.includes('pos credito') ||
+    conjunto.includes('pos cred')
   ) {
+    const isExplicitamente1x =
+      parc === '1' ||
+      parc === '1x' ||
+      conjunto.includes('rotativo') ||
+      conjunto.includes('a vista') ||
+      conjunto.includes('1x') ||
+      conjunto.includes('1 x') ||
+      conjunto.includes('parc 1x') ||
+      conjunto.includes('parc.1x')
+
+    const isParcelado =
+      !isExplicitamente1x &&
+      (conjunto.includes('parcelado') ||
+        /\b(?:parc\.?|parcela(?:mento)?|p)?\s*(?:[2-9]|1[0-2])x\b/i.test(conjunto) ||
+        /\b(?:2x|3x|4x|5x|6x|7x|8x|9x|10x|11x|12x)\b/i.test(conjunto) ||
+        conjunto.includes('pos cred parc') ||
+        conjunto.includes('pos credito parc') ||
+        conjunto.includes('credito parc') ||
+        conjunto.includes('cred parc'))
+
+    if (isParcelado) {
+      return { chave: 'posCredParc', label: 'PÓS Créd Parc', naoMapeada: false }
+    }
     return { chave: 'posCred', label: 'PÓS Crédito', naoMapeada: false }
   }
 
@@ -301,6 +306,9 @@ export function classificarModalidadeFinancas360(
   }
 
   // 13 e 14. Cartão Crédito TEF (1x vs Parcelado)
+  // Regra do usuário:
+  // - 'rotativo', 'a vista', parcelamento '1' ou '1x' -> Créd TEF 1x
+  // - apenas 'parc' + numeração (2x..12x) e 'parcelado' -> Créd TEF Parc
   if (
     tipo.includes('cartao cred') ||
     tipo === 'credito' ||
@@ -308,21 +316,24 @@ export function classificarModalidadeFinancas360(
     conjunto.includes('cred tef') ||
     conjunto.includes('cartao credito')
   ) {
-    const isParcelado =
-      conjunto.includes('parc') ||
+    const isExplicitamente1x =
+      parc === '1' ||
+      parc === '1x' ||
       conjunto.includes('rotativo') ||
-      conjunto.includes('2x') ||
-      conjunto.includes('3x') ||
-      conjunto.includes('4x') ||
-      conjunto.includes('5x') ||
-      conjunto.includes('6x') ||
-      conjunto.includes('7x') ||
-      conjunto.includes('8x') ||
-      conjunto.includes('9x') ||
-      conjunto.includes('10x') ||
-      conjunto.includes('11x') ||
-      conjunto.includes('12x') ||
-      conjunto.includes('parcelado')
+      conjunto.includes('a vista') ||
+      conjunto.includes('1x') ||
+      conjunto.includes('1 x') ||
+      conjunto.includes('parc 1x') ||
+      conjunto.includes('parc.1x')
+
+    const isParcelado =
+      !isExplicitamente1x &&
+      (conjunto.includes('parcelado') ||
+        /\b(?:parc\.?|parcela(?:mento)?|p)?\s*(?:[2-9]|1[0-2])x\b/i.test(conjunto) ||
+        /\b(?:2x|3x|4x|5x|6x|7x|8x|9x|10x|11x|12x)\b/i.test(conjunto) ||
+        conjunto.includes('cartao credito parc') ||
+        conjunto.includes('credito parc') ||
+        conjunto.includes('cred parc'))
 
     if (isParcelado) {
       return { chave: 'cartaoCredParc', label: 'Créd TEF Parc', naoMapeada: false }
