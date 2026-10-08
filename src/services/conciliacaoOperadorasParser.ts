@@ -185,21 +185,35 @@ export function normalizarDataConciliacao(val: any): string {
  * se nenhum casar. Garante que "VALOR PAGO PELO CLIENTE (R$)" tenha precedência
  * sobre "VALOR DOS ITENS (R$)", evitando captura de coluna errada independente da ordem das colunas.
  */
+function normalizarTextoColuna(texto: any): string {
+  return String(texto || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+}
+
+/**
+ * Encontra índice de cabeçalho por correspondência EXATA por prioridade de termos.
+ * NUNCA faz correspondência parcial por substring, evitando que "valor" case em "valor saque"
+ * ou que "data" case em "data fiscal".
+ */
+function encontrarIndiceExatoCabecalho(cabecalho: string[], ...termos: string[]): number {
+  const normCols = cabecalho.map(normalizarTextoColuna)
+  for (const t of termos) {
+    const normT = normalizarTextoColuna(t)
+    if (!normT) continue
+    const idx = normCols.findIndex((c) => c === normT)
+    if (idx >= 0) return idx
+  }
+  return -1
+}
+
 function encontrarIndiceCabecalho(cabecalho: string[], ...termos: string[]): number {
-  const normCols = cabecalho.map((col) =>
-    String(col || '')
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .trim(),
-  )
+  const normCols = cabecalho.map(normalizarTextoColuna)
 
   for (const t of termos) {
-    const normT = t
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .trim()
+    const normT = normalizarTextoColuna(t)
     if (!normT) continue
 
     // 1ª tentativa para este termo: correspondência exata
@@ -1336,41 +1350,148 @@ export function parseRedeWorkbook(
 // Suporta arquivos CSV e XLSX transparentemente.
 // ============================================================================
 
+/**
+ * Extrai linhas de texto de um buffer ou string CSV, respeitando delimitadores
+ * como ponto-e-vírgula (padrão Brasil/SiTef), vírgula ou tabulação.
+ */
+function extrairLinhasCsvTexto(texto: string): string[][] {
+  const linhasCruas = texto.split(/\r?\n/)
+  if (linhasCruas.length === 0) return []
+
+  // Detecta o melhor delimitador na primeira linha com conteúdo
+  const primeiraComConteudo = linhasCruas.find((l) => l.trim().length > 0) || ''
+  const qtdPontoVirgula = (primeiraComConteudo.match(/;/g) || []).length
+  const qtdTab = (primeiraComConteudo.match(/\t/g) || []).length
+  const qtdVirgula = (primeiraComConteudo.match(/,/g) || []).length
+
+  let delimitador = ';'
+  if (qtdTab > qtdPontoVirgula && qtdTab > qtdVirgula) {
+    delimitador = '\t'
+  } else if (qtdVirgula > qtdPontoVirgula) {
+    delimitador = ','
+  }
+
+  const resultado: string[][] = []
+  let linhaAtual: string[] = []
+  let campoAtual = ''
+  let entreAspas = false
+
+  for (let i = 0; i < texto.length; i++) {
+    const c = texto[i]
+    const prox = texto[i + 1]
+
+    if (c === '"') {
+      if (entreAspas && prox === '"') {
+        campoAtual += '"'
+        i++
+      } else {
+        entreAspas = !entreAspas
+      }
+    } else if (c === delimitador && !entreAspas) {
+      linhaAtual.push(campoAtual.trim())
+      campoAtual = ''
+    } else if ((c === '\r' || c === '\n') && !entreAspas) {
+      if (c === '\r' && prox === '\n') {
+        i++
+      }
+      linhaAtual.push(campoAtual.trim())
+      if (linhaAtual.some((x) => x.length > 0)) {
+        resultado.push(linhaAtual)
+      }
+      linhaAtual = []
+      campoAtual = ''
+    } else {
+      campoAtual += c
+    }
+  }
+
+  if (campoAtual.length > 0 || linhaAtual.length > 0) {
+    linhaAtual.push(campoAtual.trim())
+    if (linhaAtual.some((x) => x.length > 0)) {
+      resultado.push(linhaAtual)
+    }
+  }
+
+  return resultado
+}
+
 export function parsePixCielo(
   fileBuffer: ArrayBuffer | string,
 ): ResultadoParseConciliacaoOperadora {
-  let wb: XLSX.WorkBook
-  if (typeof fileBuffer === 'string') {
-    wb = XLSX.read(fileBuffer, { type: 'string' })
-  } else {
-    wb = XLSX.read(fileBuffer, { type: 'array' })
-  }
+  let rows: any[][] = []
 
-  const sheetName = wb.SheetNames[0]
-  const sheet = wb.Sheets[sheetName]
-  const rows: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' })
+  // Decodificação robusta: se for string ou CSV em buffer de texto (ou XLSX)
+  if (typeof fileBuffer === 'string') {
+    // Tenta primeiro parse CSV nativo com ponto-e-vírgula/vírgula
+    rows = extrairLinhasCsvTexto(fileBuffer)
+    if (rows.length === 0) {
+      const wb = XLSX.read(fileBuffer, { type: 'string' })
+      const sheetName = wb.SheetNames[0]
+      rows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1, defval: '' })
+    }
+  } else {
+    // ArrayBuffer: tenta primeiro XLSX. Se for arquivo CSV em buffer, XLSX.read também lê,
+    // mas se for CSV com ';' puro podemos decodificar como texto UTF-8/Latin1 se falhar
+    let conseguiuXlsx = false
+    try {
+      // Inspeciona os primeiros bytes: arquivos ZIP/XLSX começam com "PK" (0x50, 0x4B)
+      const u8 = new Uint8Array(fileBuffer)
+      const ehZipOuXlsx = u8.length > 4 && u8[0] === 0x50 && u8[1] === 0x4b
+
+      if (!ehZipOuXlsx) {
+        // Tenta decodificar como texto UTF-8 ou Latin-1 (comum em exports SiTef)
+        let textoDecodificado = ''
+        try {
+          textoDecodificado = new TextDecoder('utf-8', { fatal: true }).decode(u8)
+        } catch {
+          textoDecodificado = new TextDecoder('iso-8859-1').decode(u8)
+        }
+
+        if (
+          textoDecodificado.includes(';') ||
+          textoDecodificado.toLowerCase().includes('relatorio de transacoes') ||
+          textoDecodificado.toLowerCase().includes('codigo loja') ||
+          textoDecodificado.toLowerCase().includes('data da venda')
+        ) {
+          rows = extrairLinhasCsvTexto(textoDecodificado)
+          conseguiuXlsx = rows.length > 0
+        }
+      }
+
+      if (!conseguiuXlsx) {
+        const wb = XLSX.read(fileBuffer, { type: 'array' })
+        const sheetName = wb.SheetNames[0]
+        rows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1, defval: '' })
+      }
+    } catch {
+      // Fallback decodificador de texto
+      const u8 = new Uint8Array(fileBuffer)
+      let texto = ''
+      try {
+        texto = new TextDecoder('utf-8').decode(u8)
+      } catch {
+        texto = new TextDecoder('iso-8859-1').decode(u8)
+      }
+      rows = extrairLinhasCsvTexto(texto)
+    }
+  }
 
   if (rows.length === 0) {
-    throw new Error('Arquivo PIX Cielo está vazio.')
+    throw new Error('Arquivo PIX TEF (SiTef ou Cielo) está vazio.')
   }
 
-  // Localiza a linha do cabeçalho procurando "Data da venda", "ID Pix", "TxID", etc.
+  // Localiza a linha do cabeçalho procurando os nomes chave.
   // Varre até 50 linhas para acomodar blocos de cabeçalho, ouvidoria, filtros e totalizadores no topo.
   // Detecta se é o layout SiTef ou Cielo pelo cabeçalho
   let idxHeader = -1
   let isSitefLayout = false
   const limiteBusca = Math.min(rows.length, 50)
 
-  // 1ª passada: procura linha de cabeçalho do SiTef (contém "Data" e "Código Loja" ou "Estado Transação")
+  // 1ª passada: procura linha de cabeçalho do SiTef
+  // Na linha de cabeçalho do SiTef existem colunas como "Data", "Código Loja", "Valor", "Estado Transação", "PDV", "NSU"
   for (let r = 0; r < limiteBusca; r++) {
     const rowRaw = rows[r] || []
-    const rowNorm = rowRaw.map((c) =>
-      String(c || '')
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .trim(),
-    )
+    const rowNorm = rowRaw.map(normalizarTextoColuna)
 
     // Se é linha de título ou metadados de geração do SiTef, ignora
     const rowJoined = rowNorm.join(' ')
@@ -1383,14 +1504,22 @@ export function parsePixCielo(
       continue
     }
 
-    const temData = rowNorm.some((c) => c === 'data' || c === 'data da venda')
-    const temCodigoLoja = rowNorm.some((c) => c === 'codigo loja' || c === 'cod loja')
+    const temDataExata = rowNorm.some((c) => c === 'data' || c === 'data fiscal')
+    const temCodigoLoja = rowNorm.some(
+      (c) => c === 'codigo loja' || c === 'cod loja' || c === 'cod. loja',
+    )
     const temEstadoTransacao = rowNorm.some(
       (c) => c === 'estado transacao' || c === 'estado da transacao',
     )
+    const temValorExato = rowNorm.some((c) => c === 'valor')
     const temPdv = rowNorm.some((c) => c === 'pdv')
+    const temNsu = rowNorm.some((c) => c === 'nsu')
 
-    if (temData && (temCodigoLoja || (temEstadoTransacao && temPdv))) {
+    // Ancoragem forte do SiTef: deve ter "data" + ("codigo loja" OU "estado transacao" OU "pdv" OU "nsu")
+    if (
+      temDataExata &&
+      (temCodigoLoja || (temEstadoTransacao && (temPdv || temValorExato || temNsu)))
+    ) {
       idxHeader = r
       isSitefLayout = true
       break
@@ -1400,14 +1529,8 @@ export function parsePixCielo(
   // 2ª passada: se não achou SiTef, busca padrão Cielo tradicional
   if (idxHeader === -1) {
     for (let r = 0; r < limiteBusca; r++) {
-      const rowStr = rows[r]
-        .map((c) =>
-          String(c || '')
-            .toLowerCase()
-            .normalize('NFD')
-            .replace(/[\u0300-\u036f]/g, ''),
-        )
-        .join(' ')
+      const rowNorm = (rows[r] || []).map(normalizarTextoColuna)
+      const rowStr = rowNorm.join(' ')
 
       if (rowStr.includes('filtros:') || rowStr.includes('totalizador')) {
         continue
@@ -1437,15 +1560,18 @@ export function parsePixCielo(
 
   if (idxHeader === -1) {
     throw new Error(
-      'Cabeçalho do relatório PIX TEF (SiTef ou Cielo) não identificado. Esperado colunas como: "Data;Código Loja;...;Estado Transação" (SiTef) ou "Data da venda;Valor bruto;ID Pix" (Cielo).',
+      'Cabeçalho do relatório PIX TEF (SiTef ou Cielo) não identificado. Esperado colunas como: "Data;Código Loja;...;Valor;...;Estado Transação" (SiTef) ou "Data da venda;Valor bruto;ID Pix" (Cielo).',
     )
   }
 
-  const header = rows[idxHeader].map((c) => String(c).trim())
+  const header = rows[idxHeader].map((c) => String(c || '').trim())
 
-  // Mapeamento de colunas dependendo do layout detectado
+  // Mapeamento de colunas dependendo do layout detectado:
+  // (1) Ancorar pelos NOMES das colunas: resolver índices por nome EXATO, nunca por posição fixa
+  //     e nunca por correspondência parcial descuidada (para "valor" não casar com "valor saque"
+  //     ou "codigo loja" ser confundido com valor).
   const idxData = isSitefLayout
-    ? encontrarIndiceCabecalho(header, 'data', 'data fiscal', 'data da venda')
+    ? encontrarIndiceExatoCabecalho(header, 'data', 'data fiscal', 'data da venda')
     : encontrarIndiceCabecalho(
         header,
         'data da venda',
@@ -1457,11 +1583,11 @@ export function parsePixCielo(
       )
 
   const idxEstadoTransacao = isSitefLayout
-    ? encontrarIndiceCabecalho(header, 'estado transacao', 'estado da transacao')
+    ? encontrarIndiceExatoCabecalho(header, 'estado transacao', 'estado da transacao')
     : -1
 
   const idxStatusCielo = !isSitefLayout
-    ? encontrarIndiceCabecalho(
+    ? encontrarIndiceExatoCabecalho(
         header,
         'situacao da venda',
         'situacao',
@@ -1471,9 +1597,10 @@ export function parsePixCielo(
       )
     : -1
 
+  // (2) Somar EXCLUSIVAMENTE a coluna "Valor": correspondência estrita
   const idxValorBruto = isSitefLayout
-    ? encontrarIndiceCabecalho(header, 'valor', 'valor bruto')
-    : encontrarIndiceCabecalho(
+    ? encontrarIndiceExatoCabecalho(header, 'valor', 'valor bruto', 'vr bruto', 'vlr bruto')
+    : encontrarIndiceExatoCabecalho(
         header,
         'valor bruto',
         'vr bruto',
@@ -1482,7 +1609,19 @@ export function parsePixCielo(
         'valor',
       )
 
-  const idxTaxa = encontrarIndiceCabecalho(
+  const idxPdv = isSitefLayout
+    ? encontrarIndiceExatoCabecalho(header, 'pdv', 'terminal logico', 'terminal')
+    : -1
+
+  const idxNsu = isSitefLayout
+    ? encontrarIndiceExatoCabecalho(header, 'nsu', 'nsu host', 'nsu host aux')
+    : -1
+
+  const idxProduto = isSitefLayout
+    ? encontrarIndiceExatoCabecalho(header, 'produto', 'descricao transacao')
+    : -1
+
+  const idxTaxa = encontrarIndiceExatoCabecalho(
     header,
     'taxa/tarifa',
     'total de taxas',
@@ -1492,7 +1631,7 @@ export function parsePixCielo(
     'taxa',
   )
 
-  const idxValorLiquido = encontrarIndiceCabecalho(
+  const idxValorLiquido = encontrarIndiceExatoCabecalho(
     header,
     'valor liquido',
     'vr liquido',
@@ -1500,7 +1639,7 @@ export function parsePixCielo(
   )
 
   const idxEstab = isSitefLayout
-    ? encontrarIndiceCabecalho(header, 'codigo loja', 'estabelecimento', 'loja')
+    ? encontrarIndiceExatoCabecalho(header, 'codigo loja', 'cod loja', 'estabelecimento', 'loja')
     : encontrarIndiceCabecalho(header, 'estabelecimento', 'codigo do estabelecimento')
 
   const idxCnpj = encontrarIndiceCabecalho(
@@ -1511,7 +1650,7 @@ export function parsePixCielo(
   )
 
   const idxBandeira = isSitefLayout
-    ? encontrarIndiceCabecalho(header, 'rede', 'psp', 'produto', 'descricao transacao')
+    ? encontrarIndiceExatoCabecalho(header, 'rede', 'psp', 'produto', 'descricao transacao')
     : encontrarIndiceCabecalho(header, 'bandeira', 'forma de pagamento', 'modalidade')
 
   let cnpjDetectado = ''
@@ -1635,25 +1774,30 @@ export function parsePixCielo(
     linhasValidas++
   }
 
-  // Regra da Tarefa (2): PIX CIELO grava na coluna PIX TEF da CONCILIAÇÃO
+  // Regra da Tarefa (2): PIX TEF / SiTef / Cielo grava na coluna PIX TEF da CONCILIAÇÃO
   const diasOrdenados: ResumoConciliacaoDia[] = Array.from(diasMap.entries())
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([dataIso, info]) => ({
-      dataIso,
-      valores: {
-        pixTef: info.bruto,
-      },
-      taxas: {
-        totalTaxas: info.taxas,
-        taxasPorColuna: {
-          pixTef: info.taxas,
+    .map(([dataIso, info]) => {
+      const brutoArredondado = Math.round(info.bruto * 100) / 100
+      const taxasArredondadas = Math.round(info.taxas * 100) / 100
+      const liquidoArredondado = Math.round(info.liquido * 100) / 100
+      return {
+        dataIso,
+        valores: {
+          pixTef: brutoArredondado,
         },
-        taxasPorBandeira: info.taxasPorBandeira,
-      },
-      totalBrutoDia: info.bruto,
-      totalLiquidoDia: info.liquido,
-      quantidadeTransacoes: info.transacoes,
-    }))
+        taxas: {
+          totalTaxas: taxasArredondadas,
+          taxasPorColuna: {
+            pixTef: taxasArredondadas,
+          },
+          taxasPorBandeira: info.taxasPorBandeira,
+        },
+        totalBrutoDia: brutoArredondado,
+        totalLiquidoDia: liquidoArredondado,
+        quantidadeTransacoes: info.transacoes,
+      }
+    })
 
   const datas = diasOrdenados.map((d) => d.dataIso)
 

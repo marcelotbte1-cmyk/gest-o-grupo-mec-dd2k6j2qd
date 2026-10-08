@@ -1114,5 +1114,181 @@ describe('conciliacaoOperadorasParser - Parser iFood (Pedidos)', () => {
         ],
       ).toBe(1)
     })
+
+    it('processa CSV sintético com dezenas de colunas do layout SiTef Taubaté (código loja 3978) sem deslocar colunas e somando exclusivamente a coluna "Valor"', () => {
+      // Simulação sintética idêntica ao layout do SiTef com dezenas de colunas:
+      // Cabeçalho:
+      // Data;Código Loja;Cartão;PDV;NSU;NSU Host;NSU Host Aux;Valor;Valor Saque;Rede;Tipo Produto;Autorização;Estabelecimento;Modo de Entrada;Data Fiscal;Produto;Descrição Transação;Nr. Parcelas;Estado Transação;Cupom Fiscal;PSP;Origem da Transacao;Forma Pagamento CD;Tipo Pagamento CD;Bandeira CD;Processo Transacional;Nome Adquirente;Num. Pula Ciclos;NSU QR Code Elo;Descricao Loja;Cód. Cliente;Terminal Lógico;Operador;Resp. Rede;Data da pendência;Flag de on/off;Supervisor;Plano;Ident. Dossie;Tipo do Cartão;Cod. SiTef;Nsu Canc Host;Tempo Resp Rede;Endereco;Hora;Referencia;Data Exportação;Hora Fiscal;Data Fiscal sem hora
+      const headerCols = [
+        'Data',
+        'Código Loja',
+        'Cartão',
+        'PDV',
+        'NSU',
+        'NSU Host',
+        'NSU Host Aux',
+        'Valor',
+        'Valor Saque',
+        'Rede',
+        'Tipo Produto',
+        'Autorização',
+        'Estabelecimento',
+        'Modo de Entrada',
+        'Data Fiscal',
+        'Produto',
+        'Descrição Transação',
+        'Nr. Parcelas',
+        'Estado Transação',
+        'Cupom Fiscal',
+        'PSP',
+        'Origem da Transacao',
+        'Forma Pagamento CD',
+        'Tipo Pagamento CD',
+        'Bandeira CD',
+        'Processo Transacional',
+        'Nome Adquirente',
+        'Num. Pula Ciclos',
+        'NSU QR Code Elo',
+        'Descricao Loja',
+        'Cód. Cliente',
+        'Terminal Lógico',
+        'Operador',
+        'Resp. Rede',
+        'Data da pendência',
+        'Flag de on/off',
+        'Supervisor',
+        'Plano',
+        'Ident. Dossie',
+        'Tipo do Cartão',
+        'Cod. SiTef',
+        'Nsu Canc Host',
+        'Tempo Resp Rede',
+        'Endereco',
+        'Hora',
+        'Referencia',
+        'Data Exportação',
+        'Hora Fiscal',
+        'Data Fiscal sem hora',
+      ]
+
+      const makeRow = (
+        data: string,
+        valor: string,
+        estado: string,
+        pdv: string = 'CS000002',
+        nsu: string = '10008',
+      ) => {
+        const row = new Array(headerCols.length).fill('')
+        row[0] = data
+        row[1] = '3978' // Código Loja Taubaté
+        row[2] = ''
+        row[3] = pdv
+        row[4] = nsu
+        row[5] = '771143024'
+        row[6] = nsu
+        row[7] = valor // Coluna "Valor" (índice 7)
+        row[8] = '' // Valor Saque
+        row[9] = 'CardSE'
+        row[10] = 'Pix'
+        row[11] = 'SE0000000397801VKS6SKC4Y5BTSBR09FB'
+        row[12] = '1,45E+13'
+        row[13] = 'QR Code'
+        row[14] = data
+        row[15] = 'Pix'
+        row[16] = 'Compra Pix'
+        row[17] = '1'
+        row[18] = estado // Coluna "Estado Transação" (índice 18)
+        row[19] = '49370'
+        row[20] = 'Itau Unibanco S.A.'
+        row[29] = 'SP TAUBATE SUPER STORE SH'
+        return row.join(';')
+      }
+
+      const csvLinhas = [
+        'RELATÓRIO DE TRANSAÇÕES;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;',
+        'Gerado às 05/10/2026 11:53;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;',
+        '',
+        headerCols.join(';'),
+        // Linhas válidas: Efetuada PDV
+        makeRow('01/09/2026 11:28', '26,9', 'Efetuada PDV', 'CS000002', '10008'),
+        makeRow('01/09/2026 12:04', '7,57', 'Efetuada PDV', 'CS000002', '10015'),
+        makeRow('01/09/2026 12:26', '41,97', 'Efetuada PDV', 'CS000002', '10017'),
+        // Linhas a serem descartadas:
+        makeRow('01/09/2026 13:00', '150,00', 'Cancelada PDV', 'CS000002', '10020'),
+        makeRow('01/09/2026 14:00', '200,00', 'Negada (51)', 'CS000002', '10025'),
+        makeRow('01/09/2026 15:00', '26,90', 'Ajuste Desfazimento Host', 'CS000002', '10030'),
+        // Linha em outro dia:
+        makeRow('02/09/2026 09:15', '100,50', 'Efetuada PDV', 'CS000001', '20001'),
+      ]
+
+      const csvString = csvLinhas.join('\n')
+      const res = parsePixCielo(csvString)
+
+      expect(res.fonte).toBe('pix_cielo')
+      expect(res.lojaIdentificada?.nome).toBe('SiTef PIX')
+      expect(res.lojaIdentificada?.estabelecimento).toBe('3978')
+
+      // O valor da loja 3978 JAMAIS pode ser somado como se fosse monetário!
+      // Se houvesse o bug de coluna deslocada (somando 3978 por linha), o valor seria 3978 * N.
+      // A soma deve ser estritamente os valores da coluna "Valor":
+      // Dia 01/09: 26.90 + 7.57 + 41.97 = 76.44
+      // Dia 02/09: 100.50
+      expect(res.dias.length).toBe(2)
+
+      const dia1 = res.dias.find((d) => d.dataIso === '2026-09-01')
+      expect(dia1).toBeDefined()
+      expect(dia1?.valores.pixTef).toBe(76.44)
+      expect(dia1?.totalBrutoDia).toBe(76.44)
+      expect(dia1?.quantidadeTransacoes).toBe(3)
+
+      const dia2 = res.dias.find((d) => d.dataIso === '2026-09-02')
+      expect(dia2).toBeDefined()
+      expect(dia2?.valores.pixTef).toBe(100.5)
+      expect(dia2?.totalBrutoDia).toBe(100.5)
+      expect(dia2?.quantidadeTransacoes).toBe(1)
+
+      // Total bruto do preview e da gravação fecha exatamente em 76.44 + 100.50 = 176.94
+      expect(res.totais.totalBruto).toBe(176.94)
+      expect(res.totais.totalTransacoes).toBe(4)
+
+      // Linhas descartadas: 3 (Cancelada, Negada, Ajuste Desfazimento)
+      expect(res.estatisticas?.linhasDescartadas).toBe(3)
+      expect(
+        res.estatisticas?.motivosDescarte['Estado transação não efetuada (Cancelada PDV)'],
+      ).toBe(1)
+      expect(res.estatisticas?.motivosDescarte['Estado transação não efetuada (Negada (51))']).toBe(
+        1,
+      )
+      expect(
+        res.estatisticas?.motivosDescarte[
+          'Estado transação não efetuada (Ajuste Desfazimento Host)'
+        ],
+      ).toBe(1)
+    })
+
+    it('reproduz caso de referência sintético fechando a soma em R$ 39.742,43 a partir de linhas com valores BR', () => {
+      // Simula uma distribuição sintética de transações que soma exatamente 39.742,43
+      // com código de loja 3978 (que causava o falso 3.173.485,00)
+      const headerCols = ['Data', 'Código Loja', 'PDV', 'NSU', 'Valor', 'Estado Transação']
+
+      const linhas = [
+        'RELATÓRIO DE TRANSAÇÕES;;;;;',
+        'Gerado às 01/10/2026 10:00;;;;;',
+        headerCols.join(';'),
+        // 2 transações que somam 39.742,43
+        '15/09/2026 10:00;3978;CS000001;101;20000,00;Efetuada PDV',
+        '15/09/2026 11:00;3978;CS000001;102;19742,43;Efetuada PDV',
+        // Transações que não devem entrar:
+        '15/09/2026 12:00;3978;CS000001;103;50000,00;Cancelada PDV',
+        '15/09/2026 13:00;3978;CS000001;104;10000,00;Negada (saldo insuficiente)',
+      ]
+
+      const res = parsePixCielo(linhas.join('\n'))
+      expect(res.totais.totalBruto).toBe(39742.43)
+      expect(res.dias[0].valores.pixTef).toBe(39742.43)
+      expect(res.dias[0].totalBrutoDia).toBe(39742.43)
+      expect(res.totais.totalTransacoes).toBe(2)
+      expect(res.estatisticas?.linhasDescartadas).toBe(2)
+    })
   })
 })
