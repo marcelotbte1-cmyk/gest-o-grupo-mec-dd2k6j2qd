@@ -10,8 +10,8 @@ import { parseMazzaRelatorioDetalhado } from './mazzaImportParser'
 import * as XLSX from 'xlsx'
 
 describe('conciliacaoMatrizService', () => {
-  it('deve ter exatamente as 15 colunas especificadas do Master Retail', () => {
-    expect(COLUNAS_MATRIZ).toHaveLength(15)
+  it('deve ter exatamente as 16 colunas especificadas (incluindo a nova coluna Canais)', () => {
+    expect(COLUNAS_MATRIZ).toHaveLength(16)
     const chaves = COLUNAS_MATRIZ.map((c) => c.key)
     expect(chaves).toContain('dinheiro')
     expect(chaves).toContain('cartaoCred1x')
@@ -27,6 +27,7 @@ describe('conciliacaoMatrizService', () => {
     expect(chaves).toContain('ecommerce')
     expect(chaves).toContain('mazzaDinheiro')
     expect(chaves).toContain('boleto')
+    expect(chaves).toContain('canais')
     expect(chaves).toContain('totalDia')
   })
 
@@ -46,14 +47,15 @@ describe('conciliacaoMatrizService', () => {
       ecommerce: 0,
       mazzaDinheiro: 120,
       boleto: 0,
+      canais: 0,
       totalDia: 2450,
     }
 
     const conc: ConciliacaoValoresMatriz = {
-      dinheiro: 950, // Conciliação menor que fechamento (falta de 50)
+      dinheiro: 950,
       cartaoCred1x: 500,
       cartaoCredParc: 300,
-      cartaoDebTef: 200, // Conciliação menor que fechamento (falta de 50)
+      cartaoDebTef: 200,
       pixTef: 150,
       pixPos: 50,
       alimentacaoTef: 0,
@@ -64,26 +66,31 @@ describe('conciliacaoMatrizService', () => {
       ecommerce: 0,
       mazzaDinheiro: 120,
       boleto: 0,
+      canais: 0,
       totalDia: 2350,
     }
 
-    // Sem cancelamentos: 2350 + 0 - 2450 = -100 na regra anterior, mas conforme a regra do usuário:
     // RESULTADO = CONCILIAÇÃO + CANCELAMENTOS − FECHAMENTO
-    // conc (2350) + 0 - fech (2450) = -100 (ou seja, se conciliação foi menor, 2350 - 2450 = -100)
-    // Atenção à convenção de sinal do usuário:
-    // RESULTADO = CONCILIAÇÃO + CANCELAMENTOS − FECHAMENTO
-    // "Resultado positivo = falta, negativo = sobra"
-    // Exemplo: se o cálculo direto der número com sinal, exibimos conforme a convenção do usuário.
-    // 2350 + 0 - 2450 = -100
+    // 2350 + 0 - 2450 = -100 (sobra de caixa)
     const res = calcularResultadoMatriz(fech, conc, 0)
     expect(res.dinheiro).toBe(-50)
     expect(res.cartaoCred1x).toBe(0)
     expect(res.cartaoDebTef).toBe(-50)
+    expect(res.canais).toBe(0)
     expect(res.totalDia).toBe(-100)
 
     // Com cancelamentos de 100: 2350 + 100 - 2450 = 0
     const resComCanc = calcularResultadoMatriz(fech, conc, 100)
     expect(resComCanc.totalDia).toBe(0)
+
+    // Teste com resultado positivo = falta de caixa
+    const concFalta: ConciliacaoValoresMatriz = {
+      ...conc,
+      dinheiro: 1200,
+      totalDia: 2600,
+    }
+    const resFalta = calcularResultadoMatriz(fech, concFalta, 0)
+    expect(resFalta.totalDia).toBe(150) // dif > 0 = falta
   })
 
   it('extrai corretamente os valores do fechamento com recebimentos discriminados', () => {
@@ -110,6 +117,7 @@ describe('conciliacaoMatrizService', () => {
     expect(valores.ifood).toBe(100)
     expect(valores.mazzaDinheiro).toBe(100)
     expect(valores.boleto).toBe(50)
+    expect(valores.canais).toBe(0)
     expect(valores.totalDia).toBe(1500)
   })
 
@@ -129,6 +137,7 @@ describe('conciliacaoMatrizService', () => {
       ecommerce: 0,
       mazzaDinheiro: 400,
       boleto: 0,
+      canais: 0,
       totalDia: 2800,
     }
 
@@ -147,6 +156,7 @@ describe('conciliacaoMatrizService', () => {
       ecommerce: 0,
       mazzaDinheiro: 400,
       boleto: 0,
+      canais: 0,
       totalDia: 2750, // 2750 vs 2800
     }
 
@@ -157,6 +167,54 @@ describe('conciliacaoMatrizService', () => {
     // Financeiro confere cancelamento de R$ 50 no PDV e lança: 2750 + 50 - 2800 = 0
     const comCanc = calcularResultadoMatriz(fech, conc, 50)
     expect(comCanc.totalDia).toBe(0)
+  })
+
+  it('deve incluir coluna "canais" nas colunas da matriz, na soma da conciliação e no resultado', () => {
+    // 1. Verifica presença em COLUNAS_MATRIZ
+    const colunaCanais = COLUNAS_MATRIZ.find((c) => c.key === 'canais')
+    expect(colunaCanais).toBeDefined()
+    expect(colunaCanais?.label).toBe('Canais')
+    expect(colunaCanais?.tipo).toBe('moeda')
+
+    // 2. Fechamento padrão tem canais zerado (vendas corporativas não passam pelo PDV)
+    const fech = extrairFechamentoValores(null)
+    expect(fech.canais).toBe(0)
+
+    // 3. Conciliação com canais (vendas corporativas da Loja 02)
+    const conc: ConciliacaoValoresMatriz = {
+      dinheiro: 1000,
+      cartaoCred1x: 500,
+      cartaoCredParc: 0,
+      cartaoDebTef: 0,
+      pixTef: 0,
+      pixPos: 0,
+      alimentacaoTef: 0,
+      posDeb: 0,
+      posCred: 0,
+      posCredParc: 0,
+      ifood: 0,
+      ecommerce: 0,
+      mazzaDinheiro: 0,
+      boleto: 0,
+      canais: 850.5,
+      totalDia: 2350.5,
+    }
+
+    // Soma das colunas incluindo canais
+    let somaConc = 0
+    COLUNAS_MATRIZ.forEach((col) => {
+      if (col.key !== 'totalDia') {
+        somaConc += (conc as any)[col.key] || 0
+      }
+    })
+    expect(somaConc).toBe(2350.5)
+
+    // 4. Resultado incluindo canais
+    const fechComTotal = { ...fech, totalDia: 1500 }
+    const resultado = calcularResultadoMatriz(fechComTotal, conc, 0)
+    expect(resultado.canais).toBe(850.5)
+    // totalDia = (2350.5 + 0) - 1500 = 850.5
+    expect(resultado.totalDia).toBe(850.5)
   })
 })
 

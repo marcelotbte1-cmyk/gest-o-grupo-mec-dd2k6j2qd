@@ -61,4 +61,35 @@ describe('normalizarData em AuditoriaFechamentoCacau', () => {
     const resultadoSemCanc = concTotal + 0 - fechTotal
     expect(resultadoSemCanc).toBe(-100)
   })
+
+  it('valida racional de falta/sobra: resultado POSITIVO = FALTA de caixa, resultado NEGATIVO = SOBRA de caixa', () => {
+    // Regra:
+    // dif > 0 => 'Falta de caixa' (sugerir Math.abs)
+    // dif < 0 => 'Sobra de caixa' (sugerir Math.abs)
+    const obterTipoESugestao = (dif: number) => {
+      const tipo: 'Falta de caixa' | 'Sobra de caixa' =
+        dif < 0 ? 'Sobra de caixa' : 'Falta de caixa'
+      const valorAbs = Math.abs(dif)
+      const valorFormatado = valorAbs > 0 ? valorAbs.toFixed(2).replace('.', ',') : ''
+      return { tipo, valorAbs, valorFormatado }
+    }
+
+    // Caso 1: Fechamento 1000, Conciliação 1200 => dif = +200 => FALTA de caixa
+    const falta = obterTipoESugestao(200)
+    expect(falta.tipo).toBe('Falta de caixa')
+    expect(falta.valorAbs).toBe(200)
+    expect(falta.valorFormatado).toBe('200,00')
+
+    // Caso 2: Fechamento 1000, Conciliação 800 => dif = -200 => SOBRA de caixa
+    const sobra = obterTipoESugestao(-200)
+    expect(sobra.tipo).toBe('Sobra de caixa')
+    expect(sobra.valorAbs).toBe(200)
+    expect(sobra.valorFormatado).toBe('200,00')
+
+    // Caso 3: dif = 0 => padrão sem divergência
+    const zero = obterTipoESugestao(0)
+    expect(zero.tipo).toBe('Falta de caixa')
+    expect(zero.valorAbs).toBe(0)
+    expect(zero.valorFormatado).toBe('')
+  })
 })

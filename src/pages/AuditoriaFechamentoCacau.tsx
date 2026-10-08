@@ -158,14 +158,9 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
   const [ocJustificativa, setOcJustificativa] = useState<string>('')
   const [salvandoOcorrenciaDireta, setSalvandoOcorrenciaDireta] = useState(false)
 
-  // Modais de Sobra/Falta e Detalhes
+  // Modal de Detalhes
   const [diaSelecionado, setDiaSelecionado] = useState<DiaMatrizConciliacao | null>(null)
   const [modalDetalheAberto, setModalDetalheAberto] = useState(false)
-  const [modalSobraFaltaAberto, setModalSobraFaltaAberto] = useState(false)
-  const [sobraFaltaValor, setSobraFaltaValor] = useState<string>('')
-  const [sobraFaltaTipo, setSobraFaltaTipo] = useState<'sobra' | 'falta' | 'exata'>('falta')
-  const [sobraFaltaMotivo, setSobraFaltaMotivo] = useState<string>('')
-  const [salvandoSobraFalta, setSalvandoSobraFalta] = useState(false)
 
   // Auditoria explícita (Item 2 e 3)
   const [modalAuditoriaAberto, setModalAuditoriaAberto] = useState(false)
@@ -308,6 +303,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
           ecommerce: valoresSalvos.ecommerce || 0,
           mazzaDinheiro: valoresSalvos.mazzaDinheiro || 0,
           boleto: valoresSalvos.boleto || 0,
+          canais: valoresSalvos.canais || 0,
           totalDia: 0,
         }
 
@@ -572,19 +568,21 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
     }
   }
 
-  // Abertura do formulário de ocorrência direta de falta/sobra de caixa (Item 2)
-  // Fórmula: RESULTADO = CONCILIAÇÃO + CANCELAMENTOS − FECHAMENTO.
-  // Positivo = falta, Negativo = sobra.
+  // Abertura do formulário de ocorrência direta de falta/sobra de caixa
+  // Regra correta (Fórmula: RESULTADO = CONCILIAÇÃO + CANCELAMENTOS − FECHAMENTO):
+  // Resultado POSITIVO = FALTA de caixa (dif > 0);
+  // Resultado NEGATIVO = SOBRA de caixa (dif < 0).
   const handleAbrirOcorrenciaDireta = (dia: DiaMatrizConciliacao) => {
     setDiaOcorrencia(dia)
     const dif = dia.resultado.totalDia
     const tipoOc: 'Falta de caixa' | 'Sobra de caixa' =
-      dif > 0 ? 'Falta de caixa' : 'Sobra de caixa'
+      dif < 0 ? 'Sobra de caixa' : 'Falta de caixa'
     setOcTipo(tipoOc)
-    // O valor conferido inicial é a divergência calculada em módulo (duas casas)
-    setOcValorConferido(Math.abs(dif) > 0 ? Math.abs(dif).toFixed(2).replace('.', ',') : '')
+    // Valor sugerido: Math.abs da diferença, formatado em BRL (ex.: "150,00")
+    const valorSugeridoAbs = Math.abs(dif)
+    setOcValorConferido(valorSugeridoAbs > 0 ? valorSugeridoAbs.toFixed(2).replace('.', ',') : '')
     setOcDescricao(
-      `Divergência apurada no fechamento de ${dia.data} (${dia.lojaCodigo}): ${tipoOc} de ${formatBRL(Math.abs(dif))}. Conferência manual do financeiro.`,
+      `Divergência apurada no fechamento de ${dia.data} (${dia.lojaCodigo}): ${tipoOc} de ${formatBRL(valorSugeridoAbs)}. Conferência manual do financeiro.`,
     )
     setOcJustificativa('')
     setModalOcorrenciaAberto(true)
@@ -758,68 +756,6 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
       })
     } finally {
       setSalvandoEdicao(false)
-    }
-  }
-
-  // Lançar Sobra/Falta manual auditável
-  const handleSalvarSobraFalta = async () => {
-    if (!diaSelecionado?.fechamentoId) return
-    const rawVal = sobraFaltaValor.trim()
-    const parsedVal = rawVal ? parseFloat(rawVal.replace(',', '.')) : 0
-    const valorNum = isNaN(parsedVal) ? 0 : Math.abs(parsedVal)
-
-    try {
-      setSalvandoSobraFalta(true)
-      const ajusteReal =
-        sobraFaltaTipo === 'exata' ? 0 : sobraFaltaTipo === 'sobra' ? valorNum : -valorNum
-      const novoStatus = Math.abs(ajusteReal) > 0 ? 'Divergência' : 'Conciliado'
-
-      const descricaoAjuste =
-        ajusteReal === 0
-          ? 'Conferido sem diferença (R$ 0,00)'
-          : `${sobraFaltaTipo.toUpperCase()} de R$ ${valorNum.toFixed(2)}`
-
-      await pb.collection('fechamentos').update(diaSelecionado.fechamentoId, {
-        sobra_falta: ajusteReal,
-        observacoes: `${diaSelecionado.statusTexto} | Ajuste Financeiro: ${descricaoAjuste} - Motivo: ${sobraFaltaMotivo || 'Conferência de caixa/envelope'}`,
-        status: novoStatus,
-      })
-
-      if (Math.abs(ajusteReal) > 0) {
-        await pb.collection('ocorrencias').create({
-          loja_id: diaSelecionado.lojaId,
-          tipo: sobraFaltaTipo === 'sobra' ? 'Sobra de caixa' : 'Falta de caixa',
-          categoria: 'Caixa',
-          prioridade: valorNum > 50 ? 'Alta' : 'Média',
-          origem: 'Manual',
-          valor: valorNum,
-          descricao: `Lançamento manual de ${sobraFaltaTipo} de R$ ${valorNum.toFixed(2)} no fechamento do dia ${diaSelecionado.data} pelo financeiro. Motivo: ${sobraFaltaMotivo || 'Conferência de envelope/caixa'}`,
-          status: 'Aberta',
-          fechamento_id: diaSelecionado.fechamentoId,
-          responsavel_id: user?.id,
-        })
-      }
-
-      toast({
-        title: 'Lançamento registrado!',
-        description:
-          ajusteReal === 0
-            ? 'Fechamento conciliado sem divergência.'
-            : `${sobraFaltaTipo === 'sobra' ? 'Sobra' : 'Falta'} de R$ ${valorNum.toFixed(2)} registrada.`,
-      })
-
-      setModalSobraFaltaAberto(false)
-      setSobraFaltaValor('')
-      setSobraFaltaMotivo('')
-      carregarMatriz()
-    } catch (e: any) {
-      toast({
-        title: 'Erro ao registrar',
-        description: e.message || 'Falha ao salvar a sobra/falta.',
-        variant: 'destructive',
-      })
-    } finally {
-      setSalvandoSobraFalta(false)
     }
   }
 
@@ -1318,10 +1254,10 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
         </div>
       </div>
 
-      {/* MATRIZ DE CONCILIAÇÃO COMPLETA: 15 Colunas, 3 Linhas por dia */}
+      {/* MATRIZ DE CONCILIAÇÃO COMPLETA: 16 Colunas de valores, 4 Linhas por dia */}
       <Card className="border-slate-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto max-w-full">
-          <table className="w-full text-xs text-left border-collapse min-w-[1350px]">
+          <table className="w-full text-xs text-left border-collapse min-w-[1450px]">
             <thead className="bg-slate-100 border-b border-slate-200 text-slate-700 uppercase tracking-wider text-[10px] sticky top-0 z-10">
               <tr>
                 <th className="p-2 font-bold w-28 border-r border-slate-200">Data / Loja</th>
@@ -1343,13 +1279,13 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
             <tbody className="divide-y-2 divide-slate-200">
               {loading ? (
                 <tr>
-                  <td colSpan={18} className="p-8 text-center text-slate-400">
+                  <td colSpan={19} className="p-8 text-center text-slate-400">
                     Carregando matriz de conciliação...
                   </td>
                 </tr>
               ) : matrizDias.length === 0 ? (
                 <tr>
-                  <td colSpan={18} className="p-8 text-center text-slate-500">
+                  <td colSpan={19} className="p-8 text-center text-slate-500">
                     Nenhum fechamento encontrado para o período. Importe relatórios Master Retail /
                     Mazza na página de Importações.
                   </td>
@@ -1503,25 +1439,6 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                               <Button
                                 variant="ghost"
                                 size="sm"
-                                className="h-6 px-1.5 text-[11px] text-amber-700 hover:bg-amber-100 w-full justify-start"
-                                onClick={() => {
-                                  setDiaSelecionado(dia)
-                                  if (dia.sobraFaltaReal === 0) {
-                                    setSobraFaltaTipo('exata')
-                                    setSobraFaltaValor('0')
-                                  } else {
-                                    setSobraFaltaTipo(dia.sobraFaltaReal > 0 ? 'sobra' : 'falta')
-                                    setSobraFaltaValor(String(Math.abs(dia.sobraFaltaReal)))
-                                  }
-                                  setModalSobraFaltaAberto(true)
-                                }}
-                              >
-                                Sobra/Falta
-                              </Button>
-
-                              <Button
-                                variant="ghost"
-                                size="sm"
                                 className="h-6 px-1.5 text-[11px] text-rose-700 hover:bg-rose-100 w-full justify-start"
                                 onClick={() => {
                                   setDiaParaExcluir(dia)
@@ -1639,7 +1556,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                             <>
                               {/* Célula de Valor do cancelamento (editável manualmente) */}
                               <td
-                                colSpan={14}
+                                colSpan={15}
                                 className="p-1 border-r border-slate-200 text-left bg-transparent"
                               >
                                 <div className="flex items-center gap-2 px-1">
@@ -2258,111 +2175,6 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
         </DialogContent>
       </Dialog>
 
-      {/* MODAL 5: SOBRA / FALTA AUDITÁVEL */}
-      <Dialog open={modalSobraFaltaAberto} onOpenChange={setModalSobraFaltaAberto}>
-        <DialogContent className="max-w-md text-xs">
-          <DialogHeader>
-            <DialogTitle className="text-sm font-bold text-slate-900">
-              Lançamento de Sobra / Falta Auditável
-            </DialogTitle>
-          </DialogHeader>
-
-          {diaSelecionado && (
-            <div className="space-y-4 pt-2">
-              <p className="text-slate-600">
-                Loja: <strong>{diaSelecionado.lojaCodigo}</strong> • Data:{' '}
-                <strong>{diaSelecionado.data}</strong>
-              </p>
-
-              <div className="space-y-2">
-                <label className="font-semibold text-slate-700 block">Tipo de Apuração</label>
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSobraFaltaTipo('falta')}
-                    className={`py-2 text-center rounded border font-semibold ${
-                      sobraFaltaTipo === 'falta'
-                        ? 'border-rose-600 bg-rose-50 text-rose-800'
-                        : 'border-slate-200 bg-white text-slate-700'
-                    }`}
-                  >
-                    Falta de Caixa
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSobraFaltaTipo('sobra')}
-                    className={`py-2 text-center rounded border font-semibold ${
-                      sobraFaltaTipo === 'sobra'
-                        ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
-                        : 'border-slate-200 bg-white text-slate-700'
-                    }`}
-                  >
-                    Sobra de Caixa
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSobraFaltaTipo('exata')
-                      setSobraFaltaValor('0')
-                    }}
-                    className={`py-2 text-center rounded border font-semibold ${
-                      sobraFaltaTipo === 'exata'
-                        ? 'border-blue-600 bg-blue-50 text-blue-800'
-                        : 'border-slate-200 bg-white text-slate-700'
-                    }`}
-                  >
-                    Sem Diferença (R$ 0,00)
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label className="font-semibold text-slate-700 block">Valor (R$)</label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  placeholder="0,00"
-                  value={sobraFaltaValor}
-                  onChange={(e) => setSobraFaltaValor(e.target.value)}
-                  className="text-xs h-9 font-mono"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="font-semibold text-slate-700 block">
-                  Motivo / Justificativa Auditável
-                </label>
-                <textarea
-                  rows={3}
-                  placeholder="Ex: Diferença na contagem do envelope no escritório..."
-                  value={sobraFaltaMotivo}
-                  onChange={(e) => setSobraFaltaMotivo(e.target.value)}
-                  className="w-full text-xs p-2 rounded border border-slate-200 bg-white"
-                />
-              </div>
-            </div>
-          )}
-
-          <DialogFooter className="flex items-center justify-end gap-2 pt-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setModalSobraFaltaAberto(false)}
-              className="text-xs"
-            >
-              Cancelar
-            </Button>
-            <Button
-              size="sm"
-              disabled={salvandoSobraFalta}
-              onClick={handleSalvarSobraFalta}
-              className="bg-amber-600 hover:bg-amber-700 text-white text-xs"
-            >
-              {salvandoSobraFalta ? 'Salvando...' : 'Confirmar Lançamento'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
       {/* MODAL 6: AUDITORIA EXPLÍCITA PELO FINANCEIRO (Item 2 e 3) */}
       <Dialog open={modalAuditoriaAberto} onOpenChange={setModalAuditoriaAberto}>
         <DialogContent className="max-w-md text-xs">
@@ -2431,10 +2243,11 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                     <span className="font-semibold text-slate-700">Sobra / Falta Física:</span>
                     <span
                       className={`font-mono font-bold ${
-                        diaSelecionado.sobraFaltaReal < 0 ? 'text-rose-600' : 'text-emerald-700'
+                        diaSelecionado.sobraFaltaReal > 0 ? 'text-rose-600' : 'text-amber-700'
                       }`}
                     >
-                      {formatBRL(diaSelecionado.sobraFaltaReal)}
+                      {formatBRL(Math.abs(diaSelecionado.sobraFaltaReal))} (
+                      {diaSelecionado.sobraFaltaReal > 0 ? 'Falta' : 'Sobra'})
                     </span>
                   </div>
                 )}

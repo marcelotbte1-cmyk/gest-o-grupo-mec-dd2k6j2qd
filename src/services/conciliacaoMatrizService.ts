@@ -15,6 +15,7 @@ export interface FechamentoValoresMatriz {
   ecommerce: number
   mazzaDinheiro: number
   boleto: number
+  canais: number // Vendas corporativas fora do PDV (zerada por padrão no fechamento)
   totalDia: number
 }
 
@@ -33,6 +34,7 @@ export interface ConciliacaoValoresMatriz {
   ecommerce: number
   mazzaDinheiro: number
   boleto: number
+  canais: number // Lançamento manual para vendas corporativas Loja 02
   totalDia: number
 }
 
@@ -70,6 +72,7 @@ export interface ResultadoValoresMatriz {
   ecommerce: number
   mazzaDinheiro: number
   boleto: number
+  canais: number
   totalDia: number
 }
 
@@ -151,6 +154,7 @@ export const COLUNAS_MATRIZ = [
   { key: 'ecommerce', label: 'E-commerce', tipo: 'moeda' },
   { key: 'mazzaDinheiro', label: 'Mazza Dinheiro', tipo: 'moeda' },
   { key: 'boleto', label: 'Boleto', tipo: 'moeda' },
+  { key: 'canais', label: 'Canais', tipo: 'moeda' },
   { key: 'totalDia', label: 'Total Dia', tipo: 'moeda' },
 ] as const
 
@@ -172,10 +176,11 @@ export function extrairFechamentoValores(fech: any): FechamentoValoresMatriz {
       posDeb: 0,
       posCred: 0,
       posCredParc: 0,
-      ifood: fech.total_ifood || 0,
+      ifood: 0,
       ecommerce: 0,
       mazzaDinheiro: 0,
       boleto: 0,
+      canais: 0,
       totalDia: 0,
     }
   }
@@ -309,6 +314,7 @@ export function extrairFechamentoValores(fech: any): FechamentoValoresMatriz {
     ecommerce: Math.round(ecommerce * 100) / 100,
     mazzaDinheiro: Math.round(mazzaDinheiro * 100) / 100,
     boleto: Math.round(boleto * 100) / 100,
+    canais: 0, // Vendas corporativas não passam pelo PDV
     totalDia: totalDia > 0 ? totalDia : Math.round((fech.total_dia || 0) * 100) / 100,
   }
 }
@@ -346,6 +352,7 @@ export function calcularResultadoMatriz(
     ecommerce: calc(conc.ecommerce, fech.ecommerce),
     mazzaDinheiro: calc(conc.mazzaDinheiro, fech.mazzaDinheiro),
     boleto: calc(conc.boleto, fech.boleto),
+    canais: calc(conc.canais || 0, fech.canais || 0),
     totalDia,
   }
 }
@@ -815,12 +822,12 @@ export async function auditarDiaFechamento(params: {
     const detalhesFalta: string[] = []
     if (difResultadoTotal > 0.05) {
       detalhesFalta.push(
-        `Diferença na linha RESULTADO de R$ ${difResultadoTotal.toFixed(2)} (${dia.resultado.totalDia < 0 ? 'Falta na conciliação' : 'Sobra na conciliação'})`,
+        `Diferença na linha RESULTADO de R$ ${difResultadoTotal.toFixed(2)} (${dia.resultado.totalDia > 0 ? 'Falta de caixa' : 'Sobra de caixa'})`,
       )
     }
     if (sobraFaltaTotal > 0.05) {
       detalhesFalta.push(
-        `Sobra/Falta física de caixa de R$ ${sobraFaltaTotal.toFixed(2)} (${dia.sobraFaltaReal < 0 ? 'Falta' : 'Sobra'})`,
+        `Sobra/Falta física de caixa de R$ ${sobraFaltaTotal.toFixed(2)} (${dia.sobraFaltaReal > 0 ? 'Falta' : 'Sobra'})`,
       )
     }
     throw new Error(
