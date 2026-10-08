@@ -39,13 +39,16 @@ import {
   extrairFechamentoValores,
   calcularResultadoMatriz,
   carregarLancamentosConciliacao,
+  carregarCancelamentosFechamento,
   salvarConciliacaoCelula,
+  salvarCancelamentoFechamento,
   excluirFechamentoComFilhos,
   excluirLoteFechamentos,
   auditarDiaFechamento,
   FechamentoValoresMatriz,
   ConciliacaoValoresMatriz,
 } from '@/services/conciliacaoMatrizService'
+import { getNomeCurtoLoja } from '@/lib/formatters'
 
 interface OperacaoItem {
   id: string
@@ -138,6 +141,23 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
   // chave: `${lojaId}_${dataIso}_${colunaKey}` => valor string digitado
   const [edicoesConciliacao, setEdicoesConciliacao] = useState<Record<string, string>>({})
   const [salvandoCelula, setSalvandoCelula] = useState<string | null>(null)
+
+  // Edição inline de cancelamentos
+  // chave: `${lojaId}_${dataIso}_valor` => string, chave `${lojaId}_${dataIso}_obs` => string
+  const [edicoesCancelamentoValor, setEdicoesCancelamentoValor] = useState<Record<string, string>>(
+    {},
+  )
+  const [edicoesCancelamentoObs, setEdicoesCancelamentoObs] = useState<Record<string, string>>({})
+  const [salvandoCancelamento, setSalvandoCancelamento] = useState<string | null>(null)
+
+  // Modal Ocorrência Direta de Falta/Sobra de Caixa (Item 2)
+  const [modalOcorrenciaAberto, setModalOcorrenciaAberto] = useState(false)
+  const [diaOcorrencia, setDiaOcorrencia] = useState<DiaMatrizConciliacao | null>(null)
+  const [ocTipo, setOcTipo] = useState<'Falta de caixa' | 'Sobra de caixa'>('Falta de caixa')
+  const [ocValorConferido, setOcValorConferido] = useState<string>('')
+  const [ocDescricao, setOcDescricao] = useState<string>('')
+  const [ocJustificativa, setOcJustificativa] = useState<string>('')
+  const [salvandoOcorrenciaDireta, setSalvandoOcorrenciaDireta] = useState(false)
 
   // Modais de Sobra/Falta e Detalhes
   const [diaSelecionado, setDiaSelecionado] = useState<DiaMatrizConciliacao | null>(null)
@@ -233,10 +253,18 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
       // Busca ocorrências abertas
       const ocorrencias = await pb.collection('ocorrencias').getFullList({
         filter: `status = 'Aberta'`,
+        sort: '-created',
       })
 
       // Busca conciliações externas já lançadas (Cielo, e-commerce, dinheiro, etc.)
       const mapaConciliacoes = await carregarLancamentosConciliacao(
+        lojaFiltro,
+        dtIniNorm,
+        dtFimNorm,
+      )
+
+      // Busca cancelamentos manuais gravados
+      const mapaCancelamentos = await carregarCancelamentosFechamento(
         lojaFiltro,
         dtIniNorm,
         dtFimNorm,
@@ -252,6 +280,11 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
 
         // Linha A: FECHAMENTO
         const fechValores = extrairFechamentoValores(f)
+
+        // Linha CANCELAMENTOS (entre Fechamento e Conciliação)
+        const cancSalvo = mapaCancelamentos.get(chaveDia)
+        const cancelamentoValor = Number(cancSalvo?.valor) || 0
+        const cancelamentoObs = cancSalvo?.observacao || ''
 
         // Linha B: CONCILIAÇÃO
         const concSalva = mapaConciliacoes.get(chaveDia)
@@ -293,15 +326,27 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
         })
         concValores.totalDia = Math.round(somaConc * 100) / 100
 
-        // Linha C: RESULTADO (Conciliação − Fechamento)
-        const resultadoValores = calcularResultadoMatriz(fechValores, concValores)
-
-        // Ocorrência aberta
-        const temOc = ocorrencias.some(
-          (oc) =>
-            oc.fechamento_id === f.id ||
-            (oc.loja_id === f.loja_id && (oc.descricao || '').includes(dStr)),
+        // Linha C: RESULTADO = (FECHAMENTO − CANCELAMENTOS) − CONCILIAÇÃO
+        const resultadoValores = calcularResultadoMatriz(
+          fechValores,
+          concValores,
+          cancelamentoValor,
         )
+
+        // Ocorrências abertas do dia
+        const ocsDoDia = ocorrencias
+          .filter(
+            (oc) =>
+              oc.fechamento_id === f.id ||
+              (oc.loja_id === f.loja_id && (oc.descricao || '').includes(dStr)),
+          )
+          .map((oc) => ({
+            id: oc.id,
+            tipo: oc.tipo || 'Ocorrência',
+            valor: oc.valor,
+            descricao: oc.descricao || '',
+          }))
+        const temOc = ocsDoDia.length > 0
 
         const sobraFalta = typeof f.sobra_falta === 'number' ? f.sobra_falta : 0
         let statusTipo: 'conciliado' | 'divergencia' | 'pendente' = 'conciliado'
@@ -326,6 +371,16 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
           fechamentoId: f.id,
           fechamentoRaw: f,
           fechamento: fechValores,
+          cancelamento: {
+            id: cancSalvo?.id,
+            valor: cancelamentoValor,
+            observacao: cancelamentoObs,
+            valorAnterior: cancSalvo?.valor_anterior,
+            usuarioId: cancSalvo?.usuario_id,
+            usuarioNome: cancSalvo?.usuario_nome,
+            atualizadoEm: cancSalvo?.updated || cancSalvo?.created,
+            historico: cancSalvo?.historico_auditoria,
+          },
           conciliacao: concValores,
           resultado: resultadoValores,
           taxasOperadoras: concSalva?.taxas_operadoras,
@@ -333,6 +388,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
           statusTexto,
           statusTipo,
           temOcorrenciaAberta: temOc,
+          ocorrenciasAbertas: ocsDoDia,
           responsavelNome: f.responsavel_nome || '—',
           detalhesMazza: f.detalhes_mazza_sessoes,
           auditado: !!f.auditado,
@@ -396,7 +452,8 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
               if (c.key !== 'totalDia') somaConc += (novaConc as any)[c.key] || 0
             })
             novaConc.totalDia = Math.round(somaConc * 100) / 100
-            const novoResultado = calcularResultadoMatriz(d.fechamento, novaConc)
+            const cancVal = d.cancelamento?.valor || 0
+            const novoResultado = calcularResultadoMatriz(d.fechamento, novaConc, cancVal)
 
             return {
               ...d,
@@ -428,6 +485,197 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
       })
     } finally {
       setSalvandoCelula(null)
+    }
+  }
+
+  // Salvar valor/observação de Cancelamentos (Item 1)
+  const handleSalvarCancelamento = async (
+    dia: DiaMatrizConciliacao,
+    novoValorStr?: string,
+    novaObsStr?: string,
+  ) => {
+    const key = `${dia.lojaId}_${dia.data}`
+    const rawVal = novoValorStr !== undefined ? novoValorStr : edicoesCancelamentoValor[key]
+    const rawObs = novaObsStr !== undefined ? novaObsStr : edicoesCancelamentoObs[key]
+
+    // Se nenhum dos dois foi editado no estado local, não precisa salvar
+    if (rawVal === undefined && rawObs === undefined) return
+
+    let valorNum = dia.cancelamento?.valor || 0
+    if (rawVal !== undefined) {
+      const strLimpa = String(rawVal)
+        .replace(/[—-]/g, '')
+        .trim()
+      if (strLimpa !== '') {
+        const parsed = parseFloat(
+          strLimpa
+            .replace(/[R$\s]/g, '')
+            .replace(/\./g, '')
+            .replace(',', '.'),
+        )
+        valorNum = isNaN(parsed) ? 0 : Math.round(parsed * 100) / 100
+      } else {
+        valorNum = 0
+      }
+    }
+
+    const obsFinal =
+      rawObs !== undefined ? rawObs.trim() : (dia.cancelamento?.observacao || '').trim()
+
+    try {
+      setSalvandoCancelamento(key)
+      const salvo = await salvarCancelamentoFechamento({
+        lojaId: dia.lojaId,
+        dataIso: dia.data,
+        valor: valorNum,
+        observacao: obsFinal,
+        usuarioId: user?.id,
+        usuarioNome: user?.name || user?.email || 'Financeiro',
+        fechamentoId: dia.fechamentoId,
+      })
+
+      // Atualiza o estado da matriz recalculando RESULTADO = (FECHAMENTO − CANCELAMENTOS) − CONCILIAÇÃO
+      setMatrizDias((prev) =>
+        prev.map((d) => {
+          if (d.lojaId === dia.lojaId && d.data === dia.data) {
+            const novoResultado = calcularResultadoMatriz(d.fechamento, d.conciliacao, valorNum)
+            return {
+              ...d,
+              cancelamento: {
+                id: salvo.id,
+                valor: valorNum,
+                observacao: obsFinal,
+                valorAnterior: salvo.valor_anterior,
+                usuarioId: user?.id,
+                usuarioNome: user?.name || user?.email || 'Financeiro',
+                atualizadoEm: salvo.updated || salvo.created,
+                historico: salvo.historico_auditoria,
+              },
+              resultado: novoResultado,
+            }
+          }
+          return d
+        }),
+      )
+
+      // Limpa os rascunhos locais
+      setEdicoesCancelamentoValor((prev) => {
+        const clone = { ...prev }
+        delete clone[key]
+        return clone
+      })
+      setEdicoesCancelamentoObs((prev) => {
+        const clone = { ...prev }
+        delete clone[key]
+        return clone
+      })
+
+      toast({
+        title: 'Cancelamento gravado!',
+        description: `Cancelamento de ${formatBRL(valorNum)} conferido e registrado com trilha de auditoria.`,
+      })
+    } catch (e: any) {
+      console.error('Erro ao salvar cancelamento:', e)
+      toast({
+        title: 'Erro ao salvar cancelamento',
+        description: e.message || 'Falha na gravação do abatimento.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoCancelamento(null)
+    }
+  }
+
+  // Abertura do formulário de ocorrência direta de falta/sobra de caixa (Item 2)
+  const handleAbrirOcorrenciaDireta = (dia: DiaMatrizConciliacao) => {
+    setDiaOcorrencia(dia)
+    const dif = dia.resultado.totalDia
+    const tipoOc: 'Falta de caixa' | 'Sobra de caixa' =
+      dif < 0 ? 'Falta de caixa' : 'Sobra de caixa'
+    setOcTipo(tipoOc)
+    // O valor conferido inicial é a divergência calculada em módulo (duas casas)
+    setOcValorConferido(Math.abs(dif) > 0 ? Math.abs(dif).toFixed(2).replace('.', ',') : '')
+    setOcDescricao(
+      `Divergência apurada no fechamento de ${dia.data} (${dia.lojaCodigo}): ${tipoOc} de ${formatBRL(Math.abs(dif))}. Conferência manual do financeiro.`,
+    )
+    setOcJustificativa('')
+    setModalOcorrenciaAberto(true)
+  }
+
+  // Confirmação do registro da ocorrência pré-preenchida com valor conferido (Item 2)
+  const handleConfirmarOcorrenciaDireta = async () => {
+    if (!diaOcorrencia) return
+
+    const rawVal = ocValorConferido
+      .replace(/[R$\s]/g, '')
+      .replace(/\./g, '')
+      .replace(',', '.')
+      .trim()
+    const valorNum = parseFloat(rawVal)
+    const valorFinal = isNaN(valorNum) ? 0 : Math.round(valorNum * 100) / 100
+
+    if (!ocDescricao.trim()) {
+      toast({
+        title: 'Descrição necessária',
+        description: 'Informe o contexto ou detalhe da ocorrência.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    try {
+      setSalvandoOcorrenciaDireta(true)
+      const novaOc = await pb.collection('ocorrencias').create({
+        loja_id: diaOcorrencia.lojaId,
+        tipo: ocTipo,
+        categoria: 'Caixa',
+        prioridade: valorFinal > 50 ? 'Alta' : 'Média',
+        origem: 'Manual',
+        valor: valorFinal,
+        descricao: ocDescricao.trim(),
+        justificativa: ocJustificativa.trim() || undefined,
+        status: 'Aberta',
+        fechamento_id: diaOcorrencia.fechamentoId || undefined,
+        responsavel_id: user?.id,
+      })
+
+      toast({
+        title: 'Ocorrência registrada!',
+        description: `${ocTipo} vinculada ao fechamento do dia ${diaOcorrencia.data}.`,
+      })
+
+      // Atualiza na matriz o array de ocorrências abertas para o dia
+      setMatrizDias((prev) =>
+        prev.map((d) => {
+          if (d.lojaId === diaOcorrencia.lojaId && d.data === diaOcorrencia.data) {
+            const list = d.ocorrenciasAbertas ? [...d.ocorrenciasAbertas] : []
+            list.unshift({
+              id: novaOc.id,
+              tipo: novaOc.tipo,
+              valor: novaOc.valor,
+              descricao: novaOc.descricao,
+            })
+            return {
+              ...d,
+              temOcorrenciaAberta: true,
+              ocorrenciasAbertas: list,
+            }
+          }
+          return d
+        }),
+      )
+
+      setModalOcorrenciaAberto(false)
+      setDiaOcorrencia(null)
+    } catch (e: any) {
+      console.error('Erro ao registrar ocorrência direta:', e)
+      toast({
+        title: 'Erro ao registrar ocorrência',
+        description: e.message || 'Falha ao salvar a divergência.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoOcorrenciaDireta(false)
     }
   }
 
@@ -634,6 +882,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
   // Totais do período e consolidação linear de taxas por tipo/bandeira (Item 2)
   const resumoPeriodo = useMemo(() => {
     let totFechamento = 0
+    let totCancelamentos = 0
     let totConciliacao = 0
     let totResultado = 0
     let totTaxasCielo = 0
@@ -651,6 +900,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
 
     matrizDias.forEach((d) => {
       totFechamento += d.fechamento.totalDia
+      totCancelamentos += d.cancelamento?.valor || 0
       totConciliacao += d.conciliacao.totalDia
       totResultado += d.resultado.totalDia
 
@@ -734,6 +984,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
 
     return {
       fechamento: Math.round(totFechamento * 100) / 100,
+      cancelamentos: Math.round(totCancelamentos * 100) / 100,
       conciliacao: Math.round(totConciliacao * 100) / 100,
       resultado: Math.round(totResultado * 100) / 100,
       totalDias: matrizDias.length,
@@ -762,11 +1013,11 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <Layers className="w-5 h-5 text-amber-600" />
-            Matriz de Conciliação de Fechamentos Cacau Show
+            Matriz de Auditoria de Fechamentos Cacau Show
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Conferência estruturada por dia (Fechamento Master Retail / Mazza × Conciliação Externa
-            × Resultado com resultado negativo em vermelho)
+            Conferência estruturada por dia: Fechamento × Cancelamentos PDV × Conciliação Externa ×
+            Resultado auditável com registro direto de ocorrência
           </p>
         </div>
 
@@ -907,10 +1158,10 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
       </Card>
 
       {/* Resumo da Matriz no Período */}
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+      <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs">
         <div className="p-2.5 bg-white border border-slate-200 rounded-lg">
           <span className="text-[10px] text-slate-500 uppercase tracking-wider block">
-            Fechamento Total (Master Retail + Mazza)
+            Fechamento Total
           </span>
           <span className="text-sm font-bold text-slate-900 font-mono">
             {formatBRL(resumoPeriodo.fechamento)}
@@ -920,17 +1171,27 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
 
         <div className="p-2.5 bg-white border border-slate-200 rounded-lg">
           <span className="text-[10px] text-slate-500 uppercase tracking-wider block">
-            Conciliação Total (Cielo, iFood, e-Commerce, etc.)
+            Cancelamentos PDV (Abatimento)
           </span>
-          <span className="text-sm font-bold text-slate-900 font-mono">
-            {formatBRL(resumoPeriodo.conciliacao)}
+          <span className="text-sm font-bold text-amber-900 font-mono">
+            {formatBRL(resumoPeriodo.cancelamentos)}
           </span>
-          <span className="text-[10px] text-slate-400 block">Relatórios externos</span>
+          <span className="text-[10px] text-slate-400 block">Conferidos no PDV</span>
         </div>
 
         <div className="p-2.5 bg-white border border-slate-200 rounded-lg">
           <span className="text-[10px] text-slate-500 uppercase tracking-wider block">
-            Diferença Geral (Conciliação − Fechamento)
+            Conciliação Total
+          </span>
+          <span className="text-sm font-bold text-slate-900 font-mono">
+            {formatBRL(resumoPeriodo.conciliacao)}
+          </span>
+          <span className="text-[10px] text-slate-400 block">Operadoras e cartões</span>
+        </div>
+
+        <div className="p-2.5 bg-white border border-slate-200 rounded-lg">
+          <span className="text-[10px] text-slate-500 uppercase tracking-wider block">
+            Diferença Geral: (Fech − Canc) − Conc
           </span>
           <span
             className={`text-sm font-bold font-mono ${
@@ -944,17 +1205,17 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
             {formatBRL(resumoPeriodo.resultado)}
           </span>
           <span className="text-[10px] text-slate-400 block">
-            {resumoPeriodo.resultado < 0 ? 'Falta acumulada (vermelho)' : 'Equilibrado ou sobra'}
+            {resumoPeriodo.resultado < 0 ? 'Diferença negativa (vermelho)' : 'Equilibrado ou sobra'}
           </span>
         </div>
 
         <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg flex flex-col justify-center">
           <span className="text-[10px] text-slate-500 uppercase tracking-wider block">
-            Instrução de Uso
+            Fórmula de Auditoria
           </span>
-          <p className="text-[11px] text-slate-600">
-            Digite valores na linha <strong>CONCILIAÇÃO</strong>. O recálculo da linha{' '}
-            <strong>RESULTADO</strong> é automático com resultado negativo em vermelho.
+          <p className="text-[11px] text-slate-600 leading-tight">
+            <strong>RESULTADO</strong> = (FECHAMENTO − CANCELAMENTOS) − CONCILIAÇÃO. Registre
+            ocorrências na linha RESULTADO.
           </p>
         </div>
       </div>
@@ -1109,22 +1370,19 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                     <React.Fragment key={chaveLinha}>
                       {/* LINHA 1: FECHAMENTO (Master Retail + Mazza) */}
                       <tr className="bg-amber-50/70 hover:bg-amber-100/60 border-t-2 border-slate-300">
-                        {/* Célula mesclada de Data / Loja */}
+                        {/* Célula mesclada de Data / Loja — ITEM 3: apenas Loja 01, Loja 02, etc. SEM o nome da loja */}
                         <td
-                          rowSpan={3}
+                          rowSpan={4}
                           className="p-2 border-r border-slate-200 align-top bg-slate-50/50 font-mono"
                         >
                           <div className="font-bold text-slate-900">{dia.data}</div>
-                          <div className="text-[11px] font-semibold text-amber-900">
-                            {dia.lojaCodigo}
-                          </div>
-                          <div className="text-[10px] text-slate-500 truncate max-w-[100px]">
-                            {dia.lojaNome}
+                          <div className="text-xs font-bold text-amber-950 mt-0.5">
+                            {getNomeCurtoLoja({ codigo: dia.lojaCodigo, nome: dia.lojaNome })}
                           </div>
                           <div className="text-[10px] text-slate-400 mt-1">
                             Resp: {dia.responsavelNome}
                           </div>
-                          {/* Indicador linear sem badge/pílula (Item 2: Regra do Auditado explícito) */}
+                          {/* Indicador linear sem badge/pílula */}
                           <div className="mt-1 text-[11px]">
                             {dia.auditado ? (
                               <div>
@@ -1139,9 +1397,34 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                               <span className="font-semibold text-amber-700">Em aberto</span>
                             )}
                           </div>
+                          {/* ITEM 2: Ocorrências abertas em texto linear simples com link direto */}
                           {dia.temOcorrenciaAberta && (
-                            <div className="text-[10px] text-rose-600 font-semibold mt-0.5">
-                              • Ocorrência
+                            <div className="mt-1 text-[10px] text-slate-600 border-t border-slate-200 pt-1 space-y-0.5">
+                              <span className="font-semibold text-rose-700 block">
+                                Ocorrência(s) aberta(s):
+                              </span>
+                              {dia.ocorrenciasAbertas && dia.ocorrenciasAbertas.length > 0 ? (
+                                dia.ocorrenciasAbertas.map((oc) => (
+                                  <a
+                                    key={oc.id}
+                                    href={`/ocorrencias?id=${oc.id}`}
+                                    className="block text-slate-700 hover:text-amber-700 underline truncate max-w-[120px]"
+                                    title={`${oc.tipo} — ${oc.descricao}`}
+                                  >
+                                    • {oc.tipo}
+                                    {oc.valor != null && oc.valor > 0
+                                      ? ` (${formatBRL(oc.valor)})`
+                                      : ''}
+                                  </a>
+                                ))
+                              ) : (
+                                <a
+                                  href={`/ocorrencias`}
+                                  className="text-rose-600 hover:underline block"
+                                >
+                                  • Ver ocorrência
+                                </a>
+                              )}
                             </div>
                           )}
                         </td>
@@ -1167,9 +1450,9 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                           )
                         })}
 
-                        {/* Ações mescladas no bloco de 3 linhas */}
+                        {/* Ações mescladas no bloco de 4 linhas */}
                         <td
-                          rowSpan={3}
+                          rowSpan={4}
                           className="p-2 text-center align-middle border-l border-slate-200 space-y-1 bg-slate-50/30"
                         >
                           <Button
@@ -1260,8 +1543,121 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                         </td>
                       </tr>
 
+                      {/* LINHA CANCELAMENTOS (ITEM 1: entre Fechamento e Conciliação) */}
+                      <tr className="bg-orange-50/40 hover:bg-orange-100/40 border-t border-orange-200">
+                        {/* Rótulo Linha Cancelamentos */}
+                        <td className="p-2 border-r border-slate-200 font-bold text-amber-950 bg-amber-100 text-center text-[10px]">
+                          CANCELAMENTOS
+                        </td>
+
+                        {/* Células de Cancelamentos: valor e observação livres */}
+                        {(() => {
+                          const cancKey = `${dia.lojaId}_${dia.data}`
+                          const isSavingCanc = salvandoCancelamento === cancKey
+                          const cancValAtual = dia.cancelamento?.valor || 0
+                          const cancObsAtual = dia.cancelamento?.observacao || ''
+
+                          const valDisplay =
+                            edicoesCancelamentoValor[cancKey] !== undefined
+                              ? edicoesCancelamentoValor[cancKey]
+                              : cancValAtual > 0
+                                ? formatBRL(cancValAtual)
+                                : '—'
+
+                          const obsDisplay =
+                            edicoesCancelamentoObs[cancKey] !== undefined
+                              ? edicoesCancelamentoObs[cancKey]
+                              : cancObsAtual
+
+                          return (
+                            <>
+                              {/* Célula de Valor do cancelamento (editável manualmente) */}
+                              <td
+                                colSpan={4}
+                                className="p-1 border-r border-slate-200 text-left bg-transparent"
+                              >
+                                <div className="flex items-center gap-1">
+                                  <span className="text-[10px] text-amber-900 font-semibold uppercase tracking-wider pl-1">
+                                    Valor abatido:
+                                  </span>
+                                  <input
+                                    type="text"
+                                    placeholder="R$ 0,00"
+                                    value={valDisplay}
+                                    disabled={isSavingCanc}
+                                    onFocus={(e) => {
+                                      if (
+                                        edicoesCancelamentoValor[cancKey] === undefined &&
+                                        cancValAtual > 0
+                                      ) {
+                                        setEdicoesCancelamentoValor((prev) => ({
+                                          ...prev,
+                                          [cancKey]: String(cancValAtual).replace('.', ','),
+                                        }))
+                                        e.target.select()
+                                      }
+                                    }}
+                                    onChange={(e) => {
+                                      const v = e.target.value
+                                      setEdicoesCancelamentoValor((prev) => ({
+                                        ...prev,
+                                        [cancKey]: v,
+                                      }))
+                                    }}
+                                    onBlur={() => handleSalvarCancelamento(dia)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        ;(e.target as HTMLElement).blur()
+                                      }
+                                    }}
+                                    className="w-32 text-right font-mono text-xs px-1.5 py-0.5 rounded border border-amber-200 hover:border-amber-400 focus:border-amber-600 focus:bg-white outline-none bg-white/70 font-semibold text-amber-950"
+                                  />
+                                </div>
+                              </td>
+
+                              {/* Célula de Observação do cancelamento */}
+                              <td
+                                colSpan={10}
+                                className="p-1 border-r border-slate-200 text-left bg-transparent"
+                              >
+                                <div className="flex items-center gap-1.5 w-full">
+                                  <span className="text-[10px] text-slate-500 whitespace-nowrap">
+                                    Obs (nº venda cancelada / forma conferida no PDV):
+                                  </span>
+                                  <input
+                                    type="text"
+                                    placeholder="Ex: Venda cancelada nº 45892 no PDV 01, TEF cancelado no sistema..."
+                                    value={obsDisplay}
+                                    disabled={isSavingCanc}
+                                    onChange={(e) => {
+                                      const v = e.target.value
+                                      setEdicoesCancelamentoObs((prev) => ({
+                                        ...prev,
+                                        [cancKey]: v,
+                                      }))
+                                    }}
+                                    onBlur={() => handleSalvarCancelamento(dia)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        ;(e.target as HTMLElement).blur()
+                                      }
+                                    }}
+                                    className="flex-1 font-sans text-xs px-2 py-0.5 rounded border border-slate-200 hover:border-slate-400 focus:border-slate-600 focus:bg-white outline-none bg-white/70 text-slate-800 placeholder:text-slate-400"
+                                  />
+                                </div>
+                              </td>
+
+                              {/* Coluna Total Dia do Cancelamento */}
+                              <td className="p-1.5 text-right font-mono font-bold text-amber-950 bg-amber-100/60 border-r border-slate-200">
+                                {cancValAtual > 0 ? formatBRL(cancValAtual) : '—'}
+                              </td>
+                            </>
+                          )
+                        })()}
+                      </tr>
+
                       {/* LINHA 2: CONCILIAÇÃO (Relatórios Externos / Digitação Inline) */}
-                      <tr className="bg-slate-200/50 hover:bg-slate-200/70">
+                      <tr className="bg-slate-200/50 hover:bg-slate-200/70 border-t border-slate-300">
                         {/* Rótulo Linha 2 */}
                         <td className="p-2 border-r border-slate-200 font-bold text-slate-800 bg-slate-300 text-center text-[10px]">
                           CONCILIAÇÃO
@@ -1338,8 +1734,8 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                         })}
                       </tr>
 
-                      {/* LINHA 3: RESULTADO (Conciliação − Fechamento, negativo em vermelho) */}
-                      <tr className="bg-white hover:bg-slate-50 font-mono">
+                      {/* LINHA 3: RESULTADO = (FECHAMENTO − CANCELAMENTOS) − CONCILIAÇÃO */}
+                      <tr className="bg-white hover:bg-slate-50 font-mono border-t border-slate-200">
                         {/* Rótulo Linha 3 */}
                         <td className="p-2 border-r border-slate-200 font-bold text-slate-900 bg-slate-100 text-center text-[10px]">
                           RESULTADO
@@ -1365,7 +1761,21 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                                     : 'text-emerald-700'
                               }`}
                             >
-                              {resVal !== 0 ? formatBRL(resVal) : '0,00'}
+                              <div className="flex flex-col items-end">
+                                <span>{resVal !== 0 ? formatBRL(resVal) : '0,00'}</span>
+                                {/* ITEM 2: Ação "Registrar ocorrência" no final da linha RESULTADO (coluna totalDia) */}
+                                {isTotal && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAbrirOcorrenciaDireta(dia)}
+                                    className="mt-1 text-[10px] font-sans font-semibold text-rose-700 hover:text-rose-900 hover:underline inline-flex items-center gap-0.5 cursor-pointer whitespace-nowrap"
+                                    title="Registrar ocorrência direta de falta/sobra de caixa para este fechamento"
+                                  >
+                                    <AlertTriangle className="w-3 h-3 text-rose-600" />
+                                    Registrar ocorrência
+                                  </button>
+                                )}
+                              </div>
                             </td>
                           )
                         })}
@@ -1378,6 +1788,167 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
           </table>
         </div>
       </Card>
+
+      {/* MODAL: REGISTRAR OCORRÊNCIA DIRETA DE FALTA/SOBRA DE CAIXA (ITEM 2) */}
+      <Dialog open={modalOcorrenciaAberto} onOpenChange={setModalOcorrenciaAberto}>
+        <DialogContent className="max-w-lg text-xs">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600" />
+              Registrar Ocorrência de Falta / Sobra de Caixa
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Formulário pré-preenchido com a divergência do fechamento do dia. O valor registrado
+              será o CONFERIDO pelo financeiro.
+            </DialogDescription>
+          </DialogHeader>
+
+          {diaOcorrencia && (
+            <div className="space-y-3 py-2 text-slate-700">
+              {/* Resumo do fechamento do dia */}
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Loja:</span>
+                  <span className="font-semibold text-slate-900">
+                    {getNomeCurtoLoja({
+                      codigo: diaOcorrencia.lojaCodigo,
+                      nome: diaOcorrencia.lojaNome,
+                    })}{' '}
+                    — {diaOcorrencia.lojaNome}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Data do Fechamento:</span>
+                  <span className="font-semibold font-mono text-slate-900">
+                    {diaOcorrencia.data}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Fechamento Líquido (Fech − Canc):</span>
+                  <span className="font-mono font-semibold text-slate-800">
+                    {formatBRL(
+                      diaOcorrencia.fechamento.totalDia - (diaOcorrencia.cancelamento?.valor || 0),
+                    )}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Total Conciliação (Operadoras):</span>
+                  <span className="font-mono font-semibold text-slate-800">
+                    {formatBRL(diaOcorrencia.conciliacao.totalDia)}
+                  </span>
+                </div>
+                <div className="flex justify-between pt-1 border-t border-slate-200">
+                  <span className="font-semibold text-slate-700">Divergência Calculada:</span>
+                  <span
+                    className={`font-mono font-bold ${
+                      diaOcorrencia.resultado.totalDia < 0 ? 'text-rose-600' : 'text-slate-900'
+                    }`}
+                  >
+                    {formatBRL(Math.abs(diaOcorrencia.resultado.totalDia))} (
+                    {diaOcorrencia.resultado.totalDia < 0 ? 'Falta de caixa' : 'Sobra de caixa'})
+                  </span>
+                </div>
+              </div>
+
+              {/* Tipo de ocorrência */}
+              <div className="space-y-1">
+                <label className="font-semibold text-slate-700 block">Tipo de Divergência</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setOcTipo('Falta de caixa')}
+                    className={`py-1.5 text-center rounded border font-semibold text-xs ${
+                      ocTipo === 'Falta de caixa'
+                        ? 'border-rose-600 bg-rose-50 text-rose-800'
+                        : 'border-slate-200 bg-white text-slate-700'
+                    }`}
+                  >
+                    Falta de Caixa
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOcTipo('Sobra de caixa')}
+                    className={`py-1.5 text-center rounded border font-semibold text-xs ${
+                      ocTipo === 'Sobra de caixa'
+                        ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                        : 'border-slate-200 bg-white text-slate-700'
+                    }`}
+                  >
+                    Sobra de Caixa
+                  </button>
+                </div>
+              </div>
+
+              {/* Valor Conferido (editável pelo financeiro) */}
+              <div className="space-y-1">
+                <label className="font-semibold text-slate-700 block">
+                  Valor Conferido pelo Financeiro (R$)*
+                </label>
+                <Input
+                  type="text"
+                  placeholder="0,00"
+                  value={ocValorConferido}
+                  onChange={(e) => setOcValorConferido(e.target.value)}
+                  className="text-xs h-8 font-mono bg-white"
+                />
+                <span className="text-[11px] text-slate-500">
+                  O valor da ocorrência é o CONFERIDO pelo financeiro, ajustável se diferir da
+                  divergência calculada.
+                </span>
+              </div>
+
+              {/* Descrição / Contexto */}
+              <div className="space-y-1">
+                <label className="font-semibold text-slate-700 block">Descrição e Contexto*</label>
+                <textarea
+                  rows={2}
+                  value={ocDescricao}
+                  onChange={(e) => setOcDescricao(e.target.value)}
+                  className="w-full text-xs p-2 rounded border border-slate-200 bg-white"
+                  placeholder="Informe os detalhes da conferência física, operador do caixa ou lote..."
+                />
+              </div>
+
+              {/* Justificativa / Providência inicial */}
+              <div className="space-y-1">
+                <label className="font-semibold text-slate-700 block">
+                  Justificativa / Providência Inicial
+                </label>
+                <Input
+                  type="text"
+                  placeholder="Ex: Solicitado termo de conferência da gerência da loja..."
+                  value={ocJustificativa}
+                  onChange={(e) => setOcJustificativa(e.target.value)}
+                  className="text-xs h-8 bg-white"
+                />
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="flex items-center justify-end gap-2 pt-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={salvandoOcorrenciaDireta}
+              onClick={() => {
+                setModalOcorrenciaAberto(false)
+                setDiaOcorrencia(null)
+              }}
+              className="text-xs"
+            >
+              Cancelar
+            </Button>
+            <Button
+              size="sm"
+              disabled={salvandoOcorrenciaDireta}
+              onClick={handleConfirmarOcorrenciaDireta}
+              className="bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold"
+            >
+              {salvandoOcorrenciaDireta ? 'Gravando...' : 'Gravar Ocorrência Vinculada'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* MODAL 1: EXCLUIR FECHAMENTO INDIVIDUAL */}
       <Dialog open={modalExcluirAberto} onOpenChange={setModalExcluirAberto}>

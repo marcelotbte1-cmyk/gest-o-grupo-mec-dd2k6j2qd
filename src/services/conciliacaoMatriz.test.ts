@@ -67,11 +67,17 @@ describe('conciliacaoMatrizService', () => {
       totalDia: 2350,
     }
 
-    const res = calcularResultadoMatriz(fech, conc)
-    expect(res.dinheiro).toBe(-50) // 950 - 1000 = -50 (Conciliação - Fechamento)
+    // Sem cancelamentos: (fechamento - 0) - conciliação
+    // fech.totalDia (2450) - conc.totalDia (2350) = +100
+    const res = calcularResultadoMatriz(fech, conc, 0)
+    expect(res.dinheiro).toBe(50) // 1000 - 950
     expect(res.cartaoCred1x).toBe(0)
-    expect(res.cartaoDebTef).toBe(-50) // 200 - 250 = -50
-    expect(res.totalDia).toBe(-100) // 2350 - 2450 = -100
+    expect(res.cartaoDebTef).toBe(50) // 250 - 200
+    expect(res.totalDia).toBe(100) // (2450 - 0) - 2350 = 100
+
+    // Com cancelamentos no PDV de R$ 100: (2450 - 100) - 2350 = 0
+    const resComCanc = calcularResultadoMatriz(fech, conc, 100)
+    expect(resComCanc.totalDia).toBe(0)
   })
 
   it('extrai corretamente os valores do fechamento com recebimentos discriminados', () => {
@@ -99,6 +105,52 @@ describe('conciliacaoMatrizService', () => {
     expect(valores.mazzaDinheiro).toBe(100)
     expect(valores.boleto).toBe(50)
     expect(valores.totalDia).toBe(1500)
+  })
+
+  it('salva o cancelamento e recalcula o resultado como (fechamento - cancelamento) - conciliacao', () => {
+    const fech: FechamentoValoresMatriz = {
+      dinheiro: 1000,
+      cartaoCred1x: 500,
+      cartaoCredParc: 200,
+      cartaoDebTef: 300,
+      pixTef: 150,
+      pixPos: 50,
+      alimentacaoTef: 80,
+      posDeb: 0,
+      posCred: 0,
+      posCredParc: 0,
+      ifood: 120,
+      ecommerce: 0,
+      mazzaDinheiro: 400,
+      boleto: 0,
+      totalDia: 2800,
+    }
+
+    const conc: ConciliacaoValoresMatriz = {
+      dinheiro: 1000,
+      cartaoCred1x: 500,
+      cartaoCredParc: 200,
+      cartaoDebTef: 300,
+      pixTef: 150,
+      pixPos: 50,
+      alimentacaoTef: 80,
+      posDeb: 0,
+      posCred: 0,
+      posCredParc: 0,
+      ifood: 120,
+      ecommerce: 0,
+      mazzaDinheiro: 400,
+      boleto: 0,
+      totalDia: 2750, // Faltam 50 em relação ao fechamento
+    }
+
+    // Sem cancelamentos: (2800 - 0) - 2750 = +50
+    const semCanc = calcularResultadoMatriz(fech, conc, 0)
+    expect(semCanc.totalDia).toBe(50)
+
+    // Financeiro confere cancelamento de R$ 50 no PDV e lança: (2800 - 50) - 2750 = 0
+    const comCanc = calcularResultadoMatriz(fech, conc, 50)
+    expect(comCanc.totalDia).toBe(0)
   })
 })
 

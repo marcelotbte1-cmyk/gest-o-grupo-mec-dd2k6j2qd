@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
 import type { Ocorrencia } from '@/types'
@@ -19,6 +20,7 @@ import { useToast } from '@/hooks/use-toast'
 import { formatarDataBR } from '@/lib/formatters'
 
 export const Ocorrencias: React.FC = () => {
+  const [searchParams] = useSearchParams()
   const { lojaAtiva, canAccessAllStores, user, can, isAdmin } = useAuth()
   const [ocorrencias, setOcorrencias] = useState<Ocorrencia[]>([])
   const [loading, setLoading] = useState(true)
@@ -35,9 +37,33 @@ export const Ocorrencias: React.FC = () => {
   const [descricao, setDescricao] = useState('')
   const [valor, setValor] = useState<number>(0)
   const [justificativa, setJustificativa] = useState('')
+  const [lojaParamId, setLojaParamId] = useState<string>('')
+  const [fechamentoParamId, setFechamentoParamId] = useState<string>('')
   const [saving, setSaving] = useState(false)
 
   const { toast } = useToast()
+
+  // Efeito para capturar parâmetros de URL pré-preenchidos (ex: via /ocorrencias?tipo=...&loja_id=...&valor=...)
+  useEffect(() => {
+    const pTipo = searchParams.get('tipo')
+    const pValor = searchParams.get('valor')
+    const pDescricao = searchParams.get('descricao')
+    const pLojaId = searchParams.get('loja_id')
+    const pFechamentoId = searchParams.get('fechamento_id')
+    const pAbrir = searchParams.get('novo')
+
+    if (pTipo) setTipo(pTipo as any)
+    if (pValor) {
+      const parsed = parseFloat(pValor.replace(',', '.'))
+      if (!isNaN(parsed)) setValor(parsed)
+    }
+    if (pDescricao) setDescricao(pDescricao)
+    if (pLojaId) setLojaParamId(pLojaId)
+    if (pFechamentoId) setFechamentoParamId(pFechamentoId)
+    if (pAbrir === '1' || pTipo || pDescricao) {
+      setModalOpen(true)
+    }
+  }, [searchParams])
 
   const carregarOcorrencias = async () => {
     try {
@@ -69,12 +95,13 @@ export const Ocorrencias: React.FC = () => {
 
   const handleSalvarManual = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!lojaAtiva || !descricao) return
+    const lojaDestinoId = lojaParamId || lojaAtiva?.id
+    if (!lojaDestinoId || !descricao) return
 
     try {
       setSaving(true)
       await pb.collection('ocorrencias').create({
-        loja_id: lojaAtiva.id,
+        loja_id: lojaDestinoId,
         tipo,
         categoria,
         prioridade,
@@ -82,6 +109,7 @@ export const Ocorrencias: React.FC = () => {
         valor: valor || undefined,
         descricao,
         justificativa: justificativa || undefined,
+        fechamento_id: fechamentoParamId || undefined,
         status: 'Aberta',
         responsavel_id: user?.id,
       })

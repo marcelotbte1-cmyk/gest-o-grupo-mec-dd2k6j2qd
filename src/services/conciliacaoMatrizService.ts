@@ -36,8 +36,27 @@ export interface ConciliacaoValoresMatriz {
   totalDia: number
 }
 
+export interface CancelamentoRegistroMatriz {
+  id?: string
+  valor: number
+  observacao: string
+  valorAnterior?: number
+  usuarioId?: string
+  usuarioNome?: string
+  atualizadoEm?: string
+  historico?: Array<{
+    data: string
+    usuarioId?: string
+    usuarioNome?: string
+    valorAnterior: number
+    valorNovo: number
+    observacaoAnterior?: string
+    observacaoNova?: string
+  }>
+}
+
 export interface ResultadoValoresMatriz {
-  dinheiro: number // Conciliação - Fechamento
+  dinheiro: number
   cartaoCred1x: number
   cartaoCredParc: number
   cartaoDebTef: number
@@ -95,8 +114,9 @@ export interface DiaMatrizConciliacao {
   lojaNome: string
   fechamentoId?: string
   fechamentoRaw?: any
-  // Bloco de 3 linhas
+  // Bloco da matriz de auditoria
   fechamento: FechamentoValoresMatriz
+  cancelamento: CancelamentoRegistroMatriz
   conciliacao: ConciliacaoValoresMatriz
   resultado: ResultadoValoresMatriz
   // Taxas das operadoras (Cielo, Alelo, iFood) para futura despesa
@@ -106,6 +126,7 @@ export interface DiaMatrizConciliacao {
   statusTexto: string
   statusTipo: 'conciliado' | 'divergencia' | 'pendente'
   temOcorrenciaAberta: boolean
+  ocorrenciasAbertas?: Array<{ id: string; tipo: string; valor?: number; descricao: string }>
   responsavelNome: string
   detalhesMazza?: any
   // Auditoria explícita pelo financeiro (Item 2 e 3)
@@ -293,15 +314,21 @@ export function extrairFechamentoValores(fech: any): FechamentoValoresMatriz {
 }
 
 /**
- * Calcula a linha RESULTADO: Conciliação − Fechamento
- * Base: relatórios de conciliação das operadoras; subtrai o fechamento Master Retail.
- * Diferença negativa (em falta) fica com sinal negativo.
+ * Calcula a linha RESULTADO: (FECHAMENTO − CANCELAMENTOS) − CONCILIAÇÃO
+ * Se cancelamentos não for informado ou for 0, resultado = FECHAMENTO − CONCILIAÇÃO.
+ * A coluna totalDia obedece estritamente: (fech.totalDia - cancelamentoValor) - conc.totalDia.
+ * Diferenças por coluna abatem o fechamento da respectiva coluna contra conciliação.
  */
 export function calcularResultadoMatriz(
   fech: FechamentoValoresMatriz,
   conc: ConciliacaoValoresMatriz,
+  cancelamentoValor: number = 0,
 ): ResultadoValoresMatriz {
-  const calc = (f: number, c: number) => Math.round((c - f) * 100) / 100
+  const cancVal =
+    typeof cancelamentoValor === 'number' && !isNaN(cancelamentoValor) ? cancelamentoValor : 0
+  const calc = (f: number, c: number) => Math.round((f - c) * 100) / 100
+
+  const totalDia = Math.round((fech.totalDia - cancVal - conc.totalDia) * 100) / 100
 
   return {
     dinheiro: calc(fech.dinheiro, conc.dinheiro),
@@ -318,8 +345,136 @@ export function calcularResultadoMatriz(
     ecommerce: calc(fech.ecommerce, conc.ecommerce),
     mazzaDinheiro: calc(fech.mazzaDinheiro, conc.mazzaDinheiro),
     boleto: calc(fech.boleto, conc.boleto),
-    totalDia: calc(fech.totalDia, conc.totalDia),
+    totalDia,
   }
+}
+
+/**
+ * Carrega cancelamentos gravados por loja + dia
+ */
+export async function carregarCancelamentosFechamento(
+  lojaId?: string,
+  dataInicioIso?: string,
+  dataFimIso?: string,
+): Promise<Map<string, any>> {
+  const mapa = new Map<string, any>()
+  try {
+    const parts: string[] = []
+    if (lojaId && lojaId !== 'todas') parts.push(`loja_id = '${lojaId}'`)
+    if (dataInicioIso) parts.push(`data >= '${dataInicioIso} 00:00:00.000Z'`)
+    if (dataFimIso) parts.push(`data <= '${dataFimIso} 23:59:59.999Z'`)
+
+    const filter = parts.join(' && ')
+    const registros = await pb.collection('fechamento_cancelamentos').getFullList({
+      filter: filter || undefined,
+      sort: '-created',
+    })
+
+    for (const r of registros) {
+      const dataIso = r.data ? r.data.split(/[T\s]/)[0] : ''
+      const key = `${r.loja_id}_${dataIso}`
+      mapa.set(key, r)
+    }
+  } catch (err) {
+    console.warn('Aviso ao carregar fechamento_cancelamentos:', err)
+  }
+  return mapa
+}
+
+/**
+ * Salva ou atualiza um cancelamento manual de venda por loja + dia, com trilha de auditoria
+ */
+export async function salvarCancelamentoFechamento(params: {
+  lojaId: string
+  dataIso: string
+  valor: number
+  observacao: string
+  usuarioId?: string
+  usuarioNome?: string
+  fechamentoId?: string
+}): Promise<any> {
+  const { lojaId, dataIso, valor, observacao, usuarioId, usuarioNome, fechamentoId } = params
+  const chaveDedup = `${lojaId}_${dataIso}`
+  const dataPb = `${dataIso} 00:00:00.000Z`
+  const valorNum = Math.round((Number(valor) || 0) * 100) / 100
+  const obsTexto = (observacao || '').trim()
+  const agoraIso = new Date().toISOString()
+
+  let idRegistro = ''
+  let valorAnterior = 0
+  let observacaoAnterior = ''
+  let historicoAuditoria: any[] = []
+
+  try {
+    const existentes = await pb.collection('fechamento_cancelamentos').getFullList({
+      filter: `chave_dedup = '${chaveDedup}'`,
+      limit: 1,
+    })
+    if (existentes.length > 0) {
+      const ex = existentes[0]
+      idRegistro = ex.id
+      valorAnterior = Number(ex.valor) || 0
+      observacaoAnterior = ex.observacao || ''
+      historicoAuditoria = Array.isArray(ex.historico_auditoria) ? [...ex.historico_auditoria] : []
+    }
+  } catch (findErr) {
+    console.warn(`Aviso ao consultar fechamento_cancelamentos para ${chaveDedup}:`, findErr)
+  }
+
+  // Registra histórico na trilha se houve alteração
+  if (idRegistro) {
+    historicoAuditoria.push({
+      data: agoraIso,
+      usuarioId: usuarioId || '',
+      usuarioNome: usuarioNome || 'Financeiro',
+      valorAnterior,
+      valorNovo: valorNum,
+      observacaoAnterior,
+      observacaoNova: obsTexto,
+    })
+  }
+
+  const payload: any = {
+    loja_id: lojaId,
+    data: dataPb,
+    chave_dedup: chaveDedup,
+    valor: valorNum,
+    observacao: obsTexto,
+    valor_anterior: valorAnterior,
+    usuario_id: usuarioId || null,
+    usuario_nome: usuarioNome || '',
+    historico_auditoria: historicoAuditoria,
+  }
+
+  if (fechamentoId) {
+    payload.fechamento_id = fechamentoId
+  }
+
+  let recordSaved: any
+  if (idRegistro) {
+    recordSaved = await pb.collection('fechamento_cancelamentos').update(idRegistro, payload)
+  } else {
+    recordSaved = await pb.collection('fechamento_cancelamentos').create(payload)
+  }
+
+  // Grava também na coleção 'auditoria' para rastreabilidade global
+  try {
+    if (usuarioId) {
+      await pb.collection('auditoria').create({
+        usuario_id: usuarioId,
+        entidade: 'fechamento_cancelamentos',
+        registro_id: recordSaved.id,
+        campo: 'valor',
+        valor_anterior: String(valorAnterior),
+        valor_novo: String(valorNum),
+        justificativa: `Cancelamento lançado para loja ${lojaId} dia ${dataIso}. Obs: ${obsTexto}`,
+      })
+    }
+  } catch (auditErr) {
+    console.warn('Aviso ao registrar auditoria global de cancelamento:', auditErr)
+  }
+
+  return recordSaved
 }
 
 /**
@@ -548,6 +703,19 @@ export async function excluirFechamentoComFilhos(
       for (const c of concs) {
         await pb.collection('conciliacao_lancamentos').delete(c.id)
         removidos.conc++
+      }
+    } catch {
+      /* intentionally ignored */
+    }
+
+    // 8. Remover cancelamentos manuais daquele loja+dia
+    try {
+      const chave = `${lojaId}_${dataIso}`
+      const cancs = await pb.collection('fechamento_cancelamentos').getFullList({
+        filter: `chave_dedup = '${chave}' || (loja_id = '${lojaId}' && data ~ '${dataIso}')`,
+      })
+      for (const ca of cancs) {
+        await pb.collection('fechamento_cancelamentos').delete(ca.id)
       }
     } catch {
       /* intentionally ignored */
