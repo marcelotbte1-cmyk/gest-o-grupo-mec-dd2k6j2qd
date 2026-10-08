@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-08T17:13:18.504Z",
+  "generatedAt": "2026-10-08T17:55:12.708Z",
   "collections": [
     {
       "name": "users",
@@ -6033,6 +6033,12 @@
           "required": false,
           "system": false,
           "collectionRef": "fechamentos"
+        },
+        {
+          "name": "valores",
+          "type": "json",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": []

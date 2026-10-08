@@ -42,12 +42,12 @@ describe('normalizarData em AuditoriaFechamentoCacau', () => {
     expect(dataDepositoIso).toBe('2026-09-10')
   })
 
-  it('valida que a ordem das linhas e a fórmula atendem a: RESULTADO = CONCILIAÇÃO + CANCELAMENTOS − FECHAMENTO', () => {
+  it('valida que a ordem das linhas e a fórmula atendem a: RESULTADO = CONCILIAÇÃO + CANCELAMENTOS − FECHAMENTO (total e por coluna)', () => {
     // Ordem das linhas por dia esperada pelo financeiro:
     // 1: FECHAMENTO
     // 2: CONCILIAÇÃO
-    // 3: CANCELAMENTOS
-    // 4: RESULTADO
+    // 3: CANCELAMENTOS (com um campo editável embaixo de cada coluna de forma de pagamento)
+    // 4: RESULTADO (CONCILIAÇÃO + CANCELAMENTOS − FECHAMENTO por coluna e no total)
     const fechTotal = 3000
     const concTotal = 2900
     const cancTotal = 100
@@ -60,6 +60,13 @@ describe('normalizarData em AuditoriaFechamentoCacau', () => {
     // Onde na convenção do usuário com positivo = falta, se conc < fech => conc - fech = -100 (ou seja, diferença em relação ao fechamento)
     const resultadoSemCanc = concTotal + 0 - fechTotal
     expect(resultadoSemCanc).toBe(-100)
+
+    // Conferência visual por coluna: cancelamento de crédito abate da coluna crédito da conciliação
+    const fechCred = 500
+    const concCred = 400
+    const cancCred = 100
+    const resultadoCred = concCred + cancCred - fechCred
+    expect(resultadoCred).toBe(0)
   })
 
   it('valida racional de falta/sobra: resultado POSITIVO = FALTA de caixa, resultado NEGATIVO = SOBRA de caixa', () => {

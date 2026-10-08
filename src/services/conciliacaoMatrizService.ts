@@ -38,18 +38,40 @@ export interface ConciliacaoValoresMatriz {
   totalDia: number
 }
 
+export interface CancelamentoValoresMatriz {
+  dinheiro: number
+  cartaoCred1x: number
+  cartaoCredParc: number
+  cartaoDebTef: number
+  pixTef: number
+  pixPos: number
+  alimentacaoTef: number
+  posDeb: number
+  posCred: number
+  posCredParc: number
+  ifood: number
+  ecommerce: number
+  mazzaDinheiro: number
+  boleto: number
+  canais: number
+  totalDia: number
+  [key: string]: number
+}
+
 export interface CancelamentoRegistroMatriz {
   id?: string
-  valor: number
-  observacao: string
+  valor: number // Total da linha cancelamentos (soma das colunas)
+  observacao?: string
   valorAnterior?: number
   usuarioId?: string
   usuarioNome?: string
   atualizadoEm?: string
+  valores: CancelamentoValoresMatriz
   historico?: Array<{
     data: string
     usuarioId?: string
     usuarioNome?: string
+    coluna?: string
     valorAnterior: number
     valorNovo: number
     observacaoAnterior?: string
@@ -326,33 +348,98 @@ export function extrairFechamentoValores(fech: any): FechamentoValoresMatriz {
  * A coluna totalDia obedece estritamente: (conc.totalDia + cancelamentoValor) - fech.totalDia.
  * Por coluna: conc - fech (diferença individual em relação ao esperado).
  */
+export function normalizarCancelamentoValores(
+  rawValores: any,
+  valorTotalLegado: number = 0,
+): CancelamentoValoresMatriz {
+  const v = rawValores && typeof rawValores === 'object' ? rawValores : {}
+  const res: CancelamentoValoresMatriz = {
+    dinheiro: Number(v.dinheiro) || 0,
+    cartaoCred1x: Number(v.cartaoCred1x) || 0,
+    cartaoCredParc: Number(v.cartaoCredParc) || 0,
+    cartaoDebTef: Number(v.cartaoDebTef) || 0,
+    pixTef: Number(v.pixTef) || 0,
+    pixPos: Number(v.pixPos) || 0,
+    alimentacaoTef: Number(v.alimentacaoTef) || 0,
+    posDeb: Number(v.posDeb) || 0,
+    posCred: Number(v.posCred) || 0,
+    posCredParc: Number(v.posCredParc) || 0,
+    ifood: Number(v.ifood) || 0,
+    ecommerce: Number(v.ecommerce) || 0,
+    mazzaDinheiro: Number(v.mazzaDinheiro) || 0,
+    boleto: Number(v.boleto) || 0,
+    canais: Number(v.canais) || 0,
+    totalDia: 0,
+  }
+
+  // Se houver outras chaves customizadas
+  Object.keys(v).forEach((k) => {
+    if (!(k in res)) {
+      res[k] = Number(v[k]) || 0
+    }
+  })
+
+  // Calcula soma das colunas
+  let soma = 0
+  COLUNAS_MATRIZ.forEach((col) => {
+    if (col.key !== 'totalDia') {
+      soma += res[col.key] || 0
+    }
+  })
+
+  // Se as colunas somam 0 mas havia um valor total legado salvo anteriormente,
+  // atribui esse valor legado à coluna geral/dinheiro para não perder conferência histórica visual
+  if (soma === 0 && valorTotalLegado > 0) {
+    res.dinheiro = valorTotalLegado
+    soma = valorTotalLegado
+  }
+
+  res.totalDia = Math.round(soma * 100) / 100
+  return res
+}
+
+/**
+ * Calcula a linha RESULTADO: CONCILIAÇÃO + CANCELAMENTOS − FECHAMENTO
+ * Aplicado POR COLUNA e no TOTAL DO DIA:
+ * coluna: CONCILIAÇÃO[col] + CANCELAMENTOS[col] − FECHAMENTO[col]
+ * totalDia: CONCILIAÇÃO.totalDia + CANCELAMENTOS.totalDia − FECHAMENTO.totalDia
+ *
+ * Resultado positivo = falta, negativo = sobra.
+ * Aceita CancelamentoValoresMatriz ou número legado para compatibilidade.
+ */
 export function calcularResultadoMatriz(
   fech: FechamentoValoresMatriz,
   conc: ConciliacaoValoresMatriz,
-  cancelamentoValor: number = 0,
+  cancelamento: CancelamentoValoresMatriz | number = 0,
 ): ResultadoValoresMatriz {
-  const cancVal =
-    typeof cancelamentoValor === 'number' && !isNaN(cancelamentoValor) ? cancelamentoValor : 0
-  const calc = (c: number, f: number) => Math.round((c - f) * 100) / 100
+  const cancValores: CancelamentoValoresMatriz =
+    typeof cancelamento === 'number'
+      ? normalizarCancelamentoValores({}, cancelamento)
+      : cancelamento
 
-  const totalDia = Math.round((conc.totalDia + cancVal - fech.totalDia) * 100) / 100
+  const calc = (c: number, canc: number, f: number) =>
+    Math.round(((Number(c) || 0) + (Number(canc) || 0) - (Number(f) || 0)) * 100) / 100
+
+  const totalDia =
+    Math.round(((conc.totalDia || 0) + (cancValores.totalDia || 0) - (fech.totalDia || 0)) * 100) /
+    100
 
   return {
-    dinheiro: calc(conc.dinheiro, fech.dinheiro),
-    cartaoCred1x: calc(conc.cartaoCred1x, fech.cartaoCred1x),
-    cartaoCredParc: calc(conc.cartaoCredParc, fech.cartaoCredParc),
-    cartaoDebTef: calc(conc.cartaoDebTef, fech.cartaoDebTef),
-    pixTef: calc(conc.pixTef, fech.pixTef),
-    pixPos: calc(conc.pixPos, fech.pixPos),
-    alimentacaoTef: calc(conc.alimentacaoTef, fech.alimentacaoTef),
-    posDeb: calc(conc.posDeb, fech.posDeb),
-    posCred: calc(conc.posCred, fech.posCred),
-    posCredParc: calc(conc.posCredParc, fech.posCredParc),
-    ifood: calc(conc.ifood, fech.ifood),
-    ecommerce: calc(conc.ecommerce, fech.ecommerce),
-    mazzaDinheiro: calc(conc.mazzaDinheiro, fech.mazzaDinheiro),
-    boleto: calc(conc.boleto, fech.boleto),
-    canais: calc(conc.canais || 0, fech.canais || 0),
+    dinheiro: calc(conc.dinheiro, cancValores.dinheiro, fech.dinheiro),
+    cartaoCred1x: calc(conc.cartaoCred1x, cancValores.cartaoCred1x, fech.cartaoCred1x),
+    cartaoCredParc: calc(conc.cartaoCredParc, cancValores.cartaoCredParc, fech.cartaoCredParc),
+    cartaoDebTef: calc(conc.cartaoDebTef, cancValores.cartaoDebTef, fech.cartaoDebTef),
+    pixTef: calc(conc.pixTef, cancValores.pixTef, fech.pixTef),
+    pixPos: calc(conc.pixPos, cancValores.pixPos, fech.pixPos),
+    alimentacaoTef: calc(conc.alimentacaoTef, cancValores.alimentacaoTef, fech.alimentacaoTef),
+    posDeb: calc(conc.posDeb, cancValores.posDeb, fech.posDeb),
+    posCred: calc(conc.posCred, cancValores.posCred, fech.posCred),
+    posCredParc: calc(conc.posCredParc, cancValores.posCredParc, fech.posCredParc),
+    ifood: calc(conc.ifood, cancValores.ifood, fech.ifood),
+    ecommerce: calc(conc.ecommerce, cancValores.ecommerce, fech.ecommerce),
+    mazzaDinheiro: calc(conc.mazzaDinheiro, cancValores.mazzaDinheiro, fech.mazzaDinheiro),
+    boleto: calc(conc.boleto, cancValores.boleto, fech.boleto),
+    canais: calc(conc.canais || 0, cancValores.canais || 0, fech.canais || 0),
     totalDia,
   }
 }
@@ -390,28 +477,29 @@ export async function carregarCancelamentosFechamento(
 }
 
 /**
- * Salva ou atualiza um cancelamento manual de venda por loja + dia, com trilha de auditoria
+ * Salva ou atualiza uma célula de cancelamento manual por forma de pagamento (loja + dia + coluna)
+ * Mantém trilha de auditoria por coluna (quem lançou, quando, valor anterior)
  */
-export async function salvarCancelamentoFechamento(params: {
+export async function salvarCancelamentoCelula(params: {
   lojaId: string
   dataIso: string
-  valor: number
-  observacao?: string
+  colunaKey: ColunaMatrizKey
+  novoValor: number
   usuarioId?: string
   usuarioNome?: string
   fechamentoId?: string
 }): Promise<any> {
-  const { lojaId, dataIso, valor, observacao, usuarioId, usuarioNome, fechamentoId } = params
+  const { lojaId, dataIso, colunaKey, novoValor, usuarioId, usuarioNome, fechamentoId } = params
   const chaveDedup = `${lojaId}_${dataIso}`
   const dataPb = `${dataIso} 00:00:00.000Z`
-  const valorNum = Math.round((Number(valor) || 0) * 100) / 100
-  const obsTexto = (observacao || '').trim()
   const agoraIso = new Date().toISOString()
+  const valorNum = Math.round((Number(novoValor) || 0) * 100) / 100
 
   let idRegistro = ''
-  let valorAnterior = 0
-  let observacaoAnterior = ''
+  let valoresExistentes: Record<string, number> = {}
   let historicoAuditoria: any[] = []
+  let valorColunaAnterior = 0
+  let valorTotalAnterior = 0
 
   try {
     const existentes = await pb.collection('fechamento_cancelamentos').getFullList({
@@ -421,34 +509,53 @@ export async function salvarCancelamentoFechamento(params: {
     if (existentes.length > 0) {
       const ex = existentes[0]
       idRegistro = ex.id
-      valorAnterior = Number(ex.valor) || 0
-      observacaoAnterior = ex.observacao || ''
+      valorTotalAnterior = Number(ex.valor) || 0
       historicoAuditoria = Array.isArray(ex.historico_auditoria) ? [...ex.historico_auditoria] : []
+
+      if (ex.valores && typeof ex.valores === 'object') {
+        valoresExistentes = { ...ex.valores }
+      } else if (valorTotalAnterior > 0) {
+        // Se tinha valor gravado mas ainda não em json por forma de pgto, migra para dinheiro/geral
+        valoresExistentes = { dinheiro: valorTotalAnterior }
+      }
+      valorColunaAnterior = Number(valoresExistentes[colunaKey]) || 0
     }
   } catch (findErr) {
     console.warn(`Aviso ao consultar fechamento_cancelamentos para ${chaveDedup}:`, findErr)
   }
 
-  // Registra histórico na trilha se houve alteração
-  if (idRegistro) {
-    historicoAuditoria.push({
-      data: agoraIso,
-      usuarioId: usuarioId || '',
-      usuarioNome: usuarioNome || 'Financeiro',
-      valorAnterior,
-      valorNovo: valorNum,
-      observacaoAnterior,
-      observacaoNova: obsTexto,
-    })
-  }
+  // Atualiza a coluna no objeto
+  valoresExistentes[colunaKey] = valorNum
+
+  // Recalcula o total da linha cancelamentos (soma das colunas)
+  let novoTotal = 0
+  COLUNAS_MATRIZ.forEach((col) => {
+    if (col.key !== 'totalDia') {
+      novoTotal += Number(valoresExistentes[col.key]) || 0
+    }
+  })
+  novoTotal = Math.round(novoTotal * 100) / 100
+  valoresExistentes.totalDia = novoTotal
+
+  // Registra entrada de auditoria por coluna
+  historicoAuditoria.push({
+    data: agoraIso,
+    coluna: colunaKey,
+    usuarioId: usuarioId || '',
+    usuarioNome: usuarioNome || 'Financeiro',
+    valorAnterior: valorColunaAnterior,
+    valorNovo: valorNum,
+    totalAnterior: valorTotalAnterior,
+    totalNovo: novoTotal,
+  })
 
   const payload: any = {
     loja_id: lojaId,
     data: dataPb,
     chave_dedup: chaveDedup,
-    valor: valorNum,
-    observacao: obsTexto,
-    valor_anterior: valorAnterior,
+    valor: novoTotal,
+    valores: valoresExistentes,
+    valor_anterior: valorTotalAnterior,
     usuario_id: usuarioId || null,
     usuario_nome: usuarioNome || '',
     historico_auditoria: historicoAuditoria,
@@ -465,17 +572,17 @@ export async function salvarCancelamentoFechamento(params: {
     recordSaved = await pb.collection('fechamento_cancelamentos').create(payload)
   }
 
-  // Grava também na coleção 'auditoria' para rastreabilidade global
+  // Trilha global de auditoria
   try {
     if (usuarioId) {
       await pb.collection('auditoria').create({
         usuario_id: usuarioId,
         entidade: 'fechamento_cancelamentos',
         registro_id: recordSaved.id,
-        campo: 'valor',
-        valor_anterior: String(valorAnterior),
+        campo: `valores.${colunaKey}`,
+        valor_anterior: String(valorColunaAnterior),
         valor_novo: String(valorNum),
-        justificativa: `Cancelamento lançado para loja ${lojaId} dia ${dataIso}. Obs: ${obsTexto}`,
+        justificativa: `Cancelamento forma ${colunaKey} loja ${lojaId} dia ${dataIso}. Total cancelamentos: ${novoTotal}`,
       })
     }
   } catch (auditErr) {
@@ -483,6 +590,46 @@ export async function salvarCancelamentoFechamento(params: {
   }
 
   return recordSaved
+}
+
+/**
+ * Salva ou atualiza um cancelamento manual de venda por loja + dia, com trilha de auditoria
+ * Mantido para compatibilidade, delegando para salvarCancelamentoCelula se coluna informada
+ */
+export async function salvarCancelamentoFechamento(params: {
+  lojaId: string
+  dataIso: string
+  valor: number
+  colunaKey?: ColunaMatrizKey
+  observacao?: string
+  usuarioId?: string
+  usuarioNome?: string
+  fechamentoId?: string
+}): Promise<any> {
+  const { lojaId, dataIso, valor, colunaKey, usuarioId, usuarioNome, fechamentoId } = params
+
+  if (colunaKey && colunaKey !== 'totalDia') {
+    return salvarCancelamentoCelula({
+      lojaId,
+      dataIso,
+      colunaKey,
+      novoValor: valor,
+      usuarioId,
+      usuarioNome,
+      fechamentoId,
+    })
+  }
+
+  // Se chamado sem coluna especificada, trata como coluna dinheiro (forma padrão)
+  return salvarCancelamentoCelula({
+    lojaId,
+    dataIso,
+    colunaKey: 'dinheiro',
+    novoValor: valor,
+    usuarioId,
+    usuarioNome,
+    fechamentoId,
+  })
 }
 
 /**

@@ -38,15 +38,18 @@ import {
   DiaMatrizConciliacao,
   extrairFechamentoValores,
   calcularResultadoMatriz,
+  normalizarCancelamentoValores,
   carregarLancamentosConciliacao,
   carregarCancelamentosFechamento,
   salvarConciliacaoCelula,
+  salvarCancelamentoCelula,
   salvarCancelamentoFechamento,
   excluirFechamentoComFilhos,
   excluirLoteFechamentos,
   auditarDiaFechamento,
   FechamentoValoresMatriz,
   ConciliacaoValoresMatriz,
+  CancelamentoValoresMatriz,
 } from '@/services/conciliacaoMatrizService'
 import { getNomeCurtoLoja } from '@/lib/formatters'
 
@@ -142,12 +145,10 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
   const [edicoesConciliacao, setEdicoesConciliacao] = useState<Record<string, string>>({})
   const [salvandoCelula, setSalvandoCelula] = useState<string | null>(null)
 
-  // Edição inline de cancelamentos
-  // chave: `${lojaId}_${dataIso}` => string com o valor digitado
-  const [edicoesCancelamentoValor, setEdicoesCancelamentoValor] = useState<Record<string, string>>(
-    {},
-  )
-  const [salvandoCancelamento, setSalvandoCancelamento] = useState<string | null>(null)
+  // Edição inline de cancelamentos por forma de pagamento
+  // chave: `${lojaId}_${dataIso}_${colunaKey}` => string com o valor digitado
+  const [edicoesCancelamento, setEdicoesCancelamento] = useState<Record<string, string>>({})
+  const [salvandoCancelamentoCelula, setSalvandoCancelamentoCelula] = useState<string | null>(null)
 
   // Modal Ocorrência Direta de Falta/Sobra de Caixa (Item 2)
   const [modalOcorrenciaAberto, setModalOcorrenciaAberto] = useState(false)
@@ -317,17 +318,15 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
         concValores.totalDia = Math.round(somaConc * 100) / 100
 
         // Linha CANCELAMENTOS (abaixo de Conciliação)
+        // Espelha exatamente as colunas da conciliação por forma de pagamento
         const cancSalvo = mapaCancelamentos.get(chaveDia)
-        const cancelamentoValor = Number(cancSalvo?.valor) || 0
-        const cancelamentoObs = cancSalvo?.observacao || ''
+        const valorTotalLegado = Number(cancSalvo?.valor) || 0
+        const cancValores = normalizarCancelamentoValores(cancSalvo?.valores, valorTotalLegado)
+        const cancelamentoTotal = cancValores.totalDia
 
-        // Linha D: RESULTADO = CONCILIAÇÃO + CANCELAMENTOS − FECHAMENTO
+        // Linha D: RESULTADO = CONCILIAÇÃO + CANCELAMENTOS − FECHAMENTO (por coluna e no total)
         // Positivo = falta, Negativo = sobra
-        const resultadoValores = calcularResultadoMatriz(
-          fechValores,
-          concValores,
-          cancelamentoValor,
-        )
+        const resultadoValores = calcularResultadoMatriz(fechValores, concValores, cancValores)
 
         // Ocorrências abertas do dia
         const ocsDoDia = ocorrencias
@@ -370,8 +369,9 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
           fechamento: fechValores,
           cancelamento: {
             id: cancSalvo?.id,
-            valor: cancelamentoValor,
-            observacao: cancelamentoObs,
+            valor: cancelamentoTotal,
+            valores: cancValores,
+            observacao: cancSalvo?.observacao || '',
             valorAnterior: cancSalvo?.valor_anterior,
             usuarioId: cancSalvo?.usuario_id,
             usuarioNome: cancSalvo?.usuario_nome,
@@ -449,8 +449,10 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
               if (c.key !== 'totalDia') somaConc += (novaConc as any)[c.key] || 0
             })
             novaConc.totalDia = Math.round(somaConc * 100) / 100
-            const cancVal = d.cancelamento?.valor || 0
-            const novoResultado = calcularResultadoMatriz(d.fechamento, novaConc, cancVal)
+            const cancValores =
+              d.cancelamento?.valores ||
+              normalizarCancelamentoValores({}, d.cancelamento?.valor || 0)
+            const novoResultado = calcularResultadoMatriz(d.fechamento, novaConc, cancValores)
 
             return {
               ...d,
@@ -485,15 +487,16 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
     }
   }
 
-  // Salvar valor de Cancelamentos (editável por dia pelo financeiro)
-  const handleSalvarCancelamento = async (dia: DiaMatrizConciliacao, novoValorStr?: string) => {
-    const key = `${dia.lojaId}_${dia.data}`
-    const rawVal = novoValorStr !== undefined ? novoValorStr : edicoesCancelamentoValor[key]
+  // Salvar valor de Cancelamento em uma forma de pagamento específica (coluna a coluna)
+  const handleBlurCancelamentoCelula = async (
+    dia: DiaMatrizConciliacao,
+    colunaKey: ColunaMatrizKey,
+  ) => {
+    const editKey = `${dia.lojaId}_${dia.data}_${colunaKey}`
+    const rawVal = edicoesCancelamento[editKey]
+    if (rawVal === undefined) return // Não houve alteração nesta coluna
 
-    // Se não foi editado no estado local, não precisa salvar
-    if (rawVal === undefined) return
-
-    let valorNum = dia.cancelamento?.valor || 0
+    let novoValor = 0
     const strLimpa = String(rawVal)
       .replace(/[—-]/g, '')
       .trim()
@@ -504,33 +507,44 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
           .replace(/\./g, '')
           .replace(',', '.'),
       )
-      valorNum = isNaN(parsed) ? 0 : Math.round(parsed * 100) / 100
-    } else {
-      valorNum = 0
+      novoValor = isNaN(parsed) ? 0 : Math.round(parsed * 100) / 100
     }
 
     try {
-      setSalvandoCancelamento(key)
-      const salvo = await salvarCancelamentoFechamento({
+      setSalvandoCancelamentoCelula(editKey)
+      const salvo = await salvarCancelamentoCelula({
         lojaId: dia.lojaId,
         dataIso: dia.data,
-        valor: valorNum,
-        observacao: '',
+        colunaKey,
+        novoValor,
         usuarioId: user?.id,
         usuarioNome: user?.name || user?.email || 'Financeiro',
         fechamentoId: dia.fechamentoId,
       })
 
-      // Atualiza o estado da matriz recalculando RESULTADO = CONCILIAÇÃO + CANCELAMENTOS − FECHAMENTO
+      // Atualiza o estado da matriz recalculando cancelamentos por coluna e RESULTADO = CONCILIAÇÃO + CANCELAMENTOS − FECHAMENTO
       setMatrizDias((prev) =>
         prev.map((d) => {
           if (d.lojaId === dia.lojaId && d.data === dia.data) {
-            const novoResultado = calcularResultadoMatriz(d.fechamento, d.conciliacao, valorNum)
+            const novosValoresCanc: CancelamentoValoresMatriz = normalizarCancelamentoValores(
+              salvo.valores || {
+                ...(d.cancelamento?.valores || {}),
+                [colunaKey]: novoValor,
+              },
+              Number(salvo.valor) || 0,
+            )
+            const novoResultado = calcularResultadoMatriz(
+              d.fechamento,
+              d.conciliacao,
+              novosValoresCanc,
+            )
+
             return {
               ...d,
               cancelamento: {
                 id: salvo.id,
-                valor: valorNum,
+                valor: novosValoresCanc.totalDia,
+                valores: novosValoresCanc,
                 observacao: '',
                 valorAnterior: salvo.valor_anterior,
                 usuarioId: user?.id,
@@ -545,26 +559,26 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
         }),
       )
 
-      // Limpa o rascunho local
-      setEdicoesCancelamentoValor((prev) => {
+      // Limpa o rascunho local da célula
+      setEdicoesCancelamento((prev) => {
         const clone = { ...prev }
-        delete clone[key]
+        delete clone[editKey]
         return clone
       })
 
       toast({
         title: 'Cancelamento gravado!',
-        description: `Cancelamento de ${formatBRL(valorNum)} conferido e registrado com trilha de auditoria.`,
+        description: `Cancelamento de ${formatBRL(novoValor)} registrado na forma de pagamento ${colunaKey}.`,
       })
     } catch (e: any) {
-      console.error('Erro ao salvar cancelamento:', e)
+      console.error('Erro ao salvar cancelamento por coluna:', e)
       toast({
         title: 'Erro ao salvar cancelamento',
         description: e.message || 'Falha na gravação do cancelamento.',
         variant: 'destructive',
       })
     } finally {
-      setSalvandoCancelamento(null)
+      setSalvandoCancelamentoCelula(null)
     }
   }
 
@@ -1531,83 +1545,86 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                       </tr>
 
                       {/* LINHA 3: CANCELAMENTOS (ABAIXO DA CONCILIAÇÃO) */}
-                      {/* O financeiro preenche o cancelamento logo abaixo do valor da conciliação */}
-                      {/* Apenas o valor editável por dia, sem campo de observação */}
+                      {/* Espelha EXATAMENTE as colunas da linha CONCILIAÇÃO com campo editável independente por coluna */}
+                      {/* Colunas sem confirmação ficam em branco ('—' / zero). Total é a soma das colunas. */}
                       <tr className="bg-amber-50/40 hover:bg-amber-100/40 border-t border-amber-200">
                         {/* Rótulo Linha Cancelamentos */}
                         <td className="p-2 border-r border-slate-200 font-bold text-amber-950 bg-amber-100 text-center text-[10px]">
                           CANCELAMENTOS
                         </td>
 
-                        {/* Células de Cancelamentos: valor editável por dia */}
-                        {(() => {
-                          const cancKey = `${dia.lojaId}_${dia.data}`
-                          const isSavingCanc = salvandoCancelamento === cancKey
-                          const cancValAtual = dia.cancelamento?.valor || 0
+                        {/* Células de Cancelamentos: uma por coluna de meio de pagamento */}
+                        {COLUNAS_MATRIZ.map((col) => {
+                          const isTotal = col.key === 'totalDia'
+                          const editKey = `${dia.lojaId}_${dia.data}_${col.key}`
+                          const valColPersistido =
+                            dia.cancelamento?.valores?.[col.key] ??
+                            (isTotal ? dia.cancelamento?.valor || 0 : 0)
 
-                          const valDisplay =
-                            edicoesCancelamentoValor[cancKey] !== undefined
-                              ? edicoesCancelamentoValor[cancKey]
-                              : cancValAtual > 0
-                                ? formatBRL(cancValAtual)
+                          if (isTotal) {
+                            const totLinhaCanc =
+                              dia.cancelamento?.valores?.totalDia ?? dia.cancelamento?.valor ?? 0
+                            return (
+                              <td
+                                key={col.key}
+                                className="p-1.5 text-right font-mono font-bold text-amber-950 bg-amber-100/70 border-r border-slate-200"
+                              >
+                                {totLinhaCanc > 0 ? formatBRL(totLinhaCanc) : '—'}
+                              </td>
+                            )
+                          }
+
+                          const valorDisplay =
+                            edicoesCancelamento[editKey] !== undefined
+                              ? edicoesCancelamento[editKey]
+                              : valColPersistido > 0
+                                ? formatBRL(valColPersistido)
                                 : '—'
 
-                          return (
-                            <>
-                              {/* Célula de Valor do cancelamento (editável manualmente) */}
-                              <td
-                                colSpan={15}
-                                className="p-1 border-r border-slate-200 text-left bg-transparent"
-                              >
-                                <div className="flex items-center gap-2 px-1">
-                                  <span className="text-[10px] text-amber-900 font-semibold uppercase tracking-wider">
-                                    Cancelamento do dia confirmado no PDV:
-                                  </span>
-                                  <input
-                                    type="text"
-                                    placeholder="R$ 0,00"
-                                    value={valDisplay}
-                                    disabled={isSavingCanc}
-                                    onFocus={(e) => {
-                                      if (
-                                        edicoesCancelamentoValor[cancKey] === undefined &&
-                                        cancValAtual > 0
-                                      ) {
-                                        setEdicoesCancelamentoValor((prev) => ({
-                                          ...prev,
-                                          [cancKey]: String(cancValAtual).replace('.', ','),
-                                        }))
-                                        e.target.select()
-                                      }
-                                    }}
-                                    onChange={(e) => {
-                                      const v = e.target.value
-                                      setEdicoesCancelamentoValor((prev) => ({
-                                        ...prev,
-                                        [cancKey]: v,
-                                      }))
-                                    }}
-                                    onBlur={() => handleSalvarCancelamento(dia)}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter') {
-                                        ;(e.target as HTMLElement).blur()
-                                      }
-                                    }}
-                                    className="w-36 text-right font-mono text-xs px-2 py-0.5 rounded border border-amber-300 hover:border-amber-400 focus:border-amber-600 focus:bg-white outline-none bg-white font-semibold text-amber-950 shadow-sm"
-                                  />
-                                  <span className="text-[10px] text-slate-500">
-                                    (preencher apenas se confirmado no sistema do PDV)
-                                  </span>
-                                </div>
-                              </td>
+                          const isSaving = salvandoCancelamentoCelula === editKey
 
-                              {/* Coluna Total Dia do Cancelamento */}
-                              <td className="p-1.5 text-right font-mono font-bold text-amber-950 bg-amber-100/60 border-r border-slate-200">
-                                {cancValAtual > 0 ? formatBRL(cancValAtual) : '—'}
-                              </td>
-                            </>
+                          return (
+                            <td
+                              key={col.key}
+                              className="p-1 border-r border-slate-200 text-right bg-transparent"
+                            >
+                              <input
+                                type="text"
+                                placeholder="—"
+                                value={valorDisplay}
+                                disabled={isSaving}
+                                onFocus={(e) => {
+                                  if (
+                                    edicoesCancelamento[editKey] === undefined &&
+                                    valColPersistido > 0
+                                  ) {
+                                    setEdicoesCancelamento((prev) => ({
+                                      ...prev,
+                                      [editKey]: String(valColPersistido).replace('.', ','),
+                                    }))
+                                    e.target.select()
+                                  }
+                                }}
+                                onChange={(e) => {
+                                  const val = e.target.value
+                                  setEdicoesCancelamento((prev) => ({
+                                    ...prev,
+                                    [editKey]: val,
+                                  }))
+                                }}
+                                onBlur={() =>
+                                  handleBlurCancelamentoCelula(dia, col.key as ColunaMatrizKey)
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    ;(e.target as HTMLElement).blur()
+                                  }
+                                }}
+                                className="w-full text-right font-mono text-xs px-1.5 py-0.5 rounded border border-transparent hover:border-amber-400 focus:border-amber-600 focus:bg-white outline-none transition-colors text-amber-950"
+                              />
+                            </td>
                           )
-                        })()}
+                        })}
                       </tr>
 
                       {/* LINHA 4: RESULTADO = CONCILIAÇÃO + CANCELAMENTOS − FECHAMENTO */}
