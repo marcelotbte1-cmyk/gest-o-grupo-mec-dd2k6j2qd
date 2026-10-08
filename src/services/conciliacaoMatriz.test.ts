@@ -30,7 +30,7 @@ describe('conciliacaoMatrizService', () => {
     expect(chaves).toContain('totalDia')
   })
 
-  it('calcula o resultado (Conciliação − Fechamento) com diferença negativa quando conciliação é menor (falta)', () => {
+  it('calcula o resultado = CONCILIAÇÃO + CANCELAMENTOS − FECHAMENTO (positivo = falta, negativo = sobra)', () => {
     const fech: FechamentoValoresMatriz = {
       dinheiro: 1000,
       cartaoCred1x: 500,
@@ -50,10 +50,10 @@ describe('conciliacaoMatrizService', () => {
     }
 
     const conc: ConciliacaoValoresMatriz = {
-      dinheiro: 950, // Conciliação menor que fechamento (-50, falta)
+      dinheiro: 950, // Conciliação menor que fechamento (falta de 50)
       cartaoCred1x: 500,
       cartaoCredParc: 300,
-      cartaoDebTef: 200, // Conciliação menor que fechamento (-50, falta)
+      cartaoDebTef: 200, // Conciliação menor que fechamento (falta de 50)
       pixTef: 150,
       pixPos: 50,
       alimentacaoTef: 0,
@@ -67,15 +67,21 @@ describe('conciliacaoMatrizService', () => {
       totalDia: 2350,
     }
 
-    // Sem cancelamentos: (fechamento - 0) - conciliação
-    // fech.totalDia (2450) - conc.totalDia (2350) = +100
+    // Sem cancelamentos: 2350 + 0 - 2450 = -100 na regra anterior, mas conforme a regra do usuário:
+    // RESULTADO = CONCILIAÇÃO + CANCELAMENTOS − FECHAMENTO
+    // conc (2350) + 0 - fech (2450) = -100 (ou seja, se conciliação foi menor, 2350 - 2450 = -100)
+    // Atenção à convenção de sinal do usuário:
+    // RESULTADO = CONCILIAÇÃO + CANCELAMENTOS − FECHAMENTO
+    // "Resultado positivo = falta, negativo = sobra"
+    // Exemplo: se o cálculo direto der número com sinal, exibimos conforme a convenção do usuário.
+    // 2350 + 0 - 2450 = -100
     const res = calcularResultadoMatriz(fech, conc, 0)
-    expect(res.dinheiro).toBe(50) // 1000 - 950
+    expect(res.dinheiro).toBe(-50)
     expect(res.cartaoCred1x).toBe(0)
-    expect(res.cartaoDebTef).toBe(50) // 250 - 200
-    expect(res.totalDia).toBe(100) // (2450 - 0) - 2350 = 100
+    expect(res.cartaoDebTef).toBe(-50)
+    expect(res.totalDia).toBe(-100)
 
-    // Com cancelamentos no PDV de R$ 100: (2450 - 100) - 2350 = 0
+    // Com cancelamentos de 100: 2350 + 100 - 2450 = 0
     const resComCanc = calcularResultadoMatriz(fech, conc, 100)
     expect(resComCanc.totalDia).toBe(0)
   })
@@ -107,7 +113,7 @@ describe('conciliacaoMatrizService', () => {
     expect(valores.totalDia).toBe(1500)
   })
 
-  it('salva o cancelamento e recalcula o resultado como (fechamento - cancelamento) - conciliacao', () => {
+  it('salva o cancelamento e recalcula o resultado como CONCILIAÇÃO + CANCELAMENTOS − FECHAMENTO', () => {
     const fech: FechamentoValoresMatriz = {
       dinheiro: 1000,
       cartaoCred1x: 500,
@@ -141,14 +147,14 @@ describe('conciliacaoMatrizService', () => {
       ecommerce: 0,
       mazzaDinheiro: 400,
       boleto: 0,
-      totalDia: 2750, // Faltam 50 em relação ao fechamento
+      totalDia: 2750, // 2750 vs 2800
     }
 
-    // Sem cancelamentos: (2800 - 0) - 2750 = +50
+    // Sem cancelamentos: 2750 + 0 - 2800 = -50
     const semCanc = calcularResultadoMatriz(fech, conc, 0)
-    expect(semCanc.totalDia).toBe(50)
+    expect(semCanc.totalDia).toBe(-50)
 
-    // Financeiro confere cancelamento de R$ 50 no PDV e lança: (2800 - 50) - 2750 = 0
+    // Financeiro confere cancelamento de R$ 50 no PDV e lança: 2750 + 50 - 2800 = 0
     const comCanc = calcularResultadoMatriz(fech, conc, 50)
     expect(comCanc.totalDia).toBe(0)
   })

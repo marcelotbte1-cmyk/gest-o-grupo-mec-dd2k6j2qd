@@ -314,10 +314,11 @@ export function extrairFechamentoValores(fech: any): FechamentoValoresMatriz {
 }
 
 /**
- * Calcula a linha RESULTADO: (FECHAMENTO − CANCELAMENTOS) − CONCILIAÇÃO
- * Se cancelamentos não for informado ou for 0, resultado = FECHAMENTO − CONCILIAÇÃO.
- * A coluna totalDia obedece estritamente: (fech.totalDia - cancelamentoValor) - conc.totalDia.
- * Diferenças por coluna abatem o fechamento da respectiva coluna contra conciliação.
+ * Calcula a linha RESULTADO: CONCILIAÇÃO + CANCELAMENTOS − FECHAMENTO
+ * Se cancelamentos não for informado ou for 0, resultado = CONCILIAÇÃO − FECHAMENTO.
+ * Resultado positivo = falta, negativo = sobra.
+ * A coluna totalDia obedece estritamente: (conc.totalDia + cancelamentoValor) - fech.totalDia.
+ * Por coluna: conc - fech (diferença individual em relação ao esperado).
  */
 export function calcularResultadoMatriz(
   fech: FechamentoValoresMatriz,
@@ -326,25 +327,25 @@ export function calcularResultadoMatriz(
 ): ResultadoValoresMatriz {
   const cancVal =
     typeof cancelamentoValor === 'number' && !isNaN(cancelamentoValor) ? cancelamentoValor : 0
-  const calc = (f: number, c: number) => Math.round((f - c) * 100) / 100
+  const calc = (c: number, f: number) => Math.round((c - f) * 100) / 100
 
-  const totalDia = Math.round((fech.totalDia - cancVal - conc.totalDia) * 100) / 100
+  const totalDia = Math.round((conc.totalDia + cancVal - fech.totalDia) * 100) / 100
 
   return {
-    dinheiro: calc(fech.dinheiro, conc.dinheiro),
-    cartaoCred1x: calc(fech.cartaoCred1x, conc.cartaoCred1x),
-    cartaoCredParc: calc(fech.cartaoCredParc, conc.cartaoCredParc),
-    cartaoDebTef: calc(fech.cartaoDebTef, conc.cartaoDebTef),
-    pixTef: calc(fech.pixTef, conc.pixTef),
-    pixPos: calc(fech.pixPos, conc.pixPos),
-    alimentacaoTef: calc(fech.alimentacaoTef, conc.alimentacaoTef),
-    posDeb: calc(fech.posDeb, conc.posDeb),
-    posCred: calc(fech.posCred, conc.posCred),
-    posCredParc: calc(fech.posCredParc, conc.posCredParc),
-    ifood: calc(fech.ifood, conc.ifood),
-    ecommerce: calc(fech.ecommerce, conc.ecommerce),
-    mazzaDinheiro: calc(fech.mazzaDinheiro, conc.mazzaDinheiro),
-    boleto: calc(fech.boleto, conc.boleto),
+    dinheiro: calc(conc.dinheiro, fech.dinheiro),
+    cartaoCred1x: calc(conc.cartaoCred1x, fech.cartaoCred1x),
+    cartaoCredParc: calc(conc.cartaoCredParc, fech.cartaoCredParc),
+    cartaoDebTef: calc(conc.cartaoDebTef, fech.cartaoDebTef),
+    pixTef: calc(conc.pixTef, fech.pixTef),
+    pixPos: calc(conc.pixPos, fech.pixPos),
+    alimentacaoTef: calc(conc.alimentacaoTef, fech.alimentacaoTef),
+    posDeb: calc(conc.posDeb, fech.posDeb),
+    posCred: calc(conc.posCred, fech.posCred),
+    posCredParc: calc(conc.posCredParc, fech.posCredParc),
+    ifood: calc(conc.ifood, fech.ifood),
+    ecommerce: calc(conc.ecommerce, fech.ecommerce),
+    mazzaDinheiro: calc(conc.mazzaDinheiro, fech.mazzaDinheiro),
+    boleto: calc(conc.boleto, fech.boleto),
     totalDia,
   }
 }
@@ -388,7 +389,7 @@ export async function salvarCancelamentoFechamento(params: {
   lojaId: string
   dataIso: string
   valor: number
-  observacao: string
+  observacao?: string
   usuarioId?: string
   usuarioNome?: string
   fechamentoId?: string

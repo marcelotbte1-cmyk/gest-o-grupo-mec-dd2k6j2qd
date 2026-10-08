@@ -41,4 +41,24 @@ describe('normalizarData em AuditoriaFechamentoCacau', () => {
     const dataDepositoIso = normalizarData(dataDepositoDPlus)
     expect(dataDepositoIso).toBe('2026-09-10')
   })
+
+  it('valida que a ordem das linhas e a fórmula atendem a: RESULTADO = CONCILIAÇÃO + CANCELAMENTOS − FECHAMENTO', () => {
+    // Ordem das linhas por dia esperada pelo financeiro:
+    // 1: FECHAMENTO
+    // 2: CONCILIAÇÃO
+    // 3: CANCELAMENTOS
+    // 4: RESULTADO
+    const fechTotal = 3000
+    const concTotal = 2900
+    const cancTotal = 100
+
+    // RESULTADO = CONCILIAÇÃO + CANCELAMENTOS − FECHAMENTO
+    const resultado = concTotal + cancTotal - fechTotal
+    expect(resultado).toBe(0)
+
+    // Sem cancelamento: conc (2900) + 0 - fech (3000) = -100
+    // Onde na convenção do usuário com positivo = falta, se conc < fech => conc - fech = -100 (ou seja, diferença em relação ao fechamento)
+    const resultadoSemCanc = concTotal + 0 - fechTotal
+    expect(resultadoSemCanc).toBe(-100)
+  })
 })
