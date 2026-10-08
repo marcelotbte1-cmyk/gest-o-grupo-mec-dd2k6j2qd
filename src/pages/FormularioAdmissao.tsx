@@ -87,6 +87,7 @@ export const FormularioAdmissao: React.FC = () => {
     celular: '',
     email: '',
     contato_emergencia: '',
+    telefone_emergencia: '',
     endereco: '',
     endereco_numero: '',
     complemento: '',
@@ -227,7 +228,13 @@ export const FormularioAdmissao: React.FC = () => {
       }
 
       if (!formData.contato_emergencia?.trim()) {
-        novosErros.contato_emergencia = 'Informe o contato de emergência (Nome e Telefone).'
+        novosErros.contato_emergencia = 'Informe o nome do contato de emergência.'
+      }
+
+      if (!formData.telefone_emergencia?.trim()) {
+        novosErros.telefone_emergencia = 'Informe o telefone do contato de emergência.'
+      } else if (formData.telefone_emergencia.replace(/\D/g, '').length < 10) {
+        novosErros.telefone_emergencia = 'Telefone de emergência incompleto com DDD.'
       }
 
       if (!formData.cep?.trim()) {
@@ -298,6 +305,8 @@ export const FormularioAdmissao: React.FC = () => {
         cargo_pretendido_nome: formData.cargo_pretendido_nome
           ? capitalizarCargo(formData.cargo_pretendido_nome.trim())
           : '',
+        contato_emergencia: formData.contato_emergencia.trim(),
+        telefone_emergencia: formData.telefone_emergencia.trim(),
       })
 
       setColaboradorCriadoId(criado.id)
@@ -761,22 +770,46 @@ export const FormularioAdmissao: React.FC = () => {
                     </div>
                   </div>
 
-                  <div>
-                    <Label className="text-xs font-semibold text-slate-700">
-                      Contato de Emergência (Nome e Telefone) *
-                    </Label>
-                    <Input
-                      placeholder="Ex: João da Silva (Pai) - (12) 98888-7777"
-                      value={formData.contato_emergencia}
-                      onChange={(e) => {
-                        setFormData({ ...formData, contato_emergencia: e.target.value })
-                        if (erros.contato_emergencia) setErros({ ...erros, contato_emergencia: '' })
-                      }}
-                      className={`text-sm mt-1 h-10 ${erros.contato_emergencia ? 'border-red-500 ring-1 ring-red-500' : ''}`}
-                    />
-                    {erros.contato_emergencia && (
-                      <p className="text-[11px] text-red-600 mt-1">{erros.contato_emergencia}</p>
-                    )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <Label className="text-xs font-semibold text-slate-700">
+                        Contato de Emergência (Nome) *
+                      </Label>
+                      <Input
+                        placeholder="Ex: Maria da Silva (Mãe)"
+                        value={formData.contato_emergencia}
+                        onChange={(e) => {
+                          setFormData({ ...formData, contato_emergencia: e.target.value })
+                          if (erros.contato_emergencia)
+                            setErros({ ...erros, contato_emergencia: '' })
+                        }}
+                        className={`text-sm mt-1 h-10 ${erros.contato_emergencia ? 'border-red-500 ring-1 ring-red-500' : ''}`}
+                      />
+                      {erros.contato_emergencia && (
+                        <p className="text-[11px] text-red-600 mt-1">{erros.contato_emergencia}</p>
+                      )}
+                    </div>
+
+                    <div>
+                      <Label className="text-xs font-semibold text-slate-700">
+                        Telefone do Contato de Emergência *
+                      </Label>
+                      <Input
+                        placeholder="(12) 99999-9999"
+                        value={formData.telefone_emergencia}
+                        onChange={(e) => {
+                          const formatado = formatarTelefone(e.target.value)
+                          setFormData({ ...formData, telefone_emergencia: formatado })
+                          if (erros.telefone_emergencia)
+                            setErros({ ...erros, telefone_emergencia: '' })
+                        }}
+                        maxLength={15}
+                        className={`text-sm mt-1 h-10 font-mono ${erros.telefone_emergencia ? 'border-red-500 ring-1 ring-red-500' : ''}`}
+                      />
+                      {erros.telefone_emergencia && (
+                        <p className="text-[11px] text-red-600 mt-1">{erros.telefone_emergencia}</p>
+                      )}
+                    </div>
                   </div>
 
                   {/* Endereço com Busca Automática de CEP */}

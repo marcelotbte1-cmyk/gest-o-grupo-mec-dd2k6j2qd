@@ -651,6 +651,8 @@ export const ColaboradoresLista: React.FC = () => {
         nome_completo: formData.nome_completo.trim(),
         cpf: cpfLimpo ? formatarCpf(cpfLimpo) : '',
         cep: formData.cep?.trim() || '',
+        contato_emergencia: String(formData.contato_emergencia || '').trim(),
+        telefone_emergencia: String(formData.telefone_emergencia || '').trim(),
       })
 
       // 2. Se informou data de início de contrato, criar o contrato de trabalho inicial (Requisito 10)
@@ -888,9 +890,9 @@ export const ColaboradoresLista: React.FC = () => {
           <Clock className="w-4 h-4 text-amber-600" />
           <span>Pré-cadastros Pendentes</span>
           {preCadastrosPendentes.length > 0 && (
-            <Badge className="bg-amber-600 hover:bg-amber-700 text-white text-[10px] h-5 px-1.5 ml-1">
-              {preCadastrosPendentes.length}
-            </Badge>
+            <span className="text-xs font-semibold text-amber-700 ml-1">
+              ({preCadastrosPendentes.length})
+            </span>
           )}
         </button>
       </div>
@@ -991,9 +993,9 @@ export const ColaboradoresLista: React.FC = () => {
                           {formatarDataBR(p.created || '')}
                         </td>
                         <td className="p-3 text-center">
-                          <Badge className="bg-amber-100 text-amber-900 border-amber-300 hover:bg-amber-100 text-[10px] font-medium">
+                          <span className="text-xs font-medium text-amber-800">
                             Pendente de Aprovação
-                          </Badge>
+                          </span>
                         </td>
                         <td className="p-3 text-right">
                           <div className="flex items-center justify-end gap-1.5">
@@ -1307,17 +1309,15 @@ export const ColaboradoresLista: React.FC = () => {
                             )}
                           </td>
 
-                          {/* Situação: Inativo em vermelho */}
+                          {/* Situação: Inativo em vermelho (Texto linear, sem badges) */}
                           <td className="p-3 text-center">
-                            <Badge
-                              className={
-                                isInativo
-                                  ? 'bg-red-600 text-white font-semibold text-[10px]'
-                                  : 'bg-emerald-600 text-white text-[10px]'
-                              }
+                            <span
+                              className={`text-xs font-semibold ${
+                                isInativo ? 'text-red-700' : 'text-emerald-700'
+                              }`}
                             >
                               {situacaoEfetiva}
-                            </Badge>
+                            </span>
                           </td>
                           <td className="p-3 text-right">
                             <Link to={`/rh/colaboradores/${c.id}`}>
@@ -1373,13 +1373,13 @@ export const ColaboradoresLista: React.FC = () => {
                     Término previsto: {formatarDataBR(item.dataTermino)}
                   </p>
                 </div>
-                <Badge className="bg-red-100 text-red-800 hover:bg-red-200 border-red-300 text-[11px]">
+                <span className="text-xs font-medium text-red-700">
                   {item.diasRestantes === 0
                     ? 'Termina hoje'
                     : item.diasRestantes === 1
                       ? 'Termina em 1 dia'
                       : `Termina em ${item.diasRestantes} dias`}
-                </Badge>
+                </span>
               </div>
             ))}
           </div>

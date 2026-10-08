@@ -1408,13 +1408,20 @@ export function parsePixCielo(
     'data lancamento',
     'data',
   )
-  const idxStatus = encontrarIndiceCabecalho(header, 'status da venda', 'status venda', 'status')
+  const idxStatus = encontrarIndiceCabecalho(
+    header,
+    'situacao da venda',
+    'situacao',
+    'status da venda',
+    'status venda',
+    'status',
+  )
   const idxValorBruto = encontrarIndiceCabecalho(
     header,
     'valor bruto',
-    'valor da venda',
     'vr bruto',
     'vlr bruto',
+    'valor da venda',
     'valor',
   )
   const idxTaxa = encontrarIndiceCabecalho(
@@ -1495,7 +1502,10 @@ export function parsePixCielo(
     if (!estabDetectado && idxEstab >= 0 && row[idxEstab])
       estabDetectado = String(row[idxEstab]).trim()
 
-    // Status da venda no PIX Cielo: descartar se cancelado/reprovado/não aprovado/expirado
+    // Status/Situação da venda no PIX Cielo:
+    // (b) Quando a coluna existir, aceitar APENAS "efetuada"/"efetivada"/"aprovada"/"concluida"/"paga".
+    // Qualquer outro valor (negada, cancelada, expirada, rejeitada, pendente, etc.) é descartado.
+    // (c) Se a coluna não existir, manter comportamento atual (soma tudo).
     if (idxStatus >= 0) {
       const statusVenda = String(row[idxStatus] || '')
         .toLowerCase()
@@ -1503,15 +1513,13 @@ export function parsePixCielo(
         .replace(/[\u0300-\u036f]/g, '')
         .trim()
 
-      if (
-        statusVenda.includes('nao aprovad') ||
-        statusVenda.includes('cancelad') ||
-        statusVenda.includes('rejeitad') ||
-        statusVenda.includes('negad') ||
-        statusVenda.includes('desfeit') ||
-        statusVenda.includes('expirad')
-      ) {
-        registrarDescarte(`Venda não aprovada/cancelada/expirada (${row[idxStatus]})`)
+      const statusValidos = ['efetuada', 'efetivada', 'aprovada', 'concluida', 'paga']
+      const statusEhValido = statusValidos.some(
+        (valido) => statusVenda === valido || statusVenda.startsWith(valido),
+      )
+
+      if (!statusEhValido) {
+        registrarDescarte(`Venda descartada por status (${row[idxStatus] || 'vazio'})`)
         continue
       }
     }

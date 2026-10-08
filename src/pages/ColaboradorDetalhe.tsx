@@ -320,7 +320,11 @@ export const ColaboradorDetalhe: React.FC = () => {
         listTiposDocumentos(false).catch(() => []),
       ])
       setColaborador(colab)
-      setEditColabData(colab)
+      setEditColabData({
+        ...colab,
+        contato_emergencia: colab.contato_emergencia || '',
+        telefone_emergencia: colab.telefone_emergencia || '',
+      })
       setCargos(cList)
 
       // Se o colaborador tem um cargo legado/inativo, incluir no seletor de edição para não perder a seleção
@@ -424,33 +428,33 @@ export const ColaboradorDetalhe: React.FC = () => {
         // Atualiza os demais campos cadastrais
         const payloadDemaisCampos: Partial<Colaborador> = {
           nome_completo: editColabData.nome_completo,
-          cargo_id: editColabData.cargo_id,
-          loja_atuante_id: editColabData.loja_atuante_id,
-          loja_registro_id: editColabData.loja_registro_id,
-          cpf: editColabData.cpf,
-          rg: editColabData.rg,
-          ctps: editColabData.ctps,
-          ctps_numero: editColabData.ctps_numero,
-          ctps_serie: editColabData.ctps_serie,
-          pis: editColabData.pis,
-          celular: editColabData.celular,
-          email: editColabData.email,
-          endereco: editColabData.endereco,
-          endereco_numero: editColabData.endereco_numero,
-          complemento: editColabData.complemento,
-          bairro: editColabData.bairro,
-          cidade: editColabData.cidade,
-          cep: editColabData.cep,
+          cargo_id: editColabData.cargo_id || '',
+          loja_atuante_id: editColabData.loja_atuante_id || '',
+          loja_registro_id: editColabData.loja_registro_id || '',
+          cpf: editColabData.cpf || '',
+          rg: editColabData.rg || '',
+          ctps: editColabData.ctps || '',
+          ctps_numero: editColabData.ctps_numero || '',
+          ctps_serie: editColabData.ctps_serie || '',
+          pis: editColabData.pis || '',
+          celular: editColabData.celular || '',
+          email: editColabData.email || '',
+          endereco: editColabData.endereco || '',
+          endereco_numero: editColabData.endereco_numero || '',
+          complemento: editColabData.complemento || '',
+          bairro: editColabData.bairro || '',
+          cidade: editColabData.cidade || '',
+          cep: editColabData.cep || '',
           estado_civil: editColabData.estado_civil,
-          contato_emergencia: editColabData.contato_emergencia,
-          telefone_emergencia: editColabData.telefone_emergencia,
-          nome_mae: editColabData.nome_mae,
+          contato_emergencia: String(editColabData.contato_emergencia || '').trim(),
+          telefone_emergencia: String(editColabData.telefone_emergencia || '').trim(),
+          nome_mae: editColabData.nome_mae || '',
           data_admissao: editColabData.data_admissao
             ? paraDataInput(editColabData.data_admissao)
-            : undefined,
+            : '',
           data_nascimento: editColabData.data_nascimento
             ? paraDataInput(editColabData.data_nascimento)
-            : undefined,
+            : '',
         }
         await updateColaborador(id, payloadDemaisCampos)
 
@@ -484,29 +488,29 @@ export const ColaboradorDetalhe: React.FC = () => {
     try {
       const payloadColab: Partial<Colaborador> = {
         nome_completo: editColabData.nome_completo,
-        cargo_id: editColabData.cargo_id,
-        loja_atuante_id: editColabData.loja_atuante_id,
-        loja_registro_id: editColabData.loja_registro_id,
+        cargo_id: editColabData.cargo_id || '',
+        loja_atuante_id: editColabData.loja_atuante_id || '',
+        loja_registro_id: editColabData.loja_registro_id || '',
         cpf: cpfLimpoEdit ? formatarCpf(cpfLimpoEdit) : '',
-        rg: editColabData.rg,
-        ctps: editColabData.ctps,
-        ctps_numero: editColabData.ctps_numero,
-        ctps_serie: editColabData.ctps_serie,
-        pis: editColabData.pis,
-        celular: editColabData.celular,
-        email: editColabData.email,
-        endereco: editColabData.endereco,
-        endereco_numero: editColabData.endereco_numero,
-        complemento: editColabData.complemento,
-        bairro: editColabData.bairro,
-        cidade: editColabData.cidade,
-        cep: editColabData.cep,
+        rg: editColabData.rg || '',
+        ctps: editColabData.ctps || '',
+        ctps_numero: editColabData.ctps_numero || '',
+        ctps_serie: editColabData.ctps_serie || '',
+        pis: editColabData.pis || '',
+        celular: editColabData.celular || '',
+        email: editColabData.email || '',
+        endereco: editColabData.endereco || '',
+        endereco_numero: editColabData.endereco_numero || '',
+        complemento: editColabData.complemento || '',
+        bairro: editColabData.bairro || '',
+        cidade: editColabData.cidade || '',
+        cep: editColabData.cep || '',
         estado_civil: editColabData.estado_civil,
         possui_filhos: editColabData.possui_filhos,
         qtd_filhos: editColabData.qtd_filhos,
-        contato_emergencia: editColabData.contato_emergencia,
-        telefone_emergencia: editColabData.telefone_emergencia,
-        nome_mae: editColabData.nome_mae,
+        contato_emergencia: String(editColabData.contato_emergencia || '').trim(),
+        telefone_emergencia: String(editColabData.telefone_emergencia || '').trim(),
+        nome_mae: editColabData.nome_mae || '',
         situacao: situacaoFinal,
         // NUNCA zerar data_rescisao por engano: se o banco tem valor e usuário não limpou via reativação, preserva
         data_rescisao:
@@ -551,27 +555,27 @@ export const ColaboradorDetalhe: React.FC = () => {
       // Salvar os demais campos do cadastro editados no formulário
       const payloadDemaisCampos: Partial<Colaborador> = {
         nome_completo: editColabData.nome_completo,
-        cargo_id: editColabData.cargo_id,
-        loja_atuante_id: editColabData.loja_atuante_id,
-        loja_registro_id: editColabData.loja_registro_id,
-        cpf: editColabData.cpf,
-        rg: editColabData.rg,
-        ctps: editColabData.ctps,
-        ctps_numero: editColabData.ctps_numero,
-        ctps_serie: editColabData.ctps_serie,
-        pis: editColabData.pis,
-        celular: editColabData.celular,
-        email: editColabData.email,
-        endereco: editColabData.endereco,
-        endereco_numero: editColabData.endereco_numero,
-        complemento: editColabData.complemento,
-        bairro: editColabData.bairro,
-        cidade: editColabData.cidade,
-        cep: editColabData.cep,
+        cargo_id: editColabData.cargo_id || '',
+        loja_atuante_id: editColabData.loja_atuante_id || '',
+        loja_registro_id: editColabData.loja_registro_id || '',
+        cpf: editColabData.cpf || '',
+        rg: editColabData.rg || '',
+        ctps: editColabData.ctps || '',
+        ctps_numero: editColabData.ctps_numero || '',
+        ctps_serie: editColabData.ctps_serie || '',
+        pis: editColabData.pis || '',
+        celular: editColabData.celular || '',
+        email: editColabData.email || '',
+        endereco: editColabData.endereco || '',
+        endereco_numero: editColabData.endereco_numero || '',
+        complemento: editColabData.complemento || '',
+        bairro: editColabData.bairro || '',
+        cidade: editColabData.cidade || '',
+        cep: editColabData.cep || '',
         estado_civil: editColabData.estado_civil,
-        contato_emergencia: editColabData.contato_emergencia,
-        telefone_emergencia: editColabData.telefone_emergencia,
-        nome_mae: editColabData.nome_mae,
+        contato_emergencia: String(editColabData.contato_emergencia || '').trim(),
+        telefone_emergencia: String(editColabData.telefone_emergencia || '').trim(),
+        nome_mae: editColabData.nome_mae || '',
         data_admissao: editColabData.data_admissao
           ? paraDataInput(editColabData.data_admissao)
           : undefined,
@@ -1313,16 +1317,13 @@ export const ColaboradorDetalhe: React.FC = () => {
                   ) || contratos[0]
                 const statusUnificado = derivarStatusColaborador(colaborador, contratoVig)
                 return (
-                  <Badge
-                    variant={statusUnificado.isAtivo ? 'default' : 'destructive'}
-                    className={
-                      statusUnificado.isAtivo
-                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white text-[10px]'
-                        : 'bg-red-600 hover:bg-red-700 text-white text-[10px]'
-                    }
+                  <span
+                    className={`text-xs font-semibold ${
+                      statusUnificado.isAtivo ? 'text-emerald-700' : 'text-red-700'
+                    }`}
                   >
-                    {statusUnificado.situacao}
-                  </Badge>
+                    • {statusUnificado.situacao}
+                  </span>
                 )
               })()}
             </div>
@@ -1374,6 +1375,8 @@ export const ColaboradorDetalhe: React.FC = () => {
                 setCamposEditadosManualmente({})
                 setEditColabData({
                   ...colaborador,
+                  contato_emergencia: colaborador.contato_emergencia || '',
+                  telefone_emergencia: colaborador.telefone_emergencia || '',
                   data_rescisao: dataRescAtual,
                 })
                 setModalEdicaoAberto(true)

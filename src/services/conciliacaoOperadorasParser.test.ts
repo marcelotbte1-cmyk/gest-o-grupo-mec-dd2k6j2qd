@@ -1005,5 +1005,50 @@ describe('conciliacaoOperadorasParser - Parser iFood (Pedidos)', () => {
       expect(res.totais.totalTaxas).toBe(1.5)
       expect(res.totais.totalLiquido).toBe(499.0)
     })
+
+    it('identifica coluna "Situação" com valores Efetuada/Negada e descarta transações negadas somando apenas efetuadas', () => {
+      // Simulação sintética do caso diagnosticado: coluna se chama "Situação" com valores "Efetuada" e "Negada"
+      const csvComSituacao = [
+        'Data da venda;ID Pix;Situação;Valor bruto;Taxa/tarifa;Valor liquido',
+        '30/09/2026 10:15:00;PIX101;Efetuada;150,00;0,00;150,00',
+        '30/09/2026 10:45:00;PIX102;Negada;116000,00;0,00;116000,00',
+        '30/09/2026 11:20:00;PIX103;Efetuada;250,00;1,00;249,00',
+        '30/09/2026 12:00:00;PIX104;Cancelada;320,00;0,00;320,00',
+        '30/09/2026 13:30:00;PIX105;Expirada;500,00;0,00;500,00',
+        '30/09/2026 14:00:00;PIX106;Paga;100,00;0,50;99,50',
+      ].join('\n')
+
+      const res = parsePixCielo(csvComSituacao)
+
+      expect(res.fonte).toBe('pix_cielo')
+      expect(res.dias.length).toBe(1)
+
+      const dia30 = res.dias.find((d) => d.dataIso === '2026-09-30')
+      expect(dia30).toBeDefined()
+      // Efetuadas / Pagas: 150 + 250 + 100 = 500. A transação Negada de 116.000 não pode entrar!
+      expect(dia30?.valores.pixTef).toBe(500)
+      expect(dia30?.totalBrutoDia).toBe(500)
+      expect(dia30?.quantidadeTransacoes).toBe(3)
+      expect(dia30?.taxas.totalTaxas).toBe(1.5)
+
+      expect(res.totais.totalBruto).toBe(500)
+      expect(res.totais.totalTransacoes).toBe(3)
+      expect(res.estatisticas.linhasDescartadas).toBe(3)
+    })
+
+    it('mantém comportamento de somar tudo quando não existir coluna de status/situação', () => {
+      const csvSemStatus = [
+        'Data da venda;ID Pix;Valor bruto;Taxa/tarifa;Valor liquido',
+        '28/09/2026 09:00:00;PIX201;50,00;0,00;50,00',
+        '28/09/2026 10:00:00;PIX202;70,00;0,00;70,00',
+      ].join('\n')
+
+      const res = parsePixCielo(csvSemStatus)
+
+      expect(res.dias.length).toBe(1)
+      expect(res.dias[0].valores.pixTef).toBe(120)
+      expect(res.totais.totalBruto).toBe(120)
+      expect(res.totais.totalTransacoes).toBe(2)
+    })
   })
 })
