@@ -1356,74 +1356,132 @@ export function parsePixCielo(
 
   // Localiza a linha do cabeçalho procurando "Data da venda", "ID Pix", "TxID", etc.
   // Varre até 50 linhas para acomodar blocos de cabeçalho, ouvidoria, filtros e totalizadores no topo.
+  // Detecta se é o layout SiTef ou Cielo pelo cabeçalho
   let idxHeader = -1
+  let isSitefLayout = false
   const limiteBusca = Math.min(rows.length, 50)
-  for (let r = 0; r < limiteBusca; r++) {
-    const rowStr = rows[r]
-      .map((c) =>
-        String(c || '')
-          .toLowerCase()
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, ''),
-      )
-      .join(' ')
 
-    if (rowStr.includes('filtros:') || rowStr.includes('totalizador')) {
+  // 1ª passada: procura linha de cabeçalho do SiTef (contém "Data" e "Código Loja" ou "Estado Transação")
+  for (let r = 0; r < limiteBusca; r++) {
+    const rowRaw = rows[r] || []
+    const rowNorm = rowRaw.map((c) =>
+      String(c || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim(),
+    )
+
+    // Se é linha de título ou metadados de geração do SiTef, ignora
+    const rowJoined = rowNorm.join(' ')
+    if (
+      rowJoined.includes('relatorio de transacoes') ||
+      rowJoined.includes('gerado as') ||
+      rowJoined.includes('filtros:') ||
+      rowJoined.includes('totalizador')
+    ) {
       continue
     }
 
-    const temData =
-      rowStr.includes('data da venda') ||
-      rowStr.includes('data de venda') ||
-      rowStr.includes('data venda') ||
-      rowStr.includes('data do lancamento') ||
-      rowStr.includes('data')
-    const temPixOuValor =
-      rowStr.includes('id pix') ||
-      rowStr.includes('txid') ||
-      rowStr.includes('valor bruto') ||
-      rowStr.includes('forma de pagamento') ||
-      rowStr.includes('valor') ||
-      rowStr.includes('pix')
+    const temData = rowNorm.some((c) => c === 'data' || c === 'data da venda')
+    const temCodigoLoja = rowNorm.some((c) => c === 'codigo loja' || c === 'cod loja')
+    const temEstadoTransacao = rowNorm.some(
+      (c) => c === 'estado transacao' || c === 'estado da transacao',
+    )
+    const temPdv = rowNorm.some((c) => c === 'pdv')
 
-    if (temData && temPixOuValor) {
+    if (temData && (temCodigoLoja || (temEstadoTransacao && temPdv))) {
       idxHeader = r
+      isSitefLayout = true
       break
+    }
+  }
+
+  // 2ª passada: se não achou SiTef, busca padrão Cielo tradicional
+  if (idxHeader === -1) {
+    for (let r = 0; r < limiteBusca; r++) {
+      const rowStr = rows[r]
+        .map((c) =>
+          String(c || '')
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, ''),
+        )
+        .join(' ')
+
+      if (rowStr.includes('filtros:') || rowStr.includes('totalizador')) {
+        continue
+      }
+
+      const temData =
+        rowStr.includes('data da venda') ||
+        rowStr.includes('data de venda') ||
+        rowStr.includes('data venda') ||
+        rowStr.includes('data do lancamento') ||
+        rowStr.includes('data')
+      const temPixOuValor =
+        rowStr.includes('id pix') ||
+        rowStr.includes('txid') ||
+        rowStr.includes('valor bruto') ||
+        rowStr.includes('forma de pagamento') ||
+        rowStr.includes('valor') ||
+        rowStr.includes('pix')
+
+      if (temData && temPixOuValor) {
+        idxHeader = r
+        isSitefLayout = false
+        break
+      }
     }
   }
 
   if (idxHeader === -1) {
     throw new Error(
-      'Cabeçalho do relatório PIX Cielo não identificado. Esperado colunas como: "Data da venda", "Valor bruto", "ID Pix" ou "TxID".',
+      'Cabeçalho do relatório PIX TEF (SiTef ou Cielo) não identificado. Esperado colunas como: "Data;Código Loja;...;Estado Transação" (SiTef) ou "Data da venda;Valor bruto;ID Pix" (Cielo).',
     )
   }
 
   const header = rows[idxHeader].map((c) => String(c).trim())
-  const idxData = encontrarIndiceCabecalho(
-    header,
-    'data da venda',
-    'data de venda',
-    'data venda',
-    'data do lancamento',
-    'data lancamento',
-    'data',
-  )
-  const idxStatus = encontrarIndiceCabecalho(
-    header,
-    'situacao da venda',
-    'situacao',
-    'status da venda',
-    'status venda',
-    'status',
-  )
-  const idxValorBruto = encontrarIndiceCabecalho(
-    header,
-    'valor bruto',
-    'vr bruto',
-    'vlr bruto',
-    'valor da venda',
-    'valor',
-  )
+
+  // Mapeamento de colunas dependendo do layout detectado
+  const idxData = isSitefLayout
+    ? encontrarIndiceCabecalho(header, 'data', 'data fiscal', 'data da venda')
+    : encontrarIndiceCabecalho(
+        header,
+        'data da venda',
+        'data de venda',
+        'data venda',
+        'data do lancamento',
+        'data lancamento',
+        'data',
+      )
+
+  const idxEstadoTransacao = isSitefLayout
+    ? encontrarIndiceCabecalho(header, 'estado transacao', 'estado da transacao')
+    : -1
+
+  const idxStatusCielo = !isSitefLayout
+    ? encontrarIndiceCabecalho(
+        header,
+        'situacao da venda',
+        'situacao',
+        'status da venda',
+        'status venda',
+        'status',
+      )
+    : -1
+
+  const idxValorBruto = isSitefLayout
+    ? encontrarIndiceCabecalho(header, 'valor', 'valor bruto')
+    : encontrarIndiceCabecalho(
+        header,
+        'valor bruto',
+        'vr bruto',
+        'vlr bruto',
+        'valor da venda',
+        'valor',
+      )
+
   const idxTaxa = encontrarIndiceCabecalho(
     header,
     'taxa/tarifa',
@@ -1433,25 +1491,28 @@ export function parsePixCielo(
     'tarifa',
     'taxa',
   )
+
   const idxValorLiquido = encontrarIndiceCabecalho(
     header,
     'valor liquido',
     'vr liquido',
     'vlr liquido',
   )
-  const idxEstab = encontrarIndiceCabecalho(header, 'estabelecimento', 'codigo do estabelecimento')
+
+  const idxEstab = isSitefLayout
+    ? encontrarIndiceCabecalho(header, 'codigo loja', 'estabelecimento', 'loja')
+    : encontrarIndiceCabecalho(header, 'estabelecimento', 'codigo do estabelecimento')
+
   const idxCnpj = encontrarIndiceCabecalho(
     header,
     'cpf/cnpj do estabelecimento',
     'cpf/cnpj',
     'cnpj',
   )
-  const idxBandeira = encontrarIndiceCabecalho(
-    header,
-    'bandeira',
-    'forma de pagamento',
-    'modalidade',
-  )
+
+  const idxBandeira = isSitefLayout
+    ? encontrarIndiceCabecalho(header, 'rede', 'psp', 'produto', 'descricao transacao')
+    : encontrarIndiceCabecalho(header, 'bandeira', 'forma de pagamento', 'modalidade')
 
   let cnpjDetectado = ''
   let estabDetectado = ''
@@ -1502,16 +1563,31 @@ export function parsePixCielo(
     if (!estabDetectado && idxEstab >= 0 && row[idxEstab])
       estabDetectado = String(row[idxEstab]).trim()
 
-    // Status/Situação da venda no PIX Cielo:
-    // (b) Quando a coluna existir, aceitar APENAS "efetuada"/"efetivada"/"aprovada"/"concluida"/"paga".
-    // Qualquer outro valor (negada, cancelada, expirada, rejeitada, pendente, etc.) é descartado.
-    // (c) Se a coluna não existir, manter comportamento atual (soma tudo).
-    if (idxStatus >= 0) {
-      const statusVenda = String(row[idxStatus] || '')
+    // Validação de estado / situação da transação conforme layout:
+    // 1. Layout SiTef (coluna "Estado Transação"):
+    //    Valores válidos APENAS os que começam com "Efetuada" (ex.: "Efetuada PDV").
+    //    Descartar e registrar em motivosDescarte: "Cancelada PDV", "Negada (...)", "Ajuste Desfazimento Host", etc.
+    if (idxEstadoTransacao >= 0) {
+      const estadoRaw = String(row[idxEstadoTransacao] || '').trim()
+      const estadoNorm = estadoRaw
         .toLowerCase()
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
-        .trim()
+
+      if (!estadoNorm.startsWith('efetuada')) {
+        registrarDescarte(`Estado transação não efetuada (${estadoRaw || 'vazio'})`)
+        continue
+      }
+    }
+
+    // 2. Layout Cielo tradicional (coluna "Status da venda" / "Situação"):
+    //    Aceita apenas "efetuada", "efetivada", "aprovada", "concluida", "paga"
+    if (idxStatusCielo >= 0) {
+      const statusRaw = String(row[idxStatusCielo] || '').trim()
+      const statusVenda = statusRaw
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
 
       const statusValidos = ['efetuada', 'efetivada', 'aprovada', 'concluida', 'paga']
       const statusEhValido = statusValidos.some(
@@ -1519,7 +1595,7 @@ export function parsePixCielo(
       )
 
       if (!statusEhValido) {
-        registrarDescarte(`Venda descartada por status (${row[idxStatus] || 'vazio'})`)
+        registrarDescarte(`Venda descartada por status (${statusRaw || 'vazio'})`)
         continue
       }
     }
@@ -1586,7 +1662,7 @@ export function parsePixCielo(
     lojaIdentificada: {
       cnpj: cnpjDetectado,
       estabelecimento: estabDetectado,
-      nome: 'Cielo PIX',
+      nome: isSitefLayout ? 'SiTef PIX' : 'Cielo PIX',
     },
     periodo: {
       dataInicio: datas[0] || '',

@@ -263,7 +263,7 @@ export const ModalImportarConciliacao: React.FC<ModalImportarConciliacaoProps> =
             }`}
           >
             <Landmark className="w-4 h-4 text-cyan-600" />
-            PIX Cielo (→ PIX TEF)
+            PIX TEF (SiTef / Cielo)
           </button>
 
           <button
@@ -334,9 +334,10 @@ export const ModalImportarConciliacao: React.FC<ModalImportarConciliacaoProps> =
             )}
             {fonteAtiva === 'pix_cielo' && (
               <div>
-                <strong>Fonte PIX Cielo:</strong> Relatório em CSV ou XLSX. Ignora metadados do
-                topo, soma transações aprovadas por dia e grava na coluna <strong>PIX TEF</strong>{' '}
-                da linha CONCILIAÇÃO. Taxas alimentam o cabeçalho de taxas.
+                <strong>Fonte PIX TEF:</strong> Relatório Transacional SiTef ("RELATÓRIO DE
+                TRANSAÇÕES", CSV com ponto-e-vírgula) ou Cielo Portal. Pula metadados, aceita
+                transações efetuadas por dia e grava na coluna <strong>PIX TEF</strong> da linha
+                CONCILIAÇÃO.
               </div>
             )}
             {fonteAtiva === 'cielo' && (
@@ -369,7 +370,7 @@ export const ModalImportarConciliacao: React.FC<ModalImportarConciliacaoProps> =
             {fonteAtiva === 'pix_rede'
               ? 'PIX Rede (.xlsx)'
               : fonteAtiva === 'pix_cielo'
-                ? 'PIX Cielo (.csv ou .xlsx)'
+                ? 'PIX TEF — SiTef ou Cielo (.csv ou .xlsx)'
                 : fonteAtiva === 'cielo'
                   ? 'Cartão Cielo (.xlsx)'
                   : fonteAtiva === 'alelo'
@@ -379,7 +380,8 @@ export const ModalImportarConciliacao: React.FC<ModalImportarConciliacaoProps> =
           <p className="text-[11px] text-slate-500 mt-0.5">
             {fonteAtiva === 'pix_rede' &&
               'Extrato para Simples Conferência Rede — aba vendas (.xlsx)'}
-            {fonteAtiva === 'pix_cielo' && 'Relatório de Transações PIX Cielo (.csv ou .xlsx)'}
+            {fonteAtiva === 'pix_cielo' &&
+              'Relatório SiTef ("RELATÓRIO DE TRANSAÇÕES") ou Cielo (.csv ou .xlsx)'}
             {fonteAtiva === 'cielo' && 'Relatório Vendas Cielo Histórico Detalhe (.xlsx)'}
             {fonteAtiva === 'alelo' &&
               'Relatório Vendas Parceiros Histórico Detalhe (.xlsx) — extrato Alelo'}

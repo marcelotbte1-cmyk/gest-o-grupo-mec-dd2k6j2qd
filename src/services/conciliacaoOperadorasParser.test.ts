@@ -1050,5 +1050,69 @@ describe('conciliacaoOperadorasParser - Parser iFood (Pedidos)', () => {
       expect(res.totais.totalBruto).toBe(120)
       expect(res.totais.totalTransacoes).toBe(2)
     })
+
+    it('processa o layout real SiTef (CSV com ponto-e-vírgula, metadados no topo, filtro Estado Transação e decimais BR)', () => {
+      // Simulação sintética com valores e identificadores fictícios
+      const csvSitef = [
+        'RELATÓRIO DE TRANSAÇÕES;;;;;;;;;;;;;;;;;;;;',
+        ';;;;;;;;;;;;;;;;;;;;',
+        'Gerado às 11:53 do dia 05/10/2026;;;;;;;;;;;;;;;;;;;;',
+        'Data;Código Loja;Cartão;PDV;NSU;NSU Host;NSU Host Aux;Valor;Valor Saque;Rede;Tipo Produto;Autorização;Estabelecimento;Modo de Entrada;Data Fiscal;Produto;Descrição Transação;Nr. Parcelas;Estado Transação;Cupom Fiscal;PSP',
+        // Transação 1: 01/09/2026 11:28 - Efetuada PDV - R$ 26,9 (26,90)
+        '01/09/2026 11:28;9999;;CS000001;1001;7001;1001;26,9;;CardSE;Pix;AUT01;12345;QR Code;01/09/2026 11:28;Pix;Compra Pix;1;Efetuada PDV;101;Banco Fake',
+        // Transação 2: 01/09/2026 12:04 - Efetuada PDV - R$ 7,57
+        '01/09/2026 12:04;9999;;CS000001;1002;7002;1002;7,57;;CardSE;Pix;AUT02;12345;QR Code;01/09/2026 12:04;Pix;Compra Pix;1;Efetuada PDV;102;Banco Fake',
+        // Transação 3: 01/09/2026 14:00 - Cancelada PDV - R$ 50,00 (deve ser descartada)
+        '01/09/2026 14:00;9999;;CS000001;1003;7003;1003;50,00;;CardSE;Pix;AUT03;12345;QR Code;01/09/2026 14:00;Pix;Compra Pix;1;Cancelada PDV;103;Banco Fake',
+        // Transação 4: 01/09/2026 15:00 - Negada (90) - R$ 100,00 (deve ser descartada)
+        '01/09/2026 15:00;9999;;CS000001;1004;7004;1004;100,00;;CardSE;Pix;AUT04;12345;QR Code;01/09/2026 15:00;Pix;Compra Pix;1;Negada (90);104;Banco Fake',
+        // Transação 5: 01/09/2026 16:00 - Ajuste Desfazimento Host - R$ 26,90 (deve ser descartada)
+        '01/09/2026 16:00;9999;;CS000001;1005;7005;1005;26,90;;CardSE;Pix;AUT05;12345;QR Code;01/09/2026 16:00;Pix;Compra Pix;1;Ajuste Desfazimento Host;105;Banco Fake',
+        // Transação 6: 02/09/2026 10:10 - Efetuada - R$ 42,98
+        '02/09/2026 10:10;9999;;CS000002;2001;8001;2001;42,98;;CardSE;Pix;AUT06;12345;QR Code;02/09/2026 10:10;Pix;Compra Pix;1;Efetuada;201;Banco Fake',
+        '',
+      ].join('\n')
+
+      const res = parsePixCielo(csvSitef)
+
+      expect(res.fonte).toBe('pix_cielo')
+      expect(res.lojaIdentificada?.nome).toBe('SiTef PIX')
+      expect(res.lojaIdentificada?.estabelecimento).toBe('9999')
+      expect(res.dias.length).toBe(2)
+
+      // Dia 01/09/2026: 26.90 + 7.57 = 34.47 (Cancelada, Negada e Ajuste descartadas)
+      const dia1 = res.dias.find((d) => d.dataIso === '2026-09-01')
+      expect(dia1).toBeDefined()
+      expect(dia1?.valores.pixTef).toBe(34.47)
+      expect(dia1?.totalBrutoDia).toBe(34.47)
+      expect(dia1?.quantidadeTransacoes).toBe(2)
+
+      // Dia 02/09/2026: 42.98
+      const dia2 = res.dias.find((d) => d.dataIso === '2026-09-02')
+      expect(dia2).toBeDefined()
+      expect(dia2?.valores.pixTef).toBe(42.98)
+      expect(dia2?.totalBrutoDia).toBe(42.98)
+      expect(dia2?.quantidadeTransacoes).toBe(1)
+
+      // Totais gerais: 34.47 + 42.98 = 77.45
+      expect(res.totais.totalBruto).toBe(77.45)
+      expect(res.totais.totalTransacoes).toBe(3)
+
+      // Estatísticas de descarte
+      expect(res.estatisticas).toBeDefined()
+      expect(res.estatisticas?.linhasValidas).toBe(3)
+      expect(res.estatisticas?.linhasDescartadas).toBe(3)
+      expect(
+        res.estatisticas?.motivosDescarte['Estado transação não efetuada (Cancelada PDV)'],
+      ).toBe(1)
+      expect(res.estatisticas?.motivosDescarte['Estado transação não efetuada (Negada (90))']).toBe(
+        1,
+      )
+      expect(
+        res.estatisticas?.motivosDescarte[
+          'Estado transação não efetuada (Ajuste Desfazimento Host)'
+        ],
+      ).toBe(1)
+    })
   })
 })
