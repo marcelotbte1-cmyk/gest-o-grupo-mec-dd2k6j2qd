@@ -90,7 +90,9 @@ export const Impostos: React.FC = () => {
   const [modalConfigOpen, setModalConfigOpen] = useState(false)
   const [tetoConfig, setTetoConfig] = useState<string>('4800000')
   const [metaFiscalConfig, setMetaFiscalConfig] = useState<string>('0')
-  const [fonteConfig, setFonteConfig] = useState<'metas' | 'fechamentos' | 'planilha'>('metas')
+  const [fonteConfig, setFonteConfig] = useState<'metas' | 'fechamentos' | 'planilha'>(
+    'fechamentos',
+  )
   const [salvandoConfig, setSalvandoConfig] = useState(false)
 
   // 1. Carrega lojas e empresas
@@ -790,10 +792,10 @@ export const Impostos: React.FC = () => {
                   <span className="text-slate-500">
                     Fonte RBT12:{' '}
                     <span className="font-semibold text-slate-700 capitalize">
-                      {resumo.fonteFaturamento === 'metas'
-                        ? 'Metas'
-                        : resumo.fonteFaturamento === 'fechamentos'
-                          ? 'Fechamentos'
+                      {resumo.fonteFaturamento === 'fechamentos'
+                        ? 'Fechamentos Auditados'
+                        : resumo.fonteFaturamento === 'metas'
+                          ? 'Metas'
                           : 'Planilha'}
                     </span>{' '}
                     | Teto:
@@ -1024,13 +1026,26 @@ export const Impostos: React.FC = () => {
                       {/* Status da Fonte RBT12 em TEXTO LINEAR simples */}
                       <td className="p-2.5 text-center border-r border-slate-200 text-[11px]">
                         {l.temDadosFonteSelecionada ? (
-                          <span className="text-slate-600 font-medium">
-                            {l.fonteFaturamentoUsada === 'metas'
-                              ? 'Metas'
-                              : l.fonteFaturamentoUsada === 'fechamentos'
-                                ? 'Fechamentos'
-                                : 'Planilha'}
-                          </span>
+                          <div className="flex flex-col items-center">
+                            <span className="text-slate-600 font-medium">
+                              {l.fonteFaturamentoUsada === 'metas'
+                                ? 'Metas'
+                                : l.fonteFaturamentoUsada === 'fechamentos'
+                                  ? 'Fechamentos'
+                                  : 'Planilha'}
+                            </span>
+                            {compMensalOriginal?.origemFaturamentoLinear && (
+                              <span
+                                className={`text-[10px] ${
+                                  compMensalOriginal.origemFaturamentoLinear === 'auditoria'
+                                    ? 'text-emerald-700 font-medium'
+                                    : 'text-slate-400'
+                                }`}
+                              >
+                                {compMensalOriginal.origemFaturamentoLinear}
+                              </span>
+                            )}
+                          </div>
                         ) : (
                           <span
                             className="text-slate-400 cursor-help"
@@ -1179,14 +1194,14 @@ export const Impostos: React.FC = () => {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
+                  <SelectItem value="fechamentos" className="text-xs">
+                    Fechamentos Auditados (padrão oficial)
+                  </SelectItem>
                   <SelectItem value="planilha" className="text-xs">
-                    Planilha Fiscal Importada (faturamento original)
+                    Planilha Fiscal Importada (fallback)
                   </SelectItem>
                   <SelectItem value="metas" className="text-xs">
                     Metas Mensais (realizado_faturamento)
-                  </SelectItem>
-                  <SelectItem value="fechamentos" className="text-xs">
-                    Fechamentos Diários (Futura grade de fechamento)
                   </SelectItem>
                 </SelectContent>
               </Select>

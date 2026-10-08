@@ -316,10 +316,34 @@ export const FechamentoDetalhe: React.FC = () => {
       {/* Cards de Resumo Financeiro */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         <div className="bg-white p-3.5 rounded-lg border border-slate-200 shadow-sm space-y-0.5">
-          <span className="text-[10px] text-slate-400 uppercase font-semibold">Total do Dia</span>
-          <div className="text-xl font-bold text-slate-900">{formatBRL(fechamento.total_dia)}</div>
-          <span className="text-[11px] text-slate-500">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] text-slate-400 uppercase font-semibold">Total do Dia</span>
+            <span
+              className={`text-[10px] font-medium ${
+                fechamento.auditado && (fechamento.valor_final_auditado || 0) > 0
+                  ? 'text-emerald-700'
+                  : 'text-slate-500'
+              }`}
+            >
+              {fechamento.auditado && (fechamento.valor_final_auditado || 0) > 0
+                ? 'auditoria'
+                : 'bruto'}
+            </span>
+          </div>
+          <div className="text-xl font-bold text-slate-900">
+            {formatBRL(
+              fechamento.auditado && (fechamento.valor_final_auditado || 0) > 0
+                ? fechamento.valor_final_auditado!
+                : fechamento.total_dia,
+            )}
+          </div>
+          <span className="text-[11px] text-slate-500 block">
             {fechamento.quantidade_tickets} tickets
+            {fechamento.auditado && (fechamento.valor_final_auditado || 0) > 0 && (
+              <span className="text-slate-400 block text-[10px]">
+                Bruto original: {formatBRL(fechamento.total_dia)}
+              </span>
+            )}
           </span>
         </div>
 

@@ -45,6 +45,7 @@ export interface LinhaGradeImpostosView {
   faturamentoFonteSelecionada: number | null // Faturamento da fonte_faturamento configurada (ou null se sem dados)
   temDadosFonteSelecionada: boolean // false quando a fonte_faturamento escolhida não tem dado no mês
   fonteFaturamentoUsada: 'metas' | 'fechamentos' | 'planilha'
+  origemFaturamentoLinear?: string // 'auditoria' | 'bruto — pendente de auditoria' | 'planilha' | 'metas'
   impostos: number
   valorPis?: number
   valorCofins?: number
@@ -205,7 +206,13 @@ export async function carregarGradeCompletaImpostosLoja(
   }
 
   // 4. Busca fechamentos diários para agregar por competência se a fonte for 'fechamentos'
+  // Prioriza SEMPRE o valor auditado (f.auditado && f.valor_final_auditado > 0), com fallback em total_dia
   const mapaFechamentosMes = new Map<string, number>()
+  const mapaFechamentosAuditadosMes = new Map<
+    string,
+    { total: number; auditados: number; dias: number }
+  >()
+
   if (fonteConfig === 'fechamentos') {
     try {
       const fechamentos = await pb.collection('fechamentos').getFullList({
@@ -213,17 +220,31 @@ export async function carregarGradeCompletaImpostosLoja(
         sort: 'data',
       })
       for (const f of fechamentos) {
-        if (f.data && f.total_dia > 0) {
-          const comp = String(f.data).substring(0, 7) // YYYY-MM
+        const comp = f.data ? String(f.data).substring(0, 7) : ''
+        if (!comp) continue
+
+        const ehAuditado = !!(f.auditado && (f.valor_final_auditado || 0) > 0)
+        const valorDia = ehAuditado ? f.valor_final_auditado! : f.total_dia || 0
+
+        if (valorDia > 0) {
           const atual = mapaFechamentosMes.get(comp) || 0
-          mapaFechamentosMes.set(comp, atual + f.total_dia)
+          mapaFechamentosMes.set(comp, atual + valorDia)
+
+          const contagem = mapaFechamentosAuditadosMes.get(comp) || {
+            total: 0,
+            auditados: 0,
+            dias: 0,
+          }
+          contagem.total += valorDia
+          contagem.dias += 1
+          if (ehAuditado) contagem.auditados += 1
+          mapaFechamentosAuditadosMes.set(comp, contagem)
         }
       }
     } catch {
       /* intentionally ignored */
     }
   }
-
   // 5. Montar lista de competências única e ordenada
   // Base principal: todas as competências de DARF registradas
   const compSet = new Set<string>()
@@ -256,6 +277,7 @@ export async function carregarGradeCompletaImpostosLoja(
     faturamentoFonteSelecionada: number | null
     temDadosFonteSelecionada: boolean
     fonteFaturamentoUsada: 'metas' | 'fechamentos' | 'planilha'
+    origemFaturamentoLinear?: string
     impostos: number
     valorPis?: number
     valorCofins?: number
@@ -351,6 +373,25 @@ export async function carregarGradeCompletaImpostosLoja(
       darf?.data_vencimento || `${anoProx}-${String(mesProx).padStart(2, '0')}-20`
     const mesPagamento = darf?.mes_pagamento || `${anoProx}-${String(mesProx).padStart(2, '0')}`
 
+    let origemFaturamentoLinear: string | undefined
+    if (fonteConfig === 'fechamentos') {
+      const stats = mapaFechamentosAuditadosMes.get(comp)
+      if (stats && stats.dias > 0) {
+        origemFaturamentoLinear =
+          stats.auditados === stats.dias
+            ? 'auditoria'
+            : stats.auditados > 0
+              ? 'parcialmente auditado'
+              : 'bruto — pendente de auditoria'
+      } else {
+        origemFaturamentoLinear = 'sem fechamento'
+      }
+    } else if (fonteConfig === 'planilha') {
+      origemFaturamentoLinear = 'planilha'
+    } else if (fonteConfig === 'metas') {
+      origemFaturamentoLinear = 'metas'
+    }
+
     linhasTemp.push({
       id: darf?.id,
       competencia: comp,
@@ -362,6 +403,7 @@ export async function carregarGradeCompletaImpostosLoja(
       faturamentoFonteSelecionada,
       temDadosFonteSelecionada,
       fonteFaturamentoUsada: fonteConfig,
+      origemFaturamentoLinear,
       impostos,
       valorPis,
       valorCofins,

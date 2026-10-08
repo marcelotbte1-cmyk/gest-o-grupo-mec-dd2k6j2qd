@@ -246,9 +246,16 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
         setRealizadoTm(res.ticketMedio)
       }
 
+      const detalheOrigem =
+        res.diasAuditados === res.diasComFechamento
+          ? 'fonte: auditoria oficial'
+          : res.diasAuditados > 0
+            ? `${res.diasAuditados}/${res.diasComFechamento} auditados`
+            : 'bruto — pendente de auditoria'
+
       toast({
         title: 'Dados sugeridos aplicados!',
-        description: `Puxado faturamento acumulado de R$ ${res.faturamentoTotal.toLocaleString('pt-BR')} (${res.diasComFechamento} fechamentos).`,
+        description: `Puxado faturamento acumulado de R$ ${res.faturamentoTotal.toLocaleString('pt-BR')} (${res.diasComFechamento} fechamentos • ${detalheOrigem}).`,
       })
     } catch (err: any) {
       toast({

@@ -1773,7 +1773,20 @@ export const Metas: React.FC = () => {
                                   : 'text-slate-400'
                             }`}
                           >
-                            {formatBRL(realDia)}
+                            <div>{formatBRL(realDia)}</div>
+                            {realDia > 0 && (
+                              <div
+                                className={`text-[10px] font-normal ${
+                                  item.origem_realizado === 'auditado' || item.auditado
+                                    ? 'text-emerald-700'
+                                    : 'text-slate-500'
+                                }`}
+                              >
+                                {item.origem_realizado === 'auditado' || item.auditado
+                                  ? 'auditado'
+                                  : 'bruto — pendente de auditoria'}
+                              </div>
+                            )}
                           </td>
 
                           {/* % Atingimento */}

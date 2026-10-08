@@ -437,7 +437,10 @@ export const FechamentosLista: React.FC = () => {
                     const dataStr = f.data ? f.data.split('T')[0] : ''
                     const totalLoja = f.total_loja ?? f.total_dia - (f.total_mazza || 0)
                     const totalMazza = f.total_mazza || 0
-                    const faturamentoTotal = f.total_dia || totalLoja + totalMazza
+                    const ehAuditado = !!(f.auditado && (f.valor_final_auditado || 0) > 0)
+                    const faturamentoOficial = ehAuditado
+                      ? f.valor_final_auditado!
+                      : f.total_dia || totalLoja + totalMazza
                     const statusLinear = f.status_conciliacao_texto || f.status || 'Pendente'
 
                     return (
@@ -463,7 +466,14 @@ export const FechamentosLista: React.FC = () => {
                           {totalMazza > 0 ? formatBRL(totalMazza) : '—'}
                         </td>
                         <td className="p-2.5 text-right font-mono font-bold text-slate-900">
-                          {formatBRL(faturamentoTotal)}
+                          <div>{formatBRL(faturamentoOficial)}</div>
+                          <div
+                            className={`text-[10px] font-normal ${
+                              ehAuditado ? 'text-emerald-700' : 'text-slate-500'
+                            }`}
+                          >
+                            {ehAuditado ? 'auditoria' : 'bruto — pendente de auditoria'}
+                          </div>
                         </td>
                         <td className="p-2.5 text-right font-mono text-slate-700">
                           {formatBRL(f.total_dinheiro || 0)}

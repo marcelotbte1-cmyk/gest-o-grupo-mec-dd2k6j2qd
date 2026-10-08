@@ -154,6 +154,8 @@ export async function buscarRealizadoSugeridoFechamentos(
   totalTickets: number
   ticketMedio: number
   diasComFechamento: number
+  diasAuditados?: number
+  origem?: string
 }> {
   try {
     const inicio = `${competencia}-01`
@@ -166,12 +168,18 @@ export async function buscarRealizadoSugeridoFechamentos(
     let faturamentoTotal = 0
     let totalTickets = 0
     let diasComFechamento = 0
+    let diasAuditados = 0
 
     for (const f of fechamentos) {
-      faturamentoTotal += f.total_dia || 0
+      const valorDia =
+        f.auditado && (f.valor_final_auditado || 0) > 0 ? f.valor_final_auditado! : f.total_dia || 0
+      faturamentoTotal += valorDia
       totalTickets += f.quantidade_tickets || 0
-      if ((f.total_dia || 0) > 0 || (f.quantidade_tickets || 0) > 0) {
+      if (valorDia > 0 || (f.quantidade_tickets || 0) > 0) {
         diasComFechamento++
+      }
+      if (f.auditado && (f.valor_final_auditado || 0) > 0) {
+        diasAuditados++
       }
     }
 
@@ -182,6 +190,13 @@ export async function buscarRealizadoSugeridoFechamentos(
       totalTickets,
       ticketMedio: Math.round(ticketMedio * 100) / 100,
       diasComFechamento,
+      diasAuditados,
+      origem:
+        diasAuditados > 0 && diasAuditados === diasComFechamento
+          ? 'auditado'
+          : diasAuditados > 0
+            ? 'parcialmente auditado'
+            : 'bruto',
     }
   } catch (err) {
     console.warn('Erro ao buscar fechamentos para sugestão:', err)
@@ -190,6 +205,8 @@ export async function buscarRealizadoSugeridoFechamentos(
       totalTickets: 0,
       ticketMedio: 0,
       diasComFechamento: 0,
+      diasAuditados: 0,
+      origem: 'bruto',
     }
   }
 }
@@ -811,10 +828,43 @@ export async function listarDistribuicaoDiaria(
   competencia: string, // 'YYYY-MM'
 ): Promise<MetaDistribuicaoDiaria[]> {
   try {
-    return await pb.collection('metas_distribuicao_diaria').getFullList<MetaDistribuicaoDiaria>({
-      filter: `loja_id = '${lojaId}' && competencia = '${competencia}'`,
-      sort: 'data',
-    })
+    const lista = await pb
+      .collection('metas_distribuicao_diaria')
+      .getFullList<MetaDistribuicaoDiaria>({
+        filter: `loja_id = '${lojaId}' && competencia = '${competencia}'`,
+        sort: 'data',
+      })
+
+    // Complementar com os dados mais recentes de fechamento (auditado vs bruto)
+    try {
+      const fechamentos = await pb.collection('fechamentos').getFullList<Fechamento>({
+        filter: `loja_id = '${lojaId}' && data >= '${competencia}-01 00:00:00.000Z' && data <= '${competencia}-31 23:59:59.999Z'`,
+      })
+      const fechamentosMap = new Map<string, Fechamento>()
+      for (const f of fechamentos) {
+        if (f.data) {
+          fechamentosMap.set(f.data.substring(0, 10), f)
+        }
+      }
+
+      return lista.map((item) => {
+        const dataStr = item.data ? item.data.substring(0, 10) : ''
+        const f = fechamentosMap.get(dataStr)
+        if (f) {
+          const ehAuditado = !!(f.auditado && (f.valor_final_auditado || 0) > 0)
+          const valorDia = ehAuditado ? f.valor_final_auditado! : f.total_dia || 0
+          return {
+            ...item,
+            realizado_faturamento_dia: valorDia,
+            origem_realizado: ehAuditado ? 'auditado' : 'bruto',
+            auditado: ehAuditado,
+          }
+        }
+        return item
+      })
+    } catch {
+      return lista
+    }
   } catch (err) {
     console.warn('Erro ao listar distribuição diária:', err)
     return []
@@ -1084,7 +1134,12 @@ export async function gerarDistribuicaoDiaria(
 
     // Se houver realizado no fechamento e não houver realizado manual prevalecendo
     if (fReal) {
-      payload.realizado_faturamento_dia = fReal.total_dia || 0
+      // Prioridade absoluta para o valor auditado
+      const valorDia =
+        fReal.auditado && (fReal.valor_final_auditado || 0) > 0
+          ? fReal.valor_final_auditado!
+          : fReal.total_dia || 0
+      payload.realizado_faturamento_dia = valorDia
       payload.realizado_tickets_dia = fReal.quantidade_tickets || 0
       payload.realizado_tm_dia = fReal.ticket_medio || 0
     } else if (jaExiste?.realizado_faturamento_dia !== undefined) {

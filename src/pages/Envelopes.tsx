@@ -32,6 +32,14 @@ export const Envelopes: React.FC = () => {
   const [observacoes, setObservacoes] = useState('')
   const [saving, setSaving] = useState(false)
 
+  // Sugestão de excedente em dinheiro baseado no fechamento/auditoria do dia
+  const [sugestaoExcedente, setSugestaoExcedente] = useState<{
+    valor: number
+    origem: 'auditado' | 'bruto'
+    detalhe: string
+  } | null>(null)
+  const [buscandoSugestao, setBuscandoSugestao] = useState(false)
+
   // Atualização rápida de destinação
   const [atualizandoId, setAtualizandoId] = useState<string | null>(null)
 
@@ -59,6 +67,64 @@ export const Envelopes: React.FC = () => {
   useEffect(() => {
     carregarEnvelopes()
   }, [lojaAtiva])
+
+  // Busca sugestão de excedente de dinheiro do fechamento/auditoria da data selecionada
+  useEffect(() => {
+    if (!lojaAtiva || !dataEnvelope || !modalOpen) {
+      setSugestaoExcedente(null)
+      return
+    }
+
+    let cancelado = false
+    const buscarSugestaoDia = async () => {
+      try {
+        setBuscandoSugestao(true)
+        const dateStr = dataEnvelope.substring(0, 10)
+        const fechamentos = await pb.collection('fechamentos').getFullList<any>({
+          filter: `loja_id = '${lojaAtiva.id}' && data >= '${dateStr} 00:00:00.000Z' && data <= '${dateStr} 23:59:59.999Z'`,
+          limit: 1,
+        })
+
+        if (cancelado) return
+
+        if (fechamentos.length > 0) {
+          const f = fechamentos[0]
+          const ehAuditado = !!(f.auditado && (f.valor_final_auditado || 0) > 0)
+
+          // Se tiver valor de envelope informado ou dinheiro apurado
+          let valorSugerido = 0
+          if (f.total_envelope && f.total_envelope > 0) {
+            valorSugerido = f.total_envelope
+          } else if (f.total_dinheiro && f.total_dinheiro > 0) {
+            valorSugerido = f.total_dinheiro
+          }
+
+          if (valorSugerido > 0) {
+            setSugestaoExcedente({
+              valor: Math.round(valorSugerido * 100) / 100,
+              origem: ehAuditado ? 'auditado' : 'bruto',
+              detalhe: ehAuditado
+                ? `Base auditada oficial (fechamento R$ ${(f.valor_final_auditado || 0).toLocaleString('pt-BR')})`
+                : `Base bruta do fechamento da loja (pendente de auditoria)`,
+            })
+          } else {
+            setSugestaoExcedente(null)
+          }
+        } else {
+          setSugestaoExcedente(null)
+        }
+      } catch (err) {
+        if (!cancelado) setSugestaoExcedente(null)
+      } finally {
+        if (!cancelado) setBuscandoSugestao(false)
+      }
+    }
+
+    buscarSugestaoDia()
+    return () => {
+      cancelado = true
+    }
+  }, [lojaAtiva, dataEnvelope, modalOpen])
 
   const handleSalvarEnvelope = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -249,13 +315,23 @@ export const Envelopes: React.FC = () => {
                   return (
                     <tr key={env.id} className="hover:bg-slate-50 transition-colors">
                       <td className="p-3 whitespace-nowrap text-slate-800 font-medium">
-                        {formatarDataBR(env.data)}
+                        <div>{formatarDataBR(env.data)}</div>
+                        {env.observacoes && env.observacoes.includes('Auditoria') && (
+                          <div className="text-[10px] text-emerald-700 font-normal">
+                            base: auditoria
+                          </div>
+                        )}
                       </td>
                       <td className="p-3 whitespace-nowrap text-slate-600">
                         {env.expand?.loja_id?.codigo || lojaAtiva?.codigo}
                       </td>
                       <td className="p-3 text-right font-bold text-slate-900 text-sm">
-                        {formatBRL(env.valor)}
+                        <div>{formatBRL(env.valor)}</div>
+                        <div className="text-[10px] text-slate-500 font-normal">
+                          {env.observacoes?.includes('Auditoria')
+                            ? 'origem: auditoria'
+                            : 'origem: declaração loja'}
+                        </div>
                       </td>
                       <td className="p-3 text-slate-700 font-mono text-xs">
                         {env.protocolo || <span className="text-slate-400 italic">Pendente</span>}
@@ -353,7 +429,29 @@ export const Envelopes: React.FC = () => {
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-700">Valor do Envelope (R$)</label>
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-medium text-slate-700">Valor do Envelope (R$)</label>
+                {sugestaoExcedente && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setValor(sugestaoExcedente.valor)
+                      if (!observacoes) {
+                        setObservacoes(
+                          `Excedente em dinheiro calculado via ${
+                            sugestaoExcedente.origem === 'auditado'
+                              ? 'auditoria oficial'
+                              : 'fechamento bruto'
+                          }.`,
+                        )
+                      }
+                    }}
+                    className="text-[10px] text-blue-600 hover:underline"
+                  >
+                    Usar sugerido: R$ {sugestaoExcedente.valor.toFixed(2)}
+                  </button>
+                )}
+              </div>
               <Input
                 type="number"
                 step="0.01"
@@ -363,6 +461,24 @@ export const Envelopes: React.FC = () => {
                 className="text-xs h-8 font-semibold"
                 required
               />
+              {buscandoSugestao && (
+                <p className="text-[10px] text-slate-400">Verificando fechamento do dia...</p>
+              )}
+              {sugestaoExcedente && !buscandoSugestao && (
+                <div
+                  className={`text-[10px] rounded p-1.5 border ${
+                    sugestaoExcedente.origem === 'auditado'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-slate-50 border-slate-200 text-slate-600'
+                  }`}
+                >
+                  origem da base:{' '}
+                  {sugestaoExcedente.origem === 'auditado'
+                    ? 'auditoria oficial'
+                    : 'bruto — pendente de auditoria'}{' '}
+                  • {sugestaoExcedente.detalhe}
+                </div>
+              )}
             </div>
 
             <div className="space-y-1">

@@ -1224,6 +1224,9 @@ export interface MetaDistribuicaoDiaria {
   realizado_tickets_dia?: number
   realizado_tm_dia?: number
 
+  origem_realizado?: 'auditado' | 'bruto'
+  auditado?: boolean
+
   observacao?: string
   created?: string
   updated?: string
