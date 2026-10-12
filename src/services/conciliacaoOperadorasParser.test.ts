@@ -8,6 +8,7 @@ import {
   parseIfoodConciliacaoWorkbook,
   parseNumeroSeguro,
   normalizarDataConciliacao,
+  parseDataSiTefBr,
 } from './conciliacaoOperadorasParser'
 
 describe('conciliacaoOperadorasParser - Utilitários de conversão', () => {
@@ -1289,6 +1290,62 @@ describe('conciliacaoOperadorasParser - Parser iFood (Pedidos)', () => {
       expect(res.dias[0].totalBrutoDia).toBe(39742.43)
       expect(res.totais.totalTransacoes).toBe(2)
       expect(res.estatisticas?.linhasDescartadas).toBe(2)
+    })
+
+    it('parseDataSiTefBr interpreta estritamente datas no padrão brasileiro dd/mm/aaaa sem inverter dia e mês', () => {
+      // Casos 01 a 12 de setembro de 2026 que antes invertiam para janeiro..dezembro de 2026
+      expect(parseDataSiTefBr('01/09/2026')).toBe('2026-09-01')
+      expect(parseDataSiTefBr('02/09/2026 08:30:00')).toBe('2026-09-02')
+      expect(parseDataSiTefBr('03/09/2026 12:15')).toBe('2026-09-03')
+      expect(parseDataSiTefBr('04/09/2026')).toBe('2026-09-04')
+      expect(parseDataSiTefBr('05/09/2026 14:00:22')).toBe('2026-09-05')
+      expect(parseDataSiTefBr('06/09/2026')).toBe('2026-09-06')
+      expect(parseDataSiTefBr('07/09/2026')).toBe('2026-09-07')
+      expect(parseDataSiTefBr('08/09/2026')).toBe('2026-09-08')
+      expect(parseDataSiTefBr('09/09/2026 10:00')).toBe('2026-09-09')
+      expect(parseDataSiTefBr('10/09/2026 11:00')).toBe('2026-09-10')
+      expect(parseDataSiTefBr('11/09/2026 15:45')).toBe('2026-09-11')
+      expect(parseDataSiTefBr('12/09/2026 20:30')).toBe('2026-09-12')
+      expect(parseDataSiTefBr('25/09/2026 18:00')).toBe('2026-09-25')
+
+      // Date e serial Excel
+      expect(parseDataSiTefBr(new Date(2026, 8, 5))).toBe('2026-09-05')
+    })
+
+    it('importador SiTef agrupa transações de 01/09 a 12/09 nos dias corretos de setembro (2026-09-01 a 2026-09-12)', () => {
+      const headerCols = ['Data', 'Código Loja', 'PDV', 'NSU', 'Valor', 'Estado Transação']
+      const linhas = [
+        'RELATÓRIO DE TRANSAÇÕES;;;;;',
+        headerCols.join(';'),
+        '01/09/2026 10:00;3978;CS000001;101;10,00;Efetuada PDV',
+        '02/09/2026 10:00;3978;CS000001;102;20,00;Efetuada PDV',
+        '03/09/2026 10:00;3978;CS000001;103;30,00;Efetuada PDV',
+        '04/09/2026 10:00;3978;CS000001;104;40,00;Efetuada PDV',
+        '05/09/2026 10:00;3978;CS000001;105;50,00;Efetuada PDV',
+        '06/09/2026 10:00;3978;CS000001;106;60,00;Efetuada PDV',
+        '07/09/2026 10:00;3978;CS000001;107;70,00;Efetuada PDV',
+        '08/09/2026 10:00;3978;CS000001;108;80,00;Efetuada PDV',
+        '09/09/2026 10:00;3978;CS000001;109;90,00;Efetuada PDV',
+        '10/09/2026 10:00;3978;CS000001;110;100,00;Efetuada PDV',
+        '11/09/2026 10:00;3978;CS000001;111;110,00;Efetuada PDV',
+        '12/09/2026 10:00;3978;CS000001;112;120,00;Efetuada PDV',
+      ]
+      const res = parsePixCielo(linhas.join('\n'))
+      const datas = res.dias.map((d) => d.dataIso)
+      expect(datas).toEqual([
+        '2026-09-01',
+        '2026-09-02',
+        '2026-09-03',
+        '2026-09-04',
+        '2026-09-05',
+        '2026-09-06',
+        '2026-09-07',
+        '2026-09-08',
+        '2026-09-09',
+        '2026-09-10',
+        '2026-09-11',
+        '2026-09-12',
+      ])
     })
   })
 })

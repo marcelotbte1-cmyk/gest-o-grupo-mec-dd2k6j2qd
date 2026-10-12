@@ -1415,6 +1415,77 @@ function extrairLinhasCsvTexto(texto: string): string[][] {
   return resultado
 }
 
+/**
+ * Interpreta a data do SiTef estritamente como dd/mm/aaaa brasileira.
+ * Aceita:
+ * - string "dd/mm/aaaa" ou "dd/mm/aaaa hh:mm:ss" (split por "/" ou "-") -> YYYY-MM-DD
+ * - número serial Excel ou objeto Date convertido explicitamente para dd/mês brasileiro.
+ */
+export function parseDataSiTefBr(val: any): string {
+  if (val === null || val === undefined) return ''
+
+  if (val instanceof Date) {
+    if (isNaN(val.getTime())) return ''
+    const y = val.getFullYear()
+    const m = String(val.getMonth() + 1).padStart(2, '0')
+    const d = String(val.getDate()).padStart(2, '0')
+    return `${y}-${m}-${d}`
+  }
+
+  // Número serial do Excel (ex: 46266)
+  if (typeof val === 'number') {
+    if (isNaN(val)) return ''
+    const dataJs = new Date(Math.round((val - 25569) * 86400 * 1000))
+    if (!isNaN(dataJs.getTime())) {
+      const y = dataJs.getUTCFullYear()
+      const m = String(dataJs.getUTCMonth() + 1).padStart(2, '0')
+      const d = String(dataJs.getUTCDate()).padStart(2, '0')
+      return `${y}-${m}-${d}`
+    }
+    return ''
+  }
+
+  const str = String(val).trim()
+  if (!str) return ''
+
+  // Isola apenas a porção de data antes de espaço ou "T" (ex: "01/09/2026 11:28" -> "01/09/2026")
+  const dataParte = str.split(/[T\s]/)[0]
+  if (!dataParte) return ''
+
+  // Separa por "/" ou "-"
+  const sep = dataParte.includes('/') ? '/' : dataParte.includes('-') ? '-' : null
+
+  if (sep) {
+    const partes = dataParte.split(sep)
+    if (partes.length === 3) {
+      // Caso 1: dd/mm/aaaa ou d/m/aaaa (primeira parte com 1-2 dígitos e terceira com 4 dígitos)
+      if (partes[2].length === 4) {
+        const dia = partes[0].padStart(2, '0')
+        const mes = partes[1].padStart(2, '0')
+        const ano = partes[2]
+        return `${ano}-${mes}-${dia}`
+      }
+      // Caso 2: aaaa/mm/dd (se já veio com ano primeiro)
+      if (partes[0].length === 4) {
+        const ano = partes[0]
+        const mes = partes[1].padStart(2, '0')
+        const dia = partes[2].padStart(2, '0')
+        return `${ano}-${mes}-${dia}`
+      }
+      // Caso 3: dd/mm/aa (ano com 2 dígitos)
+      if (partes[2].length === 2) {
+        const dia = partes[0].padStart(2, '0')
+        const mes = partes[1].padStart(2, '0')
+        const ano = parseInt(partes[2], 10) > 50 ? `19${partes[2]}` : `20${partes[2]}`
+        return `${ano}-${mes}-${dia}`
+      }
+    }
+  }
+
+  // Fallback genérico caso formato não tenha casado os anteriores
+  return normalizarDataConciliacao(val)
+}
+
 export function parsePixCielo(
   fileBuffer: ArrayBuffer | string,
 ): ResultadoParseConciliacaoOperadora {
@@ -1425,7 +1496,7 @@ export function parsePixCielo(
     // Tenta primeiro parse CSV nativo com ponto-e-vírgula/vírgula
     rows = extrairLinhasCsvTexto(fileBuffer)
     if (rows.length === 0) {
-      const wb = XLSX.read(fileBuffer, { type: 'string' })
+      const wb = XLSX.read(fileBuffer, { type: 'string', cellDates: false, raw: true })
       const sheetName = wb.SheetNames[0]
       rows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1, defval: '' })
     }
@@ -1459,7 +1530,7 @@ export function parsePixCielo(
       }
 
       if (!conseguiuXlsx) {
-        const wb = XLSX.read(fileBuffer, { type: 'array' })
+        const wb = XLSX.read(fileBuffer, { type: 'array', cellDates: false, raw: true })
         const sheetName = wb.SheetNames[0]
         rows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1, defval: '' })
       }
@@ -1692,7 +1763,7 @@ export function parsePixCielo(
     }
 
     const dataRaw = idxData >= 0 ? row[idxData] : ''
-    const dataIso = normalizarDataConciliacao(dataRaw)
+    const dataIso = isSitefLayout ? parseDataSiTefBr(dataRaw) : normalizarDataConciliacao(dataRaw)
     if (!dataIso) {
       registrarDescarte('Data inválida ou ausente (rodapé/totalizador)')
       continue
