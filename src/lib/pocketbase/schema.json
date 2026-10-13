@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-13T00:02:15.494Z",
+  "generatedAt": "2026-10-13T00:36:10.731Z",
   "collections": [
     {
       "name": "users",
@@ -6042,6 +6042,361 @@
         }
       ],
       "indexes": []
+    },
+    {
+      "name": "despesas_grupos",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "nome",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "marca",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["Cacau Show", "Pingo Doce", "Under Down", "Havaianas", "Todas"]
+        },
+        {
+          "name": "ativo",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ordem",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacoes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_desp_grupos_marca ON despesas_grupos (marca)",
+        "CREATE INDEX idx_desp_grupos_nome ON despesas_grupos (nome)"
+      ]
+    },
+    {
+      "name": "despesas_descricoes",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "descricao_padronizada",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "grupo_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "despesas_grupos"
+        },
+        {
+          "name": "grupos_nomes",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "marcas",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "lojas_codigos",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "codigos_originais",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "variacoes_encontradas",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ativo",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacoes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_desp_desc_padrao ON despesas_descricoes (descricao_padronizada)",
+        "CREATE INDEX idx_desp_desc_grupo ON despesas_descricoes (grupo_id)"
+      ]
+    },
+    {
+      "name": "despesas_fornecedores",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "nome_padronizado",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "cnpj",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "contato",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "marcas",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "lojas_codigos",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "variacoes_encontradas",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ativo",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacoes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_desp_forn_nome ON despesas_fornecedores (nome_padronizado)",
+        "CREATE INDEX idx_desp_forn_cnpj ON despesas_fornecedores (cnpj)"
+      ]
+    },
+    {
+      "name": "despesas_lancamentos",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "loja_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "competencia",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "ano",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "mes",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "grupo_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "despesas_grupos"
+        },
+        {
+          "name": "descricao_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "despesas_descricoes"
+        },
+        {
+          "name": "fornecedor_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "despesas_fornecedores"
+        },
+        {
+          "name": "fornecedor_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "valor",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "observacao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "criado_por_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "criado_por_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "atualizado_por_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "atualizado_por_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "historico_auditoria",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_desp_lanc_loja_comp ON despesas_lancamentos (loja_id, competencia)",
+        "CREATE INDEX idx_desp_lanc_comp ON despesas_lancamentos (competencia)",
+        "CREATE INDEX idx_desp_lanc_grupo ON despesas_lancamentos (grupo_id)"
+      ]
     }
   ]
 }

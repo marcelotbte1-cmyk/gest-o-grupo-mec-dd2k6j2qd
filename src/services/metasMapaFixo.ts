@@ -503,6 +503,27 @@ export const MAPA_FIXO_PLANILHA_METAS: MapaAbaLojaFixa[] = [
     },
     blocos: gerarBlocosAnuaisPadrao(COLUNAS_FIXAS_CACAU_PINGO),
   },
+
+  // CANAIS - Linha de Vendas Corporativas Cacau Show
+  {
+    abaNomesAceitos: [
+      'CANAIS',
+      'CANAL',
+      'CANAIS CACAU',
+      'VENDAS CORPORATIVAS',
+      'CORPORATIVO',
+      'CORPORATIVO CACAU',
+    ],
+    lojaCodigo: 'CANAIS',
+    modelo: 'cacau_pingo',
+    tabelaContinua: {
+      linhaCabecalho: 0,
+      linhaInicioDados: 1,
+      linhaFimDados: 70,
+      colunas: COLUNAS_TABELA_CONTINUA_CACAU,
+    },
+    blocos: gerarBlocosAnuaisPadrao(COLUNAS_FIXAS_CACAU_PINGO),
+  },
 ]
 
 /**
@@ -526,6 +547,11 @@ export function buscarMapaFixoPorAba(nomeAba: string): MapaAbaLojaFixa | undefin
     const num = parseInt(match[1], 10)
     const codFormatado = `Loja ${num < 10 ? '0' + num : num}`
     return MAPA_FIXO_PLANILHA_METAS.find((m) => m.lojaCodigo === codFormatado)
+  }
+
+  // Reconhecimento de CANAIS por substring
+  if (limpo.includes('CANAIS') || limpo.includes('CORPORATIV')) {
+    return MAPA_FIXO_PLANILHA_METAS.find((m) => m.lojaCodigo === 'CANAIS')
   }
 
   return undefined

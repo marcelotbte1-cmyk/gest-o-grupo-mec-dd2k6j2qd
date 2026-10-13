@@ -251,6 +251,92 @@ export interface FornecedorMovimento {
   created: string
 }
 
+// ==========================================
+// MÓDULO DESPESAS E FORNECEDORES POR LOJA
+// ==========================================
+
+export type MarcaDespesa = 'Cacau Show' | 'Pingo Doce' | 'Under Down' | 'Havaianas' | 'Todas'
+
+export interface DespesaGrupo {
+  id: string
+  nome: string
+  marca: MarcaDespesa
+  ativo?: boolean
+  ordem?: number
+  observacoes?: string
+  created?: string
+  updated?: string
+}
+
+export interface DespesaDescricao {
+  id: string
+  descricao_padronizada: string
+  grupo_id?: string
+  grupos_nomes?: string[]
+  marcas?: string[]
+  lojas_codigos?: string[]
+  codigos_originais?: string
+  variacoes_encontradas?: string
+  ativo?: boolean
+  observacoes?: string
+  created?: string
+  updated?: string
+  expand?: {
+    grupo_id?: DespesaGrupo
+  }
+}
+
+export interface DespesaFornecedor {
+  id: string
+  nome_padronizado: string
+  cnpj?: string
+  contato?: string
+  marcas?: string[]
+  lojas_codigos?: string[]
+  variacoes_encontradas?: string
+  ativo?: boolean
+  observacoes?: string
+  created?: string
+  updated?: string
+}
+
+export interface HistoricoAuditoriaLancamento {
+  data: string
+  usuario_id?: string
+  usuario_nome?: string
+  valor_anterior?: number
+  valor_novo?: number
+  acao: 'criacao' | 'edicao' | 'exclusao'
+  detalhes?: string
+}
+
+export interface DespesaLancamento {
+  id: string
+  loja_id: string
+  competencia: string // "YYYY-MM"
+  ano: number
+  mes: number
+  grupo_id: string
+  descricao_id: string
+  fornecedor_id?: string
+  fornecedor_nome?: string
+  valor: number
+  observacao?: string
+  criado_por_id?: string
+  criado_por_nome?: string
+  atualizado_por_id?: string
+  atualizado_por_nome?: string
+  historico_auditoria?: HistoricoAuditoriaLancamento[]
+  created?: string
+  updated?: string
+  expand?: {
+    loja_id?: Loja
+    grupo_id?: DespesaGrupo
+    descricao_id?: DespesaDescricao
+    fornecedor_id?: DespesaFornecedor
+  }
+}
+
 export interface Meta {
   id: string
   loja_id: string

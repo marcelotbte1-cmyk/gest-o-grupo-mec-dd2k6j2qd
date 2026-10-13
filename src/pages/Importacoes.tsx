@@ -36,6 +36,11 @@ import {
   lerWorkbookContratosLocacao,
   type ResultadoParseContratosLocacao,
 } from '@/services/contratosImportParser'
+import {
+  parseWorkbookDespesasFornecedores,
+  salvarLoteDespesasFornecedores,
+  type ResultadoParseDespesasFornecedores,
+} from '@/services/despesasImportParser'
 import { salvarLoteContratosLocacao } from '@/services/contratosLocacao'
 import {
   parseOfxBancario,
@@ -83,6 +88,13 @@ export const Importacoes: React.FC = () => {
   )
   const [arquivoSimplesNome, setArquivoSimplesNome] = useState('')
   const [historicoImports, setHistoricoImports] = useState<any[]>([])
+
+  // Estado para importação de Despesas e Fornecedores Unificados
+  const [importandoDespesas, setImportandoDespesas] = useState(false)
+  const [progressoDespesas, setProgressoDespesas] = useState<string>('')
+  const [resultadoDespesas, setResultadoDespesas] =
+    useState<ResultadoParseDespesasFornecedores | null>(null)
+  const [arquivoDespesasNome, setArquivoDespesasNome] = useState('')
 
   // Estado para importação de Contratos de Locação (10.CONTRATOS LOCAÇÃO.xlsx)
   const [importandoContratos, setImportandoContratos] = useState(false)
@@ -480,6 +492,71 @@ export const Importacoes: React.FC = () => {
     } finally {
       setImportandoSimples(false)
       setProgressoSimples('')
+    }
+  }
+
+  // Upload da planilha de Despesas e Fornecedores Unificados
+  const handleUploadDespesasFornecedores = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    setImportandoDespesas(true)
+    setArquivoDespesasNome(file.name)
+    try {
+      const data = await file.arrayBuffer()
+      const wb = XLSX.read(data, { type: 'array' })
+      const parsed = parseWorkbookDespesasFornecedores(wb)
+
+      if (!parsed.sucesso) {
+        toast({
+          title: 'Erro ao analisar planilha',
+          description: parsed.erros.join('; ') || 'Formato incompatível.',
+          variant: 'destructive',
+        })
+        setResultadoDespesas(null)
+      } else {
+        setResultadoDespesas(parsed)
+        toast({
+          title: 'Planilha de despesas analisada com sucesso!',
+          description: `${parsed.despesas.length} descrições, ${parsed.fornecedores.length} fornecedores e ${parsed.gruposIdentificados.length} grupos mapeados.`,
+        })
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Erro na leitura do arquivo',
+        description: err.message || 'Falha ao ler o arquivo XLSX de despesas.',
+        variant: 'destructive',
+      })
+      setResultadoDespesas(null)
+    } finally {
+      setImportandoDespesas(false)
+    }
+  }
+
+  const handleConfirmarImportacaoDespesas = async () => {
+    if (!resultadoDespesas) return
+    setImportandoDespesas(true)
+    setProgressoDespesas('Gravando cadastros idempotentes no servidor...')
+    try {
+      const res = await salvarLoteDespesasFornecedores(resultadoDespesas, (msg) =>
+        setProgressoDespesas(msg),
+      )
+
+      toast({
+        title: 'Despesas e fornecedores importados com sucesso!',
+        description: `${res.gruposCriados + res.gruposAtualizados} grupos, ${res.descricoesCriadas + res.descricoesAtualizadas} descrições e ${res.fornecedoresCriados + res.fornecedoresAtualizados} fornecedores sincronizados.`,
+      })
+      setResultadoDespesas(null)
+      setArquivoDespesasNome('')
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao gravar despesas',
+        description: err.message || 'Falha na gravação.',
+        variant: 'destructive',
+      })
+    } finally {
+      setImportandoDespesas(false)
+      setProgressoDespesas('')
     }
   }
 
@@ -1467,6 +1544,99 @@ export const Importacoes: React.FC = () => {
                   </tbody>
                 </table>
               </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* SEÇÃO DESPESAS E FORNECEDORES UNIFICADOS */}
+      <Card className="border-amber-300 bg-amber-50/30 shadow-sm">
+        <CardHeader className="pb-3 border-b border-amber-200">
+          <CardTitle className="text-xs font-bold uppercase tracking-wider text-amber-950 flex items-center justify-between">
+            <span className="flex items-center gap-2">
+              <FileSpreadsheet className="w-4 h-4 text-amber-700" />
+              Importar Banco de Dados de Despesas e Fornecedores Unificados (.xlsx)
+            </span>
+            <span className="text-[11px] font-semibold text-amber-800">Módulo Despesas</span>
+          </CardTitle>
+          <CardDescription className="text-xs text-amber-900/80">
+            Importação idempotente com as abas "Despesas unificadas", "Fornecedores unificados" e
+            "Lojas e marcas". Associa grupos, marcas, lojas e variações originais sem duplicidade.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="p-4 space-y-3 text-xs">
+          <div className="border-2 border-dashed border-amber-300 rounded-lg p-5 text-center bg-white hover:bg-amber-50/40 transition-colors">
+            <FileSpreadsheet className="w-8 h-8 text-amber-600 mx-auto mb-2 opacity-90" />
+            <p className="font-semibold text-slate-800">
+              Selecione o arquivo XLSX de Despesas e Fornecedores
+            </p>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Abas esperadas: "Despesas unificadas", "Fornecedores unificados", "Lojas e marcas"
+              (L12 ignorada automaticamente)
+            </p>
+            <input
+              type="file"
+              accept=".xlsx,.xls"
+              onChange={handleUploadDespesasFornecedores}
+              className="mt-3 text-xs block mx-auto text-slate-500 file:mr-2 file:py-1 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-amber-100 file:text-amber-800 hover:file:bg-amber-200 cursor-pointer"
+            />
+          </div>
+
+          {resultadoDespesas && (
+            <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-emerald-950 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  Planilha de Despesas Mapeada para Importação:
+                </span>
+                <span className="text-xs font-bold text-emerald-900">{arquivoDespesasNome}</span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 text-[11px] text-slate-700 bg-white p-2.5 rounded border border-emerald-200">
+                <div>
+                  <span className="text-slate-500 block">Grupos Identificados:</span>
+                  <strong className="text-slate-900">
+                    {resultadoDespesas.gruposIdentificados.length} grupos
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Descrições Padronizadas:</span>
+                  <strong className="text-slate-900">
+                    {resultadoDespesas.despesas.length} itens
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Fornecedores Unificados:</span>
+                  <strong className="text-slate-900">
+                    {resultadoDespesas.fornecedores.length} fornecedores
+                  </strong>
+                </div>
+              </div>
+
+              {resultadoDespesas.avisos.length > 0 && (
+                <div className="text-[11px] text-amber-800 bg-amber-50 p-2 rounded border border-amber-200">
+                  {resultadoDespesas.avisos.map((av, idx) => (
+                    <div key={idx}>• {av}</div>
+                  ))}
+                </div>
+              )}
+
+              {progressoDespesas && (
+                <div className="text-[11px] text-amber-700 font-medium flex items-center gap-1.5 animate-pulse">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-600" />
+                  <span>{progressoDespesas}</span>
+                </div>
+              )}
+
+              <Button
+                onClick={handleConfirmarImportacaoDespesas}
+                disabled={importandoDespesas}
+                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8 font-semibold"
+              >
+                {importandoDespesas
+                  ? progressoDespesas || 'Gravando cadastros no servidor...'
+                  : 'Confirmar e Gravar Despesas e Fornecedores'}
+              </Button>
             </div>
           )}
         </CardContent>

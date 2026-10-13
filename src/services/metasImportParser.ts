@@ -380,6 +380,16 @@ export function reconciliarAbaComLoja(nomeAba: string, lojas: Loja[]): Loja | un
     if (porNum) return porNum
   }
 
+  // Reconhecimento da pseudo-loja CANAIS
+  if (norm.includes('canais') || norm.includes('corporativ')) {
+    const lojaCanais = lojas.find(
+      (l) =>
+        (l.codigo || '').toUpperCase() === 'CANAIS' ||
+        (l.nome || '').toUpperCase().includes('CANAIS'),
+    )
+    if (lojaCanais) return lojaCanais
+  }
+
   // Blindagem de marca para match textual
   const abaTemCacau = norm.includes('cacau')
   const abaTemHavaianas = norm.includes('havaianas') || norm.includes('hav')

@@ -32,6 +32,7 @@ export type SubmoduloPermissao =
   | 'colaboradores'
   | 'contratos'
   | 'contratos_locacao'
+  | 'despesas'
   | 'ferias'
   | 'folgas'
   | 'documentos'
@@ -95,6 +96,11 @@ export const SUBMODULOS_CONFIG: {
     id: 'contratos_locacao',
     nome: 'Contratos de Locação',
     descricao: 'Gestão de contratos imobiliários das lojas, reajustes e alertas de renovatória',
+  },
+  {
+    id: 'despesas',
+    nome: 'Despesas e Fornecedores',
+    descricao: 'Grupos, descrições, fornecedores e lançamentos mensais de despesas por loja',
   },
   {
     id: 'ferias',
@@ -243,6 +249,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     colaboradores: { visualizar: true, criar: true, editar: true, excluir: true },
     contratos: { visualizar: true, criar: true, editar: true, excluir: true },
     contratos_locacao: { visualizar: true, criar: true, editar: true, excluir: true },
+    despesas: { visualizar: true, criar: true, editar: true, excluir: true },
     ferias: { visualizar: true, criar: true, editar: true, excluir: true },
     folgas: { visualizar: true, criar: true, editar: true, excluir: true },
     documentos: { visualizar: true, criar: true, editar: true, excluir: true },
@@ -266,6 +273,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     colaboradores: { visualizar: true, criar: true, editar: true, excluir: true },
     contratos: { visualizar: true, criar: true, editar: true, excluir: false },
     contratos_locacao: { visualizar: true, criar: true, editar: true, excluir: true },
+    despesas: { visualizar: true, criar: true, editar: true, excluir: true },
     ferias: { visualizar: true, criar: true, editar: true, excluir: false },
     folgas: { visualizar: true, criar: true, editar: true, excluir: false },
     documentos: { visualizar: true, criar: true, editar: true, excluir: false },
@@ -289,6 +297,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     colaboradores: { visualizar: true, criar: false, editar: false, excluir: false },
     contratos: { visualizar: true, criar: false, editar: false, excluir: false },
     contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
+    despesas: { visualizar: true, criar: true, editar: false, excluir: false },
     ferias: { visualizar: true, criar: false, editar: false, excluir: false },
     folgas: { visualizar: true, criar: false, editar: false, excluir: false },
     documentos: { visualizar: true, criar: true, editar: false, excluir: false },
@@ -312,6 +321,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
     contratos: { visualizar: false, criar: false, editar: false, excluir: false },
     contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
+    despesas: { visualizar: false, criar: false, editar: false, excluir: false },
     ferias: { visualizar: false, criar: false, editar: false, excluir: false },
     folgas: { visualizar: false, criar: false, editar: false, excluir: false },
     documentos: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -335,6 +345,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
     contratos: { visualizar: false, criar: false, editar: false, excluir: false },
     contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
+    despesas: { visualizar: false, criar: false, editar: false, excluir: false },
     ferias: { visualizar: false, criar: false, editar: false, excluir: false },
     folgas: { visualizar: false, criar: false, editar: false, excluir: false },
     documentos: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -358,6 +369,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     colaboradores: { visualizar: true, criar: true, editar: true, excluir: true },
     contratos: { visualizar: true, criar: true, editar: true, excluir: true },
     contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
+    despesas: { visualizar: false, criar: false, editar: false, excluir: false },
     ferias: { visualizar: true, criar: true, editar: true, excluir: true },
     folgas: { visualizar: true, criar: true, editar: true, excluir: true },
     documentos: { visualizar: true, criar: true, editar: true, excluir: true },

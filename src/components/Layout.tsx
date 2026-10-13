@@ -213,6 +213,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       visible: can('contratos_locacao', 'visualizar') || isAdmin,
     },
     {
+      label: 'Despesas e Fornecedores',
+      path: '/despesas',
+      icon: Wallet,
+      visible: can('despesas', 'visualizar') || isAdmin || perfil === 'Financeiro',
+    },
+    {
       label: 'Importações',
       path: '/importacoes',
       icon: UploadCloud,

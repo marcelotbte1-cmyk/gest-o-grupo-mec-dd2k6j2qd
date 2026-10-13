@@ -220,7 +220,10 @@ export const Metas: React.FC = () => {
     segmentoLojaLimpo.includes('HAVAIANAS') ||
     modeloCodigo === 'havaianas'
 
-  const ehCacauShow = !ehPingoDoce && !ehUnderDown && !ehHavaianas
+  const ehCacauShow =
+    !ehPingoDoce &&
+    !ehUnderDown &&
+    (!ehHavaianas || codLojaLimpo.includes('CANAIS') || nomeLojaLimpo.includes('CANAIS'))
 
   // Mapeamento dos 12 meses indexados
   const mapaMetasAtual = useMemo(() => {

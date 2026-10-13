@@ -18,6 +18,7 @@ import Ocorrencias from '@/pages/Ocorrencias'
 import Metas from '@/pages/Metas'
 import Impostos from '@/pages/Impostos'
 import Contratos from '@/pages/Contratos'
+import Despesas from '@/pages/Despesas'
 import AuditoriaFechamentoCacau from '@/pages/AuditoriaFechamentoCacau'
 import Importacoes from '@/pages/Importacoes'
 import DashboardLoja from '@/pages/DashboardLoja'
@@ -201,6 +202,14 @@ export function App() {
               element={
                 <ProtectedRoute submodulo="contratos_locacao" acao="visualizar">
                   <Contratos />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/despesas"
+              element={
+                <ProtectedRoute submodulo="despesas" acao="visualizar">
+                  <Despesas />
                 </ProtectedRoute>
               }
             />

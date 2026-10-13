@@ -15,6 +15,7 @@ import {
   salvarDarfManual,
   type LinhaGradeImpostosView,
 } from '@/services/impostos'
+import { obterTotalDespesasPorCnpjCompetencia } from '@/services/despesas'
 import { Calendar, DollarSign, Calculator, Info, AlertCircle } from 'lucide-react'
 
 export interface ModalLancamentoDarfProps {
@@ -57,6 +58,39 @@ export const ModalLancamentoDarf: React.FC<ModalLancamentoDarfProps> = ({
   const [valorCsll, setValorCsll] = useState<string>('')
   const [observacoes, setObservacoes] = useState<string>('')
   const [salvando, setSalvando] = useState(false)
+  const [totalDespesasCnpj, setTotalDespesasCnpj] = useState<number | null>(null)
+  const [qtdDespesasCnpj, setQtdDespesasCnpj] = useState<number>(0)
+  const [carregandoDespesas, setCarregandoDespesas] = useState(false)
+
+  // Consulta despesas da competência por CNPJ (módulo de despesas e fornecedores)
+  useEffect(() => {
+    async function carregarDespesasCnpj() {
+      if (!competencia) {
+        setTotalDespesasCnpj(null)
+        setQtdDespesasCnpj(0)
+        return
+      }
+      setCarregandoDespesas(true)
+      try {
+        const resumoDesp = await obterTotalDespesasPorCnpjCompetencia(competencia)
+        // Se temos o CNPJ ou somamos de todas as lojas vinculadas
+        let total = 0
+        let qtd = 0
+        for (const item of resumoDesp) {
+          total += item.totalDespesas
+          qtd += item.quantidadeLancamentos
+        }
+        setTotalDespesasCnpj(total)
+        setQtdDespesasCnpj(qtd)
+      } catch (e) {
+        console.error('Erro ao buscar despesas para impostos:', e)
+        setTotalDespesasCnpj(null)
+      } finally {
+        setCarregandoDespesas(false)
+      }
+    }
+    carregarDespesasCnpj()
+  }, [competencia])
 
   // Ao abrir o modal, preencher campos
   useEffect(() => {
@@ -302,6 +336,30 @@ export const ModalLancamentoDarf: React.FC<ModalLancamentoDarfProps> = ({
               required
               className="text-xs h-9 font-mono"
             />
+          </div>
+
+          {/* Fonte Preparada: Despesas Operacionais da Competência */}
+          <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-slate-700">
+                Fonte de Despesas Operacionais (Módulo Despesas e Fornecedores)
+              </span>
+              <span className="text-[11px] text-slate-500">
+                {carregandoDespesas ? 'Consultando...' : `${qtdDespesasCnpj} lançamento(s)`}
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-slate-600">
+              <span className="text-[11px]">
+                Total de despesas registradas para {competencia || 'a competência'}:
+              </span>
+              <span className="font-mono font-bold text-slate-900">
+                {totalDespesasCnpj !== null ? formatBRL(totalDespesasCnpj) : 'R$ 0,00'}
+              </span>
+            </div>
+            <p className="text-[10px] text-slate-400">
+              Fonte selecionável e preparada para cruzamento fiscal, sem amarração automática ao
+              DARF.
+            </p>
           </div>
 
           {/* Seção 3: Valor de Impostos (Total direto OU 5 parcelas tributárias) */}
