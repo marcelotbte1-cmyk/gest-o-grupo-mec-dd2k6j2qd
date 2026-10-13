@@ -122,19 +122,70 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
   const [operacoes, setOperacoes] = useState<OperacaoItem[]>([])
   const [operacaoSelecionada, setOperacaoSelecionada] = useState<string>('cacau_show')
 
-  // Filtros
+  // Filtros com memorização da última busca (por usuário no localStorage)
+  const filtroStorageKey = useMemo(() => {
+    const uid = user?.id || 'anon'
+    return `fechamento_auditoria_filtro_${uid}`
+  }, [user?.id])
+
   const [lojas, setLojas] = useState<any[]>([])
-  const [lojaFiltro, setLojaFiltro] = useState<string>('todas')
+  const [lojaFiltro, setLojaFiltro] = useState<string>(() => {
+    try {
+      const uid = user?.id || 'anon'
+      const salvo = localStorage.getItem(`fechamento_auditoria_filtro_${uid}`)
+      if (salvo) {
+        const parsed = JSON.parse(salvo)
+        if (parsed.lojaFiltro) return parsed.lojaFiltro
+      }
+    } catch {
+      /* intentionally ignored */
+    }
+    return 'todas'
+  })
   const [dataInicio, setDataInicio] = useState<string>(() => {
+    try {
+      const uid = user?.id || 'anon'
+      const salvo = localStorage.getItem(`fechamento_auditoria_filtro_${uid}`)
+      if (salvo) {
+        const parsed = JSON.parse(salvo)
+        if (parsed.dataInicio) return parsed.dataInicio
+      }
+    } catch {
+      /* intentionally ignored */
+    }
     const now = new Date()
     const primeiroDia = new Date(now.getFullYear(), now.getMonth(), 1)
     return normalizarData(primeiroDia)
   })
   const [dataFim, setDataFim] = useState<string>(() => {
+    try {
+      const uid = user?.id || 'anon'
+      const salvo = localStorage.getItem(`fechamento_auditoria_filtro_${uid}`)
+      if (salvo) {
+        const parsed = JSON.parse(salvo)
+        if (parsed.dataFim) return parsed.dataFim
+      }
+    } catch {
+      /* intentionally ignored */
+    }
     const now = new Date()
     const ultimoDia = new Date(now.getFullYear(), now.getMonth() + 1, 0)
     return normalizarData(ultimoDia)
   })
+
+  // Efeito para sincronizar/salvar última busca (loja e período) no localStorage
+  useEffect(() => {
+    try {
+      const payload = {
+        lojaFiltro,
+        dataInicio,
+        dataFim,
+      }
+      localStorage.setItem(filtroStorageKey, JSON.stringify(payload))
+    } catch (e) {
+      console.warn('Falha ao salvar filtros no localStorage:', e)
+    }
+  }, [lojaFiltro, dataInicio, dataFim, filtroStorageKey])
   const [loading, setLoading] = useState(false)
 
   // Matriz de Conciliação

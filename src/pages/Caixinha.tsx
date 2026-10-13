@@ -33,32 +33,45 @@ import {
   salvarLoteCaixinha,
 } from '@/services/caixinhaImportParser'
 
-// Sugestões recorrentes padrão (baseadas no histórico do livro de caixinha)
-const SUGESTOES_DESCRICAO_PADRAO = [
-  'VR DOMINGO/FERIADO',
-  'MATERIAL DE ESCRITÓRIO',
-  'VALE TRANSPORTE',
-  'UBER',
-  'CORREIO',
-  'ÁGUA',
-  'ENTRADA CX',
-  'ENTRADA CX L1',
-  'ENTRADA CX L2',
-  'ENTRADA CX L3',
-  'ENTRADA CX L4',
-  'ENTRADA CX L5',
-  'ENTRADA CX L6',
-  'ENTRADA CX L7',
-  'ENTRADA CX L8',
-  'ENTRADA CX L9',
-  'ENTRADA CX L10',
-  'ENTRADA CX L11',
-  'MATERIAL DE LIMPEZA',
-  'MANUTENÇÃO / REPAROS',
-  'ALIMENTAÇÃO / LANCHE',
-  'RECARGA / INTERNET',
-  'SANGRIA PARA CAIXINHA',
-  'SALDO CAIXINHA',
+// Lista fixa oficial de pré-descrições cadastradas da Caixinha (valores exatos)
+export const DESCRICOES_CAIXINHA_PADRAO = [
+  'Água não vendável',
+  'Água vendável',
+  'Alimentação Funcionário',
+  'Aquamix',
+  'Bonificação Eventual',
+  'Brindes',
+  'Cartório',
+  'Combustível',
+  'Compras São Paulo',
+  'Coquetel',
+  'Correio',
+  'Costureira',
+  'Devolução Clientes',
+  'Dobra Funcionários',
+  'Entrada',
+  'Moedas',
+  'Estacionamento',
+  'Exame Médico Funcionários',
+  'Frutas Fondue',
+  'Gráfica',
+  'Lavanderia',
+  'Manutenção Loja',
+  'Material de Escritório',
+  'Material de Informática',
+  'Material de Limpeza',
+  'Material Descartável',
+  'Transporte',
+  'MKT',
+  'Pagamento de Fixo',
+  'Pagamento de Temporário',
+  'Pedágio',
+  'Produtos Cafeteria',
+  'Uber/99 entregas',
+  'Uniformes',
+  'Vale Transporte',
+  'Viagem SP',
+  'VR Domingo / Feriado',
 ]
 
 export const Caixinha: React.FC = () => {
@@ -96,9 +109,9 @@ export const Caixinha: React.FC = () => {
   const [novoRecibo, setNovoRecibo] = useState('')
   const [salvandoManual, setSalvandoManual] = useState(false)
 
-  // Lista unificada de descrições recorrentes (padrão + histórico real do banco)
+  // Lista unificada de descrições recorrentes (lista fixa oficial + histórico real de lançamentos)
   const sugestoesDescricao = useMemo(() => {
-    const conjunto = new Set<string>(SUGESTOES_DESCRICAO_PADRAO)
+    const conjunto = new Set<string>(DESCRICOES_CAIXINHA_PADRAO)
     movimentos.forEach((m) => {
       const d = m.descricao?.trim()
       if (d && d.length > 2) {
@@ -751,15 +764,17 @@ export const Caixinha: React.FC = () => {
                 ))}
               </datalist>
 
-              {/* Chips de clique rápido das descrições mais comuns */}
+              {/* Chips de clique rápido das descrições fixas mais frequentes */}
               <div className="flex flex-wrap gap-1 pt-1">
                 {[
-                  'VR DOMINGO/FERIADO',
-                  'MATERIAL DE ESCRITÓRIO',
-                  'VALE TRANSPORTE',
-                  'UBER',
-                  'CORREIO',
-                  'ÁGUA',
+                  'VR Domingo / Feriado',
+                  'Material de Escritório',
+                  'Material de Limpeza',
+                  'Vale Transporte',
+                  'Uber/99 entregas',
+                  'Alimentação Funcionário',
+                  'Manutenção Loja',
+                  'Água não vendável',
                 ].map((chip) => (
                   <button
                     key={chip}

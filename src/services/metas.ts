@@ -871,80 +871,80 @@ export async function listarDistribuicaoDiaria(
   }
 }
 
+export const PESOS_DIAS_SEMANA_DEFAULT_UNIFORME: Record<number, number> = {
+  0: 1, // Domingo
+  1: 1, // Segunda
+  2: 1, // Terça
+  3: 1, // Quarta
+  4: 1, // Quinta
+  5: 1, // Sexta
+  6: 1, // Sábado
+}
+
+export const CHAVE_CONFIG_PESOS_DIAS_SEMANA = 'pesos_dias_semana'
+
 /**
- * Calcular pesos dos dias da semana com base no histórico de fechamentos da loja
- * Retorna pesos normalizados por dia da semana (0: Domingo, 1: Segunda, ..., 6: Sábado)
+ * Obter a configuração customizada de pesos por dia da semana da loja.
+ * Caso não haja configuração persistida em configuracoes_loja, retorna o padrão uniforme (peso 1 para cada dia).
+ */
+export async function obterPesosDiasSemanaLoja(lojaId: string): Promise<Record<number, number>> {
+  try {
+    const list = await pb.collection('configuracoes_loja').getFullList({
+      filter: `loja_id = '${lojaId}' && chave = '${CHAVE_CONFIG_PESOS_DIAS_SEMANA}'`,
+    })
+    if (list.length > 0 && list[0].valor) {
+      const parsed = JSON.parse(list[0].valor)
+      const res: Record<number, number> = {}
+      for (let d = 0; d <= 6; d++) {
+        const val = typeof parsed[d] === 'number' ? parsed[d] : Number(parsed[d])
+        res[d] = isNaN(val) || val < 0 ? PESOS_DIAS_SEMANA_DEFAULT_UNIFORME[d] : val
+      }
+      return res
+    }
+  } catch (err) {
+    console.warn('Aviso ao consultar pesos dos dias da semana em configuracoes_loja:', err)
+  }
+  return { ...PESOS_DIAS_SEMANA_DEFAULT_UNIFORME }
+}
+
+/**
+ * Salvar a configuração de pesos por dia da semana para uma loja específica.
+ */
+export async function salvarPesosDiasSemanaLoja(
+  lojaId: string,
+  pesos: Record<number, number>,
+): Promise<void> {
+  const jsonStr = JSON.stringify(pesos)
+  const list = await pb.collection('configuracoes_loja').getFullList({
+    filter: `loja_id = '${lojaId}' && chave = '${CHAVE_CONFIG_PESOS_DIAS_SEMANA}'`,
+  })
+
+  if (list.length > 0) {
+    await pb.collection('configuracoes_loja').update(list[0].id, {
+      valor: jsonStr,
+      descricao:
+        'Pesos relativos por dia da semana para rateio diário de metas (0: Dom, ..., 6: Sáb)',
+    })
+  } else {
+    await pb.collection('configuracoes_loja').create({
+      loja_id: lojaId,
+      chave: CHAVE_CONFIG_PESOS_DIAS_SEMANA,
+      valor: jsonStr,
+      descricao:
+        'Pesos relativos por dia da semana para rateio diário de metas (0: Dom, ..., 6: Sáb)',
+    })
+  }
+}
+
+/**
+ * Calcular pesos dos dias da semana da loja:
+ * 1. Prioridade máxima: pesos definidos na configuração da loja (configuracoes_loja).
+ *    Valores padrão: distribuição uniforme (1.0 para cada dia operante).
+ * 2. Normaliza os pesos relativos informados pelo usuário para que a soma dos dias operantes gere a proporção exata.
  */
 export async function calcularPesosDiasSemana(lojaId: string): Promise<Record<number, number>> {
-  // Padrão de fallback equilibrado para varejo/shopping
-  const pesosDefault: Record<number, number> = {
-    0: 0.16, // Domingo (forte em shopping)
-    1: 0.1, // Segunda
-    2: 0.11, // Terça
-    3: 0.12, // Quarta
-    4: 0.14, // Quinta
-    5: 0.18, // Sexta
-    6: 0.19, // Sábado
-  }
-
-  try {
-    // Buscar até 100 últimos fechamentos com faturamento da loja
-    const fechamentos = await pb.collection('fechamentos').getFullList<Fechamento>({
-      filter: `loja_id = '${lojaId}' && total_dia > 0`,
-      sort: '-data',
-      limit: 100,
-    })
-
-    if (fechamentos.length < 14) {
-      return pesosDefault
-    }
-
-    const totaisPorDia: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 }
-    const contagemPorDia: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 }
-
-    for (const f of fechamentos) {
-      if (!f.data) continue
-      const dataStr = f.data.substring(0, 10)
-      const parts = dataStr.split('-')
-      if (parts.length < 3) continue
-      const dt = new Date(
-        parseInt(parts[0], 10),
-        parseInt(parts[1], 10) - 1,
-        parseInt(parts[2], 10),
-        12,
-      )
-      const day = dt.getDay()
-      totaisPorDia[day] += f.total_dia || 0
-      contagemPorDia[day]++
-    }
-
-    // Casamento ESTRITO por dia da semana:
-    // A média de peso de cada dia da semana deve ser calculada exclusivamente com fechamentos
-    // do MESMO dia da semana (segundas só contra segundas, sábados só contra sábados), nunca misturando dias.
-    const medias: Record<number, number> = {}
-    let somaMedias = 0
-    for (let d = 0; d <= 6; d++) {
-      // Casamento estrito: divide o total acumulado do dia d pelo número exato de ocorrências daquele dia d
-      const media =
-        contagemPorDia[d] > 0 ? totaisPorDia[d] / contagemPorDia[d] : pesosDefault[d] * 1000
-      medias[d] = media
-      somaMedias += media
-    }
-
-    if (somaMedias <= 0) return pesosDefault
-
-    const pesosCalculados: Record<number, number> = {}
-    let somaPesos = 0
-    for (let d = 0; d <= 6; d++) {
-      pesosCalculados[d] = Math.round((medias[d] / somaMedias) * 1000) / 1000
-      somaPesos += pesosCalculados[d]
-    }
-
-    return pesosCalculados
-  } catch (err) {
-    console.warn('Falha ao calcular pesos dinâmicos de dia da semana:', err)
-    return pesosDefault
-  }
+  const pesosConfig = await obterPesosDiasSemanaLoja(lojaId)
+  return pesosConfig
 }
 
 const NOMES_DIAS_SEMANA = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado']
@@ -1048,7 +1048,11 @@ export async function gerarDistribuicaoDiaria(
       }
     }
 
-    const pesoBruto = aberto ? pesosSemana[diaSemanaNum] || 0.14 : 0
+    // Aplicação do peso configurado para o dia da semana no rateio.
+    // Dias fechados continuam tendo peso zero (regra existente mantida).
+    const pesoBaseConfig =
+      typeof pesosSemana[diaSemanaNum] === 'number' ? pesosSemana[diaSemanaNum] : 1
+    const pesoBruto = aberto ? Math.max(0, pesoBaseConfig) : 0
     somaPesosMes += pesoBruto
 
     dias.push({

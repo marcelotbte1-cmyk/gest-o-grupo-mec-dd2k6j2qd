@@ -383,15 +383,17 @@ export const ModalDistribuicaoDiaria: React.FC<ModalDistribuicaoDiariaProps> = (
           </div>
 
           <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200 text-[11px] text-slate-600 space-y-1">
-            <span className="font-semibold text-slate-800 block">Como é feito o cálculo:</span>
+            <span className="font-semibold text-slate-800 block">
+              Como é feito o rateio diário:
+            </span>
             <p>
-              1. <strong>Casamento estrito por dia da semana</strong>: segundas comparadas apenas
-              com segundas, sábados com sábados.
+              1. <strong>Pesos por dia da semana da loja</strong>: aplica os pesos configurados no
+              cadastro da loja (ex.: peso diferenciado para sábado, domingo ou uniforme padrão).
             </p>
             <p>
               2. <strong>Regras de funcionamento</strong>: Lojas de rua fecham aos domingos e
-              feriados (peso 0%), exceto com abertura de campanha; Lojas de shopping funcionam todos
-              os dias.
+              feriados (peso zero no rateio), exceto com abertura de campanha; Lojas de shopping
+              funcionam todos os dias.
             </p>
             <p>
               3. Divisão proporcional dos tipos de meta da loja entre os dias abertos e

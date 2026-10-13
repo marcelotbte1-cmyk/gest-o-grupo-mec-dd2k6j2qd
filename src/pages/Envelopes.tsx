@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
 import type { Envelope } from '@/types'
-import { Mail, Plus, ShieldCheck } from 'lucide-react'
+import { Mail, Plus, ShieldCheck, Pencil, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
@@ -12,12 +12,13 @@ import {
   DialogHeader,
   DialogTitle,
   DialogFooter,
+  DialogDescription,
 } from '@/components/ui/dialog'
 import { useToast } from '@/hooks/use-toast'
 import { formatarDataBR, paraDataInput } from '@/lib/formatters'
 
 export const Envelopes: React.FC = () => {
-  const { lojaAtiva, canAccessAllStores, isAdmin } = useAuth()
+  const { user, lojaAtiva, canAccessAllStores, isAdmin } = useAuth()
   const [envelopes, setEnvelopes] = useState<Envelope[]>([])
   const [loading, setLoading] = useState(true)
   const [modalOpen, setModalOpen] = useState(false)
@@ -31,6 +32,27 @@ export const Envelopes: React.FC = () => {
   >('Depósito banco')
   const [observacoes, setObservacoes] = useState('')
   const [saving, setSaving] = useState(false)
+
+  // Edição (Admin)
+  const [modalEditarOpen, setModalEditarOpen] = useState(false)
+  const [envelopeParaEditar, setEnvelopeParaEditar] = useState<Envelope | null>(null)
+  const [editData, setEditData] = useState('')
+  const [editValor, setEditValor] = useState<number>(0)
+  const [editProtocolo, setEditProtocolo] = useState('')
+  const [editDestinacao, setEditDestinacao] = useState<'Entregue via protocolo' | 'Depósito banco'>(
+    'Depósito banco',
+  )
+  const [editStatus, setEditStatus] = useState<
+    'Aberto' | 'Recolhido' | 'Entregue' | 'Depositado' | 'Conciliado'
+  >('Aberto')
+  const [editObservacoes, setEditObservacoes] = useState('')
+  const [salvandoEdicao, setSalvandoEdicao] = useState(false)
+
+  // Exclusão (Admin)
+  const [modalExcluirOpen, setModalExcluirOpen] = useState(false)
+  const [envelopeParaExcluir, setEnvelopeParaExcluir] = useState<Envelope | null>(null)
+  const [justificativaExclusao, setJustificativaExclusao] = useState('')
+  const [excluindo, setExcluindo] = useState(false)
 
   // Sugestão de excedente em dinheiro baseado no fechamento/auditoria do dia
   const [sugestaoExcedente, setSugestaoExcedente] = useState<{
@@ -220,6 +242,144 @@ export const Envelopes: React.FC = () => {
     }
   }
 
+  // Abertura do Modal de Edição (Admin)
+  const handleAbrirEditar = (env: Envelope) => {
+    setEnvelopeParaEditar(env)
+    setEditData(env.data ? env.data.substring(0, 10) : paraDataInput(new Date()))
+    setEditValor(env.valor || 0)
+    setEditProtocolo(env.protocolo || '')
+    setEditDestinacao(env.forma_destinacao || 'Depósito banco')
+    setEditStatus((env.status as any) || 'Aberto')
+    setEditObservacoes(env.observacoes || '')
+    setModalEditarOpen(true)
+  }
+
+  // Salvar Edição com Trilha de Auditoria (Admin)
+  const handleSalvarEdicao = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!envelopeParaEditar) return
+
+    try {
+      setSalvandoEdicao(true)
+      const dataIso = `${editData} 00:00:00.000Z`
+      const payload: Partial<Envelope> = {
+        data: dataIso,
+        valor: editValor,
+        protocolo: editProtocolo,
+        forma_destinacao: editDestinacao,
+        status: editStatus,
+        observacoes: editObservacoes,
+      }
+
+      await pb.collection('envelopes').update(envelopeParaEditar.id, payload)
+
+      // Trilha de auditoria
+      try {
+        const usuarioId = user?.id || pb.authStore.model?.id
+        if (usuarioId) {
+          await pb.collection('auditoria').create({
+            usuario_id: usuarioId,
+            entidade: 'envelopes',
+            registro_id: envelopeParaEditar.id,
+            campo: 'EDITAR ENVELOPE',
+            valor_anterior: JSON.stringify({
+              data: envelopeParaEditar.data,
+              valor: envelopeParaEditar.valor,
+              protocolo: envelopeParaEditar.protocolo,
+              forma_destinacao: envelopeParaEditar.forma_destinacao,
+              status: envelopeParaEditar.status,
+              observacoes: envelopeParaEditar.observacoes,
+            }),
+            valor_novo: JSON.stringify(payload),
+            justificativa: `Edição administrativa por ${user?.name || 'Administrador'} (facilitação de testes)`,
+          })
+        }
+      } catch (auditErr) {
+        console.warn('Aviso ao registrar auditoria de edição de envelope:', auditErr)
+      }
+
+      toast({
+        title: 'Envelope atualizado com sucesso!',
+        description: `Envelope alterado pelo Administrador.`,
+      })
+      setModalEditarOpen(false)
+      setEnvelopeParaEditar(null)
+      await carregarEnvelopes()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao editar envelope',
+        description: err.message || 'Falha ao salvar alterações.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoEdicao(false)
+    }
+  }
+
+  // Abertura do Modal de Exclusão (Admin)
+  const handleAbrirExcluir = (env: Envelope) => {
+    setEnvelopeParaExcluir(env)
+    setJustificativaExclusao('')
+    setModalExcluirOpen(true)
+  }
+
+  // Confirmar Exclusão com Confirmação e Trilha de Auditoria (Admin)
+  const handleConfirmarExclusao = async () => {
+    if (!envelopeParaExcluir) return
+
+    try {
+      setExcluindo(true)
+      const idParaRemover = envelopeParaExcluir.id
+
+      // Trilha de auditoria ANTES da exclusão física
+      try {
+        const usuarioId = user?.id || pb.authStore.model?.id
+        if (usuarioId) {
+          await pb.collection('auditoria').create({
+            usuario_id: usuarioId,
+            entidade: 'envelopes',
+            registro_id: idParaRemover,
+            campo: 'EXCLUIR ENVELOPE',
+            valor_anterior: JSON.stringify({
+              id: envelopeParaExcluir.id,
+              loja_id: envelopeParaExcluir.loja_id,
+              data: envelopeParaExcluir.data,
+              valor: envelopeParaExcluir.valor,
+              protocolo: envelopeParaExcluir.protocolo,
+              forma_destinacao: envelopeParaExcluir.forma_destinacao,
+              status: envelopeParaExcluir.status,
+              observacoes: envelopeParaExcluir.observacoes,
+            }),
+            valor_novo: null,
+            justificativa: justificativaExclusao.trim()
+              ? `Exclusão administrativa: ${justificativaExclusao.trim()}`
+              : `Exclusão pelo Administrador (${user?.name || 'Admin'}) para facilitação de testes`,
+          })
+        }
+      } catch (auditErr) {
+        console.warn('Aviso ao registrar auditoria de exclusão de envelope:', auditErr)
+      }
+
+      await pb.collection('envelopes').delete(idParaRemover)
+
+      toast({
+        title: 'Envelope excluído',
+        description: `O envelope de R$ ${envelopeParaExcluir.valor.toFixed(2)} foi removido com sucesso.`,
+      })
+      setModalExcluirOpen(false)
+      setEnvelopeParaExcluir(null)
+      await carregarEnvelopes()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao excluir envelope',
+        description: err.message || 'Falha ao remover registro.',
+        variant: 'destructive',
+      })
+    } finally {
+      setExcluindo(false)
+    }
+  }
+
   const formatBRL = (val: number) => {
     return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0)
   }
@@ -397,6 +557,32 @@ export const Envelopes: React.FC = () => {
                               Conciliar
                             </Button>
                           )}
+
+                          {/* Botões Editar e Excluir visíveis exclusivamente para Administrador */}
+                          {isAdmin && (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => handleAbrirEditar(env)}
+                                className="h-7 px-2 text-[11px] text-slate-700 hover:text-blue-700 hover:bg-blue-50"
+                                title="Editar envelope (Admin)"
+                              >
+                                <Pencil className="w-3.5 h-3.5 mr-1" />
+                                Editar
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => handleAbrirExcluir(env)}
+                                className="h-7 px-2 text-[11px] text-rose-600 hover:text-rose-700 hover:bg-rose-50"
+                                title="Excluir envelope (Admin)"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 mr-1" />
+                                Excluir
+                              </Button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -537,6 +723,189 @@ export const Envelopes: React.FC = () => {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Editar Envelope (Admin) */}
+      <Dialog open={modalEditarOpen} onOpenChange={setModalEditarOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Pencil className="w-4 h-4 text-blue-600" />
+              Editar Envelope (Administrador)
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Alteração disponível para facilitar testes. Todas as edições são registradas na trilha
+              de auditoria.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSalvarEdicao} className="space-y-3.5 pt-2">
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-700">Data</label>
+              <Input
+                type="date"
+                value={editData}
+                onChange={(e) => setEditData(e.target.value)}
+                className="text-xs h-8"
+                required
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-700">Valor do Envelope (R$)</label>
+              <Input
+                type="number"
+                step="0.01"
+                placeholder="0,00"
+                value={editValor || ''}
+                onChange={(e) => setEditValor(parseFloat(e.target.value) || 0)}
+                className="text-xs h-8 font-semibold"
+                required
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-700">
+                Número do Protocolo / Lacre
+              </label>
+              <Input
+                placeholder="Ex: PROT-2025-001"
+                value={editProtocolo}
+                onChange={(e) => setEditProtocolo(e.target.value)}
+                className="text-xs h-8 font-mono"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-700">Forma de Destinação</label>
+                <select
+                  aria-label="Forma de Destinação"
+                  value={editDestinacao}
+                  onChange={(e) =>
+                    setEditDestinacao(e.target.value as 'Entregue via protocolo' | 'Depósito banco')
+                  }
+                  className="w-full text-xs h-8 px-2 rounded border border-slate-200 bg-white text-slate-800"
+                >
+                  <option value="Entregue via protocolo">Entregue via protocolo</option>
+                  <option value="Depósito banco">Depósito banco</option>
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-700">Status</label>
+                <select
+                  aria-label="Status do Envelope"
+                  value={editStatus}
+                  onChange={(e) => setEditStatus(e.target.value as any)}
+                  className="w-full text-xs h-8 px-2 rounded border border-slate-200 bg-white text-slate-800"
+                >
+                  <option value="Aberto">Aberto</option>
+                  <option value="Recolhido">Recolhido</option>
+                  <option value="Entregue">Entregue</option>
+                  <option value="Depositado">Depositado</option>
+                  <option value="Conciliado">Conciliado</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-700">Observações</label>
+              <Input
+                placeholder="Detalhes..."
+                value={editObservacoes}
+                onChange={(e) => setEditObservacoes(e.target.value)}
+                className="text-xs h-8"
+              />
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalEditarOpen(false)}
+                className="text-xs"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                disabled={salvandoEdicao}
+                className="bg-blue-600 hover:bg-blue-700 text-white text-xs"
+              >
+                {salvandoEdicao ? 'Salvando...' : 'Salvar Alterações'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Excluir Envelope com Confirmação e Auditoria (Admin) */}
+      <Dialog open={modalExcluirOpen} onOpenChange={setModalExcluirOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-rose-800 flex items-center gap-2">
+              <Trash2 className="w-4 h-4 text-rose-600" />
+              Confirmar Exclusão de Envelope
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Apenas Administradores podem excluir envelopes. Esta ação é irreversível e será
+              gravada na trilha de auditoria.
+            </DialogDescription>
+          </DialogHeader>
+
+          {envelopeParaExcluir && (
+            <div className="space-y-3 py-2 text-xs text-slate-700">
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg space-y-1">
+                <div>
+                  Data: <strong>{formatarDataBR(envelopeParaExcluir.data)}</strong>
+                </div>
+                <div>
+                  Valor: <strong>{formatBRL(envelopeParaExcluir.valor)}</strong>
+                </div>
+                <div>
+                  Protocolo: <strong>{envelopeParaExcluir.protocolo || 'Sem protocolo'}</strong>
+                </div>
+                <div>
+                  Status: <strong>{envelopeParaExcluir.status}</strong>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-700">
+                  Justificativa / Motivo da Exclusão (opcional)
+                </label>
+                <Input
+                  placeholder="Ex: Teste cancelado, lançamento duplicado..."
+                  value={justificativaExclusao}
+                  onChange={(e) => setJustificativaExclusao(e.target.value)}
+                  className="text-xs h-8"
+                />
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={excluindo}
+              onClick={() => setModalExcluirOpen(false)}
+              className="text-xs"
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              disabled={excluindo}
+              onClick={handleConfirmarExclusao}
+              className="bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold"
+            >
+              {excluindo ? 'Excluindo...' : 'Sim, Excluir Envelope'}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
