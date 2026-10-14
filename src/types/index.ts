@@ -313,7 +313,8 @@ export interface HistoricoAuditoriaLancamento {
 export interface DespesaLancamento {
   id: string
   loja_id: string
-  competencia: string // "YYYY-MM"
+  data: string // "YYYY-MM-DD" — obrigatória, dia do lançamento
+  competencia: string // "YYYY-MM" — derivada do dia do lançamento
   ano: number
   mes: number
   grupo_id: string

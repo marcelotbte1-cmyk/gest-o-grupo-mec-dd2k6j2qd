@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-13T00:36:10.731Z",
+  "generatedAt": "2026-10-14T00:58:07.981Z",
   "collections": [
     {
       "name": "users",
@@ -6390,12 +6390,20 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "data",
+          "type": "date",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
         "CREATE INDEX idx_desp_lanc_loja_comp ON despesas_lancamentos (loja_id, competencia)",
         "CREATE INDEX idx_desp_lanc_comp ON despesas_lancamentos (competencia)",
-        "CREATE INDEX idx_desp_lanc_grupo ON despesas_lancamentos (grupo_id)"
+        "CREATE INDEX idx_desp_lanc_grupo ON despesas_lancamentos (grupo_id)",
+        "CREATE INDEX `idx_desp_lanc_data` ON `despesas_lancamentos` (data)",
+        "CREATE INDEX `idx_desp_lanc_loja_data` ON `despesas_lancamentos` (loja_id, data)"
       ]
     }
   ]

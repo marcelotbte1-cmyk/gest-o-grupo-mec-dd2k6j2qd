@@ -194,7 +194,8 @@ export async function excluirDespesaFornecedor(id: string): Promise<boolean> {
 export interface SalvarLancamentoInput {
   id?: string
   loja_id: string
-  competencia: string // "YYYY-MM"
+  data: string // "YYYY-MM-DD" — obrigatória
+  competencia?: string // opcional; se não informada ou mesmo se informada, pode ser derivada da data "YYYY-MM"
   grupo_id: string
   descricao_id: string
   fornecedor_id?: string
@@ -234,9 +235,16 @@ export async function listarLancamentosDespesas(
 export async function salvarLancamentoDespesa(
   input: SalvarLancamentoInput,
 ): Promise<DespesaLancamento> {
-  const [anoStr, mesStr] = input.competencia.split('-')
-  const ano = parseInt(anoStr, 10) || new Date().getFullYear()
-  const mes = parseInt(mesStr, 10) || new Date().getMonth() + 1
+  // A competência é derivada diretamente do dia do lançamento (data YYYY-MM-DD)
+  // Exemplo: lançamento em 2026-10-03 -> competência "2026-10", ano 2026, mes 10
+  const dataLimpa = (input.data || '').trim().slice(0, 10)
+  if (!dataLimpa || !/^\d{4}-\d{2}-\d{2}$/.test(dataLimpa)) {
+    throw new Error('A data do lançamento (dia) é obrigatória no formato AAAA-MM-DD.')
+  }
+  const [anoStr, mesStr] = dataLimpa.split('-')
+  const ano = parseInt(anoStr, 10)
+  const mes = parseInt(mesStr, 10)
+  const competencia = `${anoStr}-${mesStr}`
   const agoraIso = new Date().toISOString()
 
   if (input.id) {
@@ -279,7 +287,8 @@ export async function salvarLancamentoDespesa(
 
     return await pb.collection('despesas_lancamentos').update<DespesaLancamento>(input.id, {
       loja_id: input.loja_id,
-      competencia: input.competencia,
+      data: dataLimpa,
+      competencia,
       ano,
       mes,
       grupo_id: input.grupo_id,
@@ -301,12 +310,13 @@ export async function salvarLancamentoDespesa(
     usuario_nome: input.usuario_nome,
     valor_novo: input.valor,
     acao: 'criacao',
-    detalhes: `Lançamento criado por ${input.usuario_nome || 'usuário'}`,
+    detalhes: `Lançamento criado por ${input.usuario_nome || 'usuário'} (data: ${dataLimpa})`,
   }
 
   const criado = await pb.collection('despesas_lancamentos').create<DespesaLancamento>({
     loja_id: input.loja_id,
-    competencia: input.competencia,
+    data: dataLimpa,
+    competencia,
     ano,
     mes,
     grupo_id: input.grupo_id,
@@ -330,7 +340,7 @@ export async function salvarLancamentoDespesa(
       campo: 'valor',
       valor_anterior: '0',
       valor_novo: String(input.valor),
-      justificativa: `Criação de despesa em ${input.competencia} por ${input.usuario_nome || 'usuário'}`,
+      justificativa: `Criação de despesa em ${dataLimpa} (competência ${competencia}) por ${input.usuario_nome || 'usuário'}`,
     })
   } catch {
     /* intentionally ignored */

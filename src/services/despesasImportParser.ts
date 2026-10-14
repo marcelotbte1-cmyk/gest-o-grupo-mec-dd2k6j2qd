@@ -4,7 +4,7 @@ import type { DespesaGrupo, DespesaDescricao, DespesaFornecedor, MarcaDespesa } 
 
 export interface ItemDespesaUnificadaImport {
   descricaoPadronizada: string
-  grupos: string[] // ex: ["Custo de ocupação", "Sem grupo identificado"]
+  grupos: string[] // ex: ["Custo de ocupação"]
   marcas: string[] // ex: ["Cacau Show", "Havaianas"]
   lojas: string[] // ex: ["L1", "L2", "L5"]
   codigosOriginais?: string
@@ -46,14 +46,14 @@ export interface ResultadoGravacaoDespesasFornecedores {
 }
 
 /**
- * Normaliza e separa lista separada por vírgula ou ponto-e-vírgula
+ * Normaliza e separa lista separada por vírgula, barra ou ponto-e-vírgula
  */
 export function separarLista(texto: any): string[] {
   if (texto === undefined || texto === null) return []
   const str = String(texto).trim()
   if (!str) return []
   return str
-    .split(/[,;]+/)
+    .split(/[,;\n\r]+/)
     .map((s) => s.trim())
     .filter((s) => Boolean(s))
 }
@@ -62,7 +62,11 @@ export function separarLista(texto: any): string[] {
  * Normaliza a string de marca para um dos nomes padrão
  */
 export function normalizarNomeMarca(marcaStr: string): MarcaDespesa {
-  const norm = marcaStr.trim().toLowerCase()
+  const norm = (marcaStr || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
   if (norm.includes('cacau')) return 'Cacau Show'
   if (norm.includes('havaianas')) return 'Havaianas'
   if (norm.includes('pingo')) return 'Pingo Doce'
@@ -71,7 +75,49 @@ export function normalizarNomeMarca(marcaStr: string): MarcaDespesa {
 }
 
 /**
- * Lê o workbook XLSX de despesas e fornecedores
+ * Normaliza texto para comparação de cabeçalho
+ */
+function normalizarHeader(texto: any): string {
+  if (texto === undefined || texto === null) return ''
+  return String(texto)
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+}
+
+/**
+ * Verifica se um texto é linha de total / subtotal
+ */
+function ehLinhaTotal(texto: string): boolean {
+  const n = normalizarHeader(texto)
+  return (
+    n.startsWith('total') ||
+    n.startsWith('subtotal') ||
+    n.startsWith('sub-total') ||
+    n.includes('total geral') ||
+    n === 'total' ||
+    n === 'subtotal'
+  )
+}
+
+/**
+ * Verifica se um valor é puramente numérico (ex: "100", "200", 124.32),
+ * o que indica código ou valor deslocado e NÃO descrição textual padronizada.
+ */
+function ehNumeroPuro(val: any): boolean {
+  if (typeof val === 'number') return true
+  if (val === undefined || val === null) return false
+  const s = String(val).trim().replace(/\./g, '').replace(',', '.')
+  if (!s) return false
+  return !isNaN(Number(s)) && !isNaN(parseFloat(s))
+}
+
+/**
+ * Lê o workbook XLSX de despesas e fornecedores.
+ * Localiza a linha de cabeçalho de cada aba e mapeia as colunas PELO NOME DO CABEÇALHO,
+ * nunca por posição fixa; ignora linhas de totais/subtotais e linhas em branco.
  */
 export function parseWorkbookDespesasFornecedores(
   workbook: XLSX.WorkBook,
@@ -84,71 +130,85 @@ export function parseWorkbookDespesasFornecedores(
   const gruposSet = new Set<string>()
   const marcasSet = new Set<string>()
 
+  // -------------------------------------------------------------
   // 1. Aba: "Lojas e marcas"
-  const abaLojas = workbook.SheetNames.find(
-    (n) =>
-      n.toLowerCase().includes('lojas e marcas') ||
-      n.toLowerCase().includes('loja e marca') ||
-      n.toLowerCase().includes('lojas'),
-  )
+  // -------------------------------------------------------------
+  const abaLojas = workbook.SheetNames.find((n) => {
+    const limpo = normalizarHeader(n)
+    return limpo.includes('lojas e marcas') || limpo.includes('loja e marca') || limpo === 'lojas'
+  })
 
   if (abaLojas) {
     const sheet = workbook.Sheets[abaLojas]
     const data: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: null })
 
-    // Achar linha de cabeçalho
+    // Achar linha de cabeçalho pelo nome
     let headerRowIdx = -1
-    for (let r = 0; r < Math.min(data.length, 5); r++) {
+    let colLoja = -1
+    let colMarca = -1
+
+    for (let r = 0; r < Math.min(data.length, 15); r++) {
       const row = data[r]
-      if (
-        Array.isArray(row) &&
-        row.some(
-          (c) =>
-            String(c || '')
-              .toLowerCase()
-              .includes('loja') ||
-            String(c || '')
-              .toLowerCase()
-              .includes('marca'),
-        )
-      ) {
+      if (!Array.isArray(row)) continue
+
+      let achouLoja = -1
+      let achouMarca = -1
+
+      row.forEach((cell, idx) => {
+        const h = normalizarHeader(cell)
+        if (h === 'loja' || h.includes('lojas') || h.includes('codigo loja')) achouLoja = idx
+        if (h === 'marca' || h.includes('marcas')) achouMarca = idx
+      })
+
+      if (achouLoja >= 0 && achouMarca >= 0) {
         headerRowIdx = r
+        colLoja = achouLoja
+        colMarca = achouMarca
         break
       }
     }
 
-    const start = headerRowIdx >= 0 ? headerRowIdx + 1 : 1
-    for (let r = start; r < data.length; r++) {
-      const row = data[r]
-      if (!Array.isArray(row) || row.length < 2) continue
-      const rawLoja = String(row[0] || '').trim()
-      const rawMarca = String(row[1] || '').trim()
-      if (!rawLoja && !rawMarca) continue
+    if (headerRowIdx >= 0) {
+      for (let r = headerRowIdx + 1; r < data.length; r++) {
+        const row = data[r]
+        if (!Array.isArray(row)) continue
+        const rawLoja = String(row[colLoja] || '').trim()
+        const rawMarca = String(row[colMarca] || '').trim()
+        if (!rawLoja && !rawMarca) continue
+        if (ehLinhaTotal(rawLoja) || ehLinhaTotal(rawMarca)) continue
 
-      // Regra da planilha: ignorar L12
-      const ignorar = rawLoja.toUpperCase() === 'L12' || rawLoja.toUpperCase().includes('LOJA 12')
+        // Regra da planilha: ignorar L12
+        const ignorar = rawLoja.toUpperCase() === 'L12' || rawLoja.toUpperCase().includes('LOJA 12')
 
-      lojasMarcas.push({
-        lojaCodigo: rawLoja,
-        marca: rawMarca,
-        ignorar,
-      })
+        lojasMarcas.push({
+          lojaCodigo: rawLoja,
+          marca: rawMarca,
+          ignorar,
+        })
 
-      if (rawMarca && !ignorar) {
-        marcasSet.add(rawMarca)
+        if (rawMarca && !ignorar) {
+          marcasSet.add(rawMarca)
+        }
       }
+    } else {
+      avisos.push('Cabeçalho de "Lojas e marcas" não localizado com as colunas Loja e Marca.')
     }
   } else {
     avisos.push('Aba "Lojas e marcas" não encontrada no arquivo (usando marcas padrão).')
   }
 
+  // -------------------------------------------------------------
   // 2. Aba: "Despesas unificadas"
-  const abaDespesas = workbook.SheetNames.find(
-    (n) =>
-      n.toLowerCase().includes('despesas unificadas') ||
-      n.toLowerCase().includes('despesa unificada') ||
-      n.toLowerCase().includes('despesas'),
-  )
+  // Colunas esperadas: "Descrição padronizada", "Grupo de despesas", "Marcas", "Lojas", "Códigos originais", "Variações encontradas"
+  // -------------------------------------------------------------
+  const abaDespesas = workbook.SheetNames.find((n) => {
+    const limpo = normalizarHeader(n)
+    return (
+      limpo.includes('despesas unificadas') ||
+      limpo.includes('despesa unificada') ||
+      limpo === 'despesas'
+    )
+  })
 
   if (!abaDespesas) {
     erros.push('Aba "Despesas unificadas" não encontrada no arquivo XLSX.')
@@ -156,88 +216,148 @@ export function parseWorkbookDespesasFornecedores(
     const sheet = workbook.Sheets[abaDespesas]
     const data: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: null })
 
-    let colDesc = 0
-    let colGrupo = 1
-    let colMarcas = 2
-    let colLojas = 3
-    let colCodigos = 4
-    let colVariacoes = 5
-
+    let colDesc = -1
+    let colGrupo = -1
+    let colMarcas = -1
+    let colLojas = -1
+    let colCodigos = -1
+    let colVariacoes = -1
     let headerRowIdx = -1
-    for (let r = 0; r < Math.min(data.length, 5); r++) {
+
+    // Localizar linha de cabeçalho pelo nome
+    for (let r = 0; r < Math.min(data.length, 15); r++) {
       const row = data[r]
-      if (
-        Array.isArray(row) &&
-        row.some((c) =>
-          String(c || '')
-            .toLowerCase()
-            .includes('descri'),
-        )
-      ) {
+      if (!Array.isArray(row)) continue
+
+      let cDesc = -1
+      let cGrupo = -1
+      let cMarcas = -1
+      let cLojas = -1
+      let cCodigos = -1
+      let cVariacoes = -1
+
+      row.forEach((cell, idx) => {
+        const h = normalizarHeader(cell)
+        if (!h) return
+
+        // Descrição padronizada
+        if (
+          h.includes('descricao padronizada') ||
+          (h.includes('descricao') && !h.includes('grupo'))
+        ) {
+          cDesc = idx
+        }
+        // Grupo de despesas
+        else if (h.includes('grupo')) {
+          cGrupo = idx
+        }
+        // Marcas
+        else if (h.includes('marca')) {
+          cMarcas = idx
+        }
+        // Lojas
+        else if (h.includes('loja')) {
+          cLojas = idx
+        }
+        // Códigos originais
+        else if (h.includes('codigo') || h.includes('cod.')) {
+          cCodigos = idx
+        }
+        // Variações encontradas
+        else if (h.includes('variac')) {
+          cVariacoes = idx
+        }
+      })
+
+      // Consideramos cabeçalho válido se encontrou pelo menos Descrição e Grupo
+      if (cDesc >= 0 && (cGrupo >= 0 || cMarcas >= 0 || cLojas >= 0)) {
         headerRowIdx = r
-        row.forEach((cell, idx) => {
-          const s = String(cell || '')
-            .toLowerCase()
-            .normalize('NFD')
-            .replace(/[\u0300-\u036f]/g, '')
-          if (s.includes('descri')) colDesc = idx
-          else if (s.includes('grupo')) colGrupo = idx
-          else if (s.includes('marca')) colMarcas = idx
-          else if (s.includes('loja')) colLojas = idx
-          else if (s.includes('codigo')) colCodigos = idx
-          else if (s.includes('variac')) colVariacoes = idx
-        })
+        colDesc = cDesc
+        colGrupo = cGrupo
+        colMarcas = cMarcas
+        colLojas = cLojas
+        colCodigos = cCodigos
+        colVariacoes = cVariacoes
         break
       }
     }
 
-    const start = headerRowIdx >= 0 ? headerRowIdx + 1 : 1
-    for (let r = start; r < data.length; r++) {
-      const row = data[r]
-      if (!Array.isArray(row)) continue
-      const rawDesc = String(row[colDesc] || '').trim()
-      if (!rawDesc) continue
+    if (headerRowIdx < 0 || colDesc < 0) {
+      erros.push(
+        'Cabeçalho da aba "Despesas unificadas" não localizado. Certifique-se de que constam colunas como "Descrição padronizada" e "Grupo de despesas".',
+      )
+    } else {
+      for (let r = headerRowIdx + 1; r < data.length; r++) {
+        const row = data[r]
+        if (!Array.isArray(row) || row.length === 0) continue
 
-      const rawGrupo = String(row[colGrupo] || '').trim()
-      const rawMarcas = row[colMarcas]
-      const rawLojas = row[colLojas]
-      const rawCodigos = String(row[colCodigos] || '').trim()
-      const rawVariacoes = String(row[colVariacoes] || '').trim()
+        const cellDesc = row[colDesc]
+        const rawDesc = String(cellDesc || '').trim()
+        if (!rawDesc) continue
 
-      const grupos = separarLista(rawGrupo)
-      // Se não tem grupo ou veio vazio, cria "Sem grupo identificado"
-      if (grupos.length === 0) {
-        grupos.push('Sem grupo identificado')
+        // Ignorar linhas de cabeçalho repetidas, totais, subtotais
+        if (ehLinhaTotal(rawDesc)) continue
+        if (normalizarHeader(rawDesc).includes('descricao')) continue
+
+        // Ignorar se a descrição padronizada for pura numeração (ex: 100, 200, COD., etc.)
+        if (ehNumeroPuro(cellDesc) || rawDesc.toUpperCase() === 'COD.' || rawDesc === 'xxxx') {
+          continue
+        }
+
+        const rawGrupo = colGrupo >= 0 ? String(row[colGrupo] || '').trim() : ''
+        if (ehLinhaTotal(rawGrupo) || normalizarHeader(rawGrupo).includes('grupo de despesas')) {
+          // pode ser cabeçalho repetido ou linha inválida
+          continue
+        }
+
+        const rawMarcas = colMarcas >= 0 ? row[colMarcas] : null
+        const rawLojas = colLojas >= 0 ? row[colLojas] : null
+        const rawCodigos = colCodigos >= 0 ? String(row[colCodigos] || '').trim() : ''
+        const rawVariacoes = colVariacoes >= 0 ? String(row[colVariacoes] || '').trim() : ''
+
+        const grupos = separarLista(rawGrupo)
+        if (grupos.length === 0) {
+          grupos.push('Sem grupo identificado')
+        }
+        for (const g of grupos) {
+          gruposSet.add(g)
+        }
+
+        // Marcas: não aceitar números puros como marca (ex: "2", "12")
+        const marcasRaw = separarLista(rawMarcas)
+        const marcas = marcasRaw.filter((m) => !ehNumeroPuro(m))
+        for (const m of marcas) {
+          marcasSet.add(m)
+        }
+
+        // Lojas: se vier número puro que não seja L1, L2, etc., avaliar
+        const lojas = separarLista(rawLojas)
+
+        despesas.push({
+          descricaoPadronizada: rawDesc,
+          grupos,
+          marcas,
+          lojas,
+          codigosOriginais: rawCodigos || undefined,
+          variacoesEncontradas: rawVariacoes || undefined,
+        })
       }
-      for (const g of grupos) {
-        gruposSet.add(g)
-      }
-
-      const marcas = separarLista(rawMarcas)
-      for (const m of marcas) {
-        marcasSet.add(m)
-      }
-
-      const lojas = separarLista(rawLojas)
-
-      despesas.push({
-        descricaoPadronizada: rawDesc,
-        grupos,
-        marcas,
-        lojas,
-        codigosOriginais: rawCodigos || undefined,
-        variacoesEncontradas: rawVariacoes || undefined,
-      })
     }
   }
 
+  // -------------------------------------------------------------
   // 3. Aba: "Fornecedores unificados"
-  const abaFornecedores = workbook.SheetNames.find(
-    (n) =>
-      n.toLowerCase().includes('fornecedores unificados') ||
-      n.toLowerCase().includes('fornecedor unificado') ||
-      n.toLowerCase().includes('fornecedores'),
-  )
+  // Colunas esperadas: "Fornecedor padronizado", "Marcas", "Lojas", "Variações encontradas"
+  // -------------------------------------------------------------
+  const abaFornecedores = workbook.SheetNames.find((n) => {
+    const limpo = normalizarHeader(n)
+    return (
+      limpo.includes('fornecedores unificados') ||
+      limpo.includes('fornecedor unificado') ||
+      limpo === 'fornecedores' ||
+      limpo.includes('fornecedor')
+    )
+  })
 
   if (!abaFornecedores) {
     avisos.push('Aba "Fornecedores unificados" não encontrada no arquivo XLSX.')
@@ -245,61 +365,87 @@ export function parseWorkbookDespesasFornecedores(
     const sheet = workbook.Sheets[abaFornecedores]
     const data: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: null })
 
-    let colForn = 0
-    let colMarcas = 1
-    let colLojas = 2
-    let colVariacoes = 3
-
+    let colForn = -1
+    let colMarcas = -1
+    let colLojas = -1
+    let colVariacoes = -1
     let headerRowIdx = -1
-    for (let r = 0; r < Math.min(data.length, 5); r++) {
+
+    for (let r = 0; r < Math.min(data.length, 15); r++) {
       const row = data[r]
-      if (
-        Array.isArray(row) &&
-        row.some((c) =>
-          String(c || '')
-            .toLowerCase()
-            .includes('fornecedor'),
-        )
-      ) {
+      if (!Array.isArray(row)) continue
+
+      let cForn = -1
+      let cMarcas = -1
+      let cLojas = -1
+      let cVariacoes = -1
+
+      row.forEach((cell, idx) => {
+        const h = normalizarHeader(cell)
+        if (!h) return
+
+        if (
+          h.includes('fornecedor') ||
+          h.includes('razao social') ||
+          h.includes('nome padronizado')
+        ) {
+          cForn = idx
+        } else if (h.includes('marca')) {
+          cMarcas = idx
+        } else if (h.includes('loja')) {
+          cLojas = idx
+        } else if (h.includes('variac')) {
+          cVariacoes = idx
+        }
+      })
+
+      if (cForn >= 0) {
         headerRowIdx = r
-        row.forEach((cell, idx) => {
-          const s = String(cell || '')
-            .toLowerCase()
-            .normalize('NFD')
-            .replace(/[\u0300-\u036f]/g, '')
-          if (s.includes('fornecedor')) colForn = idx
-          else if (s.includes('marca')) colMarcas = idx
-          else if (s.includes('loja')) colLojas = idx
-          else if (s.includes('variac')) colVariacoes = idx
-        })
+        colForn = cForn
+        colMarcas = cMarcas
+        colLojas = cLojas
+        colVariacoes = cVariacoes
         break
       }
     }
 
-    const start = headerRowIdx >= 0 ? headerRowIdx + 1 : 1
-    for (let r = start; r < data.length; r++) {
-      const row = data[r]
-      if (!Array.isArray(row)) continue
-      const rawForn = String(row[colForn] || '').trim()
-      if (!rawForn) continue
+    if (headerRowIdx < 0 || colForn < 0) {
+      avisos.push(
+        'Cabeçalho da aba "Fornecedores unificados" não identificado com coluna de Fornecedor.',
+      )
+    } else {
+      for (let r = headerRowIdx + 1; r < data.length; r++) {
+        const row = data[r]
+        if (!Array.isArray(row) || row.length === 0) continue
 
-      const rawMarcas = row[colMarcas]
-      const rawLojas = row[colLojas]
-      const rawVariacoes = String(row[colVariacoes] || '').trim()
+        const cellForn = row[colForn]
+        const rawForn = String(cellForn || '').trim()
+        if (!rawForn) continue
 
-      const marcas = separarLista(rawMarcas)
-      for (const m of marcas) {
-        marcasSet.add(m)
+        // Ignorar totais, cabeçalhos repetidos e numerações espúrias
+        if (ehLinhaTotal(rawForn)) continue
+        if (normalizarHeader(rawForn).includes('fornecedor')) continue
+        if (ehNumeroPuro(cellForn)) continue
+
+        const rawMarcas = colMarcas >= 0 ? row[colMarcas] : null
+        const rawLojas = colLojas >= 0 ? row[colLojas] : null
+        const rawVariacoes = colVariacoes >= 0 ? String(row[colVariacoes] || '').trim() : ''
+
+        const marcasRaw = separarLista(rawMarcas)
+        const marcas = marcasRaw.filter((m) => !ehNumeroPuro(m))
+        for (const m of marcas) {
+          marcasSet.add(m)
+        }
+
+        const lojas = separarLista(rawLojas)
+
+        fornecedores.push({
+          fornecedorPadronizado: rawForn,
+          marcas,
+          lojas,
+          variacoesEncontradas: rawVariacoes || undefined,
+        })
       }
-
-      const lojas = separarLista(rawLojas)
-
-      fornecedores.push({
-        fornecedorPadronizado: rawForn,
-        marcas,
-        lojas,
-        variacoesEncontradas: rawVariacoes || undefined,
-      })
     }
   }
 
@@ -317,9 +463,10 @@ export function parseWorkbookDespesasFornecedores(
 
 /**
  * Gravação idempotente no PocketBase:
- * - Grupos: busca por nome + marca; se existir, atualiza; senão, cria.
- * - Descrições: busca por descricao_padronizada; se existir, atualiza mesclando marcas/lojas; senão, cria.
- * - Fornecedores: busca por nome_padronizado; se existir, atualiza mesclando marcas/lojas; senão, cria.
+ * - Grupos: busca por nome; atualiza a marca com base nas marcas específicas da planilha
+ *   (se todas as despesas do grupo apontarem para uma marca específica, ajusta para essa marca; senão 'Todas').
+ * - Descrições: idempotência com chave = descrição_padronizada + marcas.
+ * - Fornecedores: idempotência com chave = fornecedor_padronizado + marcas.
  */
 export async function salvarLoteDespesasFornecedores(
   dadosParse: ResultadoParseDespesasFornecedores,
@@ -356,7 +503,7 @@ export async function salvarLoteDespesasFornecedores(
         mapaMarcaPorGrupo.set(g, new Set())
       }
       for (const m of d.marcas) {
-        mapaMarcaPorGrupo.get(g)!.add(m)
+        if (m) mapaMarcaPorGrupo.get(g)!.add(m)
       }
     }
   }
@@ -365,7 +512,7 @@ export async function salvarLoteDespesasFornecedores(
   if (onProgresso) onProgresso('Processando grupos de despesas...')
   for (const nomeGrupo of dadosParse.gruposIdentificados) {
     const nomeLimpo = nomeGrupo.trim()
-    if (!nomeLimpo) continue
+    if (!nomeLimpo || nomeLimpo.toUpperCase() === 'GRUPO DE DESPESAS') continue
     const key = nomeLimpo.toUpperCase()
 
     const marcasSet = mapaMarcaPorGrupo.get(nomeGrupo) || new Set()
@@ -378,7 +525,6 @@ export async function salvarLoteDespesasFornecedores(
 
     const existente = mapaGruposPorNome.get(key)
     if (existente) {
-      // Atualiza se mudou algo
       try {
         await pb.collection('despesas_grupos').update(existente.id, {
           marca: marcaGrupo,
@@ -411,6 +557,7 @@ export async function salvarLoteDespesasFornecedores(
     .getFullList<DespesaDescricao>({ sort: 'descricao_padronizada' })
     .catch(() => [] as DespesaDescricao[])
 
+  // Mapa de descrições: chave única combinando descricao_padronizada normalizada
   const mapaDescPorNome = new Map<string, DespesaDescricao>()
   for (const d of descricoesExistentes) {
     mapaDescPorNome.set(d.descricao_padronizada.trim().toUpperCase(), d)
