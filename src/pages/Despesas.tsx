@@ -8,8 +8,9 @@ import {
   ChevronLeft,
   ChevronRight,
   History,
-  UserPlus,
   Calendar,
+  Layers,
+  Building2,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -38,6 +39,7 @@ import type {
   DespesaFornecedor,
   DespesaLancamento,
   MarcaDespesa,
+  TipoDespesaLancamento,
 } from '@/types'
 import {
   listarDespesasGrupos,
@@ -85,6 +87,11 @@ export const Despesas: React.FC = () => {
     'grade',
   )
 
+  // Sub-filtro da Grade (Todas / Somente Despesas DRE / Somente Fornecedores CMV)
+  const [filtroTipoExibicao, setFiltroTipoExibicao] = useState<
+    'todos' | 'despesas' | 'fornecedores'
+  >('todos')
+
   // Lojas
   const [lojas, setLojas] = useState<Loja[]>([])
   const [lojaSelecionadaId, setLojaSelecionadaId] = useState<string>('todas')
@@ -104,24 +111,41 @@ export const Despesas: React.FC = () => {
   const [lancamentos, setLancamentos] = useState<DespesaLancamento[]>([])
   const [carregando, setCarregando] = useState<boolean>(true)
 
-  // Filtros de busca
+  // Filtros de busca na grade
   const [buscaTexto, setBuscaTexto] = useState<string>('')
   const [grupoFiltroId, setGrupoFiltroId] = useState<string>('todos')
 
-  // Modais de Lançamento
-  const [modalLancamentoOpen, setModalLancamentoOpen] = useState<boolean>(false)
-  const [lancamentoEdicao, setLancamentoEdicao] = useState<DespesaLancamento | null>(null)
-  const [formDataLancamento, setFormDataLancamento] = useState<string>(
+  // Modal 1: Lançamento de Despesa (DRE) - sem fornecedor
+  const [modalLancDespesaOpen, setModalLancDespesaOpen] = useState<boolean>(false)
+  const [lancDespesaEdicao, setLancDespesaEdicao] = useState<DespesaLancamento | null>(null)
+  const [formDespLojaId, setFormDespLojaId] = useState<string>('')
+  const [formDespData, setFormDespData] = useState<string>(new Date().toISOString().slice(0, 10))
+  const [formDespGrupoId, setFormDespGrupoId] = useState<string>('')
+  const [formDespDescricaoId, setFormDespDescricaoId] = useState<string>('')
+  const [formDespValor, setFormDespValor] = useState<string>('')
+  const [formDespObservacao, setFormDespObservacao] = useState<string>('')
+  const [formDespMotivoAuditoria, setFormDespMotivoAuditoria] = useState<string>('')
+  const [salvandoDespesa, setSalvandoDespesa] = useState<boolean>(false)
+
+  // Modal 2: Lançamento de Fornecedor (CMV) - com opção de cadastrar fornecedor na hora
+  const [modalLancFornecedorOpen, setModalLancFornecedorOpen] = useState<boolean>(false)
+  const [lancFornecedorEdicao, setLancFornecedorEdicao] = useState<DespesaLancamento | null>(null)
+  const [formFornLancLojaId, setFormFornLancLojaId] = useState<string>('')
+  const [formFornLancData, setFormFornLancData] = useState<string>(
     new Date().toISOString().slice(0, 10),
   )
-  const [formLojaId, setFormLojaId] = useState<string>('')
-  const [formGrupoId, setFormGrupoId] = useState<string>('')
-  const [formDescricaoId, setFormDescricaoId] = useState<string>('')
-  const [formFornecedorId, setFormFornecedorId] = useState<string>('')
-  const [formValor, setFormValor] = useState<string>('')
-  const [formObservacao, setFormObservacao] = useState<string>('')
-  const [formMotivoAuditoria, setFormMotivoAuditoria] = useState<string>('')
-  const [salvandoLancamento, setSalvandoLancamento] = useState<boolean>(false)
+  const [formFornLancFornecedorId, setFormFornLancFornecedorId] = useState<string>('')
+  const [formFornLancValor, setFormFornLancValor] = useState<string>('')
+  const [formFornLancObservacao, setFormFornLancObservacao] = useState<string>('')
+  const [formFornLancMotivoAuditoria, setFormFornLancMotivoAuditoria] = useState<string>('')
+  const [salvandoLancFornecedor, setSalvandoLancFornecedor] = useState<boolean>(false)
+
+  // Sub-modal inline para cadastrar fornecedor rápido dentro do formulário de lançamento
+  const [inlineNovoFornecedorOpen, setInlineNovoFornecedorOpen] = useState<boolean>(false)
+  const [inlineFornNome, setInlineFornNome] = useState<string>('')
+  const [inlineFornCnpj, setInlineFornCnpj] = useState<string>('')
+  const [inlineFornContato, setInlineFornContato] = useState<string>('')
+  const [salvandoInlineForn, setSalvandoInlineForn] = useState<boolean>(false)
 
   // Modal Histórico de Auditoria
   const [modalAuditoriaOpen, setModalAuditoriaOpen] = useState<boolean>(false)
@@ -200,42 +224,61 @@ export const Despesas: React.FC = () => {
     carregarDados()
   }, [competenciaSelecionada])
 
-  // Loja objeto ativa para o formulário de lançamento
-  const lojaFormObj = useMemo(() => {
-    return lojas.find((l) => l.id === formLojaId) || null
-  }, [lojas, formLojaId])
+  // Lojas selecionadas para formulários
+  const lojaDespObj = useMemo(() => {
+    return lojas.find((l) => l.id === formDespLojaId) || null
+  }, [lojas, formDespLojaId])
 
-  // Regra central: grupos válidos para a marca da loja selecionada no form
-  const gruposValidosParaLoja = useMemo(() => {
-    if (!lojaFormObj) return grupos
-    const marcaLoja = identificarMarcaLoja(lojaFormObj)
+  const lojaFornLancObj = useMemo(() => {
+    return lojas.find((l) => l.id === formFornLancLojaId) || null
+  }, [lojas, formFornLancLojaId])
+
+  // Grupos válidos para a loja selecionada no formulário de despesa
+  const gruposValidosParaLojaDesp = useMemo(() => {
+    if (!lojaDespObj) return grupos
+    const marcaLoja = identificarMarcaLoja(lojaDespObj)
     return grupos.filter((g) => g.marca === marcaLoja || g.marca === 'Todas')
-  }, [grupos, lojaFormObj])
+  }, [grupos, lojaDespObj])
 
-  // Regra central: descrições válidas para a loja e grupo selecionados
-  const descricoesValidasParaLoja = useMemo(() => {
-    if (!lojaFormObj) return descricoes
-    let filtradas = filtrarItensParaLoja(descricoes, lojaFormObj)
-    if (formGrupoId) {
-      const grpObj = grupos.find((g) => g.id === formGrupoId)
+  // Descrições válidas para a loja e grupo selecionados no formulário de despesa
+  const descricoesValidasParaLojaDesp = useMemo(() => {
+    if (!lojaDespObj) return descricoes
+    let filtradas = filtrarItensParaLoja(descricoes, lojaDespObj)
+    if (formDespGrupoId) {
+      const grpObj = grupos.find((g) => g.id === formDespGrupoId)
       filtradas = filtradas.filter(
         (d) =>
-          d.grupo_id === formGrupoId ||
+          d.grupo_id === formDespGrupoId ||
           (grpObj && d.grupos_nomes && d.grupos_nomes.includes(grpObj.nome)),
       )
     }
     return filtradas
-  }, [descricoes, lojaFormObj, formGrupoId, grupos])
+  }, [descricoes, lojaDespObj, formDespGrupoId, grupos])
 
-  // Regra central: fornecedores válidos para a loja
+  // Fornecedores válidos para a loja selecionada no formulário de lançamento de fornecedor
   const fornecedoresValidosParaLoja = useMemo(() => {
-    if (!lojaFormObj) return fornecedores
-    return filtrarItensParaLoja(fornecedores, lojaFormObj)
-  }, [fornecedores, lojaFormObj])
+    if (!lojaFornLancObj) return fornecedores
+    return filtrarItensParaLoja(fornecedores, lojaFornLancObj)
+  }, [fornecedores, lojaFornLancObj])
+
+  // Helper para verificar se um lançamento é de fornecedor (CMV)
+  const isLancamentoFornecedor = (lanc: DespesaLancamento) => {
+    return (
+      lanc.tipo === 'fornecedor' ||
+      (!lanc.tipo &&
+        (Boolean(lanc.fornecedor_id) || Boolean(lanc.fornecedor_nome)) &&
+        !lanc.grupo_id)
+    )
+  }
 
   // Lançamentos filtrados na tabela da grade
   const lancamentosFiltrados = useMemo(() => {
     return lancamentos.filter((lanc) => {
+      const ehForn = isLancamentoFornecedor(lanc)
+
+      if (filtroTipoExibicao === 'despesas' && ehForn) return false
+      if (filtroTipoExibicao === 'fornecedores' && !ehForn) return false
+
       if (lojaSelecionadaId !== 'todas' && lanc.loja_id !== lojaSelecionadaId) {
         return false
       }
@@ -254,65 +297,91 @@ export const Despesas: React.FC = () => {
         const lojaNome = (lanc.expand?.loja_id?.nome || '').toLowerCase()
         const lojaCod = (lanc.expand?.loja_id?.codigo || '').toLowerCase()
         const dataLanc = (lanc.data || lanc.created?.slice(0, 10) || '').toLowerCase()
+        const tipoStr = ehForn ? 'fornecedor cmv' : 'despesa dre'
         if (
           !descNome.includes(termo) &&
           !fornNome.includes(termo) &&
           !obs.includes(termo) &&
           !lojaNome.includes(termo) &&
           !lojaCod.includes(termo) &&
-          !dataLanc.includes(termo)
+          !dataLanc.includes(termo) &&
+          !tipoStr.includes(termo)
         ) {
           return false
         }
       }
       return true
     })
-  }, [lancamentos, lojaSelecionadaId, grupoFiltroId, buscaTexto])
+  }, [lancamentos, lojaSelecionadaId, grupoFiltroId, buscaTexto, filtroTipoExibicao])
 
-  // Resumo por Loja consolidado
+  // Resumo por Loja consolidado (mantendo DESPESAS = DRE e FORNECEDORES = CMV em seções separadas)
   const resumoPorLoja = useMemo(() => {
     const mapa = new Map<
       string,
       {
         loja: Loja
-        total: number
+        totalGeral: number
         totalDespesas: number
         totalFornecedores: number
-        qtd: number
+        qtdDespesas: number
+        qtdFornecedores: number
       }
     >()
     for (const l of lojas) {
       mapa.set(l.id, {
         loja: l,
-        total: 0,
+        totalGeral: 0,
         totalDespesas: 0,
         totalFornecedores: 0,
-        qtd: 0,
+        qtdDespesas: 0,
+        qtdFornecedores: 0,
       })
     }
     for (const lanc of lancamentos) {
       if (mapa.has(lanc.loja_id)) {
         const item = mapa.get(lanc.loja_id)!
         const val = lanc.valor || 0
-        item.total += val
-        item.qtd += 1
-        if (lanc.fornecedor_id || lanc.fornecedor_nome) {
+        item.totalGeral += val
+        if (isLancamentoFornecedor(lanc)) {
           item.totalFornecedores += val
+          item.qtdFornecedores += 1
         } else {
           item.totalDespesas += val
+          item.qtdDespesas += 1
         }
       }
     }
     return Array.from(mapa.values())
   }, [lojas, lancamentos])
 
+  // Totais consolidados de todas as lojas
+  const totaisConsolidadosLojas = useMemo(() => {
+    let totDesp = 0
+    let totForn = 0
+    let qtdDesp = 0
+    let qtdForn = 0
+    for (const r of resumoPorLoja) {
+      totDesp += r.totalDespesas
+      totForn += r.totalFornecedores
+      qtdDesp += r.qtdDespesas
+      qtdForn += r.qtdFornecedores
+    }
+    return {
+      despesas: totDesp,
+      fornecedores: totForn,
+      geral: totDesp + totForn,
+      qtdDespesas: qtdDesp,
+      qtdFornecedores: qtdForn,
+      qtdGeral: qtdDesp + qtdForn,
+    }
+  }, [resumoPorLoja])
+
   // Quantidade de dias no mês selecionado
   const diasNoMes = useMemo(() => {
     return new Date(anoSelecionado, mesSelecionado, 0).getDate()
   }, [anoSelecionado, mesSelecionado])
 
-  // Agrupamento dia a dia da competência para a loja selecionada (ou todas as lojas)
-  // Mostra dia a dia: DESPESAS (sem fornecedor) e FORNECEDORES (com fornecedor vinculado)
+  // Resumo dia a dia com colunas separadas para DESPESAS (DRE) e FORNECEDORES (CMV)
   const resumoDiaADia = useMemo(() => {
     const diasArray: {
       dia: number
@@ -320,7 +389,9 @@ export const Despesas: React.FC = () => {
       totalDespesas: number
       totalFornecedores: number
       totalDia: number
-      qtd: number
+      qtdDespesas: number
+      qtdFornecedores: number
+      qtdTotal: number
     }[] = []
 
     for (let d = 1; d <= diasNoMes; d++) {
@@ -333,7 +404,9 @@ export const Despesas: React.FC = () => {
         totalDespesas: 0,
         totalFornecedores: 0,
         totalDia: 0,
-        qtd: 0,
+        qtdDespesas: 0,
+        qtdFornecedores: 0,
+        qtdTotal: 0,
       })
     }
 
@@ -342,8 +415,13 @@ export const Despesas: React.FC = () => {
       mapaDias.set(item.dia, item)
     }
 
-    for (const lanc of lancamentosFiltrados) {
-      // Data do lançamento
+    // Considera os lançamentos da loja selecionada (ou todas)
+    const baseLancamentos = lancamentos.filter((l) => {
+      if (lojaSelecionadaId !== 'todas' && l.loja_id !== lojaSelecionadaId) return false
+      return true
+    })
+
+    for (const lanc of baseLancamentos) {
       const rawData = lanc.data || (lanc.created ? lanc.created.slice(0, 10) : '')
       if (!rawData) continue
       const [aStr, mStr, dStr] = rawData.split('-')
@@ -355,65 +433,96 @@ export const Despesas: React.FC = () => {
         const itemDia = mapaDias.get(diaLanc)!
         const val = lanc.valor || 0
         itemDia.totalDia += val
-        itemDia.qtd += 1
-        if (lanc.fornecedor_id || lanc.fornecedor_nome) {
+        itemDia.qtdTotal += 1
+        if (isLancamentoFornecedor(lanc)) {
           itemDia.totalFornecedores += val
+          itemDia.qtdFornecedores += 1
         } else {
           itemDia.totalDespesas += val
+          itemDia.qtdDespesas += 1
         }
       }
     }
 
     return diasArray
-  }, [lancamentosFiltrados, anoSelecionado, mesSelecionado, diasNoMes])
+  }, [lancamentos, lojaSelecionadaId, anoSelecionado, mesSelecionado, diasNoMes])
 
   const totaisDiaADia = useMemo(() => {
     let sumDespesas = 0
     let sumFornecedores = 0
     let sumGeral = 0
-    let sumQtd = 0
+    let sumQtdDesp = 0
+    let sumQtdForn = 0
+    let sumQtdTotal = 0
     for (const d of resumoDiaADia) {
       sumDespesas += d.totalDespesas
       sumFornecedores += d.totalFornecedores
       sumGeral += d.totalDia
-      sumQtd += d.qtd
+      sumQtdDesp += d.qtdDespesas
+      sumQtdForn += d.qtdFornecedores
+      sumQtdTotal += d.qtdTotal
     }
     return {
       despesas: sumDespesas,
       fornecedores: sumFornecedores,
       geral: sumGeral,
-      qtd: sumQtd,
+      qtdDespesas: sumQtdDesp,
+      qtdFornecedores: sumQtdForn,
+      qtdTotal: sumQtdTotal,
     }
   }, [resumoDiaADia])
 
-  const totalGeralMes = useMemo(() => {
-    return lancamentosFiltrados.reduce((acc, cur) => acc + (cur.valor || 0), 0)
-  }, [lancamentosFiltrados])
-
-  // Abertura do Modal de Lançamento de Despesa
-  const abrirNovoLancamento = () => {
-    setLancamentoEdicao(null)
+  // Abertura do Modal "+ Despesa" (sem campo de fornecedor)
+  const abrirNovoLancamentoDespesa = () => {
+    setLancDespesaEdicao(null)
     const lojaInicialId =
       lojaSelecionadaId !== 'todas' ? lojaSelecionadaId : lojas.length > 0 ? lojas[0].id : ''
-    setFormLojaId(lojaInicialId)
-    // Inicializa a data do lançamento com o dia de hoje dentro da competência ou dia 01 da competência
+    setFormDespLojaId(lojaInicialId)
     const hojeIso = new Date().toISOString().slice(0, 10)
     if (hojeIso.startsWith(competenciaSelecionada)) {
-      setFormDataLancamento(hojeIso)
+      setFormDespData(hojeIso)
     } else {
-      setFormDataLancamento(`${competenciaSelecionada}-01`)
+      setFormDespData(`${competenciaSelecionada}-01`)
     }
-    setFormGrupoId('')
-    setFormDescricaoId('')
-    setFormFornecedorId('')
-    setFormValor('')
-    setFormObservacao('')
-    setFormMotivoAuditoria('')
-    setModalLancamentoOpen(true)
+    setFormDespGrupoId('')
+    setFormDespDescricaoId('')
+    setFormDespValor('')
+    setFormDespObservacao('')
+    setFormDespMotivoAuditoria('')
+    setModalLancDespesaOpen(true)
   }
 
-  // Abertura do Modal de Cadastro de Fornecedor
-  const abrirNovoFornecedor = () => {
+  // Abertura do Modal "+ Fornecedor" (pagamento de fornecedor, alimentando CMV)
+  const abrirNovoLancamentoFornecedor = () => {
+    setLancFornecedorEdicao(null)
+    const lojaInicialId =
+      lojaSelecionadaId !== 'todas' ? lojaSelecionadaId : lojas.length > 0 ? lojas[0].id : ''
+    setFormFornLancLojaId(lojaInicialId)
+    const hojeIso = new Date().toISOString().slice(0, 10)
+    if (hojeIso.startsWith(competenciaSelecionada)) {
+      setFormFornLancData(hojeIso)
+    } else {
+      setFormFornLancData(`${competenciaSelecionada}-01`)
+    }
+    setFormFornLancFornecedorId('')
+    setFormFornLancValor('')
+    setFormFornLancObservacao('')
+    setFormFornLancMotivoAuditoria('')
+    setModalLancFornecedorOpen(true)
+  }
+
+  // Abertura do Modal "+ Cadastro de Despesas"
+  const abrirCadastroDespesas = () => {
+    setAbaAtiva('grupos')
+    setGrupoEdicao(null)
+    setFormGrupoNome('')
+    setFormGrupoMarca('Cacau Show')
+    setFormGrupoObs('')
+    setModalGrupoOpen(true)
+  }
+
+  // Abertura do Modal "+ Cadastro de Fornecedor"
+  const abrirCadastroFornecedor = () => {
     setFornecedorEdicao(null)
     setFormFornNome('')
     setFormFornCnpj('')
@@ -425,21 +534,34 @@ export const Despesas: React.FC = () => {
     setModalFornecedorOpen(true)
   }
 
+  // Abrir edição do lançamento (direcionando para o modal correto)
   const abrirEdicaoLancamento = (lanc: DespesaLancamento) => {
-    setLancamentoEdicao(lanc)
-    setFormLojaId(lanc.loja_id)
-    setFormDataLancamento(lanc.data || lanc.created?.slice(0, 10) || `${competenciaSelecionada}-01`)
-    setFormGrupoId(lanc.grupo_id)
-    setFormDescricaoId(lanc.descricao_id)
-    setFormFornecedorId(lanc.fornecedor_id || '')
-    setFormValor(lanc.valor ? String(lanc.valor) : '')
-    setFormObservacao(lanc.observacao || '')
-    setFormMotivoAuditoria('')
-    setModalLancamentoOpen(true)
+    const ehForn = isLancamentoFornecedor(lanc)
+    if (ehForn) {
+      setLancFornecedorEdicao(lanc)
+      setFormFornLancLojaId(lanc.loja_id)
+      setFormFornLancData(lanc.data || lanc.created?.slice(0, 10) || `${competenciaSelecionada}-01`)
+      setFormFornLancFornecedorId(lanc.fornecedor_id || '')
+      setFormFornLancValor(lanc.valor ? String(lanc.valor) : '')
+      setFormFornLancObservacao(lanc.observacao || '')
+      setFormFornLancMotivoAuditoria('')
+      setModalLancFornecedorOpen(true)
+    } else {
+      setLancDespesaEdicao(lanc)
+      setFormDespLojaId(lanc.loja_id)
+      setFormDespData(lanc.data || lanc.created?.slice(0, 10) || `${competenciaSelecionada}-01`)
+      setFormDespGrupoId(lanc.grupo_id || '')
+      setFormDespDescricaoId(lanc.descricao_id || '')
+      setFormDespValor(lanc.valor ? String(lanc.valor) : '')
+      setFormDespObservacao(lanc.observacao || '')
+      setFormDespMotivoAuditoria('')
+      setModalLancDespesaOpen(true)
+    }
   }
 
-  const handleSalvarLancamento = async () => {
-    if (!formLojaId || !formGrupoId || !formDescricaoId) {
+  // Salvar Lançamento de Despesa (DRE)
+  const handleSalvarLancamentoDespesa = async () => {
+    if (!formDespLojaId || !formDespGrupoId || !formDespDescricaoId) {
       toast({
         title: 'Campos obrigatórios',
         description: 'Selecione a loja, o grupo e a descrição da despesa.',
@@ -448,7 +570,7 @@ export const Despesas: React.FC = () => {
       return
     }
 
-    if (!formDataLancamento || !/^\d{4}-\d{2}-\d{2}$/.test(formDataLancamento)) {
+    if (!formDespData || !/^\d{4}-\d{2}-\d{2}$/.test(formDespData)) {
       toast({
         title: 'Data obrigatória',
         description: 'Informe a data do lançamento (dia/mês/ano).',
@@ -457,7 +579,7 @@ export const Despesas: React.FC = () => {
       return
     }
 
-    const valorNum = parseFloat(formValor.replace(/\./g, '').replace(',', '.'))
+    const valorNum = parseFloat(formDespValor.replace(/\./g, '').replace(',', '.'))
     if (isNaN(valorNum) || valorNum <= 0) {
       toast({
         title: 'Valor inválido',
@@ -467,7 +589,7 @@ export const Despesas: React.FC = () => {
       return
     }
 
-    if (lancamentoEdicao && !formMotivoAuditoria.trim()) {
+    if (lancDespesaEdicao && !formDespMotivoAuditoria.trim()) {
       toast({
         title: 'Justificativa obrigatória',
         description: 'Para editar um lançamento existente, informe o motivo para a auditoria.',
@@ -476,54 +598,190 @@ export const Despesas: React.FC = () => {
       return
     }
 
-    setSalvandoLancamento(true)
+    setSalvandoDespesa(true)
     try {
-      const fornObj = fornecedores.find((f) => f.id === formFornecedorId)
-      // A competência será derivada da data do lançamento (ex: 2026-10-03 -> 2026-10)
-      const dataCompetencia = formDataLancamento.slice(0, 7)
+      const dataCompetencia = formDespData.slice(0, 7)
       const [anoData, mesData] = dataCompetencia.split('-').map(Number)
 
       await salvarLancamentoDespesa({
-        id: lancamentoEdicao?.id,
-        loja_id: formLojaId,
-        data: formDataLancamento,
+        id: lancDespesaEdicao?.id,
+        tipo: 'despesa',
+        loja_id: formDespLojaId,
+        data: formDespData,
         competencia: dataCompetencia,
-        grupo_id: formGrupoId,
-        descricao_id: formDescricaoId,
-        fornecedor_id: formFornecedorId || undefined,
-        fornecedor_nome: fornObj?.nome_padronizado || undefined,
+        grupo_id: formDespGrupoId,
+        descricao_id: formDespDescricaoId,
+        fornecedor_id: undefined,
+        fornecedor_nome: undefined,
         valor: valorNum,
-        observacao: formObservacao,
+        observacao: formDespObservacao,
         usuario_id: user?.id,
         usuario_nome: user?.name || user?.email || 'Usuário',
-        motivo_auditoria: formMotivoAuditoria,
+        motivo_auditoria: formDespMotivoAuditoria,
       })
 
-      // Se a competência da data for diferente da que o usuário está visualizando,
-      // sincroniza para facilitar a visualização do lançamento
       if (anoData !== anoSelecionado || mesData !== mesSelecionado) {
         setAnoSelecionado(anoData)
         setMesSelecionado(mesData)
       }
 
       toast({
-        title: lancamentoEdicao ? 'Lançamento atualizado' : 'Lançamento registrado',
-        description: `Despesa gravada para a data ${formDataLancamento.split('-').reverse().join('/')} (competência ${dataCompetencia}).`,
+        title: lancDespesaEdicao ? 'Despesa atualizada' : 'Despesa lançada',
+        description: `Lançamento de DRE registrado para ${formDespData.split('-').reverse().join('/')} (competência ${dataCompetencia}).`,
       })
 
-      setModalLancamentoOpen(false)
+      setModalLancDespesaOpen(false)
       carregarDados()
     } catch (err: any) {
       toast({
         title: 'Erro ao salvar',
-        description: err?.message || 'Não foi possível gravar o lançamento.',
+        description: err?.message || 'Não foi possível gravar a despesa.',
         variant: 'destructive',
       })
     } finally {
-      setSalvandoLancamento(false)
+      setSalvandoDespesa(false)
     }
   }
 
+  // Salvar Lançamento de Fornecedor (CMV)
+  const handleSalvarLancamentoFornecedor = async () => {
+    if (!formFornLancLojaId || !formFornLancFornecedorId) {
+      toast({
+        title: 'Campos obrigatórios',
+        description: 'Selecione a loja e o fornecedor pré-cadastrado.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    if (!formFornLancData || !/^\d{4}-\d{2}-\d{2}$/.test(formFornLancData)) {
+      toast({
+        title: 'Data obrigatória',
+        description: 'Informe a data do lançamento (dia/mês/ano).',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    const valorNum = parseFloat(formFornLancValor.replace(/\./g, '').replace(',', '.'))
+    if (isNaN(valorNum) || valorNum <= 0) {
+      toast({
+        title: 'Valor inválido',
+        description: 'Informe um valor maior que zero.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    if (lancFornecedorEdicao && !formFornLancMotivoAuditoria.trim()) {
+      toast({
+        title: 'Justificativa obrigatória',
+        description: 'Para editar um lançamento existente, informe o motivo para a auditoria.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    setSalvandoLancFornecedor(true)
+    try {
+      const fornObj = fornecedores.find((f) => f.id === formFornLancFornecedorId)
+      const dataCompetencia = formFornLancData.slice(0, 7)
+      const [anoData, mesData] = dataCompetencia.split('-').map(Number)
+
+      await salvarLancamentoDespesa({
+        id: lancFornecedorEdicao?.id,
+        tipo: 'fornecedor',
+        loja_id: formFornLancLojaId,
+        data: formFornLancData,
+        competencia: dataCompetencia,
+        grupo_id: undefined,
+        descricao_id: undefined,
+        fornecedor_id: formFornLancFornecedorId,
+        fornecedor_nome: fornObj?.nome_padronizado || undefined,
+        valor: valorNum,
+        observacao: formFornLancObservacao,
+        usuario_id: user?.id,
+        usuario_nome: user?.name || user?.email || 'Usuário',
+        motivo_auditoria: formFornLancMotivoAuditoria,
+      })
+
+      if (anoData !== anoSelecionado || mesData !== mesSelecionado) {
+        setAnoSelecionado(anoData)
+        setMesSelecionado(mesData)
+      }
+
+      toast({
+        title: lancFornecedorEdicao
+          ? 'Lançamento atualizado'
+          : 'Lançamento de fornecedor registrado',
+        description: `Lançamento de CMV gravado para ${formFornLancData.split('-').reverse().join('/')} (${fornObj?.nome_padronizado || 'Fornecedor'}).`,
+      })
+
+      setModalLancFornecedorOpen(false)
+      carregarDados()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao salvar fornecedor',
+        description: err?.message || 'Não foi possível gravar o lançamento de fornecedor.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoLancFornecedor(false)
+    }
+  }
+
+  // Cadastro rápido inline de fornecedor no fluxo de lançamento
+  const handleCadastrarFornecedorInline = async () => {
+    if (!inlineFornNome.trim()) {
+      toast({
+        title: 'Nome obrigatório',
+        description: 'Informe o nome do fornecedor.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    setSalvandoInlineForn(true)
+    try {
+      const lj = lojas.find((l) => l.id === formFornLancLojaId)
+      const marcaLoja = lj ? identificarMarcaLoja(lj) : 'Todas'
+      const siglaLj = lj?.codigo || ''
+
+      const criado = await criarDespesaFornecedor({
+        nome_padronizado: inlineFornNome.trim(),
+        cnpj: inlineFornCnpj.trim(),
+        contato: inlineFornContato.trim(),
+        marcas: [marcaLoja],
+        lojas_codigos: siglaLj ? [siglaLj] : [],
+        ativo: true,
+      })
+
+      // Atualiza lista local
+      setFornecedores((ant) =>
+        [...ant, criado].sort((a, b) => a.nome_padronizado.localeCompare(b.nome_padronizado)),
+      )
+      setFormFornLancFornecedorId(criado.id)
+      setInlineNovoFornecedorOpen(false)
+      setInlineFornNome('')
+      setInlineFornCnpj('')
+      setInlineFornContato('')
+
+      toast({
+        title: 'Fornecedor cadastrado',
+        description: `${criado.nome_padronizado} cadastrado e selecionado no lançamento.`,
+      })
+    } catch (e: any) {
+      toast({
+        title: 'Erro ao cadastrar fornecedor',
+        description: e?.message || 'Não foi possível cadastrar o fornecedor.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoInlineForn(false)
+    }
+  }
+
+  // Salvar Fornecedor no CRUD de Fornecedores
   const handleSalvarFornecedor = async () => {
     if (!formFornNome.trim()) {
       toast({
@@ -588,9 +846,12 @@ export const Despesas: React.FC = () => {
     }
   }
 
+  // Excluir Lançamento (Despesa ou Fornecedor)
   const handleExcluirLancamento = async (lanc: DespesaLancamento) => {
+    const ehForn = isLancamentoFornecedor(lanc)
+    const rotulo = ehForn ? 'o lançamento de fornecedor (CMV)' : 'a despesa (DRE)'
     const confirmacao = window.confirm(
-      `Deseja realmente excluir a despesa de R$ ${lanc.valor.toFixed(2)}? Uma trilha de auditoria será registrada.`,
+      `Deseja realmente excluir ${rotulo} de R$ ${lanc.valor.toFixed(2)}? Uma trilha de auditoria será registrada.`,
     )
     if (!confirmacao) return
 
@@ -612,7 +873,7 @@ export const Despesas: React.FC = () => {
       )
       toast({
         title: 'Lançamento excluído',
-        description: 'Despesa removida com registro na trilha de auditoria.',
+        description: 'Registro removido com auditoria gravada.',
       })
       carregarDados()
     } catch (err: any) {
@@ -647,8 +908,8 @@ export const Despesas: React.FC = () => {
             <h1 className="text-lg font-bold text-slate-900">Despesas e Fornecedores por Loja</h1>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Gestão operacional por dia de lançamento e competência mensal, vinculadas a lojas,
-            grupos e fornecedores unificados (texto linear sem badges).
+            Gestão operacional por dia de lançamento e competência mensal: Despesas alimentam DRE,
+            pagamentos de Fornecedores alimentam CMV (texto linear sem badges).
           </p>
         </div>
 
@@ -693,29 +954,53 @@ export const Despesas: React.FC = () => {
               <ChevronRight className="w-4 h-4" />
             </Button>
           </div>
-
-          {/* (2) DOIS BOTÕES DE AÇÃO BEM VISÍVEIS NO TOPO */}
-          {podeGerenciar && (
-            <div className="flex items-center gap-2">
-              <Button
-                onClick={abrirNovoLancamento}
-                className="text-xs h-9 gap-1.5 bg-amber-600 hover:bg-amber-700 text-white font-semibold shadow-sm px-3.5"
-              >
-                <Plus className="w-4 h-4" />
-                Lançar Despesa
-              </Button>
-              <Button
-                onClick={abrirNovoFornecedor}
-                variant="outline"
-                className="text-xs h-9 gap-1.5 border-amber-600 text-amber-800 hover:bg-amber-50 font-semibold shadow-sm px-3.5"
-              >
-                <UserPlus className="w-4 h-4 text-amber-700" />
-                Cadastrar Fornecedor
-              </Button>
-            </div>
-          )}
         </div>
       </div>
+
+      {/* (1) NOVA BARRA DE AÇÃO NO TOPO DA PÁGINA COM 4 BOTÕES BEM VISÍVEIS (TEXTOS EXATOS, LINEAR SEM BADGES) */}
+      {podeGerenciar && (
+        <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Botão 1: + Despesa */}
+            <Button
+              onClick={abrirNovoLancamentoDespesa}
+              className="text-xs h-9 bg-amber-600 hover:bg-amber-700 text-white font-semibold shadow-xs px-3.5"
+            >
+              + Despesa
+            </Button>
+
+            {/* Botão 2: + Fornecedor */}
+            <Button
+              onClick={abrirNovoLancamentoFornecedor}
+              className="text-xs h-9 bg-slate-900 hover:bg-slate-800 text-white font-semibold shadow-xs px-3.5"
+            >
+              + Fornecedor
+            </Button>
+
+            {/* Botão 3: + Cadastro de Despesas */}
+            <Button
+              onClick={abrirCadastroDespesas}
+              variant="outline"
+              className="text-xs h-9 border-amber-600 text-amber-900 hover:bg-amber-50 font-semibold px-3.5"
+            >
+              + Cadastro de Despesas
+            </Button>
+
+            {/* Botão 4: + Cadastro de Fornecedor */}
+            <Button
+              onClick={abrirCadastroFornecedor}
+              variant="outline"
+              className="text-xs h-9 border-slate-300 text-slate-800 hover:bg-slate-100 font-semibold px-3.5"
+            >
+              + Cadastro de Fornecedor
+            </Button>
+          </div>
+
+          <div className="text-[11px] text-slate-500 font-medium hidden lg:block">
+            Despesas = DRE | Fornecedores = CMV (separados contabilmente)
+          </div>
+        </div>
+      )}
 
       {/* NAVEGAÇÃO ENTRE ABAS */}
       <div className="flex border-b border-slate-200 gap-2 text-xs">
@@ -773,16 +1058,40 @@ export const Despesas: React.FC = () => {
       {/* CONTEÚDO: ABA 1 - GRADE MENSAL DE LANÇAMENTOS */}
       {abaAtiva === 'grade' && (
         <div className="space-y-4">
-          {/* CARDS DE RESUMO CONSOLIDADO POR LOJA (TEXTO LINEAR SEM BADGES) */}
-          <div className="bg-white p-3.5 rounded-lg border border-slate-200">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-2 mb-2 border-b border-slate-100 gap-1">
-              <span className="text-xs font-bold text-slate-800 uppercase tracking-wide">
-                Resumo Consolidado por Loja — Competência {competenciaSelecionada}
-              </span>
-              <span className="text-xs font-mono font-bold text-amber-900">
-                Total Geral: {formatBRL(totalGeralMes)} ({lancamentosFiltrados.length} lançamentos)
-              </span>
+          {/* (4) SEPARAÇÃO NA EXIBIÇÃO: CARDS DE RESUMO POR LOJA EM SEÇÕES/COLUNAS SEPARADAS */}
+          <div className="bg-white p-3.5 rounded-lg border border-slate-200 shadow-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-2 mb-2 border-b border-slate-100 gap-1 text-xs">
+              <div>
+                <span className="font-bold text-slate-900 uppercase tracking-wide">
+                  Resumo por Loja — Competência {competenciaSelecionada}
+                </span>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Despesas (DRE) e Fornecedores (CMV) mantidos em seções separadas, com seus totais
+                  próprios e o total geral.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
+                <div>
+                  <span className="text-slate-500 mr-1">Total Despesas (DRE):</span>
+                  <span className="font-bold text-slate-900">
+                    {formatBRL(totaisConsolidadosLojas.despesas)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 mr-1">Total Fornecedores (CMV):</span>
+                  <span className="font-bold text-slate-900">
+                    {formatBRL(totaisConsolidadosLojas.fornecedores)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 mr-1">Total Geral:</span>
+                  <span className="font-bold text-amber-900">
+                    {formatBRL(totaisConsolidadosLojas.geral)}
+                  </span>
+                </div>
+              </div>
             </div>
+
             <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2 text-xs">
               {resumoPorLoja.map((item) => (
                 <div
@@ -792,32 +1101,37 @@ export const Despesas: React.FC = () => {
                       lojaSelecionadaId === item.loja.id ? 'todas' : item.loja.id,
                     )
                   }
-                  className={`p-2 rounded border cursor-pointer transition-colors ${
+                  className={`p-2.5 rounded border cursor-pointer transition-colors ${
                     lojaSelecionadaId === item.loja.id
                       ? 'bg-amber-50 border-amber-300 font-semibold'
                       : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
                   }`}
                 >
-                  <div className="text-[11px] text-slate-600 truncate">{item.loja.codigo}</div>
-                  <div className="text-xs font-bold text-slate-900 font-mono mt-0.5">
-                    {formatBRL(item.total)}
+                  <div className="text-[11px] text-slate-700 truncate font-semibold">
+                    {item.loja.codigo}
                   </div>
-                  <div className="text-[10px] text-slate-500 mt-0.5 flex flex-col gap-0.5">
-                    <span>Desp: {formatBRL(item.totalDespesas)}</span>
-                    <span>Forn: {formatBRL(item.totalFornecedores)}</span>
-                    <span className="text-slate-400">({item.qtd} lançamentos)</span>
+                  <div className="text-xs font-bold text-slate-900 font-mono mt-0.5">
+                    Total: {formatBRL(item.totalGeral)}
+                  </div>
+                  <div className="text-[10px] text-slate-600 mt-1 pt-1 border-t border-slate-200 flex flex-col gap-0.5">
+                    <span className="text-slate-800">
+                      Desp (DRE): {formatBRL(item.totalDespesas)} ({item.qtdDespesas})
+                    </span>
+                    <span className="text-slate-800">
+                      Forn (CMV): {formatBRL(item.totalFornecedores)} ({item.qtdFornecedores})
+                    </span>
                   </div>
                 </div>
               ))}
             </div>
           </div>
 
-          {/* (4) RESUMO POR LOJA COM TOTAL LANÇADO DIA A DIA (DESPESAS E FORNECEDORES) */}
+          {/* (4) SEPARAÇÃO NA EXIBIÇÃO: GRADE MÊS × LOJA DIA A DIA COM COLUNAS SEPARADAS */}
           <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-sm">
             <div className="p-3 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
               <div>
                 <span className="font-bold text-slate-800 uppercase tracking-wide">
-                  Total Lançado Dia a Dia —{' '}
+                  Grade Dia a Dia —{' '}
                   {lojaSelecionadaId === 'todas'
                     ? 'Todas as Lojas'
                     : lojas.find((l) => l.id === lojaSelecionadaId)?.codigo ||
@@ -825,25 +1139,24 @@ export const Despesas: React.FC = () => {
                   ({competenciaSelecionada})
                 </span>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Valores separados por dia de lançamento: DESPESAS (sem vínculo de fornecedor) e
-                  FORNECEDORES (vinculados a fornecedores cadastrados).
+                  Colunas separadas: Despesas (DRE), Fornecedores (CMV) e Total Geral diário.
                 </p>
               </div>
-              <div className="flex items-center gap-4 text-xs font-mono">
+              <div className="flex flex-wrap items-center gap-4 text-xs font-mono">
                 <div>
-                  <span className="text-slate-500 mr-1">Total Despesas:</span>
+                  <span className="text-slate-500 mr-1">Despesas (DRE):</span>
                   <span className="font-bold text-slate-900">
                     {formatBRL(totaisDiaADia.despesas)}
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-500 mr-1">Total Fornecedores:</span>
+                  <span className="text-slate-500 mr-1">Fornecedores (CMV):</span>
                   <span className="font-bold text-slate-900">
                     {formatBRL(totaisDiaADia.fornecedores)}
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-500 mr-1">Total Competência:</span>
+                  <span className="text-slate-500 mr-1">Total Geral:</span>
                   <span className="font-bold text-amber-900">{formatBRL(totaisDiaADia.geral)}</span>
                 </div>
               </div>
@@ -854,10 +1167,10 @@ export const Despesas: React.FC = () => {
                 <thead className="sticky top-0 bg-slate-100 text-slate-700 border-b border-slate-200 shadow-xs z-10">
                   <tr>
                     <th className="p-2.5 font-semibold">Dia / Data</th>
-                    <th className="p-2.5 font-semibold text-right">Despesas (R$)</th>
-                    <th className="p-2.5 font-semibold text-right">Fornecedores (R$)</th>
-                    <th className="p-2.5 font-semibold text-right">Total do Dia (R$)</th>
-                    <th className="p-2.5 font-semibold text-center">Lançamentos</th>
+                    <th className="p-2.5 font-semibold text-right">Despesas — DRE (R$)</th>
+                    <th className="p-2.5 font-semibold text-right">Fornecedores — CMV (R$)</th>
+                    <th className="p-2.5 font-semibold text-right">Total Geral do Dia (R$)</th>
+                    <th className="p-2.5 font-semibold text-center">Itens (DRE / CMV)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -876,10 +1189,10 @@ export const Despesas: React.FC = () => {
                           Dia {String(diaItem.dia).padStart(2, '0')} (
                           {diaItem.dataIso.split('-').reverse().join('/')})
                         </td>
-                        <td className="p-2 text-right font-mono text-slate-700 whitespace-nowrap">
+                        <td className="p-2 text-right font-mono text-slate-800 whitespace-nowrap">
                           {diaItem.totalDespesas > 0 ? formatBRL(diaItem.totalDespesas) : '—'}
                         </td>
-                        <td className="p-2 text-right font-mono text-slate-700 whitespace-nowrap">
+                        <td className="p-2 text-right font-mono text-slate-800 whitespace-nowrap">
                           {diaItem.totalFornecedores > 0
                             ? formatBRL(diaItem.totalFornecedores)
                             : '—'}
@@ -887,8 +1200,10 @@ export const Despesas: React.FC = () => {
                         <td className="p-2 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
                           {diaItem.totalDia > 0 ? formatBRL(diaItem.totalDia) : '—'}
                         </td>
-                        <td className="p-2 text-center text-slate-500 whitespace-nowrap">
-                          {diaItem.qtd > 0 ? `${diaItem.qtd} item(ns)` : '—'}
+                        <td className="p-2 text-center text-slate-500 whitespace-nowrap font-mono text-[11px]">
+                          {diaItem.qtdTotal > 0
+                            ? `${diaItem.qtdDespesas} DRE / ${diaItem.qtdFornecedores} CMV`
+                            : '—'}
                         </td>
                       </tr>
                     )
@@ -906,7 +1221,9 @@ export const Despesas: React.FC = () => {
                     <td className="p-2 text-right font-mono text-amber-950">
                       {formatBRL(totaisDiaADia.geral)}
                     </td>
-                    <td className="p-2 text-center font-mono">{totaisDiaADia.qtd} item(ns)</td>
+                    <td className="p-2 text-center font-mono text-[11px]">
+                      {totaisDiaADia.qtdDespesas} DRE / {totaisDiaADia.qtdFornecedores} CMV
+                    </td>
                   </tr>
                 </tfoot>
               </table>
@@ -915,6 +1232,31 @@ export const Despesas: React.FC = () => {
 
           {/* FILTROS DA LISTA DE LANÇAMENTOS */}
           <div className="flex flex-wrap items-center gap-2 bg-white p-3 rounded-lg border border-slate-200 text-xs">
+            {/* Seletor Fluxo (Todos / Despesas DRE / Fornecedores CMV) */}
+            <div className="w-48">
+              <Select
+                value={filtroTipoExibicao}
+                onValueChange={(v) =>
+                  setFiltroTipoExibicao(v as 'todos' | 'despesas' | 'fornecedores')
+                }
+              >
+                <SelectTrigger className="h-8 text-xs bg-white font-medium">
+                  <SelectValue placeholder="Tipo de Fluxo" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="todos" className="text-xs">
+                    Todos os Lançamentos
+                  </SelectItem>
+                  <SelectItem value="despesas" className="text-xs">
+                    Apenas Despesas (DRE)
+                  </SelectItem>
+                  <SelectItem value="fornecedores" className="text-xs">
+                    Apenas Fornecedores (CMV)
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
             {/* Seletor Loja */}
             <div className="w-52">
               <Select value={lojaSelecionadaId} onValueChange={setLojaSelecionadaId}>
@@ -935,7 +1277,7 @@ export const Despesas: React.FC = () => {
             </div>
 
             {/* Seletor Grupo */}
-            <div className="w-52">
+            <div className="w-48">
               <Select value={grupoFiltroId} onValueChange={setGrupoFiltroId}>
                 <SelectTrigger className="h-8 text-xs bg-white">
                   <SelectValue placeholder="Todos os Grupos" />
@@ -966,17 +1308,17 @@ export const Despesas: React.FC = () => {
             </div>
           </div>
 
-          {/* TABELA DE LANÇAMENTOS COM DATA OBRIGATÓRIA (TEXTO LINEAR SEM BADGES) */}
+          {/* TABELA DE LANÇAMENTOS (SEPARANDO DRE E CMV, LINEAR SEM BADGES) */}
           <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-sm">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-100 text-slate-700 border-b border-slate-200">
                     <th className="p-2.5 font-semibold">Data (Dia)</th>
+                    <th className="p-2.5 font-semibold">Fluxo Contábil</th>
                     <th className="p-2.5 font-semibold">Loja</th>
-                    <th className="p-2.5 font-semibold">Grupo</th>
-                    <th className="p-2.5 font-semibold">Descrição da Despesa</th>
-                    <th className="p-2.5 font-semibold">Fornecedor</th>
+                    <th className="p-2.5 font-semibold">Grupo / Fornecedor</th>
+                    <th className="p-2.5 font-semibold">Descrição / Detalhe</th>
                     <th className="p-2.5 font-semibold text-right">Valor (R$)</th>
                     <th className="p-2.5 font-semibold">Observação</th>
                     <th className="p-2.5 font-semibold">Auditoria</th>
@@ -987,18 +1329,19 @@ export const Despesas: React.FC = () => {
                   {carregando ? (
                     <tr>
                       <td colSpan={9} className="p-6 text-center text-slate-500">
-                        Carregando despesas da competência...
+                        Carregando despesas e fornecedores da competência...
                       </td>
                     </tr>
                   ) : lancamentosFiltrados.length === 0 ? (
                     <tr>
                       <td colSpan={9} className="p-6 text-center text-slate-500">
-                        Nenhum lançamento de despesa registrado para {competenciaSelecionada} nos
-                        filtros selecionados.
+                        Nenhum lançamento registrado para {competenciaSelecionada} nos filtros
+                        selecionados.
                       </td>
                     </tr>
                   ) : (
                     lancamentosFiltrados.map((lanc) => {
+                      const ehForn = isLancamentoFornecedor(lanc)
                       const lojaObj = lanc.expand?.loja_id
                       const grupoObj = lanc.expand?.grupo_id
                       const descObj = lanc.expand?.descricao_id
@@ -1012,16 +1355,20 @@ export const Despesas: React.FC = () => {
                           <td className="p-2.5 font-mono text-slate-900 whitespace-nowrap">
                             {dataFormatada}
                           </td>
+                          <td className="p-2.5 font-medium whitespace-nowrap text-slate-800">
+                            {ehForn ? 'Fornecedor (CMV)' : 'Despesa (DRE)'}
+                          </td>
                           <td className="p-2.5 font-medium text-slate-900 whitespace-nowrap">
                             {lojaObj?.codigo || '—'}
                           </td>
-                          <td className="p-2.5 text-slate-700 whitespace-nowrap">
-                            {grupoObj?.nome || '—'}
+                          <td className="p-2.5 text-slate-800 whitespace-nowrap">
+                            {ehForn ? fornNome : grupoObj?.nome || '—'}
                           </td>
                           <td className="p-2.5 font-medium text-slate-900">
-                            {descObj?.descricao_padronizada || '—'}
+                            {ehForn
+                              ? lanc.observacao || 'Pagamento de Fornecedor'
+                              : descObj?.descricao_padronizada || '—'}
                           </td>
-                          <td className="p-2.5 text-slate-700">{fornNome}</td>
                           <td className="p-2.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
                             {formatBRL(lanc.valor)}
                           </td>
@@ -1056,7 +1403,7 @@ export const Despesas: React.FC = () => {
                                   size="icon"
                                   onClick={() => abrirEdicaoLancamento(lanc)}
                                   className="h-7 w-7 text-slate-600 hover:text-slate-900"
-                                  title="Editar despesa"
+                                  title={ehForn ? 'Editar lançamento fornecedor' : 'Editar despesa'}
                                 >
                                   <Edit2 className="w-3.5 h-3.5" />
                                 </Button>
@@ -1065,7 +1412,9 @@ export const Despesas: React.FC = () => {
                                   size="icon"
                                   onClick={() => handleExcluirLancamento(lanc)}
                                   className="h-7 w-7 text-rose-600 hover:text-rose-800"
-                                  title="Excluir despesa"
+                                  title={
+                                    ehForn ? 'Excluir lançamento fornecedor' : 'Excluir despesa'
+                                  }
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </Button>
@@ -1266,11 +1615,11 @@ export const Despesas: React.FC = () => {
         <div className="space-y-4">
           <div className="flex items-center justify-between bg-white p-3 rounded-lg border border-slate-200">
             <span className="text-xs text-slate-600">
-              Fornecedores pré-cadastrados com variações originais preservadas para auditoria.
+              Fornecedores cadastrados e marcas/lojas vinculadas para controle de CMV.
             </span>
             <Button
               size="sm"
-              onClick={abrirNovoFornecedor}
+              onClick={abrirCadastroFornecedor}
               className="text-xs h-8 gap-1 bg-amber-600 hover:bg-amber-700 text-white"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -1347,12 +1696,14 @@ export const Despesas: React.FC = () => {
         </div>
       )}
 
-      {/* (2) MODAL: FORMULÁRIO "LANÇAR DESPESA" (loja, competência, DATA DO LANÇAMENTO, grupo, descrição, fornecedor, valor, observação) */}
-      <Dialog open={modalLancamentoOpen} onOpenChange={setModalLancamentoOpen}>
+      {/* (2) MODAL: LANÇAMENTO DE DESPESA (DRE) */}
+      {/* Campo fornecedor removido conforme comando: só precisa de LOJA, DATA DO LANÇAMENTO (competência derivada do dia), GRUPO e DESCRIÇÃO, valor e observação */}
+      <Dialog open={modalLancDespesaOpen} onOpenChange={setModalLancDespesaOpen}>
         <DialogContent className="max-w-md text-xs">
           <DialogHeader>
-            <DialogTitle className="text-sm font-bold text-slate-900">
-              {lancamentoEdicao ? 'Editar Lançamento de Despesa' : 'Lançar Despesa'}
+            <DialogTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Layers className="w-4 h-4 text-amber-600" />
+              {lancDespesaEdicao ? 'Editar Despesa (DRE)' : 'Lançamento de Despesa (DRE)'}
             </DialogTitle>
           </DialogHeader>
 
@@ -1360,12 +1711,11 @@ export const Despesas: React.FC = () => {
             <div>
               <Label className="text-[11px] font-semibold text-slate-700">Loja *</Label>
               <Select
-                value={formLojaId}
+                value={formDespLojaId}
                 onValueChange={(val) => {
-                  setFormLojaId(val)
-                  setFormGrupoId('')
-                  setFormDescricaoId('')
-                  setFormFornecedorId('')
+                  setFormDespLojaId(val)
+                  setFormDespGrupoId('')
+                  setFormDespDescricaoId('')
                 }}
               >
                 <SelectTrigger className="h-8 text-xs mt-1">
@@ -1381,7 +1731,7 @@ export const Despesas: React.FC = () => {
               </Select>
             </div>
 
-            {/* (3) DATA DO LANÇAMENTO OBRIGATÓRIA E DERIVAÇÃO DE COMPETÊNCIA */}
+            {/* DATA DO LANÇAMENTO E DERIVAÇÃO DE COMPETÊNCIA */}
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <Label className="text-[11px] font-semibold text-slate-700 flex items-center gap-1">
@@ -1390,8 +1740,8 @@ export const Despesas: React.FC = () => {
                 </Label>
                 <Input
                   type="date"
-                  value={formDataLancamento}
-                  onChange={(e) => setFormDataLancamento(e.target.value)}
+                  value={formDespData}
+                  onChange={(e) => setFormDespData(e.target.value)}
                   className="h-8 text-xs mt-1 font-mono"
                   required
                 />
@@ -1401,28 +1751,28 @@ export const Despesas: React.FC = () => {
                   Competência Derivada
                 </Label>
                 <div className="h-8 mt-1 px-2.5 flex items-center bg-slate-100 border border-slate-200 rounded text-xs font-mono font-bold text-slate-800">
-                  {formDataLancamento ? formDataLancamento.slice(0, 7) : competenciaSelecionada}
+                  {formDespData ? formDespData.slice(0, 7) : competenciaSelecionada}
                 </div>
               </div>
             </div>
 
             <div>
               <Label className="text-[11px] font-semibold text-slate-700">
-                Grupo de Despesas (válido para {identificarMarcaLoja(lojaFormObj)}) *
+                Grupo da Despesa ({identificarMarcaLoja(lojaDespObj)}) *
               </Label>
               <Select
-                value={formGrupoId}
+                value={formDespGrupoId}
                 onValueChange={(val) => {
-                  setFormGrupoId(val)
-                  setFormDescricaoId('')
+                  setFormDespGrupoId(val)
+                  setFormDespDescricaoId('')
                 }}
-                disabled={!formLojaId}
+                disabled={!formDespLojaId}
               >
                 <SelectTrigger className="h-8 text-xs mt-1">
                   <SelectValue placeholder="Selecione o grupo" />
                 </SelectTrigger>
                 <SelectContent>
-                  {gruposValidosParaLoja.map((g) => (
+                  {gruposValidosParaLojaDesp.map((g) => (
                     <SelectItem key={g.id} value={g.id} className="text-xs">
                       {g.nome}
                     </SelectItem>
@@ -1436,42 +1786,17 @@ export const Despesas: React.FC = () => {
                 Descrição da Despesa *
               </Label>
               <Select
-                value={formDescricaoId}
-                onValueChange={setFormDescricaoId}
-                disabled={!formLojaId || !formGrupoId}
+                value={formDespDescricaoId}
+                onValueChange={setFormDespDescricaoId}
+                disabled={!formDespLojaId || !formDespGrupoId}
               >
                 <SelectTrigger className="h-8 text-xs mt-1">
                   <SelectValue placeholder="Selecione a descrição" />
                 </SelectTrigger>
                 <SelectContent>
-                  {descricoesValidasParaLoja.map((d) => (
+                  {descricoesValidasParaLojaDesp.map((d) => (
                     <SelectItem key={d.id} value={d.id} className="text-xs">
                       {d.descricao_padronizada}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div>
-              <Label className="text-[11px] font-semibold text-slate-700">
-                Fornecedor (Opcional)
-              </Label>
-              <Select
-                value={formFornecedorId}
-                onValueChange={setFormFornecedorId}
-                disabled={!formLojaId}
-              >
-                <SelectTrigger className="h-8 text-xs mt-1">
-                  <SelectValue placeholder="Selecione ou deixe sem fornecedor" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="" className="text-xs">
-                    (Sem fornecedor vinculado)
-                  </SelectItem>
-                  {fornecedoresValidosParaLoja.map((f) => (
-                    <SelectItem key={f.id} value={f.id} className="text-xs">
-                      {f.nome_padronizado} {f.cnpj ? `(${f.cnpj})` : ''}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -1484,8 +1809,8 @@ export const Despesas: React.FC = () => {
                 type="number"
                 step="0.01"
                 placeholder="Ex: 1500.50"
-                value={formValor}
-                onChange={(e) => setFormValor(e.target.value)}
+                value={formDespValor}
+                onChange={(e) => setFormDespValor(e.target.value)}
                 className="h-8 text-xs font-mono font-bold mt-1"
               />
             </div>
@@ -1494,14 +1819,14 @@ export const Despesas: React.FC = () => {
               <Label className="text-[11px] font-semibold text-slate-700">Observação</Label>
               <Input
                 type="text"
-                placeholder="Ex: NF 1234, boleto ref. manutenção..."
-                value={formObservacao}
-                onChange={(e) => setFormObservacao(e.target.value)}
+                placeholder="Ex: Boleto de energia, taxa manutenção..."
+                value={formDespObservacao}
+                onChange={(e) => setFormDespObservacao(e.target.value)}
                 className="h-8 text-xs mt-1"
               />
             </div>
 
-            {lancamentoEdicao && (
+            {lancDespesaEdicao && (
               <div className="p-2.5 bg-amber-50 border border-amber-200 rounded text-amber-950">
                 <Label className="text-[11px] font-bold text-amber-950 block">
                   Justificativa da Edição (Auditoria) *
@@ -1509,12 +1834,12 @@ export const Despesas: React.FC = () => {
                 <Input
                   type="text"
                   placeholder="Informe o motivo da alteração de valor/dados..."
-                  value={formMotivoAuditoria}
-                  onChange={(e) => setFormMotivoAuditoria(e.target.value)}
+                  value={formDespMotivoAuditoria}
+                  onChange={(e) => setFormDespMotivoAuditoria(e.target.value)}
                   className="h-8 text-xs bg-white mt-1 border-amber-300"
                 />
                 <span className="text-[10px] text-amber-800 block mt-1">
-                  Valor anterior: R$ {lancamentoEdicao.valor.toFixed(2)}
+                  Valor anterior: R$ {lancDespesaEdicao.valor.toFixed(2)}
                 </span>
               </div>
             )}
@@ -1524,24 +1849,247 @@ export const Despesas: React.FC = () => {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setModalLancamentoOpen(false)}
+              onClick={() => setModalLancDespesaOpen(false)}
               className="text-xs h-8"
             >
               Cancelar
             </Button>
             <Button
               size="sm"
-              onClick={handleSalvarLancamento}
-              disabled={salvandoLancamento}
+              onClick={handleSalvarLancamentoDespesa}
+              disabled={salvandoDespesa}
               className="text-xs h-8 bg-amber-600 hover:bg-amber-700 text-white font-semibold"
             >
-              {salvandoLancamento ? 'Salvando...' : 'Salvar Despesa'}
+              {salvandoDespesa ? 'Salvando...' : 'Salvar Despesa'}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* (2) MODAL: FORMULÁRIO "CADASTRAR FORNECEDOR" (nome padronizado, CNPJ, contato, marcas/lojas, observações) */}
+      {/* (3) MODAL: LANÇAMENTO DE FORNECEDOR (CMV) */}
+      {/* LOJA, DATA DO LANÇAMENTO (competência derivada do dia), FORNECEDOR pré-cadastrado (filtrado por marca/loja com opção de cadastrar novo na hora), valor e observação */}
+      <Dialog open={modalLancFornecedorOpen} onOpenChange={setModalLancFornecedorOpen}>
+        <DialogContent className="max-w-md text-xs">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-slate-800" />
+              {lancFornecedorEdicao
+                ? 'Editar Lançamento de Fornecedor (CMV)'
+                : 'Lançamento de Fornecedor (CMV)'}
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-3 py-2">
+            <div>
+              <Label className="text-[11px] font-semibold text-slate-700">Loja *</Label>
+              <Select
+                value={formFornLancLojaId}
+                onValueChange={(val) => {
+                  setFormFornLancLojaId(val)
+                  setFormFornLancFornecedorId('')
+                }}
+              >
+                <SelectTrigger className="h-8 text-xs mt-1">
+                  <SelectValue placeholder="Selecione a loja" />
+                </SelectTrigger>
+                <SelectContent>
+                  {lojas.map((l) => (
+                    <SelectItem key={l.id} value={l.id} className="text-xs">
+                      {l.codigo} — {l.nome} ({identificarMarcaLoja(l)})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* DATA DO LANÇAMENTO E DERIVAÇÃO DE COMPETÊNCIA */}
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <Label className="text-[11px] font-semibold text-slate-700 flex items-center gap-1">
+                  <Calendar className="w-3 h-3 text-slate-700" />
+                  Data do Lançamento *
+                </Label>
+                <Input
+                  type="date"
+                  value={formFornLancData}
+                  onChange={(e) => setFormFornLancData(e.target.value)}
+                  className="h-8 text-xs mt-1 font-mono"
+                  required
+                />
+              </div>
+              <div>
+                <Label className="text-[11px] font-semibold text-slate-700">
+                  Competência Derivada
+                </Label>
+                <div className="h-8 mt-1 px-2.5 flex items-center bg-slate-100 border border-slate-200 rounded text-xs font-mono font-bold text-slate-800">
+                  {formFornLancData ? formFornLancData.slice(0, 7) : competenciaSelecionada}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between">
+                <Label className="text-[11px] font-semibold text-slate-700">
+                  Fornecedor Pré-cadastrado ({identificarMarcaLoja(lojaFornLancObj)}) *
+                </Label>
+                <button
+                  type="button"
+                  onClick={() => setInlineNovoFornecedorOpen(true)}
+                  className="text-[11px] text-blue-700 hover:underline font-semibold"
+                >
+                  + Cadastrar Novo na Hora
+                </button>
+              </div>
+
+              <Select
+                value={formFornLancFornecedorId}
+                onValueChange={setFormFornLancFornecedorId}
+                disabled={!formFornLancLojaId}
+              >
+                <SelectTrigger className="h-8 text-xs mt-1">
+                  <SelectValue placeholder="Selecione o fornecedor" />
+                </SelectTrigger>
+                <SelectContent>
+                  {fornecedoresValidosParaLoja.map((f) => (
+                    <SelectItem key={f.id} value={f.id} className="text-xs">
+                      {f.nome_padronizado} {f.cnpj ? `(${f.cnpj})` : ''}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div>
+              <Label className="text-[11px] font-semibold text-slate-700">
+                Valor do Pagamento / Fornecedor (R$) *
+              </Label>
+              <Input
+                type="number"
+                step="0.01"
+                placeholder="Ex: 3450.00"
+                value={formFornLancValor}
+                onChange={(e) => setFormFornLancValor(e.target.value)}
+                className="h-8 text-xs font-mono font-bold mt-1"
+              />
+            </div>
+
+            <div>
+              <Label className="text-[11px] font-semibold text-slate-700">Observação</Label>
+              <Input
+                type="text"
+                placeholder="Ex: NF 9876, entrega de matéria-prima/mercadoria..."
+                value={formFornLancObservacao}
+                onChange={(e) => setFormFornLancObservacao(e.target.value)}
+                className="h-8 text-xs mt-1"
+              />
+            </div>
+
+            {lancFornecedorEdicao && (
+              <div className="p-2.5 bg-slate-100 border border-slate-300 rounded text-slate-900">
+                <Label className="text-[11px] font-bold text-slate-900 block">
+                  Justificativa da Edição (Auditoria) *
+                </Label>
+                <Input
+                  type="text"
+                  placeholder="Informe o motivo da alteração no lançamento de fornecedor..."
+                  value={formFornLancMotivoAuditoria}
+                  onChange={(e) => setFormFornLancMotivoAuditoria(e.target.value)}
+                  className="h-8 text-xs bg-white mt-1"
+                />
+                <span className="text-[10px] text-slate-600 block mt-1">
+                  Valor anterior: R$ {lancFornecedorEdicao.valor.toFixed(2)}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setModalLancFornecedorOpen(false)}
+              className="text-xs h-8"
+            >
+              Cancelar
+            </Button>
+            <Button
+              size="sm"
+              onClick={handleSalvarLancamentoFornecedor}
+              disabled={salvandoLancFornecedor}
+              className="text-xs h-8 bg-slate-900 hover:bg-slate-800 text-white font-semibold"
+            >
+              {salvandoLancFornecedor ? 'Salvando...' : 'Salvar Fornecedor (CMV)'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* SUB-MODAL INLINE: CADASTRAR NOVO FORNECEDOR NA HORA */}
+      <Dialog open={inlineNovoFornecedorOpen} onOpenChange={setInlineNovoFornecedorOpen}>
+        <DialogContent className="max-w-sm text-xs">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-slate-900">
+              Cadastrar Novo Fornecedor na Hora
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div>
+              <Label className="text-[11px] font-semibold text-slate-700">
+                Nome do Fornecedor *
+              </Label>
+              <Input
+                type="text"
+                placeholder="Ex: NOVO FORNECEDOR ALIMENTOS"
+                value={inlineFornNome}
+                onChange={(e) => setInlineFornNome(e.target.value)}
+                className="h-8 text-xs mt-1"
+              />
+            </div>
+            <div>
+              <Label className="text-[11px] font-semibold text-slate-700">CNPJ (opcional)</Label>
+              <Input
+                type="text"
+                placeholder="00.000.000/0000-00"
+                value={inlineFornCnpj}
+                onChange={(e) => setInlineFornCnpj(e.target.value)}
+                className="h-8 text-xs mt-1 font-mono"
+              />
+            </div>
+            <div>
+              <Label className="text-[11px] font-semibold text-slate-700">
+                Contato / Telefone (opcional)
+              </Label>
+              <Input
+                type="text"
+                placeholder="(12) 99999-9999"
+                value={inlineFornContato}
+                onChange={(e) => setInlineFornContato(e.target.value)}
+                className="h-8 text-xs mt-1"
+              />
+            </div>
+          </div>
+          <DialogFooter className="gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setInlineNovoFornecedorOpen(false)}
+              className="text-xs h-8"
+            >
+              Cancelar
+            </Button>
+            <Button
+              size="sm"
+              onClick={handleCadastrarFornecedorInline}
+              disabled={salvandoInlineForn}
+              className="text-xs h-8 bg-slate-900 hover:bg-slate-800 text-white font-semibold"
+            >
+              {salvandoInlineForn ? 'Salvando...' : 'Cadastrar e Selecionar'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* (4) MODAL: CADASTRO/EDIÇÃO DE FORNECEDOR (CRUD GERAL) */}
       <Dialog open={modalFornecedorOpen} onOpenChange={setModalFornecedorOpen}>
         <DialogContent className="max-w-md text-xs">
           <DialogHeader>

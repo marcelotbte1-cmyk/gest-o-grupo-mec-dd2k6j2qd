@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-14T00:58:07.981Z",
+  "generatedAt": "2026-10-14T01:12:50.857Z",
   "collections": [
     {
       "name": "users",
@@ -6309,14 +6309,14 @@
         {
           "name": "grupo_id",
           "type": "relation",
-          "required": true,
+          "required": false,
           "system": false,
           "collectionRef": "despesas_grupos"
         },
         {
           "name": "descricao_id",
           "type": "relation",
-          "required": true,
+          "required": false,
           "system": false,
           "collectionRef": "despesas_descricoes"
         },
@@ -6396,6 +6396,13 @@
           "type": "date",
           "required": false,
           "system": false
+        },
+        {
+          "name": "tipo",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["despesa", "fornecedor"]
         }
       ],
       "indexes": [
@@ -6403,7 +6410,9 @@
         "CREATE INDEX idx_desp_lanc_comp ON despesas_lancamentos (competencia)",
         "CREATE INDEX idx_desp_lanc_grupo ON despesas_lancamentos (grupo_id)",
         "CREATE INDEX `idx_desp_lanc_data` ON `despesas_lancamentos` (data)",
-        "CREATE INDEX `idx_desp_lanc_loja_data` ON `despesas_lancamentos` (loja_id, data)"
+        "CREATE INDEX `idx_desp_lanc_loja_data` ON `despesas_lancamentos` (loja_id, data)",
+        "CREATE INDEX `idx_desp_lanc_tipo` ON `despesas_lancamentos` (tipo)",
+        "CREATE INDEX `idx_desp_lanc_tipo_comp` ON `despesas_lancamentos` (tipo, competencia)"
       ]
     }
   ]

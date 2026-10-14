@@ -310,16 +310,19 @@ export interface HistoricoAuditoriaLancamento {
   detalhes?: string
 }
 
+export type TipoDespesaLancamento = 'despesa' | 'fornecedor'
+
 export interface DespesaLancamento {
   id: string
+  tipo?: TipoDespesaLancamento // 'despesa' (DRE) ou 'fornecedor' (CMV)
   loja_id: string
   data: string // "YYYY-MM-DD" — obrigatória, dia do lançamento
   competencia: string // "YYYY-MM" — derivada do dia do lançamento
   ano: number
   mes: number
-  grupo_id: string
-  descricao_id: string
-  fornecedor_id?: string
+  grupo_id?: string // obrigatório no fluxo de despesa, nulo em fornecedor
+  descricao_id?: string // obrigatório no fluxo de despesa, nulo em fornecedor
+  fornecedor_id?: string // obrigatório no fluxo de fornecedor
   fornecedor_nome?: string
   valor: number
   observacao?: string

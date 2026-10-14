@@ -7,6 +7,7 @@ import type {
   HistoricoAuditoriaLancamento,
   Loja,
   MarcaDespesa,
+  TipoDespesaLancamento,
 } from '@/types'
 
 /**
@@ -193,11 +194,12 @@ export async function excluirDespesaFornecedor(id: string): Promise<boolean> {
 
 export interface SalvarLancamentoInput {
   id?: string
+  tipo?: TipoDespesaLancamento // 'despesa' ou 'fornecedor'
   loja_id: string
   data: string // "YYYY-MM-DD" — obrigatória
   competencia?: string // opcional; se não informada ou mesmo se informada, pode ser derivada da data "YYYY-MM"
-  grupo_id: string
-  descricao_id: string
+  grupo_id?: string
+  descricao_id?: string
   fornecedor_id?: string
   fornecedor_nome?: string
   valor: number
@@ -210,6 +212,7 @@ export interface SalvarLancamentoInput {
 export async function listarLancamentosDespesas(
   competencia?: string,
   lojaId?: string,
+  tipoFiltro?: TipoDespesaLancamento,
 ): Promise<DespesaLancamento[]> {
   try {
     const filters: string[] = []
@@ -218,6 +221,13 @@ export async function listarLancamentosDespesas(
     }
     if (lojaId) {
       filters.push(`loja_id = '${lojaId}'`)
+    }
+    if (tipoFiltro) {
+      if (tipoFiltro === 'despesa') {
+        filters.push(`(tipo = 'despesa' || tipo = '' || tipo = null)`)
+      } else {
+        filters.push(`tipo = '${tipoFiltro}'`)
+      }
     }
     const filter = filters.length > 0 ? filters.join(' && ') : ''
 
@@ -247,6 +257,11 @@ export async function salvarLancamentoDespesa(
   const competencia = `${anoStr}-${mesStr}`
   const agoraIso = new Date().toISOString()
 
+  const tipoFinal: TipoDespesaLancamento =
+    input.tipo || (input.fornecedor_id && !input.grupo_id ? 'fornecedor' : 'despesa')
+
+  const labelTipo = tipoFinal === 'fornecedor' ? 'fornecedor (CMV)' : 'despesa (DRE)'
+
   if (input.id) {
     // Edição com trilha de auditoria
     const atual = await pb.collection('despesas_lancamentos').getOne<DespesaLancamento>(input.id)
@@ -264,7 +279,7 @@ export async function salvarLancamentoDespesa(
       acao: 'edicao',
       detalhes:
         input.motivo_auditoria ||
-        `Valor alterado de R$ ${atual.valor.toFixed(2)} para R$ ${input.valor.toFixed(2)}`,
+        `Valor de ${labelTipo} alterado de R$ ${atual.valor.toFixed(2)} para R$ ${input.valor.toFixed(2)}`,
     }
     historicoAtual.push(entradaAuditoria)
 
@@ -279,20 +294,21 @@ export async function salvarLancamentoDespesa(
         valor_novo: String(input.valor),
         justificativa:
           input.motivo_auditoria ||
-          `Edição de despesa em ${input.competencia} por ${input.usuario_nome || 'usuário'}`,
+          `Edição de ${labelTipo} em ${competencia} por ${input.usuario_nome || 'usuário'}`,
       })
     } catch (e) {
       console.warn('Aviso ao registrar auditoria geral:', e)
     }
 
     return await pb.collection('despesas_lancamentos').update<DespesaLancamento>(input.id, {
+      tipo: tipoFinal,
       loja_id: input.loja_id,
       data: dataLimpa,
       competencia,
       ano,
       mes,
-      grupo_id: input.grupo_id,
-      descricao_id: input.descricao_id,
+      grupo_id: input.grupo_id || null,
+      descricao_id: input.descricao_id || null,
       fornecedor_id: input.fornecedor_id || null,
       fornecedor_nome: input.fornecedor_nome?.trim() || '',
       valor: input.valor,
@@ -310,17 +326,18 @@ export async function salvarLancamentoDespesa(
     usuario_nome: input.usuario_nome,
     valor_novo: input.valor,
     acao: 'criacao',
-    detalhes: `Lançamento criado por ${input.usuario_nome || 'usuário'} (data: ${dataLimpa})`,
+    detalhes: `Lançamento de ${labelTipo} criado por ${input.usuario_nome || 'usuário'} (data: ${dataLimpa})`,
   }
 
   const criado = await pb.collection('despesas_lancamentos').create<DespesaLancamento>({
+    tipo: tipoFinal,
     loja_id: input.loja_id,
     data: dataLimpa,
     competencia,
     ano,
     mes,
-    grupo_id: input.grupo_id,
-    descricao_id: input.descricao_id,
+    grupo_id: input.grupo_id || null,
+    descricao_id: input.descricao_id || null,
     fornecedor_id: input.fornecedor_id || null,
     fornecedor_nome: input.fornecedor_nome?.trim() || '',
     valor: input.valor,
@@ -340,7 +357,7 @@ export async function salvarLancamentoDespesa(
       campo: 'valor',
       valor_anterior: '0',
       valor_novo: String(input.valor),
-      justificativa: `Criação de despesa em ${dataLimpa} (competência ${competencia}) por ${input.usuario_nome || 'usuário'}`,
+      justificativa: `Criação de ${labelTipo} em ${dataLimpa} (competência ${competencia}) por ${input.usuario_nome || 'usuário'}`,
     })
   } catch {
     /* intentionally ignored */
@@ -466,8 +483,10 @@ export async function obterTotalDespesasPorCnpjCompetencia(
       lojaMap.set(l.id, l)
     }
 
-    // Carrega lançamentos da competência
-    const lancamentos = await listarLancamentosDespesas(competencia)
+    // Carrega lançamentos da competência apenas do fluxo DE DESPESAS (DRE), desconsiderando CMV (fornecedor)
+    // Conforme regra (5): nos IMPOSTOS, a soma de despesas por CNPJ/competência considera apenas o fluxo DE DESPESAS (não o CMV).
+    const todosLancamentos = await listarLancamentosDespesas(competencia)
+    const lancamentos = todosLancamentos.filter((l) => l.tipo !== 'fornecedor')
 
     // Agrupa por CNPJ
     const mapaCnpj = new Map<
