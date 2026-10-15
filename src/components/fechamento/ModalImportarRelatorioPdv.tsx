@@ -98,6 +98,8 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
   useEffect(() => {
     if (pdvsLoja && pdvsLoja.length > 0) {
       setPdvsAtuais(pdvsLoja)
+    } else if (pdvsLoja && pdvsLoja.length === 0) {
+      setPdvsAtuais([])
     }
   }, [pdvsLoja])
 
@@ -598,31 +600,25 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
               </div>
             )}
 
-            {/* ATUALIZAÇÃO DO FUNDO DE CAIXA (Regras 1, 2, 3 e 4) - Linear, sem badges */}
+            {/* ATUALIZAÇÃO DO FUNDO DE CAIXA (Regras 1, 2, 3 e 4) - Linear, sem badges/balões */}
             {planejamentoFundo && !lojaDivergenteErro && (
               <div
                 className={`p-3 rounded border text-xs space-y-1.5 ${
                   planejamentoFundo.necessitaAtualizacao
-                    ? 'bg-amber-50/80 border-amber-300 text-amber-950'
-                    : 'bg-emerald-50/60 border-emerald-200 text-emerald-950'
+                    ? 'bg-amber-50/70 border-amber-300 text-slate-800'
+                    : 'bg-slate-50 border-slate-200 text-slate-800'
                 }`}
               >
-                <div className="font-bold flex items-center justify-between">
+                <div className="font-semibold text-slate-900 flex items-center justify-between">
                   <span className="flex items-center gap-1.5">
-                    <Info
-                      className={`w-4 h-4 shrink-0 ${
-                        planejamentoFundo.necessitaAtualizacao
-                          ? 'text-amber-700'
-                          : 'text-emerald-700'
-                      }`}
-                    />
+                    <Info className="w-4 h-4 text-slate-600 shrink-0" />
                     {planejamentoFundo.necessitaAtualizacao
-                      ? 'Fundo de Caixa (Fundo Fixo) a Atualizar no Cadastro'
-                      : 'Fundo de Caixa em Conformidade'}
+                      ? 'Atualização de Fundo de Caixa dos PDVs'
+                      : 'Fundo de Caixa dos PDVs em Conformidade'}
                   </span>
-                  <span className="font-mono text-xs font-semibold">
+                  <span className="font-mono text-xs">
                     {formatBRL(planejamentoFundo.valorAnteriorTotal)} →{' '}
-                    <strong className="text-slate-900 underline">
+                    <strong className="text-slate-900">
                       {formatBRL(planejamentoFundo.valorNovoTotal)}
                     </strong>
                   </span>
@@ -630,41 +626,33 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
 
                 {planejamentoFundo.necessitaAtualizacao ? (
                   <>
-                    <p className="text-[11px] leading-relaxed text-slate-800">
-                      <strong>Fundo de caixa atualizado:</strong>{' '}
-                      {formatBRL(planejamentoFundo.valorAnteriorTotal)} →{' '}
-                      <strong className="text-amber-900">
-                        {formatBRL(planejamentoFundo.valorNovoTotal)}
-                      </strong>
-                      , extraído do relatório (coluna Depósito da linha Dinheiro).
+                    <p className="text-xs text-slate-800 leading-relaxed">
+                      Fundo de caixa atualizado: {formatBRL(planejamentoFundo.valorAnteriorTotal)} →{' '}
+                      {formatBRL(planejamentoFundo.valorNovoTotal)}, extraído do relatório.
                     </p>
-                    <p className="text-[10px] text-slate-600 leading-normal">
+                    <p className="text-[11px] text-slate-600 leading-normal">
                       {planejamentoFundo.mensagemAviso}
                     </p>
-                    {/* Detalhamento por PDV se houver mais de um PDV */}
+                    {/* Detalhamento por PDV se houver PDVs cadastrados */}
                     {planejamentoFundo.detalhePorPdv.length > 0 && (
-                      <div className="pt-1.5 border-t border-amber-200 space-y-1 font-mono text-[11px]">
-                        <span className="font-sans font-semibold text-slate-700 block text-[10px]">
-                          Rateio nos caixas da loja (atualização automática + trilha de auditoria):
+                      <div className="pt-1.5 border-t border-slate-200 space-y-1 font-mono text-[11px]">
+                        <span className="font-sans font-medium text-slate-700 block text-[11px]">
+                          Atualização do fundo fixo por caixa (registro com trilha de auditoria):
                         </span>
                         {planejamentoFundo.detalhePorPdv.map((item) => (
                           <div
                             key={item.pdvId}
-                            className="flex items-center justify-between bg-white/70 px-2 py-1 rounded border border-amber-200"
+                            className="flex items-center justify-between bg-white/80 px-2 py-1 rounded border border-slate-200 text-slate-800"
                           >
-                            <span className="font-sans font-medium text-slate-800">
-                              {item.codigo}:
-                            </span>
+                            <span className="font-sans text-slate-700">{item.codigo}:</span>
                             <span>
                               {formatBRL(item.valorAnterior)} →{' '}
-                              <strong
-                                className={item.alterado ? 'text-amber-900' : 'text-slate-700'}
-                              >
+                              <strong className="text-slate-900">
                                 {formatBRL(item.valorNovo)}
                               </strong>
                               {item.alterado && (
-                                <span className="ml-1 text-[10px] font-sans text-amber-800 font-semibold">
-                                  (atualizado)
+                                <span className="ml-1 text-[10px] font-sans text-slate-500">
+                                  (ajustado)
                                 </span>
                               )}
                             </span>
@@ -674,11 +662,9 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
                     )}
                   </>
                 ) : (
-                  <p className="text-[11px] text-emerald-800">
-                    O fundo de caixa do relatório ({formatBRL(planejamentoFundo.valorNovoTotal)})
-                    confere exatamente com o fundo fixo total cadastrado nos PDVs da loja (
-                    {formatBRL(planejamentoFundo.valorAnteriorTotal)}). Nenhuma alteração cadastral
-                    é necessária.
+                  <p className="text-xs text-slate-700 leading-relaxed">
+                    Fundo de caixa confere: {formatBRL(planejamentoFundo.valorNovoTotal)}, extraído
+                    do relatório (igual ao cadastro atual dos PDVs da loja).
                   </p>
                 )}
               </div>

@@ -276,6 +276,48 @@ describe('Importação do Relatório do PDV (Master Retail XLSX)', () => {
     expect(resultado.erros.some((e) => e.includes('recebimentos'))).toBe(true)
   })
 
+  it('deve extrair o fundo do relatório a partir da coluna Depósito da linha Dinheiro e NÃO de reforço na aba ocorrências', () => {
+    const wb = XLSX.utils.book_new()
+
+    // 1. Aba Ocorrências com Reforço de R$ 17.500,00 (NUNCA deve contar como fundo fixo)
+    const rowsOc = [
+      ['Ocorrências', 'Total', 'Quantidade'],
+      ['Reforço', '17.500,00', '1'],
+      ['', 'PDV 01', 'Turno 1', '22/03/2026', '10:00', '17.500,00', 'Reforço de troco feriado'],
+      ['Sangria', '0,00', '0'],
+    ]
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rowsOc), 'ocorrências')
+
+    // 2. Aba Recebimentos onde a linha Dinheiro possui Depósito = 400.00
+    const rowsRec = [
+      [
+        'Tp. Recebimento',
+        'Valor',
+        'Depósito',
+        'Sangria',
+        'Valor Bruto',
+        'Taxa',
+        'Valor Líquido',
+        'Real',
+        'Diferença',
+      ],
+      ['Dinheiro', '1000,00', '400,00', '0,00', '1400,00', '', '1400,00', '1400,00', '0,00'],
+      ['Totais =>', '1000,00', '400,00', '0,00', '1400,00', '', '1400,00', '1400,00', '0,00'],
+    ]
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rowsRec), 'recebimentos')
+
+    const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+    const resultado = parseRelatorioPdvXlsx(buffer, 0)
+
+    expect(resultado.sucesso).toBe(true)
+    // Reforço lido na aba ocorrências é 17.500
+    expect(resultado.ocorrencias.reforcoTotal).toBe(17500)
+    // MAS o fundo do relatório é EXATAMENTE 400.00 vindo da linha Dinheiro, NUNCA somado ao reforço
+    expect(resultado.fundoRelatorioTotal).toBe(400)
+    const lDinheiro = resultado.linhas.find((l) => l.id === 'dinheiro')
+    expect(lDinheiro?.deposito).toBe(400)
+  })
+
   it('deve extrair a loja "SP TAUBATE CENTRO" da aba movimentos quando presente no relatório do PDV', () => {
     const wb = XLSX.utils.book_new()
     const rowsMov = [

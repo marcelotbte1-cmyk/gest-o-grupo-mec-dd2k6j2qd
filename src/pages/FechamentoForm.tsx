@@ -113,33 +113,26 @@ export const FechamentoForm: React.FC = () => {
     [tempEstoque, checarTemperaturaForaFaixa],
   )
 
-  // Carrega PDVs da loja ativa
-  useEffect(() => {
+  // Carrega PDVs da loja ativa de forma reutilizável
+  const carregarPdvsLoja = useCallback(async () => {
     if (!lojaAtiva?.id) return
-    let cancelado = false
-
-    const carregarPdvs = async () => {
-      try {
-        const pdvs = await pb.collection('pdvs').getFullList<PDV>({
-          filter: `loja_id = '${lojaAtiva.id}' && ativo = true`,
-          sort: 'codigo',
-        })
-        if (!cancelado) {
-          setPdvsLoja(pdvs)
-          if (pdvs.length === 1) {
-            setPdvSelecionadoId(pdvs[0].id)
-          }
-        }
-      } catch (err) {
-        console.warn('Aviso ao carregar PDVs:', err)
+    try {
+      const pdvs = await pb.collection('pdvs').getFullList<PDV>({
+        filter: `loja_id = '${lojaAtiva.id}' && ativo = true`,
+        sort: 'codigo',
+      })
+      setPdvsLoja(pdvs)
+      if (pdvs.length === 1) {
+        setPdvSelecionadoId(pdvs[0].id)
       }
-    }
-
-    carregarPdvs()
-    return () => {
-      cancelado = true
+    } catch (err) {
+      console.warn('Aviso ao carregar PDVs:', err)
     }
   }, [lojaAtiva?.id])
+
+  useEffect(() => {
+    carregarPdvsLoja()
+  }, [carregarPdvsLoja])
 
   // Atualiza depósito da linha dinheiro quando o fundo fixo for identificado e a linha estiver zerada
   useEffect(() => {
@@ -871,6 +864,10 @@ export const FechamentoForm: React.FC = () => {
         dataFechamentoAtual={dataFechamento}
         fundoFixoLoja={fundoFixoConfigurado}
         linhasAtuais={linhas}
+        pdvsLoja={pdvsLoja}
+        onPdvsAtualizados={async () => {
+          await carregarPdvsLoja()
+        }}
         onConfirmarImportacao={(novasLinhas, dataSugerida) => {
           setLinhas(novasLinhas)
           // Regra (2) DATA SEMPRE DO RELATÓRIO: data do fechamento é preenchida
