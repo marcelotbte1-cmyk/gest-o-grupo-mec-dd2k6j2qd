@@ -117,7 +117,11 @@ export const FechamentosLista: React.FC = () => {
       // Filtro em memória de modalidade se solicitado
       if (modalidadeFiltro !== 'todas') {
         items = items.filter((it) => {
-          if (modalidadeFiltro === 'dinheiro') return (it.total_dinheiro || 0) > 0
+          if (modalidadeFiltro === 'dinheiro') {
+            const fundo = it.fundo_contado || it.fundo_esperado || 0
+            const dinheiroLiquido = Math.max(0, (it.total_dinheiro || 0) - fundo)
+            return dinheiroLiquido > 0
+          }
           if (modalidadeFiltro === 'cartao') return (it.total_cartao || 0) > 0
           if (modalidadeFiltro === 'pix') return (it.total_pix || 0) > 0
           if (modalidadeFiltro === 'ifood') return (it.total_ifood || 0) > 0
@@ -477,7 +481,11 @@ export const FechamentosLista: React.FC = () => {
                           </div>
                         </td>
                         <td className="p-2.5 text-right font-mono text-slate-700">
-                          {formatBRL(f.total_dinheiro || 0)}
+                          {(() => {
+                            const fundo = f.fundo_contado || f.fundo_esperado || 0
+                            const dinheiroLiquido = Math.max(0, (f.total_dinheiro || 0) - fundo)
+                            return formatBRL(dinheiroLiquido)
+                          })()}
                         </td>
                         <td className="p-2.5 text-right font-mono text-emerald-800 font-semibold">
                           {formatBRL(f.total_envelope || 0)}

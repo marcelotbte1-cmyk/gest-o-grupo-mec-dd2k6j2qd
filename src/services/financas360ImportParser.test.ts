@@ -1,10 +1,12 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import * as XLSX from 'xlsx'
+import pb from '@/lib/pocketbase/client'
 import {
-  parseFinancas360Workbook,
-  classificarModalidadeFinancas360,
   parseDataHoraFinancas360,
+  classificarModalidadeFinancas360,
+  parseFinancas360Workbook,
   converterFinancas360ParaMasterRetail,
+  salvarFechamentosFinancas360Lote,
 } from './financas360ImportParser'
 import { extrairFechamentoValores } from './conciliacaoMatrizService'
 
@@ -756,6 +758,94 @@ describe('financas360ImportParser', () => {
 
       // Total dia: 150+200+350+180+90+25+45+70+60+80+30+120+500+100 = 2000
       expect(valoresMatriz.totalDia).toBe(2000)
+    })
+
+    it('persiste em conciliacao_lancamentos e NUNCA sobrescreve fechamentos da loja', async () => {
+      const mockDia = {
+        dataIso: '2026-09-01',
+        codLoja: '3978',
+        nomeLoja: 'SP TAUBATE SH',
+        totalDia: 2000,
+        quantidadeTransacoes: 14,
+        pdvs: ['01'],
+        modalidades: [],
+        valoresPorChave: {
+          dinheiro: 150,
+          cartaoCred1x: 200,
+          cartaoCredParc: 350,
+          cartaoDebTef: 180,
+          pixTef: 90,
+          pixPos: 25,
+          alimentacaoTef: 45,
+          posDeb: 70,
+          posCred: 60,
+          posCredParc: 80,
+          ifood: 30,
+          ecommerce: 120,
+          mazzaDinheiro: 500,
+          boleto: 100,
+          outros: 0,
+        },
+        taxasPorBandeira: { VISA: 12.5 },
+        totalTaxasDia: 12.5,
+        transacoes: [],
+        modalidadesNaoMapeadas: [],
+      }
+
+      const getFullListConcMock = vi.fn().mockResolvedValue([])
+      const createConcMock = vi.fn().mockResolvedValue({ id: 'rec_conc_1' })
+      const updateConcMock = vi.fn().mockResolvedValue({ id: 'rec_conc_1' })
+
+      const fechamentosCollectionMock = {
+        getFullList: vi.fn(),
+        create: vi.fn(),
+        update: vi.fn(),
+      }
+
+      const origCollection = pb.collection
+      pb.collection = vi.fn((colName: string) => {
+        if (colName === 'conciliacao_lancamentos') {
+          return {
+            getFullList: getFullListConcMock,
+            create: createConcMock,
+            update: updateConcMock,
+          } as any
+        }
+        if (colName === 'fechamentos') {
+          return fechamentosCollectionMock as any
+        }
+        return origCollection.call(pb, colName)
+      }) as any
+
+      try {
+        const resultado = await salvarFechamentosFinancas360Lote(
+          'loja_l01',
+          [mockDia as any],
+          'teste_360.xlsx',
+          'user_123',
+        )
+
+        expect(resultado.gravados).toBe(1)
+        expect(resultado.erros).toHaveLength(0)
+
+        // Verificações cruciais:
+        // 1) A coleção fechamentos NÃO pode ter sido chamada (nem create nem update)
+        expect(fechamentosCollectionMock.create).not.toHaveBeenCalled()
+        expect(fechamentosCollectionMock.update).not.toHaveBeenCalled()
+
+        // 2) A coleção conciliacao_lancamentos recebeu o payload com as modalidades e chave_dedup
+        expect(createConcMock).toHaveBeenCalledTimes(1)
+        const payloadEnviado = createConcMock.mock.calls[0][0]
+        expect(payloadEnviado.loja_id).toBe('loja_l01')
+        expect(payloadEnviado.chave_dedup).toBe('loja_l01_2026-09-01')
+        expect(payloadEnviado.ultima_fonte_importada).toBe('financas_360')
+        expect(payloadEnviado.valores.dinheiro).toBe(150)
+        expect(payloadEnviado.valores.cartaoCred1x).toBe(200)
+        expect(payloadEnviado.valores.totalDia).toBe(2000)
+        expect(payloadEnviado.taxas_operadoras.financas_360.totalTaxas).toBe(12.5)
+      } finally {
+        pb.collection = origCollection
+      }
     })
   })
 })

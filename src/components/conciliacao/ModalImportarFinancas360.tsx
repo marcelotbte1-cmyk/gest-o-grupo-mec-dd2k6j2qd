@@ -143,7 +143,7 @@ export const ModalImportarFinancas360: React.FC<ModalImportarFinancas360Props> =
 
     try {
       setGravandoLote(true)
-      setProgressoTexto('Gravando fechamentos na linha FECHAMENTO no banco de dados...')
+      setProgressoTexto('Gravando conferência Finanças 360 na CONCILIAÇÃO / AUDITORIA...')
 
       const res = await salvarFechamentosFinancas360Lote(
         lojaSelecionadaId,
@@ -154,14 +154,14 @@ export const ModalImportarFinancas360: React.FC<ModalImportarFinancas360Props> =
 
       if (res.erros.length > 0 && res.gravados === 0 && res.atualizados === 0) {
         toast({
-          title: 'Erro ao gravar fechamentos',
+          title: 'Erro ao gravar conciliação',
           description: res.erros.join('; '),
           variant: 'destructive',
         })
       } else {
         toast({
           title: 'Importação Finanças 360 concluída!',
-          description: `${res.gravados + res.atualizados} dia(s) integrados na linha FECHAMENTO (${res.gravados} novos, ${res.atualizados} atualizados/substituídos sem duplicação).`,
+          description: `${res.gravados + res.atualizados} dia(s) integrados na CONCILIAÇÃO / AUDITORIA (${res.gravados} novos, ${res.atualizados} atualizados). Lançamentos da loja preservados integralmente.`,
         })
         handleFechar()
         if (onImportadoSucesso) {
@@ -172,7 +172,7 @@ export const ModalImportarFinancas360: React.FC<ModalImportarFinancas360Props> =
       console.error('Erro na gravação do lote Finanças 360:', err)
       toast({
         title: 'Erro ao gravar',
-        description: err.message || 'Falha na persistência dos fechamentos.',
+        description: err.message || 'Falha na persistência da conciliação.',
         variant: 'destructive',
       })
     } finally {
@@ -197,9 +197,9 @@ export const ModalImportarFinancas360: React.FC<ModalImportarFinancas360Props> =
             Importar Relatório Finanças 360 (Retaguarda Cacau)
           </DialogTitle>
           <DialogDescription className="text-xs text-slate-500">
-            O relatório transacional do mês inteiro alimenta exclusivamente a linha{' '}
-            <strong>FECHAMENTO</strong> da auditoria. 1 importação alimenta os ~30 dias com
-            agrupamento por dia e PDV, substituindo com segurança sem duplicar.
+            O relatório transacional do mês inteiro alimenta exclusivamente a{' '}
+            <strong>CONCILIAÇÃO / AUDITORIA</strong> como segunda fonte comparativa da retaguarda.
+            Os fechamentos e lançamentos da loja ficam preservados integralmente sem sobreposição.
           </DialogDescription>
         </DialogHeader>
 
@@ -222,10 +222,10 @@ export const ModalImportarFinancas360: React.FC<ModalImportarFinancas360Props> =
 
           <div className="sm:col-span-2 p-2.5 bg-slate-50 border border-slate-200 rounded text-[11px] text-slate-600 flex flex-col justify-center">
             <div>
-              <strong>Mapeamento das 14 modalidades para a linha FECHAMENTO:</strong> Dinheiro, Créd
-              TEF 1x, Créd TEF Parc, Débito TEF, PIX TEF, PIX POS, Alimentação TEF, PÓS Débito, PÓS
-              Crédito, PÓS Créd Parc, IFOOD, E-commerce, Mazza (revenda — soma no faturamento/meta)
-              e Boleto.
+              <strong>Mapeamento das 14 modalidades para CONCILIAÇÃO / AUDITORIA:</strong> Dinheiro,
+              Créd TEF 1x, Créd TEF Parc, Débito TEF, PIX TEF, PIX POS, Alimentação TEF, PÓS Débito,
+              PÓS Crédito, PÓS Créd Parc, IFOOD, E-commerce, Mazza Dinheiro e Boleto. Os dados da
+              loja não são alterados.
             </div>
           </div>
         </div>
@@ -351,8 +351,8 @@ export const ModalImportarFinancas360: React.FC<ModalImportarFinancas360Props> =
                     <th className="p-1.5 font-bold">Data</th>
                     <th className="p-1.5 font-bold text-center">PDVs</th>
                     <th className="p-1.5 font-bold text-center">Vendas</th>
-                    <th className="p-1.5 font-bold text-right">Total Fechamento</th>
-                    <th className="p-1.5 font-bold">Resumo por Coluna (Linha FECHAMENTO)</th>
+                    <th className="p-1.5 font-bold text-right">Total 360</th>
+                    <th className="p-1.5 font-bold">Resumo por Coluna (CONCILIAÇÃO / AUDITORIA)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-mono">
@@ -385,9 +385,9 @@ export const ModalImportarFinancas360: React.FC<ModalImportarFinancas360Props> =
             </div>
 
             <div className="p-2 bg-amber-50/50 border border-amber-200 rounded text-[11px] text-amber-900">
-              <strong>Regra de Substituição e Idempotência:</strong> Ao confirmar, os fechamentos
-              destes dias serão gravados ou substituídos na loja selecionada com deduplicação por
-              loja+data. Não haverá duplicação se você importar o mesmo período novamente.
+              <strong>Regra de Conferência e Idempotência:</strong> Ao confirmar, os valores do
+              Finanças 360 serão gravados na conciliação da loja selecionada com deduplicação por
+              loja+data. O fechamento diário preenchido pela loja fica integralmente preservado.
             </div>
           </div>
         )}
@@ -414,12 +414,14 @@ export const ModalImportarFinancas360: React.FC<ModalImportarFinancas360Props> =
             {gravandoLote ? (
               <>
                 <RefreshCw className="w-3.5 h-3.5 mr-1.5 animate-spin" />
-                Gravando na Linha FECHAMENTO...
+                Gravando na CONCILIAÇÃO / AUDITORIA...
               </>
             ) : (
               <>
                 <CheckCircle2 className="w-3.5 h-3.5 mr-1.5" />
-                Confirmar e Gravar na Linha FECHAMENTO ({resultadoParse?.dias.length || 0} dias)
+                Confirmar e Gravar na CONCILIAÇÃO / AUDITORIA ({resultadoParse?.dias.length ||
+                  0}{' '}
+                dias)
               </>
             )}
           </Button>

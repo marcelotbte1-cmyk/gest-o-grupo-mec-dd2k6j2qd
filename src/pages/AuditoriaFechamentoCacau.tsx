@@ -1160,7 +1160,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
 
         <div className="p-2.5 bg-white border border-slate-200 rounded-lg">
           <span className="text-[10px] text-slate-500 uppercase tracking-wider block">
-            Cancelamentos PDV (Abatimento)
+            Canc/Sangria PDV (Abatimento)
           </span>
           <span className="text-sm font-bold text-amber-900 font-mono">
             {formatBRL(resumoPeriodo.cancelamentos)}
@@ -1601,7 +1601,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                       <tr className="bg-amber-50/40 hover:bg-amber-100/40 border-t border-amber-200">
                         {/* Rótulo Linha Cancelamentos */}
                         <td className="p-2 border-r border-slate-200 font-bold text-amber-950 bg-amber-100 text-center text-[10px]">
-                          CANCELAMENTOS
+                          CANC/SANGRIA
                         </td>
 
                         {/* Células de Cancelamentos: uma por coluna de meio de pagamento */}
@@ -2279,7 +2279,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Cancelamentos:</span>
+                  <span className="text-slate-500">Canc/Sangria:</span>
                   <span className="font-mono font-semibold text-slate-800">
                     {formatBRL(diaSelecionado.cancelamento?.valor || 0)}
                   </span>
@@ -2403,7 +2403,7 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
         onImportadoSucesso={carregarMatriz}
       />
 
-      {/* MODAL IMPORTAR FINANÇAS 360 (ALIMENTA A LINHA FECHAMENTO) */}
+      {/* MODAL IMPORTAR FINANÇAS 360 (ALIMENTA A LINHA CONCILIAÇÃO / AUDITORIA) */}
       <ModalImportarFinancas360
         aberto={modalImportarFinancas360Aberto}
         onOpenChange={setModalImportarFinancas360Aberto}

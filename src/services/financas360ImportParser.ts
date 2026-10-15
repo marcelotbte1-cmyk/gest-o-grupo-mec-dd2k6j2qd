@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx'
 import pb from '@/lib/pocketbase/client'
 import { parseNumeroPtBr, normalizarTexto } from '@/lib/fechamentoParser'
+import { COLUNAS_MATRIZ } from '@/services/conciliacaoMatrizService'
 import type {
   DiaMasterRetailParsed,
   DetalhePdvFechamento,
@@ -989,205 +990,113 @@ export function converterFinancas360ParaMasterRetail(
 }
 
 /**
- * Salva os fechamentos do Finanças 360 com deduplicação loja + data
- * Reusa o padrão consagrado de salvarFechamentosMasterRetailLote
+ * Salva a conferência do Finanças 360 exclusivamente na coleção `conciliacao_lancamentos`.
+ * O Finanças 360 é a segunda fonte comparativa da retaguarda comercial da Cacau Show.
+ * NUNCA sobrescreve nem altera o fechamento diário da loja (coleção `fechamentos`),
+ * preservando integralmente o lançamento feito pela equipe/loja.
  */
 export async function salvarFechamentosFinancas360Lote(
   lojaId: string,
   dias: DiaFinancas360Agrupado[],
-  origemArquivo: string,
-  usuarioId: string,
+  _origemArquivo?: string,
+  usuarioId?: string,
 ): Promise<{ gravados: number; atualizados: number; erros: string[] }> {
   let gravados = 0
   let atualizados = 0
   const erros: string[] = []
 
-  // Carrega PDVs da loja para vincular ao primeiro PDV ativo se existir
-  let pdvId: string | null = null
-  try {
-    const pdvs = await pb.collection('pdvs').getFullList({
-      filter: `loja_id = '${lojaId}' && ativo = true`,
-      sort: 'codigo',
-    })
-    if (pdvs.length > 0) pdvId = pdvs[0].id
-  } catch {
-    /* intentionally ignored */
-  }
-
-  // Carrega fundo fixo configurado da loja
-  let fundoFixoTotal = 0
-  try {
-    const cfg = await pb.collection('configuracoes_loja').getFullList({
-      filter: `loja_id = '${lojaId}' && chave = 'fundo_fixo_total'`,
-    })
-    if (cfg.length > 0 && cfg[0].valor) {
-      fundoFixoTotal = parseFloat(cfg[0].valor) || 0
-    }
-  } catch {
-    /* intentionally ignored */
-  }
-
   for (const dia of dias) {
+    const dataIso = dia.dataIso
+    const chaveDedup = `${lojaId}_${dataIso}`
+    const dataPb = `${dataIso} 00:00:00.000Z`
+
     try {
-      const dataIso = dia.dataIso
-      const dataFormatadaPb = `${dataIso} 00:00:00.000Z`
-      const diaMR = converterFinancas360ParaMasterRetail(dia, fundoFixoTotal)
+      let idRegistro = ''
+      let valores: Record<string, number> = {}
+      let taxasExistentes: Record<string, any> = {}
 
-      // 1. Procura se já existe fechamento registrado para este loja_id e data
-      const existentes = await pb.collection('fechamentos').getFullList({
-        filter: `loja_id = '${lojaId}' && data ~ '${dataIso}'`,
-        limit: 1,
-      })
+      try {
+        const existentes = await pb.collection('conciliacao_lancamentos').getFullList({
+          filter: `chave_dedup = '${chaveDedup}'`,
+          limit: 1,
+        })
+        if (existentes.length > 0) {
+          idRegistro = existentes[0].id
+          valores = existentes[0].valores ? { ...existentes[0].valores } : {}
+          taxasExistentes = existentes[0].taxas_operadoras
+            ? { ...existentes[0].taxas_operadoras }
+            : {}
+        }
+      } catch (findErr) {
+        console.warn(`Aviso ao buscar conciliacao_lancamentos para ${chaveDedup}:`, findErr)
+      }
 
-      const envelopeEsperado = Math.max(
-        0,
-        Math.round((diaMR.totalDinheiro - fundoFixoTotal) * 100) / 100,
-      )
+      // Mapeia modalidades do 360 para as colunas da matriz de conciliação
+      const v = dia.valoresPorChave
+      valores.dinheiro = v.dinheiro || 0
+      valores.cartaoCred1x = v.cartaoCred1x || 0
+      valores.cartaoCredParc = v.cartaoCredParc || 0
+      valores.cartaoDebTef = v.cartaoDebTef || 0
+      valores.pixTef = v.pixTef || 0
+      valores.pixPos = v.pixPos || 0
+      valores.alimentacaoTef = v.alimentacaoTef || 0
+      valores.posDeb = v.posDeb || 0
+      valores.posCred = v.posCred || 0
+      valores.posCredParc = v.posCredParc || 0
+      valores.ifood = v.ifood || 0
+      valores.ecommerce = v.ecommerce || 0
+      valores.mazzaDinheiro = v.mazzaDinheiro || 0
+      valores.boleto = v.boleto || 0
+
+      // Recalcula o totalDia da conciliação a partir das colunas apuradas no 360
+      let totalConc = 0
+      for (const col of COLUNAS_MATRIZ) {
+        if (col.key !== 'totalDia') {
+          totalConc += valores[col.key] || 0
+        }
+      }
+      valores.totalDia = Math.round(totalConc * 100) / 100
+
+      // Registra taxas por bandeira sob a chave financas_360 em taxas_operadoras
+      taxasExistentes['financas_360'] = {
+        totalTaxas: dia.totalTaxasDia || 0,
+        taxasPorBandeira: dia.taxasPorBandeira || {},
+        atualizadoEm: new Date().toISOString(),
+      }
 
       const payload: Record<string, any> = {
         loja_id: lojaId,
-        data: dataFormatadaPb,
-        usuario_id: usuarioId,
-        status: 'Conciliado',
-        total_dia: diaMR.totalFaturamentoGeral,
-        total_pdv: diaMR.totalFaturamentoGeral,
-        quantidade_tickets: dia.quantidadeTransacoes,
-        ticket_medio:
-          dia.quantidadeTransacoes > 0
-            ? Math.round((diaMR.totalFaturamentoGeral / dia.quantidadeTransacoes) * 100) / 100
-            : 0,
-        fundo_esperado: fundoFixoTotal,
-        fundo_contado: fundoFixoTotal,
-        sobra_falta: 0,
-        total_loja: diaMR.totalLojaSemMazza,
-        total_mazza: diaMR.totalMazza || 0,
-        total_mazza_dinheiro: dia.valoresPorChave.mazzaDinheiro || 0,
-        total_mazza_boleto: dia.valoresPorChave.boleto || 0,
-        total_dinheiro: diaMR.totalDinheiro,
-        total_cartao: diaMR.totalCartao,
-        total_pix: diaMR.totalPix,
-        total_ifood: diaMR.totalIfood,
-        total_moedas: 0,
-        total_sangria: 0,
-        total_sangria_caixinha: 0,
-        total_reforco: 0,
-        total_envelope: envelopeEsperado,
-        detalhes_conciliacao: {
-          origem_arquivo: origemArquivo,
-          totais_planilha: diaMR.totais,
-          recebimentos: diaMR.recebimentos,
-          ocorrencias: diaMR.ocorrencias,
-          financas360_transacoes_qtd: dia.quantidadeTransacoes,
-          financas360_pdvs: dia.pdvs,
-          financas360_modalidades: dia.modalidades,
-          financas360_taxas_dia: dia.taxasPorBandeira,
-          financas360_total_taxas: dia.totalTaxasDia,
-        },
-        detalhes_pdvs: diaMR.pdvs,
-        status_conciliacao_texto: `Conciliado via Finanças 360 (${dia.quantidadeTransacoes} transações)`,
+        data: dataPb,
+        chave_dedup: chaveDedup,
+        valores,
+        taxas_operadoras: taxasExistentes,
+        ultima_fonte_importada: 'financas_360',
       }
-      if (pdvId) payload.pdv_id = pdvId
+      if (usuarioId) payload.atualizado_por_id = usuarioId
 
-      if (existentes.length > 0) {
-        const fechExistente = existentes[0]
-
-        // Preserva valores operacionais da loja se existirem
-        if (fechExistente.responsavel_nome) {
-          payload.responsavel_nome = fechExistente.responsavel_nome
-        }
-        if (fechExistente.temperatura_loja) {
-          payload.temperatura_loja = fechExistente.temperatura_loja
-        }
-        if (fechExistente.temperatura_estoque) {
-          payload.temperatura_estoque = fechExistente.temperatura_estoque
-        }
-        // Preserva mazza já importado se houver
-        if (fechExistente.total_mazza && fechExistente.total_mazza > 0) {
-          payload.total_mazza = fechExistente.total_mazza
-          payload.total_mazza_dinheiro = fechExistente.total_mazza_dinheiro || 0
-          payload.total_mazza_cartao_cred = fechExistente.total_mazza_cartao_cred || 0
-          payload.total_mazza_cartao_deb = fechExistente.total_mazza_cartao_deb || 0
-          payload.total_mazza_pix = fechExistente.total_mazza_pix || 0
-          payload.total_mazza_boleto = fechExistente.total_mazza_boleto || 0
-          payload.total_dia =
-            Math.round((diaMR.totalLojaSemMazza + fechExistente.total_mazza) * 100) / 100
-        }
-
-        await pb.collection('fechamentos').update(fechExistente.id, payload)
+      if (idRegistro) {
+        await pb.collection('conciliacao_lancamentos').update(idRegistro, payload)
         atualizados++
       } else {
-        await pb.collection('fechamentos').create(payload)
+        await pb.collection('conciliacao_lancamentos').create(payload)
         gravados++
       }
-
-      // Se o relatório trouxer taxas/tarifas por bandeira, alimentar o cabeçalho de taxas em conciliacao_lancamentos
-      if (dia.totalTaxasDia > 0 || Object.keys(dia.taxasPorBandeira).length > 0) {
-        try {
-          const chaveDedup = `${lojaId}_${dataIso}`
-          const concExistente = await pb.collection('conciliacao_lancamentos').getFullList({
-            filter: `chave_dedup = '${chaveDedup}'`,
-            limit: 1,
-          })
-
-          const taxasExistentes =
-            concExistente.length > 0 && concExistente[0].taxas_operadoras
-              ? { ...concExistente[0].taxas_operadoras }
-              : {}
-
-          taxasExistentes['financas_360'] = {
-            totalTaxas: dia.totalTaxasDia,
-            taxasPorBandeira: dia.taxasPorBandeira,
-            atualizadoEm: new Date().toISOString(),
-          }
-
-          if (concExistente.length > 0) {
-            await pb.collection('conciliacao_lancamentos').update(concExistente[0].id, {
-              taxas_operadoras: taxasExistentes,
-            })
-          } else {
-            await pb.collection('conciliacao_lancamentos').create({
-              loja_id: lojaId,
-              data: dataFormatadaPb,
-              chave_dedup: chaveDedup,
-              valores: { totalDia: 0 },
-              taxas_operadoras: taxasExistentes,
-              ultima_fonte_importada: 'financas_360',
-            })
-          }
-        } catch (errTaxa) {
-          console.warn(`Aviso ao registrar taxas Finanças 360 no dia ${dataIso}:`, errTaxa)
-        }
-      }
-
-      // 2. Grava ou atualiza registro correspondente em vendas_pdv
-      try {
-        const hashDedup = `financas360_${lojaId}_${dataIso}`
-        const vPdvExistente = await pb.collection('vendas_pdv').getFullList({
-          filter: `loja_id = '${lojaId}' && data ~ '${dataIso}'`,
-          limit: 1,
-        })
-
-        const vPdvPayload = {
-          loja_id: lojaId,
-          pdv_id: pdvId || (existentes[0]?.pdv_id ?? null),
-          data: dataFormatadaPb,
-          total: payload.total_dia,
-          tickets: dia.quantidadeTransacoes,
-          origem_arquivo: origemArquivo,
-          arquivo_hash: hashDedup,
-        }
-
-        if (vPdvExistente.length > 0) {
-          await pb.collection('vendas_pdv').update(vPdvExistente[0].id, vPdvPayload)
-        } else if (pdvId) {
-          await pb.collection('vendas_pdv').create(vPdvPayload)
-        }
-      } catch (errPdv) {
-        console.warn('Aviso ao sincronizar vendas_pdv Finanças 360:', errPdv)
-      }
     } catch (err: any) {
-      console.error(`Erro ao gravar dia Finanças 360 ${dia.dataIso}:`, err)
-      erros.push(`Dia ${dia.dataIso}: ${err.message || String(err)}`)
+      console.error(`Erro ao salvar conciliação Finanças 360 ${dia.dataIso}:`, err)
+      const dataDetails = err.response?.data || err.data?.data || err.data
+      let detalheValidacao = ''
+      if (dataDetails && typeof dataDetails === 'object') {
+        detalheValidacao = Object.entries(dataDetails)
+          .map(([k, val]: [string, any]) => `${k}: ${val?.message || JSON.stringify(val)}`)
+          .join('; ')
+      }
+      const msg =
+        detalheValidacao ||
+        err.response?.message ||
+        err.data?.message ||
+        err.message ||
+        JSON.stringify(err)
+      erros.push(`Dia ${dia.dataIso}: ${msg}`)
     }
   }
 

@@ -690,7 +690,7 @@ export const Importacoes: React.FC = () => {
     }
 
     setImportandoFinancas360(true)
-    setProgressoFinancas360('Gravando fechamentos dia a dia no banco de dados...')
+    setProgressoFinancas360('Gravando conferência Finanças 360 na conciliação...')
     try {
       const res = await salvarFechamentosFinancas360Lote(
         lojaFechamentoId,
@@ -700,14 +700,14 @@ export const Importacoes: React.FC = () => {
       )
 
       toast({
-        title: 'Fechamentos gravados com sucesso!',
-        description: `${res.gravados} novos dias gravados e ${res.atualizados} dias atualizados com deduplicação. Matriz de conciliação alimentada.`,
+        title: 'Conciliação Finanças 360 gravada!',
+        description: `${res.gravados} novos dias e ${res.atualizados} dias atualizados na conciliação. Lançamentos da loja preservados integralmente.`,
       })
       setResultadoFinancas360(null)
       setArquivoFinancas360Nome('')
     } catch (err: any) {
       toast({
-        title: 'Erro ao gravar fechamentos',
+        title: 'Erro ao gravar conciliação',
         description: err.message || 'Erro inesperado na gravação.',
         variant: 'destructive',
       })
@@ -1164,8 +1164,8 @@ export const Importacoes: React.FC = () => {
                     className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8 font-semibold"
                   >
                     {importandoFinancas360
-                      ? 'Gravando Fechamentos Finanças 360...'
-                      : `Confirmar e Gravar ${resultadoFinancas360.dias.length} Dias na Matriz de Conciliação`}
+                      ? 'Gravando Conciliação Finanças 360...'
+                      : `Confirmar e Gravar ${resultadoFinancas360.dias.length} Dias na Conciliação`}
                   </Button>
                 </div>
               )}
