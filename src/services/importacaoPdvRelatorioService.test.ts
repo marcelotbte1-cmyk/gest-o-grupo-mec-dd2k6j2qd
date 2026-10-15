@@ -511,6 +511,163 @@ describe('Importação do Relatório do PDV (Master Retail XLSX)', () => {
     expect(resultado.formasNaoMapeadas).toHaveLength(0)
   })
 
+  it('deve simular o fluxo de UMA rodada de importação com data divergente preservando os valores', () => {
+    // Simula o arquivo 16.9-ebc1b (data do arquivo 17/09/2026) sendo importado com a tela em 18/09/2026
+    const dataInicialTela = '2026-09-18'
+
+    const wb = XLSX.utils.book_new()
+    const rowsMov = [
+      ['Loja', 'PDV', 'Turno', 'Operador', 'Situação', 'Abertura', 'Fechamento'],
+      [
+        'SP TAUBATE CENTRO',
+        '2',
+        '1',
+        'ABERTURA CAIXA L2',
+        'Fechado',
+        '2026-09-17 08:37:59',
+        '2026-09-17 17:45:48',
+      ],
+      [
+        'SP TAUBATE CENTRO',
+        '1',
+        '1',
+        'ABERTURA CAIXA L2',
+        'Fechado',
+        '2026-09-17 08:44:59',
+        '2026-09-17 18:34:09',
+      ],
+    ]
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rowsMov), 'movimentos')
+
+    const rowsRec = [
+      ['Recebimentos'],
+      [
+        'Tp. Recebimento',
+        'Valor',
+        'Depósito',
+        'Sangria',
+        'Valor Bruto',
+        'Taxa',
+        'Valor Líquido',
+        'Real',
+        'Diferença',
+      ],
+      ['Dinheiro', '452.99', '400.00', '0.00', '852.99', '0', '852.99', '854.45', '1.46'],
+      [
+        'CARTAO CREDITO-TEF Credito-Rotativo',
+        '1,547.10',
+        '0.00',
+        '0.00',
+        '1,547.10',
+        '0',
+        '1,547.10',
+        '1,547.10',
+        '0.00',
+      ],
+      ['', 'Descrição', 'Valor liquido'],
+      ['', 'Elo', 'R$ 25,95'],
+      ['', 'Mastercard', 'R$ 837,22'],
+      ['', 'Visa', 'R$ 683,93'],
+      [
+        'CARTAO CREDITO-TEF Credito-Rotativo',
+        '71.40',
+        '0.00',
+        '0.00',
+        '71.40',
+        '0',
+        '71.40',
+        '71.40',
+        '0.00',
+      ],
+      ['', 'Descrição', 'Valor liquido'],
+      ['', 'Mastercard', 'R$ 71,40'],
+      [
+        'CARTAO DEBITO-TEF Debito-Rotativo',
+        '930.46',
+        '0.00',
+        '0.00',
+        '930.46',
+        '0',
+        '930.46',
+        '930.46',
+        '0.00',
+      ],
+      ['', 'Descrição', 'Valor liquido'],
+      ['', 'Elo', 'R$ 33,29'],
+      ['', 'Maestro', 'R$ 615,94'],
+      ['', 'Visa Electron', 'R$ 281,23'],
+      [
+        'CARTAO DEBITO-TEF Debito-À vista',
+        '8.78',
+        '0.00',
+        '0.00',
+        '8.78',
+        '0',
+        '8.78',
+        '8.78',
+        '0.00',
+      ],
+      ['', 'Descrição', 'Valor liquido'],
+      ['', 'Maestro', 'R$ 8,78'],
+      [
+        'POS CREDITO-Pos Credito-Rotativo',
+        '57.96',
+        '0.00',
+        '0.00',
+        '57.96',
+        '0',
+        '57.96',
+        '57.96',
+        '0.00',
+      ],
+      ['E-COMMERCE', '36.99', '0.00', '0.00', '36.99', '0', '36.99', '36.99', '0.00'],
+      ['iFood', '191.75', '0.00', '0.00', '191.75', '0', '191.75', '191.75', '0.00'],
+      ['PIX', '668.79', '0.00', '0.00', '668.79', '0', '668.79', '668.79', '0.00'],
+      ['Totais =>', '3,966.22', '400.00', '0.00', '4,366.22', '', '4,366.22', '4,367.68', '1.46'],
+    ]
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rowsRec), 'recebimentos')
+
+    const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+    const parse = parseRelatorioPdvXlsx(buffer, 400.0)
+
+    expect(parse.sucesso).toBe(true)
+    expect(parse.dataRelatorioSugerida).toBe('2026-09-17')
+    expect(parse.dataRelatorioSugerida).not.toBe(dataInicialTela)
+
+    // Simula a lógica corrigida de onConfirmarImportacao + linhasImportadasRef:
+    let dataTela = dataInicialTela
+    let linhasTela = parse.linhas
+    let linhasImportadasRef: { dataIso: string; linhas: typeof parse.linhas } | null = null
+
+    // 1. Confirma importação
+    const dataFinal = parse.dataRelatorioSugerida || dataTela
+    linhasImportadasRef = {
+      dataIso: dataFinal,
+      linhas: parse.linhas,
+    }
+    linhasTela = parse.linhas
+    if (parse.dataRelatorioSugerida && parse.dataRelatorioSugerida !== dataTela) {
+      dataTela = parse.dataRelatorioSugerida
+    }
+
+    // 2. Disparo do useEffect provocado pela alteração de dataTela
+    // Se o fechamento for novo (sem record no banco), linhasImportadasRef protege contra o reset
+    if (linhasImportadasRef && linhasImportadasRef.dataIso === dataTela) {
+      linhasTela = linhasImportadasRef.linhas
+    } else {
+      linhasTela = [] // seria o reset antigo
+    }
+
+    // A data foi ajustada para 17/09 e os valores foram mantidos na mesma e única tentativa
+    expect(dataTela).toBe('2026-09-17')
+    expect(linhasTela.length).toBeGreaterThan(0)
+    const lDinheiro = linhasTela.find((l) => l.id === 'dinheiro')
+    expect(lDinheiro?.deposito).toBe(400.0)
+    expect(lDinheiro?.diferenca).toBe(1.46)
+    expect(parse.totaisRelatorio?.valor).toBe(3966.22)
+    expect(parse.totaisRelatorio?.real).toBe(4367.68)
+  })
+
   it('deve garantir que o Depósito não seja somado ao fundo configurado mesmo quando fundoFixoPadrao > 0', () => {
     const wb = XLSX.utils.book_new()
     const rowsRec = [

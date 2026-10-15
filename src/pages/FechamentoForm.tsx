@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
@@ -78,6 +78,12 @@ export const FechamentoForm: React.FC = () => {
   // Linhas da tabela de recebimentos
   const [linhas, setLinhas] = useState<LinhaRecebimentoForm[]>(() => gerarLinhasIniciais(0))
 
+  // Ref para preservar linhas recém-importadas do PDV mesmo se a data mudar e disparar recarregamento
+  const linhasImportadasRef = useRef<{
+    dataIso: string
+    linhas: LinhaRecebimentoForm[]
+  } | null>(null)
+
   // Totais calculados
   const totais = useMemo(() => {
     return calcularTotaisRecebimentos(linhas)
@@ -137,6 +143,10 @@ export const FechamentoForm: React.FC = () => {
   // Atualiza depósito da linha dinheiro quando o fundo fixo for identificado e a linha estiver zerada
   useEffect(() => {
     if (fundoFixoConfigurado > 0) {
+      // Se acabou de importar do PDV para esta data, preserva o depósito do relatório (não sobrescreve)
+      if (linhasImportadasRef.current && linhasImportadasRef.current.dataIso === dataFechamento) {
+        return
+      }
       setLinhas((prev) =>
         prev.map((l) => {
           if (l.id === 'dinheiro' && (!l.deposito || l.deposito === 0)) {
@@ -149,7 +159,7 @@ export const FechamentoForm: React.FC = () => {
         }),
       )
     }
-  }, [fundoFixoConfigurado])
+  }, [fundoFixoConfigurado, dataFechamento])
 
   // Handler de alteração de campo em uma linha
   const handleChangeLinha = useCallback(
@@ -225,80 +235,89 @@ export const FechamentoForm: React.FC = () => {
             setPdvSelecionadoId(record.pdv_id)
           }
 
-          // Se já tem recebimentos gravados no detalhes_conciliacao, restaura a grade
-          const recebimentosGravados = record.detalhes_conciliacao?.recebimentos
-          if (Array.isArray(recebimentosGravados) && recebimentosGravados.length > 0) {
-            const linhasMapeadas = gerarLinhasIniciais(record.fundo_esperado || 0).map(
-              (lPadrao) => {
-                const recItem = recebimentosGravados.find(
-                  (r: any) =>
-                    (r.meioNome &&
-                      r.meioNome.toLowerCase() === lPadrao.tipoRecebimento.toLowerCase()) ||
-                    (lPadrao.id === 'dinheiro' && r.meioNome?.toLowerCase().includes('dinheiro')),
-                )
-
-                if (!recItem) return lPadrao
-
-                const subLinhas = lPadrao.subLinhas?.map((sb) => {
-                  const subItem = recItem.bandeiras?.find(
-                    (b: any) => b.bandeira?.toLowerCase() === sb.descricao.toLowerCase(),
-                  )
-                  return {
-                    ...sb,
-                    valorLiquido: subItem?.valorLiquido || 0,
-                  }
-                })
-
-                return calcularLinhaRecebimento({
-                  ...lPadrao,
-                  valor: Number(recItem.valor) || 0,
-                  deposito:
-                    Number(recItem.deposito) ||
-                    (lPadrao.id === 'dinheiro' ? record.fundo_esperado || 0 : 0),
-                  sangria: Number(recItem.sangria) || 0,
-                  taxa: Number(recItem.taxa) || 0,
-                  real: Number(recItem.real) || 0,
-                  moedas:
-                    lPadrao.id === 'dinheiro'
-                      ? Number(recItem.moedas || record.total_moedas) || 0
-                      : undefined,
-                  subLinhas,
-                })
-              },
-            )
-            setLinhas(linhasMapeadas)
+          // Se acabou de importar do PDV para esta data, PRESERVA o resultado do parser
+          // em vez de sobrescrever com os valores salvos anteriormente no banco
+          if (
+            linhasImportadasRef.current &&
+            linhasImportadasRef.current.dataIso === dataFechamento
+          ) {
+            setLinhas(linhasImportadasRef.current.linhas)
           } else {
-            // Se veio de importação simplificada, preenche as linhas principais com os totais
-            const novasLinhas = gerarLinhasIniciais(
-              record.fundo_esperado || fundoFixoConfigurado,
-            ).map((l) => {
-              if (l.id === 'dinheiro') {
-                return calcularLinhaRecebimento({
-                  ...l,
-                  valor: record.total_dinheiro || 0,
-                  deposito: record.fundo_esperado || fundoFixoConfigurado,
-                  sangria: record.total_sangria || 0,
-                  real: record.total_dinheiro || 0,
-                  moedas: record.total_moedas || 0,
-                })
-              }
-              if (l.id === 'pix' && record.total_pix > 0) {
-                return calcularLinhaRecebimento({
-                  ...l,
-                  valor: record.total_pix,
-                  real: record.total_pix,
-                })
-              }
-              if (l.id === 'ifood' && record.total_ifood > 0) {
-                return calcularLinhaRecebimento({
-                  ...l,
-                  valor: record.total_ifood,
-                  real: record.total_ifood,
-                })
-              }
-              return l
-            })
-            setLinhas(novasLinhas)
+            // Se já tem recebimentos gravados no detalhes_conciliacao, restaura a grade
+            const recebimentosGravados = record.detalhes_conciliacao?.recebimentos
+            if (Array.isArray(recebimentosGravados) && recebimentosGravados.length > 0) {
+              const linhasMapeadas = gerarLinhasIniciais(record.fundo_esperado || 0).map(
+                (lPadrao) => {
+                  const recItem = recebimentosGravados.find(
+                    (r: any) =>
+                      (r.meioNome &&
+                        r.meioNome.toLowerCase() === lPadrao.tipoRecebimento.toLowerCase()) ||
+                      (lPadrao.id === 'dinheiro' && r.meioNome?.toLowerCase().includes('dinheiro')),
+                  )
+
+                  if (!recItem) return lPadrao
+
+                  const subLinhas = lPadrao.subLinhas?.map((sb) => {
+                    const subItem = recItem.bandeiras?.find(
+                      (b: any) => b.bandeira?.toLowerCase() === sb.descricao.toLowerCase(),
+                    )
+                    return {
+                      ...sb,
+                      valorLiquido: subItem?.valorLiquido || 0,
+                    }
+                  })
+
+                  return calcularLinhaRecebimento({
+                    ...lPadrao,
+                    valor: Number(recItem.valor) || 0,
+                    deposito:
+                      Number(recItem.deposito) ||
+                      (lPadrao.id === 'dinheiro' ? record.fundo_esperado || 0 : 0),
+                    sangria: Number(recItem.sangria) || 0,
+                    taxa: Number(recItem.taxa) || 0,
+                    real: Number(recItem.real) || 0,
+                    moedas:
+                      lPadrao.id === 'dinheiro'
+                        ? Number(recItem.moedas || record.total_moedas) || 0
+                        : undefined,
+                    subLinhas,
+                  })
+                },
+              )
+              setLinhas(linhasMapeadas)
+            } else {
+              // Se veio de importação simplificada, preenche as linhas principais com os totais
+              const novasLinhas = gerarLinhasIniciais(
+                record.fundo_esperado || fundoFixoConfigurado,
+              ).map((l) => {
+                if (l.id === 'dinheiro') {
+                  return calcularLinhaRecebimento({
+                    ...l,
+                    valor: record.total_dinheiro || 0,
+                    deposito: record.fundo_esperado || fundoFixoConfigurado,
+                    sangria: record.total_sangria || 0,
+                    real: record.total_dinheiro || 0,
+                    moedas: record.total_moedas || 0,
+                  })
+                }
+                if (l.id === 'pix' && record.total_pix > 0) {
+                  return calcularLinhaRecebimento({
+                    ...l,
+                    valor: record.total_pix,
+                    real: record.total_pix,
+                  })
+                }
+                if (l.id === 'ifood' && record.total_ifood > 0) {
+                  return calcularLinhaRecebimento({
+                    ...l,
+                    valor: record.total_ifood,
+                    real: record.total_ifood,
+                  })
+                }
+                return l
+              })
+              setLinhas(novasLinhas)
+            }
           }
         } else {
           setFechamentoExistente(null)
@@ -307,7 +326,16 @@ export const FechamentoForm: React.FC = () => {
           setTempEstoque('')
           setObservacoes('')
           setQuantidadeTickets('')
-          setLinhas(gerarLinhasIniciais(fundoFixoConfigurado))
+          // Se acabou de importar do PDV para esta nova data, PRESERVA o resultado do parser
+          // em vez de resetar para grade vazia/zerada
+          if (
+            linhasImportadasRef.current &&
+            linhasImportadasRef.current.dataIso === dataFechamento
+          ) {
+            setLinhas(linhasImportadasRef.current.linhas)
+          } else {
+            setLinhas(gerarLinhasIniciais(fundoFixoConfigurado))
+          }
         }
       } catch (err) {
         console.warn('Erro ao verificar fechamento do dia:', err)
@@ -325,6 +353,7 @@ export const FechamentoForm: React.FC = () => {
   // Limpar grade / restaurar padrões
   const handleLimparGrade = () => {
     if (confirm('Deseja zerar os valores digitados na grade de recebimentos?')) {
+      linhasImportadasRef.current = null
       setLinhas(gerarLinhasIniciais(fundoFixoConfigurado))
       setSucessoSalvo(false)
     }
@@ -571,6 +600,7 @@ export const FechamentoForm: React.FC = () => {
                   type="date"
                   value={dataFechamento}
                   onChange={(e) => {
+                    linhasImportadasRef.current = null
                     setDataFechamento(e.target.value)
                     setSucessoSalvo(false)
                   }}
@@ -869,10 +899,17 @@ export const FechamentoForm: React.FC = () => {
           await carregarPdvsLoja()
         }}
         onConfirmarImportacao={(novasLinhas, dataSugerida) => {
+          const dataFinal = dataSugerida || dataFechamento
+          // Registra na ref para que o useEffect de carregarFechamentoDia disparado
+          // pela mudança de dataFechamento não limpe/descarte os valores importados
+          linhasImportadasRef.current = {
+            dataIso: dataFinal,
+            linhas: novasLinhas,
+          }
           setLinhas(novasLinhas)
           // Regra (2) DATA SEMPRE DO RELATÓRIO: data do fechamento é preenchida
           // EXATAMENTE com a data do relatório, sem conflito de datas.
-          if (dataSugerida) {
+          if (dataSugerida && dataSugerida !== dataFechamento) {
             setDataFechamento(dataSugerida)
           }
           setSucessoSalvo(false)
