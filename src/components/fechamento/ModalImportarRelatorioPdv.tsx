@@ -454,6 +454,41 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
                     </div>
                   )
                 })()}
+
+                {/* Sobra / Falta em Dinheiro Apurada no Relatório (Linear, sem badges) */}
+                {resultadoParse.sobraDinheiro && (
+                  <div className="pt-2 border-t border-slate-200 text-[11px] flex items-center justify-between">
+                    <div>
+                      <span className="text-slate-500 block">Sobra / Falta em Dinheiro:</span>
+                      <span className="text-slate-700 text-[10px]">
+                        Diferença apurada na linha Dinheiro (Real{' '}
+                        {formatBRL(resultadoParse.sobraDinheiro.real)} − Líquido{' '}
+                        {formatBRL(resultadoParse.sobraDinheiro.valorLiquido)})
+                      </span>
+                    </div>
+                    <div className="text-right font-mono">
+                      <span
+                        className={`font-bold text-xs ${
+                          resultadoParse.sobraDinheiro.tipo === 'sobra'
+                            ? 'text-emerald-700'
+                            : resultadoParse.sobraDinheiro.tipo === 'falta'
+                              ? 'text-rose-700'
+                              : 'text-slate-700'
+                        }`}
+                      >
+                        {resultadoParse.sobraDinheiro.valor > 0 ? '+' : ''}
+                        {formatBRL(resultadoParse.sobraDinheiro.valor)}
+                      </span>
+                      <span className="block text-[10px] text-slate-500 font-sans">
+                        {resultadoParse.sobraDinheiro.tipo === 'sobra'
+                          ? 'Sobra em dinheiro apurada no caixa'
+                          : resultadoParse.sobraDinheiro.tipo === 'falta'
+                            ? 'Falta em dinheiro apurada no caixa'
+                            : 'Conferência exata (0,00)'}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

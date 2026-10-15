@@ -387,7 +387,27 @@ export const TabelaRecebimentosManual: React.FC<TabelaRecebimentosManualProps> =
         </div>
 
         <div className="space-y-0.5">
-          <span className="text-slate-500 font-medium">Diferença Total (Sobra/Falta):</span>
+          <div className="flex items-center justify-between">
+            <span className="text-slate-500 font-medium">Diferença Total (Sobra/Falta):</span>
+            {(() => {
+              const linhaDinheiro = linhas.find((l) => l.id === 'dinheiro')
+              const difDinheiro = linhaDinheiro?.diferenca || 0
+              if (Math.abs(difDinheiro) > 0.05) {
+                return (
+                  <span
+                    className={`text-[10px] font-mono font-semibold ${
+                      difDinheiro > 0 ? 'text-emerald-700' : 'text-rose-700'
+                    }`}
+                    title="Diferença específica na linha de dinheiro (sobra/falta em dinheiro)"
+                  >
+                    Dinheiro: {difDinheiro > 0 ? '+' : ''}
+                    {formatBRL(difDinheiro)}
+                  </span>
+                )
+              }
+              return null
+            })()}
+          </div>
           <div
             className={`font-bold text-sm font-mono ${
               Math.abs(totais.diferenca) > 0.05

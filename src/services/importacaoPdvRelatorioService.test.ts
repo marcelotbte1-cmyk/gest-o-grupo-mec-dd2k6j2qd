@@ -448,13 +448,87 @@ describe('Importação do Relatório do PDV (Master Retail XLSX)', () => {
     const subMaster = lCredRot?.subLinhas?.find((sb) => sb.descricao === 'Mastercard')
     expect(subMaster?.valorLiquido).toBe(837.22 + 71.4) // 908.62
 
-    // Meta: importação bate a zero com a linha Totais (R$ 3.966,22 / R$ 4.367,68)
+    // Meta (1): Depósito importado é exatamente R$ 400,00 e NUNCA dobra com fundo fixo da loja
+    const lDinheiro = resultado.linhas.find((l) => l.id === 'dinheiro')
+    expect(lDinheiro?.deposito).toBe(400.0)
+    expect(resultado.totaisRelatorio?.deposito).toBe(400.0)
+
+    // Meta: importação bate a zero com a linha Totais (R$ 3.966,22 / R$ 4.367,68) sem divergências
     expect(resultado.divergencias).toHaveLength(0)
     expect(resultado.totaisRelatorio?.valor).toBe(3966.22)
     expect(resultado.totaisRelatorio?.real).toBe(4367.68)
 
+    // Meta (2): Sobra em dinheiro de R$ 1,46 mapeada e apurada a partir da linha Dinheiro
+    expect(lDinheiro?.diferenca).toBe(1.46)
+    expect(resultado.sobraDinheiro.valor).toBe(1.46)
+    expect(resultado.sobraDinheiro.tipo).toBe('sobra')
+    expect(resultado.sobraDinheiro.real).toBe(854.45)
+    expect(resultado.sobraDinheiro.valorLiquido).toBe(852.99)
+
     // Sem formas não-mapeadas neste arquivo
     expect(resultado.formasNaoMapeadas).toHaveLength(0)
+  })
+
+  it('deve garantir que o Depósito não seja somado ao fundo configurado mesmo quando fundoFixoPadrao > 0', () => {
+    const wb = XLSX.utils.book_new()
+    const rowsRec = [
+      [
+        'Tp. Recebimento',
+        'Valor',
+        'Depósito',
+        'Sangria',
+        'Valor Bruto',
+        'Taxa',
+        'Valor Líquido',
+        'Real',
+        'Diferença',
+      ],
+      ['Dinheiro', '452.99', '400.00', '0.00', '852.99', '0', '852.99', '854.45', '1.46'],
+      ['Totais =>', '452.99', '400.00', '0.00', '852.99', '', '852.99', '854.45', '1.46'],
+    ]
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rowsRec), 'recebimentos')
+
+    const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+    // Passa fundo configurado de 400.0 (simulando a loja L02 com 2 caixas de 200 = 400)
+    const resultado = parseRelatorioPdvXlsx(buffer, 400.0)
+
+    expect(resultado.sucesso).toBe(true)
+    const lDinheiro = resultado.linhas.find((l) => l.id === 'dinheiro')
+    // DEVE SER 400.00 e NÃO 800.00!
+    expect(lDinheiro?.deposito).toBe(400.0)
+    expect(resultado.divergencias).toHaveLength(0)
+  })
+
+  it('deve validar e ajustar quando a linha Dinheiro for duplicada e exceder a linha Totais', () => {
+    const wb = XLSX.utils.book_new()
+    const rowsRec = [
+      [
+        'Tp. Recebimento',
+        'Valor',
+        'Depósito',
+        'Sangria',
+        'Valor Bruto',
+        'Taxa',
+        'Valor Líquido',
+        'Real',
+        'Diferença',
+      ],
+      ['Dinheiro', '200.00', '400.00', '0.00', '600.00', '0', '600.00', '600.00', '0.00'],
+      ['Dinheiro', '252.99', '400.00', '0.00', '652.99', '0', '652.99', '654.45', '1.46'],
+      ['Totais =>', '452.99', '400.00', '0.00', '852.99', '', '852.99', '854.45', '1.46'],
+    ]
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rowsRec), 'recebimentos')
+
+    const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+    const resultado = parseRelatorioPdvXlsx(buffer, 0)
+
+    expect(resultado.sucesso).toBe(true)
+    const lDinheiro = resultado.linhas.find((l) => l.id === 'dinheiro')
+    // Depósito ajustado ao total do relatório (400.00) e aviso gerado
+    expect(lDinheiro?.deposito).toBe(400.0)
+    expect(resultado.avisos.some((a) => a.includes('excedeu o total de Depósito'))).toBe(true)
+    // Valores somados corretamente: 200 + 252.99 = 452.99
+    expect(lDinheiro?.valor).toBe(452.99)
   })
 
   it('deve listar formas não mapeadas quando presentes no relatório', () => {

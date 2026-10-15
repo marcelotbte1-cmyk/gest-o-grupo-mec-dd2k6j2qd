@@ -817,6 +817,24 @@ export const FechamentoForm: React.FC = () => {
                       {totais.diferenca > 0 ? '+' : ''}
                       {formatBRL(totais.diferenca)}
                     </span>
+                    {(() => {
+                      const lDinheiro = linhas.find((l) => l.id === 'dinheiro')
+                      const difDinheiro = lDinheiro?.diferenca || 0
+                      if (Math.abs(difDinheiro) > 0.05) {
+                        return (
+                          <span className="ml-1 text-slate-600">
+                            • Sobra/Falta Dinheiro:{' '}
+                            <strong
+                              className={difDinheiro > 0 ? 'text-emerald-700' : 'text-rose-700'}
+                            >
+                              {difDinheiro > 0 ? '+' : ''}
+                              {formatBRL(difDinheiro)}
+                            </strong>
+                          </span>
+                        )
+                      }
+                      return null
+                    })()}
                     )
                   </span>
                 )}

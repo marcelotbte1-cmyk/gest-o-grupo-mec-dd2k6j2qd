@@ -76,7 +76,7 @@ export interface ResultadoImportacaoPDV {
   datasEncontradas: string[] // YYYY-MM-DD
   dataRelatorioSugerida?: string // YYYY-MM-DD (primeira data válida encontrada no arquivo)
   movimentos: DetalheMovimentoPDV[]
-  // Metadados extraídos da aba ocorrências (guardados para uso futuro)
+  // Metadados extraídos da aba ocorrências
   ocorrencias: {
     reforcoTotal: number
     sangriaTotal: number
@@ -84,6 +84,13 @@ export interface ResultadoImportacaoPDV {
     cancelamentosCuponsTotal: number
     cancelamentosItensTotal: number
     itens: DetalheOcorrenciaPDV[]
+  }
+  // Sobra / Falta em dinheiro apurada no relatório (Real − Valor Líquido na linha Dinheiro)
+  sobraDinheiro: {
+    valor: number // positivo = sobra, negativo = falta, 0 = exato
+    tipo: 'sobra' | 'falta' | 'exato'
+    real: number
+    valorLiquido: number
   }
   // Totais lidos da linha "Totais >"
   totaisRelatorio?: TotaisRelatorioPDV
@@ -257,7 +264,7 @@ export function parseRelatorioPdvXlsx(
 ): ResultadoImportacaoPDV {
   const resultado: ResultadoImportacaoPDV = {
     sucesso: false,
-    linhas: gerarLinhasIniciais(fundoFixoPadrao),
+    linhas: gerarLinhasIniciais(0),
     datasEncontradas: [],
     movimentos: [],
     ocorrencias: {
@@ -267,6 +274,12 @@ export function parseRelatorioPdvXlsx(
       cancelamentosCuponsTotal: 0,
       cancelamentosItensTotal: 0,
       itens: [],
+    },
+    sobraDinheiro: {
+      valor: 0,
+      tipo: 'exato',
+      real: 0,
+      valorLiquido: 0,
     },
     divergencias: [],
     divergenciasPorForma: [],
@@ -516,8 +529,9 @@ export function parseRelatorioPdvXlsx(
     return resultado
   }
 
-  // Prepara as linhas do formulário
-  const linhasForm = gerarLinhasIniciais(fundoFixoPadrao)
+  // Prepara as linhas do formulário com depósito zerado (0) para receber
+  // EXCLUSIVAMENTE o que o relatório traz na coluna Depósito da linha Dinheiro
+  const linhasForm = gerarLinhasIniciais(0)
   const mapaLinhasPorNorm = new Map<string, LinhaRecebimentoForm>()
 
   // Função para normalizar nome da forma de pagamento para chave única
@@ -666,27 +680,19 @@ export function parseRelatorioPdvXlsx(
         leuAoMenosUmaForma = true
 
         // IMPORTANTE: Se o relatório tiver mais de uma linha para a mesma forma (ex: 2 PDVs com CARTAO CREDITO-TEF Rotativo),
-        // SOMA os valores em vez de sobrescrever a linha inteira!
+        // SOMA as colunas Valor/Real/Sangria/Taxa.
         linhaEncontrada.valor = Math.round(((linhaEncontrada.valor || 0) + valLido) * 100) / 100
-
-        if (linhaEncontrada.id === 'dinheiro') {
-          // Na linha Dinheiro, se o depósito lido no relatório for > 0, acumula depósito; senão mantém fundo fixo
-          if (depLido > 0) {
-            linhaEncontrada.deposito =
-              Math.round(((linhaEncontrada.deposito || 0) + depLido) * 100) / 100
-          } else if (!linhaEncontrada.deposito) {
-            linhaEncontrada.deposito = fundoFixoPadrao
-          }
-        } else {
-          linhaEncontrada.deposito =
-            Math.round(((linhaEncontrada.deposito || 0) + depLido) * 100) / 100
-        }
-
         linhaEncontrada.sangria =
           Math.round(((linhaEncontrada.sangria || 0) + sangLido) * 100) / 100
         linhaEncontrada.taxa =
           Math.round(((linhaEncontrada.taxa || 0) + (taxaLida || 0)) * 100) / 100
         linhaEncontrada.real = Math.round(((linhaEncontrada.real || 0) + realLido) * 100) / 100
+
+        // Regra de Negócio: O Depósito importado vem EXCLUSIVAMENTE do que o relatório traz
+        // na coluna Depósito da linha Dinheiro — substitui qualquer valor anterior e nunca soma
+        // com o fundo configurado do sistema.
+        linhaEncontrada.deposito =
+          Math.round(((linhaEncontrada.deposito || 0) + depLido) * 100) / 100
 
         // Recalcula campos automáticos (Valor Bruto, Valor Líquido, Diferença)
         const recalculada = calcularLinhaRecebimento(linhaEncontrada)
@@ -722,6 +728,47 @@ export function parseRelatorioPdvXlsx(
   }
 
   resultado.linhas = linhasForm
+
+  // Se o relatório não trouxe nenhum depósito (> 0) em nenhuma forma,
+  // apenas como fallback seguro aplica fundoFixoPadrao se ele estiver configurado
+  const linhaDinheiroFinal = linhasForm.find((l) => l.id === 'dinheiro')
+  if (
+    linhaDinheiroFinal &&
+    (!linhaDinheiroFinal.deposito || linhaDinheiroFinal.deposito === 0) &&
+    fundoFixoPadrao > 0
+  ) {
+    linhaDinheiroFinal.deposito = fundoFixoPadrao
+    Object.assign(linhaDinheiroFinal, calcularLinhaRecebimento(linhaDinheiroFinal))
+  }
+
+  // Se o relatório tiver linha Dinheiro duplicada e o depósito somado exceder o total da linha "Totais",
+  // o depósito NÃO pode exceder o total da linha Totais do relatório.
+  if (
+    resultado.totaisRelatorio &&
+    linhaDinheiroFinal &&
+    resultado.totaisRelatorio.deposito > 0 &&
+    linhaDinheiroFinal.deposito > resultado.totaisRelatorio.deposito
+  ) {
+    resultado.avisos.push(
+      `Aviso: O somatório do depósito da linha Dinheiro (R$ ${linhaDinheiroFinal.deposito.toFixed(2)}) excedeu o total de Depósito da linha Totais do relatório (R$ ${resultado.totaisRelatorio.deposito.toFixed(2)}). O valor foi ajustado para R$ ${resultado.totaisRelatorio.deposito.toFixed(2)}.`,
+    )
+    linhaDinheiroFinal.deposito = resultado.totaisRelatorio.deposito
+    Object.assign(linhaDinheiroFinal, calcularLinhaRecebimento(linhaDinheiroFinal))
+  }
+
+  // Mapeia sobra / falta em dinheiro apurada no relatório a partir da linha Dinheiro
+  // (Real − Valor Líquido da linha Dinheiro)
+  if (linhaDinheiroFinal) {
+    const difDinheiro = Math.round((linhaDinheiroFinal.diferenca || 0) * 100) / 100
+    const tipoDif = Math.abs(difDinheiro) <= 0.05 ? 'exato' : difDinheiro > 0 ? 'sobra' : 'falta'
+
+    resultado.sobraDinheiro = {
+      valor: difDinheiro,
+      tipo: tipoDif,
+      real: linhaDinheiroFinal.real || 0,
+      valorLiquido: linhaDinheiroFinal.valorLiquido || 0,
+    }
+  }
 
   // =========================================================================
   // 4. Validação dos Totais com a linha "Totais >" do Relatório
