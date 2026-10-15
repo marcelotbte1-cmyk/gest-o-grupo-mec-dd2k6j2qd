@@ -124,6 +124,14 @@ export function App() {
               }
             />
             <Route
+              path="/fechamento/editar/:id"
+              element={
+                <ProtectedRoute submodulo="fechamentos" acao="editar">
+                  <FechamentoForm />
+                </ProtectedRoute>
+              }
+            />
+            <Route
               path="/fechamento/:id"
               element={
                 <ProtectedRoute submodulo="fechamentos" acao="visualizar">

@@ -236,9 +236,9 @@ export const FechamentoDetalhe: React.FC = () => {
 
         <div className="flex items-center gap-2">
           {canCorrect && (isAdmin || can('fechamentos', 'editar')) && (
-            <Link to={`/fechamento/${fechamento.id}`}>
+            <Link to={`/fechamento/editar/${fechamento.id}`}>
               <Button variant="outline" size="sm" className="text-xs h-8">
-                <Edit3 className="w-3.5 h-3.5 mr-1" /> Corrigir Fechamento
+                <Edit3 className="w-3.5 h-3.5 mr-1" /> Corrigir / Editar Fechamento
               </Button>
             </Link>
           )}

@@ -14,6 +14,7 @@ import {
   FileSpreadsheet,
   Trash2,
   Edit,
+  Edit3,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -501,12 +502,25 @@ export const FechamentosLista: React.FC = () => {
                           </span>
                         </td>
                         <td className="p-2.5 text-center whitespace-nowrap space-x-1">
+                          <Link
+                            to={`/fechamento/editar/${f.id}`}
+                            title="Editar / Digitação Master Retail"
+                          >
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 text-xs text-amber-700 hover:text-amber-900"
+                            >
+                              <Edit3 className="w-3.5 h-3.5 mr-1" /> Editar
+                            </Button>
+                          </Link>
+
                           {isAdmin || canConciliate ? (
                             <Link to="/fechamento-auditoria">
                               <Button
                                 variant="ghost"
                                 size="sm"
-                                className="h-7 text-xs text-amber-700 hover:text-amber-900"
+                                className="h-7 text-xs text-slate-600 hover:text-slate-900"
                               >
                                 <Eye className="w-3.5 h-3.5 mr-1" /> Auditar
                               </Button>
