@@ -275,4 +275,44 @@ describe('Importação do Relatório do PDV (Master Retail XLSX)', () => {
     expect(resultado.sucesso).toBe(false)
     expect(resultado.erros.some((e) => e.includes('recebimentos'))).toBe(true)
   })
+
+  it('deve extrair a loja "SP TAUBATE CENTRO" da aba movimentos quando presente no relatório do PDV', () => {
+    const wb = XLSX.utils.book_new()
+    const rowsMov = [
+      ['Loja', 'PDV', 'Turno', 'Operador', 'Situação', 'Abertura', 'Fechamento'],
+      [
+        'SP TAUBATE CENTRO',
+        '01',
+        'Tarde',
+        'Operador Centro',
+        'Fechado',
+        '14/10/2026 12:00:00',
+        '14/10/2026 20:00:00',
+      ],
+    ]
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rowsMov), 'movimentos')
+
+    const rowsRec = [
+      [
+        'Tp. Recebimento',
+        'Valor',
+        'Depósito',
+        'Sangria',
+        'Valor Bruto',
+        'Taxa',
+        'Valor Líquido',
+        'Real',
+        'Diferença',
+      ],
+      ['Dinheiro', '500,00', '700,00', '0,00', '500,00', '', '500,00', '500,00', '0,00'],
+    ]
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rowsRec), 'recebimentos')
+
+    const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+    const resultado = parseRelatorioPdvXlsx(buffer, 700)
+
+    expect(resultado.sucesso).toBe(true)
+    expect(resultado.lojaArquivo).toBe('SP TAUBATE CENTRO')
+    expect(resultado.datasEncontradas).toContain('2026-10-14')
+  })
 })

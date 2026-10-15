@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react'
+import React, { useState, useRef, useEffect } from 'react'
 import {
   UploadCloud,
   FileSpreadsheet,
@@ -18,12 +18,15 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { useToast } from '@/hooks/use-toast'
+import pb from '@/lib/pocketbase/client'
 import {
   parseRelatorioPdvXlsx,
   ResultadoImportacaoPDV,
-  converterTextoMoedaParaNumero,
-  extrairDataISO,
 } from '@/services/importacaoPdvRelatorioService'
+import {
+  identificarLojaArquivo,
+  ResultadoIdentificacaoLoja,
+} from '@/services/lojaIdentificacaoService'
 import { LinhaRecebimentoForm } from '@/types/fechamentoRecebimentos'
 import type { Loja } from '@/types'
 
@@ -53,13 +56,43 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
   const [analisando, setAnalisando] = useState<boolean>(false)
   const [resultadoParse, setResultadoParse] = useState<ResultadoImportacaoPDV | null>(null)
 
+  // Cache de todas as lojas conhecidas do sistema
+  const [todasLojas, setTodasLojas] = useState<Loja[]>([])
+
+  // Resultado da identificação da loja por apelido/código/nome
+  const [resultadoIdentificacao, setResultadoIdentificacao] =
+    useState<ResultadoIdentificacaoLoja | null>(null)
   // Alerta de bloqueio por loja divergente
   const [lojaDivergenteErro, setLojaDivergenteErro] = useState<string | null>(null)
+  // Alerta com confirmação de loja (ambiguidade ou não identificada)
+  const [lojaConfirmacaoAviso, setLojaConfirmacaoAviso] = useState<string | null>(null)
+  const [usuarioConfirmouLoja, setUsuarioConfirmouLoja] = useState<boolean>(false)
+
   // Alerta não-bloqueante por data divergente
   const [dataDivergenteAviso, setDataDivergenteAviso] = useState<string | null>(null)
 
   // Controle de confirmação de sobreescrita de valores já digitados no formulário
   const [exibirConfirmacaoSobrescrita, setExibirConfirmacaoSobrescrita] = useState<boolean>(false)
+
+  // Carrega lista de lojas para validação com apelidos
+  useEffect(() => {
+    if (!open) return
+    let ativo = true
+    const carregarLojas = async () => {
+      try {
+        const registros = await pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' })
+        if (ativo) {
+          setTodasLojas(registros)
+        }
+      } catch (e) {
+        console.error('Erro ao carregar lojas para conferência de apelidos:', e)
+      }
+    }
+    carregarLojas()
+    return () => {
+      ativo = false
+    }
+  }, [open])
 
   // Verifica se o formulário atual já possui valores digitados
   const formularioPossuiValores = React.useMemo(() => {
@@ -74,7 +107,10 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
     setArquivoNome('')
     setAnalisando(false)
     setResultadoParse(null)
+    setResultadoIdentificacao(null)
     setLojaDivergenteErro(null)
+    setLojaConfirmacaoAviso(null)
+    setUsuarioConfirmouLoja(false)
     setDataDivergenteAviso(null)
     setExibirConfirmacaoSobrescrita(false)
     if (fileInputRef.current) fileInputRef.current.value = ''
@@ -85,14 +121,6 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
     onClose()
   }
 
-  const normalizarTextoComparacao = (str: any) => {
-    return String(str || '')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9]/gi, '')
-      .toLowerCase()
-  }
-
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
@@ -100,7 +128,10 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
     setArquivoNome(file.name)
     setAnalisando(true)
     setResultadoParse(null)
+    setResultadoIdentificacao(null)
     setLojaDivergenteErro(null)
+    setLojaConfirmacaoAviso(null)
+    setUsuarioConfirmouLoja(false)
     setDataDivergenteAviso(null)
     setExibirConfirmacaoSobrescrita(false)
 
@@ -108,28 +139,30 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
       const buffer = await file.arrayBuffer()
       const parse = parseRelatorioPdvXlsx(buffer, fundoFixoLoja)
 
-      // Regra 5: Conferir a LOJA do arquivo (coluna Loja) com a loja do fechamento selecionado — se divergir, bloquear com aviso
+      // Identificação da loja usando Apelidos (aliases), Código e Nome
       if (parse.lojaArquivo && lojaAtual) {
-        const normLojaArq = normalizarTextoComparacao(parse.lojaArquivo)
-        const normLojaAtualCodigo = normalizarTextoComparacao(lojaAtual.codigo)
-        const normLojaAtualNome = normalizarTextoComparacao(lojaAtual.nome)
+        // Usa lista de todas as lojas conhecidas (com fallback incluindo lojaAtual)
+        const listaReferencia = todasLojas.length > 0 ? todasLojas : [lojaAtual]
+        const idResult = identificarLojaArquivo(parse.lojaArquivo, lojaAtual, listaReferencia)
+        setResultadoIdentificacao(idResult)
 
-        // Ex: "Loja 01" ou "L01" ou "Morumbi"
-        const confereLoja =
-          normLojaArq.includes(normLojaAtualCodigo) ||
-          normLojaAtualCodigo.includes(normLojaArq) ||
-          normLojaArq.includes(normLojaAtualNome) ||
-          normLojaAtualNome.includes(normLojaArq)
-
-        if (!confereLoja) {
-          const msg = `O arquivo pertence à ${parse.lojaArquivo}, mas o fechamento atual é da ${lojaAtual.codigo} (${lojaAtual.nome}). Por segurança, a importação foi bloqueada.`
-          setLojaDivergenteErro(msg)
+        if (idResult.bloquearImportacao) {
+          // Arquivo pertence a outra loja conhecida -> Bloqueio estrito
+          setLojaDivergenteErro(
+            idResult.mensagem ||
+              `O arquivo pertence à ${parse.lojaArquivo}, mas o fechamento atual é da ${lojaAtual.codigo} (${lojaAtual.nome}). Por segurança, a importação foi bloqueada.`,
+          )
           setResultadoParse(parse)
           setAnalisando(false)
           return
+        } else if (idResult.precisaConfirmacao) {
+          // Múltipla correspondência ou não identificada -> Pede confirmação do usuário
+          setLojaConfirmacaoAviso(
+            idResult.mensagem ||
+              `O rótulo do arquivo ("${parse.lojaArquivo}") não foi identificado com precisão. Confirme se deseja prosseguir para a ${lojaAtual.codigo} (${lojaAtual.nome}).`,
+          )
         }
       }
-
       // Regra 5: Conferir a data (colunas Abertura/Fechamento) com a data do fechamento em edição, avisando se divergir
       if (parse.datasEncontradas.length > 0 && dataFechamentoAtual) {
         const dataConfere = parse.datasEncontradas.includes(dataFechamentoAtual)
@@ -159,6 +192,22 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
   const handleProsseguir = () => {
     if (!resultadoParse || !resultadoParse.sucesso) return
     if (lojaDivergenteErro) return
+
+    // Se houver aviso de confirmação de loja (ambiguidade ou não identificada) e ainda não confirmou:
+    if (lojaConfirmacaoAviso && !usuarioConfirmouLoja) {
+      setUsuarioConfirmouLoja(true)
+      // Se não tiver valores já digitados, prossegue diretamente
+      if (!formularioPossuiValores) {
+        onConfirmarImportacao(resultadoParse.linhas)
+        toast({
+          title: 'Relatório do PDV importado com sucesso!',
+          description:
+            'Os campos de Recebimentos foram preenchidos automaticamente. Preencha agora Moedas, Quantidade de Tickets e Temperaturas.',
+        })
+        handleModalClose()
+        return
+      }
+    }
 
     // Regra 4: Se o formulário já tiver valores digitados, a importação pergunta antes de sobrescrever.
     if (formularioPossuiValores && !exibirConfirmacaoSobrescrita) {
@@ -264,17 +313,38 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
               </Button>
             </div>
 
-            {/* BLOQUEIO: Loja Divergente */}
+            {/* BLOQUEIO: Loja Divergente (outra loja conhecida identificada) */}
             {lojaDivergenteErro && (
               <div className="p-3 bg-rose-50 border border-rose-200 rounded text-rose-800 space-y-1">
                 <div className="font-bold flex items-center gap-1.5 text-rose-900">
                   <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                  Importação Bloqueada — Divergência de Loja
+                  Importação Bloqueada — Arquivo de Outra Loja
                 </div>
                 <p className="text-xs">{lojaDivergenteErro}</p>
                 <p className="text-[11px] text-rose-700 italic">
-                  Selecione a loja correspondente no topo da tela ou verifique o arquivo exportado.
+                  Selecione a loja correspondente no topo da tela ou verifique o arquivo exportado
+                  do PDV.
                 </p>
+              </div>
+            )}
+
+            {/* AVISO / CONFIRMAÇÃO: Loja com correspondência múltipla ou não identificada */}
+            {lojaConfirmacaoAviso && !lojaDivergenteErro && (
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded text-amber-900 space-y-1">
+                <div className="font-bold flex items-center gap-1.5 text-amber-950">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                  Confirmação de Loja Necessária
+                </div>
+                <p className="text-xs">{lojaConfirmacaoAviso}</p>
+                {usuarioConfirmouLoja ? (
+                  <p className="text-[11px] text-emerald-700 font-semibold pt-1">
+                    ✓ Loja confirmada pelo usuário para importação neste fechamento.
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-amber-800 italic">
+                    Clique em "Confirmar Loja e Prosseguir" para aceitar a importação.
+                  </p>
+                )}
               </div>
             )}
 
@@ -316,6 +386,12 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
                     <strong className="text-slate-900">
                       {resultadoParse.lojaArquivo || 'Não informada na planilha'}
                     </strong>
+                    {resultadoIdentificacao?.status === 'correspondencia_unica' &&
+                      resultadoIdentificacao.ehLojaAtual && (
+                        <span className="block text-[10px] text-emerald-700 font-normal">
+                          (Correspondência confirmada via apelido)
+                        </span>
+                      )}
                   </div>
                   <div>
                     <span className="text-slate-500 block">Data(s) no Arquivo:</span>
@@ -445,7 +521,9 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
             >
               {exibirConfirmacaoSobrescrita
                 ? 'Sim, Sobrescrever e Preencher'
-                : 'Preencher Formulário'}
+                : lojaConfirmacaoAviso && !usuarioConfirmouLoja
+                  ? 'Confirmar Loja e Prosseguir'
+                  : 'Preencher Formulário'}
             </Button>
           )}
         </DialogFooter>

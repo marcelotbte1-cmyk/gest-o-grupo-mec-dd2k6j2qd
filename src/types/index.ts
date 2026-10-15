@@ -49,6 +49,7 @@ export interface Loja {
   modulo_fornecedor?: boolean
   modulo_telemetria?: boolean
   token_admissao?: string
+  apelidos?: string[]
   expand?: {
     empresa_id?: Empresa
   }

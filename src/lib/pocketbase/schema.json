@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-15T00:41:42.330Z",
+  "generatedAt": "2026-10-15T00:55:34.190Z",
   "collections": [
     {
       "name": "users",
@@ -223,6 +223,12 @@
         {
           "name": "d_plus_deposito",
           "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "apelidos",
+          "type": "json",
           "required": false,
           "system": false
         }
