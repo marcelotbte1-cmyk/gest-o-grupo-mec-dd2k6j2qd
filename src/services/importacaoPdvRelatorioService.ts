@@ -261,10 +261,17 @@ function obterAbaPorNome(wb: XLSX.WorkBook, nomeDesejado: string): XLSX.WorkShee
 export function parseRelatorioPdvXlsx(
   fileBuffer: ArrayBuffer,
   fundoFixoPadrao: number = 0,
+  formasAdicionaisLoja: Array<{
+    id?: string
+    nome_relatorio: string
+    tipo?: 'cartao' | 'dinheiro' | 'eletronico' | 'outro'
+    conta_faturamento?: boolean
+    bandeiras?: string[]
+  }> = [],
 ): ResultadoImportacaoPDV {
   const resultado: ResultadoImportacaoPDV = {
     sucesso: false,
-    linhas: gerarLinhasIniciais(0),
+    linhas: gerarLinhasIniciais(0, formasAdicionaisLoja),
     datasEncontradas: [],
     movimentos: [],
     ocorrencias: {
@@ -530,8 +537,9 @@ export function parseRelatorioPdvXlsx(
   }
 
   // Prepara as linhas do formulário com depósito zerado (0) para receber
-  // EXCLUSIVAMENTE o que o relatório traz na coluna Depósito da linha Dinheiro
-  const linhasForm = gerarLinhasIniciais(0)
+  // EXCLUSIVAMENTE o que o relatório traz na coluna Depósito da linha Dinheiro,
+  // incorporando as formas adicionais cadastradas para a loja.
+  const linhasForm = gerarLinhasIniciais(0, formasAdicionaisLoja)
   const mapaLinhasPorNorm = new Map<string, LinhaRecebimentoForm>()
 
   // Função para normalizar nome da forma de pagamento para chave única
@@ -543,7 +551,7 @@ export function parseRelatorioPdvXlsx(
       .replace(/parc/g, 'parc')
   }
 
-  // Adiciona ao mapa cada forma de pagamento fixa do formulário
+  // Adiciona ao mapa cada forma de pagamento (fixa ou adicional) do formulário
   linhasForm.forEach((lf) => {
     mapaLinhasPorNorm.set(normalizarFormaPgto(lf.tipoRecebimento), lf)
     // Aliases para máxima compatibilidade

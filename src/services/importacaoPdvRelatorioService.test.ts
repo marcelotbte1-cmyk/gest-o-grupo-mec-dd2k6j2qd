@@ -574,4 +574,138 @@ describe('Importação do Relatório do PDV (Master Retail XLSX)', () => {
       resultado.avisos.some((a) => a.includes('não-mapeadas') || a.includes('não mapeada')),
     ).toBe(true)
   })
+
+  it('(ITEM 3) Deve mapear forma de pagamento adicional configurada para a loja ("POS CREDITO-Pos Credito-Parc. 2x") e zerar divergências', () => {
+    const wb = XLSX.utils.book_new()
+    const rowsRec = [
+      [
+        'Tp. Recebimento',
+        'Valor',
+        'Depósito',
+        'Sangria',
+        'Valor Bruto',
+        'Taxa',
+        'Valor Líquido',
+        'Real',
+        'Diferença',
+      ],
+      ['Dinheiro', '1.498,90', '1.000,00', '0,00', '2.498,90', '', '2.498,90', '2.499,85', '0,95'],
+      [
+        'TEF DEBITO-Mastercard Maestro',
+        '1.356,16',
+        '0,00',
+        '0,00',
+        '1.356,16',
+        '',
+        '1.356,16',
+        '1.356,16',
+        '0,00',
+      ],
+      [
+        'TEF CREDITO-Mastercard Rotativo',
+        '984,36',
+        '0,00',
+        '0,00',
+        '984,36',
+        '',
+        '984,36',
+        '984,36',
+        '0,00',
+      ],
+      [
+        'TEF CREDITO-Visa Rotativo',
+        '885,79',
+        '0,00',
+        '0,00',
+        '885,79',
+        '',
+        '885,79',
+        '885,79',
+        '0,00',
+      ],
+      [
+        'TEF DEBITO-Visa Electron',
+        '707,79',
+        '0,00',
+        '0,00',
+        '707,79',
+        '',
+        '707,79',
+        '707,79',
+        '0,00',
+      ],
+      [
+        'TEF CREDITO-Elo Rotativo',
+        '124,91',
+        '0,00',
+        '0,00',
+        '124,91',
+        '',
+        '124,91',
+        '124,91',
+        '0,00',
+      ],
+      ['TEF CREDITO-Elo Parc. 2x', '47,92', '0,00', '0,00', '47,92', '', '47,92', '47,92', '0,00'],
+      [
+        'TEF CREDITO-Visa Parc. 2x',
+        '132,38',
+        '0,00',
+        '0,00',
+        '132,38',
+        '',
+        '132,38',
+        '132,38',
+        '0,00',
+      ],
+      ['TEF DEBITO-Maestro', '0,86', '0,00', '0,00', '0,86', '', '0,86', '0,86', '0,00'],
+      [
+        'POS CREDITO-Pos Credito-Parc. 2x',
+        '101,24',
+        '0,00',
+        '0,00',
+        '101,24',
+        '',
+        '101,24',
+        '101,24',
+        '0,00',
+      ],
+      ['Totais =>', '5.840,31', '1.000,00', '0,00', '6.840,31', '', '6.840,31', '6.841,26', '0,95'],
+    ]
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rowsRec), 'recebimentos')
+
+    const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+
+    // 1. Sem a forma adicional cadastrada: acusa 1 forma não mapeada
+    const resSemForma = parseRelatorioPdvXlsx(buffer, 0, [])
+    expect(resSemForma.formasNaoMapeadas).toHaveLength(1)
+    expect(resSemForma.formasNaoMapeadas[0].nome).toBe('POS CREDITO-Pos Credito-Parc. 2x')
+    expect(resSemForma.formasNaoMapeadas[0].valor).toBe(101.24)
+    expect(resSemForma.divergencias.some((d) => Math.abs(d.diferenca) === 101.24)).toBe(true)
+
+    // 2. Com a forma adicional cadastrada na loja (L05): entra normalmente na tabela e não há forma não mapeada
+    const formasAdicionaisL05 = [
+      {
+        id: 'fa_l05_pos_cred_2x',
+        nome_relatorio: 'POS CREDITO-Pos Credito-Parc. 2x',
+        tipo: 'cartao' as const,
+        conta_faturamento: true,
+        bandeiras: ['Mastercard', 'Visa'],
+      },
+    ]
+
+    const resComForma = parseRelatorioPdvXlsx(buffer, 0, formasAdicionaisL05)
+    expect(resComForma.formasNaoMapeadas).toHaveLength(0)
+    const linhaPos = resComForma.linhas.find(
+      (l) => l.tipoRecebimento === 'POS CREDITO-Pos Credito-Parc. 2x',
+    )
+    expect(linhaPos).toBeDefined()
+    expect(linhaPos?.valor).toBe(101.24)
+    expect(linhaPos?.real).toBe(101.24)
+    expect(linhaPos?.ehAdicional).toBe(true)
+    // Divergência de Valor e Real foi a ZERO
+    const divValor = resComForma.divergencias.find((d) => d.campo === 'Valor')
+    const divReal = resComForma.divergencias.find((d) => d.campo === 'Real')
+    expect(divValor).toBeUndefined()
+    expect(divReal).toBeUndefined()
+  })
 })

@@ -67,6 +67,27 @@ const mockLojas: Loja[] = [
     created: '',
     updated: '',
   },
+  {
+    id: 'loja5',
+    codigo: 'Loja 05',
+    nome: 'Cacau Show Shopping Patio Pinda',
+    empresa_id: 'emp1',
+    segmento: 'Franquia Cacau Show',
+    local_tipo: 'Loja de Shopping',
+    apelidos: [
+      'SP PINDAMONHANGABA SH PATIO PINDA',
+      'Pindamonhangaba Shopping Patio Pinda',
+      'Patio Pinda',
+      'CACAU SHOW SHOPPING PATIO PINDA',
+      'PATIO PINDA CACAU',
+      'SHOPPING PATIO PINDA',
+      'PINDA SHOPPING',
+      'L05',
+      'L5',
+    ],
+    created: '',
+    updated: '',
+  },
 ]
 
 describe('Serviço de Identificação de Loja por Apelidos e Rótulo do PDV', () => {
@@ -118,6 +139,30 @@ describe('Serviço de Identificação de Loja por Apelidos e Rótulo do PDV', ()
     expect(res.lojaIdentificada?.codigo).toBe('Loja 07')
     expect(res.ehLojaAtual).toBe(false)
     expect(res.bloquearImportacao).toBe(true)
+  })
+
+  it('(ITEM 1) Rótulo "SP PINDAMONHANGABA SH PATIO PINDA" identifica unicamente a Loja 05 sem pedir confirmação', () => {
+    const loja05 = mockLojas.find((l) => l.codigo === 'Loja 05')!
+    const res = identificarLojaArquivo('SP PINDAMONHANGABA SH PATIO PINDA', loja05, mockLojas)
+
+    expect(res.status).toBe('correspondencia_unica')
+    expect(res.lojaIdentificada?.codigo).toBe('Loja 05')
+    expect(res.ehLojaAtual).toBe(true)
+    expect(res.bloquearImportacao).toBe(false)
+    expect(res.precisaConfirmacao).toBe(false)
+  })
+
+  it('(ITEM 1) Variações "Pindamonhangaba Shopping Patio Pinda" e "Patio Pinda" identificam unicamente a Loja 05', () => {
+    const loja05 = mockLojas.find((l) => l.codigo === 'Loja 05')!
+    const res1 = identificarLojaArquivo('Pindamonhangaba Shopping Patio Pinda', loja05, mockLojas)
+    expect(res1.status).toBe('correspondencia_unica')
+    expect(res1.lojaIdentificada?.codigo).toBe('Loja 05')
+    expect(res1.precisaConfirmacao).toBe(false)
+
+    const res2 = identificarLojaArquivo('Patio Pinda', loja05, mockLojas)
+    expect(res2.status).toBe('correspondencia_unica')
+    expect(res2.lojaIdentificada?.codigo).toBe('Loja 05')
+    expect(res2.precisaConfirmacao).toBe(false)
   })
 
   it('Solicita confirmação/escolha se o rótulo for ambíguo ou desconhecido (não bloqueia sumariamente)', () => {

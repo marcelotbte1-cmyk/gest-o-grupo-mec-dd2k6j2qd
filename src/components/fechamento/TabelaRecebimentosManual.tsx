@@ -185,7 +185,6 @@ export const TabelaRecebimentosManual: React.FC<TabelaRecebimentosManualProps> =
                     <td className="p-2 border-r border-slate-200 text-right font-mono font-medium bg-slate-50 text-slate-800">
                       {formatBRL(linha.valorBruto)}
                     </td>
-
                     {/* TAXA */}
                     <td className="p-1.5 border-r border-slate-200 text-right">
                       <Input

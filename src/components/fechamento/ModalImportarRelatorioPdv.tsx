@@ -23,6 +23,8 @@ import {
   parseRelatorioPdvXlsx,
   ResultadoImportacaoPDV,
 } from '@/services/importacaoPdvRelatorioService'
+import { listarFormasPagamentoAdicionais } from '@/services/lojaFormasPagamentoAdicionaisService'
+import type { FormaPagamentoAdicional } from '@/types'
 import {
   identificarLojaArquivo,
   ResultadoIdentificacaoLoja,
@@ -58,6 +60,8 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
 
   // Cache de todas as lojas conhecidas do sistema
   const [todasLojas, setTodasLojas] = useState<Loja[]>([])
+  // Formas adicionais cadastradas para a loja ativa
+  const [formasAdicionaisLoja, setFormasAdicionaisLoja] = useState<FormaPagamentoAdicional[]>([])
 
   // Resultado da identificação da loja por apelido/código/nome
   const [resultadoIdentificacao, setResultadoIdentificacao] =
@@ -78,21 +82,25 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
   useEffect(() => {
     if (!open) return
     let ativo = true
-    const carregarLojas = async () => {
+    const carregarDados = async () => {
       try {
-        const registros = await pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' })
+        const [registrosLojas, formas] = await Promise.all([
+          pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
+          lojaAtual?.id ? listarFormasPagamentoAdicionais(lojaAtual.id) : Promise.resolve([]),
+        ])
         if (ativo) {
-          setTodasLojas(registros)
+          setTodasLojas(registrosLojas)
+          setFormasAdicionaisLoja(formas)
         }
       } catch (e) {
-        console.error('Erro ao carregar lojas para conferência de apelidos:', e)
+        console.error('Erro ao carregar lojas ou formas adicionais:', e)
       }
     }
-    carregarLojas()
+    carregarDados()
     return () => {
       ativo = false
     }
-  }, [open])
+  }, [open, lojaAtual?.id])
 
   // Verifica se o formulário atual já possui valores digitados
   const formularioPossuiValores = React.useMemo(() => {
@@ -137,7 +145,19 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
 
     try {
       const buffer = await file.arrayBuffer()
-      const parse = parseRelatorioPdvXlsx(buffer, fundoFixoLoja)
+      // Se lojaAtual já possui formas adicionais carregadas, passa para o parse.
+      // Se ainda não carregou, tenta buscar sob demanda.
+      let formasParaParse = formasAdicionaisLoja
+      if (formasParaParse.length === 0 && lojaAtual?.id) {
+        try {
+          formasParaParse = await listarFormasPagamentoAdicionais(lojaAtual.id)
+          setFormasAdicionaisLoja(formasParaParse)
+        } catch {
+          /* intentionally ignored */
+        }
+      }
+
+      const parse = parseRelatorioPdvXlsx(buffer, fundoFixoLoja, formasParaParse)
 
       // Identificação da loja usando Apelidos (aliases), Código e Nome
       if (parse.lojaArquivo && lojaAtual) {
@@ -163,20 +183,20 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
           )
         }
       }
-      // Regra (2): Data do relatório: se identificada e divergir da tela, informar que a data será ajustada
-      if (parse.datasEncontradas.length > 0 && dataFechamentoAtual) {
-        const dataConfere = parse.datasEncontradas.includes(dataFechamentoAtual)
-        if (!dataConfere) {
-          const datasStr = parse.datasEncontradas
-            .map((d) => d.split('-').reverse().join('/'))
-            .join(', ')
+      // Regra (2) DATA SEMPRE DO RELATÓRIO: quando o relatório importado traz data (ex. 12/10/2026)
+      // divergente da data selecionada na tela (13/10/2026), a data do fechamento deve ser preenchida
+      // EXATAMENTE com a data do relatório (equivalente ao dia do fechamento do arquivo), sem ambiguidade —
+      // o fechamento fica na data do relatório, com aviso claro informando o ajuste.
+      if (parse.dataRelatorioSugerida) {
+        const dtRelatorioFormatada = parse.dataRelatorioSugerida.split('-').reverse().join('/')
+        if (dataFechamentoAtual && parse.dataRelatorioSugerida !== dataFechamentoAtual) {
           const dtAtualFormatada = dataFechamentoAtual.split('-').reverse().join('/')
           setDataDivergenteAviso(
-            `A data do relatório (${datasStr}) difere da data selecionada na tela (${dtAtualFormatada}). Ao confirmar, a data do fechamento será ajustada automaticamente para a data do relatório (${datasStr}).`,
+            `A data do relatório (${dtRelatorioFormatada}) difere da data selecionada na tela (${dtAtualFormatada}). O fechamento será preenchido exatamente com a data do relatório (${dtRelatorioFormatada}).`,
           )
         }
       } else if (parse.datasEncontradas.length === 0) {
-        // Se a data não puder ser lida, avisar
+        // Se a data não puder ser lida na planilha, avisar que a data da tela será mantida
         setDataDivergenteAviso(
           'Aviso: Não foi possível identificar a data de abertura/fechamento na aba movimentos do arquivo. A data selecionada na tela será mantida.',
         )
@@ -210,7 +230,7 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
           title: 'Relatório do PDV importado com sucesso!',
           description:
             dataSugerida && dataSugerida !== dataFechamentoAtual
-              ? `Os campos de Recebimentos foram preenchidos e a data foi ajustada para ${dataSugerida.split('-').reverse().join('/')}. Preencha agora Moedas, Quantidade de Tickets e Temperaturas.`
+              ? `Os campos de Recebimentos foram preenchidos e a data do fechamento foi ajustada para ${dataSugerida.split('-').reverse().join('/')} (data do relatório). Preencha agora Moedas, Quantidade de Tickets e Temperaturas.`
               : 'Os campos de Recebimentos foram preenchidos automaticamente. Preencha agora Moedas, Quantidade de Tickets e Temperaturas.',
         })
         handleModalClose()
@@ -218,19 +238,19 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
       }
     }
 
-    // Regra 4: Se o formulário já tiver valores digitados, a importação pergunta antes de sobrescrever.
+    // Se o formulário já tiver valores digitados, pergunta antes de sobrescrever
     if (formularioPossuiValores && !exibirConfirmacaoSobrescrita) {
       setExibirConfirmacaoSobrescrita(true)
       return
     }
 
-    // Aplica importação
+    // Aplica importação garantindo data do relatório
     onConfirmarImportacao(resultadoParse.linhas, dataSugerida)
     toast({
       title: 'Relatório do PDV importado com sucesso!',
       description:
         dataSugerida && dataSugerida !== dataFechamentoAtual
-          ? `Os campos de Recebimentos foram preenchidos e a data foi ajustada para ${dataSugerida.split('-').reverse().join('/')}. Preencha agora Moedas, Quantidade de Tickets e Temperaturas.`
+          ? `Os campos de Recebimentos foram preenchidos e a data do fechamento foi ajustada para ${dataSugerida.split('-').reverse().join('/')} (data do relatório). Preencha agora Moedas, Quantidade de Tickets e Temperaturas.`
           : 'Os campos de Recebimentos foram preenchidos automaticamente. Preencha agora Moedas, Quantidade de Tickets e Temperaturas.',
     })
     handleModalClose()

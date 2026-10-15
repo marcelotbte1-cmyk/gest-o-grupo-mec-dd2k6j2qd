@@ -873,7 +873,9 @@ export const FechamentoForm: React.FC = () => {
         linhasAtuais={linhas}
         onConfirmarImportacao={(novasLinhas, dataSugerida) => {
           setLinhas(novasLinhas)
-          if (dataSugerida && dataSugerida !== dataFechamento) {
+          // Regra (2) DATA SEMPRE DO RELATÓRIO: data do fechamento é preenchida
+          // EXATAMENTE com a data do relatório, sem conflito de datas.
+          if (dataSugerida) {
             setDataFechamento(dataSugerida)
           }
           setSucessoSalvo(false)

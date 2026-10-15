@@ -54,9 +54,15 @@ export async function persistirFechamentoManual(params: SalvarFechamentoManualPa
   linhas.forEach((l) => {
     const valLiq = l.valorLiquido || 0
     const nome = l.id
-    if (nome === 'dinheiro') {
-      totalDinheiro += valLiq
-    } else if (nome === 'cheque') {
+    if (l.ehAdicional) {
+      if (l.tipoAdicional === 'dinheiro') {
+        totalDinheiro += valLiq
+      } else if (l.tipoAdicional === 'cartao') {
+        totalCartao += valLiq
+      } else if (l.tipoAdicional === 'eletronico') {
+        totalPix += valLiq
+      }
+    } else if (nome === 'dinheiro' || nome === 'cheque') {
       totalDinheiro += valLiq
     } else if (nome.startsWith('tef_') || nome.startsWith('pos_')) {
       totalCartao += valLiq
@@ -73,13 +79,18 @@ export async function persistirFechamentoManual(params: SalvarFechamentoManualPa
   const recebimentosDetalhes = linhas.map((l) => ({
     meioNome: l.tipoRecebimento,
     categoria:
-      l.id === 'dinheiro'
+      l.categoria ||
+      (l.id === 'dinheiro'
         ? 'Dinheiro'
         : l.id.includes('pix')
           ? 'PIX'
           : l.id.includes('ifood')
             ? 'iFood'
-            : 'Cartões',
+            : l.tipoAdicional === 'cartao'
+              ? 'Cartões'
+              : l.tipoAdicional === 'dinheiro'
+                ? 'Dinheiro'
+                : 'Cartões'),
     valor: l.valor,
     deposito: l.deposito,
     sangria: l.sangria,

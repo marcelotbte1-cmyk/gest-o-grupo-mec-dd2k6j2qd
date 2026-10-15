@@ -17,8 +17,13 @@ export interface LinhaRecebimentoForm {
   diferenca: number // Real - Valor Líquido
   // Moedas (apenas para a linha Dinheiro)
   moedas?: number
-  // Sub-linhas por bandeira (para cartões TEF/POS)
+  // Sub-linhas por bandeira (para cartões TEF/POS ou formas adicionais)
   subLinhas?: SubLinhaBandeira[]
+  // Identifica se é forma de pagamento adicional configurada da loja
+  ehAdicional?: boolean
+  tipoAdicional?: 'cartao' | 'dinheiro' | 'eletronico' | 'outro'
+  categoria?: string
+  contaFaturamento?: boolean
 }
 
 export const LINHAS_FIXAS_CONFIG: Array<{
@@ -95,8 +100,17 @@ export function calcularLinhaRecebimento(
   }
 }
 
-export function gerarLinhasIniciais(depositoFundoFixo: number = 0): LinhaRecebimentoForm[] {
-  return LINHAS_FIXAS_CONFIG.map((cfg) => {
+export function gerarLinhasIniciais(
+  depositoFundoFixo: number = 0,
+  formasAdicionais: Array<{
+    id?: string
+    nome_relatorio: string
+    tipo?: 'cartao' | 'dinheiro' | 'eletronico' | 'outro'
+    conta_faturamento?: boolean
+    bandeiras?: string[]
+  }> = [],
+): LinhaRecebimentoForm[] {
+  const fixas = LINHAS_FIXAS_CONFIG.map((cfg) => {
     const isDinheiro = cfg.id === 'dinheiro'
     const subLinhas: SubLinhaBandeira[] | undefined = cfg.subLinhasPadrao
       ? cfg.subLinhasPadrao.map((nome, idx) => ({
@@ -116,8 +130,37 @@ export function gerarLinhasIniciais(depositoFundoFixo: number = 0): LinhaRecebim
       real: 0,
       moedas: isDinheiro ? 0 : undefined,
       subLinhas,
+      ehAdicional: false,
     })
   })
+
+  const adicionais = (formasAdicionais || []).map((fa, idx) => {
+    const id = fa.id || `adic_${idx}_${fa.nome_relatorio.toLowerCase().replace(/[^a-z0-9]/g, '_')}`
+    const subLinhas: SubLinhaBandeira[] | undefined =
+      Array.isArray(fa.bandeiras) && fa.bandeiras.length > 0
+        ? fa.bandeiras.map((bNome, bIdx) => ({
+            id: `${id}_band_${bIdx}`,
+            descricao: bNome,
+            valorLiquido: 0,
+          }))
+        : undefined
+
+    return calcularLinhaRecebimento({
+      id,
+      tipoRecebimento: fa.nome_relatorio,
+      valor: 0,
+      deposito: 0,
+      sangria: 0,
+      taxa: 0,
+      real: 0,
+      subLinhas,
+      ehAdicional: true,
+      tipoAdicional: fa.tipo || 'cartao',
+      contaFaturamento: fa.conta_faturamento !== false,
+    })
+  })
+
+  return [...fixas, ...adicionais]
 }
 
 export interface TotaisRecebimentosMasterRetail {

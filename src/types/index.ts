@@ -140,6 +140,24 @@ export interface PDV {
   }
 }
 
+export interface FormaPagamentoAdicional {
+  id: string
+  loja_id: string
+  nome_relatorio: string
+  chave_normalizada: string
+  tipo: 'cartao' | 'dinheiro' | 'eletronico' | 'outro'
+  categoria?: string
+  conta_faturamento?: boolean
+  bandeiras?: string[]
+  ativo?: boolean
+  observacoes?: string
+  created?: string
+  updated?: string
+  expand?: {
+    loja_id?: Loja
+  }
+}
+
 export interface MeioPagamento {
   id: string
   nome: string

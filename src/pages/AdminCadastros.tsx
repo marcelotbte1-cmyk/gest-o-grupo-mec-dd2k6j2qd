@@ -51,6 +51,13 @@ import {
   salvarCampanha,
   excluirCampanha,
 } from '@/services/ponto'
+import {
+  listarTodasFormasPagamentoAdicionais,
+  salvarFormaPagamentoAdicional,
+  excluirFormaPagamentoAdicional,
+} from '@/services/lojaFormasPagamentoAdicionaisService'
+import type { FormaPagamentoAdicional } from '@/types'
+import { Switch } from '@/components/ui/switch'
 
 export const AdminCadastros: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -60,6 +67,12 @@ export const AdminCadastros: React.FC = () => {
   const [empresas, setEmpresas] = useState<Empresa[]>([])
   const [lojas, setLojas] = useState<Loja[]>([])
   const [meios, setMeios] = useState<MeioPagamento[]>([])
+  const [formasAdicionais, setFormasAdicionais] = useState<FormaPagamentoAdicional[]>([])
+  const [lojaFiltroFormasAdicionais, setLojaFiltroFormasAdicionais] = useState<string>('todas')
+  const [modalFormaAdicionalAberto, setModalFormaAdicionalAberto] = useState(false)
+  const [formaAdicionalEditando, setFormaAdicionalEditando] =
+    useState<Partial<FormaPagamentoAdicional> | null>(null)
+  const [bandeirasInput, setBandeirasInput] = useState('')
   const [regras, setRegras] = useState<Regra[]>([])
   const [horariosLojas, setHorariosLojas] = useState<PontoLojaHorario[]>([])
   const [campanhas, setCampanhas] = useState<PontoCampanha[]>([])
@@ -81,7 +94,7 @@ export const AdminCadastros: React.FC = () => {
   const carregarTudo = async () => {
     try {
       setLoading(true)
-      const [empRes, ljRes, meiosRes, regRes, horariosRes, campanhasRes, pdvsRes] =
+      const [empRes, ljRes, meiosRes, regRes, horariosRes, campanhasRes, pdvsRes, formasAdicRes] =
         await Promise.all([
           pb.collection('empresas').getFullList<Empresa>({ sort: 'cnpj' }),
           pb.collection('lojas').getFullList<Loja>({ sort: 'codigo', expand: 'empresa_id' }),
@@ -90,6 +103,7 @@ export const AdminCadastros: React.FC = () => {
           listarTodosHorariosLojas(),
           listarCampanhas(),
           pb.collection('pdvs').getFullList<PDV>({ sort: 'codigo', expand: 'loja_id' }),
+          listarTodasFormasPagamentoAdicionais(),
         ])
       setEmpresas(empRes)
       setLojas(ljRes)
@@ -98,6 +112,7 @@ export const AdminCadastros: React.FC = () => {
       setHorariosLojas(horariosRes)
       setCampanhas(campanhasRes)
       setPdvs(pdvsRes)
+      setFormasAdicionais(formasAdicRes)
     } catch (err) {
       console.error('Erro ao carregar cadastros:', err)
     } finally {
@@ -149,6 +164,9 @@ export const AdminCadastros: React.FC = () => {
           </TabsTrigger>
           <TabsTrigger value="meios" className="text-xs">
             Meios de Pagamento
+          </TabsTrigger>
+          <TabsTrigger value="formas_adicionais" className="text-xs">
+            Formas Adicionais PDV
           </TabsTrigger>
           <TabsTrigger value="regras" className="text-xs">
             Motor de Regras
@@ -438,6 +456,186 @@ export const AdminCadastros: React.FC = () => {
           </Card>
         </TabsContent>
 
+        {/* Tab Formas de Pagamento Adicionais por Loja */}
+        <TabsContent value="formas_adicionais" className="space-y-4">
+          <Card className="border-slate-200 shadow-sm overflow-hidden">
+            <CardHeader className="p-4 pb-2 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                  Formas de Pagamento Adicionais por Loja ({formasAdicionais.length})
+                </CardTitle>
+                <CardDescription className="text-xs text-slate-500">
+                  Formas de recebimento específicas do PDV de cada loja que não existem nas linhas
+                  fixas do formulário. Quando presentes no relatório, entram na tabela de
+                  recebimentos automaticamente.
+                </CardDescription>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Select
+                  value={lojaFiltroFormasAdicionais}
+                  onValueChange={setLojaFiltroFormasAdicionais}
+                >
+                  <SelectTrigger className="w-52 h-8 text-xs">
+                    <SelectValue placeholder="Filtrar por loja" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="todas">Todas as Lojas</SelectItem>
+                    {lojas.map((lj) => (
+                      <SelectItem key={lj.id} value={lj.id}>
+                        {lj.codigo} - {lj.nome}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    const lojaInicial =
+                      lojaFiltroFormasAdicionais !== 'todas'
+                        ? lojaFiltroFormasAdicionais
+                        : lojas[0]?.id || ''
+                    setFormaAdicionalEditando({
+                      loja_id: lojaInicial,
+                      nome_relatorio: '',
+                      tipo: 'cartao',
+                      categoria: 'Crédito',
+                      conta_faturamento: true,
+                      bandeiras: [],
+                      ativo: true,
+                      observacoes: '',
+                    })
+                    setBandeirasInput('')
+                    setModalFormaAdicionalAberto(true)
+                  }}
+                  className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8 flex items-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Nova Forma Adicional</span>
+                </Button>
+              </div>
+            </CardHeader>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
+                  <tr>
+                    <th className="p-3">Loja</th>
+                    <th className="p-3">Nome no Relatório PDV</th>
+                    <th className="p-3">Tipo</th>
+                    <th className="p-3 text-center">Faturamento / Meta</th>
+                    <th className="p-3">Bandeiras / Sub-linhas</th>
+                    <th className="p-3 text-center">Status</th>
+                    <th className="p-3 text-center">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {formasAdicionais
+                    .filter(
+                      (fa) =>
+                        lojaFiltroFormasAdicionais === 'todas' ||
+                        fa.loja_id === lojaFiltroFormasAdicionais,
+                    )
+                    .map((fa) => {
+                      const l = fa.expand?.loja_id || lojas.find((lj) => lj.id === fa.loja_id)
+                      const bandeirasLista = Array.isArray(fa.bandeiras) ? fa.bandeiras : []
+                      return (
+                        <tr key={fa.id} className="hover:bg-slate-50">
+                          <td className="p-3 font-semibold text-slate-800">
+                            {l ? `${l.codigo} - ${l.nome}` : fa.loja_id}
+                          </td>
+                          <td className="p-3 font-mono font-medium text-slate-900">
+                            {fa.nome_relatorio}
+                          </td>
+                          <td className="p-3 text-slate-700 capitalize">
+                            {fa.tipo === 'cartao'
+                              ? 'Cartão'
+                              : fa.tipo === 'dinheiro'
+                                ? 'Dinheiro'
+                                : fa.tipo === 'eletronico'
+                                  ? 'Eletrônico'
+                                  : 'Outro'}
+                          </td>
+                          <td className="p-3 text-center text-slate-700">
+                            {fa.conta_faturamento !== false ? 'Sim' : 'Não'}
+                          </td>
+                          <td className="p-3 text-slate-600 text-[11px]">
+                            {bandeirasLista.length > 0 ? bandeirasLista.join(', ') : '-'}
+                          </td>
+                          <td className="p-3 text-center">
+                            <span
+                              className={`text-[10px] ${
+                                fa.ativo !== false
+                                  ? 'text-emerald-700 font-semibold'
+                                  : 'text-slate-400'
+                              }`}
+                            >
+                              {fa.ativo !== false ? 'Ativo' : 'Inativo'}
+                            </span>
+                          </td>
+                          <td className="p-3 text-center space-x-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 w-7 p-0 text-slate-600 hover:text-amber-700"
+                              onClick={() => {
+                                setFormaAdicionalEditando(fa)
+                                setBandeirasInput(
+                                  Array.isArray(fa.bandeiras) ? fa.bandeiras.join(', ') : '',
+                                )
+                                setModalFormaAdicionalAberto(true)
+                              }}
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 w-7 p-0 text-slate-600 hover:text-red-700"
+                              onClick={async () => {
+                                if (
+                                  confirm(
+                                    `Deseja realmente excluir a forma adicional "${fa.nome_relatorio}"?`,
+                                  )
+                                ) {
+                                  try {
+                                    await excluirFormaPagamentoAdicional(fa.id)
+                                    setFormasAdicionais((prev) =>
+                                      prev.filter((item) => item.id !== fa.id),
+                                    )
+                                    sonnerToast.success('Forma adicional excluída com sucesso.')
+                                  } catch (err: any) {
+                                    sonnerToast.error(
+                                      err.message || 'Erro ao excluir forma adicional.',
+                                    )
+                                  }
+                                }
+                              }}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  {formasAdicionais.filter(
+                    (fa) =>
+                      lojaFiltroFormasAdicionais === 'todas' ||
+                      fa.loja_id === lojaFiltroFormasAdicionais,
+                  ).length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="p-8 text-center text-slate-400">
+                        Nenhuma forma de pagamento adicional cadastrada para o filtro selecionado.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </TabsContent>
+
         {/* Tab Regras do Motor */}
         <TabsContent value="regras" className="space-y-4">
           <Card className="border-slate-200 shadow-sm overflow-hidden">
@@ -701,6 +899,233 @@ export const AdminCadastros: React.FC = () => {
           </Card>
         </TabsContent>
       </Tabs>
+
+      {/* Modal Cadastro/Edição de Forma de Pagamento Adicional */}
+      <Dialog open={modalFormaAdicionalAberto} onOpenChange={setModalFormaAdicionalAberto}>
+        <DialogContent className="max-w-md">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault()
+              if (
+                !formaAdicionalEditando?.loja_id ||
+                !formaAdicionalEditando?.nome_relatorio?.trim()
+              ) {
+                sonnerToast.error(
+                  'Selecione a loja e informe o nome da forma exatamente como aparece no relatório.',
+                )
+                return
+              }
+
+              const bandeirasArray = bandeirasInput
+                .split(',')
+                .map((b) => b.trim())
+                .filter(Boolean)
+
+              try {
+                const salvo = await salvarFormaPagamentoAdicional({
+                  id: formaAdicionalEditando.id,
+                  loja_id: formaAdicionalEditando.loja_id,
+                  nome_relatorio: formaAdicionalEditando.nome_relatorio.trim(),
+                  tipo: (formaAdicionalEditando.tipo as any) || 'cartao',
+                  categoria: formaAdicionalEditando.categoria?.trim() || 'Cartões',
+                  conta_faturamento: formaAdicionalEditando.conta_faturamento !== false,
+                  bandeiras: bandeirasArray,
+                  ativo: formaAdicionalEditando.ativo !== false,
+                  observacoes: formaAdicionalEditando.observacoes?.trim() || '',
+                })
+
+                setFormasAdicionais((prev) => {
+                  const idx = prev.findIndex((item) => item.id === salvo.id)
+                  if (idx >= 0) {
+                    const copia = [...prev]
+                    copia[idx] = salvo
+                    return copia
+                  }
+                  return [...prev, salvo]
+                })
+
+                sonnerToast.success('Forma adicional salva com sucesso!')
+                setModalFormaAdicionalAberto(false)
+              } catch (err: any) {
+                sonnerToast.error(err.message || 'Erro ao salvar forma de pagamento adicional.')
+              }
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle className="text-sm font-bold text-slate-900">
+                {formaAdicionalEditando?.id
+                  ? 'Editar Forma Adicional'
+                  : 'Nova Forma de Pagamento Adicional'}
+              </DialogTitle>
+              <DialogDescription className="text-xs text-slate-500">
+                Cadastre a forma exatamente como vem no relatório do PDV da loja.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-3 py-3 text-xs">
+              <div>
+                <Label className="text-xs">Loja *</Label>
+                <Select
+                  value={formaAdicionalEditando?.loja_id || ''}
+                  onValueChange={(val) =>
+                    setFormaAdicionalEditando((prev) => ({ ...prev, loja_id: val }))
+                  }
+                >
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue placeholder="Selecione a loja" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {lojas.map((lj) => (
+                      <SelectItem key={lj.id} value={lj.id}>
+                        {lj.codigo} - {lj.nome}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div>
+                <Label className="text-xs">Nome no Relatório do PDV *</Label>
+                <Input
+                  type="text"
+                  placeholder="Ex: POS CREDITO-Pos Credito-Parc. 2x"
+                  className="h-8 text-xs font-mono"
+                  value={formaAdicionalEditando?.nome_relatorio || ''}
+                  onChange={(e) =>
+                    setFormaAdicionalEditando((prev) => ({
+                      ...prev,
+                      nome_relatorio: e.target.value,
+                    }))
+                  }
+                  required
+                />
+                <p className="text-[10px] text-slate-400 mt-1">
+                  O texto é normalizado automaticamente para correspondência flexível (acentos,
+                  pontuação e espaços).
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <Label className="text-xs">Tipo *</Label>
+                  <Select
+                    value={formaAdicionalEditando?.tipo || 'cartao'}
+                    onValueChange={(val: any) =>
+                      setFormaAdicionalEditando((prev) => ({ ...prev, tipo: val }))
+                    }
+                  >
+                    <SelectTrigger className="h-8 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="cartao">Cartão</SelectItem>
+                      <SelectItem value="dinheiro">Dinheiro</SelectItem>
+                      <SelectItem value="eletronico">Eletrônico / PIX</SelectItem>
+                      <SelectItem value="outro">Outro</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div>
+                  <Label className="text-xs">Categoria</Label>
+                  <Input
+                    type="text"
+                    placeholder="Ex: Crédito, Débito, Voucher"
+                    className="h-8 text-xs"
+                    value={formaAdicionalEditando?.categoria || ''}
+                    onChange={(e) =>
+                      setFormaAdicionalEditando((prev) => ({
+                        ...prev,
+                        categoria: e.target.value,
+                      }))
+                    }
+                  />
+                </div>
+              </div>
+
+              <div>
+                <Label className="text-xs">Bandeiras / Sub-linhas (separadas por vírgula)</Label>
+                <Input
+                  type="text"
+                  placeholder="Ex: Mastercard, Visa, Elo"
+                  className="h-8 text-xs"
+                  value={bandeirasInput}
+                  onChange={(e) => setBandeirasInput(e.target.value)}
+                />
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Se informado, a linha ganha expansão por bandeira na tabela de recebimentos.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-between border rounded p-2.5 bg-slate-50">
+                <div className="space-y-0.5">
+                  <span className="text-xs font-semibold text-slate-800">
+                    Conta para Faturamento / Metas
+                  </span>
+                  <p className="text-[10px] text-slate-500">
+                    Se ativado, compõe a venda líquida diária e o atingimento de metas da loja.
+                  </p>
+                </div>
+                <Switch
+                  checked={formaAdicionalEditando?.conta_faturamento !== false}
+                  onCheckedChange={(checked) =>
+                    setFormaAdicionalEditando((prev) => ({ ...prev, conta_faturamento: checked }))
+                  }
+                />
+              </div>
+
+              <div className="flex items-center justify-between border rounded p-2.5 bg-slate-50">
+                <div className="space-y-0.5">
+                  <span className="text-xs font-semibold text-slate-800">Status Ativo</span>
+                  <p className="text-[10px] text-slate-500">
+                    Se desativado, o parser voltará a marcar a forma como não mapeada.
+                  </p>
+                </div>
+                <Switch
+                  checked={formaAdicionalEditando?.ativo !== false}
+                  onCheckedChange={(checked) =>
+                    setFormaAdicionalEditando((prev) => ({ ...prev, ativo: checked }))
+                  }
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs">Observações</Label>
+                <Input
+                  type="text"
+                  placeholder="Ex: Máquina POS contingência L05"
+                  className="h-8 text-xs"
+                  value={formaAdicionalEditando?.observacoes || ''}
+                  onChange={(e) =>
+                    setFormaAdicionalEditando((prev) => ({
+                      ...prev,
+                      observacoes: e.target.value,
+                    }))
+                  }
+                />
+              </div>
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalFormaAdicionalAberto(false)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                className="bg-amber-600 hover:bg-amber-700 text-white"
+              >
+                Salvar Forma Adicional
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* Modal Editar Horário de Loja */}
       <Dialog open={modalHorarioAberto} onOpenChange={setModalHorarioAberto}>

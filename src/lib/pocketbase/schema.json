@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-15T01:34:02.046Z",
+  "generatedAt": "2026-10-15T01:55:57.212Z",
   "collections": [
     {
       "name": "users",
@@ -6419,6 +6419,93 @@
         "CREATE INDEX `idx_desp_lanc_loja_data` ON `despesas_lancamentos` (loja_id, data)",
         "CREATE INDEX `idx_desp_lanc_tipo` ON `despesas_lancamentos` (tipo)",
         "CREATE INDEX `idx_desp_lanc_tipo_comp` ON `despesas_lancamentos` (tipo, competencia)"
+      ]
+    },
+    {
+      "name": "loja_formas_pagamento_adicionais",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != \"\"",
+        "view": "@request.auth.id != \"\"",
+        "create": "@request.auth.id != \"\"",
+        "update": "@request.auth.id != \"\"",
+        "delete": "@request.auth.id != \"\""
+      },
+      "fields": [
+        {
+          "name": "loja_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "nome_relatorio",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "chave_normalizada",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "tipo",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["cartao", "dinheiro", "eletronico", "outro"]
+        },
+        {
+          "name": "categoria",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "conta_faturamento",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "bandeiras",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ativo",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacoes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_formas_adic_loja ON loja_formas_pagamento_adicionais (loja_id)",
+        "CREATE INDEX idx_formas_adic_chave ON loja_formas_pagamento_adicionais (loja_id, chave_normalizada)"
       ]
     }
   ]
