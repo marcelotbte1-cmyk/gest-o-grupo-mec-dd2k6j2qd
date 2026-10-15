@@ -14,7 +14,9 @@ import {
   ArrowLeft,
   Receipt,
   RotateCcw,
+  FileSpreadsheet,
 } from 'lucide-react'
+import ModalImportarRelatorioPdv from '@/components/fechamento/ModalImportarRelatorioPdv'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -52,6 +54,9 @@ export const FechamentoForm: React.FC = () => {
   // PDVs da loja e seleção do PDV
   const [pdvsLoja, setPdvsLoja] = useState<PDV[]>([])
   const [pdvSelecionadoId, setPdvSelecionadoId] = useState<string>('')
+
+  // Modal de importação do relatório PDV
+  const [modalImportarPdvAberto, setModalImportarPdvAberto] = useState(false)
 
   // Estados de controle
   const [loading, setLoading] = useState(false)
@@ -431,6 +436,19 @@ export const FechamentoForm: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Botão de IMPORTAÇÃO no topo de /fechamento/novo e /fechamento/editar */}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setModalImportarPdvAberto(true)}
+            className="text-xs font-semibold text-amber-900 border-amber-300 bg-amber-50 hover:bg-amber-100 h-8 shadow-sm flex items-center gap-1.5"
+            title="Importar arquivo XLSX exportado do PDV Master Retail com 3 abas"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-amber-700" />
+            Importar Relatório do PDV
+          </Button>
+
           {/* Seletor rápido de Loja se tiver permissão */}
           {lojasAutorizadas.length > 1 && (
             <select
@@ -767,6 +785,19 @@ export const FechamentoForm: React.FC = () => {
           </CardContent>
         </Card>
       </form>
+      {/* Modal de Importação do Relatório do PDV Master Retail */}
+      <ModalImportarRelatorioPdv
+        open={modalImportarPdvAberto}
+        onClose={() => setModalImportarPdvAberto(false)}
+        lojaAtual={lojaAtiva}
+        dataFechamentoAtual={dataFechamento}
+        fundoFixoLoja={fundoFixoConfigurado}
+        linhasAtuais={linhas}
+        onConfirmarImportacao={(novasLinhas) => {
+          setLinhas(novasLinhas)
+          setSucessoSalvo(false)
+        }}
+      />
     </div>
   )
 }
