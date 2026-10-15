@@ -362,7 +362,9 @@ export const TabelaRecebimentosManual: React.FC<TabelaRecebimentosManualProps> =
             {formatBRL(totais.vendaLiquidaDia)}
           </div>
           <span className="text-[11px] text-slate-500">
-            Fundo de troco excluído, sangria incluída
+            {totais.sangriaCancelamentos > 0
+              ? `Fundo de troco excluído • Cancelamentos/estornos (outras formas) deduzidos: ${formatBRL(totais.sangriaCancelamentos)}`
+              : 'Fundo de troco excluído • Cancelamentos/estornos (outras formas) deduzidos: R$ 0,00'}
           </span>
         </div>
 
@@ -382,7 +384,7 @@ export const TabelaRecebimentosManual: React.FC<TabelaRecebimentosManualProps> =
           <div className="font-bold text-blue-900 text-sm font-mono">
             {formatBRL(totais.envelopeDinheiro)}
           </div>
-          <span className="text-[11px] text-slate-500">Contado − Fundo − Sangria − Moedas</span>
+          <span className="text-[11px] text-slate-500">Contado − Fundo − Moedas</span>
         </div>
 
         <div className="space-y-0.5">
@@ -428,6 +430,26 @@ export const TabelaRecebimentosManual: React.FC<TabelaRecebimentosManualProps> =
           </span>
         </div>
       </div>
+
+      {/* Linha de aviso linear quando houver sangria em cartões/PIX/outras formas */}
+      {totais.sangriaCancelamentos > 0 && (
+        <div className="p-2.5 rounded bg-amber-50/70 border border-amber-200 text-xs text-amber-950 font-mono">
+          <span className="font-sans font-semibold text-amber-900">
+            Cancelamentos / Estornos de Venda (Sangrias TEF/POS/PIX):{' '}
+          </span>
+          <strong>{formatBRL(totais.sangriaCancelamentos)}</strong> deduzidos do faturamento
+          líquido.
+          {totais.cancelamentosPorForma.length > 0 && (
+            <span className="font-sans text-[11px] text-amber-800 ml-1">
+              (
+              {totais.cancelamentosPorForma
+                .map((c) => `${c.formaNome}: ${formatBRL(c.valor)}`)
+                .join(' • ')}
+              )
+            </span>
+          )}
+        </div>
+      )}
     </div>
   )
 }

@@ -49,7 +49,10 @@ export async function persistirFechamentoManual(params: SalvarFechamentoManualPa
   let totalPix = 0
   let totalIfood = 0
   let totalMoedas = totais.moedasCaixinha || 0
-  let totalSangria = totais.sangriaCaixinha || 0
+  // Sangria estritamente em DINHEIRO (alimenta caixinha e não reduz faturamento)
+  let totalSangriaDinheiro = totais.sangriaDinheiro || totais.sangriaCaixinha || 0
+  // Sangria em outras formas (TEF, POS, PIX etc) = cancelamentos de vendas
+  let totalCancelamentos = totais.sangriaCancelamentos || 0
 
   linhas.forEach((l) => {
     const valLiq = l.valorLiquido || 0
@@ -132,8 +135,9 @@ export async function persistirFechamentoManual(params: SalvarFechamentoManualPa
     total_pix: Math.round(totalPix * 100) / 100,
     total_ifood: Math.round(totalIfood * 100) / 100,
     total_moedas: Math.round(totalMoedas * 100) / 100,
-    total_sangria: Math.round(totalSangria * 100) / 100,
-    total_sangria_caixinha: Math.round(totalSangria * 100) / 100,
+    total_sangria: Math.round(totais.sangria * 100) / 100,
+    total_sangria_caixinha: Math.round(totalSangriaDinheiro * 100) / 100,
+    total_cancelamentos: Math.round(totalCancelamentos * 100) / 100,
     total_envelope: Math.round(totais.envelopeDinheiro * 100) / 100,
     fundo_esperado: fundoFixoLoja > 0 ? fundoFixoLoja : totais.deposito,
     fundo_contado: totais.deposito,
@@ -152,6 +156,9 @@ export async function persistirFechamentoManual(params: SalvarFechamentoManualPa
         diferenca: totais.diferenca,
       },
       recebimentos: recebimentosDetalhes,
+      total_sangria_caixinha: Math.round(totalSangriaDinheiro * 100) / 100,
+      total_cancelamentos: Math.round(totalCancelamentos * 100) / 100,
+      cancelamentos_por_forma: totais.cancelamentosPorForma || [],
       venda_liquida_dia: totais.vendaLiquidaDia,
       envelope_dinheiro: totais.envelopeDinheiro,
     },
@@ -181,8 +188,8 @@ export async function persistirFechamentoManual(params: SalvarFechamentoManualPa
   }
 
   // Regra de Negócio: Entrada Automática no Caixinha
-  // 1. Sangria para caixinha (se sangria > 0)
-  if (totalSangria > 0 && idSalvo) {
+  // 1. Sangria para caixinha (ESTRITAMENTE sangria em DINHEIRO, se > 0)
+  if (totalSangriaDinheiro > 0 && idSalvo) {
     try {
       const chaveSangria = `caixinha_sangria_${lojaId}_${dataIso}`
       const cxSangria = await pb.collection('caixinha_movimentos').getFullList({
@@ -196,9 +203,9 @@ export async function persistirFechamentoManual(params: SalvarFechamentoManualPa
         mes_ref: mesRef,
         data: dataPb,
         descricao: `Sangria do Caixa para Caixinha (${dataIso})`,
-        credito: totalSangria,
+        credito: totalSangriaDinheiro,
         debito: 0,
-        valor: totalSangria,
+        valor: totalSangriaDinheiro,
         fechamento_id: idSalvo,
         usuario_id: usuarioId,
         chave_dedup: chaveSangria,

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-15T13:58:16.559Z",
+  "generatedAt": "2026-10-15T14:46:55.348Z",
   "collections": [
     {
       "name": "users",
@@ -1071,6 +1071,12 @@
         },
         {
           "name": "valor_final_auditado",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_cancelamentos",
           "type": "number",
           "required": false,
           "system": false

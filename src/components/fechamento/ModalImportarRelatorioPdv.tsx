@@ -776,24 +776,35 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
             {/* Sucesso na Validação de Totais */}
             {resultadoParse.totaisRelatorio &&
               resultadoParse.divergencias.length === 0 &&
-              !lojaDivergenteErro && (
-                <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded text-emerald-800 text-[11px] flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <div>
-                    <span className="font-semibold block">
-                      Validação OK: Todos os somatórios conferem perfeitamente com a linha "Totais"
-                      do relatório!
-                    </span>
-                    <span className="text-[10px] text-emerald-700">
+              !lojaDivergenteErro &&
+              (() => {
+                const sangriaOutrasFormas = resultadoParse.linhas
+                  .filter((l) => l.id !== 'dinheiro')
+                  .reduce((acc, l) => acc + (l.sangria || 0), 0)
+                return (
+                  <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded text-emerald-800 text-[11px] space-y-1">
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="font-semibold">
+                        Validação OK: Todos os somatórios conferem perfeitamente com a linha
+                        "Totais" do relatório!
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-emerald-700 pl-6">
                       Valor: {formatBRL(resultadoParse.totaisRelatorio.valor)} | Real:{' '}
                       {formatBRL(resultadoParse.totaisRelatorio.real)} | Fundo:{' '}
                       {formatBRL(resultadoParse.totaisRelatorio.deposito)} | Diferença a zero
                       (0,00).
-                    </span>
-                  </div>{' '}
-                </div>
-              )}
-
+                    </div>
+                    {sangriaOutrasFormas > 0 && (
+                      <div className="text-[10px] text-amber-900 bg-amber-50/80 p-1.5 rounded border border-amber-200 mt-1 font-mono">
+                        Cancelamentos / Estornos de Venda (Sangrias TEF/POS/PIX):{' '}
+                        {formatBRL(sangriaOutrasFormas)} deduzidos do faturamento líquido.
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
             {/* Confirmação de Sobrescrita se o formulário já tiver dados */}
             {exibirConfirmacaoSobrescrita && (
               <div className="p-3 bg-amber-100 border border-amber-300 rounded text-amber-950 space-y-2">

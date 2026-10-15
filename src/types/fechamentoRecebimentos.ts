@@ -163,6 +163,12 @@ export function gerarLinhasIniciais(
   return [...fixas, ...adicionais]
 }
 
+export interface ItemCancelamentoForma {
+  formaId: string
+  formaNome: string
+  valor: number
+}
+
 export interface TotaisRecebimentosMasterRetail {
   valor: number
   deposito: number
@@ -173,10 +179,13 @@ export interface TotaisRecebimentosMasterRetail {
   real: number
   diferenca: number
   // Derivados de regra de negócio
-  vendaLiquidaDia: number // Venda líquida do dia (fundo excluído, sangria incluída, taxas abatidas)
+  vendaLiquidaDia: number // Venda líquida do dia: (soma Valor) - Taxas - sangriaCancelamentos
   moedasCaixinha: number // Moedas do dinheiro
-  sangriaCaixinha: number // Sangria para caixinha
-  envelopeDinheiro: number // Dinheiro que vai para envelope
+  sangriaDinheiro: number // Sangria em dinheiro (alimenta caixinha, não deduz faturamento)
+  sangriaCaixinha: number // Alias de sangriaDinheiro p/ compatibilidade
+  sangriaCancelamentos: number // Sangria em outras formas (TEF/POS/PIX/etc): estornos/cancelamentos, deduzem faturamento liquido
+  cancelamentosPorForma: ItemCancelamentoForma[] // Detalhamento das formas com cancelamento
+  envelopeDinheiro: number // Dinheiro que vai para envelope: Contado (Real) - Fundo (Depósito) - Moedas
 }
 
 export function calcularTotaisRecebimentos(
@@ -191,7 +200,9 @@ export function calcularTotaisRecebimentos(
   let real = 0
   let diferenca = 0
   let moedasCaixinha = 0
-  let sangriaCaixinha = 0
+  let sangriaDinheiro = 0
+  let sangriaCancelamentos = 0
+  const cancelamentosPorForma: ItemCancelamentoForma[] = []
 
   linhas.forEach((l) => {
     valor += l.valor || 0
@@ -204,8 +215,18 @@ export function calcularTotaisRecebimentos(
     diferenca += l.diferenca || 0
 
     if (l.id === 'dinheiro') {
-      moedasCaixinha = Number(l.moedas) || 0
-      sangriaCaixinha = Number(l.sangria) || 0
+      moedasCaixinha += Number(l.moedas) || 0
+      sangriaDinheiro += Number(l.sangria) || 0
+    } else {
+      const sangriaOutraForma = Number(l.sangria) || 0
+      if (sangriaOutraForma > 0) {
+        sangriaCancelamentos += sangriaOutraForma
+        cancelamentosPorForma.push({
+          formaId: l.id,
+          formaNome: l.tipoRecebimento,
+          valor: Math.round(sangriaOutraForma * 100) / 100,
+        })
+      }
     }
   })
 
@@ -219,29 +240,31 @@ export function calcularTotaisRecebimentos(
   real = Math.round(real * 100) / 100
   diferenca = Math.round((real - valorLiquido) * 100) / 100
   moedasCaixinha = Math.round(moedasCaixinha * 100) / 100
-  sangriaCaixinha = Math.round(sangriaCaixinha * 100) / 100
+  sangriaDinheiro = Math.round(sangriaDinheiro * 100) / 100
+  sangriaCancelamentos = Math.round(sangriaCancelamentos * 100) / 100
 
-  // Regra de Negócio:
-  // Venda líquida diária:
-  // (a) Depósito (fundo de caixa PDV) NÃO faz parte da venda líquida
-  // (b) Sangria faz parte da venda líquida do dia
-  // (c) Taxas abatidas
-  // Ou seja: soma do (Valor - Taxa) ou (ValorBruto - Depósito + Sangria - Taxa) = (Valor - Taxa).
-  // No Master Retail clássico: a coluna Valor é o registro de vendas brutas do sistema PDV.
-  // ValorBruto = Valor + Depósito - Sangria.
-  // ValorLíquido = ValorBruto - Taxa.
-  // Para fins da venda líquida da loja: ValorLíquidoTotal - Depósito + Sangria = ValorTotal - TaxaTotal.
-  const vendaLiquidaDia = Math.round((valorLiquido - deposito + sangria) * 100) / 100
+  // Regra de Negócio da Rotina de Sangria:
+  // (a) Sangria em DINHEIRO (id 'dinheiro'): sempre entrada no caixinha e NÃO reduz o faturamento.
+  // (b) Sangria em qualquer OUTRA forma (TEF, POS, PIX, etc.): cancelamento de vendas / estorno,
+  //     NÃO vai para o caixinha e DEDUZ do faturamento líquido.
+  // Venda Líquida do Dia = (soma coluna Valor) - Taxas - sangriaCancelamentos.
+  const vendaLiquidaDia = Math.round((valor - taxa - sangriaCancelamentos) * 100) / 100
 
-  // Linha de Dinheiro:
+  // Linha de Dinheiro - Fórmula do Envelope em Dinheiro:
+  // A coluna Real do relatório Master Retail JÁ representa o dinheiro físico na gaveta
+  // APÓS a saída da sangria (gaveta = fundo + excedente).
+  // A fórmula Envelope = Contado (Real) - Fundo (Depósito) - Moedas
+  // Contado: linhaDinheiro.real (fallback para valor)
+  // Fundo: linhaDinheiro.deposito
   const linhaDinheiro = linhas.find((l) => l.id === 'dinheiro')
-  const dinheiroContado = linhaDinheiro ? linhaDinheiro.real || linhaDinheiro.valor : 0
-  const fundoDinheiro = linhaDinheiro ? linhaDinheiro.deposito : deposito
-  // Envelope = Dinheiro apurado no PDV abatendo o fundo de troco fixo que fica na gaveta,
-  // abatendo a sangria que já foi para o caixinha e abatendo as moedas destinadas ao caixinha.
+  const dinheiroContado = linhaDinheiro
+    ? Number(linhaDinheiro.real) || Number(linhaDinheiro.valor) || 0
+    : 0
+  const fundoDinheiro = linhaDinheiro ? Number(linhaDinheiro.deposito) || 0 : deposito
+
   const envelopeDinheiro = Math.max(
     0,
-    Math.round((dinheiroContado - fundoDinheiro - sangriaCaixinha - moedasCaixinha) * 100) / 100,
+    Math.round((dinheiroContado - fundoDinheiro - moedasCaixinha) * 100) / 100,
   )
 
   return {
@@ -253,9 +276,12 @@ export function calcularTotaisRecebimentos(
     valorLiquido,
     real,
     diferenca,
-    vendaLiquidaDia: vendaLiquidaDia > 0 ? vendaLiquidaDia : valorLiquido,
+    vendaLiquidaDia: vendaLiquidaDia > 0 ? vendaLiquidaDia : Math.max(0, vendaLiquidaDia),
     moedasCaixinha,
-    sangriaCaixinha,
+    sangriaDinheiro,
+    sangriaCaixinha: sangriaDinheiro,
+    sangriaCancelamentos,
+    cancelamentosPorForma,
     envelopeDinheiro,
   }
 }

@@ -559,8 +559,12 @@ export const FechamentoForm: React.FC = () => {
             ) e <u>NÃO compõe a venda líquida diária</u>.
           </li>
           <li>
-            <strong>Sangria:</strong> abate o dinheiro que vai para o envelope,{' '}
-            <u>faz parte da venda líquida</u> e gera entrada automática no Caixinha.
+            <strong>Sangria em Dinheiro:</strong> abate do envelope em dinheiro, permanece no
+            faturamento diário e alimenta o Caixinha.
+          </li>
+          <li>
+            <strong>Sangrias em outras formas (TEF, POS, PIX):</strong> representam cancelamentos /
+            estornos de venda, <u>deduzem do faturamento líquido</u> e não vão para o Caixinha.
           </li>
           <li>
             <strong>Moedas:</strong> lançadas no dinheiro, alimentam automaticamente o Caixinha como
@@ -806,8 +810,11 @@ export const FechamentoForm: React.FC = () => {
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                   <span>
                     Fechamento do dia <strong>{dataFechamento}</strong> gravado com sucesso!
-                    {totais.sangriaCaixinha > 0 || totais.moedasCaixinha > 0
-                      ? ' Sangria e moedas foram registradas automaticamente no livro de caixinha.'
+                    {totais.sangriaDinheiro > 0 || totais.moedasCaixinha > 0
+                      ? ' Sangria em dinheiro e moedas foram registradas automaticamente no livro de caixinha.'
+                      : ''}
+                    {totais.sangriaCancelamentos > 0
+                      ? ` ${formatBRL(totais.sangriaCancelamentos)} em cancelamentos/estornos deduzidos do faturamento.`
                       : ''}
                   </span>
                 </div>

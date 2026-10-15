@@ -185,12 +185,12 @@ describe('Regras de Negócio e Cálculos do Master Retail (Digitação Manual)',
     // 24160.90 - 2400.00 + 465.70 = 22226.60
     expect(totais.vendaLiquidaDia).toBe(22226.6)
 
-    // Envelope em dinheiro: Contado (5362.88) - Fundo (2400.00) - Sangria (465.70) - Moedas (0)
-    // = 2497.18
-    expect(totais.envelopeDinheiro).toBe(2497.18)
+    // Envelope em dinheiro nova fórmula corrigida: Contado (5362.88) - Fundo (2400.00) - Moedas (0)
+    // = 2962.88 (a sangria já foi retirada do dinheiro físico antes da contagem)
+    expect(totais.envelopeDinheiro).toBe(2962.88)
   })
 
-  it('deve abater moedas e sangrias do envelope e destinar ao caixinha', () => {
+  it('deve abater moedas do envelope sem dupla subtração da sangria em dinheiro', () => {
     const linhas = gerarLinhasIniciais(200.0)
     const idxDinheiro = linhas.findIndex((l) => l.id === 'dinheiro')
     linhas[idxDinheiro] = calcularLinhaRecebimento({
@@ -204,8 +204,165 @@ describe('Regras de Negócio e Cálculos do Master Retail (Digitação Manual)',
 
     const totais = calcularTotaisRecebimentos(linhas)
     expect(totais.moedasCaixinha).toBe(50.0)
+    expect(totais.sangriaDinheiro).toBe(150.0)
     expect(totais.sangriaCaixinha).toBe(150.0)
-    // Envelope = 1050 - 200 (fundo) - 150 (sangria) - 50 (moedas) = 650.00
-    expect(totais.envelopeDinheiro).toBe(650.0)
+    // Envelope = Contado (1050) - Fundo (200) - Moedas (50) = 800.00 (não subtrai sangria 150 duas vezes)
+    expect(totais.envelopeDinheiro).toBe(800.0)
+  })
+
+  it('validação dos dados reais da L02 (16.9-ebc1b.xlsx): Envelope R$ 389,40, Caixinha R$ 204,50, Diferença R$ 0,00', () => {
+    // Linha Dinheiro validada:
+    // Valor 593,90 / Depósito 1000,00 / Sangria 204,50 / Valor Bruto 1389,40 / Taxa 0 / Valor Líquido 1389,40 / Real 1389,40
+    // Total das demais formas: Valor 4436,84 / Depósito 0 / Sangria 0 / Real 4436,84
+    // Soma Valor total = 5030,74
+    const linhas: LinhaRecebimentoForm[] = [
+      calcularLinhaRecebimento({
+        id: 'dinheiro',
+        tipoRecebimento: 'Dinheiro',
+        valor: 593.9,
+        deposito: 1000.0,
+        sangria: 204.5,
+        taxa: 0,
+        real: 1389.4,
+        moedas: 0,
+      }),
+      calcularLinhaRecebimento({
+        id: 'tef_deb_rot',
+        tipoRecebimento: 'CARTAO DEBITO-TEF Debito-Rotativo',
+        valor: 2069.78,
+        deposito: 0,
+        sangria: 0,
+        taxa: 0,
+        real: 2069.78,
+      }),
+      calcularLinhaRecebimento({
+        id: 'tef_cred_rot',
+        tipoRecebimento: 'CARTAO CREDITO-TEF Credito-Rotativo',
+        valor: 1013.88,
+        deposito: 0,
+        sangria: 0,
+        taxa: 0,
+        real: 1013.88,
+      }),
+      calcularLinhaRecebimento({
+        id: 'pos_deb_vista',
+        tipoRecebimento: 'POS DEBITO-Pos Debito-À vista',
+        valor: 437.95,
+        deposito: 0,
+        sangria: 0,
+        taxa: 0,
+        real: 437.95,
+      }),
+      calcularLinhaRecebimento({
+        id: 'pix',
+        tipoRecebimento: 'PIX',
+        valor: 385.73,
+        deposito: 0,
+        sangria: 0,
+        taxa: 0,
+        real: 385.73,
+      }),
+      calcularLinhaRecebimento({
+        id: 'pos_cred_rot',
+        tipoRecebimento: 'POS CREDITO-Pos Credito-Rotativo',
+        valor: 274.08,
+        deposito: 0,
+        sangria: 0,
+        taxa: 0,
+        real: 274.08,
+      }),
+      calcularLinhaRecebimento({
+        id: 'ifood',
+        tipoRecebimento: 'iFood',
+        valor: 162.28,
+        deposito: 0,
+        sangria: 0,
+        taxa: 0,
+        real: 162.28,
+      }),
+      calcularLinhaRecebimento({
+        id: 'pix_pos',
+        tipoRecebimento: 'PIX POS',
+        valor: 93.14,
+        deposito: 0,
+        sangria: 0,
+        taxa: 0,
+        real: 93.14,
+      }),
+    ]
+
+    const totais = calcularTotaisRecebimentos(linhas)
+
+    expect(totais.valor).toBe(5030.74)
+    expect(totais.deposito).toBe(1000.0)
+    expect(totais.sangria).toBe(204.5)
+    expect(totais.real).toBe(5826.24)
+    expect(totais.valorLiquido).toBe(5826.24)
+    expect(totais.diferenca).toBe(0.0)
+
+    // Destinação caixinha: Sangria dinheiro (204.50) + Moedas (0) = 204.50
+    expect(totais.sangriaDinheiro).toBe(204.5)
+    expect(totais.sangriaCaixinha).toBe(204.5)
+
+    // Envelope em dinheiro: Contado (1389.40) - Fundo (1000.00) - Moedas (0) = R$ 389,40
+    expect(totais.envelopeDinheiro).toBe(389.4)
+
+    // Venda líquida do dia: 5030.74 (sangria em dinheiro não deduz faturamento)
+    expect(totais.vendaLiquidaDia).toBe(5030.74)
+    expect(totais.sangriaCancelamentos).toBe(0)
+  })
+
+  it('deve separar sangria em dinheiro de cancelamentos em outras formas (TEF/POS/PIX)', () => {
+    const linhas: LinhaRecebimentoForm[] = [
+      calcularLinhaRecebimento({
+        id: 'dinheiro',
+        tipoRecebimento: 'Dinheiro',
+        valor: 1000.0,
+        deposito: 500.0,
+        sangria: 100.0, // sangria em dinheiro -> vai para o caixinha, não deduz faturamento
+        taxa: 0,
+        real: 1400.0, // gaveta física após sangria: fundo 500 + 900
+        moedas: 20.0,
+      }),
+      calcularLinhaRecebimento({
+        id: 'tef_cred_rot',
+        tipoRecebimento: 'CARTAO CREDITO-TEF Credito-Rotativo',
+        valor: 2000.0,
+        deposito: 0,
+        sangria: 150.0, // sangria em TEF -> cancelamento de venda! deduz faturamento líquido
+        taxa: 50.0,
+        real: 1800.0,
+      }),
+      calcularLinhaRecebimento({
+        id: 'pix',
+        tipoRecebimento: 'PIX',
+        valor: 500.0,
+        deposito: 0,
+        sangria: 30.0, // sangria em PIX -> cancelamento / estorno! deduz faturamento
+        taxa: 0,
+        real: 470.0,
+      }),
+    ]
+
+    const totais = calcularTotaisRecebimentos(linhas)
+
+    // Totais de sangria:
+    // Dinheiro = 100.00 (vai para caixinha)
+    expect(totais.sangriaDinheiro).toBe(100.0)
+    expect(totais.sangriaCaixinha).toBe(100.0)
+
+    // Cancelamentos / estornos (TEF 150 + PIX 30) = 180.00 (NÃO vai para caixinha)
+    expect(totais.sangriaCancelamentos).toBe(180.0)
+    expect(totais.cancelamentosPorForma).toEqual([
+      { formaId: 'tef_cred_rot', formaNome: 'CARTAO CREDITO-TEF Credito-Rotativo', valor: 150.0 },
+      { formaId: 'pix', formaNome: 'PIX', valor: 30.0 },
+    ])
+
+    // Venda líquida do dia = Valor total (1000 + 2000 + 500 = 3500) - Taxas (50) - Cancelamentos (180)
+    // = 3500 - 50 - 180 = 3270.00
+    expect(totais.vendaLiquidaDia).toBe(3270.0)
+
+    // Envelope em dinheiro: Contado (1400) - Fundo (500) - Moedas (20) = 880.00
+    expect(totais.envelopeDinheiro).toBe(880.0)
   })
 })
