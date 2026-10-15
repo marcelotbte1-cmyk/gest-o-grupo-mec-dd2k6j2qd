@@ -24,13 +24,8 @@ export const TabelaRecebimentosManual: React.FC<TabelaRecebimentosManualProps> =
   onChangeLinha,
   disabled = false,
 }) => {
-  const [expandidos, setExpandidos] = React.useState<Record<string, boolean>>({
-    tef_cred_rot: true,
-    tef_cred_parc_2x: true,
-    tef_cred_parc_3x: false,
-    tef_deb_rot: true,
-    tef_deb_vista: false,
-  })
+  // Exibição consolidada por padrão: todas as linhas iniciam recolhidas
+  const [expandidos, setExpandidos] = React.useState<Record<string, boolean>>({})
 
   const toggleExpansao = (id: string) => {
     setExpandidos((prev) => ({ ...prev, [id]: !prev[id] }))
@@ -54,8 +49,9 @@ export const TabelaRecebimentosManual: React.FC<TabelaRecebimentosManualProps> =
     )
     onChangeLinha(linha.id, 'subLinhas', novasSub)
 
-    // Opcional: soma automática dos líquidos das bandeiras para sugerir no valor líquido ou valor da linha se valor estiver zerado
-    const somaSub = novasSub.reduce((acc, curr) => acc + (curr.valorLiquido || 0), 0)
+    // Na digitação manual das bandeiras, soma automática das bandeiras alimenta o total consolidado da linha
+    const somaSub =
+      Math.round(novasSub.reduce((acc, curr) => acc + (curr.valorLiquido || 0), 0) * 100) / 100
     if (linha.valor === 0 || linha.real === 0) {
       if (linha.valor === 0) onChangeLinha(linha.id, 'valor', somaSub)
       if (linha.real === 0) onChangeLinha(linha.id, 'real', somaSub)
