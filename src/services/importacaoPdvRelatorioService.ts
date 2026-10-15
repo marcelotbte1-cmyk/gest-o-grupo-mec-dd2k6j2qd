@@ -19,6 +19,11 @@ export interface DetalheMovimentoPDV {
   opFechamento?: string
 }
 
+export interface FundoPdvRelatorioItem {
+  pdv: string
+  valor: number
+}
+
 export interface DetalheOcorrenciaPDV {
   tipo: string
   pdv?: string
@@ -100,6 +105,10 @@ export interface ResultadoImportacaoPDV {
   divergenciasPorForma: DivergenciaFormaPagamento[]
   // Formas de pagamento do relatório que não tiveram correspondência no formulário
   formasNaoMapeadas: FormaNaoMapeada[]
+  // Fundo de caixa (Depósito da linha Dinheiro) extraído do relatório
+  fundoRelatorioTotal: number
+  // Detalhamento de fundo por PDV se presente no relatório
+  fundosPorPdv: FundoPdvRelatorioItem[]
   // Avisos de inconsistência ou divergência não-impeditivos
   avisos: string[]
   // Erros impeditivos (ex: faltam abas, cabeçalho não encontrado)
@@ -291,6 +300,8 @@ export function parseRelatorioPdvXlsx(
     divergencias: [],
     divergenciasPorForma: [],
     formasNaoMapeadas: [],
+    fundoRelatorioTotal: 0,
+    fundosPorPdv: [],
     avisos: [],
     erros: [],
   }
@@ -482,6 +493,7 @@ export function parseRelatorioPdvXlsx(
   let colValorLiquido = 6
   let colReal = 7
   let colDiferenca = 8
+  let colPdvRec = -1
 
   for (let r = 0; r < rowsRec.length; r++) {
     const row = rowsRec[r]
@@ -523,8 +535,17 @@ export function parseRelatorioPdvXlsx(
           colReal = idx
         } else if (c.includes('diferenca') || c.includes('dif')) {
           colDiferenca = idx
+        } else if (c === 'pdv' || c.includes('caixa')) {
+          colPdvRec = idx
         }
       })
+      // Se não encontrou coluna explícita de PDV no cabeçalho de recebimentos,
+      // verifica se alguma coluna à esquerda possui o índice de PDV
+      if (colPdvRec === -1) {
+        rowNorm.forEach((c, idx) => {
+          if (c === 'pdv') colPdvRec = idx
+        })
+      }
       break
     }
   }
@@ -586,6 +607,10 @@ export function parseRelatorioPdvXlsx(
       real: number
     }
   >()
+
+  // Mapa de depósitos de dinheiro detalhados por PDV se houver coluna ou subseção de PDV
+  const fundosPorPdvMap = new Map<string, number>()
+  let pdvContextoAtual: string = ''
 
   // Leitura das linhas de dados a partir da linha seguinte ao cabeçalho
   let linhaPaiAtual: LinhaRecebimentoForm | null = null
@@ -662,6 +687,12 @@ export function parseRelatorioPdvXlsx(
       continue
     }
 
+    // Detecta se a linha traz indicação de PDV em cabeçalho de seção (ex: "PDV 01", "PDV: 1")
+    const matchPdvSecao = celTp.match(/^(?:pdv|caixa)\s*[:#-]?\s*(\d+|[a-z0-9_-]+)/i)
+    if (matchPdvSecao) {
+      pdvContextoAtual = matchPdvSecao[1].trim()
+    }
+
     // Linha de Forma de Pagamento (Tp. Recebimento preenchido)
     if (celTp) {
       const chaveNorm = normalizarFormaPgto(celTp)
@@ -701,6 +732,16 @@ export function parseRelatorioPdvXlsx(
         // com o fundo configurado do sistema.
         linhaEncontrada.deposito =
           Math.round(((linhaEncontrada.deposito || 0) + depLido) * 100) / 100
+
+        // Se for linha de Dinheiro e trouxer depósito > 0, registra detalhe por PDV caso disponível
+        if (linhaEncontrada.id === 'dinheiro' && depLido > 0) {
+          const pdvLinha =
+            (colPdvRec !== -1 ? String(row[colPdvRec] || '').trim() : '') || pdvContextoAtual
+          if (pdvLinha) {
+            const anterior = fundosPorPdvMap.get(pdvLinha) || 0
+            fundosPorPdvMap.set(pdvLinha, Math.round((anterior + depLido) * 100) / 100)
+          }
+        }
 
         // Recalcula campos automáticos (Valor Bruto, Valor Líquido, Diferença)
         const recalculada = calcularLinhaRecebimento(linhaEncontrada)
@@ -762,6 +803,17 @@ export function parseRelatorioPdvXlsx(
     )
     linhaDinheiroFinal.deposito = resultado.totaisRelatorio.deposito
     Object.assign(linhaDinheiroFinal, calcularLinhaRecebimento(linhaDinheiroFinal))
+  }
+
+  // Preenche o fundo total extraído do relatório a partir da coluna Depósito da linha Dinheiro
+  // (e nunca de reforço de caixa).
+  resultado.fundoRelatorioTotal = linhaDinheiroFinal?.deposito || 0
+
+  if (fundosPorPdvMap.size > 0) {
+    resultado.fundosPorPdv = Array.from(fundosPorPdvMap.entries()).map(([pdv, valor]) => ({
+      pdv,
+      valor,
+    }))
   }
 
   // Mapeia sobra / falta em dinheiro apurada no relatório a partir da linha Dinheiro

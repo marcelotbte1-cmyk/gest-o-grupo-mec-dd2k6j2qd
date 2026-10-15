@@ -30,7 +30,12 @@ import {
   ResultadoIdentificacaoLoja,
 } from '@/services/lojaIdentificacaoService'
 import { LinhaRecebimentoForm } from '@/types/fechamentoRecebimentos'
-import type { Loja } from '@/types'
+import type { Loja, PDV } from '@/types'
+import {
+  calcularPlanejamentoRateioFundo,
+  aplicarAtualizacaoFundoPdvs,
+  type PlanejamentoRateioFundo,
+} from '@/services/fundoCaixaPdvService'
 
 export interface ModalImportarRelatorioPdvProps {
   open: boolean
@@ -39,6 +44,8 @@ export interface ModalImportarRelatorioPdvProps {
   dataFechamentoAtual: string // YYYY-MM-DD
   fundoFixoLoja: number
   linhasAtuais: LinhaRecebimentoForm[]
+  pdvsLoja?: PDV[]
+  onPdvsAtualizados?: () => Promise<void> | void
   onConfirmarImportacao: (novasLinhas: LinhaRecebimentoForm[], dataSugerida?: string) => void
 }
 
@@ -49,6 +56,8 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
   dataFechamentoAtual,
   fundoFixoLoja,
   linhasAtuais,
+  pdvsLoja = [],
+  onPdvsAtualizados,
   onConfirmarImportacao,
 }) => {
   const { toast } = useToast()
@@ -62,6 +71,13 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
   const [todasLojas, setTodasLojas] = useState<Loja[]>([])
   // Formas adicionais cadastradas para a loja ativa
   const [formasAdicionaisLoja, setFormasAdicionaisLoja] = useState<FormaPagamentoAdicional[]>([])
+
+  // PDVs da loja ativa em cache
+  const [pdvsAtuais, setPdvsAtuais] = useState<PDV[]>(pdvsLoja)
+
+  // Planejamento de atualização do fundo fixo
+  const [planejamentoFundo, setPlanejamentoFundo] = useState<PlanejamentoRateioFundo | null>(null)
+  const [atualizandoFundo, setAtualizandoFundo] = useState<boolean>(false)
 
   // Resultado da identificação da loja por apelido/código/nome
   const [resultadoIdentificacao, setResultadoIdentificacao] =
@@ -78,29 +94,46 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
   // Controle de confirmação de sobreescrita de valores já digitados no formulário
   const [exibirConfirmacaoSobrescrita, setExibirConfirmacaoSobrescrita] = useState<boolean>(false)
 
-  // Carrega lista de lojas para validação com apelidos
+  // Sincroniza pdvsLoja recebidos via prop
+  useEffect(() => {
+    if (pdvsLoja && pdvsLoja.length > 0) {
+      setPdvsAtuais(pdvsLoja)
+    }
+  }, [pdvsLoja])
+
+  // Carrega lista de lojas para validação com apelidos e PDVs se necessário
   useEffect(() => {
     if (!open) return
     let ativo = true
     const carregarDados = async () => {
       try {
-        const [registrosLojas, formas] = await Promise.all([
+        const promessas: [Promise<Loja[]>, Promise<FormaPagamentoAdicional[]>, Promise<PDV[]>] = [
           pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
           lojaAtual?.id ? listarFormasPagamentoAdicionais(lojaAtual.id) : Promise.resolve([]),
-        ])
+          lojaAtual?.id && pdvsLoja.length === 0
+            ? pb.collection('pdvs').getFullList<PDV>({
+                filter: `loja_id = '${lojaAtual.id}' && ativo = true`,
+                sort: 'codigo',
+              })
+            : Promise.resolve(pdvsLoja),
+        ]
+        const [registrosLojas, formas, pdvsBuscados] = await Promise.all(promessas)
         if (ativo) {
           setTodasLojas(registrosLojas)
           setFormasAdicionaisLoja(formas)
+          if (pdvsBuscados.length > 0) {
+            setPdvsAtuais(pdvsBuscados)
+          }
         }
       } catch (e) {
-        console.error('Erro ao carregar lojas ou formas adicionais:', e)
+        console.error('Erro ao carregar lojas, formas adicionais ou PDVs:', e)
       }
     }
     carregarDados()
     return () => {
       ativo = false
     }
-  }, [open, lojaAtual?.id])
+  }, [open, lojaAtual?.id, pdvsLoja])
 
   // Verifica se o formulário atual já possui valores digitados
   const formularioPossuiValores = React.useMemo(() => {
@@ -115,6 +148,7 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
     setArquivoNome('')
     setAnalisando(false)
     setResultadoParse(null)
+    setPlanejamentoFundo(null)
     setResultadoIdentificacao(null)
     setLojaDivergenteErro(null)
     setLojaConfirmacaoAviso(null)
@@ -136,6 +170,7 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
     setArquivoNome(file.name)
     setAnalisando(true)
     setResultadoParse(null)
+    setPlanejamentoFundo(null)
     setResultadoIdentificacao(null)
     setLojaDivergenteErro(null)
     setLojaConfirmacaoAviso(null)
@@ -152,6 +187,20 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
         try {
           formasParaParse = await listarFormasPagamentoAdicionais(lojaAtual.id)
           setFormasAdicionaisLoja(formasParaParse)
+        } catch {
+          /* intentionally ignored */
+        }
+      }
+
+      // Garante lista fresca de PDVs da loja
+      let pdvsReferencia = pdvsAtuais
+      if (lojaAtual?.id && pdvsReferencia.length === 0) {
+        try {
+          pdvsReferencia = await pb.collection('pdvs').getFullList<PDV>({
+            filter: `loja_id = '${lojaAtual.id}' && ativo = true`,
+            sort: 'codigo',
+          })
+          setPdvsAtuais(pdvsReferencia)
         } catch {
           /* intentionally ignored */
         }
@@ -202,6 +251,15 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
         )
       }
 
+      // Regra (1) e (2): Calcula planejamento de atualização do fundo fixo dos PDVs
+      // a partir do Depósito da linha Dinheiro extraído do relatório
+      const plan = calcularPlanejamentoRateioFundo(
+        parse.fundoRelatorioTotal,
+        pdvsReferencia,
+        parse.fundosPorPdv,
+      )
+      setPlanejamentoFundo(plan)
+
       setResultadoParse(parse)
     } catch (err: any) {
       toast({
@@ -214,7 +272,7 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
     }
   }
 
-  const handleProsseguir = () => {
+  const handleProsseguir = async () => {
     if (!resultadoParse || !resultadoParse.sucesso) return
     if (lojaDivergenteErro) return
 
@@ -225,15 +283,7 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
       setUsuarioConfirmouLoja(true)
       // Se não tiver valores já digitados, prossegue diretamente
       if (!formularioPossuiValores) {
-        onConfirmarImportacao(resultadoParse.linhas, dataSugerida)
-        toast({
-          title: 'Relatório do PDV importado com sucesso!',
-          description:
-            dataSugerida && dataSugerida !== dataFechamentoAtual
-              ? `Os campos de Recebimentos foram preenchidos e a data do fechamento foi ajustada para ${dataSugerida.split('-').reverse().join('/')} (data do relatório). Preencha agora Moedas, Quantidade de Tickets e Temperaturas.`
-              : 'Os campos de Recebimentos foram preenchidos automaticamente. Preencha agora Moedas, Quantidade de Tickets e Temperaturas.',
-        })
-        handleModalClose()
+        await aplicarFundoEFinalizar(dataSugerida)
         return
       }
     }
@@ -244,7 +294,43 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
       return
     }
 
-    // Aplica importação garantindo data do relatório
+    await aplicarFundoEFinalizar(dataSugerida)
+  }
+
+  const aplicarFundoEFinalizar = async (dataSugerida?: string) => {
+    if (!resultadoParse) return
+
+    // Regras (1), (2) e (4): Atualiza o cadastro de PDVs caso o fundo do relatório difira do configurado
+    if (planejamentoFundo?.necessitaAtualizacao && lojaAtual) {
+      try {
+        setAtualizandoFundo(true)
+        const resGrava = await aplicarAtualizacaoFundoPdvs(
+          planejamentoFundo,
+          lojaAtual,
+          dataSugerida || dataFechamentoAtual,
+        )
+        if (resGrava.sucesso && resGrava.totalAtualizado > 0) {
+          if (onPdvsAtualizados) {
+            await onPdvsAtualizados()
+          }
+          toast({
+            title: 'Fundo de caixa do PDV atualizado!',
+            description: `Cadastro atualizado: ${formatBRL(planejamentoFundo.valorAnteriorTotal)} → ${formatBRL(planejamentoFundo.valorNovoTotal)}, extraído do relatório (${resGrava.auditoriasCriadas} registro(s) de auditoria).`,
+          })
+        }
+      } catch (err: any) {
+        console.error('Erro ao atualizar fundo fixo dos PDVs:', err)
+        toast({
+          title: 'Aviso na atualização do fundo do PDV',
+          description: err.message || 'Não foi possível gravar o novo fundo fixo no cadastro.',
+          variant: 'destructive',
+        })
+      } finally {
+        setAtualizandoFundo(false)
+      }
+    }
+
+    // Aplica importação garantindo data do relatório e depósito fiel à coluna Depósito
     onConfirmarImportacao(resultadoParse.linhas, dataSugerida)
     toast({
       title: 'Relatório do PDV importado com sucesso!',
@@ -512,6 +598,92 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
               </div>
             )}
 
+            {/* ATUALIZAÇÃO DO FUNDO DE CAIXA (Regras 1, 2, 3 e 4) - Linear, sem badges */}
+            {planejamentoFundo && !lojaDivergenteErro && (
+              <div
+                className={`p-3 rounded border text-xs space-y-1.5 ${
+                  planejamentoFundo.necessitaAtualizacao
+                    ? 'bg-amber-50/80 border-amber-300 text-amber-950'
+                    : 'bg-emerald-50/60 border-emerald-200 text-emerald-950'
+                }`}
+              >
+                <div className="font-bold flex items-center justify-between">
+                  <span className="flex items-center gap-1.5">
+                    <Info
+                      className={`w-4 h-4 shrink-0 ${
+                        planejamentoFundo.necessitaAtualizacao
+                          ? 'text-amber-700'
+                          : 'text-emerald-700'
+                      }`}
+                    />
+                    {planejamentoFundo.necessitaAtualizacao
+                      ? 'Fundo de Caixa (Fundo Fixo) a Atualizar no Cadastro'
+                      : 'Fundo de Caixa em Conformidade'}
+                  </span>
+                  <span className="font-mono text-xs font-semibold">
+                    {formatBRL(planejamentoFundo.valorAnteriorTotal)} →{' '}
+                    <strong className="text-slate-900 underline">
+                      {formatBRL(planejamentoFundo.valorNovoTotal)}
+                    </strong>
+                  </span>
+                </div>
+
+                {planejamentoFundo.necessitaAtualizacao ? (
+                  <>
+                    <p className="text-[11px] leading-relaxed text-slate-800">
+                      <strong>Fundo de caixa atualizado:</strong>{' '}
+                      {formatBRL(planejamentoFundo.valorAnteriorTotal)} →{' '}
+                      <strong className="text-amber-900">
+                        {formatBRL(planejamentoFundo.valorNovoTotal)}
+                      </strong>
+                      , extraído do relatório (coluna Depósito da linha Dinheiro).
+                    </p>
+                    <p className="text-[10px] text-slate-600 leading-normal">
+                      {planejamentoFundo.mensagemAviso}
+                    </p>
+                    {/* Detalhamento por PDV se houver mais de um PDV */}
+                    {planejamentoFundo.detalhePorPdv.length > 0 && (
+                      <div className="pt-1.5 border-t border-amber-200 space-y-1 font-mono text-[11px]">
+                        <span className="font-sans font-semibold text-slate-700 block text-[10px]">
+                          Rateio nos caixas da loja (atualização automática + trilha de auditoria):
+                        </span>
+                        {planejamentoFundo.detalhePorPdv.map((item) => (
+                          <div
+                            key={item.pdvId}
+                            className="flex items-center justify-between bg-white/70 px-2 py-1 rounded border border-amber-200"
+                          >
+                            <span className="font-sans font-medium text-slate-800">
+                              {item.codigo}:
+                            </span>
+                            <span>
+                              {formatBRL(item.valorAnterior)} →{' '}
+                              <strong
+                                className={item.alterado ? 'text-amber-900' : 'text-slate-700'}
+                              >
+                                {formatBRL(item.valorNovo)}
+                              </strong>
+                              {item.alterado && (
+                                <span className="ml-1 text-[10px] font-sans text-amber-800 font-semibold">
+                                  (atualizado)
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-[11px] text-emerald-800">
+                    O fundo de caixa do relatório ({formatBRL(planejamentoFundo.valorNovoTotal)})
+                    confere exatamente com o fundo fixo total cadastrado nos PDVs da loja (
+                    {formatBRL(planejamentoFundo.valorAnteriorTotal)}). Nenhuma alteração cadastral
+                    é necessária.
+                  </p>
+                )}
+              </div>
+            )}
+
             {/* Formas Não Mapeadas no Relatório (Não podem ser ignoradas silenciosamente) */}
             {resultadoParse.formasNaoMapeadas.length > 0 && (
               <div className="p-3 bg-rose-50 border border-rose-200 rounded text-rose-900 space-y-2">
@@ -667,14 +839,17 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
             <Button
               type="button"
               size="sm"
+              disabled={atualizandoFundo}
               onClick={handleProsseguir}
               className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8 px-4 font-semibold"
             >
-              {exibirConfirmacaoSobrescrita
-                ? 'Sim, Sobrescrever e Preencher'
-                : lojaConfirmacaoAviso && !usuarioConfirmouLoja
-                  ? 'Confirmar Loja e Prosseguir'
-                  : 'Preencher Formulário'}
+              {atualizandoFundo
+                ? 'Atualizando Fundo de Caixa...'
+                : exibirConfirmacaoSobrescrita
+                  ? 'Sim, Sobrescrever e Preencher'
+                  : lojaConfirmacaoAviso && !usuarioConfirmouLoja
+                    ? 'Confirmar Loja e Prosseguir'
+                    : 'Preencher Formulário'}
             </Button>
           )}
         </DialogFooter>
