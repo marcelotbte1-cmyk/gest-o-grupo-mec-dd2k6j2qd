@@ -90,6 +90,29 @@ export const FechamentoForm: React.FC = () => {
     return Math.round((totais.vendaLiquidaDia / qtd) * 100) / 100
   }, [quantidadeTickets, totais.vendaLiquidaDia])
 
+  // Validação da faixa ideal de temperatura (22°C a 24,5°C)
+  const checarTemperaturaForaFaixa = useCallback((valorStr: string) => {
+    if (!valorStr || !valorStr.trim()) return null
+    const num = parseFloat(valorStr.replace(',', '.'))
+    if (isNaN(num)) return null
+    if (num < 22.0) {
+      return `abaixo da faixa ideal (${num.toFixed(1)}°C < 22,0°C)`
+    }
+    if (num > 24.5) {
+      return `acima da faixa ideal (${num.toFixed(1)}°C > 24,5°C)`
+    }
+    return null
+  }, [])
+
+  const avisoTempLoja = useMemo(
+    () => checarTemperaturaForaFaixa(tempLoja),
+    [tempLoja, checarTemperaturaForaFaixa],
+  )
+  const avisoTempEstoque = useMemo(
+    () => checarTemperaturaForaFaixa(tempEstoque),
+    [tempEstoque, checarTemperaturaForaFaixa],
+  )
+
   // Carrega PDVs da loja ativa
   useEffect(() => {
     if (!lojaAtiva?.id) return
@@ -366,6 +389,15 @@ export const FechamentoForm: React.FC = () => {
       const tLojaNum = tempLoja ? parseFloat(tempLoja.replace(',', '.')) : 0
       const tEstoqueNum = tempEstoque ? parseFloat(tempEstoque.replace(',', '.')) : 0
 
+      // Checa se alguma temperatura lançada está fora da faixa ideal de 22°C a 24,5°C
+      const alertasTemperatura: string[] = []
+      if (tempLoja && (tLojaNum < 22.0 || tLojaNum > 24.5)) {
+        alertasTemperatura.push(`Loja: ${tLojaNum.toFixed(1)}°C (ideal: 22°C a 24,5°C)`)
+      }
+      if (tempEstoque && (tEstoqueNum < 22.0 || tEstoqueNum > 24.5)) {
+        alertasTemperatura.push(`Estoque: ${tEstoqueNum.toFixed(1)}°C (ideal: 22°C a 24,5°C)`)
+      }
+
       const res = await persistirFechamentoManual({
         fechamentoId: fechamentoExistente?.id || urlId,
         lojaId: lojaAtiva.id,
@@ -384,10 +416,19 @@ export const FechamentoForm: React.FC = () => {
       })
 
       setSucessoSalvo(true)
-      toast({
-        title: 'Fechamento salvo com sucesso!',
-        description: `Dados de recebimentos do dia ${dataFechamento} registrados no padrão Master Retail. Status: ${res.status}.`,
-      })
+
+      if (alertasTemperatura.length > 0) {
+        toast({
+          title: 'Fechamento salvo com aviso de temperatura',
+          description: `Gravado com sucesso para ${dataFechamento}. Atenção: ${alertasTemperatura.join('; ')}. Temperaturas registradas.`,
+          variant: 'default',
+        })
+      } else {
+        toast({
+          title: 'Fechamento salvo com sucesso!',
+          description: `Dados de recebimentos do dia ${dataFechamento} registrados no padrão Master Retail. Status: ${res.status}.`,
+        })
+      }
 
       // Recarrega o registro
       const rec = await pb.collection('fechamentos').getOne(res.id)
@@ -602,9 +643,19 @@ export const FechamentoForm: React.FC = () => {
                     setTempLoja(e.target.value)
                     setSucessoSalvo(false)
                   }}
-                  className="text-xs h-8 font-mono bg-white"
+                  className={`text-xs h-8 font-mono bg-white ${
+                    avisoTempLoja ? 'border-amber-400 focus:border-amber-500' : ''
+                  }`}
                 />
-                <span className="text-[10px] text-slate-400 block">Ideal até 24.8°C</span>
+                {avisoTempLoja ? (
+                  <span className="text-[10px] text-amber-700 font-medium block">
+                    Aviso: {avisoTempLoja} (faixa ideal: 22,0°C a 24,5°C)
+                  </span>
+                ) : (
+                  <span className="text-[10px] text-slate-400 block">
+                    Faixa ideal: 22,0°C a 24,5°C
+                  </span>
+                )}
               </div>
 
               <div className="space-y-1">
@@ -615,17 +666,26 @@ export const FechamentoForm: React.FC = () => {
                 <Input
                   type="number"
                   step="0.1"
-                  placeholder="Ex: 22.0"
+                  placeholder="Ex: 23.0"
                   value={tempEstoque}
                   onChange={(e) => {
                     setTempEstoque(e.target.value)
                     setSucessoSalvo(false)
                   }}
-                  className="text-xs h-8 font-mono bg-white"
+                  className={`text-xs h-8 font-mono bg-white ${
+                    avisoTempEstoque ? 'border-amber-400 focus:border-amber-500' : ''
+                  }`}
                 />
-                <span className="text-[10px] text-slate-400 block">Conservação diária</span>
+                {avisoTempEstoque ? (
+                  <span className="text-[10px] text-amber-700 font-medium block">
+                    Aviso: {avisoTempEstoque} (faixa ideal: 22,0°C a 24,5°C)
+                  </span>
+                ) : (
+                  <span className="text-[10px] text-slate-400 block">
+                    Faixa ideal: 22,0°C a 24,5°C
+                  </span>
+                )}
               </div>
-
               <div className="space-y-1">
                 <label className="font-semibold text-slate-700">Quantidade de Tickets *</label>
                 <Input
@@ -793,8 +853,11 @@ export const FechamentoForm: React.FC = () => {
         dataFechamentoAtual={dataFechamento}
         fundoFixoLoja={fundoFixoConfigurado}
         linhasAtuais={linhas}
-        onConfirmarImportacao={(novasLinhas) => {
+        onConfirmarImportacao={(novasLinhas, dataSugerida) => {
           setLinhas(novasLinhas)
+          if (dataSugerida && dataSugerida !== dataFechamento) {
+            setDataFechamento(dataSugerida)
+          }
           setSucessoSalvo(false)
         }}
       />

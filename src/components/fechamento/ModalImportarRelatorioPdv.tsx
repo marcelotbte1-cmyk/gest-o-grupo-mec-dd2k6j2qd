@@ -37,7 +37,7 @@ export interface ModalImportarRelatorioPdvProps {
   dataFechamentoAtual: string // YYYY-MM-DD
   fundoFixoLoja: number
   linhasAtuais: LinhaRecebimentoForm[]
-  onConfirmarImportacao: (novasLinhas: LinhaRecebimentoForm[]) => void
+  onConfirmarImportacao: (novasLinhas: LinhaRecebimentoForm[], dataSugerida?: string) => void
 }
 
 export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps> = ({
@@ -163,7 +163,7 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
           )
         }
       }
-      // Regra 5: Conferir a data (colunas Abertura/Fechamento) com a data do fechamento em edição, avisando se divergir
+      // Regra (2): Data do relatório: se identificada e divergir da tela, informar que a data será ajustada
       if (parse.datasEncontradas.length > 0 && dataFechamentoAtual) {
         const dataConfere = parse.datasEncontradas.includes(dataFechamentoAtual)
         if (!dataConfere) {
@@ -172,9 +172,14 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
             .join(', ')
           const dtAtualFormatada = dataFechamentoAtual.split('-').reverse().join('/')
           setDataDivergenteAviso(
-            `A data do arquivo (${datasStr}) difere da data do fechamento em edição (${dtAtualFormatada}). Confirme se deseja prosseguir com a importação.`,
+            `A data do relatório (${datasStr}) difere da data selecionada na tela (${dtAtualFormatada}). Ao confirmar, a data do fechamento será ajustada automaticamente para a data do relatório (${datasStr}).`,
           )
         }
+      } else if (parse.datasEncontradas.length === 0) {
+        // Se a data não puder ser lida, avisar
+        setDataDivergenteAviso(
+          'Aviso: Não foi possível identificar a data de abertura/fechamento na aba movimentos do arquivo. A data selecionada na tela será mantida.',
+        )
       }
 
       setResultadoParse(parse)
@@ -193,16 +198,20 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
     if (!resultadoParse || !resultadoParse.sucesso) return
     if (lojaDivergenteErro) return
 
+    const dataSugerida = resultadoParse.dataRelatorioSugerida
+
     // Se houver aviso de confirmação de loja (ambiguidade ou não identificada) e ainda não confirmou:
     if (lojaConfirmacaoAviso && !usuarioConfirmouLoja) {
       setUsuarioConfirmouLoja(true)
       // Se não tiver valores já digitados, prossegue diretamente
       if (!formularioPossuiValores) {
-        onConfirmarImportacao(resultadoParse.linhas)
+        onConfirmarImportacao(resultadoParse.linhas, dataSugerida)
         toast({
           title: 'Relatório do PDV importado com sucesso!',
           description:
-            'Os campos de Recebimentos foram preenchidos automaticamente. Preencha agora Moedas, Quantidade de Tickets e Temperaturas.',
+            dataSugerida && dataSugerida !== dataFechamentoAtual
+              ? `Os campos de Recebimentos foram preenchidos e a data foi ajustada para ${dataSugerida.split('-').reverse().join('/')}. Preencha agora Moedas, Quantidade de Tickets e Temperaturas.`
+              : 'Os campos de Recebimentos foram preenchidos automaticamente. Preencha agora Moedas, Quantidade de Tickets e Temperaturas.',
         })
         handleModalClose()
         return
@@ -216,11 +225,13 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
     }
 
     // Aplica importação
-    onConfirmarImportacao(resultadoParse.linhas)
+    onConfirmarImportacao(resultadoParse.linhas, dataSugerida)
     toast({
       title: 'Relatório do PDV importado com sucesso!',
       description:
-        'Os campos de Recebimentos foram preenchidos automaticamente. Preencha agora Moedas, Quantidade de Tickets e Temperaturas.',
+        dataSugerida && dataSugerida !== dataFechamentoAtual
+          ? `Os campos de Recebimentos foram preenchidos e a data foi ajustada para ${dataSugerida.split('-').reverse().join('/')}. Preencha agora Moedas, Quantidade de Tickets e Temperaturas.`
+          : 'Os campos de Recebimentos foram preenchidos automaticamente. Preencha agora Moedas, Quantidade de Tickets e Temperaturas.',
     })
     handleModalClose()
   }
@@ -396,13 +407,23 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
                   <div>
                     <span className="text-slate-500 block">Data(s) no Arquivo:</span>
                     <strong className="text-slate-900">
-                      {resultadoParse.datasEncontradas.length > 0
-                        ? resultadoParse.datasEncontradas
+                      {resultadoParse.datasEncontradas.length > 0 ? (
+                        <>
+                          {resultadoParse.datasEncontradas
                             .map((d) => d.split('-').reverse().join('/'))
-                            .join(', ')
-                        : 'Não identificada'}
+                            .join(', ')}
+                          {dataFechamentoAtual &&
+                            !resultadoParse.datasEncontradas.includes(dataFechamentoAtual) && (
+                              <span className="block text-[10px] text-amber-700 font-normal">
+                                (Será ajustada no formulário)
+                              </span>
+                            )}
+                        </>
+                      ) : (
+                        <span className="text-amber-800">Não identificada</span>
+                      )}
                     </strong>
-                  </div>
+                  </div>{' '}
                   <div>
                     <span className="text-slate-500 block">Movimentos PDV:</span>
                     <strong className="text-slate-900">
@@ -436,16 +457,45 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
               </div>
             )}
 
+            {/* Formas Não Mapeadas no Relatório (Não podem ser ignoradas silenciosamente) */}
+            {resultadoParse.formasNaoMapeadas.length > 0 && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded text-rose-900 space-y-2">
+                <div className="font-bold flex items-center gap-1.5 text-rose-900">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  Formas de Pagamento Não Mapeadas no Formulário (
+                  {resultadoParse.formasNaoMapeadas.length})
+                </div>
+                <p className="text-[11px] text-rose-800">
+                  As seguintes formas existem na aba recebimentos do arquivo, mas não possuem
+                  correspondente fixo no formulário e não puderam ser somadas:
+                </p>
+                <div className="space-y-1 font-mono text-[11px]">
+                  {resultadoParse.formasNaoMapeadas.map((fn, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between bg-white/80 p-1.5 rounded border border-rose-200"
+                    >
+                      <span className="font-sans font-semibold text-rose-950">{fn.nome}:</span>
+                      <span>
+                        Valor: <strong>{formatBRL(fn.valor)}</strong> | Real:{' '}
+                        <strong>{formatBRL(fn.real)}</strong>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Validação de Totais: Divergências com a linha "Totais >" */}
             {resultadoParse.divergencias.length > 0 && (
-              <div className="p-3 bg-amber-50 border border-amber-200 rounded text-amber-900 space-y-1">
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded text-amber-900 space-y-2">
                 <div className="font-bold flex items-center gap-1.5">
                   <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
                   Validação com a linha Totais do Relatório — Divergência Encontrada
                 </div>
                 <p className="text-[11px] text-amber-800">
-                  O somatório das formas lidas não bate exatamente com a linha de totais da
-                  planilha. Confira as diferenças abaixo:
+                  O somatório das formas lidas não bate com os totais da planilha. Confira os totais
+                  gerais e a conferência detalhada por forma de pagamento:
                 </p>
                 <div className="space-y-1 pt-1 font-mono text-[11px]">
                   {resultadoParse.divergencias.map((div, idx) => (
@@ -469,19 +519,65 @@ export const ModalImportarRelatorioPdv: React.FC<ModalImportarRelatorioPdvProps>
                     </div>
                   ))}
                 </div>
+
+                {/* Divergência Detalhada POR FORMA DE PAGAMENTO */}
+                {resultadoParse.divergenciasPorForma.length > 0 && (
+                  <div className="mt-3 pt-2 border-t border-amber-200">
+                    <span className="font-semibold text-amber-950 block text-[11px] mb-1">
+                      Conferência Detalhada por Forma de Pagamento (Importado × Relatório ×
+                      Diferença):
+                    </span>
+                    <div className="space-y-1 font-mono text-[10px]">
+                      {resultadoParse.divergenciasPorForma.map((df, idx) => {
+                        const temDif =
+                          Math.abs(df.diferencaValor) > 0.05 || Math.abs(df.diferencaReal) > 0.05
+                        return (
+                          <div
+                            key={idx}
+                            className={`p-1 rounded flex items-center justify-between ${
+                              temDif ? 'bg-amber-100/70 border border-amber-300' : 'bg-white/50'
+                            }`}
+                          >
+                            <span
+                              className="font-sans font-medium text-slate-800 max-w-[200px] truncate"
+                              title={df.forma}
+                            >
+                              {df.forma}
+                            </span>
+                            <span>
+                              Imp: {formatBRL(df.valorImportado)} | Rel:{' '}
+                              {formatBRL(df.valorRelatorio)} | Dif:{' '}
+                              <strong className={temDif ? 'text-rose-700' : 'text-slate-600'}>
+                                {df.diferencaValor > 0 ? '+' : ''}
+                                {formatBRL(df.diferencaValor)}
+                              </strong>
+                            </span>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
-
             {/* Sucesso na Validação de Totais */}
             {resultadoParse.totaisRelatorio &&
               resultadoParse.divergencias.length === 0 &&
               !lojaDivergenteErro && (
                 <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded text-emerald-800 text-[11px] flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>
-                    Validação OK: Todos os somatórios conferem perfeitamente com a linha "Totais" do
-                    relatório (Valor: {formatBRL(resultadoParse.totaisRelatorio.valor)}).
-                  </span>
+                  <div>
+                    <span className="font-semibold block">
+                      Validação OK: Todos os somatórios conferem perfeitamente com a linha "Totais"
+                      do relatório!
+                    </span>
+                    <span className="text-[10px] text-emerald-700">
+                      Valor: {formatBRL(resultadoParse.totaisRelatorio.valor)} | Real:{' '}
+                      {formatBRL(resultadoParse.totaisRelatorio.real)} | Fundo:{' '}
+                      {formatBRL(resultadoParse.totaisRelatorio.deposito)} | Diferença a zero
+                      (0,00).
+                    </span>
+                  </div>{' '}
                 </div>
               )}
 

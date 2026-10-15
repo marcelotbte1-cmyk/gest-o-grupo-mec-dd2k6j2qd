@@ -315,4 +315,189 @@ describe('Importação do Relatório do PDV (Master Retail XLSX)', () => {
     expect(resultado.lojaArquivo).toBe('SP TAUBATE CENTRO')
     expect(resultado.datasEncontradas).toContain('2026-10-14')
   })
+
+  it('deve somar formas repetidas (ex: 2 linhas de CARTAO CREDITO-TEF Credito-Rotativo) batendo a zero com a linha Totais', () => {
+    // Reprodução fiel das linhas do arquivo 16.9-ebc1b.xlsx
+    const wb = XLSX.utils.book_new()
+
+    const rowsMov = [
+      ['Loja', 'PDV', 'Turno', 'Operador', 'Situação', 'Abertura', 'Fechamento'],
+      [
+        'SP TAUBATE CENTRO',
+        '2',
+        '1',
+        'ABERTURA CAIXA L2',
+        'Fechado',
+        '2026-09-17 08:37:59',
+        '2026-09-17 17:45:48',
+      ],
+      [
+        'SP TAUBATE CENTRO',
+        '1',
+        '1',
+        'ABERTURA CAIXA L2',
+        'Fechado',
+        '2026-09-17 08:44:59',
+        '2026-09-17 18:34:09',
+      ],
+    ]
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rowsMov), 'movimentos')
+
+    const rowsRec = [
+      ['Recebimentos'],
+      [
+        'Tp. Recebimento',
+        'Valor',
+        'Depósito',
+        'Sangria',
+        'Valor Bruto',
+        'Taxa',
+        'Valor Líquido',
+        'Real',
+        'Diferença',
+      ],
+      ['Dinheiro', '452.99', '400.00', '0.00', '852.99', '0', '852.99', '854.45', '1.46'],
+      [
+        'CARTAO CREDITO-TEF Credito-Rotativo',
+        '1,547.10',
+        '0.00',
+        '0.00',
+        '1,547.10',
+        '0',
+        '1,547.10',
+        '1,547.10',
+        '0.00',
+      ],
+      ['', 'Descrição', 'Valor liquido'],
+      ['', 'Elo', 'R$ 25,95'],
+      ['', 'Mastercard', 'R$ 837,22'],
+      ['', 'Visa', 'R$ 683,93'],
+      [
+        'CARTAO CREDITO-TEF Credito-Rotativo',
+        '71.40',
+        '0.00',
+        '0.00',
+        '71.40',
+        '0',
+        '71.40',
+        '71.40',
+        '0.00',
+      ],
+      ['', 'Descrição', 'Valor liquido'],
+      ['', 'Mastercard', 'R$ 71,40'],
+      [
+        'CARTAO DEBITO-TEF Debito-Rotativo',
+        '930.46',
+        '0.00',
+        '0.00',
+        '930.46',
+        '0',
+        '930.46',
+        '930.46',
+        '0.00',
+      ],
+      ['', 'Descrição', 'Valor liquido'],
+      ['', 'Elo', 'R$ 33,29'],
+      ['', 'Maestro', 'R$ 615,94'],
+      ['', 'Visa Electron', 'R$ 281,23'],
+      [
+        'CARTAO DEBITO-TEF Debito-À vista',
+        '8.78',
+        '0.00',
+        '0.00',
+        '8.78',
+        '0',
+        '8.78',
+        '8.78',
+        '0.00',
+      ],
+      ['', 'Descrição', 'Valor liquido'],
+      ['', 'Maestro', 'R$ 8,78'],
+      [
+        'POS CREDITO-Pos Credito-Rotativo',
+        '57.96',
+        '0.00',
+        '0.00',
+        '57.96',
+        '0',
+        '57.96',
+        '57.96',
+        '0.00',
+      ],
+      ['E-COMMERCE', '36.99', '0.00', '0.00', '36.99', '0', '36.99', '36.99', '0.00'],
+      ['iFood', '191.75', '0.00', '0.00', '191.75', '0', '191.75', '191.75', '0.00'],
+      ['PIX', '668.79', '0.00', '0.00', '668.79', '0', '668.79', '668.79', '0.00'],
+      ['Totais =>', '3,966.22', '400.00', '0.00', '4,366.22', '', '4,366.22', '4,367.68', '1.46'],
+    ]
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rowsRec), 'recebimentos')
+
+    const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+    const resultado = parseRelatorioPdvXlsx(buffer, 400.0)
+
+    expect(resultado.sucesso).toBe(true)
+    // Data identificada com precisão
+    expect(resultado.datasEncontradas).toContain('2026-09-17')
+    expect(resultado.dataRelatorioSugerida).toBe('2026-09-17')
+
+    // Cartão Crédito Rotativo: 1547.10 + 71.40 = 1618.50
+    const lCredRot = resultado.linhas.find((l) => l.id === 'tef_cred_rot')
+    expect(lCredRot?.valor).toBe(1618.5)
+    expect(lCredRot?.real).toBe(1618.5)
+
+    // Sub-linhas por bandeira somadas
+    const subMaster = lCredRot?.subLinhas?.find((sb) => sb.descricao === 'Mastercard')
+    expect(subMaster?.valorLiquido).toBe(837.22 + 71.4) // 908.62
+
+    // Meta: importação bate a zero com a linha Totais (R$ 3.966,22 / R$ 4.367,68)
+    expect(resultado.divergencias).toHaveLength(0)
+    expect(resultado.totaisRelatorio?.valor).toBe(3966.22)
+    expect(resultado.totaisRelatorio?.real).toBe(4367.68)
+
+    // Sem formas não-mapeadas neste arquivo
+    expect(resultado.formasNaoMapeadas).toHaveLength(0)
+  })
+
+  it('deve listar formas não mapeadas quando presentes no relatório', () => {
+    const wb = XLSX.utils.book_new()
+    const rowsRec = [
+      [
+        'Tp. Recebimento',
+        'Valor',
+        'Depósito',
+        'Sangria',
+        'Valor Bruto',
+        'Taxa',
+        'Valor Líquido',
+        'Real',
+        'Diferença',
+      ],
+      ['Dinheiro', '100,00', '0,00', '0,00', '100,00', '', '100,00', '100,00', '0,00'],
+      [
+        'Voucher Sodexo Desconhecido',
+        '55,50',
+        '0,00',
+        '0,00',
+        '55,50',
+        '',
+        '55,50',
+        '55,50',
+        '0,00',
+      ],
+      ['Totais =>', '155,50', '0,00', '0,00', '155,50', '', '155,50', '155,50', '0,00'],
+    ]
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rowsRec), 'recebimentos')
+
+    const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+    const resultado = parseRelatorioPdvXlsx(buffer, 0)
+
+    expect(resultado.sucesso).toBe(true)
+    expect(resultado.formasNaoMapeadas).toHaveLength(1)
+    expect(resultado.formasNaoMapeadas[0].nome).toBe('Voucher Sodexo Desconhecido')
+    expect(resultado.formasNaoMapeadas[0].valor).toBe(55.5)
+    // Acusa divergência pois a forma não foi para o somatório
+    expect(resultado.divergencias.length).toBeGreaterThan(0)
+    expect(
+      resultado.avisos.some((a) => a.includes('não-mapeadas') || a.includes('não mapeada')),
+    ).toBe(true)
+  })
 })

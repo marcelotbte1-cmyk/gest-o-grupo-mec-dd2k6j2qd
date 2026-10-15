@@ -50,12 +50,31 @@ export interface DivergenciaTotais {
   diferenca: number
 }
 
+export interface DivergenciaFormaPagamento {
+  forma: string
+  valorRelatorio: number
+  valorImportado: number
+  diferencaValor: number
+  realRelatorio: number
+  realImportado: number
+  diferencaReal: number
+}
+
+export interface FormaNaoMapeada {
+  nome: string
+  valor: number
+  deposito: number
+  sangria: number
+  real: number
+}
+
 export interface ResultadoImportacaoPDV {
   sucesso: boolean
   linhas: LinhaRecebimentoForm[]
   // Metadados extraídos da aba movimentos
   lojaArquivo?: string
   datasEncontradas: string[] // YYYY-MM-DD
+  dataRelatorioSugerida?: string // YYYY-MM-DD (primeira data válida encontrada no arquivo)
   movimentos: DetalheMovimentoPDV[]
   // Metadados extraídos da aba ocorrências (guardados para uso futuro)
   ocorrencias: {
@@ -68,8 +87,12 @@ export interface ResultadoImportacaoPDV {
   }
   // Totais lidos da linha "Totais >"
   totaisRelatorio?: TotaisRelatorioPDV
-  // Divergências de validação entre soma importada e linha Totais
+  // Divergências gerais de totais
   divergencias: DivergenciaTotais[]
+  // Divergência detalhada por forma de pagamento (relatório × importado)
+  divergenciasPorForma: DivergenciaFormaPagamento[]
+  // Formas de pagamento do relatório que não tiveram correspondência no formulário
+  formasNaoMapeadas: FormaNaoMapeada[]
   // Avisos de inconsistência ou divergência não-impeditivos
   avisos: string[]
   // Erros impeditivos (ex: faltam abas, cabeçalho não encontrado)
@@ -127,13 +150,70 @@ export function converterTextoMoedaParaNumero(val: any): number {
 }
 
 /**
- * Extrai data no formato YYYY-MM-DD a partir de formatos diversos (DD/MM/YYYY, YYYY-MM-DD, etc.)
+ * Extrai data no formato YYYY-MM-DD a partir de formatos diversos:
+ * - Objeto Date
+ * - Número serial do Excel (ex: 45552)
+ * - String DD/MM/YYYY ou DD-MM-YYYY
+ * - String YYYY-MM-DD HH:mm:ss ou YYYY-MM-DD
+ * - Datetime genérico parseável
  */
-export function extrairDataISO(str: any): string | null {
-  if (!str) return null
-  const s = String(str).trim()
+export function extrairDataISO(val: any): string | null {
+  if (val === null || val === undefined || val === '') return null
 
-  // Padrão DD/MM/YYYY ou DD-MM-YYYY
+  // 1. Instância Date
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    const ano = val.getFullYear()
+    const mes = String(val.getMonth() + 1).padStart(2, '0')
+    const dia = String(val.getDate()).padStart(2, '0')
+    return `${ano}-${mes}-${dia}`
+  }
+
+  // 2. Número serial do Excel (ex: 45000 a 55000 para anos 2023-2050)
+  if (typeof val === 'number') {
+    try {
+      const d = XLSX.SSF.parse_date_code(val)
+      if (d && d.y && d.m && d.d) {
+        const ano = String(d.y)
+        const mes = String(d.m).padStart(2, '0')
+        const dia = String(d.d).padStart(2, '0')
+        return `${ano}-${mes}-${dia}`
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const s = String(val).trim()
+  if (!s) return null
+
+  // 2b. Serial em formato string numérica (ex: "45552")
+  if (/^\d{5}(\.\d+)?$/.test(s)) {
+    const num = parseFloat(s)
+    if (!isNaN(num)) {
+      try {
+        const d = XLSX.SSF.parse_date_code(num)
+        if (d && d.y && d.m && d.d) {
+          const ano = String(d.y)
+          const mes = String(d.m).padStart(2, '0')
+          const dia = String(d.d).padStart(2, '0')
+          return `${ano}-${mes}-${dia}`
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  // 3. Padrão YYYY-MM-DD (com ou sem hora: "2026-09-17 08:37:59", "2026-09-17T08:37:59")
+  const mIso = s.match(/(?:^|[^\d])(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})(?:[^\d]|$)/)
+  if (mIso) {
+    const ano = mIso[1]
+    const mes = mIso[2].padStart(2, '0')
+    const dia = mIso[3].padStart(2, '0')
+    return `${ano}-${mes}-${dia}`
+  }
+
+  // 4. Padrão DD/MM/YYYY ou DD-MM-YYYY (com ou sem hora)
   const mBr = s.match(/(?:^|[^\d])(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})(?:[^\d]|$)/)
   if (mBr) {
     const dia = mBr[1].padStart(2, '0')
@@ -142,12 +222,12 @@ export function extrairDataISO(str: any): string | null {
     return `${ano}-${mes}-${dia}`
   }
 
-  // Padrão YYYY-MM-DD
-  const mIso = s.match(/(?:^|[^\d])(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})(?:[^\d]|$)/)
-  if (mIso) {
-    const ano = mIso[1]
-    const mes = mIso[2].padStart(2, '0')
-    const dia = mIso[3].padStart(2, '0')
+  // 5. Fallback Date.parse
+  const parsed = new Date(s)
+  if (!isNaN(parsed.getTime())) {
+    const ano = parsed.getFullYear()
+    const mes = String(parsed.getMonth() + 1).padStart(2, '0')
+    const dia = String(parsed.getDate()).padStart(2, '0')
     return `${ano}-${mes}-${dia}`
   }
 
@@ -189,6 +269,8 @@ export function parseRelatorioPdvXlsx(
       itens: [],
     },
     divergencias: [],
+    divergenciasPorForma: [],
+    formasNaoMapeadas: [],
     avisos: [],
     erros: [],
   }
@@ -264,8 +346,8 @@ export function parseRelatorioPdvXlsx(
       if (encontrouCabecalhoMov || r > 0) {
         const lojaVal = String(row[idxLoja] || '').trim()
         const pdvVal = String(row[idxPdv] || '').trim()
-        const aberturaVal = String(row[idxAbertura] || '').trim()
-        const fechamentoVal = String(row[idxFechamento] || '').trim()
+        const aberturaVal = row[idxAbertura]
+        const fechamentoVal = row[idxFechamento]
 
         if (!lojaVal && !pdvVal) continue
         if (normalizarChave(lojaVal).includes('loja') && normalizarChave(pdvVal).includes('pdv')) {
@@ -276,7 +358,7 @@ export function parseRelatorioPdvXlsx(
           resultado.lojaArquivo = lojaVal
         }
 
-        // Extrai datas
+        // Extrai datas suportando Date, número serial, string ISO e DD/MM/YYYY
         const dtAb = extrairDataISO(aberturaVal)
         const dtFc = extrairDataISO(fechamentoVal)
         if (dtAb && !resultado.datasEncontradas.includes(dtAb)) {
@@ -292,12 +374,16 @@ export function parseRelatorioPdvXlsx(
           turno: String(row[idxTurno] || '').trim(),
           operador: String(row[idxOperador] || '').trim(),
           situacao: String(row[idxSituacao] || '').trim(),
-          abertura: aberturaVal,
-          fechamento: fechamentoVal,
+          abertura: String(aberturaVal || '').trim(),
+          fechamento: String(fechamentoVal || '').trim(),
           opAbertura: String(row[idxOpAbertura] || '').trim(),
           opFechamento: String(row[idxOpFechamento] || '').trim(),
         })
       }
+    }
+
+    if (resultado.datasEncontradas.length > 0) {
+      resultado.dataRelatorioSugerida = resultado.datasEncontradas[0]
     }
   }
 
@@ -466,6 +552,19 @@ export function parseRelatorioPdvXlsx(
     }
   })
 
+  // Rastreador das formas lidas do relatório para montar divergência por forma
+  const formasLidasRelatorioMap = new Map<
+    string,
+    {
+      tipoOriginal: string
+      linhaMapeadaId?: string
+      valor: number
+      deposito: number
+      sangria: number
+      real: number
+    }
+  >()
+
   // Leitura das linhas de dados a partir da linha seguinte ao cabeçalho
   let linhaPaiAtual: LinhaRecebimentoForm | null = null
   let leuAoMenosUmaForma = false
@@ -527,7 +626,9 @@ export function parseRelatorioPdvXlsx(
         )
 
         if (subExistente) {
-          subExistente.valorLiquido = valorLiquidoBandeira
+          // Se já existia uma ocorrência da mesma bandeira (ex: outro PDV), soma
+          subExistente.valorLiquido =
+            Math.round(((subExistente.valorLiquido || 0) + valorLiquidoBandeira) * 100) / 100
         } else {
           linhaPaiAtual.subLinhas.push({
             id: `${linhaPaiAtual.id}_band_${linhaPaiAtual.subLinhas.length}`,
@@ -554,35 +655,68 @@ export function parseRelatorioPdvXlsx(
         }
       }
 
+      const valLido = converterTextoMoedaParaNumero(row[colValor])
+      const depLido = converterTextoMoedaParaNumero(row[colDeposito])
+      const sangLido = converterTextoMoedaParaNumero(row[colSangria])
+      const taxaLida = converterTextoMoedaParaNumero(row[colTaxa])
+      const realLido = converterTextoMoedaParaNumero(row[colReal])
+
       if (linhaEncontrada) {
         linhaPaiAtual = linhaEncontrada
         leuAoMenosUmaForma = true
 
-        const valLido = converterTextoMoedaParaNumero(row[colValor])
-        const depLido = converterTextoMoedaParaNumero(row[colDeposito])
-        const sangLido = converterTextoMoedaParaNumero(row[colSangria])
-        const taxaLida = converterTextoMoedaParaNumero(row[colTaxa])
-        const realLido = converterTextoMoedaParaNumero(row[colReal])
+        // IMPORTANTE: Se o relatório tiver mais de uma linha para a mesma forma (ex: 2 PDVs com CARTAO CREDITO-TEF Rotativo),
+        // SOMA os valores em vez de sobrescrever a linha inteira!
+        linhaEncontrada.valor = Math.round(((linhaEncontrada.valor || 0) + valLido) * 100) / 100
 
-        linhaEncontrada.valor = valLido
-        // Na linha Dinheiro, se o depósito lido no relatório for > 0, preenche depósito; senão mantém fundo fixo
-        linhaEncontrada.deposito =
-          linhaEncontrada.id === 'dinheiro'
-            ? depLido > 0
-              ? depLido
-              : linhaEncontrada.deposito || fundoFixoPadrao
-            : depLido
-        linhaEncontrada.sangria = sangLido
-        // A taxa vem vazia no relatório do PDV — se vier vazia, mantém 0 e editável
-        linhaEncontrada.taxa = taxaLida || 0
-        linhaEncontrada.real = realLido
+        if (linhaEncontrada.id === 'dinheiro') {
+          // Na linha Dinheiro, se o depósito lido no relatório for > 0, acumula depósito; senão mantém fundo fixo
+          if (depLido > 0) {
+            linhaEncontrada.deposito =
+              Math.round(((linhaEncontrada.deposito || 0) + depLido) * 100) / 100
+          } else if (!linhaEncontrada.deposito) {
+            linhaEncontrada.deposito = fundoFixoPadrao
+          }
+        } else {
+          linhaEncontrada.deposito =
+            Math.round(((linhaEncontrada.deposito || 0) + depLido) * 100) / 100
+        }
+
+        linhaEncontrada.sangria =
+          Math.round(((linhaEncontrada.sangria || 0) + sangLido) * 100) / 100
+        linhaEncontrada.taxa =
+          Math.round(((linhaEncontrada.taxa || 0) + (taxaLida || 0)) * 100) / 100
+        linhaEncontrada.real = Math.round(((linhaEncontrada.real || 0) + realLido) * 100) / 100
 
         // Recalcula campos automáticos (Valor Bruto, Valor Líquido, Diferença)
         const recalculada = calcularLinhaRecebimento(linhaEncontrada)
         Object.assign(linhaEncontrada, recalculada)
+
+        // Registra para auditoria/conferência por forma
+        const rItem = formasLidasRelatorioMap.get(linhaEncontrada.id) || {
+          tipoOriginal: linhaEncontrada.tipoRecebimento,
+          linhaMapeadaId: linhaEncontrada.id,
+          valor: 0,
+          deposito: 0,
+          sangria: 0,
+          real: 0,
+        }
+        rItem.valor = Math.round((rItem.valor + valLido) * 100) / 100
+        rItem.deposito = Math.round((rItem.deposito + depLido) * 100) / 100
+        rItem.sangria = Math.round((rItem.sangria + sangLido) * 100) / 100
+        rItem.real = Math.round((rItem.real + realLido) * 100) / 100
+        formasLidasRelatorioMap.set(linhaEncontrada.id, rItem)
       } else {
-        // Linha não corresponde a nenhuma forma fixa cadastrada (ex: Reforço, Vale, etc.)
+        // Linha não corresponde a nenhuma forma fixa do formulário:
+        // NÃO PODE SER IGNORADA SILENCIOSAMENTE!
         linhaPaiAtual = null
+        resultado.formasNaoMapeadas.push({
+          nome: celTp,
+          valor: valLido,
+          deposito: depLido,
+          sangria: sangLido,
+          real: realLido,
+        })
       }
     }
   }
@@ -641,6 +775,39 @@ export function parseRelatorioPdvXlsx(
           .join(', ')}).`,
       )
     }
+  }
+
+  // Monta divergências detalhadas por forma de pagamento
+  // Lista todas as formas fixas que tiveram valor no relatório ou na linha
+  linhasForm.forEach((lf) => {
+    const lidoRel = formasLidasRelatorioMap.get(lf.id)
+    const valRel = lidoRel ? lidoRel.valor : 0
+    const realRel = lidoRel ? lidoRel.real : 0
+    const valImp = lf.valor || 0
+    const realImp = lf.real || 0
+
+    const difVal = Math.round((valImp - valRel) * 100) / 100
+    const difReal = Math.round((realImp - realRel) * 100) / 100
+
+    if (valRel > 0 || valImp > 0 || realRel > 0 || realImp > 0) {
+      resultado.divergenciasPorForma.push({
+        forma: lf.tipoRecebimento,
+        valorRelatorio: valRel,
+        valorImportado: valImp,
+        diferencaValor: difVal,
+        realRelatorio: realRel,
+        realImportado: realImp,
+        diferencaReal: difReal,
+      })
+    }
+  })
+
+  // Se houver formas não mapeadas, inclui aviso e lista de não-mapeadas
+  if (resultado.formasNaoMapeadas.length > 0) {
+    const totalNaoMapeado = resultado.formasNaoMapeadas.reduce((acc, f) => acc + f.valor, 0)
+    resultado.avisos.push(
+      `Foram encontradas ${resultado.formasNaoMapeadas.length} forma(s) de pagamento no relatório sem correspondência no formulário (Total: R$ ${totalNaoMapeado.toFixed(2)}).`,
+    )
   }
 
   if (leuAoMenosUmaForma) {
