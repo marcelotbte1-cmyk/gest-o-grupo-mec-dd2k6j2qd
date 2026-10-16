@@ -1,0 +1,692 @@
+import React, { useState, useEffect } from 'react'
+import {
+  TrendingUp,
+  Percent,
+  ChevronLeft,
+  ChevronRight,
+  Save,
+  RotateCcw,
+  Info,
+  DollarSign,
+  PieChart,
+} from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { useToast } from '@/hooks/use-toast'
+import type { Loja, DreCompetenciaResumo, DreOperacaoBloco } from '@/types'
+import {
+  calcularDreIloMes,
+  salvarMargemDRE,
+  buscarMargensSugeridasMesAnterior,
+} from '@/services/despesas'
+
+export interface DreModuloTabProps {
+  competencia: string
+  ano: number
+  mes: number
+  lojas: Loja[]
+  lojaSelecionadaId: string
+  setLojaSelecionadaId: (id: string) => void
+  onMudarCompetencia: (ano: number, mes: number) => void
+  podeGerenciar: boolean
+  usuarioId?: string
+  usuarioNome?: string
+  formatBRL: (val: number) => string
+}
+
+export const DreModuloTab: React.FC<DreModuloTabProps> = ({
+  competencia,
+  ano,
+  mes,
+  lojas,
+  lojaSelecionadaId,
+  setLojaSelecionadaId,
+  onMudarCompetencia,
+  podeGerenciar,
+  usuarioId,
+  usuarioNome,
+  formatBRL,
+}) => {
+  const { toast } = useToast()
+
+  const [carregando, setCarregando] = useState<boolean>(true)
+  const [salvandoMargens, setSalvandoMargens] = useState<boolean>(false)
+  const [dreResumo, setDreResumo] = useState<DreCompetenciaResumo | null>(null)
+  const [margensEditaveis, setMargensEditaveis] = useState<Record<string, string>>({})
+  const [houvePreenchimentoSugerido, setHouvePreenchimentoSugerido] = useState<boolean>(false)
+  const [detalheAberto, setDetalheAberto] = useState<'nenhum' | 'faturamento' | 'despesas'>(
+    'nenhum',
+  )
+
+  // Carregar dados de DRE
+  const carregarDadosDRE = async () => {
+    setCarregando(true)
+    try {
+      const resumo = await calcularDreIloMes({
+        competencia,
+        lojaId: lojaSelecionadaId,
+        lojas,
+      })
+      setDreResumo(resumo)
+
+      // Monta estado das margens editáveis
+      const editMap: Record<string, string> = {}
+      for (const op of resumo.operacoes) {
+        if (op.temMargemDefinida && op.margemCmvPercentual !== undefined) {
+          editMap[op.operacaoCodigo] = String(op.margemCmvPercentual)
+        } else {
+          editMap[op.operacaoCodigo] = ''
+        }
+      }
+
+      // Se nenhuma margem existir no mês atual, busca do mês anterior como sugestão
+      if (!resumo.temAlgumaMargemDefinida) {
+        const margensAnt = await buscarMargensSugeridasMesAnterior(competencia)
+        if (margensAnt.length > 0) {
+          for (const m of margensAnt) {
+            if (!editMap[m.operacao_codigo]) {
+              editMap[m.operacao_codigo] = String(m.margem_cmv_percentual)
+            }
+          }
+          setHouvePreenchimentoSugerido(true)
+        } else {
+          setHouvePreenchimentoSugerido(false)
+        }
+      } else {
+        setHouvePreenchimentoSugerido(false)
+      }
+
+      setMargensEditaveis(editMap)
+    } catch (err: any) {
+      console.error('Erro ao calcular DRE:', err)
+      toast({
+        title: 'Erro ao carregar DRE',
+        description: 'Não foi possível apurar o DRE da competência.',
+        variant: 'destructive',
+      })
+    } finally {
+      setCarregando(false)
+    }
+  }
+
+  useEffect(() => {
+    carregarDadosDRE()
+  }, [competencia, lojaSelecionadaId, lojas])
+
+  // Navegação de mês
+  const irMesAnterior = () => {
+    if (mes === 1) {
+      onMudarCompetencia(ano - 1, 12)
+    } else {
+      onMudarCompetencia(ano, mes - 1)
+    }
+  }
+
+  const irProximoMes = () => {
+    if (mes === 12) {
+      onMudarCompetencia(ano + 1, 1)
+    } else {
+      onMudarCompetencia(ano, mes + 1)
+    }
+  }
+
+  // Salvar margens de CMV editadas
+  const handleSalvarMargens = async () => {
+    if (!podeGerenciar) return
+    setSalvandoMargens(true)
+    try {
+      // Para cada operação que tiver valor digitado, salva no banco
+      const promessas: Promise<any>[] = []
+      const lojaAlvoId = lojaSelecionadaId !== 'todas' ? lojaSelecionadaId : lojas[0]?.id || ''
+
+      for (const [opCod, valStr] of Object.entries(margensEditaveis)) {
+        const valNum = parseFloat(valStr.replace(',', '.'))
+        if (!isNaN(valNum) && valNum >= 0) {
+          const opNome =
+            dreResumo?.operacoes.find((o) => o.operacaoCodigo === opCod)?.operacaoNome || opCod
+
+          // Se estiver em 'todas', salva para todas as lojas correspondentes ou individual
+          if (lojaSelecionadaId === 'todas') {
+            for (const l of lojas) {
+              promessas.push(
+                salvarMargemDRE({
+                  competencia,
+                  loja_id: l.id,
+                  operacao_codigo: opCod,
+                  operacao_nome: opNome,
+                  margem_cmv_percentual: valNum,
+                  ajustado_por_id: usuarioId,
+                  ajustado_por_nome: usuarioNome,
+                  observacao: `Ajuste consolidado DRE ${competencia}`,
+                }),
+              )
+            }
+          } else if (lojaAlvoId) {
+            promessas.push(
+              salvarMargemDRE({
+                competencia,
+                loja_id: lojaAlvoId,
+                operacao_codigo: opCod,
+                operacao_nome: opNome,
+                margem_cmv_percentual: valNum,
+                ajustado_por_id: usuarioId,
+                ajustado_por_nome: usuarioNome,
+                observacao: `Ajuste manual DRE ${competencia}`,
+              }),
+            )
+          }
+        }
+      }
+
+      await Promise.all(promessas)
+      toast({
+        title: 'Margens de CMV gravadas',
+        description: `Percentuais de CMV da competência ${competencia} salvos com sucesso.`,
+      })
+      await carregarDadosDRE()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao salvar margens',
+        description: err?.message || 'Falha ao gravar percentuais de CMV.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoMargens(false)
+    }
+  }
+
+  return (
+    <div className="space-y-4 text-xs">
+      {/* Barra de Controles DRE: Navegação de Competência e Seletor de Loja */}
+      <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded p-1">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 text-slate-600 hover:text-slate-900"
+              onClick={irMesAnterior}
+              title="Competência anterior"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </Button>
+            <span className="text-xs font-bold px-2 text-slate-800 font-mono">
+              Competência {competencia}
+            </span>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 text-slate-600 hover:text-slate-900"
+              onClick={irProximoMes}
+              title="Próxima competência"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </Button>
+          </div>
+
+          <div className="w-56">
+            <Select value={lojaSelecionadaId} onValueChange={setLojaSelecionadaId}>
+              <SelectTrigger className="h-8 text-xs bg-white">
+                <SelectValue placeholder="Todas as Lojas (Consolidado)" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="todas" className="text-xs">
+                  Todas as Lojas (Consolidado)
+                </SelectItem>
+                {lojas.map((l) => (
+                  <SelectItem key={l.id} value={l.id} className="text-xs">
+                    {l.codigo} — {l.nome}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
+        <div className="text-[11px] text-slate-500 font-mono flex items-center gap-2">
+          <span>Fonte faturamento: grade de fechamentos diários</span>
+          <span>•</span>
+          <span>Despesas: regime de caixa</span>
+        </div>
+      </div>
+
+      {/* Avisos Lineares (sem badges) */}
+      {!carregando && dreResumo && !dreResumo.temAlgumaMargemDefinida && (
+        <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-lg text-amber-900 text-xs flex items-start gap-2">
+          <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-semibold">
+              Aviso linear: Nenhuma margem de CMV ajustada para a competência {competencia}.
+            </p>
+            <p className="text-[11px] text-amber-800">
+              {houvePreenchimentoSugerido
+                ? 'Os percentuais de margem do mês anterior foram sugeridos nos campos abaixo. Você pode editá-los e clicar em "Salvar Margens de CMV" para consolidar o cálculo do CMV e do ILO.'
+                : 'O DRE está sendo exibido sem o bloco de dedução de CMV até que as margens operacionais sejam informadas e salvas nos campos abaixo.'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* BLOCO DE AJUSTE MÊS A MÊS DAS MARGENS DE CMV POR OPERAÇÃO */}
+      <div className="bg-white p-3.5 rounded-lg border border-slate-200 shadow-xs space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-2 border-b border-slate-100 gap-2">
+          <div>
+            <div className="flex items-center gap-1.5">
+              <Percent className="w-4 h-4 text-slate-700" />
+              <span className="font-bold text-slate-900 uppercase tracking-wide">
+                Margens de CMV por Operação — Competência {competencia}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              O % de CMV é ajustável mês a mês dentro do DRE para refletir flutuações de margem.
+              Aplicado sobre o faturamento da respectiva operação.
+            </p>
+          </div>
+
+          {podeGerenciar && (
+            <Button
+              size="sm"
+              onClick={handleSalvarMargens}
+              disabled={salvandoMargens}
+              className="text-xs h-8 gap-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold"
+            >
+              <Save className="w-3.5 h-3.5" />
+              {salvandoMargens ? 'Gravando...' : 'Salvar Margens de CMV'}
+            </Button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {dreResumo?.operacoes.map((op) => {
+            const valorInput = margensEditaveis[op.operacaoCodigo] ?? ''
+            const numVal = parseFloat(valorInput.replace(',', '.')) || 0
+            const cmvCalculadoPrev = op.faturamento * (numVal / 100)
+
+            return (
+              <div
+                key={op.operacaoCodigo}
+                className="p-3 rounded border border-slate-200 bg-slate-50/60 space-y-2"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-900 text-xs">{op.operacaoNome}</span>
+                  <span className="text-[11px] font-mono text-slate-600">
+                    Fat: {formatBRL(op.faturamento)}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="flex-1 relative">
+                    <Input
+                      type="number"
+                      step="0.01"
+                      placeholder="Ex: 38.5"
+                      value={valorInput}
+                      onChange={(e) => {
+                        const val = e.target.value
+                        setMargensEditaveis((prev) => ({
+                          ...prev,
+                          [op.operacaoCodigo]: val,
+                        }))
+                      }}
+                      disabled={!podeGerenciar}
+                      className="h-8 text-xs font-mono font-bold pr-7 bg-white"
+                    />
+                    <span className="absolute right-2.5 top-2 text-slate-500 text-xs font-mono">
+                      %
+                    </span>
+                  </div>
+                </div>
+
+                <div className="text-[10px] text-slate-500 flex items-center justify-between font-mono pt-1 border-t border-slate-200">
+                  <span>CMV estimado:</span>
+                  <span className="font-bold text-slate-800">
+                    {numVal > 0 ? formatBRL(cmvCalculadoPrev) : '—'}
+                  </span>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+
+      {/* QUADRO DRE / ILO CONSOLIDADO */}
+      <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-xs">
+        <div className="p-3 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <span className="font-bold text-slate-900 uppercase tracking-wide">
+              Demonstrativo do Resultado Operacional (DRE) — {competencia}
+            </span>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Escopo:{' '}
+              {lojaSelecionadaId === 'todas'
+                ? 'Todas as Lojas (Consolidado)'
+                : lojas.find((l) => l.id === lojaSelecionadaId)?.codigo || 'Loja selecionada'}
+              . Texto linear simples sem badges.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                setDetalheAberto(detalheAberto === 'faturamento' ? 'nenhum' : 'faturamento')
+              }
+              className={`h-7 text-[11px] ${
+                detalheAberto === 'faturamento'
+                  ? 'bg-slate-200 border-slate-400 font-bold'
+                  : 'text-slate-700'
+              }`}
+            >
+              Ver Composição Faturamento
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setDetalheAberto(detalheAberto === 'despesas' ? 'nenhum' : 'despesas')}
+              className={`h-7 text-[11px] ${
+                detalheAberto === 'despesas'
+                  ? 'bg-slate-200 border-slate-400 font-bold'
+                  : 'text-slate-700'
+              }`}
+            >
+              Ver Composição Despesas (Caixa)
+            </Button>
+          </div>
+        </div>
+
+        {carregando ? (
+          <div className="p-8 text-center text-slate-500">
+            Apurando demonstrativo da competência...
+          </div>
+        ) : !dreResumo ? (
+          <div className="p-8 text-center text-slate-500">Dados não disponíveis.</div>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {/* LINHA 1: FATURAMENTO BRUTO */}
+            <div className="p-3 hover:bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <span className="font-bold text-slate-900 text-xs">
+                  (+) FATURAMENTO OPERACIONAL BRUTO
+                </span>
+                <p className="text-[11px] text-slate-500">
+                  Total apurado a partir dos fechamentos diários registrados no mês por operação.
+                </p>
+              </div>
+              <div className="text-right font-mono">
+                <span className="text-sm font-bold text-slate-900">
+                  {formatBRL(dreResumo.faturamentoTotal)}
+                </span>
+                <span className="text-[10px] text-slate-500 block">100,00% da receita</span>
+              </div>
+            </div>
+
+            {/* Abertura do faturamento por operação */}
+            <div className="bg-slate-50/60 p-3 pl-6 space-y-1.5 border-l-2 border-slate-300">
+              <span className="text-[10px] font-bold uppercase text-slate-500 block">
+                Composição do Faturamento por Operação:
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+                {dreResumo.operacoes.map((op) => {
+                  const partPct =
+                    dreResumo.faturamentoTotal > 0
+                      ? (op.faturamento / dreResumo.faturamentoTotal) * 100
+                      : 0
+                  return (
+                    <div
+                      key={op.operacaoCodigo}
+                      className="p-2 bg-white rounded border border-slate-200 font-mono"
+                    >
+                      <span className="text-[11px] text-slate-600 block">{op.operacaoNome}</span>
+                      <span className="font-bold text-slate-900">{formatBRL(op.faturamento)}</span>
+                      <span className="text-[10px] text-slate-500 block">
+                        ({partPct.toFixed(1)}% do faturamento)
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* LINHA 2: DESPESAS OPERACIONAIS EM REGIME DE CAIXA */}
+            <div className="p-3 hover:bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <span className="font-bold text-rose-900 text-xs">
+                  (−) DESPESAS OPERACIONAIS (REGIME DE CAIXA)
+                </span>
+                <p className="text-[11px] text-slate-500">
+                  Parcelas e contas pagas efetivamente no mês (classificação "Despesa", excluindo
+                  CMV).
+                </p>
+              </div>
+              <div className="text-right font-mono">
+                <span className="text-sm font-bold text-rose-700">
+                  {formatBRL(dreResumo.despesasOperacionaisCaixa)}
+                </span>
+                <span className="text-[10px] text-slate-500 block">
+                  {dreResumo.faturamentoTotal > 0
+                    ? (
+                        (dreResumo.despesasOperacionaisCaixa / dreResumo.faturamentoTotal) *
+                        100
+                      ).toFixed(2)
+                    : '0.00'}
+                  % do faturamento
+                </span>
+              </div>
+            </div>
+
+            {/* LINHA 3: CMV (PERCENTUAL SOBRE FATURAMENTO) */}
+            {dreResumo.temAlgumaMargemDefinida ? (
+              <div className="p-3 hover:bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <span className="font-bold text-amber-950 text-xs">
+                    (−) CMV CALCULADO POR MARGEM PERCENTUAL
+                  </span>
+                  <p className="text-[11px] text-slate-500">
+                    Calculado por percentual de margem por tipo de operação aplicado sobre o
+                    faturamento mensal (não sobre compras pagas).
+                  </p>
+                </div>
+                <div className="text-right font-mono">
+                  <span className="text-sm font-bold text-amber-900">
+                    {formatBRL(dreResumo.cmvTotal)}
+                  </span>
+                  <span className="text-[10px] text-slate-500 block">
+                    {dreResumo.faturamentoTotal > 0
+                      ? ((dreResumo.cmvTotal / dreResumo.faturamentoTotal) * 100).toFixed(2)
+                      : '0.00'}
+                    % médio ponderado
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="p-3 bg-amber-50/40 text-[11px] text-amber-900 font-mono">
+                [Bloco CMV Omitido] Nenhuma margem percentual informada para {competencia}. Informe
+                e salve as margens acima para calcular o CMV.
+              </div>
+            )}
+
+            {/* Abertura do CMV por operação quando definido */}
+            {dreResumo.temAlgumaMargemDefinida && (
+              <div className="bg-slate-50/60 p-3 pl-6 space-y-1.5 border-l-2 border-amber-300">
+                <span className="text-[10px] font-bold uppercase text-slate-500 block">
+                  Detalhamento do CMV por Operação:
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+                  {dreResumo.operacoes.map((op) => {
+                    return (
+                      <div
+                        key={op.operacaoCodigo}
+                        className="p-2 bg-white rounded border border-slate-200 font-mono"
+                      >
+                        <span className="text-[11px] text-slate-600 block">{op.operacaoNome}</span>
+                        <span className="font-bold text-slate-900">{formatBRL(op.valorCmv)}</span>
+                        <span className="text-[10px] text-slate-500 block">
+                          Margem:{' '}
+                          {op.margemCmvPercentual !== undefined
+                            ? `${op.margemCmvPercentual}%`
+                            : 'não definida'}
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* LINHA 4: RESULTADO MENSAL = ILO (ÍNDICE DE LUCRATIVIDADE OPERACIONAL) */}
+            <div className="p-4 bg-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <span className="font-bold text-slate-900 text-sm uppercase tracking-wide block">
+                  (=) RESULTADO MENSAL — ILO (ÍNDICE DE LUCRATIVIDADE OPERACIONAL)
+                </span>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  Fórmula: Faturamento Mensal − Despesas (Regime de Caixa) − CMV (Margem
+                  Percentual).
+                </p>
+              </div>
+
+              <div className="text-right font-mono">
+                <span
+                  className={`text-base font-bold ${
+                    dreResumo.resultadoIlo >= 0 ? 'text-emerald-800' : 'text-rose-800'
+                  }`}
+                >
+                  {formatBRL(dreResumo.resultadoIlo)}
+                </span>
+                <span className="text-xs font-bold text-slate-700 block mt-0.5">
+                  Margem ILO: {dreResumo.iloMargemPct.toFixed(2)}%
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* COMPOSIÇÃO DETALHADA: FATURAMENTO */}
+      {detalheAberto === 'faturamento' && dreResumo && (
+        <div className="bg-white p-3.5 rounded-lg border border-slate-200 space-y-2">
+          <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+            <span className="font-bold text-slate-900">
+              Composição de Faturamento — Competência {competencia} (
+              {dreResumo.itensFaturamento.length} fechamentos)
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setDetalheAberto('nenhum')}
+              className="text-xs h-7 text-slate-500"
+            >
+              Fechar detalhe
+            </Button>
+          </div>
+          <div className="max-h-64 overflow-y-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-100 text-slate-700 border-b border-slate-200">
+                  <th className="p-2 font-semibold">Data</th>
+                  <th className="p-2 font-semibold">Loja</th>
+                  <th className="p-2 font-semibold">Operação</th>
+                  <th className="p-2 font-semibold">Descrição</th>
+                  <th className="p-2 font-semibold text-right">Valor (R$)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 font-mono">
+                {dreResumo.itensFaturamento.map((item) => (
+                  <tr key={item.id} className="hover:bg-slate-50">
+                    <td className="p-2 text-slate-700">
+                      {item.data.split('-').reverse().join('/')}
+                    </td>
+                    <td className="p-2 font-bold text-slate-900">{item.lojaCodigo}</td>
+                    <td className="p-2 text-slate-700">{item.operacaoNome}</td>
+                    <td className="p-2 text-slate-600 font-sans">{item.descricao}</td>
+                    <td className="p-2 text-right font-bold text-slate-900">
+                      {formatBRL(item.valor)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* COMPOSIÇÃO DETALHADA: DESPESAS (CAIXA) */}
+      {detalheAberto === 'despesas' && dreResumo && (
+        <div className="bg-white p-3.5 rounded-lg border border-slate-200 space-y-2">
+          <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+            <span className="font-bold text-slate-900">
+              Composição de Despesas Operacionais em Caixa — Competência {competencia} (
+              {dreResumo.itensDespesasCaixa.length} pagamentos)
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setDetalheAberto('nenhum')}
+              className="text-xs h-7 text-slate-500"
+            >
+              Fechar detalhe
+            </Button>
+          </div>
+          <div className="max-h-64 overflow-y-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-100 text-slate-700 border-b border-slate-200">
+                  <th className="p-2 font-semibold">Data Pagamento</th>
+                  <th className="p-2 font-semibold">Loja</th>
+                  <th className="p-2 font-semibold">Descrição / Parcela</th>
+                  <th className="p-2 font-semibold text-right">Valor (R$)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 font-mono">
+                {dreResumo.itensDespesasCaixa.map((item) => (
+                  <tr key={item.id} className="hover:bg-slate-50">
+                    <td className="p-2 text-slate-700">
+                      {item.data.split('-').reverse().join('/')}
+                    </td>
+                    <td className="p-2 font-bold text-slate-900">{item.lojaCodigo}</td>
+                    <td className="p-2 text-slate-600 font-sans">{item.descricao}</td>
+                    <td className="p-2 text-right font-bold text-slate-900">
+                      {formatBRL(item.valor)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Rodapé Linear Esclarecendo Regimes */}
+      <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-[11px] text-slate-600 space-y-1">
+        <p className="font-semibold text-slate-800">
+          Critérios de Apuração Contábil e Regimes de Demonstração:
+        </p>
+        <p>
+          • <strong>Regime de Caixa (Grade e DRE):</strong> Apenas despesas e parcelas efetivamente
+          pagas compõem a grade e a dedução do DRE, alocadas na data de sua baixa. Parcelas
+          pendentes não reduzem o resultado do mês.
+        </p>
+        <p>
+          • <strong>Regime de Pendência (Saldo de Fornecedores e Agenda):</strong> Compromissos
+          pendentes permanecem monitorados na Agenda "Próximos Vencimentos" e no saldo do
+          fornecedor, garantindo visão completa do endividamento futuro sem distorcer o fluxo
+          realizado.
+        </p>
+        <p>
+          • <strong>CMV por Percentual de Margem:</strong> O Custo da Mercadoria Vendida é apurado
+          aplicando o % de margem sobre o faturamento faturado de cada bandeira no mês, permitindo
+          ajustes mês a mês conforme negociações e flutuações de margem.
+        </p>
+      </div>
+    </div>
+  )
+}

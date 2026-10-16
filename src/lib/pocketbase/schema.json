@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-16T02:18:29.748Z",
+  "generatedAt": "2026-10-16T02:43:47.871Z",
   "collections": [
     {
       "name": "users",
@@ -6433,6 +6433,13 @@
           "type": "number",
           "required": false,
           "system": false
+        },
+        {
+          "name": "classificacao",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["CMV", "Despesa"]
         }
       ],
       "indexes": [
@@ -6658,6 +6665,13 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "classificacao",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["CMV", "Despesa"]
         }
       ],
       "indexes": [
@@ -6667,6 +6681,89 @@
         "CREATE INDEX idx_desp_parc_status ON despesas_parcelas (status)",
         "CREATE INDEX idx_desp_parc_forn ON despesas_parcelas (fornecedor_id)",
         "CREATE INDEX idx_desp_parc_venc_status ON despesas_parcelas (data_vencimento, status)"
+      ]
+    },
+    {
+      "name": "dre_margens_cmv",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "competencia",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "loja_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "operacao_codigo",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "operacao_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "margem_cmv_percentual",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "ajustado_por_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "ajustado_por_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_dre_margens_comp_loja_op ON dre_margens_cmv (competencia, loja_id, operacao_codigo)",
+        "CREATE INDEX idx_dre_margens_comp ON dre_margens_cmv (competencia)",
+        "CREATE INDEX idx_dre_margens_loja ON dre_margens_cmv (loja_id)",
+        "CREATE INDEX idx_dre_margens_op ON dre_margens_cmv (operacao_codigo)"
       ]
     }
   ]

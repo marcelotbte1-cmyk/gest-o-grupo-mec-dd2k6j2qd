@@ -69,6 +69,9 @@ import {
 } from '@/services/despesas'
 import { AgendaProximosPagamentos } from '@/components/despesas/AgendaProximosPagamentos'
 import { SecaoParcelamentoLancamento } from '@/components/despesas/SecaoParcelamentoLancamento'
+import { DreModuloTab } from '@/components/despesas/DreModuloTab'
+import { carregarParcelasCaixaMes, type ParcelaCaixaGradeItem } from '@/services/despesas'
+import type { ClassificacaoDespesa, PeriodicidadeFiltroDespesa } from '@/types'
 
 const MESES = [
   { num: 1, nome: 'Janeiro' },
@@ -92,11 +95,20 @@ export const Despesas: React.FC = () => {
   const podeGerenciar = perfil === 'Administrador' || perfil === 'Financeiro'
 
   // Abas principais
-  const [abaAtiva, setAbaAtiva] = useState<'grade' | 'grupos' | 'descricoes' | 'fornecedores'>(
-    'grade',
+  const [abaAtiva, setAbaAtiva] = useState<
+    'grade' | 'dre' | 'grupos' | 'descricoes' | 'fornecedores'
+  >('grade')
+
+  // Sub-filtro da Grade por Classificação (Todos / CMV / Despesa)
+  const [filtroClassificacao, setFiltroClassificacao] = useState<'todas' | ClassificacaoDespesa>(
+    'todas',
   )
 
-  // Sub-filtro da Grade (Todas / Somente Despesas DRE / Somente Fornecedores CMV)
+  // Filtro de Periodicidade na listagem (à vista / parcelado / mensal / quinzenal / semanal / intervalo em dias)
+  const [filtroPeriodicidade, setFiltroPeriodicidade] =
+    useState<PeriodicidadeFiltroDespesa>('todas')
+
+  // Sub-filtro legado tipo exibição (compatibilidade)
   const [filtroTipoExibicao, setFiltroTipoExibicao] = useState<
     'todos' | 'despesas' | 'fornecedores'
   >('todos')
@@ -119,6 +131,9 @@ export const Despesas: React.FC = () => {
   const [fornecedores, setFornecedores] = useState<DespesaFornecedor[]>([])
   const [lancamentos, setLancamentos] = useState<DespesaLancamento[]>([])
   const [parcelasAgenda, setParcelasAgenda] = useState<DespesaParcela[]>([])
+  const [parcelasCaixaGrade, setParcelasCaixaGrade] = useState<ParcelaCaixaGradeItem[]>([])
+  const [temAvisoFallbackGrade, setTemAvisoFallbackGrade] = useState<boolean>(false)
+  const [qtdFallbackGrade, setQtdFallbackGrade] = useState<number>(0)
   const [carregandoAgenda, setCarregandoAgenda] = useState<boolean>(true)
   const [totaisFornecedorAberto, setTotaisFornecedorAberto] = useState<
     Map<string, { totalEmAberto: number; qtdParcelas: number }>
@@ -129,11 +144,13 @@ export const Despesas: React.FC = () => {
   const [buscaTexto, setBuscaTexto] = useState<string>('')
   const [grupoFiltroId, setGrupoFiltroId] = useState<string>('todos')
 
-  // Modal 1: Lançamento de Despesa (DRE) - com parcelamento
+  // Modal 1: Lançamento de Despesa (DRE) - com parcelamento e classificação
   const [modalLancDespesaOpen, setModalLancDespesaOpen] = useState<boolean>(false)
   const [lancDespesaEdicao, setLancDespesaEdicao] = useState<DespesaLancamento | null>(null)
   const [formDespLojaId, setFormDespLojaId] = useState<string>('')
   const [formDespData, setFormDespData] = useState<string>(new Date().toISOString().slice(0, 10))
+  const [formDespClassificacao, setFormDespClassificacao] =
+    useState<ClassificacaoDespesa>('Despesa')
   const [formDespGrupoId, setFormDespGrupoId] = useState<string>('')
   const [formDespDescricaoId, setFormDespDescricaoId] = useState<string>('')
   const [formDespValor, setFormDespValor] = useState<string>('')
@@ -149,13 +166,15 @@ export const Despesas: React.FC = () => {
   const [formDespParcelasPreview, setFormDespParcelasPreview] = useState<PreviewParcelaItem[]>([])
   const [salvandoDespesa, setSalvandoDespesa] = useState<boolean>(false)
 
-  // Modal 2: Lançamento de Fornecedor (CMV) - com opção de cadastrar fornecedor e parcelamento
+  // Modal 2: Lançamento de Fornecedor (CMV) - com opção de cadastrar fornecedor, parcelamento e classificação
   const [modalLancFornecedorOpen, setModalLancFornecedorOpen] = useState<boolean>(false)
   const [lancFornecedorEdicao, setLancFornecedorEdicao] = useState<DespesaLancamento | null>(null)
   const [formFornLancLojaId, setFormFornLancLojaId] = useState<string>('')
   const [formFornLancData, setFormFornLancData] = useState<string>(
     new Date().toISOString().slice(0, 10),
   )
+  const [formFornLancClassificacao, setFormFornLancClassificacao] =
+    useState<ClassificacaoDespesa>('CMV')
   const [formFornLancFornecedorId, setFormFornLancFornecedorId] = useState<string>('')
   const [formFornLancValor, setFormFornLancValor] = useState<string>('')
   const [formFornLancObservacao, setFormFornLancObservacao] = useState<string>('')
@@ -241,6 +260,18 @@ export const Despesas: React.FC = () => {
     }
   }
 
+  // Carregar parcelas para a grade em REGIME DE CAIXA
+  const carregarParcelasCaixaDaGrade = async () => {
+    try {
+      const resCaixa = await carregarParcelasCaixaMes(competenciaSelecionada, lojaSelecionadaId)
+      setParcelasCaixaGrade(resCaixa.parcelasCaixa)
+      setTemAvisoFallbackGrade(resCaixa.temAvisoFallback)
+      setQtdFallbackGrade(resCaixa.qtdFallback)
+    } catch (err) {
+      console.error('Erro ao carregar parcelas de caixa da grade:', err)
+    }
+  }
+
   // 2. Carregar Cadastros Mestres e Lançamentos
   const carregarDados = async () => {
     setCarregando(true)
@@ -255,7 +286,7 @@ export const Despesas: React.FC = () => {
       setDescricoes(descs)
       setFornecedores(forns)
       setLancamentos(lancs)
-      await carregarAgendaEFornecedoresAberto()
+      await Promise.all([carregarAgendaEFornecedoresAberto(), carregarParcelasCaixaDaGrade()])
     } catch (err) {
       console.error('Erro ao carregar dados de despesas:', err)
       toast({
@@ -270,7 +301,7 @@ export const Despesas: React.FC = () => {
 
   useEffect(() => {
     carregarDados()
-  }, [competenciaSelecionada])
+  }, [competenciaSelecionada, lojaSelecionadaId])
 
   // Recalculo automático de parcelas para DESPESA
   const recalcularParcelasDespesa = (
@@ -321,9 +352,9 @@ export const Despesas: React.FC = () => {
       })
       toast({
         title: 'Parcela liquidada',
-        description: `Parcela ${parcela.identificador_parcela} de R$ ${parcela.valor.toFixed(2)} marcada como Paga em ${dataPagamento.split('-').reverse().join('/')}.`,
+        description: `Parcela ${parcela.identificador_parcela} de R$ ${parcela.valor.toFixed(2)} marcada como Paga em ${dataPagamento.split('-').reverse().join('/')}. Incluída automaticamente na Grade Dia a Dia.`,
       })
-      await carregarAgendaEFornecedoresAberto()
+      await Promise.all([carregarAgendaEFornecedoresAberto(), carregarParcelasCaixaDaGrade()])
     } catch (err: any) {
       toast({
         title: 'Erro ao liquidar parcela',
@@ -380,11 +411,50 @@ export const Despesas: React.FC = () => {
     )
   }
 
+  // Determina a classificação efetiva de um lançamento (CMV ou Despesa)
+  const getClassificacaoLancamento = (lanc: DespesaLancamento): ClassificacaoDespesa => {
+    if (lanc.classificacao) return lanc.classificacao
+    return isLancamentoFornecedor(lanc) ? 'CMV' : 'Despesa'
+  }
+
   // Lançamentos filtrados na tabela da grade
   const lancamentosFiltrados = useMemo(() => {
     return lancamentos.filter((lanc) => {
       const ehForn = isLancamentoFornecedor(lanc)
+      const classif = getClassificacaoLancamento(lanc)
 
+      // Filtro de Classificação (CMV × Despesa)
+      if (filtroClassificacao !== 'todas' && classif !== filtroClassificacao) {
+        return false
+      }
+
+      // Filtro de Periodicidade (Item C)
+      if (filtroPeriodicidade !== 'todas') {
+        const qtdParc = lanc.qtd_parcelas || 1
+        const per = (lanc.periodicidade || '').toLowerCase()
+        const interv = lanc.intervalo_dias
+
+        if (filtroPeriodicidade === 'a_vista' && qtdParc > 1) {
+          return false
+        }
+        if (filtroPeriodicidade === 'parcelado' && qtdParc <= 1) {
+          return false
+        }
+        if (filtroPeriodicidade === 'mensal' && per !== 'mensal') {
+          return false
+        }
+        if (filtroPeriodicidade === 'quinzenal' && per !== 'quinzenal' && interv !== 15) {
+          return false
+        }
+        if (filtroPeriodicidade === 'semanal' && per !== 'semanal' && interv !== 7) {
+          return false
+        }
+        if (filtroPeriodicidade === 'intervalo_dias' && per !== 'personalizado_dias' && !interv) {
+          return false
+        }
+      }
+
+      // Filtro legado
       if (filtroTipoExibicao === 'despesas' && ehForn) return false
       if (filtroTipoExibicao === 'fornecedores' && !ehForn) return false
 
@@ -407,6 +477,7 @@ export const Despesas: React.FC = () => {
         const lojaCod = (lanc.expand?.loja_id?.codigo || '').toLowerCase()
         const dataLanc = (lanc.data || lanc.created?.slice(0, 10) || '').toLowerCase()
         const tipoStr = ehForn ? 'fornecedor cmv' : 'despesa dre'
+        const classStr = classif.toLowerCase()
         if (
           !descNome.includes(termo) &&
           !fornNome.includes(termo) &&
@@ -414,14 +485,23 @@ export const Despesas: React.FC = () => {
           !lojaNome.includes(termo) &&
           !lojaCod.includes(termo) &&
           !dataLanc.includes(termo) &&
-          !tipoStr.includes(termo)
+          !tipoStr.includes(termo) &&
+          !classStr.includes(termo)
         ) {
           return false
         }
       }
       return true
     })
-  }, [lancamentos, lojaSelecionadaId, grupoFiltroId, buscaTexto, filtroTipoExibicao])
+  }, [
+    lancamentos,
+    lojaSelecionadaId,
+    grupoFiltroId,
+    buscaTexto,
+    filtroTipoExibicao,
+    filtroClassificacao,
+    filtroPeriodicidade,
+  ])
 
   // Resumo por Loja consolidado (mantendo DESPESAS = DRE e FORNECEDORES = CMV em seções separadas)
   const resumoPorLoja = useMemo(() => {
@@ -490,7 +570,10 @@ export const Despesas: React.FC = () => {
     return new Date(anoSelecionado, mesSelecionado, 0).getDate()
   }, [anoSelecionado, mesSelecionado])
 
-  // Resumo dia a dia com colunas separadas para DESPESAS (DRE) e FORNECEDORES (CMV)
+  // Resumo dia a dia na GRADE: REGIME DE CAIXA (ITEM A)
+  // Só despesas/parcelas PAGAS entram na grade, posicionadas na DATA DA BAIXA.
+  // Sem data de baixa registrada, usa vencimento como fallback.
+  // Parcelas pendentes NÃO entram na grade (ficam só na agenda).
   const resumoDiaADia = useMemo(() => {
     const diasArray: {
       dia: number
@@ -501,6 +584,7 @@ export const Despesas: React.FC = () => {
       qtdDespesas: number
       qtdFornecedores: number
       qtdTotal: number
+      qtdFallback: number
     }[] = []
 
     for (let d = 1; d <= diasNoMes; d++) {
@@ -516,6 +600,7 @@ export const Despesas: React.FC = () => {
         qtdDespesas: 0,
         qtdFornecedores: 0,
         qtdTotal: 0,
+        qtdFallback: 0,
       })
     }
 
@@ -524,26 +609,21 @@ export const Despesas: React.FC = () => {
       mapaDias.set(item.dia, item)
     }
 
-    // Considera os lançamentos da loja selecionada (ou todas)
-    const baseLancamentos = lancamentos.filter((l) => {
-      if (lojaSelecionadaId !== 'todas' && l.loja_id !== lojaSelecionadaId) return false
-      return true
-    })
+    // Aloca cada parcela paga na data de baixa correspondente no mês
+    for (const p of parcelasCaixaGrade) {
+      if (lojaSelecionadaId !== 'todas' && p.lojaId !== lojaSelecionadaId) continue
 
-    for (const lanc of baseLancamentos) {
-      const rawData = lanc.data || (lanc.created ? lanc.created.slice(0, 10) : '')
-      if (!rawData) continue
-      const [aStr, mStr, dStr] = rawData.split('-')
-      const anoLanc = parseInt(aStr, 10)
-      const mesLanc = parseInt(mStr, 10)
-      const diaLanc = parseInt(dStr, 10)
-
-      if (anoLanc === anoSelecionado && mesLanc === mesSelecionado && mapaDias.has(diaLanc)) {
-        const itemDia = mapaDias.get(diaLanc)!
-        const val = lanc.valor || 0
+      if (mapaDias.has(p.diaDoMes)) {
+        const itemDia = mapaDias.get(p.diaDoMes)!
+        const val = p.valor || 0
         itemDia.totalDia += val
         itemDia.qtdTotal += 1
-        if (isLancamentoFornecedor(lanc)) {
+
+        if (p.usouFallbackVencimento) {
+          itemDia.qtdFallback += 1
+        }
+
+        if (p.classificacao === 'CMV') {
           itemDia.totalFornecedores += val
           itemDia.qtdFornecedores += 1
         } else {
@@ -554,7 +634,7 @@ export const Despesas: React.FC = () => {
     }
 
     return diasArray
-  }, [lancamentos, lojaSelecionadaId, anoSelecionado, mesSelecionado, diasNoMes])
+  }, [parcelasCaixaGrade, lojaSelecionadaId, anoSelecionado, mesSelecionado, diasNoMes])
 
   const totaisDiaADia = useMemo(() => {
     let sumDespesas = 0
@@ -581,7 +661,7 @@ export const Despesas: React.FC = () => {
     }
   }, [resumoDiaADia])
 
-  // Abertura do Modal "+ Despesa" (sem campo de fornecedor, com parcelamento até 5x)
+  // Abertura do Modal "+ Despesa" (sem campo de fornecedor, com parcelamento até 5x e classificação)
   const abrirNovoLancamentoDespesa = () => {
     setLancDespesaEdicao(null)
     const lojaInicialId =
@@ -593,6 +673,7 @@ export const Despesas: React.FC = () => {
       : `${competenciaSelecionada}-01`
     setFormDespData(dataInicial)
     setFormDespPrimeiroVenc(dataInicial)
+    setFormDespClassificacao('Despesa')
     setFormDespGrupoId('')
     setFormDespDescricaoId('')
     setFormDespValor('')
@@ -605,7 +686,7 @@ export const Despesas: React.FC = () => {
     setModalLancDespesaOpen(true)
   }
 
-  // Abertura do Modal "+ Fornecedor" (pagamento de fornecedor, alimentando CMV, com parcelamento até 5x)
+  // Abertura do Modal "+ Fornecedor" (pagamento de fornecedor, alimentando CMV, com parcelamento até 5x e classificação)
   const abrirNovoLancamentoFornecedor = () => {
     setLancFornecedorEdicao(null)
     const lojaInicialId =
@@ -617,6 +698,7 @@ export const Despesas: React.FC = () => {
       : `${competenciaSelecionada}-01`
     setFormFornLancData(dataInicial)
     setFormFornPrimeiroVenc(dataInicial)
+    setFormFornLancClassificacao('CMV')
     setFormFornLancFornecedorId('')
     setFormFornLancValor('')
     setFormFornLancObservacao('')
@@ -654,10 +736,12 @@ export const Despesas: React.FC = () => {
   // Abrir edição do lançamento (direcionando para o modal correto)
   const abrirEdicaoLancamento = (lanc: DespesaLancamento) => {
     const ehForn = isLancamentoFornecedor(lanc)
+    const classif = lanc.classificacao || (ehForn ? 'CMV' : 'Despesa')
     if (ehForn) {
       setLancFornecedorEdicao(lanc)
       setFormFornLancLojaId(lanc.loja_id)
       setFormFornLancData(lanc.data || lanc.created?.slice(0, 10) || `${competenciaSelecionada}-01`)
+      setFormFornLancClassificacao(classif)
       setFormFornLancFornecedorId(lanc.fornecedor_id || '')
       setFormFornLancValor(lanc.valor ? String(lanc.valor) : '')
       setFormFornLancObservacao(lanc.observacao || '')
@@ -667,6 +751,7 @@ export const Despesas: React.FC = () => {
       setLancDespesaEdicao(lanc)
       setFormDespLojaId(lanc.loja_id)
       setFormDespData(lanc.data || lanc.created?.slice(0, 10) || `${competenciaSelecionada}-01`)
+      setFormDespClassificacao(classif)
       setFormDespGrupoId(lanc.grupo_id || '')
       setFormDespDescricaoId(lanc.descricao_id || '')
       setFormDespValor(lanc.valor ? String(lanc.valor) : '')
@@ -723,6 +808,7 @@ export const Despesas: React.FC = () => {
       await salvarLancamentoDespesa({
         id: lancDespesaEdicao?.id,
         tipo: 'despesa',
+        classificacao: formDespClassificacao,
         loja_id: formDespLojaId,
         data: formDespData,
         competencia: dataCompetencia,
@@ -813,6 +899,7 @@ export const Despesas: React.FC = () => {
       await salvarLancamentoDespesa({
         id: lancFornecedorEdicao?.id,
         tipo: 'fornecedor',
+        classificacao: formFornLancClassificacao,
         loja_id: formFornLancLojaId,
         data: formFornLancData,
         competencia: dataCompetencia,
@@ -1151,7 +1238,19 @@ export const Despesas: React.FC = () => {
               : 'border-transparent text-slate-600 hover:text-slate-900'
           }`}
         >
-          Grade Mensal ({competenciaSelecionada})
+          Grade Mensal (Caixa: {competenciaSelecionada})
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setAbaAtiva('dre')}
+          className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
+            abaAtiva === 'dre'
+              ? 'border-amber-600 text-amber-700 font-bold'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          DRE / ILO Mensal
         </button>
 
         {podeGerenciar && (
@@ -1196,36 +1295,47 @@ export const Despesas: React.FC = () => {
       {/* CONTEÚDO: ABA 1 - GRADE MENSAL DE LANÇAMENTOS */}
       {abaAtiva === 'grade' && (
         <div className="space-y-4">
+          {/* AVISO LINEAR DE FALLBACK DE BAIXA (SE HOUVER) */}
+          {temAvisoFallbackGrade && (
+            <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-lg text-amber-900 text-xs flex items-center justify-between">
+              <span>
+                Aviso linear: {qtdFallbackGrade} parcela(s) paga(s) sem data de baixa registrada —
+                usando vencimento como critério de alocação no mês de caixa.
+              </span>
+              <span className="font-mono text-[11px] text-amber-800">
+                Critério: Regime de Caixa
+              </span>
+            </div>
+          )}
+
           {/* (4) SEPARAÇÃO NA EXIBIÇÃO: CARDS DE RESUMO POR LOJA EM SEÇÕES/COLUNAS SEPARADAS */}
           <div className="bg-white p-3.5 rounded-lg border border-slate-200 shadow-xs">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-2 mb-2 border-b border-slate-100 gap-1 text-xs">
               <div>
                 <span className="font-bold text-slate-900 uppercase tracking-wide">
-                  Resumo por Loja — Competência {competenciaSelecionada}
+                  Resumo de Caixa por Loja — Competência {competenciaSelecionada}
                 </span>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Despesas (DRE) e Fornecedores (CMV) mantidos em seções separadas, com seus totais
-                  próprios e o total geral.
+                  Regime de Caixa: apenas valores efetivamente pagos no mês compõem os totais da
+                  grade. Parcelas pendentes continuam monitoradas na agenda.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
                 <div>
-                  <span className="text-slate-500 mr-1">Total Despesas (DRE):</span>
+                  <span className="text-slate-500 mr-1">Total Despesas Caixa:</span>
                   <span className="font-bold text-slate-900">
-                    {formatBRL(totaisConsolidadosLojas.despesas)}
+                    {formatBRL(totaisDiaADia.despesas)}
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-500 mr-1">Total Fornecedores (CMV):</span>
+                  <span className="text-slate-500 mr-1">Total CMV Caixa:</span>
                   <span className="font-bold text-slate-900">
-                    {formatBRL(totaisConsolidadosLojas.fornecedores)}
+                    {formatBRL(totaisDiaADia.fornecedores)}
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-500 mr-1">Total Geral:</span>
-                  <span className="font-bold text-amber-900">
-                    {formatBRL(totaisConsolidadosLojas.geral)}
-                  </span>
+                  <span className="text-slate-500 mr-1">Total Geral Pago:</span>
+                  <span className="font-bold text-amber-900">{formatBRL(totaisDiaADia.geral)}</span>
                 </div>
               </div>
             </div>
@@ -1253,10 +1363,10 @@ export const Despesas: React.FC = () => {
                   </div>
                   <div className="text-[10px] text-slate-600 mt-1 pt-1 border-t border-slate-200 flex flex-col gap-0.5">
                     <span className="text-slate-800">
-                      Desp (DRE): {formatBRL(item.totalDespesas)} ({item.qtdDespesas})
+                      Desp: {formatBRL(item.totalDespesas)} ({item.qtdDespesas})
                     </span>
                     <span className="text-slate-800">
-                      Forn (CMV): {formatBRL(item.totalFornecedores)} ({item.qtdFornecedores})
+                      CMV: {formatBRL(item.totalFornecedores)} ({item.qtdFornecedores})
                     </span>
                   </div>
                 </div>
@@ -1269,7 +1379,7 @@ export const Despesas: React.FC = () => {
             <div className="p-3 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
               <div>
                 <span className="font-bold text-slate-800 uppercase tracking-wide">
-                  Grade Dia a Dia —{' '}
+                  Grade Dia a Dia (Regime de Caixa) —{' '}
                   {lojaSelecionadaId === 'todas'
                     ? 'Todas as Lojas'
                     : lojas.find((l) => l.id === lojaSelecionadaId)?.codigo ||
@@ -1277,24 +1387,25 @@ export const Despesas: React.FC = () => {
                   ({competenciaSelecionada})
                 </span>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Colunas separadas: Despesas (DRE), Fornecedores (CMV) e Total Geral diário.
+                  Posicionamento pela DATA DA BAIXA do pagamento. Parcelas pendentes não entram na
+                  grade.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-4 text-xs font-mono">
                 <div>
-                  <span className="text-slate-500 mr-1">Despesas (DRE):</span>
+                  <span className="text-slate-500 mr-1">Despesas Pagas:</span>
                   <span className="font-bold text-slate-900">
                     {formatBRL(totaisDiaADia.despesas)}
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-500 mr-1">Fornecedores (CMV):</span>
+                  <span className="text-slate-500 mr-1">CMV Pago:</span>
                   <span className="font-bold text-slate-900">
                     {formatBRL(totaisDiaADia.fornecedores)}
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-500 mr-1">Total Geral:</span>
+                  <span className="text-slate-500 mr-1">Total Pago:</span>
                   <span className="font-bold text-amber-900">{formatBRL(totaisDiaADia.geral)}</span>
                 </div>
               </div>
@@ -1368,35 +1479,68 @@ export const Despesas: React.FC = () => {
             </div>
           </div>
 
-          {/* FILTROS DA LISTA DE LANÇAMENTOS */}
+          {/* FILTROS DA LISTA DE LANÇAMENTOS (CLASSIFICAÇÃO CMV × DESPESA + PERIODICIDADE) */}
           <div className="flex flex-wrap items-center gap-2 bg-white p-3 rounded-lg border border-slate-200 text-xs">
-            {/* Seletor Fluxo (Todos / Despesas DRE / Fornecedores CMV) */}
-            <div className="w-48">
+            {/* Filtro Classificação (Item B): Todos / CMV / Despesa */}
+            <div className="w-44">
               <Select
-                value={filtroTipoExibicao}
-                onValueChange={(v) =>
-                  setFiltroTipoExibicao(v as 'todos' | 'despesas' | 'fornecedores')
-                }
+                value={filtroClassificacao}
+                onValueChange={(v) => setFiltroClassificacao(v as 'todas' | ClassificacaoDespesa)}
               >
                 <SelectTrigger className="h-8 text-xs bg-white font-medium">
-                  <SelectValue placeholder="Tipo de Fluxo" />
+                  <SelectValue placeholder="Classificação" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="todos" className="text-xs">
-                    Todos os Lançamentos
+                  <SelectItem value="todas" className="text-xs">
+                    Classificação: Todas
                   </SelectItem>
-                  <SelectItem value="despesas" className="text-xs">
-                    Apenas Despesas (DRE)
+                  <SelectItem value="CMV" className="text-xs">
+                    Apenas CMV
                   </SelectItem>
-                  <SelectItem value="fornecedores" className="text-xs">
-                    Apenas Fornecedores (CMV)
+                  <SelectItem value="Despesa" className="text-xs">
+                    Apenas Despesa
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* Filtro Periodicidade (Item C): à vista / parcelado / mensal / quinzenal / semanal / intervalo em dias */}
+            <div className="w-48">
+              <Select
+                value={filtroPeriodicidade}
+                onValueChange={(v) => setFiltroPeriodicidade(v as PeriodicidadeFiltroDespesa)}
+              >
+                <SelectTrigger className="h-8 text-xs bg-white font-medium">
+                  <SelectValue placeholder="Periodicidade" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="todas" className="text-xs">
+                    Periodicidade: Todas
+                  </SelectItem>
+                  <SelectItem value="a_vista" className="text-xs">
+                    À vista (1 parcela)
+                  </SelectItem>
+                  <SelectItem value="parcelado" className="text-xs">
+                    Parcelado (2x ou mais)
+                  </SelectItem>
+                  <SelectItem value="mensal" className="text-xs">
+                    Mensal
+                  </SelectItem>
+                  <SelectItem value="quinzenal" className="text-xs">
+                    Quinzenal (15 dias)
+                  </SelectItem>
+                  <SelectItem value="semanal" className="text-xs">
+                    Semanal (7 dias)
+                  </SelectItem>
+                  <SelectItem value="intervalo_dias" className="text-xs">
+                    Intervalo em dias
                   </SelectItem>
                 </SelectContent>
               </Select>
             </div>
 
             {/* Seletor Loja */}
-            <div className="w-52">
+            <div className="w-48">
               <Select value={lojaSelecionadaId} onValueChange={setLojaSelecionadaId}>
                 <SelectTrigger className="h-8 text-xs bg-white">
                   <SelectValue placeholder="Todas as Lojas" />
@@ -1415,7 +1559,7 @@ export const Despesas: React.FC = () => {
             </div>
 
             {/* Seletor Grupo */}
-            <div className="w-48">
+            <div className="w-44">
               <Select value={grupoFiltroId} onValueChange={setGrupoFiltroId}>
                 <SelectTrigger className="h-8 text-xs bg-white">
                   <SelectValue placeholder="Todos os Grupos" />
@@ -1453,12 +1597,13 @@ export const Despesas: React.FC = () => {
                 <thead>
                   <tr className="bg-slate-100 text-slate-700 border-b border-slate-200">
                     <th className="p-2.5 font-semibold">Data (Dia)</th>
-                    <th className="p-2.5 font-semibold">Fluxo Contábil</th>
+                    <th className="p-2.5 font-semibold">Classificação</th>
+                    <th className="p-2.5 font-semibold">Fluxo</th>
                     <th className="p-2.5 font-semibold">Loja</th>
                     <th className="p-2.5 font-semibold">Grupo / Fornecedor</th>
                     <th className="p-2.5 font-semibold">Descrição / Detalhe</th>
                     <th className="p-2.5 font-semibold text-right">Valor (R$)</th>
-                    <th className="p-2.5 font-semibold">Observação</th>
+                    <th className="p-2.5 font-semibold">Parcelamento</th>
                     <th className="p-2.5 font-semibold">Auditoria</th>
                     {podeGerenciar && <th className="p-2.5 font-semibold text-center">Ações</th>}
                   </tr>
@@ -1466,13 +1611,13 @@ export const Despesas: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {carregando ? (
                     <tr>
-                      <td colSpan={9} className="p-6 text-center text-slate-500">
+                      <td colSpan={10} className="p-6 text-center text-slate-500">
                         Carregando despesas e fornecedores da competência...
                       </td>
                     </tr>
                   ) : lancamentosFiltrados.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="p-6 text-center text-slate-500">
+                      <td colSpan={10} className="p-6 text-center text-slate-500">
                         Nenhum lançamento registrado para {competenciaSelecionada} nos filtros
                         selecionados.
                       </td>
@@ -1480,6 +1625,7 @@ export const Despesas: React.FC = () => {
                   ) : (
                     lancamentosFiltrados.map((lanc) => {
                       const ehForn = isLancamentoFornecedor(lanc)
+                      const classif = getClassificacaoLancamento(lanc)
                       const lojaObj = lanc.expand?.loja_id
                       const grupoObj = lanc.expand?.grupo_id
                       const descObj = lanc.expand?.descricao_id
@@ -1487,14 +1633,22 @@ export const Despesas: React.FC = () => {
                         lanc.fornecedor_nome || lanc.expand?.fornecedor_id?.nome_padronizado || '—'
                       const qtdAuditoria = lanc.historico_auditoria?.length || 0
                       const dataFormatada = formatarDataBR(lanc.data || lanc.created?.slice(0, 10))
+                      const qtdParc = lanc.qtd_parcelas || 1
+                      const perTexto =
+                        qtdParc > 1
+                          ? `${qtdParc}x (${lanc.periodicidade || 'mensal'})`
+                          : 'À vista (1x)'
 
                       return (
                         <tr key={lanc.id} className="hover:bg-slate-50">
                           <td className="p-2.5 font-mono text-slate-900 whitespace-nowrap">
                             {dataFormatada}
                           </td>
-                          <td className="p-2.5 font-medium whitespace-nowrap text-slate-800">
-                            {ehForn ? 'Fornecedor (CMV)' : 'Despesa (DRE)'}
+                          <td className="p-2.5 font-bold whitespace-nowrap text-slate-900">
+                            {classif}
+                          </td>
+                          <td className="p-2.5 font-medium whitespace-nowrap text-slate-700">
+                            {ehForn ? 'Fornecedor' : 'Despesa'}
                           </td>
                           <td className="p-2.5 font-medium text-slate-900 whitespace-nowrap">
                             {lojaObj?.codigo || '—'}
@@ -1510,11 +1664,8 @@ export const Despesas: React.FC = () => {
                           <td className="p-2.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
                             {formatBRL(lanc.valor)}
                           </td>
-                          <td
-                            className="p-2.5 text-slate-600 max-w-xs truncate"
-                            title={lanc.observacao}
-                          >
-                            {lanc.observacao || '—'}
+                          <td className="p-2.5 text-slate-600 whitespace-nowrap font-mono text-[11px]">
+                            {perTexto}
                           </td>
                           <td className="p-2.5 text-slate-500 whitespace-nowrap">
                             {qtdAuditoria > 0 ? (
@@ -1567,7 +1718,42 @@ export const Despesas: React.FC = () => {
               </table>
             </div>
           </div>
+
+          {/* RODAPÉ LINEAR ESCLARECENDO CRITÉRIOS DE REGIME (SEM BADGES) */}
+          <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-[11px] text-slate-600 space-y-1">
+            <p className="font-semibold text-slate-800">Regime de Caixa vs. Regime de Pendência:</p>
+            <p>
+              • <strong>Grade Dia a Dia (Regime de Caixa):</strong> Apenas despesas e parcelas com
+              baixa de pagamento confirmada entram na grade do mês, posicionadas na data da sua
+              baixa efetiva. Parcelas pendentes não aparecem aqui.
+            </p>
+            <p>
+              • <strong>Saldo de Fornecedores e Agenda (Regime de Pendência):</strong> O saldo em
+              aberto dos fornecedores e a agenda de próximos vencimentos mantêm o acompanhamento de
+              todas as parcelas pendentes para planejamento financeiro.
+            </p>
+          </div>
         </div>
+      )}
+
+      {/* CONTEÚDO: ABA NOVA - DRE / ILO MENSAL (ITEM D) */}
+      {abaAtiva === 'dre' && (
+        <DreModuloTab
+          competencia={competenciaSelecionada}
+          ano={anoSelecionado}
+          mes={mesSelecionado}
+          lojas={lojas}
+          lojaSelecionadaId={lojaSelecionadaId}
+          setLojaSelecionadaId={setLojaSelecionadaId}
+          onMudarCompetencia={(a, m) => {
+            setAnoSelecionado(a)
+            setMesSelecionado(m)
+          }}
+          podeGerenciar={podeGerenciar}
+          usuarioId={user?.id}
+          usuarioNome={user?.name || user?.email}
+          formatBRL={formatBRL}
+        />
       )}
 
       {/* CONTEÚDO: ABA 2 - GRUPOS DE DESPESAS */}
@@ -1866,27 +2052,49 @@ export const Despesas: React.FC = () => {
           </DialogHeader>
 
           <div className="space-y-3 py-2">
-            <div>
-              <Label className="text-[11px] font-semibold text-slate-700">Loja *</Label>
-              <Select
-                value={formDespLojaId}
-                onValueChange={(val) => {
-                  setFormDespLojaId(val)
-                  setFormDespGrupoId('')
-                  setFormDespDescricaoId('')
-                }}
-              >
-                <SelectTrigger className="h-8 text-xs mt-1">
-                  <SelectValue placeholder="Selecione a loja" />
-                </SelectTrigger>
-                <SelectContent>
-                  {lojas.map((l) => (
-                    <SelectItem key={l.id} value={l.id} className="text-xs">
-                      {l.codigo} — {l.nome} ({identificarMarcaLoja(l)})
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <Label className="text-[11px] font-semibold text-slate-700">Loja *</Label>
+                <Select
+                  value={formDespLojaId}
+                  onValueChange={(val) => {
+                    setFormDespLojaId(val)
+                    setFormDespGrupoId('')
+                    setFormDespDescricaoId('')
+                  }}
+                >
+                  <SelectTrigger className="h-8 text-xs mt-1">
+                    <SelectValue placeholder="Selecione a loja" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {lojas.map((l) => (
+                      <SelectItem key={l.id} value={l.id} className="text-xs">
+                        {l.codigo} — {l.nome} ({identificarMarcaLoja(l)})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div>
+                <Label className="text-[11px] font-semibold text-slate-700">Classificação *</Label>
+                <Select
+                  value={formDespClassificacao}
+                  onValueChange={(val) => setFormDespClassificacao(val as ClassificacaoDespesa)}
+                >
+                  <SelectTrigger className="h-8 text-xs mt-1">
+                    <SelectValue placeholder="Classificação" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Despesa" className="text-xs">
+                      Despesa (DRE Operacional)
                     </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                    <SelectItem value="CMV" className="text-xs">
+                      CMV
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
 
             {/* DATA DO LANÇAMENTO E DERIVAÇÃO DE COMPETÊNCIA */}
@@ -2131,26 +2339,48 @@ export const Despesas: React.FC = () => {
           </DialogHeader>
 
           <div className="space-y-3 py-2">
-            <div>
-              <Label className="text-[11px] font-semibold text-slate-700">Loja *</Label>
-              <Select
-                value={formFornLancLojaId}
-                onValueChange={(val) => {
-                  setFormFornLancLojaId(val)
-                  setFormFornLancFornecedorId('')
-                }}
-              >
-                <SelectTrigger className="h-8 text-xs mt-1">
-                  <SelectValue placeholder="Selecione a loja" />
-                </SelectTrigger>
-                <SelectContent>
-                  {lojas.map((l) => (
-                    <SelectItem key={l.id} value={l.id} className="text-xs">
-                      {l.codigo} — {l.nome} ({identificarMarcaLoja(l)})
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <Label className="text-[11px] font-semibold text-slate-700">Loja *</Label>
+                <Select
+                  value={formFornLancLojaId}
+                  onValueChange={(val) => {
+                    setFormFornLancLojaId(val)
+                    setFormFornLancFornecedorId('')
+                  }}
+                >
+                  <SelectTrigger className="h-8 text-xs mt-1">
+                    <SelectValue placeholder="Selecione a loja" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {lojas.map((l) => (
+                      <SelectItem key={l.id} value={l.id} className="text-xs">
+                        {l.codigo} — {l.nome} ({identificarMarcaLoja(l)})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div>
+                <Label className="text-[11px] font-semibold text-slate-700">Classificação *</Label>
+                <Select
+                  value={formFornLancClassificacao}
+                  onValueChange={(val) => setFormFornLancClassificacao(val as ClassificacaoDespesa)}
+                >
+                  <SelectTrigger className="h-8 text-xs mt-1">
+                    <SelectValue placeholder="Classificação" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="CMV" className="text-xs">
+                      CMV (Custo Mercadoria)
                     </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                    <SelectItem value="Despesa" className="text-xs">
+                      Despesa
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
 
             {/* DATA DO LANÇAMENTO E DERIVAÇÃO DE COMPETÊNCIA */}

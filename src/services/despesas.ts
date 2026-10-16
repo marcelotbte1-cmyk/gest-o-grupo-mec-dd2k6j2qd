@@ -1,11 +1,17 @@
 import pb from '@/lib/pocketbase/client'
 import type {
+  ClassificacaoDespesa,
   DespesaGrupo,
   DespesaDescricao,
   DespesaFornecedor,
   DespesaLancamento,
   DespesaParcela,
+  DreCompetenciaResumo,
+  DreMargemCmv,
+  DreOperacaoBloco,
+  Fechamento,
   HistoricoAuditoriaLancamento,
+  LinhaDreItem,
   Loja,
   MarcaDespesa,
   PeriodicidadeParcelamento,
@@ -199,6 +205,7 @@ export async function excluirDespesaFornecedor(id: string): Promise<boolean> {
 export interface SalvarLancamentoInput {
   id?: string
   tipo?: TipoDespesaLancamento // 'despesa' ou 'fornecedor'
+  classificacao?: ClassificacaoDespesa // 'CMV' | 'Despesa'
   loja_id: string
   data: string // "YYYY-MM-DD" — obrigatória
   competencia?: string // opcional; se não informada ou mesmo se informada, pode ser derivada da data "YYYY-MM"
@@ -221,6 +228,7 @@ export async function listarLancamentosDespesas(
   competencia?: string,
   lojaId?: string,
   tipoFiltro?: TipoDespesaLancamento,
+  classificacaoFiltro?: ClassificacaoDespesa,
 ): Promise<DespesaLancamento[]> {
   try {
     const filters: string[] = []
@@ -237,13 +245,69 @@ export async function listarLancamentosDespesas(
         filters.push(`tipo = '${tipoFiltro}'`)
       }
     }
+    if (classificacaoFiltro) {
+      filters.push(`classificacao = '${classificacaoFiltro}'`)
+    }
     const filter = filters.length > 0 ? filters.join(' && ') : ''
 
-    return await pb.collection('despesas_lancamentos').getFullList<DespesaLancamento>({
+    const lista = await pb.collection('despesas_lancamentos').getFullList<DespesaLancamento>({
       filter,
       sort: '-created',
       expand: 'loja_id,grupo_id,descricao_id,fornecedor_id',
     })
+
+    // Backfill defensivo de expand/descrições/fornecedores caso faltem no expand
+    // Coleta IDs que precisam de enriquecimento
+    const missingFornIds = new Set<string>()
+    const missingDescIds = new Set<string>()
+
+    for (const item of lista) {
+      if (item.fornecedor_id && (!item.expand?.fornecedor_id || !item.fornecedor_nome)) {
+        missingFornIds.add(item.fornecedor_id)
+      }
+      if (item.descricao_id && !item.expand?.descricao_id) {
+        missingDescIds.add(item.descricao_id)
+      }
+    }
+
+    const mapaForn = new Map<string, DespesaFornecedor>()
+    const mapaDesc = new Map<string, DespesaDescricao>()
+
+    if (missingFornIds.size > 0) {
+      try {
+        const forns = await pb.collection('despesas_fornecedores').getFullList<DespesaFornecedor>()
+        for (const f of forns) mapaForn.set(f.id, f)
+      } catch (eForn) {
+        console.warn('Aviso ao carregar fornecedores auxiliares:', eForn)
+      }
+    }
+
+    if (missingDescIds.size > 0) {
+      try {
+        const descs = await pb.collection('despesas_descricoes').getFullList<DespesaDescricao>({
+          expand: 'grupo_id',
+        })
+        for (const d of descs) mapaDesc.set(d.id, d)
+      } catch (eDesc) {
+        console.warn('Aviso ao carregar descrições auxiliares:', eDesc)
+      }
+    }
+
+    for (const item of lista) {
+      if (item.fornecedor_id && mapaForn.has(item.fornecedor_id)) {
+        const f = mapaForn.get(item.fornecedor_id)!
+        if (!item.expand) item.expand = {}
+        if (!item.expand.fornecedor_id) item.expand.fornecedor_id = f
+        if (!item.fornecedor_nome) item.fornecedor_nome = f.nome_padronizado
+      }
+      if (item.descricao_id && mapaDesc.has(item.descricao_id)) {
+        const d = mapaDesc.get(item.descricao_id)!
+        if (!item.expand) item.expand = {}
+        if (!item.expand.descricao_id) item.expand.descricao_id = d
+      }
+    }
+
+    return lista
   } catch (err) {
     console.error('Erro ao listar lançamentos de despesas:', err)
     return []
@@ -268,7 +332,10 @@ export async function salvarLancamentoDespesa(
   const tipoFinal: TipoDespesaLancamento =
     input.tipo || (input.fornecedor_id && !input.grupo_id ? 'fornecedor' : 'despesa')
 
-  const labelTipo = tipoFinal === 'fornecedor' ? 'fornecedor (CMV)' : 'despesa (DRE)'
+  const classificacaoFinal: ClassificacaoDespesa =
+    input.classificacao || (tipoFinal === 'fornecedor' ? 'CMV' : 'Despesa')
+
+  const labelTipo = `${tipoFinal === 'fornecedor' ? 'fornecedor' : 'despesa'} [${classificacaoFinal}]`
 
   if (input.id) {
     // Edição com trilha de auditoria
@@ -310,6 +377,7 @@ export async function salvarLancamentoDespesa(
 
     return await pb.collection('despesas_lancamentos').update<DespesaLancamento>(input.id, {
       tipo: tipoFinal,
+      classificacao: classificacaoFinal,
       loja_id: input.loja_id,
       data: dataLimpa,
       competencia,
@@ -339,6 +407,7 @@ export async function salvarLancamentoDespesa(
 
   const criado = await pb.collection('despesas_lancamentos').create<DespesaLancamento>({
     tipo: tipoFinal,
+    classificacao: classificacaoFinal,
     loja_id: input.loja_id,
     data: dataLimpa,
     competencia,
@@ -401,6 +470,7 @@ export async function salvarLancamentoDespesa(
         lancamento_id: criado.id,
         loja_id: input.loja_id,
         tipo: tipoFinal,
+        classificacao: classificacaoFinal,
         fornecedor_id: input.fornecedor_id || null,
         fornecedor_nome: input.fornecedor_nome?.trim() || '',
         descricao: descTexto || (tipoFinal === 'fornecedor' ? 'Conta de fornecedor' : 'Despesa'),
@@ -764,7 +834,9 @@ export async function obterTotalDespesasPorCnpjCompetencia(
     // Carrega lançamentos da competência apenas do fluxo DE DESPESAS (DRE), desconsiderando CMV (fornecedor)
     // Conforme regra (5): nos IMPOSTOS, a soma de despesas por CNPJ/competência considera apenas o fluxo DE DESPESAS (não o CMV).
     const todosLancamentos = await listarLancamentosDespesas(competencia)
-    const lancamentos = todosLancamentos.filter((l) => l.tipo !== 'fornecedor')
+    const lancamentos = todosLancamentos.filter(
+      (l) => l.classificacao !== 'CMV' && l.tipo !== 'fornecedor',
+    )
 
     // Agrupa por CNPJ
     const mapaCnpj = new Map<
@@ -812,5 +884,447 @@ export async function obterTotalDespesasPorCnpjCompetencia(
   } catch (err) {
     console.error('Erro ao calcular total de despesas por CNPJ:', err)
     return []
+  }
+}
+
+// ==========================================
+// REGIME DE CAIXA NA GRADE DIA A DIA (ITEM A)
+// ==========================================
+
+export interface ParcelaCaixaGradeItem {
+  id: string
+  lancamentoId: string
+  lojaId: string
+  tipo: TipoDespesaLancamento
+  classificacao: ClassificacaoDespesa
+  fornecedorNome: string
+  descricao: string
+  valor: number
+  dataPosicionada: string // "YYYY-MM-DD"
+  diaDoMes: number
+  usouFallbackVencimento: boolean
+  dataPagamento?: string
+  dataVencimento: string
+  numeroParcela: number
+  totalParcelas: number
+  identificadorParcela: string
+}
+
+export interface ResultadoGradeCaixaMes {
+  competencia: string
+  parcelasCaixa: ParcelaCaixaGradeItem[]
+  temAvisoFallback: boolean
+  qtdFallback: number
+  totalDespesasCaixa: number
+  totalCmvCaixa: number
+  totalGeralCaixa: number
+}
+
+/**
+ * Filtra e posiciona parcelas PAGAS na competência alvo usando o Regime de Caixa:
+ * 1. Somente parcelas com status 'Paga' entram na grade.
+ * 2. Posicionadas na DATA DA BAIXA (data_pagamento).
+ * 3. Se não houver data_pagamento registrada na parcela paga, fallback para data_vencimento
+ *    com marcação explicita de aviso ("baixa não registrada — usando vencimento").
+ * 4. Parcelas 'Pendente' NUNCA entram na grade.
+ */
+export async function carregarParcelasCaixaMes(
+  competencia: string,
+  lojaId?: string,
+): Promise<ResultadoGradeCaixaMes> {
+  try {
+    const filterParts: string[] = ["status = 'Paga'"]
+    if (lojaId && lojaId !== 'todas') {
+      filterParts.push(`loja_id = '${lojaId}'`)
+    }
+
+    const parcelasPagas = await pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
+      filter: filterParts.join(' && '),
+      sort: 'data_pagamento,data_vencimento',
+      expand: 'lancamento_id,loja_id,fornecedor_id',
+    })
+
+    const parcelasCaixa: ParcelaCaixaGradeItem[] = []
+    let qtdFallback = 0
+
+    for (const p of parcelasPagas) {
+      let dataEfetiva = (p.data_pagamento || '').slice(0, 10)
+      let usouFallback = false
+
+      if (!dataEfetiva || !/^\d{4}-\d{2}-\d{2}$/.test(dataEfetiva)) {
+        dataEfetiva = (p.data_vencimento || '').slice(0, 10)
+        usouFallback = true
+      }
+
+      if (!dataEfetiva.startsWith(competencia)) {
+        // Se a data efetiva (baixa ou fallback) não cai nesta competência, não pertence a este mês de caixa
+        continue
+      }
+
+      if (usouFallback) {
+        qtdFallback += 1
+      }
+
+      const diaDoMes = parseInt(dataEfetiva.slice(8, 10), 10) || 1
+      const lancExpand = p.expand?.lancamento_id
+
+      const tipoFinal: TipoDespesaLancamento =
+        p.tipo || lancExpand?.tipo || (p.fornecedor_id ? 'fornecedor' : 'despesa')
+
+      const classFinal: ClassificacaoDespesa =
+        p.classificacao ||
+        lancExpand?.classificacao ||
+        (tipoFinal === 'fornecedor' ? 'CMV' : 'Despesa')
+
+      const fornNome =
+        p.fornecedor_nome ||
+        p.expand?.fornecedor_id?.nome_padronizado ||
+        lancExpand?.fornecedor_nome ||
+        lancExpand?.expand?.fornecedor_id?.nome_padronizado ||
+        ''
+
+      const descNome =
+        p.descricao ||
+        lancExpand?.observacao ||
+        lancExpand?.expand?.descricao_id?.descricao_padronizada ||
+        (classFinal === 'CMV' ? 'Compra / CMV' : 'Despesa')
+
+      parcelasCaixa.push({
+        id: p.id,
+        lancamentoId: p.lancamento_id,
+        lojaId: p.loja_id,
+        tipo: tipoFinal,
+        classificacao: classFinal,
+        fornecedorNome: fornNome,
+        descricao: descNome,
+        valor: p.valor || 0,
+        dataPosicionada: dataEfetiva,
+        diaDoMes,
+        usouFallbackVencimento: usouFallback,
+        dataPagamento: p.data_pagamento,
+        dataVencimento: p.data_vencimento,
+        numeroParcela: p.numero_parcela,
+        totalParcelas: p.total_parcelas,
+        identificadorParcela: p.identificador_parcela || `${p.numero_parcela}/${p.total_parcelas}`,
+      })
+    }
+
+    let totDesp = 0
+    let totCmv = 0
+    for (const item of parcelasCaixa) {
+      if (item.classificacao === 'CMV') {
+        totCmv += item.valor
+      } else {
+        totDesp += item.valor
+      }
+    }
+
+    return {
+      competencia,
+      parcelasCaixa,
+      temAvisoFallback: qtdFallback > 0,
+      qtdFallback,
+      totalDespesasCaixa: totDesp,
+      totalCmvCaixa: totCmv,
+      totalGeralCaixa: totDesp + totCmv,
+    }
+  } catch (err) {
+    console.error('Erro ao carregar parcelas da grade de caixa:', err)
+    return {
+      competencia,
+      parcelasCaixa: [],
+      temAvisoFallback: false,
+      qtdFallback: 0,
+      totalDespesasCaixa: 0,
+      totalCmvCaixa: 0,
+      totalGeralCaixa: 0,
+    }
+  }
+}
+
+// ==========================================
+// MÓDULO DRE/ILO (ITEM D)
+// ==========================================
+
+export function identificarOperacaoCodigoLoja(loja: Loja): { codigo: string; nome: string } {
+  const seg = (loja.segmento || '').toLowerCase()
+  const nome = (loja.nome || '').toLowerCase()
+  const cod = (loja.codigo || '').toUpperCase()
+
+  if (seg.includes('cacau') || nome.includes('cacau') || cod === 'CANAIS') {
+    return { codigo: 'cacau_show', nome: 'Cacau Show' }
+  }
+  if (seg.includes('havaianas') || nome.includes('havaianas')) {
+    return { codigo: 'havaianas', nome: 'Havaianas' }
+  }
+  if (seg.includes('pingo') || nome.includes('pingo') || seg.includes('doceria')) {
+    return { codigo: 'pingo_doce', nome: 'Pingo Doce' }
+  }
+  if (seg.includes('under') || nome.includes('under') || seg.includes('vestuário')) {
+    return { codigo: 'under_down', nome: 'Under Down' }
+  }
+  return { codigo: 'cacau_show', nome: 'Cacau Show' }
+}
+
+export async function listarMargensDRE(competencia: string): Promise<DreMargemCmv[]> {
+  try {
+    return await pb.collection('dre_margens_cmv').getFullList<DreMargemCmv>({
+      filter: `competencia = '${competencia}'`,
+    })
+  } catch (err) {
+    console.error('Erro ao listar margens DRE:', err)
+    return []
+  }
+}
+
+export async function salvarMargemDRE(input: {
+  competencia: string
+  loja_id: string
+  operacao_codigo: string
+  operacao_nome?: string
+  margem_cmv_percentual: number
+  ajustado_por_id?: string
+  ajustado_por_nome?: string
+  observacao?: string
+}): Promise<DreMargemCmv> {
+  const existing = await pb
+    .collection('dre_margens_cmv')
+    .getFullList<DreMargemCmv>({
+      filter: `competencia = '${input.competencia}' && loja_id = '${input.loja_id}' && operacao_codigo = '${input.operacao_codigo}'`,
+    })
+    .catch(() => [])
+
+  if (existing.length > 0) {
+    return await pb.collection('dre_margens_cmv').update<DreMargemCmv>(existing[0].id, {
+      margem_cmv_percentual: input.margem_cmv_percentual,
+      operacao_nome: input.operacao_nome,
+      ajustado_por_id: input.ajustado_por_id || null,
+      ajustado_por_nome: input.ajustado_por_nome || '',
+      observacao: input.observacao || '',
+    })
+  }
+
+  return await pb.collection('dre_margens_cmv').create<DreMargemCmv>({
+    competencia: input.competencia,
+    loja_id: input.loja_id,
+    operacao_codigo: input.operacao_codigo,
+    operacao_nome: input.operacao_nome,
+    margem_cmv_percentual: input.margem_cmv_percentual,
+    ajustado_por_id: input.ajustado_por_id || null,
+    ajustado_por_nome: input.ajustado_por_nome || '',
+    observacao: input.observacao || '',
+  })
+}
+
+/**
+ * Retorna as margens sugeridas do mês anterior (se existirem)
+ */
+export async function buscarMargensSugeridasMesAnterior(
+  competenciaAtual: string,
+): Promise<DreMargemCmv[]> {
+  try {
+    const [anoStr, mesStr] = competenciaAtual.split('-')
+    const ano = parseInt(anoStr, 10)
+    const mes = parseInt(mesStr, 10)
+    let anoAnt = ano
+    let mesAnt = mes - 1
+    if (mesAnt === 0) {
+      mesAnt = 12
+      anoAnt -= 1
+    }
+    const compAnterior = `${anoAnt}-${String(mesAnt).padStart(2, '0')}`
+    return await listarMargensDRE(compAnterior)
+  } catch (err) {
+    console.error('Erro ao buscar margens anteriores:', err)
+    return []
+  }
+}
+
+/**
+ * Computa o DRE / ILO do mês para a loja selecionada (ou consolidado 'todas'):
+ * - FATURAMENTO mensal: da grade mensal de fechamentos (coleção fechamentos, total do mês por loja/operacao)
+ * - DESPESAS do mês: regime de caixa (item A), já classificadas como 'Despesa'
+ * - CMV: calculado por PERCENTUAL DE MARGEM por tipo de operação sobre o FATURAMENTO da operação no mês
+ * - RESULTADO = ILO = Faturamento − Despesas (caixa) − CMV (percentual)
+ */
+export async function calcularDreIloMes(params: {
+  competencia: string
+  lojaId?: string // 'todas' ou id específico
+  lojas: Loja[]
+}): Promise<DreCompetenciaResumo> {
+  const { competencia, lojaId, lojas } = params
+  const [anoStr, mesStr] = competencia.split('-')
+  const ano = parseInt(anoStr, 10)
+  const mes = parseInt(mesStr, 10)
+  const ultimoDia = new Date(ano, mes, 0).getDate()
+  const dataInicio = `${competencia}-01`
+  const dataFim = `${competencia}-${String(ultimoDia).padStart(2, '0')}`
+
+  // 1. Busca fechamentos do período
+  let filterFech = `data >= '${dataInicio}' && data <= '${dataFim}'`
+  if (lojaId && lojaId !== 'todas') {
+    filterFech += ` && loja_id = '${lojaId}'`
+  }
+
+  const [fechamentos, margensMes, caixaResumo] = await Promise.all([
+    pb
+      .collection('fechamentos')
+      .getFullList<Fechamento>({
+        filter: filterFech,
+        expand: 'loja_id',
+      })
+      .catch((e) => {
+        console.warn('Aviso ao listar fechamentos para DRE:', e)
+        return []
+      }),
+    listarMargensDRE(competencia),
+    carregarParcelasCaixaMes(competencia, lojaId),
+  ])
+
+  // Mapeia lojas
+  const lojaMap = new Map<string, Loja>()
+  for (const l of lojas) lojaMap.set(l.id, l)
+
+  // Itens de faturamento detalhados
+  const itensFaturamento: LinhaDreItem[] = []
+  const faturamentoPorOperacao = new Map<
+    string,
+    { nome: string; total: number; lojasIds: Set<string> }
+  >()
+
+  // Inicializa as 4 operações padrão
+  const operacoesPadrao: { codigo: string; nome: string }[] = [
+    { codigo: 'cacau_show', nome: 'Cacau Show' },
+    { codigo: 'havaianas', nome: 'Havaianas' },
+    { codigo: 'pingo_doce', nome: 'Pingo Doce' },
+    { codigo: 'under_down', nome: 'Under Down' },
+  ]
+  for (const op of operacoesPadrao) {
+    faturamentoPorOperacao.set(op.codigo, { nome: op.nome, total: 0, lojasIds: new Set() })
+  }
+
+  for (const f of fechamentos) {
+    const lj = lojaMap.get(f.loja_id) || f.expand?.loja_id
+    if (!lj) continue
+    const opInfo = identificarOperacaoCodigoLoja(lj)
+    const valFat = f.total_dia || f.total_pdv || f.total_loja || 0
+
+    if (!faturamentoPorOperacao.has(opInfo.codigo)) {
+      faturamentoPorOperacao.set(opInfo.codigo, {
+        nome: opInfo.nome,
+        total: 0,
+        lojasIds: new Set(),
+      })
+    }
+    const bucket = faturamentoPorOperacao.get(opInfo.codigo)!
+    bucket.total += valFat
+    bucket.lojasIds.add(lj.id)
+
+    itensFaturamento.push({
+      id: f.id,
+      data: f.data.slice(0, 10),
+      descricao: `Fechamento diário — ${lj.codigo} (${lj.nome})`,
+      lojaCodigo: lj.codigo,
+      operacaoCodigo: opInfo.codigo,
+      operacaoNome: opInfo.nome,
+      valor: valFat,
+      origem: 'fechamentos',
+      tipo: 'faturamento',
+    })
+  }
+
+  // Despesas operacionais do mês em regime de caixa (classificacao !== 'CMV')
+  const itensDespesasCaixa: LinhaDreItem[] = []
+  let despesasOperacionaisCaixa = 0
+
+  for (const p of caixaResumo.parcelasCaixa) {
+    if (p.classificacao !== 'CMV') {
+      despesasOperacionaisCaixa += p.valor
+      const lj = lojaMap.get(p.lojaId)
+      const opInfo = lj
+        ? identificarOperacaoCodigoLoja(lj)
+        : { codigo: 'outras', nome: 'Operacional' }
+      itensDespesasCaixa.push({
+        id: p.id,
+        data: p.dataPosicionada,
+        descricao: `${p.descricao} (${p.identificadorParcela})`,
+        lojaCodigo: lj?.codigo || '—',
+        operacaoCodigo: opInfo.codigo,
+        operacaoNome: opInfo.nome,
+        valor: p.valor,
+        origem: 'despesas_parcelas (caixa)',
+        tipo: 'despesa',
+      })
+    }
+  }
+
+  // Mapa de margens cadastradas
+  // Se lojaId for específico, procura a margem da loja ou de 'todas'
+  const mapaMargem = new Map<string, number>()
+  for (const m of margensMes) {
+    if (lojaId && lojaId !== 'todas') {
+      if (m.loja_id === lojaId) {
+        mapaMargem.set(m.operacao_codigo, m.margem_cmv_percentual)
+      }
+    } else {
+      // Consolidado: se tiver várias, faz a média ponderada ou direta
+      if (!mapaMargem.has(m.operacao_codigo)) {
+        mapaMargem.set(m.operacao_codigo, m.margem_cmv_percentual)
+      }
+    }
+  }
+
+  const operacoesBlocos: DreOperacaoBloco[] = []
+  let faturamentoTotal = 0
+  let cmvTotal = 0
+  let temAlgumaMargemDefinida = false
+
+  for (const [opCod, dados] of faturamentoPorOperacao.entries()) {
+    faturamentoTotal += dados.total
+    const margemDef = mapaMargem.get(opCod)
+    const temMargem = margemDef !== undefined && margemDef !== null
+
+    if (temMargem) {
+      temAlgumaMargemDefinida = true
+      const valCmv = dados.total * (margemDef / 100)
+      cmvTotal += valCmv
+      operacoesBlocos.push({
+        operacaoCodigo: opCod,
+        operacaoNome: dados.nome,
+        faturamento: dados.total,
+        margemCmvPercentual: margemDef,
+        valorCmv: valCmv,
+        temMargemDefinida: true,
+      })
+    } else {
+      operacoesBlocos.push({
+        operacaoCodigo: opCod,
+        operacaoNome: dados.nome,
+        faturamento: dados.total,
+        margemCmvPercentual: undefined,
+        valorCmv: 0,
+        temMargemDefinida: false,
+      })
+    }
+  }
+
+  // Resultado ILO = Faturamento − Despesas (caixa) − CMV (percentual)
+  // Se nenhuma margem estiver definida, CMV é 0 (e exibe aviso linear de DRE sem CMV)
+  const resultadoIlo =
+    faturamentoTotal - despesasOperacionaisCaixa - (temAlgumaMargemDefinida ? cmvTotal : 0)
+  const iloMargemPct = faturamentoTotal > 0 ? (resultadoIlo / faturamentoTotal) * 100 : 0
+
+  return {
+    competencia,
+    lojaId: lojaId || 'todas',
+    faturamentoTotal,
+    operacoes: operacoesBlocos,
+    despesasOperacionaisCaixa,
+    cmvTotal: temAlgumaMargemDefinida ? cmvTotal : 0,
+    resultadoIlo,
+    iloMargemPct,
+    temAlgumaMargemDefinida,
+    itensFaturamento,
+    itensDespesasCaixa,
   }
 }

@@ -330,10 +330,20 @@ export interface HistoricoAuditoriaLancamento {
 }
 
 export type TipoDespesaLancamento = 'despesa' | 'fornecedor'
+export type ClassificacaoDespesa = 'CMV' | 'Despesa'
+export type PeriodicidadeFiltroDespesa =
+  | 'todas'
+  | 'a_vista'
+  | 'parcelado'
+  | 'mensal'
+  | 'quinzenal'
+  | 'semanal'
+  | 'intervalo_dias'
 
 export interface DespesaLancamento {
   id: string
   tipo?: TipoDespesaLancamento // 'despesa' (DRE) ou 'fornecedor' (CMV)
+  classificacao?: ClassificacaoDespesa // 'CMV' ou 'Despesa' (padrão 'Despesa')
   loja_id: string
   data: string // "YYYY-MM-DD" — obrigatória, dia do lançamento
   competencia: string // "YYYY-MM" — derivada do dia do lançamento
@@ -371,6 +381,7 @@ export interface DespesaParcela {
   lancamento_id: string
   loja_id: string
   tipo?: TipoDespesaLancamento
+  classificacao?: ClassificacaoDespesa
   fornecedor_id?: string
   fornecedor_nome?: string
   descricao?: string
@@ -391,6 +402,55 @@ export interface DespesaParcela {
     loja_id?: Loja
     fornecedor_id?: DespesaFornecedor
   }
+}
+
+export interface DreMargemCmv {
+  id: string
+  competencia: string // "YYYY-MM"
+  loja_id: string
+  operacao_codigo: string // 'cacau_show' | 'havaianas' | 'pingo_doce' | 'under_down'
+  operacao_nome?: string
+  margem_cmv_percentual: number // ex: 38.5
+  ajustado_por_id?: string
+  ajustado_por_nome?: string
+  observacao?: string
+  created?: string
+  updated?: string
+}
+
+export interface LinhaDreItem {
+  id: string
+  data: string
+  descricao: string
+  lojaCodigo: string
+  operacaoCodigo: string
+  operacaoNome: string
+  valor: number
+  origem: string
+  tipo: 'faturamento' | 'despesa' | 'cmv'
+}
+
+export interface DreOperacaoBloco {
+  operacaoCodigo: string
+  operacaoNome: string
+  faturamento: number
+  margemCmvPercentual?: number // pode ser undefined se nenhuma margem cadastrada
+  valorCmv: number // faturamento * (margem / 100)
+  temMargemDefinida: boolean
+}
+
+export interface DreCompetenciaResumo {
+  competencia: string
+  lojaId: string // 'todas' ou id específico
+  faturamentoTotal: number
+  operacoes: DreOperacaoBloco[]
+  despesasOperacionaisCaixa: number
+  cmvTotal: number
+  resultadoIlo: number // faturamento - despesasCaixa - cmvTotal
+  iloMargemPct: number // resultadoIlo / faturamentoTotal * 100
+  temAlgumaMargemDefinida: boolean
+  itensFaturamento: LinhaDreItem[]
+  itensDespesasCaixa: LinhaDreItem[]
 }
 
 export interface PreviewParcelaItem {
