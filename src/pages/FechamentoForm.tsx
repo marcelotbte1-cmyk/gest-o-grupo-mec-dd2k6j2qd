@@ -77,6 +77,8 @@ export const FechamentoForm: React.FC = () => {
 
   // Linhas da tabela de recebimentos
   const [linhas, setLinhas] = useState<LinhaRecebimentoForm[]>(() => gerarLinhasIniciais(0))
+  // Campo único de cancelamento do dia
+  const [cancelamentoManual, setCancelamentoManual] = useState<number | undefined>(undefined)
 
   // Ref para preservar linhas recém-importadas do PDV mesmo se a data mudar e disparar recarregamento
   const linhasImportadasRef = useRef<{
@@ -86,8 +88,8 @@ export const FechamentoForm: React.FC = () => {
 
   // Totais calculados
   const totais = useMemo(() => {
-    return calcularTotaisRecebimentos(linhas)
-  }, [linhas])
+    return calcularTotaisRecebimentos(linhas, cancelamentoManual)
+  }, [linhas, cancelamentoManual])
 
   // Ticket Médio calculado automaticamente: venda líquida ÷ qtde de tickets
   const ticketMedioCalculado = useMemo(() => {
@@ -231,6 +233,11 @@ export const FechamentoForm: React.FC = () => {
           )
           setObservacoes(record.observacoes || '')
           setQuantidadeTickets(record.quantidade_tickets ? String(record.quantidade_tickets) : '')
+          if (record.total_cancelamentos !== undefined && record.total_cancelamentos !== null) {
+            setCancelamentoManual(Number(record.total_cancelamentos))
+          } else {
+            setCancelamentoManual(undefined)
+          }
           if (record.pdv_id) {
             setPdvSelecionadoId(record.pdv_id)
           }
@@ -326,6 +333,7 @@ export const FechamentoForm: React.FC = () => {
           setTempEstoque('')
           setObservacoes('')
           setQuantidadeTickets('')
+          setCancelamentoManual(undefined)
           // Se acabou de importar do PDV para esta nova data, PRESERVA o resultado do parser
           // em vez de resetar para grade vazia/zerada
           if (
@@ -355,6 +363,7 @@ export const FechamentoForm: React.FC = () => {
     if (confirm('Deseja zerar os valores digitados na grade de recebimentos?')) {
       linhasImportadasRef.current = null
       setLinhas(gerarLinhasIniciais(fundoFixoConfigurado))
+      setCancelamentoManual(undefined)
       setSucessoSalvo(false)
     }
   }
@@ -433,6 +442,10 @@ export const FechamentoForm: React.FC = () => {
         observacoes,
         linhas,
         totais,
+        total_cancelamentos:
+          cancelamentoManual !== undefined && !isNaN(cancelamentoManual)
+            ? cancelamentoManual
+            : undefined,
         pdvId: pdvSelecionadoId || undefined,
         fundoFixoLoja: fundoFixoConfigurado,
       })
@@ -780,6 +793,11 @@ export const FechamentoForm: React.FC = () => {
           <TabelaRecebimentosManual
             linhas={linhas}
             totais={totais}
+            cancelamentoManual={cancelamentoManual}
+            onAlterarCancelamentoManual={(v) => {
+              setCancelamentoManual(v)
+              setSucessoSalvo(false)
+            }}
             onChangeLinha={handleChangeLinha}
             disabled={salvando}
           />

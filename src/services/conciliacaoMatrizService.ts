@@ -1,6 +1,7 @@
 import pb from '@/lib/pocketbase/client'
 
 export interface FechamentoValoresMatriz {
+  cancelamentoPadrao?: number // Number(cancSalvo?.valor) || Number(f.total_cancelamentos) || 0
   dinheiro: number
   cartaoCred1x: number
   cartaoCredParc: number
@@ -188,6 +189,7 @@ export type ColunaMatrizKey = (typeof COLUNAS_MATRIZ)[number]['key']
 export function extrairFechamentoValores(fech: any): FechamentoValoresMatriz {
   if (!fech) {
     return {
+      cancelamentoPadrao: 0,
       dinheiro: 0,
       cartaoCred1x: 0,
       cartaoCredParc: 0,
@@ -210,6 +212,11 @@ export function extrairFechamentoValores(fech: any): FechamentoValoresMatriz {
   const recebimentos: any[] = fech.detalhes_conciliacao?.recebimentos || []
   let mazzaDinheiro = fech.total_mazza_dinheiro || 0
   let boleto = fech.total_mazza_boleto || 0
+
+  // Valor padrão de cancelamento / sangria da linha CANC/SANGRIA
+  // Número salvo ou total_cancelamentos do fechamento
+  const cancelamentoSalvoVal =
+    Number(fech.detalhes_conciliacao?.total_cancelamentos) || Number(fech.total_cancelamentos) || 0
 
   let dinheiro = 0
   let cartaoCred1x = 0
@@ -322,6 +329,7 @@ export function extrairFechamentoValores(fech: any): FechamentoValoresMatriz {
     ) / 100
 
   return {
+    cancelamentoPadrao: cancelamentoSalvoVal,
     dinheiro: Math.round(dinheiro * 100) / 100,
     cartaoCred1x: Math.round(cartaoCred1x * 100) / 100,
     cartaoCredParc: Math.round(cartaoCredParc * 100) / 100,

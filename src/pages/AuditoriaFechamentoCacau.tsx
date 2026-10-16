@@ -370,9 +370,10 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
 
         // Linha CANCELAMENTOS (abaixo de Conciliação)
         // Espelha exatamente as colunas da conciliação por forma de pagamento
+        // Usa Number(cancSalvo?.valor) || Number(f.total_cancelamentos) || 0 como valor padrão da linha CANC/SANGRIA
         const cancSalvo = mapaCancelamentos.get(chaveDia)
-        const valorTotalLegado = Number(cancSalvo?.valor) || 0
-        const cancValores = normalizarCancelamentoValores(cancSalvo?.valores, valorTotalLegado)
+        const valorTotalPadrao = Number(cancSalvo?.valor) || Number(f?.total_cancelamentos) || 0
+        const cancValores = normalizarCancelamentoValores(cancSalvo?.valores, valorTotalPadrao)
         const cancelamentoTotal = cancValores.totalDia
 
         // Linha D: RESULTADO = CONCILIAÇÃO + CANCELAMENTOS − FECHAMENTO (por coluna e no total)

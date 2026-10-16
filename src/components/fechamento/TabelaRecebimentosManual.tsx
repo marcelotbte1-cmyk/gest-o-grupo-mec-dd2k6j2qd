@@ -10,6 +10,8 @@ import { ChevronDown, ChevronRight, Coins } from 'lucide-react'
 interface TabelaRecebimentosManualProps {
   linhas: LinhaRecebimentoForm[]
   totais: TotaisRecebimentosMasterRetail
+  cancelamentoManual?: number
+  onAlterarCancelamentoManual?: (valor: number) => void
   onChangeLinha: (
     linhaId: string,
     campo: keyof LinhaRecebimentoForm,
@@ -21,6 +23,8 @@ interface TabelaRecebimentosManualProps {
 export const TabelaRecebimentosManual: React.FC<TabelaRecebimentosManualProps> = ({
   linhas,
   totais,
+  cancelamentoManual,
+  onAlterarCancelamentoManual,
   onChangeLinha,
   disabled = false,
 }) => {
@@ -354,6 +358,43 @@ export const TabelaRecebimentosManual: React.FC<TabelaRecebimentosManualProps> =
         </table>
       </div>
 
+      {/* Campo Único de Cancelamento do Dia */}
+      <div className="bg-slate-50 border border-slate-200 rounded-md p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+        <div className="space-y-0.5">
+          <div className="font-semibold text-slate-900">Cancelamento / Estornos do Dia (R$)</div>
+          <div className="text-[11px] text-slate-500">
+            Campo único do dia. Prevalece sobre sangrias em outras formas (TEF, POS, PIX). Fallback:{' '}
+            {formatBRL(totais.sangriaCancelamentos)}.
+          </div>
+        </div>
+        <div className="w-full sm:w-48">
+          <Input
+            type="number"
+            step="0.01"
+            disabled={disabled}
+            placeholder={
+              totais.sangriaCancelamentos > 0 ? totais.sangriaCancelamentos.toFixed(2) : '0,00'
+            }
+            value={
+              cancelamentoManual !== undefined &&
+              cancelamentoManual !== null &&
+              !isNaN(cancelamentoManual)
+                ? cancelamentoManual === 0
+                  ? ''
+                  : cancelamentoManual
+                : ''
+            }
+            onChange={(e) => {
+              const val = parseFloat(e.target.value)
+              if (onAlterarCancelamentoManual) {
+                onAlterarCancelamentoManual(isNaN(val) ? 0 : Math.max(0, val))
+              }
+            }}
+            className="h-8 text-xs text-right font-mono font-semibold bg-white"
+          />
+        </div>
+      </div>
+
       {/* Resumo Linear dos Derivados de Regra de Negócio (Sem badges) */}
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs bg-slate-50 border border-slate-200 rounded-md p-3">
         <div className="space-y-0.5">
@@ -431,23 +472,28 @@ export const TabelaRecebimentosManual: React.FC<TabelaRecebimentosManualProps> =
         </div>
       </div>
 
-      {/* Linha de aviso linear quando houver sangria em cartões/PIX/outras formas */}
-      {totais.sangriaCancelamentos > 0 && (
+      {/* Linha de aviso linear quando houver cancelamentos aplicados */}
+      {(totais.cancelamentoFinal > 0 || totais.sangriaCancelamentos > 0) && (
         <div className="p-2.5 rounded bg-amber-50/70 border border-amber-200 text-xs text-amber-950 font-mono">
           <span className="font-sans font-semibold text-amber-900">
-            Cancelamentos / Estornos de Venda (Sangrias TEF/POS/PIX):{' '}
+            Cancelamentos / Estornos de Venda aplicados:{' '}
           </span>
-          <strong>{formatBRL(totais.sangriaCancelamentos)}</strong> deduzidos do faturamento
-          líquido.
-          {totais.cancelamentosPorForma.length > 0 && (
+          <strong>{formatBRL(totais.cancelamentoFinal)}</strong> deduzidos do faturamento líquido.
+          {cancelamentoManual !== undefined &&
+          cancelamentoManual !== null &&
+          cancelamentoManual > 0 ? (
             <span className="font-sans text-[11px] text-amber-800 ml-1">
-              (
+              (digitado no campo único do dia)
+            </span>
+          ) : totais.cancelamentosPorForma.length > 0 ? (
+            <span className="font-sans text-[11px] text-amber-800 ml-1">
+              (fallback por sangrias:{' '}
               {totais.cancelamentosPorForma
                 .map((c) => `${c.formaNome}: ${formatBRL(c.valor)}`)
                 .join(' • ')}
               )
             </span>
-          )}
+          ) : null}
         </div>
       )}
     </div>

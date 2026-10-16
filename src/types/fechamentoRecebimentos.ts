@@ -183,6 +183,8 @@ export interface TotaisRecebimentosMasterRetail {
   moedasCaixinha: number // Moedas do dinheiro
   sangriaDinheiro: number // Sangria em dinheiro (alimenta caixinha, não deduz faturamento)
   sangriaCaixinha: number // Alias de sangriaDinheiro p/ compatibilidade
+  cancelamentoManual?: number // Campo único de cancelamento digitado no formulário
+  cancelamentoFinal: number // Prevalece cancelamentoManual, fallback para sangriaCancelamentos
   sangriaCancelamentos: number // Sangria em outras formas (TEF/POS/PIX/etc): estornos/cancelamentos, deduzem faturamento liquido
   cancelamentosPorForma: ItemCancelamentoForma[] // Detalhamento das formas com cancelamento
   envelopeDinheiro: number // Dinheiro que vai para envelope: Contado (Real) - Fundo (Depósito) - Moedas
@@ -190,6 +192,7 @@ export interface TotaisRecebimentosMasterRetail {
 
 export function calcularTotaisRecebimentos(
   linhas: LinhaRecebimentoForm[],
+  cancelamentoManual?: number,
 ): TotaisRecebimentosMasterRetail {
   let valor = 0
   let deposito = 0
@@ -247,8 +250,16 @@ export function calcularTotaisRecebimentos(
   // (a) Sangria em DINHEIRO (id 'dinheiro'): sempre entrada no caixinha e NÃO reduz o faturamento.
   // (b) Sangria em qualquer OUTRA forma (TEF, POS, PIX, etc.): cancelamento de vendas / estorno,
   //     NÃO vai para o caixinha e DEDUZ do faturamento líquido.
-  // Venda Líquida do Dia = (soma coluna Valor) - Taxas - sangriaCancelamentos.
-  const vendaLiquidaDia = Math.round((valor - taxa - sangriaCancelamentos) * 100) / 100
+  // Campo único de cancelamento do dia prevalece sobre a soma de sangrias de outras formas (fallback)
+  const temCancManual =
+    cancelamentoManual !== undefined &&
+    cancelamentoManual !== null &&
+    !isNaN(Number(cancelamentoManual))
+  const cancelamentoFinal = temCancManual
+    ? Math.round((Number(cancelamentoManual) || 0) * 100) / 100
+    : sangriaCancelamentos
+  // Venda Líquida do Dia = (soma coluna Valor) - Taxas - cancelamentoFinal.
+  const vendaLiquidaDia = Math.round((valor - taxa - cancelamentoFinal) * 100) / 100
 
   // Linha de Dinheiro - Fórmula do Envelope em Dinheiro:
   // A coluna Real do relatório Master Retail JÁ representa o dinheiro físico na gaveta
@@ -279,6 +290,8 @@ export function calcularTotaisRecebimentos(
     vendaLiquidaDia: vendaLiquidaDia > 0 ? vendaLiquidaDia : Math.max(0, vendaLiquidaDia),
     moedasCaixinha,
     sangriaDinheiro,
+    cancelamentoManual: temCancManual ? Number(cancelamentoManual) : undefined,
+    cancelamentoFinal,
     sangriaCaixinha: sangriaDinheiro,
     sangriaCancelamentos,
     cancelamentosPorForma,

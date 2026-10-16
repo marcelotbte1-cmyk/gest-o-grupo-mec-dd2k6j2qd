@@ -5,6 +5,7 @@ import {
 } from '@/types/fechamentoRecebimentos'
 
 export interface SalvarFechamentoManualParams {
+  total_cancelamentos?: number
   fechamentoId?: string
   lojaId: string
   dataIso: string // YYYY-MM-DD
@@ -51,8 +52,13 @@ export async function persistirFechamentoManual(params: SalvarFechamentoManualPa
   let totalMoedas = totais.moedasCaixinha || 0
   // Sangria estritamente em DINHEIRO (alimenta caixinha e não reduz faturamento)
   let totalSangriaDinheiro = totais.sangriaDinheiro || totais.sangriaCaixinha || 0
-  // Sangria em outras formas (TEF, POS, PIX etc) = cancelamentos de vendas
-  let totalCancelamentos = totais.sangriaCancelamentos || 0
+  // Campo único de cancelamento do dia prevalece sobre a soma de sangrias de outras formas (fallback)
+  let totalCancelamentos =
+    params.total_cancelamentos !== undefined && params.total_cancelamentos !== null
+      ? Number(params.total_cancelamentos) || 0
+      : totais.cancelamentoManual !== undefined && totais.cancelamentoManual !== null
+        ? Number(totais.cancelamentoManual) || 0
+        : totais.sangriaCancelamentos || 0
 
   linhas.forEach((l) => {
     const valLiq = l.valorLiquido || 0
