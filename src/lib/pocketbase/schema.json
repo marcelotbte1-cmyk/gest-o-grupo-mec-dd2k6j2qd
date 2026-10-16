@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-15T16:33:22.088Z",
+  "generatedAt": "2026-10-16T02:18:29.748Z",
   "collections": [
     {
       "name": "users",
@@ -6415,6 +6415,24 @@
           "required": false,
           "system": false,
           "selectValues": ["despesa", "fornecedor"]
+        },
+        {
+          "name": "qtd_parcelas",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "periodicidade",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "intervalo_dias",
+          "type": "number",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -6512,6 +6530,143 @@
       "indexes": [
         "CREATE INDEX idx_formas_adic_loja ON loja_formas_pagamento_adicionais (loja_id)",
         "CREATE INDEX idx_formas_adic_chave ON loja_formas_pagamento_adicionais (loja_id, chave_normalizada)"
+      ]
+    },
+    {
+      "name": "despesas_parcelas",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "lancamento_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "despesas_lancamentos"
+        },
+        {
+          "name": "loja_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "tipo",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["despesa", "fornecedor"]
+        },
+        {
+          "name": "fornecedor_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "despesas_fornecedores"
+        },
+        {
+          "name": "fornecedor_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "descricao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "numero_parcela",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "total_parcelas",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "identificador_parcela",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "valor",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "data_vencimento",
+          "type": "date",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["Pendente", "Paga"]
+        },
+        {
+          "name": "data_pagamento",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "pago_por_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "pago_por_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_desp_parc_lanc ON despesas_parcelas (lancamento_id)",
+        "CREATE INDEX idx_desp_parc_loja ON despesas_parcelas (loja_id)",
+        "CREATE INDEX idx_desp_parc_venc ON despesas_parcelas (data_vencimento)",
+        "CREATE INDEX idx_desp_parc_status ON despesas_parcelas (status)",
+        "CREATE INDEX idx_desp_parc_forn ON despesas_parcelas (fornecedor_id)",
+        "CREATE INDEX idx_desp_parc_venc_status ON despesas_parcelas (data_vencimento, status)"
       ]
     }
   ]

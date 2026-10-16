@@ -74,9 +74,14 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const navigate = useNavigate()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
-  // Notificações do Sistema (com foco em novos pré-cadastros de admissão)
+  // Notificações do Sistema (com foco em novos pré-cadastros de admissão + vencimentos do dia para Financeiro/Admin)
   const [notificacoes, setNotificacoes] = useState<any[]>([])
   const [carregandoNotif, setCarregandoNotif] = useState(false)
+  const [notificacaoVencimentosHoje, setNotificacaoVencimentosHoje] = useState<{
+    quantidade: number
+    totalValor: number
+    texto: string
+  } | null>(null)
 
   const carregarNotificacoes = useCallback(async () => {
     if (!user) return
@@ -84,12 +89,34 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       setCarregandoNotif(true)
       const lista = await listNotificacoesSistema(false).catch(() => [])
       setNotificacoes(lista)
+
+      // Se o usuário tem perfil Financeiro ou Admin, verifica parcelas/despesas que vencem no dia
+      if (isAdmin || perfil === 'Financeiro' || can('despesas', 'visualizar')) {
+        const hojeIso = new Date().toISOString().slice(0, 10)
+        try {
+          const parcelasHoje = await pb.collection('despesas_parcelas').getFullList({
+            filter: `status = 'Pendente' && data_vencimento = '${hojeIso}'`,
+          })
+          if (parcelasHoje.length > 0) {
+            const total = parcelasHoje.reduce((acc: number, p: any) => acc + (p.valor || 0), 0)
+            setNotificacaoVencimentosHoje({
+              quantidade: parcelasHoje.length,
+              totalValor: total,
+              texto: `${parcelasHoje.length} despesa(s)/parcela(s) com vencimento hoje totalizando R$ ${total.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.`,
+            })
+          } else {
+            setNotificacaoVencimentosHoje(null)
+          }
+        } catch {
+          setNotificacaoVencimentosHoje(null)
+        }
+      }
     } catch (e) {
       console.warn('Erro ao carregar notificações do sistema:', e)
     } finally {
       setCarregandoNotif(false)
     }
-  }, [user])
+  }, [user, isAdmin, perfil, can])
 
   useEffect(() => {
     carregarNotificacoes()
@@ -118,7 +145,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   }, [carregarNotificacoes])
 
   const naoLidas = notificacoes.filter((n) => !n.lida)
-  const contagemNaoLidas = naoLidas.length
+  const contagemNaoLidas = naoLidas.length + (notificacaoVencimentosHoje ? 1 : 0)
 
   const handleMarcarLida = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation()
@@ -744,11 +771,38 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 </div>
 
                 <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
-                  {carregandoNotif && notificacoes.length === 0 ? (
+                  {/* Item especial: Alerta de vencimentos do dia para Financeiro/Admin */}
+                  {notificacaoVencimentosHoje && (
+                    <div
+                      onClick={() => navigate('/despesas')}
+                      className="p-3 text-xs cursor-pointer transition-colors flex items-start gap-2.5 bg-amber-50 hover:bg-amber-100/70 border-b border-amber-200"
+                    >
+                      <span className="mt-0.5 w-2 h-2 rounded-full shrink-0 bg-amber-600 ring-2 ring-amber-300" />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-1">
+                          <p className="font-bold text-amber-950 text-xs truncate">
+                            Contas a Pagar — Vencimento Hoje (
+                            {notificacaoVencimentosHoje.quantidade})
+                          </p>
+                          <span className="text-[10px] text-amber-800 font-mono font-semibold">
+                            Hoje
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-amber-900 mt-0.5">
+                          {notificacaoVencimentosHoje.texto}
+                        </p>
+                        <span className="inline-flex items-center gap-1 text-[10px] text-amber-900 font-bold mt-1">
+                          Abrir agenda em /despesas <ExternalLink className="w-2.5 h-2.5" />
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {carregandoNotif && notificacoes.length === 0 && !notificacaoVencimentosHoje ? (
                     <div className="p-4 text-center text-xs text-slate-400">
                       Carregando notificações...
                     </div>
-                  ) : notificacoes.length === 0 ? (
+                  ) : notificacoes.length === 0 && !notificacaoVencimentosHoje ? (
                     <div className="p-6 text-center">
                       <p className="text-xs text-slate-500 font-medium">
                         Nenhuma notificação no momento

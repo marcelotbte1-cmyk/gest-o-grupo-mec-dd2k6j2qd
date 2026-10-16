@@ -38,7 +38,10 @@ import type {
   DespesaDescricao,
   DespesaFornecedor,
   DespesaLancamento,
+  DespesaParcela,
   MarcaDespesa,
+  PeriodicidadeParcelamento,
+  PreviewParcelaItem,
   TipoDespesaLancamento,
 } from '@/types'
 import {
@@ -59,7 +62,13 @@ import {
   excluirLancamentoDespesa,
   identificarMarcaLoja,
   filtrarItensParaLoja,
+  gerarParcelasAutomaticas,
+  listarParcelasDespesas,
+  marcarParcelaComoPaga,
+  obterTotaisEmAbertoPorFornecedor,
 } from '@/services/despesas'
+import { AgendaProximosPagamentos } from '@/components/despesas/AgendaProximosPagamentos'
+import { SecaoParcelamentoLancamento } from '@/components/despesas/SecaoParcelamentoLancamento'
 
 const MESES = [
   { num: 1, nome: 'Janeiro' },
@@ -109,13 +118,18 @@ export const Despesas: React.FC = () => {
   const [descricoes, setDescricoes] = useState<DespesaDescricao[]>([])
   const [fornecedores, setFornecedores] = useState<DespesaFornecedor[]>([])
   const [lancamentos, setLancamentos] = useState<DespesaLancamento[]>([])
+  const [parcelasAgenda, setParcelasAgenda] = useState<DespesaParcela[]>([])
+  const [carregandoAgenda, setCarregandoAgenda] = useState<boolean>(true)
+  const [totaisFornecedorAberto, setTotaisFornecedorAberto] = useState<
+    Map<string, { totalEmAberto: number; qtdParcelas: number }>
+  >(new Map())
   const [carregando, setCarregando] = useState<boolean>(true)
 
   // Filtros de busca na grade
   const [buscaTexto, setBuscaTexto] = useState<string>('')
   const [grupoFiltroId, setGrupoFiltroId] = useState<string>('todos')
 
-  // Modal 1: Lançamento de Despesa (DRE) - sem fornecedor
+  // Modal 1: Lançamento de Despesa (DRE) - com parcelamento
   const [modalLancDespesaOpen, setModalLancDespesaOpen] = useState<boolean>(false)
   const [lancDespesaEdicao, setLancDespesaEdicao] = useState<DespesaLancamento | null>(null)
   const [formDespLojaId, setFormDespLojaId] = useState<string>('')
@@ -125,9 +139,17 @@ export const Despesas: React.FC = () => {
   const [formDespValor, setFormDespValor] = useState<string>('')
   const [formDespObservacao, setFormDespObservacao] = useState<string>('')
   const [formDespMotivoAuditoria, setFormDespMotivoAuditoria] = useState<string>('')
+  const [formDespQtdParcelas, setFormDespQtdParcelas] = useState<number>(1)
+  const [formDespPrimeiroVenc, setFormDespPrimeiroVenc] = useState<string>(
+    new Date().toISOString().slice(0, 10),
+  )
+  const [formDespPeriodicidade, setFormDespPeriodicidade] =
+    useState<PeriodicidadeParcelamento>('mensal')
+  const [formDespIntervaloDias, setFormDespIntervaloDias] = useState<number>(30)
+  const [formDespParcelasPreview, setFormDespParcelasPreview] = useState<PreviewParcelaItem[]>([])
   const [salvandoDespesa, setSalvandoDespesa] = useState<boolean>(false)
 
-  // Modal 2: Lançamento de Fornecedor (CMV) - com opção de cadastrar fornecedor na hora
+  // Modal 2: Lançamento de Fornecedor (CMV) - com opção de cadastrar fornecedor e parcelamento
   const [modalLancFornecedorOpen, setModalLancFornecedorOpen] = useState<boolean>(false)
   const [lancFornecedorEdicao, setLancFornecedorEdicao] = useState<DespesaLancamento | null>(null)
   const [formFornLancLojaId, setFormFornLancLojaId] = useState<string>('')
@@ -138,6 +160,14 @@ export const Despesas: React.FC = () => {
   const [formFornLancValor, setFormFornLancValor] = useState<string>('')
   const [formFornLancObservacao, setFormFornLancObservacao] = useState<string>('')
   const [formFornLancMotivoAuditoria, setFormFornLancMotivoAuditoria] = useState<string>('')
+  const [formFornQtdParcelas, setFormFornQtdParcelas] = useState<number>(1)
+  const [formFornPrimeiroVenc, setFormFornPrimeiroVenc] = useState<string>(
+    new Date().toISOString().slice(0, 10),
+  )
+  const [formFornPeriodicidade, setFormFornPeriodicidade] =
+    useState<PeriodicidadeParcelamento>('mensal')
+  const [formFornIntervaloDias, setFormFornIntervaloDias] = useState<number>(30)
+  const [formFornParcelasPreview, setFormFornParcelasPreview] = useState<PreviewParcelaItem[]>([])
   const [salvandoLancFornecedor, setSalvandoLancFornecedor] = useState<boolean>(false)
 
   // Sub-modal inline para cadastrar fornecedor rápido dentro do formulário de lançamento
@@ -194,6 +224,23 @@ export const Despesas: React.FC = () => {
     carregarLojas()
   }, [])
 
+  // Carregar Agenda de Vencimentos e Totais em Aberto de Fornecedores
+  const carregarAgendaEFornecedoresAberto = async () => {
+    setCarregandoAgenda(true)
+    try {
+      const [parcs, totaisForn] = await Promise.all([
+        listarParcelasDespesas(),
+        obterTotaisEmAbertoPorFornecedor(),
+      ])
+      setParcelasAgenda(parcs)
+      setTotaisFornecedorAberto(totaisForn)
+    } catch (err) {
+      console.error('Erro ao carregar agenda de vencimentos:', err)
+    } finally {
+      setCarregandoAgenda(false)
+    }
+  }
+
   // 2. Carregar Cadastros Mestres e Lançamentos
   const carregarDados = async () => {
     setCarregando(true)
@@ -208,6 +255,7 @@ export const Despesas: React.FC = () => {
       setDescricoes(descs)
       setFornecedores(forns)
       setLancamentos(lancs)
+      await carregarAgendaEFornecedoresAberto()
     } catch (err) {
       console.error('Erro ao carregar dados de despesas:', err)
       toast({
@@ -223,6 +271,67 @@ export const Despesas: React.FC = () => {
   useEffect(() => {
     carregarDados()
   }, [competenciaSelecionada])
+
+  // Recalculo automático de parcelas para DESPESA
+  const recalcularParcelasDespesa = (
+    qtd: number,
+    valorStr: string,
+    venc: string,
+    per: PeriodicidadeParcelamento,
+    dias?: number,
+  ) => {
+    const valorNum = parseFloat(valorStr.replace(/\./g, '').replace(',', '.')) || 0
+    const geradas = gerarParcelasAutomaticas({
+      valorTotal: valorNum,
+      qtdParcelas: qtd,
+      dataPrimeiroVencimento: venc || new Date().toISOString().slice(0, 10),
+      periodicidade: per,
+      intervaloDias: dias || 30,
+    })
+    setFormDespParcelasPreview(geradas)
+  }
+
+  // Recalculo automático de parcelas para FORNECEDOR
+  const recalcularParcelasFornecedor = (
+    qtd: number,
+    valorStr: string,
+    venc: string,
+    per: PeriodicidadeParcelamento,
+    dias?: number,
+  ) => {
+    const valorNum = parseFloat(valorStr.replace(/\./g, '').replace(',', '.')) || 0
+    const geradas = gerarParcelasAutomaticas({
+      valorTotal: valorNum,
+      qtdParcelas: qtd,
+      dataPrimeiroVencimento: venc || new Date().toISOString().slice(0, 10),
+      periodicidade: per,
+      intervaloDias: dias || 30,
+    })
+    setFormFornParcelasPreview(geradas)
+  }
+
+  // Baixa manual de parcela individual da Agenda de Pagamentos
+  const handleMarcarParcelaComoPaga = async (parcela: DespesaParcela, dataPagamento: string) => {
+    try {
+      await marcarParcelaComoPaga({
+        parcelaId: parcela.id,
+        dataPagamento,
+        usuarioId: user?.id,
+        usuarioNome: user?.name || user?.email || 'Usuário',
+      })
+      toast({
+        title: 'Parcela liquidada',
+        description: `Parcela ${parcela.identificador_parcela} de R$ ${parcela.valor.toFixed(2)} marcada como Paga em ${dataPagamento.split('-').reverse().join('/')}.`,
+      })
+      await carregarAgendaEFornecedoresAberto()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao liquidar parcela',
+        description: err?.message || 'Falha ao gravar pagamento.',
+        variant: 'destructive',
+      })
+    }
+  }
 
   // Lojas selecionadas para formulários
   const lojaDespObj = useMemo(() => {
@@ -472,42 +581,50 @@ export const Despesas: React.FC = () => {
     }
   }, [resumoDiaADia])
 
-  // Abertura do Modal "+ Despesa" (sem campo de fornecedor)
+  // Abertura do Modal "+ Despesa" (sem campo de fornecedor, com parcelamento até 5x)
   const abrirNovoLancamentoDespesa = () => {
     setLancDespesaEdicao(null)
     const lojaInicialId =
       lojaSelecionadaId !== 'todas' ? lojaSelecionadaId : lojas.length > 0 ? lojas[0].id : ''
     setFormDespLojaId(lojaInicialId)
     const hojeIso = new Date().toISOString().slice(0, 10)
-    if (hojeIso.startsWith(competenciaSelecionada)) {
-      setFormDespData(hojeIso)
-    } else {
-      setFormDespData(`${competenciaSelecionada}-01`)
-    }
+    const dataInicial = hojeIso.startsWith(competenciaSelecionada)
+      ? hojeIso
+      : `${competenciaSelecionada}-01`
+    setFormDespData(dataInicial)
+    setFormDespPrimeiroVenc(dataInicial)
     setFormDespGrupoId('')
     setFormDespDescricaoId('')
     setFormDespValor('')
     setFormDespObservacao('')
     setFormDespMotivoAuditoria('')
+    setFormDespQtdParcelas(1)
+    setFormDespPeriodicidade('mensal')
+    setFormDespIntervaloDias(30)
+    setFormDespParcelasPreview([])
     setModalLancDespesaOpen(true)
   }
 
-  // Abertura do Modal "+ Fornecedor" (pagamento de fornecedor, alimentando CMV)
+  // Abertura do Modal "+ Fornecedor" (pagamento de fornecedor, alimentando CMV, com parcelamento até 5x)
   const abrirNovoLancamentoFornecedor = () => {
     setLancFornecedorEdicao(null)
     const lojaInicialId =
       lojaSelecionadaId !== 'todas' ? lojaSelecionadaId : lojas.length > 0 ? lojas[0].id : ''
     setFormFornLancLojaId(lojaInicialId)
     const hojeIso = new Date().toISOString().slice(0, 10)
-    if (hojeIso.startsWith(competenciaSelecionada)) {
-      setFormFornLancData(hojeIso)
-    } else {
-      setFormFornLancData(`${competenciaSelecionada}-01`)
-    }
+    const dataInicial = hojeIso.startsWith(competenciaSelecionada)
+      ? hojeIso
+      : `${competenciaSelecionada}-01`
+    setFormFornLancData(dataInicial)
+    setFormFornPrimeiroVenc(dataInicial)
     setFormFornLancFornecedorId('')
     setFormFornLancValor('')
     setFormFornLancObservacao('')
     setFormFornLancMotivoAuditoria('')
+    setFormFornQtdParcelas(1)
+    setFormFornPeriodicidade('mensal')
+    setFormFornIntervaloDias(30)
+    setFormFornParcelasPreview([])
     setModalLancFornecedorOpen(true)
   }
 
@@ -615,6 +732,11 @@ export const Despesas: React.FC = () => {
         fornecedor_nome: undefined,
         valor: valorNum,
         observacao: formDespObservacao,
+        qtd_parcelas: formDespQtdParcelas,
+        periodicidade: formDespPeriodicidade,
+        intervalo_dias: formDespIntervaloDias,
+        parcelas_customizadas:
+          formDespParcelasPreview.length > 0 ? formDespParcelasPreview : undefined,
         usuario_id: user?.id,
         usuario_nome: user?.name || user?.email || 'Usuário',
         motivo_auditoria: formDespMotivoAuditoria,
@@ -700,6 +822,11 @@ export const Despesas: React.FC = () => {
         fornecedor_nome: fornObj?.nome_padronizado || undefined,
         valor: valorNum,
         observacao: formFornLancObservacao,
+        qtd_parcelas: formFornQtdParcelas,
+        periodicidade: formFornPeriodicidade,
+        intervalo_dias: formFornIntervaloDias,
+        parcelas_customizadas:
+          formFornParcelasPreview.length > 0 ? formFornParcelasPreview : undefined,
         usuario_id: user?.id,
         usuario_nome: user?.name || user?.email || 'Usuário',
         motivo_auditoria: formFornLancMotivoAuditoria,
@@ -956,6 +1083,17 @@ export const Despesas: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* (2) AGENDA DE PRÓXIMOS PAGAMENTOS (SEÇÃO FIXA NO TOPO DE /despesas) */}
+      <AgendaProximosPagamentos
+        parcelas={parcelasAgenda}
+        lojas={lojas}
+        carregando={carregandoAgenda}
+        podeGerenciar={podeGerenciar}
+        onMarcarComoPaga={handleMarcarParcelaComoPaga}
+        onRecarregar={carregarAgendaEFornecedoresAberto}
+        formatBRL={formatBRL}
+      />
 
       {/* (1) NOVA BARRA DE AÇÃO NO TOPO DA PÁGINA COM 4 BOTÕES BEM VISÍVEIS (TEXTOS EXATOS, LINEAR SEM BADGES) */}
       {podeGerenciar && (
@@ -1615,7 +1753,8 @@ export const Despesas: React.FC = () => {
         <div className="space-y-4">
           <div className="flex items-center justify-between bg-white p-3 rounded-lg border border-slate-200">
             <span className="text-xs text-slate-600">
-              Fornecedores cadastrados e marcas/lojas vinculadas para controle de CMV.
+              Fornecedores cadastrados e marcas/lojas vinculadas para controle de CMV com saldo
+              total em aberto atualizado.
             </span>
             <Button
               size="sm"
@@ -1633,6 +1772,7 @@ export const Despesas: React.FC = () => {
                 <tr className="bg-slate-100 text-slate-700 border-b border-slate-200">
                   <th className="p-2.5 font-semibold">Nome Padronizado</th>
                   <th className="p-2.5 font-semibold">CNPJ</th>
+                  <th className="p-2.5 font-semibold text-right">Total em Aberto</th>
                   <th className="p-2.5 font-semibold">Contato</th>
                   <th className="p-2.5 font-semibold">Marcas</th>
                   <th className="p-2.5 font-semibold">Lojas</th>
@@ -1641,65 +1781,83 @@ export const Despesas: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {fornecedores.map((f) => (
-                  <tr key={f.id} className="hover:bg-slate-50">
-                    <td className="p-2.5 font-medium text-slate-900">{f.nome_padronizado}</td>
-                    <td className="p-2.5 text-slate-600 font-mono">{f.cnpj || '—'}</td>
-                    <td className="p-2.5 text-slate-600">{f.contato || '—'}</td>
-                    <td className="p-2.5 text-slate-700">{f.marcas?.join(', ') || 'Todas'}</td>
-                    <td className="p-2.5 text-slate-700">
-                      {f.lojas_codigos?.join(', ') || 'Todas'}
-                    </td>
-                    <td className="p-2.5 text-slate-500 max-w-xs truncate" title={f.observacoes}>
-                      {f.observacoes || '—'}
-                    </td>
-                    <td className="p-2.5 text-center">
-                      <div className="flex items-center justify-center gap-1">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => {
-                            setFornecedorEdicao(f)
-                            setFormFornNome(f.nome_padronizado)
-                            setFormFornCnpj(f.cnpj || '')
-                            setFormFornContato(f.contato || '')
-                            setFormFornMarcas(f.marcas?.join(', ') || '')
-                            setFormFornLojas(f.lojas_codigos?.join(', ') || '')
-                            setFormFornObservacoes(f.observacoes || '')
-                            setFormFornVariacoes(f.variacoes_encontradas || '')
-                            setModalFornecedorOpen(true)
-                          }}
-                          className="h-7 w-7 text-slate-600 hover:text-slate-900"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={async () => {
-                            if (window.confirm(`Excluir fornecedor ${f.nome_padronizado}?`)) {
-                              await excluirDespesaFornecedor(f.id)
-                              carregarDados()
-                            }
-                          }}
-                          className="h-7 w-7 text-rose-600 hover:text-rose-800"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                {fornecedores.map((f) => {
+                  const dadosAberto = totaisFornecedorAberto.get(f.id)
+                  const valorAberto = dadosAberto?.totalEmAberto || 0
+                  const qtdParcAberto = dadosAberto?.qtdParcelas || 0
+
+                  return (
+                    <tr key={f.id} className="hover:bg-slate-50">
+                      <td className="p-2.5 font-medium text-slate-900">{f.nome_padronizado}</td>
+                      <td className="p-2.5 text-slate-600 font-mono">{f.cnpj || '—'}</td>
+                      <td className="p-2.5 text-right font-mono whitespace-nowrap">
+                        {valorAberto > 0 ? (
+                          <div>
+                            <span className="font-bold text-slate-900">
+                              {formatBRL(valorAberto)}
+                            </span>
+                            <span className="text-[10px] text-slate-500 block leading-tight">
+                              {qtdParcAberto} parc. pendente(s)
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-emerald-700 font-medium">Em dia (R$ 0,00)</span>
+                        )}
+                      </td>
+                      <td className="p-2.5 text-slate-600">{f.contato || '—'}</td>
+                      <td className="p-2.5 text-slate-700">{f.marcas?.join(', ') || 'Todas'}</td>
+                      <td className="p-2.5 text-slate-700">
+                        {f.lojas_codigos?.join(', ') || 'Todas'}
+                      </td>
+                      <td className="p-2.5 text-slate-500 max-w-xs truncate" title={f.observacoes}>
+                        {f.observacoes || '—'}
+                      </td>
+                      <td className="p-2.5 text-center">
+                        <div className="flex items-center justify-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => {
+                              setFornecedorEdicao(f)
+                              setFormFornNome(f.nome_padronizado)
+                              setFormFornCnpj(f.cnpj || '')
+                              setFormFornContato(f.contato || '')
+                              setFormFornMarcas(f.marcas?.join(', ') || '')
+                              setFormFornLojas(f.lojas_codigos?.join(', ') || '')
+                              setFormFornObservacoes(f.observacoes || '')
+                              setFormFornVariacoes(f.variacoes_encontradas || '')
+                              setModalFornecedorOpen(true)
+                            }}
+                            className="h-7 w-7 text-slate-600 hover:text-slate-900"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={async () => {
+                              if (window.confirm(`Excluir fornecedor ${f.nome_padronizado}?`)) {
+                                await excluirDespesaFornecedor(f.id)
+                                carregarDados()
+                              }
+                            }}
+                            className="h-7 w-7 text-rose-600 hover:text-rose-800"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
         </div>
       )}
-
-      {/* (2) MODAL: LANÇAMENTO DE DESPESA (DRE) */}
-      {/* Campo fornecedor removido conforme comando: só precisa de LOJA, DATA DO LANÇAMENTO (competência derivada do dia), GRUPO e DESCRIÇÃO, valor e observação */}
+      {/* (2) MODAL: LANÇAMENTO DE DESPESA (DRE) COM PARCELAMENTO EM ATÉ 5X */}
       <Dialog open={modalLancDespesaOpen} onOpenChange={setModalLancDespesaOpen}>
-        <DialogContent className="max-w-md text-xs">
+        <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto text-xs">
           <DialogHeader>
             <DialogTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <Layers className="w-4 h-4 text-amber-600" />
@@ -1741,7 +1899,20 @@ export const Despesas: React.FC = () => {
                 <Input
                   type="date"
                   value={formDespData}
-                  onChange={(e) => setFormDespData(e.target.value)}
+                  onChange={(e) => {
+                    const novaData = e.target.value
+                    setFormDespData(novaData)
+                    if (formDespQtdParcelas === 1) {
+                      setFormDespPrimeiroVenc(novaData)
+                      recalcularParcelasDespesa(
+                        1,
+                        formDespValor,
+                        novaData,
+                        formDespPeriodicidade,
+                        formDespIntervaloDias,
+                      )
+                    }
+                  }}
                   className="h-8 text-xs mt-1 font-mono"
                   required
                 />
@@ -1804,16 +1975,97 @@ export const Despesas: React.FC = () => {
             </div>
 
             <div>
-              <Label className="text-[11px] font-semibold text-slate-700">Valor (R$) *</Label>
+              <Label className="text-[11px] font-semibold text-slate-700">
+                Valor Total da Despesa (R$) *
+              </Label>
               <Input
                 type="number"
                 step="0.01"
                 placeholder="Ex: 1500.50"
                 value={formDespValor}
-                onChange={(e) => setFormDespValor(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setFormDespValor(val)
+                  recalcularParcelasDespesa(
+                    formDespQtdParcelas,
+                    val,
+                    formDespPrimeiroVenc,
+                    formDespPeriodicidade,
+                    formDespIntervaloDias,
+                  )
+                }}
                 className="h-8 text-xs font-mono font-bold mt-1"
               />
             </div>
+
+            {/* SEÇÃO DE PARCELAMENTO (ATÉ 5 PARCELAS) */}
+            {!lancDespesaEdicao && (
+              <SecaoParcelamentoLancamento
+                valorTotal={parseFloat(formDespValor) || 0}
+                qtdParcelas={formDespQtdParcelas}
+                setQtdParcelas={(n) => {
+                  setFormDespQtdParcelas(n)
+                  recalcularParcelasDespesa(
+                    n,
+                    formDespValor,
+                    formDespPrimeiroVenc,
+                    formDespPeriodicidade,
+                    formDespIntervaloDias,
+                  )
+                }}
+                dataPrimeiroVencimento={formDespPrimeiroVenc}
+                setDataPrimeiroVencimento={(d) => {
+                  setFormDespPrimeiroVenc(d)
+                  recalcularParcelasDespesa(
+                    formDespQtdParcelas,
+                    formDespValor,
+                    d,
+                    formDespPeriodicidade,
+                    formDespIntervaloDias,
+                  )
+                }}
+                periodicidade={formDespPeriodicidade}
+                setPeriodicidade={(p) => {
+                  setFormDespPeriodicidade(p)
+                  recalcularParcelasDespesa(
+                    formDespQtdParcelas,
+                    formDespValor,
+                    formDespPrimeiroVenc,
+                    p,
+                    formDespIntervaloDias,
+                  )
+                }}
+                intervaloDias={formDespIntervaloDias}
+                setIntervaloDias={(d) => {
+                  setFormDespIntervaloDias(d)
+                  recalcularParcelasDespesa(
+                    formDespQtdParcelas,
+                    formDespValor,
+                    formDespPrimeiroVenc,
+                    formDespPeriodicidade,
+                    d,
+                  )
+                }}
+                parcelasPreview={formDespParcelasPreview}
+                onAtualizarParcelaPreview={(idx, campo, val) => {
+                  setFormDespParcelasPreview((prev) => {
+                    const novo = [...prev]
+                    novo[idx] = { ...novo[idx], [campo]: val }
+                    return novo
+                  })
+                }}
+                onRestaurarDivisaoAutomatica={() =>
+                  recalcularParcelasDespesa(
+                    formDespQtdParcelas,
+                    formDespValor,
+                    formDespPrimeiroVenc,
+                    formDespPeriodicidade,
+                    formDespIntervaloDias,
+                  )
+                }
+                formatBRL={formatBRL}
+              />
+            )}
 
             <div>
               <Label className="text-[11px] font-semibold text-slate-700">Observação</Label>
@@ -1866,10 +2118,9 @@ export const Despesas: React.FC = () => {
         </DialogContent>
       </Dialog>
 
-      {/* (3) MODAL: LANÇAMENTO DE FORNECEDOR (CMV) */}
-      {/* LOJA, DATA DO LANÇAMENTO (competência derivada do dia), FORNECEDOR pré-cadastrado (filtrado por marca/loja com opção de cadastrar novo na hora), valor e observação */}
+      {/* (3) MODAL: LANÇAMENTO DE FORNECEDOR (CMV) COM PARCELAMENTO EM ATÉ 5X */}
       <Dialog open={modalLancFornecedorOpen} onOpenChange={setModalLancFornecedorOpen}>
-        <DialogContent className="max-w-md text-xs">
+        <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto text-xs">
           <DialogHeader>
             <DialogTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <Building2 className="w-4 h-4 text-slate-800" />
@@ -1912,7 +2163,20 @@ export const Despesas: React.FC = () => {
                 <Input
                   type="date"
                   value={formFornLancData}
-                  onChange={(e) => setFormFornLancData(e.target.value)}
+                  onChange={(e) => {
+                    const novaData = e.target.value
+                    setFormFornLancData(novaData)
+                    if (formFornQtdParcelas === 1) {
+                      setFormFornPrimeiroVenc(novaData)
+                      recalcularParcelasFornecedor(
+                        1,
+                        formFornLancValor,
+                        novaData,
+                        formFornPeriodicidade,
+                        formFornIntervaloDias,
+                      )
+                    }
+                  }}
                   className="h-8 text-xs mt-1 font-mono"
                   required
                 />
@@ -1961,17 +2225,96 @@ export const Despesas: React.FC = () => {
 
             <div>
               <Label className="text-[11px] font-semibold text-slate-700">
-                Valor do Pagamento / Fornecedor (R$) *
+                Valor Total do Pagamento / Fornecedor (R$) *
               </Label>
               <Input
                 type="number"
                 step="0.01"
                 placeholder="Ex: 3450.00"
                 value={formFornLancValor}
-                onChange={(e) => setFormFornLancValor(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setFormFornLancValor(val)
+                  recalcularParcelasFornecedor(
+                    formFornQtdParcelas,
+                    val,
+                    formFornPrimeiroVenc,
+                    formFornPeriodicidade,
+                    formFornIntervaloDias,
+                  )
+                }}
                 className="h-8 text-xs font-mono font-bold mt-1"
               />
             </div>
+
+            {/* SEÇÃO DE PARCELAMENTO FORNECEDOR (ATÉ 5 PARCELAS) */}
+            {!lancFornecedorEdicao && (
+              <SecaoParcelamentoLancamento
+                valorTotal={parseFloat(formFornLancValor) || 0}
+                qtdParcelas={formFornQtdParcelas}
+                setQtdParcelas={(n) => {
+                  setFormFornQtdParcelas(n)
+                  recalcularParcelasFornecedor(
+                    n,
+                    formFornLancValor,
+                    formFornPrimeiroVenc,
+                    formFornPeriodicidade,
+                    formFornIntervaloDias,
+                  )
+                }}
+                dataPrimeiroVencimento={formFornPrimeiroVenc}
+                setDataPrimeiroVencimento={(d) => {
+                  setFormFornPrimeiroVenc(d)
+                  recalcularParcelasFornecedor(
+                    formFornQtdParcelas,
+                    formFornLancValor,
+                    d,
+                    formFornPeriodicidade,
+                    formFornIntervaloDias,
+                  )
+                }}
+                periodicidade={formFornPeriodicidade}
+                setPeriodicidade={(p) => {
+                  setFormFornPeriodicidade(p)
+                  recalcularParcelasFornecedor(
+                    formFornQtdParcelas,
+                    formFornLancValor,
+                    formFornPrimeiroVenc,
+                    p,
+                    formFornIntervaloDias,
+                  )
+                }}
+                intervaloDias={formFornIntervaloDias}
+                setIntervaloDias={(d) => {
+                  setFormFornIntervaloDias(d)
+                  recalcularParcelasFornecedor(
+                    formFornQtdParcelas,
+                    formFornLancValor,
+                    formFornPrimeiroVenc,
+                    formFornPeriodicidade,
+                    d,
+                  )
+                }}
+                parcelasPreview={formFornParcelasPreview}
+                onAtualizarParcelaPreview={(idx, campo, val) => {
+                  setFormFornParcelasPreview((prev) => {
+                    const novo = [...prev]
+                    novo[idx] = { ...novo[idx], [campo]: val }
+                    return novo
+                  })
+                }}
+                onRestaurarDivisaoAutomatica={() =>
+                  recalcularParcelasFornecedor(
+                    formFornQtdParcelas,
+                    formFornLancValor,
+                    formFornPrimeiroVenc,
+                    formFornPeriodicidade,
+                    formFornIntervaloDias,
+                  )
+                }
+                formatBRL={formatBRL}
+              />
+            )}
 
             <div>
               <Label className="text-[11px] font-semibold text-slate-700">Observação</Label>

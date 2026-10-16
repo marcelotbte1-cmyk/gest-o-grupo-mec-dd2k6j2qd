@@ -4,9 +4,13 @@ import type {
   DespesaDescricao,
   DespesaFornecedor,
   DespesaLancamento,
+  DespesaParcela,
   HistoricoAuditoriaLancamento,
   Loja,
   MarcaDespesa,
+  PeriodicidadeParcelamento,
+  PreviewParcelaItem,
+  StatusDespesaParcela,
   TipoDespesaLancamento,
 } from '@/types'
 
@@ -204,6 +208,10 @@ export interface SalvarLancamentoInput {
   fornecedor_nome?: string
   valor: number
   observacao?: string
+  qtd_parcelas?: number
+  periodicidade?: string
+  intervalo_dias?: number
+  parcelas_customizadas?: PreviewParcelaItem[]
   usuario_id?: string
   usuario_nome?: string
   motivo_auditoria?: string
@@ -363,7 +371,277 @@ export async function salvarLancamentoDespesa(
     /* intentionally ignored */
   }
 
+  // Criação das parcelas (filhas do lançamento)
+  const qtdParcelas = Math.min(Math.max(input.qtd_parcelas || 1, 1), 5)
+  const parcelasParaGravar: PreviewParcelaItem[] =
+    input.parcelas_customizadas && input.parcelas_customizadas.length === qtdParcelas
+      ? input.parcelas_customizadas
+      : gerarParcelasAutomaticas({
+          valorTotal: input.valor,
+          qtdParcelas,
+          dataPrimeiroVencimento: dataLimpa,
+          periodicidade: (input.periodicidade as PeriodicidadeParcelamento) || 'mensal',
+          intervaloDias: input.intervalo_dias,
+        })
+
+  // Obtém descrição textual se for despesa
+  let descTexto = input.observacao?.trim() || ''
+  if (!descTexto && input.descricao_id) {
+    try {
+      const dRecord = await pb.collection('despesas_descricoes').getOne(input.descricao_id)
+      descTexto = (dRecord as any).descricao_padronizada || ''
+    } catch {
+      /* intentionally ignored */
+    }
+  }
+
+  for (const p of parcelasParaGravar) {
+    try {
+      await pb.collection('despesas_parcelas').create<DespesaParcela>({
+        lancamento_id: criado.id,
+        loja_id: input.loja_id,
+        tipo: tipoFinal,
+        fornecedor_id: input.fornecedor_id || null,
+        fornecedor_nome: input.fornecedor_nome?.trim() || '',
+        descricao: descTexto || (tipoFinal === 'fornecedor' ? 'Conta de fornecedor' : 'Despesa'),
+        numero_parcela: p.numero,
+        total_parcelas: p.totalParcelas,
+        identificador_parcela: p.identificador,
+        valor: p.valor,
+        data_vencimento: p.dataVencimento,
+        status: p.status || 'Pendente',
+        data_pagamento: p.status === 'Paga' ? dataLimpa : null,
+        pago_por_id: p.status === 'Paga' ? input.usuario_id || null : null,
+        pago_por_nome: p.status === 'Paga' ? input.usuario_nome || '' : '',
+        observacao: input.observacao?.trim() || '',
+      })
+    } catch (errParc) {
+      console.warn('Erro ao criar parcela da despesa:', errParc)
+    }
+  }
+
   return criado
+}
+
+// ==========================================
+// FUNÇÕES AUXILIARES DE PARCELAMENTO
+// ==========================================
+
+export interface GerarParcelasParams {
+  valorTotal: number
+  qtdParcelas: number
+  dataPrimeiroVencimento: string // "YYYY-MM-DD"
+  periodicidade: PeriodicidadeParcelamento
+  intervaloDias?: number
+}
+
+/**
+ * Calcula a data somando N meses ou N dias mantendo formato YYYY-MM-DD
+ */
+export function somarDataVencimento(
+  dataBaseISO: string,
+  parcelaIndex: number, // 0 = 1ª parcela, 1 = 2ª, etc.
+  periodicidade: PeriodicidadeParcelamento,
+  intervaloDias?: number,
+): string {
+  if (parcelaIndex === 0) return dataBaseISO.slice(0, 10)
+
+  const [anoStr, mesStr, diaStr] = dataBaseISO.slice(0, 10).split('-')
+  const diaOriginal = parseInt(diaStr, 10)
+  const mesOriginal = parseInt(mesStr, 10) - 1 // 0-based
+  const anoOriginal = parseInt(anoStr, 10)
+
+  if (periodicidade === 'personalizado_dias' && intervaloDias && intervaloDias > 0) {
+    const dataObj = new Date(anoOriginal, mesOriginal, diaOriginal)
+    dataObj.setDate(dataObj.getDate() + parcelaIndex * intervaloDias)
+    const y = dataObj.getFullYear()
+    const m = String(dataObj.getMonth() + 1).padStart(2, '0')
+    const d = String(dataObj.getDate()).padStart(2, '0')
+    return `${y}-${m}-${d}`
+  }
+
+  // Periodicidade mensal: soma N meses ajustando para o último dia caso o mês não tenha o dia
+  const targetYear = anoOriginal + Math.floor((mesOriginal + parcelaIndex) / 12)
+  const targetMonth = (mesOriginal + parcelaIndex) % 12
+  const ultimoDiaDoMes = new Date(targetYear, targetMonth + 1, 0).getDate()
+  const targetDay = Math.min(diaOriginal, ultimoDiaDoMes)
+
+  const y = targetYear
+  const m = String(targetMonth + 1).padStart(2, '0')
+  const d = String(targetDay).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+/**
+ * Gera parcelas automáticas dividindo com exatidão e jogando o resto de centavos na última parcela
+ */
+export function gerarParcelasAutomaticas(params: GerarParcelasParams): PreviewParcelaItem[] {
+  const n = Math.min(Math.max(params.qtdParcelas || 1, 1), 5)
+  const total = Math.max(params.valorTotal || 0, 0)
+  const totalCentavos = Math.round(total * 100)
+
+  const centavosBase = Math.floor(totalCentavos / n)
+  const restoCentavos = totalCentavos - centavosBase * n
+
+  const resultado: PreviewParcelaItem[] = []
+
+  for (let i = 1; i <= n; i++) {
+    // A última parcela recebe o resto dos centavos para fechar o total exato
+    const centavosDestaParcela = i === n ? centavosBase + restoCentavos : centavosBase
+    const valorDestaParcela = centavosDestaParcela / 100
+
+    const dataVenc = somarDataVencimento(
+      params.dataPrimeiroVencimento,
+      i - 1,
+      params.periodicidade,
+      params.intervaloDias,
+    )
+
+    resultado.push({
+      numero: i,
+      totalParcelas: n,
+      identificador: `${i}/${n}`,
+      dataVencimento: dataVenc,
+      valor: valorDestaParcela,
+      status: 'Pendente',
+    })
+  }
+
+  return resultado
+}
+
+// ==========================================
+// AGENDA DE PRÓXIMOS PAGAMENTOS (PARCELAS)
+// ==========================================
+
+export async function listarParcelasDespesas(filtros?: {
+  lojaId?: string
+  status?: StatusDespesaParcela
+  fornecedorId?: string
+}): Promise<DespesaParcela[]> {
+  try {
+    const parts: string[] = []
+    if (filtros?.lojaId && filtros.lojaId !== 'todas') {
+      parts.push(`loja_id = '${filtros.lojaId}'`)
+    }
+    if (filtros?.status) {
+      parts.push(`status = '${filtros.status}'`)
+    }
+    if (filtros?.fornecedorId) {
+      parts.push(`fornecedor_id = '${filtros.fornecedorId}'`)
+    }
+    const filter = parts.length > 0 ? parts.join(' && ') : ''
+
+    return await pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
+      filter,
+      sort: 'data_vencimento',
+      expand: 'lancamento_id,loja_id,fornecedor_id',
+    })
+  } catch (err) {
+    console.error('Erro ao listar parcelas de despesas:', err)
+    return []
+  }
+}
+
+export async function listarParcelasPorLancamento(lancamentoId: string): Promise<DespesaParcela[]> {
+  try {
+    return await pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
+      filter: `lancamento_id = '${lancamentoId}'`,
+      sort: 'numero_parcela',
+    })
+  } catch (err) {
+    console.error('Erro ao listar parcelas por lançamento:', err)
+    return []
+  }
+}
+
+export async function marcarParcelaComoPaga(params: {
+  parcelaId: string
+  dataPagamento?: string // "YYYY-MM-DD"
+  usuarioId?: string
+  usuarioNome?: string
+}): Promise<DespesaParcela> {
+  const dataHoje = params.dataPagamento || new Date().toISOString().slice(0, 10)
+  return await pb.collection('despesas_parcelas').update<DespesaParcela>(params.parcelaId, {
+    status: 'Paga',
+    data_pagamento: dataHoje,
+    pago_por_id: params.usuarioId || null,
+    pago_por_nome: params.usuarioNome || '',
+  })
+}
+
+export async function reabrirParcela(parcelaId: string): Promise<DespesaParcela> {
+  return await pb.collection('despesas_parcelas').update<DespesaParcela>(parcelaId, {
+    status: 'Pendente',
+    data_pagamento: null,
+    pago_por_id: null,
+    pago_por_nome: '',
+  })
+}
+
+// ==========================================
+// TOTAL EM ABERTO POR FORNECEDOR (Módulo de Fornecedores)
+// ==========================================
+
+export async function obterTotaisEmAbertoPorFornecedor(): Promise<
+  Map<string, { totalEmAberto: number; qtdParcelas: number }>
+> {
+  const mapa = new Map<string, { totalEmAberto: number; qtdParcelas: number }>()
+  try {
+    const parcelasPendentes = await pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
+      filter: `status = 'Pendente'`,
+    })
+
+    for (const p of parcelasPendentes) {
+      if (p.fornecedor_id) {
+        const atual = mapa.get(p.fornecedor_id) || { totalEmAberto: 0, qtdParcelas: 0 }
+        atual.totalEmAberto += p.valor || 0
+        atual.qtdParcelas += 1
+        mapa.set(p.fornecedor_id, atual)
+      }
+    }
+  } catch (err) {
+    console.error('Erro ao calcular totais em aberto por fornecedor:', err)
+  }
+  return mapa
+}
+
+// ==========================================
+// VENCIMENTOS DO DIA (Notificações / Sino do Header)
+// ==========================================
+
+export interface ResumoVencimentosDoDia {
+  dataHoje: string
+  totalValor: number
+  quantidade: number
+  parcelas: DespesaParcela[]
+}
+
+export async function obterVencimentosDoDia(dataRef?: string): Promise<ResumoVencimentosDoDia> {
+  const dataHoje = dataRef || new Date().toISOString().slice(0, 10)
+  try {
+    const parcelas = await pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
+      filter: `status = 'Pendente' && data_vencimento = '${dataHoje}'`,
+      sort: 'data_vencimento',
+      expand: 'loja_id,fornecedor_id,lancamento_id',
+    })
+
+    const totalValor = parcelas.reduce((acc, p) => acc + (p.valor || 0), 0)
+    return {
+      dataHoje,
+      totalValor,
+      quantidade: parcelas.length,
+      parcelas,
+    }
+  } catch (err) {
+    console.error('Erro ao buscar vencimentos do dia:', err)
+    return {
+      dataHoje,
+      totalValor: 0,
+      quantidade: 0,
+      parcelas: [],
+    }
+  }
 }
 
 export async function excluirLancamentoDespesa(

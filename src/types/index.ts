@@ -345,6 +345,9 @@ export interface DespesaLancamento {
   fornecedor_nome?: string
   valor: number
   observacao?: string
+  qtd_parcelas?: number
+  periodicidade?: string
+  intervalo_dias?: number
   criado_por_id?: string
   criado_por_nome?: string
   atualizado_por_id?: string
@@ -358,6 +361,45 @@ export interface DespesaLancamento {
     descricao_id?: DespesaDescricao
     fornecedor_id?: DespesaFornecedor
   }
+}
+
+export type StatusDespesaParcela = 'Pendente' | 'Paga'
+export type PeriodicidadeParcelamento = 'mensal' | 'personalizado_dias'
+
+export interface DespesaParcela {
+  id: string
+  lancamento_id: string
+  loja_id: string
+  tipo?: TipoDespesaLancamento
+  fornecedor_id?: string
+  fornecedor_nome?: string
+  descricao?: string
+  numero_parcela: number
+  total_parcelas: number
+  identificador_parcela: string // ex: "1/5", "2/5"
+  valor: number
+  data_vencimento: string // "YYYY-MM-DD"
+  status: StatusDespesaParcela
+  data_pagamento?: string // "YYYY-MM-DD"
+  pago_por_id?: string
+  pago_por_nome?: string
+  observacao?: string
+  created?: string
+  updated?: string
+  expand?: {
+    lancamento_id?: DespesaLancamento
+    loja_id?: Loja
+    fornecedor_id?: DespesaFornecedor
+  }
+}
+
+export interface PreviewParcelaItem {
+  numero: number
+  totalParcelas: number
+  identificador: string // "1/5"
+  dataVencimento: string // "YYYY-MM-DD"
+  valor: number
+  status: StatusDespesaParcela
 }
 
 export interface Meta {
