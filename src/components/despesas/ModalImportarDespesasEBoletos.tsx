@@ -877,6 +877,44 @@ export const ModalImportarDespesasEBoletos: React.FC<ModalImportarDespesasEBolet
                         </div>
                       </div>
                     )}
+
+                    {/* BLOCO 1.D: VALIDAÇÃO DE SUBTOTAIS DAS LINHAS AZUIS (L03, L06, L11) */}
+                    {(() => {
+                      const abasComDivergenciaSubtotal =
+                        resultadoParse?.resumosAbas.filter(
+                          (r) => r.divergenciasSubtotais && r.divergenciasSubtotais.length > 0,
+                        ) || []
+                      if (abasComDivergenciaSubtotal.length === 0) {
+                        return (
+                          <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded text-emerald-900 text-[11px] flex items-center gap-1.5">
+                            <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span>
+                              Subtotais das linhas azuis (L03, L06, L11): conferência por grupo 100%
+                              validada contra a soma dos itens (zero divergências).
+                            </span>
+                          </div>
+                        )
+                      }
+                      return (
+                        <div className="p-2.5 bg-amber-50 border border-amber-200 rounded text-amber-900 space-y-1 text-[11px]">
+                          <div className="font-semibold text-amber-950 uppercase tracking-wide">
+                            Divergências de Subtotal em Linhas Azuis:
+                          </div>
+                          {abasComDivergenciaSubtotal.map((a) => (
+                            <div key={a.nome} className="space-y-0.5">
+                              <span className="font-bold">{a.nome}:</span>
+                              {a.divergenciasSubtotais!.map((d, idx) => (
+                                <div key={idx} className="font-mono pl-2 text-slate-700">
+                                  • Grupo "{d.grupo}" ({d.competencia}): subtotal planilha{' '}
+                                  {formatBRL(d.subtotalPlanilha)} vs soma itens{' '}
+                                  {formatBRL(d.somaItens)} (dif: {formatBRL(d.diferenca)})
+                                </div>
+                              ))}
+                            </div>
+                          ))}
+                        </div>
+                      )
+                    })()}
                   </div>
 
                   {/* ITEM 2 DO REQUISITO: COMPARATIVO LOJA × MÊS (PLANILHA VS SISTEMA) EM TEXTO LINEAR SEM BADGES */}

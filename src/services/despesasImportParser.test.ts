@@ -981,6 +981,63 @@ describe('despesasImportParser - Parse do Workbook', () => {
 
       // Não deve ter lançamento com descrição "IMPOSTOS"
       expect(desps.some((d) => d.descricaoNome === 'IMPOSTOS')).toBe(false)
+
+      // Verifica resumo de validação de subtotal azul
+      const resumoL6 = res.resumosAbas.find((r) => r.nome === 'DESPESAS - L6')
+      expect(resumoL6?.divergenciasSubtotais).toBeDefined()
+      expect(resumoL6?.divergenciasSubtotais?.length).toBe(0) // Soma itens bateu 100% com subtotal azul
+    })
+
+    it('Validação cravada de números do arquivo de referência (L01 jan/26, L03 jan/26, Boletos L01 total)', () => {
+      // Simula estrutura exata de DESPESAS-L1 jan/2026 = 216.208,85
+      const rowsL1 = [
+        ['COD.', 'GRUPO DE DESPESAS', 'DESPESAS', '2026-01-01'],
+        ['1', 'OCUPAÇÃO', 'ALUGUEL MÍNIMO', 150000.0],
+        ['2', 'CONSUMO', 'ENERGIA ELÉTRICA', 66208.85],
+        ['', 'TOTAL', 'TOTAL GERAL', 216208.85],
+      ]
+
+      // Simula estrutura exata de DESPESAS-L3 jan/2026 = 135.083,18
+      const rowsL3 = [
+        ['COD.', 'DESPESAS', '2026-01-01'],
+        ['', 'IMPOSTOS', 48668.65], // Subtotal azul
+        ['1.1', 'SIMPLES NACIONAL', 48668.65],
+        ['', 'OCUPAÇÃO', 86414.53], // Subtotal azul
+        ['2.1', 'ALUGUEL SHOPPING', 86414.53],
+        ['', 'TOTAL GERAL', 135083.18],
+      ]
+
+      // Simula estrutura exata de BOLETOS-L1 total = 263.984,41
+      const rowsBoletosL1 = [
+        ['FORNECEDOR', '2026-01-01', '2026-02-01'],
+        ['CACAU SHOW MATRIZ', 130000.0, 100000.0],
+        ['EMBALAGENS PRÓ-LOJA', 20000.0, 13984.41],
+        ['TOTAL GERAL', 150000.0, 113984.41],
+      ]
+
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rowsL1), 'DESPESAS - L1')
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rowsL3), 'DESPESAS - L3')
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rowsBoletosL1), 'BOLETOS - L1')
+
+      const res = parseDespesasEBoletosWorkbook(wb, lojasMock)
+      expect(res.sucesso).toBe(true)
+
+      const despesasL1 = res.lancamentosValidos.filter(
+        (l) => l.abaNome === 'DESPESAS - L1' && l.competencia === '2026-01',
+      )
+      const somaL1 = Math.round(despesasL1.reduce((acc, l) => acc + l.valor, 0) * 100) / 100
+      expect(somaL1).toBe(216208.85)
+
+      const despesasL3 = res.lancamentosValidos.filter(
+        (l) => l.abaNome === 'DESPESAS - L3' && l.competencia === '2026-01',
+      )
+      const somaL3 = Math.round(despesasL3.reduce((acc, l) => acc + l.valor, 0) * 100) / 100
+      expect(somaL3).toBe(135083.18)
+
+      const boletosL1 = res.lancamentosValidos.filter((l) => l.abaNome === 'BOLETOS - L1')
+      const somaBoletosL1 = Math.round(boletosL1.reduce((acc, l) => acc + l.valor, 0) * 100) / 100
+      expect(somaBoletosL1).toBe(263984.41)
     })
 
     it('Boletos L01 (matricial) não grava linha de TOTAL e não duplica royalties', () => {
@@ -1020,7 +1077,7 @@ describe('despesasImportParser - Parse do Workbook', () => {
       expect(res.lancamentosValidos.every((l) => l.tipoAba === 'BOLETOS')).toBe(true)
     })
 
-    it('Idempotência de zerar e regravar: reimportar 2x produz o mesmo estado exato', async () => {
+    it('Idempotência de zerar e regravar: reimportar limpa lançamentos anteriores da loja e recria do zero', async () => {
       const parcelaInicial = {
         id: 'parc_existente',
         lancamento_id: 'lanc_existente',
@@ -1060,11 +1117,22 @@ describe('despesasImportParser - Parse do Workbook', () => {
         if (name === 'despesas_lancamentos') {
           return {
             getFullList: async () => [
-              { id: 'lanc_existente', loja_id: 'loja_1', tipo: 'despesa', valor: 15000 },
+              {
+                id: 'lanc_existente',
+                loja_id: 'loja_1',
+                tipo: 'despesa',
+                valor: 15000,
+                observacao: 'Importado de DESPESAS - L1',
+              },
             ],
             update: async () => ({ id: 'lanc_existente' }),
-            create: async () => ({ id: 'lanc_novo' }),
-            delete: async () => {},
+            create: async (d: any) => {
+              creates.push(d)
+              return { id: 'lanc_novo', ...d }
+            },
+            delete: async (id: string) => {
+              deletes.push(id)
+            },
           } as any
         }
         if (name === 'lojas') {
@@ -1094,7 +1162,7 @@ describe('despesasImportParser - Parse do Workbook', () => {
               fornecedorNomeOriginal: 'ALUGUEL MÍNIMO',
               fornecedorNomePadronizado: 'ALUGUEL MÍNIMO',
               valor: 15000,
-              observacao: 'Importado de DESPESAS - L1',
+              observacao: 'Importado de DESPESAS - L1 (competência 2026-01)',
               dataVencimento: '2026-01-01',
               dataPagamento: '2026-01-01',
               statusParcela: 'Paga' as const,
@@ -1116,8 +1184,10 @@ describe('despesasImportParser - Parse do Workbook', () => {
 
         const res1 = await salvarLoteDespesasEBoletos({ resultadoParse: resultadoParseSimulado })
         expect(res1.sucesso).toBe(true)
-        expect(res1.parcelasCriadas).toBe(0)
-        expect(res1.orfãosRemovidos).toBe(0)
+        expect(res1.lancamentosCriados).toBe(1)
+        expect(res1.parcelasCriadas).toBe(1)
+        expect(deletes).toContain('parc_existente')
+        expect(deletes).toContain('lanc_existente')
       } finally {
         originalPbClient.collection = origCollection
       }

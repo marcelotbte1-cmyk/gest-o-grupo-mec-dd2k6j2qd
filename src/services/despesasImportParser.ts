@@ -56,6 +56,14 @@ export interface ItemLancamentoImportado {
 
 export type StatusAbaImportada = 'importada' | 'aba_ignorada'
 
+export interface DivergenciaSubtotalGrupo {
+  grupo: string
+  competencia: string
+  subtotalPlanilha: number
+  somaItens: number
+  diferenca: number
+}
+
 export interface ResumoAbaImportada {
   nome: string
   tipo: TipoAbaImportada | 'IGNORADA'
@@ -68,6 +76,7 @@ export interface ResumoAbaImportada {
   totalValor: number
   status?: StatusAbaImportada
   motivoIgnorada?: string
+  divergenciasSubtotais?: DivergenciaSubtotalGrupo[]
 }
 
 export interface ResultadoParseDespesasEBoletos {
@@ -610,6 +619,8 @@ export function parseDespesasEBoletosWorkbook(
     let linhasErrosAba = 0
     let totalValorAba = 0
 
+    let divergenciasSubtotaisAba: DivergenciaSubtotalGrupo[] | undefined = undefined
+
     // -------------------------------------------------------------
     // CASO A: ABA DESPESAS (Estrutura Matricial)
     // Linha × Coluna de Competência (>= jan/2026: 2026-01-01...)
@@ -686,6 +697,12 @@ export function parseDespesasEBoletosWorkbook(
       // L03, L06 e L11 -> Linhas azuis = somatório do subgrupo.
       const isLayoutAzul = codigoLx === 'L3' || codigoLx === 'L6' || codigoLx === 'L11'
 
+      // Estruturas de validação de subtotal para L03/L06/L11:
+      // Map<grupoNome, Map<competencia, subtotalPlanilha>>
+      const subtotaisPlanilhaAzul = new Map<string, Map<string, number>>()
+      // Map<grupoNome, Map<competencia, somaItens>>
+      const somaItensPorGrupoComp = new Map<string, Map<string, number>>()
+
       // 2. Itera sobre as linhas de dados da matriz
       let grupoAtual = ''
       for (let r = headerRowIdx + 1; r < rows.length; r++) {
@@ -707,12 +724,23 @@ export function parseDespesasEBoletosWorkbook(
             row[colC] !== undefined && row[colC] !== null ? String(row[colC]).trim() : ''
           const cellA = row[0] !== undefined && row[0] !== null ? String(row[0]).trim() : ''
 
-          rawGrupo = cellB
+          // Ignora se for linha de TOTAL / SUBTOTAL
+          const normB = normalizarTexto(cellB)
+          const normA = normalizarTexto(cellA)
+          const normC = normalizarTexto(cellC)
           if (
-            rawGrupo &&
-            !rawGrupo.toUpperCase().startsWith('TOTAL') &&
-            !rawGrupo.toUpperCase().startsWith('SUBTOTAL')
+            normB.startsWith('total') ||
+            normB.startsWith('subtotal') ||
+            normA.startsWith('total') ||
+            normA.startsWith('subtotal') ||
+            normC.startsWith('total') ||
+            normC.startsWith('subtotal')
           ) {
+            continue
+          }
+
+          rawGrupo = cellB
+          if (rawGrupo) {
             grupoAtual = rawGrupo
           }
 
@@ -775,33 +803,84 @@ export function parseDespesasEBoletosWorkbook(
           }
 
           const normTexto = normalizarTexto(textoLinha)
-          const ehSubgrupoNome =
-            normTexto === 'impostos' ||
-            normTexto === 'ocupacao' ||
-            normTexto === 'ocupacao da loja' ||
-            normTexto === 'servicos' ||
-            normTexto === 'servicos tomados' ||
-            normTexto === 'pessoal' ||
-            normTexto === 'encargos' ||
-            normTexto === 'financeiro' ||
-            normTexto === 'despesas financeiras' ||
-            normTexto === 'consumo' ||
-            normTexto === 'materiais de consumo' ||
-            normTexto === 'manutencao' ||
-            normTexto === 'taxas' ||
-            normTexto === 'marketing' ||
-            normTexto === 'divulgacao' ||
-            normTexto === 'despesas com veiculos' ||
-            normTexto === 'custos de ocupacao' ||
-            normTexto === 'custo de ocupacao' ||
-            normTexto === 'despesas operacionais' ||
-            normTexto === 'despesas administrativas' ||
-            normTexto === 'ti e sistemas' ||
-            normTexto === 'telefonia e internet'
 
-          // Linha azul define o grupo para os itens seguintes e NUNCA vira lançamento
-          if (ehLinhaAzulEstilo || ehSubgrupoNome) {
+          // Célula de código na coluna A (ex: "1.1", "2.1", "1", "2")
+          const ehItemComCodigo = /^\d+(\.\d+)*$/.test(cell0) && colDesc > 0 && Boolean(cellDesc)
+
+          // Nomes conhecidos de subgrupos e palavras-chave de agrupamento
+          const ehSubgrupoNome =
+            !ehItemComCodigo &&
+            (normTexto === 'impostos' ||
+              normTexto === 'ocupacao' ||
+              normTexto === 'ocupacao da loja' ||
+              normTexto === 'servicos' ||
+              normTexto === 'servicos tomados' ||
+              normTexto === 'pessoal' ||
+              normTexto === 'funcionarios' ||
+              normTexto === 'encargos' ||
+              normTexto === 'financeiro' ||
+              normTexto === 'despesas financeiras' ||
+              normTexto === 'consumo' ||
+              normTexto === 'materiais de consumo' ||
+              normTexto === 'manutencao' ||
+              normTexto === 'taxas' ||
+              normTexto === 'marketing' ||
+              normTexto === 'divulgacao' ||
+              normTexto === 'despesas com veiculos' ||
+              normTexto === 'custos de ocupacao' ||
+              normTexto === 'custo de ocupacao' ||
+              normTexto === 'despesas operacionais' ||
+              normTexto === 'despesas administrativas' ||
+              normTexto === 'ti e sistemas' ||
+              normTexto === 'telefonia e internet' ||
+              normTexto === 'locacao' ||
+              normTexto === 'retiradas' ||
+              normTexto === 'pagamentos outros' ||
+              normTexto.startsWith('subtotal') ||
+              normTexto.startsWith('total de') ||
+              normTexto.startsWith('total '))
+
+          // Se coluna 0 estiver vazia e a descrição for em maiúsculas com valor somado, ou se bate com estilo/nome:
+          const ehLinhaAzulSubgrupo =
+            ehLinhaAzulEstilo ||
+            ehSubgrupoNome ||
+            (!cell0 && normTexto && normTexto.toUpperCase() === textoLinha && !cell0.includes('.'))
+
+          // Linha azul define o grupo para os itens seguintes e NUNCA vira lançamento!
+          // Guarda os valores da linha azul como SUBTOTAL DE VALIDAÇÃO por competência
+          if (ehLinhaAzulSubgrupo) {
             grupoAtual = textoLinha
+            if (!subtotaisPlanilhaAzul.has(grupoAtual)) {
+              subtotaisPlanilhaAzul.set(grupoAtual, new Map())
+            }
+            const mapComp = subtotaisPlanilhaAzul.get(grupoAtual)!
+            for (const colComp of colunasCompetencias) {
+              const vSub = parseNumeroSeguro(row[colComp.colIdx])
+              if (vSub > 0) {
+                mapComp.set(colComp.competencia, vSub)
+              }
+            }
+            continue
+          }
+
+          // Se a linha tem a mesma descrição do grupo atual (ex: grupoAtual = 'IMPOSTOS' e textoLinha = 'IMPOSTOS'),
+          // também é linha azul de subtotal duplicada/rótulo repetido e NUNCA gera lançamento!
+          if (
+            grupoAtual &&
+            (normTexto === normalizarTexto(grupoAtual) ||
+              normTexto === 'total ' + normalizarTexto(grupoAtual) ||
+              normTexto === 'subtotal ' + normalizarTexto(grupoAtual))
+          ) {
+            if (!subtotaisPlanilhaAzul.has(grupoAtual)) {
+              subtotaisPlanilhaAzul.set(grupoAtual, new Map())
+            }
+            const mapComp = subtotaisPlanilhaAzul.get(grupoAtual)!
+            for (const colComp of colunasCompetencias) {
+              const vSub = parseNumeroSeguro(row[colComp.colIdx])
+              if (vSub > 0) {
+                mapComp.set(colComp.competencia, vSub)
+              }
+            }
             continue
           }
 
@@ -897,8 +976,45 @@ export function parseDespesasEBoletosWorkbook(
             linhasValidasAba++
             totalValorAba += valor
             lancamentosValidos.push(itemLanc)
+
+            // Acumula soma de itens para validação contra subtotal azul
+            if (isLayoutAzul) {
+              if (!somaItensPorGrupoComp.has(grupoNomeEfetivo)) {
+                somaItensPorGrupoComp.set(grupoNomeEfetivo, new Map())
+              }
+              const mapSoma = somaItensPorGrupoComp.get(grupoNomeEfetivo)!
+              const somaAtual = mapSoma.get(colComp.competencia) || 0
+              mapSoma.set(colComp.competencia, Math.round((somaAtual + valor) * 100) / 100)
+            }
           }
         }
+      }
+
+      // Validação de subtotais de linhas azuis para L03, L06, L11:
+      // A soma dos lançamentos do grupo no banco deve bater centavo a centavo com a linha azul.
+      // Se houver divergência, registra em divergenciasSubtotais e nos avisos da importação.
+      const divergenciasSubtotais: DivergenciaSubtotalGrupo[] = []
+      if (isLayoutAzul) {
+        for (const [grpNome, mapCompSub] of subtotaisPlanilhaAzul.entries()) {
+          const mapSoma = somaItensPorGrupoComp.get(grpNome)
+          for (const [comp, valSubtotal] of mapCompSub.entries()) {
+            const somaItens = mapSoma ? mapSoma.get(comp) || 0 : 0
+            const diff = Math.round((somaItens - valSubtotal) * 100) / 100
+            if (Math.abs(diff) >= 0.01) {
+              divergenciasSubtotais.push({
+                grupo: grpNome,
+                competencia: comp,
+                subtotalPlanilha: valSubtotal,
+                somaItens,
+                diferenca: diff,
+              })
+              avisos.push(
+                `Aba "${sheetName}" grupo "${grpNome}" (${comp}): subtotal planilha R$ ${valSubtotal.toFixed(2)} vs soma itens R$ ${somaItens.toFixed(2)} (dif: R$ ${diff.toFixed(2)})`,
+              )
+            }
+          }
+        }
+        divergenciasSubtotaisAba = divergenciasSubtotais
       }
     }
 
@@ -1323,6 +1439,7 @@ export function parseDespesasEBoletosWorkbook(
       linhasErros: linhasErrosAba,
       totalValor: Math.round(totalValorAba * 100) / 100,
       status: 'importada',
+      divergenciasSubtotais: divergenciasSubtotaisAba,
     })
   }
 
@@ -1577,28 +1694,70 @@ export async function salvarLoteDespesasEBoletos(params: {
       }
     }
 
-    // (C) RECONCILIAÇÃO ZERAR E REGRAVAR:
-    // para cada aba DESPESAS-Lx e BOLETOS-Lx, identificar todos os lançamentos importados
-    // daquela loja daquele tipo (observação "Importado de ...") ou vinculados à importação.
-    // Para garantir fidelidade absoluta e idempotência, qualquer resíduo anterior importado daquela loja
-    // é zerado antes de reinserir do zero exatamente as linhas de item da aba.
-    const parcelasDaLoja = parcelasExistentes.filter((p) => {
+    // (3) RECONCILIAÇÃO ZERAR E REGRAVAR:
+    // Para cada aba DESPESAS-Lx / BOLETOS-Lx lida, APAGAR TODOS os lançamentos importados
+    // daquela loja (identificados pela observação "Importado de ...") e recriar do zero
+    // somente as linhas de item válidas. Assim os registros fantasma IMPOSTOS/SIMPLES de L3/L6/L11
+    // e quaisquer outros somatórios gravados erroneamente desaparecem na reimportação.
+    // Idempotência garantida: executar 2x seguidas produz o mesmo estado exato.
+
+    // 4.1 Identifica e remove todos os lançamentos e parcelas importados prévios desta loja
+    const parcelasImportadasDestaLoja = parcelasExistentes.filter((p) => {
       if (p.loja_id !== lojaId) return false
       const obs = (p.observacao || '').toLowerCase()
-      const desc = (p.descricao || '').toLowerCase()
       const dataRef = p.data_vencimento || p.data_pagamento || p.created || ''
       const ehDataAlvo = dataRef.startsWith('2026') || dataRef.startsWith('2027')
       return (
         obs.includes('importado de') ||
         obs.includes('boleto') ||
-        obs.includes('despesas') ||
-        (ehDataAlvo && (obs.includes('importado') || p.tipo === 'fornecedor'))
+        (ehDataAlvo && obs.includes('importado'))
       )
     })
 
-    // Pool de parcelas disponíveis para casamento
-    const poolParcelas = [...parcelasDaLoja]
+    const lancamentosImportadosDestaLoja = lancamentosExistentes.filter((l) => {
+      if (l.loja_id !== lojaId) return false
+      const obs = (l.observacao || '').toLowerCase()
+      const dataRef = l.data || l.competencia || l.created || ''
+      const ehDataAlvo = dataRef.startsWith('2026') || dataRef.startsWith('2027')
+      return (
+        obs.includes('importado de') ||
+        obs.includes('boleto') ||
+        (ehDataAlvo && obs.includes('importado'))
+      )
+    })
 
+    // Apaga parcelas existentes da importação daquela loja
+    for (const p of parcelasImportadasDestaLoja) {
+      try {
+        await executarComRetryPB(
+          () => pb.collection('despesas_parcelas').delete(p.id),
+          5,
+          600,
+          `remoção para regravação de parcela ${p.id} (${lojaCod})`,
+        )
+        totalOrfãosRemovidos++
+        detalhesPorLoja[lojaCod].removidos++
+      } catch (errRemP: any) {
+        console.warn(`Aviso ao limpar parcela ${p.id}:`, errRemP)
+      }
+    }
+
+    // Apaga lançamentos existentes da importação daquela loja
+    for (const l of lancamentosImportadosDestaLoja) {
+      try {
+        await executarComRetryPB(
+          () => pb.collection('despesas_lancamentos').delete(l.id),
+          5,
+          600,
+          `remoção para regravação de lançamento ${l.id} (${lojaCod})`,
+        )
+        detalhesPorLoja[lojaCod].removidos++
+      } catch (errRemL: any) {
+        console.warn(`Aviso ao limpar lançamento ${l.id}:`, errRemL)
+      }
+    }
+
+    // 4.2 Recria do zero somente as linhas de item válidas
     // Divide os itens da loja em sub-lotes controlados (ex.: 5 itens por lote) com intervalo de respiro
     const TAMANHO_SUB_LOTE = 5
     const INTERVALO_SUB_LOTE_MS = 150
@@ -1609,7 +1768,6 @@ export async function salvarLoteDespesasEBoletos(params: {
       for (const item of loteItens) {
         const dataVenc = item.dataVencimento || item.data
         const dataPagto = item.dataPagamento || dataVenc
-        const valorCentavos = Math.round(item.valor * 100)
 
         const nomeFornCorreto = item.fornecedorNomePadronizado || item.fornecedorNomeOriginal || ''
         let fornIdCorreto = item.fornecedorId
@@ -1625,304 +1783,88 @@ export async function salvarLoteDespesasEBoletos(params: {
           nomeFornCorreto ||
           (item.tipoAba === 'BOLETOS' ? 'Conta de fornecedor' : 'Despesa')
 
-        // Casamento com parcela existente:
-        // Exige mesmo tipo ('fornecedor' para BOLETOS, 'despesa' para DESPESAS)
-        // + mesma competência + mesmo valor centavo a centavo + mesmo fornecedor/descrição
-        let matchIdx = poolParcelas.findIndex((p) => {
-          if (parcelasUsadasIds.has(p.id)) return false
-          if (p.tipo && p.tipo !== tipoFinal) return false
-
-          const pCentavos = Math.round((p.valor || 0) * 100)
-          if (pCentavos !== valorCentavos) return false
-
-          const pData = (p.data_pagamento || p.data_vencimento || '').slice(0, 7)
-          if (pData !== item.competencia) return false
-
-          // Casamento textual normalizado da descrição ou fornecedor
-          const pTexto = normalizarTexto(`${p.descricao || ''} ${p.fornecedor_nome || ''}`)
-          const itemTexto = normalizarTexto(`${item.descricaoNome || ''} ${nomeFornCorreto || ''}`)
-
-          if (pTexto && itemTexto) {
-            if (pTexto === itemTexto || pTexto.includes(itemTexto) || itemTexto.includes(pTexto)) {
-              return true
-            }
-          }
-          return false
-        })
-
-        // Fallback: se não achou por texto, casa estritamente por mesmo tipo + competência + valor
-        if (matchIdx < 0) {
-          matchIdx = poolParcelas.findIndex((p) => {
-            if (parcelasUsadasIds.has(p.id)) return false
-            if (p.tipo && p.tipo !== tipoFinal) return false
-            const pCentavos = Math.round((p.valor || 0) * 100)
-            if (pCentavos !== valorCentavos) return false
-            const pData = (p.data_pagamento || p.data_vencimento || '').slice(0, 7)
-            return pData === item.competencia
-          })
-        }
-
         const ehItemFuturo = item.statusParcela === 'Pendente' || !item.dataPagamento
         const statusAlvo: StatusDespesaParcela = ehItemFuturo ? 'Pendente' : 'Paga'
         const dataPagamentoAlvo = ehItemFuturo ? null : dataPagto
         const pagoPorIdAlvo = ehItemFuturo ? null : usuarioId || null
         const pagoPorNomeAlvo = ehItemFuturo ? null : usuarioNome || 'Importador'
 
-        if (matchIdx >= 0) {
-          // Encontrou parcela existente! Reconcilia in-place de acordo com o status lido (Pendente ou Paga)
-          const parcelaExistente = poolParcelas[matchIdx]
-          parcelasUsadasIds.add(parcelaExistente.id)
-          if (parcelaExistente.lancamento_id) {
-            lancamentosUsadosIds.add(parcelaExistente.lancamento_id)
+        try {
+          const payloadLanc: any = {
+            loja_id: item.lojaId,
+            competencia: item.competencia,
+            ano: item.ano,
+            mes: item.mes,
+            data: item.data,
+            tipo: tipoFinal,
+            classificacao: item.classificacao,
+            valor: item.valor,
+            observacao: item.observacao || '',
+            qtd_parcelas: item.totalParcelas || 1,
+            periodicidade: 'mensal',
+            intervalo_dias: 30,
+            criado_por_id: usuarioId || null,
+            criado_por_nome: usuarioNome || 'Importador',
+            atualizado_por_id: usuarioId || null,
+            atualizado_por_nome: usuarioNome || 'Importador',
           }
 
-          try {
-            const patchParcela: any = {
-              status: statusAlvo,
-              data_pagamento: dataPagamentoAlvo,
-              data_vencimento: dataVenc,
-              tipo: tipoFinal,
-              classificacao: item.classificacao,
-              pago_por_id: pagoPorIdAlvo,
-              pago_por_nome: pagoPorNomeAlvo,
-            }
+          if (item.grupoId) payloadLanc.grupo_id = item.grupoId
+          if (item.descricaoId) payloadLanc.descricao_id = item.descricaoId
+          if (fornIdCorreto) payloadLanc.fornecedor_id = fornIdCorreto
+          // Parser nunca grava lançamento sem descrição/fornecedor preenchidos a partir da linha do arquivo
+          payloadLanc.fornecedor_nome = nomeFornCorreto || descParcela || 'Despesas Gerais'
 
-            if (
-              item.observacao &&
-              (!parcelaExistente.observacao || parcelaExistente.observacao !== item.observacao)
-            ) {
-              patchParcela.observacao = item.observacao
-            }
+          const lancCriado = await executarComRetryPB(
+            () => pb.collection('despesas_lancamentos').create<DespesaLancamento>(payloadLanc),
+            6,
+            800,
+            `criação de lançamento (${lojaCod} - ${item.valor})`,
+          )
+          res.lancamentosCriados++
+          detalhesPorLoja[lojaCod].criados++
+          lancamentosUsadosIds.add(lancCriado.id)
 
-            // Garante que descrição e fornecedor NUNCA fiquem vazios
-            if (
-              descParcela &&
-              (!parcelaExistente.descricao || parcelaExistente.descricao !== descParcela)
-            ) {
-              patchParcela.descricao = descParcela
-            }
-            if (
-              nomeFornCorreto &&
-              (!parcelaExistente.fornecedor_nome ||
-                parcelaExistente.fornecedor_nome !== nomeFornCorreto)
-            ) {
-              patchParcela.fornecedor_nome = nomeFornCorreto
-              if (fornIdCorreto) patchParcela.fornecedor_id = fornIdCorreto
-            }
-
-            let precisaAtualizar =
-              parcelaExistente.status !== statusAlvo ||
-              (parcelaExistente.data_pagamento || null) !== dataPagamentoAlvo ||
-              parcelaExistente.data_vencimento !== dataVenc ||
-              parcelaExistente.tipo !== tipoFinal ||
-              Boolean(patchParcela.descricao) ||
-              Boolean(patchParcela.fornecedor_nome)
-
-            if (statusAlvo === 'Paga' && parcelaExistente.status === 'Pendente') {
-              totalPendentesCorrigidos++
-              detalhesPorLoja[lojaCod].pendentesCorrigidos++
-            }
-
-            if (precisaAtualizar) {
-              await executarComRetryPB(
-                () => pb.collection('despesas_parcelas').update(parcelaExistente.id, patchParcela),
-                6,
-                800,
-                `atualização de parcela ${parcelaExistente.id} (${lojaCod})`,
-              )
-              res.parcelasAtualizadas++
-              detalhesPorLoja[lojaCod].corrigidos++
-            } else {
-              res.duplicadosIgnorados++
-            }
-
-            // Se houver lançamento pai correspondente, atualiza garantindo preenchimento de descrição e fornecedor
-            if (parcelaExistente.lancamento_id) {
-              const lancExistente = lancamentosExistentes.find(
-                (l) => l.id === parcelaExistente.lancamento_id,
-              )
-              if (lancExistente) {
-                const patchLanc: any = {
-                  atualizado_por_id: usuarioId || null,
-                  atualizado_por_nome: usuarioNome || 'Importador',
-                  data: item.data,
-                  competencia: item.competencia,
-                  ano: item.ano,
-                  mes: item.mes,
-                  tipo: tipoFinal,
-                  classificacao: item.classificacao,
-                }
-                if (item.descricaoId && lancExistente.descricao_id !== item.descricaoId) {
-                  patchLanc.descricao_id = item.descricaoId
-                }
-                if (item.grupoId && lancExistente.grupo_id !== item.grupoId) {
-                  patchLanc.grupo_id = item.grupoId
-                }
-                if (nomeFornCorreto && lancExistente.fornecedor_nome !== nomeFornCorreto) {
-                  patchLanc.fornecedor_nome = nomeFornCorreto
-                }
-                if (fornIdCorreto && lancExistente.fornecedor_id !== fornIdCorreto) {
-                  patchLanc.fornecedor_id = fornIdCorreto
-                }
-                await executarComRetryPB(
-                  () => pb.collection('despesas_lancamentos').update(lancExistente.id, patchLanc),
-                  6,
-                  800,
-                  `atualização de lançamento ${lancExistente.id} (${lojaCod})`,
-                )
-                res.lancamentosAtualizados++
-              }
-            }
-          } catch (err: any) {
-            console.error(`Erro ao atualizar parcela existente ${parcelaExistente.id}:`, err)
-            detalhesPorLoja[lojaCod].erros++
-            res.errosPorLinha.push(
-              `Aba ${item.abaNome} (${item.lojaCodigo} - R$ ${item.valor.toFixed(2)}): ${err?.message || err}`,
-            )
+          const payloadParc: any = {
+            lancamento_id: lancCriado.id,
+            loja_id: item.lojaId,
+            tipo: tipoFinal,
+            classificacao: item.classificacao,
+            fornecedor_id: fornIdCorreto || null,
+            fornecedor_nome: nomeFornCorreto || '',
+            descricao: descParcela,
+            numero_parcela: item.numeroParcela || 1,
+            total_parcelas: item.totalParcelas || 1,
+            identificador_parcela: item.identificadorParcela || '1/1',
+            valor: item.valor,
+            data_vencimento: dataVenc,
+            status: statusAlvo,
+            data_pagamento: dataPagamentoAlvo,
+            pago_por_id: pagoPorIdAlvo,
+            pago_por_nome: pagoPorNomeAlvo,
+            observacao: item.observacao || '',
           }
-        } else {
-          // Não encontrou parcela correspondente: cria novo lançamento e parcela PAGO com retry e backoff
-          try {
-            const payloadLanc: any = {
-              loja_id: item.lojaId,
-              competencia: item.competencia,
-              ano: item.ano,
-              mes: item.mes,
-              data: item.data,
-              tipo: tipoFinal,
-              classificacao: item.classificacao,
-              valor: item.valor,
-              observacao: item.observacao || '',
-              qtd_parcelas: item.totalParcelas || 1,
-              periodicidade: 'mensal',
-              intervalo_dias: 30,
-              criado_por_id: usuarioId || null,
-              criado_por_nome: usuarioNome || 'Importador',
-              atualizado_por_id: usuarioId || null,
-              atualizado_por_nome: usuarioNome || 'Importador',
-            }
 
-            if (item.grupoId) payloadLanc.grupo_id = item.grupoId
-            if (item.descricaoId) payloadLanc.descricao_id = item.descricaoId
-            if (fornIdCorreto) payloadLanc.fornecedor_id = fornIdCorreto
-            // Parser nunca grava lançamento sem descrição/fornecedor preenchidos a partir da linha do arquivo
-            payloadLanc.fornecedor_nome = nomeFornCorreto || descParcela || 'Despesas Gerais'
-
-            const lancCriado = await executarComRetryPB(
-              () => pb.collection('despesas_lancamentos').create<DespesaLancamento>(payloadLanc),
-              6,
-              800,
-              `criação de lançamento (${lojaCod} - ${item.valor})`,
-            )
-            res.lancamentosCriados++
-            detalhesPorLoja[lojaCod].criados++
-            lancamentosUsadosIds.add(lancCriado.id)
-
-            const payloadParc: any = {
-              lancamento_id: lancCriado.id,
-              loja_id: item.lojaId,
-              tipo: tipoFinal,
-              classificacao: item.classificacao,
-              fornecedor_id: fornIdCorreto || null,
-              fornecedor_nome: nomeFornCorreto || '',
-              descricao: descParcela,
-              numero_parcela: item.numeroParcela || 1,
-              total_parcelas: item.totalParcelas || 1,
-              identificador_parcela: item.identificadorParcela || '1/1',
-              valor: item.valor,
-              data_vencimento: dataVenc,
-              status: statusAlvo,
-              data_pagamento: dataPagamentoAlvo,
-              pago_por_id: pagoPorIdAlvo,
-              pago_por_nome: pagoPorNomeAlvo,
-              observacao: item.observacao || '',
-            }
-
-            const parcCriada = await executarComRetryPB(
-              () => pb.collection('despesas_parcelas').create<DespesaParcela>(payloadParc),
-              6,
-              800,
-              `criação de parcela (${lojaCod} - ${item.valor})`,
-            )
-            res.parcelasCriadas++
-            parcelasUsadasIds.add(parcCriada.id)
-          } catch (err: any) {
-            console.error(
-              `Erro ao gravar novo lançamento (${item.lojaCodigo} - ${item.valor}):`,
-              err,
-            )
-            detalhesPorLoja[lojaCod].erros++
-            res.errosPorLinha.push(
-              `Aba ${item.abaNome} (${item.lojaCodigo} - R$ ${item.valor.toFixed(2)}): ${err?.message || err}`,
-            )
-          }
+          const parcCriada = await executarComRetryPB(
+            () => pb.collection('despesas_parcelas').create<DespesaParcela>(payloadParc),
+            6,
+            800,
+            `criação de parcela (${lojaCod} - ${item.valor})`,
+          )
+          res.parcelasCriadas++
+          parcelasUsadasIds.add(parcCriada.id)
+        } catch (err: any) {
+          console.error(`Erro ao gravar novo lançamento (${item.lojaCodigo} - ${item.valor}):`, err)
+          detalhesPorLoja[lojaCod].erros++
+          res.errosPorLinha.push(
+            `Aba ${item.abaNome} (${item.lojaCodigo} - R$ ${item.valor.toFixed(2)}): ${err?.message || err}`,
+          )
         }
       }
 
       // Intervalo entre sub-lotes para evitar rajada e proteger rate limit
       if (i + TAMANHO_SUB_LOTE < itensLoja.length) {
         await sleep(INTERVALO_SUB_LOTE_MS)
-      }
-    }
-
-    // 5. APAGAR DUPLICADOS / ÓRFÃOS CRIADOS ANTERIORMENTE NESTA LOJA (Problema A item 3):
-    // Qualquer parcela anterior de despesa/boleto desta loja que NÃO correspondeu
-    // a nenhuma linha do arquivo atual deve ser removida como órfão ou duplicata de rodadas anteriores,
-    // mantendo exatamente 1 lançamento por linha do arquivo.
-    const parcelasOrfasDestaLoja = poolParcelas.filter((p) => !parcelasUsadasIds.has(p.id))
-    for (const pOrfa of parcelasOrfasDestaLoja) {
-      try {
-        await executarComRetryPB(
-          () => pb.collection('despesas_parcelas').delete(pOrfa.id),
-          5,
-          600,
-          `remoção de parcela órfã/duplicada ${pOrfa.id}`,
-        )
-        totalOrfãosRemovidos++
-        totalDuplicadosRemovidos++
-        detalhesPorLoja[lojaCod].removidos++
-
-        if (pOrfa.lancamento_id && !lancamentosUsadosIds.has(pOrfa.lancamento_id)) {
-          // Verifica se não há outras parcelas restantes para esse lançamento
-          const outrasParcelas = parcelasExistentes.filter(
-            (o) =>
-              o.lancamento_id === pOrfa.lancamento_id &&
-              o.id !== pOrfa.id &&
-              !parcelasUsadasIds.has(o.id),
-          )
-          if (outrasParcelas.length === 0) {
-            await executarComRetryPB(
-              () => pb.collection('despesas_lancamentos').delete(pOrfa.lancamento_id!),
-              5,
-              600,
-              `remoção de lançamento órfão ${pOrfa.lancamento_id}`,
-            ).catch(() => null)
-          }
-        }
-      } catch (errRem: any) {
-        console.warn(`Erro ao remover parcela órfã ${pOrfa.id}:`, errRem)
-      }
-    }
-
-    // 5.1 Também remove lançamentos da loja que ficaram órfãos (sem nenhuma parcela usada)
-    const lancamentosOrfaosLoja = lancamentosExistentes.filter(
-      (l) => l.loja_id === lojaId && !lancamentosUsadosIds.has(l.id),
-    )
-    for (const lOrfao of lancamentosOrfaosLoja) {
-      const temParcelaAtiva = parcelasExistentes.some(
-        (p) => p.lancamento_id === lOrfao.id && parcelasUsadasIds.has(p.id),
-      )
-      if (!temParcelaAtiva) {
-        try {
-          await executarComRetryPB(
-            () => pb.collection('despesas_lancamentos').delete(lOrfao.id),
-            5,
-            600,
-            `remoção de lançamento órfão sem parcelas ${lOrfao.id}`,
-          ).catch(() => null)
-        } catch {
-          /* intentionally ignored */
-        }
       }
     }
   }
