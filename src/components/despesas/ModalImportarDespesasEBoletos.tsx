@@ -489,8 +489,11 @@ export const ModalImportarDespesasEBoletos: React.FC<ModalImportarDespesasEBolet
                 </div>
               </div>
 
-              {/* Destaque informativo linear */}
-              <div className="p-3 bg-slate-50 border border-slate-200 rounded text-slate-700 text-xs space-y-1">
+              {/* Destaque informativo linear com conciliação por loja e remoção de duplicados/órfãos */}
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded text-slate-700 text-xs space-y-1.5">
+                <div className="font-semibold text-slate-900">
+                  Resumo da Reconciliação e Auditoria:
+                </div>
                 <div>
                   • Inserções novas: {resultadoGravacao.lancamentosCriados} lançamentos e{' '}
                   {resultadoGravacao.parcelasCriadas} parcelas.
@@ -499,6 +502,43 @@ export const ModalImportarDespesasEBoletos: React.FC<ModalImportarDespesasEBolet
                   • Atualizações idempotentes: {resultadoGravacao.parcelasAtualizadas} parcelas
                   atualizadas para status Paga com data da baixa.
                 </div>
+                {Boolean(resultadoGravacao.orfãosRemovidos) && (
+                  <div className="text-amber-800 font-medium">
+                    • Órfãos / Duplicados anteriores removidos: {resultadoGravacao.orfãosRemovidos}{' '}
+                    registros inconsistentes apagados.
+                  </div>
+                )}
+                {Boolean(resultadoGravacao.pendentesCorrigidos) && (
+                  <div className="text-emerald-800 font-medium">
+                    • Pendentes regularizados para PAGO: {resultadoGravacao.pendentesCorrigidos}{' '}
+                    parcelas marcadas como Pagas com baixa.
+                  </div>
+                )}
+
+                {/* Detalhes por Loja */}
+                {resultadoGravacao.detalhesPorLoja &&
+                  Object.keys(resultadoGravacao.detalhesPorLoja).length > 0 && (
+                    <div className="pt-2 border-t border-slate-200">
+                      <div className="font-semibold text-slate-900 mb-1">
+                        Detalhamento por Loja (Corrigidos × Removidos × Novos):
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono text-[11px]">
+                        {Object.entries(resultadoGravacao.detalhesPorLoja).map(
+                          ([codLoja, stat]) => (
+                            <div
+                              key={codLoja}
+                              className="p-1.5 bg-white border border-slate-200 rounded"
+                            >
+                              <span className="font-bold text-slate-900">{codLoja}: </span>
+                              <span className="text-blue-700">{stat.corrigidos} corr.</span>,{' '}
+                              <span className="text-rose-700">{stat.removidos} rem.</span>,{' '}
+                              <span className="text-emerald-700">+{stat.criados}</span>
+                            </div>
+                          ),
+                        )}
+                      </div>
+                    </div>
+                  )}
               </div>
 
               {/* Erros se houver */}

@@ -225,14 +225,19 @@ export interface SalvarLancamentoInput {
 }
 
 export async function listarLancamentosDespesas(
-  competencia?: string,
+  competencia?: string | string[],
   lojaId?: string,
   tipoFiltro?: TipoDespesaLancamento,
   classificacaoFiltro?: ClassificacaoDespesa,
 ): Promise<DespesaLancamento[]> {
   try {
     const filters: string[] = []
-    if (competencia) {
+    if (Array.isArray(competencia)) {
+      if (competencia.length > 0) {
+        const orComps = competencia.map((c) => `competencia = '${c}'`).join(' || ')
+        filters.push(`(${orComps})`)
+      }
+    } else if (competencia) {
       filters.push(`competencia = '${competencia}'`)
     }
     if (lojaId) {
@@ -929,7 +934,7 @@ export interface ResultadoGradeCaixaMes {
  * 4. Parcelas 'Pendente' NUNCA entram na grade.
  */
 export async function carregarParcelasCaixaMes(
-  competencia: string,
+  competencia: string | string[],
   lojaId?: string,
 ): Promise<ResultadoGradeCaixaMes> {
   try {
@@ -947,6 +952,8 @@ export async function carregarParcelasCaixaMes(
     const parcelasCaixa: ParcelaCaixaGradeItem[] = []
     let qtdFallback = 0
 
+    const compsArray = Array.isArray(competencia) ? competencia : [competencia]
+
     for (const p of parcelasPagas) {
       let dataEfetiva = (p.data_pagamento || '').slice(0, 10)
       let usouFallback = false
@@ -956,8 +963,9 @@ export async function carregarParcelasCaixaMes(
         usouFallback = true
       }
 
-      if (!dataEfetiva.startsWith(competencia)) {
-        // Se a data efetiva (baixa ou fallback) não cai nesta competência, não pertence a este mês de caixa
+      const pertence = compsArray.some((c) => dataEfetiva.startsWith(c))
+      if (!pertence) {
+        // Se a data efetiva (baixa ou fallback) não cai em nenhuma das competências selecionadas
         continue
       }
 
