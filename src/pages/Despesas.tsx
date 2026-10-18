@@ -1339,30 +1339,6 @@ export const Despesas: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => setAbaAtiva('grade_despesas')}
-          className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
-            abaAtiva === 'grade_despesas'
-              ? 'border-amber-600 text-amber-700 font-bold'
-              : 'border-transparent text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          Grade Despesas (Grupos)
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setAbaAtiva('grade_cmv')}
-          className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
-            abaAtiva === 'grade_cmv'
-              ? 'border-amber-600 text-amber-700 font-bold'
-              : 'border-transparent text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          Grade CMV (Fornecedores)
-        </button>
-
-        <button
-          type="button"
           onClick={() => setAbaAtiva('fechamento')}
           className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
             abaAtiva === 'fechamento'

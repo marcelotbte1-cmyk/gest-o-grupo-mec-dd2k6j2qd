@@ -701,8 +701,10 @@ export function parseDespesasEBoletosWorkbook(
           // Grupo de despesas na COLUNA B de cada linha, gravado em cada lançamento
           const colB = colGrupo >= 0 ? colGrupo : 1
           const colC = colDescricao >= 0 ? colDescricao : 2
-          const cellB = row[colB] !== undefined && row[colB] !== null ? String(row[colB]).trim() : ''
-          const cellC = row[colC] !== undefined && row[colC] !== null ? String(row[colC]).trim() : ''
+          const cellB =
+            row[colB] !== undefined && row[colB] !== null ? String(row[colB]).trim() : ''
+          const cellC =
+            row[colC] !== undefined && row[colC] !== null ? String(row[colC]).trim() : ''
           const cellA = row[0] !== undefined && row[0] !== null ? String(row[0]).trim() : ''
 
           rawGrupo = cellB
@@ -722,7 +724,8 @@ export function parseDespesasEBoletosWorkbook(
           // A linha "IMPOSTOS" é a linha azul (subgrupo somatório), "SIMPLES" é o item.
           const colDesc = colDescricao >= 0 ? colDescricao : 1
           const cell0 = row[0] !== undefined && row[0] !== null ? String(row[0]).trim() : ''
-          const cellDesc = row[colDesc] !== undefined && row[colDesc] !== null ? String(row[colDesc]).trim() : ''
+          const cellDesc =
+            row[colDesc] !== undefined && row[colDesc] !== null ? String(row[colDesc]).trim() : ''
           const textoLinha = (cellDesc || cell0).trim()
 
           // Verifica se a célula do sheet possui cor azul no estilo
