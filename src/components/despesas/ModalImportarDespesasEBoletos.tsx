@@ -508,6 +508,19 @@ export const ModalImportarDespesasEBoletos: React.FC<ModalImportarDespesasEBolet
                     registros inconsistentes apagados.
                   </div>
                 )}
+                {Boolean(resultadoGravacao.orfaosSalariosCarollucasRemovidos) && (
+                  <div className="text-rose-800 font-medium">
+                    • Órfãos das abas de apoio SALARIOS/CAROLLUCAS removidos:{' '}
+                    {resultadoGravacao.orfaosSalariosCarollucasRemovidos} lançamento(s)/parcela(s)
+                    expurgados.
+                  </div>
+                )}
+                {Boolean(resultadoGravacao.fornecedoresApoioRemovidos) && (
+                  <div className="text-slate-800 font-medium">
+                    • Fornecedores de apoio indevidos expurgados:{' '}
+                    {resultadoGravacao.fornecedoresApoioRemovidos} cadastro(s) removido(s).
+                  </div>
+                )}
                 {Boolean(resultadoGravacao.pendentesCorrigidos) && (
                   <div className="text-emerald-800 font-medium">
                     • Pendentes regularizados para PAGO: {resultadoGravacao.pendentesCorrigidos}{' '}
@@ -547,6 +560,8 @@ export const ModalImportarDespesasEBoletos: React.FC<ModalImportarDespesasEBolet
                                   Removidos:{' '}
                                   <span className="font-semibold text-amber-700">
                                     {stat.removidos}
+                                    {Boolean(stat.orfaosApoioRemovidos) &&
+                                      ` (${stat.orfaosApoioRemovidos} de apoio expurgados)`}
                                   </span>
                                 </div>
                                 <div>

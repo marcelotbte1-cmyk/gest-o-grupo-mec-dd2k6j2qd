@@ -5,6 +5,8 @@ import {
   extrairCodigoLojaDoNomeAba,
   identificarTipoAba,
   isAbaSalarios,
+  isAbaCarolLucas,
+  isAbaIgnoradaApoio,
   parseCompetenciaHeader,
   parseNumeroSeguro,
   parseDataPlanilha,
@@ -331,6 +333,82 @@ describe('despesasImportParser - Parse do Workbook', () => {
     expect(resultado.lancamentosValidos).toHaveLength(1)
     expect(resultado.lancamentosValidos[0].fornecedorNomePadronizado).toBe('FORNECEDOR TESTE')
     expect(resultado.lancamentosValidos[0].statusParcela).toBe('Paga')
+  })
+
+  it('ignora completamente abas SALARIOS e CAROLLUCAS por similaridade de nome e não gera lançamentos nem fornecedores', () => {
+    const wb = XLSX.utils.book_new()
+
+    // 1. Aba SALARIOS (variações: maiúscula, minúscula, com/sem acento, espaços)
+    const dadosSalarios = [
+      ['COLABORADOR', 'SALARIO', 'VALOR', 'DATA'],
+      ['MARIA SILVA', '3500,00', '3500,00', '05/01/2026'],
+    ]
+    const wsSalarios = XLSX.utils.aoa_to_sheet(dadosSalarios)
+    XLSX.utils.book_append_sheet(wb, wsSalarios, 'Salarios')
+
+    // 2. Aba CAROLLUCAS (dois L, sem acento, variações de caixa e espaçamento)
+    const dadosCarolLucas = [
+      ['ITEM', 'VALOR', 'OBS', 'VENCIMENTO'],
+      ['DESPESA APOIO CAROL', '1200,00', 'Rateio apoio', '10/01/2026'],
+      ['CAROLLUCAS MATRIZ', '500,00', 'Boleto apoio', '15/01/2026'],
+    ]
+    const wsCarol1 = XLSX.utils.aoa_to_sheet(dadosCarolLucas)
+    XLSX.utils.book_append_sheet(wb, wsCarol1, 'CAROLLUCAS')
+
+    const wsCarol2 = XLSX.utils.aoa_to_sheet(dadosCarolLucas)
+    XLSX.utils.book_append_sheet(wb, wsCarol2, 'Carol Lucas')
+
+    const wsCarol3 = XLSX.utils.aoa_to_sheet(dadosCarolLucas)
+    XLSX.utils.book_append_sheet(wb, wsCarol3, '  carollucas  ')
+
+    // 3. Aba legítima BOLETOS - L1
+    const dadosBoletos = [
+      ['FORNECEDOR', 'VALOR', 'VENCIMENTO'],
+      ['FORNECEDOR LEGITIMO', '450,00', '20/01/2026'],
+    ]
+    const wsBoletos = XLSX.utils.aoa_to_sheet(dadosBoletos)
+    XLSX.utils.book_append_sheet(wb, wsBoletos, 'BOLETOS - L1')
+
+    // Verificação das funções utilitárias
+    expect(isAbaCarolLucas('CAROLLUCAS')).toBe(true)
+    expect(isAbaCarolLucas('Carollucas')).toBe(true)
+    expect(isAbaCarolLucas('Carol Lucas')).toBe(true)
+    expect(isAbaCarolLucas('  carol lucas  ')).toBe(true)
+    expect(isAbaCarolLucas('CAROLUCAS')).toBe(true)
+    expect(isAbaCarolLucas('BOLETOS - L1')).toBe(false)
+    expect(isAbaCarolLucas('DESPESAS - L1')).toBe(false)
+
+    expect(isAbaIgnoradaApoio('Salarios').ignorada).toBe(true)
+    expect(isAbaIgnoradaApoio('CAROLLUCAS').ignorada).toBe(true)
+    expect(isAbaIgnoradaApoio('Carollucas').ignorada).toBe(true)
+    expect(isAbaIgnoradaApoio('BOLETOS - L1').ignorada).toBe(false)
+
+    expect(identificarTipoAba('CAROLLUCAS')).toBe(null)
+    expect(identificarTipoAba('Salarios')).toBe(null)
+    expect(identificarTipoAba('BOLETOS - L1')).toBe('BOLETOS')
+
+    const resultado = parseDespesasEBoletosWorkbook(wb, lojasMock)
+    expect(resultado.sucesso).toBe(true)
+
+    // Todas as 4 abas de apoio foram marcadas como aba_ignorada
+    const abasIgnoradas = resultado.resumosAbas.filter((r) => r.status === 'aba_ignorada')
+    expect(abasIgnoradas).toHaveLength(4)
+    expect(abasIgnoradas.map((a) => a.nome)).toEqual([
+      'Salarios',
+      'CAROLLUCAS',
+      'Carol Lucas',
+      '  carollucas  ',
+    ])
+
+    // Nenhum lançamento de SALARIOS ou CAROLLUCAS foi gerado
+    expect(resultado.lancamentosValidos).toHaveLength(1)
+    expect(resultado.lancamentosValidos[0].fornecedorNomePadronizado).toBe('FORNECEDOR LEGITIMO')
+
+    // Nenhum fornecedor de SALARIOS ou CAROLLUCAS foi detectado
+    expect(resultado.fornecedoresDetectados).not.toContain('CAROLLUCAS')
+    expect(resultado.fornecedoresDetectados).not.toContain('CAROLLUCAS MATRIZ')
+    expect(resultado.fornecedoresDetectados).not.toContain('MARIA SILVA')
+    expect(resultado.fornecedoresDetectados).toEqual(['FORNECEDOR LEGITIMO'])
   })
 
   it('(2) todas as despesas e boletos são importados como PAGO com data da baixa', () => {

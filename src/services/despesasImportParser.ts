@@ -89,6 +89,7 @@ export interface DetalheLojaGravacao {
   criados: number
   pendentesCorrigidos: number
   erros: number
+  orfaosApoioRemovidos?: number
 }
 
 export interface ResultadoGravacaoDespesasEBoletos {
@@ -103,6 +104,8 @@ export interface ResultadoGravacaoDespesasEBoletos {
   orfãosRemovidos?: number
   duplicadosRemovidos?: number
   pendentesCorrigidos?: number
+  orfaosSalariosCarollucasRemovidos?: number
+  fornecedoresApoioRemovidos?: number
   detalhesPorLoja?: Record<string, DetalheLojaGravacao>
 }
 
@@ -293,7 +296,50 @@ export function extrairCodigoLojaDoNomeAba(abaNome: string): string | null {
  */
 export function isAbaSalarios(abaNome: string): boolean {
   const norm = normalizarTexto(abaNome)
-  return norm.includes('salario') || norm.includes('salarios')
+  const semEspacos = norm.replace(/[^a-z0-9]/g, '')
+  return (
+    norm.includes('salario') ||
+    norm.includes('salarios') ||
+    semEspacos.includes('salario') ||
+    semEspacos.includes('salarios')
+  )
+}
+
+/**
+ * Detecta se a aba é CAROLLUCAS (com ou sem acento, caixa alta/baixa, espaços extras, variações de grafia)
+ * Ex: "CAROLLUCAS", "Carollucas", "CAROL LUCAS", "Carol Lucas", "CAROLUCAS", etc.
+ */
+export function isAbaCarolLucas(abaNome: string): boolean {
+  const norm = normalizarTexto(abaNome)
+  const semEspacos = norm.replace(/[^a-z0-9]/g, '')
+  return (
+    semEspacos.includes('carollucas') ||
+    semEspacos.includes('carolucas') ||
+    (norm.includes('carol') && norm.includes('lucas'))
+  )
+}
+
+/**
+ * Identifica se a aba é material de apoio a ser TOTALMENTE ignorado
+ * (SALARIOS e CAROLLUCAS).
+ */
+export function isAbaIgnoradaApoio(abaNome: string): {
+  ignorada: boolean
+  motivo?: string
+} {
+  if (isAbaSalarios(abaNome)) {
+    return {
+      ignorada: true,
+      motivo: 'aba ignorada (aba SALARIOS desconsiderada — material de apoio)',
+    }
+  }
+  if (isAbaCarolLucas(abaNome)) {
+    return {
+      ignorada: true,
+      motivo: 'aba ignorada (aba CAROLLUCAS desconsiderada — material de apoio)',
+    }
+  }
+  return { ignorada: false }
 }
 
 /**
@@ -301,8 +347,8 @@ export function isAbaSalarios(abaNome: string): boolean {
  */
 export function identificarTipoAba(abaNome: string): TipoAbaImportada | null {
   const norm = normalizarTexto(abaNome)
-  // Se for aba de salários, não identifica como DESPESAS nem BOLETOS
-  if (isAbaSalarios(abaNome)) {
+  // Se for aba de apoio ignorada (SALARIOS, CAROLLUCAS), não identifica como DESPESAS nem BOLETOS
+  if (isAbaIgnoradaApoio(abaNome).ignorada) {
     return null
   }
   if (norm.startsWith('despesa') || norm.includes('despesas')) {
@@ -500,11 +546,12 @@ export function parseDespesasEBoletosWorkbook(
   const chavesDoLote = new Set<string>()
 
   for (const sheetName of workbook.SheetNames) {
-    // (1) DESCONSIDERAR ABAS DE SALÁRIOS:
-    // O arquivo pode conter aba(s) de salários — ignorar qualquer aba cujo nome
-    // contenha "SALARIOS"/"SALÁRIOS" (e variações de acentuação/espaçamento) na leitura;
-    // no relatório/resumo do modal, listá-las apenas como "aba ignorada".
-    if (isAbaSalarios(sheetName)) {
+    // (1) DESCONSIDERAR COMPLETAMENTE AS ABAS "SALARIOS" E "CAROLLUCAS":
+    // São material de apoio que só alimenta outras abas e NÃO devem gerar NENHUM lançamento
+    // (nem despesa, nem boleto, nem fornecedor). Reconhecimento por similaridade.
+    // No relatório/resumo do modal, listá-las apenas como "aba ignorada".
+    const checkApoio = isAbaIgnoradaApoio(sheetName)
+    if (checkApoio.ignorada) {
       resumosAbas.push({
         nome: sheetName,
         tipo: 'IGNORADA',
@@ -516,7 +563,7 @@ export function parseDespesasEBoletosWorkbook(
         linhasErros: 0,
         totalValor: 0,
         status: 'aba_ignorada',
-        motivoIgnorada: 'aba ignorada (aba de salários desconsiderada)',
+        motivoIgnorada: checkApoio.motivo || 'aba ignorada (material de apoio desconsiderado)',
       })
       continue
     }
@@ -1243,10 +1290,24 @@ export async function salvarLoteDespesasEBoletos(params: {
       if (p.loja_id !== lojaId) return false
       const obs = (p.observacao || '').toLowerCase()
       const desc = (p.descricao || '').toLowerCase()
+      const forn = (p.fornecedor_nome || '').toLowerCase()
       return (
         obs.includes('importado de despesas') ||
+        obs.includes('importado de') ||
+        obs.includes('salario') ||
+        obs.includes('salarios') ||
+        obs.includes('carol') ||
+        obs.includes('lucas') ||
         obs.includes('boleto') ||
         obs.includes('boletos') ||
+        desc.includes('salario') ||
+        desc.includes('salarios') ||
+        desc.includes('carol') ||
+        desc.includes('lucas') ||
+        forn.includes('salario') ||
+        forn.includes('salarios') ||
+        forn.includes('carol') ||
+        forn.includes('lucas') ||
         p.tipo === 'fornecedor' ||
         Boolean(p.fornecedor_id) ||
         desc.includes('pacote internet') ||
@@ -1498,6 +1559,25 @@ export async function salvarLoteDespesasEBoletos(params: {
         totalOrfãosRemovidos++
         detalhesPorLoja[lojaCod].removidos++
 
+        const obsOrfa = (pOrfa.observacao || '').toLowerCase()
+        const descOrfa = (pOrfa.descricao || '').toLowerCase()
+        const fornOrfa = (pOrfa.fornecedor_nome || '').toLowerCase()
+        const ehDeApoio =
+          obsOrfa.includes('salario') ||
+          obsOrfa.includes('carol') ||
+          obsOrfa.includes('lucas') ||
+          descOrfa.includes('salario') ||
+          descOrfa.includes('carol') ||
+          descOrfa.includes('lucas') ||
+          fornOrfa.includes('salario') ||
+          fornOrfa.includes('carol') ||
+          fornOrfa.includes('lucas')
+
+        if (ehDeApoio) {
+          detalhesPorLoja[lojaCod].orfaosApoioRemovidos =
+            (detalhesPorLoja[lojaCod].orfaosApoioRemovidos || 0) + 1
+        }
+
         if (pOrfa.lancamento_id && !lancamentosUsadosIds.has(pOrfa.lancamento_id)) {
           // Verifica se não há outras parcelas restantes para esse lançamento
           const outrasParcelas = parcelasExistentes.filter(
@@ -1518,7 +1598,172 @@ export async function salvarLoteDespesasEBoletos(params: {
     }
   }
 
-  // 6. Varredura global de Pendentes Órfãos remanescentes dessas abas (Item C):
+  // 6. Varredura global e limpeza de resíduos das abas SALARIOS e CAROLLUCAS gravados em importações anteriores:
+  // Se algo dessas duas abas já foi gravado no banco (mesmo em lojas não lidas ou sem loja_id), remover como órfão.
+  let totalOrfaosApoioRemovidos = 0
+  try {
+    for (const p of parcelasExistentes) {
+      if (parcelasUsadasIds.has(p.id)) continue
+      const obs = (p.observacao || '').toLowerCase()
+      const desc = (p.descricao || '').toLowerCase()
+      const forn = (p.fornecedor_nome || '').toLowerCase()
+
+      const ehApoio =
+        obs.includes('salarios') ||
+        obs.includes('salario') ||
+        obs.includes('carollucas') ||
+        obs.includes('carolucas') ||
+        (obs.includes('carol') && obs.includes('lucas')) ||
+        desc.includes('carollucas') ||
+        desc.includes('carolucas') ||
+        (desc.includes('carol') && desc.includes('lucas')) ||
+        forn.includes('carollucas') ||
+        forn.includes('carolucas') ||
+        (forn.includes('carol') && forn.includes('lucas'))
+
+      if (ehApoio) {
+        try {
+          await executarComRetryPB(
+            () => pb.collection('despesas_parcelas').delete(p.id),
+            5,
+            600,
+            `remoção de parcela residual de apoio ${p.id}`,
+          )
+          parcelasUsadasIds.add(p.id)
+          totalOrfãosRemovidos++
+          totalOrfaosApoioRemovidos++
+
+          const lojaObj = p.loja_id ? mapaLojasPorId.get(p.loja_id) : null
+          const lojaCod = lojaObj?.codigo || 'L_OUTRAS'
+          if (!detalhesPorLoja[lojaCod]) {
+            detalhesPorLoja[lojaCod] = {
+              corrigidos: 0,
+              removidos: 0,
+              criados: 0,
+              pendentesCorrigidos: 0,
+              erros: 0,
+              orfaosApoioRemovidos: 0,
+            }
+          }
+          detalhesPorLoja[lojaCod].removidos++
+          detalhesPorLoja[lojaCod].orfaosApoioRemovidos =
+            (detalhesPorLoja[lojaCod].orfaosApoioRemovidos || 0) + 1
+
+          if (p.lancamento_id && !lancamentosUsadosIds.has(p.lancamento_id)) {
+            const outrasParcelas = parcelasExistentes.filter(
+              (o) => o.lancamento_id === p.lancamento_id && o.id !== p.id,
+            )
+            if (outrasParcelas.length === 0) {
+              await executarComRetryPB(
+                () => pb.collection('despesas_lancamentos').delete(p.lancamento_id!),
+                5,
+                600,
+                `remoção de lançamento órfão de apoio ${p.lancamento_id}`,
+              ).catch(() => null)
+            }
+          }
+        } catch (errDelApoio) {
+          console.warn(`Erro ao remover parcela órfã de apoio ${p.id}:`, errDelApoio)
+        }
+      }
+    }
+
+    // Limpeza de lançamentos residuais diretos de SALARIOS / CAROLLUCAS sem parcelas
+    for (const lanc of lancamentosExistentes) {
+      if (lancamentosUsadosIds.has(lanc.id)) continue
+      const obs = (lanc.observacao || '').toLowerCase()
+      const forn = (lanc.fornecedor_nome || '').toLowerCase()
+      const ehApoioLanc =
+        obs.includes('salarios') ||
+        obs.includes('salario') ||
+        obs.includes('carollucas') ||
+        obs.includes('carolucas') ||
+        (obs.includes('carol') && obs.includes('lucas')) ||
+        forn.includes('carollucas') ||
+        forn.includes('carolucas') ||
+        (forn.includes('carol') && forn.includes('lucas'))
+
+      if (ehApoioLanc) {
+        try {
+          await executarComRetryPB(
+            () => pb.collection('despesas_lancamentos').delete(lanc.id),
+            5,
+            600,
+            `remoção de lançamento de apoio ${lanc.id}`,
+          )
+          lancamentosUsadosIds.add(lanc.id)
+          totalOrfãosRemovidos++
+          totalOrfaosApoioRemovidos++
+
+          const lojaObj = lanc.loja_id ? mapaLojasPorId.get(lanc.loja_id) : null
+          const lojaCod = lojaObj?.codigo || 'L_OUTRAS'
+          if (!detalhesPorLoja[lojaCod]) {
+            detalhesPorLoja[lojaCod] = {
+              corrigidos: 0,
+              removidos: 0,
+              criados: 0,
+              pendentesCorrigidos: 0,
+              erros: 0,
+              orfaosApoioRemovidos: 0,
+            }
+          }
+          detalhesPorLoja[lojaCod].removidos++
+          detalhesPorLoja[lojaCod].orfaosApoioRemovidos =
+            (detalhesPorLoja[lojaCod].orfaosApoioRemovidos || 0) + 1
+        } catch (errDelLancApoio) {
+          console.warn(`Erro ao remover lançamento órfão de apoio ${lanc.id}:`, errDelLancApoio)
+        }
+      }
+    }
+
+    // Limpeza de fornecedores criados indevidamente com nomes de apoio (ex: "CAROLLUCAS", "CAROL LUCAS", "SALARIOS")
+    let fornApoioRemovidos = 0
+    for (const forn of fornecedoresExistentes) {
+      const nomeNorm = normalizarTexto(forn.nome_padronizado)
+      const semEspacos = nomeNorm.replace(/[^a-z0-9]/g, '')
+      const ehFornApoio =
+        semEspacos === 'carollucas' ||
+        semEspacos === 'carolucas' ||
+        semEspacos === 'salarios' ||
+        semEspacos === 'salario' ||
+        nomeNorm === 'carol lucas' ||
+        nomeNorm === 'salarios'
+
+      if (ehFornApoio) {
+        // Verifica se algum lançamento válido ainda usa esse fornecedor
+        const emUso =
+          resultadoParse.lancamentosValidos.some(
+            (v) =>
+              v.fornecedorId === forn.id ||
+              normalizarTexto(v.fornecedorNomePadronizado) === nomeNorm,
+          ) ||
+          parcelasExistentes.some(
+            (p) => p.fornecedor_id === forn.id && !parcelasUsadasIds.has(p.id),
+          )
+
+        if (!emUso) {
+          try {
+            await executarComRetryPB(
+              () => pb.collection('despesas_fornecedores').delete(forn.id),
+              5,
+              600,
+              `remoção de fornecedor indevido de apoio ${forn.id} (${forn.nome_padronizado})`,
+            )
+            fornApoioRemovidos++
+          } catch (errDelForn) {
+            console.warn(`Erro ao remover fornecedor de apoio ${forn.id}:`, errDelForn)
+          }
+        }
+      }
+    }
+    if (fornApoioRemovidos > 0) {
+      res.fornecedoresApoioRemovidos = fornApoioRemovidos
+    }
+  } catch (errVarreduraApoio) {
+    console.warn('Aviso durante varredura de órfãos de apoio:', errVarreduraApoio)
+  }
+
+  // 7. Varredura global de Pendentes Órfãos remanescentes dessas abas (Item C):
   // Se após a reconciliação algum registro importado dessas abas continuar Pendente, marcá-lo como Pago (baixa = vencimento)
   try {
     const pendentesRemanescentes = await executarComRetryPB(
@@ -1573,6 +1818,7 @@ export async function salvarLoteDespesasEBoletos(params: {
   res.orfãosRemovidos = totalOrfãosRemovidos
   res.duplicadosRemovidos = totalDuplicadosRemovidos
   res.pendentesCorrigidos = totalPendentesCorrigidos
+  res.orfaosSalariosCarollucasRemovidos = totalOrfaosApoioRemovidos
   res.detalhesPorLoja = detalhesPorLoja
 
   if (onProgresso) onProgresso('Importação concluída com sucesso!', 100)
