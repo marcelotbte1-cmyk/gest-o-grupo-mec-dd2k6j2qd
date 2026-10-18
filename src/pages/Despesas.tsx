@@ -70,6 +70,7 @@ import {
 import { AgendaProximosPagamentos } from '@/components/despesas/AgendaProximosPagamentos'
 import { SecaoParcelamentoLancamento } from '@/components/despesas/SecaoParcelamentoLancamento'
 import { DreModuloTab } from '@/components/despesas/DreModuloTab'
+import { ModalImportarDespesasEBoletos } from '@/components/despesas/ModalImportarDespesasEBoletos'
 import { carregarParcelasCaixaMes, type ParcelaCaixaGradeItem } from '@/services/despesas'
 import type { ClassificacaoDespesa, PeriodicidadeFiltroDespesa } from '@/types'
 
@@ -216,6 +217,9 @@ export const Despesas: React.FC = () => {
   const [formDescLojas, setFormDescLojas] = useState<string>('')
   const [formDescCodigos, setFormDescCodigos] = useState<string>('')
   const [formDescVariacoes, setFormDescVariacoes] = useState<string>('')
+
+  // Modal de Importação de Planilha (1.DESPESAS E BOLETOS)
+  const [modalImportarOpen, setModalImportarOpen] = useState<boolean>(false)
 
   // Modais CRUD Fornecedores
   const [modalFornecedorOpen, setModalFornecedorOpen] = useState<boolean>(false)
@@ -1218,6 +1222,15 @@ export const Despesas: React.FC = () => {
               className="text-xs h-9 border-slate-300 text-slate-800 hover:bg-slate-100 font-semibold px-3.5"
             >
               + Cadastro de Fornecedor
+            </Button>
+
+            {/* Botão 5: Importar Planilha de Despesas e Boletos */}
+            <Button
+              onClick={() => setModalImportarOpen(true)}
+              variant="outline"
+              className="text-xs h-9 border-amber-600 bg-amber-50/50 text-amber-900 hover:bg-amber-100 font-semibold px-3.5 flex items-center gap-1.5"
+            >
+              Importar Planilha de Despesas e Boletos
             </Button>
           </div>
 
@@ -2775,6 +2788,19 @@ export const Despesas: React.FC = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* MODAL: IMPORTAR PLANILHA DE DESPESAS E BOLETOS */}
+      <ModalImportarDespesasEBoletos
+        open={modalImportarOpen}
+        onOpenChange={setModalImportarOpen}
+        lojas={lojas}
+        grupos={grupos}
+        descricoes={descricoes}
+        fornecedores={fornecedores}
+        usuarioId={user?.id}
+        usuarioNome={user?.name || user?.email || 'Usuário'}
+        onImportadoSucesso={carregarDados}
+      />
 
       {/* MODAL: HISTÓRICO DE AUDITORIA DO LANÇAMENTO */}
       <Dialog open={modalAuditoriaOpen} onOpenChange={setModalAuditoriaOpen}>

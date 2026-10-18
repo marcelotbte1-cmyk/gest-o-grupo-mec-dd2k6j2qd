@@ -1,94 +1,246 @@
 import { describe, it, expect } from 'vitest'
 import * as XLSX from 'xlsx'
 import {
-  parseWorkbookDespesasFornecedores,
-  separarLista,
-  normalizarNomeMarca,
+  parseDespesasEBoletosWorkbook,
+  extrairCodigoLojaDoNomeAba,
+  identificarTipoAba,
+  parseCompetenciaHeader,
+  parseNumeroSeguro,
+  parseDataPlanilha,
+  inferirClassificacao,
+  extrairInfoParcela,
+  normalizarNomeFornecedor,
+  gerarChaveDeduplicacao,
 } from './despesasImportParser'
+import type { Loja } from '@/types'
 
-describe('despesasImportParser', () => {
-  it('normaliza marcas corretamente', () => {
-    expect(normalizarNomeMarca('Cacau Show')).toBe('Cacau Show')
-    expect(normalizarNomeMarca('Havaianas')).toBe('Havaianas')
-    expect(normalizarNomeMarca('Pingo Doce')).toBe('Pingo Doce')
-    expect(normalizarNomeMarca('Under Down')).toBe('Under Down')
-    expect(normalizarNomeMarca('Outra')).toBe('Todas')
+const lojasMock: Loja[] = [
+  {
+    id: 'loja_1',
+    codigo: 'Loja 01',
+    nome: 'Cacau Show Taubaté Shopping',
+    apelidos: ['L1', 'L01'],
+    segmento: 'Franquia Cacau Show',
+    local_tipo: 'Loja de Shopping',
+    empresa_id: 'emp1',
+    cidade: 'Taubaté',
+    gerente: 'Cesar',
+    responsavel_fechamento: 'Cesar',
+    qtd_caixas: 3,
+    percentual_gis: 0.7,
+    modulo_fornecedor: false,
+    modulo_telemetria: true,
+    created: '2026-01-01',
+    updated: '2026-01-01',
+  },
+  {
+    id: 'loja_2',
+    codigo: 'Loja 02',
+    nome: 'Cacau Show Centro I',
+    apelidos: ['L2', 'L02'],
+    segmento: 'Franquia Cacau Show',
+    local_tipo: 'Loja de Rua',
+    empresa_id: 'emp1',
+    cidade: 'Taubaté',
+    gerente: 'Vinicius',
+    responsavel_fechamento: 'Vinicius',
+    qtd_caixas: 3,
+    percentual_gis: 0,
+    modulo_fornecedor: false,
+    modulo_telemetria: true,
+    created: '2026-01-01',
+    updated: '2026-01-01',
+  },
+  {
+    id: 'loja_11',
+    codigo: 'Loja 11',
+    nome: 'Pingo Doce Taubaté Centro',
+    apelidos: ['L11'],
+    segmento: 'Doceria e Cafeteria',
+    local_tipo: 'Loja de Rua',
+    empresa_id: 'emp2',
+    cidade: 'Taubaté',
+    gerente: 'Flavia',
+    responsavel_fechamento: 'Flavia',
+    qtd_caixas: 1,
+    percentual_gis: 0,
+    modulo_fornecedor: true,
+    modulo_telemetria: false,
+    created: '2026-01-01',
+    updated: '2026-01-01',
+  },
+]
+
+describe('despesasImportParser - Utilitários de parsing', () => {
+  it('identifica abas e extrai código da loja Lx', () => {
+    expect(extrairCodigoLojaDoNomeAba('DESPESAS - L1')).toBe('L1')
+    expect(extrairCodigoLojaDoNomeAba('DESPESAS L11')).toBe('L11')
+    expect(extrairCodigoLojaDoNomeAba('DESPESAS- L11')).toBe('L11')
+    expect(extrairCodigoLojaDoNomeAba('BOLETOS - L8')).toBe('L8')
+    expect(extrairCodigoLojaDoNomeAba('BOLETOS L2')).toBe('L2')
+    expect(extrairCodigoLojaDoNomeAba('INSTRUÇÕES')).toBe(null)
+
+    expect(identificarTipoAba('DESPESAS - L1')).toBe('DESPESAS')
+    expect(identificarTipoAba('BOLETOS - L11')).toBe('BOLETOS')
+    expect(identificarTipoAba('RESUMO')).toBe(null)
   })
 
-  it('separa lista com múltiplos delimitadores', () => {
-    expect(separarLista('L1, L2; L5\nL7')).toEqual(['L1', 'L2', 'L5', 'L7'])
-    expect(separarLista('')).toEqual([])
-    expect(separarLista(null)).toEqual([])
+  it('normaliza competência nos cabeçalhos', () => {
+    expect(parseCompetenciaHeader('2026-01-01')).toBe('2026-01')
+    expect(parseCompetenciaHeader('01/2026')).toBe('2026-01')
+    expect(parseCompetenciaHeader('fev/26')).toBe('2026-02')
+    expect(parseCompetenciaHeader('janeiro 2026')).toBe('2026-01')
+    expect(parseCompetenciaHeader('2025-12-01')).toBe('2025-12')
   })
 
-  it('localiza cabeçalhos por nome, ignora números puros e linhas de total', () => {
-    // Monta workbook simulando planilha real com colunas deslocadas em cabeçalho não na linha 0
+  it('converte valores numéricos e descarta erros de fórmula', () => {
+    expect(parseNumeroSeguro('R$ 1.500,50')).toBe(1500.5)
+    expect(parseNumeroSeguro(250.75)).toBe(250.75)
+    expect(parseNumeroSeguro('#REF!')).toBe(0)
+    expect(parseNumeroSeguro('#VALUE!')).toBe(0)
+    expect(parseNumeroSeguro('')).toBe(0)
+  })
+
+  it('normaliza datas de planilha', () => {
+    expect(parseDataPlanilha('15/01/2026')).toBe('2026-01-15')
+    expect(parseDataPlanilha('2026-02-28')).toBe('2026-02-28')
+    expect(parseDataPlanilha(new Date(2026, 0, 10))).toBe('2026-01-10')
+  })
+
+  it('extrai parcelas de boletos', () => {
+    expect(extrairInfoParcela('1/3')).toEqual({ numero: 1, total: 3, identificador: '1/3' })
+    expect(extrairInfoParcela('Parcela 2 de 5')).toEqual({
+      numero: 2,
+      total: 5,
+      identificador: '2/5',
+    })
+    expect(extrairInfoParcela('Boleto à vista')).toBe(null)
+  })
+
+  it('normaliza nome de fornecedor e classifica CMV × Despesa', () => {
+    expect(normalizarNomeFornecedor('  Cacau Show Ind. Com.  ')).toBe('CACAU SHOW IND. COM.')
+    expect(normalizarNomeFornecedor('Água & Esgoto S/A')).toBe('AGUA & ESGOTO S/A')
+
+    expect(inferirClassificacao('Compra de mercadoria para revenda', 'BOLETOS')).toBe('CMV')
+    expect(inferirClassificacao('Energia elétrica - Enel', 'DESPESAS')).toBe('Despesa')
+    expect(inferirClassificacao('Aluguel fixo da loja', 'DESPESAS')).toBe('Despesa')
+  })
+
+  it('gera chave idempotente consistente', () => {
+    const k1 = gerarChaveDeduplicacao({
+      lojaId: 'loja_1',
+      identificadorItem: 'ENERGIA ELETRICA',
+      data: '2026-01-01',
+      parcela: '1/1',
+      valor: 1500.5,
+    })
+    const k2 = gerarChaveDeduplicacao({
+      lojaId: 'loja_1',
+      identificadorItem: 'energia eletrica',
+      data: '2026-01-01',
+      parcela: '1/1',
+      valor: 1500.5,
+    })
+    expect(k1).toBe(k2)
+  })
+})
+
+describe('despesasImportParser - Parse do Workbook', () => {
+  it('faz parse de aba matricial DESPESAS considerando apenas competências >= 2026', () => {
     const wb = XLSX.utils.book_new()
 
-    // Aba Despesas unificadas
+    // Aba DESPESAS - L1
+    // Linha 0: Título
+    // Linha 1: Cabeçalhos com competências 2024-01-01, 2025-01-01, 2026-01-01, 2026-02-01
     const dadosDespesas = [
-      ['RELATÓRIO DE DESPESAS', '', '', '', ''],
-      ['Subtítulo informativo', '', '', '', ''],
-      // Linha de cabeçalho (idx 2)
-      [
-        'Descrição padronizada',
-        'Grupo de despesas',
-        'Marcas',
-        'Lojas',
-        'Códigos originais',
-        'Variações encontradas',
-      ],
-      // Linha válida
-      [
-        'Aluguel fixo Loja',
-        'Custo de ocupação',
-        'Cacau Show, Havaianas',
-        'L1, L2',
-        '600',
-        'Aluguel fixo; Aluguel min',
-      ],
-      // Linha espúria/numérica que o parser anterior gravava errada ("100", "200", "COD.")
-      ['100', 'GRUPO DE DESPESAS', '2', 'Salários fixos', '', ''],
-      ['COD.', 'Grupo', '12', 'Lojas', '', ''],
-      // Linha válida 2
-      ['Energia elétrica', 'Utilidades e consumo', 'Todas', 'Todas', '601', 'Luz; Enel'],
-      // Linha de total que deve ser ignorada
-      ['Total geral', '15000', '', '', '', ''],
+      ['GRUPO', 'DESPESAS', '2024-01-01', '2025-12-01', '2026-01-01', '2026-02-01'],
+      ['Custo de ocupação', 'Aluguel fixo Loja', 1000, 1100, 1200, 1250],
+      ['Utilidades', 'Energia elétrica', 300, 350, 400, 0], // zero deve ser descartado
+      ['Utilidades', 'Água', 50, 60, '#REF!', 75], // #REF! deve ser descartado
     ]
 
-    const wsDespesas = XLSX.utils.aoa_to_sheet(dadosDespesas)
-    XLSX.utils.book_append_sheet(wb, wsDespesas, 'Despesas unificadas')
+    const ws = XLSX.utils.aoa_to_sheet(dadosDespesas)
+    XLSX.utils.book_append_sheet(wb, ws, 'DESPESAS - L1')
 
-    // Aba Fornecedores unificados
-    const dadosFornecedores = [
-      ['FORNECEDORES CADASTRADOS', '', ''],
-      // Cabeçalho (idx 1)
-      ['Fornecedor padronizado', 'Marcas', 'Lojas', 'Variações encontradas'],
-      ['NOBELPACK EMBALAGENS', 'Cacau Show', 'L1, L2, L5', 'NOBEL PACK; NOBELPACK EMBALAGENS LTDA'],
-      ['Total', '', '', ''],
+    const resultado = parseDespesasEBoletosWorkbook(wb, lojasMock)
+
+    expect(resultado.sucesso).toBe(true)
+    expect(resultado.resumosAbas).toHaveLength(1)
+    expect(resultado.resumosAbas[0].nome).toBe('DESPESAS - L1')
+    expect(resultado.resumosAbas[0].lojaCodigo).toBe('L1')
+
+    // Lançamentos válidos:
+    // Aluguel fixo: 2026-01 (1200) e 2026-02 (1250) -> 2
+    // Energia: 2026-01 (400) -> 1
+    // Água: 2026-02 (75) -> 1
+    // Total = 4 lançamentos válidos (anos 2024 e 2025 ignorados)
+    expect(resultado.lancamentosValidos).toHaveLength(4)
+
+    const anosPresentes = resultado.lancamentosValidos.map((l) => l.ano)
+    expect(anosPresentes.every((a) => a >= 2026)).toBe(true)
+  })
+
+  it('faz parse de aba linear BOLETOS com fornecedor, vencimento, pagamento e parcelas', () => {
+    const wb = XLSX.utils.book_new()
+
+    const dadosBoletos = [
+      ['FORNECEDOR / BENEFICIÁRIO', 'VALOR', 'VENCIMENTO', 'DATA PAGTO', 'PARCELA', 'HISTÓRICO'],
+      [
+        'CACAU SHOW MATRIZ',
+        '3.500,00',
+        '15/01/2026',
+        '15/01/2026',
+        '1/3',
+        'Chocolates linha Páscoa',
+      ],
+      ['NOBELPACK EMBALAGENS', '800,00', '20/02/2026', '', '1/1', 'Sacolas personalizadas'],
+      ['FORNECEDOR HISTORICO 2024', '500,00', '10/05/2024', '10/05/2024', '', 'Ignorar histórico'],
     ]
 
-    const wsForn = XLSX.utils.aoa_to_sheet(dadosFornecedores)
-    XLSX.utils.book_append_sheet(wb, wsForn, 'Fornecedores unificados')
+    const ws = XLSX.utils.aoa_to_sheet(dadosBoletos)
+    XLSX.utils.book_append_sheet(wb, ws, 'BOLETOS - L2')
 
-    const res = parseWorkbookDespesasFornecedores(wb)
+    const resultado = parseDespesasEBoletosWorkbook(wb, lojasMock)
 
-    expect(res.sucesso).toBe(true)
-    expect(res.despesas.length).toBe(2)
-    expect(res.despesas[0].descricaoPadronizada).toBe('Aluguel fixo Loja')
-    expect(res.despesas[0].grupos).toContain('Custo de ocupação')
-    expect(res.despesas[0].marcas).toEqual(['Cacau Show', 'Havaianas'])
-    expect(res.despesas[1].descricaoPadronizada).toBe('Energia elétrica')
+    expect(resultado.sucesso).toBe(true)
+    expect(resultado.resumosAbas).toHaveLength(1)
+    expect(resultado.resumosAbas[0].lojaCodigo).toBe('L2')
 
-    // Verifica se ignorou '100' e 'COD.'
-    const encontrouNumero = res.despesas.some(
-      (d) => d.descricaoPadronizada === '100' || d.descricaoPadronizada === 'COD.',
-    )
-    expect(encontrouNumero).toBe(false)
+    // Deve ignorar o fornecedor de 2024
+    expect(resultado.lancamentosValidos).toHaveLength(2)
 
-    // Verifica fornecedores
-    expect(res.fornecedores.length).toBe(1)
-    expect(res.fornecedores[0].fornecedorPadronizado).toBe('NOBELPACK EMBALAGENS')
-    expect(res.fornecedores[0].marcas).toEqual(['Cacau Show'])
+    // Primeiro boleto: Pago em 15/01/2026, 1/3
+    const b1 = resultado.lancamentosValidos[0]
+    expect(b1.fornecedorNomePadronizado).toBe('CACAU SHOW MATRIZ')
+    expect(b1.valor).toBe(3500)
+    expect(b1.statusParcela).toBe('Paga')
+    expect(b1.identificadorParcela).toBe('1/3')
+
+    // Segundo boleto: Pendente para 20/02/2026
+    const b2 = resultado.lancamentosValidos[1]
+    expect(b2.fornecedorNomePadronizado).toBe('NOBELPACK EMBALAGENS')
+    expect(b2.valor).toBe(800)
+    expect(b2.statusParcela).toBe('Pendente')
+
+    expect(resultado.fornecedoresDetectados).toContain('CACAU SHOW MATRIZ')
+    expect(resultado.fornecedoresDetectados).toContain('NOBELPACK EMBALAGENS')
+  })
+
+  it('detecta duplicatas no mesmo arquivo', () => {
+    const wb = XLSX.utils.book_new()
+
+    const dadosBoletos = [
+      ['FORNECEDOR', 'VALOR', 'VENCIMENTO', 'PAGAMENTO'],
+      ['FORNECEDOR X', '100,00', '10/01/2026', ''],
+      ['FORNECEDOR X', '100,00', '10/01/2026', ''], // duplicado idêntico
+    ]
+
+    const ws = XLSX.utils.aoa_to_sheet(dadosBoletos)
+    XLSX.utils.book_append_sheet(wb, ws, 'BOLETOS - L1')
+
+    const resultado = parseDespesasEBoletosWorkbook(wb, lojasMock)
+    expect(resultado.lancamentosValidos).toHaveLength(1)
+    expect(resultado.lancamentosDuplicados).toHaveLength(1)
+    expect(resultado.totalDuplicado).toBe(1)
   })
 })
