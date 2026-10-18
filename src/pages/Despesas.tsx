@@ -72,23 +72,14 @@ import { SecaoParcelamentoLancamento } from '@/components/despesas/SecaoParcelam
 import { DreModuloTab } from '@/components/despesas/DreModuloTab'
 import { FechamentoMesLojaTab } from '@/components/despesas/FechamentoMesLojaTab'
 import { ModalImportarDespesasEBoletos } from '@/components/despesas/ModalImportarDespesasEBoletos'
-import { carregarParcelasCaixaMes, type ParcelaCaixaGradeItem } from '@/services/despesas'
+import {
+  carregarParcelasCaixaMes,
+  gerarMesesDisponiveisDesde2026,
+  type ParcelaCaixaGradeItem,
+  type MesDisponivelItem,
+} from '@/services/despesas'
+import { FiltroCompetenciasMultiplas } from '@/components/despesas/FiltroCompetenciasMultiplas'
 import type { ClassificacaoDespesa, PeriodicidadeFiltroDespesa } from '@/types'
-
-const MESES = [
-  { num: 1, nome: 'Janeiro' },
-  { num: 2, nome: 'Fevereiro' },
-  { num: 3, nome: 'Março' },
-  { num: 4, nome: 'Abril' },
-  { num: 5, nome: 'Maio' },
-  { num: 6, nome: 'Junho' },
-  { num: 7, nome: 'Julho' },
-  { num: 8, nome: 'Agosto' },
-  { num: 9, nome: 'Setembro' },
-  { num: 10, nome: 'Outubro' },
-  { num: 11, nome: 'Novembro' },
-  { num: 12, nome: 'Dezembro' },
-]
 
 export const Despesas: React.FC = () => {
   const { user, perfil } = useAuth()
@@ -119,13 +110,71 @@ export const Despesas: React.FC = () => {
   const [lojas, setLojas] = useState<Loja[]>([])
   const [lojaSelecionadaId, setLojaSelecionadaId] = useState<string>('todas')
 
-  // Competência
-  const anoAtual = new Date().getFullYear()
-  const mesAtual = new Date().getMonth() + 1
-  const [anoSelecionado, setAnoSelecionado] = useState<number>(anoAtual)
-  const [mesSelecionado, setMesSelecionado] = useState<number>(mesAtual)
+  // Lista de meses disponíveis a partir de Jan/2026 (ordem cronológica)
+  const mesesDisponiveis: MesDisponivelItem[] = useMemo(() => {
+    return gerarMesesDisponiveisDesde2026()
+  }, [])
 
-  const competenciaSelecionada = `${anoSelecionado}-${String(mesSelecionado).padStart(2, '0')}`
+  // Seleção múltipla de competências — padrão: TODOS os meses selecionados
+  const [competenciasSelecionadas, setCompetenciasSelecionadas] = useState<string[]>(() => {
+    return gerarMesesDisponiveisDesde2026().map((m) => m.chave)
+  })
+
+  // Competência primária ativa (usada como referência para novos lançamentos e compatibilidade)
+  const competenciaPrimaria = useMemo(() => {
+    if (competenciasSelecionadas.length > 0) {
+      return competenciasSelecionadas[0]
+    }
+    const hojeComp = new Date().toISOString().slice(0, 7)
+    return hojeComp >= '2026-01' ? hojeComp : '2026-01'
+  }, [competenciasSelecionadas])
+
+  const [anoRef, mesRef] = useMemo(() => {
+    const [a, m] = competenciaPrimaria.split('-').map(Number)
+    return [a || 2026, m || 1]
+  }, [competenciaPrimaria])
+
+  // Handlers do filtro de seleção múltipla de competências
+  const handleToggleCompetencia = (chave: string) => {
+    setCompetenciasSelecionadas((prev) => {
+      if (prev.includes(chave)) {
+        return prev.filter((c) => c !== chave)
+      } else {
+        // Mantém ordenado cronologicamente conforme mesesDisponiveis
+        const novoSet = new Set([...prev, chave])
+        return mesesDisponiveis.filter((m) => novoSet.has(m.chave)).map((m) => m.chave)
+      }
+    })
+  }
+
+  const handleSelecionarTodosMeses = () => {
+    setCompetenciasSelecionadas(mesesDisponiveis.map((m) => m.chave))
+  }
+
+  const handleLimparTodosMeses = () => {
+    setCompetenciasSelecionadas([])
+  }
+
+  // Resumo textual linear dos meses selecionados para cabeçalhos e rótulos
+  const labelMesesSelecionados = useMemo(() => {
+    if (competenciasSelecionadas.length === 0) return 'Nenhum mês selecionado'
+    if (competenciasSelecionadas.length === mesesDisponiveis.length) {
+      return `Todos (${mesesDisponiveis.length} meses)`
+    }
+    if (competenciasSelecionadas.length === 1) {
+      const match = mesesDisponiveis.find((m) => m.chave === competenciasSelecionadas[0])
+      return match ? `${match.label} (${match.chave})` : competenciasSelecionadas[0]
+    }
+    return `${competenciasSelecionadas.length} meses selecionados (${competenciasSelecionadas
+      .map((c) => {
+        const item = mesesDisponiveis.find((m) => m.chave === c)
+        return item ? item.label : c
+      })
+      .join(', ')})`
+  }, [competenciasSelecionadas, mesesDisponiveis])
+
+  // Manter compatibilidade com referências a competenciaSelecionada
+  const competenciaSelecionada = competenciaPrimaria
 
   // Dados mestres
   const [grupos, setGrupos] = useState<DespesaGrupo[]>([])
@@ -265,10 +314,10 @@ export const Despesas: React.FC = () => {
     }
   }
 
-  // Carregar parcelas para a grade em REGIME DE CAIXA
+  // Carregar parcelas para a grade em REGIME DE CAIXA (múltiplas competências selecionadas)
   const carregarParcelasCaixaDaGrade = async () => {
     try {
-      const resCaixa = await carregarParcelasCaixaMes(competenciaSelecionada, lojaSelecionadaId)
+      const resCaixa = await carregarParcelasCaixaMes(competenciasSelecionadas, lojaSelecionadaId)
       setParcelasCaixaGrade(resCaixa.parcelasCaixa)
       setTemAvisoFallbackGrade(resCaixa.temAvisoFallback)
       setQtdFallbackGrade(resCaixa.qtdFallback)
@@ -277,7 +326,7 @@ export const Despesas: React.FC = () => {
     }
   }
 
-  // 2. Carregar Cadastros Mestres e Lançamentos
+  // 2. Carregar Cadastros Mestres e Lançamentos (múltiplas competências selecionadas)
   const carregarDados = async () => {
     setCarregando(true)
     try {
@@ -285,7 +334,7 @@ export const Despesas: React.FC = () => {
         listarDespesasGrupos(),
         listarDespesasDescricoes(),
         listarDespesasFornecedores(),
-        listarLancamentosDespesas(competenciaSelecionada),
+        listarLancamentosDespesas(competenciasSelecionadas),
       ])
       setGrupos(grps)
       setDescricoes(descs)
@@ -306,7 +355,7 @@ export const Despesas: React.FC = () => {
 
   useEffect(() => {
     carregarDados()
-  }, [competenciaSelecionada, lojaSelecionadaId])
+  }, [competenciasSelecionadas, lojaSelecionadaId])
 
   // Recalculo automático de parcelas para DESPESA
   const recalcularParcelasDespesa = (
@@ -570,18 +619,14 @@ export const Despesas: React.FC = () => {
     }
   }, [resumoPorLoja])
 
-  // Quantidade de dias no mês selecionado
-  const diasNoMes = useMemo(() => {
-    return new Date(anoSelecionado, mesSelecionado, 0).getDate()
-  }, [anoSelecionado, mesSelecionado])
-
   // Resumo dia a dia na GRADE: REGIME DE CAIXA (ITEM A)
   // Só despesas/parcelas PAGAS entram na grade, posicionadas na DATA DA BAIXA.
-  // Sem data de baixa registrada, usa vencimento como fallback.
-  // Parcelas pendentes NÃO entram na grade (ficam só na agenda).
+  // Quando 1 mês está selecionado: gera todos os dias 1..N daquele mês.
+  // Quando múltiplos meses (ou todos) estão selecionados: gera os dias com movimentação (ou as datas dos meses).
   const resumoDiaADia = useMemo(() => {
-    const diasArray: {
-      dia: number
+    interface ResumoDiaItem {
+      chave: string
+      diaLabel: string
       dataIso: string
       totalDespesas: number
       totalFornecedores: number
@@ -590,56 +635,76 @@ export const Despesas: React.FC = () => {
       qtdFornecedores: number
       qtdTotal: number
       qtdFallback: number
-    }[] = []
-
-    for (let d = 1; d <= diasNoMes; d++) {
-      const dataIso = `${anoSelecionado}-${String(mesSelecionado).padStart(2, '0')}-${String(
-        d,
-      ).padStart(2, '0')}`
-      diasArray.push({
-        dia: d,
-        dataIso,
-        totalDespesas: 0,
-        totalFornecedores: 0,
-        totalDia: 0,
-        qtdDespesas: 0,
-        qtdFornecedores: 0,
-        qtdTotal: 0,
-        qtdFallback: 0,
-      })
     }
 
-    const mapaDias = new Map<number, (typeof diasArray)[0]>()
-    for (const item of diasArray) {
-      mapaDias.set(item.dia, item)
-    }
+    const mapa = new Map<string, ResumoDiaItem>()
 
-    // Aloca cada parcela paga na data de baixa correspondente no mês
-    for (const p of parcelasCaixaGrade) {
-      if (lojaSelecionadaId !== 'todas' && p.lojaId !== lojaSelecionadaId) continue
-
-      if (mapaDias.has(p.diaDoMes)) {
-        const itemDia = mapaDias.get(p.diaDoMes)!
-        const val = p.valor || 0
-        itemDia.totalDia += val
-        itemDia.qtdTotal += 1
-
-        if (p.usouFallbackVencimento) {
-          itemDia.qtdFallback += 1
-        }
-
-        if (p.classificacao === 'CMV') {
-          itemDia.totalFornecedores += val
-          itemDia.qtdFornecedores += 1
-        } else {
-          itemDia.totalDespesas += val
-          itemDia.qtdDespesas += 1
-        }
+    if (competenciasSelecionadas.length === 1) {
+      // 1 mês: gera 1..diasNoMes
+      const [anoComp, mesComp] = competenciasSelecionadas[0].split('-').map(Number)
+      const maxDias = new Date(anoComp, mesComp, 0).getDate()
+      for (let d = 1; d <= maxDias; d++) {
+        const dataIso = `${anoComp}-${String(mesComp).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+        mapa.set(dataIso, {
+          chave: dataIso,
+          diaLabel: `Dia ${String(d).padStart(2, '0')} (${String(d).padStart(2, '0')}/${String(mesComp).padStart(2, '0')}/${anoComp})`,
+          dataIso,
+          totalDespesas: 0,
+          totalFornecedores: 0,
+          totalDia: 0,
+          qtdDespesas: 0,
+          qtdFornecedores: 0,
+          qtdTotal: 0,
+          qtdFallback: 0,
+        })
       }
     }
 
-    return diasArray
-  }, [parcelasCaixaGrade, lojaSelecionadaId, anoSelecionado, mesSelecionado, diasNoMes])
+    // Aloca cada parcela paga na sua data efetiva de pagamento (ou fallback)
+    for (const p of parcelasCaixaGrade) {
+      if (lojaSelecionadaId !== 'todas' && p.lojaId !== lojaSelecionadaId) continue
+      const dataIso = p.dataPosicionada || ''
+      if (!dataIso) continue
+
+      if (!mapa.has(dataIso)) {
+        const [a, m, d] = dataIso.split('-')
+        mapa.set(dataIso, {
+          chave: dataIso,
+          diaLabel: `${d}/${m}/${a}`,
+          dataIso,
+          totalDespesas: 0,
+          totalFornecedores: 0,
+          totalDia: 0,
+          qtdDespesas: 0,
+          qtdFornecedores: 0,
+          qtdTotal: 0,
+          qtdFallback: 0,
+        })
+      }
+
+      const itemDia = mapa.get(dataIso)!
+      const val = p.valor || 0
+      itemDia.totalDia += val
+      itemDia.qtdTotal += 1
+
+      if (p.usouFallbackVencimento) {
+        itemDia.qtdFallback += 1
+      }
+
+      if (p.classificacao === 'CMV') {
+        itemDia.totalFornecedores += val
+        itemDia.qtdFornecedores += 1
+      } else {
+        itemDia.totalDespesas += val
+        itemDia.qtdDespesas += 1
+      }
+    }
+
+    // Ordena cronologicamente por dataIso
+    const lista = Array.from(mapa.values())
+    lista.sort((a, b) => a.dataIso.localeCompare(b.dataIso))
+    return lista
+  }, [parcelasCaixaGrade, lojaSelecionadaId, competenciasSelecionadas])
 
   const totaisDiaADia = useMemo(() => {
     let sumDespesas = 0
@@ -833,10 +898,13 @@ export const Despesas: React.FC = () => {
         motivo_auditoria: formDespMotivoAuditoria,
       })
 
-      if (anoData !== anoSelecionado || mesData !== mesSelecionado) {
-        setAnoSelecionado(anoData)
-        setMesSelecionado(mesData)
-      }
+      // Se a competência do lançamento não estiver selecionada, adiciona-a à seleção para o usuário vê-lo
+      setCompetenciasSelecionadas((prev) => {
+        if (!prev.includes(dataCompetencia)) {
+          return [...prev, dataCompetencia].sort()
+        }
+        return prev
+      })
 
       toast({
         title: lancDespesaEdicao ? 'Despesa atualizada' : 'Despesa lançada',
@@ -924,10 +992,13 @@ export const Despesas: React.FC = () => {
         motivo_auditoria: formFornLancMotivoAuditoria,
       })
 
-      if (anoData !== anoSelecionado || mesData !== mesSelecionado) {
-        setAnoSelecionado(anoData)
-        setMesSelecionado(mesData)
-      }
+      // Se a competência do lançamento não estiver selecionada, adiciona-a à seleção para o usuário vê-lo
+      setCompetenciasSelecionadas((prev) => {
+        if (!prev.includes(dataCompetencia)) {
+          return [...prev, dataCompetencia].sort()
+        }
+        return prev
+      })
 
       toast({
         title: lancFornecedorEdicao
@@ -1132,49 +1203,23 @@ export const Despesas: React.FC = () => {
           </p>
         </div>
 
-        {/* Competência e Ações Principais */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Seletor Mês */}
-          <div className="w-36">
-            <Select
-              value={String(mesSelecionado)}
-              onValueChange={(v) => setMesSelecionado(parseInt(v, 10))}
-            >
-              <SelectTrigger className="h-9 text-xs bg-white">
-                <SelectValue placeholder="Mês" />
-              </SelectTrigger>
-              <SelectContent>
-                {MESES.map((m) => (
-                  <SelectItem key={m.num} value={String(m.num)} className="text-xs">
-                    {m.nome}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* Seletor Ano */}
-          <div className="flex items-center border border-slate-200 rounded-lg bg-white h-9 px-1">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 text-slate-600 hover:text-slate-900"
-              onClick={() => setAnoSelecionado((a) => a - 1)}
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </Button>
-            <span className="text-xs font-bold px-2 text-slate-800">{anoSelecionado}</span>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 text-slate-600 hover:text-slate-900"
-              onClick={() => setAnoSelecionado((a) => a + 1)}
-            >
-              <ChevronRight className="w-4 h-4" />
-            </Button>
-          </div>
+        {/* Resumo linear dos meses selecionados no cabeçalho */}
+        <div className="flex items-center gap-2 text-xs">
+          <span className="text-slate-500 font-medium">Competência(s):</span>
+          <span className="font-mono font-bold text-slate-800 bg-slate-100 px-2 py-1 rounded border border-slate-200">
+            {labelMesesSelecionados}
+          </span>
         </div>
       </div>
+
+      {/* FILTRO DE SELEÇÃO MÚLTIPLA DE MESES (A PARTIR DE JAN/2026, ORDEM CRONOLÓGICA, SEM BADGES) */}
+      <FiltroCompetenciasMultiplas
+        mesesDisponiveis={mesesDisponiveis}
+        competenciasSelecionadas={competenciasSelecionadas}
+        onToggleCompetencia={handleToggleCompetencia}
+        onSelecionarTodos={handleSelecionarTodosMeses}
+        onLimparTodos={handleLimparTodosMeses}
+      />
 
       {/* (2) AGENDA DE PRÓXIMOS PAGAMENTOS (SEÇÃO FIXA NO TOPO DE /despesas) */}
       <AgendaProximosPagamentos
@@ -1252,7 +1297,11 @@ export const Despesas: React.FC = () => {
               : 'border-transparent text-slate-600 hover:text-slate-900'
           }`}
         >
-          Grade Mensal (Caixa: {competenciaSelecionada})
+          Grade Mensal (Caixa:{' '}
+          {competenciasSelecionadas.length === 1
+            ? competenciasSelecionadas[0]
+            : `${competenciasSelecionadas.length} meses`}
+          )
         </button>
 
         <button
@@ -1339,7 +1388,7 @@ export const Despesas: React.FC = () => {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-2 mb-2 border-b border-slate-100 gap-1 text-xs">
               <div>
                 <span className="font-bold text-slate-900 uppercase tracking-wide">
-                  Resumo de Caixa por Loja — Competência {competenciaSelecionada}
+                  Resumo de Caixa por Loja — {labelMesesSelecionados}
                 </span>
                 <p className="text-[11px] text-slate-500 mt-0.5">
                   Regime de Caixa: apenas valores efetivamente pagos no mês compõem os totais da
@@ -1410,7 +1459,7 @@ export const Despesas: React.FC = () => {
                     ? 'Todas as Lojas'
                     : lojas.find((l) => l.id === lojaSelecionadaId)?.codigo ||
                       'Loja Selecionada'}{' '}
-                  ({competenciaSelecionada})
+                  ({labelMesesSelecionados})
                 </span>
                 <p className="text-[11px] text-slate-500 mt-0.5">
                   Posicionamento pela DATA DA BAIXA do pagamento. Parcelas pendentes não entram na
@@ -1453,7 +1502,7 @@ export const Despesas: React.FC = () => {
                     const temValor = diaItem.totalDia > 0
                     return (
                       <tr
-                        key={diaItem.dia}
+                        key={diaItem.chave}
                         className={
                           temValor
                             ? 'bg-amber-50/40 hover:bg-amber-50/70 font-medium'
@@ -1461,8 +1510,7 @@ export const Despesas: React.FC = () => {
                         }
                       >
                         <td className="p-2 text-slate-800 font-mono whitespace-nowrap">
-                          Dia {String(diaItem.dia).padStart(2, '0')} (
-                          {diaItem.dataIso.split('-').reverse().join('/')})
+                          {diaItem.diaLabel}
                         </td>
                         <td className="p-2 text-right font-mono text-slate-800 whitespace-nowrap">
                           {diaItem.totalDespesas > 0 ? formatBRL(diaItem.totalDespesas) : '—'}
@@ -1486,7 +1534,7 @@ export const Despesas: React.FC = () => {
                 </tbody>
                 <tfoot className="sticky bottom-0 bg-slate-200 font-bold border-t-2 border-slate-300 text-slate-900">
                   <tr>
-                    <td className="p-2 font-mono">TOTAL DA COMPETÊNCIA</td>
+                    <td className="p-2 font-mono">TOTAL SELECIONADO</td>
                     <td className="p-2 text-right font-mono">
                       {formatBRL(totaisDiaADia.despesas)}
                     </td>
@@ -1644,8 +1692,9 @@ export const Despesas: React.FC = () => {
                   ) : lancamentosFiltrados.length === 0 ? (
                     <tr>
                       <td colSpan={10} className="p-6 text-center text-slate-500">
-                        Nenhum lançamento registrado para {competenciaSelecionada} nos filtros
-                        selecionados.
+                        {competenciasSelecionadas.length === 0
+                          ? 'Nenhum mês selecionado no filtro de competências.'
+                          : `Nenhum lançamento registrado para os ${competenciasSelecionadas.length} mês(es) selecionados nos filtros.`}
                       </td>
                     </tr>
                   ) : (
@@ -1769,14 +1818,14 @@ export const Despesas: React.FC = () => {
       {abaAtiva === 'dre' && (
         <DreModuloTab
           competencia={competenciaSelecionada}
-          ano={anoSelecionado}
-          mes={mesSelecionado}
+          ano={anoRef}
+          mes={mesRef}
           lojas={lojas}
           lojaSelecionadaId={lojaSelecionadaId}
           setLojaSelecionadaId={setLojaSelecionadaId}
           onMudarCompetencia={(a, m) => {
-            setAnoSelecionado(a)
-            setMesSelecionado(m)
+            const compNova = `${a}-${String(m).padStart(2, '0')}`
+            setCompetenciasSelecionadas([compNova])
           }}
           podeGerenciar={podeGerenciar}
           usuarioId={user?.id}

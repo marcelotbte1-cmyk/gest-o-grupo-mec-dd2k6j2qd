@@ -23,6 +23,47 @@ import type {
 /**
  * Normaliza o segmento ou código da loja para o nome canônico de marca
  */
+export interface MesDisponivelItem {
+  chave: string // "YYYY-MM"
+  label: string // "Jan/26"
+  ano: number
+  mes: number
+}
+
+export const MESES_ABREV_PT = [
+  'Jan',
+  'Fev',
+  'Mar',
+  'Abr',
+  'Mai',
+  'Jun',
+  'Jul',
+  'Ago',
+  'Set',
+  'Out',
+  'Nov',
+  'Dez',
+]
+
+/**
+ * Gera os meses disponíveis para o filtro de competências a partir de Jan/2026 em ordem cronológica.
+ * Ex.: 2026-01 ("Jan/26") até 2026-12 ("Dez/26"), expandindo se o ano atual for superior.
+ */
+export function gerarMesesDisponiveisDesde2026(): MesDisponivelItem[] {
+  const anoAtual = new Date().getFullYear()
+  const anoFim = Math.max(2026, anoAtual)
+  const lista: MesDisponivelItem[] = []
+  for (let ano = 2026; ano <= anoFim; ano++) {
+    for (let mes = 1; mes <= 12; mes++) {
+      const mesNum = String(mes).padStart(2, '0')
+      const chave = `${ano}-${mesNum}`
+      const label = `${MESES_ABREV_PT[mes - 1]}/${String(ano).slice(-2)}`
+      lista.push({ chave, label, ano, mes })
+    }
+  }
+  return lista
+}
+
 export function identificarMarcaLoja(loja: Partial<Loja> | null | undefined): MarcaDespesa {
   if (!loja) return 'Cacau Show'
   const cod = (loja.codigo || '').toUpperCase()
@@ -236,6 +277,8 @@ export async function listarLancamentosDespesas(
       if (competencia.length > 0) {
         const orComps = competencia.map((c) => `competencia = '${c}'`).join(' || ')
         filters.push(`(${orComps})`)
+      } else {
+        filters.push(`id = '__nenhum__'`)
       }
     } else if (competencia) {
       filters.push(`competencia = '${competencia}'`)
