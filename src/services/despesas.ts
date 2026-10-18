@@ -916,7 +916,7 @@ export interface ParcelaCaixaGradeItem {
 }
 
 export interface ResultadoGradeCaixaMes {
-  competencia: string
+  competencia: string | string[]
   parcelasCaixa: ParcelaCaixaGradeItem[]
   temAvisoFallback: boolean
   qtdFallback: number
