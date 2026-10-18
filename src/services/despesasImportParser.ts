@@ -178,7 +178,8 @@ export function parseDataPlanilha(val: any): string {
     return `${y}-${m}-${d}`
   }
   if (typeof val === 'number' && val > 30000 && val < 60000) {
-    const dateObj = new Date(Math.round((val - 25569) * 86400 * 1000))
+    // Atenção: em alguns fusos e precisão, somamos meio dia (12h) para evitar cair no dia anterior
+    const dateObj = new Date(Math.round((val - 25569) * 86400 * 1000) + 43200000)
     const y = dateObj.getUTCFullYear()
     const m = String(dateObj.getUTCMonth() + 1).padStart(2, '0')
     const d = String(dateObj.getUTCDate()).padStart(2, '0')
@@ -232,42 +233,35 @@ export function parseCompetenciaHeader(val: any): string | null {
     return `${a}-${m}`
   }
 
-  // Padrão nome do mês + ano, ex: "jan/2026", "janeiro 2026", "fev/26"
-  const mesesMap: Record<string, string> = {
-    jan: '01',
-    janeiro: '01',
-    fev: '02',
-    fevereiro: '02',
-    mar: '03',
-    marco: '03',
-    abr: '04',
-    abril: '04',
-    mai: '05',
-    maio: '05',
-    jun: '06',
-    junho: '06',
-    jul: '07',
-    julho: '07',
-    ago: '08',
-    agosto: '08',
-    set: '09',
-    setembro: '09',
-    out: '10',
-    outubro: '10',
-    nov: '11',
-    novembro: '11',
-    dez: '12',
-    dezembro: '12',
-  }
+  // Padrão nome do mês + ano, ex: "jan/26", "jan/2026", "janeiro 2026", "fev/26", "set/25", "jun/26"
+  const mesesMap: [RegExp, string][] = [
+    [/\b(jan|janeiro)\b|jan[/\-_ ]/i, '01'],
+    [/\b(fev|fevereiro)\b|fev[/\-_ ]/i, '02'],
+    [/\b(mar|marco|março)\b|mar[/\-_ ]/i, '03'],
+    [/\b(abr|abril)\b|abr[/\-_ ]/i, '04'],
+    [/\b(mai|maio)\b|mai[/\-_ ]/i, '05'],
+    [/\b(jun|junho)\b|jun[/\-_ ]/i, '06'],
+    [/\b(jul|julho)\b|jul[/\-_ ]/i, '07'],
+    [/\b(ago|agosto)\b|ago[/\-_ ]/i, '08'],
+    [/\b(set|setembro)\b|set[/\-_ ]/i, '09'],
+    [/\b(out|outubro)\b|out[/\-_ ]/i, '10'],
+    [/\b(nov|novembro)\b|nov[/\-_ ]/i, '11'],
+    [/\b(dez|dezembro)\b|dez[/\-_ ]/i, '12'],
+  ]
 
-  for (const [prefix, mesNum] of Object.entries(mesesMap)) {
-    if (str.includes(prefix)) {
+  for (const [regex, mesNum] of mesesMap) {
+    if (regex.test(str)) {
       const matchAno = str.match(/\b(20\d{2}|\d{2})\b/)
       if (matchAno) {
         let a = matchAno[1]
-        if (a.length === 2) a = `20${a}`
+        if (a.length === 2) {
+          const nAno = parseInt(a, 10)
+          a = nAno >= 70 ? `19${a}` : `20${a}`
+        }
         return `${a}-${mesNum}`
       }
+      // Se não veio o ano explícito mas veio mês (ex: "jan"), pode assumir ano padrão 2026 se estiver em contexto?
+      // Melhor retornar nulo se não achou ano.
     }
   }
 
@@ -895,11 +889,20 @@ export function parseDespesasEBoletosWorkbook(
         const ano = parseInt(anoStr, 10)
         const mes = parseInt(mesStr, 10)
 
-        // Somente competências >= jan/2026
-        if (ano < 2026) {
+        // VALIDAÇÃO DE SANIDADE (Tarefa 1):
+        // Se o ano convertido ficar fora da faixa 2025–2027, tratar como erro de leitura e NÃO gravar;
+        // Considerar somente jan/2026 em diante (ano >= 2026 e ano <= 2027)
+        if (ano < 2025 || ano > 2027) {
+          linhasErrosAba++
+          avisos.push(
+            `Aba "${sheetName}" linha ${r + 1}: competência "${competenciaEfetiva}" fora da faixa 2025–2027 (rejeitada pela validação de sanidade).`,
+          )
           continue
         }
 
+        if (ano < 2026) {
+          continue
+        }
         // Data da baixa: primeiro dia do mês da competência (ou data completa se parseada)
         const dataCompleta = parseDataPlanilha(cellComp)
         const dataEfetiva =
