@@ -4,6 +4,7 @@ import {
   parseDespesasEBoletosWorkbook,
   extrairCodigoLojaDoNomeAba,
   identificarTipoAba,
+  isAbaSalarios,
   parseCompetenciaHeader,
   parseNumeroSeguro,
   parseDataPlanilha,
@@ -214,16 +215,79 @@ describe('despesasImportParser - Parse do Workbook', () => {
     expect(b1.fornecedorNomePadronizado).toBe('CACAU SHOW MATRIZ')
     expect(b1.valor).toBe(3500)
     expect(b1.statusParcela).toBe('Paga')
+    expect(b1.dataPagamento).toBe('2026-01-15')
     expect(b1.identificadorParcela).toBe('1/3')
 
-    // Segundo boleto: Pendente para 20/02/2026
+    // Segundo boleto: sem data de pagamento no arquivo, usa vencimento como data da baixa e entra como Pago
     const b2 = resultado.lancamentosValidos[1]
     expect(b2.fornecedorNomePadronizado).toBe('NOBELPACK EMBALAGENS')
     expect(b2.valor).toBe(800)
-    expect(b2.statusParcela).toBe('Pendente')
+    expect(b2.statusParcela).toBe('Paga')
+    expect(b2.dataPagamento).toBe('2026-02-20')
 
     expect(resultado.fornecedoresDetectados).toContain('CACAU SHOW MATRIZ')
     expect(resultado.fornecedoresDetectados).toContain('NOBELPACK EMBALAGENS')
+  })
+
+  it('(1) ignora abas de salários ("SALARIOS", "SALÁRIOS") e lista como "aba ignorada"', () => {
+    const wb = XLSX.utils.book_new()
+
+    // Aba de Salários com variações
+    const dadosSalarios = [
+      ['NOME', 'CARGO', 'SALÁRIO LÍQUIDO', 'DATA PAGTO'],
+      ['João Silva', 'Vendedor', '2.500,00', '05/01/2026'],
+    ]
+    const ws1 = XLSX.utils.aoa_to_sheet(dadosSalarios)
+    XLSX.utils.book_append_sheet(wb, ws1, 'SALÁRIOS - L1')
+
+    const ws2 = XLSX.utils.aoa_to_sheet(dadosSalarios)
+    XLSX.utils.book_append_sheet(wb, ws2, 'SALARIOS 2026')
+
+    // Aba legítima de boletos
+    const dadosBoletos = [
+      ['FORNECEDOR', 'VALOR', 'VENCIMENTO'],
+      ['FORNECEDOR TESTE', '300,00', '10/01/2026'],
+    ]
+    const ws3 = XLSX.utils.aoa_to_sheet(dadosBoletos)
+    XLSX.utils.book_append_sheet(wb, ws3, 'BOLETOS - L1')
+
+    expect(isAbaSalarios('SALÁRIOS - L1')).toBe(true)
+    expect(isAbaSalarios('salarios')).toBe(true)
+    expect(isAbaSalarios('BOLETOS - L1')).toBe(false)
+    expect(isAbaSalarios('DESPESAS - L1')).toBe(false)
+
+    const resultado = parseDespesasEBoletosWorkbook(wb, lojasMock)
+    expect(resultado.sucesso).toBe(true)
+    expect(resultado.resumosAbas).toHaveLength(3)
+
+    const abasIgnoradas = resultado.resumosAbas.filter((r) => r.status === 'aba_ignorada')
+    expect(abasIgnoradas).toHaveLength(2)
+    expect(abasIgnoradas[0].nome).toBe('SALÁRIOS - L1')
+    expect(abasIgnoradas[0].tipo).toBe('IGNORADA')
+    expect(abasIgnoradas[1].nome).toBe('SALARIOS 2026')
+
+    // Somente o boleto da aba legítima foi extraído
+    expect(resultado.lancamentosValidos).toHaveLength(1)
+    expect(resultado.lancamentosValidos[0].fornecedorNomePadronizado).toBe('FORNECEDOR TESTE')
+    expect(resultado.lancamentosValidos[0].statusParcela).toBe('Paga')
+  })
+
+  it('(2) todas as despesas e boletos são importados como PAGO com data da baixa', () => {
+    const wb = XLSX.utils.book_new()
+
+    // Aba Matricial de Despesas
+    const dadosDesp = [
+      ['GRUPO', 'DESCRICAO', 'FORNECEDOR', '01/01/2026'],
+      ['Operacional', 'Material de limpeza', '', '250,00'],
+    ]
+    const ws = XLSX.utils.aoa_to_sheet(dadosDesp)
+    XLSX.utils.book_append_sheet(wb, ws, 'DESPESAS - L1')
+
+    const resultado = parseDespesasEBoletosWorkbook(wb, lojasMock)
+    expect(resultado.lancamentosValidos).toHaveLength(1)
+    const desp = resultado.lancamentosValidos[0]
+    expect(desp.statusParcela).toBe('Paga')
+    expect(desp.dataPagamento).toBe('2026-01-01')
   })
 
   it('detecta duplicatas no mesmo arquivo', () => {

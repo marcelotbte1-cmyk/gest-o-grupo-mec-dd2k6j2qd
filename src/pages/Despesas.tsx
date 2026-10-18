@@ -70,6 +70,7 @@ import {
 import { AgendaProximosPagamentos } from '@/components/despesas/AgendaProximosPagamentos'
 import { SecaoParcelamentoLancamento } from '@/components/despesas/SecaoParcelamentoLancamento'
 import { DreModuloTab } from '@/components/despesas/DreModuloTab'
+import { FechamentoMesLojaTab } from '@/components/despesas/FechamentoMesLojaTab'
 import { ModalImportarDespesasEBoletos } from '@/components/despesas/ModalImportarDespesasEBoletos'
 import { carregarParcelasCaixaMes, type ParcelaCaixaGradeItem } from '@/services/despesas'
 import type { ClassificacaoDespesa, PeriodicidadeFiltroDespesa } from '@/types'
@@ -97,7 +98,7 @@ export const Despesas: React.FC = () => {
 
   // Abas principais
   const [abaAtiva, setAbaAtiva] = useState<
-    'grade' | 'dre' | 'grupos' | 'descricoes' | 'fornecedores'
+    'grade' | 'fechamento' | 'dre' | 'grupos' | 'descricoes' | 'fornecedores'
   >('grade')
 
   // Sub-filtro da Grade por Classificação (Todos / CMV / Despesa)
@@ -1256,6 +1257,18 @@ export const Despesas: React.FC = () => {
 
         <button
           type="button"
+          onClick={() => setAbaAtiva('fechamento')}
+          className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
+            abaAtiva === 'fechamento'
+              ? 'border-amber-600 text-amber-700 font-bold'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Total por Mês × Loja
+        </button>
+
+        <button
+          type="button"
           onClick={() => setAbaAtiva('dre')}
           className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
             abaAtiva === 'dre'
@@ -1748,6 +1761,9 @@ export const Despesas: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* CONTEÚDO: ABA NOVO RESUMO - TOTAL POR MÊS × LOJA (ITEM 4) */}
+      {abaAtiva === 'fechamento' && <FechamentoMesLojaTab lojas={lojas} formatBRL={formatBRL} />}
 
       {/* CONTEÚDO: ABA NOVA - DRE / ILO MENSAL (ITEM D) */}
       {abaAtiva === 'dre' && (

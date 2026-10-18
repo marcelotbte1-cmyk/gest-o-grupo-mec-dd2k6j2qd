@@ -52,9 +52,11 @@ export interface ItemLancamentoImportado {
   erro?: string
 }
 
+export type StatusAbaImportada = 'importada' | 'aba_ignorada'
+
 export interface ResumoAbaImportada {
   nome: string
-  tipo: TipoAbaImportada
+  tipo: TipoAbaImportada | 'IGNORADA'
   lojaCodigo: string
   lojaEncontrada: boolean
   linhasLidas: number
@@ -62,6 +64,8 @@ export interface ResumoAbaImportada {
   linhasDuplicadas: number
   linhasErros: number
   totalValor: number
+  status?: StatusAbaImportada
+  motivoIgnorada?: string
 }
 
 export interface ResultadoParseDespesasEBoletos {
@@ -81,7 +85,9 @@ export interface ResultadoParseDespesasEBoletos {
 export interface ResultadoGravacaoDespesasEBoletos {
   sucesso: boolean
   lancamentosCriados: number
+  lancamentosAtualizados: number
   parcelasCriadas: number
+  parcelasAtualizadas: number
   fornecedoresCriados: number
   duplicadosIgnorados: number
   errosPorLinha: string[]
@@ -274,8 +280,24 @@ export function extrairCodigoLojaDoNomeAba(abaNome: string): string | null {
 /**
  * Identifica o tipo de aba ("DESPESAS" ou "BOLETOS") ou null se for outra
  */
+/**
+ * Detecta se a aba é de salários/folha (com ou sem acento, variações de espaçamento)
+ * Ex: "SALARIOS", "SALÁRIOS", "SALARIO", "SALÁRIO", "FOLHA SALARIAL", etc.
+ */
+export function isAbaSalarios(abaNome: string): boolean {
+  const norm = normalizarTexto(abaNome)
+  return norm.includes('salario') || norm.includes('salarios')
+}
+
+/**
+ * Identifica o tipo de aba ("DESPESAS" ou "BOLETOS") ou null se for outra
+ */
 export function identificarTipoAba(abaNome: string): TipoAbaImportada | null {
   const norm = normalizarTexto(abaNome)
+  // Se for aba de salários, não identifica como DESPESAS nem BOLETOS
+  if (isAbaSalarios(abaNome)) {
+    return null
+  }
   if (norm.startsWith('despesa') || norm.includes('despesas')) {
     return 'DESPESAS'
   }
@@ -471,6 +493,27 @@ export function parseDespesasEBoletosWorkbook(
   const chavesDoLote = new Set<string>()
 
   for (const sheetName of workbook.SheetNames) {
+    // (1) DESCONSIDERAR ABAS DE SALÁRIOS:
+    // O arquivo pode conter aba(s) de salários — ignorar qualquer aba cujo nome
+    // contenha "SALARIOS"/"SALÁRIOS" (e variações de acentuação/espaçamento) na leitura;
+    // no relatório/resumo do modal, listá-las apenas como "aba ignorada".
+    if (isAbaSalarios(sheetName)) {
+      resumosAbas.push({
+        nome: sheetName,
+        tipo: 'IGNORADA',
+        lojaCodigo: extrairCodigoLojaDoNomeAba(sheetName) || '—',
+        lojaEncontrada: false,
+        linhasLidas: 0,
+        linhasValidas: 0,
+        linhasDuplicadas: 0,
+        linhasErros: 0,
+        totalValor: 0,
+        status: 'aba_ignorada',
+        motivoIgnorada: 'aba ignorada (aba de salários desconsiderada)',
+      })
+      continue
+    }
+
     const tipoAba = identificarTipoAba(sheetName)
     if (!tipoAba) {
       // Ignora abas que não sejam nem DESPESAS nem BOLETOS (ex: "Resumo", "Instruções", etc.)
@@ -655,7 +698,10 @@ export function parseDespesasEBoletosWorkbook(
             valor,
             observacao: `Importado de ${sheetName} (competência ${colComp.competencia})`,
             dataVencimento: colComp.dataIso,
-            statusParcela: 'Pendente',
+            // (2) TODAS AS DESPESAS E BOLETOS IMPORTADOS COMO PAGOS:
+            // Gravar todo lançamento com status PAGO, usando a data constante da competência
+            dataPagamento: colComp.dataIso,
+            statusParcela: 'Paga',
             numeroParcela: 1,
             totalParcelas: 1,
             identificadorParcela: '1/1',
@@ -825,15 +871,22 @@ export function parseDespesasEBoletosWorkbook(
         fornecedoresDetectadosSet.add(nomeFornPadronizado)
 
         const fornObj = mapaFornecedoresPorNome.get(nomeFornPadronizado)
-        const ehPago = Boolean(dataPagto && /^\d{4}-\d{2}-\d{2}$/.test(dataPagto))
-        const statusParcela: 'Pendente' | 'Paga' = ehPago ? 'Paga' : 'Pendente'
+
+        // (2) TODAS AS DESPESAS E BOLETOS IMPORTADOS COMO PAGOS:
+        // ao importar, gravar todo lançamento/boleto com status PAGO,
+        // usando como data de pagamento a data paga constante do arquivo;
+        // quando o arquivo não trouxer data de pagamento, usar o vencimento como data da baixa.
+        // Assim tudo entra na grade dia a dia do mês (regime de caixa) na data da baixa.
+        const dataVencEfetiva = dataVenc || dataEfetiva
+        const dataPagamentoEfetiva = dataPagto || dataVencEfetiva
+        const statusParcela: 'Pendente' | 'Paga' = 'Paga'
 
         const classificacao = inferirClassificacao(`${rawForn} ${String(rawDesc || '')}`, 'BOLETOS')
 
         const chaveDedup = gerarChaveDeduplicacao({
           lojaId: lojaObj.id,
           identificadorItem: nomeFornPadronizado,
-          data: dataVenc || dataEfetiva,
+          data: dataVencEfetiva,
           parcela: identificadorParcela,
           valor,
         })
@@ -857,7 +910,7 @@ export function parseDespesasEBoletosWorkbook(
             ? `${rawDesc} (Boleto ${sheetName})`
             : `Boleto importado de ${sheetName}`,
           dataVencimento: dataVenc || dataEfetiva,
-          dataPagamento: dataPagto || undefined,
+          dataPagamento: dataPagamentoEfetiva,
           statusParcela,
           numeroParcela,
           totalParcelas,
@@ -889,6 +942,7 @@ export function parseDespesasEBoletosWorkbook(
       linhasDuplicadas: linhasDuplicadasAba,
       linhasErros: linhasErrosAba,
       totalValor: Math.round(totalValorAba * 100) / 100,
+      status: 'importada',
     })
   }
 
@@ -927,7 +981,9 @@ export async function salvarLoteDespesasEBoletos(params: {
   const res: ResultadoGravacaoDespesasEBoletos = {
     sucesso: true,
     lancamentosCriados: 0,
+    lancamentosAtualizados: 0,
     parcelasCriadas: 0,
+    parcelasAtualizadas: 0,
     fornecedoresCriados: 0,
     duplicadosIgnorados: 0,
     errosPorLinha: [],
@@ -965,34 +1021,48 @@ export async function salvarLoteDespesasEBoletos(params: {
     mapaFornecedorPorNome.set(normalizarNomeFornecedor(f.nome_padronizado), f)
   }
 
-  // Set de chaves já gravadas no banco de lançamentos e parcelas
-  const chavesExistentesNoBanco = new Set<string>()
-
+  // (3) REIMPORTAÇÃO ATUALIZA REGISTROS EXISTENTES:
+  // Mapas de registros existentes indexados pela chave de deduplicação idempotente
+  // para permitir atualização in-place de status e data de pagamento
+  const mapaLancamentosPorChave = new Map<string, DespesaLancamento>()
   for (const l of lancamentosExistentes) {
-    const nomeId = l.fornecedor_nome || l.expand?.fornecedor_id?.nome_padronizado || ''
+    const nomeId =
+      l.fornecedor_nome ||
+      l.expand?.fornecedor_id?.nome_padronizado ||
+      l.expand?.descricao_id?.descricao_padronizada ||
+      l.observacao ||
+      ''
     if (nomeId) {
       const k = gerarChaveDeduplicacao({
         lojaId: l.loja_id,
         identificadorItem: nomeId,
-        data: l.data || '',
+        data: (l.data || '').slice(0, 10),
         parcela: `${l.qtd_parcelas || 1}/${l.qtd_parcelas || 1}`,
         valor: l.valor,
       })
-      chavesExistentesNoBanco.add(k)
+      if (!mapaLancamentosPorChave.has(k)) {
+        mapaLancamentosPorChave.set(k, l)
+      }
     }
   }
 
+  const mapaParcelasPorChave = new Map<string, DespesaParcela>()
   for (const p of parcelasExistentes) {
     const nomeId = p.fornecedor_nome || p.descricao || ''
     const k = gerarChaveDeduplicacao({
       lojaId: p.loja_id,
       identificadorItem: nomeId,
-      data: p.data_vencimento || '',
+      data: (p.data_vencimento || '').slice(0, 10),
       parcela: p.identificador_parcela || `${p.numero_parcela}/${p.total_parcelas}`,
       valor: p.valor,
     })
-    chavesExistentesNoBanco.add(k)
+    if (!mapaParcelasPorChave.has(k)) {
+      mapaParcelasPorChave.set(k, p)
+    }
   }
+
+  // Chaves processadas dentro desta rodada de execução para evitar atualizar o mesmo registro mais de uma vez
+  const chavesProcessadasNestaRodada = new Set<string>()
 
   // 2. Criação automática de novos fornecedores que ainda não existem
   if (onProgresso) onProgresso('Criando novos fornecedores identificados...', 15)
@@ -1026,10 +1096,61 @@ export async function salvarLoteDespesasEBoletos(params: {
       onProgresso(`Gravando lançamentos (${processados}/${total})...`, pct)
     }
 
-    // Deduplicação idempotente: checa se a chave já existe no banco
-    if (chavesExistentesNoBanco.has(item.chaveDedup)) {
+    // Evita reprocessar a mesma chave mais de uma vez dentro do mesmo lote
+    if (chavesProcessadasNestaRodada.has(item.chaveDedup)) {
       res.duplicadosIgnorados++
       continue
+    }
+
+    const dataVenc = item.dataVencimento || item.data
+    const dataPagto = item.dataPagamento || item.dataVencimento || item.data
+    const statusParc = 'Paga' as const
+
+    // (3) REIMPORTAÇÃO ATUALIZA REGISTROS EXISTENTES:
+    // A deduplicação idempotente permanece (reimportar o mesmo arquivo deve inserir zero linhas novas),
+    // MAS quando o lançamento/parcela já existir (chave de deduplicação casar),
+    // ATUALIZAR status de pagamento e data de baixa conforme o item (2) —
+    // os registros já importados na rodada anterior estão como pendentes e precisam passar a pagos;
+    // não duplicar, atualizar. O relatório final deve distinguir inserções de atualizações.
+    const parcelaExistente = mapaParcelasPorChave.get(item.chaveDedup)
+    const lancamentoExistente = mapaLancamentosPorChave.get(item.chaveDedup)
+
+    if (parcelaExistente) {
+      try {
+        const precisaAtualizar =
+          parcelaExistente.status !== 'Paga' ||
+          !parcelaExistente.data_pagamento ||
+          parcelaExistente.data_pagamento.slice(0, 10) !== dataPagto.slice(0, 10)
+
+        if (precisaAtualizar) {
+          const patchData: Partial<DespesaParcela> = {
+            status: 'Paga',
+            data_pagamento: dataPagto,
+            pago_por_id: usuarioId || parcelaExistente.pago_por_id || null,
+            pago_por_nome: usuarioNome || parcelaExistente.pago_por_nome || 'Importador',
+          }
+          await pb.collection('despesas_parcelas').update(parcelaExistente.id, patchData)
+          res.parcelasAtualizadas++
+        }
+
+        // Se houver lançamento pai existente, também atualiza data/atualizado_por se necessário
+        if (lancamentoExistente) {
+          await pb.collection('despesas_lancamentos').update(lancamentoExistente.id, {
+            atualizado_por_id: usuarioId || null,
+            atualizado_por_nome: usuarioNome || 'Importador',
+          })
+          res.lancamentosAtualizados++
+        }
+
+        chavesProcessadasNestaRodada.add(item.chaveDedup)
+        continue
+      } catch (err: any) {
+        console.error(`Erro ao atualizar registro existente (${item.chaveDedup}):`, err)
+        res.errosPorLinha.push(
+          `Aba ${item.abaNome} (${item.lojaCodigo} - R$ ${item.valor.toFixed(2)}): ${err?.message || err}`,
+        )
+        continue
+      }
     }
 
     // Se tiver fornecedor, vincula com o ID do fornecedor do mapa
@@ -1077,12 +1198,7 @@ export async function salvarLoteDespesasEBoletos(params: {
       res.lancamentosCriados++
 
       // 2. Grava a parcela correspondente em despesas_parcelas
-      // (Para boletos e despesas, gera o registro da parcela garantindo que
-      // boletos pendentes alimentem a agenda de próximos pagamentos e os pagos entrem na grade caixa)
-      const dataVenc = item.dataVencimento || item.data
-      const statusParc = item.statusParcela || 'Pendente'
-      const dataPagto = item.dataPagamento || (statusParc === 'Paga' ? item.data : null)
-
+      // Gravada com status PAGO e data_pagamento na data da baixa
       const descParcela =
         item.descricaoNome ||
         fornecedorNome ||
@@ -1103,16 +1219,20 @@ export async function salvarLoteDespesasEBoletos(params: {
         data_vencimento: dataVenc,
         status: statusParc,
         data_pagamento: dataPagto,
-        pago_por_id: statusParc === 'Paga' ? usuarioId || null : null,
-        pago_por_nome: statusParc === 'Paga' ? usuarioNome || 'Importador' : '',
+        pago_por_id: usuarioId || null,
+        pago_por_nome: usuarioNome || 'Importador',
         observacao: item.observacao || '',
       }
 
-      await pb.collection('despesas_parcelas').create<DespesaParcela>(payloadParc)
+      const parcCriada = await pb
+        .collection('despesas_parcelas')
+        .create<DespesaParcela>(payloadParc)
       res.parcelasCriadas++
 
-      // Registra a chave como existente para não duplicar se houver itens repetidos no mesmo lote
-      chavesExistentesNoBanco.add(item.chaveDedup)
+      // Registra no mapa local para evitar duplicatas em linhas subsequentes
+      mapaParcelasPorChave.set(item.chaveDedup, parcCriada)
+      mapaLancamentosPorChave.set(item.chaveDedup, lancCriado)
+      chavesProcessadasNestaRodada.add(item.chaveDedup)
     } catch (err: any) {
       console.error(`Erro ao gravar lançamento (${item.lojaCodigo} - ${item.valor}):`, err)
       res.errosPorLinha.push(

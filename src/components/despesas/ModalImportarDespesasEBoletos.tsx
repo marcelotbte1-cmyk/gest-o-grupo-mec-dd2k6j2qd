@@ -272,25 +272,39 @@ export const ModalImportarDespesasEBoletos: React.FC<ModalImportarDespesasEBolet
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {resultadoParse.resumosAbas.map((ra) => (
-                        <tr key={ra.nome} className="hover:bg-slate-50">
-                          <td className="p-2 font-mono text-slate-900">{ra.nome}</td>
-                          <td className="p-2 text-slate-700">{ra.tipo}</td>
-                          <td className="p-2 font-semibold text-slate-800">{ra.lojaCodigo}</td>
-                          <td className="p-2 text-right font-mono text-slate-600">
-                            {ra.linhasLidas}
-                          </td>
-                          <td className="p-2 text-right font-mono font-bold text-slate-900">
-                            {ra.linhasValidas}
-                          </td>
-                          <td className="p-2 text-right font-mono text-slate-500">
-                            {ra.linhasDuplicadas}
-                          </td>
-                          <td className="p-2 text-right font-mono text-slate-900 font-semibold">
-                            {formatBRL(ra.totalValor)}
-                          </td>
-                        </tr>
-                      ))}
+                      {resultadoParse.resumosAbas.map((ra) => {
+                        const ehIgnorada = ra.status === 'aba_ignorada' || ra.tipo === 'IGNORADA'
+                        return (
+                          <tr
+                            key={ra.nome}
+                            className={
+                              ehIgnorada
+                                ? 'bg-slate-50/70 hover:bg-slate-100/70 text-slate-500'
+                                : 'hover:bg-slate-50'
+                            }
+                          >
+                            <td className="p-2 font-mono text-slate-900">{ra.nome}</td>
+                            <td className="p-2 text-slate-700">
+                              {ehIgnorada ? 'aba ignorada' : ra.tipo}
+                            </td>
+                            <td className="p-2 font-semibold text-slate-800">
+                              {ehIgnorada ? '—' : ra.lojaCodigo}
+                            </td>
+                            <td className="p-2 text-right font-mono text-slate-600">
+                              {ehIgnorada ? '—' : ra.linhasLidas}
+                            </td>
+                            <td className="p-2 text-right font-mono font-bold text-slate-900">
+                              {ehIgnorada ? 'aba ignorada' : ra.linhasValidas}
+                            </td>
+                            <td className="p-2 text-right font-mono text-slate-500">
+                              {ehIgnorada ? '—' : ra.linhasDuplicadas}
+                            </td>
+                            <td className="p-2 text-right font-mono text-slate-900 font-semibold">
+                              {ehIgnorada ? '—' : formatBRL(ra.totalValor)}
+                            </td>
+                          </tr>
+                        )
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -411,31 +425,55 @@ export const ModalImportarDespesasEBoletos: React.FC<ModalImportarDespesasEBolet
                 </div>
               </div>
 
-              {/* Resumo linear das gravações */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded">
-                  <div className="text-[11px] text-slate-500">Lançamentos Criados</div>
-                  <div className="text-lg font-bold text-slate-900 font-mono mt-0.5">
+              {/* Resumo linear das gravações distinguindo inserções e atualizações */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 text-center">
+                <div className="p-2.5 bg-slate-50 border border-slate-200 rounded">
+                  <div className="text-[10px] text-slate-500">Lançamentos Criados</div>
+                  <div className="text-base font-bold text-slate-900 font-mono mt-0.5">
                     {resultadoGravacao.lancamentosCriados}
                   </div>
                 </div>
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded">
-                  <div className="text-[11px] text-slate-500">Parcelas Gravadas</div>
-                  <div className="text-lg font-bold text-slate-900 font-mono mt-0.5">
+                <div className="p-2.5 bg-slate-50 border border-slate-200 rounded">
+                  <div className="text-[10px] text-slate-500">Lançamentos Atualizados</div>
+                  <div className="text-base font-bold text-blue-900 font-mono mt-0.5">
+                    {resultadoGravacao.lancamentosAtualizados}
+                  </div>
+                </div>
+                <div className="p-2.5 bg-slate-50 border border-slate-200 rounded">
+                  <div className="text-[10px] text-slate-500">Parcelas Criadas</div>
+                  <div className="text-base font-bold text-slate-900 font-mono mt-0.5">
                     {resultadoGravacao.parcelasCriadas}
                   </div>
                 </div>
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded">
-                  <div className="text-[11px] text-slate-500">Fornecedores Criados</div>
-                  <div className="text-lg font-bold text-slate-900 font-mono mt-0.5">
+                <div className="p-2.5 bg-slate-50 border border-slate-200 rounded">
+                  <div className="text-[10px] text-slate-500">Parcelas Atualizadas</div>
+                  <div className="text-base font-bold text-blue-900 font-mono mt-0.5">
+                    {resultadoGravacao.parcelasAtualizadas}
+                  </div>
+                </div>
+                <div className="p-2.5 bg-slate-50 border border-slate-200 rounded">
+                  <div className="text-[10px] text-slate-500">Fornecedores Criados</div>
+                  <div className="text-base font-bold text-slate-900 font-mono mt-0.5">
                     {resultadoGravacao.fornecedoresCriados}
                   </div>
                 </div>
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded">
-                  <div className="text-[11px] text-slate-500">Duplicados Ignorados</div>
-                  <div className="text-lg font-bold text-amber-800 font-mono mt-0.5">
+                <div className="p-2.5 bg-slate-50 border border-slate-200 rounded">
+                  <div className="text-[10px] text-slate-500">Duplicados / Mantidos</div>
+                  <div className="text-base font-bold text-slate-700 font-mono mt-0.5">
                     {resultadoGravacao.duplicadosIgnorados}
                   </div>
+                </div>
+              </div>
+
+              {/* Destaque informativo linear */}
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded text-slate-700 text-xs space-y-1">
+                <div>
+                  • Inserções novas: {resultadoGravacao.lancamentosCriados} lançamentos e{' '}
+                  {resultadoGravacao.parcelasCriadas} parcelas.
+                </div>
+                <div>
+                  • Atualizações idempotentes: {resultadoGravacao.parcelasAtualizadas} parcelas
+                  atualizadas para status Paga com data da baixa.
                 </div>
               </div>
 
