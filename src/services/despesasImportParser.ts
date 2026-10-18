@@ -8,6 +8,7 @@ import type {
   MarcaDespesa,
   ClassificacaoDespesa,
   DespesaLancamento,
+  TipoDespesaLancamento,
   DespesaParcela,
 } from '@/types'
 import { somarDataVencimento } from './despesas'
