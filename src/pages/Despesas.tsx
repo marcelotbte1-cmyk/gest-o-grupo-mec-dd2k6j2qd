@@ -1872,7 +1872,7 @@ export const Despesas: React.FC = () => {
       {abaAtiva === 'grade_despesas' && (
         <GradeDespesasGruposTab
           lojas={lojas}
-          competenciasDisponiveis={mesesDisponiveis.map((m) => m.competencia)}
+          competenciasDisponiveis={mesesDisponiveis.map((m) => m.chave)}
           competenciaInicial={competenciaSelecionada}
         />
       )}
@@ -1881,7 +1881,7 @@ export const Despesas: React.FC = () => {
       {abaAtiva === 'grade_cmv' && (
         <GradeCmvFornecedoresTab
           lojas={lojas}
-          competenciasDisponiveis={mesesDisponiveis.map((m) => m.competencia)}
+          competenciasDisponiveis={mesesDisponiveis.map((m) => m.chave)}
           competenciaInicial={competenciaSelecionada}
         />
       )}

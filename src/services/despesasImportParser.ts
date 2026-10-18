@@ -654,7 +654,7 @@ export function parseDespesasEBoletosWorkbook(
             // Testa se a coluna é uma competência de data
             const comp = parseCompetenciaHeader(cell)
             if (comp) {
-              const [anoStr, mesStr] = comp.split('-')
+              const [anoStr] = comp.split('-')
               const ano = parseInt(anoStr, 10)
               // FILTRO TEMPORAL: SOMENTE competências >= jan/2026
               if (ano >= 2026) {
@@ -667,9 +667,9 @@ export function parseDespesasEBoletosWorkbook(
 
         if ((cGrupo >= 0 || cDesc >= 0) && comps.length > 0) {
           headerRowIdx = r
-          colGrupo = cGrupo
-          colDescricao = cDesc
-          colCod = cCod
+          colGrupo = cGrupo >= 0 ? cGrupo : 1
+          colDescricao = cDesc >= 0 ? cDesc : 2
+          colCod = cCod >= 0 ? cCod : 0
           colunasCompetencias.push(...comps)
           break
         }
@@ -682,6 +682,10 @@ export function parseDespesasEBoletosWorkbook(
         continue
       }
 
+      // Regra (1): L01, L02, L04, L05, L07, L08, L09 e L10 -> Grupo na COLUNA B (índice 1).
+      // L03, L06 e L11 -> Linhas azuis = somatório do subgrupo.
+      const isLayoutAzul = codigoLx === 'L3' || codigoLx === 'L6' || codigoLx === 'L11'
+
       // 2. Itera sobre as linhas de dados da matriz
       let grupoAtual = ''
       for (let r = headerRowIdx + 1; r < rows.length; r++) {
@@ -689,15 +693,19 @@ export function parseDespesasEBoletosWorkbook(
         const row = rows[r]
         if (!Array.isArray(row) || row.length === 0) continue
 
-        const isLayoutAzul = codigoLx === 'L3' || codigoLx === 'L6' || codigoLx === 'L11'
-
         let rawGrupo = ''
         let rawDesc = ''
 
         if (!isLayoutAzul) {
           // Layout L01, L02, L04, L05, L07, L08, L09, L10:
-          // Grupo de despesas na coluna B (colGrupo) de cada linha
-          rawGrupo = colGrupo >= 0 && row[colGrupo] ? String(row[colGrupo]).trim() : ''
+          // Grupo de despesas na COLUNA B de cada linha, gravado em cada lançamento
+          const colB = colGrupo >= 0 ? colGrupo : 1
+          const colC = colDescricao >= 0 ? colDescricao : 2
+          const cellB = row[colB] !== undefined && row[colB] !== null ? String(row[colB]).trim() : ''
+          const cellC = row[colC] !== undefined && row[colC] !== null ? String(row[colC]).trim() : ''
+          const cellA = row[0] !== undefined && row[0] !== null ? String(row[0]).trim() : ''
+
+          rawGrupo = cellB
           if (
             rawGrupo &&
             !rawGrupo.toUpperCase().startsWith('TOTAL') &&
@@ -706,33 +714,24 @@ export function parseDespesasEBoletosWorkbook(
             grupoAtual = rawGrupo
           }
 
-          rawDesc =
-            colDescricao >= 0 && row[colDescricao]
-              ? String(row[colDescricao]).trim()
-              : colCod >= 0 && row[colCod]
-                ? String(row[colCod]).trim()
-                : ''
+          rawDesc = cellC || cellB || cellA
         } else {
           // Layout L03, L06, L11:
-          // Linhas azuis representam o somatório do SUBGRUPO de despesas e definem o grupo dos itens abaixo dela.
-          // Identificação de linha azul:
-          // 1. Célula na coluna 0 ou colDescricao com estilo/cor de preenchimento azul/azul-claro
-          // 2. Ou rótulo em caixa alta que é nome de subgrupo conhecido (ex: IMPOSTOS, CONSUMO, OCUPAÇÃO, PESSOAL)
-          //    onde não há valor nas colunas de itens ou o valor da linha coincide com a soma dos itens seguintes.
-          // NUNCA criar lançamento a partir da linha azul!
+          // LINHAS AZUIS = somatório do subgrupo: a linha azul define o grupo dos itens abaixo dela e NUNCA vira lançamento!
+          // Exemplo comprovado: L6 jan/2026 com "IMPOSTOS" e "SIMPLES" ambos R$ 4.532,36.
+          // A linha "IMPOSTOS" é a linha azul (subgrupo somatório), "SIMPLES" é o item.
+          const colDesc = colDescricao >= 0 ? colDescricao : 1
           const cell0 = row[0] !== undefined && row[0] !== null ? String(row[0]).trim() : ''
-          const cellDesc =
-            colDescricao >= 0 && row[colDescricao] ? String(row[colDescricao]).trim() : ''
+          const cellDesc = row[colDesc] !== undefined && row[colDesc] !== null ? String(row[colDesc]).trim() : ''
           const textoLinha = (cellDesc || cell0).trim()
 
           // Verifica se a célula do sheet possui cor azul no estilo
           let ehLinhaAzulEstilo = false
           try {
             const cellRef0 = XLSX.utils.encode_cell({ r, c: 0 })
-            const cellRefDesc =
-              colDescricao >= 0 ? XLSX.utils.encode_cell({ r, c: colDescricao }) : null
+            const cellRefDesc = XLSX.utils.encode_cell({ r, c: colDesc })
             const cObj0 = sheet[cellRef0]
-            const cObjDesc = cellRefDesc ? sheet[cellRefDesc] : null
+            const cObjDesc = sheet[cellRefDesc]
             const fill0 = cObj0?.s?.fill?.fgColor?.rgb || cObj0?.s?.fill?.bgColor?.rgb || ''
             const fillDesc =
               cObjDesc?.s?.fill?.fgColor?.rgb || cObjDesc?.s?.fill?.bgColor?.rgb || ''
@@ -741,8 +740,11 @@ export function parseDespesasEBoletosWorkbook(
                 (fill0.startsWith('00') ||
                   fill0.startsWith('1B') ||
                   fill0.startsWith('2E') ||
+                  fill0.startsWith('3') ||
                   fill0.startsWith('4F') ||
                   fill0.startsWith('5B') ||
+                  fill0.startsWith('6') ||
+                  fill0.startsWith('7') ||
                   fill0.startsWith('8E') ||
                   fill0.startsWith('9B') ||
                   fill0.startsWith('B0') ||
@@ -752,8 +754,11 @@ export function parseDespesasEBoletosWorkbook(
                 (fillDesc.startsWith('00') ||
                   fillDesc.startsWith('1B') ||
                   fillDesc.startsWith('2E') ||
+                  fillDesc.startsWith('3') ||
                   fillDesc.startsWith('4F') ||
                   fillDesc.startsWith('5B') ||
+                  fillDesc.startsWith('6') ||
+                  fillDesc.startsWith('7') ||
                   fillDesc.startsWith('8E') ||
                   fillDesc.startsWith('9B') ||
                   fillDesc.startsWith('B0') ||
@@ -766,8 +771,6 @@ export function parseDespesasEBoletosWorkbook(
             /* ignore style check fallback */
           }
 
-          // Se a linha tem apenas 1 texto que nomeia um grupo (ex: IMPOSTOS, SERVIÇOS, PESSOAL, OCUPAÇÃO)
-          // ou começa com palavras típicas de subgrupo e não possui itens detalhados
           const normTexto = normalizarTexto(textoLinha)
           const ehSubgrupoNome =
             normTexto === 'impostos' ||
@@ -786,13 +789,16 @@ export function parseDespesasEBoletosWorkbook(
             normTexto === 'marketing' ||
             normTexto === 'divulgacao' ||
             normTexto === 'despesas com veiculos' ||
-            normTexto === 'custos de ocupacao'
+            normTexto === 'custos de ocupacao' ||
+            normTexto === 'custo de ocupacao' ||
+            normTexto === 'despesas operacionais' ||
+            normTexto === 'despesas administrativas' ||
+            normTexto === 'ti e sistemas' ||
+            normTexto === 'telefonia e internet'
 
-          // Prova do erro atual: L6 jan/2026 tem "IMPOSTOS" e "SIMPLES" ambos R$ 4.532,36
-          // "IMPOSTOS" é a linha azul somatório do subgrupo; o lançamento real é "SIMPLES" com grupo "IMPOSTOS".
+          // Linha azul define o grupo para os itens seguintes e NUNCA vira lançamento
           if (ehLinhaAzulEstilo || ehSubgrupoNome) {
             grupoAtual = textoLinha
-            // Linha azul vira subtotal de validação, NUNCA lançamento!
             continue
           }
 
@@ -805,9 +811,11 @@ export function parseDespesasEBoletosWorkbook(
           normDesc.startsWith('total') ||
           normDesc.startsWith('subtotal') ||
           normDesc.includes('total geral') ||
+          normDesc.includes('somatorio') ||
           normDesc === 'cod.' ||
           normDesc === 'despesas' ||
-          normDesc === 'descricao'
+          normDesc === 'descricao' ||
+          normDesc === 'grupo de despesas'
         ) {
           // Ignora subtotais e cabeçalhos repetidos
           continue
