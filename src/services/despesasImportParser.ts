@@ -10,6 +10,7 @@ import type {
   DespesaLancamento,
   TipoDespesaLancamento,
   DespesaParcela,
+  StatusDespesaParcela,
 } from '@/types'
 import { somarDataVencimento } from './despesas'
 
@@ -713,13 +714,18 @@ export function parseDespesasEBoletosWorkbook(
           continue
         }
 
-        // Descrição textual padronizada
-        const descricaoPadronizada = rawDesc
-        const grupoNomeEfetivo = grupoAtual || 'Geral'
+        // Descrição textual padronizada e Fornecedor normalizado a partir da descrição
+        const descricaoPadronizada = rawDesc.trim()
+        const grupoNomeEfetivo = (grupoAtual && grupoAtual.trim()) || 'Geral'
         const classificacao = inferirClassificacao(
           `${grupoNomeEfetivo} ${descricaoPadronizada}`,
           'DESPESAS',
         )
+
+        // Preenche fornecedorNomePadronizado com a própria descrição normalizada caso não seja aba de fornecedor
+        const fornNomePadronizado = normalizarNomeFornecedor(descricaoPadronizada)
+        fornecedoresDetectadosSet.add(fornNomePadronizado)
+        const fornObj = mapaFornecedoresPorNome.get(fornNomePadronizado)
 
         const grupoObj = mapaGruposPorNome.get(normalizarTexto(grupoNomeEfetivo))
         const descObj = mapaDescricoesPorNome.get(normalizarTexto(descricaoPadronizada))
@@ -755,6 +761,9 @@ export function parseDespesasEBoletosWorkbook(
             grupoId: grupoObj?.id,
             descricaoNome: descricaoPadronizada,
             descricaoId: descObj?.id,
+            fornecedorNomeOriginal: descricaoPadronizada,
+            fornecedorNomePadronizado: fornNomePadronizado,
+            fornecedorId: fornObj?.id,
             valor,
             observacao: `Importado de ${sheetName} (competência ${colComp.competencia})`,
             dataVencimento: colComp.dataIso,
@@ -784,36 +793,28 @@ export function parseDespesasEBoletosWorkbook(
     }
 
     // -------------------------------------------------------------
-    // CASO B: ABA BOLETOS (Estrutura Linear Real - Item A)
-    // As abas "BOLETOS - Lx" são LINEARES:
-    // - Coluna A (índice 0): FORNECEDOR
-    // - Coluna C (índice 2): MÊS DE LANÇAMENTO (competência - ex: "jan/26", data ou texto)
-    // - Coluna D (índice 3): VALOR pago
-    // Cada linha = UM BOLETO.
-    // Todas as 8 abas de boletos (inclusive L6 e L11) possuem boletos lineares.
-    // Ignorar vazios, zeros, erros de fórmula (#REF!, #VALUE!) e linhas de total.
-    // Status PAGO, data da baixa no mês da coluna C (dia 1º quando não houver dia).
-    // Várias linhas do mesmo fornecedor no mesmo mês são legítimas — lançar cada uma.
+    // CASO B: ABA BOLETOS
+    // Suporta AMBOS os layouts reais existentes no arquivo:
+    // (B.1) Layout Matricial:
+    //       Linha de cabeçalho contém 'FORNECEDOR' na Coluna A e colunas de datas / competências
+    //       (ex: 2022-07-23, 2026-01-01, jan/26... coluna AR = total).
+    // (B.2) Layout Linear:
+    //       Coluna A = Fornecedor, Coluna C = Mês/Competência, Coluna D = Valor.
     // -------------------------------------------------------------
     else if (tipoAba === 'BOLETOS') {
-      // 1. Identificar se há linha de cabeçalho ou índices de colunas
-      // Padrão canônico confirmado pelo usuário:
-      // Coluna A (0) = Fornecedor
-      // Coluna C (2) = Competência / Mês de lançamento
-      // Coluna D (3) = Valor
-      // Mas faz detecção flexível pelo cabeçalho caso as colunas variem 1 posição
-      let headerRowIdx = -1
-      let colForn = 0 // padrão Coluna A (0)
-      let colComp = 2 // padrão Coluna C (2)
-      let colValor = 3 // padrão Coluna D (3)
+      // 1. Detecta se a aba é MATRICIAL ou LINEAR
+      let ehMatricial = false
+      let headerRowIdxMatriz = -1
+      let colFornMatriz = -1
+      const colunasCompetenciasMatriz: { colIdx: number; competencia: string; dataIso: string }[] =
+        []
 
-      for (let r = 0; r < Math.min(rows.length, 10); r++) {
+      for (let r = 0; r < Math.min(rows.length, 15); r++) {
         const row = rows[r]
         if (!Array.isArray(row)) continue
 
-        let foundForn = -1
-        let foundComp = -1
-        let foundVal = -1
+        let cForn = -1
+        const comps: { colIdx: number; competencia: string; dataIso: string }[] = []
 
         row.forEach((cell, idx) => {
           const norm = normalizarTexto(cell)
@@ -825,209 +826,353 @@ export function parseDespesasEBoletosWorkbook(
             norm.includes('favorecido') ||
             norm.includes('beneficiario')
           ) {
-            foundForn = idx
-          } else if (
-            norm.includes('mes') ||
-            norm.includes('competencia') ||
-            norm.includes('lancamento') ||
-            norm.includes('periodo')
-          ) {
-            foundComp = idx
-          } else if (
-            norm.includes('valor') ||
-            norm === 'total' ||
-            norm.includes('vlr') ||
-            norm.includes('pago')
-          ) {
-            foundVal = idx
+            cForn = idx
+          } else {
+            const comp = parseCompetenciaHeader(cell)
+            if (comp) {
+              const [anoStr] = comp.split('-')
+              const ano = parseInt(anoStr, 10)
+              if (ano >= 2026 && ano <= 2027) {
+                const dataIso = `${comp}-01`
+                comps.push({ colIdx: idx, competencia: comp, dataIso })
+              }
+            }
           }
         })
 
-        if (foundForn >= 0 || (foundComp >= 0 && foundVal >= 0)) {
-          headerRowIdx = r
-          if (foundForn >= 0) colForn = foundForn
-          if (foundComp >= 0) colComp = foundComp
-          if (foundVal >= 0) colValor = foundVal
+        // Se encontrou coluna Fornecedor e VÁRIAS colunas de competências (>= 2 colunas), é MATRIZ!
+        if (cForn >= 0 && comps.length >= 2) {
+          ehMatricial = true
+          headerRowIdxMatriz = r
+          colFornMatriz = cForn
+          colunasCompetenciasMatriz.push(...comps)
           break
         }
       }
 
-      // Se não encontrou linha com texto de cabeçalho, assume que a linha 0 pode ser cabeçalho
-      // ou que os dados começam na linha 1
-      const startRow = headerRowIdx >= 0 ? headerRowIdx + 1 : 1
+      if (ehMatricial) {
+        // =========================================================
+        // B.1: BOLETOS MATRICIAIS (Ex.: BOLETOS - L1)
+        // Linha = Fornecedor | Colunas = Competências (jan/2026...)
+        // =========================================================
+        const ocorrenciasChaveBoletos = new Map<string, number>()
 
-      // Contador de ocorrências de boleto por chave (loja+fornecedor+competencia+valor)
-      // para permitir que VÁRIAS linhas do mesmo fornecedor no mesmo mês sejam legítimas (cada uma é um lançamento)
-      const ocorrenciasChaveBoletos = new Map<string, number>()
+        for (let r = headerRowIdxMatriz + 1; r < rows.length; r++) {
+          linhasLidasAba++
+          const row = rows[r]
+          if (!Array.isArray(row) || row.length === 0) continue
 
-      for (let r = startRow; r < rows.length; r++) {
-        linhasLidasAba++
-        const row = rows[r]
-        if (!Array.isArray(row) || row.length === 0) continue
+          const cellForn = colFornMatriz >= 0 ? row[colFornMatriz] : row[0]
+          const rawForn = cellForn !== undefined && cellForn !== null ? String(cellForn).trim() : ''
+          if (!rawForn) continue
 
-        // 1. Fornecedor (Coluna A / colForn)
-        const cellForn = row[colForn]
-        const rawForn = cellForn !== undefined && cellForn !== null ? String(cellForn).trim() : ''
-        if (!rawForn) continue
+          const normForn = normalizarTexto(rawForn)
+          if (
+            normForn.startsWith('total') ||
+            normForn.startsWith('subtotal') ||
+            normForn.includes('total geral') ||
+            normForn === 'fornecedor' ||
+            normForn === 'fornecedores' ||
+            normForn === 'favorecido' ||
+            normForn === 'boletos'
+          ) {
+            continue
+          }
 
-        const normForn = normalizarTexto(rawForn)
-        if (
-          normForn.startsWith('total') ||
-          normForn.startsWith('subtotal') ||
-          normForn.includes('total geral') ||
-          normForn === 'fornecedor' ||
-          normForn === 'fornecedores' ||
-          normForn === 'favorecido' ||
-          normForn === 'boletos'
-        ) {
-          // Ignora linhas de totalização ou cabeçalho repetido
-          continue
-        }
+          const nomeFornPadronizado = normalizarNomeFornecedor(rawForn)
+          fornecedoresDetectadosSet.add(nomeFornPadronizado)
+          const fornObj = mapaFornecedoresPorNome.get(nomeFornPadronizado)
+          const descObj = mapaDescricoesPorNome.get(normalizarTexto(rawForn))
+          const classificacao = inferirClassificacao(rawForn, 'BOLETOS')
 
-        // 2. Valor (Coluna D / colValor)
-        // Se a coluna D estiver vazia, tenta colunas adjacentes (ex: col 2 se não for comp, ou col 3, col 4)
-        let cellValor = row[colValor]
-        let valor = parseNumeroSeguro(cellValor)
+          for (const colComp of colunasCompetenciasMatriz) {
+            const cellValor = row[colComp.colIdx]
+            const valor = parseNumeroSeguro(cellValor)
+            if (valor <= 0) continue
 
-        if (valor <= 0) {
-          // Tenta inspecionar outras colunas da linha para achar o valor numérico
-          for (let c = 0; c < row.length; c++) {
-            if (c === colForn || c === colComp) continue
-            const vTentativa = parseNumeroSeguro(row[c])
-            if (vTentativa > 0) {
-              valor = vTentativa
-              break
+            const [anoStr, mesStr] = colComp.competencia.split('-')
+            const ano = parseInt(anoStr, 10)
+            const mes = parseInt(mesStr, 10)
+
+            // Sanidade de data
+            if (ano < 2025 || ano > 2027) {
+              linhasErrosAba++
+              avisos.push(
+                `Aba "${sheetName}" linha ${r + 1}: competência "${colComp.competencia}" fora da faixa 2025–2027.`,
+              )
+              continue
+            }
+            if (ano < 2026) continue
+
+            const baseKey = `${lojaObj.id}_${nomeFornPadronizado}_${colComp.dataIso}_${Math.round(valor * 100)}`
+            const ordinal = (ocorrenciasChaveBoletos.get(baseKey) || 0) + 1
+            ocorrenciasChaveBoletos.set(baseKey, ordinal)
+
+            const identificadorParcela = ordinal > 1 ? `${ordinal}/${ordinal}` : '1/1'
+            const chaveDedup = gerarChaveDeduplicacao({
+              lojaId: lojaObj.id,
+              identificadorItem: nomeFornPadronizado,
+              data: colComp.dataIso,
+              parcela: identificadorParcela,
+              valor,
+            })
+
+            const ehBoletoFuturo = colComp.competencia > mesCorrenteRef
+            const statusParcela: StatusDespesaParcela = ehBoletoFuturo ? 'Pendente' : 'Paga'
+            const dataPagamento = ehBoletoFuturo ? undefined : colComp.dataIso
+            const observacao = ehBoletoFuturo
+              ? `Boleto ${nomeFornPadronizado} (${sheetName} - a pagar vencimento ${colComp.dataIso})`
+              : `Boleto ${nomeFornPadronizado} (${sheetName} - competência ${colComp.competencia})`
+
+            const itemLanc: ItemLancamentoImportado = {
+              tipoAba: 'BOLETOS',
+              abaNome: sheetName,
+              lojaCodigo: codigoLx,
+              lojaId: lojaObj.id,
+              lojaNome: lojaObj.nome,
+              data: colComp.dataIso,
+              competencia: colComp.competencia,
+              ano,
+              mes,
+              classificacao,
+              fornecedorNomeOriginal: rawForn,
+              fornecedorNomePadronizado: nomeFornPadronizado,
+              fornecedorId: fornObj?.id,
+              descricaoNome: rawForn,
+              descricaoId: descObj?.id,
+              valor,
+              observacao,
+              dataVencimento: colComp.dataIso,
+              dataPagamento,
+              statusParcela,
+              numeroParcela: ordinal,
+              totalParcelas: ordinal,
+              identificadorParcela,
+              chaveDedup,
+            }
+
+            if (chavesDoLote.has(chaveDedup)) {
+              linhasDuplicadasAba++
+              itemLanc.ehDuplicado = true
+              itemLanc.motivoDuplicado = 'Duplicado dentro do próprio arquivo'
+              lancamentosDuplicados.push(itemLanc)
+            } else {
+              chavesDoLote.add(chaveDedup)
+              linhasValidasAba++
+              totalValorAba += valor
+              lancamentosValidos.push(itemLanc)
             }
           }
         }
+      } else {
+        // =========================================================
+        // B.2: BOLETOS LINEARES (Ex.: Fornecedor Col A, Mês Col C, Valor Col D)
+        // =========================================================
+        let headerRowIdx = -1
+        let colForn = 0 // padrão Coluna A (0)
+        let colComp = 2 // padrão Coluna C (2)
+        let colValor = 3 // padrão Coluna D (3)
 
-        // Ignorar vazios, zeros e erros de fórmula
-        if (valor <= 0) continue
+        for (let r = 0; r < Math.min(rows.length, 10); r++) {
+          const row = rows[r]
+          if (!Array.isArray(row)) continue
 
-        // 3. Mês de lançamento / Competência (Coluna C / colComp)
-        const cellComp = row[colComp]
-        let competenciaEfetiva = parseCompetenciaHeader(cellComp)
+          let foundForn = -1
+          let foundComp = -1
+          let foundVal = -1
 
-        // Se parseCompetenciaHeader não retornou competência direta, tenta parseDataPlanilha
-        if (!competenciaEfetiva) {
-          const dataPlan = parseDataPlanilha(cellComp)
-          if (dataPlan && /^\d{4}-\d{2}-\d{2}$/.test(dataPlan)) {
-            competenciaEfetiva = dataPlan.slice(0, 7)
+          row.forEach((cell, idx) => {
+            const norm = normalizarTexto(cell)
+            if (!norm) return
+
+            if (
+              norm === 'fornecedor' ||
+              norm.includes('fornecedores') ||
+              norm.includes('favorecido') ||
+              norm.includes('beneficiario')
+            ) {
+              foundForn = idx
+            } else if (
+              norm.includes('mes') ||
+              norm.includes('competencia') ||
+              norm.includes('lancamento') ||
+              norm.includes('periodo')
+            ) {
+              foundComp = idx
+            } else if (
+              norm.includes('valor') ||
+              norm === 'total' ||
+              norm.includes('vlr') ||
+              norm.includes('pago')
+            ) {
+              foundVal = idx
+            }
+          })
+
+          if (foundForn >= 0 || (foundComp >= 0 && foundVal >= 0)) {
+            headerRowIdx = r
+            if (foundForn >= 0) colForn = foundForn
+            if (foundComp >= 0) colComp = foundComp
+            if (foundVal >= 0) colValor = foundVal
+            break
           }
         }
 
-        // Se ainda não achou na coluna C, tenta inspecionar as outras células da linha (exceto fornecedor e valor)
-        if (!competenciaEfetiva) {
-          for (let c = 0; c < row.length; c++) {
-            if (c === colForn || c === colValor) continue
-            const cTentativa = parseCompetenciaHeader(row[c])
-            if (cTentativa) {
-              competenciaEfetiva = cTentativa
-              break
-            }
-            const dtTentativa = parseDataPlanilha(row[c])
-            if (dtTentativa && /^\d{4}-\d{2}-\d{2}$/.test(dtTentativa)) {
-              competenciaEfetiva = dtTentativa.slice(0, 7)
-              break
+        const startRow = headerRowIdx >= 0 ? headerRowIdx + 1 : 1
+        const ocorrenciasChaveBoletos = new Map<string, number>()
+
+        for (let r = startRow; r < rows.length; r++) {
+          linhasLidasAba++
+          const row = rows[r]
+          if (!Array.isArray(row) || row.length === 0) continue
+
+          const cellForn = row[colForn]
+          const rawForn = cellForn !== undefined && cellForn !== null ? String(cellForn).trim() : ''
+          if (!rawForn) continue
+
+          const normForn = normalizarTexto(rawForn)
+          if (
+            normForn.startsWith('total') ||
+            normForn.startsWith('subtotal') ||
+            normForn.includes('total geral') ||
+            normForn === 'fornecedor' ||
+            normForn === 'fornecedores' ||
+            normForn === 'favorecido' ||
+            normForn === 'boletos'
+          ) {
+            continue
+          }
+
+          let cellValor = row[colValor]
+          let valor = parseNumeroSeguro(cellValor)
+
+          if (valor <= 0) {
+            for (let c = 0; c < row.length; c++) {
+              if (c === colForn || c === colComp) continue
+              const vTentativa = parseNumeroSeguro(row[c])
+              if (vTentativa > 0) {
+                valor = vTentativa
+                break
+              }
             }
           }
-        }
 
-        // Se não conseguiu identificar competência ou for anterior a 2026, ignora
-        if (!competenciaEfetiva) {
-          continue
-        }
+          if (valor <= 0) continue
 
-        const [anoStr, mesStr] = competenciaEfetiva.split('-')
-        const ano = parseInt(anoStr, 10)
-        const mes = parseInt(mesStr, 10)
+          const cellComp = row[colComp]
+          let competenciaEfetiva = parseCompetenciaHeader(cellComp)
 
-        // VALIDAÇÃO DE SANIDADE (Tarefa 1):
-        // Se o ano convertido ficar fora da faixa 2025–2027, tratar como erro de leitura e NÃO gravar;
-        // Considerar somente jan/2026 em diante (ano >= 2026 e ano <= 2027)
-        if (ano < 2025 || ano > 2027) {
-          linhasErrosAba++
-          avisos.push(
-            `Aba "${sheetName}" linha ${r + 1}: competência "${competenciaEfetiva}" fora da faixa 2025–2027 (rejeitada pela validação de sanidade).`,
-          )
-          continue
-        }
+          if (!competenciaEfetiva) {
+            const dataPlan = parseDataPlanilha(cellComp)
+            if (dataPlan && /^\d{4}-\d{2}-\d{2}$/.test(dataPlan)) {
+              competenciaEfetiva = dataPlan.slice(0, 7)
+            }
+          }
 
-        if (ano < 2026) {
-          continue
-        }
-        // Data da baixa: primeiro dia do mês da competência (ou data completa se parseada)
-        const dataCompleta = parseDataPlanilha(cellComp)
-        const dataEfetiva =
-          dataCompleta && dataCompleta.startsWith(competenciaEfetiva)
-            ? dataCompleta
-            : `${competenciaEfetiva}-01`
+          if (!competenciaEfetiva) {
+            for (let c = 0; c < row.length; c++) {
+              if (c === colForn || c === colValor) continue
+              const cTentativa = parseCompetenciaHeader(row[c])
+              if (cTentativa) {
+                competenciaEfetiva = cTentativa
+                break
+              }
+              const dtTentativa = parseDataPlanilha(row[c])
+              if (dtTentativa && /^\d{4}-\d{2}-\d{2}$/.test(dtTentativa)) {
+                competenciaEfetiva = dtTentativa.slice(0, 7)
+                break
+              }
+            }
+          }
 
-        // Normalização do fornecedor na coluna A
-        const nomeFornPadronizado = normalizarNomeFornecedor(rawForn)
-        fornecedoresDetectadosSet.add(nomeFornPadronizado)
+          if (!competenciaEfetiva) continue
 
-        const fornObj = mapaFornecedoresPorNome.get(nomeFornPadronizado)
-        const classificacao = inferirClassificacao(rawForn, 'BOLETOS')
+          const [anoStr, mesStr] = competenciaEfetiva.split('-')
+          const ano = parseInt(anoStr, 10)
+          const mes = parseInt(mesStr, 10)
 
-        // Contador de ordinal da ocorrência no arquivo (1, 2, 3...)
-        // Várias linhas do mesmo fornecedor no mesmo mês com o mesmo valor são legítimas no arquivo!
-        const baseKey = `${lojaObj.id}_${nomeFornPadronizado}_${dataEfetiva}_${Math.round(valor * 100)}`
-        const ordinal = (ocorrenciasChaveBoletos.get(baseKey) || 0) + 1
-        ocorrenciasChaveBoletos.set(baseKey, ordinal)
+          if (ano < 2025 || ano > 2027) {
+            linhasErrosAba++
+            avisos.push(
+              `Aba "${sheetName}" linha ${r + 1}: competência "${competenciaEfetiva}" fora da faixa 2025–2027 (rejeitada pela validação de sanidade).`,
+            )
+            continue
+          }
 
-        const identificadorParcela = ordinal > 1 ? `${ordinal}/${ordinal}` : '1/1'
+          if (ano < 2026) continue
 
-        const chaveDedup = gerarChaveDeduplicacao({
-          lojaId: lojaObj.id,
-          identificadorItem: nomeFornPadronizado,
-          data: dataEfetiva,
-          parcela: identificadorParcela,
-          valor,
-        })
+          const dataCompleta = parseDataPlanilha(cellComp)
+          const dataEfetiva =
+            dataCompleta && dataCompleta.startsWith(competenciaEfetiva)
+              ? dataCompleta
+              : `${competenciaEfetiva}-01`
 
-        const ehBoletoFuturo = competenciaEfetiva > mesCorrenteRef
-        const statusParcela: StatusDespesaParcela = ehBoletoFuturo ? 'Pendente' : 'Paga'
-        const dataPagamento = ehBoletoFuturo ? undefined : dataEfetiva
-        const observacao = ehBoletoFuturo
-          ? `Boleto ${nomeFornPadronizado} (${sheetName} - a pagar vencimento ${dataEfetiva})`
-          : `Boleto ${nomeFornPadronizado} (${sheetName} - competência ${competenciaEfetiva})`
+          const nomeFornPadronizado = normalizarNomeFornecedor(rawForn)
+          fornecedoresDetectadosSet.add(nomeFornPadronizado)
 
-        const itemLanc: ItemLancamentoImportado = {
-          tipoAba: 'BOLETOS',
-          abaNome: sheetName,
-          lojaCodigo: codigoLx,
-          lojaId: lojaObj.id,
-          lojaNome: lojaObj.nome,
-          data: dataEfetiva,
-          competencia: competenciaEfetiva,
-          ano,
-          mes,
-          classificacao,
-          fornecedorNomeOriginal: rawForn,
-          fornecedorNomePadronizado: nomeFornPadronizado,
-          fornecedorId: fornObj?.id,
-          valor,
-          observacao,
-          dataVencimento: dataEfetiva,
-          dataPagamento,
-          statusParcela,
-          numeroParcela: ordinal,
-          totalParcelas: ordinal,
-          identificadorParcela,
-          chaveDedup,
-        }
+          const fornObj = mapaFornecedoresPorNome.get(nomeFornPadronizado)
+          const descObj = mapaDescricoesPorNome.get(normalizarTexto(rawForn))
+          const classificacao = inferirClassificacao(rawForn, 'BOLETOS')
 
-        if (chavesDoLote.has(chaveDedup)) {
-          linhasDuplicadasAba++
-          itemLanc.ehDuplicado = true
-          itemLanc.motivoDuplicado = 'Duplicado dentro do próprio arquivo'
-          lancamentosDuplicados.push(itemLanc)
-        } else {
-          chavesDoLote.add(chaveDedup)
-          linhasValidasAba++
-          totalValorAba += valor
-          lancamentosValidos.push(itemLanc)
+          const baseKey = `${lojaObj.id}_${nomeFornPadronizado}_${dataEfetiva}_${Math.round(valor * 100)}`
+          const ordinal = (ocorrenciasChaveBoletos.get(baseKey) || 0) + 1
+          ocorrenciasChaveBoletos.set(baseKey, ordinal)
+
+          const identificadorParcela = ordinal > 1 ? `${ordinal}/${ordinal}` : '1/1'
+
+          const chaveDedup = gerarChaveDeduplicacao({
+            lojaId: lojaObj.id,
+            identificadorItem: nomeFornPadronizado,
+            data: dataEfetiva,
+            parcela: identificadorParcela,
+            valor,
+          })
+
+          const ehBoletoFuturo = competenciaEfetiva > mesCorrenteRef
+          const statusParcela: StatusDespesaParcela = ehBoletoFuturo ? 'Pendente' : 'Paga'
+          const dataPagamento = ehBoletoFuturo ? undefined : dataEfetiva
+          const observacao = ehBoletoFuturo
+            ? `Boleto ${nomeFornPadronizado} (${sheetName} - a pagar vencimento ${dataEfetiva})`
+            : `Boleto ${nomeFornPadronizado} (${sheetName} - competência ${competenciaEfetiva})`
+
+          const itemLanc: ItemLancamentoImportado = {
+            tipoAba: 'BOLETOS',
+            abaNome: sheetName,
+            lojaCodigo: codigoLx,
+            lojaId: lojaObj.id,
+            lojaNome: lojaObj.nome,
+            data: dataEfetiva,
+            competencia: competenciaEfetiva,
+            ano,
+            mes,
+            classificacao,
+            fornecedorNomeOriginal: rawForn,
+            fornecedorNomePadronizado: nomeFornPadronizado,
+            fornecedorId: fornObj?.id,
+            descricaoNome: rawForn,
+            descricaoId: descObj?.id,
+            valor,
+            observacao,
+            dataVencimento: dataEfetiva,
+            dataPagamento,
+            statusParcela,
+            numeroParcela: ordinal,
+            totalParcelas: ordinal,
+            identificadorParcela,
+            chaveDedup,
+          }
+
+          if (chavesDoLote.has(chaveDedup)) {
+            linhasDuplicadasAba++
+            itemLanc.ehDuplicado = true
+            itemLanc.motivoDuplicado = 'Duplicado dentro do próprio arquivo'
+            lancamentosDuplicados.push(itemLanc)
+          } else {
+            chavesDoLote.add(chaveDedup)
+            linhasValidasAba++
+            totalValorAba += valor
+            lancamentosValidos.push(itemLanc)
+          }
         }
       }
     }
@@ -1300,26 +1445,16 @@ export async function salvarLoteDespesasEBoletos(params: {
     // Parcelas da base que pertencem a esta loja e foram criadas pelo importador de despesas/boletos
     const parcelasDaLoja = parcelasExistentes.filter((p) => {
       if (p.loja_id !== lojaId) return false
+      // Qualquer parcela a partir de 2026 nesta loja entra no pool de reconciliação
+      const dataRef = p.data_vencimento || p.data_pagamento || p.created || ''
+      if (dataRef.startsWith('2026') || dataRef.startsWith('2027')) return true
       const obs = (p.observacao || '').toLowerCase()
       const desc = (p.descricao || '').toLowerCase()
       const forn = (p.fornecedor_nome || '').toLowerCase()
       return (
-        obs.includes('importado de despesas') ||
-        obs.includes('importado de') ||
-        obs.includes('salario') ||
-        obs.includes('salarios') ||
-        obs.includes('carol') ||
-        obs.includes('lucas') ||
+        obs.includes('importado') ||
         obs.includes('boleto') ||
-        obs.includes('boletos') ||
-        desc.includes('salario') ||
-        desc.includes('salarios') ||
-        desc.includes('carol') ||
-        desc.includes('lucas') ||
-        forn.includes('salario') ||
-        forn.includes('salarios') ||
-        forn.includes('carol') ||
-        forn.includes('lucas') ||
+        obs.includes('despesas') ||
         p.tipo === 'fornecedor' ||
         Boolean(p.fornecedor_id) ||
         desc.includes('pacote internet') ||
@@ -1359,7 +1494,8 @@ export async function salvarLoteDespesasEBoletos(params: {
           nomeFornCorreto ||
           (item.tipoAba === 'BOLETOS' ? 'Conta de fornecedor' : 'Despesa')
 
-        // 1º passo: Tenta encontrar parcela exata não usada (mesmo identificador/fornecedor, mesma data, mesmo valor)
+        // Casamento robusto da parcela existente com a linha da planilha:
+        // 1º passo: Casar por competência + valor + (descricao_id OU texto normalizado da descrição/fornecedor)
         let matchIdx = poolParcelas.findIndex((p) => {
           if (parcelasUsadasIds.has(p.id)) return false
           const pCentavos = Math.round((p.valor || 0) * 100)
@@ -1368,13 +1504,28 @@ export async function salvarLoteDespesasEBoletos(params: {
           const pData = (p.data_pagamento || p.data_vencimento || '').slice(0, 7)
           if (pData !== item.competencia) return false
 
-          // Nome ou fornecedor
-          const pNome = normalizarTexto(p.fornecedor_nome || p.descricao || '')
-          const itemNome = normalizarTexto(nomeFornCorreto || item.descricaoNome || '')
-          return pNome.includes(itemNome) || itemNome.includes(pNome)
+          // Verifica se o lançamento pai tem descricao_id coincidente
+          if (item.descricaoId && p.lancamento_id) {
+            const lanc = lancamentosExistentes.find((l) => l.id === p.lancamento_id)
+            if (lanc?.descricao_id && lanc.descricao_id === item.descricaoId) {
+              return true
+            }
+          }
+
+          // Casamento textual normalizado da descrição ou fornecedor
+          const pTexto = normalizarTexto(`${p.descricao || ''} ${p.fornecedor_nome || ''}`)
+          const itemTexto = normalizarTexto(`${item.descricaoNome || ''} ${nomeFornCorreto || ''}`)
+
+          if (pTexto && itemTexto) {
+            if (pTexto === itemTexto || pTexto.includes(itemTexto) || itemTexto.includes(pTexto)) {
+              return true
+            }
+          }
+          return false
         })
 
-        // 2º passo: Se não achou por nome, tenta por data de competência + valor exato
+        // 2º passo: Se não achou por texto (ex.: registro gravado com descrição/fornecedor vazio anteriormente),
+        // casa estritamente por competência + valor centavo a centavo (mantendo exatamente 1 lançamento por linha)
         if (matchIdx < 0) {
           matchIdx = poolParcelas.findIndex((p) => {
             if (parcelasUsadasIds.has(p.id)) return false
@@ -1417,20 +1568,29 @@ export async function salvarLoteDespesasEBoletos(params: {
               patchParcela.observacao = item.observacao
             }
 
+            // Garante que descrição e fornecedor NUNCA fiquem vazios
+            if (
+              descParcela &&
+              (!parcelaExistente.descricao || parcelaExistente.descricao !== descParcela)
+            ) {
+              patchParcela.descricao = descParcela
+            }
+            if (
+              nomeFornCorreto &&
+              (!parcelaExistente.fornecedor_nome ||
+                parcelaExistente.fornecedor_nome !== nomeFornCorreto)
+            ) {
+              patchParcela.fornecedor_nome = nomeFornCorreto
+              if (fornIdCorreto) patchParcela.fornecedor_id = fornIdCorreto
+            }
+
             let precisaAtualizar =
               parcelaExistente.status !== statusAlvo ||
               (parcelaExistente.data_pagamento || null) !== dataPagamentoAlvo ||
               parcelaExistente.data_vencimento !== dataVenc ||
-              parcelaExistente.tipo !== tipoFinal
-
-            if (item.tipoAba === 'BOLETOS') {
-              if (nomeFornCorreto && parcelaExistente.fornecedor_nome !== nomeFornCorreto) {
-                patchParcela.fornecedor_nome = nomeFornCorreto
-                if (fornIdCorreto) patchParcela.fornecedor_id = fornIdCorreto
-                patchParcela.descricao = nomeFornCorreto
-                precisaAtualizar = true
-              }
-            }
+              parcelaExistente.tipo !== tipoFinal ||
+              Boolean(patchParcela.descricao) ||
+              Boolean(patchParcela.fornecedor_nome)
 
             if (statusAlvo === 'Paga' && parcelaExistente.status === 'Pendente') {
               totalPendentesCorrigidos++
@@ -1450,7 +1610,7 @@ export async function salvarLoteDespesasEBoletos(params: {
               res.duplicadosIgnorados++
             }
 
-            // Se houver lançamento pai correspondente, atualiza
+            // Se houver lançamento pai correspondente, atualiza garantindo preenchimento de descrição e fornecedor
             if (parcelaExistente.lancamento_id) {
               const lancExistente = lancamentosExistentes.find(
                 (l) => l.id === parcelaExistente.lancamento_id,
@@ -1466,9 +1626,17 @@ export async function salvarLoteDespesasEBoletos(params: {
                   tipo: tipoFinal,
                   classificacao: item.classificacao,
                 }
-                if (item.tipoAba === 'BOLETOS') {
-                  if (nomeFornCorreto) patchLanc.fornecedor_nome = nomeFornCorreto
-                  if (fornIdCorreto) patchLanc.fornecedor_id = fornIdCorreto
+                if (item.descricaoId && lancExistente.descricao_id !== item.descricaoId) {
+                  patchLanc.descricao_id = item.descricaoId
+                }
+                if (item.grupoId && lancExistente.grupo_id !== item.grupoId) {
+                  patchLanc.grupo_id = item.grupoId
+                }
+                if (nomeFornCorreto && lancExistente.fornecedor_nome !== nomeFornCorreto) {
+                  patchLanc.fornecedor_nome = nomeFornCorreto
+                }
+                if (fornIdCorreto && lancExistente.fornecedor_id !== fornIdCorreto) {
+                  patchLanc.fornecedor_id = fornIdCorreto
                 }
                 await executarComRetryPB(
                   () => pb.collection('despesas_lancamentos').update(lancExistente.id, patchLanc),
@@ -1511,7 +1679,8 @@ export async function salvarLoteDespesasEBoletos(params: {
             if (item.grupoId) payloadLanc.grupo_id = item.grupoId
             if (item.descricaoId) payloadLanc.descricao_id = item.descricaoId
             if (fornIdCorreto) payloadLanc.fornecedor_id = fornIdCorreto
-            if (nomeFornCorreto) payloadLanc.fornecedor_nome = nomeFornCorreto
+            // Parser nunca grava lançamento sem descrição/fornecedor preenchidos a partir da linha do arquivo
+            payloadLanc.fornecedor_nome = nomeFornCorreto || descParcela || 'Despesas Gerais'
 
             const lancCriado = await executarComRetryPB(
               () => pb.collection('despesas_lancamentos').create<DespesaLancamento>(payloadLanc),
@@ -1570,9 +1739,10 @@ export async function salvarLoteDespesasEBoletos(params: {
       }
     }
 
-    // 5. APAGAR DUPLICADOS / ÓRFÃOS CRIADOS ANTERIORMENTE NESTA LOJA (Item B e D):
-    // Qualquer parcela anterior de despesa/boleto importada desta loja que NÃO correspondeu
-    // a nenhuma linha do arquivo atual deve ser removida como órfão ou duplicata de leituras matriciais erradas.
+    // 5. APAGAR DUPLICADOS / ÓRFÃOS CRIADOS ANTERIORMENTE NESTA LOJA (Problema A item 3):
+    // Qualquer parcela anterior de despesa/boleto desta loja que NÃO correspondeu
+    // a nenhuma linha do arquivo atual deve ser removida como órfão ou duplicata de rodadas anteriores,
+    // mantendo exatamente 1 lançamento por linha do arquivo.
     const parcelasOrfasDestaLoja = poolParcelas.filter((p) => !parcelasUsadasIds.has(p.id))
     for (const pOrfa of parcelasOrfasDestaLoja) {
       try {
@@ -1580,34 +1750,19 @@ export async function salvarLoteDespesasEBoletos(params: {
           () => pb.collection('despesas_parcelas').delete(pOrfa.id),
           5,
           600,
-          `remoção de parcela órfã ${pOrfa.id}`,
+          `remoção de parcela órfã/duplicada ${pOrfa.id}`,
         )
         totalOrfãosRemovidos++
+        totalDuplicadosRemovidos++
         detalhesPorLoja[lojaCod].removidos++
-
-        const obsOrfa = (pOrfa.observacao || '').toLowerCase()
-        const descOrfa = (pOrfa.descricao || '').toLowerCase()
-        const fornOrfa = (pOrfa.fornecedor_nome || '').toLowerCase()
-        const ehDeApoio =
-          obsOrfa.includes('salario') ||
-          obsOrfa.includes('carol') ||
-          obsOrfa.includes('lucas') ||
-          descOrfa.includes('salario') ||
-          descOrfa.includes('carol') ||
-          descOrfa.includes('lucas') ||
-          fornOrfa.includes('salario') ||
-          fornOrfa.includes('carol') ||
-          fornOrfa.includes('lucas')
-
-        if (ehDeApoio) {
-          detalhesPorLoja[lojaCod].orfaosApoioRemovidos =
-            (detalhesPorLoja[lojaCod].orfaosApoioRemovidos || 0) + 1
-        }
 
         if (pOrfa.lancamento_id && !lancamentosUsadosIds.has(pOrfa.lancamento_id)) {
           // Verifica se não há outras parcelas restantes para esse lançamento
           const outrasParcelas = parcelasExistentes.filter(
-            (o) => o.lancamento_id === pOrfa.lancamento_id && o.id !== pOrfa.id,
+            (o) =>
+              o.lancamento_id === pOrfa.lancamento_id &&
+              o.id !== pOrfa.id &&
+              !parcelasUsadasIds.has(o.id),
           )
           if (outrasParcelas.length === 0) {
             await executarComRetryPB(
@@ -1620,6 +1775,28 @@ export async function salvarLoteDespesasEBoletos(params: {
         }
       } catch (errRem: any) {
         console.warn(`Erro ao remover parcela órfã ${pOrfa.id}:`, errRem)
+      }
+    }
+
+    // 5.1 Também remove lançamentos da loja que ficaram órfãos (sem nenhuma parcela usada)
+    const lancamentosOrfaosLoja = lancamentosExistentes.filter(
+      (l) => l.loja_id === lojaId && !lancamentosUsadosIds.has(l.id),
+    )
+    for (const lOrfao of lancamentosOrfaosLoja) {
+      const temParcelaAtiva = parcelasExistentes.some(
+        (p) => p.lancamento_id === lOrfao.id && parcelasUsadasIds.has(p.id),
+      )
+      if (!temParcelaAtiva) {
+        try {
+          await executarComRetryPB(
+            () => pb.collection('despesas_lancamentos').delete(lOrfao.id),
+            5,
+            600,
+            `remoção de lançamento órfão sem parcelas ${lOrfao.id}`,
+          ).catch(() => null)
+        } catch {
+          /* intentionally ignored */
+        }
       }
     }
   }

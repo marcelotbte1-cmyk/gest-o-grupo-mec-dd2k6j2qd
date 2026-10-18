@@ -531,7 +531,8 @@ describe('despesasImportParser - Parse do Workbook', () => {
       }
 
       // Configura mock no PocketBase global
-      const pbClient = (await import('@/lib/pocketbase/client')).pb
+      const pbModule = await import('@/lib/pocketbase/client')
+      const pbClient = pbModule.default || (pbModule as any).pb
       const originalCollection = pbClient.collection.bind(pbClient)
 
       pbClient.collection = ((name: string) => {

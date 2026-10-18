@@ -1,64 +1,3 @@
-cronAdd('diag_read_xlsx_8', '* * * * *', () => {
-  try {
-    const url =
-      'https://dagtlwojkqyivnjgveda.supabase.co/storage/v1/object/public/message-attachments/cdf0f117-ef43-4c6f-977e-58ef64c1862c/1.despesas-e-boletos-2-ab815.xlsx'
-    const res = $http.send({ url: url, method: 'GET', timeout: 60 })
-    const file = $filesystem.fileFromBytes(res.raw, 'planilha.xlsx')
-    const conv = $documents.toMarkdown({ file: file })
-    const md = conv.markdown || ''
-
-    const sections = md.split('## ')
-    const list = []
-    for (let s = 1; s < sections.length; s++) {
-      const sec = sections[s]
-      const lines = sec.split('\n')
-      const title = lines[0].trim()
-      // pega a linha de cabeçalho da tabela se houver
-      const hLine = lines.find((l) => l.includes('FORNECEDOR')) || ''
-      list.push(`${title} => ${hLine.substring(0, 120)}`)
-    }
-
-    let rec = $app.findFirstRecordByFilter('configuracoes_loja', "chave = 'DIAG_XLSX'")
-    if (rec) {
-      rec.set('valor', list.join('\n').substring(0, 4500))
-      $app.save(rec)
-    }
-    cronRemove('diag_read_xlsx_8')
-  } catch (err) {
-    console.error('[CRON_DIAG] ERR:', err)
-  }
-})
-
-// Rota de diagnóstico para retornar o dump
-routerAdd('GET', '/backend/v1/diag/dump', (e) => {
-  const target = e.requestInfo().query.sheet || 'BOLETOS - L1'
-  const url =
-    'https://dagtlwojkqyivnjgveda.supabase.co/storage/v1/object/public/message-attachments/cdf0f117-ef43-4c6f-977e-58ef64c1862c/1.despesas-e-boletos-2-ab815.xlsx'
-  const res = $http.send({ url: url, method: 'GET', timeout: 60 })
-  const file = $filesystem.fileFromBytes(res.raw, 'planilha.xlsx')
-  const conv = $documents.toMarkdown({ file: file })
-  const md = conv.markdown || ''
-
-  const sections = md.split('## ')
-  const matched = sections.find((s) => s.trim().startsWith(target))
-  if (!matched) {
-    return e.json(200, {
-      found: false,
-      allTitles: sections.slice(1).map((s) => s.split('\n')[0].trim()),
-    })
-  }
-
-  const lines = matched
-    .split('\n')
-    .filter((l) => l.trim().length > 0)
-    .slice(0, 15)
-  return e.json(200, {
-    found: true,
-    title: target,
-    lines: lines,
-  })
-})
-
 // Motor de regras: cálculo de fechamento
 routerAdd('POST', '/backend/v1/fechamentos/calcular', (e) => {
   const data = e.requestInfo().body
@@ -84,33 +23,6 @@ routerAdd('POST', '/backend/v1/fechamentos/calcular', (e) => {
   const compoeVendaMap = {}
   for (const lm of lojaMeios) {
     compoeVendaMap[lm.getString('meio_pagamento_id')] = lm.getBool('compoe_venda')
-  }
-
-  // Diagnóstico temporário
-  if (data.action === 'diag_despesas_boletos') {
-    try {
-      const url =
-        'https://dagtlwojkqyivnjgveda.supabase.co/storage/v1/object/public/message-attachments/cdf0f117-ef43-4c6f-977e-58ef64c1862c/1.despesas-e-boletos-2-ab815.xlsx'
-      const res = $http.send({ url: url, method: 'GET', timeout: 60 })
-      console.log('DOWNLOAD STATUS:', res.statusCode, 'RAW LEN:', res.raw ? res.raw.length : 0)
-      const file = $filesystem.fileFromBytes(res.raw, 'planilha.xlsx')
-      console.log('FILE CREATED:', file.name, file.size)
-      const conv = $documents.toMarkdown({ file: file })
-      console.log('CONV SUCCESS! LEN:', conv.markdown ? conv.markdown.length : 0)
-      return e.json(200, {
-        ok: true,
-        status: res.statusCode,
-        bodyLen: res.raw ? res.raw.length : 0,
-        mdLen: conv.markdown ? conv.markdown.length : 0,
-        sampleMd: conv.markdown ? conv.markdown.substring(0, 3000) : '',
-      })
-    } catch (err) {
-      console.error('DIAG ERROR:', err)
-      return e.json(500, {
-        ok: false,
-        error: String(err),
-      })
-    }
   }
 
   // R001: Somar apenas meios que compõem venda
