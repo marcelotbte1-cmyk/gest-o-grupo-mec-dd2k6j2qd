@@ -411,7 +411,7 @@ describe('despesasImportParser - Parse do Workbook', () => {
     expect(resultado.fornecedoresDetectados).toEqual(['FORNECEDOR LEGITIMO'])
   })
 
-  it('(2) todas as despesas e boletos são importados como PAGO com data da baixa', () => {
+  it('(2) despesas passadas/atuais são importadas como PAGO e boletos futuros ficam Pendente (a pagar)', () => {
     const wb = XLSX.utils.book_new()
 
     // Aba Matricial de Despesas
@@ -422,11 +422,54 @@ describe('despesasImportParser - Parse do Workbook', () => {
     const ws = XLSX.utils.aoa_to_sheet(dadosDesp)
     XLSX.utils.book_append_sheet(wb, ws, 'DESPESAS - L1')
 
-    const resultado = parseDespesasEBoletosWorkbook(wb, lojasMock)
+    // Competência fixada em 2026-03 para teste
+    const resultado = parseDespesasEBoletosWorkbook(wb, lojasMock, [], [], [], '2026-03')
     expect(resultado.lancamentosValidos).toHaveLength(1)
     const desp = resultado.lancamentosValidos[0]
     expect(desp.statusParcela).toBe('Paga')
     expect(desp.dataPagamento).toBe('2026-01-01')
+  })
+
+  it('boletos futuros ficam com status Pendente, dataPagamento undefined e observação "a pagar"', () => {
+    const wb = XLSX.utils.book_new()
+    const dadosBoletos = [
+      ['FORNECEDOR', 'CLASSIFICACAO', 'MES', 'VALOR'],
+      ['CACAU SHOW MATRIZ', 'CMV', '2026-04', '5000,00'], // mês corrente = 2026-04 -> Paga
+      ['CACAU SHOW MATRIZ', 'CMV', '2026-10', '7500,00'], // futuro -> Pendente
+      ['EMBALAGENS ABC', 'CMV', '2026-12', '1200,00'], // futuro -> Pendente
+    ]
+    const ws = XLSX.utils.aoa_to_sheet(dadosBoletos)
+    XLSX.utils.book_append_sheet(wb, ws, 'BOLETOS - L3')
+
+    const resultado = parseDespesasEBoletosWorkbook(wb, lojasMock, [], [], [], '2026-04')
+    expect(resultado.sucesso).toBe(true)
+    expect(resultado.lancamentosValidos).toHaveLength(3)
+
+    const [b1, b2, b3] = resultado.lancamentosValidos
+
+    // Mês corrente (2026-04 <= 2026-04) -> Paga
+    expect(b1.competencia).toBe('2026-04')
+    expect(b1.statusParcela).toBe('Paga')
+    expect(b1.dataPagamento).toBe('2026-04-01')
+    expect(b1.dataVencimento).toBe('2026-04-01')
+
+    // Futuro 1 (2026-10 > 2026-04) -> Pendente
+    expect(b2.competencia).toBe('2026-10')
+    expect(b2.statusParcela).toBe('Pendente')
+    expect(b2.dataPagamento).toBeUndefined()
+    expect(b2.dataVencimento).toBe('2026-10-01')
+    expect(b2.observacao).toBe(
+      'Boleto CACAU SHOW MATRIZ (BOLETOS - L3 - a pagar vencimento 2026-10-01)',
+    )
+
+    // Futuro 2 (2026-12 > 2026-04) -> Pendente
+    expect(b3.competencia).toBe('2026-12')
+    expect(b3.statusParcela).toBe('Pendente')
+    expect(b3.dataPagamento).toBeUndefined()
+    expect(b3.dataVencimento).toBe('2026-12-01')
+    expect(b3.observacao).toBe(
+      'Boleto EMBALAGENS ABC (BOLETOS - L3 - a pagar vencimento 2026-12-01)',
+    )
   })
 
   it('detecta duplicatas no mesmo arquivo', () => {
@@ -445,6 +488,155 @@ describe('despesasImportParser - Parse do Workbook', () => {
     expect(resultado.lancamentosValidos).toHaveLength(1)
     expect(resultado.lancamentosDuplicados).toHaveLength(1)
     expect(resultado.totalDuplicado).toBe(1)
+  })
+
+  describe('salvarLoteDespesasEBoletos - Reconciliação de boletos futuros e varredura', () => {
+    it('reconciliação atualiza boleto futuro já gravado como Pago de volta para Pendente sem data_pagamento', async () => {
+      // Mock da coleção do PocketBase para salvarLoteDespesasEBoletos
+      const updatesParcela: any[] = []
+      const createsParcela: any[] = []
+      const deletesParcela: any[] = []
+
+      // Parcela existente no banco que havia sido salva incorretamente como Paga em out/2026
+      const parcelaExistenteNoBanco = {
+        id: 'parc_futura_1',
+        loja_id: 'loja_1',
+        lancamento_id: 'lanc_1',
+        fornecedor_nome: 'CACAU SHOW MATRIZ',
+        descricao: 'CACAU SHOW MATRIZ',
+        valor: 4500,
+        data_vencimento: '2026-10-01',
+        data_pagamento: '2026-10-01',
+        status: 'Paga' as const,
+        tipo: 'fornecedor' as const,
+        classificacao: 'CMV' as const,
+        observacao: 'Boleto CACAU SHOW MATRIZ (BOLETOS - L1 - competência 2026-10)',
+        created: '2026-03-01',
+        updated: '2026-03-01',
+      }
+
+      const lancamentoExistenteNoBanco = {
+        id: 'lanc_1',
+        loja_id: 'loja_1',
+        fornecedor_nome: 'CACAU SHOW MATRIZ',
+        valor: 4500,
+        competencia: '2026-10',
+        ano: 2026,
+        mes: 10,
+        data: '2026-10-01',
+        tipo: 'fornecedor' as const,
+        classificacao: 'CMV' as const,
+        created: '2026-03-01',
+        updated: '2026-03-01',
+      }
+
+      // Configura mock no PocketBase global
+      const pbClient = (await import('@/lib/pocketbase/client')).pb
+      const originalCollection = pbClient.collection.bind(pbClient)
+
+      pbClient.collection = ((name: string) => {
+        if (name === 'despesas_fornecedores') {
+          return {
+            getFullList: async () => [],
+            create: async (data: any) => ({ id: 'forn_1', ...data }),
+          } as any
+        }
+        if (name === 'despesas_lancamentos') {
+          return {
+            getFullList: async () => [lancamentoExistenteNoBanco],
+            create: async (data: any) => ({ id: 'lanc_novo', ...data }),
+            update: async (id: string, data: any) => ({ id, ...data }),
+            delete: async (id: string) => {
+              deletesParcela.push(id)
+            },
+          } as any
+        }
+        if (name === 'despesas_parcelas') {
+          return {
+            getFullList: async () => [parcelaExistenteNoBanco],
+            create: async (data: any) => {
+              createsParcela.push(data)
+              return { id: 'parc_nova', ...data }
+            },
+            update: async (id: string, data: any) => {
+              updatesParcela.push({ id, data })
+              return { id, ...data }
+            },
+            delete: async (id: string) => {
+              deletesParcela.push(id)
+            },
+          } as any
+        }
+        if (name === 'lojas') {
+          return {
+            getFullList: async () => lojasMock,
+          } as any
+        }
+        return originalCollection(name)
+      }) as any
+
+      try {
+        // Criar resultado parse simulando leitura de boleto de out/2026 como Pendente
+        const { salvarLoteDespesasEBoletos } = await import('./despesasImportParser')
+        const resultadoParseSimulado = {
+          sucesso: true,
+          resumosAbas: [],
+          lancamentosValidos: [
+            {
+              tipoAba: 'BOLETOS' as const,
+              abaNome: 'BOLETOS - L1',
+              lojaCodigo: 'L1',
+              lojaId: 'loja_1',
+              lojaNome: 'Cacau Show Taubaté Shopping',
+              data: '2026-10-01',
+              competencia: '2026-10',
+              ano: 2026,
+              mes: 10,
+              classificacao: 'CMV' as const,
+              fornecedorNomeOriginal: 'CACAU SHOW MATRIZ',
+              fornecedorNomePadronizado: 'CACAU SHOW MATRIZ',
+              valor: 4500,
+              observacao: 'Boleto CACAU SHOW MATRIZ (BOLETOS - L1 - a pagar vencimento 2026-10-01)',
+              dataVencimento: '2026-10-01',
+              dataPagamento: undefined,
+              statusParcela: 'Pendente' as const,
+              numeroParcela: 1,
+              totalParcelas: 1,
+              identificadorParcela: '1/1',
+              chaveDedup: 'dedup_futuro',
+            },
+          ],
+          lancamentosDuplicados: [],
+          erros: [],
+          avisos: [],
+          totalLido: 1,
+          totalValido: 1,
+          totalDuplicado: 0,
+          totalValorValido: 4500,
+          fornecedoresDetectados: ['CACAU SHOW MATRIZ'],
+        }
+
+        const resGrav = await salvarLoteDespesasEBoletos({
+          resultadoParse: resultadoParseSimulado,
+        })
+
+        expect(resGrav.sucesso).toBe(true)
+        expect(resGrav.parcelasAtualizadas).toBe(1)
+        expect(resGrav.parcelasCriadas).toBe(0)
+        expect(updatesParcela).toHaveLength(1)
+
+        // Verifica que o patch colocou status Pendente, data_pagamento null, pago_por_id null
+        const patchFeito = updatesParcela[0]
+        expect(patchFeito.id).toBe('parc_futura_1')
+        expect(patchFeito.data.status).toBe('Pendente')
+        expect(patchFeito.data.data_pagamento).toBeNull()
+        expect(patchFeito.data.pago_por_id).toBeNull()
+        expect(patchFeito.data.pago_por_nome).toBeNull()
+        expect(patchFeito.data.data_vencimento).toBe('2026-10-01')
+      } finally {
+        pbClient.collection = originalCollection
+      }
+    })
   })
 
   describe('executarComRetryPB - Proteção e retentativas contra HTTP 429', () => {

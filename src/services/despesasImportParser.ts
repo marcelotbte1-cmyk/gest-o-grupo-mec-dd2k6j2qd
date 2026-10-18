@@ -509,13 +509,19 @@ export function gerarChaveDeduplicacao(item: {
 // PARSER PRINCIPAL DO WORKBOOK
 // ==========================================
 
+export function obterMesCorrenteISO(): string {
+  return new Date().toISOString().slice(0, 7)
+}
+
 export function parseDespesasEBoletosWorkbook(
   workbook: XLSX.WorkBook,
   lojasExistentes: Loja[],
   fornecedoresExistentes: DespesaFornecedor[] = [],
   gruposExistentes: DespesaGrupo[] = [],
   descricoesExistentes: DespesaDescricao[] = [],
+  mesReferenciaAtual?: string,
 ): ResultadoParseDespesasEBoletos {
+  const mesCorrenteRef = mesReferenciaAtual || obterMesCorrenteISO()
   const resumosAbas: ResumoAbaImportada[] = []
   const lancamentosValidos: ItemLancamentoImportado[] = []
   const lancamentosDuplicados: ItemLancamentoImportado[] = []
@@ -980,6 +986,13 @@ export function parseDespesasEBoletosWorkbook(
           valor,
         })
 
+        const ehBoletoFuturo = competenciaEfetiva > mesCorrenteRef
+        const statusParcela: StatusDespesaParcela = ehBoletoFuturo ? 'Pendente' : 'Paga'
+        const dataPagamento = ehBoletoFuturo ? undefined : dataEfetiva
+        const observacao = ehBoletoFuturo
+          ? `Boleto ${nomeFornPadronizado} (${sheetName} - a pagar vencimento ${dataEfetiva})`
+          : `Boleto ${nomeFornPadronizado} (${sheetName} - competência ${competenciaEfetiva})`
+
         const itemLanc: ItemLancamentoImportado = {
           tipoAba: 'BOLETOS',
           abaNome: sheetName,
@@ -995,11 +1008,10 @@ export function parseDespesasEBoletosWorkbook(
           fornecedorNomePadronizado: nomeFornPadronizado,
           fornecedorId: fornObj?.id,
           valor,
-          observacao: `Boleto ${nomeFornPadronizado} (${sheetName} - competência ${competenciaEfetiva})`,
+          observacao,
           dataVencimento: dataEfetiva,
-          // Regime de caixa: status PAGO, data da baixa = mês da coluna C (dia 1º quando não houver dia)
-          dataPagamento: dataEfetiva,
-          statusParcela: 'Paga',
+          dataPagamento,
+          statusParcela,
           numeroParcela: ordinal,
           totalParcelas: ordinal,
           identificadorParcela,
@@ -1373,8 +1385,14 @@ export async function salvarLoteDespesasEBoletos(params: {
           })
         }
 
+        const ehItemFuturo = item.statusParcela === 'Pendente' || !item.dataPagamento
+        const statusAlvo: StatusDespesaParcela = ehItemFuturo ? 'Pendente' : 'Paga'
+        const dataPagamentoAlvo = ehItemFuturo ? null : dataPagto
+        const pagoPorIdAlvo = ehItemFuturo ? null : usuarioId || null
+        const pagoPorNomeAlvo = ehItemFuturo ? null : usuarioNome || 'Importador'
+
         if (matchIdx >= 0) {
-          // Encontrou parcela existente! Atualiza in-place para Paga + data da baixa + fornecedor correto
+          // Encontrou parcela existente! Reconcilia in-place de acordo com o status lido (Pendente ou Paga)
           const parcelaExistente = poolParcelas[matchIdx]
           parcelasUsadasIds.add(parcelaExistente.id)
           if (parcelaExistente.lancamento_id) {
@@ -1382,19 +1400,27 @@ export async function salvarLoteDespesasEBoletos(params: {
           }
 
           try {
-            const patchParcela: Partial<DespesaParcela> = {
-              status: 'Paga',
-              data_pagamento: dataPagto,
+            const patchParcela: any = {
+              status: statusAlvo,
+              data_pagamento: dataPagamentoAlvo,
               data_vencimento: dataVenc,
               tipo: tipoFinal,
               classificacao: item.classificacao,
-              pago_por_id: usuarioId || parcelaExistente.pago_por_id || null,
-              pago_por_nome: usuarioNome || parcelaExistente.pago_por_nome || 'Importador',
+              pago_por_id: pagoPorIdAlvo,
+              pago_por_nome: pagoPorNomeAlvo,
+            }
+
+            if (
+              item.observacao &&
+              (!parcelaExistente.observacao || parcelaExistente.observacao !== item.observacao)
+            ) {
+              patchParcela.observacao = item.observacao
             }
 
             let precisaAtualizar =
-              parcelaExistente.status !== 'Paga' ||
-              parcelaExistente.data_pagamento !== dataPagto ||
+              parcelaExistente.status !== statusAlvo ||
+              (parcelaExistente.data_pagamento || null) !== dataPagamentoAlvo ||
+              parcelaExistente.data_vencimento !== dataVenc ||
               parcelaExistente.tipo !== tipoFinal
 
             if (item.tipoAba === 'BOLETOS') {
@@ -1406,7 +1432,7 @@ export async function salvarLoteDespesasEBoletos(params: {
               }
             }
 
-            if (parcelaExistente.status === 'Pendente') {
+            if (statusAlvo === 'Paga' && parcelaExistente.status === 'Pendente') {
               totalPendentesCorrigidos++
               detalhesPorLoja[lojaCod].pendentesCorrigidos++
             }
@@ -1510,10 +1536,10 @@ export async function salvarLoteDespesasEBoletos(params: {
               identificador_parcela: item.identificadorParcela || '1/1',
               valor: item.valor,
               data_vencimento: dataVenc,
-              status: 'Paga',
-              data_pagamento: dataPagto,
-              pago_por_id: usuarioId || null,
-              pago_por_nome: usuarioNome || 'Importador',
+              status: statusAlvo,
+              data_pagamento: dataPagamentoAlvo,
+              pago_por_id: pagoPorIdAlvo,
+              pago_por_nome: pagoPorNomeAlvo,
               observacao: item.observacao || '',
             }
 
@@ -1763,14 +1789,19 @@ export async function salvarLoteDespesasEBoletos(params: {
     console.warn('Aviso durante varredura de órfãos de apoio:', errVarreduraApoio)
   }
 
-  // 7. Varredura global de Pendentes Órfãos remanescentes dessas abas (Item C):
-  // Se após a reconciliação algum registro importado dessas abas continuar Pendente, marcá-lo como Pago (baixa = vencimento)
+  // 7. Varredura global de Pendentes Órfãos remanescentes dessas abas:
+  // Se após a reconciliação algum registro importado dessas abas continuar Pendente,
+  // converte para Pago SOMENTE se a competência ou data_vencimento for do mês corrente ou passado.
+  // Boletos e despesas com competência ou vencimento futuro (competencia > mesCorrente ou data_vencimento > mesCorrente)
+  // DEVEM PERMANECER Pendente (a pagar).
   try {
+    const mesCorrenteRef = obterMesCorrenteISO()
     const pendentesRemanescentes = await executarComRetryPB(
       () =>
         pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
           filter:
             "status = 'Pendente' && (created >= '2026-01-01' || data_vencimento >= '2026-01-01')",
+          expand: 'lancamento_id',
         }),
       5,
       600,
@@ -1791,24 +1822,40 @@ export async function salvarLoteDespesasEBoletos(params: {
         desc.includes('inss') ||
         desc.includes('fgts')
 
-      if (ehImportada) {
-        const dataBaixa = pend.data_vencimento || new Date().toISOString().slice(0, 10)
-        await executarComRetryPB(
-          () =>
-            pb.collection('despesas_parcelas').update(pend.id, {
-              status: 'Paga',
-              data_pagamento: dataBaixa,
-              pago_por_nome: 'Importador (reconciliação)',
-            }),
-          6,
-          800,
-          `ajuste de pendente remanescente ${pend.id}`,
-        )
-        totalPendentesCorrigidos++
-        pendentesCount++
-        if (pendentesCount % 5 === 0) {
-          await sleep(100)
-        }
+      if (!ehImportada) continue
+
+      // Verifica se a parcela tem vencimento ou competência futura
+      const mesVencimento = (pend.data_vencimento || '').slice(0, 7)
+      const lancCompetencia =
+        pend.expand?.lancamento_id?.competencia ||
+        lancamentosExistentes.find((l) => l.id === pend.lancamento_id)?.competencia ||
+        ''
+
+      const ehFuturo =
+        (mesVencimento && mesVencimento > mesCorrenteRef) ||
+        (lancCompetencia && lancCompetencia > mesCorrenteRef)
+
+      // Boletos/parcelas futuras permanecem Pendente (a pagar)
+      if (ehFuturo) {
+        continue
+      }
+
+      const dataBaixa = pend.data_vencimento || new Date().toISOString().slice(0, 10)
+      await executarComRetryPB(
+        () =>
+          pb.collection('despesas_parcelas').update(pend.id, {
+            status: 'Paga',
+            data_pagamento: dataBaixa,
+            pago_por_nome: 'Importador (reconciliação)',
+          }),
+        6,
+        800,
+        `ajuste de pendente remanescente ${pend.id}`,
+      )
+      totalPendentesCorrigidos++
+      pendentesCount++
+      if (pendentesCount % 5 === 0) {
+        await sleep(100)
       }
     }
   } catch (errPend) {

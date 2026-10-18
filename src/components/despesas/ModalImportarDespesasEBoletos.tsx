@@ -369,7 +369,9 @@ export const ModalImportarDespesasEBoletos: React.FC<ModalImportarDespesasEBolet
                                     {it.classificacao}
                                   </td>
                                   <td className="p-1.5 font-mono text-slate-600 whitespace-nowrap">
-                                    Pago ({formatDataBR(it.dataPagamento || it.data)})
+                                    {it.statusParcela === 'Pendente'
+                                      ? `A pagar (venc. ${formatDataBR(it.dataVencimento || it.data)})`
+                                      : `Pago (${formatDataBR(it.dataPagamento || it.data)})`}
                                   </td>
                                   <td className="p-1.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
                                     {formatBRL(it.valor)}
