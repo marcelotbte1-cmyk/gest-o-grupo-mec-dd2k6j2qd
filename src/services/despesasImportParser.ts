@@ -83,6 +83,14 @@ export interface ResultadoParseDespesasEBoletos {
   fornecedoresDetectados: string[]
 }
 
+export interface DetalheLojaGravacao {
+  corrigidos: number
+  removidos: number
+  criados: number
+  pendentesCorrigidos: number
+  erros: number
+}
+
 export interface ResultadoGravacaoDespesasEBoletos {
   sucesso: boolean
   lancamentosCriados: number
@@ -95,15 +103,7 @@ export interface ResultadoGravacaoDespesasEBoletos {
   orfãosRemovidos?: number
   duplicadosRemovidos?: number
   pendentesCorrigidos?: number
-  detalhesPorLoja?: Record<
-    string,
-    {
-      corrigidos: number
-      removidos: number
-      criados: number
-      pendentesCorrigidos: number
-    }
-  >
+  detalhesPorLoja?: Record<string, DetalheLojaGravacao>
 }
 
 // ==========================================
@@ -1006,8 +1006,76 @@ export function parseDespesasEBoletosWorkbook(
 }
 
 // ==========================================
-// GRAVAÇÃO IDEMPOTENTE NO POCKETBASE
+// GRAVAÇÃO IDEMPOTENTE NO POCKETBASE COM LOTES E RETRY CONTRA 429
 // ==========================================
+
+export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * Executa uma requisição assíncrona ao PocketBase com retentativas automáticas e backoff exponencial
+ * para absorver erros HTTP 429 (Too Many Requests / Rate Limit) sem falhar ou abortar a importação.
+ */
+export async function executarComRetryPB<T>(
+  fn: () => Promise<T>,
+  tentativasMax = 6,
+  delayInicialMs = 800,
+  contexto = 'Operação',
+): Promise<T> {
+  let tentativa = 0
+  let delay = delayInicialMs
+
+  while (tentativa < tentativasMax) {
+    try {
+      return await fn()
+    } catch (err: any) {
+      tentativa++
+      const status =
+        err?.status ||
+        err?.response?.status ||
+        err?.statusCode ||
+        err?.data?.code ||
+        err?.status_code
+
+      const errMsg = String(err?.message || '').toLowerCase()
+      const isRateLimit =
+        status === 429 ||
+        errMsg.includes('429') ||
+        errMsg.includes('too many requests') ||
+        errMsg.includes('rate limit')
+
+      if (isRateLimit && tentativa < tentativasMax) {
+        let tempoEspera = delay
+        // Verifica se há header Retry-After na resposta
+        const retryAfterHeader =
+          err?.response?.headers?.get?.('retry-after') ||
+          err?.headers?.['retry-after'] ||
+          err?.response?.headers?.['retry-after'] ||
+          err?.data?.retry_after
+
+        if (retryAfterHeader) {
+          const parsedSec = parseInt(String(retryAfterHeader), 10)
+          if (!isNaN(parsedSec) && parsedSec > 0) {
+            tempoEspera = parsedSec * 1000
+          }
+        } else {
+          // Backoff crescente com jitter aleatório (800ms -> 1600ms -> 3200ms...)
+          const jitter = Math.floor(Math.random() * 250)
+          tempoEspera = delay + jitter
+          delay = Math.min(delay * 2, 8000)
+        }
+
+        console.warn(
+          `[Despesas Import] 429 Too Many Requests em ${contexto}. Tentativa ${tentativa}/${tentativasMax}. Aguardando ${tempoEspera}ms para retentar...`,
+        )
+        await sleep(tempoEspera)
+      } else {
+        throw err
+      }
+    }
+  }
+
+  throw new Error(`Excedido o limite de ${tentativasMax} tentativas ao executar ${contexto}`)
+}
 
 export async function salvarLoteDespesasEBoletos(params: {
   resultadoParse: ResultadoParseDespesasEBoletos
@@ -1031,31 +1099,44 @@ export async function salvarLoteDespesasEBoletos(params: {
     return res
   }
 
-  // 1. Carregar dados existentes para checagem rápida em memória
+  // 1. Carregar dados existentes para checagem rápida em memória com retry
   if (onProgresso) onProgresso('Carregando fornecedores e lançamentos existentes...', 5)
 
   const [fornecedoresExistentes, lancamentosExistentes, parcelasExistentes, lojasLista] =
     await Promise.all([
-      pb
-        .collection('despesas_fornecedores')
-        .getFullList<DespesaFornecedor>({ sort: 'nome_padronizado' })
-        .catch(() => [] as DespesaFornecedor[]),
-      pb
-        .collection('despesas_lancamentos')
-        .getFullList<DespesaLancamento>({
-          filter: "ano >= 2026 || created >= '2026-01-01'",
-        })
-        .catch(() => [] as DespesaLancamento[]),
-      pb
-        .collection('despesas_parcelas')
-        .getFullList<DespesaParcela>({
-          filter: "data_vencimento >= '2026-01-01' || created >= '2026-01-01'",
-        })
-        .catch(() => [] as DespesaParcela[]),
-      pb
-        .collection('lojas')
-        .getFullList<Loja>({ sort: 'codigo' })
-        .catch(() => [] as Loja[]),
+      executarComRetryPB(
+        () =>
+          pb
+            .collection('despesas_fornecedores')
+            .getFullList<DespesaFornecedor>({ sort: 'nome_padronizado' }),
+        5,
+        600,
+        'leitura de fornecedores',
+      ).catch(() => [] as DespesaFornecedor[]),
+      executarComRetryPB(
+        () =>
+          pb.collection('despesas_lancamentos').getFullList<DespesaLancamento>({
+            filter: "ano >= 2026 || created >= '2026-01-01'",
+          }),
+        5,
+        600,
+        'leitura de lançamentos existentes',
+      ).catch(() => [] as DespesaLancamento[]),
+      executarComRetryPB(
+        () =>
+          pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
+            filter: "data_vencimento >= '2026-01-01' || created >= '2026-01-01'",
+          }),
+        5,
+        600,
+        'leitura de parcelas existentes',
+      ).catch(() => [] as DespesaParcela[]),
+      executarComRetryPB(
+        () => pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
+        5,
+        600,
+        'leitura de lojas',
+      ).catch(() => [] as Loja[]),
     ])
 
   const mapaLojasPorId = new Map<string, Loja>()
@@ -1063,15 +1144,7 @@ export async function salvarLoteDespesasEBoletos(params: {
     mapaLojasPorId.set(lj.id, lj)
   }
 
-  const detalhesPorLoja: Record<
-    string,
-    {
-      corrigidos: number
-      removidos: number
-      criados: number
-      pendentesCorrigidos: number
-    }
-  > = {}
+  const detalhesPorLoja: Record<string, DetalheLojaGravacao> = {}
 
   for (const lj of lojasLista) {
     const cod = lj.codigo || lj.id
@@ -1080,6 +1153,7 @@ export async function salvarLoteDespesasEBoletos(params: {
       removidos: 0,
       criados: 0,
       pendentesCorrigidos: 0,
+      erros: 0,
     }
   }
 
@@ -1089,21 +1163,32 @@ export async function salvarLoteDespesasEBoletos(params: {
     mapaFornecedorPorNome.set(normalizarNomeFornecedor(f.nome_padronizado), f)
   }
 
-  // 2. Criação automática de novos fornecedores que ainda não existem
+  // 2. Criação automática de novos fornecedores que ainda não existem (com retry e pausa curta)
   if (onProgresso) onProgresso('Criando novos fornecedores identificados...', 10)
 
+  let fornCount = 0
   for (const nomeForn of resultadoParse.fornecedoresDetectados) {
     const key = normalizarNomeFornecedor(nomeForn)
     if (!key || mapaFornecedorPorNome.has(key)) continue
 
     try {
-      const novo = await pb.collection('despesas_fornecedores').create<DespesaFornecedor>({
-        nome_padronizado: nomeForn,
-        ativo: true,
-        observacoes: 'Cadastrado automaticamente via importação de Despesas/Boletos',
-      })
+      const novo = await executarComRetryPB(
+        () =>
+          pb.collection('despesas_fornecedores').create<DespesaFornecedor>({
+            nome_padronizado: nomeForn,
+            ativo: true,
+            observacoes: 'Cadastrado automaticamente via importação de Despesas/Boletos',
+          }),
+        6,
+        800,
+        `criação de fornecedor "${nomeForn}"`,
+      )
       mapaFornecedorPorNome.set(key, novo)
       res.fornecedoresCriados++
+      fornCount++
+      if (fornCount % 5 === 0) {
+        await sleep(120)
+      }
     } catch (err: any) {
       console.warn(`Erro ao criar fornecedor ${nomeForn}:`, err)
       res.errosPorLinha.push(`Fornecedor "${nomeForn}": ${err?.message || err}`)
@@ -1146,6 +1231,7 @@ export async function salvarLoteDespesasEBoletos(params: {
         removidos: 0,
         criados: 0,
         pendentesCorrigidos: 0,
+        erros: 0,
       }
     }
 
@@ -1171,192 +1257,226 @@ export async function salvarLoteDespesasEBoletos(params: {
     // Pool de parcelas disponíveis para casamento
     const poolParcelas = [...parcelasDaLoja]
 
-    // Para cada item da planilha correspondente a esta loja:
-    for (const item of itensLoja) {
-      const dataVenc = item.dataVencimento || item.data
-      const dataPagto = item.dataPagamento || dataVenc
-      const valorCentavos = Math.round(item.valor * 100)
+    // Divide os itens da loja em sub-lotes controlados (ex.: 5 itens por lote) com intervalo de respiro
+    const TAMANHO_SUB_LOTE = 5
+    const INTERVALO_SUB_LOTE_MS = 150
 
-      const nomeFornCorreto = item.fornecedorNomePadronizado || item.fornecedorNomeOriginal || ''
-      let fornIdCorreto = item.fornecedorId
-      if (nomeFornCorreto && !fornIdCorreto) {
-        const fObj = mapaFornecedorPorNome.get(normalizarNomeFornecedor(nomeFornCorreto))
-        if (fObj) fornIdCorreto = fObj.id
-      }
+    for (let i = 0; i < itensLoja.length; i += TAMANHO_SUB_LOTE) {
+      const loteItens = itensLoja.slice(i, i + TAMANHO_SUB_LOTE)
 
-      const tipoFinal: TipoDespesaLancamento = item.tipoAba === 'BOLETOS' ? 'fornecedor' : 'despesa'
-      const descParcela =
-        item.descricaoNome ||
-        nomeFornCorreto ||
-        (item.tipoAba === 'BOLETOS' ? 'Conta de fornecedor' : 'Despesa')
+      for (const item of loteItens) {
+        const dataVenc = item.dataVencimento || item.data
+        const dataPagto = item.dataPagamento || dataVenc
+        const valorCentavos = Math.round(item.valor * 100)
 
-      // 1º passo: Tenta encontrar parcela exata não usada (mesmo identificador/fornecedor, mesma data, mesmo valor)
-      let matchIdx = poolParcelas.findIndex((p) => {
-        if (parcelasUsadasIds.has(p.id)) return false
-        const pCentavos = Math.round((p.valor || 0) * 100)
-        if (pCentavos !== valorCentavos) return false
+        const nomeFornCorreto = item.fornecedorNomePadronizado || item.fornecedorNomeOriginal || ''
+        let fornIdCorreto = item.fornecedorId
+        if (nomeFornCorreto && !fornIdCorreto) {
+          const fObj = mapaFornecedorPorNome.get(normalizarNomeFornecedor(nomeFornCorreto))
+          if (fObj) fornIdCorreto = fObj.id
+        }
 
-        const pData = (p.data_pagamento || p.data_vencimento || '').slice(0, 7)
-        if (pData !== item.competencia) return false
+        const tipoFinal: TipoDespesaLancamento =
+          item.tipoAba === 'BOLETOS' ? 'fornecedor' : 'despesa'
+        const descParcela =
+          item.descricaoNome ||
+          nomeFornCorreto ||
+          (item.tipoAba === 'BOLETOS' ? 'Conta de fornecedor' : 'Despesa')
 
-        // Nome ou fornecedor
-        const pNome = normalizarTexto(p.fornecedor_nome || p.descricao || '')
-        const itemNome = normalizarTexto(nomeFornCorreto || item.descricaoNome || '')
-        return pNome.includes(itemNome) || itemNome.includes(pNome)
-      })
-
-      // 2º passo: Se não achou por nome, tenta por data de competência + valor exato
-      if (matchIdx < 0) {
-        matchIdx = poolParcelas.findIndex((p) => {
+        // 1º passo: Tenta encontrar parcela exata não usada (mesmo identificador/fornecedor, mesma data, mesmo valor)
+        let matchIdx = poolParcelas.findIndex((p) => {
           if (parcelasUsadasIds.has(p.id)) return false
           const pCentavos = Math.round((p.valor || 0) * 100)
           if (pCentavos !== valorCentavos) return false
+
           const pData = (p.data_pagamento || p.data_vencimento || '').slice(0, 7)
-          return pData === item.competencia
+          if (pData !== item.competencia) return false
+
+          // Nome ou fornecedor
+          const pNome = normalizarTexto(p.fornecedor_nome || p.descricao || '')
+          const itemNome = normalizarTexto(nomeFornCorreto || item.descricaoNome || '')
+          return pNome.includes(itemNome) || itemNome.includes(pNome)
         })
+
+        // 2º passo: Se não achou por nome, tenta por data de competência + valor exato
+        if (matchIdx < 0) {
+          matchIdx = poolParcelas.findIndex((p) => {
+            if (parcelasUsadasIds.has(p.id)) return false
+            const pCentavos = Math.round((p.valor || 0) * 100)
+            if (pCentavos !== valorCentavos) return false
+            const pData = (p.data_pagamento || p.data_vencimento || '').slice(0, 7)
+            return pData === item.competencia
+          })
+        }
+
+        if (matchIdx >= 0) {
+          // Encontrou parcela existente! Atualiza in-place para Paga + data da baixa + fornecedor correto
+          const parcelaExistente = poolParcelas[matchIdx]
+          parcelasUsadasIds.add(parcelaExistente.id)
+          if (parcelaExistente.lancamento_id) {
+            lancamentosUsadosIds.add(parcelaExistente.lancamento_id)
+          }
+
+          try {
+            const patchParcela: Partial<DespesaParcela> = {
+              status: 'Paga',
+              data_pagamento: dataPagto,
+              data_vencimento: dataVenc,
+              tipo: tipoFinal,
+              classificacao: item.classificacao,
+              pago_por_id: usuarioId || parcelaExistente.pago_por_id || null,
+              pago_por_nome: usuarioNome || parcelaExistente.pago_por_nome || 'Importador',
+            }
+
+            let precisaAtualizar =
+              parcelaExistente.status !== 'Paga' ||
+              parcelaExistente.data_pagamento !== dataPagto ||
+              parcelaExistente.tipo !== tipoFinal
+
+            if (item.tipoAba === 'BOLETOS') {
+              if (nomeFornCorreto && parcelaExistente.fornecedor_nome !== nomeFornCorreto) {
+                patchParcela.fornecedor_nome = nomeFornCorreto
+                if (fornIdCorreto) patchParcela.fornecedor_id = fornIdCorreto
+                patchParcela.descricao = nomeFornCorreto
+                precisaAtualizar = true
+              }
+            }
+
+            if (parcelaExistente.status === 'Pendente') {
+              totalPendentesCorrigidos++
+              detalhesPorLoja[lojaCod].pendentesCorrigidos++
+            }
+
+            if (precisaAtualizar) {
+              await executarComRetryPB(
+                () => pb.collection('despesas_parcelas').update(parcelaExistente.id, patchParcela),
+                6,
+                800,
+                `atualização de parcela ${parcelaExistente.id} (${lojaCod})`,
+              )
+              res.parcelasAtualizadas++
+              detalhesPorLoja[lojaCod].corrigidos++
+            } else {
+              res.duplicadosIgnorados++
+            }
+
+            // Se houver lançamento pai correspondente, atualiza
+            if (parcelaExistente.lancamento_id) {
+              const lancExistente = lancamentosExistentes.find(
+                (l) => l.id === parcelaExistente.lancamento_id,
+              )
+              if (lancExistente) {
+                const patchLanc: any = {
+                  atualizado_por_id: usuarioId || null,
+                  atualizado_por_nome: usuarioNome || 'Importador',
+                  data: item.data,
+                  competencia: item.competencia,
+                  ano: item.ano,
+                  mes: item.mes,
+                  tipo: tipoFinal,
+                  classificacao: item.classificacao,
+                }
+                if (item.tipoAba === 'BOLETOS') {
+                  if (nomeFornCorreto) patchLanc.fornecedor_nome = nomeFornCorreto
+                  if (fornIdCorreto) patchLanc.fornecedor_id = fornIdCorreto
+                }
+                await executarComRetryPB(
+                  () => pb.collection('despesas_lancamentos').update(lancExistente.id, patchLanc),
+                  6,
+                  800,
+                  `atualização de lançamento ${lancExistente.id} (${lojaCod})`,
+                )
+                res.lancamentosAtualizados++
+              }
+            }
+          } catch (err: any) {
+            console.error(`Erro ao atualizar parcela existente ${parcelaExistente.id}:`, err)
+            detalhesPorLoja[lojaCod].erros++
+            res.errosPorLinha.push(
+              `Aba ${item.abaNome} (${item.lojaCodigo} - R$ ${item.valor.toFixed(2)}): ${err?.message || err}`,
+            )
+          }
+        } else {
+          // Não encontrou parcela correspondente: cria novo lançamento e parcela PAGO com retry e backoff
+          try {
+            const payloadLanc: any = {
+              loja_id: item.lojaId,
+              competencia: item.competencia,
+              ano: item.ano,
+              mes: item.mes,
+              data: item.data,
+              tipo: tipoFinal,
+              classificacao: item.classificacao,
+              valor: item.valor,
+              observacao: item.observacao || '',
+              qtd_parcelas: item.totalParcelas || 1,
+              periodicidade: 'mensal',
+              intervalo_dias: 30,
+              criado_por_id: usuarioId || null,
+              criado_por_nome: usuarioNome || 'Importador',
+              atualizado_por_id: usuarioId || null,
+              atualizado_por_nome: usuarioNome || 'Importador',
+            }
+
+            if (item.grupoId) payloadLanc.grupo_id = item.grupoId
+            if (item.descricaoId) payloadLanc.descricao_id = item.descricaoId
+            if (fornIdCorreto) payloadLanc.fornecedor_id = fornIdCorreto
+            if (nomeFornCorreto) payloadLanc.fornecedor_nome = nomeFornCorreto
+
+            const lancCriado = await executarComRetryPB(
+              () => pb.collection('despesas_lancamentos').create<DespesaLancamento>(payloadLanc),
+              6,
+              800,
+              `criação de lançamento (${lojaCod} - ${item.valor})`,
+            )
+            res.lancamentosCriados++
+            detalhesPorLoja[lojaCod].criados++
+            lancamentosUsadosIds.add(lancCriado.id)
+
+            const payloadParc: any = {
+              lancamento_id: lancCriado.id,
+              loja_id: item.lojaId,
+              tipo: tipoFinal,
+              classificacao: item.classificacao,
+              fornecedor_id: fornIdCorreto || null,
+              fornecedor_nome: nomeFornCorreto || '',
+              descricao: descParcela,
+              numero_parcela: item.numeroParcela || 1,
+              total_parcelas: item.totalParcelas || 1,
+              identificador_parcela: item.identificadorParcela || '1/1',
+              valor: item.valor,
+              data_vencimento: dataVenc,
+              status: 'Paga',
+              data_pagamento: dataPagto,
+              pago_por_id: usuarioId || null,
+              pago_por_nome: usuarioNome || 'Importador',
+              observacao: item.observacao || '',
+            }
+
+            const parcCriada = await executarComRetryPB(
+              () => pb.collection('despesas_parcelas').create<DespesaParcela>(payloadParc),
+              6,
+              800,
+              `criação de parcela (${lojaCod} - ${item.valor})`,
+            )
+            res.parcelasCriadas++
+            parcelasUsadasIds.add(parcCriada.id)
+          } catch (err: any) {
+            console.error(
+              `Erro ao gravar novo lançamento (${item.lojaCodigo} - ${item.valor}):`,
+              err,
+            )
+            detalhesPorLoja[lojaCod].erros++
+            res.errosPorLinha.push(
+              `Aba ${item.abaNome} (${item.lojaCodigo} - R$ ${item.valor.toFixed(2)}): ${err?.message || err}`,
+            )
+          }
+        }
       }
 
-      if (matchIdx >= 0) {
-        // Encontrou parcela existente! Atualiza in-place para Paga + data da baixa + fornecedor correto
-        const parcelaExistente = poolParcelas[matchIdx]
-        parcelasUsadasIds.add(parcelaExistente.id)
-        if (parcelaExistente.lancamento_id) {
-          lancamentosUsadosIds.add(parcelaExistente.lancamento_id)
-        }
-
-        try {
-          const patchParcela: Partial<DespesaParcela> = {
-            status: 'Paga',
-            data_pagamento: dataPagto,
-            data_vencimento: dataVenc,
-            tipo: tipoFinal,
-            classificacao: item.classificacao,
-            pago_por_id: usuarioId || parcelaExistente.pago_por_id || null,
-            pago_por_nome: usuarioNome || parcelaExistente.pago_por_nome || 'Importador',
-          }
-
-          let precisaAtualizar =
-            parcelaExistente.status !== 'Paga' ||
-            parcelaExistente.data_pagamento !== dataPagto ||
-            parcelaExistente.tipo !== tipoFinal
-
-          if (item.tipoAba === 'BOLETOS') {
-            if (nomeFornCorreto && parcelaExistente.fornecedor_nome !== nomeFornCorreto) {
-              patchParcela.fornecedor_nome = nomeFornCorreto
-              if (fornIdCorreto) patchParcela.fornecedor_id = fornIdCorreto
-              patchParcela.descricao = nomeFornCorreto
-              precisaAtualizar = true
-            }
-          }
-
-          if (parcelaExistente.status === 'Pendente') {
-            totalPendentesCorrigidos++
-            detalhesPorLoja[lojaCod].pendentesCorrigidos++
-          }
-
-          if (precisaAtualizar) {
-            await pb.collection('despesas_parcelas').update(parcelaExistente.id, patchParcela)
-            res.parcelasAtualizadas++
-            detalhesPorLoja[lojaCod].corrigidos++
-          } else {
-            res.duplicadosIgnorados++
-          }
-
-          // Se houver lançamento pai correspondente, atualiza
-          if (parcelaExistente.lancamento_id) {
-            const lancExistente = lancamentosExistentes.find(
-              (l) => l.id === parcelaExistente.lancamento_id,
-            )
-            if (lancExistente) {
-              const patchLanc: any = {
-                atualizado_por_id: usuarioId || null,
-                atualizado_por_nome: usuarioNome || 'Importador',
-                data: item.data,
-                competencia: item.competencia,
-                ano: item.ano,
-                mes: item.mes,
-                tipo: tipoFinal,
-                classificacao: item.classificacao,
-              }
-              if (item.tipoAba === 'BOLETOS') {
-                if (nomeFornCorreto) patchLanc.fornecedor_nome = nomeFornCorreto
-                if (fornIdCorreto) patchLanc.fornecedor_id = fornIdCorreto
-              }
-              await pb.collection('despesas_lancamentos').update(lancExistente.id, patchLanc)
-              res.lancamentosAtualizados++
-            }
-          }
-        } catch (err: any) {
-          console.error(`Erro ao atualizar parcela existente ${parcelaExistente.id}:`, err)
-          res.errosPorLinha.push(
-            `Aba ${item.abaNome} (${item.lojaCodigo} - R$ ${item.valor.toFixed(2)}): ${err?.message || err}`,
-          )
-        }
-      } else {
-        // Não encontrou parcela correspondente: cria novo lançamento e parcela PAGO
-        try {
-          const payloadLanc: any = {
-            loja_id: item.lojaId,
-            competencia: item.competencia,
-            ano: item.ano,
-            mes: item.mes,
-            data: item.data,
-            tipo: tipoFinal,
-            classificacao: item.classificacao,
-            valor: item.valor,
-            observacao: item.observacao || '',
-            qtd_parcelas: item.totalParcelas || 1,
-            periodicidade: 'mensal',
-            intervalo_dias: 30,
-            criado_por_id: usuarioId || null,
-            criado_por_nome: usuarioNome || 'Importador',
-            atualizado_por_id: usuarioId || null,
-            atualizado_por_nome: usuarioNome || 'Importador',
-          }
-
-          if (item.grupoId) payloadLanc.grupo_id = item.grupoId
-          if (item.descricaoId) payloadLanc.descricao_id = item.descricaoId
-          if (fornIdCorreto) payloadLanc.fornecedor_id = fornIdCorreto
-          if (nomeFornCorreto) payloadLanc.fornecedor_nome = nomeFornCorreto
-
-          const lancCriado = await pb
-            .collection('despesas_lancamentos')
-            .create<DespesaLancamento>(payloadLanc)
-          res.lancamentosCriados++
-          detalhesPorLoja[lojaCod].criados++
-          lancamentosUsadosIds.add(lancCriado.id)
-
-          const payloadParc: any = {
-            lancamento_id: lancCriado.id,
-            loja_id: item.lojaId,
-            tipo: tipoFinal,
-            classificacao: item.classificacao,
-            fornecedor_id: fornIdCorreto || null,
-            fornecedor_nome: nomeFornCorreto || '',
-            descricao: descParcela,
-            numero_parcela: item.numeroParcela || 1,
-            total_parcelas: item.totalParcelas || 1,
-            identificador_parcela: item.identificadorParcela || '1/1',
-            valor: item.valor,
-            data_vencimento: dataVenc,
-            status: 'Paga',
-            data_pagamento: dataPagto,
-            pago_por_id: usuarioId || null,
-            pago_por_nome: usuarioNome || 'Importador',
-            observacao: item.observacao || '',
-          }
-
-          const parcCriada = await pb
-            .collection('despesas_parcelas')
-            .create<DespesaParcela>(payloadParc)
-          res.parcelasCriadas++
-          parcelasUsadasIds.add(parcCriada.id)
-        } catch (err: any) {
-          console.error(`Erro ao gravar novo lançamento (${item.lojaCodigo} - ${item.valor}):`, err)
-          res.errosPorLinha.push(
-            `Aba ${item.abaNome} (${item.lojaCodigo} - R$ ${item.valor.toFixed(2)}): ${err?.message || err}`,
-          )
-        }
+      // Intervalo entre sub-lotes para evitar rajada e proteger rate limit
+      if (i + TAMANHO_SUB_LOTE < itensLoja.length) {
+        await sleep(INTERVALO_SUB_LOTE_MS)
       }
     }
 
@@ -1366,7 +1486,12 @@ export async function salvarLoteDespesasEBoletos(params: {
     const parcelasOrfasDestaLoja = poolParcelas.filter((p) => !parcelasUsadasIds.has(p.id))
     for (const pOrfa of parcelasOrfasDestaLoja) {
       try {
-        await pb.collection('despesas_parcelas').delete(pOrfa.id)
+        await executarComRetryPB(
+          () => pb.collection('despesas_parcelas').delete(pOrfa.id),
+          5,
+          600,
+          `remoção de parcela órfã ${pOrfa.id}`,
+        )
         totalOrfãosRemovidos++
         detalhesPorLoja[lojaCod].removidos++
 
@@ -1376,10 +1501,12 @@ export async function salvarLoteDespesasEBoletos(params: {
             (o) => o.lancamento_id === pOrfa.lancamento_id && o.id !== pOrfa.id,
           )
           if (outrasParcelas.length === 0) {
-            await pb
-              .collection('despesas_lancamentos')
-              .delete(pOrfa.lancamento_id)
-              .catch(() => null)
+            await executarComRetryPB(
+              () => pb.collection('despesas_lancamentos').delete(pOrfa.lancamento_id!),
+              5,
+              600,
+              `remoção de lançamento órfão ${pOrfa.lancamento_id}`,
+            ).catch(() => null)
           }
         }
       } catch (errRem: any) {
@@ -1391,14 +1518,18 @@ export async function salvarLoteDespesasEBoletos(params: {
   // 6. Varredura global de Pendentes Órfãos remanescentes dessas abas (Item C):
   // Se após a reconciliação algum registro importado dessas abas continuar Pendente, marcá-lo como Pago (baixa = vencimento)
   try {
-    const pendentesRemanescentes = await pb
-      .collection('despesas_parcelas')
-      .getFullList<DespesaParcela>({
-        filter:
-          "status = 'Pendente' && (created >= '2026-01-01' || data_vencimento >= '2026-01-01')",
-      })
-      .catch(() => [] as DespesaParcela[])
+    const pendentesRemanescentes = await executarComRetryPB(
+      () =>
+        pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
+          filter:
+            "status = 'Pendente' && (created >= '2026-01-01' || data_vencimento >= '2026-01-01')",
+        }),
+      5,
+      600,
+      'busca de pendentes remanescentes',
+    ).catch(() => [] as DespesaParcela[])
 
+    let pendentesCount = 0
     for (const pend of pendentesRemanescentes) {
       const obs = (pend.observacao || '').toLowerCase()
       const desc = (pend.descricao || '').toLowerCase()
@@ -1414,12 +1545,22 @@ export async function salvarLoteDespesasEBoletos(params: {
 
       if (ehImportada) {
         const dataBaixa = pend.data_vencimento || new Date().toISOString().slice(0, 10)
-        await pb.collection('despesas_parcelas').update(pend.id, {
-          status: 'Paga',
-          data_pagamento: dataBaixa,
-          pago_por_nome: 'Importador (reconciliação)',
-        })
+        await executarComRetryPB(
+          () =>
+            pb.collection('despesas_parcelas').update(pend.id, {
+              status: 'Paga',
+              data_pagamento: dataBaixa,
+              pago_por_nome: 'Importador (reconciliação)',
+            }),
+          6,
+          800,
+          `ajuste de pendente remanescente ${pend.id}`,
+        )
         totalPendentesCorrigidos++
+        pendentesCount++
+        if (pendentesCount % 5 === 0) {
+          await sleep(100)
+        }
       }
     }
   } catch (errPend) {
@@ -1504,10 +1645,10 @@ export function parseWorkbookDespesasFornecedores(
 }
 
 export async function salvarLoteDespesasFornecedores(
-  _resultado: ResultadoParseDespesasFornecedores,
-  _onProgresso?: (etapa: string) => void,
+  resultado: ResultadoParseDespesasFornecedores,
+  onProgresso?: (etapa: string) => void,
 ): Promise<ResultadoGravacaoDespesasFornecedores> {
-  return {
+  const res: ResultadoGravacaoDespesasFornecedores = {
     sucesso: true,
     gruposCriados: 0,
     gruposAtualizados: 0,
@@ -1517,4 +1658,32 @@ export async function salvarLoteDespesasFornecedores(
     fornecedoresAtualizados: 0,
     erros: [],
   }
+
+  try {
+    if (onProgresso) onProgresso('Processando fornecedores legados...')
+    for (const f of resultado.fornecedores) {
+      try {
+        await executarComRetryPB(
+          () =>
+            pb.collection('despesas_fornecedores').create({
+              nome_padronizado: f.nome_padronizado,
+              ativo: true,
+            }),
+          6,
+          800,
+          `criação de fornecedor legado ${f.nome_padronizado}`,
+        )
+        res.fornecedoresCriados++
+        await sleep(100)
+      } catch (errForn: any) {
+        res.erros.push(`Fornecedor ${f.nome_padronizado}: ${errForn?.message || errForn}`)
+      }
+    }
+  } catch (err: any) {
+    res.erros.push(err?.message || String(err))
+    res.sucesso = false
+  }
+
+  res.sucesso = res.erros.length === 0
+  return res
 }

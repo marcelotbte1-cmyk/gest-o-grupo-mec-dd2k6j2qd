@@ -515,24 +515,49 @@ export const ModalImportarDespesasEBoletos: React.FC<ModalImportarDespesasEBolet
                   </div>
                 )}
 
-                {/* Detalhes por Loja */}
+                {/* Detalhes por Loja (criados × atualizados × removidos × erros por loja) */}
                 {resultadoGravacao.detalhesPorLoja &&
                   Object.keys(resultadoGravacao.detalhesPorLoja).length > 0 && (
                     <div className="pt-2 border-t border-slate-200">
                       <div className="font-semibold text-slate-900 mb-1">
-                        Detalhamento por Loja (Corrigidos × Removidos × Novos):
+                        Detalhamento por Loja (Criados × Atualizados × Removidos × Erros):
                       </div>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono text-[11px]">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1.5 font-mono text-[11px]">
                         {Object.entries(resultadoGravacao.detalhesPorLoja).map(
                           ([codLoja, stat]) => (
                             <div
                               key={codLoja}
-                              className="p-1.5 bg-white border border-slate-200 rounded"
+                              className="p-2 bg-white border border-slate-200 rounded text-slate-700"
                             >
-                              <span className="font-bold text-slate-900">{codLoja}: </span>
-                              <span className="text-blue-700">{stat.corrigidos} corr.</span>,{' '}
-                              <span className="text-rose-700">{stat.removidos} rem.</span>,{' '}
-                              <span className="text-emerald-700">+{stat.criados}</span>
+                              <div className="font-bold text-slate-900 mb-0.5">{codLoja}</div>
+                              <div className="text-[11px] leading-tight space-y-0.5">
+                                <div>
+                                  Criados:{' '}
+                                  <span className="font-semibold text-emerald-700">
+                                    +{stat.criados}
+                                  </span>
+                                </div>
+                                <div>
+                                  Atualizados:{' '}
+                                  <span className="font-semibold text-blue-700">
+                                    {stat.corrigidos}
+                                  </span>
+                                </div>
+                                <div>
+                                  Removidos:{' '}
+                                  <span className="font-semibold text-amber-700">
+                                    {stat.removidos}
+                                  </span>
+                                </div>
+                                <div>
+                                  Erros:{' '}
+                                  <span
+                                    className={`font-semibold ${stat.erros > 0 ? 'text-rose-700' : 'text-slate-500'}`}
+                                  >
+                                    {stat.erros}
+                                  </span>
+                                </div>
+                              </div>
                             </div>
                           ),
                         )}

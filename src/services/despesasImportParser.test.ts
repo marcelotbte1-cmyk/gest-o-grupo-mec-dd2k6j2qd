@@ -12,6 +12,7 @@ import {
   extrairInfoParcela,
   normalizarNomeFornecedor,
   gerarChaveDeduplicacao,
+  executarComRetryPB,
 } from './despesasImportParser'
 import type { Loja } from '@/types'
 
@@ -366,5 +367,85 @@ describe('despesasImportParser - Parse do Workbook', () => {
     expect(resultado.lancamentosValidos).toHaveLength(1)
     expect(resultado.lancamentosDuplicados).toHaveLength(1)
     expect(resultado.totalDuplicado).toBe(1)
+  })
+
+  describe('executarComRetryPB - Proteção e retentativas contra HTTP 429', () => {
+    it('executa com sucesso de primeira sem retentar se a chamada der certo', async () => {
+      let chamadas = 0
+      const res = await executarComRetryPB(
+        async () => {
+          chamadas++
+          return 'ok'
+        },
+        3,
+        10,
+        'teste-sucesso',
+      )
+
+      expect(res).toBe('ok')
+      expect(chamadas).toBe(1)
+    })
+
+    it('retenta e sucede após erros 429 temporários', async () => {
+      let chamadas = 0
+      const res = await executarComRetryPB(
+        async () => {
+          chamadas++
+          if (chamadas < 3) {
+            const err: any = new Error('Too Many Requests')
+            err.status = 429
+            throw err
+          }
+          return { id: 'rec_sucesso' }
+        },
+        5,
+        10,
+        'teste-retry-429',
+      )
+
+      expect(res).toEqual({ id: 'rec_sucesso' })
+      expect(chamadas).toBe(3)
+    })
+
+    it('respeita o header Retry-After se fornecido no erro 429', async () => {
+      let chamadas = 0
+      const res = await executarComRetryPB(
+        async () => {
+          chamadas++
+          if (chamadas === 1) {
+            const err: any = new Error('Rate limit')
+            err.status = 429
+            err.headers = { 'retry-after': '0' }
+            throw err
+          }
+          return 'retry-after-ok'
+        },
+        3,
+        10,
+        'teste-retry-after',
+      )
+
+      expect(res).toBe('retry-after-ok')
+      expect(chamadas).toBe(2)
+    })
+
+    it('não retenta outros tipos de erro imediatamente (ex: 400 Bad Request)', async () => {
+      let chamadas = 0
+      await expect(
+        executarComRetryPB(
+          async () => {
+            chamadas++
+            const err: any = new Error('Validation failed')
+            err.status = 400
+            throw err
+          },
+          3,
+          10,
+          'teste-erro-400',
+        ),
+      ).rejects.toThrow('Validation failed')
+
+      expect(chamadas).toBe(1)
+    })
   })
 })
