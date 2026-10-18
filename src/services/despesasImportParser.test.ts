@@ -638,6 +638,298 @@ describe('despesasImportParser - Parse do Workbook', () => {
         pbClient.collection = originalCollection
       }
     })
+
+    it('reconciliação e deduplicação robusta por loja+descrição+competência+valor mesmo quando fornecedor anterior está vazio', async () => {
+      const updatesParcela: any[] = []
+      const createsParcela: any[] = []
+      const deletesParcela: any[] = []
+
+      // Parcela gravada anteriormente sem fornecedor_nome (vazio) mas com mesma loja, competência e valor
+      const parcelaExistenteSemFornecedor = {
+        id: 'parc_sem_forn',
+        loja_id: 'loja_1',
+        lancamento_id: 'lanc_antigo',
+        fornecedor_nome: '', // Vazio
+        fornecedor_id: '',
+        descricao: '',
+        valor: 1250,
+        data_vencimento: '2026-01-01',
+        data_pagamento: '2026-01-01',
+        status: 'Paga' as const,
+        tipo: 'despesa' as const,
+        classificacao: 'Despesa' as const,
+        observacao: 'Importado de DESPESAS - L1',
+        created: '2026-01-01',
+        updated: '2026-01-01',
+      }
+
+      const lancamentoExistente = {
+        id: 'lanc_antigo',
+        loja_id: 'loja_1',
+        fornecedor_nome: '',
+        valor: 1250,
+        competencia: '2026-01',
+        ano: 2026,
+        mes: 1,
+        data: '2026-01-01',
+        tipo: 'despesa' as const,
+        classificacao: 'Despesa' as const,
+        created: '2026-01-01',
+        updated: '2026-01-01',
+      }
+
+      const pbModule = await import('@/lib/pocketbase/client')
+      const pbClient = pbModule.default || (pbModule as any).pb
+      const originalCollection = pbClient.collection.bind(pbClient)
+
+      pbClient.collection = ((name: string) => {
+        if (name === 'despesas_fornecedores') {
+          return {
+            getFullList: async () => [],
+            create: async (data: any) => ({ id: 'forn_1', ...data }),
+          } as any
+        }
+        if (name === 'despesas_lancamentos') {
+          return {
+            getFullList: async () => [lancamentoExistente],
+            create: async (data: any) => ({ id: 'lanc_novo', ...data }),
+            update: async (id: string, data: any) => ({ id, ...data }),
+            delete: async (id: string) => {
+              deletesParcela.push(id)
+            },
+          } as any
+        }
+        if (name === 'despesas_parcelas') {
+          return {
+            getFullList: async () => [parcelaExistenteSemFornecedor],
+            create: async (data: any) => {
+              createsParcela.push(data)
+              return { id: 'parc_nova', ...data }
+            },
+            update: async (id: string, data: any) => {
+              updatesParcela.push({ id, data })
+              return { id, ...data }
+            },
+            delete: async (id: string) => {
+              deletesParcela.push(id)
+            },
+          } as any
+        }
+        if (name === 'lojas') {
+          return {
+            getFullList: async () => lojasMock,
+          } as any
+        }
+        return originalCollection(name)
+      }) as any
+
+      try {
+        const { salvarLoteDespesasEBoletos } = await import('./despesasImportParser')
+        const resultadoParseSimulado = {
+          sucesso: true,
+          resumosAbas: [],
+          lancamentosValidos: [
+            {
+              tipoAba: 'DESPESAS' as const,
+              abaNome: 'DESPESAS - L1',
+              lojaCodigo: 'L1',
+              lojaId: 'loja_1',
+              lojaNome: 'Cacau Show Taubaté Shopping',
+              data: '2026-01-01',
+              competencia: '2026-01',
+              ano: 2026,
+              mes: 1,
+              classificacao: 'Despesa' as const,
+              descricaoNome: 'Aluguel Fixo Loja',
+              fornecedorNomeOriginal: 'Aluguel Fixo Loja',
+              fornecedorNomePadronizado: 'ALUGUEL FIXO LOJA',
+              valor: 1250,
+              observacao: 'Importado de DESPESAS - L1 (competência 2026-01)',
+              dataVencimento: '2026-01-01',
+              dataPagamento: '2026-01-01',
+              statusParcela: 'Paga' as const,
+              numeroParcela: 1,
+              totalParcelas: 1,
+              identificadorParcela: '1/1',
+              chaveDedup: 'dedup_aluguel_1',
+            },
+          ],
+          lancamentosDuplicados: [],
+          erros: [],
+          avisos: [],
+          totalLido: 1,
+          totalValido: 1,
+          totalDuplicado: 0,
+          totalValorValido: 1250,
+          fornecedoresDetectados: ['ALUGUEL FIXO LOJA'],
+        }
+
+        const resGrav = await salvarLoteDespesasEBoletos({
+          resultadoParse: resultadoParseSimulado,
+        })
+
+        expect(resGrav.sucesso).toBe(true)
+        // Não cria nova parcela duplicada: atualizou in-place a parcela que tinha fornecedor vazio!
+        expect(resGrav.parcelasCriadas).toBe(0)
+        expect(resGrav.parcelasAtualizadas).toBe(1)
+        expect(updatesParcela).toHaveLength(1)
+        expect(updatesParcela[0].id).toBe('parc_sem_forn')
+        expect(updatesParcela[0].data.descricao).toBe('Aluguel Fixo Loja')
+        expect(updatesParcela[0].data.fornecedor_nome).toBe('ALUGUEL FIXO LOJA')
+      } finally {
+        pbClient.collection = originalCollection
+      }
+    })
+
+    it('remoção de duplicados e órfãos na reimportação: registros anteriores que não existem mais na planilha são expurgados', async () => {
+      const updatesParcela: any[] = []
+      const createsParcela: any[] = []
+      const deletesParcela: string[] = []
+      const deletesLancamento: string[] = []
+
+      // Banco possui 2 parcelas para a loja 1:
+      // - Parcela A: R$ 3.000 (continua existindo na nova importação)
+      // - Parcela B: R$ 9.999 (órfão / duplicata criada anteriormente que não existe mais no arquivo)
+      const parcelaA = {
+        id: 'parc_legitima_A',
+        loja_id: 'loja_1',
+        lancamento_id: 'lanc_A',
+        fornecedor_nome: 'ENERGIA ELETRICA',
+        descricao: 'ENERGIA ELETRICA',
+        valor: 3000,
+        data_vencimento: '2026-01-01',
+        data_pagamento: '2026-01-01',
+        status: 'Paga' as const,
+        tipo: 'despesa' as const,
+        classificacao: 'Despesa' as const,
+        observacao: 'Importado de DESPESAS - L1',
+        created: '2026-01-01',
+        updated: '2026-01-01',
+      }
+
+      const parcelaBOrfa = {
+        id: 'parc_orfa_B',
+        loja_id: 'loja_1',
+        lancamento_id: 'lanc_B',
+        fornecedor_nome: 'DUPLICATA REMANESCENTE',
+        descricao: 'DUPLICATA REMANESCENTE',
+        valor: 9999,
+        data_vencimento: '2026-01-01',
+        data_pagamento: '2026-01-01',
+        status: 'Paga' as const,
+        tipo: 'despesa' as const,
+        classificacao: 'Despesa' as const,
+        observacao: 'Importado de DESPESAS - L1',
+        created: '2026-01-01',
+        updated: '2026-01-01',
+      }
+
+      const pbModule = await import('@/lib/pocketbase/client')
+      const pbClient = pbModule.default || (pbModule as any).pb
+      const originalCollection = pbClient.collection.bind(pbClient)
+
+      pbClient.collection = ((name: string) => {
+        if (name === 'despesas_fornecedores') {
+          return {
+            getFullList: async () => [],
+            create: async (data: any) => ({ id: 'forn_1', ...data }),
+          } as any
+        }
+        if (name === 'despesas_lancamentos') {
+          return {
+            getFullList: async () => [
+              { id: 'lanc_A', loja_id: 'loja_1', valor: 3000 },
+              { id: 'lanc_B', loja_id: 'loja_1', valor: 9999 },
+            ],
+            create: async (data: any) => ({ id: 'lanc_novo', ...data }),
+            update: async (id: string, data: any) => ({ id, ...data }),
+            delete: async (id: string) => {
+              deletesLancamento.push(id)
+            },
+          } as any
+        }
+        if (name === 'despesas_parcelas') {
+          return {
+            getFullList: async () => [parcelaA, parcelaBOrfa],
+            create: async (data: any) => {
+              createsParcela.push(data)
+              return { id: 'parc_nova', ...data }
+            },
+            update: async (id: string, data: any) => {
+              updatesParcela.push({ id, data })
+              return { id, ...data }
+            },
+            delete: async (id: string) => {
+              deletesParcela.push(id)
+            },
+          } as any
+        }
+        if (name === 'lojas') {
+          return {
+            getFullList: async () => lojasMock,
+          } as any
+        }
+        return originalCollection(name)
+      }) as any
+
+      try {
+        const { salvarLoteDespesasEBoletos } = await import('./despesasImportParser')
+        // Arquivo traz apenas a Parcela A
+        const resultadoParseSimulado = {
+          sucesso: true,
+          resumosAbas: [],
+          lancamentosValidos: [
+            {
+              tipoAba: 'DESPESAS' as const,
+              abaNome: 'DESPESAS - L1',
+              lojaCodigo: 'L1',
+              lojaId: 'loja_1',
+              lojaNome: 'Cacau Show Taubaté Shopping',
+              data: '2026-01-01',
+              competencia: '2026-01',
+              ano: 2026,
+              mes: 1,
+              classificacao: 'Despesa' as const,
+              descricaoNome: 'ENERGIA ELETRICA',
+              fornecedorNomeOriginal: 'ENERGIA ELETRICA',
+              fornecedorNomePadronizado: 'ENERGIA ELETRICA',
+              valor: 3000,
+              observacao: 'Importado de DESPESAS - L1',
+              dataVencimento: '2026-01-01',
+              dataPagamento: '2026-01-01',
+              statusParcela: 'Paga' as const,
+              numeroParcela: 1,
+              totalParcelas: 1,
+              identificadorParcela: '1/1',
+              chaveDedup: 'dedup_energia_1',
+            },
+          ],
+          lancamentosDuplicados: [],
+          erros: [],
+          avisos: [],
+          totalLido: 1,
+          totalValido: 1,
+          totalDuplicado: 0,
+          totalValorValido: 3000,
+          fornecedoresDetectados: ['ENERGIA ELETRICA'],
+        }
+
+        const resGrav = await salvarLoteDespesasEBoletos({
+          resultadoParse: resultadoParseSimulado,
+        })
+
+        expect(resGrav.sucesso).toBe(true)
+        // Parcela A mantida
+        expect(resGrav.duplicadosIgnorados).toBe(1)
+        expect(resGrav.parcelasCriadas).toBe(0)
+
+        // Parcela B órfã deve ser removida
+        expect(resGrav.orfãosRemovidos).toBeGreaterThanOrEqual(1)
+        expect(deletesParcela).toContain('parc_orfa_B')
+      } finally {
+        pbClient.collection = originalCollection
+      }
+    })
   })
 
   describe('executarComRetryPB - Proteção e retentativas contra HTTP 429', () => {
