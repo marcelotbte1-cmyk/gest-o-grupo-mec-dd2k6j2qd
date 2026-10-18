@@ -181,7 +181,67 @@ describe('despesasImportParser - Parse do Workbook', () => {
     expect(anosPresentes.every((a) => a >= 2026)).toBe(true)
   })
 
-  it('faz parse de aba linear BOLETOS com fornecedor, vencimento, pagamento e parcelas', () => {
+  it('lê aba de BOLETOS no layout MATRICIAL (Fornecedor na Coluna A × Meses nas colunas seguintes)', () => {
+    const wb = XLSX.utils.book_new()
+
+    // Layout Matricial Real das abas "BOLETOS - Lx"
+    // Coluna A: Fornecedor
+    // Colunas seguintes: Meses (jan/2026, fev/2026, etc.)
+    const dadosBoletosMatricial = [
+      ['BOLETOS', 'jan/26', 'fev/26', 'mar/26', 'Total'],
+      ['Cacau Show Matriz', '3.500,00', '4.200,50', '0,00', '7.700,50'],
+      ['Nobelpack Embalagens', '', '800,00', '#REF!', '800,00'],
+      ['Fornecedor Zerado', '0,00', '', '0', '0,00'],
+      ['TOTAL GERAL', '3.500,00', '5.000,50', '0,00', '8.500,50'],
+    ]
+
+    const ws = XLSX.utils.aoa_to_sheet(dadosBoletosMatricial)
+    XLSX.utils.book_append_sheet(wb, ws, 'BOLETOS - L2')
+
+    const resultado = parseDespesasEBoletosWorkbook(wb, lojasMock)
+
+    expect(resultado.sucesso).toBe(true)
+    expect(resultado.resumosAbas).toHaveLength(1)
+    expect(resultado.resumosAbas[0].lojaCodigo).toBe('L2')
+
+    // Deve gerar 3 lançamentos válidos:
+    // Cacau Show Matriz jan/26 (3500)
+    // Cacau Show Matriz fev/26 (4200.5)
+    // Nobelpack Embalagens fev/26 (800)
+    // Ignorou: mar/26 (0 e #REF!), Fornecedor Zerado, e TOTAL GERAL
+    expect(resultado.lancamentosValidos).toHaveLength(3)
+
+    const l1 = resultado.lancamentosValidos.find(
+      (it) => it.fornecedorNomePadronizado === 'CACAU SHOW MATRIZ' && it.competencia === '2026-01',
+    )
+    expect(l1).toBeDefined()
+    expect(l1?.valor).toBe(3500)
+    expect(l1?.statusParcela).toBe('Paga')
+    expect(l1?.dataPagamento).toBe('2026-01-01')
+    expect(l1?.dataVencimento).toBe('2026-01-01')
+
+    const l2 = resultado.lancamentosValidos.find(
+      (it) => it.fornecedorNomePadronizado === 'CACAU SHOW MATRIZ' && it.competencia === '2026-02',
+    )
+    expect(l2).toBeDefined()
+    expect(l2?.valor).toBe(4200.5)
+    expect(l2?.statusParcela).toBe('Paga')
+    expect(l2?.dataPagamento).toBe('2026-02-01')
+
+    const l3 = resultado.lancamentosValidos.find(
+      (it) =>
+        it.fornecedorNomePadronizado === 'NOBELPACK EMBALAGENS' && it.competencia === '2026-02',
+    )
+    expect(l3).toBeDefined()
+    expect(l3?.valor).toBe(800)
+    expect(l3?.statusParcela).toBe('Paga')
+    expect(l3?.dataPagamento).toBe('2026-02-01')
+
+    expect(resultado.fornecedoresDetectados).toContain('CACAU SHOW MATRIZ')
+    expect(resultado.fornecedoresDetectados).toContain('NOBELPACK EMBALAGENS')
+  })
+
+  it('faz parse de aba linear BOLETOS com fornecedor, vencimento, pagamento e parcelas como fallback', () => {
     const wb = XLSX.utils.book_new()
 
     const dadosBoletos = [

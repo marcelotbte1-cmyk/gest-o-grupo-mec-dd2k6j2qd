@@ -724,210 +724,351 @@ export function parseDespesasEBoletosWorkbook(
     }
 
     // -------------------------------------------------------------
-    // CASO B: ABA BOLETOS (Estrutura Linear)
-    // Linhas de boletos: fornecedor/favorecido, valor, vencimento, pagamento, parcelas
+    // CASO B: ABA BOLETOS (Estrutura Matricial Real)
+    // Linha × Coluna de Mês:
+    // - Fornecedor na Coluna A de cada linha
+    // - Colunas seguintes são Meses (mês a mês >= jan/2026)
+    // - Cada célula (fornecedor × mês) com valor válido (>0) gera um boleto pago
+    // Fallback: se o arquivo possuir cabeçalho linear (fornecedor + vencimento/valor)
     // -------------------------------------------------------------
     else if (tipoAba === 'BOLETOS') {
-      let headerRowIdx = -1
-      let colForn = -1
-      let colValor = -1
-      let colVenc = -1
-      let colPagto = -1
-      let colParc = -1
-      let colDesc = -1
+      // 1. Tentar detectar cabeçalho matricial (colunas de competência mês a mês)
+      let headerMatricialRowIdx = -1
+      let colFornecedorMatricial = 0 // Fornecedor fica na Coluna A (índice 0)
+      const colunasCompetenciasBoletos: { colIdx: number; competencia: string; dataIso: string }[] =
+        []
 
+      // Varre as primeiras 20 linhas para encontrar o cabeçalho matricial
       for (let r = 0; r < Math.min(rows.length, 20); r++) {
         const row = rows[r]
         if (!Array.isArray(row)) continue
 
-        let cForn = -1
-        let cValor = -1
-        let cVenc = -1
-        let cPagto = -1
-        let cParc = -1
-        let cDesc = -1
+        let cFornCandidate = -1
+        const comps: { colIdx: number; competencia: string; dataIso: string }[] = []
 
         row.forEach((cell, idx) => {
           const norm = normalizarTexto(cell)
           if (!norm) return
 
           if (
-            norm.includes('fornecedor') ||
+            norm === 'fornecedor' ||
+            norm.includes('fornecedores') ||
             norm.includes('favorecido') ||
-            norm.includes('razao') ||
-            norm.includes('beneficiario')
+            norm.includes('beneficiario') ||
+            norm === 'boletos' ||
+            norm === 'boleto'
           ) {
-            cForn = idx
-          } else if (
-            norm.includes('valor') ||
-            norm === 'total' ||
-            norm.includes('vlr') ||
-            norm.includes('valor boleto')
-          ) {
-            cValor = idx
-          } else if (
-            norm.includes('venc') ||
-            norm.includes('vencimento') ||
-            norm.includes('dt venc')
-          ) {
-            cVenc = idx
-          } else if (
-            norm.includes('pagto') ||
-            norm.includes('pagamento') ||
-            norm.includes('dt pag') ||
-            norm.includes('data baixa')
-          ) {
-            cPagto = idx
-          } else if (norm.includes('parc') || norm.includes('parcela')) {
-            cParc = idx
-          } else if (
-            norm.includes('desc') ||
-            norm.includes('historico') ||
-            norm.includes('observacao')
-          ) {
-            cDesc = idx
+            cFornCandidate = idx
+          } else {
+            // Testa se a célula é cabeçalho de competência de data
+            const comp = parseCompetenciaHeader(cell)
+            if (comp) {
+              const [anoStr] = comp.split('-')
+              const ano = parseInt(anoStr, 10)
+              // FILTRO TEMPORAL: SOMENTE competências >= jan/2026
+              if (ano >= 2026) {
+                const dataIso = `${comp}-01`
+                comps.push({ colIdx: idx, competencia: comp, dataIso })
+              }
+            }
           }
         })
 
-        // Cabeçalho válido de boleto precisa ter ao menos Fornecedor/Favorecido e Valor (ou Vencimento)
-        if (cForn >= 0 && (cValor >= 0 || cVenc >= 0)) {
-          headerRowIdx = r
-          colForn = cForn
-          colValor = cValor
-          colVenc = cVenc
-          colPagto = cPagto
-          colParc = cParc
-          colDesc = cDesc
+        // Se encontrou colunas de competência (ao menos 1 >= 2026)
+        if (comps.length > 0) {
+          headerMatricialRowIdx = r
+          // Se a coluna do rótulo "fornecedor" foi encontrada, usa ela; senão padrão Coluna A (0)
+          colFornecedorMatricial = cFornCandidate >= 0 ? cFornCandidate : 0
+          colunasCompetenciasBoletos.push(...comps)
           break
         }
       }
 
-      if (headerRowIdx < 0) {
-        avisos.push(
-          `Aba "${sheetName}" (BOLETOS): cabeçalho linear com fornecedor e valor não identificado.`,
-        )
-        continue
-      }
+      // Se encontrou cabeçalho matricial, processa como matriz Fornecedor (Col A) × Meses
+      if (headerMatricialRowIdx >= 0 && colunasCompetenciasBoletos.length > 0) {
+        for (let r = headerMatricialRowIdx + 1; r < rows.length; r++) {
+          linhasLidasAba++
+          const row = rows[r]
+          if (!Array.isArray(row) || row.length === 0) continue
 
-      for (let r = headerRowIdx + 1; r < rows.length; r++) {
-        linhasLidasAba++
-        const row = rows[r]
-        if (!Array.isArray(row) || row.length === 0) continue
+          const rawForn =
+            colFornecedorMatricial >= 0 && row[colFornecedorMatricial]
+              ? String(row[colFornecedorMatricial]).trim()
+              : ''
+          if (!rawForn) continue
 
-        const rawForn = colForn >= 0 && row[colForn] ? String(row[colForn]).trim() : ''
-        if (!rawForn) continue
+          const normForn = normalizarTexto(rawForn)
+          if (
+            normForn.startsWith('total') ||
+            normForn.startsWith('subtotal') ||
+            normForn.includes('total geral') ||
+            normForn === 'fornecedor' ||
+            normForn === 'fornecedores' ||
+            normForn === 'boletos' ||
+            normForn === 'cod.'
+          ) {
+            // Ignora linhas de totalização ou cabeçalho repetido
+            continue
+          }
 
-        const normForn = normalizarTexto(rawForn)
-        if (
-          normForn.startsWith('total') ||
-          normForn.startsWith('subtotal') ||
-          normForn.includes('total geral') ||
-          normForn.includes('fornecedor')
-        ) {
+          // Normalização do fornecedor na coluna A
+          const nomeFornPadronizado = normalizarNomeFornecedor(rawForn)
+          fornecedoresDetectadosSet.add(nomeFornPadronizado)
+
+          const fornObj = mapaFornecedoresPorNome.get(nomeFornPadronizado)
+          const classificacao = inferirClassificacao(rawForn, 'BOLETOS')
+
+          // Para cada coluna de mês >= jan/2026
+          for (const colComp of colunasCompetenciasBoletos) {
+            const cellValor = row[colComp.colIdx]
+            const valor = parseNumeroSeguro(cellValor)
+
+            // Ignorar células vazias, R$ 0,00 e erros de fórmula (#REF!, #VALUE!)
+            if (valor <= 0) continue
+
+            const ano = parseInt(colComp.competencia.split('-')[0], 10)
+            const mes = parseInt(colComp.competencia.split('-')[1], 10)
+            const dataEfetiva = colComp.dataIso // 2026-XX-01
+
+            const chaveDedup = gerarChaveDeduplicacao({
+              lojaId: lojaObj.id,
+              identificadorItem: nomeFornPadronizado,
+              data: dataEfetiva,
+              parcela: '1/1',
+              valor,
+            })
+
+            const itemLanc: ItemLancamentoImportado = {
+              tipoAba: 'BOLETOS',
+              abaNome: sheetName,
+              lojaCodigo: codigoLx,
+              lojaId: lojaObj.id,
+              lojaNome: lojaObj.nome,
+              data: dataEfetiva,
+              competencia: colComp.competencia,
+              ano,
+              mes,
+              classificacao,
+              fornecedorNomeOriginal: rawForn,
+              fornecedorNomePadronizado: nomeFornPadronizado,
+              fornecedorId: fornObj?.id,
+              valor,
+              observacao: `Boleto ${nomeFornPadronizado} (${sheetName} - competência ${colComp.competencia})`,
+              dataVencimento: dataEfetiva,
+              // Regime de caixa: status PAGO, data da baixa = mês da coluna (primeiro dia do mês)
+              dataPagamento: dataEfetiva,
+              statusParcela: 'Paga',
+              numeroParcela: 1,
+              totalParcelas: 1,
+              identificadorParcela: '1/1',
+              chaveDedup,
+            }
+
+            if (chavesDoLote.has(chaveDedup)) {
+              linhasDuplicadasAba++
+              itemLanc.ehDuplicado = true
+              itemLanc.motivoDuplicado = 'Duplicado dentro do próprio arquivo'
+              lancamentosDuplicados.push(itemLanc)
+            } else {
+              chavesDoLote.add(chaveDedup)
+              linhasValidasAba++
+              totalValorAba += valor
+              lancamentosValidos.push(itemLanc)
+            }
+          }
+        }
+      } else {
+        // Fallback: cabeçalho linear clássico (fornecedor, valor, vencimento, pagamento)
+        let headerLinearRowIdx = -1
+        let colForn = -1
+        let colValor = -1
+        let colVenc = -1
+        let colPagto = -1
+        let colParc = -1
+        let colDesc = -1
+
+        for (let r = 0; r < Math.min(rows.length, 20); r++) {
+          const row = rows[r]
+          if (!Array.isArray(row)) continue
+
+          let cForn = -1
+          let cValor = -1
+          let cVenc = -1
+          let cPagto = -1
+          let cParc = -1
+          let cDesc = -1
+
+          row.forEach((cell, idx) => {
+            const norm = normalizarTexto(cell)
+            if (!norm) return
+
+            if (
+              norm.includes('fornecedor') ||
+              norm.includes('favorecido') ||
+              norm.includes('razao') ||
+              norm.includes('beneficiario')
+            ) {
+              cForn = idx
+            } else if (
+              norm.includes('valor') ||
+              norm === 'total' ||
+              norm.includes('vlr') ||
+              norm.includes('valor boleto')
+            ) {
+              cValor = idx
+            } else if (
+              norm.includes('venc') ||
+              norm.includes('vencimento') ||
+              norm.includes('dt venc')
+            ) {
+              cVenc = idx
+            } else if (
+              norm.includes('pagto') ||
+              norm.includes('pagamento') ||
+              norm.includes('dt pag') ||
+              norm.includes('data baixa')
+            ) {
+              cPagto = idx
+            } else if (norm.includes('parc') || norm.includes('parcela')) {
+              cParc = idx
+            } else if (
+              norm.includes('desc') ||
+              norm.includes('historico') ||
+              norm.includes('observacao')
+            ) {
+              cDesc = idx
+            }
+          })
+
+          if (cForn >= 0 && (cValor >= 0 || cVenc >= 0)) {
+            headerLinearRowIdx = r
+            colForn = cForn
+            colValor = cValor
+            colVenc = cVenc
+            colPagto = cPagto
+            colParc = cParc
+            colDesc = cDesc
+            break
+          }
+        }
+
+        if (headerLinearRowIdx < 0) {
+          avisos.push(
+            `Aba "${sheetName}" (BOLETOS): cabeçalho matricial (meses) ou linear não identificado.`,
+          )
           continue
         }
 
-        const valor = colValor >= 0 ? parseNumeroSeguro(row[colValor]) : 0
-        if (valor <= 0) continue
+        for (let r = headerLinearRowIdx + 1; r < rows.length; r++) {
+          linhasLidasAba++
+          const row = rows[r]
+          if (!Array.isArray(row) || row.length === 0) continue
 
-        const rawVenc = colVenc >= 0 ? row[colVenc] : null
-        const dataVenc = parseDataPlanilha(rawVenc)
+          const rawForn = colForn >= 0 && row[colForn] ? String(row[colForn]).trim() : ''
+          if (!rawForn) continue
 
-        // FILTRO TEMPORAL: se tiver vencimento e for anterior a 2026, ignorar
-        if (dataVenc && dataVenc < '2026-01-01') {
-          continue
-        }
+          const normForn = normalizarTexto(rawForn)
+          if (
+            normForn.startsWith('total') ||
+            normForn.startsWith('subtotal') ||
+            normForn.includes('total geral') ||
+            normForn.includes('fornecedor')
+          ) {
+            continue
+          }
 
-        const rawPagto = colPagto >= 0 ? row[colPagto] : null
-        const dataPagto = parseDataPlanilha(rawPagto)
+          const valor = colValor >= 0 ? parseNumeroSeguro(row[colValor]) : 0
+          if (valor <= 0) continue
 
-        // Se tiver data de pagamento anterior a 2026 e não tiver vencimento >= 2026, ignora
-        if (dataPagto && dataPagto < '2026-01-01' && (!dataVenc || dataVenc < '2026-01-01')) {
-          continue
-        }
+          const rawVenc = colVenc >= 0 ? row[colVenc] : null
+          const dataVenc = parseDataPlanilha(rawVenc)
 
-        // Data de competência do lançamento:
-        // Pelo regime de caixa: dataPagto se houver; senão dataVenc; senão primeiro dia de 2026-01
-        const dataEfetiva = dataPagto || dataVenc || '2026-01-01'
-        const competencia = dataEfetiva.slice(0, 7)
-        const ano = parseInt(competencia.slice(0, 4), 10)
-        const mes = parseInt(competencia.slice(5, 7), 10)
+          if (dataVenc && dataVenc < '2026-01-01') {
+            continue
+          }
 
-        // Se caiu antes de 2026, descartar
-        if (ano < 2026) continue
+          const rawPagto = colPagto >= 0 ? row[colPagto] : null
+          const dataPagto = parseDataPlanilha(rawPagto)
 
-        // Parcela
-        const rawParc = colParc >= 0 ? row[colParc] : null
-        const rawDesc = colDesc >= 0 ? row[colDesc] : ''
-        const infoParcela = extrairInfoParcela(rawParc) || extrairInfoParcela(rawDesc)
+          if (dataPagto && dataPagto < '2026-01-01' && (!dataVenc || dataVenc < '2026-01-01')) {
+            continue
+          }
 
-        const numeroParcela = infoParcela?.numero || 1
-        const totalParcelas = Math.min(Math.max(infoParcela?.total || 1, 1), 5)
-        const identificadorParcela =
-          infoParcela?.identificador || `${numeroParcela}/${totalParcelas}`
+          const dataEfetiva = dataPagto || dataVenc || '2026-01-01'
+          const competencia = dataEfetiva.slice(0, 7)
+          const ano = parseInt(competencia.slice(0, 4), 10)
+          const mes = parseInt(competencia.slice(5, 7), 10)
 
-        // Normalização do fornecedor
-        const nomeFornPadronizado = normalizarNomeFornecedor(rawForn)
-        fornecedoresDetectadosSet.add(nomeFornPadronizado)
+          if (ano < 2026) continue
 
-        const fornObj = mapaFornecedoresPorNome.get(nomeFornPadronizado)
+          const rawParc = colParc >= 0 ? row[colParc] : null
+          const rawDesc = colDesc >= 0 ? row[colDesc] : ''
+          const infoParcela = extrairInfoParcela(rawParc) || extrairInfoParcela(rawDesc)
 
-        // (2) TODAS AS DESPESAS E BOLETOS IMPORTADOS COMO PAGOS:
-        // ao importar, gravar todo lançamento/boleto com status PAGO,
-        // usando como data de pagamento a data paga constante do arquivo;
-        // quando o arquivo não trouxer data de pagamento, usar o vencimento como data da baixa.
-        // Assim tudo entra na grade dia a dia do mês (regime de caixa) na data da baixa.
-        const dataVencEfetiva = dataVenc || dataEfetiva
-        const dataPagamentoEfetiva = dataPagto || dataVencEfetiva
-        const statusParcela: 'Pendente' | 'Paga' = 'Paga'
+          const numeroParcela = infoParcela?.numero || 1
+          const totalParcelas = Math.min(Math.max(infoParcela?.total || 1, 1), 5)
+          const identificadorParcela =
+            infoParcela?.identificador || `${numeroParcela}/${totalParcelas}`
 
-        const classificacao = inferirClassificacao(`${rawForn} ${String(rawDesc || '')}`, 'BOLETOS')
+          const nomeFornPadronizado = normalizarNomeFornecedor(rawForn)
+          fornecedoresDetectadosSet.add(nomeFornPadronizado)
 
-        const chaveDedup = gerarChaveDeduplicacao({
-          lojaId: lojaObj.id,
-          identificadorItem: nomeFornPadronizado,
-          data: dataVencEfetiva,
-          parcela: identificadorParcela,
-          valor,
-        })
+          const fornObj = mapaFornecedoresPorNome.get(nomeFornPadronizado)
+          const dataVencEfetiva = dataVenc || dataEfetiva
+          const dataPagamentoEfetiva = dataPagto || dataVencEfetiva
+          const statusParcela: 'Pendente' | 'Paga' = 'Paga'
 
-        const itemLanc: ItemLancamentoImportado = {
-          tipoAba: 'BOLETOS',
-          abaNome: sheetName,
-          lojaCodigo: codigoLx,
-          lojaId: lojaObj.id,
-          lojaNome: lojaObj.nome,
-          data: dataEfetiva,
-          competencia,
-          ano,
-          mes,
-          classificacao,
-          fornecedorNomeOriginal: rawForn,
-          fornecedorNomePadronizado: nomeFornPadronizado,
-          fornecedorId: fornObj?.id,
-          valor,
-          observacao: rawDesc
-            ? `${rawDesc} (Boleto ${sheetName})`
-            : `Boleto importado de ${sheetName}`,
-          dataVencimento: dataVenc || dataEfetiva,
-          dataPagamento: dataPagamentoEfetiva,
-          statusParcela,
-          numeroParcela,
-          totalParcelas,
-          identificadorParcela,
-          chaveDedup,
-        }
+          const classificacao = inferirClassificacao(
+            `${rawForn} ${String(rawDesc || '')}`,
+            'BOLETOS',
+          )
 
-        if (chavesDoLote.has(chaveDedup)) {
-          linhasDuplicadasAba++
-          itemLanc.ehDuplicado = true
-          itemLanc.motivoDuplicado = 'Duplicado dentro do próprio arquivo'
-          lancamentosDuplicados.push(itemLanc)
-        } else {
-          chavesDoLote.add(chaveDedup)
-          linhasValidasAba++
-          totalValorAba += valor
-          lancamentosValidos.push(itemLanc)
+          const chaveDedup = gerarChaveDeduplicacao({
+            lojaId: lojaObj.id,
+            identificadorItem: nomeFornPadronizado,
+            data: dataVencEfetiva,
+            parcela: identificadorParcela,
+            valor,
+          })
+
+          const itemLanc: ItemLancamentoImportado = {
+            tipoAba: 'BOLETOS',
+            abaNome: sheetName,
+            lojaCodigo: codigoLx,
+            lojaId: lojaObj.id,
+            lojaNome: lojaObj.nome,
+            data: dataEfetiva,
+            competencia,
+            ano,
+            mes,
+            classificacao,
+            fornecedorNomeOriginal: rawForn,
+            fornecedorNomePadronizado: nomeFornPadronizado,
+            fornecedorId: fornObj?.id,
+            valor,
+            observacao: rawDesc
+              ? `${rawDesc} (Boleto ${sheetName})`
+              : `Boleto importado de ${sheetName}`,
+            dataVencimento: dataVenc || dataEfetiva,
+            dataPagamento: dataPagamentoEfetiva,
+            statusParcela,
+            numeroParcela,
+            totalParcelas,
+            identificadorParcela,
+            chaveDedup,
+          }
+
+          if (chavesDoLote.has(chaveDedup)) {
+            linhasDuplicadasAba++
+            itemLanc.ehDuplicado = true
+            itemLanc.motivoDuplicado = 'Duplicado dentro do próprio arquivo'
+            lancamentosDuplicados.push(itemLanc)
+          } else {
+            chavesDoLote.add(chaveDedup)
+            linhasValidasAba++
+            totalValorAba += valor
+            lancamentosValidos.push(itemLanc)
+          }
         }
       }
     }
@@ -1023,8 +1164,11 @@ export async function salvarLoteDespesasEBoletos(params: {
 
   // (3) REIMPORTAÇÃO ATUALIZA REGISTROS EXISTENTES:
   // Mapas de registros existentes indexados pela chave de deduplicação idempotente
-  // para permitir atualização in-place de status e data de pagamento
+  // para permitir atualização in-place de status, data de pagamento e correção de fornecedor
   const mapaLancamentosPorChave = new Map<string, DespesaLancamento>()
+  // Índice alternativo por loja + data + valor centavos (para reconciliar registros órfãos ou com fornecedor diferente)
+  const mapaLancamentosPorLojaDataValor = new Map<string, DespesaLancamento[]>()
+
   for (const l of lancamentosExistentes) {
     const nomeId =
       l.fornecedor_nome ||
@@ -1032,11 +1176,14 @@ export async function salvarLoteDespesasEBoletos(params: {
       l.expand?.descricao_id?.descricao_padronizada ||
       l.observacao ||
       ''
+    const dataIso = (l.data || '').slice(0, 10)
+    const centavos = Math.round((l.valor || 0) * 100)
+
     if (nomeId) {
       const k = gerarChaveDeduplicacao({
         lojaId: l.loja_id,
         identificadorItem: nomeId,
-        data: (l.data || '').slice(0, 10),
+        data: dataIso,
         parcela: `${l.qtd_parcelas || 1}/${l.qtd_parcelas || 1}`,
         valor: l.valor,
       })
@@ -1044,21 +1191,36 @@ export async function salvarLoteDespesasEBoletos(params: {
         mapaLancamentosPorChave.set(k, l)
       }
     }
+
+    const altKey = `${l.loja_id}_${dataIso}_${centavos}`
+    const listaAlt = mapaLancamentosPorLojaDataValor.get(altKey) || []
+    listaAlt.push(l)
+    mapaLancamentosPorLojaDataValor.set(altKey, listaAlt)
   }
 
   const mapaParcelasPorChave = new Map<string, DespesaParcela>()
+  const mapaParcelasPorLojaDataValor = new Map<string, DespesaParcela[]>()
+
   for (const p of parcelasExistentes) {
     const nomeId = p.fornecedor_nome || p.descricao || ''
+    const dataIso = (p.data_vencimento || p.data_pagamento || '').slice(0, 10)
+    const centavos = Math.round((p.valor || 0) * 100)
+
     const k = gerarChaveDeduplicacao({
       lojaId: p.loja_id,
       identificadorItem: nomeId,
-      data: (p.data_vencimento || '').slice(0, 10),
+      data: dataIso,
       parcela: p.identificador_parcela || `${p.numero_parcela}/${p.total_parcelas}`,
       valor: p.valor,
     })
     if (!mapaParcelasPorChave.has(k)) {
       mapaParcelasPorChave.set(k, p)
     }
+
+    const altKey = `${p.loja_id}_${dataIso}_${centavos}`
+    const listaAlt = mapaParcelasPorLojaDataValor.get(altKey) || []
+    listaAlt.push(p)
+    mapaParcelasPorLojaDataValor.set(altKey, listaAlt)
   }
 
   // Chaves processadas dentro desta rodada de execução para evitar atualizar o mesmo registro mais de uma vez
@@ -1109,40 +1271,78 @@ export async function salvarLoteDespesasEBoletos(params: {
     // (3) REIMPORTAÇÃO ATUALIZA REGISTROS EXISTENTES:
     // A deduplicação idempotente permanece (reimportar o mesmo arquivo deve inserir zero linhas novas),
     // MAS quando o lançamento/parcela já existir (chave de deduplicação casar),
-    // ATUALIZAR status de pagamento e data de baixa conforme o item (2) —
-    // os registros já importados na rodada anterior estão como pendentes e precisam passar a pagos;
-    // não duplicar, atualizar. O relatório final deve distinguir inserções de atualizações.
-    const parcelaExistente = mapaParcelasPorChave.get(item.chaveDedup)
-    const lancamentoExistente = mapaLancamentosPorChave.get(item.chaveDedup)
+    // ATUALIZAR status de pagamento, fornecedor correto e data de baixa conforme o item (2) —
+    // não duplicar, atualizar. O relatório final distingue inserções de atualizações.
+    let parcelaExistente = mapaParcelasPorChave.get(item.chaveDedup)
+    let lancamentoExistente = mapaLancamentosPorChave.get(item.chaveDedup)
+
+    // Se não casou pela chave estrita com o nome do fornecedor (ex.: registro órfão gravado anteriormente com fornecedor vazio ou diferente),
+    // busca pela chave alternativa de loja + data + centavos caso seja boleto ou lançamento importado daquela loja
+    if (!parcelaExistente && item.tipoAba === 'BOLETOS') {
+      const altKey = `${item.lojaId}_${dataVenc}_${Math.round(item.valor * 100)}`
+      const candidatos = mapaParcelasPorLojaDataValor.get(altKey)
+      if (candidatos && candidatos.length > 0) {
+        // Encontra o primeiro candidato ainda não processado
+        const cand = candidatos.find((c) => !chavesProcessadasNestaRodada.has(c.id))
+        if (cand) {
+          parcelaExistente = cand
+          if (cand.lancamento_id) {
+            lancamentoExistente = lancamentosExistentes.find((l) => l.id === cand.lancamento_id)
+          }
+        }
+      }
+    }
 
     if (parcelaExistente) {
       try {
-        const precisaAtualizar =
-          parcelaExistente.status !== 'Paga' ||
-          !parcelaExistente.data_pagamento ||
-          parcelaExistente.data_pagamento.slice(0, 10) !== dataPagto.slice(0, 10)
-
-        if (precisaAtualizar) {
-          const patchData: Partial<DespesaParcela> = {
-            status: 'Paga',
-            data_pagamento: dataPagto,
-            pago_por_id: usuarioId || parcelaExistente.pago_por_id || null,
-            pago_por_nome: usuarioNome || parcelaExistente.pago_por_nome || 'Importador',
-          }
-          await pb.collection('despesas_parcelas').update(parcelaExistente.id, patchData)
-          res.parcelasAtualizadas++
+        const nomeFornCorreto = item.fornecedorNomePadronizado || item.fornecedorNomeOriginal || ''
+        let fornIdCorreto = item.fornecedorId
+        if (nomeFornCorreto && !fornIdCorreto) {
+          const fObj = mapaFornecedorPorNome.get(normalizarNomeFornecedor(nomeFornCorreto))
+          if (fObj) fornIdCorreto = fObj.id
         }
 
-        // Se houver lançamento pai existente, também atualiza data/atualizado_por se necessário
+        const patchParcela: Partial<DespesaParcela> = {
+          status: 'Paga',
+          data_pagamento: dataPagto,
+          data_vencimento: dataVenc,
+          pago_por_id: usuarioId || parcelaExistente.pago_por_id || null,
+          pago_por_nome: usuarioNome || parcelaExistente.pago_por_nome || 'Importador',
+        }
+
+        // Se for boleto e tiver fornecedor correto da coluna A, atualiza na parcela
+        if (nomeFornCorreto && parcelaExistente.fornecedor_nome !== nomeFornCorreto) {
+          patchParcela.fornecedor_nome = nomeFornCorreto
+          if (fornIdCorreto) patchParcela.fornecedor_id = fornIdCorreto
+          patchParcela.descricao = nomeFornCorreto
+          patchParcela.tipo = 'fornecedor'
+        }
+
+        await pb.collection('despesas_parcelas').update(parcelaExistente.id, patchParcela)
+        res.parcelasAtualizadas++
+
+        // Se houver lançamento pai existente, também atualiza fornecedor, tipo e status
         if (lancamentoExistente) {
-          await pb.collection('despesas_lancamentos').update(lancamentoExistente.id, {
+          const patchLanc: any = {
             atualizado_por_id: usuarioId || null,
             atualizado_por_nome: usuarioNome || 'Importador',
-          })
+            data: item.data,
+            competencia: item.competencia,
+            ano: item.ano,
+            mes: item.mes,
+          }
+          if (item.tipoAba === 'BOLETOS') {
+            patchLanc.tipo = 'fornecedor'
+            if (nomeFornCorreto) patchLanc.fornecedor_nome = nomeFornCorreto
+            if (fornIdCorreto) patchLanc.fornecedor_id = fornIdCorreto
+            if (item.observacao) patchLanc.observacao = item.observacao
+          }
+          await pb.collection('despesas_lancamentos').update(lancamentoExistente.id, patchLanc)
           res.lancamentosAtualizados++
         }
 
         chavesProcessadasNestaRodada.add(item.chaveDedup)
+        chavesProcessadasNestaRodada.add(parcelaExistente.id)
         continue
       } catch (err: any) {
         console.error(`Erro ao atualizar registro existente (${item.chaveDedup}):`, err)

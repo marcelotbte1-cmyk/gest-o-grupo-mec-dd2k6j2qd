@@ -310,60 +310,84 @@ export const ModalImportarDespesasEBoletos: React.FC<ModalImportarDespesasEBolet
                 </div>
               </div>
 
-              {/* Amostra linear das primeiras linhas mapeadas */}
-              <div>
-                <div className="font-bold text-slate-800 mb-1.5">
-                  Amostra das Primeiras Linhas Mapeadas (Primeiras 15)
+              {/* Amostra por aba das linhas mapeadas (Fornecedor da coluna A × mês × valor) */}
+              <div className="space-y-3">
+                <div className="font-bold text-slate-800">
+                  Amostra das Linhas Mapeadas por Aba (Conferência Fornecedor Coluna A × Mês ×
+                  Valor)
                 </div>
-                <div className="border border-slate-200 rounded overflow-x-auto max-h-56">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead className="bg-slate-100 text-slate-700 sticky top-0 border-b border-slate-200">
-                      <tr>
-                        <th className="p-2 font-semibold">Aba / Tipo</th>
-                        <th className="p-2 font-semibold">Loja</th>
-                        <th className="p-2 font-semibold">Competência</th>
-                        <th className="p-2 font-semibold">Classificação</th>
-                        <th className="p-2 font-semibold">Fornecedor / Descrição</th>
-                        <th className="p-2 font-semibold">Vencimento / Baixa</th>
-                        <th className="p-2 font-semibold text-right">Valor</th>
-                        <th className="p-2 font-semibold">Parcela</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {resultadoParse.lancamentosValidos.slice(0, 15).map((it, idx) => (
-                        <tr key={`${it.chaveDedup}_${idx}`} className="hover:bg-slate-50">
-                          <td className="p-2 font-mono text-slate-700 whitespace-nowrap">
-                            {it.abaNome}
-                          </td>
-                          <td className="p-2 font-semibold text-slate-900 whitespace-nowrap">
-                            {it.lojaCodigo}
-                          </td>
-                          <td className="p-2 font-mono text-slate-800 whitespace-nowrap">
-                            {it.competencia}
-                          </td>
-                          <td className="p-2 text-slate-700 whitespace-nowrap">
-                            {it.classificacao}
-                          </td>
-                          <td className="p-2 text-slate-900 max-w-xs truncate">
-                            {it.fornecedorNomePadronizado || it.descricaoNome || '—'}
-                          </td>
-                          <td className="p-2 font-mono text-slate-600 whitespace-nowrap">
-                            {formatDataBR(it.dataVencimento || it.data)}
-                            {it.dataPagamento
-                              ? ` (Baixa: ${formatDataBR(it.dataPagamento)})`
-                              : ' (Pendente)'}
-                          </td>
-                          <td className="p-2 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
-                            {formatBRL(it.valor)}
-                          </td>
-                          <td className="p-2 font-mono text-slate-600 whitespace-nowrap">
-                            {it.identificadorParcela || '1/1'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                {resultadoParse.resumosAbas
+                  .filter((ra) => ra.status !== 'aba_ignorada' && ra.tipo !== 'IGNORADA')
+                  .map((ra) => {
+                    const itensAba = resultadoParse.lancamentosValidos.filter(
+                      (it) => it.abaNome === ra.nome,
+                    )
+                    if (itensAba.length === 0) return null
+                    const amostraAba = itensAba.slice(0, 5)
+
+                    return (
+                      <div
+                        key={ra.nome}
+                        className="border border-slate-200 rounded p-2.5 bg-slate-50/50 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-bold text-slate-900 font-mono">
+                            {ra.nome} ({ra.tipo} - {ra.lojaCodigo})
+                          </span>
+                          <span className="text-slate-600 font-mono">
+                            {itensAba.length} lançamentos válidos | Total {formatBRL(ra.totalValor)}
+                          </span>
+                        </div>
+                        <div className="border border-slate-200 rounded overflow-x-auto bg-white">
+                          <table className="w-full text-left border-collapse text-[11px]">
+                            <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
+                              <tr>
+                                <th className="p-1.5 font-semibold">
+                                  {ra.tipo === 'BOLETOS'
+                                    ? 'Fornecedor (Coluna A)'
+                                    : 'Grupo / Descrição'}
+                                </th>
+                                <th className="p-1.5 font-semibold">Mês / Competência</th>
+                                <th className="p-1.5 font-semibold">Classificação</th>
+                                <th className="p-1.5 font-semibold">Status / Baixa</th>
+                                <th className="p-1.5 font-semibold text-right">Valor Pago (R$)</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {amostraAba.map((it, idx) => (
+                                <tr key={`${it.chaveDedup}_${idx}`} className="hover:bg-slate-50">
+                                  <td className="p-1.5 font-medium text-slate-900 max-w-xs truncate">
+                                    {it.fornecedorNomePadronizado ||
+                                      it.fornecedorNomeOriginal ||
+                                      it.descricaoNome ||
+                                      '—'}
+                                  </td>
+                                  <td className="p-1.5 font-mono text-slate-800 whitespace-nowrap">
+                                    {it.competencia}
+                                  </td>
+                                  <td className="p-1.5 text-slate-700 whitespace-nowrap">
+                                    {it.classificacao}
+                                  </td>
+                                  <td className="p-1.5 font-mono text-slate-600 whitespace-nowrap">
+                                    Pago ({formatDataBR(it.dataPagamento || it.data)})
+                                  </td>
+                                  <td className="p-1.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
+                                    {formatBRL(it.valor)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                        {itensAba.length > 5 && (
+                          <div className="text-[10px] text-slate-500 pl-1">
+                            + {itensAba.length - 5} outro(s) lançamento(s) desta aba inclusos no
+                            lote
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
               </div>
 
               {/* Fornecedores detectados */}
