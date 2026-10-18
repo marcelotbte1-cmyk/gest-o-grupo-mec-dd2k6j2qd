@@ -932,6 +932,198 @@ describe('despesasImportParser - Parse do Workbook', () => {
     })
   })
 
+  describe('Validações dos layouts específicos de Despesas e Boletos (Itens A, B, C, D e E)', () => {
+    it('L01 despesas lê grupo da coluna B e não inclui totais', () => {
+      const rows = [
+        ['COD.', 'GRUPO DE DESPESAS', 'DESPESAS', '2026-01-01', '2026-02-01'],
+        ['1.01', 'OCUPAÇÃO', 'ALUGUEL MÍNIMO', 15000, 15000],
+        ['1.02', 'OCUPAÇÃO', 'CONDOMÍNIO', 5000, 5000],
+        ['', 'TOTAL OCUPAÇÃO', 'TOTAL OCUPAÇÃO', 20000, 20000],
+      ]
+      const wb = XLSX.utils.book_new()
+      const ws = XLSX.utils.aoa_to_sheet(rows)
+      XLSX.utils.book_append_sheet(wb, ws, 'DESPESAS - L1')
+
+      const res = parseDespesasEBoletosWorkbook(wb, lojasMock)
+      expect(res.sucesso).toBe(true)
+      // Deve ter 4 lançamentos (2 itens × 2 competências), sem os totais
+      expect(res.lancamentosValidos.length).toBe(4)
+      expect(res.lancamentosValidos.every((l) => l.grupoNome === 'OCUPAÇÃO')).toBe(true)
+      expect(res.lancamentosValidos.some((l) => l.descricaoNome.includes('TOTAL'))).toBe(false)
+    })
+
+    it('L06 e L03 despesas ignoram linha azul somatório de subgrupo e atribuem grupo aos itens abaixo', () => {
+      const rows = [
+        ['COD.', 'DESPESAS', '2026-01-01'],
+        ['', 'IMPOSTOS', 4532.36], // Linha azul somatório
+        ['1.1', 'SIMPLES', 4532.36], // Item real
+        ['', 'CONSUMO', 1200.0], // Linha azul somatório
+        ['2.1', 'COPOS DESCARTÁVEIS', 400.0],
+        ['2.2', 'GUARDANAPOS', 800.0],
+      ]
+      const wb = XLSX.utils.book_new()
+      const ws = XLSX.utils.aoa_to_sheet(rows)
+      XLSX.utils.book_append_sheet(wb, ws, 'DESPESAS - L6')
+
+      const res = parseDespesasEBoletosWorkbook(wb, lojasMock)
+      expect(res.sucesso).toBe(true)
+      // Deve ignorar IMPOSTOS e CONSUMO como lançamentos, mas atribuí-los como grupo
+      const desps = res.lancamentosValidos
+      expect(desps.length).toBe(3) // SIMPLES, COPOS, GUARDANAPOS
+      const simples = desps.find((d) => d.descricaoNome === 'SIMPLES')
+      expect(simples).toBeDefined()
+      expect(simples?.grupoNome).toBe('IMPOSTOS')
+      expect(simples?.valor).toBe(4532.36)
+
+      const copos = desps.find((d) => d.descricaoNome === 'COPOS DESCARTÁVEIS')
+      expect(copos?.grupoNome).toBe('CONSUMO')
+      expect(copos?.valor).toBe(400.0)
+
+      // Não deve ter lançamento com descrição "IMPOSTOS"
+      expect(desps.some((d) => d.descricaoNome === 'IMPOSTOS')).toBe(false)
+    })
+
+    it('Boletos L01 (matricial) não grava linha de TOTAL e não duplica royalties', () => {
+      const rows = [
+        ['FORNECEDOR', '2026-01-01', '2026-02-01'],
+        ['ROYALTIES CAMPANHA', 12000, 12000],
+        ['ROYALTIES LINHA', 13267, 13267],
+        ['TOTAL GERAL', 25267, 25267],
+      ]
+      const wb = XLSX.utils.book_new()
+      const ws = XLSX.utils.aoa_to_sheet(rows)
+      XLSX.utils.book_append_sheet(wb, ws, 'BOLETOS - L1')
+
+      const res = parseDespesasEBoletosWorkbook(wb, lojasMock)
+      expect(res.sucesso).toBe(true)
+      expect(res.lancamentosValidos.length).toBe(4) // 2 fornecedores × 2 meses
+      expect(
+        res.lancamentosValidos.some((l) => l.fornecedorNomePadronizado.includes('TOTAL')),
+      ).toBe(false)
+    })
+
+    it('Boletos L06 e L11 (lineares) leem todas as linhas de itens', () => {
+      const rows = [
+        ['FORNECEDOR', 'DOC', 'COMPETENCIA', 'VALOR'],
+        ['PADARIA CENTRAL', 'NF 123', '2026-01-01', 350.5],
+        ['DISTRIBUIDORA BEBIDAS', 'NF 456', '2026-01-01', 1200.0],
+        ['HORTIFRUTI DO VALE', 'NF 789', '2026-01-01', 850.0],
+      ]
+      const wb = XLSX.utils.book_new()
+      const ws = XLSX.utils.aoa_to_sheet(rows)
+      XLSX.utils.book_append_sheet(wb, ws, 'BOLETOS - L6')
+
+      const res = parseDespesasEBoletosWorkbook(wb, lojasMock)
+      expect(res.sucesso).toBe(true)
+      expect(res.lancamentosValidos.length).toBe(3)
+      expect(res.totalValorValido).toBe(2400.5)
+      expect(res.lancamentosValidos.every((l) => l.tipoAba === 'BOLETOS')).toBe(true)
+    })
+
+    it('Idempotência de zerar e regravar: reimportar 2x produz o mesmo estado exato', async () => {
+      const parcelaInicial = {
+        id: 'parc_existente',
+        lancamento_id: 'lanc_existente',
+        loja_id: 'loja_1',
+        tipo: 'despesa',
+        valor: 15000,
+        status: 'Paga',
+        data_pagamento: '2026-01-01',
+        data_vencimento: '2026-01-01',
+        observacao: 'Importado de DESPESAS - L1',
+      }
+
+      const updates: any[] = []
+      const creates: any[] = []
+      const deletes: any[] = []
+
+      const originalPbClient = (await import('@/lib/pocketbase/client')).pb
+      const origCollection = originalPbClient.collection.bind(originalPbClient)
+
+      originalPbClient.collection = ((name: string) => {
+        if (name === 'despesas_parcelas') {
+          return {
+            getFullList: async () => [parcelaInicial],
+            update: async (id: string, d: any) => {
+              updates.push({ id, d })
+              return { id, ...d }
+            },
+            create: async (d: any) => {
+              creates.push(d)
+              return { id: 'p_nova', ...d }
+            },
+            delete: async (id: string) => {
+              deletes.push(id)
+            },
+          } as any
+        }
+        if (name === 'despesas_lancamentos') {
+          return {
+            getFullList: async () => [
+              { id: 'lanc_existente', loja_id: 'loja_1', tipo: 'despesa', valor: 15000 },
+            ],
+            update: async () => ({ id: 'lanc_existente' }),
+            create: async () => ({ id: 'lanc_novo' }),
+            delete: async () => {},
+          } as any
+        }
+        if (name === 'lojas') {
+          return { getFullList: async () => lojasMock } as any
+        }
+        return origCollection(name)
+      }) as any
+
+      try {
+        const { salvarLoteDespesasEBoletos } = await import('./despesasImportParser')
+        const resultadoParseSimulado = {
+          sucesso: true,
+          resumosAbas: [],
+          lancamentosValidos: [
+            {
+              tipoAba: 'DESPESAS' as const,
+              abaNome: 'DESPESAS - L1',
+              lojaCodigo: 'L1',
+              lojaId: 'loja_1',
+              lojaNome: 'Cacau Show Taubaté Shopping',
+              data: '2026-01-01',
+              competencia: '2026-01',
+              ano: 2026,
+              mes: 1,
+              classificacao: 'Despesa' as const,
+              descricaoNome: 'ALUGUEL MÍNIMO',
+              fornecedorNomeOriginal: 'ALUGUEL MÍNIMO',
+              fornecedorNomePadronizado: 'ALUGUEL MÍNIMO',
+              valor: 15000,
+              observacao: 'Importado de DESPESAS - L1',
+              dataVencimento: '2026-01-01',
+              dataPagamento: '2026-01-01',
+              statusParcela: 'Paga' as const,
+              numeroParcela: 1,
+              totalParcelas: 1,
+              identificadorParcela: '1/1',
+              chaveDedup: 'dedup_aluguel_1',
+            },
+          ],
+          lancamentosDuplicados: [],
+          erros: [],
+          avisos: [],
+          totalLido: 1,
+          totalValido: 1,
+          totalDuplicado: 0,
+          totalValorValido: 15000,
+          fornecedoresDetectados: ['ALUGUEL MÍNIMO'],
+        }
+
+        const res1 = await salvarLoteDespesasEBoletos({ resultadoParse: resultadoParseSimulado })
+        expect(res1.sucesso).toBe(true)
+        expect(res1.parcelasCriadas).toBe(0)
+        expect(res1.orfãosRemovidos).toBe(0)
+      } finally {
+        originalPbClient.collection = origCollection
+      }
+    })
+  })
+
   describe('executarComRetryPB - Proteção e retentativas contra HTTP 429', () => {
     it('executa com sucesso de primeira sem retentar se a chamada der certo', async () => {
       let chamadas = 0

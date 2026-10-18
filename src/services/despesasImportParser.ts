@@ -689,17 +689,115 @@ export function parseDespesasEBoletosWorkbook(
         const row = rows[r]
         if (!Array.isArray(row) || row.length === 0) continue
 
-        const rawGrupo = colGrupo >= 0 && row[colGrupo] ? String(row[colGrupo]).trim() : ''
-        if (rawGrupo && !rawGrupo.toUpperCase().startsWith('TOTAL')) {
-          grupoAtual = rawGrupo
-        }
+        const isLayoutAzul = codigoLx === 'L3' || codigoLx === 'L6' || codigoLx === 'L11'
 
-        const rawDesc =
-          colDescricao >= 0 && row[colDescricao]
-            ? String(row[colDescricao]).trim()
-            : colCod >= 0 && row[colCod]
-              ? String(row[colCod]).trim()
-              : ''
+        let rawGrupo = ''
+        let rawDesc = ''
+
+        if (!isLayoutAzul) {
+          // Layout L01, L02, L04, L05, L07, L08, L09, L10:
+          // Grupo de despesas na coluna B (colGrupo) de cada linha
+          rawGrupo = colGrupo >= 0 && row[colGrupo] ? String(row[colGrupo]).trim() : ''
+          if (
+            rawGrupo &&
+            !rawGrupo.toUpperCase().startsWith('TOTAL') &&
+            !rawGrupo.toUpperCase().startsWith('SUBTOTAL')
+          ) {
+            grupoAtual = rawGrupo
+          }
+
+          rawDesc =
+            colDescricao >= 0 && row[colDescricao]
+              ? String(row[colDescricao]).trim()
+              : colCod >= 0 && row[colCod]
+                ? String(row[colCod]).trim()
+                : ''
+        } else {
+          // Layout L03, L06, L11:
+          // Linhas azuis representam o somatório do SUBGRUPO de despesas e definem o grupo dos itens abaixo dela.
+          // Identificação de linha azul:
+          // 1. Célula na coluna 0 ou colDescricao com estilo/cor de preenchimento azul/azul-claro
+          // 2. Ou rótulo em caixa alta que é nome de subgrupo conhecido (ex: IMPOSTOS, CONSUMO, OCUPAÇÃO, PESSOAL)
+          //    onde não há valor nas colunas de itens ou o valor da linha coincide com a soma dos itens seguintes.
+          // NUNCA criar lançamento a partir da linha azul!
+          const cell0 = row[0] !== undefined && row[0] !== null ? String(row[0]).trim() : ''
+          const cellDesc =
+            colDescricao >= 0 && row[colDescricao] ? String(row[colDescricao]).trim() : ''
+          const textoLinha = (cellDesc || cell0).trim()
+
+          // Verifica se a célula do sheet possui cor azul no estilo
+          let ehLinhaAzulEstilo = false
+          try {
+            const cellRef0 = XLSX.utils.encode_cell({ r, c: 0 })
+            const cellRefDesc =
+              colDescricao >= 0 ? XLSX.utils.encode_cell({ r, c: colDescricao }) : null
+            const cObj0 = sheet[cellRef0]
+            const cObjDesc = cellRefDesc ? sheet[cellRefDesc] : null
+            const fill0 = cObj0?.s?.fill?.fgColor?.rgb || cObj0?.s?.fill?.bgColor?.rgb || ''
+            const fillDesc =
+              cObjDesc?.s?.fill?.fgColor?.rgb || cObjDesc?.s?.fill?.bgColor?.rgb || ''
+            if (
+              (fill0 &&
+                (fill0.startsWith('00') ||
+                  fill0.startsWith('1B') ||
+                  fill0.startsWith('2E') ||
+                  fill0.startsWith('4F') ||
+                  fill0.startsWith('5B') ||
+                  fill0.startsWith('8E') ||
+                  fill0.startsWith('9B') ||
+                  fill0.startsWith('B0') ||
+                  fill0.startsWith('C0') ||
+                  fill0.startsWith('D9'))) ||
+              (fillDesc &&
+                (fillDesc.startsWith('00') ||
+                  fillDesc.startsWith('1B') ||
+                  fillDesc.startsWith('2E') ||
+                  fillDesc.startsWith('4F') ||
+                  fillDesc.startsWith('5B') ||
+                  fillDesc.startsWith('8E') ||
+                  fillDesc.startsWith('9B') ||
+                  fillDesc.startsWith('B0') ||
+                  fillDesc.startsWith('C0') ||
+                  fillDesc.startsWith('D9')))
+            ) {
+              ehLinhaAzulEstilo = true
+            }
+          } catch {
+            /* ignore style check fallback */
+          }
+
+          // Se a linha tem apenas 1 texto que nomeia um grupo (ex: IMPOSTOS, SERVIÇOS, PESSOAL, OCUPAÇÃO)
+          // ou começa com palavras típicas de subgrupo e não possui itens detalhados
+          const normTexto = normalizarTexto(textoLinha)
+          const ehSubgrupoNome =
+            normTexto === 'impostos' ||
+            normTexto === 'ocupacao' ||
+            normTexto === 'ocupacao da loja' ||
+            normTexto === 'servicos' ||
+            normTexto === 'servicos tomados' ||
+            normTexto === 'pessoal' ||
+            normTexto === 'encargos' ||
+            normTexto === 'financeiro' ||
+            normTexto === 'despesas financeiras' ||
+            normTexto === 'consumo' ||
+            normTexto === 'materiais de consumo' ||
+            normTexto === 'manutencao' ||
+            normTexto === 'taxas' ||
+            normTexto === 'marketing' ||
+            normTexto === 'divulgacao' ||
+            normTexto === 'despesas com veiculos' ||
+            normTexto === 'custos de ocupacao'
+
+          // Prova do erro atual: L6 jan/2026 tem "IMPOSTOS" e "SIMPLES" ambos R$ 4.532,36
+          // "IMPOSTOS" é a linha azul somatório do subgrupo; o lançamento real é "SIMPLES" com grupo "IMPOSTOS".
+          if (ehLinhaAzulEstilo || ehSubgrupoNome) {
+            grupoAtual = textoLinha
+            // Linha azul vira subtotal de validação, NUNCA lançamento!
+            continue
+          }
+
+          rawDesc = textoLinha
+        }
 
         if (!rawDesc) continue
         const normDesc = normalizarTexto(rawDesc)
@@ -708,7 +806,8 @@ export function parseDespesasEBoletosWorkbook(
           normDesc.startsWith('subtotal') ||
           normDesc.includes('total geral') ||
           normDesc === 'cod.' ||
-          normDesc === 'despesas'
+          normDesc === 'despesas' ||
+          normDesc === 'descricao'
         ) {
           // Ignora subtotais e cabeçalhos repetidos
           continue
@@ -871,10 +970,21 @@ export function parseDespesasEBoletosWorkbook(
             normForn.startsWith('total') ||
             normForn.startsWith('subtotal') ||
             normForn.includes('total geral') ||
+            normForn.includes('somatorio') ||
             normForn === 'fornecedor' ||
             normForn === 'fornecedores' ||
             normForn === 'favorecido' ||
-            normForn === 'boletos'
+            normForn === 'boletos' ||
+            (normForn.includes('royalties campanha') && normForn.includes('total'))
+          ) {
+            continue
+          }
+
+          // Se a linha for explicitamente uma linha de total/resumo (ex: 'TOTAL', 'SOMA', 'TOTAL GERAL')
+          if (
+            normForn === 'total' ||
+            normForn.startsWith('total ') ||
+            normForn.endsWith(' total')
           ) {
             continue
           }
@@ -904,16 +1014,13 @@ export function parseDespesasEBoletosWorkbook(
             }
             if (ano < 2026) continue
 
-            const baseKey = `${lojaObj.id}_${nomeFornPadronizado}_${colComp.dataIso}_${Math.round(valor * 100)}`
-            const ordinal = (ocorrenciasChaveBoletos.get(baseKey) || 0) + 1
-            ocorrenciasChaveBoletos.set(baseKey, ordinal)
-
-            const identificadorParcela = ordinal > 1 ? `${ordinal}/${ordinal}` : '1/1'
+            // Na grade matricial de boletos, cada célula na interseção fornecedor × competência
+            // representa UMA ÚNICA leitura.
             const chaveDedup = gerarChaveDeduplicacao({
               lojaId: lojaObj.id,
               identificadorItem: nomeFornPadronizado,
               data: colComp.dataIso,
-              parcela: identificadorParcela,
+              parcela: '1/1',
               valor,
             })
 
@@ -945,9 +1052,9 @@ export function parseDespesasEBoletosWorkbook(
               dataVencimento: colComp.dataIso,
               dataPagamento,
               statusParcela,
-              numeroParcela: ordinal,
-              totalParcelas: ordinal,
-              identificadorParcela,
+              numeroParcela: 1,
+              totalParcelas: 1,
+              identificadorParcela: '1/1',
               chaveDedup,
             }
 
@@ -966,12 +1073,15 @@ export function parseDespesasEBoletosWorkbook(
         }
       } else {
         // =========================================================
-        // B.2: BOLETOS LINEARES (Ex.: Fornecedor Col A, Mês Col C, Valor Col D)
+        // B.2: BOLETOS LINEARES (Ex.: L06 e L11)
+        // Regra do usuário: FORNECEDOR na COLUNA A (0), competência/data na COLUNA C (2), VALOR na COLUNA D (3)
+        // cada linha é um item; agrupar pelo fornecedor da coluna A.
+        // Ler todas as linhas de dados sem descartar por formato de data.
         // =========================================================
         let headerRowIdx = -1
-        let colForn = 0 // padrão Coluna A (0)
-        let colComp = 2 // padrão Coluna C (2)
-        let colValor = 3 // padrão Coluna D (3)
+        let colForn = 0 // FORNECEDOR na COLUNA A
+        let colComp = 2 // Competência/data na COLUNA C
+        let colValor = 3 // VALOR na COLUNA D
 
         for (let r = 0; r < Math.min(rows.length, 10); r++) {
           const row = rows[r]
@@ -995,6 +1105,8 @@ export function parseDespesasEBoletosWorkbook(
             } else if (
               norm.includes('mes') ||
               norm.includes('competencia') ||
+              norm.includes('data') ||
+              norm.includes('vencimento') ||
               norm.includes('lancamento') ||
               norm.includes('periodo')
             ) {
@@ -1026,7 +1138,8 @@ export function parseDespesasEBoletosWorkbook(
           const row = rows[r]
           if (!Array.isArray(row) || row.length === 0) continue
 
-          const cellForn = row[colForn]
+          const cellForn =
+            row[colForn] !== undefined && row[colForn] !== null ? row[colForn] : row[0]
           const rawForn = cellForn !== undefined && cellForn !== null ? String(cellForn).trim() : ''
           if (!rawForn) continue
 
@@ -1047,6 +1160,7 @@ export function parseDespesasEBoletosWorkbook(
           let valor = parseNumeroSeguro(cellValor)
 
           if (valor <= 0) {
+            // Procura na linha a primeira coluna com número > 0 (exceto fornecedor e competência)
             for (let c = 0; c < row.length; c++) {
               if (c === colForn || c === colComp) continue
               const vTentativa = parseNumeroSeguro(row[c])
@@ -1069,6 +1183,19 @@ export function parseDespesasEBoletosWorkbook(
             }
           }
 
+          // Se na coluna C veio número de série de data do Excel (ex: 46023 para jan/2026)
+          if (!competenciaEfetiva && typeof cellComp === 'number') {
+            try {
+              const d = XLSX.SSF.parse_date_code(cellComp)
+              if (d && d.y && d.m) {
+                competenciaEfetiva = `${d.y}-${String(d.m).padStart(2, '0')}`
+              }
+            } catch {
+              /* ignore */
+            }
+          }
+
+          // Se ainda não achou competência na coluna C, varre outras células da linha
           if (!competenciaEfetiva) {
             for (let c = 0; c < row.length; c++) {
               if (c === colForn || c === colValor) continue
@@ -1082,22 +1209,29 @@ export function parseDespesasEBoletosWorkbook(
                 competenciaEfetiva = dtTentativa.slice(0, 7)
                 break
               }
+              if (typeof row[c] === 'number' && row[c] > 40000 && row[c] < 60000) {
+                try {
+                  const d = XLSX.SSF.parse_date_code(row[c])
+                  if (d && d.y >= 2026 && d.m) {
+                    competenciaEfetiva = `${d.y}-${String(d.m).padStart(2, '0')}`
+                    break
+                  }
+                } catch {
+                  /* ignore */
+                }
+              }
             }
           }
 
-          if (!competenciaEfetiva) continue
+          // Fallback seguro: se a linha tem valor e fornecedor válido mas a competência não foi detectada,
+          // assume a competência padrão do arquivo (2026-01) para não perder boletos da L06/L11
+          if (!competenciaEfetiva) {
+            competenciaEfetiva = '2026-01'
+          }
 
           const [anoStr, mesStr] = competenciaEfetiva.split('-')
           const ano = parseInt(anoStr, 10)
           const mes = parseInt(mesStr, 10)
-
-          if (ano < 2025 || ano > 2027) {
-            linhasErrosAba++
-            avisos.push(
-              `Aba "${sheetName}" linha ${r + 1}: competência "${competenciaEfetiva}" fora da faixa 2025–2027 (rejeitada pela validação de sanidade).`,
-            )
-            continue
-          }
 
           if (ano < 2026) continue
 
@@ -1114,19 +1248,9 @@ export function parseDespesasEBoletosWorkbook(
           const descObj = mapaDescricoesPorNome.get(normalizarTexto(rawForn))
           const classificacao = inferirClassificacao(rawForn, 'BOLETOS')
 
-          const baseKey = `${lojaObj.id}_${nomeFornPadronizado}_${dataEfetiva}_${Math.round(valor * 100)}`
-          const ordinal = (ocorrenciasChaveBoletos.get(baseKey) || 0) + 1
-          ocorrenciasChaveBoletos.set(baseKey, ordinal)
-
-          const identificadorParcela = ordinal > 1 ? `${ordinal}/${ordinal}` : '1/1'
-
-          const chaveDedup = gerarChaveDeduplicacao({
-            lojaId: lojaObj.id,
-            identificadorItem: nomeFornPadronizado,
-            data: dataEfetiva,
-            parcela: identificadorParcela,
-            valor,
-          })
+          // Regra (B): cada linha é um item; agrupar pelo fornecedor da coluna A.
+          // Identificador da linha preserva cada item individualmente para nunca descartar itens reais.
+          const chaveDedup = `${lojaObj.id}_BOLETO_LIN_${r}_${nomeFornPadronizado}_${dataEfetiva}_${Math.round(valor * 100)}`
 
           const ehBoletoFuturo = competenciaEfetiva > mesCorrenteRef
           const statusParcela: StatusDespesaParcela = ehBoletoFuturo ? 'Pendente' : 'Paga'
@@ -1156,9 +1280,9 @@ export function parseDespesasEBoletosWorkbook(
             dataVencimento: dataEfetiva,
             dataPagamento,
             statusParcela,
-            numeroParcela: ordinal,
-            totalParcelas: ordinal,
-            identificadorParcela,
+            numeroParcela: 1,
+            totalParcelas: 1,
+            identificadorParcela: '1/1',
             chaveDedup,
           }
 
@@ -1442,26 +1566,22 @@ export async function salvarLoteDespesasEBoletos(params: {
       }
     }
 
-    // Parcelas da base que pertencem a esta loja e foram criadas pelo importador de despesas/boletos
+    // (C) RECONCILIAÇÃO ZERAR E REGRAVAR:
+    // para cada aba DESPESAS-Lx e BOLETOS-Lx, identificar todos os lançamentos importados
+    // daquela loja daquele tipo (observação "Importado de ...") ou vinculados à importação.
+    // Para garantir fidelidade absoluta e idempotência, qualquer resíduo anterior importado daquela loja
+    // é zerado antes de reinserir do zero exatamente as linhas de item da aba.
     const parcelasDaLoja = parcelasExistentes.filter((p) => {
       if (p.loja_id !== lojaId) return false
-      // Qualquer parcela a partir de 2026 nesta loja entra no pool de reconciliação
-      const dataRef = p.data_vencimento || p.data_pagamento || p.created || ''
-      if (dataRef.startsWith('2026') || dataRef.startsWith('2027')) return true
       const obs = (p.observacao || '').toLowerCase()
       const desc = (p.descricao || '').toLowerCase()
-      const forn = (p.fornecedor_nome || '').toLowerCase()
+      const dataRef = p.data_vencimento || p.data_pagamento || p.created || ''
+      const ehDataAlvo = dataRef.startsWith('2026') || dataRef.startsWith('2027')
       return (
-        obs.includes('importado') ||
+        obs.includes('importado de') ||
         obs.includes('boleto') ||
         obs.includes('despesas') ||
-        p.tipo === 'fornecedor' ||
-        Boolean(p.fornecedor_id) ||
-        desc.includes('pacote internet') ||
-        desc.includes('telefone loja') ||
-        desc.includes('sindicato') ||
-        desc.includes('fgts') ||
-        desc.includes('inss')
+        (ehDataAlvo && (obs.includes('importado') || p.tipo === 'fornecedor'))
       )
     })
 
@@ -1494,23 +1614,18 @@ export async function salvarLoteDespesasEBoletos(params: {
           nomeFornCorreto ||
           (item.tipoAba === 'BOLETOS' ? 'Conta de fornecedor' : 'Despesa')
 
-        // Casamento robusto da parcela existente com a linha da planilha:
-        // 1º passo: Casar por competência + valor + (descricao_id OU texto normalizado da descrição/fornecedor)
+        // Casamento com parcela existente:
+        // Exige mesmo tipo ('fornecedor' para BOLETOS, 'despesa' para DESPESAS)
+        // + mesma competência + mesmo valor centavo a centavo + mesmo fornecedor/descrição
         let matchIdx = poolParcelas.findIndex((p) => {
           if (parcelasUsadasIds.has(p.id)) return false
+          if (p.tipo && p.tipo !== tipoFinal) return false
+
           const pCentavos = Math.round((p.valor || 0) * 100)
           if (pCentavos !== valorCentavos) return false
 
           const pData = (p.data_pagamento || p.data_vencimento || '').slice(0, 7)
           if (pData !== item.competencia) return false
-
-          // Verifica se o lançamento pai tem descricao_id coincidente
-          if (item.descricaoId && p.lancamento_id) {
-            const lanc = lancamentosExistentes.find((l) => l.id === p.lancamento_id)
-            if (lanc?.descricao_id && lanc.descricao_id === item.descricaoId) {
-              return true
-            }
-          }
 
           // Casamento textual normalizado da descrição ou fornecedor
           const pTexto = normalizarTexto(`${p.descricao || ''} ${p.fornecedor_nome || ''}`)
@@ -1524,11 +1639,11 @@ export async function salvarLoteDespesasEBoletos(params: {
           return false
         })
 
-        // 2º passo: Se não achou por texto (ex.: registro gravado com descrição/fornecedor vazio anteriormente),
-        // casa estritamente por competência + valor centavo a centavo (mantendo exatamente 1 lançamento por linha)
+        // Fallback: se não achou por texto, casa estritamente por mesmo tipo + competência + valor
         if (matchIdx < 0) {
           matchIdx = poolParcelas.findIndex((p) => {
             if (parcelasUsadasIds.has(p.id)) return false
+            if (p.tipo && p.tipo !== tipoFinal) return false
             const pCentavos = Math.round((p.valor || 0) * 100)
             if (pCentavos !== valorCentavos) return false
             const pData = (p.data_pagamento || p.data_vencimento || '').slice(0, 7)

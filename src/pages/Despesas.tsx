@@ -71,6 +71,8 @@ import { AgendaProximosPagamentos } from '@/components/despesas/AgendaProximosPa
 import { SecaoParcelamentoLancamento } from '@/components/despesas/SecaoParcelamentoLancamento'
 import { DreModuloTab } from '@/components/despesas/DreModuloTab'
 import { FechamentoMesLojaTab } from '@/components/despesas/FechamentoMesLojaTab'
+import { GradeDespesasGruposTab } from '@/components/despesas/GradeDespesasGruposTab'
+import { GradeCmvFornecedoresTab } from '@/components/despesas/GradeCmvFornecedoresTab'
 import { ModalImportarDespesasEBoletos } from '@/components/despesas/ModalImportarDespesasEBoletos'
 import {
   carregarParcelasCaixaMes,
@@ -89,9 +91,16 @@ export const Despesas: React.FC = () => {
 
   // Abas principais
   const [abaAtiva, setAbaAtiva] = useState<
-    'grade' | 'fechamento' | 'dre' | 'grupos' | 'descricoes' | 'fornecedores'
+    | 'grade'
+    | 'grade_despesas'
+    | 'grade_cmv'
+    | 'fechamento'
+    | 'dre'
+    | 'agenda'
+    | 'grupos'
+    | 'descricoes'
+    | 'fornecedores'
   >('grade')
-
   // Sub-filtro da Grade por Classificação (Todos / CMV / Despesa)
   const [filtroClassificacao, setFiltroClassificacao] = useState<'todas' | ClassificacaoDespesa>(
     'todas',
@@ -1306,6 +1315,54 @@ export const Despesas: React.FC = () => {
 
         <button
           type="button"
+          onClick={() => setAbaAtiva('grade_despesas')}
+          className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
+            abaAtiva === 'grade_despesas'
+              ? 'border-amber-600 text-amber-700 font-bold'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Grade Despesas (Grupos)
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setAbaAtiva('grade_cmv')}
+          className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
+            abaAtiva === 'grade_cmv'
+              ? 'border-amber-600 text-amber-700 font-bold'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Grade CMV (Fornecedores)
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setAbaAtiva('grade_despesas')}
+          className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
+            abaAtiva === 'grade_despesas'
+              ? 'border-amber-600 text-amber-700 font-bold'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Grade Despesas (Grupos)
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setAbaAtiva('grade_cmv')}
+          className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
+            abaAtiva === 'grade_cmv'
+              ? 'border-amber-600 text-amber-700 font-bold'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Grade CMV (Fornecedores)
+        </button>
+
+        <button
+          type="button"
           onClick={() => setAbaAtiva('fechamento')}
           className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
             abaAtiva === 'fechamento'
@@ -1809,6 +1866,24 @@ export const Despesas: React.FC = () => {
             </p>
           </div>
         </div>
+      )}
+
+      {/* CONTEÚDO: GRADE DE DESPESAS (GRUPOS × MESES) */}
+      {abaAtiva === 'grade_despesas' && (
+        <GradeDespesasGruposTab
+          lojas={lojas}
+          competenciasDisponiveis={mesesDisponiveis.map((m) => m.competencia)}
+          competenciaInicial={competenciaSelecionada}
+        />
+      )}
+
+      {/* CONTEÚDO: GRADE DE CMV (FORNECEDORES × MESES) */}
+      {abaAtiva === 'grade_cmv' && (
+        <GradeCmvFornecedoresTab
+          lojas={lojas}
+          competenciasDisponiveis={mesesDisponiveis.map((m) => m.competencia)}
+          competenciaInicial={competenciaSelecionada}
+        />
       )}
 
       {/* CONTEÚDO: ABA NOVO RESUMO - TOTAL POR MÊS × LOJA (ITEM 4) */}
