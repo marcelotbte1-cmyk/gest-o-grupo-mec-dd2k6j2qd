@@ -980,10 +980,9 @@ export function parseDespesasEBoletosWorkbook(
         }
 
         // 2ª passada: se o arquivo não tiver cellStyles preservados ou não tiver marcado nada com estilo azul,
-        // identificamos linhas de subtotal pelo comportamento estrutural de soma de bloco:
-        // Uma linha candidata a subtotal precisa ter itens estritamente seguintes cuja soma em pelo menos UMA
-        // competência bata centavo a centavo com o valor da linha candidata (diferença < 0.01),
-        // com o bloco terminando na próxima linha azul conhecida ou outro subtotal.
+        // identificamos linhas de subtotal pelo comportamento estrutural de soma de bloco.
+        // Também detectamos linhas com rótulo de grupo clássico (ex: "DESPESAS DIVERSAS", "CONSUMO", "DIVERSOS",
+        // "IMPOSTOS", "TAXAS", "OCUPAÇÃO", "SERVIÇOS", etc.) ou sem código que introduzem um subgrupo.
         if (indicesSubtotais.size === 0) {
           // Varredura para encontrar divisores de subtotal de grupo
           for (let i = 0; i < linhasAba.length; i++) {
@@ -1015,9 +1014,6 @@ export function parseDespesasEBoletosWorkbook(
               for (const [comp, valCand] of cand.valoresComp.entries()) {
                 const valSoma = somaBloco.get(comp) || 0
                 if (Math.abs(valCand - valSoma) < 0.01 && valCand > 0) {
-                  // Se o bloco tem apenas 1 item de valor idêntico (ambiguidade),
-                  // só classifica a linha anterior 'cand' como subtotal se a seguinte NÃO for outro subtotal
-                  // e resolvemos em favor de ITEM para j.
                   bateuPeloMenosUma = true
                   break
                 }
@@ -1032,18 +1028,93 @@ export function parseDespesasEBoletosWorkbook(
               indicesSubtotais.add(i)
             }
           }
-        } else {
-          // Se já encontramos subtotais via cor primária, garantimos que NENHUM item real abaixo
-          // seja falsamente marcado como subtotal
-          // Ambiguidade de valores iguais resolvida em favor de ITEM (mantém fora de indicesSubtotais
-          // a menos que tenha ehLinhaAzulEstilo = true).
         }
 
-        // Agora processamos cada linha da aba sabendo quais são subtotais e quais são itens
+        // 3ª passada: Detecção adicional de linhas de fronteira de grupo não capturadas pelo estilo
+        // Se uma linha tem nome característico de grupo/bloco ou não tem código e cujos valores
+        // correspondem exatamente à soma de itens subsequentes, ela é subtotal/marcador de fronteira.
+        for (let i = 0; i < linhasAba.length; i++) {
+          if (indicesSubtotais.has(i)) continue
+          const cand = linhasAba[i]
+          if (cand.ehDescarteTotal) continue
+          if (cand.valoresComp.size === 0) continue
+
+          const semCodigo = !cand.cell0 || !/^\d+(\.\d+)?$/.test(cand.cell0.trim())
+          const normTextoCand = cand.normTexto
+          const ehNomeGrupoConhecido =
+            normTextoCand.includes('despesas diversas') ||
+            normTextoCand === 'consumo' ||
+            normTextoCand === 'diversos' ||
+            normTextoCand === 'impostos' ||
+            normTextoCand === 'taxas' ||
+            normTextoCand.includes('custo de ocupacao') ||
+            normTextoCand === 'ocupacao' ||
+            normTextoCand === 'servicos' ||
+            normTextoCand === 'manutencao' ||
+            normTextoCand === 'transportes' ||
+            normTextoCand === 'funcionarios'
+
+          if (semCodigo && ehNomeGrupoConhecido) {
+            // Verifica se itens subsequentes até o próximo subtotal somam os valores dessa linha
+            let somaAbaixo = new Map<string, number>()
+            let countItens = 0
+            for (let j = i + 1; j < linhasAba.length; j++) {
+              if (indicesSubtotais.has(j) || linhasAba[j].ehDescarteTotal) break
+              for (const [comp, val] of linhasAba[j].valoresComp.entries()) {
+                somaAbaixo.set(comp, Math.round(((somaAbaixo.get(comp) || 0) + val) * 100) / 100)
+              }
+              countItens++
+            }
+
+            if (countItens > 0) {
+              let bateu = false
+              for (const [comp, valCand] of cand.valoresComp.entries()) {
+                const valSoma = somaAbaixo.get(comp) || 0
+                if (Math.abs(valCand - valSoma) < 0.01 && valCand > 0) {
+                  bateu = true
+                  break
+                }
+              }
+              if (bateu) {
+                indicesSubtotais.add(i)
+              }
+            }
+          }
+        }
+
+        // Mapa de subtotais de grupo por competência para aplicar a regra (2) e (3):
+        // Linhas de valor redondo e sem código que batem com subtotal de outro bloco NUNCA sejam tratadas como item;
+        // se pertencerem a soma de outro grupo ou forem marcadores de outro bloco, encerram o bloco anterior.
+        const mapaTodosSubtotaisPorComp = new Map<string, Set<number>>()
+        for (const idxSub of indicesSubtotais) {
+          const lSub = linhasAba[idxSub]
+          for (const [comp, val] of lSub.valoresComp.entries()) {
+            if (val > 0) {
+              if (!mapaTodosSubtotaisPorComp.has(comp)) {
+                mapaTodosSubtotaisPorComp.set(comp, new Set())
+              }
+              mapaTodosSubtotaisPorComp.get(comp)!.add(val)
+            }
+          }
+        }
+
+        // Agora processamos cada linha da aba delimitando estritamente os blocos:
+        // (1) cada linha de item pertença SOMENTE ao grupo da linha azul imediatamente acima dela;
+        // o bloco termina OBRIGATORIAMENTE na próxima linha azul/total.
+        // (2) linhas com valor redondo e sem código que batem com subtotal de outro bloco NUNCA sejam tratadas como item;
+        // (3) uma linha só vira item se estiver contida no bloco do seu grupo — se o valor dela pertencer à soma de outro grupo,
+        // é marcador de fronteira e deve encerrar o bloco anterior.
         let grupoAtualAzul = ''
+        let grupoAtualIdx = -1
+
         for (let i = 0; i < linhasAba.length; i++) {
           const l = linhasAba[i]
-          if (l.ehDescarteTotal) continue
+          if (l.ehDescarteTotal) {
+            // Linha de total geral ou descarte: encerra o bloco imediatamente
+            grupoAtualAzul = ''
+            grupoAtualIdx = -1
+            continue
+          }
 
           const isSubtotal = indicesSubtotais.has(i)
 
@@ -1051,6 +1122,7 @@ export function parseDespesasEBoletosWorkbook(
             // É LINHA AZUL / SUBTOTAL DO GRUPO:
             // Define o grupo atual para os itens seguintes e NUNCA vira lançamento!
             grupoAtualAzul = capitalizarTitulo(l.texto)
+            grupoAtualIdx = i
             if (!subtotaisPlanilhaAzul.has(grupoAtualAzul)) {
               subtotaisPlanilhaAzul.set(grupoAtualAzul, new Map())
             }
@@ -1058,6 +1130,39 @@ export function parseDespesasEBoletosWorkbook(
             for (const [comp, val] of l.valoresComp.entries()) {
               mapComp.set(comp, val)
             }
+            continue
+          }
+
+          // Se ainda não temos um grupo ativo (ex: antes do primeiro cabeçalho), não gera item
+          if (!grupoAtualAzul) {
+            continue
+          }
+
+          // Regra (2) e (3): Verificação se a linha é um subtotal não marcado ou linha de valor
+          // que bate com subtotal de outro bloco, ou marcador de fronteira
+          const semCodigo = !l.cell0 || !/^\d+(\.\d+)?$/.test(l.cell0.trim())
+          let ehMarcadorFronteiraOuSubtotalExterno = false
+
+          if (semCodigo) {
+            // Verifica se em alguma competência o valor bate exatamente com subtotal de outro bloco
+            for (const [comp, val] of l.valoresComp.entries()) {
+              const subValores = mapaTodosSubtotaisPorComp.get(comp)
+              if (subValores && subValores.has(val)) {
+                // Se o próprio grupo atual não tem esse subtotal nessa competência,
+                // significa que bate com subtotal de OUTRO bloco!
+                const subGrupoAtual = subtotaisPlanilhaAzul.get(grupoAtualAzul)?.get(comp)
+                if (subGrupoAtual === undefined || Math.abs(subGrupoAtual - val) > 0.01) {
+                  ehMarcadorFronteiraOuSubtotalExterno = true
+                  break
+                }
+              }
+            }
+          }
+
+          if (ehMarcadorFronteiraOuSubtotalExterno) {
+            // Encerra o bloco anterior e não trata como item
+            grupoAtualAzul = ''
+            grupoAtualIdx = -1
             continue
           }
 
@@ -1143,7 +1248,7 @@ export function parseDespesasEBoletosWorkbook(
 
       // Validação de subtotais de linhas azuis para L03, L06, L11:
       // A soma dos lançamentos do grupo no banco deve bater centavo a centavo com a linha azul.
-      // Se houver divergência REAL, registra em divergenciasSubtotais e nos avisos da importação.
+      // Regra (4): Tolerância de 1 centavo na validação (dif. <= 0.01 ou arredondamento não gera aviso).
       const divergenciasSubtotais: DivergenciaSubtotalGrupo[] = []
       if (isLayoutAzul) {
         for (const [grpNome, mapCompSub] of subtotaisPlanilhaAzul.entries()) {
@@ -1151,7 +1256,8 @@ export function parseDespesasEBoletosWorkbook(
           for (const [comp, valSubtotal] of mapCompSub.entries()) {
             const somaItens = mapSoma ? mapSoma.get(comp) || 0 : 0
             const diff = Math.round((somaItens - valSubtotal) * 100) / 100
-            if (Math.abs(diff) >= 0.01) {
+            // Tolerância estrita de 1 centavo: diferença maior que 0.0101 gera aviso
+            if (Math.abs(diff) > 0.0101) {
               divergenciasSubtotais.push({
                 grupo: grpNome,
                 competencia: comp,

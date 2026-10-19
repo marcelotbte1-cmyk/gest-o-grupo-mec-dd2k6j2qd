@@ -1649,4 +1649,88 @@ describe('despesasImportParser - Parse do Workbook', () => {
       expect(chamadas).toBe(1)
     })
   })
+
+  describe('CORREÇÃO DA MONTAGEM DE BLOCOS DE GRUPOS (L3, L6, L11)', () => {
+    it('Regra (1): cada linha de item pertence SOMENTE ao grupo da linha azul imediatamente acima; bloco encerra na próxima linha azul', () => {
+      const rowsL3 = [
+        ['COD.', 'DESPESAS', '2026-05-01'],
+        ['', 'DESPESAS DIVERSAS', 5112.96], // Subtotal azul
+        ['1.1', 'MANUTENÇÃO GERAL', 5112.96], // Item de Despesas Diversas
+        ['', 'DESPESAS SÓCIOS', 50000.0], // Próximo subtotal azul
+        ['2.1', 'RETIRADAS', 50000.0], // Item de Despesas Sócios
+      ]
+      const ws = XLSX.utils.aoa_to_sheet(rowsL3)
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, 'DESPESAS - L3')
+
+      const res = parseDespesasEBoletosWorkbook(wb, lojasMock)
+      expect(res.sucesso).toBe(true)
+
+      const itens = res.lancamentosValidos.filter((l) => l.abaNome === 'DESPESAS - L3')
+      expect(itens.length).toBe(2)
+
+      const itemManutencao = itens.find((i) => i.descricaoNome.includes('Manutenção'))
+      expect(itemManutencao).toBeDefined()
+      expect(itemManutencao?.grupoNome).toBe('Despesas Diversas')
+      expect(itemManutencao?.valor).toBe(5112.96)
+
+      const itemRetirada = itens.find((i) => i.descricaoNome.includes('Retiradas'))
+      expect(itemRetirada).toBeDefined()
+      expect(itemRetirada?.grupoNome).toBe('Despesas Sócios')
+      expect(itemRetirada?.valor).toBe(50000.0)
+
+      // Nenhuma divergência de subtotal deve ser gerada
+      const resumo = res.resumosAbas.find((r) => r.nome === 'DESPESAS - L3')
+      expect(resumo?.divergenciasSubtotais?.length).toBe(0)
+    })
+
+    it('Regras (2) e (3): Linha com valor redondo e sem código que bate com subtotal de outro bloco NUNCA vira item e encerra o bloco anterior', () => {
+      // Simula caso real de L6 onde Retiradas ou Subtotal de outro bloco aparecia sem código
+      const rowsL6 = [
+        ['COD.', 'DESPESAS', '2026-01-01', '2026-02-01'],
+        ['', 'CONSUMO', 6981.48, 5000.0], // Subtotal do grupo Consumo
+        ['1.1', 'ENERGIA ELÉTRICA', 6981.48, 5000.0], // Item legítimo de Consumo
+        // Linha sem código que tem valor redondo e bate com subtotal de outro bloco:
+        ['', 'RETIRADAS SÓCIOS', 70000.0, 10000.0], // Marcador de fronteira / subtotal de outro bloco
+        ['', 'SÓCIOS', 70000.0, 10000.0], // Subtotal do bloco Sócios
+        ['2.1', 'PRO-LABORE', 70000.0, 10000.0], // Item do bloco Sócios
+      ]
+      const ws = XLSX.utils.aoa_to_sheet(rowsL6)
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, 'DESPESAS - L6')
+
+      const res = parseDespesasEBoletosWorkbook(wb, lojasMock)
+      expect(res.sucesso).toBe(true)
+
+      const itens = res.lancamentosValidos.filter((l) => l.abaNome === 'DESPESAS - L6')
+      // Consumo não deve ter recebido 70.000 como item
+      const itensConsumo = itens.filter((i) => i.grupoNome === 'Consumo')
+      expect(itensConsumo.length).toBe(2) // 2 competências de Energia Elétrica
+      expect(itensConsumo.every((i) => i.valor < 10000)).toBe(true)
+
+      const resumo = res.resumosAbas.find((r) => r.nome === 'DESPESAS - L6')
+      expect(resumo?.divergenciasSubtotais?.length).toBe(0)
+    })
+
+    it('Regra (4): Tolerância de 1 centavo na validação não gera aviso (dif. 0,01)', () => {
+      // Caso de L11 grupo "Taxas" (2026-08): subtotal 1720.42 vs soma 1720.43 (dif. 0.01)
+      const rowsL11 = [
+        ['COD.', 'DESPESAS', '2026-08-01'],
+        ['', 'TAXAS', 1720.42], // Subtotal na planilha
+        ['1.1', 'TAXA BANCÁRIA 1', 1000.21],
+        ['1.2', 'TAXA BANCÁRIA 2', 720.22], // Soma = 1720.43 (dif = +0.01)
+      ]
+      const ws = XLSX.utils.aoa_to_sheet(rowsL11)
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, 'DESPESAS - L11')
+
+      const res = parseDespesasEBoletosWorkbook(wb, lojasMock)
+      expect(res.sucesso).toBe(true)
+
+      const resumo = res.resumosAbas.find((r) => r.nome === 'DESPESAS - L11')
+      // Não deve gerar divergência para diferença de 0.01
+      expect(resumo?.divergenciasSubtotais?.length).toBe(0)
+      expect(res.avisos.some((a) => a.includes('subtotal planilha R$ 1720.42'))).toBe(false)
+    })
+  })
 })
