@@ -1091,27 +1091,37 @@ describe('despesasImportParser - Parse do Workbook', () => {
       expect(res.lancamentosValidos.every((l) => l.tipoAba === 'BOLETOS')).toBe(true)
     })
 
-    it('CORREÇÃO 1: Bloqueia serial de data na coluna D e descarta fallback para coluna C', () => {
-      const rowsComSerialNoValor = [
-        ['FORNECEDOR', 'EMISSÃO', 'COMPETÊNCIA', 'VALOR'],
-        // Fornecedor A: Coluna D vazia e Coluna C tem serial 46034. Nunca pode pegar 46034 como valor!
-        ['Fornecedor Sem Valor Coluna D', null, 46034, ''],
-        // Fornecedor B: Coluna D com serial de data inteiro 46265. Trava anti-serial descarta!
-        ['Fornecedor Com Serial Na Coluna D', null, 46034, 46265],
-        // Fornecedor C: Coluna D com valor monetário legítimo 1250.75
-        ['Fornecedor Legítimo', null, 46034, 1250.75],
+    it('CORREÇÃO 1: Detecta coluna de valor pelo cabeçalho ou busca valor na linha quando coluna aponta serial', () => {
+      // Caso 1: Coluna de valor apontada pelo cabeçalho ou com serial na coluna D mas valor real na coluna E
+      const rowsLayoutInvertido = [
+        ['FORNECEDOR', 'EMISSÃO', 'COMPETÊNCIA / DATA', 'VALOR'],
+        ['PADARIA DO VALE', null, 46034, 1250.75], // Cabeçalho explícito VALOR
       ]
 
-      const ws = XLSX.utils.aoa_to_sheet(rowsComSerialNoValor)
-      const wb = XLSX.utils.book_new()
-      XLSX.utils.book_append_sheet(wb, ws, 'BOLETOS - L6')
+      const ws1 = XLSX.utils.aoa_to_sheet(rowsLayoutInvertido)
+      const wb1 = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb1, ws1, 'BOLETOS - L6')
 
-      const res = parseDespesasEBoletosWorkbook(wb, lojasMock)
-      // Apenas Fornecedor Legítimo deve ser validado
-      expect(res.lancamentosValidos.length).toBe(1)
-      expect(res.lancamentosValidos[0].fornecedorNomePadronizado).toBe('Fornecedor Legítimo')
-      expect(res.lancamentosValidos[0].valor).toBe(1250.75)
-      expect(res.lancamentosValidos[0].dataVencimento).toBe('2026-01-12')
+      const res1 = parseDespesasEBoletosWorkbook(wb1, lojasMock)
+      expect(res1.lancamentosValidos.length).toBe(1)
+      expect(res1.lancamentosValidos[0].fornecedorNomePadronizado).toBe('Padaria do Vale')
+      expect(res1.lancamentosValidos[0].valor).toBe(1250.75)
+      expect(res1.lancamentosValidos[0].dataVencimento).toBe('2026-01-12')
+
+      // Caso 2: Linha onde a coluna padrão tinha serial acidental (ex: 46027), mas outra coluna contém o valor real
+      const rowsComSerialEBuscandoValor = [
+        ['FORNECEDOR', 'DOC', 'DATA VENCIMENTO', 'VALOR'],
+        // Coluna C tem serial de data 46027, Coluna D tem outro serial acidental 46030, mas Coluna E tem valor 530.00
+        ['CONGELATTO', 'NF 101', 46027, 46030, 530.0],
+      ]
+      const ws2 = XLSX.utils.aoa_to_sheet(rowsComSerialEBuscandoValor)
+      const wb2 = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb2, ws2, 'BOLETOS - L11')
+
+      const res2 = parseDespesasEBoletosWorkbook(wb2, lojasMock)
+      expect(res2.lancamentosValidos.length).toBe(1)
+      expect(res2.lancamentosValidos[0].fornecedorNomePadronizado).toBe('Congelatto')
+      expect(res2.lancamentosValidos[0].valor).toBe(530.0)
     })
 
     it('CORREÇÃO 1: Permite múltiplos boletos legítimos do mesmo fornecedor na mesma competência', () => {
@@ -1300,7 +1310,7 @@ describe('despesasImportParser - Parse do Workbook', () => {
       }
     })
 
-    it('CORREÇÃO 2: Limpa boletos antigos e lançamentos com origem_importacao sem depender da palavra "Importado de"', async () => {
+    it('CORREÇÃO 2: Limpa boletos antigos e lançamentos com origem_importacao sem depender de chaveDedup nem do texto da observação', async () => {
       const origCollection = pb.collection.bind(pb)
       const deletes: string[] = []
       const creates: any[] = []
@@ -1316,6 +1326,7 @@ describe('despesasImportParser - Parse do Workbook', () => {
                   tipo: 'fornecedor',
                   origem_importacao: true,
                   observacao: 'Boleto Linda de Morrer (competência 2026-01)',
+                  fornecedor_nome: 'Linda de Morrer',
                 },
                 {
                   id: 'lanc_antigo_sem_origem_mas_obs_boleto',
@@ -1323,6 +1334,15 @@ describe('despesasImportParser - Parse do Workbook', () => {
                   tipo: 'fornecedor',
                   origem_importacao: false,
                   observacao: 'Boleto 1742 (competência 2026-01)',
+                  fornecedor_nome: 'Linda de Morrer',
+                },
+                {
+                  id: 'lanc_antigo_sem_obs_mas_mesmo_fornecedor',
+                  loja_id: 'loja_1',
+                  tipo: 'fornecedor',
+                  origem_importacao: false,
+                  observacao: 'Avulso manual',
+                  fornecedor_nome: 'LINDA DE MORRER',
                 },
               ]),
               delete: vi.fn().mockImplementation((id: string) => {
@@ -1345,6 +1365,7 @@ describe('despesasImportParser - Parse do Workbook', () => {
                   tipo: 'fornecedor',
                   origem_importacao: true,
                   observacao: 'Boleto Linda de Morrer (competência 2026-01)',
+                  fornecedor_nome: 'Linda de Morrer',
                 },
               ]),
               delete: vi.fn().mockImplementation((id: string) => {
@@ -1434,6 +1455,7 @@ describe('despesasImportParser - Parse do Workbook', () => {
         expect(deletes).toContain('parc_antiga_boleto')
         expect(deletes).toContain('lanc_antigo_boleto')
         expect(deletes).toContain('lanc_antigo_sem_origem_mas_obs_boleto')
+        expect(deletes).toContain('lanc_antigo_sem_obs_mas_mesmo_fornecedor')
         // Cria novo com marca estrutural origem_importacao = true
         const lancCriado = creates.find((c) => c.coll === 'despesas_lancamentos')
         expect(lancCriado).toBeDefined()

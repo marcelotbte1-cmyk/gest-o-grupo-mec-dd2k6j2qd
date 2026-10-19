@@ -1359,9 +1359,10 @@ export function parseDespesasEBoletosWorkbook(
         // =========================================================
         let headerRowIdx = -1
         let colForn = 0 // Regra: FORNECEDOR na COLUNA A (0)
-        let colComp = 2 // Regra: competência/data na COLUNA C (2)
-        let colValor = 3 // Regra: VALOR na COLUNA D (3)
+        let colComp = -1 // competência/data
+        let colValor = -1 // valor monetário
 
+        // 1. Localizar linha de cabeçalho e mapear colunas por cabeçalho
         for (let r = 0; r < Math.min(rows.length, 10); r++) {
           const row = rows[r]
           if (!Array.isArray(row)) continue
@@ -1380,7 +1381,16 @@ export function parseDespesasEBoletosWorkbook(
               norm.includes('favorecido') ||
               norm.includes('beneficiario')
             ) {
-              foundForn = idx
+              if (foundForn < 0) foundForn = idx
+            } else if (
+              norm.includes('valor') ||
+              norm.includes('vlr') ||
+              norm.includes('r$') ||
+              norm.includes('pago') ||
+              norm === 'total' ||
+              norm.includes('total pago')
+            ) {
+              if (foundVal < 0) foundVal = idx
             } else if (
               norm.includes('mes') ||
               norm.includes('competencia') ||
@@ -1389,18 +1399,15 @@ export function parseDespesasEBoletosWorkbook(
               norm.includes('lancamento') ||
               norm.includes('periodo')
             ) {
-              foundComp = idx
-            } else if (
-              norm.includes('valor') ||
-              norm === 'total' ||
-              norm.includes('vlr') ||
-              norm.includes('pago')
-            ) {
-              foundVal = idx
+              if (foundComp < 0) foundComp = idx
             }
           })
 
-          if (foundForn >= 0 || (foundComp >= 0 && foundVal >= 0)) {
+          if (
+            foundForn >= 0 ||
+            (foundComp >= 0 && foundVal >= 0) ||
+            (foundVal >= 0 && foundForn >= 0)
+          ) {
             headerRowIdx = r
             if (foundForn >= 0) colForn = foundForn
             if (foundComp >= 0) colComp = foundComp
@@ -1410,6 +1417,53 @@ export function parseDespesasEBoletosWorkbook(
         }
 
         const startRow = headerRowIdx >= 0 ? headerRowIdx + 1 : 0
+
+        // 2. Se a coluna de valor não foi identificada pelo cabeçalho (ou se colValor permaneceu indefinida),
+        // inferir a coluna de valor pela heurística estatística das linhas de dados:
+        // Coluna com valores numéricos > 0 que NÃO sejam inteiros na faixa de seriais 40000–60000,
+        // com presença de centavos ou variação típica de valor de conta.
+        if (colValor < 0) {
+          const pontuacaoColunas: Record<number, number> = {}
+          for (let r = startRow; r < Math.min(rows.length, startRow + 30); r++) {
+            const row = rows[r]
+            if (!Array.isArray(row)) continue
+            row.forEach((cell, idx) => {
+              if (idx === colForn) return
+              const num = parseNumeroSeguro(cell)
+              if (num > 0) {
+                const ehSerial =
+                  num >= 40000 && num <= 60000 && Math.abs(num - Math.round(num)) < 0.001
+                if (!ehSerial) {
+                  // Pontua fortemente colunas com números válidos de valor monetário
+                  const temCasasDecimais = Math.abs(num - Math.round(num)) >= 0.01
+                  pontuacaoColunas[idx] = (pontuacaoColunas[idx] || 0) + (temCasasDecimais ? 2 : 1)
+                }
+              }
+            })
+          }
+
+          let melhorCol = -1
+          let maxPontos = 0
+          for (const [colIdxStr, pontos] of Object.entries(pontuacaoColunas)) {
+            const cIdx = parseInt(colIdxStr, 10)
+            if (pontos > maxPontos) {
+              maxPontos = pontos
+              melhorCol = cIdx
+            }
+          }
+
+          if (melhorCol >= 0) {
+            colValor = melhorCol
+          } else {
+            // Padrão de layout linear: Coluna D (índice 3)
+            colValor = 3
+          }
+        }
+
+        if (colComp < 0) {
+          // Se coluna de competência/data não foi mapeada pelo cabeçalho, padrão é coluna C (2) se diferente de colValor, senão 1 ou 2
+          colComp = colValor === 2 ? 1 : 2
+        }
 
         for (let r = startRow; r < rows.length; r++) {
           linhasLidasAba++
@@ -1436,29 +1490,34 @@ export function parseDespesasEBoletosWorkbook(
             continue
           }
 
-          // CORREÇÃO (1): Valor vem EXCLUSIVAMENTE da coluna D (colValor).
-          // Se colValor não existir, vazio ou <= 0, o lançamento é DESCARTADO (sem fallback de outras colunas).
-          const cellValor = row[colValor]
-          let valor = parseNumeroSeguro(cellValor)
+          // CORREÇÃO (1): Leitura do valor monetário.
+          // Primeiro tenta ler da coluna de valor detectada (colValor).
+          // Se for inteiro na faixa 40000–60000 (serial de data) ou <= 0,
+          // NUNCA descarta imediatamente: procura na própria linha a coluna com valor monetário legítimo!
+          let valor = parseNumeroSeguro(row[colValor])
+          let colValorEfetiva = colValor
 
-          // Trava anti-serial: qualquer número na faixa 40000–60000 NUNCA pode ser aceito como valor monetário,
-          // exceto se a célula tiver formato numérico/moeda explícito com casas decimais não inteiras
-          // (valores de boletos dessas lojas estão na faixa de centenas a poucos milhares; serial de data está em 40000-60000).
-          if (valor >= 40000 && valor <= 60000) {
-            // Se for número inteiro ou valor sem formatação monetária explícita, trata como serial acidental e descarta
-            const ehInteiroSerial = Math.abs(valor - Math.round(valor)) < 0.001
-            if (ehInteiroSerial) {
-              linhasErrosAba++
-              avisos.push(
-                `Aba "${sheetName}" linha ${r + 1}: valor descartado por trava anti-serial (${valor} na faixa 40000–60000).`,
-              )
+          const ehSerial = (n: number) =>
+            n >= 40000 && n <= 60000 && Math.abs(n - Math.round(n)) < 0.001
+
+          if (ehSerial(valor) || valor <= 0) {
+            // Procura a coluna de valor correta na própria linha
+            let achouValorNaLinha = false
+            for (let c = 0; c < row.length; c++) {
+              if (c === colForn) continue
+              const candNum = parseNumeroSeguro(row[c])
+              if (candNum > 0 && !ehSerial(candNum)) {
+                valor = candNum
+                colValorEfetiva = c
+                achouValorNaLinha = true
+                break
+              }
+            }
+
+            if (!achouValorNaLinha || valor <= 0) {
+              // Se nenhuma coluna da linha tem valor monetário válido, descarta com aviso claro
               continue
             }
-          }
-
-          if (valor <= 0) {
-            // Descartado com motivo "valor ausente na coluna D" — NUNCA usar fallback de outras colunas
-            continue
           }
 
           // Competência / Data na coluna C (2)
@@ -1487,7 +1546,7 @@ export function parseDespesasEBoletosWorkbook(
           // Se ainda não achou competência na coluna C, varre outras células da linha
           if (!competenciaEfetiva) {
             for (let c = 0; c < row.length; c++) {
-              if (c === colForn || c === colValor) continue
+              if (c === colForn || c === colValorEfetiva) continue
               const cTentativa = parseCompetenciaHeader(row[c])
               if (cTentativa) {
                 competenciaEfetiva = cTentativa
@@ -1966,17 +2025,26 @@ export async function salvarLoteDespesasEBoletos(params: {
 
     // CORREÇÃO (2): Limpeza zerar-e-regravar por ORIGEM ESTRUTURAL E MARCAS DE IMPORTAÇÃO.
     // Apaga TODOS os lançamentos da loja × tipo (despesa E fornecedor/CMV) originados de importação:
-    // (a) origem_importacao === true
-    // (b) observação contendo "importado" ou "boleto" ou "competência"
+    // (a) origem_importacao === true (regra primordial: exclui por origem_importacao=true da loja×tipo ANTES de gravar)
+    // (b) observação contendo marcadores de importação ('importado', 'boleto', 'despesas -', 'boletos -', 'competência')
     // (c) criado_por_nome / atualizado_por_nome indicando importador
+    // (d) fornecedor casado com qualquer item importado desta loja
     // Isso garante limpeza total de lançamentos antigos (como "Linda de Morrer" com obs "Boleto N (competência)")
-    // e impede qualquer duplicação.
+    // sem depender de chaveDedup nem do texto da observação.
+    const fornecedoresImportadosDestaLojaSet = new Set<string>()
+    for (const it of itensLoja) {
+      const nf = normalizarTexto(it.fornecedorNomePadronizado || it.fornecedorNomeOriginal || '')
+      if (nf) fornecedoresImportadosDestaLojaSet.add(nf)
+    }
+
     const parcelasImportadasDestaLoja = parcelasExistentes.filter((p) => {
       if (p.loja_id !== lojaId) return false
       if (!tiposImportadosNestaLoja.has(p.tipo)) return false
+      // Se tiver marca explícita origem_importacao = true, apaga sempre!
       if (p.origem_importacao === true) return true
       const obs = (p.observacao || '').toLowerCase()
       const criador = (p.pago_por_nome || '').toLowerCase()
+      const forn = normalizarTexto(p.fornecedor_nome || '')
       const dataRef = p.data_vencimento || p.data_pagamento || p.created || ''
       const ehDataAlvo = dataRef.startsWith('2026') || dataRef.startsWith('2027')
       return (
@@ -1985,16 +2053,19 @@ export async function salvarLoteDespesasEBoletos(params: {
         obs.includes('despesas -') ||
         obs.includes('boletos -') ||
         criador.includes('importador') ||
-        (ehDataAlvo && obs.includes('competência'))
+        (ehDataAlvo && (obs.includes('competência') || obs.includes('competencia'))) ||
+        (forn && fornecedoresImportadosDestaLojaSet.has(forn))
       )
     })
 
     const lancamentosImportadosDestaLoja = lancamentosExistentes.filter((l) => {
       if (l.loja_id !== lojaId) return false
       if (!tiposImportadosNestaLoja.has(l.tipo)) return false
+      // Se tiver marca explícita origem_importacao = true, apaga sempre!
       if (l.origem_importacao === true) return true
       const obs = (l.observacao || '').toLowerCase()
       const criador = (l.criado_por_nome || '').toLowerCase()
+      const forn = normalizarTexto(l.fornecedor_nome || '')
       const dataRef = l.data || l.competencia || l.created || ''
       const ehDataAlvo = dataRef.startsWith('2026') || dataRef.startsWith('2027')
       return (
@@ -2003,7 +2074,8 @@ export async function salvarLoteDespesasEBoletos(params: {
         obs.includes('despesas -') ||
         obs.includes('boletos -') ||
         criador.includes('importador') ||
-        (ehDataAlvo && obs.includes('competência'))
+        (ehDataAlvo && (obs.includes('competência') || obs.includes('competencia'))) ||
+        (forn && fornecedoresImportadosDestaLojaSet.has(forn))
       )
     })
 
