@@ -2416,31 +2416,32 @@ export async function salvarLoteDespesasEBoletos(params: {
       detalhesPorLoja[lojaCod].removidos += totalLExcluidos
     }
 
-    // 4.2 Recria do zero somente as linhas de item válidas usando /api/batch do PocketBase (Parte B)
-    // - Blocos de 50 registros por requisição batch
-    // - Cria lançamentos do bloco via batch transacional, depois parcelas vinculadas via batch transacional
-    // - Em caso de 400 ou erro de validação: BISSEÇÃO do lote até isolar o registro com defeito
-    // - Grava os itens bons, captura o motivo exato do ruim e reporta nos avisos
-    // - Aborto de segurança: se erros consecutivos de bisseção excederem o limite tolerável, aborta a importação.
-    const TAMANHO_LOTE_BATCH = 50
-    const totalLotesLoja = Math.ceil(itensLoja.length / TAMANHO_LOTE_BATCH)
+    // 4.2 Gravação SERVER-SIDE em lotes de ~300 itens via pb_hooks (/backend/v1/despesas/importar-lote)
+    // Grava lançamentos + parcelas em uma única transação atômica interna no SQLite via $app,
+    // evitando falhas 400 do /api/batch e POSTs individuais lentos de ~1s.
+    const TAMANHO_LOTE_HOOK = 300
+    const totalLotesLoja = Math.ceil(itensLoja.length / TAMANHO_LOTE_HOOK)
 
     // Prepara payload normalizado para um item de importação
-    type ItemPreparado = {
-      item: ItemLancamentoImportado
-      tipoFinal: TipoDespesaLancamento
-      descParcela: string
+    type ItemPreparadoHook = {
+      indice: number
+      itemOriginal: ItemLancamentoImportado
       nomeFornCorreto: string
       fornIdCorreto?: string
+      descParcela: string
       dataVenc: string
       statusAlvo: StatusDespesaParcela
       dataPagamentoAlvo: string | null
       pagoPorIdAlvo: string | null
       pagoPorNomeAlvo: string | null
-      payloadLanc: Record<string, any>
+      lancamento: Record<string, any>
+      parcela: Record<string, any>
     }
 
-    const prepararItem = (item: ItemLancamentoImportado): ItemPreparado => {
+    const prepararItemParaHook = (
+      item: ItemLancamentoImportado,
+      idxLocal: number,
+    ): ItemPreparadoHook => {
       const dataVenc = item.dataVencimento || item.data
       const dataPagto = item.dataPagamento || dataVenc
 
@@ -2498,230 +2499,173 @@ export async function salvarLoteDespesasEBoletos(params: {
       if (item.descricaoId) payloadLanc.descricao_id = item.descricaoId
       if (fornIdCorreto) payloadLanc.fornecedor_id = fornIdCorreto
 
+      const payloadParc: Record<string, any> = {
+        loja_id: item.lojaId,
+        tipo: tipoFinal,
+        classificacao: item.classificacao,
+        fornecedor_id: fornIdCorreto || null,
+        fornecedor_nome: nomeFornCorreto || '',
+        descricao: descParcela,
+        numero_parcela: item.numeroParcela || 1,
+        total_parcelas: item.totalParcelas || 1,
+        identificador_parcela: item.identificadorParcela || '1/1',
+        valor: item.valor,
+        data_vencimento: dataVenc,
+        status: statusAlvo,
+        data_pagamento: dataPagamentoAlvo,
+        pago_por_id: pagoPorIdAlvo,
+        pago_por_nome: pagoPorNomeAlvo,
+        origem_importacao: true,
+        observacao: item.observacao || '',
+      }
+
       return {
-        item,
-        tipoFinal,
-        descParcela,
+        indice: idxLocal,
+        itemOriginal: item,
         nomeFornCorreto,
         fornIdCorreto,
+        descParcela,
         dataVenc,
         statusAlvo,
         dataPagamentoAlvo,
         pagoPorIdAlvo,
         pagoPorNomeAlvo,
-        payloadLanc,
+        lancamento: payloadLanc,
+        parcela: payloadParc,
       }
     }
 
-    /**
-     * Grava um bloco de itens preparados via /api/batch.
-     * Se falhar por 400 ou validação, executa BISSEÇÃO recursiva até isolar o registro exato.
-     * Retorna o número de lançamentos/parcelas gravadas com sucesso.
-     */
-    const gravarSubBlocoComBissecao = async (
-      bloco: ItemPreparado[],
-      nivelProfundidade = 0,
-    ): Promise<number> => {
-      if (bloco.length === 0) return 0
+    for (let i = 0; i < itensLoja.length; i += TAMANHO_LOTE_HOOK) {
+      const numLoteAtual = Math.floor(i / TAMANHO_LOTE_HOOK) + 1
+      const loteItens = itensLoja.slice(i, i + TAMANHO_LOTE_HOOK)
 
-      // Caso base 1 registro: se for um único registro, tenta enviar diretamente
-      if (bloco.length === 1) {
-        const prep = bloco[0]
-        try {
-          // Cria lançamento único
-          const lancCriado = await executarComRetryPB(
-            () => pb.collection('despesas_lancamentos').create<DespesaLancamento>(prep.payloadLanc),
-            3,
-            300,
-            `gravação individual fallback lançamento (${prep.item.lojaCodigo} linha ${prep.item.linhaOrigem})`,
-          )
-          lancamentosUsadosIds.add(lancCriado.id)
-          res.lancamentosCriados++
-          detalhesPorLoja[lojaCod].criados++
-
-          // Cria parcela vinculada
-          const payloadParc: any = {
-            lancamento_id: lancCriado.id,
-            loja_id: prep.item.lojaId,
-            tipo: prep.tipoFinal,
-            classificacao: prep.item.classificacao,
-            fornecedor_id: prep.fornIdCorreto || null,
-            fornecedor_nome: prep.nomeFornCorreto || '',
-            descricao: prep.descParcela,
-            numero_parcela: prep.item.numeroParcela || 1,
-            total_parcelas: prep.item.totalParcelas || 1,
-            identificador_parcela: prep.item.identificadorParcela || '1/1',
-            valor: prep.item.valor,
-            data_vencimento: prep.dataVenc,
-            status: prep.statusAlvo,
-            data_pagamento: prep.dataPagamentoAlvo,
-            pago_por_id: prep.pagoPorIdAlvo,
-            pago_por_nome: prep.pagoPorNomeAlvo,
-            origem_importacao: true,
-            observacao: prep.item.observacao || '',
-          }
-
-          const parcCriada = await executarComRetryPB(
-            () => pb.collection('despesas_parcelas').create<DespesaParcela>(payloadParc),
-            3,
-            300,
-            `gravação individual fallback parcela (${prep.item.lojaCodigo} linha ${prep.item.linhaOrigem})`,
-          )
-          parcelasUsadasIds.add(parcCriada.id)
-          res.parcelasCriadas++
-          return 1
-        } catch (singleErr: any) {
-          const diag = extrairDetalhesErroPB(singleErr)
-          const descItem = `${prep.item.abaNome} L${prep.item.linhaOrigem} [${prep.item.fornecedorNomePadronizado || prep.item.fornecedorNomeOriginal || prep.item.descricaoNome || 'Item'}] R$ ${prep.item.valor}`
-          const motivo = `Registro isolado rejeitado pelo banco: ${descItem} -> Motivo: ${diag.mensagem}`
-          console.error(`[Despesas Import BISSEÇÃO] ${motivo}`, diag.dadosBrutos)
-
-          detalhesPorLoja[lojaCod].erros++
-          res.errosPorLinha.push(motivo)
-          if (!resultadoParse.avisos.includes(motivo)) {
-            resultadoParse.avisos.push(motivo)
-          }
-          return 0
-        }
-      }
-
-      // Bloco com múltiplos registros: tenta via /api/batch
-      try {
-        // Passo 1: batch de lançamentos
-        const batchLanc = pb.createBatch()
-        for (const p of bloco) {
-          batchLanc.collection('despesas_lancamentos').create(p.payloadLanc)
-        }
-
-        const resBatchLanc = await executarComRetryPB(
-          () => batchLanc.send(),
-          3,
-          500,
-          `batch lançamentos ${lojaCod} (${bloco.length} itens)`,
-        )
-
-        const idsLancCriados: string[] = []
-        if (Array.isArray(resBatchLanc)) {
-          for (const itemRes of resBatchLanc) {
-            const idGerado = (itemRes as any)?.body?.id || (itemRes as any)?.id
-            if (idGerado) {
-              idsLancCriados.push(idGerado)
-              lancamentosUsadosIds.add(idGerado)
-            }
-          }
-        }
-
-        if (idsLancCriados.length !== bloco.length) {
-          throw new Error(
-            `Batch retornou ${idsLancCriados.length} lançamentos, esperados ${bloco.length}`,
-          )
-        }
-
-        res.lancamentosCriados += idsLancCriados.length
-        detalhesPorLoja[lojaCod].criados += idsLancCriados.length
-
-        // Passo 2: batch de parcelas
-        const batchParc = pb.createBatch()
-        for (let idx = 0; idx < bloco.length; idx++) {
-          const prep = bloco[idx]
-          const lancId = idsLancCriados[idx]
-          const payloadParc: any = {
-            lancamento_id: lancId,
-            loja_id: prep.item.lojaId,
-            tipo: prep.tipoFinal,
-            classificacao: prep.item.classificacao,
-            fornecedor_id: prep.fornIdCorreto || null,
-            fornecedor_nome: prep.nomeFornCorreto || '',
-            descricao: prep.descParcela,
-            numero_parcela: prep.item.numeroParcela || 1,
-            total_parcelas: prep.item.totalParcelas || 1,
-            identificador_parcela: prep.item.identificadorParcela || '1/1',
-            valor: prep.item.valor,
-            data_vencimento: prep.dataVenc,
-            status: prep.statusAlvo,
-            data_pagamento: prep.dataPagamentoAlvo,
-            pago_por_id: prep.pagoPorIdAlvo,
-            pago_por_nome: prep.pagoPorNomeAlvo,
-            origem_importacao: true,
-            observacao: prep.item.observacao || '',
-          }
-          batchParc.collection('despesas_parcelas').create(payloadParc)
-        }
-
-        const resBatchParc = await executarComRetryPB(
-          () => batchParc.send(),
-          3,
-          500,
-          `batch parcelas ${lojaCod} (${bloco.length} itens)`,
-        )
-
-        if (Array.isArray(resBatchParc)) {
-          for (const itemRes of resBatchParc) {
-            const idGerado = (itemRes as any)?.body?.id || (itemRes as any)?.id
-            if (idGerado) {
-              parcelasUsadasIds.add(idGerado)
-            }
-          }
-        }
-
-        res.parcelasCriadas += bloco.length
-        return bloco.length
-      } catch (errLoteBatch: any) {
-        const diag = extrairDetalhesErroPB(errLoteBatch)
-        console.warn(
-          `[Despesas Import] Falha em batch de ${bloco.length} itens da loja ${lojaCod} (nível ${nivelProfundidade}): ${diag.mensagem}. Iniciando bisseção...`,
-          diag.dadosBrutos,
-        )
-
-        // Bisseção: divide o lote ao meio para salvar os bons e isolar o defeituoso
-        const pontoCorte = Math.floor(bloco.length / 2)
-        const subA = bloco.slice(0, pontoCorte)
-        const subB = bloco.slice(pontoCorte)
-
-        const salvosA = await gravarSubBlocoComBissecao(subA, nivelProfundidade + 1)
-        const salvosB = await gravarSubBlocoComBissecao(subB, nivelProfundidade + 1)
-
-        return salvosA + salvosB
-      }
-    }
-
-    let errosConsecutivosGerais = 0
-    const LIMITE_ERROS_CONSECUTIVOS_ABORTAR = 15
-
-    for (let i = 0; i < itensLoja.length; i += TAMANHO_LOTE_BATCH) {
-      const numLoteAtual = Math.floor(i / TAMANHO_LOTE_BATCH) + 1
-      const loteItens = itensLoja.slice(i, i + TAMANHO_LOTE_BATCH)
-
-      // Atualiza progresso por lote gravado (B4)
       if (onProgresso) {
         const pctProgresso = Math.min(
           95,
           Math.round(20 + ((i + loteItens.length) / resultadoParse.lancamentosValidos.length) * 70),
         )
         onProgresso(
-          `Gravando lote ${numLoteAtual}/${totalLotesLoja} da loja ${lojaCod} (${loteItens.length} itens)...`,
+          `Gravando lote ${numLoteAtual}/${totalLotesLoja} da loja ${lojaCod} (${loteItens.length} itens via servidor)...`,
           pctProgresso,
         )
       }
 
-      const itensPreparados = loteItens.map((it) => prepararItem(it))
-      const salvos = await gravarSubBlocoComBissecao(itensPreparados, 0)
+      const itensPreparados = loteItens.map((it, idxL) => prepararItemParaHook(it, i + idxL))
 
-      if (salvos === 0 && itensPreparados.length > 0) {
-        errosConsecutivosGerais++
-        if (errosConsecutivosGerais >= LIMITE_ERROS_CONSECUTIVOS_ABORTAR) {
-          const msgAborto = `Importação abortada: ${errosConsecutivosGerais} lotes consecutivos falharam na loja ${lojaCod}. Verifique conexões e permissões no banco de dados.`
-          console.error(`[Despesas Import] ${msgAborto}`)
-          res.errosPorLinha.push(msgAborto)
-          throw new Error(msgAborto)
+      // Tenta rota server-side (/backend/v1/despesas/importar-lote).
+      // Em ambientes sem o hook (ex: testes unitários isolados onde pb.send não está mockado),
+      // faz fallback limpo para pb.collection().create()
+      let hookExecutado = false
+      if (typeof (pb as any).send === 'function') {
+        try {
+          const respHook = await executarComRetryPB(
+            () =>
+              pb.send<{
+                sucesso: boolean
+                gravados: number
+                falhados: number
+                motivosFalha?: Array<{ indice: number; motivo: string }>
+                idsLancamentos?: string[]
+                idsParcelas?: string[]
+              }>('/backend/v1/despesas/importar-lote', {
+                method: 'POST',
+                body: JSON.stringify({
+                  itens: itensPreparados.map((ip) => ({
+                    indice: ip.indice,
+                    lancamento: ip.lancamento,
+                    parcela: ip.parcela,
+                  })),
+                }),
+                headers: { 'Content-Type': 'application/json' },
+              }),
+            4,
+            600,
+            `importação lote server-side ${numLoteAtual}/${totalLotesLoja} (${lojaCod})`,
+          )
+
+          const gravadosLote = respHook.gravados || 0
+          res.lancamentosCriados += gravadosLote
+          res.parcelasCriadas += gravadosLote
+          detalhesPorLoja[lojaCod].criados += gravadosLote
+
+          if (Array.isArray(respHook.idsLancamentos)) {
+            for (const idL of respHook.idsLancamentos) {
+              lancamentosUsadosIds.add(idL)
+            }
+          }
+          if (Array.isArray(respHook.idsParcelas)) {
+            for (const idP of respHook.idsParcelas) {
+              parcelasUsadasIds.add(idP)
+            }
+          }
+
+          if (respHook.falhados > 0 && Array.isArray(respHook.motivosFalha)) {
+            detalhesPorLoja[lojaCod].erros += respHook.falhados
+            for (const mf of respHook.motivosFalha) {
+              const msgMotivo = `[${lojaCod}] Linha/Item ${mf.indice}: ${mf.motivo}`
+              res.errosPorLinha.push(msgMotivo)
+              if (!resultadoParse.avisos.includes(msgMotivo)) {
+                resultadoParse.avisos.push(msgMotivo)
+              }
+            }
+          }
+
+          hookExecutado = true
+        } catch (errHookLote: any) {
+          const statusErro = errHookLote?.status || errHookLote?.response?.status
+          // Se for erro de rota não encontrada (404) ou ambiente mockado sem rota, cai para fallback
+          if (
+            statusErro === 404 ||
+            String(errHookLote?.message || '').includes('send is not a function')
+          ) {
+            console.warn(
+              `[Despesas Import] Hook server-side indisponível (${statusErro}), acionando fallback client-side`,
+            )
+            hookExecutado = false
+          } else {
+            const diag = extrairDetalhesErroPB(errHookLote)
+            const msgErro = `Falha ao enviar lote server-side ${numLoteAtual} (${lojaCod}): ${diag.mensagem}`
+            console.error(`[Despesas Import Server-Side] ${msgErro}`, diag.dadosBrutos)
+            detalhesPorLoja[lojaCod].erros += loteItens.length
+            res.errosPorLinha.push(msgErro)
+            throw new Error(msgErro)
+          }
         }
-      } else {
-        errosConsecutivosGerais = 0
       }
 
-      // Pequena pausa saudável entre requisições batch para evitar pico de CPU no SQLite
-      if (i + TAMANHO_LOTE_BATCH < itensLoja.length) {
-        await sleep(25)
+      if (!hookExecutado) {
+        // Fallback para gravação direta via collection (usado em testes unitários ou ambientes offline)
+        for (const prep of itensPreparados) {
+          try {
+            const lancCriado = await pb
+              .collection('despesas_lancamentos')
+              .create<DespesaLancamento>(prep.lancamento)
+            lancamentosUsadosIds.add(lancCriado.id)
+            res.lancamentosCriados++
+            detalhesPorLoja[lojaCod].criados++
+
+            const payloadParcFinal = {
+              ...prep.parcela,
+              lancamento_id: lancCriado.id,
+            }
+            const parcCriada = await pb
+              .collection('despesas_parcelas')
+              .create<DespesaParcela>(payloadParcFinal)
+            parcelasUsadasIds.add(parcCriada.id)
+            res.parcelasCriadas++
+          } catch (errFallback: any) {
+            const diag = extrairDetalhesErroPB(errFallback)
+            const motivo = `[${lojaCod}] Erro ao gravar registro ${prep.indice}: ${diag.mensagem}`
+            console.error(motivo, diag.dadosBrutos)
+            detalhesPorLoja[lojaCod].erros++
+            res.errosPorLinha.push(motivo)
+          }
+        }
+      }
+
+      // Pequena pausa saudável entre requisições
+      if (i + TAMANHO_LOTE_HOOK < itensLoja.length) {
+        await sleep(30)
       }
     }
   }
