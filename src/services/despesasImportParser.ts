@@ -13,6 +13,7 @@ import type {
   StatusDespesaParcela,
 } from '@/types'
 import { somarDataVencimento } from './despesas'
+import { capitalizarTitulo, capitalizarNome } from '@/lib/capitalizacao'
 
 // ==========================================
 // TIPOS DO PARSER DE DESPESAS E BOLETOS (ARQUIVO 1.DESPESAS E BOLETOS)
@@ -124,9 +125,9 @@ export interface ResultadoGravacaoDespesasEBoletos {
 // ==========================================
 
 /**
- * Remove acentos, pontuação excessiva, espaços múltiplos e converte para maiúsculo
+ * Remove acentos, pontuação excessiva, espaços múltiplos e converte para maiúsculo para busca/chave
  */
-export function normalizarNomeFornecedor(texto: any): string {
+export function normalizarNomeFornecedorChave(texto: any): string {
   if (texto === undefined || texto === null) return ''
   return String(texto)
     .trim()
@@ -134,6 +135,14 @@ export function normalizarNomeFornecedor(texto: any): string {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/\s+/g, ' ')
+}
+
+/**
+ * Normaliza o nome do fornecedor para exibição e gravação em Title Case padronizado
+ */
+export function normalizarNomeFornecedor(texto: any): string {
+  if (texto === undefined || texto === null) return ''
+  return capitalizarTitulo(String(texto).trim())
 }
 
 /**
@@ -542,7 +551,7 @@ export function parseDespesasEBoletosWorkbook(
   // Mapas para resolução rápida de dados cadastrados
   const mapaFornecedoresPorNome = new Map<string, DespesaFornecedor>()
   for (const f of fornecedoresExistentes) {
-    const key = normalizarNomeFornecedor(f.nome_padronizado)
+    const key = normalizarTexto(f.nome_padronizado)
     if (key) mapaFornecedoresPorNome.set(key, f)
   }
 
@@ -703,19 +712,17 @@ export function parseDespesasEBoletosWorkbook(
       // Map<grupoNome, Map<competencia, somaItens>>
       const somaItensPorGrupoComp = new Map<string, Map<string, number>>()
 
-      // 2. Itera sobre as linhas de dados da matriz
-      let grupoAtual = ''
-      for (let r = headerRowIdx + 1; r < rows.length; r++) {
-        linhasLidasAba++
-        const row = rows[r]
-        if (!Array.isArray(row) || row.length === 0) continue
+      if (!isLayoutAzul) {
+        // =========================================================
+        // LAYOUT COLUNA B (L01, L02, L04, L05, L07, L08, L09, L10)
+        // Grupo de despesas na COLUNA B de cada linha
+        // =========================================================
+        let grupoAtual = ''
+        for (let r = headerRowIdx + 1; r < rows.length; r++) {
+          linhasLidasAba++
+          const row = rows[r]
+          if (!Array.isArray(row) || row.length === 0) continue
 
-        let rawGrupo = ''
-        let rawDesc = ''
-
-        if (!isLayoutAzul) {
-          // Layout L01, L02, L04, L05, L07, L08, L09, L10:
-          // Grupo de despesas na COLUNA B de cada linha, gravado em cada lançamento
           const colB = colGrupo >= 0 ? colGrupo : 1
           const colC = colDescricao >= 0 ? colDescricao : 2
           const cellB =
@@ -724,7 +731,6 @@ export function parseDespesasEBoletosWorkbook(
             row[colC] !== undefined && row[colC] !== null ? String(row[colC]).trim() : ''
           const cellA = row[0] !== undefined && row[0] !== null ? String(row[0]).trim() : ''
 
-          // Ignora se for linha de TOTAL / SUBTOTAL
           const normB = normalizarTexto(cellB)
           const normA = normalizarTexto(cellA)
           const normC = normalizarTexto(cellC)
@@ -739,246 +745,382 @@ export function parseDespesasEBoletosWorkbook(
             continue
           }
 
-          rawGrupo = cellB
-          if (rawGrupo) {
-            grupoAtual = rawGrupo
+          if (cellB) {
+            grupoAtual = cellB
           }
 
-          rawDesc = cellC || cellB || cellA
-        } else {
-          // Layout L03, L06, L11:
-          // LINHAS AZUIS = somatório do subgrupo: a linha azul define o grupo dos itens abaixo dela e NUNCA vira lançamento!
-          // Exemplo comprovado: L6 jan/2026 com "IMPOSTOS" e "SIMPLES" ambos R$ 4.532,36.
-          // A linha "IMPOSTOS" é a linha azul (subgrupo somatório), "SIMPLES" é o item.
-          const colDesc = colDescricao >= 0 ? colDescricao : 1
+          const rawDesc = cellC || cellB || cellA
+          if (!rawDesc) continue
+
+          const normDesc = normalizarTexto(rawDesc)
+          if (
+            normDesc.startsWith('total') ||
+            normDesc.startsWith('subtotal') ||
+            normDesc.includes('total geral') ||
+            normDesc.includes('somatorio') ||
+            normDesc === 'cod.' ||
+            normDesc === 'despesas' ||
+            normDesc === 'descricao' ||
+            normDesc === 'grupo de despesas'
+          ) {
+            continue
+          }
+
+          // (B) PADRÃO DE CAPITALIZAÇÃO Title Case na gravação
+          const grupoNomeEfetivo = capitalizarTitulo(grupoAtual || 'Geral')
+          const descricaoPadronizada = capitalizarTitulo(rawDesc.trim())
+          const classificacao = inferirClassificacao(
+            `${grupoNomeEfetivo} ${descricaoPadronizada}`,
+            'DESPESAS',
+          )
+          const fornNomePadronizado = capitalizarTitulo(
+            normalizarNomeFornecedor(descricaoPadronizada),
+          )
+          fornecedoresDetectadosSet.add(fornNomePadronizado)
+
+          const fornObj = mapaFornecedoresPorNome.get(normalizarTexto(fornNomePadronizado))
+          const grupoObj = mapaGruposPorNome.get(normalizarTexto(grupoNomeEfetivo))
+          const descObj = mapaDescricoesPorNome.get(normalizarTexto(descricaoPadronizada))
+
+          for (const colComp of colunasCompetencias) {
+            const cellValor = row[colComp.colIdx]
+            const valor = parseNumeroSeguro(cellValor)
+            if (valor <= 0) continue
+
+            const chaveDedup = gerarChaveDeduplicacao({
+              lojaId: lojaObj.id,
+              identificadorItem: descricaoPadronizada,
+              data: colComp.dataIso,
+              parcela: '1/1',
+              valor,
+            })
+
+            const itemLanc: ItemLancamentoImportado = {
+              tipoAba: 'DESPESAS',
+              abaNome: sheetName,
+              lojaCodigo: codigoLx,
+              lojaId: lojaObj.id,
+              lojaNome: lojaObj.nome,
+              data: colComp.dataIso,
+              competencia: colComp.competencia,
+              ano: parseInt(colComp.competencia.split('-')[0], 10),
+              mes: parseInt(colComp.competencia.split('-')[1], 10),
+              classificacao,
+              grupoNome: grupoNomeEfetivo,
+              grupoId: grupoObj?.id,
+              descricaoNome: descricaoPadronizada,
+              descricaoId: descObj?.id,
+              fornecedorNomeOriginal: descricaoPadronizada,
+              fornecedorNomePadronizado: fornNomePadronizado,
+              fornecedorId: fornObj?.id,
+              valor,
+              observacao: `Importado de ${sheetName} (competência ${colComp.competencia})`,
+              dataVencimento: colComp.dataIso,
+              dataPagamento: colComp.dataIso,
+              statusParcela: 'Paga',
+              numeroParcela: 1,
+              totalParcelas: 1,
+              identificadorParcela: '1/1',
+              chaveDedup,
+            }
+
+            if (chavesDoLote.has(chaveDedup)) {
+              linhasDuplicadasAba++
+              itemLanc.ehDuplicado = true
+              itemLanc.motivoDuplicado = 'Duplicado dentro do próprio arquivo'
+              lancamentosDuplicados.push(itemLanc)
+            } else {
+              chavesDoLote.add(chaveDedup)
+              linhasValidasAba++
+              totalValorAba += valor
+              lancamentosValidos.push(itemLanc)
+            }
+          }
+        }
+      } else {
+        // =========================================================================
+        // (A) DETECÇÃO ESTRUTURAL DAS LINHAS AZUIS (L03, L06 e L11)
+        // Regra puramente estrutural, independente de cor e de maiúsculas:
+        // Uma linha é SUBTOTAL (linha azul) se e somente se o valor dela em cada
+        // competência com valor for IGUAL à soma dos valores das linhas de item
+        // imediatamente abaixo dela (até a próxima linha de subtotal).
+        // Linhas com rótulo TOTAL / SUBTOTAL continuam sempre descartadas.
+        // =========================================================================
+        const colDesc = colDescricao >= 0 ? colDescricao : 1
+
+        interface LinhaEstrutural {
+          rowIdx: number
+          cell0: string
+          texto: string
+          normTexto: string
+          valoresComp: Map<string, number> // comp -> valor
+          ehDescarteTotal: boolean
+          ehLinhaAzulEstilo: boolean
+        }
+
+        const linhasAba: LinhaEstrutural[] = []
+
+        for (let r = headerRowIdx + 1; r < rows.length; r++) {
+          linhasLidasAba++
+          const row = rows[r]
+          if (!Array.isArray(row) || row.length === 0) continue
+
           const cell0 = row[0] !== undefined && row[0] !== null ? String(row[0]).trim() : ''
           const cellDesc =
             row[colDesc] !== undefined && row[colDesc] !== null ? String(row[colDesc]).trim() : ''
-          const textoLinha = (cellDesc || cell0).trim()
+          const texto = (cellDesc || cell0).trim()
+          if (!texto) continue
 
-          // Verifica se a célula do sheet possui cor azul no estilo
+          const normTexto = normalizarTexto(texto)
+          const norm0 = normalizarTexto(cell0)
+
+          const ehDescarteTotal =
+            normTexto.startsWith('total') ||
+            normTexto.startsWith('subtotal') ||
+            normTexto.includes('total geral') ||
+            normTexto.includes('somatorio') ||
+            normTexto === 'cod.' ||
+            normTexto === 'despesas' ||
+            normTexto === 'descricao' ||
+            normTexto === 'grupo de despesas' ||
+            norm0.startsWith('total') ||
+            norm0.startsWith('subtotal')
+
+          // Reforço opcional de cor azul lendo estilo cellStyles
           let ehLinhaAzulEstilo = false
           try {
             const cellRef0 = XLSX.utils.encode_cell({ r, c: 0 })
             const cellRefDesc = XLSX.utils.encode_cell({ r, c: colDesc })
             const cObj0 = sheet[cellRef0]
             const cObjDesc = sheet[cellRefDesc]
-            const fill0 = cObj0?.s?.fill?.fgColor?.rgb || cObj0?.s?.fill?.bgColor?.rgb || ''
-            const fillDesc =
-              cObjDesc?.s?.fill?.fgColor?.rgb || cObjDesc?.s?.fill?.bgColor?.rgb || ''
-            if (
-              (fill0 &&
-                (fill0.startsWith('00') ||
-                  fill0.startsWith('1B') ||
-                  fill0.startsWith('2E') ||
-                  fill0.startsWith('3') ||
-                  fill0.startsWith('4F') ||
-                  fill0.startsWith('5B') ||
-                  fill0.startsWith('6') ||
-                  fill0.startsWith('7') ||
-                  fill0.startsWith('8E') ||
-                  fill0.startsWith('9B') ||
-                  fill0.startsWith('B0') ||
-                  fill0.startsWith('C0') ||
-                  fill0.startsWith('D9'))) ||
-              (fillDesc &&
-                (fillDesc.startsWith('00') ||
-                  fillDesc.startsWith('1B') ||
-                  fillDesc.startsWith('2E') ||
-                  fillDesc.startsWith('3') ||
-                  fillDesc.startsWith('4F') ||
-                  fillDesc.startsWith('5B') ||
-                  fillDesc.startsWith('6') ||
-                  fillDesc.startsWith('7') ||
-                  fillDesc.startsWith('8E') ||
-                  fillDesc.startsWith('9B') ||
-                  fillDesc.startsWith('B0') ||
-                  fillDesc.startsWith('C0') ||
-                  fillDesc.startsWith('D9')))
-            ) {
+            const fill0 = String(
+              cObj0?.s?.fill?.fgColor?.rgb || cObj0?.s?.fill?.bgColor?.rgb || '',
+            ).toUpperCase()
+            const fillDesc = String(
+              cObjDesc?.s?.fill?.fgColor?.rgb || cObjDesc?.s?.fill?.bgColor?.rgb || '',
+            ).toUpperCase()
+            // Paleta de azul do Excel / tema Cacau/Pingo Doce (tons de azul #002060, #4F81BD, #2E75B6, #D9E1F2, etc.)
+            const isBlueRgb = (rgb: string) =>
+              rgb.startsWith('00') ||
+              rgb.startsWith('1B') ||
+              rgb.startsWith('2E') ||
+              rgb.startsWith('3') ||
+              rgb.startsWith('4F') ||
+              rgb.startsWith('5B') ||
+              rgb.startsWith('68') ||
+              rgb.startsWith('8E') ||
+              rgb.startsWith('9B') ||
+              rgb.startsWith('B0') ||
+              rgb.startsWith('C0') ||
+              rgb.startsWith('D9')
+            if (isBlueRgb(fill0) || isBlueRgb(fillDesc)) {
               ehLinhaAzulEstilo = true
             }
           } catch {
             /* ignore style check fallback */
           }
 
-          const normTexto = normalizarTexto(textoLinha)
-
-          // Célula de código na coluna A (ex: "1.1", "2.1", "1", "2")
-          const ehItemComCodigo = /^\d+(\.\d+)*$/.test(cell0) && colDesc > 0 && Boolean(cellDesc)
-
-          // Nomes conhecidos de subgrupos e palavras-chave de agrupamento
-          const ehSubgrupoNome =
-            !ehItemComCodigo &&
-            (normTexto === 'impostos' ||
-              normTexto === 'ocupacao' ||
-              normTexto === 'ocupacao da loja' ||
-              normTexto === 'servicos' ||
-              normTexto === 'servicos tomados' ||
-              normTexto === 'pessoal' ||
-              normTexto === 'funcionarios' ||
-              normTexto === 'encargos' ||
-              normTexto === 'financeiro' ||
-              normTexto === 'despesas financeiras' ||
-              normTexto === 'consumo' ||
-              normTexto === 'materiais de consumo' ||
-              normTexto === 'manutencao' ||
-              normTexto === 'taxas' ||
-              normTexto === 'marketing' ||
-              normTexto === 'divulgacao' ||
-              normTexto === 'despesas com veiculos' ||
-              normTexto === 'custos de ocupacao' ||
-              normTexto === 'custo de ocupacao' ||
-              normTexto === 'despesas operacionais' ||
-              normTexto === 'despesas administrativas' ||
-              normTexto === 'ti e sistemas' ||
-              normTexto === 'telefonia e internet' ||
-              normTexto === 'locacao' ||
-              normTexto === 'retiradas' ||
-              normTexto === 'pagamentos outros' ||
-              normTexto.startsWith('subtotal') ||
-              normTexto.startsWith('total de') ||
-              normTexto.startsWith('total '))
-
-          // Se coluna 0 estiver vazia e a descrição for em maiúsculas com valor somado, ou se bate com estilo/nome:
-          const ehLinhaAzulSubgrupo =
-            ehLinhaAzulEstilo ||
-            ehSubgrupoNome ||
-            (!cell0 && normTexto && normTexto.toUpperCase() === textoLinha && !cell0.includes('.'))
-
-          // Linha azul define o grupo para os itens seguintes e NUNCA vira lançamento!
-          // Guarda os valores da linha azul como SUBTOTAL DE VALIDAÇÃO por competência
-          if (ehLinhaAzulSubgrupo) {
-            grupoAtual = textoLinha
-            if (!subtotaisPlanilhaAzul.has(grupoAtual)) {
-              subtotaisPlanilhaAzul.set(grupoAtual, new Map())
+          const valoresComp = new Map<string, number>()
+          for (const colComp of colunasCompetencias) {
+            const val = parseNumeroSeguro(row[colComp.colIdx])
+            if (val > 0) {
+              valoresComp.set(colComp.competencia, val)
             }
-            const mapComp = subtotaisPlanilhaAzul.get(grupoAtual)!
-            for (const colComp of colunasCompetencias) {
-              const vSub = parseNumeroSeguro(row[colComp.colIdx])
-              if (vSub > 0) {
-                mapComp.set(colComp.competencia, vSub)
-              }
-            }
-            continue
           }
 
-          // Se a linha tem a mesma descrição do grupo atual (ex: grupoAtual = 'IMPOSTOS' e textoLinha = 'IMPOSTOS'),
-          // também é linha azul de subtotal duplicada/rótulo repetido e NUNCA gera lançamento!
-          if (
-            grupoAtual &&
-            (normTexto === normalizarTexto(grupoAtual) ||
-              normTexto === 'total ' + normalizarTexto(grupoAtual) ||
-              normTexto === 'subtotal ' + normalizarTexto(grupoAtual))
-          ) {
-            if (!subtotaisPlanilhaAzul.has(grupoAtual)) {
-              subtotaisPlanilhaAzul.set(grupoAtual, new Map())
-            }
-            const mapComp = subtotaisPlanilhaAzul.get(grupoAtual)!
-            for (const colComp of colunasCompetencias) {
-              const vSub = parseNumeroSeguro(row[colComp.colIdx])
-              if (vSub > 0) {
-                mapComp.set(colComp.competencia, vSub)
-              }
-            }
-            continue
-          }
-
-          rawDesc = textoLinha
-        }
-
-        if (!rawDesc) continue
-        const normDesc = normalizarTexto(rawDesc)
-        if (
-          normDesc.startsWith('total') ||
-          normDesc.startsWith('subtotal') ||
-          normDesc.includes('total geral') ||
-          normDesc.includes('somatorio') ||
-          normDesc === 'cod.' ||
-          normDesc === 'despesas' ||
-          normDesc === 'descricao' ||
-          normDesc === 'grupo de despesas'
-        ) {
-          // Ignora subtotais e cabeçalhos repetidos
-          continue
-        }
-
-        // Descrição textual padronizada e Fornecedor normalizado a partir da descrição
-        const descricaoPadronizada = rawDesc.trim()
-        const grupoNomeEfetivo = (grupoAtual && grupoAtual.trim()) || 'Geral'
-        const classificacao = inferirClassificacao(
-          `${grupoNomeEfetivo} ${descricaoPadronizada}`,
-          'DESPESAS',
-        )
-
-        // Preenche fornecedorNomePadronizado com a própria descrição normalizada caso não seja aba de fornecedor
-        const fornNomePadronizado = normalizarNomeFornecedor(descricaoPadronizada)
-        fornecedoresDetectadosSet.add(fornNomePadronizado)
-        const fornObj = mapaFornecedoresPorNome.get(fornNomePadronizado)
-
-        const grupoObj = mapaGruposPorNome.get(normalizarTexto(grupoNomeEfetivo))
-        const descObj = mapaDescricoesPorNome.get(normalizarTexto(descricaoPadronizada))
-
-        // Para cada coluna de competência >= jan/2026
-        for (const colComp of colunasCompetencias) {
-          const cellValor = row[colComp.colIdx]
-          const valor = parseNumeroSeguro(cellValor)
-
-          // Descartar células vazias, R$ 0,00 e erros de fórmula
-          if (valor <= 0) continue
-
-          const chaveDedup = gerarChaveDeduplicacao({
-            lojaId: lojaObj.id,
-            identificadorItem: descricaoPadronizada,
-            data: colComp.dataIso,
-            parcela: '1/1',
-            valor,
+          linhasAba.push({
+            rowIdx: r,
+            cell0,
+            texto,
+            normTexto,
+            valoresComp,
+            ehDescarteTotal,
+            ehLinhaAzulEstilo,
           })
+        }
 
-          const itemLanc: ItemLancamentoImportado = {
-            tipoAba: 'DESPESAS',
-            abaNome: sheetName,
-            lojaCodigo: codigoLx,
-            lojaId: lojaObj.id,
-            lojaNome: lojaObj.nome,
-            data: colComp.dataIso,
-            competencia: colComp.competencia,
-            ano: parseInt(colComp.competencia.split('-')[0], 10),
-            mes: parseInt(colComp.competencia.split('-')[1], 10),
-            classificacao,
-            grupoNome: grupoNomeEfetivo,
-            grupoId: grupoObj?.id,
-            descricaoNome: descricaoPadronizada,
-            descricaoId: descObj?.id,
-            fornecedorNomeOriginal: descricaoPadronizada,
-            fornecedorNomePadronizado: fornNomePadronizado,
-            fornecedorId: fornObj?.id,
-            valor,
-            observacao: `Importado de ${sheetName} (competência ${colComp.competencia})`,
-            dataVencimento: colComp.dataIso,
-            // (2) TODAS AS DESPESAS E BOLETOS IMPORTADOS COMO PAGOS:
-            // Gravar todo lançamento com status PAGO, usando a data constante da competência
-            dataPagamento: colComp.dataIso,
-            statusParcela: 'Paga',
-            numeroParcela: 1,
-            totalParcelas: 1,
-            identificadorParcela: '1/1',
-            chaveDedup,
+        // Pré-processamento em blocos com algoritmo estrutural:
+        // Identifica quais linhas são subtotais de grupo.
+        // Uma linha candidata a subtotal precisa:
+        // 1) Ter algum valor > 0 em pelo menos uma competência
+        // 2) Não ser rótulo TOTAL/SUBTOTAL descartado
+        // 3) Bater centavo a centavo: para as competências onde a linha tem valor,
+        //    a soma dos itens estritamente seguintes (até a próxima linha identificada como subtotal)
+        //    é IGUAL ao valor da linha candidata (diferença < 0.01).
+        // Se bater, é o subtotal do grupo!
+        const indicesSubtotais = new Set<number>()
+
+        // Primeira passada: encontrar linhas cujo valor é exatamente igual à soma das linhas seguintes.
+        // Fazemos uma varredura para identificar divisores de grupo.
+        for (let i = 0; i < linhasAba.length; i++) {
+          const cand = linhasAba[i]
+          if (cand.ehDescarteTotal) continue
+          if (cand.valoresComp.size === 0) continue
+
+          // Somar as linhas seguintes até o final ou até outra linha com estilo ou nome claro de grupo
+          // e verificar se existe um bloco onde a soma de itens bate exatamente com cand.
+          // Para ser subtotal de grupo com itens abaixo, deve haver pelo menos uma linha de item depois de i
+          let somaBloco = new Map<string, number>()
+          let bateuExato = false
+          let qtdItensBloco = 0
+
+          for (let j = i + 1; j < linhasAba.length; j++) {
+            const linhaSeguinte = linhasAba[j]
+            if (linhaSeguinte.ehDescarteTotal) break
+
+            // Se a linha j tiver reforço de estilo azul marcante de novo bloco, para
+            if (
+              linhaSeguinte.ehLinhaAzulEstilo &&
+              linhaSeguinte.valoresComp.size > 0 &&
+              qtdItensBloco > 0
+            ) {
+              break
+            }
+
+            // Acumula valores da linha j
+            let temValorJ = false
+            for (const [comp, valJ] of linhaSeguinte.valoresComp.entries()) {
+              temValorJ = true
+              somaBloco.set(comp, Math.round(((somaBloco.get(comp) || 0) + valJ) * 100) / 100)
+            }
+            if (temValorJ) qtdItensBloco++
+
+            // Testa se a soma acumulada até j bate centavo a centavo com cand em TODAS as competências de cand
+            let bateTodas = true
+            let peloMenosUma = false
+            for (const [comp, valCand] of cand.valoresComp.entries()) {
+              const valSoma = somaBloco.get(comp) || 0
+              if (Math.abs(valCand - valSoma) < 0.01) {
+                peloMenosUma = true
+              } else {
+                bateTodas = false
+                break
+              }
+            }
+
+            if (bateTodas && peloMenosUma && qtdItensBloco > 0) {
+              // Bateu a soma! cand é comprovadamente subtotal do bloco que vai de (i+1) a j
+              bateuExato = true
+              break
+            }
           }
 
-          if (chavesDoLote.has(chaveDedup)) {
-            linhasDuplicadasAba++
-            itemLanc.ehDuplicado = true
-            itemLanc.motivoDuplicado = 'Duplicado dentro do próprio arquivo'
-            lancamentosDuplicados.push(itemLanc)
-          } else {
-            chavesDoLote.add(chaveDedup)
-            linhasValidasAba++
-            totalValorAba += valor
-            lancamentosValidos.push(itemLanc)
+          if (bateuExato) {
+            indicesSubtotais.add(i)
+          }
+        }
 
-            // Acumula soma de itens para validação contra subtotal azul
-            if (isLayoutAzul) {
+        // Se porventura algum subgrupo com 1 único item teve o valor idêntico (ex: IMPOSTOS = R$ 4.532,36 e SIMPLES = R$ 4.532,36),
+        // cand é IMPOSTOS (a primeira linha com o mesmo valor, que é o cabeçalho/subtotal) e a segunda é SIMPLES (o item).
+        // O algoritmo acima já detectou cand (IMPOSTOS) porque a soma de j (SIMPLES) bate com cand!
+        // E SIMPLES não terá itens abaixo somando o mesmo valor, portanto SIMPLES é reconhecido como ITEM.
+
+        // Reforço opcional: se uma linha tem estilo de preenchimento azul do arquivo real e não foi classificada,
+        // ou se linhas de cabeçalho de grupo conhecidos tiverem itens abaixo
+        for (let i = 0; i < linhasAba.length; i++) {
+          if (indicesSubtotais.has(i)) continue
+          const cand = linhasAba[i]
+          if (cand.ehDescarteTotal) continue
+          if (cand.ehLinhaAzulEstilo && cand.valoresComp.size > 0 && i + 1 < linhasAba.length) {
+            // Verifica se a próxima linha não-total não tem o mesmo estilo e tem valor
+            const prox = linhasAba[i + 1]
+            if (prox && !prox.ehDescarteTotal && !prox.ehLinhaAzulEstilo) {
+              indicesSubtotais.add(i)
+            }
+          }
+        }
+
+        // Agora processamos cada linha da aba sabendo quais são subtotais e quais são itens
+        let grupoAtualAzul = ''
+        for (let i = 0; i < linhasAba.length; i++) {
+          const l = linhasAba[i]
+          if (l.ehDescarteTotal) continue
+
+          const isSubtotal = indicesSubtotais.has(i)
+
+          if (isSubtotal) {
+            // É LINHA AZUL / SUBTOTAL DO GRUPO:
+            // Define o grupo atual para os itens seguintes e NUNCA vira lançamento!
+            grupoAtualAzul = capitalizarTitulo(l.texto)
+            if (!subtotaisPlanilhaAzul.has(grupoAtualAzul)) {
+              subtotaisPlanilhaAzul.set(grupoAtualAzul, new Map())
+            }
+            const mapComp = subtotaisPlanilhaAzul.get(grupoAtualAzul)!
+            for (const [comp, val] of l.valoresComp.entries()) {
+              mapComp.set(comp, val)
+            }
+            continue
+          }
+
+          // Se a linha é um item real:
+          const grupoNomeEfetivo = grupoAtualAzul || 'Geral'
+          const descricaoPadronizada = capitalizarTitulo(l.texto)
+          const classificacao = inferirClassificacao(
+            `${grupoNomeEfetivo} ${descricaoPadronizada}`,
+            'DESPESAS',
+          )
+          const fornNomePadronizado = capitalizarTitulo(
+            normalizarNomeFornecedor(descricaoPadronizada),
+          )
+          fornecedoresDetectadosSet.add(fornNomePadronizado)
+
+          const fornObj = mapaFornecedoresPorNome.get(normalizarTexto(fornNomePadronizado))
+          const grupoObj = mapaGruposPorNome.get(normalizarTexto(grupoNomeEfetivo))
+          const descObj = mapaDescricoesPorNome.get(normalizarTexto(descricaoPadronizada))
+
+          for (const colComp of colunasCompetencias) {
+            const valor = l.valoresComp.get(colComp.competencia) || 0
+            if (valor <= 0) continue
+
+            const chaveDedup = gerarChaveDeduplicacao({
+              lojaId: lojaObj.id,
+              identificadorItem: descricaoPadronizada,
+              data: colComp.dataIso,
+              parcela: '1/1',
+              valor,
+            })
+
+            const itemLanc: ItemLancamentoImportado = {
+              tipoAba: 'DESPESAS',
+              abaNome: sheetName,
+              lojaCodigo: codigoLx,
+              lojaId: lojaObj.id,
+              lojaNome: lojaObj.nome,
+              data: colComp.dataIso,
+              competencia: colComp.competencia,
+              ano: parseInt(colComp.competencia.split('-')[0], 10),
+              mes: parseInt(colComp.competencia.split('-')[1], 10),
+              classificacao,
+              grupoNome: grupoNomeEfetivo,
+              grupoId: grupoObj?.id,
+              descricaoNome: descricaoPadronizada,
+              descricaoId: descObj?.id,
+              fornecedorNomeOriginal: descricaoPadronizada,
+              fornecedorNomePadronizado: fornNomePadronizado,
+              fornecedorId: fornObj?.id,
+              valor,
+              observacao: `Importado de ${sheetName} (competência ${colComp.competencia})`,
+              dataVencimento: colComp.dataIso,
+              dataPagamento: colComp.dataIso,
+              statusParcela: 'Paga',
+              numeroParcela: 1,
+              totalParcelas: 1,
+              identificadorParcela: '1/1',
+              chaveDedup,
+            }
+
+            if (chavesDoLote.has(chaveDedup)) {
+              linhasDuplicadasAba++
+              itemLanc.ehDuplicado = true
+              itemLanc.motivoDuplicado = 'Duplicado dentro do próprio arquivo'
+              lancamentosDuplicados.push(itemLanc)
+            } else {
+              chavesDoLote.add(chaveDedup)
+              linhasValidasAba++
+              totalValorAba += valor
+              lancamentosValidos.push(itemLanc)
+
+              // Acumula soma de itens para validação contra subtotal azul
               if (!somaItensPorGrupoComp.has(grupoNomeEfetivo)) {
                 somaItensPorGrupoComp.set(grupoNomeEfetivo, new Map())
               }
@@ -992,7 +1134,7 @@ export function parseDespesasEBoletosWorkbook(
 
       // Validação de subtotais de linhas azuis para L03, L06, L11:
       // A soma dos lançamentos do grupo no banco deve bater centavo a centavo com a linha azul.
-      // Se houver divergência, registra em divergenciasSubtotais e nos avisos da importação.
+      // Se houver divergência REAL, registra em divergenciasSubtotais e nos avisos da importação.
       const divergenciasSubtotais: DivergenciaSubtotalGrupo[] = []
       if (isLayoutAzul) {
         for (const [grpNome, mapCompSub] of subtotaisPlanilhaAzul.entries()) {
@@ -1116,10 +1258,11 @@ export function parseDespesasEBoletosWorkbook(
             continue
           }
 
-          const nomeFornPadronizado = normalizarNomeFornecedor(rawForn)
+          // (B) PADRÃO DE CAPITALIZAÇÃO Title Case na gravação de boletos matriciais
+          const nomeFornPadronizado = capitalizarTitulo(rawForn)
           fornecedoresDetectadosSet.add(nomeFornPadronizado)
-          const fornObj = mapaFornecedoresPorNome.get(nomeFornPadronizado)
-          const descObj = mapaDescricoesPorNome.get(normalizarTexto(rawForn))
+          const fornObj = mapaFornecedoresPorNome.get(normalizarTexto(nomeFornPadronizado))
+          const descObj = mapaDescricoesPorNome.get(normalizarTexto(nomeFornPadronizado))
           const classificacao = inferirClassificacao(rawForn, 'BOLETOS')
 
           for (const colComp of colunasCompetenciasMatriz) {
@@ -1368,11 +1511,12 @@ export function parseDespesasEBoletosWorkbook(
               ? dataCompleta
               : `${competenciaEfetiva}-01`
 
-          const nomeFornPadronizado = normalizarNomeFornecedor(rawForn)
+          // (B) PADRÃO DE CAPITALIZAÇÃO Title Case na gravação de boletos lineares
+          const nomeFornPadronizado = capitalizarTitulo(rawForn)
           fornecedoresDetectadosSet.add(nomeFornPadronizado)
 
-          const fornObj = mapaFornecedoresPorNome.get(nomeFornPadronizado)
-          const descObj = mapaDescricoesPorNome.get(normalizarTexto(rawForn))
+          const fornObj = mapaFornecedoresPorNome.get(normalizarTexto(nomeFornPadronizado))
+          const descObj = mapaDescricoesPorNome.get(normalizarTexto(nomeFornPadronizado))
           const classificacao = inferirClassificacao(rawForn, 'BOLETOS')
 
           // Regra (B): cada linha é um item; agrupar pelo fornecedor da coluna A.
@@ -1617,30 +1761,54 @@ export async function salvarLoteDespesasEBoletos(params: {
   }
 
   // Mapas de fornecedores
+  // (B) PADRÃO DE CAPITALIZAÇÃO: casar fornecedor existente ignorando diferença de capitalização antes de criar ou normalizar
   const mapaFornecedorPorNome = new Map<string, DespesaFornecedor>()
   for (const f of fornecedoresExistentes) {
-    mapaFornecedorPorNome.set(normalizarNomeFornecedor(f.nome_padronizado), f)
+    mapaFornecedorPorNome.set(normalizarTexto(f.nome_padronizado), f)
   }
 
-  // 2. Criação automática de novos fornecedores que ainda não existem (com retry e pausa curta)
+  // 2. Criação automática de novos fornecedores que ainda não existem (com Title Case, retry e pausa curta)
   if (onProgresso) onProgresso('Criando novos fornecedores identificados...', 10)
 
   let fornCount = 0
   for (const nomeForn of resultadoParse.fornecedoresDetectados) {
-    const key = normalizarNomeFornecedor(nomeForn)
-    if (!key || mapaFornecedorPorNome.has(key)) continue
+    const key = normalizarTexto(nomeForn)
+    const nomeTitleCase = capitalizarTitulo(nomeForn)
+    if (!key) continue
+
+    const fornExistente = mapaFornecedorPorNome.get(key)
+    if (fornExistente) {
+      // Se já existe mas está em CAIXA ALTA diferente do Title Case, atualiza para o novo padrão sem duplicar
+      if (fornExistente.nome_padronizado !== nomeTitleCase) {
+        try {
+          const atualizado = await executarComRetryPB(
+            () =>
+              pb.collection('despesas_fornecedores').update<DespesaFornecedor>(fornExistente.id, {
+                nome_padronizado: nomeTitleCase,
+              }),
+            4,
+            600,
+            `atualização de capitalização de fornecedor "${nomeTitleCase}"`,
+          )
+          mapaFornecedorPorNome.set(key, atualizado)
+        } catch (errUp: any) {
+          console.warn(`Aviso ao atualizar capitalização do fornecedor ${nomeTitleCase}:`, errUp)
+        }
+      }
+      continue
+    }
 
     try {
       const novo = await executarComRetryPB(
         () =>
           pb.collection('despesas_fornecedores').create<DespesaFornecedor>({
-            nome_padronizado: nomeForn,
+            nome_padronizado: nomeTitleCase,
             ativo: true,
             observacoes: 'Cadastrado automaticamente via importação de Despesas/Boletos',
           }),
         6,
         800,
-        `criação de fornecedor "${nomeForn}"`,
+        `criação de fornecedor "${nomeTitleCase}"`,
       )
       mapaFornecedorPorNome.set(key, novo)
       res.fornecedoresCriados++
@@ -1649,8 +1817,8 @@ export async function salvarLoteDespesasEBoletos(params: {
         await sleep(120)
       }
     } catch (err: any) {
-      console.warn(`Erro ao criar fornecedor ${nomeForn}:`, err)
-      res.errosPorLinha.push(`Fornecedor "${nomeForn}": ${err?.message || err}`)
+      console.warn(`Erro ao criar fornecedor ${nomeTitleCase}:`, err)
+      res.errosPorLinha.push(`Fornecedor "${nomeTitleCase}": ${err?.message || err}`)
     }
   }
 
@@ -1769,19 +1937,24 @@ export async function salvarLoteDespesasEBoletos(params: {
         const dataVenc = item.dataVencimento || item.data
         const dataPagto = item.dataPagamento || dataVenc
 
-        const nomeFornCorreto = item.fornecedorNomePadronizado || item.fornecedorNomeOriginal || ''
+        const nomeFornCorreto = capitalizarTitulo(
+          item.fornecedorNomePadronizado || item.fornecedorNomeOriginal || '',
+        )
         let fornIdCorreto = item.fornecedorId
-        if (nomeFornCorreto && !fornIdCorreto) {
-          const fObj = mapaFornecedorPorNome.get(normalizarNomeFornecedor(nomeFornCorreto))
-          if (fObj) fornIdCorreto = fObj.id
+        if (nomeFornCorreto) {
+          const fObj = mapaFornecedorPorNome.get(normalizarTexto(nomeFornCorreto))
+          if (fObj) {
+            fornIdCorreto = fObj.id
+          }
         }
 
         const tipoFinal: TipoDespesaLancamento =
           item.tipoAba === 'BOLETOS' ? 'fornecedor' : 'despesa'
-        const descParcela =
+        const descParcela = capitalizarTitulo(
           item.descricaoNome ||
-          nomeFornCorreto ||
-          (item.tipoAba === 'BOLETOS' ? 'Conta de fornecedor' : 'Despesa')
+            nomeFornCorreto ||
+            (item.tipoAba === 'BOLETOS' ? 'Conta de fornecedor' : 'Despesa'),
+        )
 
         const ehItemFuturo = item.statusParcela === 'Pendente' || !item.dataPagamento
         const statusAlvo: StatusDespesaParcela = ehItemFuturo ? 'Pendente' : 'Paga'

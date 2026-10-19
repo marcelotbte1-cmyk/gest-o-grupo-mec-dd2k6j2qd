@@ -1,5 +1,6 @@
 import React, { useMemo, useState, useEffect } from 'react'
 import { pb } from '@/lib/pocketbase/client'
+import { capitalizarTitulo } from '@/lib/capitalizacao'
 import { DespesaLancamento, Loja } from '@/types'
 import { Button } from '@/components/ui/button'
 import {
@@ -88,9 +89,10 @@ export function GradeCmvFornecedoresTab({
     for (const l of lancamentosFiltrados) {
       const nome =
         l.fornecedor_nome || l.expand?.fornecedor_id?.nome_padronizado || 'Fornecedor Geral'
-      const key = l.fornecedor_id || nome
+      const nomeFormatado = capitalizarTitulo(nome)
+      const key = l.fornecedor_id || nomeFormatado
       if (!fornsMap.has(key)) {
-        fornsMap.set(key, nome)
+        fornsMap.set(key, nomeFormatado)
       }
     }
     return Array.from(fornsMap.entries()).map(([id, nome]) => ({ id, nome }))
@@ -102,7 +104,8 @@ export function GradeCmvFornecedoresTab({
     for (const l of lancamentosFiltrados) {
       const nome =
         l.fornecedor_nome || l.expand?.fornecedor_id?.nome_padronizado || 'Fornecedor Geral'
-      const key = l.fornecedor_id || nome
+      const nomeFormatado = capitalizarTitulo(nome)
+      const key = l.fornecedor_id || nomeFormatado
       const mesKey = l.competencia || (l.data || '').slice(0, 7)
       const chave = `${key}_${mesKey}`
       mapa.set(chave, (mapa.get(chave) || 0) + (l.valor || 0))

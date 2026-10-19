@@ -122,8 +122,8 @@ describe('despesasImportParser - Utilitários de parsing', () => {
   })
 
   it('normaliza nome de fornecedor e classifica CMV × Despesa', () => {
-    expect(normalizarNomeFornecedor('  Cacau Show Ind. Com.  ')).toBe('CACAU SHOW IND. COM.')
-    expect(normalizarNomeFornecedor('Água & Esgoto S/A')).toBe('AGUA & ESGOTO S/A')
+    expect(normalizarNomeFornecedor('  cacau show ind. com.  ')).toBe('Cacau Show IND. COM.')
+    expect(normalizarNomeFornecedor('água & esgoto s/a')).toBe('Água & Esgoto S/A')
 
     expect(inferirClassificacao('Compra de mercadoria para revenda', 'BOLETOS')).toBe('CMV')
     expect(inferirClassificacao('Energia elétrica - Enel', 'DESPESAS')).toBe('Despesa')
@@ -215,7 +215,7 @@ describe('despesasImportParser - Parse do Workbook', () => {
     expect(resultado.lancamentosValidos).toHaveLength(3)
 
     const l1 = resultado.lancamentosValidos.find(
-      (it) => it.fornecedorNomePadronizado === 'CACAU SHOW MATRIZ' && it.competencia === '2026-01',
+      (it) => it.fornecedorNomePadronizado === 'Cacau Show Matriz' && it.competencia === '2026-01',
     )
     expect(l1).toBeDefined()
     expect(l1?.valor).toBe(3500)
@@ -224,7 +224,7 @@ describe('despesasImportParser - Parse do Workbook', () => {
     expect(l1?.dataVencimento).toBe('2026-01-01')
 
     const l2 = resultado.lancamentosValidos.find(
-      (it) => it.fornecedorNomePadronizado === 'CACAU SHOW MATRIZ' && it.competencia === '2026-02',
+      (it) => it.fornecedorNomePadronizado === 'Cacau Show Matriz' && it.competencia === '2026-02',
     )
     expect(l2).toBeDefined()
     expect(l2?.valor).toBe(4200.5)
@@ -233,15 +233,15 @@ describe('despesasImportParser - Parse do Workbook', () => {
 
     const l3 = resultado.lancamentosValidos.find(
       (it) =>
-        it.fornecedorNomePadronizado === 'NOBELPACK EMBALAGENS' && it.competencia === '2026-02',
+        it.fornecedorNomePadronizado === 'Nobelpack Embalagens' && it.competencia === '2026-02',
     )
     expect(l3).toBeDefined()
     expect(l3?.valor).toBe(800)
     expect(l3?.statusParcela).toBe('Paga')
     expect(l3?.dataPagamento).toBe('2026-02-01')
 
-    expect(resultado.fornecedoresDetectados).toContain('CACAU SHOW MATRIZ')
-    expect(resultado.fornecedoresDetectados).toContain('NOBELPACK EMBALAGENS')
+    expect(resultado.fornecedoresDetectados).toContain('Cacau Show Matriz')
+    expect(resultado.fornecedoresDetectados).toContain('Nobelpack Embalagens')
   })
 
   it('faz parse de aba linear BOLETOS com fornecedor, vencimento, pagamento e parcelas como fallback', () => {
@@ -275,7 +275,7 @@ describe('despesasImportParser - Parse do Workbook', () => {
 
     // Primeiro boleto: Pago em 15/01/2026, 1/3
     const b1 = resultado.lancamentosValidos[0]
-    expect(b1.fornecedorNomePadronizado).toBe('CACAU SHOW MATRIZ')
+    expect(b1.fornecedorNomePadronizado).toBe('Cacau Show Matriz')
     expect(b1.valor).toBe(3500)
     expect(b1.statusParcela).toBe('Paga')
     expect(b1.dataPagamento).toBe('2026-01-15')
@@ -283,13 +283,13 @@ describe('despesasImportParser - Parse do Workbook', () => {
 
     // Segundo boleto: sem data de pagamento no arquivo, usa vencimento como data da baixa e entra como Pago
     const b2 = resultado.lancamentosValidos[1]
-    expect(b2.fornecedorNomePadronizado).toBe('NOBELPACK EMBALAGENS')
+    expect(b2.fornecedorNomePadronizado).toBe('Nobelpack Embalagens')
     expect(b2.valor).toBe(800)
     expect(b2.statusParcela).toBe('Paga')
     expect(b2.dataPagamento).toBe('2026-02-20')
 
-    expect(resultado.fornecedoresDetectados).toContain('CACAU SHOW MATRIZ')
-    expect(resultado.fornecedoresDetectados).toContain('NOBELPACK EMBALAGENS')
+    expect(resultado.fornecedoresDetectados).toContain('Cacau Show Matriz')
+    expect(resultado.fornecedoresDetectados).toContain('Nobelpack Embalagens')
   })
 
   it('(1) ignora abas de salários ("SALARIOS", "SALÁRIOS") e lista como "aba ignorada"', () => {
@@ -331,7 +331,7 @@ describe('despesasImportParser - Parse do Workbook', () => {
 
     // Somente o boleto da aba legítima foi extraído
     expect(resultado.lancamentosValidos).toHaveLength(1)
-    expect(resultado.lancamentosValidos[0].fornecedorNomePadronizado).toBe('FORNECEDOR TESTE')
+    expect(resultado.lancamentosValidos[0].fornecedorNomePadronizado).toBe('Fornecedor Teste')
     expect(resultado.lancamentosValidos[0].statusParcela).toBe('Paga')
   })
 
@@ -402,13 +402,13 @@ describe('despesasImportParser - Parse do Workbook', () => {
 
     // Nenhum lançamento de SALARIOS ou CAROLLUCAS foi gerado
     expect(resultado.lancamentosValidos).toHaveLength(1)
-    expect(resultado.lancamentosValidos[0].fornecedorNomePadronizado).toBe('FORNECEDOR LEGITIMO')
+    expect(resultado.lancamentosValidos[0].fornecedorNomePadronizado).toBe('Fornecedor Legitimo')
 
     // Nenhum fornecedor de SALARIOS ou CAROLLUCAS foi detectado
     expect(resultado.fornecedoresDetectados).not.toContain('CAROLLUCAS')
     expect(resultado.fornecedoresDetectados).not.toContain('CAROLLUCAS MATRIZ')
     expect(resultado.fornecedoresDetectados).not.toContain('MARIA SILVA')
-    expect(resultado.fornecedoresDetectados).toEqual(['FORNECEDOR LEGITIMO'])
+    expect(resultado.fornecedoresDetectados).toEqual(['Fornecedor Legitimo'])
   })
 
   it('(2) despesas passadas/atuais são importadas como PAGO e boletos futuros ficam Pendente (a pagar)', () => {
@@ -459,7 +459,7 @@ describe('despesasImportParser - Parse do Workbook', () => {
     expect(b2.dataPagamento).toBeUndefined()
     expect(b2.dataVencimento).toBe('2026-10-01')
     expect(b2.observacao).toBe(
-      'Boleto CACAU SHOW MATRIZ (BOLETOS - L3 - a pagar vencimento 2026-10-01)',
+      'Boleto Cacau Show Matriz (BOLETOS - L3 - a pagar vencimento 2026-10-01)',
     )
 
     // Futuro 2 (2026-12 > 2026-04) -> Pendente
@@ -468,7 +468,7 @@ describe('despesasImportParser - Parse do Workbook', () => {
     expect(b3.dataPagamento).toBeUndefined()
     expect(b3.dataVencimento).toBe('2026-12-01')
     expect(b3.observacao).toBe(
-      'Boleto EMBALAGENS ABC (BOLETOS - L3 - a pagar vencimento 2026-12-01)',
+      'Boleto Embalagens Abc (BOLETOS - L3 - a pagar vencimento 2026-12-01)',
     )
   })
 
@@ -948,15 +948,17 @@ describe('despesasImportParser - Parse do Workbook', () => {
       expect(res.sucesso).toBe(true)
       // Deve ter 4 lançamentos (2 itens × 2 competências), sem os totais
       expect(res.lancamentosValidos.length).toBe(4)
-      expect(res.lancamentosValidos.every((l) => l.grupoNome === 'OCUPAÇÃO')).toBe(true)
-      expect(res.lancamentosValidos.some((l) => l.descricaoNome.includes('TOTAL'))).toBe(false)
+      expect(res.lancamentosValidos.every((l) => l.grupoNome === 'Ocupação')).toBe(true)
+      expect(
+        res.lancamentosValidos.some((l) => l.descricaoNome.toLowerCase().includes('total')),
+      ).toBe(false)
     })
 
     it('L06 e L03 despesas ignoram linha azul somatório de subgrupo e atribuem grupo aos itens abaixo', () => {
       const rows = [
         ['COD.', 'DESPESAS', '2026-01-01'],
         ['', 'IMPOSTOS', 4532.36], // Linha azul somatório
-        ['1.1', 'SIMPLES', 4532.36], // Item real
+        ['1.1', 'SIMPLES', 4532.36], // Item real (em maiúsculas, não deve ser descartado como subtotal)
         ['', 'CONSUMO', 1200.0], // Linha azul somatório
         ['2.1', 'COPOS DESCARTÁVEIS', 400.0],
         ['2.2', 'GUARDANAPOS', 800.0],
@@ -969,18 +971,18 @@ describe('despesasImportParser - Parse do Workbook', () => {
       expect(res.sucesso).toBe(true)
       // Deve ignorar IMPOSTOS e CONSUMO como lançamentos, mas atribuí-los como grupo
       const desps = res.lancamentosValidos
-      expect(desps.length).toBe(3) // SIMPLES, COPOS, GUARDANAPOS
-      const simples = desps.find((d) => d.descricaoNome === 'SIMPLES')
+      expect(desps.length).toBe(3) // SIMPLES, COPOS DESCARTÁVEIS, GUARDANAPOS
+      const simples = desps.find((d) => d.descricaoNome.toUpperCase() === 'SIMPLES')
       expect(simples).toBeDefined()
-      expect(simples?.grupoNome).toBe('IMPOSTOS')
+      expect(simples?.grupoNome).toBe('Impostos')
       expect(simples?.valor).toBe(4532.36)
 
-      const copos = desps.find((d) => d.descricaoNome === 'COPOS DESCARTÁVEIS')
-      expect(copos?.grupoNome).toBe('CONSUMO')
+      const copos = desps.find((d) => d.descricaoNome.toUpperCase().includes('COPOS'))
+      expect(copos?.grupoNome).toBe('Consumo')
       expect(copos?.valor).toBe(400.0)
 
       // Não deve ter lançamento com descrição "IMPOSTOS"
-      expect(desps.some((d) => d.descricaoNome === 'IMPOSTOS')).toBe(false)
+      expect(desps.some((d) => d.descricaoNome.toUpperCase() === 'IMPOSTOS')).toBe(false)
 
       // Verifica resumo de validação de subtotal azul
       const resumoL6 = res.resumosAbas.find((r) => r.nome === 'DESPESAS - L6')

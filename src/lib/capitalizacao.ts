@@ -4,54 +4,104 @@
  * Aplicável a nomes de pessoas, nomes de cargos, bairros, cidades, etc.
  */
 
-const CONECTIVOS_PADRAO = new Set(['de', 'da', 'do', 'dos', 'das', 'e'])
+export const CONECTIVOS_PADRAO = new Set(['de', 'da', 'do', 'dos', 'das', 'e', 'para', 'com'])
 
 /**
- * Capitaliza nomes próprios e termos gerais:
- * 1ª maiúscula por palavra, conectivos minúsculos (de, da, do, dos, das, e) exceto no início.
- * Exemplo: "OPERADOR DE CAIXA" -> "Operador de Caixa"
- *          "auxiliar administrativo" -> "Auxiliar Administrativo"
- *          "joão da silva" -> "João da Silva"
+ * Capitaliza nomes próprios, fornecedores, descrições e termos gerais no padrão Title Case:
+ * 1ª maiúscula por palavra, conectivos minúsculos (de, da, do, dos, das, e, para, com) exceto no início.
+ * Exemplo: "FORNECEDORES IPIRANGA" -> "Fornecedores Ipiranga"
+ *          "DESPESAS DE AGUA" -> "Despesas de Água"
+ *          "ROYALTIES CAMPANHA" -> "Royalties Campanha"
+ *          "operador de caixa" -> "Operador de Caixa"
  */
 export function capitalizarNome(texto: string): string {
   if (!texto) return ''
   const palavras = texto.trim().split(/\s+/)
   return palavras
     .map((palavra, idx) => {
-      const lower = palavra.toLowerCase()
-      // Se for conectivo e não for a primeira palavra, mantém minúsculo
-      if (idx > 0 && CONECTIVOS_PADRAO.has(lower)) {
-        return lower
+      // Se for apenas pontuações ou vazia
+      if (!palavra) return ''
+
+      // Se contiver parênteses no início/fim, ex: "(carlos)" ou "(manutenção)"
+      const matchParen = palavra.match(/^(\(?)(.*?)(\)?)$/)
+      if (matchParen && (matchParen[1] || matchParen[3])) {
+        const pre = matchParen[1]
+        const core = matchParen[2]
+        const post = matchParen[3]
+        if (!core) return palavra
+        return pre + capitalizarPalavraUnica(core, idx === 0 && !pre ? 0 : 1) + post
       }
-      // Se for apenas números ou abreviações numéricas, mantém
-      if (/^[0-9]+$/.test(palavra)) return palavra
-      // Tratar siglas comuns ou palavras com ponto
-      if (palavra.includes('.') && palavra.length <= 4) {
-        return palavra.toUpperCase()
-      }
-      // Se contiver hífen (ex: vice-presidente)
-      if (lower.includes('-')) {
-        return lower
-          .split('-')
-          .map((sub, sIdx) => {
-            if (sIdx > 0 && CONECTIVOS_PADRAO.has(sub)) return sub
-            return sub.charAt(0).toUpperCase() + sub.slice(1)
-          })
-          .join('-')
-      }
-      // Se contiver barra (ex: vendedor/caixa)
-      if (lower.includes('/')) {
-        return lower
-          .split('/')
-          .map((sub, sIdx) => {
-            if (sIdx > 0 && CONECTIVOS_PADRAO.has(sub)) return sub
-            return sub.charAt(0).toUpperCase() + sub.slice(1)
-          })
-          .join('/')
-      }
-      return lower.charAt(0).toUpperCase() + lower.slice(1)
+
+      return capitalizarPalavraUnica(palavra, idx)
     })
+    .filter(Boolean)
     .join(' ')
+}
+
+function capitalizarPalavraUnica(palavra: string, idx: number): string {
+  const lower = palavra.toLowerCase()
+  // Se for conectivo e não for a primeira palavra, mantém minúsculo
+  if (idx > 0 && CONECTIVOS_PADRAO.has(lower)) {
+    return lower
+  }
+  // Se for apenas números ou abreviações numéricas, mantém
+  if (/^[0-9]+$/.test(palavra)) return palavra
+  // Tratar siglas comuns ou palavras curtas com ponto (ex: S.A., LTDA., etc.)
+  if (palavra.includes('.') && palavra.length <= 5) {
+    return palavra.toUpperCase()
+  }
+  // Siglas de 2 ou 3 letras muito conhecidas (ex: CMV, MEI, CNPJ, CPF, FGTS, INSS, DRE, ILO)
+  const siglasConhecidas = new Set([
+    'cmv',
+    'mei',
+    'cnpj',
+    'cpf',
+    'fgts',
+    'inss',
+    'dre',
+    'ilo',
+    'darf',
+    'simples',
+    'irpj',
+    'csll',
+    'pis',
+    'cofins',
+  ])
+  if (siglasConhecidas.has(lower)) {
+    return lower.toUpperCase()
+  }
+  // Se contiver hífen (ex: vice-presidente, e-commerce)
+  if (lower.includes('-')) {
+    return lower
+      .split('-')
+      .map((sub, sIdx) => {
+        if ((idx > 0 || sIdx > 0) && CONECTIVOS_PADRAO.has(sub)) return sub
+        if (siglasConhecidas.has(sub)) return sub.toUpperCase()
+        return sub.charAt(0).toUpperCase() + sub.slice(1)
+      })
+      .join('-')
+  }
+  // Se contiver barra (ex: vendedor/caixa, 1/1)
+  if (lower.includes('/')) {
+    return lower
+      .split('/')
+      .map((sub, sIdx) => {
+        if ((idx > 0 || sIdx > 0) && CONECTIVOS_PADRAO.has(sub)) return sub
+        if (siglasConhecidas.has(sub)) return sub.toUpperCase()
+        return sub.charAt(0).toUpperCase() + sub.slice(1)
+      })
+      .join('/')
+  }
+  return lower.charAt(0).toUpperCase() + lower.slice(1)
+}
+
+/**
+ * Aplica Title Case padronizado em nomes de fornecedores, grupos e descrições.
+ * Mantém conectores em minúsculas (de, da, do, das, dos, e, para, com) exceto no início.
+ */
+export function capitalizarTitulo(texto: string | null | undefined): string {
+  if (!texto) return ''
+  return capitalizarNome(String(texto))
 }
 
 /**

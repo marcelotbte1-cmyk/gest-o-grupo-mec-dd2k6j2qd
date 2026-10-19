@@ -1,5 +1,6 @@
 import React, { useMemo, useState, useEffect } from 'react'
 import { pb } from '@/lib/pocketbase/client'
+import { capitalizarTitulo } from '@/lib/capitalizacao'
 import { DespesaLancamento, DespesaParcela, Loja } from '@/types'
 import { Button } from '@/components/ui/button'
 import {
@@ -90,9 +91,10 @@ export function GradeDespesasGruposTab({
         l.expand?.grupo_id?.nome ||
         (l.observacao?.includes('Importado') ? l.fornecedor_nome : '') ||
         'Despesas Gerais'
-      const gId = l.grupo_id || gNome
+      const gNomeFormatado = capitalizarTitulo(gNome)
+      const gId = l.grupo_id || gNomeFormatado
       if (!gruposMap.has(gId)) {
-        gruposMap.set(gId, gNome)
+        gruposMap.set(gId, gNomeFormatado)
       }
     }
     return Array.from(gruposMap.entries()).map(([id, nome]) => ({ id, nome }))
@@ -106,7 +108,8 @@ export function GradeDespesasGruposTab({
         l.expand?.grupo_id?.nome ||
         (l.observacao?.includes('Importado') ? l.fornecedor_nome : '') ||
         'Despesas Gerais'
-      const gId = l.grupo_id || gNome
+      const gNomeFormatado = capitalizarTitulo(gNome)
+      const gId = l.grupo_id || gNomeFormatado
       const mesKey = l.competencia || (l.data || '').slice(0, 7)
       const chave = `${gId}_${mesKey}`
       mapa.set(chave, (mapa.get(chave) || 0) + (l.valor || 0))
