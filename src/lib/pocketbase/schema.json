@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-19T11:02:25.730Z",
+  "generatedAt": "2026-10-19T11:57:06.554Z",
   "collections": [
     {
       "name": "users",
@@ -6440,6 +6440,12 @@
           "required": false,
           "system": false,
           "selectValues": ["CMV", "Despesa"]
+        },
+        {
+          "name": "origem_importacao",
+          "type": "bool",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -6672,6 +6678,12 @@
           "required": false,
           "system": false,
           "selectValues": ["CMV", "Despesa"]
+        },
+        {
+          "name": "origem_importacao",
+          "type": "bool",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [

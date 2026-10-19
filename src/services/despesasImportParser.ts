@@ -1436,23 +1436,30 @@ export function parseDespesasEBoletosWorkbook(
             continue
           }
 
-          // Valor na coluna D (3) prioritariamente, suportando formato numérico ou texto '1.234,56'
-          let cellValor = row[colValor]
+          // CORREÇÃO (1): Valor vem EXCLUSIVAMENTE da coluna D (colValor).
+          // Se colValor não existir, vazio ou <= 0, o lançamento é DESCARTADO (sem fallback de outras colunas).
+          const cellValor = row[colValor]
           let valor = parseNumeroSeguro(cellValor)
 
-          if (valor <= 0) {
-            // Procura na linha a coluna com número > 0 (prioriza colunas adjacentes D, E, B)
-            for (let c = 0; c < row.length; c++) {
-              if (c === colForn || c === colComp) continue
-              const vTentativa = parseNumeroSeguro(row[c])
-              if (vTentativa > 0) {
-                valor = vTentativa
-                break
-              }
+          // Trava anti-serial: qualquer número na faixa 40000–60000 NUNCA pode ser aceito como valor monetário,
+          // exceto se a célula tiver formato numérico/moeda explícito com casas decimais não inteiras
+          // (valores de boletos dessas lojas estão na faixa de centenas a poucos milhares; serial de data está em 40000-60000).
+          if (valor >= 40000 && valor <= 60000) {
+            // Se for número inteiro ou valor sem formatação monetária explícita, trata como serial acidental e descarta
+            const ehInteiroSerial = Math.abs(valor - Math.round(valor)) < 0.001
+            if (ehInteiroSerial) {
+              linhasErrosAba++
+              avisos.push(
+                `Aba "${sheetName}" linha ${r + 1}: valor descartado por trava anti-serial (${valor} na faixa 40000–60000).`,
+              )
+              continue
             }
           }
 
-          if (valor <= 0) continue
+          if (valor <= 0) {
+            // Descartado com motivo "valor ausente na coluna D" — NUNCA usar fallback de outras colunas
+            continue
+          }
 
           // Competência / Data na coluna C (2)
           const cellComp = row[colComp]
@@ -1535,6 +1542,7 @@ export function parseDespesasEBoletosWorkbook(
 
           // Regra (B): cada linha é um item; agrupar pelo fornecedor da coluna A.
           // Identificador da linha preserva cada item individualmente para nunca descartar itens reais.
+          // O mesmo fornecedor pode ter vários boletos legítimos na mesma competência (linhas diferentes no arquivo)
           const chaveDedup = `${lojaObj.id}_BOLETO_LIN_${r}_${nomeFornPadronizado}_${dataEfetiva}_${Math.round(valor * 100)}`
 
           const ehBoletoFuturo = competenciaEfetiva > mesCorrenteRef
@@ -1719,42 +1727,99 @@ export async function salvarLoteDespesasEBoletos(params: {
   // 1. Carregar dados existentes para checagem rápida em memória com retry
   if (onProgresso) onProgresso('Carregando fornecedores e lançamentos existentes...', 5)
 
-  const [fornecedoresExistentes, lancamentosExistentes, parcelasExistentes, lojasLista] =
-    await Promise.all([
-      executarComRetryPB(
-        () =>
-          pb
-            .collection('despesas_fornecedores')
-            .getFullList<DespesaFornecedor>({ sort: 'nome_padronizado' }),
-        5,
-        600,
-        'leitura de fornecedores',
-      ).catch(() => [] as DespesaFornecedor[]),
-      executarComRetryPB(
-        () =>
-          pb.collection('despesas_lancamentos').getFullList<DespesaLancamento>({
-            filter: "ano >= 2026 || created >= '2026-01-01'",
-          }),
-        5,
-        600,
-        'leitura de lançamentos existentes',
-      ).catch(() => [] as DespesaLancamento[]),
-      executarComRetryPB(
-        () =>
-          pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
-            filter: "data_vencimento >= '2026-01-01' || created >= '2026-01-01'",
-          }),
-        5,
-        600,
-        'leitura de parcelas existentes',
-      ).catch(() => [] as DespesaParcela[]),
-      executarComRetryPB(
-        () => pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
-        5,
-        600,
-        'leitura de lojas',
-      ).catch(() => [] as Loja[]),
-    ])
+  const [
+    fornecedoresExistentes,
+    lancamentosExistentes,
+    parcelasExistentes,
+    lojasLista,
+    gruposLista,
+  ] = await Promise.all([
+    executarComRetryPB(
+      () =>
+        pb
+          .collection('despesas_fornecedores')
+          .getFullList<DespesaFornecedor>({ sort: 'nome_padronizado' }),
+      5,
+      600,
+      'leitura de fornecedores',
+    ).catch(() => [] as DespesaFornecedor[]),
+    executarComRetryPB(
+      () =>
+        pb.collection('despesas_lancamentos').getFullList<DespesaLancamento>({
+          filter: "ano >= 2026 || created >= '2026-01-01' || origem_importacao = true",
+        }),
+      5,
+      600,
+      'leitura de lançamentos existentes',
+    ).catch(() => [] as DespesaLancamento[]),
+    executarComRetryPB(
+      () =>
+        pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
+          filter:
+            "data_vencimento >= '2026-01-01' || created >= '2026-01-01' || origem_importacao = true",
+        }),
+      5,
+      600,
+      'leitura de parcelas existentes',
+    ).catch(() => [] as DespesaParcela[]),
+    executarComRetryPB(
+      () => pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
+      5,
+      600,
+      'leitura de lojas',
+    ).catch(() => [] as Loja[]),
+    executarComRetryPB(
+      () => pb.collection('despesas_grupos').getFullList<DespesaGrupo>({ sort: 'nome' }),
+      5,
+      600,
+      'leitura de grupos de despesas',
+    ).catch(() => [] as DespesaGrupo[]),
+  ])
+
+  const mapaGruposPorNome = new Map<string, DespesaGrupo>()
+  for (const g of gruposLista) {
+    const key = normalizarTexto(g.nome)
+    if (key) mapaGruposPorNome.set(key, g)
+  }
+
+  // CORREÇÃO (3): Auto-cadastro idempotente de grupos de despesas detectados nas linhas azuis/planilha
+  // Nenhum lançamento de despesa importado pode ficar com grupo vazio / lançamento anônimo.
+  if (onProgresso) onProgresso('Verificando e auto-cadastrando grupos de despesas...', 5)
+  const gruposParaVerificar = new Set<string>()
+  for (const it of resultadoParse.lancamentosValidos) {
+    if (it.tipoAba === 'DESPESAS' && it.grupoNome) {
+      gruposParaVerificar.add(it.grupoNome)
+    }
+  }
+
+  for (const nomeGrupoRaw of gruposParaVerificar) {
+    const nomeGrupoTC = capitalizarTitulo(nomeGrupoRaw.trim())
+    const key = normalizarTexto(nomeGrupoTC)
+    if (!key) continue
+
+    let grupoObj = mapaGruposPorNome.get(key)
+    if (!grupoObj) {
+      try {
+        grupoObj = await executarComRetryPB(
+          () =>
+            pb.collection('despesas_grupos').create<DespesaGrupo>({
+              nome: nomeGrupoTC,
+              marca: 'Cacau Show',
+              ativo: true,
+              ordem: 0,
+              observacoes:
+                'Cadastrado automaticamente via importação a partir de linha azul/cabeçalho',
+            }),
+          5,
+          600,
+          `criação de grupo de despesas "${nomeGrupoTC}"`,
+        )
+        mapaGruposPorNome.set(key, grupoObj)
+      } catch (errG: any) {
+        console.warn(`Aviso ao criar grupo de despesa "${nomeGrupoTC}":`, errG)
+      }
+    }
+  }
 
   const mapaLojasPorId = new Map<string, Loja>()
   for (const lj of lojasLista) {
@@ -1846,6 +1911,14 @@ export async function salvarLoteDespesasEBoletos(params: {
   // Agrupamento dos lançamentos válidos da planilha por loja
   const itensArquivoPorLoja = new Map<string, ItemLancamentoImportado[]>()
   for (const it of resultadoParse.lancamentosValidos) {
+    // CORREÇÃO (3): Garantir que itens de despesa possuam grupo_id preenchido.
+    // Se o grupo do item não estava no mapa de grupos existentes, verifica se foi recém-criado
+    if (!it.grupoId && it.grupoNome) {
+      const gRecemCriado = mapaGruposPorNome.get(normalizarTexto(it.grupoNome))
+      if (gRecemCriado) {
+        it.grupoId = gRecemCriado.id
+      }
+    }
     const list = itensArquivoPorLoja.get(it.lojaId) || []
     list.push(it)
     itensArquivoPorLoja.set(it.lojaId, list)
@@ -1891,29 +1964,46 @@ export async function salvarLoteDespesasEBoletos(params: {
       tiposImportadosNestaLoja.add(it.tipoAba === 'BOLETOS' ? 'fornecedor' : 'despesa')
     }
 
+    // CORREÇÃO (2): Limpeza zerar-e-regravar por ORIGEM ESTRUTURAL E MARCAS DE IMPORTAÇÃO.
+    // Apaga TODOS os lançamentos da loja × tipo (despesa E fornecedor/CMV) originados de importação:
+    // (a) origem_importacao === true
+    // (b) observação contendo "importado" ou "boleto" ou "competência"
+    // (c) criado_por_nome / atualizado_por_nome indicando importador
+    // Isso garante limpeza total de lançamentos antigos (como "Linda de Morrer" com obs "Boleto N (competência)")
+    // e impede qualquer duplicação.
     const parcelasImportadasDestaLoja = parcelasExistentes.filter((p) => {
       if (p.loja_id !== lojaId) return false
       if (!tiposImportadosNestaLoja.has(p.tipo)) return false
+      if (p.origem_importacao === true) return true
       const obs = (p.observacao || '').toLowerCase()
+      const criador = (p.pago_por_nome || '').toLowerCase()
       const dataRef = p.data_vencimento || p.data_pagamento || p.created || ''
       const ehDataAlvo = dataRef.startsWith('2026') || dataRef.startsWith('2027')
       return (
-        obs.includes('importado de') ||
+        obs.includes('importado') ||
         obs.includes('boleto') ||
-        (ehDataAlvo && obs.includes('importado'))
+        obs.includes('despesas -') ||
+        obs.includes('boletos -') ||
+        criador.includes('importador') ||
+        (ehDataAlvo && obs.includes('competência'))
       )
     })
 
     const lancamentosImportadosDestaLoja = lancamentosExistentes.filter((l) => {
       if (l.loja_id !== lojaId) return false
       if (!tiposImportadosNestaLoja.has(l.tipo)) return false
+      if (l.origem_importacao === true) return true
       const obs = (l.observacao || '').toLowerCase()
+      const criador = (l.criado_por_nome || '').toLowerCase()
       const dataRef = l.data || l.competencia || l.created || ''
       const ehDataAlvo = dataRef.startsWith('2026') || dataRef.startsWith('2027')
       return (
-        obs.includes('importado de') ||
+        obs.includes('importado') ||
         obs.includes('boleto') ||
-        (ehDataAlvo && obs.includes('importado'))
+        obs.includes('despesas -') ||
+        obs.includes('boletos -') ||
+        criador.includes('importador') ||
+        (ehDataAlvo && obs.includes('competência'))
       )
     })
 
@@ -1996,6 +2086,7 @@ export async function salvarLoteDespesasEBoletos(params: {
             classificacao: item.classificacao,
             valor: item.valor,
             observacao: item.observacao || '',
+            origem_importacao: true,
             qtd_parcelas: item.totalParcelas || 1,
             periodicidade: 'mensal',
             intervalo_dias: 30,
@@ -2005,7 +2096,14 @@ export async function salvarLoteDespesasEBoletos(params: {
             atualizado_por_nome: usuarioNome || 'Importador',
           }
 
-          if (item.grupoId) payloadLanc.grupo_id = item.grupoId
+          // CORREÇÃO (3): Atribuir grupo_id resolvido; se item.grupoId estiver vazio mas houver item.grupoNome, busca no mapa
+          let grupoIdFinal = item.grupoId
+          if (!grupoIdFinal && item.grupoNome) {
+            const g = mapaGruposPorNome.get(normalizarTexto(item.grupoNome))
+            if (g) grupoIdFinal = g.id
+          }
+
+          if (grupoIdFinal) payloadLanc.grupo_id = grupoIdFinal
           if (item.descricaoId) payloadLanc.descricao_id = item.descricaoId
           if (fornIdCorreto) payloadLanc.fornecedor_id = fornIdCorreto
           // Parser nunca grava lançamento sem descrição/fornecedor preenchidos a partir da linha do arquivo
@@ -2038,6 +2136,7 @@ export async function salvarLoteDespesasEBoletos(params: {
             data_pagamento: dataPagamentoAlvo,
             pago_por_id: pagoPorIdAlvo,
             pago_por_nome: pagoPorNomeAlvo,
+            origem_importacao: true,
             observacao: item.observacao || '',
           }
 

@@ -362,6 +362,7 @@ export interface DespesaLancamento {
   criado_por_nome?: string
   atualizado_por_id?: string
   atualizado_por_nome?: string
+  origem_importacao?: boolean
   historico_auditoria?: HistoricoAuditoriaLancamento[]
   created?: string
   updated?: string
@@ -395,6 +396,7 @@ export interface DespesaParcela {
   pago_por_id?: string
   pago_por_nome?: string
   observacao?: string
+  origem_importacao?: boolean
   created?: string
   updated?: string
   expand?: {

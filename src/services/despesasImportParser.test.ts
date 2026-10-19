@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import * as XLSX from 'xlsx'
+import pb from '@/lib/pocketbase/client'
 import {
   parseDespesasEBoletosWorkbook,
   extrairCodigoLojaDoNomeAba,
@@ -15,7 +16,9 @@ import {
   normalizarNomeFornecedor,
   gerarChaveDeduplicacao,
   executarComRetryPB,
+  salvarLoteDespesasEBoletos,
 } from './despesasImportParser'
+import type { ResultadoParseDespesasEBoletos } from './despesasImportParser'
 import type { Loja } from '@/types'
 
 const lojasMock: Loja[] = [
@@ -1080,6 +1083,47 @@ describe('despesasImportParser - Parse do Workbook', () => {
       expect(res.lancamentosValidos.every((l) => l.tipoAba === 'BOLETOS')).toBe(true)
     })
 
+    it('CORREÇÃO 1: Bloqueia serial de data na coluna D e descarta fallback para coluna C', () => {
+      const rowsComSerialNoValor = [
+        ['FORNECEDOR', 'EMISSÃO', 'COMPETÊNCIA', 'VALOR'],
+        // Fornecedor A: Coluna D vazia e Coluna C tem serial 46034. Nunca pode pegar 46034 como valor!
+        ['Fornecedor Sem Valor Coluna D', null, 46034, ''],
+        // Fornecedor B: Coluna D com serial de data inteiro 46265. Trava anti-serial descarta!
+        ['Fornecedor Com Serial Na Coluna D', null, 46034, 46265],
+        // Fornecedor C: Coluna D com valor monetário legítimo 1250.75
+        ['Fornecedor Legítimo', null, 46034, 1250.75],
+      ]
+
+      const ws = XLSX.utils.aoa_to_sheet(rowsComSerialNoValor)
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, 'BOLETOS - L6')
+
+      const res = parseDespesasEBoletosWorkbook(wb, lojasMock)
+      // Apenas Fornecedor Legítimo deve ser validado
+      expect(res.lancamentosValidos.length).toBe(1)
+      expect(res.lancamentosValidos[0].fornecedorNomePadronizado).toBe('Fornecedor Legítimo')
+      expect(res.lancamentosValidos[0].valor).toBe(1250.75)
+      expect(res.lancamentosValidos[0].dataVencimento).toBe('2026-01-12')
+    })
+
+    it('CORREÇÃO 1: Permite múltiplos boletos legítimos do mesmo fornecedor na mesma competência', () => {
+      const rowsMultiplosBoletos = [
+        ['FORNECEDOR', 'EMISSÃO', 'COMPETÊNCIA', 'VALOR'],
+        ['CONGELATTO', null, 46034, 500.0], // vencimento 12/01/2026
+        ['CONGELATTO', null, 46045, 850.0], // vencimento 23/01/2026
+      ]
+
+      const ws = XLSX.utils.aoa_to_sheet(rowsMultiplosBoletos)
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, 'BOLETOS - L11')
+
+      const res = parseDespesasEBoletosWorkbook(wb, lojasMock)
+      expect(res.lancamentosValidos.length).toBe(2)
+      expect(res.lancamentosValidos[0].valor).toBe(500)
+      expect(res.lancamentosValidos[1].valor).toBe(850)
+      expect(res.lancamentosDuplicados.length).toBe(0)
+    })
+
     it('Despesas L3/L6/L11 com cellStyles travando cor primária azul', () => {
       const wb = XLSX.utils.book_new()
       const ws: any = {
@@ -1245,6 +1289,251 @@ describe('despesasImportParser - Parse do Workbook', () => {
         expect(deletes).toContain('lanc_existente')
       } finally {
         originalPbClient.collection = origCollection
+      }
+    })
+
+    it('CORREÇÃO 2: Limpa boletos antigos e lançamentos com origem_importacao sem depender da palavra "Importado de"', async () => {
+      const origCollection = pb.collection.bind(pb)
+      const deletes: string[] = []
+      const creates: any[] = []
+
+      try {
+        pb.collection = ((name: string) => {
+          if (name === 'despesas_lancamentos') {
+            return {
+              getFullList: vi.fn().mockResolvedValue([
+                {
+                  id: 'lanc_antigo_boleto',
+                  loja_id: 'loja_1',
+                  tipo: 'fornecedor',
+                  origem_importacao: true,
+                  observacao: 'Boleto Linda de Morrer (competência 2026-01)',
+                },
+                {
+                  id: 'lanc_antigo_sem_origem_mas_obs_boleto',
+                  loja_id: 'loja_1',
+                  tipo: 'fornecedor',
+                  origem_importacao: false,
+                  observacao: 'Boleto 1742 (competência 2026-01)',
+                },
+              ]),
+              delete: vi.fn().mockImplementation((id: string) => {
+                deletes.push(id)
+                return Promise.resolve(true)
+              }),
+              create: vi.fn().mockImplementation((payload: any) => {
+                creates.push({ coll: name, payload })
+                return Promise.resolve({ id: 'novo_lanc_1', ...payload })
+              }),
+            }
+          }
+          if (name === 'despesas_parcelas') {
+            return {
+              getFullList: vi.fn().mockResolvedValue([
+                {
+                  id: 'parc_antiga_boleto',
+                  lancamento_id: 'lanc_antigo_boleto',
+                  loja_id: 'loja_1',
+                  tipo: 'fornecedor',
+                  origem_importacao: true,
+                  observacao: 'Boleto Linda de Morrer (competência 2026-01)',
+                },
+              ]),
+              delete: vi.fn().mockImplementation((id: string) => {
+                deletes.push(id)
+                return Promise.resolve(true)
+              }),
+              create: vi.fn().mockImplementation((payload: any) => {
+                creates.push({ coll: name, payload })
+                return Promise.resolve({ id: 'nova_parc_1', ...payload })
+              }),
+            }
+          }
+          if (name === 'despesas_fornecedores') {
+            return {
+              getFullList: vi.fn().mockResolvedValue([]),
+              create: vi
+                .fn()
+                .mockImplementation((payload: any) =>
+                  Promise.resolve({ id: 'forn_1', ...payload }),
+                ),
+            }
+          }
+          if (name === 'despesas_grupos') {
+            return {
+              getFullList: vi.fn().mockResolvedValue([{ id: 'grp_impostos', nome: 'Impostos' }]),
+              create: vi
+                .fn()
+                .mockImplementation((payload: any) =>
+                  Promise.resolve({ id: 'grp_auto_1', ...payload }),
+                ),
+            }
+          }
+          if (name === 'lojas') {
+            return {
+              getFullList: vi
+                .fn()
+                .mockResolvedValue([{ id: 'loja_1', codigo: 'L1', nome: 'Loja 1' }]),
+            }
+          }
+          return {
+            getFullList: vi.fn().mockResolvedValue([]),
+          }
+        }) as any
+
+        const resultadoParseSimulado: ResultadoParseDespesasEBoletos = {
+          resumosAbas: [],
+          lancamentosValidos: [
+            {
+              tipoAba: 'BOLETOS',
+              abaNome: 'BOLETOS - L1',
+              lojaCodigo: 'L1',
+              lojaId: 'loja_1',
+              lojaNome: 'Loja 1',
+              data: '2026-01-10',
+              competencia: '2026-01',
+              ano: 2026,
+              mes: 1,
+              classificacao: 'CMV' as const,
+              fornecedorNomeOriginal: 'LINDA DE MORRER',
+              fornecedorNomePadronizado: 'Linda de Morrer',
+              descricaoNome: 'Linda de Morrer',
+              valor: 1742,
+              observacao: 'Boleto Linda de Morrer (BOLETOS - L1 - competência 2026-01)',
+              dataVencimento: '2026-01-10',
+              dataPagamento: '2026-01-10',
+              statusParcela: 'Paga' as const,
+              numeroParcela: 1,
+              totalParcelas: 1,
+              identificadorParcela: '1/1',
+              chaveDedup: 'dedup_linda_1',
+            },
+          ],
+          lancamentosDuplicados: [],
+          erros: [],
+          avisos: [],
+          totalLido: 1,
+          totalValido: 1,
+          totalDuplicado: 0,
+          totalValorValido: 1742,
+          fornecedoresDetectados: ['Linda de Morrer'],
+        }
+
+        const res = await salvarLoteDespesasEBoletos({ resultadoParse: resultadoParseSimulado })
+        expect(res.sucesso).toBe(true)
+        // Deleta parcelas e lançamentos antigos identificados por origem_importacao ou obs "Boleto ..."
+        expect(deletes).toContain('parc_antiga_boleto')
+        expect(deletes).toContain('lanc_antigo_boleto')
+        expect(deletes).toContain('lanc_antigo_sem_origem_mas_obs_boleto')
+        // Cria novo com marca estrutural origem_importacao = true
+        const lancCriado = creates.find((c) => c.coll === 'despesas_lancamentos')
+        expect(lancCriado).toBeDefined()
+        expect(lancCriado.payload.origem_importacao).toBe(true)
+      } finally {
+        pb.collection = origCollection
+      }
+    })
+
+    it('CORREÇÃO 3: Auto-cadastra grupo a partir do rótulo da linha azul e vincula grupo_id em lançamentos de despesa', async () => {
+      const origCollection = pb.collection.bind(pb)
+      const gruposCriados: any[] = []
+      const lancsCriados: any[] = []
+
+      try {
+        pb.collection = ((name: string) => {
+          if (name === 'despesas_grupos') {
+            return {
+              getFullList: vi.fn().mockResolvedValue([]), // Nenhum grupo cadastrado previamente
+              create: vi.fn().mockImplementation((payload: any) => {
+                const novo = { id: `grp_${payload.nome.toLowerCase()}`, ...payload }
+                gruposCriados.push(novo)
+                return Promise.resolve(novo)
+              }),
+            }
+          }
+          if (name === 'despesas_lancamentos') {
+            return {
+              getFullList: vi.fn().mockResolvedValue([]),
+              delete: vi.fn().mockResolvedValue(true),
+              create: vi.fn().mockImplementation((payload: any) => {
+                lancsCriados.push(payload)
+                return Promise.resolve({ id: 'lanc_novo', ...payload })
+              }),
+            }
+          }
+          if (name === 'despesas_parcelas') {
+            return {
+              getFullList: vi.fn().mockResolvedValue([]),
+              delete: vi.fn().mockResolvedValue(true),
+              create: vi.fn().mockResolvedValue({ id: 'parc_nova' }),
+            }
+          }
+          if (name === 'despesas_fornecedores') {
+            return {
+              getFullList: vi.fn().mockResolvedValue([]),
+              create: vi.fn().mockResolvedValue({ id: 'forn_1' }),
+            }
+          }
+          if (name === 'lojas') {
+            return {
+              getFullList: vi
+                .fn()
+                .mockResolvedValue([{ id: 'loja_3', codigo: 'L3', nome: 'Loja 3' }]),
+            }
+          }
+          return {
+            getFullList: vi.fn().mockResolvedValue([]),
+          }
+        }) as any
+
+        const resultadoParseSimulado: ResultadoParseDespesasEBoletos = {
+          resumosAbas: [],
+          lancamentosValidos: [
+            {
+              tipoAba: 'DESPESAS',
+              abaNome: 'DESPESAS - L3',
+              lojaCodigo: 'L3',
+              lojaId: 'loja_3',
+              lojaNome: 'Loja 3',
+              data: '2026-01-01',
+              competencia: '2026-01',
+              ano: 2026,
+              mes: 1,
+              classificacao: 'Despesa' as const,
+              grupoNome: 'Aluguel Shopping',
+              grupoId: undefined, // Grupo sem id previo
+              descricaoNome: 'Aluguel Mínimo',
+              fornecedorNomeOriginal: 'Aluguel Mínimo',
+              fornecedorNomePadronizado: 'Aluguel Mínimo',
+              valor: 15000,
+              observacao: 'Importado de DESPESAS - L3',
+              dataVencimento: '2026-01-01',
+              dataPagamento: '2026-01-01',
+              statusParcela: 'Paga' as const,
+              numeroParcela: 1,
+              totalParcelas: 1,
+              identificadorParcela: '1/1',
+              chaveDedup: 'dedup_aluguel_3',
+            },
+          ],
+          lancamentosDuplicados: [],
+          erros: [],
+          avisos: [],
+          totalLido: 1,
+          totalValido: 1,
+          totalDuplicado: 0,
+          totalValorValido: 15000,
+          fornecedoresDetectados: ['Aluguel Mínimo'],
+        }
+
+        const res = await salvarLoteDespesasEBoletos({ resultadoParse: resultadoParseSimulado })
+        expect(res.sucesso).toBe(true)
+        expect(gruposCriados.length).toBeGreaterThanOrEqual(1)
+        expect(gruposCriados[0].nome).toBe('Aluguel Shopping')
+        expect(lancsCriados[0].grupo_id).toBe(gruposCriados[0].id)
+        expect(lancsCriados[0].grupo_id).toBeTruthy()
+      } finally {
+        pb.collection = origCollection
       }
     })
   })
