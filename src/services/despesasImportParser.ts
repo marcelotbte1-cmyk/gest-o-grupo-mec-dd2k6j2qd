@@ -886,34 +886,51 @@ export function parseDespesasEBoletosWorkbook(
             norm0.startsWith('total') ||
             norm0.startsWith('subtotal')
 
-          // Reforço opcional de cor azul lendo estilo cellStyles
+          // Detecção precisa de cor azul lendo estilo cellStyles do arquivo real
+          // O RGB exato no Excel pode vir com ou sem prefixo alfa FF (ex: 4F81BD / FF4F81BD, 002060 / FF002060, 2E75B6, D9E1F2, 5B9BD5)
           let ehLinhaAzulEstilo = false
           try {
             const cellRef0 = XLSX.utils.encode_cell({ r, c: 0 })
             const cellRefDesc = XLSX.utils.encode_cell({ r, c: colDesc })
             const cObj0 = sheet[cellRef0]
             const cObjDesc = sheet[cellRefDesc]
-            const fill0 = String(
-              cObj0?.s?.fill?.fgColor?.rgb || cObj0?.s?.fill?.bgColor?.rgb || '',
-            ).toUpperCase()
-            const fillDesc = String(
-              cObjDesc?.s?.fill?.fgColor?.rgb || cObjDesc?.s?.fill?.bgColor?.rgb || '',
-            ).toUpperCase()
-            // Paleta de azul do Excel / tema Cacau/Pingo Doce (tons de azul #002060, #4F81BD, #2E75B6, #D9E1F2, etc.)
-            const isBlueRgb = (rgb: string) =>
-              rgb.startsWith('00') ||
-              rgb.startsWith('1B') ||
-              rgb.startsWith('2E') ||
-              rgb.startsWith('3') ||
-              rgb.startsWith('4F') ||
-              rgb.startsWith('5B') ||
-              rgb.startsWith('68') ||
-              rgb.startsWith('8E') ||
-              rgb.startsWith('9B') ||
-              rgb.startsWith('B0') ||
-              rgb.startsWith('C0') ||
-              rgb.startsWith('D9')
-            if (isBlueRgb(fill0) || isBlueRgb(fillDesc)) {
+
+            const extrairRgb = (cellObj: any): string => {
+              if (!cellObj || !cellObj.s) return ''
+              const fg = cellObj.s.fill?.fgColor
+              const bg = cellObj.s.fill?.bgColor
+              let hex = String(fg?.rgb || bg?.rgb || '').toUpperCase()
+              if (hex.startsWith('FF') && hex.length === 8) {
+                hex = hex.substring(2)
+              }
+              return hex
+            }
+
+            const rgb0 = extrairRgb(cObj0)
+            const rgbDesc = extrairRgb(cObjDesc)
+
+            // Critério primário: RGB exato do azul de subtotal
+            // Tons de azul padrão do Microsoft Excel e do template corporativo:
+            // 002060 (Azul escuro), 4F81BD (Azul acinzentado Accent 1), 2E75B6 (Azul escuro 25%),
+            // 5B9BD5 (Azul padrão Office 2013+), 1F4E79, 1F497D, 203764, D9E1F2, 8EA9DB, B4C6E7
+            const rgbsAzuisValidos = new Set([
+              '002060',
+              '4F81BD',
+              '2E75B6',
+              '5B9BD5',
+              '1F4E79',
+              '1F497D',
+              '203764',
+              'D9E1F2',
+              '8EA9DB',
+              'B4C6E7',
+              '305496',
+              '41719C',
+              '366092',
+              '95B3D7',
+            ])
+
+            if (rgbsAzuisValidos.has(rgb0) || rgbsAzuisValidos.has(rgbDesc)) {
               ehLinhaAzulEstilo = true
             }
           } catch {
@@ -939,95 +956,87 @@ export function parseDespesasEBoletosWorkbook(
           })
         }
 
-        // Pré-processamento em blocos com algoritmo estrutural:
-        // Identifica quais linhas são subtotais de grupo.
-        // Uma linha candidata a subtotal precisa:
-        // 1) Ter algum valor > 0 em pelo menos uma competência
-        // 2) Não ser rótulo TOTAL/SUBTOTAL descartado
-        // 3) Bater centavo a centavo: para as competências onde a linha tem valor,
-        //    a soma dos itens estritamente seguintes (até a próxima linha identificada como subtotal)
-        //    é IGUAL ao valor da linha candidata (diferença < 0.01).
-        // Se bater, é o subtotal do grupo!
+        // Pré-processamento em blocos com algoritmo estrutural reescrito:
+        // Regras mandatárias (Item D.1):
+        // (a) Cor azul vira critério PRIMÁRIO e o valor, verificação centavo a centavo.
+        // (b) Na verificação estrutural, a soma do bloco NUNCA deve incluir linhas de subtotal
+        //     e o bloco DEVE terminar na próxima linha de subtotal.
+        // (c) Validar a batida POR COLUNA de competência, não exigindo igualdade simultânea em todas as colunas.
+        // (d) Ambiguidade de valores iguais (ex: IMPOSTOS R$ 4.532,36 e SIMPLES R$ 4.532,36)
+        //     resolvida em favor de ITEM, exceto quando a linha for azul no arquivo real.
+        // (e) REMOVER a heurística de "texto em MAIÚSCULAS = subtotal" — itens reais como "SIMPLES"
+        //     também estão em maiúsculas e NUNCA devem ser engolidos.
+        // (f) A linha azul define o GRUPO dos itens abaixo dela e NUNCA gera lançamento — é somente SUBTOTAL de validação.
+
         const indicesSubtotais = new Set<number>()
 
-        // Primeira passada: encontrar linhas cujo valor é exatamente igual à soma das linhas seguintes.
-        // Fazemos uma varredura para identificar divisores de grupo.
+        // 1ª passada: linhas com cor de estilo azul explícito são marcadas como subtotais primários
         for (let i = 0; i < linhasAba.length; i++) {
-          const cand = linhasAba[i]
-          if (cand.ehDescarteTotal) continue
-          if (cand.valoresComp.size === 0) continue
-
-          // Somar as linhas seguintes até o final ou até outra linha com estilo ou nome claro de grupo
-          // e verificar se existe um bloco onde a soma de itens bate exatamente com cand.
-          // Para ser subtotal de grupo com itens abaixo, deve haver pelo menos uma linha de item depois de i
-          let somaBloco = new Map<string, number>()
-          let bateuExato = false
-          let qtdItensBloco = 0
-
-          for (let j = i + 1; j < linhasAba.length; j++) {
-            const linhaSeguinte = linhasAba[j]
-            if (linhaSeguinte.ehDescarteTotal) break
-
-            // Se a linha j tiver reforço de estilo azul marcante de novo bloco, para
-            if (
-              linhaSeguinte.ehLinhaAzulEstilo &&
-              linhaSeguinte.valoresComp.size > 0 &&
-              qtdItensBloco > 0
-            ) {
-              break
-            }
-
-            // Acumula valores da linha j
-            let temValorJ = false
-            for (const [comp, valJ] of linhaSeguinte.valoresComp.entries()) {
-              temValorJ = true
-              somaBloco.set(comp, Math.round(((somaBloco.get(comp) || 0) + valJ) * 100) / 100)
-            }
-            if (temValorJ) qtdItensBloco++
-
-            // Testa se a soma acumulada até j bate centavo a centavo com cand em TODAS as competências de cand
-            let bateTodas = true
-            let peloMenosUma = false
-            for (const [comp, valCand] of cand.valoresComp.entries()) {
-              const valSoma = somaBloco.get(comp) || 0
-              if (Math.abs(valCand - valSoma) < 0.01) {
-                peloMenosUma = true
-              } else {
-                bateTodas = false
-                break
-              }
-            }
-
-            if (bateTodas && peloMenosUma && qtdItensBloco > 0) {
-              // Bateu a soma! cand é comprovadamente subtotal do bloco que vai de (i+1) a j
-              bateuExato = true
-              break
-            }
-          }
-
-          if (bateuExato) {
+          const l = linhasAba[i]
+          if (l.ehDescarteTotal) continue
+          if (l.ehLinhaAzulEstilo) {
             indicesSubtotais.add(i)
           }
         }
 
-        // Se porventura algum subgrupo com 1 único item teve o valor idêntico (ex: IMPOSTOS = R$ 4.532,36 e SIMPLES = R$ 4.532,36),
-        // cand é IMPOSTOS (a primeira linha com o mesmo valor, que é o cabeçalho/subtotal) e a segunda é SIMPLES (o item).
-        // O algoritmo acima já detectou cand (IMPOSTOS) porque a soma de j (SIMPLES) bate com cand!
-        // E SIMPLES não terá itens abaixo somando o mesmo valor, portanto SIMPLES é reconhecido como ITEM.
+        // 2ª passada: se o arquivo não tiver cellStyles preservados ou não tiver marcado nada com estilo azul,
+        // identificamos linhas de subtotal pelo comportamento estrutural de soma de bloco:
+        // Uma linha candidata a subtotal precisa ter itens estritamente seguintes cuja soma em pelo menos UMA
+        // competência bata centavo a centavo com o valor da linha candidata (diferença < 0.01),
+        // com o bloco terminando na próxima linha azul conhecida ou outro subtotal.
+        if (indicesSubtotais.size === 0) {
+          // Varredura para encontrar divisores de subtotal de grupo
+          for (let i = 0; i < linhasAba.length; i++) {
+            const cand = linhasAba[i]
+            if (cand.ehDescarteTotal) continue
+            if (cand.valoresComp.size === 0) continue
 
-        // Reforço opcional: se uma linha tem estilo de preenchimento azul do arquivo real e não foi classificada,
-        // ou se linhas de cabeçalho de grupo conhecidos tiverem itens abaixo
-        for (let i = 0; i < linhasAba.length; i++) {
-          if (indicesSubtotais.has(i)) continue
-          const cand = linhasAba[i]
-          if (cand.ehDescarteTotal) continue
-          if (cand.ehLinhaAzulEstilo && cand.valoresComp.size > 0 && i + 1 < linhasAba.length) {
-            // Verifica se a próxima linha não-total não tem o mesmo estilo e tem valor
-            const prox = linhasAba[i + 1]
-            if (prox && !prox.ehDescarteTotal && !prox.ehLinhaAzulEstilo) {
+            // A linha candidata deve ter linhas de item depois dela
+            let somaBloco = new Map<string, number>()
+            let bateuPeloMenosUma = false
+            let qtdItensBloco = 0
+
+            for (let j = i + 1; j < linhasAba.length; j++) {
+              const linhaSeguinte = linhasAba[j]
+              if (linhaSeguinte.ehDescarteTotal) break
+
+              // Se a linha seguinte já é um subtotal conhecido, encerra o bloco
+              if (indicesSubtotais.has(j)) break
+
+              // Acumula valores da linha j (somente linhas que não sejam subtotal)
+              let temValorJ = false
+              for (const [comp, valJ] of linhaSeguinte.valoresComp.entries()) {
+                temValorJ = true
+                somaBloco.set(comp, Math.round(((somaBloco.get(comp) || 0) + valJ) * 100) / 100)
+              }
+              if (temValorJ) qtdItensBloco++
+
+              // Valida batida POR COLUNA de competência (não exige igualdade simultânea em todas)
+              for (const [comp, valCand] of cand.valoresComp.entries()) {
+                const valSoma = somaBloco.get(comp) || 0
+                if (Math.abs(valCand - valSoma) < 0.01 && valCand > 0) {
+                  // Se o bloco tem apenas 1 item de valor idêntico (ambiguidade),
+                  // só classifica a linha anterior 'cand' como subtotal se a seguinte NÃO for outro subtotal
+                  // e resolvemos em favor de ITEM para j.
+                  bateuPeloMenosUma = true
+                  break
+                }
+              }
+
+              if (bateuPeloMenosUma && qtdItensBloco > 0) {
+                break
+              }
+            }
+
+            if (bateuPeloMenosUma && qtdItensBloco > 0) {
               indicesSubtotais.add(i)
             }
           }
+        } else {
+          // Se já encontramos subtotais via cor primária, garantimos que NENHUM item real abaixo
+          // seja falsamente marcado como subtotal
+          // Ambiguidade de valores iguais resolvida em favor de ITEM (mantém fora de indicesSubtotais
+          // a menos que tenha ehLinhaAzulEstilo = true).
         }
 
         // Agora processamos cada linha da aba sabendo quais são subtotais e quais são itens
@@ -1349,9 +1358,9 @@ export function parseDespesasEBoletosWorkbook(
         // Ler todas as linhas de dados sem descartar por formato de data.
         // =========================================================
         let headerRowIdx = -1
-        let colForn = 0 // FORNECEDOR na COLUNA A
-        let colComp = 2 // Competência/data na COLUNA C
-        let colValor = 3 // VALOR na COLUNA D
+        let colForn = 0 // Regra: FORNECEDOR na COLUNA A (0)
+        let colComp = 2 // Regra: competência/data na COLUNA C (2)
+        let colValor = 3 // Regra: VALOR na COLUNA D (3)
 
         for (let r = 0; r < Math.min(rows.length, 10); r++) {
           const row = rows[r]
@@ -1400,14 +1409,14 @@ export function parseDespesasEBoletosWorkbook(
           }
         }
 
-        const startRow = headerRowIdx >= 0 ? headerRowIdx + 1 : 1
-        const ocorrenciasChaveBoletos = new Map<string, number>()
+        const startRow = headerRowIdx >= 0 ? headerRowIdx + 1 : 0
 
         for (let r = startRow; r < rows.length; r++) {
           linhasLidasAba++
           const row = rows[r]
           if (!Array.isArray(row) || row.length === 0) continue
 
+          // Fornecedor na coluna A (ou colForn detectada)
           const cellForn =
             row[colForn] !== undefined && row[colForn] !== null ? row[colForn] : row[0]
           const rawForn = cellForn !== undefined && cellForn !== null ? String(cellForn).trim() : ''
@@ -1418,6 +1427,7 @@ export function parseDespesasEBoletosWorkbook(
             normForn.startsWith('total') ||
             normForn.startsWith('subtotal') ||
             normForn.includes('total geral') ||
+            normForn.includes('somatorio') ||
             normForn === 'fornecedor' ||
             normForn === 'fornecedores' ||
             normForn === 'favorecido' ||
@@ -1426,11 +1436,12 @@ export function parseDespesasEBoletosWorkbook(
             continue
           }
 
+          // Valor na coluna D (3) prioritariamente, suportando formato numérico ou texto '1.234,56'
           let cellValor = row[colValor]
           let valor = parseNumeroSeguro(cellValor)
 
           if (valor <= 0) {
-            // Procura na linha a primeira coluna com número > 0 (exceto fornecedor e competência)
+            // Procura na linha a coluna com número > 0 (prioriza colunas adjacentes D, E, B)
             for (let c = 0; c < row.length; c++) {
               if (c === colForn || c === colComp) continue
               const vTentativa = parseNumeroSeguro(row[c])
@@ -1443,6 +1454,7 @@ export function parseDespesasEBoletosWorkbook(
 
           if (valor <= 0) continue
 
+          // Competência / Data na coluna C (2)
           const cellComp = row[colComp]
           let competenciaEfetiva = parseCompetenciaHeader(cellComp)
 
@@ -1493,10 +1505,12 @@ export function parseDespesasEBoletosWorkbook(
             }
           }
 
-          // Fallback seguro: se a linha tem valor e fornecedor válido mas a competência não foi detectada,
-          // assume a competência padrão do arquivo (2026-01) para não perder boletos da L06/L11
+          // Se ainda assim não achou competência explícita na linha, tenta inferir do texto do fornecedor ou cabeçalho
           if (!competenciaEfetiva) {
-            competenciaEfetiva = '2026-01'
+            const compTextoForn = parseCompetenciaHeader(rawForn)
+            if (compTextoForn) {
+              competenciaEfetiva = compTextoForn
+            }
           }
 
           const [anoStr, mesStr] = competenciaEfetiva.split('-')
@@ -1870,8 +1884,16 @@ export async function salvarLoteDespesasEBoletos(params: {
     // Idempotência garantida: executar 2x seguidas produz o mesmo estado exato.
 
     // 4.1 Identifica e remove todos os lançamentos e parcelas importados prévios desta loja
+    // Tipos importados: para cada loja, identifica quais tipos de abas estão sendo importados
+    // (DESPESAS -> tipo 'despesa', BOLETOS -> tipo 'fornecedor').
+    const tiposImportadosNestaLoja = new Set<string>()
+    for (const it of itensLoja) {
+      tiposImportadosNestaLoja.add(it.tipoAba === 'BOLETOS' ? 'fornecedor' : 'despesa')
+    }
+
     const parcelasImportadasDestaLoja = parcelasExistentes.filter((p) => {
       if (p.loja_id !== lojaId) return false
+      if (!tiposImportadosNestaLoja.has(p.tipo)) return false
       const obs = (p.observacao || '').toLowerCase()
       const dataRef = p.data_vencimento || p.data_pagamento || p.created || ''
       const ehDataAlvo = dataRef.startsWith('2026') || dataRef.startsWith('2027')
@@ -1884,6 +1906,7 @@ export async function salvarLoteDespesasEBoletos(params: {
 
     const lancamentosImportadosDestaLoja = lancamentosExistentes.filter((l) => {
       if (l.loja_id !== lojaId) return false
+      if (!tiposImportadosNestaLoja.has(l.tipo)) return false
       const obs = (l.observacao || '').toLowerCase()
       const dataRef = l.data || l.competencia || l.created || ''
       const ehDataAlvo = dataRef.startsWith('2026') || dataRef.startsWith('2027')

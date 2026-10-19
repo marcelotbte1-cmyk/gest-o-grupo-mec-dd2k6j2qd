@@ -113,7 +113,7 @@ export const ModalImportarDespesasEBoletos: React.FC<ModalImportarDespesasEBolet
 
     try {
       const buffer = await file.arrayBuffer()
-      const wb = XLSX.read(buffer, { type: 'array' })
+      const wb = XLSX.read(buffer, { type: 'array', cellStyles: true })
 
       const parseRes = parseDespesasEBoletosWorkbook(wb, lojas, fornecedores, grupos, descricoes)
 

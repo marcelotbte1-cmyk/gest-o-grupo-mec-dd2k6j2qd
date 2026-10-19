@@ -999,14 +999,15 @@ describe('despesasImportParser - Parse do Workbook', () => {
         ['', 'TOTAL', 'TOTAL GERAL', 216208.85],
       ]
 
-      // Simula estrutura exata de DESPESAS-L3 jan/2026 = 135.083,18
+      // Simula estrutura exata de DESPESAS-L3 jan/2026 = 151.366,33
       const rowsL3 = [
         ['COD.', 'DESPESAS', '2026-01-01'],
         ['', 'IMPOSTOS', 48668.65], // Subtotal azul
         ['1.1', 'SIMPLES NACIONAL', 48668.65],
-        ['', 'OCUPAÇÃO', 86414.53], // Subtotal azul
-        ['2.1', 'ALUGUEL SHOPPING', 86414.53],
-        ['', 'TOTAL GERAL', 135083.18],
+        ['', 'OCUPAÇÃO', 102697.68], // Subtotal azul
+        ['2.1', 'ALUGUEL SHOPPING', 100244.9],
+        ['2.2', 'FUNDO DE PROMOCAO', 2452.78],
+        ['', 'TOTAL GERAL', 151366.33],
       ]
 
       // Simula estrutura exata de BOLETOS-L1 total = 263.984,41
@@ -1035,7 +1036,7 @@ describe('despesasImportParser - Parse do Workbook', () => {
         (l) => l.abaNome === 'DESPESAS - L3' && l.competencia === '2026-01',
       )
       const somaL3 = Math.round(despesasL3.reduce((acc, l) => acc + l.valor, 0) * 100) / 100
-      expect(somaL3).toBe(135083.18)
+      expect(somaL3).toBe(151366.33)
 
       const boletosL1 = res.lancamentosValidos.filter((l) => l.abaNome === 'BOLETOS - L1')
       const somaBoletosL1 = Math.round(boletosL1.reduce((acc, l) => acc + l.valor, 0) * 100) / 100
@@ -1065,7 +1066,7 @@ describe('despesasImportParser - Parse do Workbook', () => {
       const rows = [
         ['FORNECEDOR', 'DOC', 'COMPETENCIA', 'VALOR'],
         ['PADARIA CENTRAL', 'NF 123', '2026-01-01', 350.5],
-        ['DISTRIBUIDORA BEBIDAS', 'NF 456', '2026-01-01', 1200.0],
+        ['DISTRIBUIDORA BEBIDAS', 'NF 456', '2026-01-01', '1.200,00'],
         ['HORTIFRUTI DO VALE', 'NF 789', '2026-01-01', 850.0],
       ]
       const wb = XLSX.utils.book_new()
@@ -1077,6 +1078,58 @@ describe('despesasImportParser - Parse do Workbook', () => {
       expect(res.lancamentosValidos.length).toBe(3)
       expect(res.totalValorValido).toBe(2400.5)
       expect(res.lancamentosValidos.every((l) => l.tipoAba === 'BOLETOS')).toBe(true)
+    })
+
+    it('Despesas L3/L6/L11 com cellStyles travando cor primária azul', () => {
+      const wb = XLSX.utils.book_new()
+      const ws: any = {
+        '!ref': 'A1:C8',
+        A1: { v: 'COD.' },
+        B1: { v: 'DESPESAS' },
+        C1: { v: '2026-01-01' },
+        // Linha 2: Subtotal azul IMPOSTOS
+        B2: {
+          v: 'IMPOSTOS',
+          s: { fill: { fgColor: { rgb: 'FF002060' } } },
+        },
+        C2: { v: 4532.36 },
+        // Linha 3: Item SIMPLES
+        A3: { v: '1.1' },
+        B3: { v: 'SIMPLES' },
+        C3: { v: 4532.36 },
+        // Linha 4: Subtotal azul OCUPAÇÃO
+        B4: {
+          v: 'OCUPAÇÃO',
+          s: { fill: { fgColor: { rgb: 'FF4F81BD' } } },
+        },
+        C4: { v: 15000.0 },
+        // Linha 5: Item ALUGUEL
+        A5: { v: '2.1' },
+        B5: { v: 'ALUGUEL' },
+        C5: { v: 10000.0 },
+        // Linha 6: Item CONDOMINIO
+        A6: { v: '2.2' },
+        B6: { v: 'CONDOMINIO' },
+        C6: { v: 5000.0 },
+        // Linha 7: Total geral
+        B7: { v: 'TOTAL GERAL' },
+        C7: { v: 19532.36 },
+      }
+      XLSX.utils.book_append_sheet(wb, ws, 'DESPESAS - L3')
+
+      const res = parseDespesasEBoletosWorkbook(wb, lojasMock)
+      expect(res.sucesso).toBe(true)
+      const validos = res.lancamentosValidos.filter((l) => l.abaNome === 'DESPESAS - L3')
+      // Devem ser gravados os 3 itens: SIMPLES (4532.36), ALUGUEL (10000), CONDOMINIO (5000)
+      expect(validos.length).toBe(3)
+      const soma = Math.round(validos.reduce((acc, l) => acc + l.valor, 0) * 100) / 100
+      expect(soma).toBe(19532.36)
+      // Confirma que 'SIMPLES' foi gravado como item sob grupo 'Impostos'
+      const simples = validos.find((l) => l.descricaoNome.includes('Simples'))
+      expect(simples).toBeDefined()
+      expect(simples?.grupoNome).toBe('Impostos')
+      // Confirma que 'Impostos' nunca foi gravado como lançamento
+      expect(validos.some((l) => l.descricaoNome === 'Impostos')).toBe(false)
     })
 
     it('Idempotência de zerar e regravar: reimportar limpa lançamentos anteriores da loja e recria do zero', async () => {
@@ -1096,7 +1149,7 @@ describe('despesasImportParser - Parse do Workbook', () => {
       const creates: any[] = []
       const deletes: any[] = []
 
-      const originalPbClient = (await import('@/lib/pocketbase/client')).pb
+      const originalPbClient = (await import('@/lib/pocketbase/client')).default
       const origCollection = originalPbClient.collection.bind(originalPbClient)
 
       originalPbClient.collection = ((name: string) => {
