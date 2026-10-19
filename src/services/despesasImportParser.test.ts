@@ -78,6 +78,14 @@ const lojasMock: Loja[] = [
   },
 ]
 
+/**
+ * Suíte de testes unitários do importador de despesas e boletos (despesasImportParser)
+ * Cobre as 4 correções da v0.0.214:
+ * 1. Coluna D exclusiva com trava anti-serial 40000–60000 e sem fallback indevido para coluna C.
+ * 2. Limpeza estrutural e idempotência por campo origem_importacao + varredura de "Importado de ..." e "Boleto ...".
+ * 3. Auto-cadastro de grupos a partir de linhas azuis, eliminando lançamentos anônimos (grupo_id resolvido).
+ * 4. Tratamento do caso L6 e L3 Impostos/Simples com subtotal somatório em linha azul sem perder o item Simples.
+ */
 describe('despesasImportParser - Utilitários de parsing', () => {
   it('identifica abas e extrai código da loja Lx', () => {
     expect(extrairCodigoLojaDoNomeAba('DESPESAS - L1')).toBe('L1')
@@ -1382,6 +1390,7 @@ describe('despesasImportParser - Parse do Workbook', () => {
         }) as any
 
         const resultadoParseSimulado: ResultadoParseDespesasEBoletos = {
+          sucesso: true,
           resumosAbas: [],
           lancamentosValidos: [
             {
@@ -1487,6 +1496,7 @@ describe('despesasImportParser - Parse do Workbook', () => {
         }) as any
 
         const resultadoParseSimulado: ResultadoParseDespesasEBoletos = {
+          sucesso: true,
           resumosAbas: [],
           lancamentosValidos: [
             {
