@@ -302,8 +302,10 @@ export const ModalImportarDespesasEBoletos: React.FC<ModalImportarDespesasEBolet
                         <th className="p-2 font-semibold">Aba</th>
                         <th className="p-2 font-semibold">Tipo</th>
                         <th className="p-2 font-semibold">Loja</th>
-                        <th className="p-2 font-semibold text-right">Lidas</th>
-                        <th className="p-2 font-semibold text-right">Válidas (≥ 2026)</th>
+                        <th className="p-2 font-semibold text-right">Linhas Percorridas</th>
+                        <th className="p-2 font-semibold text-right">
+                          Lançamentos Válidos (≥ 2026)
+                        </th>
                         <th className="p-2 font-semibold text-right">Duplicadas</th>
                         <th className="p-2 font-semibold text-right">Total (R$)</th>
                       </tr>
@@ -699,8 +701,8 @@ export const ModalImportarDespesasEBoletos: React.FC<ModalImportarDespesasEBolet
                             <tr>
                               <th className="p-2 font-semibold">Aba</th>
                               <th className="p-2 font-semibold">Loja</th>
-                              <th className="p-2 font-semibold text-right">Lidas</th>
-                              <th className="p-2 font-semibold text-right">Gravadas (Novas)</th>
+                              <th className="p-2 font-semibold text-right">Linhas Percorridas</th>
+                              <th className="p-2 font-semibold text-right">Lançamentos Gerados</th>
                               <th className="p-2 font-semibold text-right">Atualizadas</th>
                               <th className="p-2 font-semibold text-right">Descartadas</th>
                               <th className="p-2 font-semibold">Motivo Descarte</th>
@@ -798,8 +800,8 @@ export const ModalImportarDespesasEBoletos: React.FC<ModalImportarDespesasEBolet
                             <tr>
                               <th className="p-2 font-semibold">Aba</th>
                               <th className="p-2 font-semibold">Loja</th>
-                              <th className="p-2 font-semibold text-right">Lidas</th>
-                              <th className="p-2 font-semibold text-right">Gravadas (Novas)</th>
+                              <th className="p-2 font-semibold text-right">Linhas Percorridas</th>
+                              <th className="p-2 font-semibold text-right">Lançamentos Gerados</th>
                               <th className="p-2 font-semibold text-right">Atualizadas</th>
                               <th className="p-2 font-semibold text-right">Descartadas</th>
                               <th className="p-2 font-semibold">Motivo Descarte</th>

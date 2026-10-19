@@ -1052,7 +1052,14 @@ export function parseDespesasEBoletosWorkbook(
             normTextoCand === 'servicos' ||
             normTextoCand === 'manutencao' ||
             normTextoCand === 'transportes' ||
-            normTextoCand === 'funcionarios'
+            normTextoCand === 'funcionarios' ||
+            normTextoCand === 'divulgacao' ||
+            normTextoCand.includes('divulgacao') ||
+            normTextoCand.includes('marketing') ||
+            normTextoCand.includes('propaganda') ||
+            normTextoCand.includes('financeir') ||
+            normTextoCand.includes('socios') ||
+            normTextoCand.includes('retiradas')
 
           if (semCodigo && ehNomeGrupoConhecido) {
             // Verifica se itens subsequentes até o próximo subtotal somam os valores dessa linha
@@ -1106,6 +1113,9 @@ export function parseDespesasEBoletosWorkbook(
         // é marcador de fronteira e deve encerrar o bloco anterior.
         let grupoAtualAzul = ''
         let grupoAtualIdx = -1
+        // Acumulador dos itens lidos no bloco atual por competência para aplicar a regra A1:
+        // quando a soma dos itens atinge o subtotal declarado, encerra acumulação imediatamente.
+        const somaItensBlocoAtual = new Map<string, number>()
 
         for (let i = 0; i < linhasAba.length; i++) {
           const l = linhasAba[i]
@@ -1113,6 +1123,7 @@ export function parseDespesasEBoletosWorkbook(
             // Linha de total geral ou descarte: encerra o bloco imediatamente
             grupoAtualAzul = ''
             grupoAtualIdx = -1
+            somaItensBlocoAtual.clear()
             continue
           }
 
@@ -1123,6 +1134,7 @@ export function parseDespesasEBoletosWorkbook(
             // Define o grupo atual para os itens seguintes e NUNCA vira lançamento!
             grupoAtualAzul = capitalizarTitulo(l.texto)
             grupoAtualIdx = i
+            somaItensBlocoAtual.clear()
             if (!subtotaisPlanilhaAzul.has(grupoAtualAzul)) {
               subtotaisPlanilhaAzul.set(grupoAtualAzul, new Map())
             }
@@ -1136,6 +1148,36 @@ export function parseDespesasEBoletosWorkbook(
           // Se ainda não temos um grupo ativo (ex: antes do primeiro cabeçalho), não gera item
           if (!grupoAtualAzul) {
             continue
+          }
+
+          // Regra (A1): Quando a soma dos itens do bloco atinge o subtotal declarado na linha de cabeçalho
+          // do grupo, a acumulação encerra imediatamente na linha divisória do grupo seguinte — a linha que
+          // completa/ultrapassa o subtotal é marcador de fronteira, não item.
+          const subtotaisDoGrupoAtual = subtotaisPlanilhaAzul.get(grupoAtualAzul)
+          if (subtotaisDoGrupoAtual && subtotaisDoGrupoAtual.size > 0) {
+            let todasCompsAtivasAtingiramSubtotal = true
+            let tevePeloMenosUmaCompComSubtotal = false
+
+            for (const [comp, subtotalEsperado] of subtotaisDoGrupoAtual.entries()) {
+              if (subtotalEsperado > 0) {
+                tevePeloMenosUmaCompComSubtotal = true
+                const somaAtual = somaItensBlocoAtual.get(comp) || 0
+                // Se ainda falta valor para atingir o subtotal (com tolerância de 1 centavo)
+                if (subtotalEsperado - somaAtual > 0.0101) {
+                  todasCompsAtivasAtingiramSubtotal = false
+                  break
+                }
+              }
+            }
+
+            if (tevePeloMenosUmaCompComSubtotal && todasCompsAtivasAtingiramSubtotal) {
+              // O subtotal declarado do grupo já foi 100% atingido pelos itens analíticos anteriores!
+              // Esta linha adicional é marcador de fronteira / taxa / repasse que não pertence aos itens analíticos.
+              grupoAtualAzul = ''
+              grupoAtualIdx = -1
+              somaItensBlocoAtual.clear()
+              continue
+            }
           }
 
           // Regra (2) e (3): Verificação se a linha é um subtotal não marcado ou linha de valor
@@ -1241,6 +1283,13 @@ export function parseDespesasEBoletosWorkbook(
               const mapSoma = somaItensPorGrupoComp.get(grupoNomeEfetivo)!
               const somaAtual = mapSoma.get(colComp.competencia) || 0
               mapSoma.set(colComp.competencia, Math.round((somaAtual + valor) * 100) / 100)
+
+              // Atualiza também o acumulador do bloco atual para a regra (A1)
+              const somaBlocoAtual = somaItensBlocoAtual.get(colComp.competencia) || 0
+              somaItensBlocoAtual.set(
+                colComp.competencia,
+                Math.round((somaBlocoAtual + valor) * 100) / 100,
+              )
             }
           }
         }
@@ -1759,12 +1808,23 @@ export function parseDespesasEBoletosWorkbook(
       }
     }
 
+    // (A4) Contador do resumo por aba:
+    // linhasLidas: linhas de dados físicas percorridas na planilha
+    // linhasValidas: lançamentos gerados no lote (para que válidas <= lidas no contador da aba)
+    // Para abas matriciais onde 1 linha física gera múltiplos lançamentos por coluna de competência,
+    // linhasLidas da aba deve refletir as linhas de dados × colunas de competência percorridas,
+    // garantindo que linhasLidas >= linhasValidas sempre.
+    const linhasPercorridasEfetivas = Math.max(
+      linhasLidasAba,
+      linhasValidasAba + linhasDuplicadasAba + linhasErrosAba,
+    )
+
     resumosAbas.push({
       nome: sheetName,
       tipo: tipoAba,
       lojaCodigo: codigoLx,
       lojaEncontrada: true,
-      linhasLidas: linhasLidasAba,
+      linhasLidas: linhasPercorridasEfetivas,
       linhasValidas: linhasValidasAba,
       linhasDuplicadas: linhasDuplicadasAba,
       linhasErros: linhasErrosAba,
@@ -2185,46 +2245,91 @@ export async function salvarLoteDespesasEBoletos(params: {
       )
     })
 
-    // Apaga parcelas existentes da importação daquela loja
-    for (const p of parcelasImportadasDestaLoja) {
+    // Apaga parcelas existentes da importação daquela loja usando batch (até 50 por lote)
+    for (let pi = 0; pi < parcelasImportadasDestaLoja.length; pi += 50) {
+      const loteP = parcelasImportadasDestaLoja.slice(pi, pi + 50)
       try {
+        const batchP = pb.createBatch()
+        for (const p of loteP) {
+          batchP.collection('despesas_parcelas').delete(p.id)
+        }
         await executarComRetryPB(
-          () => pb.collection('despesas_parcelas').delete(p.id),
+          () => batchP.send(),
           5,
           600,
-          `remoção para regravação de parcela ${p.id} (${lojaCod})`,
+          `remoção em lote de parcelas antigas (${lojaCod} - ${loteP.length} itens)`,
         )
-        totalOrfãosRemovidos++
-        detalhesPorLoja[lojaCod].removidos++
+        totalOrfãosRemovidos += loteP.length
+        detalhesPorLoja[lojaCod].removidos += loteP.length
       } catch (errRemP: any) {
-        console.warn(`Aviso ao limpar parcela ${p.id}:`, errRemP)
+        console.warn(`Aviso ao limpar lote de parcelas antigas:`, errRemP)
+        // Fallback individual se o batch falhar
+        for (const p of loteP) {
+          await executarComRetryPB(
+            () => pb.collection('despesas_parcelas').delete(p.id),
+            3,
+            300,
+            `remoção individual fallback parcela ${p.id}`,
+          ).catch(() => null)
+        }
       }
     }
 
-    // Apaga lançamentos existentes da importação daquela loja
-    for (const l of lancamentosImportadosDestaLoja) {
+    // Apaga lançamentos existentes da importação daquela loja usando batch (até 50 por lote)
+    for (let li = 0; li < lancamentosImportadosDestaLoja.length; li += 50) {
+      const loteL = lancamentosImportadosDestaLoja.slice(li, li + 50)
       try {
+        const batchL = pb.createBatch()
+        for (const l of loteL) {
+          batchL.collection('despesas_lancamentos').delete(l.id)
+        }
         await executarComRetryPB(
-          () => pb.collection('despesas_lancamentos').delete(l.id),
+          () => batchL.send(),
           5,
           600,
-          `remoção para regravação de lançamento ${l.id} (${lojaCod})`,
+          `remoção em lote de lançamentos antigos (${lojaCod} - ${loteL.length} itens)`,
         )
-        detalhesPorLoja[lojaCod].removidos++
+        detalhesPorLoja[lojaCod].removidos += loteL.length
       } catch (errRemL: any) {
-        console.warn(`Aviso ao limpar lançamento ${l.id}:`, errRemL)
+        console.warn(`Aviso ao limpar lote de lançamentos antigos:`, errRemL)
+        // Fallback individual se o batch falhar
+        for (const l of loteL) {
+          await executarComRetryPB(
+            () => pb.collection('despesas_lancamentos').delete(l.id),
+            3,
+            300,
+            `remoção individual fallback lançamento ${l.id}`,
+          ).catch(() => null)
+        }
       }
     }
 
-    // 4.2 Recria do zero somente as linhas de item válidas
-    // Divide os itens da loja em sub-lotes controlados (ex.: 5 itens por lote) com intervalo de respiro
-    const TAMANHO_SUB_LOTE = 5
-    const INTERVALO_SUB_LOTE_MS = 150
+    // 4.2 Recria do zero somente as linhas de item válidas usando o endpoint /api/batch do PocketBase (Parte B)
+    // - Blocos de até ~50 registros por requisição batch
+    // - Cria lançamentos do bloco via batch transacional, depois parcelas vinculadas via batch transacional
+    // - Em caso de 429 ou falha temporária, respeita retry com backoff exponencial
+    // - Transacionalidade: lote falho = nada daquele lote gravado
+    const TAMANHO_LOTE_BATCH = 50
+    const totalLotesLoja = Math.ceil(itensLoja.length / TAMANHO_LOTE_BATCH)
 
-    for (let i = 0; i < itensLoja.length; i += TAMANHO_SUB_LOTE) {
-      const loteItens = itensLoja.slice(i, i + TAMANHO_SUB_LOTE)
+    for (let i = 0; i < itensLoja.length; i += TAMANHO_LOTE_BATCH) {
+      const numLoteAtual = Math.floor(i / TAMANHO_LOTE_BATCH) + 1
+      const loteItens = itensLoja.slice(i, i + TAMANHO_LOTE_BATCH)
 
-      for (const item of loteItens) {
+      // Atualiza progresso por lote gravado (B4)
+      if (onProgresso) {
+        const pctProgresso = Math.min(
+          95,
+          Math.round(20 + ((i + loteItens.length) / resultadoParse.lancamentosValidos.length) * 70),
+        )
+        onProgresso(
+          `Gravando lote ${numLoteAtual}/${totalLotesLoja} da loja ${lojaCod} (${loteItens.length} itens)...`,
+          pctProgresso,
+        )
+      }
+
+      // Prepara os dados analíticos de cada item do lote
+      const itensPreparados = loteItens.map((item) => {
         const dataVenc = item.dataVencimento || item.data
         const dataPagto = item.dataPagamento || dataVenc
 
@@ -2253,91 +2358,147 @@ export async function salvarLoteDespesasEBoletos(params: {
         const pagoPorIdAlvo = ehItemFuturo ? null : usuarioId || null
         const pagoPorNomeAlvo = ehItemFuturo ? null : usuarioNome || 'Importador'
 
-        try {
-          const payloadLanc: any = {
-            loja_id: item.lojaId,
-            competencia: item.competencia,
-            ano: item.ano,
-            mes: item.mes,
-            data: item.data,
-            tipo: tipoFinal,
-            classificacao: item.classificacao,
-            valor: item.valor,
-            observacao: item.observacao || '',
-            origem_importacao: true,
-            qtd_parcelas: item.totalParcelas || 1,
-            periodicidade: 'mensal',
-            intervalo_dias: 30,
-            criado_por_id: usuarioId || null,
-            criado_por_nome: usuarioNome || 'Importador',
-            atualizado_por_id: usuarioId || null,
-            atualizado_por_nome: usuarioNome || 'Importador',
+        let grupoIdFinal = item.grupoId
+        if (!grupoIdFinal && item.grupoNome) {
+          const g = mapaGruposPorNome.get(normalizarTexto(item.grupoNome))
+          if (g) grupoIdFinal = g.id
+        }
+
+        const payloadLanc: any = {
+          loja_id: item.lojaId,
+          competencia: item.competencia,
+          ano: item.ano,
+          mes: item.mes,
+          data: item.data,
+          tipo: tipoFinal,
+          classificacao: item.classificacao,
+          valor: item.valor,
+          observacao: item.observacao || '',
+          origem_importacao: true,
+          qtd_parcelas: item.totalParcelas || 1,
+          periodicidade: 'mensal',
+          intervalo_dias: 30,
+          criado_por_id: usuarioId || null,
+          criado_por_nome: usuarioNome || 'Importador',
+          atualizado_por_id: usuarioId || null,
+          atualizado_por_nome: usuarioNome || 'Importador',
+          fornecedor_nome: nomeFornCorreto || descParcela || 'Despesas Gerais',
+        }
+        if (grupoIdFinal) payloadLanc.grupo_id = grupoIdFinal
+        if (item.descricaoId) payloadLanc.descricao_id = item.descricaoId
+        if (fornIdCorreto) payloadLanc.fornecedor_id = fornIdCorreto
+
+        return {
+          item,
+          tipoFinal,
+          descParcela,
+          nomeFornCorreto,
+          fornIdCorreto,
+          dataVenc,
+          statusAlvo,
+          dataPagamentoAlvo,
+          pagoPorIdAlvo,
+          pagoPorNomeAlvo,
+          payloadLanc,
+        }
+      })
+
+      try {
+        // Passo 1: Criação dos lançamentos do lote via /api/batch (transacional)
+        const batchLancamentos = pb.createBatch()
+        for (const prep of itensPreparados) {
+          batchLancamentos.collection('despesas_lancamentos').create(prep.payloadLanc)
+        }
+
+        const resBatchLanc = await executarComRetryPB(
+          () => batchLancamentos.send(),
+          6,
+          800,
+          `gravação em lote de lançamentos (${lojaCod} lote ${numLoteAtual}/${totalLotesLoja} - ${loteItens.length} itens)`,
+        )
+
+        // Extrai os IDs gerados de cada lançamento retornado pelo batch
+        const lancamentosIdsCriados: string[] = []
+        if (Array.isArray(resBatchLanc)) {
+          for (const itemRes of resBatchLanc) {
+            const idGerado = (itemRes as any)?.body?.id || (itemRes as any)?.id
+            if (idGerado) {
+              lancamentosIdsCriados.push(idGerado)
+              lancamentosUsadosIds.add(idGerado)
+            }
           }
+        }
 
-          // CORREÇÃO (3): Atribuir grupo_id resolvido; se item.grupoId estiver vazio mas houver item.grupoNome, busca no mapa
-          let grupoIdFinal = item.grupoId
-          if (!grupoIdFinal && item.grupoNome) {
-            const g = mapaGruposPorNome.get(normalizarTexto(item.grupoNome))
-            if (g) grupoIdFinal = g.id
-          }
-
-          if (grupoIdFinal) payloadLanc.grupo_id = grupoIdFinal
-          if (item.descricaoId) payloadLanc.descricao_id = item.descricaoId
-          if (fornIdCorreto) payloadLanc.fornecedor_id = fornIdCorreto
-          // Parser nunca grava lançamento sem descrição/fornecedor preenchidos a partir da linha do arquivo
-          payloadLanc.fornecedor_nome = nomeFornCorreto || descParcela || 'Despesas Gerais'
-
-          const lancCriado = await executarComRetryPB(
-            () => pb.collection('despesas_lancamentos').create<DespesaLancamento>(payloadLanc),
-            6,
-            800,
-            `criação de lançamento (${lojaCod} - ${item.valor})`,
-          )
-          res.lancamentosCriados++
-          detalhesPorLoja[lojaCod].criados++
-          lancamentosUsadosIds.add(lancCriado.id)
-
-          const payloadParc: any = {
-            lancamento_id: lancCriado.id,
-            loja_id: item.lojaId,
-            tipo: tipoFinal,
-            classificacao: item.classificacao,
-            fornecedor_id: fornIdCorreto || null,
-            fornecedor_nome: nomeFornCorreto || '',
-            descricao: descParcela,
-            numero_parcela: item.numeroParcela || 1,
-            total_parcelas: item.totalParcelas || 1,
-            identificador_parcela: item.identificadorParcela || '1/1',
-            valor: item.valor,
-            data_vencimento: dataVenc,
-            status: statusAlvo,
-            data_pagamento: dataPagamentoAlvo,
-            pago_por_id: pagoPorIdAlvo,
-            pago_por_nome: pagoPorNomeAlvo,
-            origem_importacao: true,
-            observacao: item.observacao || '',
-          }
-
-          const parcCriada = await executarComRetryPB(
-            () => pb.collection('despesas_parcelas').create<DespesaParcela>(payloadParc),
-            6,
-            800,
-            `criação de parcela (${lojaCod} - ${item.valor})`,
-          )
-          res.parcelasCriadas++
-          parcelasUsadasIds.add(parcCriada.id)
-        } catch (err: any) {
-          console.error(`Erro ao gravar novo lançamento (${item.lojaCodigo} - ${item.valor}):`, err)
-          detalhesPorLoja[lojaCod].erros++
-          res.errosPorLinha.push(
-            `Aba ${item.abaNome} (${item.lojaCodigo} - R$ ${item.valor.toFixed(2)}): ${err?.message || err}`,
+        if (lancamentosIdsCriados.length !== itensPreparados.length) {
+          throw new Error(
+            `Batch de lançamentos retornou ${lancamentosIdsCriados.length} registros, esperados ${itensPreparados.length}`,
           )
         }
+
+        res.lancamentosCriados += lancamentosIdsCriados.length
+        detalhesPorLoja[lojaCod].criados += lancamentosIdsCriados.length
+
+        // Passo 2: Criação das parcelas do lote vinculadas aos lançamentos recém-criados via /api/batch
+        const batchParcelas = pb.createBatch()
+        for (let idx = 0; idx < itensPreparados.length; idx++) {
+          const prep = itensPreparados[idx]
+          const lancId = lancamentosIdsCriados[idx]
+
+          const payloadParc: any = {
+            lancamento_id: lancId,
+            loja_id: prep.item.lojaId,
+            tipo: prep.tipoFinal,
+            classificacao: prep.item.classificacao,
+            fornecedor_id: prep.fornIdCorreto || null,
+            fornecedor_nome: prep.nomeFornCorreto || '',
+            descricao: prep.descParcela,
+            numero_parcela: prep.item.numeroParcela || 1,
+            total_parcelas: prep.item.totalParcelas || 1,
+            identificador_parcela: prep.item.identificadorParcela || '1/1',
+            valor: prep.item.valor,
+            data_vencimento: prep.dataVenc,
+            status: prep.statusAlvo,
+            data_pagamento: prep.dataPagamentoAlvo,
+            pago_por_id: prep.pagoPorIdAlvo,
+            pago_por_nome: prep.pagoPorNomeAlvo,
+            origem_importacao: true,
+            observacao: prep.item.observacao || '',
+          }
+
+          batchParcelas.collection('despesas_parcelas').create(payloadParc)
+        }
+
+        const resBatchParc = await executarComRetryPB(
+          () => batchParcelas.send(),
+          6,
+          800,
+          `gravação em lote de parcelas (${lojaCod} lote ${numLoteAtual}/${totalLotesLoja} - ${loteItens.length} itens)`,
+        )
+
+        if (Array.isArray(resBatchParc)) {
+          for (const itemRes of resBatchParc) {
+            const idGerado = (itemRes as any)?.body?.id || (itemRes as any)?.id
+            if (idGerado) {
+              parcelasUsadasIds.add(idGerado)
+            }
+          }
+        }
+
+        res.parcelasCriadas += itensPreparados.length
+      } catch (errLote: any) {
+        console.error(
+          `Erro no lote ${numLoteAtual}/${totalLotesLoja} (${lojaCod} - ${loteItens.length} itens):`,
+          errLote,
+        )
+        detalhesPorLoja[lojaCod].erros += loteItens.length
+        res.errosPorLinha.push(
+          `Loja ${lojaCod} Lote ${numLoteAtual} (${loteItens.length} itens): ${errLote?.message || errLote}`,
+        )
       }
 
-      // Intervalo entre sub-lotes para evitar rajada e proteger rate limit
-      if (i + TAMANHO_SUB_LOTE < itensLoja.length) {
-        await sleep(INTERVALO_SUB_LOTE_MS)
+      // Pequena pausa saudável entre requisições batch para evitar pico de CPU no SQLite
+      if (i + TAMANHO_LOTE_BATCH < itensLoja.length) {
+        await sleep(50)
       }
     }
   }

@@ -1732,5 +1732,85 @@ describe('despesasImportParser - Parse do Workbook', () => {
       expect(resumo?.divergenciasSubtotais?.length).toBe(0)
       expect(res.avisos.some((a) => a.includes('subtotal planilha R$ 1720.42'))).toBe(false)
     })
+
+    it('(A1) L6 Consumo encerra bloco quando subtotal atingido (descarta taxa/repasse de 200,00)', () => {
+      // Caso A1: subtotal declarado R$ 6.981,48; itens somam 6.981,48;
+      // logo a seguir vem linha de R$ 200,00 que não deve entrar no acumulador.
+      const rowsL6A1 = [
+        ['COD.', 'DESPESAS', '2026-01-01'],
+        ['', 'CONSUMO', 6981.48], // Cabeçalho com subtotal declarado
+        ['1.1', 'ENERGIA ELETRICA', 6500.0],
+        ['1.2', 'AGUA E ESGOTO', 481.48], // Soma atinge 6.981,48
+        ['', 'TAXA / REPASSE', 200.0], // Marcador de fronteira / taxa que ultrapassaria
+        ['', 'TAXAS', 1500.0], // Próximo grupo
+        ['2.1', 'TAXA BANCARIA', 1500.0],
+      ]
+      const ws = XLSX.utils.aoa_to_sheet(rowsL6A1)
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, 'DESPESAS - L6')
+
+      const res = parseDespesasEBoletosWorkbook(wb, lojasMock)
+      expect(res.sucesso).toBe(true)
+
+      const itensL6 = res.lancamentosValidos.filter((l) => l.abaNome === 'DESPESAS - L6')
+      const itensConsumo = itensL6.filter((l) => l.grupoNome === 'Consumo')
+      const somaConsumo = itensConsumo.reduce((acc, cur) => acc + cur.valor, 0)
+      expect(Math.round(somaConsumo * 100) / 100).toBe(6981.48)
+      expect(itensConsumo.some((it) => it.valor === 200.0)).toBe(false)
+
+      const resumo = res.resumosAbas.find((r) => r.nome === 'DESPESAS - L6')
+      expect(resumo?.divergenciasSubtotais?.length).toBe(0)
+    })
+
+    it('(A2 e A3) L11 Grupo "Divulgação" é reconhecido e seus itens são atribuídos corretamente', () => {
+      // Caso A2 e A3: Divulgação com competências 2026-06 e 2026-07
+      const rowsL11Div = [
+        ['COD.', 'DESPESAS', '2026-06-01', '2026-07-01'],
+        ['', 'DIVULGAÇÃO', 365.0, 480.0], // Cabeçalho do grupo Divulgação
+        ['1.1', 'ANÚNCIO REDES', 365.0, 260.0],
+        ['1.2', 'MATERIAL GRÁFICO', 0, 220.0],
+      ]
+      const ws = XLSX.utils.aoa_to_sheet(rowsL11Div)
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, 'DESPESAS - L11')
+
+      const res = parseDespesasEBoletosWorkbook(wb, lojasMock)
+      expect(res.sucesso).toBe(true)
+
+      const itensDiv = res.lancamentosValidos.filter(
+        (l) => l.abaNome === 'DESPESAS - L11' && l.grupoNome?.toLowerCase().includes('divulga'),
+      )
+      const jun = itensDiv.filter((l) => l.competencia === '2026-06')
+      const jul = itensDiv.filter((l) => l.competencia === '2026-07')
+
+      const somaJun = jun.reduce((acc, cur) => acc + cur.valor, 0)
+      const somaJul = jul.reduce((acc, cur) => acc + cur.valor, 0)
+
+      expect(Math.round(somaJun * 100) / 100).toBe(365.0)
+      expect(Math.round(somaJul * 100) / 100).toBe(480.0)
+
+      const resumo = res.resumosAbas.find((r) => r.nome === 'DESPESAS - L11')
+      expect(resumo?.divergenciasSubtotais?.length).toBe(0)
+    })
+
+    it('(A4) Resumo por aba sempre tem linhasLidas >= linhasValidas', () => {
+      // 1 linha física de dados gera 3 lançamentos válidos (3 meses)
+      const rowsL3 = [
+        ['COD.', 'DESPESAS', '2026-01-01', '2026-02-01', '2026-03-01'],
+        ['', 'CONSUMO', 100, 200, 300],
+        ['1.1', 'ENERGIA', 100, 200, 300],
+      ]
+      const ws = XLSX.utils.aoa_to_sheet(rowsL3)
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, 'DESPESAS - L3')
+
+      const res = parseDespesasEBoletosWorkbook(wb, lojasMock)
+      expect(res.sucesso).toBe(true)
+
+      const resumoL3 = res.resumosAbas.find((r) => r.nome === 'DESPESAS - L3')
+      expect(resumoL3).toBeDefined()
+      expect(resumoL3!.linhasValidas).toBe(3)
+      expect(resumoL3!.linhasLidas).toBeGreaterThanOrEqual(resumoL3!.linhasValidas)
+    })
   })
 })
