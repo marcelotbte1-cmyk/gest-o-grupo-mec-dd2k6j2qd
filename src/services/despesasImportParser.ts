@@ -1421,13 +1421,7 @@ export async function parseDespesasEBoletosWorkbookAsync(
             }
             if (ano < 2026) continue
 
-            const chaveDedup = gerarChaveDeduplicacao({
-              lojaId: lojaObj.id,
-              identificadorItem: nomeFornPadronizado,
-              data: colComp.dataIso,
-              parcela: '1/1',
-              valor,
-            })
+            const chaveDedup = `${lojaObj.id}_${nomeFornPadronizado}_${colComp.dataIso}_lin${r}_${Math.round(valor * 100)}`
 
             const ehBoletoFuturo = colComp.competencia > mesCorrenteRef
             const statusParcela: StatusDespesaParcela = ehBoletoFuturo ? 'Pendente' : 'Paga'
@@ -1467,6 +1461,9 @@ export async function parseDespesasEBoletosWorkbookAsync(
               linhasDuplicadasAba++
               itemLanc.ehDuplicado = true
               itemLanc.motivoDuplicado = 'Duplicado dentro do próprio arquivo'
+              avisos.push(
+                `Boleto ignorado por duplicidade: ${nomeFornPadronizado} | R$ ${valor.toFixed(2)} | data ${colComp.dataIso} | motivo: duplicado dentro do próprio arquivo`,
+              )
               lancamentosDuplicados.push(itemLanc)
             } else {
               chavesDoLote.add(chaveDedup)
@@ -1675,13 +1672,7 @@ export async function parseDespesasEBoletosWorkbookAsync(
           const totParcelas = infoParc?.total || 1
           const idParcela = infoParc?.identificador || '1/1'
 
-          const chaveDedup = gerarChaveDeduplicacao({
-            lojaId: lojaObj.id,
-            identificadorItem: nomeFornPadronizado,
-            data: dataIso,
-            parcela: idParcela,
-            valor,
-          })
+          const chaveDedup = `${lojaObj.id}_BOLETO_LIN_${r}_${nomeFornPadronizado}_${dataIso}_${Math.round(valor * 100)}`
 
           const ehBoletoFuturo = compIso > mesCorrenteRef
           const statusParcela: StatusDespesaParcela = ehBoletoFuturo ? 'Pendente' : 'Paga'
@@ -1721,6 +1712,9 @@ export async function parseDespesasEBoletosWorkbookAsync(
             linhasDuplicadasAba++
             itemLanc.ehDuplicado = true
             itemLanc.motivoDuplicado = 'Duplicado dentro do próprio arquivo'
+            avisos.push(
+              `Boleto ignorado por duplicidade: ${nomeFornPadronizado} | R$ ${valor.toFixed(2)} | data ${dataIso} | motivo: duplicado dentro do próprio arquivo`,
+            )
             lancamentosDuplicados.push(itemLanc)
           } else {
             chavesDoLote.add(chaveDedup)
@@ -2706,13 +2700,7 @@ export function parseDespesasEBoletosWorkbook(
 
             // Na grade matricial de boletos, cada célula na interseção fornecedor × competência
             // representa UMA ÚNICA leitura.
-            const chaveDedup = gerarChaveDeduplicacao({
-              lojaId: lojaObj.id,
-              identificadorItem: nomeFornPadronizado,
-              data: colComp.dataIso,
-              parcela: '1/1',
-              valor,
-            })
+            const chaveDedup = `${lojaObj.id}_${nomeFornPadronizado}_${colComp.dataIso}_lin${r}_${Math.round(valor * 100)}`
 
             const ehBoletoFuturo = colComp.competencia > mesCorrenteRef
             const statusParcela: StatusDespesaParcela = ehBoletoFuturo ? 'Pendente' : 'Paga'
@@ -2752,6 +2740,9 @@ export function parseDespesasEBoletosWorkbook(
               linhasDuplicadasAba++
               itemLanc.ehDuplicado = true
               itemLanc.motivoDuplicado = 'Duplicado dentro do próprio arquivo'
+              avisos.push(
+                `Boleto ignorado por duplicidade: ${nomeFornPadronizado} | R$ ${valor.toFixed(2)} | data ${colComp.dataIso} | motivo: duplicado dentro do próprio arquivo`,
+              )
               lancamentosDuplicados.push(itemLanc)
             } else {
               chavesDoLote.add(chaveDedup)
@@ -3053,6 +3044,9 @@ export function parseDespesasEBoletosWorkbook(
             linhasDuplicadasAba++
             itemLanc.ehDuplicado = true
             itemLanc.motivoDuplicado = 'Duplicado dentro do próprio arquivo'
+            avisos.push(
+              `Boleto ignorado por duplicidade: ${nomeFornPadronizado} | R$ ${valor.toFixed(2)} | data ${dataEfetiva} | motivo: duplicado dentro do próprio arquivo`,
+            )
             lancamentosDuplicados.push(itemLanc)
           } else {
             chavesDoLote.add(chaveDedup)
@@ -3278,15 +3272,9 @@ export async function salvarLoteDespesasEBoletos(params: {
   }
 
   // 1. Carregar dados existentes para checagem rápida em memória com retry
-  if (onProgresso) onProgresso('Carregando fornecedores e lançamentos existentes...', 5)
+  if (onProgresso) onProgresso('Carregando fornecedores e lojas...', 5)
 
-  const [
-    fornecedoresExistentes,
-    lancamentosExistentes,
-    parcelasExistentes,
-    lojasLista,
-    gruposLista,
-  ] = await Promise.all([
+  const [fornecedoresExistentes, lojasLista, gruposLista] = await Promise.all([
     executarComRetryPB(
       () =>
         pb
@@ -3296,25 +3284,6 @@ export async function salvarLoteDespesasEBoletos(params: {
       600,
       'leitura de fornecedores',
     ).catch(() => [] as DespesaFornecedor[]),
-    executarComRetryPB(
-      () =>
-        pb.collection('despesas_lancamentos').getFullList<DespesaLancamento>({
-          filter: "ano >= 2026 || created >= '2026-01-01' || origem_importacao = true",
-        }),
-      5,
-      600,
-      'leitura de lançamentos existentes',
-    ).catch(() => [] as DespesaLancamento[]),
-    executarComRetryPB(
-      () =>
-        pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
-          filter:
-            "data_vencimento >= '2026-01-01' || created >= '2026-01-01' || origem_importacao = true",
-        }),
-      5,
-      600,
-      'leitura de parcelas existentes',
-    ).catch(() => [] as DespesaParcela[]),
     executarComRetryPB(
       () => pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
       5,
@@ -3477,6 +3446,60 @@ export async function salvarLoteDespesasEBoletos(params: {
     itensArquivoPorLoja.set(it.lojaId, list)
   }
 
+  // Lista de lojas a processar
+  const lojasParaProcessar: Loja[] = []
+  for (const lojaId of itensArquivoPorLoja.keys()) {
+    const lObj = mapaLojasPorId.get(lojaId)
+    if (lObj) lojasParaProcessar.push(lObj)
+  }
+
+  // EDIÇÃO 3 — Limpeza server-side rápida e atômica via endpoint backend
+  // Substitui getFullList + createBatch() + DELETEs individuais lentos
+  let idxLojaLimpeza = 0
+  for (const loja of lojasParaProcessar) {
+    idxLojaLimpeza++
+    const pctLimpeza = Math.min(
+      20,
+      Math.round((idxLojaLimpeza / lojasParaProcessar.length) * 15) + 5,
+    )
+    onProgresso?.(`Limpando dados anteriores da ${loja.nome || loja.codigo}...`, pctLimpeza)
+    try {
+      if (typeof (pb as any).send === 'function') {
+        const respLimpeza = await pb.send<{
+          sucesso: boolean
+          parcelasExcluidas?: number
+          lancamentosExcluidos?: number
+        }>('/backend/v1/despesas/limpar-loja', {
+          method: 'POST',
+          body: { lojaId: loja.id, tipos: ['despesa', 'fornecedor'] },
+        })
+        const excluidosLoja =
+          (respLimpeza?.parcelasExcluidas || 0) + (respLimpeza?.lancamentosExcluidos || 0)
+        const codLj = loja.codigo || 'L'
+        if (detalhesPorLoja[codLj]) {
+          detalhesPorLoja[codLj].removidos += excluidosLoja
+        }
+      }
+    } catch (errLimparLoja: any) {
+      console.warn(
+        `[Despesas Import] Aviso ao limpar loja ${loja.codigo || loja.id} via server-side:`,
+        errLimparLoja?.message || errLimparLoja,
+      )
+    }
+  }
+
+  // Limpeza global server-side de apoio (SALARIOS / CAROLLUCAS)
+  try {
+    if (typeof (pb as any).send === 'function') {
+      await pb.send('/backend/v1/despesas/limpar-apoio', { method: 'POST' })
+    }
+  } catch (errLimparApoio: any) {
+    console.warn(
+      '[Despesas Import] Aviso ao limpar dados de apoio via server-side:',
+      errLimparApoio?.message || errLimparApoio,
+    )
+  }
+
   // Conjuntos para rastrear o que foi correspondido/usado
   const parcelasUsadasIds = new Set<string>()
   const lancamentosUsadosIds = new Set<string>()
@@ -3487,7 +3510,7 @@ export async function salvarLoteDespesasEBoletos(params: {
 
   if (onProgresso) onProgresso('Reconciliando e gravando lançamentos por loja...', 20)
 
-  // 4. Executa a gravação e reconciliação loja por loja
+  // 4. Executa a gravação loja por loja
   for (const [lojaId, itensLoja] of itensArquivoPorLoja.entries()) {
     const lojaObj = mapaLojasPorId.get(lojaId)
     const lojaCod = lojaObj?.codigo || 'L'
@@ -3500,175 +3523,6 @@ export async function salvarLoteDespesasEBoletos(params: {
         pendentesCorrigidos: 0,
         erros: 0,
       }
-    }
-
-    // (3) RECONCILIAÇÃO ZERAR E REGRAVAR:
-    // Para cada aba DESPESAS-Lx / BOLETOS-Lx lida, APAGAR TODOS os lançamentos importados
-    // daquela loja (identificados pela observação "Importado de ...") e recriar do zero
-    // somente as linhas de item válidas. Assim os registros fantasma IMPOSTOS/SIMPLES de L3/L6/L11
-    // e quaisquer outros somatórios gravados erroneamente desaparecem na reimportação.
-    // Idempotência garantida: executar 2x seguidas produz o mesmo estado exato.
-
-    // 4.1 Identifica e remove todos os lançamentos e parcelas importados prévios desta loja
-    // Tipos importados: para cada loja, identifica quais tipos de abas estão sendo importados
-    // (DESPESAS -> tipo 'despesa', BOLETOS -> tipo 'fornecedor').
-    const tiposImportadosNestaLoja = new Set<string>()
-    for (const it of itensLoja) {
-      tiposImportadosNestaLoja.add(it.tipoAba === 'BOLETOS' ? 'fornecedor' : 'despesa')
-    }
-
-    // CORREÇÃO (2): Limpeza zerar-e-regravar por ORIGEM ESTRUTURAL E MARCAS DE IMPORTAÇÃO.
-    // Apaga TODOS os lançamentos da loja × tipo (despesa E fornecedor/CMV) originados de importação:
-    // (a) origem_importacao === true (regra primordial: exclui por origem_importacao=true da loja×tipo ANTES de gravar)
-    // (b) observação contendo marcadores de importação ('importado', 'boleto', 'despesas -', 'boletos -', 'competência')
-    // (c) criado_por_nome / atualizado_por_nome indicando importador
-    // (d) fornecedor casado com qualquer item importado desta loja
-    // Isso garante limpeza total de lançamentos antigos (como "Linda de Morrer" com obs "Boleto N (competência)")
-    // sem depender de chaveDedup nem do texto da observação.
-    const fornecedoresImportadosDestaLojaSet = new Set<string>()
-    for (const it of itensLoja) {
-      const nf = normalizarTexto(it.fornecedorNomePadronizado || it.fornecedorNomeOriginal || '')
-      if (nf) fornecedoresImportadosDestaLojaSet.add(nf)
-    }
-
-    const parcelasImportadasDestaLoja = parcelasExistentes.filter((p) => {
-      if (p.loja_id !== lojaId) return false
-      if (!tiposImportadosNestaLoja.has(p.tipo)) return false
-      // Se tiver marca explícita origem_importacao = true, apaga sempre!
-      if (p.origem_importacao === true) return true
-      const obs = (p.observacao || '').toLowerCase()
-      const criador = (p.pago_por_nome || '').toLowerCase()
-      const forn = normalizarTexto(p.fornecedor_nome || '')
-      const dataRef = p.data_vencimento || p.data_pagamento || p.created || ''
-      const ehDataAlvo = dataRef.startsWith('2026') || dataRef.startsWith('2027')
-      return (
-        obs.includes('importado') ||
-        obs.includes('boleto') ||
-        obs.includes('despesas -') ||
-        obs.includes('boletos -') ||
-        criador.includes('importador') ||
-        (ehDataAlvo && (obs.includes('competência') || obs.includes('competencia'))) ||
-        (forn && fornecedoresImportadosDestaLojaSet.has(forn))
-      )
-    })
-
-    const lancamentosImportadosDestaLoja = lancamentosExistentes.filter((l) => {
-      if (l.loja_id !== lojaId) return false
-      if (!tiposImportadosNestaLoja.has(l.tipo)) return false
-      // Se tiver marca explícita origem_importacao = true, apaga sempre!
-      if (l.origem_importacao === true) return true
-      const obs = (l.observacao || '').toLowerCase()
-      const criador = (l.criado_por_nome || '').toLowerCase()
-      const forn = normalizarTexto(l.fornecedor_nome || '')
-      const dataRef = l.data || l.competencia || l.created || ''
-      const ehDataAlvo = dataRef.startsWith('2026') || dataRef.startsWith('2027')
-      return (
-        obs.includes('importado') ||
-        obs.includes('boleto') ||
-        obs.includes('despesas -') ||
-        obs.includes('boletos -') ||
-        criador.includes('importador') ||
-        (ehDataAlvo && (obs.includes('competência') || obs.includes('competencia'))) ||
-        (forn && fornecedoresImportadosDestaLojaSet.has(forn))
-      )
-    })
-
-    // Item 4: Fase de exclusão (zerar-e-regravar) usando exclusivamente /api/batch em blocos de até 80 itens
-    // com bisseção em caso de erro, NUNCA disparando rajada de DELETEs individuais lentos de ~0,7s.
-    const removerIdsEmLoteBatch = async (
-      collectionName: 'despesas_parcelas' | 'despesas_lancamentos',
-      ids: string[],
-      descricaoContexto: string,
-    ): Promise<number> => {
-      if (ids.length === 0) return 0
-      const TAMANHO_BLOCO_DEL = 80
-      let excluidosTotal = 0
-
-      for (let offset = 0; offset < ids.length; offset += TAMANHO_BLOCO_DEL) {
-        const subIds = ids.slice(offset, offset + TAMANHO_BLOCO_DEL)
-
-        // Função interna com bisseção se um sub-bloco falhar (ex: registro já apagado ou lock temporário)
-        const processarSubBlocoDel = async (listaIds: string[]): Promise<number> => {
-          if (listaIds.length === 0) return 0
-          try {
-            const batchDel = pb.createBatch()
-            for (const idToDel of listaIds) {
-              batchDel.collection(collectionName).delete(idToDel)
-            }
-            await executarComRetryPB(
-              () => batchDel.send(),
-              4,
-              500,
-              `${descricaoContexto} (${listaIds.length} itens)`,
-            )
-            return listaIds.length
-          } catch (errDelBatch: any) {
-            const diag = extrairDetalhesErroPB(errDelBatch)
-            console.warn(
-              `[Despesas Import] Falha ao excluir lote de ${listaIds.length} em ${collectionName}: ${diag.mensagem}`,
-            )
-
-            // Se for bloco pequeno (1 ou 2), tenta individual uma única vez com catch silencioso (404 é esperado)
-            if (listaIds.length <= 2) {
-              let removidos = 0
-              for (const idToDel of listaIds) {
-                try {
-                  await pb.collection(collectionName).delete(idToDel)
-                  removidos++
-                } catch (singleErr: any) {
-                  const sDiag = extrairDetalhesErroPB(singleErr)
-                  // 404 significa que já não existe, o que é sucesso para deleção
-                  if (sDiag.status === 404) {
-                    removidos++
-                  } else {
-                    console.warn(`[Despesas Import] Aviso ao excluir ${idToDel}: ${sDiag.mensagem}`)
-                  }
-                }
-              }
-              return removidos
-            }
-
-            // Bisseção: divide o lote ao meio para processar os válidos rapidamente
-            const meio = Math.floor(listaIds.length / 2)
-            const metadeA = listaIds.slice(0, meio)
-            const metadeB = listaIds.slice(meio)
-            const rA = await processarSubBlocoDel(metadeA)
-            const rB = await processarSubBlocoDel(metadeB)
-            return rA + rB
-          }
-        }
-
-        const countBloco = await processarSubBlocoDel(subIds)
-        excluidosTotal += countBloco
-        if (offset + TAMANHO_BLOCO_DEL < ids.length) {
-          await sleep(20)
-        }
-      }
-
-      return excluidosTotal
-    }
-
-    // Apaga parcelas existentes da importação daquela loja usando batch (Item 4)
-    if (parcelasImportadasDestaLoja.length > 0) {
-      const idsP = parcelasImportadasDestaLoja.map((p) => p.id)
-      const totalPExcluidas = await removerIdsEmLoteBatch(
-        'despesas_parcelas',
-        idsP,
-        `remoção em lote de parcelas antigas (${lojaCod})`,
-      )
-      totalOrfãosRemovidos += totalPExcluidas
-      detalhesPorLoja[lojaCod].removidos += totalPExcluidas
-    }
-
-    // Apaga lançamentos existentes da importação daquela loja usando batch (Item 4)
-    if (lancamentosImportadosDestaLoja.length > 0) {
-      const idsL = lancamentosImportadosDestaLoja.map((l) => l.id)
-      const totalLExcluidos = await removerIdsEmLoteBatch(
-        'despesas_lancamentos',
-        idsL,
-        `remoção em lote de lançamentos antigos (${lojaCod})`,
-      )
-      detalhesPorLoja[lojaCod].removidos += totalLExcluidos
     }
 
     // 4.2 Gravação SERVER-SIDE em lotes de ~1000 itens via pb_hooks (/backend/v1/despesas/importar-lote)
@@ -3930,147 +3784,9 @@ export async function salvarLoteDespesasEBoletos(params: {
     }
   }
 
-  // 6. Varredura global e limpeza de resíduos das abas SALARIOS e CAROLLUCAS em BATCH (Item 4)
-  // Agrupa os IDs em lotes /api/batch em vez de DELETEs individuais lentos.
+  // 6. Limpeza de fornecedores criados indevidamente com nomes de apoio (ex: "CAROLLUCAS", "CAROL LUCAS", "SALARIOS")
   let totalOrfaosApoioRemovidos = 0
   try {
-    const parcelasApoioIds: string[] = []
-    const lancamentosApoioPossiveisIds = new Set<string>()
-
-    for (const p of parcelasExistentes) {
-      if (parcelasUsadasIds.has(p.id)) continue
-      const obs = (p.observacao || '').toLowerCase()
-      const desc = (p.descricao || '').toLowerCase()
-      const forn = (p.fornecedor_nome || '').toLowerCase()
-
-      const ehApoio =
-        obs.includes('salarios') ||
-        obs.includes('salario') ||
-        obs.includes('carollucas') ||
-        obs.includes('carolucas') ||
-        (obs.includes('carol') && obs.includes('lucas')) ||
-        desc.includes('carollucas') ||
-        desc.includes('carolucas') ||
-        (desc.includes('carol') && desc.includes('lucas')) ||
-        forn.includes('carollucas') ||
-        forn.includes('carolucas') ||
-        (forn.includes('carol') && forn.includes('lucas'))
-
-      if (ehApoio) {
-        parcelasApoioIds.push(p.id)
-        parcelasUsadasIds.add(p.id)
-        if (p.lancamento_id && !lancamentosUsadosIds.has(p.lancamento_id)) {
-          lancamentosApoioPossiveisIds.add(p.lancamento_id)
-        }
-
-        const lojaObj = p.loja_id ? mapaLojasPorId.get(p.loja_id) : null
-        const lojaCod = lojaObj?.codigo || 'L_OUTRAS'
-        if (!detalhesPorLoja[lojaCod]) {
-          detalhesPorLoja[lojaCod] = {
-            corrigidos: 0,
-            removidos: 0,
-            criados: 0,
-            pendentesCorrigidos: 0,
-            erros: 0,
-            orfaosApoioRemovidos: 0,
-          }
-        }
-        detalhesPorLoja[lojaCod].removidos++
-        detalhesPorLoja[lojaCod].orfaosApoioRemovidos =
-          (detalhesPorLoja[lojaCod].orfaosApoioRemovidos || 0) + 1
-      }
-    }
-
-    if (parcelasApoioIds.length > 0) {
-      for (let offset = 0; offset < parcelasApoioIds.length; offset += 80) {
-        const sub = parcelasApoioIds.slice(offset, offset + 80)
-        try {
-          const batch = pb.createBatch()
-          for (const id of sub) {
-            batch.collection('despesas_parcelas').delete(id)
-          }
-          await executarComRetryPB(
-            () => batch.send(),
-            4,
-            500,
-            `remoção batch parcelas apoio (${sub.length})`,
-          )
-          totalOrfãosRemovidos += sub.length
-          totalOrfaosApoioRemovidos += sub.length
-        } catch (errBatchP: any) {
-          console.warn(
-            `[Despesas Import] Falha ao excluir batch de parcelas apoio:`,
-            extrairDetalhesErroPB(errBatchP).mensagem,
-          )
-        }
-      }
-    }
-
-    // Limpeza de lançamentos residuais diretos de SALARIOS / CAROLLUCAS sem parcelas
-    const lancamentosApoioIds: string[] = []
-    for (const lanc of lancamentosExistentes) {
-      if (lancamentosUsadosIds.has(lanc.id)) continue
-      const obs = (lanc.observacao || '').toLowerCase()
-      const forn = (lanc.fornecedor_nome || '').toLowerCase()
-      const ehApoioLanc =
-        lancamentosApoioPossiveisIds.has(lanc.id) ||
-        obs.includes('salarios') ||
-        obs.includes('salario') ||
-        obs.includes('carollucas') ||
-        obs.includes('carolucas') ||
-        (obs.includes('carol') && obs.includes('lucas')) ||
-        forn.includes('carollucas') ||
-        forn.includes('carolucas') ||
-        (forn.includes('carol') && forn.includes('lucas'))
-
-      if (ehApoioLanc) {
-        lancamentosApoioIds.push(lanc.id)
-        lancamentosUsadosIds.add(lanc.id)
-
-        const lojaObj = lanc.loja_id ? mapaLojasPorId.get(lanc.loja_id) : null
-        const lojaCod = lojaObj?.codigo || 'L_OUTRAS'
-        if (!detalhesPorLoja[lojaCod]) {
-          detalhesPorLoja[lojaCod] = {
-            corrigidos: 0,
-            removidos: 0,
-            criados: 0,
-            pendentesCorrigidos: 0,
-            erros: 0,
-            orfaosApoioRemovidos: 0,
-          }
-        }
-        detalhesPorLoja[lojaCod].removidos++
-        detalhesPorLoja[lojaCod].orfaosApoioRemovidos =
-          (detalhesPorLoja[lojaCod].orfaosApoioRemovidos || 0) + 1
-      }
-    }
-
-    if (lancamentosApoioIds.length > 0) {
-      for (let offset = 0; offset < lancamentosApoioIds.length; offset += 80) {
-        const sub = lancamentosApoioIds.slice(offset, offset + 80)
-        try {
-          const batch = pb.createBatch()
-          for (const id of sub) {
-            batch.collection('despesas_lancamentos').delete(id)
-          }
-          await executarComRetryPB(
-            () => batch.send(),
-            4,
-            500,
-            `remoção batch lançamentos apoio (${sub.length})`,
-          )
-          totalOrfãosRemovidos += sub.length
-          totalOrfaosApoioRemovidos += sub.length
-        } catch (errBatchL: any) {
-          console.warn(
-            `[Despesas Import] Falha ao excluir batch de lançamentos apoio:`,
-            extrairDetalhesErroPB(errBatchL).mensagem,
-          )
-        }
-      }
-    }
-
-    // Limpeza de fornecedores criados indevidamente com nomes de apoio (ex: "CAROLLUCAS", "CAROL LUCAS", "SALARIOS")
     let fornApoioRemovidos = 0
     for (const forn of fornecedoresExistentes) {
       const nomeNorm = normalizarTexto(forn.nome_padronizado)
@@ -4085,15 +3801,10 @@ export async function salvarLoteDespesasEBoletos(params: {
 
       if (ehFornApoio) {
         // Verifica se algum lançamento válido ainda usa esse fornecedor
-        const emUso =
-          resultadoParse.lancamentosValidos.some(
-            (v) =>
-              v.fornecedorId === forn.id ||
-              normalizarTexto(v.fornecedorNomePadronizado) === nomeNorm,
-          ) ||
-          parcelasExistentes.some(
-            (p) => p.fornecedor_id === forn.id && !parcelasUsadasIds.has(p.id),
-          )
+        const emUso = resultadoParse.lancamentosValidos.some(
+          (v) =>
+            v.fornecedorId === forn.id || normalizarTexto(v.fornecedorNomePadronizado) === nomeNorm,
+        )
 
         if (!emUso) {
           try {
@@ -4114,80 +3825,7 @@ export async function salvarLoteDespesasEBoletos(params: {
       res.fornecedoresApoioRemovidos = fornApoioRemovidos
     }
   } catch (errVarreduraApoio) {
-    console.warn('Aviso durante varredura de órfãos de apoio:', errVarreduraApoio)
-  }
-
-  // 7. Varredura global de Pendentes Órfãos remanescentes dessas abas:
-  // Se após a reconciliação algum registro importado dessas abas continuar Pendente,
-  // converte para Pago SOMENTE se a competência ou data_vencimento for do mês corrente ou passado.
-  // Boletos e despesas com competência ou vencimento futuro (competencia > mesCorrente ou data_vencimento > mesCorrente)
-  // DEVEM PERMANECER Pendente (a pagar).
-  try {
-    const mesCorrenteRef = obterMesCorrenteISO()
-    const pendentesRemanescentes = await executarComRetryPB(
-      () =>
-        pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
-          filter:
-            "status = 'Pendente' && (created >= '2026-01-01' || data_vencimento >= '2026-01-01')",
-          expand: 'lancamento_id',
-        }),
-      5,
-      600,
-      'busca de pendentes remanescentes',
-    ).catch(() => [] as DespesaParcela[])
-
-    let pendentesCount = 0
-    for (const pend of pendentesRemanescentes) {
-      const obs = (pend.observacao || '').toLowerCase()
-      const desc = (pend.descricao || '').toLowerCase()
-      const ehImportada =
-        obs.includes('importado') ||
-        obs.includes('boleto') ||
-        obs.includes('despesas') ||
-        desc.includes('pacote internet') ||
-        desc.includes('telefone loja') ||
-        desc.includes('sindicato') ||
-        desc.includes('inss') ||
-        desc.includes('fgts')
-
-      if (!ehImportada) continue
-
-      // Verifica se a parcela tem vencimento ou competência futura
-      const mesVencimento = (pend.data_vencimento || '').slice(0, 7)
-      const lancCompetencia =
-        pend.expand?.lancamento_id?.competencia ||
-        lancamentosExistentes.find((l) => l.id === pend.lancamento_id)?.competencia ||
-        ''
-
-      const ehFuturo =
-        (mesVencimento && mesVencimento > mesCorrenteRef) ||
-        (lancCompetencia && lancCompetencia > mesCorrenteRef)
-
-      // Boletos/parcelas futuras permanecem Pendente (a pagar)
-      if (ehFuturo) {
-        continue
-      }
-
-      const dataBaixa = pend.data_vencimento || new Date().toISOString().slice(0, 10)
-      await executarComRetryPB(
-        () =>
-          pb.collection('despesas_parcelas').update(pend.id, {
-            status: 'Paga',
-            data_pagamento: dataBaixa,
-            pago_por_nome: 'Importador (reconciliação)',
-          }),
-        4,
-        400,
-        `ajuste de pendente remanescente ${pend.id}`,
-      ).catch(() => null)
-      totalPendentesCorrigidos++
-      pendentesCount++
-      if (pendentesCount % 20 === 0) {
-        await sleep(20)
-      }
-    }
-  } catch (errPend) {
-    console.warn('Aviso ao ajustar pendentes remanescentes:', errPend)
+    console.warn('Aviso durante limpeza de fornecedores indevidos de apoio:', errVarreduraApoio)
   }
 
   res.orfãosRemovidos = totalOrfãosRemovidos

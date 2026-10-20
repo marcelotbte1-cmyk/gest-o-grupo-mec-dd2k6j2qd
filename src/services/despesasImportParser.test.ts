@@ -1310,45 +1310,28 @@ describe('despesasImportParser - Parse do Workbook', () => {
       }
     })
 
-    it('CORREÇÃO 2: Limpa boletos antigos e lançamentos com origem_importacao sem depender de chaveDedup nem do texto da observação', async () => {
+    it('CORREÇÃO 2: Limpa boletos antigos e despesas via rota server-side /backend/v1/despesas/limpar-loja e limpar-apoio', async () => {
       const origCollection = pb.collection.bind(pb)
-      const deletes: string[] = []
+      const origSend = (pb as any).send
+      const chamadasSend: Array<{ path: string; options?: any }> = []
       const creates: any[] = []
 
       try {
+        ;(pb as any).send = vi.fn().mockImplementation((path: string, options?: any) => {
+          chamadasSend.push({ path, options })
+          if (path.includes('limpar-loja')) {
+            return Promise.resolve({ sucesso: true, parcelasExcluidas: 2, lancamentosExcluidos: 3 })
+          }
+          if (path.includes('limpar-apoio')) {
+            return Promise.resolve({ sucesso: true, parcelasExcluidas: 0, lancamentosExcluidos: 0 })
+          }
+          return Promise.resolve({ sucesso: true })
+        })
+
         pb.collection = ((name: string) => {
           if (name === 'despesas_lancamentos') {
             return {
-              getFullList: vi.fn().mockResolvedValue([
-                {
-                  id: 'lanc_antigo_boleto',
-                  loja_id: 'loja_1',
-                  tipo: 'fornecedor',
-                  origem_importacao: true,
-                  observacao: 'Boleto Linda de Morrer (competência 2026-01)',
-                  fornecedor_nome: 'Linda de Morrer',
-                },
-                {
-                  id: 'lanc_antigo_sem_origem_mas_obs_boleto',
-                  loja_id: 'loja_1',
-                  tipo: 'fornecedor',
-                  origem_importacao: false,
-                  observacao: 'Boleto 1742 (competência 2026-01)',
-                  fornecedor_nome: 'Linda de Morrer',
-                },
-                {
-                  id: 'lanc_antigo_sem_obs_mas_mesmo_fornecedor',
-                  loja_id: 'loja_1',
-                  tipo: 'fornecedor',
-                  origem_importacao: false,
-                  observacao: 'Avulso manual',
-                  fornecedor_nome: 'LINDA DE MORRER',
-                },
-              ]),
-              delete: vi.fn().mockImplementation((id: string) => {
-                deletes.push(id)
-                return Promise.resolve(true)
-              }),
+              getFullList: vi.fn().mockResolvedValue([]),
               create: vi.fn().mockImplementation((payload: any) => {
                 creates.push({ coll: name, payload })
                 return Promise.resolve({ id: 'novo_lanc_1', ...payload })
@@ -1357,21 +1340,7 @@ describe('despesasImportParser - Parse do Workbook', () => {
           }
           if (name === 'despesas_parcelas') {
             return {
-              getFullList: vi.fn().mockResolvedValue([
-                {
-                  id: 'parc_antiga_boleto',
-                  lancamento_id: 'lanc_antigo_boleto',
-                  loja_id: 'loja_1',
-                  tipo: 'fornecedor',
-                  origem_importacao: true,
-                  observacao: 'Boleto Linda de Morrer (competência 2026-01)',
-                  fornecedor_nome: 'Linda de Morrer',
-                },
-              ]),
-              delete: vi.fn().mockImplementation((id: string) => {
-                deletes.push(id)
-                return Promise.resolve(true)
-              }),
+              getFullList: vi.fn().mockResolvedValue([]),
               create: vi.fn().mockImplementation((payload: any) => {
                 creates.push({ coll: name, payload })
                 return Promise.resolve({ id: 'nova_parc_1', ...payload })
@@ -1451,17 +1420,23 @@ describe('despesasImportParser - Parse do Workbook', () => {
 
         const res = await salvarLoteDespesasEBoletos({ resultadoParse: resultadoParseSimulado })
         expect(res.sucesso).toBe(true)
-        // Deleta parcelas e lançamentos antigos identificados por origem_importacao ou obs "Boleto ..."
-        expect(deletes).toContain('parc_antiga_boleto')
-        expect(deletes).toContain('lanc_antigo_boleto')
-        expect(deletes).toContain('lanc_antigo_sem_origem_mas_obs_boleto')
-        expect(deletes).toContain('lanc_antigo_sem_obs_mas_mesmo_fornecedor')
+        // Dispara limpeza server-side da loja e de apoio
+        const chamadaLimparLoja = chamadasSend.find(
+          (c) => c.path === '/backend/v1/despesas/limpar-loja',
+        )
+        expect(chamadaLimparLoja).toBeDefined()
+        expect(chamadaLimparLoja?.options?.body?.lojaId).toBe('loja_1')
+        const chamadaLimparApoio = chamadasSend.find(
+          (c) => c.path === '/backend/v1/despesas/limpar-apoio',
+        )
+        expect(chamadaLimparApoio).toBeDefined()
         // Cria novo com marca estrutural origem_importacao = true
         const lancCriado = creates.find((c) => c.coll === 'despesas_lancamentos')
         expect(lancCriado).toBeDefined()
         expect(lancCriado.payload.origem_importacao).toBe(true)
       } finally {
         pb.collection = origCollection
+        ;(pb as any).send = origSend
       }
     })
 
