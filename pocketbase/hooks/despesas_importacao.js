@@ -1,6 +1,130 @@
-// Endpoint backend (pb_hooks) para gravação server-side de lote de despesas e parcelas v1.0.0
-// Recebe JSON com lote de lançamentos + parcelas e grava em transação atômica SQLite interna via $app
-// Evita requisições HTTP individuais lentas e contorna falhas do /api/batch do PocketBase.
+// Endpoint backend (pb_hooks) para gravação e limpeza server-side de despesas e parcelas v1.1.0
+// Grava e limpa em transação atômica SQLite interna via $app ($app.db() / dbx)
+// Elimina requisições HTTP lentas, falhas de /api/batch e exclusões individuais.
+
+/**
+ * Rota para limpeza atômica SERVER-SIDE direta via SQL por loja × tipo.
+ * Apaga primeiro as parcelas e depois os lançamentos dentro de transação,
+ * eliminando chamadas ao /api/batch e exclusões individuais lentas.
+ */
+routerAdd('POST', '/backend/v1/despesas/limpar-loja', (e) => {
+  const authRecord = e.auth
+  if (!authRecord) {
+    return e.json(401, { error: 'Autenticação necessária.' })
+  }
+
+  const userPerfil = (authRecord.getString('perfil') || '').trim().toLowerCase()
+  const userEmail = (authRecord.getString('email') || '').trim().toLowerCase()
+  const podeLimpar =
+    userEmail === 'marcelotbte1@gmail.com' ||
+    userPerfil === 'administrador' ||
+    userPerfil.includes('admin') ||
+    userPerfil.includes('financeiro')
+
+  if (!podeLimpar) {
+    return e.json(403, {
+      error: 'Acesso negado: apenas Administrador e Financeiro podem limpar despesas.',
+    })
+  }
+
+  const body = e.requestInfo().body || {}
+  const lojaId = String(body.loja_id || body.lojaId || '').trim()
+  let tipos = body.tipos || (body.tipo ? [body.tipo] : [])
+  if (typeof tipos === 'string') tipos = [tipos]
+
+  if (!lojaId) {
+    return e.json(400, { error: 'loja_id é obrigatório.' })
+  }
+
+  if (!Array.isArray(tipos) || tipos.length === 0) {
+    tipos = ['despesa', 'fornecedor']
+  }
+
+  let parcelasExcluidas = 0
+  let lancamentosExcluidos = 0
+
+  $app.runInTransaction((txApp) => {
+    for (let i = 0; i < tipos.length; i++) {
+      const tipo = String(tipos[i]).trim()
+      // 1. Apagar primeiro as parcelas da loja × tipo
+      const resP = txApp
+        .db()
+        .newQuery('DELETE FROM despesas_parcelas WHERE loja_id = {:lojaId} AND tipo = {:tipo}')
+        .bind({ lojaId: lojaId, tipo: tipo })
+        .execute()
+      if (resP && typeof resP.rowsAffected === 'function') {
+        try {
+          parcelasExcluidas += resP.rowsAffected()
+        } catch (_) {}
+      }
+
+      // 2. Apagar depois os lançamentos da loja × tipo
+      const resL = txApp
+        .db()
+        .newQuery('DELETE FROM despesas_lancamentos WHERE loja_id = {:lojaId} AND tipo = {:tipo}')
+        .bind({ lojaId: lojaId, tipo: tipo })
+        .execute()
+      if (resL && typeof resL.rowsAffected === 'function') {
+        try {
+          lancamentosExcluidos += resL.rowsAffected()
+        } catch (_) {}
+      }
+    }
+  })
+
+  return e.json(200, {
+    sucesso: true,
+    lojaId,
+    tipos,
+    parcelasExcluidas,
+    lancamentosExcluidos,
+  })
+})
+
+/**
+ * Limpeza atômica server-side de resíduos órfãos das abas SALARIOS / CAROLLUCAS via SQL.
+ */
+routerAdd('POST', '/backend/v1/despesas/limpar-apoio', (e) => {
+  const authRecord = e.auth
+  if (!authRecord) {
+    return e.json(401, { error: 'Autenticação necessária.' })
+  }
+
+  let parcelasExcluidas = 0
+  let lancamentosExcluidos = 0
+
+  $app.runInTransaction((txApp) => {
+    const resP = txApp
+      .db()
+      .newQuery(
+        "DELETE FROM despesas_parcelas WHERE (LOWER(observacao) LIKE '%salario%' OR LOWER(observacao) LIKE '%carollucas%' OR LOWER(observacao) LIKE '%carolucas%' OR LOWER(descricao) LIKE '%carollucas%' OR LOWER(descricao) LIKE '%carolucas%' OR LOWER(fornecedor_nome) LIKE '%carollucas%' OR LOWER(fornecedor_nome) LIKE '%carolucas%')",
+      )
+      .execute()
+    if (resP && typeof resP.rowsAffected === 'function') {
+      try {
+        parcelasExcluidas += resP.rowsAffected()
+      } catch (_) {}
+    }
+
+    const resL = txApp
+      .db()
+      .newQuery(
+        "DELETE FROM despesas_lancamentos WHERE (LOWER(observacao) LIKE '%salario%' OR LOWER(observacao) LIKE '%carollucas%' OR LOWER(observacao) LIKE '%carolucas%' OR LOWER(fornecedor_nome) LIKE '%carollucas%' OR LOWER(fornecedor_nome) LIKE '%carolucas%')",
+      )
+      .execute()
+    if (resL && typeof resL.rowsAffected === 'function') {
+      try {
+        lancamentosExcluidos += resL.rowsAffected()
+      } catch (_) {}
+    }
+  })
+
+  return e.json(200, {
+    sucesso: true,
+    parcelasExcluidas,
+    lancamentosExcluidos,
+  })
+})
 
 routerAdd('POST', '/backend/v1/despesas/importar-lote', (e) => {
   const authRecord = e.auth
