@@ -5,7 +5,7 @@
  */
 
 // Timestamp do bundle atualizado para este ciclo
-export const BUILD_TIME = '2026-04-05T15:00:00.000Z'
+export const BUILD_TIME = new Date().toISOString()
 export const APP_BASE_VERSION = 'v0.0.229'
 
 /**
