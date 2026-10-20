@@ -23,6 +23,7 @@ import pb from '@/lib/pocketbase/client'
 import { LOJAS_ORDEM_CANONICA, MESES_LABEL } from './FechamentoMesLojaTab'
 import {
   parseDespesasEBoletosWorkbook,
+  parseDespesasEBoletosWorkbookAsync,
   salvarLoteDespesasEBoletos,
   type ResultadoParseDespesasEBoletos,
   type ResultadoGravacaoDespesasEBoletos,
@@ -71,6 +72,9 @@ export const ModalImportarDespesasEBoletos: React.FC<ModalImportarDespesasEBolet
   const [etapa, setEtapa] = useState<'selecao' | 'preview' | 'gravando' | 'relatorio'>('selecao')
   const [progressoMsg, setProgressoMsg] = useState<string>('')
   const [progressoPct, setProgressoPct] = useState<number>(0)
+  const [faseAtual, setFaseAtual] = useState<string>('')
+  const [contadorLinhasLidas, setContadorLinhasLidas] = useState<number>(0)
+  const [contadorItensValidos, setContadorItensValidos] = useState<number>(0)
   const [resultadoGravacao, setResultadoGravacao] =
     useState<ResultadoGravacaoDespesasEBoletos | null>(null)
   const [parcelasBancoAposGravacao, setParcelasBancoAposGravacao] = useState<DespesaParcela[]>([])
@@ -91,6 +95,9 @@ export const ModalImportarDespesasEBoletos: React.FC<ModalImportarDespesasEBolet
     setEtapa('selecao')
     setProgressoMsg('')
     setProgressoPct(0)
+    setFaseAtual('')
+    setContadorLinhasLidas(0)
+    setContadorItensValidos(0)
     setResultadoGravacao(null)
     setParcelasBancoAposGravacao([])
     setCarregandoComparativo(false)
@@ -110,13 +117,50 @@ export const ModalImportarDespesasEBoletos: React.FC<ModalImportarDespesasEBolet
     setArquivoNome(file.name)
     setLendoArquivo(true)
     setResultadoParse(null)
+    setFaseAtual('Lendo arquivo do disco...')
+    setProgressoPct(5)
+    setContadorLinhasLidas(0)
+    setContadorItensValidos(0)
 
     try {
+      setProgressoMsg(
+        `Carregando bytes de ${file.name} (${(file.size / (1024 * 1024)).toFixed(1)} MB)...`,
+      )
+      await new Promise((r) => setTimeout(r, 20))
+
       const buffer = await file.arrayBuffer()
+      setFaseAtual('Descompactando estrutura XLSX...')
+      setProgressoPct(15)
+      setProgressoMsg('Decodificando planilhas e estilos das abas...')
+      await new Promise((r) => setTimeout(r, 20))
+
       const wb = XLSX.read(buffer, { type: 'array', cellStyles: true })
+      setFaseAtual(`Planilha aberta: ${wb.SheetNames.length} abas encontradas`)
+      setProgressoPct(25)
+      await new Promise((r) => setTimeout(r, 20))
 
-      const parseRes = parseDespesasEBoletosWorkbook(wb, lojas, fornecedores, grupos, descricoes)
+      const parseRes = await parseDespesasEBoletosWorkbookAsync(
+        wb,
+        lojas,
+        fornecedores,
+        grupos,
+        descricoes,
+        undefined,
+        (p) => {
+          setFaseAtual(p.mensagem)
+          if (p.totalAbas && p.indiceAba) {
+            const pct = Math.min(95, Math.round(25 + (p.indiceAba / p.totalAbas) * 70))
+            setProgressoPct(pct)
+          }
+          if (p.linhasLidasTotal !== undefined) setContadorLinhasLidas(p.linhasLidasTotal)
+          if (p.lancamentosValidosTotal !== undefined)
+            setContadorItensValidos(p.lancamentosValidosTotal)
+          setProgressoMsg(p.mensagem)
+        },
+      )
 
+      setProgressoPct(100)
+      setFaseAtual('Leitura concluída com sucesso')
       setResultadoParse(parseRes)
       setEtapa('preview')
 
@@ -216,38 +260,55 @@ export const ModalImportarDespesasEBoletos: React.FC<ModalImportarDespesasEBolet
           {/* ETAPA 1: SELEÇÃO DE ARQUIVO */}
           {etapa === 'selecao' && (
             <div className="space-y-4">
-              <div className="border-2 border-dashed border-slate-300 rounded-lg p-6 text-center hover:border-amber-500 transition-colors bg-white">
-                <Upload className="w-8 h-8 text-slate-400 mx-auto mb-2" />
-                <Label
-                  htmlFor="file-despesas-boletos"
-                  className="block text-xs font-semibold text-slate-800 cursor-pointer mb-1"
-                >
-                  {lendoArquivo
-                    ? 'Lendo planilha e mapeando abas...'
-                    : 'Clique para selecionar o arquivo XLSX de Despesas e Boletos'}
-                </Label>
-                <p className="text-[11px] text-slate-500 mb-3">
-                  Compatível com o layout de 19 abas: "DESPESAS - L1 a L11" e "BOLETOS - L1 a L11".
-                </p>
-                <Input
-                  ref={fileInputRef}
-                  id="file-despesas-boletos"
-                  type="file"
-                  accept=".xlsx, .xls"
-                  disabled={lendoArquivo}
-                  onChange={handleFileChange}
-                  className="hidden"
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={lendoArquivo}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="text-xs"
-                >
-                  {lendoArquivo ? 'Processando...' : 'Selecionar Arquivo'}
-                </Button>
+              <div className="border-2 border-dashed border-slate-300 rounded-lg p-6 text-center hover:border-amber-500 transition-colors bg-white space-y-3">
+                <Upload className="w-8 h-8 text-slate-400 mx-auto" />
+                <div>
+                  <Label
+                    htmlFor="file-despesas-boletos"
+                    className="block text-xs font-semibold text-slate-800 cursor-pointer mb-1"
+                  >
+                    {lendoArquivo
+                      ? 'Processando arquivo em tempo real...'
+                      : 'Clique para selecionar o arquivo XLSX de Despesas e Boletos'}
+                  </Label>
+                  <p className="text-[11px] text-slate-500">
+                    Compatível com o layout de 19 abas: "DESPESAS - L1 a L11" e "BOLETOS - L1 a
+                    L11".
+                  </p>
+                </div>
+
+                {lendoArquivo ? (
+                  <div className="max-w-md mx-auto space-y-2 py-2">
+                    <Progress value={progressoPct} className="h-2" />
+                    <div className="text-xs font-semibold text-slate-800">{faseAtual}</div>
+                    <div className="flex items-center justify-between text-[11px] text-slate-600 font-mono">
+                      <span>Linhas lidas: {contadorLinhasLidas}</span>
+                      <span>Lançamentos válidos: {contadorItensValidos}</span>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <Input
+                      ref={fileInputRef}
+                      id="file-despesas-boletos"
+                      type="file"
+                      accept=".xlsx, .xls"
+                      disabled={lendoArquivo}
+                      onChange={handleFileChange}
+                      className="hidden"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={lendoArquivo}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="text-xs"
+                    >
+                      Selecionar Arquivo
+                    </Button>
+                  </>
+                )}
               </div>
 
               <div className="bg-slate-50 border border-slate-200 rounded p-3 text-xs text-slate-700 space-y-1.5">

@@ -46,6 +46,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { getAppVersion } from '@/lib/version'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -718,9 +719,9 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               </span>
               <span
                 className="text-[11px] text-slate-400 font-mono select-none"
-                title="Versão do bundle"
+                title="Versão do bundle com data/hora do build"
               >
-                v0.0.226
+                {getAppVersion()}
               </span>
               {lojaAtiva && (
                 <Badge

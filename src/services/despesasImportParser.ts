@@ -230,65 +230,82 @@ export function parseDataPlanilha(val: any): string {
  * Converte cabeçalho de competência em "YYYY-MM" (ou null se inválido)
  * Ex: Date("2026-01-01"), serial Excel ~46023, "2026-01-01", "jan/26", "01/2026", "2026-01"
  */
+// Cache em memória para valores de cabeçalho de competência
+const cacheCompetenciaHeader = new Map<any, string | null>()
+
+// Regex estáticas compiladas uma única vez fora da função
+const REGEX_ISO = /(\d{4})[-/](\d{1,2})/
+const REGEX_MES_ANO = /(\d{1,2})[-/](\d{4})/
+const REGEX_ANO_TEXTO = /\b(20\d{2}|\d{2})\b/
+const MESES_MAP_STATIC: [RegExp, string][] = [
+  [/\b(jan|janeiro)\b|jan[/\-_ ]/i, '01'],
+  [/\b(fev|fevereiro)\b|fev[/\-_ ]/i, '02'],
+  [/\b(mar|marco|março)\b|mar[/\-_ ]/i, '03'],
+  [/\b(abr|abril)\b|abr[/\-_ ]/i, '04'],
+  [/\b(mai|maio)\b|mai[/\-_ ]/i, '05'],
+  [/\b(jun|junho)\b|jun[/\-_ ]/i, '06'],
+  [/\b(jul|julho)\b|jul[/\-_ ]/i, '07'],
+  [/\b(ago|agosto)\b|ago[/\-_ ]/i, '08'],
+  [/\b(set|setembro)\b|set[/\-_ ]/i, '09'],
+  [/\b(out|outubro)\b|out[/\-_ ]/i, '10'],
+  [/\b(nov|novembro)\b|nov[/\-_ ]/i, '11'],
+  [/\b(dez|dezembro)\b|dez[/\-_ ]/i, '12'],
+]
+
 export function parseCompetenciaHeader(val: any): string | null {
   if (val === undefined || val === null) return null
-  const dataIso = parseDataPlanilha(val)
-  if (dataIso && /^\d{4}-\d{2}/.test(dataIso)) {
-    return dataIso.substring(0, 7)
+  if (cacheCompetenciaHeader.has(val)) {
+    return cacheCompetenciaHeader.get(val)!
   }
 
-  const str = normalizarTexto(val)
-  if (!str) return null
-
-  // Padrão YYYY-MM
-  const matchIso = str.match(/(\d{4})[-/](\d{1,2})/)
-  if (matchIso) {
-    const a = matchIso[1]
-    const m = matchIso[2].padStart(2, '0')
-    return `${a}-${m}`
-  }
-
-  // Padrão MM/YYYY ou MM-YYYY
-  const matchMesAno = str.match(/(\d{1,2})[-/](\d{4})/)
-  if (matchMesAno) {
-    const m = matchMesAno[1].padStart(2, '0')
-    const a = matchMesAno[2]
-    return `${a}-${m}`
-  }
-
-  // Padrão nome do mês + ano, ex: "jan/26", "jan/2026", "janeiro 2026", "fev/26", "set/25", "jun/26"
-  const mesesMap: [RegExp, string][] = [
-    [/\b(jan|janeiro)\b|jan[/\-_ ]/i, '01'],
-    [/\b(fev|fevereiro)\b|fev[/\-_ ]/i, '02'],
-    [/\b(mar|marco|março)\b|mar[/\-_ ]/i, '03'],
-    [/\b(abr|abril)\b|abr[/\-_ ]/i, '04'],
-    [/\b(mai|maio)\b|mai[/\-_ ]/i, '05'],
-    [/\b(jun|junho)\b|jun[/\-_ ]/i, '06'],
-    [/\b(jul|julho)\b|jul[/\-_ ]/i, '07'],
-    [/\b(ago|agosto)\b|ago[/\-_ ]/i, '08'],
-    [/\b(set|setembro)\b|set[/\-_ ]/i, '09'],
-    [/\b(out|outubro)\b|out[/\-_ ]/i, '10'],
-    [/\b(nov|novembro)\b|nov[/\-_ ]/i, '11'],
-    [/\b(dez|dezembro)\b|dez[/\-_ ]/i, '12'],
-  ]
-
-  for (const [regex, mesNum] of mesesMap) {
-    if (regex.test(str)) {
-      const matchAno = str.match(/\b(20\d{2}|\d{2})\b/)
-      if (matchAno) {
-        let a = matchAno[1]
-        if (a.length === 2) {
-          const nAno = parseInt(a, 10)
-          a = nAno >= 70 ? `19${a}` : `20${a}`
-        }
-        return `${a}-${mesNum}`
-      }
-      // Se não veio o ano explícito mas veio mês (ex: "jan"), pode assumir ano padrão 2026 se estiver em contexto?
-      // Melhor retornar nulo se não achou ano.
+  const calcular = (): string | null => {
+    const dataIso = parseDataPlanilha(val)
+    if (dataIso && /^\d{4}-\d{2}/.test(dataIso)) {
+      return dataIso.substring(0, 7)
     }
+
+    const str = normalizarTexto(val)
+    if (!str) return null
+
+    // Padrão YYYY-MM
+    const matchIso = str.match(REGEX_ISO)
+    if (matchIso) {
+      const a = matchIso[1]
+      const m = matchIso[2].padStart(2, '0')
+      return `${a}-${m}`
+    }
+
+    // Padrão MM/YYYY ou MM-YYYY
+    const matchMesAno = str.match(REGEX_MES_ANO)
+    if (matchMesAno) {
+      const m = matchMesAno[1].padStart(2, '0')
+      const a = matchMesAno[2]
+      return `${a}-${m}`
+    }
+
+    // Padrão nome do mês + ano, ex: "jan/26", "jan/2026", "janeiro 2026", "fev/26", "set/25", "jun/26"
+    for (const [regex, mesNum] of MESES_MAP_STATIC) {
+      if (regex.test(str)) {
+        const matchAno = str.match(REGEX_ANO_TEXTO)
+        if (matchAno) {
+          let a = matchAno[1]
+          if (a.length === 2) {
+            const nAno = parseInt(a, 10)
+            a = nAno >= 70 ? `19${a}` : `20${a}`
+          }
+          return `${a}-${mesNum}`
+        }
+      }
+    }
+
+    return null
   }
 
-  return null
+  const res = calcular()
+  if (cacheCompetenciaHeader.size < 5000) {
+    cacheCompetenciaHeader.set(val, res)
+  }
+  return res
 }
 
 /**
@@ -531,6 +548,1236 @@ export function gerarChaveDeduplicacao(item: {
 
 export function obterMesCorrenteISO(): string {
   return new Date().toISOString().slice(0, 7)
+}
+
+/**
+ * Callback de progresso granular durante a leitura/parsing da planilha.
+ */
+export type ProgressoParserCallback = (progresso: {
+  etapa: 'iniciando' | 'lendo_aba' | 'processando_linhas' | 'concluida'
+  abaAtual?: string
+  indiceAba?: number
+  totalAbas?: number
+  linhasLidasTotal?: number
+  lancamentosValidosTotal?: number
+  mensagem: string
+}) => void
+
+/**
+ * Função utilitária para ceder controle ao event loop (não-bloqueante).
+ */
+export function yieldToMain(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestIdleCallback === 'function') {
+      requestIdleCallback(() => resolve(), { timeout: 15 })
+    } else {
+      setTimeout(resolve, 0)
+    }
+  })
+}
+
+/**
+ * Versão assíncrona não-bloqueante do parser de Despesas e Boletos.
+ * Realiza yields periódicos ao event loop entre abas e blocos de linhas,
+ * e notifica progresso em tempo real para a UI não travar.
+ */
+export async function parseDespesasEBoletosWorkbookAsync(
+  workbook: XLSX.WorkBook,
+  lojasExistentes: Loja[],
+  fornecedoresExistentes: DespesaFornecedor[] = [],
+  gruposExistentes: DespesaGrupo[] = [],
+  descricoesExistentes: DespesaDescricao[] = [],
+  mesReferenciaAtual?: string,
+  onProgresso?: ProgressoParserCallback,
+): Promise<ResultadoParseDespesasEBoletos> {
+  const mesCorrenteRef = mesReferenciaAtual || obterMesCorrenteISO()
+  const resumosAbas: ResumoAbaImportada[] = []
+  const lancamentosValidos: ItemLancamentoImportado[] = []
+  const lancamentosDuplicados: ItemLancamentoImportado[] = []
+  const erros: string[] = []
+  const avisos: string[] = []
+  const fornecedoresDetectadosSet = new Set<string>()
+
+  let totalLinhasPercorridas = 0
+
+  // Mapas para resolução rápida de dados cadastrados
+  const mapaFornecedoresPorNome = new Map<string, DespesaFornecedor>()
+  for (const f of fornecedoresExistentes) {
+    const key = normalizarTexto(f.nome_padronizado)
+    if (key) mapaFornecedoresPorNome.set(key, f)
+  }
+
+  const mapaGruposPorNome = new Map<string, DespesaGrupo>()
+  for (const g of gruposExistentes) {
+    const key = normalizarTexto(g.nome)
+    if (key) mapaGruposPorNome.set(key, g)
+  }
+
+  const mapaDescricoesPorNome = new Map<string, DespesaDescricao>()
+  for (const d of descricoesExistentes) {
+    const key = normalizarTexto(d.descricao_padronizada)
+    if (key) mapaDescricoesPorNome.set(key, d)
+  }
+
+  const chavesDoLote = new Set<string>()
+  const sheetNames = workbook.SheetNames
+  const totalSheets = sheetNames.length
+
+  if (onProgresso) {
+    onProgresso({
+      etapa: 'iniciando',
+      totalAbas: totalSheets,
+      mensagem: `Iniciando análise de ${totalSheets} abas...`,
+      linhasLidasTotal: 0,
+      lancamentosValidosTotal: 0,
+    })
+  }
+  await yieldToMain()
+
+  for (let sIdx = 0; sIdx < totalSheets; sIdx++) {
+    const sheetName = sheetNames[sIdx]
+
+    if (onProgresso) {
+      onProgresso({
+        etapa: 'lendo_aba',
+        abaAtual: sheetName,
+        indiceAba: sIdx + 1,
+        totalAbas: totalSheets,
+        linhasLidasTotal: totalLinhasPercorridas,
+        lancamentosValidosTotal: lancamentosValidos.length,
+        mensagem: `Lendo aba ${sIdx + 1}/${totalSheets}: "${sheetName}" (${lancamentosValidos.length} lançamentos válidos acumulados)...`,
+      })
+    }
+    // Cede controle para o browser atualizar a tela e pintar o DOM
+    await yieldToMain()
+
+    const checkApoio = isAbaIgnoradaApoio(sheetName)
+    if (checkApoio.ignorada) {
+      resumosAbas.push({
+        nome: sheetName,
+        tipo: 'IGNORADA',
+        lojaCodigo: extrairCodigoLojaDoNomeAba(sheetName) || '—',
+        lojaEncontrada: false,
+        linhasLidas: 0,
+        linhasValidas: 0,
+        linhasDuplicadas: 0,
+        linhasErros: 0,
+        totalValor: 0,
+        status: 'aba_ignorada',
+        motivoIgnorada: checkApoio.motivo || 'aba ignorada (material de apoio desconsiderado)',
+      })
+      continue
+    }
+
+    const tipoAba = identificarTipoAba(sheetName)
+    if (!tipoAba) {
+      continue
+    }
+
+    const codigoLx = extrairCodigoLojaDoNomeAba(sheetName)
+    if (!codigoLx) {
+      avisos.push(`Aba "${sheetName}" ignorada: código de loja (L1–L11) não identificado no nome.`)
+      continue
+    }
+
+    const lojaObj = casarLojaPorCodigo(codigoLx, lojasExistentes)
+    if (!lojaObj) {
+      avisos.push(
+        `Aba "${sheetName}" ignorada: loja "${codigoLx}" não encontrada no cadastro do sistema.`,
+      )
+      continue
+    }
+
+    const sheet = workbook.Sheets[sheetName]
+    if (!sheet) continue
+
+    const rows: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: null })
+    if (rows.length === 0) {
+      avisos.push(`Aba "${sheetName}" vazia.`)
+      continue
+    }
+
+    let linhasLidasAba = 0
+    let linhasValidasAba = 0
+    let linhasDuplicadasAba = 0
+    let linhasErrosAba = 0
+    let totalValorAba = 0
+    let divergenciasSubtotaisAba: DivergenciaSubtotalGrupo[] | undefined = undefined
+
+    if (tipoAba === 'DESPESAS') {
+      let headerRowIdx = -1
+      let colGrupo = -1
+      let colDescricao = -1
+      let colCod = -1
+      const colunasCompetencias: { colIdx: number; competencia: string; dataIso: string }[] = []
+
+      for (let r = 0; r < Math.min(rows.length, 20); r++) {
+        const row = rows[r]
+        if (!Array.isArray(row)) continue
+
+        let cGrupo = -1
+        let cDesc = -1
+        let cCod = -1
+        const comps: { colIdx: number; competencia: string; dataIso: string }[] = []
+
+        row.forEach((cell, idx) => {
+          const norm = normalizarTexto(cell)
+          if (!norm) return
+
+          if (norm.includes('grupo') || norm.includes('grupo de despesas')) {
+            cGrupo = idx
+          } else if (
+            norm === 'despesas' ||
+            norm === 'despesa' ||
+            norm.includes('descricao') ||
+            norm.includes('subcodigo')
+          ) {
+            if (cDesc < 0 || norm === 'despesas') {
+              cDesc = idx
+            }
+          } else if (norm === 'cod.' || norm === 'cod' || norm === 'codigo') {
+            cCod = idx
+          } else {
+            const comp = parseCompetenciaHeader(cell)
+            if (comp) {
+              const [anoStr] = comp.split('-')
+              const ano = parseInt(anoStr, 10)
+              if (ano >= 2026) {
+                const dataIso = `${comp}-01`
+                comps.push({ colIdx: idx, competencia: comp, dataIso })
+              }
+            }
+          }
+        })
+
+        if ((cGrupo >= 0 || cDesc >= 0) && comps.length > 0) {
+          headerRowIdx = r
+          colGrupo = cGrupo >= 0 ? cGrupo : 1
+          colDescricao = cDesc >= 0 ? cDesc : 2
+          colCod = cCod >= 0 ? cCod : 0
+          colunasCompetencias.push(...comps)
+          break
+        }
+      }
+
+      if (headerRowIdx < 0 || colunasCompetencias.length === 0) {
+        avisos.push(
+          `Aba "${sheetName}" (DESPESAS): cabeçalho matricial com competências >= 2026 não identificado.`,
+        )
+        continue
+      }
+
+      const isLayoutAzul = codigoLx === 'L3' || codigoLx === 'L6' || codigoLx === 'L11'
+      const subtotaisPlanilhaAzul = new Map<string, Map<string, number>>()
+      const somaItensPorGrupoComp = new Map<string, Map<string, number>>()
+
+      if (!isLayoutAzul) {
+        let grupoAtual = ''
+        for (let r = headerRowIdx + 1; r < rows.length; r++) {
+          linhasLidasAba++
+          totalLinhasPercorridas++
+          const row = rows[r]
+          if (!Array.isArray(row) || row.length === 0) continue
+
+          const colB = colGrupo >= 0 ? colGrupo : 1
+          const colC = colDescricao >= 0 ? colDescricao : 2
+          const cellB =
+            row[colB] !== undefined && row[colB] !== null ? String(row[colB]).trim() : ''
+          const cellC =
+            row[colC] !== undefined && row[colC] !== null ? String(row[colC]).trim() : ''
+          const cellA = row[0] !== undefined && row[0] !== null ? String(row[0]).trim() : ''
+
+          const normB = normalizarTexto(cellB)
+          const normA = normalizarTexto(cellA)
+          const normC = normalizarTexto(cellC)
+          if (
+            normB.startsWith('total') ||
+            normB.startsWith('subtotal') ||
+            normA.startsWith('total') ||
+            normA.startsWith('subtotal') ||
+            normC.startsWith('total') ||
+            normC.startsWith('subtotal')
+          ) {
+            continue
+          }
+
+          if (cellB) {
+            grupoAtual = cellB
+          }
+
+          const rawDesc = cellC || cellB || cellA
+          if (!rawDesc) continue
+
+          const normDesc = normalizarTexto(rawDesc)
+          if (
+            normDesc.startsWith('total') ||
+            normDesc.startsWith('subtotal') ||
+            normDesc.includes('total geral') ||
+            normDesc.includes('somatorio') ||
+            normDesc === 'cod.' ||
+            normDesc === 'despesas' ||
+            normDesc === 'descricao' ||
+            normDesc === 'grupo de despesas'
+          ) {
+            continue
+          }
+
+          const grupoNomeEfetivo = capitalizarTitulo(grupoAtual || 'Geral')
+          const descricaoPadronizada = capitalizarTitulo(rawDesc.trim())
+          const classificacao = inferirClassificacao(
+            `${grupoNomeEfetivo} ${descricaoPadronizada}`,
+            'DESPESAS',
+          )
+          const fornNomePadronizado = capitalizarTitulo(
+            normalizarNomeFornecedor(descricaoPadronizada),
+          )
+          fornecedoresDetectadosSet.add(fornNomePadronizado)
+
+          const fornObj = mapaFornecedoresPorNome.get(normalizarTexto(fornNomePadronizado))
+          const grupoObj = mapaGruposPorNome.get(normalizarTexto(grupoNomeEfetivo))
+          const descObj = mapaDescricoesPorNome.get(normalizarTexto(descricaoPadronizada))
+
+          for (const colComp of colunasCompetencias) {
+            const cellValor = row[colComp.colIdx]
+            const valor = parseNumeroSeguro(cellValor)
+            if (valor <= 0) continue
+
+            const chaveDedup = gerarChaveDeduplicacao({
+              lojaId: lojaObj.id,
+              identificadorItem: descricaoPadronizada,
+              data: colComp.dataIso,
+              parcela: '1/1',
+              valor,
+            })
+
+            const itemLanc: ItemLancamentoImportado = {
+              tipoAba: 'DESPESAS',
+              abaNome: sheetName,
+              lojaCodigo: codigoLx,
+              lojaId: lojaObj.id,
+              lojaNome: lojaObj.nome,
+              data: colComp.dataIso,
+              competencia: colComp.competencia,
+              ano: parseInt(colComp.competencia.split('-')[0], 10),
+              mes: parseInt(colComp.competencia.split('-')[1], 10),
+              classificacao,
+              grupoNome: grupoNomeEfetivo,
+              grupoId: grupoObj?.id,
+              descricaoNome: descricaoPadronizada,
+              descricaoId: descObj?.id,
+              fornecedorNomeOriginal: descricaoPadronizada,
+              fornecedorNomePadronizado: fornNomePadronizado,
+              fornecedorId: fornObj?.id,
+              valor,
+              observacao: `Importado de ${sheetName} (competência ${colComp.competencia})`,
+              dataVencimento: colComp.dataIso,
+              dataPagamento: colComp.dataIso,
+              statusParcela: 'Paga',
+              numeroParcela: 1,
+              totalParcelas: 1,
+              identificadorParcela: '1/1',
+              chaveDedup,
+            }
+
+            if (chavesDoLote.has(chaveDedup)) {
+              linhasDuplicadasAba++
+              itemLanc.ehDuplicado = true
+              itemLanc.motivoDuplicado = 'Duplicado dentro do próprio arquivo'
+              lancamentosDuplicados.push(itemLanc)
+            } else {
+              chavesDoLote.add(chaveDedup)
+              linhasValidasAba++
+              totalValorAba += valor
+              lancamentosValidos.push(itemLanc)
+            }
+          }
+
+          // Yield periódico a cada 200 linhas processadas
+          if (r % 200 === 0) {
+            await yieldToMain()
+          }
+        }
+      } else {
+        // LAYOUT AZUL L03, L06, L11
+        const colDesc = colDescricao >= 0 ? colDescricao : 1
+
+        interface LinhaEstrutural {
+          rowIdx: number
+          cell0: string
+          texto: string
+          normTexto: string
+          valoresComp: Map<string, number>
+          ehDescarteTotal: boolean
+          ehLinhaAzulEstilo: boolean
+        }
+
+        const linhasAba: LinhaEstrutural[] = []
+
+        for (let r = headerRowIdx + 1; r < rows.length; r++) {
+          linhasLidasAba++
+          totalLinhasPercorridas++
+          const row = rows[r]
+          if (!Array.isArray(row) || row.length === 0) continue
+
+          const cell0 = row[0] !== undefined && row[0] !== null ? String(row[0]).trim() : ''
+          const cellDesc =
+            row[colDesc] !== undefined && row[colDesc] !== null ? String(row[colDesc]).trim() : ''
+          const texto = (cellDesc || cell0).trim()
+          if (!texto) continue
+
+          const normTexto = normalizarTexto(texto)
+          const norm0 = normalizarTexto(cell0)
+
+          const ehDescarteTotal =
+            normTexto.startsWith('total') ||
+            normTexto.startsWith('subtotal') ||
+            normTexto.includes('total geral') ||
+            normTexto.includes('somatorio') ||
+            normTexto === 'cod.' ||
+            normTexto === 'despesas' ||
+            normTexto === 'descricao' ||
+            normTexto === 'grupo de despesas' ||
+            norm0.startsWith('total') ||
+            norm0.startsWith('subtotal')
+
+          let ehLinhaAzulEstilo = false
+          try {
+            const cellRef0 = XLSX.utils.encode_cell({ r, c: 0 })
+            const cellRefDesc = XLSX.utils.encode_cell({ r, c: colDesc })
+            const cObj0 = sheet[cellRef0]
+            const cObjDesc = sheet[cellRefDesc]
+
+            const extrairRgb = (cellObj: any): string => {
+              if (!cellObj || !cellObj.s) return ''
+              const fg = cellObj.s.fill?.fgColor
+              const bg = cellObj.s.fill?.bgColor
+              let hex = String(fg?.rgb || bg?.rgb || '').toUpperCase()
+              if (hex.startsWith('FF') && hex.length === 8) {
+                hex = hex.substring(2)
+              }
+              return hex
+            }
+
+            const rgb0 = extrairRgb(cObj0)
+            const rgbDesc = extrairRgb(cObjDesc)
+
+            const rgbsAzuisValidos = new Set([
+              '002060',
+              '4F81BD',
+              '2E75B6',
+              '5B9BD5',
+              '1F4E79',
+              '1F497D',
+              '203764',
+              'D9E1F2',
+              '8EA9DB',
+              'B4C6E7',
+              '305496',
+              '41719C',
+              '366092',
+              '95B3D7',
+            ])
+
+            if (rgbsAzuisValidos.has(rgb0) || rgbsAzuisValidos.has(rgbDesc)) {
+              ehLinhaAzulEstilo = true
+            }
+          } catch {
+            /* ignore style check fallback */
+          }
+
+          const valoresComp = new Map<string, number>()
+          for (const colComp of colunasCompetencias) {
+            const val = parseNumeroSeguro(row[colComp.colIdx])
+            if (val > 0) {
+              valoresComp.set(colComp.competencia, val)
+            }
+          }
+
+          linhasAba.push({
+            rowIdx: r,
+            cell0,
+            texto,
+            normTexto,
+            valoresComp,
+            ehDescarteTotal,
+            ehLinhaAzulEstilo,
+          })
+        }
+
+        const indicesSubtotais = new Set<number>()
+
+        for (let i = 0; i < linhasAba.length; i++) {
+          const l = linhasAba[i]
+          if (l.ehDescarteTotal) continue
+          if (l.ehLinhaAzulEstilo) {
+            indicesSubtotais.add(i)
+          }
+        }
+
+        if (indicesSubtotais.size === 0) {
+          for (let i = 0; i < linhasAba.length; i++) {
+            const cand = linhasAba[i]
+            if (cand.ehDescarteTotal) continue
+            if (cand.valoresComp.size === 0) continue
+
+            const somaBloco = new Map<string, number>()
+            let bateuPeloMenosUma = false
+            let qtdItensBloco = 0
+            const maxLookahead = Math.min(linhasAba.length, i + 60)
+
+            for (let j = i + 1; j < maxLookahead; j++) {
+              const linhaSeguinte = linhasAba[j]
+              if (linhaSeguinte.ehDescarteTotal) break
+              if (indicesSubtotais.has(j)) break
+
+              let temValorJ = false
+              for (const [comp, valJ] of linhaSeguinte.valoresComp.entries()) {
+                temValorJ = true
+                somaBloco.set(comp, Math.round(((somaBloco.get(comp) || 0) + valJ) * 100) / 100)
+              }
+              if (temValorJ) qtdItensBloco++
+
+              for (const [comp, valCand] of cand.valoresComp.entries()) {
+                const valSoma = somaBloco.get(comp) || 0
+                if (Math.abs(valCand - valSoma) < 0.01 && valCand > 0) {
+                  bateuPeloMenosUma = true
+                  break
+                }
+              }
+
+              if (bateuPeloMenosUma && qtdItensBloco > 0) {
+                break
+              }
+            }
+
+            if (bateuPeloMenosUma && qtdItensBloco > 0) {
+              indicesSubtotais.add(i)
+            }
+          }
+        }
+
+        for (let i = 0; i < linhasAba.length; i++) {
+          if (indicesSubtotais.has(i)) continue
+          const cand = linhasAba[i]
+          if (cand.ehDescarteTotal) continue
+          if (cand.valoresComp.size === 0) continue
+
+          const semCodigo = !cand.cell0 || !/^\d+(\.\d+)?$/.test(cand.cell0.trim())
+          const normTextoCand = cand.normTexto
+          const ehNomeGrupoConhecido =
+            normTextoCand.includes('despesas diversas') ||
+            normTextoCand === 'consumo' ||
+            normTextoCand === 'diversos' ||
+            normTextoCand === 'impostos' ||
+            normTextoCand === 'taxas' ||
+            normTextoCand.includes('custo de ocupacao') ||
+            normTextoCand === 'ocupacao' ||
+            normTextoCand === 'servicos' ||
+            normTextoCand === 'manutencao' ||
+            normTextoCand === 'transportes' ||
+            normTextoCand === 'funcionarios' ||
+            normTextoCand === 'divulgacao' ||
+            normTextoCand.includes('divulgacao') ||
+            normTextoCand.includes('marketing') ||
+            normTextoCand.includes('propaganda') ||
+            normTextoCand.includes('financeir') ||
+            normTextoCand.includes('socios') ||
+            normTextoCand.includes('retiradas')
+
+          if (semCodigo && ehNomeGrupoConhecido) {
+            const somaAbaixo = new Map<string, number>()
+            let countItens = 0
+            const maxLookahead3 = Math.min(linhasAba.length, i + 60)
+            for (let j = i + 1; j < maxLookahead3; j++) {
+              if (indicesSubtotais.has(j) || linhasAba[j].ehDescarteTotal) break
+              for (const [comp, val] of linhasAba[j].valoresComp.entries()) {
+                somaAbaixo.set(comp, Math.round(((somaAbaixo.get(comp) || 0) + val) * 100) / 100)
+              }
+              countItens++
+            }
+
+            if (countItens > 0) {
+              let bateu = false
+              for (const [comp, valCand] of cand.valoresComp.entries()) {
+                const valSoma = somaAbaixo.get(comp) || 0
+                if (Math.abs(valCand - valSoma) < 0.01 && valCand > 0) {
+                  bateu = true
+                  break
+                }
+              }
+              if (bateu) {
+                indicesSubtotais.add(i)
+              }
+            }
+          }
+        }
+
+        const mapaTodosSubtotaisPorComp = new Map<string, Set<number>>()
+        for (const idxSub of indicesSubtotais) {
+          const lSub = linhasAba[idxSub]
+          for (const [comp, val] of lSub.valoresComp.entries()) {
+            if (val > 0) {
+              if (!mapaTodosSubtotaisPorComp.has(comp)) {
+                mapaTodosSubtotaisPorComp.set(comp, new Set())
+              }
+              mapaTodosSubtotaisPorComp.get(comp)!.add(val)
+            }
+          }
+        }
+
+        let grupoAtualAzul = ''
+        let grupoAtualIdx = -1
+        const somaItensBlocoAtual = new Map<string, number>()
+
+        for (let i = 0; i < linhasAba.length; i++) {
+          const l = linhasAba[i]
+          if (l.ehDescarteTotal) {
+            grupoAtualAzul = ''
+            grupoAtualIdx = -1
+            somaItensBlocoAtual.clear()
+            continue
+          }
+
+          const isSubtotal = indicesSubtotais.has(i)
+
+          if (isSubtotal) {
+            grupoAtualAzul = capitalizarTitulo(l.texto)
+            grupoAtualIdx = i
+            somaItensBlocoAtual.clear()
+            if (!subtotaisPlanilhaAzul.has(grupoAtualAzul)) {
+              subtotaisPlanilhaAzul.set(grupoAtualAzul, new Map())
+            }
+            const mapComp = subtotaisPlanilhaAzul.get(grupoAtualAzul)!
+            for (const [comp, val] of l.valoresComp.entries()) {
+              mapComp.set(comp, val)
+            }
+            continue
+          }
+
+          if (!grupoAtualAzul) {
+            continue
+          }
+
+          const subtotaisDoGrupoAtual = subtotaisPlanilhaAzul.get(grupoAtualAzul)
+          if (subtotaisDoGrupoAtual && subtotaisDoGrupoAtual.size > 0) {
+            let todasCompsAtivasAtingiramSubtotal = true
+            let tevePeloMenosUmaCompComSubtotal = false
+
+            for (const [comp, subtotalEsperado] of subtotaisDoGrupoAtual.entries()) {
+              if (subtotalEsperado > 0) {
+                tevePeloMenosUmaCompComSubtotal = true
+                const somaAtual = somaItensBlocoAtual.get(comp) || 0
+                if (subtotalEsperado - somaAtual > 0.0101) {
+                  todasCompsAtivasAtingiramSubtotal = false
+                  break
+                }
+              }
+            }
+
+            if (tevePeloMenosUmaCompComSubtotal && todasCompsAtivasAtingiramSubtotal) {
+              grupoAtualAzul = ''
+              grupoAtualIdx = -1
+              somaItensBlocoAtual.clear()
+              continue
+            }
+          }
+
+          const semCodigo = !l.cell0 || !/^\d+(\.\d+)?$/.test(l.cell0.trim())
+          let ehMarcadorFronteiraOuSubtotalExterno = false
+
+          if (semCodigo) {
+            for (const [comp, val] of l.valoresComp.entries()) {
+              const subValores = mapaTodosSubtotaisPorComp.get(comp)
+              if (subValores && subValores.has(val)) {
+                const subGrupoAtual = subtotaisPlanilhaAzul.get(grupoAtualAzul)?.get(comp)
+                if (subGrupoAtual === undefined || Math.abs(subGrupoAtual - val) > 0.01) {
+                  ehMarcadorFronteiraOuSubtotalExterno = true
+                  break
+                }
+              }
+            }
+          }
+
+          if (ehMarcadorFronteiraOuSubtotalExterno) {
+            grupoAtualAzul = ''
+            grupoAtualIdx = -1
+            continue
+          }
+
+          const grupoNomeEfetivo = grupoAtualAzul || 'Geral'
+          const descricaoPadronizada = capitalizarTitulo(l.texto)
+          const classificacao = inferirClassificacao(
+            `${grupoNomeEfetivo} ${descricaoPadronizada}`,
+            'DESPESAS',
+          )
+          const fornNomePadronizado = capitalizarTitulo(
+            normalizarNomeFornecedor(descricaoPadronizada),
+          )
+          fornecedoresDetectadosSet.add(fornNomePadronizado)
+
+          const fornObj = mapaFornecedoresPorNome.get(normalizarTexto(fornNomePadronizado))
+          const grupoObj = mapaGruposPorNome.get(normalizarTexto(grupoNomeEfetivo))
+          const descObj = mapaDescricoesPorNome.get(normalizarTexto(descricaoPadronizada))
+
+          for (const colComp of colunasCompetencias) {
+            const valor = l.valoresComp.get(colComp.competencia) || 0
+            if (valor <= 0) continue
+
+            const chaveDedup = gerarChaveDeduplicacao({
+              lojaId: lojaObj.id,
+              identificadorItem: descricaoPadronizada,
+              data: colComp.dataIso,
+              parcela: '1/1',
+              valor,
+            })
+
+            const itemLanc: ItemLancamentoImportado = {
+              tipoAba: 'DESPESAS',
+              abaNome: sheetName,
+              lojaCodigo: codigoLx,
+              lojaId: lojaObj.id,
+              lojaNome: lojaObj.nome,
+              data: colComp.dataIso,
+              competencia: colComp.competencia,
+              ano: parseInt(colComp.competencia.split('-')[0], 10),
+              mes: parseInt(colComp.competencia.split('-')[1], 10),
+              classificacao,
+              grupoNome: grupoNomeEfetivo,
+              grupoId: grupoObj?.id,
+              descricaoNome: descricaoPadronizada,
+              descricaoId: descObj?.id,
+              fornecedorNomeOriginal: descricaoPadronizada,
+              fornecedorNomePadronizado: fornNomePadronizado,
+              fornecedorId: fornObj?.id,
+              valor,
+              observacao: `Importado de ${sheetName} (competência ${colComp.competencia})`,
+              dataVencimento: colComp.dataIso,
+              dataPagamento: colComp.dataIso,
+              statusParcela: 'Paga',
+              numeroParcela: 1,
+              totalParcelas: 1,
+              identificadorParcela: '1/1',
+              chaveDedup,
+            }
+
+            if (chavesDoLote.has(chaveDedup)) {
+              linhasDuplicadasAba++
+              itemLanc.ehDuplicado = true
+              itemLanc.motivoDuplicado = 'Duplicado dentro do próprio arquivo'
+              lancamentosDuplicados.push(itemLanc)
+            } else {
+              chavesDoLote.add(chaveDedup)
+              linhasValidasAba++
+              totalValorAba += valor
+              lancamentosValidos.push(itemLanc)
+
+              if (!somaItensPorGrupoComp.has(grupoNomeEfetivo)) {
+                somaItensPorGrupoComp.set(grupoNomeEfetivo, new Map())
+              }
+              const mapSoma = somaItensPorGrupoComp.get(grupoNomeEfetivo)!
+              const somaAtual = mapSoma.get(colComp.competencia) || 0
+              mapSoma.set(colComp.competencia, Math.round((somaAtual + valor) * 100) / 100)
+
+              const somaBlocoAtual = somaItensBlocoAtual.get(colComp.competencia) || 0
+              somaItensBlocoAtual.set(
+                colComp.competencia,
+                Math.round((somaBlocoAtual + valor) * 100) / 100,
+              )
+            }
+          }
+
+          if (i % 200 === 0) {
+            await yieldToMain()
+          }
+        }
+      }
+
+      const divergenciasSubtotais: DivergenciaSubtotalGrupo[] = []
+      if (isLayoutAzul) {
+        for (const [grpNome, mapCompSub] of subtotaisPlanilhaAzul.entries()) {
+          const mapSoma = somaItensPorGrupoComp.get(grpNome)
+          for (const [comp, valSubtotal] of mapCompSub.entries()) {
+            const somaItens = mapSoma ? mapSoma.get(comp) || 0 : 0
+            const diff = Math.round((somaItens - valSubtotal) * 100) / 100
+            if (Math.abs(diff) > 0.0101) {
+              divergenciasSubtotais.push({
+                grupo: grpNome,
+                competencia: comp,
+                subtotalPlanilha: valSubtotal,
+                somaItens,
+                diferenca: diff,
+              })
+              avisos.push(
+                `Aba "${sheetName}" grupo "${grpNome}" (${comp}): subtotal planilha R$ ${valSubtotal.toFixed(2)} vs soma itens R$ ${somaItens.toFixed(2)} (dif: R$ ${diff.toFixed(2)})`,
+              )
+            }
+          }
+        }
+        divergenciasSubtotaisAba = divergenciasSubtotais
+      }
+    } else if (tipoAba === 'BOLETOS') {
+      let ehMatricial = false
+      let headerRowIdxMatriz = -1
+      let colFornMatriz = -1
+      const colunasCompetenciasMatriz: { colIdx: number; competencia: string; dataIso: string }[] =
+        []
+
+      for (let r = 0; r < Math.min(rows.length, 15); r++) {
+        const row = rows[r]
+        if (!Array.isArray(row)) continue
+
+        let cForn = -1
+        const comps: { colIdx: number; competencia: string; dataIso: string }[] = []
+
+        row.forEach((cell, idx) => {
+          const norm = normalizarTexto(cell)
+          if (!norm) return
+
+          if (
+            norm === 'fornecedor' ||
+            norm.includes('fornecedores') ||
+            norm.includes('favorecido') ||
+            norm.includes('beneficiario')
+          ) {
+            cForn = idx
+          } else {
+            const comp = parseCompetenciaHeader(cell)
+            if (comp) {
+              const [anoStr] = comp.split('-')
+              const ano = parseInt(anoStr, 10)
+              if (ano >= 2026 && ano <= 2027) {
+                const dataIso = `${comp}-01`
+                comps.push({ colIdx: idx, competencia: comp, dataIso })
+              }
+            }
+          }
+        })
+
+        if (cForn >= 0 && comps.length >= 2) {
+          ehMatricial = true
+          headerRowIdxMatriz = r
+          colFornMatriz = cForn
+          colunasCompetenciasMatriz.push(...comps)
+          break
+        }
+      }
+
+      if (ehMatricial) {
+        for (let r = headerRowIdxMatriz + 1; r < rows.length; r++) {
+          linhasLidasAba++
+          totalLinhasPercorridas++
+          const row = rows[r]
+          if (!Array.isArray(row) || row.length === 0) continue
+
+          const cellForn = colFornMatriz >= 0 ? row[colFornMatriz] : row[0]
+          const rawForn = cellForn !== undefined && cellForn !== null ? String(cellForn).trim() : ''
+          if (!rawForn) continue
+
+          const normForn = normalizarTexto(rawForn)
+          if (
+            normForn.startsWith('total') ||
+            normForn.startsWith('subtotal') ||
+            normForn.includes('total geral') ||
+            normForn.includes('somatorio') ||
+            normForn === 'fornecedor' ||
+            normForn === 'fornecedores' ||
+            normForn === 'favorecido' ||
+            normForn === 'boletos' ||
+            (normForn.includes('royalties campanha') && normForn.includes('total'))
+          ) {
+            continue
+          }
+
+          if (
+            normForn === 'total' ||
+            normForn.startsWith('total ') ||
+            normForn.endsWith(' total')
+          ) {
+            continue
+          }
+
+          const nomeFornPadronizado = capitalizarTitulo(rawForn)
+          fornecedoresDetectadosSet.add(nomeFornPadronizado)
+          const fornObj = mapaFornecedoresPorNome.get(normalizarTexto(nomeFornPadronizado))
+          const descObj = mapaDescricoesPorNome.get(normalizarTexto(nomeFornPadronizado))
+          const classificacao = inferirClassificacao(rawForn, 'BOLETOS')
+
+          for (const colComp of colunasCompetenciasMatriz) {
+            const cellValor = row[colComp.colIdx]
+            const valor = parseNumeroSeguro(cellValor)
+            if (valor <= 0) continue
+
+            const [anoStr, mesStr] = colComp.competencia.split('-')
+            const ano = parseInt(anoStr, 10)
+            const mes = parseInt(mesStr, 10)
+
+            if (ano < 2025 || ano > 2027) {
+              linhasErrosAba++
+              avisos.push(
+                `Aba "${sheetName}" linha ${r + 1}: competência "${colComp.competencia}" fora da faixa 2025–2027.`,
+              )
+              continue
+            }
+            if (ano < 2026) continue
+
+            const chaveDedup = gerarChaveDeduplicacao({
+              lojaId: lojaObj.id,
+              identificadorItem: nomeFornPadronizado,
+              data: colComp.dataIso,
+              parcela: '1/1',
+              valor,
+            })
+
+            const ehBoletoFuturo = colComp.competencia > mesCorrenteRef
+            const statusParcela: StatusDespesaParcela = ehBoletoFuturo ? 'Pendente' : 'Paga'
+            const dataPagamento = ehBoletoFuturo ? undefined : colComp.dataIso
+            const observacao = ehBoletoFuturo
+              ? `Boleto ${nomeFornPadronizado} (${sheetName} - a pagar vencimento ${colComp.dataIso})`
+              : `Boleto ${nomeFornPadronizado} (${sheetName} - competência ${colComp.competencia})`
+
+            const itemLanc: ItemLancamentoImportado = {
+              tipoAba: 'BOLETOS',
+              abaNome: sheetName,
+              lojaCodigo: codigoLx,
+              lojaId: lojaObj.id,
+              lojaNome: lojaObj.nome,
+              data: colComp.dataIso,
+              competencia: colComp.competencia,
+              ano,
+              mes,
+              classificacao,
+              fornecedorNomeOriginal: rawForn,
+              fornecedorNomePadronizado: nomeFornPadronizado,
+              fornecedorId: fornObj?.id,
+              descricaoNome: rawForn,
+              descricaoId: descObj?.id,
+              valor,
+              observacao,
+              dataVencimento: colComp.dataIso,
+              dataPagamento,
+              statusParcela,
+              numeroParcela: 1,
+              totalParcelas: 1,
+              identificadorParcela: '1/1',
+              chaveDedup,
+            }
+
+            if (chavesDoLote.has(chaveDedup)) {
+              linhasDuplicadasAba++
+              itemLanc.ehDuplicado = true
+              itemLanc.motivoDuplicado = 'Duplicado dentro do próprio arquivo'
+              lancamentosDuplicados.push(itemLanc)
+            } else {
+              chavesDoLote.add(chaveDedup)
+              linhasValidasAba++
+              totalValorAba += valor
+              lancamentosValidos.push(itemLanc)
+            }
+          }
+
+          if (r % 200 === 0) {
+            await yieldToMain()
+          }
+        }
+      } else {
+        // LINEAR
+        let headerRowIdx = -1
+        let colForn = 0
+        let colComp = -1
+        let colValor = -1
+
+        for (let r = 0; r < Math.min(rows.length, 10); r++) {
+          const row = rows[r]
+          if (!Array.isArray(row)) continue
+
+          let foundForn = -1
+          let foundComp = -1
+          let foundVal = -1
+
+          row.forEach((cell, idx) => {
+            const norm = normalizarTexto(cell)
+            if (!norm) return
+
+            if (
+              norm === 'fornecedor' ||
+              norm.includes('fornecedores') ||
+              norm.includes('favorecido') ||
+              norm.includes('beneficiario')
+            ) {
+              if (foundForn < 0) foundForn = idx
+            } else if (
+              norm.includes('valor') ||
+              norm.includes('vlr') ||
+              norm.includes('r$') ||
+              norm.includes('pago') ||
+              norm === 'total' ||
+              norm.includes('total pago')
+            ) {
+              if (foundVal < 0) foundVal = idx
+            } else if (
+              norm.includes('mes') ||
+              norm.includes('competencia') ||
+              norm.includes('data') ||
+              norm.includes('vencimento') ||
+              norm.includes('lancamento') ||
+              norm.includes('periodo')
+            ) {
+              if (foundComp < 0) foundComp = idx
+            }
+          })
+
+          if (
+            foundForn >= 0 ||
+            (foundComp >= 0 && foundVal >= 0) ||
+            (foundVal >= 0 && foundForn >= 0)
+          ) {
+            headerRowIdx = r
+            if (foundForn >= 0) colForn = foundForn
+            if (foundComp >= 0) colComp = foundComp
+            if (foundVal >= 0) colValor = foundVal
+            break
+          }
+        }
+
+        const startRow = headerRowIdx >= 0 ? headerRowIdx + 1 : 0
+
+        if (colValor < 0) {
+          const pontuacaoColunas: Record<number, number> = {}
+          for (let r = startRow; r < Math.min(rows.length, startRow + 30); r++) {
+            const row = rows[r]
+            if (!Array.isArray(row)) continue
+            row.forEach((cell, idx) => {
+              if (idx === colForn) return
+              const num = parseNumeroSeguro(cell)
+              if (num > 0) {
+                const ehSerial =
+                  num >= 40000 && num <= 60000 && Math.abs(num - Math.round(num)) < 0.001
+                if (!ehSerial) {
+                  const temCasasDecimais = Math.abs(num - Math.round(num)) >= 0.01
+                  pontuacaoColunas[idx] = (pontuacaoColunas[idx] || 0) + (temCasasDecimais ? 2 : 1)
+                }
+              }
+            })
+          }
+
+          let melhorCol = -1
+          let maxPontos = 0
+          for (const [colIdxStr, pontos] of Object.entries(pontuacaoColunas)) {
+            const cIdx = parseInt(colIdxStr, 10)
+            if (pontos > maxPontos) {
+              maxPontos = pontos
+              melhorCol = cIdx
+            }
+          }
+
+          if (melhorCol >= 0) {
+            colValor = melhorCol
+          } else {
+            colValor = 3
+          }
+        }
+
+        if (colComp < 0) {
+          colComp = colValor === 2 ? 1 : 2
+        }
+
+        for (let r = startRow; r < rows.length; r++) {
+          linhasLidasAba++
+          totalLinhasPercorridas++
+          const row = rows[r]
+          if (!Array.isArray(row) || row.length === 0) continue
+
+          const cellForn =
+            row[colForn] !== undefined && row[colForn] !== null ? row[colForn] : row[0]
+          const rawForn = cellForn !== undefined && cellForn !== null ? String(cellForn).trim() : ''
+          if (!rawForn) continue
+
+          const normForn = normalizarTexto(rawForn)
+          if (
+            normForn.startsWith('total') ||
+            normForn.startsWith('subtotal') ||
+            normForn.includes('total geral') ||
+            normForn.includes('somatorio') ||
+            normForn === 'fornecedor' ||
+            normForn === 'fornecedores' ||
+            normForn === 'favorecido' ||
+            normForn === 'boletos'
+          ) {
+            continue
+          }
+
+          let valor = 0
+          const cellValorDireto = row[colValor]
+          valor = parseNumeroSeguro(cellValorDireto)
+
+          if (valor <= 0) {
+            for (let c = 0; c < row.length; c++) {
+              if (c === colForn || c === colComp) continue
+              const candVal = parseNumeroSeguro(row[c])
+              if (candVal > 0) {
+                const ehSerialData = candVal >= 40000 && candVal <= 60000
+                if (!ehSerialData) {
+                  valor = candVal
+                  break
+                }
+              }
+            }
+          }
+
+          if (valor <= 0) continue
+
+          const cellComp = row[colComp]
+          let dataIso = parseDataPlanilha(cellComp)
+          let compIso = parseCompetenciaHeader(cellComp)
+
+          if (!compIso && !dataIso) {
+            for (let c = 0; c < row.length; c++) {
+              if (c === colForn || c === colValor) continue
+              const candComp = parseCompetenciaHeader(row[c])
+              if (candComp) {
+                compIso = candComp
+                break
+              }
+              const candData = parseDataPlanilha(row[c])
+              if (candData) {
+                dataIso = candData
+                break
+              }
+            }
+          }
+
+          if (!dataIso && compIso) {
+            dataIso = `${compIso}-01`
+          } else if (dataIso && !compIso) {
+            compIso = dataIso.slice(0, 7)
+          }
+
+          if (!dataIso || !compIso) {
+            continue
+          }
+
+          const [anoStr, mesStr] = compIso.split('-')
+          const ano = parseInt(anoStr, 10)
+          const mes = parseInt(mesStr, 10)
+
+          if (ano < 2026) continue
+
+          const nomeFornPadronizado = capitalizarTitulo(rawForn)
+          fornecedoresDetectadosSet.add(nomeFornPadronizado)
+          const fornObj = mapaFornecedoresPorNome.get(normalizarTexto(nomeFornPadronizado))
+          const descObj = mapaDescricoesPorNome.get(normalizarTexto(nomeFornPadronizado))
+
+          const infoParc =
+            extrairInfoParcela(row[1]) || extrairInfoParcela(row[2]) || extrairInfoParcela(rawForn)
+
+          const numParcela = infoParc?.numero || 1
+          const totParcelas = infoParc?.total || 1
+          const idParcela = infoParc?.identificador || '1/1'
+
+          const chaveDedup = gerarChaveDeduplicacao({
+            lojaId: lojaObj.id,
+            identificadorItem: nomeFornPadronizado,
+            data: dataIso,
+            parcela: idParcela,
+            valor,
+          })
+
+          const ehBoletoFuturo = compIso > mesCorrenteRef
+          const statusParcela: StatusDespesaParcela = ehBoletoFuturo ? 'Pendente' : 'Paga'
+          const dataPagamento = ehBoletoFuturo ? undefined : dataIso
+          const observacao = ehBoletoFuturo
+            ? `Boleto ${nomeFornPadronizado} (${sheetName} - a pagar vencimento ${dataIso})`
+            : `Boleto ${nomeFornPadronizado} (${sheetName} - competência ${compIso})`
+
+          const itemLanc: ItemLancamentoImportado = {
+            tipoAba: 'BOLETOS',
+            abaNome: sheetName,
+            lojaCodigo: codigoLx,
+            lojaId: lojaObj.id,
+            lojaNome: lojaObj.nome,
+            data: dataIso,
+            competencia: compIso,
+            ano,
+            mes,
+            classificacao: inferirClassificacao(rawForn, 'BOLETOS'),
+            fornecedorNomeOriginal: rawForn,
+            fornecedorNomePadronizado: nomeFornPadronizado,
+            fornecedorId: fornObj?.id,
+            descricaoNome: rawForn,
+            descricaoId: descObj?.id,
+            valor,
+            observacao,
+            dataVencimento: dataIso,
+            dataPagamento,
+            statusParcela,
+            numeroParcela: numParcela,
+            totalParcelas: totParcelas,
+            identificadorParcela: idParcela,
+            chaveDedup,
+          }
+
+          if (chavesDoLote.has(chaveDedup)) {
+            linhasDuplicadasAba++
+            itemLanc.ehDuplicado = true
+            itemLanc.motivoDuplicado = 'Duplicado dentro do próprio arquivo'
+            lancamentosDuplicados.push(itemLanc)
+          } else {
+            chavesDoLote.add(chaveDedup)
+            linhasValidasAba++
+            totalValorAba += valor
+            lancamentosValidos.push(itemLanc)
+          }
+
+          if (r % 200 === 0) {
+            await yieldToMain()
+          }
+        }
+      }
+    }
+
+    resumosAbas.push({
+      nome: sheetName,
+      tipo: tipoAba,
+      lojaCodigo: codigoLx,
+      lojaEncontrada: true,
+      lojaNome: lojaObj.nome,
+      linhasLidas: linhasLidasAba,
+      linhasValidas: linhasValidasAba,
+      linhasDuplicadas: linhasDuplicadasAba,
+      linhasErros: linhasErrosAba,
+      totalValor: Math.round(totalValorAba * 100) / 100,
+      divergenciasSubtotais: divergenciasSubtotaisAba,
+      status: linhasValidasAba > 0 ? 'processada' : 'sem_linhas_validas',
+    })
+  }
+
+  const totalValorValido =
+    Math.round(lancamentosValidos.reduce((acc, it) => acc + (it.valor || 0), 0) * 100) / 100
+
+  const res: ResultadoParseDespesasEBoletos = {
+    sucesso: erros.length === 0,
+    resumosAbas,
+    lancamentosValidos,
+    lancamentosDuplicados,
+    totalValido: lancamentosValidos.length,
+    totalDuplicado: lancamentosDuplicados.length,
+    totalValorValido,
+    fornecedoresDetectados: Array.from(fornecedoresDetectadosSet).sort(),
+    erros,
+    avisos,
+  }
+
+  if (onProgresso) {
+    onProgresso({
+      etapa: 'concluida',
+      totalAbas: totalSheets,
+      linhasLidasTotal: totalLinhasPercorridas,
+      lancamentosValidosTotal: lancamentosValidos.length,
+      mensagem: `Leitura concluída: ${lancamentosValidos.length} lançamentos válidos encontrados.`,
+    })
+  }
+
+  return res
 }
 
 export function parseDespesasEBoletosWorkbook(
@@ -982,8 +2229,8 @@ export function parseDespesasEBoletosWorkbook(
 
         // 2ª passada: se o arquivo não tiver cellStyles preservados ou não tiver marcado nada com estilo azul,
         // identificamos linhas de subtotal pelo comportamento estrutural de soma de bloco.
-        // Também detectamos linhas com rótulo de grupo clássico (ex: "DESPESAS DIVERSAS", "CONSUMO", "DIVERSOS",
-        // "IMPOSTOS", "TAXAS", "OCUPAÇÃO", "SERVIÇOS", etc.) ou sem código que introduzem um subgrupo.
+        // OTIMIZAÇÃO: Limitar a janela de busca para no máximo 60 linhas seguintes (blocos de despesas têm 1 a ~30 itens).
+        // Isso elimina o loop O(N^2) que travava abas com milhares de linhas.
         if (indicesSubtotais.size === 0) {
           // Varredura para encontrar divisores de subtotal de grupo
           for (let i = 0; i < linhasAba.length; i++) {
@@ -992,11 +2239,12 @@ export function parseDespesasEBoletosWorkbook(
             if (cand.valoresComp.size === 0) continue
 
             // A linha candidata deve ter linhas de item depois dela
-            let somaBloco = new Map<string, number>()
+            const somaBloco = new Map<string, number>()
             let bateuPeloMenosUma = false
             let qtdItensBloco = 0
+            const maxLookahead = Math.min(linhasAba.length, i + 60)
 
-            for (let j = i + 1; j < linhasAba.length; j++) {
+            for (let j = i + 1; j < maxLookahead; j++) {
               const linhaSeguinte = linhasAba[j]
               if (linhaSeguinte.ehDescarteTotal) break
 
@@ -1064,9 +2312,11 @@ export function parseDespesasEBoletosWorkbook(
 
           if (semCodigo && ehNomeGrupoConhecido) {
             // Verifica se itens subsequentes até o próximo subtotal somam os valores dessa linha
-            let somaAbaixo = new Map<string, number>()
+            // Janela limitada para evitar O(N^2)
+            const somaAbaixo = new Map<string, number>()
             let countItens = 0
-            for (let j = i + 1; j < linhasAba.length; j++) {
+            const maxLookahead3 = Math.min(linhasAba.length, i + 60)
+            for (let j = i + 1; j < maxLookahead3; j++) {
               if (indicesSubtotais.has(j) || linhasAba[j].ehDescarteTotal) break
               for (const [comp, val] of linhasAba[j].valoresComp.entries()) {
                 somaAbaixo.set(comp, Math.round(((somaAbaixo.get(comp) || 0) + val) * 100) / 100)
