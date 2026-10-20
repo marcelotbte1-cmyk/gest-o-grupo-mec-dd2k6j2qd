@@ -56,7 +56,7 @@ export interface ItemLancamentoImportado {
   erro?: string
 }
 
-export type StatusAbaImportada = 'importada' | 'aba_ignorada'
+export type StatusAbaImportada = 'importada' | 'aba_ignorada' | 'processada' | 'sem_linhas_validas'
 
 export interface DivergenciaSubtotalGrupo {
   grupo: string
@@ -71,6 +71,7 @@ export interface ResumoAbaImportada {
   tipo: TipoAbaImportada | 'IGNORADA'
   lojaCodigo: string
   lojaEncontrada: boolean
+  lojaNome?: string
   linhasLidas: number
   linhasValidas: number
   linhasDuplicadas: number
@@ -1751,6 +1752,9 @@ export async function parseDespesasEBoletosWorkbookAsync(
     })
   }
 
+  const totalValido = lancamentosValidos.length
+  const totalDuplicado = lancamentosDuplicados.length
+  const totalLido = totalValido + totalDuplicado
   const totalValorValido =
     Math.round(lancamentosValidos.reduce((acc, it) => acc + (it.valor || 0), 0) * 100) / 100
 
@@ -1759,8 +1763,9 @@ export async function parseDespesasEBoletosWorkbookAsync(
     resumosAbas,
     lancamentosValidos,
     lancamentosDuplicados,
-    totalValido: lancamentosValidos.length,
-    totalDuplicado: lancamentosDuplicados.length,
+    totalLido,
+    totalValido,
+    totalDuplicado,
     totalValorValido,
     fornecedoresDetectados: Array.from(fornecedoresDetectadosSet).sort(),
     erros,

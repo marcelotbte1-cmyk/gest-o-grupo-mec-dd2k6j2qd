@@ -5,8 +5,8 @@
  */
 
 // Timestamp do bundle atualizado para este ciclo
-export const BUILD_TIME = '2026-04-05T14:45:00.000Z'
-export const APP_BASE_VERSION = 'v0.0.227'
+export const BUILD_TIME = '2026-04-05T15:00:00.000Z'
+export const APP_BASE_VERSION = 'v0.0.229'
 
 /**
  * Retorna o rótulo linear da versão com data/hora do build para conferência no header
