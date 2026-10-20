@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-19T23:26:16.630Z",
+  "generatedAt": "2026-10-20T00:09:33.859Z",
   "collections": [
     {
       "name": "users",
@@ -6455,7 +6455,9 @@
         "CREATE INDEX `idx_desp_lanc_data` ON `despesas_lancamentos` (data)",
         "CREATE INDEX `idx_desp_lanc_loja_data` ON `despesas_lancamentos` (loja_id, data)",
         "CREATE INDEX `idx_desp_lanc_tipo` ON `despesas_lancamentos` (tipo)",
-        "CREATE INDEX `idx_desp_lanc_tipo_comp` ON `despesas_lancamentos` (tipo, competencia)"
+        "CREATE INDEX `idx_desp_lanc_tipo_comp` ON `despesas_lancamentos` (tipo, competencia)",
+        "CREATE INDEX `idx_desp_lanc_loja_tipo_comp_created` ON `despesas_lancamentos` (loja_id, tipo, competencia, created)",
+        "CREATE INDEX `idx_desp_lanc_tipo_comp_created` ON `despesas_lancamentos` (tipo, competencia, created)"
       ]
     },
     {
@@ -6692,7 +6694,9 @@
         "CREATE INDEX idx_desp_parc_venc ON despesas_parcelas (data_vencimento)",
         "CREATE INDEX idx_desp_parc_status ON despesas_parcelas (status)",
         "CREATE INDEX idx_desp_parc_forn ON despesas_parcelas (fornecedor_id)",
-        "CREATE INDEX idx_desp_parc_venc_status ON despesas_parcelas (data_vencimento, status)"
+        "CREATE INDEX idx_desp_parc_venc_status ON despesas_parcelas (data_vencimento, status)",
+        "CREATE INDEX `idx_desp_parc_status_venc` ON `despesas_parcelas` (status, data_vencimento)",
+        "CREATE INDEX `idx_desp_parc_loja_status_venc` ON `despesas_parcelas` (loja_id, status, data_vencimento)"
       ]
     },
     {

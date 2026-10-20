@@ -716,6 +716,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               <span className="font-semibold text-slate-800 text-sm hidden sm:inline">
                 Sistema Integrado Grupo MeC
               </span>
+              <span
+                className="text-[11px] text-slate-400 font-mono select-none"
+                title="Versão do bundle"
+              >
+                v0.0.226
+              </span>
               {lojaAtiva && (
                 <Badge
                   variant="secondary"

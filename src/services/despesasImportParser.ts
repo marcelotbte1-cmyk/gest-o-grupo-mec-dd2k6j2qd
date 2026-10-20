@@ -2613,13 +2613,18 @@ export async function salvarLoteDespesasEBoletos(params: {
           hookExecutado = true
         } catch (errHookLote: any) {
           const statusErro = errHookLote?.status || errHookLote?.response?.status
-          // Se for erro de rota não encontrada (404) ou ambiente mockado sem rota, cai para fallback
-          if (
-            statusErro === 404 ||
-            String(errHookLote?.message || '').includes('send is not a function')
-          ) {
+          // Regra (3): garantir que a importação chame PRIMEIRO a rota /backend/v1/despesas/importar-lote
+          // e, se ela não responder (ex: 404 ou indisponível), ABORTAR com mensagem clara em vez de cair silenciosamente para /api/batch ou creates individuais.
+          if (statusErro === 404) {
+            const msgErro = 'rota de importação não disponível — atualize a página'
+            console.error(`[Despesas Import Server-Side] ${msgErro}`)
+            detalhesPorLoja[lojaCod].erros += loteItens.length
+            res.errosPorLinha.push(msgErro)
+            throw new Error(msgErro)
+          } else if (String(errHookLote?.message || '').includes('send is not a function')) {
+            // Apenas para ambientes de testes de unidade sem pb.send implementado
             console.warn(
-              `[Despesas Import] Hook server-side indisponível (${statusErro}), acionando fallback client-side`,
+              `[Despesas Import] pb.send não implementado no mock de teste, acionando fallback client-side para testes`,
             )
             hookExecutado = false
           } else {
