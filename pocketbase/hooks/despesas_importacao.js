@@ -35,9 +35,6 @@ routerAdd('POST', '/backend/v1/despesas/importar-lote', (e) => {
     })
   }
 
-  const lancCol = $app.findCollectionByNameOrId('despesas_lancamentos')
-  const parcCol = $app.findCollectionByNameOrId('despesas_parcelas')
-
   function numVal(val, decimais) {
     if (val === undefined || val === null || val === '') return 0
     const n = Number(val)
@@ -51,11 +48,54 @@ routerAdd('POST', '/backend/v1/despesas/importar-lote', (e) => {
     return String(val).trim()
   }
 
+  function gerarIdPB() {
+    try {
+      if (typeof $security !== 'undefined' && $security.pseudorandomStringWithAlphabet) {
+        return $security.pseudorandomStringWithAlphabet(15, 'abcdefghijklmnopqrstuvwxyz0123456789')
+      }
+    } catch (_) {}
+    const chars = 'abcdefghijklmnopqrstuvwxyz0123456789'
+    let res = ''
+    for (let i = 0; i < 15; i++) {
+      res += chars.charAt(Math.floor(Math.random() * chars.length))
+    }
+    return res
+  }
+
+  function normalizarDataIso(d) {
+    if (!d) return ''
+    let s = String(d).trim()
+    if (!s) return ''
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+      return s + ' 00:00:00.000Z'
+    }
+    if (s.includes('T')) {
+      s = s.replace('T', ' ')
+    }
+    if (!s.endsWith('Z') && !s.includes('+') && !s.includes('-')) {
+      s = s + '.000Z'
+    }
+    return s
+  }
+
+  function inserirRegistroDireto(txApp, tabela, colunas) {
+    if (txApp.db && typeof txApp.db().insert === 'function') {
+      txApp.db().insert(tabela, colunas).execute()
+      return
+    }
+    const keys = Object.keys(colunas)
+    const placeholders = keys.map((k) => '{:' + k + '}').join(', ')
+    const sql = 'INSERT INTO ' + tabela + ' (' + keys.join(', ') + ') VALUES (' + placeholders + ')'
+    txApp.db().newQuery(sql).bind(colunas).execute()
+  }
+
   let gravados = 0
   let falhados = 0
   const motivosFalha = []
   const idsLancGravados = []
   const idsParcGravados = []
+
+  const agoraIso = new Date().toISOString().replace('T', ' ')
 
   try {
     $app.runInTransaction((txApp) => {
@@ -82,101 +122,89 @@ routerAdd('POST', '/backend/v1/despesas/importar-lote', (e) => {
         }
 
         try {
-          const lancRec = new Record(lancCol)
-          lancRec.set('loja_id', lojaId)
-          lancRec.set('competencia', competencia)
-          lancRec.set('ano', ano)
-          lancRec.set('mes', mes)
-          lancRec.set('valor', valor)
-          lancRec.set('tipo', tipo)
-
+          const lancId = strVal(lPayload.id) || gerarIdPB()
           const dataVal = strVal(lPayload.data)
-          if (dataVal) lancRec.set('data', dataVal)
-
           const classif = strVal(lPayload.classificacao)
-          if (classif === 'CMV' || classif === 'Despesa') {
-            lancRec.set('classificacao', classif)
+          const obs = strVal(lPayload.observacao)
+          const qtdParc = Number(lPayload.qtd_parcelas) || 1
+          const criadoPorId = strVal(lPayload.criado_por_id || authRecord.id)
+          const atualizadoPorId = strVal(lPayload.atualizado_por_id || authRecord.id)
+          const fornNome = strVal(lPayload.fornecedor_nome)
+          const grupoId = strVal(lPayload.grupo_id || lPayload.grupoId)
+          const descId = strVal(lPayload.descricao_id || lPayload.descricaoId)
+          const fornId = strVal(lPayload.fornecedor_id || lPayload.fornecedorId)
+
+          const colsLanc = {
+            id: lancId,
+            loja_id: lojaId,
+            competencia: competencia,
+            ano: ano,
+            mes: mes,
+            valor: valor,
+            tipo: tipo,
+            data: dataVal ? normalizarDataIso(dataVal) : '',
+            classificacao: classif === 'CMV' || classif === 'Despesa' ? classif : '',
+            observacao: obs,
+            origem_importacao: 1,
+            qtd_parcelas: qtdParc,
+            periodicidade: strVal(lPayload.periodicidade) || 'mensal',
+            intervalo_dias: Number(lPayload.intervalo_dias) || 30,
+            criado_por_id: criadoPorId,
+            criado_por_nome: strVal(lPayload.criado_por_nome) || 'Importador',
+            atualizado_por_id: atualizadoPorId,
+            atualizado_por_nome: strVal(lPayload.atualizado_por_nome) || 'Importador',
+            fornecedor_nome: fornNome,
+            grupo_id: grupoId,
+            descricao_id: descId,
+            fornecedor_id: fornId,
+            created: agoraIso,
+            updated: agoraIso,
           }
 
-          const obs = strVal(lPayload.observacao)
-          if (obs) lancRec.set('observacao', obs)
+          inserirRegistroDireto(txApp, 'despesas_lancamentos', colsLanc)
+          idsLancGravados.push(lancId)
 
-          lancRec.set('origem_importacao', true)
-
-          const qtdParc = Number(lPayload.qtd_parcelas) || 1
-          lancRec.set('qtd_parcelas', qtdParc)
-          lancRec.set('periodicidade', strVal(lPayload.periodicidade) || 'mensal')
-          lancRec.set('intervalo_dias', Number(lPayload.intervalo_dias) || 30)
-
-          const criadoPorId = strVal(lPayload.criado_por_id || authRecord.id)
-          if (criadoPorId) lancRec.set('criado_por_id', criadoPorId)
-          lancRec.set('criado_por_nome', strVal(lPayload.criado_por_nome) || 'Importador')
-
-          const atualizadoPorId = strVal(lPayload.atualizado_por_id || authRecord.id)
-          if (atualizadoPorId) lancRec.set('atualizado_por_id', atualizadoPorId)
-          lancRec.set('atualizado_por_nome', strVal(lPayload.atualizado_por_nome) || 'Importador')
-
-          const fornNome = strVal(lPayload.fornecedor_nome)
-          if (fornNome) lancRec.set('fornecedor_nome', fornNome)
-
-          const grupoId = strVal(lPayload.grupo_id || lPayload.grupoId)
-          if (grupoId) lancRec.set('grupo_id', grupoId)
-
-          const descId = strVal(lPayload.descricao_id || lPayload.descricaoId)
-          if (descId) lancRec.set('descricao_id', descId)
-
-          const fornId = strVal(lPayload.fornecedor_id || lPayload.fornecedorId)
-          if (fornId) lancRec.set('fornecedor_id', fornId)
-
-          txApp.save(lancRec)
-          idsLancGravados.push(lancRec.id)
-
-          // 2. Gravar Parcela vinculada se enviada
+          // 2. Gravar Parcela vinculada se enviada via inserção direta na mesma transação
           if (pPayload) {
-            const parcRec = new Record(parcCol)
-            parcRec.set('lancamento_id', lancRec.id)
-            parcRec.set('loja_id', strVal(pPayload.loja_id) || lojaId)
-            parcRec.set('tipo', strVal(pPayload.tipo) || tipo)
-
+            const parcId = strVal(pPayload.id) || gerarIdPB()
             const pClassif = strVal(pPayload.classificacao) || classif
-            if (pClassif === 'CMV' || pClassif === 'Despesa') {
-              parcRec.set('classificacao', pClassif)
-            }
-
             const pFornId = strVal(pPayload.fornecedor_id) || fornId
-            if (pFornId) parcRec.set('fornecedor_id', pFornId)
-
             const pFornNome = strVal(pPayload.fornecedor_nome) || fornNome
-            if (pFornNome) parcRec.set('fornecedor_nome', pFornNome)
-
-            parcRec.set('descricao', strVal(pPayload.descricao) || fornNome || 'Despesa')
-            parcRec.set('numero_parcela', Number(pPayload.numero_parcela) || 1)
-            parcRec.set('total_parcelas', Number(pPayload.total_parcelas) || qtdParc)
-            parcRec.set('identificador_parcela', strVal(pPayload.identificador_parcela) || '1/1')
-
             const pValor = pPayload.valor !== undefined ? numVal(pPayload.valor, 2) : valor
-            parcRec.set('valor', pValor)
-
             const dataVenc = strVal(pPayload.data_vencimento) || dataVal || `${competencia}-01`
-            parcRec.set('data_vencimento', dataVenc)
-
             const statusParc = strVal(pPayload.status) === 'Pendente' ? 'Pendente' : 'Paga'
-            parcRec.set('status', statusParc)
+            const ehPaga = statusParc === 'Paga'
+            const dtPag = ehPaga ? strVal(pPayload.data_pagamento) || dataVenc : ''
+            const pagoPorId = ehPaga ? strVal(pPayload.pago_por_id || authRecord.id) : ''
+            const pagoPorNome = ehPaga ? strVal(pPayload.pago_por_nome) || 'Importador' : ''
+            const pObs = strVal(pPayload.observacao) || obs
 
-            if (statusParc === 'Paga') {
-              const dtPag = strVal(pPayload.data_pagamento) || dataVenc
-              parcRec.set('data_pagamento', dtPag)
-              const pagoPorId = strVal(pPayload.pago_por_id || authRecord.id)
-              if (pagoPorId) parcRec.set('pago_por_id', pagoPorId)
-              parcRec.set('pago_por_nome', strVal(pPayload.pago_por_nome) || 'Importador')
+            const colsParc = {
+              id: parcId,
+              lancamento_id: lancId,
+              loja_id: strVal(pPayload.loja_id) || lojaId,
+              tipo: strVal(pPayload.tipo) || tipo,
+              classificacao: pClassif === 'CMV' || pClassif === 'Despesa' ? pClassif : '',
+              fornecedor_id: pFornId,
+              fornecedor_nome: pFornNome,
+              descricao: strVal(pPayload.descricao) || fornNome || 'Despesa',
+              numero_parcela: Number(pPayload.numero_parcela) || 1,
+              total_parcelas: Number(pPayload.total_parcelas) || qtdParc,
+              identificador_parcela: strVal(pPayload.identificador_parcela) || '1/1',
+              valor: pValor,
+              data_vencimento: normalizarDataIso(dataVenc),
+              status: statusParc,
+              data_pagamento: dtPag ? normalizarDataIso(dtPag) : '',
+              pago_por_id: pagoPorId,
+              pago_por_nome: pagoPorNome,
+              origem_importacao: 1,
+              observacao: pObs,
+              created: agoraIso,
+              updated: agoraIso,
             }
 
-            parcRec.set('origem_importacao', true)
-            const pObs = strVal(pPayload.observacao) || obs
-            if (pObs) parcRec.set('observacao', pObs)
-
-            txApp.save(parcRec)
-            idsParcGravados.push(parcRec.id)
+            inserirRegistroDireto(txApp, 'despesas_parcelas', colsParc)
+            idsParcGravados.push(parcId)
           }
 
           gravados++

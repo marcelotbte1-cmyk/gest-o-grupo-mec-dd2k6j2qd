@@ -3671,10 +3671,10 @@ export async function salvarLoteDespesasEBoletos(params: {
       detalhesPorLoja[lojaCod].removidos += totalLExcluidos
     }
 
-    // 4.2 Gravação SERVER-SIDE em lotes de ~300 itens via pb_hooks (/backend/v1/despesas/importar-lote)
-    // Grava lançamentos + parcelas em uma única transação atômica interna no SQLite via $app,
-    // evitando falhas 400 do /api/batch e POSTs individuais lentos de ~1s.
-    const TAMANHO_LOTE_HOOK = 300
+    // 4.2 Gravação SERVER-SIDE em lotes de ~1000 itens via pb_hooks (/backend/v1/despesas/importar-lote)
+    // Grava lançamentos + parcelas em uma única transação atômica direta no SQLite via $app (dbx.insert),
+    // reduzindo o total de requisições e processando cada lote em alta velocidade.
+    const TAMANHO_LOTE_HOOK = 1000
     const totalLotesLoja = Math.ceil(itensLoja.length / TAMANHO_LOTE_HOOK)
 
     // Prepara payload normalizado para um item de importação
