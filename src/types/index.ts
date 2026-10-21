@@ -441,10 +441,14 @@ export interface DreOperacaoBloco {
   temMargemDefinida: boolean
 }
 
+export type FonteFaturamentoDre = 'fechamentos' | 'metas_distribuicao_diaria'
+
 export interface DreCompetenciaResumo {
   competencia: string
   lojaId: string // 'todas' ou id específico
   faturamentoTotal: number
+  fonteFaturamento: FonteFaturamentoDre
+  fonteFaturamentoDescricao: string
   operacoes: DreOperacaoBloco[]
   despesasOperacionaisCaixa: number
   cmvTotal: number

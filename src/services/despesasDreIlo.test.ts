@@ -1,0 +1,227 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { calcularDreIloMes } from './despesas'
+import pb from '@/lib/pocketbase/client'
+import type { Loja } from '@/types'
+
+vi.mock('@/lib/pocketbase/client', () => {
+  return {
+    default: {
+      collection: vi.fn(),
+    },
+  }
+})
+
+describe('calcularDreIloMes - Fonte de Faturamento e decomposição do ILO', () => {
+  const mockLojas = [
+    {
+      id: 'loja1',
+      codigo: 'Loja 01',
+      nome: 'Cacau Show Taubaté Shopping',
+      segmento: 'Franquia Cacau Show',
+      cidade: 'Taubaté',
+      local_tipo: 'Loja de Shopping',
+      gerente: 'Cesar',
+      qtd_caixas: 3,
+      responsavel_fechamento: 'Funcionário',
+      percentual_gis: 0.7,
+      modulo_telemetria: true,
+      modulo_fornecedor: false,
+      empresa_id: 'emp1',
+      d_plus_deposito: 0,
+      created: '2025-01-01',
+      updated: '2025-01-01',
+    },
+    {
+      id: 'loja4',
+      codigo: 'Loja 04',
+      nome: 'Havaianas Taubaté Shopping',
+      segmento: 'Franquia da Havaianas',
+      cidade: 'Taubaté',
+      local_tipo: 'Loja de Shopping',
+      gerente: 'Mariana',
+      qtd_caixas: 2,
+      responsavel_fechamento: 'Funcionário',
+      percentual_gis: 0.7,
+      modulo_telemetria: false,
+      modulo_fornecedor: false,
+      empresa_id: 'emp2',
+      d_plus_deposito: 0,
+      created: '2025-01-01',
+      updated: '2025-01-01',
+    },
+  ] as Loja[]
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('quando NÃO houver fechamentos diários, deve usar o realizado importado de metas_distribuicao_diaria', async () => {
+    const mockCollection = vi.fn().mockImplementation((name: string) => {
+      if (name === 'fechamentos') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([]),
+        }
+      }
+      if (name === 'dre_margens_cmv') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([
+            {
+              id: 'm1',
+              competencia: '2026-01',
+              loja_id: 'loja1',
+              operacao_codigo: 'cacau_show',
+              margem_cmv_percentual: 41,
+            },
+            {
+              id: 'm2',
+              competencia: '2026-01',
+              loja_id: 'loja4',
+              operacao_codigo: 'havaianas',
+              margem_cmv_percentual: 58,
+            },
+          ]),
+        }
+      }
+      if (name === 'despesas_parcelas') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([
+            {
+              id: 'p1',
+              loja_id: 'loja1',
+              tipo: 'despesa',
+              classificacao: 'Despesa',
+              descricao: 'Aluguel fixo',
+              valor: 5000,
+              data_pagamento: '2026-01-10',
+              status: 'Paga',
+            },
+          ]),
+        }
+      }
+      if (name === 'metas_distribuicao_diaria') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([
+            {
+              id: 'dist1',
+              loja_id: 'loja1',
+              competencia: '2026-01',
+              data: '2026-01-02 00:00:00.000Z',
+              dia_mes: 2,
+              realizado_faturamento_dia: 10000,
+            },
+            {
+              id: 'dist2',
+              loja_id: 'loja4',
+              competencia: '2026-01',
+              data: '2026-01-03 00:00:00.000Z',
+              dia_mes: 3,
+              realizado_faturamento_dia: 20000,
+            },
+          ]),
+        }
+      }
+      return {
+        getFullList: vi.fn().mockResolvedValue([]),
+      }
+    })
+
+    vi.mocked(pb.collection).mockImplementation(mockCollection as any)
+
+    const resultado = await calcularDreIloMes({
+      competencia: '2026-01',
+      lojas: mockLojas,
+    })
+
+    // Fonte deve ser metas_distribuicao_diaria
+    expect(resultado.fonteFaturamento).toBe('metas_distribuicao_diaria')
+    expect(resultado.fonteFaturamentoDescricao).toBe(
+      'Faturamento do realizado importado das planilhas de fechamento',
+    )
+
+    // Faturamento total = 10.000 (Cacau Show) + 20.000 (Havaianas) = 30.000
+    expect(resultado.faturamentoTotal).toBe(30000)
+
+    // Despesas operacionais em caixa = 5000
+    expect(resultado.despesasOperacionaisCaixa).toBe(5000)
+
+    // CMV = 10.000 * 0.41 (4.100) + 20.000 * 0.58 (11.600) = 15.700
+    expect(resultado.cmvTotal).toBe(15700)
+
+    // ILO = 30.000 - 5.000 - 15.700 = 9.300
+    expect(resultado.resultadoIlo).toBe(9300)
+    expect(resultado.iloMargemPct).toBeCloseTo(31.0, 1)
+
+    // Operações detalhadas
+    const opCacau = resultado.operacoes.find((o) => o.operacaoCodigo === 'cacau_show')
+    expect(opCacau?.faturamento).toBe(10000)
+    expect(opCacau?.valorCmv).toBe(4100)
+
+    const opHav = resultado.operacoes.find((o) => o.operacaoCodigo === 'havaianas')
+    expect(opHav?.faturamento).toBe(20000)
+    expect(opHav?.valorCmv).toBe(11600)
+  })
+
+  it('quando HOUVER fechamentos diários, eles devem prevalecer', async () => {
+    const mockCollection = vi.fn().mockImplementation((name: string) => {
+      if (name === 'fechamentos') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([
+            {
+              id: 'fech1',
+              loja_id: 'loja1',
+              data: '2026-01-02 00:00:00.000Z',
+              total_dia: 15000,
+            },
+          ]),
+        }
+      }
+      if (name === 'dre_margens_cmv') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([
+            {
+              id: 'm1',
+              competencia: '2026-01',
+              loja_id: 'loja1',
+              operacao_codigo: 'cacau_show',
+              margem_cmv_percentual: 41,
+            },
+          ]),
+        }
+      }
+      if (name === 'despesas_parcelas') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([]),
+        }
+      }
+      if (name === 'metas_distribuicao_diaria') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([
+            {
+              id: 'dist1',
+              loja_id: 'loja1',
+              competencia: '2026-01',
+              data: '2026-01-02 00:00:00.000Z',
+              realizado_faturamento_dia: 99999, // não deve ser usado porque fechamentos prevalecem
+            },
+          ]),
+        }
+      }
+      return {
+        getFullList: vi.fn().mockResolvedValue([]),
+      }
+    })
+
+    vi.mocked(pb.collection).mockImplementation(mockCollection as any)
+
+    const resultado = await calcularDreIloMes({
+      competencia: '2026-01',
+      lojaId: 'loja1',
+      lojas: mockLojas,
+    })
+
+    expect(resultado.fonteFaturamento).toBe('fechamentos')
+    expect(resultado.fonteFaturamentoDescricao).toBe('Faturamento dos fechamentos diários')
+    expect(resultado.faturamentoTotal).toBe(15000)
+    expect(resultado.cmvTotal).toBe(15000 * 0.41)
+  })
+})

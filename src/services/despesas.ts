@@ -10,10 +10,12 @@ import type {
   DreMargemCmv,
   DreOperacaoBloco,
   Fechamento,
+  FonteFaturamentoDre,
   HistoricoAuditoriaLancamento,
   LinhaDreItem,
   Loja,
   MarcaDespesa,
+  MetaDistribuicaoDiaria,
   PeriodicidadeParcelamento,
   PreviewParcelaItem,
   StatusDespesaParcela,
@@ -1254,34 +1256,103 @@ export async function calcularDreIloMes(params: {
     faturamentoPorOperacao.set(op.codigo, { nome: op.nome, total: 0, lojasIds: new Set() })
   }
 
-  for (const f of fechamentos) {
-    const lj = lojaMap.get(f.loja_id) || f.expand?.loja_id
-    if (!lj) continue
-    const opInfo = identificarOperacaoCodigoLoja(lj)
-    const valFat = f.total_dia || f.total_pdv || f.total_loja || 0
+  // Fonte de faturamento: quando houver fechamentos diários na competência, prevalecem eles.
+  // Quando NÃO houver fechamentos diários, usar o realizado importado somando o campo
+  // realizado_faturamento_dia da coleção metas_distribuicao_diaria por loja/dia da competência.
+  let fonteFaturamento: FonteFaturamentoDre = 'fechamentos'
+  let fonteFaturamentoDescricao = 'Faturamento dos fechamentos diários'
 
-    if (!faturamentoPorOperacao.has(opInfo.codigo)) {
-      faturamentoPorOperacao.set(opInfo.codigo, {
-        nome: opInfo.nome,
-        total: 0,
-        lojasIds: new Set(),
+  if (fechamentos.length > 0) {
+    fonteFaturamento = 'fechamentos'
+    fonteFaturamentoDescricao = 'Faturamento dos fechamentos diários'
+
+    for (const f of fechamentos) {
+      const lj = lojaMap.get(f.loja_id) || f.expand?.loja_id
+      if (!lj) continue
+      const opInfo = identificarOperacaoCodigoLoja(lj)
+      const valFat = f.total_dia || f.total_pdv || f.total_loja || 0
+
+      if (!faturamentoPorOperacao.has(opInfo.codigo)) {
+        faturamentoPorOperacao.set(opInfo.codigo, {
+          nome: opInfo.nome,
+          total: 0,
+          lojasIds: new Set(),
+        })
+      }
+      const bucket = faturamentoPorOperacao.get(opInfo.codigo)!
+      bucket.total += valFat
+      bucket.lojasIds.add(lj.id)
+
+      itensFaturamento.push({
+        id: f.id,
+        data: f.data.slice(0, 10),
+        descricao: `Fechamento diário — ${lj.codigo} (${lj.nome})`,
+        lojaCodigo: lj.codigo,
+        operacaoCodigo: opInfo.codigo,
+        operacaoNome: opInfo.nome,
+        valor: valFat,
+        origem: 'fechamentos',
+        tipo: 'faturamento',
       })
     }
-    const bucket = faturamentoPorOperacao.get(opInfo.codigo)!
-    bucket.total += valFat
-    bucket.lojasIds.add(lj.id)
+  } else {
+    // Fallback: buscar na coleção metas_distribuicao_diaria apenas em modo leitura
+    fonteFaturamento = 'metas_distribuicao_diaria'
+    fonteFaturamentoDescricao = 'Faturamento do realizado importado das planilhas de fechamento'
 
-    itensFaturamento.push({
-      id: f.id,
-      data: f.data.slice(0, 10),
-      descricao: `Fechamento diário — ${lj.codigo} (${lj.nome})`,
-      lojaCodigo: lj.codigo,
-      operacaoCodigo: opInfo.codigo,
-      operacaoNome: opInfo.nome,
-      valor: valFat,
-      origem: 'fechamentos',
-      tipo: 'faturamento',
-    })
+    let filterMetasDistr = `competencia = '${competencia}'`
+    if (lojaId && lojaId !== 'todas') {
+      filterMetasDistr += ` && loja_id = '${lojaId}'`
+    }
+
+    const registrosMetasDistr = await pb
+      .collection('metas_distribuicao_diaria')
+      .getFullList<MetaDistribuicaoDiaria>({
+        filter: filterMetasDistr,
+        sort: 'data',
+      })
+      .catch((e) => {
+        console.warn('Aviso ao listar metas_distribuicao_diaria para DRE:', e)
+        return []
+      })
+
+    for (const item of registrosMetasDistr) {
+      const valFat = Number(item.realizado_faturamento_dia) || 0
+      if (valFat <= 0) continue
+
+      const lj = lojaMap.get(item.loja_id)
+      const opInfo = lj
+        ? identificarOperacaoCodigoLoja(lj)
+        : { codigo: 'cacau_show', nome: 'Cacau Show' }
+
+      if (!faturamentoPorOperacao.has(opInfo.codigo)) {
+        faturamentoPorOperacao.set(opInfo.codigo, {
+          nome: opInfo.nome,
+          total: 0,
+          lojasIds: new Set(),
+        })
+      }
+      const bucket = faturamentoPorOperacao.get(opInfo.codigo)!
+      bucket.total += valFat
+      if (lj?.id) {
+        bucket.lojasIds.add(lj.id)
+      }
+
+      const dataDia =
+        (item.data || '').slice(0, 10) || `${competencia}-${String(item.dia_mes).padStart(2, '0')}`
+
+      itensFaturamento.push({
+        id: item.id,
+        data: dataDia,
+        descricao: `Realizado importado — ${lj?.codigo || 'Loja'} (${lj?.nome || 'Operação'})`,
+        lojaCodigo: lj?.codigo || '—',
+        operacaoCodigo: opInfo.codigo,
+        operacaoNome: opInfo.nome,
+        valor: valFat,
+        origem: 'metas_distribuicao_diaria',
+        tipo: 'faturamento',
+      })
+    }
   }
 
   // Despesas operacionais do mês em regime de caixa (classificacao !== 'CMV')
@@ -1369,6 +1440,8 @@ export async function calcularDreIloMes(params: {
     competencia,
     lojaId: lojaId || 'todas',
     faturamentoTotal,
+    fonteFaturamento,
+    fonteFaturamentoDescricao,
     operacoes: operacoesBlocos,
     despesasOperacionaisCaixa,
     cmvTotal: temAlgumaMargemDefinida ? cmvTotal : 0,

@@ -251,8 +251,13 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
           </div>
         </div>
 
-        <div className="text-[11px] text-slate-500 font-mono flex items-center gap-2">
-          <span>Fonte faturamento: grade de fechamentos diários</span>
+        <div className="text-[11px] text-slate-600 font-mono flex flex-wrap items-center gap-2">
+          <span>
+            Fonte faturamento:{' '}
+            <strong className="text-slate-800">
+              {dreResumo?.fonteFaturamentoDescricao || 'Apurando fonte...'}
+            </strong>
+          </span>
           <span>•</span>
           <span>Despesas: regime de caixa</span>
         </div>
@@ -411,14 +416,21 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
           <div className="p-8 text-center text-slate-500">Dados não disponíveis.</div>
         ) : (
           <div className="divide-y divide-slate-100">
-            {/* LINHA 1: FATURAMENTO BRUTO */}
+            {/* LINHA 1: FATURAMENTO BRUTO COM FONTE LINEAR */}
             <div className="p-3 hover:bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="space-y-0.5">
-                <span className="font-bold text-slate-900 text-xs">
-                  (+) FATURAMENTO OPERACIONAL BRUTO
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold text-slate-900 text-xs">
+                    (+) FATURAMENTO OPERACIONAL BRUTO
+                  </span>
+                  <span className="text-[11px] text-slate-600 font-mono">
+                    — {dreResumo.fonteFaturamentoDescricao}
+                  </span>
+                </div>
                 <p className="text-[11px] text-slate-500">
-                  Total apurado a partir dos fechamentos diários registrados no mês por operação.
+                  {dreResumo.fonteFaturamento === 'fechamentos'
+                    ? 'Total apurado a partir dos fechamentos diários registrados no mês por operação.'
+                    : 'Total apurado a partir da soma do realizado importado (metas_distribuicao_diaria) por loja/dia da competência.'}
                 </p>
               </div>
               <div className="text-right font-mono">
@@ -431,9 +443,14 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
 
             {/* Abertura do faturamento por operação */}
             <div className="bg-slate-50/60 p-3 pl-6 space-y-1.5 border-l-2 border-slate-300">
-              <span className="text-[10px] font-bold uppercase text-slate-500 block">
-                Composição do Faturamento por Operação:
-              </span>
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold uppercase text-slate-500 block">
+                  Composição do Faturamento por Operação:
+                </span>
+                <span className="text-[11px] text-slate-600 font-mono">
+                  Fonte: {dreResumo.fonteFaturamentoDescricao}
+                </span>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
                 {dreResumo.operacoes.map((op) => {
                   const partPct =
@@ -449,6 +466,11 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
                       <span className="font-bold text-slate-900">{formatBRL(op.faturamento)}</span>
                       <span className="text-[10px] text-slate-500 block">
                         ({partPct.toFixed(1)}% do faturamento)
+                      </span>
+                      <span className="text-[10px] text-slate-400 block truncate">
+                        {dreResumo.fonteFaturamento === 'fechamentos'
+                          ? 'Fechamentos diários'
+                          : 'Realizado importado'}
                       </span>
                     </div>
                   )
@@ -488,11 +510,11 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
               <div className="p-3 hover:bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="space-y-0.5">
                   <span className="font-bold text-amber-950 text-xs">
-                    (−) CMV CALCULADO POR MARGEM PERCENTUAL
+                    (−) CMV (CUSTO DA MERCADORIA VENDIDA)
                   </span>
                   <p className="text-[11px] text-slate-500">
-                    Calculado por percentual de margem por tipo de operação aplicado sobre o
-                    faturamento mensal (não sobre compras pagas).
+                    Calculado por margem % sobre o faturamento de cada operação (não sobre compras
+                    pagas).
                   </p>
                 </div>
                 <div className="text-right font-mono">
@@ -549,8 +571,9 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
                   (=) RESULTADO MENSAL — ILO (ÍNDICE DE LUCRATIVIDADE OPERACIONAL)
                 </span>
                 <p className="text-[11px] text-slate-600 mt-0.5">
-                  Fórmula: Faturamento Mensal − Despesas (Regime de Caixa) − CMV (Margem
-                  Percentual).
+                  Fórmula: Faturamento Mensal ({formatBRL(dreResumo.faturamentoTotal)}) − Despesas
+                  Caixa ({formatBRL(dreResumo.despesasOperacionaisCaixa)}) − CMV Margem (
+                  {formatBRL(dreResumo.cmvTotal)}).
                 </p>
               </div>
 
@@ -567,6 +590,150 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
                 </span>
               </div>
             </div>
+
+            {/* DECOMPOSIÇÃO COMPLETA DO RESULTADO / CÁLCULO DO ILO LINHA A LINHA */}
+            <div className="p-3.5 bg-slate-50 border-t border-slate-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-800">
+                  Decomposição Completa do Resultado (Cálculo do ILO Linha a Linha)
+                </span>
+                <span className="text-[11px] text-slate-600 font-mono">
+                  Fonte Faturamento: {dreResumo.fonteFaturamentoDescricao}
+                </span>
+              </div>
+
+              <div className="border border-slate-200 rounded bg-white overflow-hidden">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 font-semibold">
+                      <th className="p-2">Etapa da Apuração</th>
+                      <th className="p-2">Detalhamento / Operação</th>
+                      <th className="p-2">Margem % Aplicada / Fonte</th>
+                      <th className="p-2 text-right">Impacto no Resultado</th>
+                      <th className="p-2 text-right">Saldo Acumulado</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-mono text-xs">
+                    {/* Linha 1: Faturamento Bruto total */}
+                    <tr className="bg-slate-50/50 font-bold text-slate-900">
+                      <td className="p-2 font-sans">(+) Faturamento Operacional</td>
+                      <td className="p-2 font-sans">
+                        Consolidado ({dreResumo.operacoes.filter((o) => o.faturamento > 0).length}{' '}
+                        operações com receita)
+                      </td>
+                      <td className="p-2 text-slate-600 font-sans">
+                        {dreResumo.fonteFaturamentoDescricao}
+                      </td>
+                      <td className="p-2 text-right text-emerald-800">
+                        +{formatBRL(dreResumo.faturamentoTotal)}
+                      </td>
+                      <td className="p-2 text-right font-bold text-slate-900">
+                        {formatBRL(dreResumo.faturamentoTotal)}
+                      </td>
+                    </tr>
+
+                    {/* Linhas de faturamento por operação */}
+                    {dreResumo.operacoes.map((op) => (
+                      <tr key={`fat-${op.operacaoCodigo}`} className="text-slate-700 text-[11px]">
+                        <td className="p-2 pl-4 text-slate-500 font-sans">
+                          • Faturamento da Operação
+                        </td>
+                        <td className="p-2 font-semibold text-slate-800">{op.operacaoNome}</td>
+                        <td className="p-2 text-slate-500 font-sans">
+                          {dreResumo.fonteFaturamento === 'fechamentos'
+                            ? 'Fechamentos diários'
+                            : 'Realizado importado (planilhas)'}
+                        </td>
+                        <td className="p-2 text-right text-slate-800">
+                          {formatBRL(op.faturamento)}
+                        </td>
+                        <td className="p-2 text-right text-slate-400">—</td>
+                      </tr>
+                    ))}
+
+                    {/* Linha de Despesas em regime de caixa */}
+                    <tr className="bg-rose-50/40 text-rose-950 font-semibold">
+                      <td className="p-2 font-sans">(−) Despesas Operacionais</td>
+                      <td className="p-2 font-sans">
+                        Regime de Caixa ({dreResumo.itensDespesasCaixa.length} pagamentos realizados
+                        no mês)
+                      </td>
+                      <td className="p-2 text-slate-600 font-sans">
+                        {dreResumo.faturamentoTotal > 0
+                          ? `${((dreResumo.despesasOperacionaisCaixa / dreResumo.faturamentoTotal) * 100).toFixed(2)}% da receita`
+                          : '—'}
+                      </td>
+                      <td className="p-2 text-right text-rose-700 font-bold">
+                        −{formatBRL(dreResumo.despesasOperacionaisCaixa)}
+                      </td>
+                      <td className="p-2 text-right font-bold text-slate-800">
+                        {formatBRL(
+                          dreResumo.faturamentoTotal - dreResumo.despesasOperacionaisCaixa,
+                        )}
+                      </td>
+                    </tr>
+
+                    {/* Linha do CMV consolidado */}
+                    <tr className="bg-amber-50/40 text-amber-950 font-semibold">
+                      <td className="p-2 font-sans">(−) Custo da Mercadoria Vendida (CMV)</td>
+                      <td className="p-2 font-sans">
+                        {dreResumo.temAlgumaMargemDefinida
+                          ? 'Soma do CMV das 4 operações'
+                          : 'Sem margens cadastradas (CMV R$ 0,00)'}
+                      </td>
+                      <td className="p-2 text-slate-600 font-sans">
+                        {dreResumo.temAlgumaMargemDefinida && dreResumo.faturamentoTotal > 0
+                          ? `${((dreResumo.cmvTotal / dreResumo.faturamentoTotal) * 100).toFixed(2)}% médio ponderado`
+                          : 'Nenhuma margem'}
+                      </td>
+                      <td className="p-2 text-right text-amber-900 font-bold">
+                        −{formatBRL(dreResumo.cmvTotal)}
+                      </td>
+                      <td className="p-2 text-right font-bold text-slate-800">
+                        {formatBRL(
+                          dreResumo.faturamentoTotal -
+                            dreResumo.despesasOperacionaisCaixa -
+                            dreResumo.cmvTotal,
+                        )}
+                      </td>
+                    </tr>
+
+                    {/* Linhas de CMV por operação com a margem aplicada */}
+                    {dreResumo.operacoes.map((op) => (
+                      <tr key={`cmv-${op.operacaoCodigo}`} className="text-slate-700 text-[11px]">
+                        <td className="p-2 pl-4 text-slate-500 font-sans">• CMV da Operação</td>
+                        <td className="p-2 font-semibold text-slate-800">{op.operacaoNome}</td>
+                        <td className="p-2 text-slate-700 font-sans">
+                          {op.margemCmvPercentual !== undefined
+                            ? `${op.margemCmvPercentual}% sobre ${formatBRL(op.faturamento)}`
+                            : 'Margem não informada (0%)'}
+                        </td>
+                        <td className="p-2 text-right text-amber-950">−{formatBRL(op.valorCmv)}</td>
+                        <td className="p-2 text-right text-slate-400">—</td>
+                      </tr>
+                    ))}
+
+                    {/* Linha final: Resultado ILO */}
+                    <tr className="bg-slate-100 font-bold text-slate-900 text-xs border-t-2 border-slate-300">
+                      <td className="p-2.5 font-sans" colSpan={2}>
+                        (=) ÍNDICE DE LUCRATIVIDADE OPERACIONAL (ILO)
+                      </td>
+                      <td className="p-2.5 font-sans text-slate-700">
+                        Margem ILO: {dreResumo.iloMargemPct.toFixed(2)}%
+                      </td>
+                      <td
+                        className={`p-2.5 text-right font-bold ${
+                          dreResumo.resultadoIlo >= 0 ? 'text-emerald-800' : 'text-rose-800'
+                        }`}
+                        colSpan={2}
+                      >
+                        {formatBRL(dreResumo.resultadoIlo)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         )}
       </div>
@@ -575,10 +742,15 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
       {detalheAberto === 'faturamento' && dreResumo && (
         <div className="bg-white p-3.5 rounded-lg border border-slate-200 space-y-2">
           <div className="flex items-center justify-between pb-2 border-b border-slate-200">
-            <span className="font-bold text-slate-900">
-              Composição de Faturamento — Competência {competencia} (
-              {dreResumo.itensFaturamento.length} fechamentos)
-            </span>
+            <div>
+              <span className="font-bold text-slate-900 block">
+                Composição de Faturamento — Competência {competencia} (
+                {dreResumo.itensFaturamento.length} lançamentos de faturamento)
+              </span>
+              <span className="text-[11px] text-slate-600 font-mono">
+                Fonte utilizada: {dreResumo.fonteFaturamentoDescricao}
+              </span>
+            </div>
             <Button
               variant="ghost"
               size="sm"
