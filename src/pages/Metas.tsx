@@ -43,6 +43,7 @@ import { ModalEditarMetaMensal } from '@/components/metas/ModalEditarMetaMensal'
 import { ModalConfigurarModeloLoja } from '@/components/metas/ModalConfigurarModeloLoja'
 import { ModalEditarDiaDistribuicao } from '@/components/metas/ModalEditarDiaDistribuicao'
 import { ModalCampanhasLoja } from '@/components/metas/ModalCampanhasLoja'
+import { ModalImportarFechamentosRetroativos } from '@/components/metas/ModalImportarFechamentosRetroativos'
 
 const MESES = [
   { num: 1, nome: 'Janeiro' },
@@ -101,6 +102,7 @@ export const Metas: React.FC = () => {
 
   // Modais
   const [modalImportacaoOpen, setModalImportacaoOpen] = useState(false)
+  const [modalImportarFechamentosOpen, setModalImportarFechamentosOpen] = useState(false)
   const [modalDistribuicaoOpen, setModalDistribuicaoOpen] = useState(false)
   const [modalEditarMensalOpen, setModalEditarMensalOpen] = useState(false)
   const [mesParaEditar, setMesParaEditar] = useState<number>(new Date().getMonth() + 1)
@@ -596,13 +598,25 @@ export const Metas: React.FC = () => {
           {podeEditarMetas && (
             <>
               <Button
+                variant="default"
+                size="sm"
+                onClick={() => setModalImportarFechamentosOpen(true)}
+                className="text-xs h-9 gap-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-medium"
+                title="Importar planilhas de fechamento de caixa para histórico retroativo de 12 meses"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Importar planilhas de fechamento
+              </Button>
+
+              <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setModalImportacaoOpen(true)}
-                className="text-xs h-9 gap-1.5 border-emerald-300 text-emerald-800 hover:bg-emerald-50 hover:text-emerald-900"
+                className="text-xs h-9 gap-1.5 border-slate-200 text-slate-700 hover:bg-slate-50"
+                title="Importar planilha de metas com grade anual de 12 meses"
               >
-                <Upload className="w-3.5 h-3.5 text-emerald-600" />
-                Importar Planilha
+                <FileSpreadsheet className="w-3.5 h-3.5 text-slate-500" />
+                Importar Planilha Anual
               </Button>
 
               <Button
@@ -1920,6 +1934,19 @@ export const Metas: React.FC = () => {
           onSucesso={carregarDistribuicao}
         />
       )}
+
+      {/* MODAL 7: IMPORTAR PLANILHAS DE FECHAMENTO (HISTÓRICO RETROATIVO) */}
+      <ModalImportarFechamentosRetroativos
+        open={modalImportarFechamentosOpen}
+        onOpenChange={setModalImportarFechamentosOpen}
+        lojasDisponiveis={lojas}
+        onSucesso={() => {
+          carregarDadosLoja()
+          if (abaAtiva === 'distribuicao_diaria') {
+            carregarDistribuicao()
+          }
+        }}
+      />
     </div>
   )
 }

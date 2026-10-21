@@ -411,3 +411,288 @@ routerAdd('POST', '/backend/v1/metas/importar-lote', (e) => {
     errosGerais: errosGerais,
   })
 })
+
+// Endpoint backend para importação retroativa de planilhas de fechamento de caixa
+// Grava metas_mensais e metas_distribuicao_diaria de forma idempotente e atômica
+routerAdd('POST', '/backend/v1/metas/importar-fechamentos-retroativos', (e) => {
+  const authRecord = e.auth
+  if (!authRecord) {
+    return e.json(401, { error: 'Autenticação necessária.' })
+  }
+
+  const userPerfil = (authRecord.getString('perfil') || '').trim()
+  const userEmail = (authRecord.getString('email') || '').trim().toLowerCase()
+  const perfilLower = userPerfil.toLowerCase()
+  const podeImportar =
+    userEmail === 'marcelotbte1@gmail.com' ||
+    perfilLower === 'administrador' ||
+    perfilLower.includes('admin') ||
+    perfilLower.includes('financeiro')
+
+  if (!podeImportar) {
+    return e.json(403, {
+      error:
+        'Acesso negado: apenas Administrador e Financeiro podem importar planilhas de fechamento.',
+    })
+  }
+
+  const usuarioId = authRecord.id
+  const body = e.requestInfo().body || {}
+  const arquivos = body.arquivos || []
+
+  if (!Array.isArray(arquivos) || arquivos.length === 0) {
+    return e.json(400, { error: 'Nenhum arquivo enviado para processamento.' })
+  }
+
+  const metasCol = $app.findCollectionByNameOrId('metas_mensais')
+  const distrCol = $app.findCollectionByNameOrId('metas_distribuicao_diaria')
+  const auditCol = $app.findCollectionByNameOrId('auditoria')
+
+  const relatorios = []
+  const errosGerais = []
+  let sucessos = 0
+  let falhas = 0
+
+  function numVal(val, decimais) {
+    if (val === undefined || val === null || val === '') return 0
+    const n = Number(val)
+    if (isNaN(n)) return 0
+    const fator = Math.pow(10, decimais !== undefined ? decimais : 2)
+    return Math.round((n + 0.0000001) * fator) / fator
+  }
+
+  for (let i = 0; i < arquivos.length; i++) {
+    const arq = arquivos[i] || {}
+    const nomeArquivo = (arq.nomeArquivo || '').trim()
+    const lojaId = (arq.lojaId || '').trim()
+    const lojaCodigo = (arq.lojaCodigo || '').trim()
+    const lojaNome = (arq.lojaNome || '').trim()
+    const competencia = (arq.competencia || '').trim()
+    const ano = Number(arq.ano)
+    const mes = Number(arq.mes)
+    const layout = arq.layout || 'LAYOUT_A'
+    const dias = Array.isArray(arq.dias) ? arq.dias : []
+    const totaisMetasMes = arq.totaisMetasMes || {}
+    const totalMesLido = numVal(arq.totalMesLido, 2)
+    const diasComVenda = Number(arq.diasComVenda) || 0
+    const avisos = Array.isArray(arq.avisos) ? arq.avisos : []
+
+    if (!arq.statusValido || !lojaId || !competencia || !ano || !mes) {
+      falhas++
+      relatorios.push({
+        nomeArquivo: nomeArquivo,
+        lojaCodigo: lojaCodigo || 'Desconhecida',
+        lojaNome: lojaNome || 'Loja não identificada',
+        competencia: competencia || '-',
+        layout: layout,
+        diasComVenda: diasComVenda,
+        totalMesLido: totalMesLido,
+        metasLidas: totaisMetasMes,
+        avisos: avisos,
+        sucesso: false,
+        erro: arq.erroFatal || 'Dados incompletos ou loja não vinculada.',
+      })
+      continue
+    }
+
+    try {
+      $app.runInTransaction((txApp) => {
+        // 1. Gravar metas_mensais (idempotente: update se existir, create se novo)
+        const existentesMetas = txApp.findRecordsByFilter(
+          'metas_mensais',
+          `loja_id = {:lojaId} && competencia = {:comp}`,
+          '',
+          1,
+          0,
+          { lojaId: lojaId, comp: competencia },
+        )
+
+        let recordMensal = existentesMetas.length > 0 ? existentesMetas[0] : null
+        if (!recordMensal) {
+          recordMensal = new Record(metasCol)
+          recordMensal.set('loja_id', lojaId)
+          recordMensal.set('ano', ano)
+          recordMensal.set('mes', mes)
+          recordMensal.set('competencia', competencia)
+        }
+
+        recordMensal.set('origem_dados', `fechamento_retroativo_${nomeArquivo}`)
+        recordMensal.set('realizado_faturamento', totalMesLido)
+
+        if (layout === 'LAYOUT_A') {
+          const mMec = numVal(totaisMetasMes.metaMec, 2)
+          const mCacau = numVal(totaisMetasMes.metaCacau, 2)
+          recordMensal.set('meta_mec', mMec)
+          recordMensal.set('meta_cacau', mCacau)
+          recordMensal.set('meta_1', mMec)
+          recordMensal.set('meta_2', mCacau)
+        } else if (layout === 'LAYOUT_B') {
+          const m1 = numVal(totaisMetasMes.meta1, 2)
+          const m2 = numVal(totaisMetasMes.meta2, 2)
+          const m3 = numVal(totaisMetasMes.meta3, 2)
+          recordMensal.set('meta_1', m1)
+          recordMensal.set('meta_2', m2)
+          recordMensal.set('meta_3', m3)
+          if (m1 > 0) {
+            recordMensal.set('meta_mec', numVal(m1 * 0.95, 2))
+          }
+        } else if (layout === 'LAYOUT_C') {
+          recordMensal.set('meta_1', numVal(totaisMetasMes.meta1, 2))
+          recordMensal.set('meta_2', numVal(totaisMetasMes.meta2, 2))
+        }
+
+        txApp.save(recordMensal)
+
+        // 2. Gravar metas_distribuicao_diaria (idempotente por loja_id + data)
+        const existentesDistr = txApp.findRecordsByFilter(
+          'metas_distribuicao_diaria',
+          `loja_id = {:lojaId} && competencia = {:comp}`,
+          '',
+          50,
+          0,
+          { lojaId: lojaId, comp: competencia },
+        )
+
+        const mapDistr = {}
+        for (let j = 0; j < existentesDistr.length; j++) {
+          const rec = existentesDistr[j]
+          const dStr = (rec.getString('data') || '').substring(0, 10)
+          if (dStr) mapDistr[dStr] = rec
+        }
+
+        let somaFatAberto = 0
+        for (let d = 0; d < dias.length; d++) {
+          if (dias[d].aberto) {
+            somaFatAberto += numVal(dias[d].totalDia, 2)
+          }
+        }
+
+        const diasSemanaNomes = [
+          'Domingo',
+          'Segunda',
+          'Terça',
+          'Quarta',
+          'Quinta',
+          'Sexta',
+          'Sábado',
+        ]
+
+        for (let d = 0; d < dias.length; d++) {
+          const diaItem = dias[d]
+          const dataStr = (diaItem.dataStr || '').substring(0, 10)
+          if (!dataStr) continue
+
+          const dt = new Date(`${dataStr}T12:00:00Z`)
+          const diaSemanaNome = diasSemanaNomes[dt.getUTCDay()] || 'Segunda'
+          const totalDiaVal = diaItem.aberto ? numVal(diaItem.totalDia, 2) : 0
+          const pesoDia =
+            somaFatAberto > 0 && diaItem.aberto ? numVal((totalDiaVal / somaFatAberto) * 100, 2) : 0
+
+          let recDia = mapDistr[dataStr]
+          if (!recDia) {
+            recDia = new Record(distrCol)
+            recDia.set('loja_id', lojaId)
+            recDia.set('data', `${dataStr} 00:00:00.000Z`)
+            recDia.set('competencia', competencia)
+            recDia.set('dia_mes', Number(diaItem.dia))
+          }
+
+          recDia.set('dia_semana', diaSemanaNome)
+          recDia.set('peso_dia', pesoDia)
+          recDia.set('realizado_faturamento_dia', totalDiaVal)
+          recDia.set('observacao', diaItem.aberto ? '' : 'Dia sem movimento/fechado')
+
+          if (layout === 'LAYOUT_A') {
+            const mMecDia = numVal(diaItem.metaMec, 2)
+            const mCacauDia = numVal(diaItem.metaCacau, 2)
+            recDia.set('meta_faturamento_dia', mMecDia)
+            recDia.set('meta_mec_dia', mMecDia)
+            recDia.set('meta_cacau_dia', mCacauDia)
+            recDia.set('meta_1_dia', mMecDia)
+            recDia.set('meta_2_dia', mCacauDia)
+            recDia.set('meta_3_dia', 0)
+          } else if (layout === 'LAYOUT_B') {
+            const m1Dia = numVal(diaItem.meta1, 2)
+            const m2Dia = numVal(diaItem.meta2, 2)
+            const m3Dia = numVal(diaItem.meta3, 2)
+            recDia.set('meta_faturamento_dia', m1Dia)
+            recDia.set('meta_1_dia', m1Dia)
+            recDia.set('meta_2_dia', m2Dia)
+            recDia.set('meta_3_dia', m3Dia)
+            if (m1Dia > 0) {
+              recDia.set('meta_pe_dia', numVal(m1Dia * 0.95, 2))
+            }
+          } else if (layout === 'LAYOUT_C') {
+            const m1Dia = numVal(diaItem.meta1, 2)
+            const m2Dia = numVal(diaItem.meta2, 2)
+            recDia.set('meta_faturamento_dia', m1Dia)
+            recDia.set('meta_1_dia', m1Dia)
+            recDia.set('meta_2_dia', m2Dia)
+            recDia.set('meta_3_dia', 0)
+          }
+
+          txApp.save(recDia)
+        }
+
+        // Auditoria
+        try {
+          const auditRec = new Record(auditCol)
+          auditRec.set('usuario_id', usuarioId)
+          auditRec.set('entidade', 'metas_mensais')
+          auditRec.set('registro_id', recordMensal.id)
+          auditRec.set('campo', 'importacao_retroativa_fechamento')
+          auditRec.set('valor_anterior', '')
+          auditRec.set(
+            'valor_novo',
+            `Fechamento retroativo ${nomeArquivo}: R$ ${totalMesLido} em ${diasComVenda} dias`,
+          )
+          auditRec.set(
+            'justificativa',
+            `Importação de fechamento de caixa ${lojaCodigo} (${competencia})`,
+          )
+          txApp.save(auditRec)
+        } catch (_) {}
+      })
+
+      sucessos++
+      relatorios.push({
+        nomeArquivo: nomeArquivo,
+        lojaCodigo: lojaCodigo,
+        lojaNome: lojaNome,
+        competencia: competencia,
+        layout: layout,
+        diasComVenda: diasComVenda,
+        totalMesLido: totalMesLido,
+        metasLidas: totaisMetasMes,
+        avisos: avisos,
+        sucesso: true,
+      })
+    } catch (errArq) {
+      falhas++
+      const msg = errArq?.message || String(errArq)
+      errosGerais.push(`Erro ao processar ${nomeArquivo}: ${msg}`)
+      relatorios.push({
+        nomeArquivo: nomeArquivo,
+        lojaCodigo: lojaCodigo,
+        lojaNome: lojaNome,
+        competencia: competencia,
+        layout: layout,
+        diasComVenda: diasComVenda,
+        totalMesLido: totalMesLido,
+        metasLidas: totaisMetasMes,
+        avisos: avisos,
+        sucesso: false,
+        erro: msg,
+      })
+    }
+  }
+
+  return e.json(200, {
+    sucesso: falhas === 0,
+    totalArquivos: arquivos.length,
+    arquivosComSucesso: sucessos,
+    arquivosComFalha: falhas,
+    relatorios: relatorios,
+    errosGerais: errosGerais,
+  })
+})

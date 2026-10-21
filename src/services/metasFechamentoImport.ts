@@ -1,0 +1,998 @@
+import * as XLSX from 'xlsx'
+import type { Loja } from '@/types'
+import pb from '@/lib/pocketbase/client'
+import { normalizarCodigoLojaParaSigla } from '@/services/despesas'
+
+export type LayoutFechamentoTipo = 'LAYOUT_A' | 'LAYOUT_B' | 'LAYOUT_C'
+
+export interface MetaDiaFechamentoItem {
+  dia: number // 1..31
+  dataStr: string // YYYY-MM-DD
+  aberto: boolean // false se TOTAL DIA vazio
+  totalDia: number
+  // Layout A:
+  metaMec?: number
+  metaCacau?: number
+  // Layout B:
+  meta1?: number
+  meta2?: number
+  meta3?: number
+}
+
+export interface ArquivoFechamentoParsed {
+  nomeArquivo: string
+  lojaCodigoOriginal: string // ex.: "L1"
+  lojaId?: string
+  lojaEncontrada?: Loja
+  mes: number // 1..12
+  ano: number // 2025, 2026, etc.
+  competencia: string // "YYYY-MM"
+  layout: LayoutFechamentoTipo
+  linhasReconhecidas: string[]
+  diasComVenda: number
+  totalMesLido: number
+  // Totais do mês das metas (extraídos da coluna TOTAL ou da soma diária se coluna TOTAL vazia)
+  totaisMetasMes: {
+    metaMec?: number
+    metaCacau?: number
+    meta1?: number
+    meta2?: number
+    meta3?: number
+  }
+  dias: MetaDiaFechamentoItem[]
+  avisos: string[]
+  statusValido: boolean
+  erroFatal?: string
+}
+
+export interface RelatorioArquivoImportado {
+  nomeArquivo: string
+  lojaCodigo: string
+  lojaNome: string
+  competencia: string
+  layout: LayoutFechamentoTipo
+  diasComVenda: number
+  totalMesLido: number
+  metasLidas: {
+    metaMec?: number
+    metaCacau?: number
+    meta1?: number
+    meta2?: number
+    meta3?: number
+  }
+  avisos: string[]
+  sucesso: boolean
+  erro?: string
+}
+
+export interface ResultadoImportacaoFechamentosLote {
+  sucesso: boolean
+  totalArquivos: number
+  arquivosComSucesso: number
+  arquivosComFalha: number
+  relatorios: RelatorioArquivoImportado[]
+  errosGerais: string[]
+}
+
+const MAPA_MESES_TEXTO: Record<string, number> = {
+  JAN: 1,
+  JANEIRO: 1,
+  FEV: 2,
+  FEVEREIRO: 2,
+  MAR: 3,
+  MARCO: 3,
+  MARÇO: 3,
+  ABR: 4,
+  ABRIL: 4,
+  MAI: 5,
+  MAIO: 5,
+  JUN: 6,
+  JUNHO: 6,
+  JUL: 7,
+  JULHO: 7,
+  AGO: 8,
+  AGOSTO: 8,
+  SET: 9,
+  SETEMBRO: 9,
+  OUT: 10,
+  OUTUBRO: 10,
+  NOV: 11,
+  NOVEMBRO: 11,
+  DEZ: 12,
+  DEZEMBRO: 12,
+}
+
+const DIAS_DA_SEMANA_NOMES = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado']
+
+/**
+ * Converte valor de célula Excel (string, number, DIV/0!, null) em number seguro com 2 casas
+ */
+export function parseNumeroMoedaFechamento(val: any): number {
+  if (val === undefined || val === null || val === '') return 0
+  if (typeof val === 'number') {
+    if (isNaN(val) || !isFinite(val)) return 0
+    return Math.round((val + Number.EPSILON) * 100) / 100
+  }
+  const str = String(val).trim()
+  if (!str || str.startsWith('#') || str === '-' || str === 'R$ -') return 0
+
+  const limpo = str
+    .replace(/^R\$\s*/i, '')
+    .replace(/\s+/g, '')
+    .trim()
+
+  // Formato brasileiro "1.500,00" ou internacional "1,500.00"
+  if (limpo.includes(',') && limpo.includes('.')) {
+    const ultimoPonto = limpo.lastIndexOf('.')
+    const ultimaVirgula = limpo.lastIndexOf(',')
+    if (ultimaVirgula > ultimoPonto) {
+      // 1.500,00
+      const norm = limpo.replace(/\./g, '').replace(',', '.')
+      const n = parseFloat(norm)
+      return isNaN(n) ? 0 : Math.round((n + Number.EPSILON) * 100) / 100
+    } else {
+      // 1,500.00
+      const norm = limpo.replace(/,/g, '')
+      const n = parseFloat(norm)
+      return isNaN(n) ? 0 : Math.round((n + Number.EPSILON) * 100) / 100
+    }
+  }
+
+  if (limpo.includes(',')) {
+    const norm = limpo.replace(',', '.')
+    const n = parseFloat(norm)
+    return isNaN(n) ? 0 : Math.round((n + Number.EPSILON) * 100) / 100
+  }
+
+  const n = parseFloat(limpo)
+  return isNaN(n) ? 0 : Math.round((n + Number.EPSILON) * 100) / 100
+}
+
+/**
+ * Detecta se a célula contém valor com dados válidos (não vazia e não zero/DIV)
+ */
+export function celulaTemValorValido(val: any): boolean {
+  if (val === undefined || val === null) return false
+  if (typeof val === 'number') return !isNaN(val) && isFinite(val)
+  const str = String(val).trim()
+  if (!str || str.startsWith('#') || str === '-' || str === 'R$ -') return false
+  return true
+}
+
+/**
+ * Normaliza rótulo de texto (sem acentos, caixa alta, trim)
+ */
+export function normalizarRotuloLinha(texto: string): string {
+  if (!texto) return ''
+  return texto
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .trim()
+}
+
+/**
+ * Identifica o layout e regras com base na loja
+ * - L1/L2/L5/L7/L8: Layout A (TOTAL DIA, META MEC, META CACAU)
+ * - L3/L4/L9/L10: Layout B (TOTAL DIA, META 1, META 2, META 3)
+ * - L6/L11: Layout C (TOTAL DIA, META 1, META 2)
+ */
+export function identificarLayoutLoja(siglaLoja: string): LayoutFechamentoTipo {
+  const norm = siglaLoja.toUpperCase().replace(/\s+/g, '')
+  const numMatch = norm.match(/(?:LOJA|L)0*([0-9]+)/i)
+  const num = numMatch ? parseInt(numMatch[1], 10) : 0
+
+  if ([1, 2, 5, 7, 8].includes(num)) {
+    return 'LAYOUT_A'
+  }
+  if ([3, 4, 9, 10].includes(num)) {
+    return 'LAYOUT_B'
+  }
+  if ([6, 11].includes(num)) {
+    return 'LAYOUT_C'
+  }
+
+  // Fallback padrão se não bater
+  return 'LAYOUT_A'
+}
+
+/**
+ * Extrai loja, mês e ano do nome do arquivo
+ * Padrão esperado: "FECHAMENTO DE CAIXA.L{NN}.{MES}.{AA}" ou similar
+ * Ex.: "FECHAMENTO DE CAIXA.L1.AGO.26.xlsx" -> loja: "L1", mes: 8, ano: 2026
+ * Ex.: "fechamento-de-caixa.l3.out.25-7c812.xlsx" -> loja: "L3", mes: 10, ano: 2025
+ */
+export function extrairMetadadosNomeArquivo(nomeArquivo: string): {
+  lojaCodigo: string
+  mes: number
+  ano: number
+  competencia: string
+  sucesso: boolean
+  erro?: string
+} {
+  // Limpar extensão e hashes comuns
+  const base = nomeArquivo
+    .replace(/\.[a-z0-9]+$/i, '') // remove extensão .xlsx
+    .replace(/-[a-f0-9]{4,10}$/i, '') // remove hash final do supabase storage ex -7c812
+    .toUpperCase()
+
+  // Regex tolerante para "L{N}" ou "LOJA {N}"
+  // e mês (3 letras ou nome) e ano (2 ou 4 dígitos)
+  // Aceita separadores: ponto, espaço, hífen, underline
+  const regex = /(?:L|LOJA)[\s._-]*0*([0-9]+)[._\-\s]+([A-Z]{3,9})[._\-\s]+([0-9]{2,4})/i
+  const match = base.match(regex)
+
+  if (!match) {
+    return {
+      lojaCodigo: '',
+      mes: 0,
+      ano: 0,
+      competencia: '',
+      sucesso: false,
+      erro: `Não foi possível extrair loja, mês e ano do nome do arquivo "${nomeArquivo}". Formato esperado: "FECHAMENTO DE CAIXA.L{N}.{MES}.{AA}".`,
+    }
+  }
+
+  const numLoja = parseInt(match[1], 10)
+  const lojaCodigo = `L${numLoja}`
+
+  const mesStr = match[2].trim().toUpperCase()
+  const mesNum = MAPA_MESES_TEXTO[mesStr] || MAPA_MESES_TEXTO[mesStr.slice(0, 3)]
+  if (!mesNum) {
+    return {
+      lojaCodigo,
+      mes: 0,
+      ano: 0,
+      competencia: '',
+      sucesso: false,
+      erro: `Mês "${match[2]}" não reconhecido no nome do arquivo "${nomeArquivo}".`,
+    }
+  }
+
+  let anoNum = parseInt(match[3], 10)
+  if (anoNum < 100) {
+    anoNum += 2000
+  }
+
+  if (anoNum < 2020 || anoNum > 2035) {
+    return {
+      lojaCodigo,
+      mes: mesNum,
+      ano: anoNum,
+      competencia: '',
+      sucesso: false,
+      erro: `Ano "${anoNum}" fora do intervalo suportado (2020-2035).`,
+    }
+  }
+
+  const competencia = `${anoNum}-${String(mesNum).padStart(2, '0')}`
+
+  return {
+    lojaCodigo,
+    mes: mesNum,
+    ano: anoNum,
+    competencia,
+    sucesso: true,
+  }
+}
+
+/**
+ * Encontra a Loja no banco de dados correspondente à sigla (ex.: L1 -> Loja 01)
+ */
+export function encontrarLojaPorSigla(sigla: string, lojas: Loja[]): Loja | undefined {
+  const normSigla = sigla.trim().toUpperCase()
+  const numMatch = normSigla.match(/(?:L|LOJA)0*([0-9]+)/i)
+  const num = numMatch ? parseInt(numMatch[1], 10) : null
+
+  return lojas.find((l) => {
+    // 1. Apelidos
+    if (Array.isArray(l.apelidos)) {
+      if (
+        l.apelidos.some((a) => {
+          const aUpper = String(a).toUpperCase().trim()
+          return (
+            aUpper === normSigla ||
+            (num !== null && (aUpper === `L${num}` || aUpper === `L0${num}`))
+          )
+        })
+      ) {
+        return true
+      }
+    }
+    // 2. Código
+    const codSigla = normalizarCodigoLojaParaSigla(l.codigo || '')
+    if (codSigla === normSigla) return true
+    if (num !== null) {
+      const matchCod = (l.codigo || '').match(/(?:LOJA|L)\s*0*([0-9]+)/i)
+      if (matchCod && parseInt(matchCod[1], 10) === num) return true
+    }
+    return false
+  })
+}
+
+/**
+ * Parse do buffer de um arquivo XLSX de fechamento de caixa
+ */
+export function parseFechamentoWorkbook(
+  buffer: ArrayBuffer,
+  nomeArquivo: string,
+  lojasDisponiveis: Loja[],
+): ArquivoFechamentoParsed {
+  const avisos: string[] = []
+
+  // 1. Extrair metadados do nome do arquivo
+  const metaNome = extrairMetadadosNomeArquivo(nomeArquivo)
+  if (!metaNome.sucesso) {
+    return {
+      nomeArquivo,
+      lojaCodigoOriginal: '',
+      mes: 0,
+      ano: 0,
+      competencia: '',
+      layout: 'LAYOUT_A',
+      linhasReconhecidas: [],
+      diasComVenda: 0,
+      totalMesLido: 0,
+      totaisMetasMes: {},
+      dias: [],
+      avisos: [metaNome.erro || 'Nome de arquivo com padrão inválido'],
+      statusValido: false,
+      erroFatal: metaNome.erro,
+    }
+  }
+
+  const { lojaCodigo, mes, ano, competencia } = metaNome
+
+  // 2. Vincular loja
+  const loja = encontrarLojaPorSigla(lojaCodigo, lojasDisponiveis)
+  if (!loja) {
+    avisos.push(
+      `Loja com código "${lojaCodigo}" extraída do arquivo não foi encontrada no cadastro de lojas.`,
+    )
+  }
+
+  // 3. Identificar layout da loja
+  const layout = identificarLayoutLoja(lojaCodigo)
+
+  // 4. Ler Workbook com SheetJS
+  let workbook: XLSX.WorkBook
+  try {
+    workbook = XLSX.read(buffer, { type: 'array' })
+  } catch (err: any) {
+    return {
+      nomeArquivo,
+      lojaCodigoOriginal: lojaCodigo,
+      lojaId: loja?.id,
+      lojaEncontrada: loja,
+      mes,
+      ano,
+      competencia,
+      layout,
+      linhasReconhecidas: [],
+      diasComVenda: 0,
+      totalMesLido: 0,
+      totaisMetasMes: {},
+      dias: [],
+      avisos: [`Falha ao abrir arquivo Excel: ${err?.message || 'Arquivo corrompido'}`],
+      statusValido: false,
+      erroFatal: `Falha ao ler Excel: ${err?.message || 'Arquivo corrompido'}`,
+    }
+  }
+
+  // 5. Ler SOMENTE a aba "Planilha1" (ignorar BAZAR, etc.)
+  const nomeAbaAlvo = workbook.SheetNames.find((n) => n.trim().toLowerCase() === 'planilha1')
+
+  if (!nomeAbaAlvo) {
+    return {
+      nomeArquivo,
+      lojaCodigoOriginal: lojaCodigo,
+      lojaId: loja?.id,
+      lojaEncontrada: loja,
+      mes,
+      ano,
+      competencia,
+      layout,
+      linhasReconhecidas: [],
+      diasComVenda: 0,
+      totalMesLido: 0,
+      totaisMetasMes: {},
+      dias: [],
+      avisos: [
+        `Aba "Planilha1" não encontrada no arquivo (abas encontradas: ${workbook.SheetNames.join(', ')}).`,
+      ],
+      statusValido: false,
+      erroFatal: `Aba "Planilha1" não encontrada no arquivo "${nomeArquivo}".`,
+    }
+  }
+
+  // Avisar sobre abas extras ignoradas (ex.: BAZAR)
+  const abasIgnoradas = workbook.SheetNames.filter((n) => n.trim().toLowerCase() !== 'planilha1')
+  if (abasIgnoradas.length > 0) {
+    avisos.push(`Abas secundárias ignoradas conforme regra: ${abasIgnoradas.join(', ')}`)
+  }
+
+  const sheet = workbook.Sheets[nomeAbaAlvo]
+  const rows: any[][] = XLSX.utils.sheet_to_json(sheet, {
+    header: 1,
+    defval: '',
+    raw: false,
+  })
+
+  if (!rows || rows.length === 0) {
+    return {
+      nomeArquivo,
+      lojaCodigoOriginal: lojaCodigo,
+      lojaId: loja?.id,
+      lojaEncontrada: loja,
+      mes,
+      ano,
+      competencia,
+      layout,
+      linhasReconhecidas: [],
+      diasComVenda: 0,
+      totalMesLido: 0,
+      totaisMetasMes: {},
+      dias: [],
+      avisos: ['A aba "Planilha1" está vazia.'],
+      statusValido: false,
+      erroFatal: 'Aba Planilha1 vazia.',
+    }
+  }
+
+  // 6. Localizar a coluna inicial dos dias (colunas após o cabeçalho)
+  // Nas amostras reais inspecionadas:
+  // Coluna 0: Rótulo ("TOTAL DIA", "META MEC", etc.)
+  // Coluna 1: Data de referência do mês (ex.: "2026-08-01", "2025-10-01", etc.)
+  // Coluna 2..32: Dias 1..31
+  // Coluna 33: "TOTAL"
+  // Colunas seguintes: Anotações, TAXAS, etc.
+  //
+  // Vamos detectar a coluna inicial dos dias examinando a linha de cabeçalho onde tem "TOTAL"
+  // ou a linha "DIA" / linha 0.
+  let colDiaInicio = 2
+  let colTotal = -1
+
+  // Procurar onde está a palavra "TOTAL" na primeira linha ou segunda linha
+  for (let r = 0; r < Math.min(rows.length, 5); r++) {
+    const row = rows[r] || []
+    for (let c = 1; c < row.length; c++) {
+      const valNorm = normalizarRotuloLinha(String(row[c]))
+      if (valNorm === 'TOTAL') {
+        colTotal = c
+        break
+      }
+    }
+    if (colTotal > 0) break
+  }
+
+  // Se não achou "TOTAL" pelo cabeçalho, procura na linha TOTAL DIA
+  // Dias no mês:
+  const totalDiasMes = new Date(ano, mes, 0).getDate()
+
+  // Se colTotal não achou, assumimos colDiaInicio = 2 e colTotal = colDiaInicio + totalDiasMes
+  if (colTotal < 0) {
+    colTotal = colDiaInicio + totalDiasMes
+    avisos.push(
+      `Coluna "TOTAL" não identificada explicitamente no cabeçalho; assumindo dia 1 na coluna 2 e 31 dias.`,
+    )
+  } else {
+    // Se colTotal foi achada (ex.: coluna 33) e totalDiasMes é 31 -> colDiaInicio = 33 - 31 = 2
+    // Se mês tem 30 dias e colTotal é 32 -> colDiaInicio = 32 - 30 = 2
+    const delta = colTotal - totalDiasMes
+    if (delta >= 1 && delta <= 3) {
+      colDiaInicio = delta
+    }
+  }
+
+  // 7. Localizar as linhas fundamentais: TOTAL DIA e as Metas
+  let rowTotalDia: any[] | null = null
+  let rowMetaMec: any[] | null = null
+  let rowMetaCacau: any[] | null = null
+  let rowMeta1: any[] | null = null
+  let rowMeta2: any[] | null = null
+  let rowMeta3: any[] | null = null
+
+  const linhasReconhecidas: string[] = []
+
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r] || []
+    // O rótulo costuma estar na coluna 0, mas por tolerância checamos coluna 0 ou 1
+    const rotulo0 = normalizarRotuloLinha(String(row[0] || ''))
+    const rotulo1 = normalizarRotuloLinha(String(row[1] || ''))
+
+    const casar = (alvo: string) => rotulo0 === alvo || rotulo1 === alvo
+
+    // Regras de correspondência:
+    // TOTAL DIA
+    if (
+      !rowTotalDia &&
+      (casar('TOTAL DIA') || rotulo0.startsWith('TOTAL DIA') || rotulo0 === 'TOTAL DO DIA')
+    ) {
+      rowTotalDia = row
+      linhasReconhecidas.push(`TOTAL DIA (linha ${r + 1})`)
+      continue
+    }
+
+    // % META - ignorar expressamente
+    if (
+      rotulo0.startsWith('% META') ||
+      rotulo0.startsWith('%META') ||
+      rotulo1.startsWith('% META')
+    ) {
+      continue
+    }
+
+    // META MEC
+    if (!rowMetaMec && (casar('META MEC') || rotulo0.includes('META MEC'))) {
+      rowMetaMec = row
+      linhasReconhecidas.push(`META MEC (linha ${r + 1})`)
+      continue
+    }
+
+    // META CACAU
+    if (!rowMetaCacau && (casar('META CACAU') || rotulo0.includes('META CACAU'))) {
+      rowMetaCacau = row
+      linhasReconhecidas.push(`META CACAU (linha ${r + 1})`)
+      continue
+    }
+
+    // META 1
+    if (
+      !rowMeta1 &&
+      (casar('META 1') ||
+        casar('META 01') ||
+        rotulo0 === 'META 1' ||
+        rotulo0 === 'META01' ||
+        rotulo0 === 'META1')
+    ) {
+      rowMeta1 = row
+      linhasReconhecidas.push(`META 1 (linha ${r + 1})`)
+      continue
+    }
+
+    // META 2
+    if (
+      !rowMeta2 &&
+      (casar('META 2') ||
+        casar('META 02') ||
+        rotulo0 === 'META 2' ||
+        rotulo0 === 'META02' ||
+        rotulo0 === 'META2')
+    ) {
+      rowMeta2 = row
+      linhasReconhecidas.push(`META 2 (linha ${r + 1})`)
+      continue
+    }
+
+    // META 3
+    if (
+      !rowMeta3 &&
+      (casar('META 3') ||
+        casar('META 03') ||
+        rotulo0 === 'META 3' ||
+        rotulo0 === 'META03' ||
+        rotulo0 === 'META3')
+    ) {
+      rowMeta3 = row
+      linhasReconhecidas.push(`META 3 (linha ${r + 1})`)
+      continue
+    }
+  }
+
+  // 8. Validações conforme o layout esperado
+  if (!rowTotalDia) {
+    return {
+      nomeArquivo,
+      lojaCodigoOriginal: lojaCodigo,
+      lojaId: loja?.id,
+      lojaEncontrada: loja,
+      mes,
+      ano,
+      competencia,
+      layout,
+      linhasReconhecidas,
+      diasComVenda: 0,
+      totalMesLido: 0,
+      totaisMetasMes: {},
+      dias: [],
+      avisos: [...avisos, 'Linha "TOTAL DIA" não foi encontrada na planilha.'],
+      statusValido: false,
+      erroFatal: 'Linha "TOTAL DIA" não encontrada na Planilha1.',
+    }
+  }
+
+  if (layout === 'LAYOUT_A') {
+    if (!rowMetaMec) avisos.push('Linha "META MEC" não encontrada para Layout A (L1/L2/L5/L7/L8).')
+    if (!rowMetaCacau)
+      avisos.push('Linha "META CACAU" não encontrada para Layout A (L1/L2/L5/L7/L8).')
+  } else if (layout === 'LAYOUT_B') {
+    if (!rowMeta1) avisos.push('Linha "META 1" não encontrada para Layout B (L3/L4/L9/L10).')
+    if (!rowMeta2) avisos.push('Linha "META 2" não encontrada para Layout B (L3/L4/L9/L10).')
+    if (!rowMeta3) avisos.push('Linha "META 3" não encontrada para Layout B (L3/L4/L9/L10).')
+  } else if (layout === 'LAYOUT_C') {
+    if (!rowMeta1) avisos.push('Linha "META 1" não encontrada para Layout C (L6/L11).')
+    if (!rowMeta2) avisos.push('Linha "META 2" não encontrada para Layout C (L6/L11).')
+  }
+
+  // 9. Extrair valores dia a dia
+  // As colunas de dia são colunas seguidas a partir de colDiaInicio
+  // Dia N = N-ésimo dia do mês (1..totalDiasMes), ancorado estritamente no mês/ano extraído do nome
+  const diasParsed: MetaDiaFechamentoItem[] = []
+  let diasComVenda = 0
+  let somaTotalDia = 0
+  let somaMetaMec = 0
+  let somaMetaCacau = 0
+  let somaMeta1 = 0
+  let somaMeta2 = 0
+  let somaMeta3 = 0
+
+  for (let dia = 1; dia <= totalDiasMes; dia++) {
+    const colIndex = colDiaInicio + (dia - 1)
+    const dataStr = `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`
+
+    const rawTotalDia = rowTotalDia[colIndex]
+    const temValorTotal = celulaTemValorValido(rawTotalDia)
+    const totalDiaNum = temValorTotal ? parseNumeroMoedaFechamento(rawTotalDia) : 0
+
+    // Regra do usuário: "Dias com TOTAL DIA vazio são dias fechados: nenhum lançamento para aquele dia."
+    // Note: se a célula estiver em branco ou sem valor válido, aberto = false
+    const aberto = temValorTotal && totalDiaNum > 0
+
+    const itemDia: MetaDiaFechamentoItem = {
+      dia,
+      dataStr,
+      aberto,
+      totalDia: totalDiaNum,
+    }
+
+    if (aberto) {
+      diasComVenda++
+      somaTotalDia += totalDiaNum
+    }
+
+    // Metas diárias
+    if (rowMetaMec) {
+      itemDia.metaMec = parseNumeroMoedaFechamento(rowMetaMec[colIndex])
+      somaMetaMec += itemDia.metaMec
+    }
+    if (rowMetaCacau) {
+      itemDia.metaCacau = parseNumeroMoedaFechamento(rowMetaCacau[colIndex])
+      somaMetaCacau += itemDia.metaCacau
+    }
+    if (rowMeta1) {
+      itemDia.meta1 = parseNumeroMoedaFechamento(rowMeta1[colIndex])
+      somaMeta1 += itemDia.meta1
+    }
+    if (rowMeta2) {
+      itemDia.meta2 = parseNumeroMoedaFechamento(rowMeta2[colIndex])
+      somaMeta2 += itemDia.meta2
+    }
+    if (rowMeta3) {
+      itemDia.meta3 = parseNumeroMoedaFechamento(rowMeta3[colIndex])
+      somaMeta3 += itemDia.meta3
+    }
+
+    diasParsed.push(itemDia)
+  }
+
+  // 10. Totais do mês das metas e faturamento
+  // Extrair valor da coluna "TOTAL" se disponível, ou usar a soma acumulada
+  const extrairTotalLinhaOuSoma = (linha: any[] | null, somaAcumulada: number): number => {
+    if (!linha || colTotal < 0) return Math.round(somaAcumulada * 100) / 100
+    const rawVal = linha[colTotal]
+    if (celulaTemValorValido(rawVal)) {
+      const v = parseNumeroMoedaFechamento(rawVal)
+      if (v > 0) return v
+    }
+    return Math.round(somaAcumulada * 100) / 100
+  }
+
+  const totalMesLido = extrairTotalLinhaOuSoma(rowTotalDia, somaTotalDia)
+
+  const totaisMetasMes: ArquivoFechamentoParsed['totaisMetasMes'] = {}
+  if (rowMetaMec) totaisMetasMes.metaMec = extrairTotalLinhaOuSoma(rowMetaMec, somaMetaMec)
+  if (rowMetaCacau) totaisMetasMes.metaCacau = extrairTotalLinhaOuSoma(rowMetaCacau, somaMetaCacau)
+  if (rowMeta1) totaisMetasMes.meta1 = extrairTotalLinhaOuSoma(rowMeta1, somaMeta1)
+  if (rowMeta2) totaisMetasMes.meta2 = extrairTotalLinhaOuSoma(rowMeta2, somaMeta2)
+  if (rowMeta3) totaisMetasMes.meta3 = extrairTotalLinhaOuSoma(rowMeta3, somaMeta3)
+
+  return {
+    nomeArquivo,
+    lojaCodigoOriginal: lojaCodigo,
+    lojaId: loja?.id,
+    lojaEncontrada: loja,
+    mes,
+    ano,
+    competencia,
+    layout,
+    linhasReconhecidas,
+    diasComVenda,
+    totalMesLido,
+    totaisMetasMes,
+    dias: diasParsed,
+    avisos,
+    statusValido: true,
+  }
+}
+
+/**
+ * Salva a importação retroativa de um lote de arquivos de fechamento no PocketBase
+ * Idempotente: substituir dados daquela loja/mês sem duplicar
+ * Atualiza:
+ * 1. metas_mensais (loja + competência)
+ * 2. metas_distribuicao_diaria (loja + data)
+ */
+export async function salvarLoteFechamentosRetroativos(
+  arquivos: ArquivoFechamentoParsed[],
+  usuarioId?: string,
+  onProgresso?: (info: { arquivoAtual: string; concluidos: number; total: number }) => void,
+): Promise<ResultadoImportacaoFechamentosLote> {
+  // 1. TENTATIVA VIA ENDPOINT BACKEND SERVER-SIDE (pb_hooks)
+  try {
+    if (onProgresso) {
+      onProgresso({
+        arquivoAtual: 'Enviando lote ao servidor...',
+        concluidos: 0,
+        total: arquivos.length,
+      })
+    }
+
+    const payloadBackend = {
+      arquivos: arquivos.map((arq) => ({
+        nomeArquivo: arq.nomeArquivo,
+        lojaId: arq.lojaEncontrada?.id || arq.lojaId,
+        lojaCodigo: arq.lojaEncontrada?.codigo || arq.lojaCodigoOriginal,
+        lojaNome: arq.lojaEncontrada?.nome || '',
+        competencia: arq.competencia,
+        ano: arq.ano,
+        mes: arq.mes,
+        layout: arq.layout,
+        diasComVenda: arq.diasComVenda,
+        totalMesLido: arq.totalMesLido,
+        totaisMetasMes: arq.totaisMetasMes,
+        dias: arq.dias,
+        avisos: arq.avisos,
+        statusValido: arq.statusValido && !!arq.lojaEncontrada,
+        erroFatal: arq.erroFatal,
+      })),
+    }
+
+    const resBackend = await pb.send<ResultadoImportacaoFechamentosLote>(
+      '/backend/v1/metas/importar-fechamentos-retroativos',
+      {
+        method: 'POST',
+        body: payloadBackend,
+      },
+    )
+
+    if (resBackend && typeof resBackend.totalArquivos === 'number') {
+      if (onProgresso) {
+        onProgresso({
+          arquivoAtual: 'Processamento concluído pelo servidor',
+          concluidos: resBackend.totalArquivos,
+          total: resBackend.totalArquivos,
+        })
+      }
+      return resBackend
+    }
+  } catch (errBackend) {
+    console.warn(
+      '[Fechamento Import] Endpoint backend indisponível ou falhou, executando fallback cliente:',
+      errBackend,
+    )
+  }
+
+  // 2. FALLBACK SEGURO DO CLIENTE
+  const relatorios: RelatorioArquivoImportado[] = []
+  const errosGerais: string[] = []
+  let sucessos = 0
+  let falhas = 0
+
+  const total = arquivos.length
+
+  for (let i = 0; i < arquivos.length; i++) {
+    const arq = arquivos[i]
+    if (onProgresso) {
+      onProgresso({
+        arquivoAtual: arq.nomeArquivo,
+        concluidos: i,
+        total,
+      })
+    }
+
+    if (!arq.statusValido || !arq.lojaEncontrada) {
+      falhas++
+      relatorios.push({
+        nomeArquivo: arq.nomeArquivo,
+        lojaCodigo: arq.lojaCodigoOriginal || 'Desconhecida',
+        lojaNome: arq.lojaEncontrada?.nome || 'Loja não identificada',
+        competencia: arq.competencia || '-',
+        layout: arq.layout,
+        diasComVenda: arq.diasComVenda,
+        totalMesLido: arq.totalMesLido,
+        metasLidas: arq.totaisMetasMes,
+        avisos: arq.avisos,
+        sucesso: false,
+        erro: arq.erroFatal || 'Arquivo inválido ou loja não identificada.',
+      })
+      continue
+    }
+
+    const loja = arq.lojaEncontrada
+    const { competencia, ano, mes } = arq
+
+    try {
+      // 1. GRAVAR OU ATUALIZAR metas_mensais (IDEMPOTENTE por loja_id + competencia)
+      const existingMetas = await pb.collection('metas_mensais').getFullList({
+        filter: `loja_id = '${loja.id}' && competencia = '${competencia}'`,
+      })
+
+      const payloadMensal: Record<string, any> = {
+        loja_id: loja.id,
+        ano,
+        mes,
+        competencia,
+        origem_dados: `fechamento_retroativo_${arq.nomeArquivo}`,
+        realizado_faturamento: arq.totalMesLido,
+      }
+
+      // Preenchimento de metas conforme o layout e modelo
+      if (arq.layout === 'LAYOUT_A') {
+        payloadMensal.meta_mec = arq.totaisMetasMes.metaMec || 0
+        payloadMensal.meta_cacau = arq.totaisMetasMes.metaCacau || 0
+        payloadMensal.meta_1 = arq.totaisMetasMes.metaMec || 0
+        payloadMensal.meta_2 = arq.totaisMetasMes.metaCacau || 0
+      } else if (arq.layout === 'LAYOUT_B') {
+        payloadMensal.meta_1 = arq.totaisMetasMes.meta1 || 0
+        payloadMensal.meta_2 = arq.totaisMetasMes.meta2 || 0
+        payloadMensal.meta_3 = arq.totaisMetasMes.meta3 || 0
+        // Regra PE = 95% da Meta 1 para L03/L04/L09/L10
+        if (payloadMensal.meta_1 > 0) {
+          payloadMensal.meta_mec = Math.round(payloadMensal.meta_1 * 0.95 * 100) / 100
+        }
+      } else if (arq.layout === 'LAYOUT_C') {
+        payloadMensal.meta_1 = arq.totaisMetasMes.meta1 || 0
+        payloadMensal.meta_2 = arq.totaisMetasMes.meta2 || 0
+      }
+
+      let metaMensalId = ''
+      if (existingMetas.length > 0) {
+        metaMensalId = existingMetas[0].id
+        await pb.collection('metas_mensais').update(metaMensalId, payloadMensal)
+      } else {
+        const criado = await pb.collection('metas_mensais').create(payloadMensal)
+        metaMensalId = criado.id
+      }
+
+      // 2. GRAVAR OU ATUALIZAR metas_distribuicao_diaria (IDEMPOTENTE por loja_id + data)
+      // Carregar registros existentes desta competência
+      const existingDistribuicao = await pb.collection('metas_distribuicao_diaria').getFullList({
+        filter: `loja_id = '${loja.id}' && competencia = '${competencia}'`,
+      })
+
+      const mapDistrExistente = new Map<string, any>()
+      for (const d of existingDistribuicao) {
+        if (d.data) {
+          const dataCurta = d.data.substring(0, 10)
+          mapDistrExistente.set(dataCurta, d)
+        }
+      }
+
+      // Calcular soma dos faturamentos diários para determinar o peso do dia
+      const somaFaturamentoDias = arq.dias.reduce((acc, d) => acc + (d.aberto ? d.totalDia : 0), 0)
+
+      for (const d of arq.dias) {
+        const dt = new Date(`${d.dataStr}T12:00:00Z`)
+        const diaSemanaNum = dt.getUTCDay()
+        const diaSemanaNome = DIAS_DA_SEMANA_NOMES[diaSemanaNum]
+
+        // Proporção de peso do dia com base nas vendas ou meta
+        const pesoDia =
+          somaFaturamentoDias > 0 && d.aberto
+            ? Math.round((d.totalDia / somaFaturamentoDias) * 10000) / 100
+            : 0
+
+        // Meta diária de faturamento (usar meta 1 ou meta mec)
+        let metaFatDia = 0
+        if (arq.layout === 'LAYOUT_A') {
+          metaFatDia = d.metaMec || 0
+        } else {
+          metaFatDia = d.meta1 || 0
+        }
+
+        const payloadDia: Record<string, any> = {
+          loja_id: loja.id,
+          data: `${d.dataStr} 00:00:00.000Z`,
+          competencia,
+          dia_mes: d.dia,
+          dia_semana: diaSemanaNome,
+          peso_dia: pesoDia,
+          meta_faturamento_dia: metaFatDia,
+          meta_mec_dia: d.metaMec || 0,
+          meta_cacau_dia: d.metaCacau || 0,
+          meta_1_dia: d.meta1 || (arq.layout === 'LAYOUT_A' ? d.metaMec || 0 : 0),
+          meta_2_dia: d.meta2 || (arq.layout === 'LAYOUT_A' ? d.metaCacau || 0 : 0),
+          meta_3_dia: d.meta3 || 0,
+          meta_pe_dia:
+            arq.layout === 'LAYOUT_B' && (d.meta1 || 0) > 0
+              ? Math.round((d.meta1 || 0) * 0.95 * 100) / 100
+              : 0,
+          realizado_faturamento_dia: d.aberto ? d.totalDia : 0,
+          observacao: d.aberto ? '' : 'Dia sem movimento/fechado',
+        }
+
+        const recExistente = mapDistrExistente.get(d.dataStr)
+        if (recExistente) {
+          await pb.collection('metas_distribuicao_diaria').update(recExistente.id, payloadDia)
+        } else {
+          await pb.collection('metas_distribuicao_diaria').create(payloadDia)
+        }
+      }
+
+      // Trilha de auditoria
+      if (usuarioId) {
+        try {
+          await pb.collection('auditoria').create({
+            usuario_id: usuarioId,
+            entidade: 'metas_mensais',
+            registro_id: metaMensalId,
+            campo: 'importacao_retroativa_fechamento',
+            valor_anterior: '',
+            valor_novo: `Importado de ${arq.nomeArquivo}: R$ ${arq.totalMesLido.toFixed(2)} em ${arq.diasComVenda} dias com venda`,
+            justificativa: `Importação retroativa de fechamento de caixa para loja ${loja.codigo} (${competencia})`,
+          })
+        } catch (eAudit) {
+          console.warn('Aviso de auditoria:', eAudit)
+        }
+      }
+
+      sucessos++
+      relatorios.push({
+        nomeArquivo: arq.nomeArquivo,
+        lojaCodigo: loja.codigo,
+        lojaNome: loja.nome,
+        competencia,
+        layout: arq.layout,
+        diasComVenda: arq.diasComVenda,
+        totalMesLido: arq.totalMesLido,
+        metasLidas: arq.totaisMetasMes,
+        avisos: arq.avisos,
+        sucesso: true,
+      })
+    } catch (errGrava: any) {
+      falhas++
+      const msgErro = errGrava?.message || String(errGrava)
+      errosGerais.push(`Erro ao gravar ${arq.nomeArquivo}: ${msgErro}`)
+      relatorios.push({
+        nomeArquivo: arq.nomeArquivo,
+        lojaCodigo: loja.codigo,
+        lojaNome: loja.nome,
+        competencia,
+        layout: arq.layout,
+        diasComVenda: arq.diasComVenda,
+        totalMesLido: arq.totalMesLido,
+        metasLidas: arq.totaisMetasMes,
+        avisos: arq.avisos,
+        sucesso: false,
+        erro: msgErro,
+      })
+    }
+  }
+
+  if (onProgresso) {
+    onProgresso({
+      arquivoAtual: 'Finalizado',
+      concluidos: total,
+      total,
+    })
+  }
+
+  return {
+    sucesso: falhas === 0,
+    totalArquivos: total,
+    arquivosComSucesso: sucessos,
+    arquivosComFalha: falhas,
+    relatorios,
+    errosGerais,
+  }
+}
