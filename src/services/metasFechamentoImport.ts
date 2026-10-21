@@ -171,6 +171,8 @@ export function normalizarRotuloLinha(texto: string): string {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toUpperCase()
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim()
 }
 
@@ -442,16 +444,16 @@ export function parseFechamentoWorkbook(
     }
   }
 
-  // 6. Localizar a coluna inicial dos dias (colunas após o cabeçalho)
+  // 6. Determinar número de dias do mês pela competência do arquivo
+  const totalDiasMes = new Date(ano, mes, 0).getDate()
+
+  // 7. Localizar a coluna inicial dos dias (colunas após o cabeçalho)
   // Nas amostras reais inspecionadas:
-  // Coluna 0: Rótulo ("TOTAL DIA", "META MEC", etc.)
+  // Coluna 0: Rótulo ("TOTAL DIA", "TOTAL LOJA", "META MEC", etc.)
   // Coluna 1: Data de referência do mês (ex.: "2026-08-01", "2025-10-01", etc.)
-  // Coluna 2..32: Dias 1..31
-  // Coluna 33: "TOTAL"
+  // Coluna 2..N: Dias 1..totalDiasMes
+  // Coluna seguinte: "TOTAL"
   // Colunas seguintes: Anotações, TAXAS, etc.
-  //
-  // Vamos detectar a coluna inicial dos dias examinando a linha de cabeçalho onde tem "TOTAL"
-  // ou a linha "DIA" / linha 0.
   let colDiaInicio = 2
   let colTotal = -1
 
@@ -468,16 +470,9 @@ export function parseFechamentoWorkbook(
     if (colTotal > 0) break
   }
 
-  // Se não achou "TOTAL" pelo cabeçalho, procura na linha TOTAL DIA
-  // Dias no mês:
-  const totalDiasMes = new Date(ano, mes, 0).getDate()
-
-  // Se colTotal não achou, assumimos colDiaInicio = 2 e colTotal = colDiaInicio + totalDiasMes
+  // Se colTotal não achou pelo cabeçalho, calcular baseado em colDiaInicio + totalDiasMes
   if (colTotal < 0) {
     colTotal = colDiaInicio + totalDiasMes
-    avisos.push(
-      `Coluna "TOTAL" não identificada explicitamente no cabeçalho; assumindo dia 1 na coluna 2 e 31 dias.`,
-    )
   } else {
     // Se colTotal foi achada (ex.: coluna 33) e totalDiasMes é 31 -> colDiaInicio = 33 - 31 = 2
     // Se mês tem 30 dias e colTotal é 32 -> colDiaInicio = 32 - 30 = 2
@@ -487,7 +482,7 @@ export function parseFechamentoWorkbook(
     }
   }
 
-  // 7. Localizar as linhas fundamentais: TOTAL DIA e as Metas
+  // 8. Localizar as linhas fundamentais: TOTAL DIA / TOTAL LOJA e as Metas
   let rowTotalDia: any[] | null = null
   let rowMetaMec: any[] | null = null
   let rowMetaCacau: any[] | null = null
@@ -503,37 +498,59 @@ export function parseFechamentoWorkbook(
     const rotulo0 = normalizarRotuloLinha(String(row[0] || ''))
     const rotulo1 = normalizarRotuloLinha(String(row[1] || ''))
 
+    // (b) Ignorar QUALQUER linha de percentual que comece por % independentemente do rótulo
+    // (% META MEC, % META 1, % META CACAU, % META 2, etc.)
+    if (
+      rotulo0.startsWith('%') ||
+      rotulo1.startsWith('%') ||
+      rotulo0.startsWith('PERCENT') ||
+      rotulo1.startsWith('PERCENT')
+    ) {
+      continue
+    }
+
     const casar = (alvo: string) => rotulo0 === alvo || rotulo1 === alvo
 
-    // Regras de correspondência:
-    // TOTAL DIA
+    // (a) Localizar a linha de vendas do dia aceitando sinônimos: TOTAL DIA, TOTAL LOJA
+    // com comparação normalizada (maiúsculas, sem acento, espaços/hífens colapsados)
     if (
       !rowTotalDia &&
-      (casar('TOTAL DIA') || rotulo0.startsWith('TOTAL DIA') || rotulo0 === 'TOTAL DO DIA')
+      (casar('TOTAL DIA') ||
+        casar('TOTAL DO DIA') ||
+        casar('TOTAL LOJA') ||
+        casar('TOTAL DA LOJA') ||
+        rotulo0.startsWith('TOTAL DIA') ||
+        rotulo0.startsWith('TOTAL LOJA'))
     ) {
       rowTotalDia = row
-      linhasReconhecidas.push(`TOTAL DIA (linha ${r + 1})`)
+      const nomeIdentificado =
+        casar('TOTAL LOJA') || rotulo0.startsWith('TOTAL LOJA') ? 'TOTAL LOJA' : 'TOTAL DIA'
+      linhasReconhecidas.push(`${nomeIdentificado} (linha ${r + 1})`)
       continue
     }
 
-    // % META - ignorar expressamente
-    if (
-      rotulo0.startsWith('% META') ||
-      rotulo0.startsWith('%META') ||
-      rotulo1.startsWith('% META')
-    ) {
-      continue
-    }
-
+    // (c) Reconhecer as linhas de metas por rótulo normalizado tolerando acento/espaço:
     // META MEC
-    if (!rowMetaMec && (casar('META MEC') || rotulo0.includes('META MEC'))) {
+    if (
+      !rowMetaMec &&
+      (casar('META MEC') ||
+        rotulo0 === 'META MEC' ||
+        rotulo0 === 'METAMEC' ||
+        rotulo0.startsWith('META MEC'))
+    ) {
       rowMetaMec = row
       linhasReconhecidas.push(`META MEC (linha ${r + 1})`)
       continue
     }
 
     // META CACAU
-    if (!rowMetaCacau && (casar('META CACAU') || rotulo0.includes('META CACAU'))) {
+    if (
+      !rowMetaCacau &&
+      (casar('META CACAU') ||
+        rotulo0 === 'META CACAU' ||
+        rotulo0 === 'METACACAU' ||
+        rotulo0.startsWith('META CACAU'))
+    ) {
       rowMetaCacau = row
       linhasReconhecidas.push(`META CACAU (linha ${r + 1})`)
       continue
@@ -546,7 +563,9 @@ export function parseFechamentoWorkbook(
         casar('META 01') ||
         rotulo0 === 'META 1' ||
         rotulo0 === 'META01' ||
-        rotulo0 === 'META1')
+        rotulo0 === 'META1' ||
+        rotulo0.startsWith('META 1 ') ||
+        rotulo0.startsWith('META 01 '))
     ) {
       rowMeta1 = row
       linhasReconhecidas.push(`META 1 (linha ${r + 1})`)
@@ -560,7 +579,9 @@ export function parseFechamentoWorkbook(
         casar('META 02') ||
         rotulo0 === 'META 2' ||
         rotulo0 === 'META02' ||
-        rotulo0 === 'META2')
+        rotulo0 === 'META2' ||
+        rotulo0.startsWith('META 2 ') ||
+        rotulo0.startsWith('META 02 '))
     ) {
       rowMeta2 = row
       linhasReconhecidas.push(`META 2 (linha ${r + 1})`)
@@ -574,7 +595,9 @@ export function parseFechamentoWorkbook(
         casar('META 03') ||
         rotulo0 === 'META 3' ||
         rotulo0 === 'META03' ||
-        rotulo0 === 'META3')
+        rotulo0 === 'META3' ||
+        rotulo0.startsWith('META 3 ') ||
+        rotulo0.startsWith('META 03 '))
     ) {
       rowMeta3 = row
       linhasReconhecidas.push(`META 3 (linha ${r + 1})`)
@@ -582,7 +605,7 @@ export function parseFechamentoWorkbook(
     }
   }
 
-  // 8. Validações conforme o layout esperado
+  // 9. Validações conforme o layout esperado
   if (!rowTotalDia) {
     return {
       nomeArquivo,
@@ -598,16 +621,31 @@ export function parseFechamentoWorkbook(
       totalMesLido: 0,
       totaisMetasMes: {},
       dias: [],
-      avisos: [...avisos, 'Linha "TOTAL DIA" não foi encontrada na planilha.'],
+      avisos: [
+        ...avisos,
+        'Linha de vendas do dia ("TOTAL DIA" ou "TOTAL LOJA") não foi encontrada na planilha.',
+      ],
       statusValido: false,
-      erroFatal: 'Linha "TOTAL DIA" não encontrada na Planilha1.',
+      erroFatal: 'Linha "TOTAL DIA" / "TOTAL LOJA" não encontrada na Planilha1.',
     }
   }
 
+  // (3) Decisão do usuário: nas lojas da Cacau (L1, L2, L5, L7, L8 - Layout A),
+  // se vier rotulado META 1 e META 2, mapear META 1 -> META MEC e META 2 -> META CACAU.
   if (layout === 'LAYOUT_A') {
-    if (!rowMetaMec) avisos.push('Linha "META MEC" não encontrada para Layout A (L1/L2/L5/L7/L8).')
+    if (!rowMetaMec && rowMeta1) {
+      rowMetaMec = rowMeta1
+      avisos.push('Linha "META 1" mapeada como "META MEC" conforme regra para loja Cacau.')
+    }
+    if (!rowMetaCacau && rowMeta2) {
+      rowMetaCacau = rowMeta2
+      avisos.push('Linha "META 2" mapeada como "META CACAU" conforme regra para loja Cacau.')
+    }
+
+    if (!rowMetaMec)
+      avisos.push('Linha "META MEC" (ou "META 1") não encontrada para Layout A (L1/L2/L5/L7/L8).')
     if (!rowMetaCacau)
-      avisos.push('Linha "META CACAU" não encontrada para Layout A (L1/L2/L5/L7/L8).')
+      avisos.push('Linha "META CACAU" (ou "META 2") não encontrada para Layout A (L1/L2/L5/L7/L8).')
   } else if (layout === 'LAYOUT_B') {
     if (!rowMeta1) avisos.push('Linha "META 1" não encontrada para Layout B (L3/L4/L9/L10).')
     if (!rowMeta2) avisos.push('Linha "META 2" não encontrada para Layout B (L3/L4/L9/L10).')
@@ -617,7 +655,16 @@ export function parseFechamentoWorkbook(
     if (!rowMeta2) avisos.push('Linha "META 2" não encontrada para Layout C (L6/L11).')
   }
 
-  // 9. Extrair valores dia a dia
+  // (d) Tolerância a colunas em excesso além do número de dias do mês:
+  // Detectar se há colunas de dados além das N colunas de dias do mês antes da coluna TOTAL
+  if (colTotal > colDiaInicio + totalDiasMes) {
+    const colunasExcedentes = colTotal - (colDiaInicio + totalDiasMes)
+    avisos.push(
+      `Planilha possui ${colunasExcedentes} coluna(s) excedente(s) além dos ${totalDiasMes} dias do mês (usadas apenas as primeiras ${totalDiasMes} colunas de dias).`,
+    )
+  }
+
+  // 10. Extrair valores dia a dia
   // As colunas de dia são colunas seguidas a partir de colDiaInicio
   // Dia N = N-ésimo dia do mês (1..totalDiasMes), ancorado estritamente no mês/ano extraído do nome
   const diasParsed: MetaDiaFechamentoItem[] = []
@@ -654,31 +701,48 @@ export function parseFechamentoWorkbook(
     }
 
     // Metas diárias
-    if (rowMetaMec) {
-      itemDia.metaMec = parseNumeroMoedaFechamento(rowMetaMec[colIndex])
-      somaMetaMec += itemDia.metaMec
-    }
-    if (rowMetaCacau) {
-      itemDia.metaCacau = parseNumeroMoedaFechamento(rowMetaCacau[colIndex])
-      somaMetaCacau += itemDia.metaCacau
-    }
-    if (rowMeta1) {
-      itemDia.meta1 = parseNumeroMoedaFechamento(rowMeta1[colIndex])
-      somaMeta1 += itemDia.meta1
-    }
-    if (rowMeta2) {
-      itemDia.meta2 = parseNumeroMoedaFechamento(rowMeta2[colIndex])
-      somaMeta2 += itemDia.meta2
-    }
-    if (rowMeta3) {
-      itemDia.meta3 = parseNumeroMoedaFechamento(rowMeta3[colIndex])
-      somaMeta3 += itemDia.meta3
+    if (layout === 'LAYOUT_A') {
+      // Cacau: metaMec e metaCacau
+      if (rowMetaMec) {
+        itemDia.metaMec = parseNumeroMoedaFechamento(rowMetaMec[colIndex])
+        itemDia.meta1 = itemDia.metaMec
+        somaMetaMec += itemDia.metaMec
+        somaMeta1 += itemDia.meta1
+      }
+      if (rowMetaCacau) {
+        itemDia.metaCacau = parseNumeroMoedaFechamento(rowMetaCacau[colIndex])
+        itemDia.meta2 = itemDia.metaCacau
+        somaMetaCacau += itemDia.metaCacau
+        somaMeta2 += itemDia.meta2
+      }
+    } else {
+      // Outras lojas: L3/L4/L9/L10 ou L6/L11
+      if (rowMetaMec) {
+        itemDia.metaMec = parseNumeroMoedaFechamento(rowMetaMec[colIndex])
+        somaMetaMec += itemDia.metaMec
+      }
+      if (rowMetaCacau) {
+        itemDia.metaCacau = parseNumeroMoedaFechamento(rowMetaCacau[colIndex])
+        somaMetaCacau += itemDia.metaCacau
+      }
+      if (rowMeta1) {
+        itemDia.meta1 = parseNumeroMoedaFechamento(rowMeta1[colIndex])
+        somaMeta1 += itemDia.meta1
+      }
+      if (rowMeta2) {
+        itemDia.meta2 = parseNumeroMoedaFechamento(rowMeta2[colIndex])
+        somaMeta2 += itemDia.meta2
+      }
+      if (rowMeta3) {
+        itemDia.meta3 = parseNumeroMoedaFechamento(rowMeta3[colIndex])
+        somaMeta3 += itemDia.meta3
+      }
     }
 
     diasParsed.push(itemDia)
   }
 
-  // 10. Totais do mês das metas e faturamento
+  // 11. Totais do mês das metas e faturamento
   // Extrair valor da coluna "TOTAL" se disponível, ou usar a soma acumulada
   const extrairTotalLinhaOuSoma = (linha: any[] | null, somaAcumulada: number): number => {
     if (!linha || colTotal < 0) return Math.round(somaAcumulada * 100) / 100
@@ -693,11 +757,23 @@ export function parseFechamentoWorkbook(
   const totalMesLido = extrairTotalLinhaOuSoma(rowTotalDia, somaTotalDia)
 
   const totaisMetasMes: ArquivoFechamentoParsed['totaisMetasMes'] = {}
-  if (rowMetaMec) totaisMetasMes.metaMec = extrairTotalLinhaOuSoma(rowMetaMec, somaMetaMec)
-  if (rowMetaCacau) totaisMetasMes.metaCacau = extrairTotalLinhaOuSoma(rowMetaCacau, somaMetaCacau)
-  if (rowMeta1) totaisMetasMes.meta1 = extrairTotalLinhaOuSoma(rowMeta1, somaMeta1)
-  if (rowMeta2) totaisMetasMes.meta2 = extrairTotalLinhaOuSoma(rowMeta2, somaMeta2)
-  if (rowMeta3) totaisMetasMes.meta3 = extrairTotalLinhaOuSoma(rowMeta3, somaMeta3)
+  if (layout === 'LAYOUT_A') {
+    if (rowMetaMec) {
+      totaisMetasMes.metaMec = extrairTotalLinhaOuSoma(rowMetaMec, somaMetaMec)
+      totaisMetasMes.meta1 = totaisMetasMes.metaMec
+    }
+    if (rowMetaCacau) {
+      totaisMetasMes.metaCacau = extrairTotalLinhaOuSoma(rowMetaCacau, somaMetaCacau)
+      totaisMetasMes.meta2 = totaisMetasMes.metaCacau
+    }
+  } else {
+    if (rowMetaMec) totaisMetasMes.metaMec = extrairTotalLinhaOuSoma(rowMetaMec, somaMetaMec)
+    if (rowMetaCacau)
+      totaisMetasMes.metaCacau = extrairTotalLinhaOuSoma(rowMetaCacau, somaMetaCacau)
+    if (rowMeta1) totaisMetasMes.meta1 = extrairTotalLinhaOuSoma(rowMeta1, somaMeta1)
+    if (rowMeta2) totaisMetasMes.meta2 = extrairTotalLinhaOuSoma(rowMeta2, somaMeta2)
+    if (rowMeta3) totaisMetasMes.meta3 = extrairTotalLinhaOuSoma(rowMeta3, somaMeta3)
+  }
 
   return {
     nomeArquivo,
@@ -863,7 +939,7 @@ export async function salvarLoteFechamentosRetroativos(
 
         let metaFatDia = 0
         if (arq.layout === 'LAYOUT_A') {
-          metaFatDia = d.metaMec || 0
+          metaFatDia = d.metaMec !== undefined && d.metaMec > 0 ? d.metaMec : d.meta1 || 0
         } else {
           metaFatDia = d.meta1 || 0
         }
@@ -881,11 +957,14 @@ export async function salvarLoteFechamentosRetroativos(
         }
 
         if (arq.layout === 'LAYOUT_A') {
-          // L1/L2/L5/L7/L8: META MEC e META CACAU
-          payloadDia.meta_mec_dia = d.metaMec || 0
-          payloadDia.meta_cacau_dia = d.metaCacau || 0
-          payloadDia.meta_1_dia = d.metaMec || 0
-          payloadDia.meta_2_dia = d.metaCacau || 0
+          // L1/L2/L5/L7/L8: META MEC e META CACAU (ou META 1 e META 2 mapeados)
+          const valMec = d.metaMec !== undefined && d.metaMec > 0 ? d.metaMec : d.meta1 || 0
+          const valCacau = d.metaCacau !== undefined && d.metaCacau > 0 ? d.metaCacau : d.meta2 || 0
+
+          payloadDia.meta_mec_dia = valMec
+          payloadDia.meta_cacau_dia = valCacau
+          payloadDia.meta_1_dia = valMec
+          payloadDia.meta_2_dia = valCacau
           payloadDia.meta_3_dia = 0
           payloadDia.meta_pe_dia = 0
         } else if (arq.layout === 'LAYOUT_B') {

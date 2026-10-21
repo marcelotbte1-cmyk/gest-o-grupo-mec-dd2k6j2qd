@@ -1,12 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import * as XLSX from 'xlsx'
 import {
   extrairMetadadosNomeArquivo,
   identificarLayoutLoja,
   parseNumeroMoedaFechamento,
   normalizarRotuloLinha,
+  parseFechamentoWorkbook,
   salvarLoteFechamentosRetroativos,
   type ArquivoFechamentoParsed,
 } from './metasFechamentoImport'
+import type { Loja } from '@/types'
 import pb from '@/lib/pocketbase/client'
 
 describe('metasFechamentoImport - Testes Unitários', () => {
@@ -113,10 +116,146 @@ describe('metasFechamentoImport - Testes Unitários', () => {
   })
 
   describe('normalizarRotuloLinha', () => {
-    it('deve normalizar acentos e caixa alta', () => {
+    it('deve normalizar acentos, caixa alta e colapsar espaços e hífens', () => {
       expect(normalizarRotuloLinha('TOTAL DIA')).toBe('TOTAL DIA')
+      expect(normalizarRotuloLinha('TOTAL   LOJA')).toBe('TOTAL LOJA')
+      expect(normalizarRotuloLinha('TOTAL-LOJA')).toBe('TOTAL LOJA')
       expect(normalizarRotuloLinha('TIKET MÉDIO')).toBe('TIKET MEDIO')
       expect(normalizarRotuloLinha('% META MEC')).toBe('% META MEC')
+      expect(normalizarRotuloLinha('% META 1')).toBe('% META 1')
+      expect(normalizarRotuloLinha('% META 2')).toBe('% META 2')
+    })
+  })
+
+  describe('parseFechamentoWorkbook - Tolerâncias de Layout e Mapeamento Cacau', () => {
+    const lojasMock: Loja[] = [
+      {
+        id: 'loja_7_id',
+        codigo: 'L7',
+        nome: 'Cacau Show Taubaté Centro II',
+        apelidos: ['L7', 'L07'],
+      } as any,
+      {
+        id: 'loja_8_id',
+        codigo: 'L8',
+        nome: 'Cacau Show Taubaté Dutra',
+        apelidos: ['L8', 'L08'],
+      } as any,
+    ]
+
+    function criarWorkbookBuffer(linhas: any[][]): ArrayBuffer {
+      const wb = XLSX.utils.book_new()
+      const ws = XLSX.utils.aoa_to_sheet(linhas)
+      XLSX.utils.book_append_sheet(wb, ws, 'Planilha1')
+      const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+      return buf
+    }
+
+    it('Caso L7: deve aceitar TOTAL LOJA, ignorar % META 1 / % META 2 e mapear META 1/META 2 -> MEC/CACAU', () => {
+      // FECHAMENTO DE CAIXA.L7.MAI.26.xlsx -> Maio/2026 (31 dias)
+      const cabecalho = ['DIA', 'DATA']
+      for (let d = 1; d <= 31; d++) cabecalho.push(String(d))
+      cabecalho.push('TOTAL')
+
+      const linhaTotalLoja: any[] = ['TOTAL LOJA', '2026-05-01']
+      for (let d = 1; d <= 31; d++) linhaTotalLoja.push(1000)
+      linhaTotalLoja.push(31000)
+
+      const linhaPercent1: any[] = ['% META 1', '']
+      for (let d = 1; d <= 31; d++) linhaPercent1.push('100%')
+      linhaPercent1.push('100%')
+
+      const linhaPercent2: any[] = ['% META 2', '']
+      for (let d = 1; d <= 31; d++) linhaPercent2.push('80%')
+      linhaPercent2.push('80%')
+
+      const linhaMeta1: any[] = ['META 1', '']
+      for (let d = 1; d <= 31; d++) linhaMeta1.push(900)
+      linhaMeta1.push(27900)
+
+      const linhaMeta2: any[] = ['META 2', '']
+      for (let d = 1; d <= 31; d++) linhaMeta2.push(1100)
+      linhaMeta2.push(34100)
+
+      const buffer = criarWorkbookBuffer([
+        cabecalho,
+        linhaTotalLoja,
+        linhaPercent1,
+        linhaPercent2,
+        linhaMeta1,
+        linhaMeta2,
+      ])
+
+      const parsed = parseFechamentoWorkbook(
+        buffer,
+        'FECHAMENTO DE CAIXA.L7.MAI.26.xlsx',
+        lojasMock,
+      )
+
+      expect(parsed.statusValido).toBe(true)
+      expect(parsed.lojaCodigoOriginal).toBe('L7')
+      expect(parsed.layout).toBe('LAYOUT_A')
+      expect(parsed.diasComVenda).toBe(31)
+      expect(parsed.totalMesLido).toBe(31000)
+
+      // Mapeamento nas lojas da Cacau: META 1 -> META MEC, META 2 -> META CACAU
+      expect(parsed.totaisMetasMes.metaMec).toBe(27900)
+      expect(parsed.totaisMetasMes.metaCacau).toBe(34100)
+      expect(parsed.totaisMetasMes.meta1).toBe(27900)
+      expect(parsed.totaisMetasMes.meta2).toBe(34100)
+
+      // Itens diários mapeados
+      expect(parsed.dias[0].metaMec).toBe(900)
+      expect(parsed.dias[0].metaCacau).toBe(1100)
+      expect(parsed.dias[0].meta1).toBe(900)
+      expect(parsed.dias[0].meta2).toBe(1100)
+      expect(parsed.dias[0].totalDia).toBe(1000)
+      expect(parsed.dias[0].aberto).toBe(true)
+    })
+
+    it('Caso L8: mês de 30 dias (ABR.26) com 31 colunas de dia (coluna excedente)', () => {
+      // FECHAMENTO DE CAIXA.L8.ABR.26.xlsx -> Abril/2026 (30 dias)
+      // Traz 31 colunas de dia + TOTAL (coluna 31 é anotações/excedente)
+      const cabecalho = ['DIA', 'DATA']
+      for (let d = 1; d <= 31; d++) cabecalho.push(String(d))
+      cabecalho.push('TOTAL')
+
+      const linhaTotalDia: any[] = ['TOTAL DIA', '2026-04-01']
+      for (let d = 1; d <= 30; d++) linhaTotalDia.push(1200)
+      linhaTotalDia.push(9999) // coluna 31 excedente
+      linhaTotalDia.push(36000) // TOTAL do mês (30 * 1200)
+
+      const linhaMetaMec: any[] = ['META MEC', '']
+      for (let d = 1; d <= 30; d++) linhaMetaMec.push(1000)
+      linhaMetaMec.push(0)
+      linhaMetaMec.push(30000)
+
+      const linhaMetaCacau: any[] = ['META CACAU', '']
+      for (let d = 1; d <= 30; d++) linhaMetaCacau.push(1500)
+      linhaMetaCacau.push(0)
+      linhaMetaCacau.push(45000)
+
+      const buffer = criarWorkbookBuffer([cabecalho, linhaTotalDia, linhaMetaMec, linhaMetaCacau])
+
+      const parsed = parseFechamentoWorkbook(
+        buffer,
+        'FECHAMENTO DE CAIXA.L8.ABR.26.xlsx',
+        lojasMock,
+      )
+
+      expect(parsed.statusValido).toBe(true)
+      expect(parsed.lojaCodigoOriginal).toBe('L8')
+      expect(parsed.layout).toBe('LAYOUT_A')
+      // Deve ler exatamente 30 dias de Abril
+      expect(parsed.dias.length).toBe(30)
+      expect(parsed.diasComVenda).toBe(30)
+      expect(parsed.totalMesLido).toBe(36000)
+      expect(parsed.totaisMetasMes.metaMec).toBe(30000)
+      expect(parsed.totaisMetasMes.metaCacau).toBe(45000)
+
+      // Deve registrar aviso sobre a coluna excedente sem descartar silenciosamente
+      const avisoExcedente = parsed.avisos.find((a) => a.includes('excedente'))
+      expect(avisoExcedente).toBeDefined()
     })
   })
 

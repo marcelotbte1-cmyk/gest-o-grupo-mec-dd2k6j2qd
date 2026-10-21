@@ -577,9 +577,15 @@ routerAdd('POST', '/backend/v1/metas/importar-fechamentos-retroativos', (e) => {
 
           // Metas diárias conforme o layout da loja
           if (layout === 'LAYOUT_A') {
-            // L1/L2/L5/L7/L8: META MEC e META CACAU
-            const mMecDia = numVal(diaItem.metaMec, 2)
-            const mCacauDia = numVal(diaItem.metaCacau, 2)
+            // L1/L2/L5/L7/L8: META MEC e META CACAU (ou META 1 e META 2 mapeados)
+            let mMecDia = numVal(diaItem.metaMec, 2)
+            let mCacauDia = numVal(diaItem.metaCacau, 2)
+            if (mMecDia === 0 && diaItem.meta1 !== undefined) {
+              mMecDia = numVal(diaItem.meta1, 2)
+            }
+            if (mCacauDia === 0 && diaItem.meta2 !== undefined) {
+              mCacauDia = numVal(diaItem.meta2, 2)
+            }
             recDia.set('meta_faturamento_dia', mMecDia)
             recDia.set('meta_mec_dia', mMecDia)
             recDia.set('meta_cacau_dia', mCacauDia)

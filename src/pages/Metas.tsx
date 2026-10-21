@@ -1853,6 +1853,172 @@ export const Metas: React.FC = () => {
                       )
                     })}
                   </tbody>
+                  {/* Rodapé Somatório da Distribuição Diária: TOTAL DO MÊS */}
+                  {(() => {
+                    let somaRealizado = 0
+                    let somaMetaMec = 0
+                    let somaMetaCacau = 0
+                    let somaMetaPe = 0
+                    let somaMeta1 = 0
+                    let somaMeta2 = 0
+                    let somaMeta3 = 0
+                    let somaMetaTm = 0
+                    let somaRealizadoTm = 0
+                    let somaMetaTickets = 0
+                    let somaRealizadoTickets = 0
+                    let qtdDiasComTmReal = 0
+                    let qtdDiasComMetaTm = 0
+
+                    for (const d of distribuicaoDiaria) {
+                      const real = d.realizado_faturamento_dia || 0
+                      somaRealizado += real
+
+                      if (ehCacauShow) {
+                        somaMetaMec += d.meta_mec_dia || d.meta_1_dia || d.meta_faturamento_dia || 0
+                        somaMetaCacau += d.meta_cacau_dia || d.meta_2_dia || 0
+                      } else if (ehPingoDoce) {
+                        somaMeta1 += d.meta_1_dia || d.meta_faturamento_dia || 0
+                        somaMeta2 += d.meta_2_dia || 0
+                      } else {
+                        // Under Down / Havaianas
+                        somaMetaPe += d.meta_pe_dia || d.meta_mec_dia || 0
+                        somaMeta1 += d.meta_1_dia || d.meta_faturamento_dia || 0
+                        somaMeta2 += d.meta_2_dia || 0
+                        somaMeta3 += d.meta_3_dia || 0
+                      }
+
+                      if (d.meta_tm_dia && d.meta_tm_dia > 0) {
+                        somaMetaTm += d.meta_tm_dia
+                        qtdDiasComMetaTm++
+                      }
+                      if (d.realizado_tm_dia && d.realizado_tm_dia > 0) {
+                        somaRealizadoTm += d.realizado_tm_dia
+                        qtdDiasComTmReal++
+                      }
+                      somaMetaTickets += d.meta_tickets_dia || 0
+                      somaRealizadoTickets += d.realizado_tickets_dia || 0
+                    }
+
+                    // Meta de referência para cálculo do atingimento acumulado do mês
+                    let metaRefMes = 0
+                    if (ehCacauShow) {
+                      metaRefMes = somaMetaMec > 0 ? somaMetaMec : somaMetaCacau
+                    } else if (ehPingoDoce) {
+                      metaRefMes = somaMeta1 > 0 ? somaMeta1 : somaMeta2
+                    } else {
+                      metaRefMes =
+                        somaMeta1 > 0 ? somaMeta1 : somaMetaPe > 0 ? somaMetaPe : somaMeta2
+                    }
+
+                    const atingimentoMes =
+                      metaRefMes > 0 && somaRealizado > 0 ? (somaRealizado / metaRefMes) * 100 : 0
+                    const bateuMes = metaRefMes > 0 && somaRealizado >= metaRefMes
+
+                    return (
+                      <tfoot className="bg-slate-100 font-bold border-t-2 border-slate-300 text-slate-800">
+                        <tr>
+                          <td
+                            className="p-2 border-r border-slate-200 text-slate-900 font-bold"
+                            colSpan={2}
+                          >
+                            TOTAL DO MÊS
+                          </td>
+                          <td className="p-2 text-center border-r border-slate-200 text-slate-500 font-mono">
+                            -
+                          </td>
+
+                          {/* Cacau Show: Meta MEC + Meta Cacau */}
+                          {ehCacauShow && (
+                            <>
+                              <td className="p-2 text-right border-r border-slate-200 text-amber-950 font-bold">
+                                {formatBRL(somaMetaMec)}
+                              </td>
+                              <td className="p-2 text-right border-r border-slate-200 text-amber-950 font-bold">
+                                {formatBRL(somaMetaCacau)}
+                              </td>
+                            </>
+                          )}
+
+                          {/* Pingo Doce: Meta 1 + Meta 2 */}
+                          {ehPingoDoce && (
+                            <>
+                              <td className="p-2 text-right border-r border-slate-200 font-bold">
+                                {formatBRL(somaMeta1)}
+                              </td>
+                              <td className="p-2 text-right border-r border-slate-200 font-bold">
+                                {formatBRL(somaMeta2)}
+                              </td>
+                            </>
+                          )}
+
+                          {/* Under Down e Havaianas: PE + Meta 1 + Meta 2 + Meta 3 */}
+                          {(ehUnderDown || ehHavaianas) && (
+                            <>
+                              <td className="p-2 text-right border-r border-slate-200 text-blue-900 font-bold">
+                                {formatBRL(somaMetaPe)}
+                              </td>
+                              <td className="p-2 text-right border-r border-slate-200 text-emerald-900 font-bold">
+                                {formatBRL(somaMeta1)}
+                              </td>
+                              <td className="p-2 text-right border-r border-slate-200 font-bold">
+                                {formatBRL(somaMeta2)}
+                              </td>
+                              <td className="p-2 text-right border-r border-slate-200 font-bold">
+                                {formatBRL(somaMeta3)}
+                              </td>
+                            </>
+                          )}
+
+                          {/* Realizado Faturamento Total */}
+                          <td
+                            className={`p-2 text-right border-r border-slate-200 font-bold ${
+                              bateuMes
+                                ? 'text-emerald-800 bg-emerald-50'
+                                : somaRealizado > 0
+                                  ? 'text-slate-900'
+                                  : 'text-slate-400'
+                            }`}
+                          >
+                            {formatBRL(somaRealizado)}
+                          </td>
+
+                          {/* % Atingimento Acumulado do Mês */}
+                          <td
+                            className={`p-2 text-center border-r border-slate-200 font-bold ${
+                              bateuMes
+                                ? 'text-emerald-700'
+                                : atingimentoMes > 0
+                                  ? 'text-slate-700'
+                                  : 'text-slate-400'
+                            }`}
+                          >
+                            {formatPercent(atingimentoMes)}
+                          </td>
+
+                          {/* TM e Tickets */}
+                          <td className="p-2 text-right border-r border-slate-200 text-slate-600 font-normal">
+                            {qtdDiasComMetaTm > 0 ? formatBRL(somaMetaTm / qtdDiasComMetaTm) : '-'}
+                          </td>
+                          <td className="p-2 text-right border-r border-slate-200 text-slate-700 font-normal">
+                            {somaRealizadoTickets > 0 && somaRealizado > 0
+                              ? formatBRL(somaRealizado / somaRealizadoTickets)
+                              : qtdDiasComTmReal > 0
+                                ? formatBRL(somaRealizadoTm / qtdDiasComTmReal)
+                                : '-'}
+                          </td>
+                          <td className="p-2 text-right border-r border-slate-200 text-slate-600 font-normal">
+                            {formatNumero(somaMetaTickets)}
+                          </td>
+                          <td className="p-2 text-right border-r border-slate-200 text-slate-700 font-normal">
+                            {formatNumero(somaRealizadoTickets)}
+                          </td>
+
+                          <td className="p-2 text-slate-500 font-normal">-</td>
+                          <td className="p-2 text-center text-slate-400 font-normal">-</td>
+                        </tr>
+                      </tfoot>
+                    )
+                  })()}
                 </table>
               </div>
             )}
