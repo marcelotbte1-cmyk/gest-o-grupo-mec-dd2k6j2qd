@@ -39,6 +39,7 @@ import {
 } from '@/components/ui/select'
 import { ModalImportacaoMetas } from '@/components/metas/ModalImportacaoMetas'
 import { ModalDistribuicaoDiaria } from '@/components/metas/ModalDistribuicaoDiaria'
+import { ModalDistribuicaoHistorica } from '@/components/metas/ModalDistribuicaoHistorica'
 import { ModalEditarMetaMensal } from '@/components/metas/ModalEditarMetaMensal'
 import { ModalConfigurarModeloLoja } from '@/components/metas/ModalConfigurarModeloLoja'
 import { ModalEditarDiaDistribuicao } from '@/components/metas/ModalEditarDiaDistribuicao'
@@ -103,6 +104,7 @@ export const Metas: React.FC = () => {
   // Modais
   const [modalImportacaoOpen, setModalImportacaoOpen] = useState(false)
   const [modalImportarFechamentosOpen, setModalImportarFechamentosOpen] = useState(false)
+  const [modalDistribuicaoHistoricaOpen, setModalDistribuicaoHistoricaOpen] = useState(false)
   const [modalDistribuicaoOpen, setModalDistribuicaoOpen] = useState(false)
   const [modalEditarMensalOpen, setModalEditarMensalOpen] = useState(false)
   const [mesParaEditar, setMesParaEditar] = useState<number>(new Date().getMonth() + 1)
@@ -243,6 +245,10 @@ export const Metas: React.FC = () => {
     }
     return map
   }, [metasAnoAnterior])
+
+  const metaMensalCompetenciaAtual = useMemo(() => {
+    return mapaMetasAtual.get(mesDistribuicao) || null
+  }, [mapaMetasAtual, mesDistribuicao])
 
   // Formatação de valores
   const formatBRL = (val?: number) => {
@@ -1488,11 +1494,25 @@ export const Metas: React.FC = () => {
 
                   <Button
                     size="sm"
-                    onClick={() => setModalDistribuicaoOpen(true)}
-                    className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs h-8 gap-1.5"
+                    onClick={() => setModalDistribuicaoHistoricaOpen(true)}
+                    disabled={
+                      !metaMensalCompetenciaAtual ||
+                      (!metaMensalCompetenciaAtual.meta_1 &&
+                        !metaMensalCompetenciaAtual.meta_mec &&
+                        !metaMensalCompetenciaAtual.meta_2)
+                    }
+                    className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs h-8 gap-1.5 font-medium shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                    title={
+                      !metaMensalCompetenciaAtual ||
+                      (!metaMensalCompetenciaAtual.meta_1 &&
+                        !metaMensalCompetenciaAtual.meta_mec &&
+                        !metaMensalCompetenciaAtual.meta_2)
+                        ? 'Defina a meta mensal desta competência na grade histórica antes de gerar a distribuição diária'
+                        : 'Gera a distribuição diária proporcional ao histórico do mesmo mês e dia da semana do ano anterior'
+                    }
                   >
                     <CalendarDays className="w-3.5 h-3.5" />
-                    Gerar / Recalcular Distribuição Diária
+                    Gerar distribuição diária
                   </Button>
                 </div>
               )}
@@ -1524,10 +1544,25 @@ export const Metas: React.FC = () => {
                 {podeEditarMetas && (
                   <Button
                     size="sm"
-                    onClick={() => setModalDistribuicaoOpen(true)}
-                    className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs"
+                    onClick={() => setModalDistribuicaoHistoricaOpen(true)}
+                    disabled={
+                      !metaMensalCompetenciaAtual ||
+                      (!metaMensalCompetenciaAtual.meta_1 &&
+                        !metaMensalCompetenciaAtual.meta_mec &&
+                        !metaMensalCompetenciaAtual.meta_2)
+                    }
+                    className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                    title={
+                      !metaMensalCompetenciaAtual ||
+                      (!metaMensalCompetenciaAtual.meta_1 &&
+                        !metaMensalCompetenciaAtual.meta_mec &&
+                        !metaMensalCompetenciaAtual.meta_2)
+                        ? 'Defina a meta mensal desta competência na grade histórica antes de gerar a distribuição diária'
+                        : 'Gera a distribuição diária proporcional ao histórico do mesmo mês e dia da semana do ano anterior'
+                    }
                   >
-                    Gerar Distribuição Diária Agora
+                    <CalendarDays className="w-3.5 h-3.5" />
+                    Gerar distribuição diária
                   </Button>
                 )}
               </div>
@@ -2039,7 +2074,20 @@ export const Metas: React.FC = () => {
         />
       )}
 
-      {/* MODAL 2: DISTRIBUIÇÃO DIÁRIA */}
+      {/* MODAL 2: GERAR DISTRIBUIÇÃO DIÁRIA POR PESO HISTÓRICO DO ANO ANTERIOR */}
+      {lojaAtiva && (
+        <ModalDistribuicaoHistorica
+          open={modalDistribuicaoHistoricaOpen}
+          onOpenChange={setModalDistribuicaoHistoricaOpen}
+          loja={lojaAtiva}
+          modelo={modeloAtivo}
+          competencia={`${anoSelecionado}-${String(mesDistribuicao).padStart(2, '0')}`}
+          metaMensal={mapaMetasAtual.get(mesDistribuicao) || null}
+          onSucesso={carregarDistribuicao}
+        />
+      )}
+
+      {/* MODAL 2B: DISTRIBUIÇÃO DIÁRIA MANUAL/PERSONALIZADA */}
       {lojaAtiva && (
         <ModalDistribuicaoDiaria
           open={modalDistribuicaoOpen}
