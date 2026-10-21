@@ -413,7 +413,7 @@ routerAdd('POST', '/backend/v1/metas/importar-lote', (e) => {
 })
 
 // Endpoint backend para importação retroativa de planilhas de fechamento de caixa
-// Grava metas_mensais e metas_distribuicao_diaria de forma idempotente e atômica
+// Grava APENAS metas_distribuicao_diaria (loja + data). NÃO toca na grade histórica metas_mensais.
 routerAdd('POST', '/backend/v1/metas/importar-fechamentos-retroativos', (e) => {
   const authRecord = e.auth
   if (!authRecord) {
@@ -444,7 +444,6 @@ routerAdd('POST', '/backend/v1/metas/importar-fechamentos-retroativos', (e) => {
     return e.json(400, { error: 'Nenhum arquivo enviado para processamento.' })
   }
 
-  const metasCol = $app.findCollectionByNameOrId('metas_mensais')
   const distrCol = $app.findCollectionByNameOrId('metas_distribuicao_diaria')
   const auditCol = $app.findCollectionByNameOrId('auditoria')
 
@@ -477,6 +476,18 @@ routerAdd('POST', '/backend/v1/metas/importar-fechamentos-retroativos', (e) => {
     const diasComVenda = Number(arq.diasComVenda) || 0
     const avisos = Array.isArray(arq.avisos) ? arq.avisos : []
 
+    // Contagem de dias fechados
+    let diasFechados = 0
+    let somaDiasLidos = 0
+    for (let cd = 0; cd < dias.length; cd++) {
+      if (!dias[cd].aberto) {
+        diasFechados++
+      } else {
+        somaDiasLidos += numVal(dias[cd].totalDia, 2)
+      }
+    }
+    somaDiasLidos = Math.round(somaDiasLidos * 100) / 100
+
     if (!arq.statusValido || !lojaId || !competencia || !ano || !mes) {
       falhas++
       relatorios.push({
@@ -486,8 +497,11 @@ routerAdd('POST', '/backend/v1/metas/importar-fechamentos-retroativos', (e) => {
         competencia: competencia || '-',
         layout: layout,
         diasComVenda: diasComVenda,
+        diasFechados: diasFechados,
+        somaDiasLidos: somaDiasLidos,
         totalMesLido: totalMesLido,
         metasLidas: totaisMetasMes,
+        diasGravados: 0,
         avisos: avisos,
         sucesso: false,
         erro: arq.erroFatal || 'Dados incompletos ou loja não vinculada.',
@@ -496,54 +510,13 @@ routerAdd('POST', '/backend/v1/metas/importar-fechamentos-retroativos', (e) => {
     }
 
     try {
+      let diasGravados = 0
+
       $app.runInTransaction((txApp) => {
-        // 1. Gravar metas_mensais (idempotente: update se existir, create se novo)
-        const existentesMetas = txApp.findRecordsByFilter(
-          'metas_mensais',
-          `loja_id = {:lojaId} && competencia = {:comp}`,
-          '',
-          1,
-          0,
-          { lojaId: lojaId, comp: competencia },
-        )
+        // REGRA CRÍTICA: NÃO tocar nem alterar a grade mensal (metas_mensais).
+        // A importação deve gravar APENAS metas_distribuicao_diaria por loja + data.
 
-        let recordMensal = existentesMetas.length > 0 ? existentesMetas[0] : null
-        if (!recordMensal) {
-          recordMensal = new Record(metasCol)
-          recordMensal.set('loja_id', lojaId)
-          recordMensal.set('ano', ano)
-          recordMensal.set('mes', mes)
-          recordMensal.set('competencia', competencia)
-        }
-
-        recordMensal.set('origem_dados', `fechamento_retroativo_${nomeArquivo}`)
-        recordMensal.set('realizado_faturamento', totalMesLido)
-
-        if (layout === 'LAYOUT_A') {
-          const mMec = numVal(totaisMetasMes.metaMec, 2)
-          const mCacau = numVal(totaisMetasMes.metaCacau, 2)
-          recordMensal.set('meta_mec', mMec)
-          recordMensal.set('meta_cacau', mCacau)
-          recordMensal.set('meta_1', mMec)
-          recordMensal.set('meta_2', mCacau)
-        } else if (layout === 'LAYOUT_B') {
-          const m1 = numVal(totaisMetasMes.meta1, 2)
-          const m2 = numVal(totaisMetasMes.meta2, 2)
-          const m3 = numVal(totaisMetasMes.meta3, 2)
-          recordMensal.set('meta_1', m1)
-          recordMensal.set('meta_2', m2)
-          recordMensal.set('meta_3', m3)
-          if (m1 > 0) {
-            recordMensal.set('meta_mec', numVal(m1 * 0.95, 2))
-          }
-        } else if (layout === 'LAYOUT_C') {
-          recordMensal.set('meta_1', numVal(totaisMetasMes.meta1, 2))
-          recordMensal.set('meta_2', numVal(totaisMetasMes.meta2, 2))
-        }
-
-        txApp.save(recordMensal)
-
-        // 2. Gravar metas_distribuicao_diaria (idempotente por loja_id + data)
+        // Buscar registros existentes desta competência para idempotência por loja + data
         const existentesDistr = txApp.findRecordsByFilter(
           'metas_distribuicao_diaria',
           `loja_id = {:lojaId} && competencia = {:comp}`,
@@ -602,7 +575,9 @@ routerAdd('POST', '/backend/v1/metas/importar-fechamentos-retroativos', (e) => {
           recDia.set('realizado_faturamento_dia', totalDiaVal)
           recDia.set('observacao', diaItem.aberto ? '' : 'Dia sem movimento/fechado')
 
+          // Metas diárias conforme o layout da loja
           if (layout === 'LAYOUT_A') {
+            // L1/L2/L5/L7/L8: META MEC e META CACAU
             const mMecDia = numVal(diaItem.metaMec, 2)
             const mCacauDia = numVal(diaItem.metaCacau, 2)
             recDia.set('meta_faturamento_dia', mMecDia)
@@ -611,7 +586,9 @@ routerAdd('POST', '/backend/v1/metas/importar-fechamentos-retroativos', (e) => {
             recDia.set('meta_1_dia', mMecDia)
             recDia.set('meta_2_dia', mCacauDia)
             recDia.set('meta_3_dia', 0)
+            recDia.set('meta_pe_dia', 0)
           } else if (layout === 'LAYOUT_B') {
+            // L3/L4/L9/L10: META 1, META 2 e META 3
             const m1Dia = numVal(diaItem.meta1, 2)
             const m2Dia = numVal(diaItem.meta2, 2)
             const m3Dia = numVal(diaItem.meta3, 2)
@@ -619,39 +596,50 @@ routerAdd('POST', '/backend/v1/metas/importar-fechamentos-retroativos', (e) => {
             recDia.set('meta_1_dia', m1Dia)
             recDia.set('meta_2_dia', m2Dia)
             recDia.set('meta_3_dia', m3Dia)
+            recDia.set('meta_mec_dia', m1Dia > 0 ? numVal(m1Dia * 0.95, 2) : 0)
+            recDia.set('meta_cacau_dia', 0)
             if (m1Dia > 0) {
               recDia.set('meta_pe_dia', numVal(m1Dia * 0.95, 2))
+            } else {
+              recDia.set('meta_pe_dia', 0)
             }
           } else if (layout === 'LAYOUT_C') {
+            // L6/L11: META 1 e META 2
             const m1Dia = numVal(diaItem.meta1, 2)
             const m2Dia = numVal(diaItem.meta2, 2)
             recDia.set('meta_faturamento_dia', m1Dia)
             recDia.set('meta_1_dia', m1Dia)
             recDia.set('meta_2_dia', m2Dia)
             recDia.set('meta_3_dia', 0)
+            recDia.set('meta_mec_dia', m1Dia)
+            recDia.set('meta_cacau_dia', m2Dia)
+            recDia.set('meta_pe_dia', 0)
           }
 
           txApp.save(recDia)
+          diasGravados++
         }
 
-        // Auditoria
-        try {
-          const auditRec = new Record(auditCol)
-          auditRec.set('usuario_id', usuarioId)
-          auditRec.set('entidade', 'metas_mensais')
-          auditRec.set('registro_id', recordMensal.id)
-          auditRec.set('campo', 'importacao_retroativa_fechamento')
-          auditRec.set('valor_anterior', '')
-          auditRec.set(
-            'valor_novo',
-            `Fechamento retroativo ${nomeArquivo}: R$ ${totalMesLido} em ${diasComVenda} dias`,
-          )
-          auditRec.set(
-            'justificativa',
-            `Importação de fechamento de caixa ${lojaCodigo} (${competencia})`,
-          )
-          txApp.save(auditRec)
-        } catch (_) {}
+        // Auditoria vinculada a metas_distribuicao_diaria
+        if (usuarioId) {
+          try {
+            const auditRec = new Record(auditCol)
+            auditRec.set('usuario_id', usuarioId)
+            auditRec.set('entidade', 'metas_distribuicao_diaria')
+            auditRec.set('registro_id', lojaId)
+            auditRec.set('campo', 'importacao_retroativa_fechamento')
+            auditRec.set('valor_anterior', '')
+            auditRec.set(
+              'valor_novo',
+              `Fechamento retroativo ${nomeArquivo}: ${diasGravados} dias gravados (${diasComVenda} com venda, ${diasFechados} fechados, soma R$ ${somaDiasLidos})`,
+            )
+            auditRec.set(
+              'justificativa',
+              `Importação diária retroativa de fechamento para loja ${lojaCodigo} (${competencia})`,
+            )
+            txApp.save(auditRec)
+          } catch (_) {}
+        }
       })
 
       sucessos++
@@ -662,8 +650,11 @@ routerAdd('POST', '/backend/v1/metas/importar-fechamentos-retroativos', (e) => {
         competencia: competencia,
         layout: layout,
         diasComVenda: diasComVenda,
+        diasFechados: diasFechados,
+        somaDiasLidos: somaDiasLidos,
         totalMesLido: totalMesLido,
         metasLidas: totaisMetasMes,
+        diasGravados: diasGravados,
         avisos: avisos,
         sucesso: true,
       })
@@ -678,8 +669,11 @@ routerAdd('POST', '/backend/v1/metas/importar-fechamentos-retroativos', (e) => {
         competencia: competencia,
         layout: layout,
         diasComVenda: diasComVenda,
+        diasFechados: diasFechados,
+        somaDiasLidos: somaDiasLidos,
         totalMesLido: totalMesLido,
         metasLidas: totaisMetasMes,
+        diasGravados: 0,
         avisos: avisos,
         sucesso: false,
         erro: msg,

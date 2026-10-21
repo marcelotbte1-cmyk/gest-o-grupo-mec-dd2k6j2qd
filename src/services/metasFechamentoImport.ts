@@ -52,7 +52,9 @@ export interface RelatorioArquivoImportado {
   competencia: string
   layout: LayoutFechamentoTipo
   diasComVenda: number
-  totalMesLido: number
+  diasFechados: number
+  somaDiasLidos: number
+  totalMesLido?: number
   metasLidas: {
     metaMec?: number
     metaCacau?: number
@@ -60,6 +62,7 @@ export interface RelatorioArquivoImportado {
     meta2?: number
     meta3?: number
   }
+  diasGravados?: number
   avisos: string[]
   sucesso: boolean
   erro?: string
@@ -717,10 +720,9 @@ export function parseFechamentoWorkbook(
 
 /**
  * Salva a importação retroativa de um lote de arquivos de fechamento no PocketBase
- * Idempotente: substituir dados daquela loja/mês sem duplicar
- * Atualiza:
- * 1. metas_mensais (loja + competência)
- * 2. metas_distribuicao_diaria (loja + data)
+ * Idempotente por LOJA + DATA: substituir os registros diários daqueles dias sem duplicar
+ * REGRA CRÍTICA: NÃO grava NADA na grade histórica mensal (metas_mensais).
+ * Grava EXCLUSIVAMENTE a distribuição de metas diárias (metas_distribuicao_diaria).
  */
 export async function salvarLoteFechamentosRetroativos(
   arquivos: ArquivoFechamentoParsed[],
@@ -782,7 +784,7 @@ export async function salvarLoteFechamentosRetroativos(
     )
   }
 
-  // 2. FALLBACK SEGURO DO CLIENTE
+  // 2. FALLBACK SEGURO DO CLIENTE (APENAS metas_distribuicao_diaria — JAMAIS metas_mensais)
   const relatorios: RelatorioArquivoImportado[] = []
   const errosGerais: string[] = []
   let sucessos = 0
@@ -800,6 +802,10 @@ export async function salvarLoteFechamentosRetroativos(
       })
     }
 
+    const diasFechados = arq.dias.filter((d) => !d.aberto).length
+    const somaDiasLidos =
+      Math.round(arq.dias.reduce((acc, d) => acc + (d.aberto ? d.totalDia : 0), 0) * 100) / 100
+
     if (!arq.statusValido || !arq.lojaEncontrada) {
       falhas++
       relatorios.push({
@@ -809,8 +815,11 @@ export async function salvarLoteFechamentosRetroativos(
         competencia: arq.competencia || '-',
         layout: arq.layout,
         diasComVenda: arq.diasComVenda,
+        diasFechados,
+        somaDiasLidos,
         totalMesLido: arq.totalMesLido,
         metasLidas: arq.totaisMetasMes,
+        diasGravados: 0,
         avisos: arq.avisos,
         sucesso: false,
         erro: arq.erroFatal || 'Arquivo inválido ou loja não identificada.',
@@ -819,53 +828,12 @@ export async function salvarLoteFechamentosRetroativos(
     }
 
     const loja = arq.lojaEncontrada
-    const { competencia, ano, mes } = arq
+    const { competencia } = arq
 
     try {
-      // 1. GRAVAR OU ATUALIZAR metas_mensais (IDEMPOTENTE por loja_id + competencia)
-      const existingMetas = await pb.collection('metas_mensais').getFullList({
-        filter: `loja_id = '${loja.id}' && competencia = '${competencia}'`,
-      })
+      // REGRA CRÍTICA: NÃO tocar nem alterar a grade mensal (metas_mensais).
+      // Gravar EXCLUSIVAMENTE metas_distribuicao_diaria (IDEMPOTENTE por loja_id + data)
 
-      const payloadMensal: Record<string, any> = {
-        loja_id: loja.id,
-        ano,
-        mes,
-        competencia,
-        origem_dados: `fechamento_retroativo_${arq.nomeArquivo}`,
-        realizado_faturamento: arq.totalMesLido,
-      }
-
-      // Preenchimento de metas conforme o layout e modelo
-      if (arq.layout === 'LAYOUT_A') {
-        payloadMensal.meta_mec = arq.totaisMetasMes.metaMec || 0
-        payloadMensal.meta_cacau = arq.totaisMetasMes.metaCacau || 0
-        payloadMensal.meta_1 = arq.totaisMetasMes.metaMec || 0
-        payloadMensal.meta_2 = arq.totaisMetasMes.metaCacau || 0
-      } else if (arq.layout === 'LAYOUT_B') {
-        payloadMensal.meta_1 = arq.totaisMetasMes.meta1 || 0
-        payloadMensal.meta_2 = arq.totaisMetasMes.meta2 || 0
-        payloadMensal.meta_3 = arq.totaisMetasMes.meta3 || 0
-        // Regra PE = 95% da Meta 1 para L03/L04/L09/L10
-        if (payloadMensal.meta_1 > 0) {
-          payloadMensal.meta_mec = Math.round(payloadMensal.meta_1 * 0.95 * 100) / 100
-        }
-      } else if (arq.layout === 'LAYOUT_C') {
-        payloadMensal.meta_1 = arq.totaisMetasMes.meta1 || 0
-        payloadMensal.meta_2 = arq.totaisMetasMes.meta2 || 0
-      }
-
-      let metaMensalId = ''
-      if (existingMetas.length > 0) {
-        metaMensalId = existingMetas[0].id
-        await pb.collection('metas_mensais').update(metaMensalId, payloadMensal)
-      } else {
-        const criado = await pb.collection('metas_mensais').create(payloadMensal)
-        metaMensalId = criado.id
-      }
-
-      // 2. GRAVAR OU ATUALIZAR metas_distribuicao_diaria (IDEMPOTENTE por loja_id + data)
-      // Carregar registros existentes desta competência
       const existingDistribuicao = await pb.collection('metas_distribuicao_diaria').getFullList({
         filter: `loja_id = '${loja.id}' && competencia = '${competencia}'`,
       })
@@ -878,21 +846,21 @@ export async function salvarLoteFechamentosRetroativos(
         }
       }
 
-      // Calcular soma dos faturamentos diários para determinar o peso do dia
+      // Proporção de peso do dia com base nas vendas
       const somaFaturamentoDias = arq.dias.reduce((acc, d) => acc + (d.aberto ? d.totalDia : 0), 0)
+
+      let diasGravados = 0
 
       for (const d of arq.dias) {
         const dt = new Date(`${d.dataStr}T12:00:00Z`)
         const diaSemanaNum = dt.getUTCDay()
         const diaSemanaNome = DIAS_DA_SEMANA_NOMES[diaSemanaNum]
 
-        // Proporção de peso do dia com base nas vendas ou meta
         const pesoDia =
           somaFaturamentoDias > 0 && d.aberto
             ? Math.round((d.totalDia / somaFaturamentoDias) * 10000) / 100
             : 0
 
-        // Meta diária de faturamento (usar meta 1 ou meta mec)
         let metaFatDia = 0
         if (arq.layout === 'LAYOUT_A') {
           metaFatDia = d.metaMec || 0
@@ -908,17 +876,36 @@ export async function salvarLoteFechamentosRetroativos(
           dia_semana: diaSemanaNome,
           peso_dia: pesoDia,
           meta_faturamento_dia: metaFatDia,
-          meta_mec_dia: d.metaMec || 0,
-          meta_cacau_dia: d.metaCacau || 0,
-          meta_1_dia: d.meta1 || (arq.layout === 'LAYOUT_A' ? d.metaMec || 0 : 0),
-          meta_2_dia: d.meta2 || (arq.layout === 'LAYOUT_A' ? d.metaCacau || 0 : 0),
-          meta_3_dia: d.meta3 || 0,
-          meta_pe_dia:
-            arq.layout === 'LAYOUT_B' && (d.meta1 || 0) > 0
-              ? Math.round((d.meta1 || 0) * 0.95 * 100) / 100
-              : 0,
           realizado_faturamento_dia: d.aberto ? d.totalDia : 0,
           observacao: d.aberto ? '' : 'Dia sem movimento/fechado',
+        }
+
+        if (arq.layout === 'LAYOUT_A') {
+          // L1/L2/L5/L7/L8: META MEC e META CACAU
+          payloadDia.meta_mec_dia = d.metaMec || 0
+          payloadDia.meta_cacau_dia = d.metaCacau || 0
+          payloadDia.meta_1_dia = d.metaMec || 0
+          payloadDia.meta_2_dia = d.metaCacau || 0
+          payloadDia.meta_3_dia = 0
+          payloadDia.meta_pe_dia = 0
+        } else if (arq.layout === 'LAYOUT_B') {
+          // L3/L4/L9/L10: META 1, META 2 e META 3
+          payloadDia.meta_1_dia = d.meta1 || 0
+          payloadDia.meta_2_dia = d.meta2 || 0
+          payloadDia.meta_3_dia = d.meta3 || 0
+          payloadDia.meta_mec_dia =
+            (d.meta1 || 0) > 0 ? Math.round((d.meta1 || 0) * 0.95 * 100) / 100 : 0
+          payloadDia.meta_cacau_dia = 0
+          payloadDia.meta_pe_dia =
+            (d.meta1 || 0) > 0 ? Math.round((d.meta1 || 0) * 0.95 * 100) / 100 : 0
+        } else if (arq.layout === 'LAYOUT_C') {
+          // L6/L11: META 1 e META 2
+          payloadDia.meta_1_dia = d.meta1 || 0
+          payloadDia.meta_2_dia = d.meta2 || 0
+          payloadDia.meta_3_dia = 0
+          payloadDia.meta_mec_dia = d.meta1 || 0
+          payloadDia.meta_cacau_dia = d.meta2 || 0
+          payloadDia.meta_pe_dia = 0
         }
 
         const recExistente = mapDistrExistente.get(d.dataStr)
@@ -927,6 +914,7 @@ export async function salvarLoteFechamentosRetroativos(
         } else {
           await pb.collection('metas_distribuicao_diaria').create(payloadDia)
         }
+        diasGravados++
       }
 
       // Trilha de auditoria
@@ -934,12 +922,12 @@ export async function salvarLoteFechamentosRetroativos(
         try {
           await pb.collection('auditoria').create({
             usuario_id: usuarioId,
-            entidade: 'metas_mensais',
-            registro_id: metaMensalId,
+            entidade: 'metas_distribuicao_diaria',
+            registro_id: loja.id,
             campo: 'importacao_retroativa_fechamento',
             valor_anterior: '',
-            valor_novo: `Importado de ${arq.nomeArquivo}: R$ ${arq.totalMesLido.toFixed(2)} em ${arq.diasComVenda} dias com venda`,
-            justificativa: `Importação retroativa de fechamento de caixa para loja ${loja.codigo} (${competencia})`,
+            valor_novo: `Importado de ${arq.nomeArquivo}: ${diasGravados} dias gravados (${arq.diasComVenda} com venda, ${diasFechados} fechados, soma R$ ${somaDiasLidos})`,
+            justificativa: `Importação retroativa de distribuição diária para loja ${loja.codigo} (${competencia})`,
           })
         } catch (eAudit) {
           console.warn('Aviso de auditoria:', eAudit)
@@ -954,8 +942,11 @@ export async function salvarLoteFechamentosRetroativos(
         competencia,
         layout: arq.layout,
         diasComVenda: arq.diasComVenda,
+        diasFechados,
+        somaDiasLidos,
         totalMesLido: arq.totalMesLido,
         metasLidas: arq.totaisMetasMes,
+        diasGravados,
         avisos: arq.avisos,
         sucesso: true,
       })
@@ -970,8 +961,11 @@ export async function salvarLoteFechamentosRetroativos(
         competencia,
         layout: arq.layout,
         diasComVenda: arq.diasComVenda,
+        diasFechados,
+        somaDiasLidos,
         totalMesLido: arq.totalMesLido,
         metasLidas: arq.totaisMetasMes,
+        diasGravados: 0,
         avisos: arq.avisos,
         sucesso: false,
         erro: msgErro,

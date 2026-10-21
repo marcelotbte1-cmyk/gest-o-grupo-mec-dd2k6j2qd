@@ -602,7 +602,7 @@ export const Metas: React.FC = () => {
                 size="sm"
                 onClick={() => setModalImportarFechamentosOpen(true)}
                 className="text-xs h-9 gap-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-medium"
-                title="Importar planilhas de fechamento de caixa para histórico retroativo de 12 meses"
+                title="Importar planilhas de fechamento para distribuição diária retroativa de 12 meses"
               >
                 <Upload className="w-3.5 h-3.5" />
                 Importar planilhas de fechamento

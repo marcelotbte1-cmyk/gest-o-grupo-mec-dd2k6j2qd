@@ -175,7 +175,7 @@ export const ModalImportarFechamentosRetroativos: React.FC<
           <DialogTitle className="text-base font-semibold text-slate-900 flex items-center justify-between">
             <span className="flex items-center gap-2">
               <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
-              Importar Planilhas de Fechamento (Histórico Retroativo)
+              Importar Distribuição Diária de Fechamentos (Histórico Retroativo)
             </span>
             <span className="text-xs font-normal text-slate-500">
               {etapa === 'upload' && 'Passo 1 de 2: Seleção de arquivos'}
@@ -185,8 +185,8 @@ export const ModalImportarFechamentosRetroativos: React.FC<
             </span>
           </DialogTitle>
           <DialogDescription className="text-xs text-slate-500 mt-1">
-            Lançamento em lote de planilhas de fechamento de caixa (totais de venda diários e metas)
-            para formação do histórico anual de 12 meses do Grupo MeC.
+            Lançamento em lote de planilhas de fechamento de caixa para a distribuição diária
+            (vendas diárias e metas do dia). A grade histórica mensal não é alterada.
           </DialogDescription>
         </DialogHeader>
 
@@ -258,8 +258,12 @@ export const ModalImportarFechamentosRetroativos: React.FC<
                   fechados sem erro.
                 </p>
                 <p>
-                  • <strong>Idempotência:</strong> Reimportar substitui os dados da loja e
-                  competência sem duplicar registros.
+                  • <strong>Idempotência por loja + data:</strong> Reimportar substitui os registros
+                  daqueles dias sem duplicar.
+                </p>
+                <p>
+                  • <strong>Grade mensal preservada:</strong> A importação NÃO grava nada na grade
+                  histórica mensal (metas_mensais) — apenas preenche a distribuição diária.
                 </p>
               </div>
             </div>
@@ -293,7 +297,7 @@ export const ModalImportarFechamentosRetroativos: React.FC<
                   </strong>
                 </div>
                 <div>
-                  <span className="text-slate-500 block">Faturamento Total do Lote</span>
+                  <span className="text-slate-500 block">Soma dos Dias Lidos</span>
                   <strong className="text-sm font-semibold text-slate-900">
                     {formatBRL(totalFaturamentoLote)}
                   </strong>
@@ -364,10 +368,11 @@ export const ModalImportarFechamentosRetroativos: React.FC<
                         <div className="flex items-center gap-3 shrink-0">
                           <div className="text-right">
                             <span className="text-[11px] text-slate-500 block">
-                              {arq.diasComVenda} dias c/ venda
+                              {arq.diasComVenda} dias c/ venda •{' '}
+                              {arq.dias.filter((d) => !d.aberto).length} fechados
                             </span>
                             <strong className="text-xs font-semibold text-slate-800 block">
-                              {formatBRL(arq.totalMesLido)}
+                              Soma: {formatBRL(arq.totalMesLido)}
                             </strong>
                           </div>
 
@@ -478,8 +483,9 @@ export const ModalImportarFechamentosRetroativos: React.FC<
                   </span>
                 </div>
                 <p className="mt-1">
-                  Os totais mensais e a distribuição diária foram gravados no módulo de Metas de
-                  forma idempotente.
+                  A distribuição diária (vendas diárias e metas do dia) foi gravada de forma
+                  idempotente por loja e data. A grade histórica mensal foi integralmente
+                  preservada.
                 </p>
               </div>
 
@@ -494,61 +500,76 @@ export const ModalImportarFechamentosRetroativos: React.FC<
 
               {/* Tabela do relatório por arquivo */}
               <div className="border border-slate-200 rounded-lg overflow-hidden divide-y divide-slate-100 max-h-[50vh] overflow-y-auto">
-                {resultadoFinal.relatorios.map((rel, idx) => (
-                  <div key={idx} className="p-3 text-xs space-y-1 bg-white hover:bg-slate-50/50">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        {rel.sucesso ? (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                        ) : (
-                          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                        )}
-                        <strong className="text-slate-800 font-semibold">{rel.nomeArquivo}</strong>
+                {resultadoFinal.relatorios.map((rel, idx) => {
+                  const somaLida =
+                    rel.somaDiasLidos !== undefined ? rel.somaDiasLidos : rel.totalMesLido || 0
+                  return (
+                    <div key={idx} className="p-3 text-xs space-y-1 bg-white hover:bg-slate-50/50">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          {rel.sucesso ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                          ) : (
+                            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                          )}
+                          <strong className="text-slate-800 font-semibold">
+                            {rel.nomeArquivo}
+                          </strong>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-[11px] text-slate-500 block">
+                            Soma dos dias lidos
+                          </span>
+                          <span className="font-semibold text-slate-800">
+                            {formatBRL(somaLida)}
+                          </span>
+                        </div>
                       </div>
-                      <span className="font-semibold text-slate-800">
-                        {formatBRL(rel.totalMesLido)}
-                      </span>
+
+                      <div className="text-[11px] text-slate-500 flex flex-wrap gap-x-3 gap-y-0.5">
+                        <span>Loja: {rel.lojaNome || rel.lojaCodigo}</span>
+                        <span>Competência: {rel.competencia}</span>
+                        <span>Dias com venda: {rel.diasComVenda}</span>
+                        <span>Dias fechados: {rel.diasFechados}</span>
+                        {rel.diasGravados !== undefined && (
+                          <span>Dias gravados: {rel.diasGravados}</span>
+                        )}
+                      </div>
+
+                      {rel.metasLidas && Object.keys(rel.metasLidas).length > 0 && (
+                        <div className="text-[11px] text-slate-600 flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5">
+                          {rel.metasLidas.metaMec !== undefined && (
+                            <span>Meta MEC: {formatBRL(rel.metasLidas.metaMec)}</span>
+                          )}
+                          {rel.metasLidas.metaCacau !== undefined && (
+                            <span>Meta Cacau: {formatBRL(rel.metasLidas.metaCacau)}</span>
+                          )}
+                          {rel.metasLidas.meta1 !== undefined && (
+                            <span>Meta 1: {formatBRL(rel.metasLidas.meta1)}</span>
+                          )}
+                          {rel.metasLidas.meta2 !== undefined && (
+                            <span>Meta 2: {formatBRL(rel.metasLidas.meta2)}</span>
+                          )}
+                          {rel.metasLidas.meta3 !== undefined && (
+                            <span>Meta 3: {formatBRL(rel.metasLidas.meta3)}</span>
+                          )}
+                        </div>
+                      )}
+
+                      {rel.avisos && rel.avisos.length > 0 && (
+                        <div className="text-[11px] text-amber-700 mt-1">
+                          Avisos: {rel.avisos.join(' | ')}
+                        </div>
+                      )}
+
+                      {rel.erro && (
+                        <div className="text-[11px] text-rose-700 font-medium mt-1">
+                          Falha: {rel.erro}
+                        </div>
+                      )}
                     </div>
-
-                    <div className="text-[11px] text-slate-500 flex flex-wrap gap-x-3 gap-y-0.5">
-                      <span>Loja: {rel.lojaNome || rel.lojaCodigo}</span>
-                      <span>Competência: {rel.competencia}</span>
-                      <span>Dias com venda: {rel.diasComVenda}</span>
-                    </div>
-
-                    {rel.metasLidas && Object.keys(rel.metasLidas).length > 0 && (
-                      <div className="text-[11px] text-slate-600 flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5">
-                        {rel.metasLidas.metaMec !== undefined && (
-                          <span>Meta MEC: {formatBRL(rel.metasLidas.metaMec)}</span>
-                        )}
-                        {rel.metasLidas.metaCacau !== undefined && (
-                          <span>Meta Cacau: {formatBRL(rel.metasLidas.metaCacau)}</span>
-                        )}
-                        {rel.metasLidas.meta1 !== undefined && (
-                          <span>Meta 1: {formatBRL(rel.metasLidas.meta1)}</span>
-                        )}
-                        {rel.metasLidas.meta2 !== undefined && (
-                          <span>Meta 2: {formatBRL(rel.metasLidas.meta2)}</span>
-                        )}
-                        {rel.metasLidas.meta3 !== undefined && (
-                          <span>Meta 3: {formatBRL(rel.metasLidas.meta3)}</span>
-                        )}
-                      </div>
-                    )}
-
-                    {rel.avisos && rel.avisos.length > 0 && (
-                      <div className="text-[11px] text-amber-700 mt-1">
-                        Avisos: {rel.avisos.join(' | ')}
-                      </div>
-                    )}
-
-                    {rel.erro && (
-                      <div className="text-[11px] text-rose-700 font-medium mt-1">
-                        Falha: {rel.erro}
-                      </div>
-                    )}
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             </div>
           )}
