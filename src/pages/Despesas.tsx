@@ -82,6 +82,7 @@ import {
 } from '@/services/despesas'
 import { FiltroCompetenciasMultiplas } from '@/components/despesas/FiltroCompetenciasMultiplas'
 import type { ClassificacaoDespesa, PeriodicidadeFiltroDespesa } from '@/types'
+import { capitalizarTitulo } from '@/lib/capitalizacao'
 
 export const Despesas: React.FC = () => {
   const { user, perfil } = useAuth()
@@ -101,31 +102,65 @@ export const Despesas: React.FC = () => {
     | 'descricoes'
     | 'fornecedores'
   >('grade')
-  // Sub-filtro da Grade por Classificação (Todos / CMV / Despesa)
-  const [filtroClassificacao, setFiltroClassificacao] = useState<'todas' | ClassificacaoDespesa>(
-    'todas',
-  )
-
-  // Filtro de Periodicidade na listagem (à vista / parcelado / mensal / quinzenal / semanal / intervalo em dias)
-  const [filtroPeriodicidade, setFiltroPeriodicidade] =
-    useState<PeriodicidadeFiltroDespesa>('todas')
-
-  // Sub-filtro legado tipo exibição (compatibilidade)
-  const [filtroTipoExibicao, setFiltroTipoExibicao] = useState<
-    'todos' | 'despesas' | 'fornecedores'
-  >('todos')
-
-  // Lojas
-  const [lojas, setLojas] = useState<Loja[]>([])
-  const [lojaSelecionadaId, setLojaSelecionadaId] = useState<string>('todas')
-
   // Lista de meses disponíveis a partir de Jan/2026 (ordem cronológica)
   const mesesDisponiveis: MesDisponivelItem[] = useMemo(() => {
     return gerarMesesDisponiveisDesde2026()
   }, [])
 
+  // Chave de persistência de filtros por usuário no localStorage (Item 2)(a)
+  const filtroStorageKey = useMemo(() => {
+    const uid = user?.id || 'anon'
+    return `gestao_despesas_filtros_${uid}`
+  }, [user?.id])
+
+  // Leitura inicial dos filtros gravados no localStorage
+  const filtrosIniciaisSalvos = useMemo(() => {
+    try {
+      const uid = user?.id || 'anon'
+      const raw = localStorage.getItem(`gestao_despesas_filtros_${uid}`)
+      if (raw) {
+        return JSON.parse(raw)
+      }
+    } catch {
+      /* intentionally ignored */
+    }
+    return null
+  }, [user?.id])
+
+  // Sub-filtro da Grade por Classificação (Todos / CMV / Despesa)
+  const [filtroClassificacao, setFiltroClassificacao] = useState<'todas' | ClassificacaoDespesa>(
+    () => {
+      const v = filtrosIniciaisSalvos?.filtroClassificacao
+      if (v === 'CMV' || v === 'Despesa' || v === 'todas') return v
+      return 'todas'
+    },
+  )
+
+  // Filtro de Periodicidade na listagem (à vista / parcelado / mensal / quinzenal / semanal / intervalo em dias)
+  const [filtroPeriodicidade, setFiltroPeriodicidade] = useState<PeriodicidadeFiltroDespesa>(() => {
+    return (filtrosIniciaisSalvos?.filtroPeriodicidade as PeriodicidadeFiltroDespesa) || 'todas'
+  })
+
+  // Sub-filtro legado tipo exibição (compatibilidade)
+  const [filtroTipoExibicao, setFiltroTipoExibicao] = useState<
+    'todos' | 'despesas' | 'fornecedores'
+  >(() => {
+    const v = filtrosIniciaisSalvos?.filtroTipoExibicao
+    if (v === 'despesas' || v === 'fornecedores' || v === 'todos') return v
+    return 'todos'
+  })
+
+  // Lojas
+  const [lojas, setLojas] = useState<Loja[]>([])
+  const [lojaSelecionadaId, setLojaSelecionadaId] = useState<string>(() => {
+    return filtrosIniciaisSalvos?.lojaSelecionadaId || 'todas'
+  })
+
   // Seleção múltipla de competências — padrão: TODOS os meses selecionados
   const [competenciasSelecionadas, setCompetenciasSelecionadas] = useState<string[]>(() => {
+    if (Array.isArray(filtrosIniciaisSalvos?.competenciasSelecionadas)) {
+      return filtrosIniciaisSalvos.competenciasSelecionadas
+    }
     return gerarMesesDisponiveisDesde2026().map((m) => m.chave)
   })
 
@@ -201,8 +236,59 @@ export const Despesas: React.FC = () => {
   const [carregando, setCarregando] = useState<boolean>(true)
 
   // Filtros de busca na grade
-  const [buscaTexto, setBuscaTexto] = useState<string>('')
-  const [grupoFiltroId, setGrupoFiltroId] = useState<string>('todos')
+  const [buscaTexto, setBuscaTexto] = useState<string>(() => {
+    return filtrosIniciaisSalvos?.buscaTexto || ''
+  })
+  const [grupoFiltroId, setGrupoFiltroId] = useState<string>(() => {
+    return filtrosIniciaisSalvos?.grupoFiltroId || 'todos'
+  })
+
+  // Efeito para sincronizar e gravar automaticamente no localStorage qualquer mudança nos filtros (Item 2)(a)
+  useEffect(() => {
+    try {
+      const payload = {
+        lojaSelecionadaId,
+        filtroClassificacao,
+        filtroPeriodicidade,
+        filtroTipoExibicao,
+        grupoFiltroId,
+        buscaTexto,
+        competenciasSelecionadas,
+      }
+      localStorage.setItem(filtroStorageKey, JSON.stringify(payload))
+    } catch (e) {
+      console.warn('Falha ao gravar filtros no localStorage:', e)
+    }
+  }, [
+    lojaSelecionadaId,
+    filtroClassificacao,
+    filtroPeriodicidade,
+    filtroTipoExibicao,
+    grupoFiltroId,
+    buscaTexto,
+    competenciasSelecionadas,
+    filtroStorageKey,
+  ])
+
+  // Ação explícita de "Limpar Filtros" — volta ao padrão de todos os filtros e apaga do localStorage (Item 2)(a)
+  const handleLimparTodosFiltros = () => {
+    try {
+      localStorage.removeItem(filtroStorageKey)
+    } catch (e) {
+      console.warn('Falha ao limpar filtros do localStorage:', e)
+    }
+    setLojaSelecionadaId('todas')
+    setFiltroClassificacao('todas')
+    setFiltroPeriodicidade('todas')
+    setFiltroTipoExibicao('todos')
+    setGrupoFiltroId('todos')
+    setBuscaTexto('')
+    setCompetenciasSelecionadas(mesesDisponiveis.map((m) => m.chave))
+    toast({
+      title: 'Filtros redefinidos',
+      description: 'Todos os filtros foram restaurados para o padrão.',
+    })
+  }
 
   // Modal 1: Lançamento de Despesa (DRE) - com parcelamento e classificação
   const [modalLancDespesaOpen, setModalLancDespesaOpen] = useState<boolean>(false)
@@ -317,12 +403,11 @@ export const Despesas: React.FC = () => {
       setParcelasAgenda(parcs)
       setTotaisFornecedorAberto(totaisForn)
     } catch (err) {
-      console.error('Erro ao carregar agenda de vencimentos:', err)
+      console.error('Erro ao carregar agenda e totais de fornecedores:', err)
     } finally {
       setCarregandoAgenda(false)
     }
   }
-
   // Carregar parcelas para a grade em REGIME DE CAIXA (múltiplas competências selecionadas)
   const carregarParcelasCaixaDaGrade = async () => {
     try {
@@ -1695,6 +1780,20 @@ export const Despesas: React.FC = () => {
                 className="h-8 pl-8 text-xs"
               />
             </div>
+
+            {/* Botão explícito para Limpar Filtros (Item 2)(a) */}
+            <div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleLimparTodosFiltros}
+                className="h-8 text-xs text-slate-600 hover:text-slate-900 border-dashed"
+                title="Redefinir filtros para o padrão e limpar preferências salvas"
+              >
+                Limpar Filtros
+              </Button>
+            </div>
           </div>
 
           {/* TABELA DE LANÇAMENTOS (SEPARANDO DRE E CMV, LINEAR SEM BADGES) */}
@@ -1737,8 +1836,13 @@ export const Despesas: React.FC = () => {
                       const lojaObj = lanc.expand?.loja_id
                       const grupoObj = lanc.expand?.grupo_id
                       const descObj = lanc.expand?.descricao_id
-                      const fornNome =
-                        lanc.fornecedor_nome || lanc.expand?.fornecedor_id?.nome_padronizado || '—'
+                      const rawFornNome =
+                        lanc.fornecedor_nome || lanc.expand?.fornecedor_id?.nome_padronizado
+                      const fornNome = rawFornNome ? capitalizarTitulo(rawFornNome) : '—'
+                      const rawGrupoNome = grupoObj?.nome
+                      const grupoNome = rawGrupoNome ? capitalizarTitulo(rawGrupoNome) : '—'
+                      const rawDescNome = descObj?.descricao_padronizada
+                      const descNome = rawDescNome ? capitalizarTitulo(rawDescNome) : '—'
                       const qtdAuditoria = lanc.historico_auditoria?.length || 0
                       const dataFormatada = formatarDataBR(lanc.data || lanc.created?.slice(0, 10))
                       const qtdParc = lanc.qtd_parcelas || 1
@@ -1762,12 +1866,10 @@ export const Despesas: React.FC = () => {
                             {lojaObj?.codigo || '—'}
                           </td>
                           <td className="p-2.5 text-slate-800 whitespace-nowrap">
-                            {ehForn ? fornNome : grupoObj?.nome || '—'}
+                            {ehForn ? fornNome : grupoNome}
                           </td>
                           <td className="p-2.5 font-medium text-slate-900">
-                            {ehForn
-                              ? lanc.observacao || 'Pagamento de Fornecedor'
-                              : descObj?.descricao_padronizada || '—'}
+                            {ehForn ? lanc.observacao || 'Pagamento de Fornecedor' : descNome}
                           </td>
                           <td className="p-2.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
                             {formatBRL(lanc.valor)}

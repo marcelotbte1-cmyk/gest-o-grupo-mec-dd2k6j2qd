@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react'
+import { capitalizarTitulo } from '@/lib/capitalizacao'
 import {
   Calendar,
   CheckCircle2,
@@ -64,7 +65,14 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
   formatBRL,
 }) => {
   const [lojaFiltroId, setLojaFiltroId] = useState<string>('todas')
-  const [gruposColapsados, setGruposColapsados] = useState<Record<string, boolean>>({})
+  // (2)(b) Seções por situação de vencimento começam RETRAÍDAS por padrão.
+  // Estado de expansão mantido ao trocar de filtro (loja), mas ao abrir o módulo tudo começa retraído.
+  const [gruposColapsados, setGruposColapsados] = useState<Record<string, boolean>>(() => ({
+    vencidas: true,
+    esta_semana: true,
+    proxima_semana: true,
+    futuras: true,
+  }))
 
   // Modal de confirmação de baixa manual
   const [modalBaixaOpen, setModalBaixaOpen] = useState<boolean>(false)
@@ -363,11 +371,12 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
                         <tbody className="divide-y divide-slate-100">
                           {grupo.parcelas.map((parc) => {
                             const dataFmt = formatarDataBR(parc.data_vencimento)
-                            const nomeFornecedorOuDesc =
+                            const rawNome =
                               parc.fornecedor_nome ||
                               parc.expand?.fornecedor_id?.nome_padronizado ||
                               parc.descricao ||
                               'Despesa / Conta'
+                            const nomeFornecedorOuDesc = capitalizarTitulo(rawNome)
                             const siglaLoja =
                               parc.expand?.loja_id?.codigo ||
                               lojas.find((l) => l.id === parc.loja_id)?.codigo ||

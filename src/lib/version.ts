@@ -4,9 +4,14 @@
  * Atualizado a cada build de produção / ciclo de versionamento.
  */
 
+import packageJson from '../../package.json'
+
 // Timestamp do bundle atualizado para este ciclo
-export const BUILD_TIME = new Date().toISOString()
-export const APP_BASE_VERSION = 'v0.0.229'
+// BUILD_TIME gravado no momento da geração do bundle (build estático) ou constante
+// fallback caso __BUILD_TIME__ não seja injetado
+export const BUILD_TIME =
+  typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : '2026-04-06T12:00:00.000Z'
+export const APP_BASE_VERSION = `v${packageJson.version}`
 
 /**
  * Retorna o rótulo linear da versão com data/hora do build para conferência no header
