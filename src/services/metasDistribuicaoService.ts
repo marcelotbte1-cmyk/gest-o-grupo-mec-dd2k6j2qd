@@ -12,7 +12,7 @@
  * 7. Sem alteração em metas_mensais (totalmente intocado).
  */
 
-import { pb } from '@/lib/pocketbase/client'
+import pb from '@/lib/pocketbase/client'
 import type { Loja, MetaDistribuicaoDiaria, MetaMensal } from '@/types'
 import { obterFeriado } from '@/lib/pontoCalculos'
 import { identificarLayoutLoja, LayoutFechamentoTipo } from './metasFechamentoImport'

@@ -224,4 +224,73 @@ describe('calcularDreIloMes - Fonte de Faturamento e decomposição do ILO', () 
     expect(resultado.faturamentoTotal).toBe(15000)
     expect(resultado.cmvTotal).toBe(15000 * 0.41)
   })
+
+  it('deve carregar grade DRE anual para FechamentoMesLojaTab com 4 linhas empilhadas', async () => {
+    const { carregarDadosDreGradeAno } = await import('./despesas')
+    const mockCollection = vi.fn().mockImplementation((name: string) => {
+      if (name === 'fechamentos') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([
+            {
+              id: 'fech1',
+              loja_id: 'loja1',
+              data: '2026-01-05 00:00:00.000Z',
+              total_dia: 10000,
+            },
+          ]),
+        }
+      }
+      if (name === 'dre_margens_cmv') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([
+            {
+              id: 'm1',
+              competencia: '2026-01',
+              loja_id: 'loja1',
+              operacao_codigo: 'cacau_show',
+              margem_cmv_percentual: 40,
+            },
+          ]),
+        }
+      }
+      if (name === 'despesas_parcelas') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([
+            {
+              id: 'p1',
+              loja_id: 'loja1',
+              tipo: 'despesa',
+              classificacao: 'Despesa',
+              descricao: 'Luz',
+              valor: 1000,
+              data_pagamento: '2026-01-10',
+              status: 'Paga',
+            },
+          ]),
+        }
+      }
+      return {
+        getFullList: vi.fn().mockResolvedValue([]),
+      }
+    })
+
+    vi.mocked(pb.collection).mockImplementation(mockCollection as any)
+
+    const gradeAno = await carregarDadosDreGradeAno({
+      ano: 2026,
+      lojas: mockLojas,
+    })
+
+    expect(gradeAno.mapaCelula).toBeDefined()
+    expect(gradeAno.mapaTotalLoja).toBeDefined()
+    expect(gradeAno.mapaTotalMes).toBeDefined()
+    expect(gradeAno.totalGeral).toBeDefined()
+
+    const celulaJanL1 = gradeAno.mapaCelula.get('1_2026-01')
+    expect(celulaJanL1).toBeDefined()
+    expect(celulaJanL1?.faturamento).toBe(10000)
+    expect(celulaJanL1?.despesas).toBe(1000)
+    expect(celulaJanL1?.cmv).toBe(4000)
+    expect(celulaJanL1?.resultado).toBe(5000)
+  })
 })

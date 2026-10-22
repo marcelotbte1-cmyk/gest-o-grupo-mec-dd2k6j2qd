@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react'
-import pb from '@/lib/pocketbase/client'
-import type { Loja, DespesaParcela } from '@/types'
+import type { Loja } from '@/types'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -10,6 +9,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { RefreshCw, Download } from 'lucide-react'
+import { carregarDadosDreGradeAno, type CelulaDreIloGrade } from '@/services/despesas'
 
 export interface FechamentoMesLojaTabProps {
   lojas: Loja[]
@@ -56,10 +56,20 @@ export const FechamentoMesLojaTab: React.FC<FechamentoMesLojaTabProps> = ({ loja
   const anoAtual = new Date().getFullYear()
   const [anoFiltro, setAnoFiltro] = useState<number>(anoAtual >= 2026 ? anoAtual : 2026)
   const [carregando, setCarregando] = useState<boolean>(true)
-  const [parcelasPagas, setParcelasPagas] = useState<DespesaParcela[]>([])
 
-  // Visão de exibição: 'consolidado' (Despesas + Boletos) | 'lado_a_lado' (Despesas | Boletos)
-  const [visao, setVisao] = useState<'consolidado' | 'lado_a_lado'>('consolidado')
+  // Mapas de DRE / ILO completos (Faturamento, Despesas Caixa, CMV, Resultado)
+  const [mapaCelulaDre, setMapaCelulaDre] = useState<Map<string, CelulaDreIloGrade>>(new Map())
+  const [mapaTotalLojaDre, setMapaTotalLojaDre] = useState<Map<number, CelulaDreIloGrade>>(
+    new Map(),
+  )
+  const [mapaTotalMesDre, setMapaTotalMesDre] = useState<Map<string, CelulaDreIloGrade>>(new Map())
+  const [totalGeralDre, setTotalGeralDre] = useState<CelulaDreIloGrade>({
+    faturamento: 0,
+    despesas: 0,
+    cmv: 0,
+    resultado: 0,
+    temMargem: false,
+  })
 
   // Mapear cada loja L1..L11 ao objeto real cadastrado no sistema
   const lojasMapeadas = useMemo(() => {
@@ -84,26 +94,38 @@ export const FechamentoMesLojaTab: React.FC<FechamentoMesLojaTabProps> = ({ loja
     })
   }, [lojas])
 
-  // Busca todas as parcelas pagas no backend a partir de 2026
-  const carregarParcelas = async () => {
+  // Busca e computa todos os dados de DRE/ILO do ano reutilizando a função calcularDreIloMes
+  const carregarDadosMatriz = async () => {
     setCarregando(true)
     try {
-      const res = await pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
-        filter: "status = 'Paga' || data_pagamento != ''",
-        sort: 'data_pagamento,data_vencimento',
+      const res = await carregarDadosDreGradeAno({
+        ano: anoFiltro,
+        lojas,
       })
-      setParcelasPagas(res)
+      setMapaCelulaDre(res.mapaCelula)
+      setMapaTotalLojaDre(res.mapaTotalLoja)
+      setMapaTotalMesDre(res.mapaTotalMes)
+      setTotalGeralDre(res.totalGeral)
     } catch (err) {
-      console.error('Erro ao carregar parcelas para fechamento mês × loja:', err)
-      setParcelasPagas([])
+      console.error('Erro ao carregar dados da grade de fechamento mês × loja:', err)
+      setMapaCelulaDre(new Map())
+      setMapaTotalLojaDre(new Map())
+      setMapaTotalMesDre(new Map())
+      setTotalGeralDre({
+        faturamento: 0,
+        despesas: 0,
+        cmv: 0,
+        resultado: 0,
+        temMargem: false,
+      })
     } finally {
       setCarregando(false)
     }
   }
 
   useEffect(() => {
-    carregarParcelas()
-  }, [])
+    carregarDadosMatriz()
+  }, [anoFiltro, lojas])
 
   // Lista dos 12 meses do ano selecionado: "2026-01", "2026-02", ...
   const mesesCompetencia = useMemo(() => {
@@ -120,125 +142,120 @@ export const FechamentoMesLojaTab: React.FC<FechamentoMesLojaTabProps> = ({ loja
     return list
   }, [anoFiltro])
 
-  // Matriz de dados: mapa [lojaNumero_mesKey] -> { despesas, boletos, total }
-  const matrizDados = useMemo(() => {
-    const mapa = new Map<string, CelulaMatrizLojaMes>()
-
-    // Helper para mapear lojaId para número da loja 1..11
-    const lojaIdParaNumero = new Map<string, number>()
-    for (const lj of lojas) {
-      const num = parseInt(lj.codigo.replace(/\D/g, ''), 10)
-      if (!isNaN(num) && num >= 1 && num <= 11) {
-        lojaIdParaNumero.set(lj.id, num)
-      }
-    }
-
-    for (const p of parcelasPagas) {
-      // Regime de caixa: data da baixa (data_pagamento), fallback data_vencimento
-      const dataBaixa = (p.data_pagamento || p.data_vencimento || '').slice(0, 10)
-      if (!dataBaixa || !dataBaixa.startsWith(String(anoFiltro))) {
-        continue
-      }
-
-      const mesKey = dataBaixa.slice(0, 7) // "YYYY-MM"
-      const lojaNum = lojaIdParaNumero.get(p.loja_id)
-      if (!lojaNum) continue
-
-      const chaveMatriz = `${lojaNum}_${mesKey}`
-      const celula = mapa.get(chaveMatriz) || { despesas: 0, boletos: 0, total: 0 }
-
-      const val = p.valor || 0
-      // Classificação: se tipo for fornecedor ou se observação/descrição/tipo indicar boleto
-      const ehBoleto =
-        p.tipo === 'fornecedor' ||
-        Boolean(p.fornecedor_id) ||
-        (p.observacao && p.observacao.toLowerCase().includes('boleto'))
-
-      if (ehBoleto) {
-        celula.boletos += val
-      } else {
-        celula.despesas += val
-      }
-      celula.total += val
-      mapa.set(chaveMatriz, celula)
-    }
-
-    return mapa
-  }, [parcelasPagas, anoFiltro, lojas])
-
-  // Totais por loja (linhas) e totais por mês (colunas)
-  const totaisCalculados = useMemo(() => {
-    const totalPorLoja = new Map<number, CelulaMatrizLojaMes>()
-    const totalPorMes = new Map<string, CelulaMatrizLojaMes>()
-    const totalGeral: CelulaMatrizLojaMes = { despesas: 0, boletos: 0, total: 0 }
-
-    for (const item of LOJAS_ORDEM_CANONICA) {
-      totalPorLoja.set(item.numero, { despesas: 0, boletos: 0, total: 0 })
-    }
-    for (const m of mesesCompetencia) {
-      totalPorMes.set(m.key, { despesas: 0, boletos: 0, total: 0 })
-    }
-
-    for (const item of LOJAS_ORDEM_CANONICA) {
-      for (const m of mesesCompetencia) {
-        const cel = matrizDados.get(`${item.numero}_${m.key}`) || {
-          despesas: 0,
-          boletos: 0,
-          total: 0,
-        }
-
-        const tLj = totalPorLoja.get(item.numero)!
-        tLj.despesas += cel.despesas
-        tLj.boletos += cel.boletos
-        tLj.total += cel.total
-
-        const tMes = totalPorMes.get(m.key)!
-        tMes.despesas += cel.despesas
-        tMes.boletos += cel.boletos
-        tMes.total += cel.total
-
-        totalGeral.despesas += cel.despesas
-        totalGeral.boletos += cel.boletos
-        totalGeral.total += cel.total
-      }
-    }
-
-    return { totalPorLoja, totalPorMes, totalGeral }
-  }, [matrizDados, mesesCompetencia])
-
-  // Exportação simples em CSV
+  // Exportação CSV da grade contendo as 4 linhas para cada loja e mês
   const handleExportarCsv = () => {
-    const headers = ['Loja', 'Nome', ...mesesCompetencia.map((m) => m.label), 'Total da Loja (R$)']
+    const headers = [
+      'Loja',
+      'Nome',
+      'Métrica',
+      ...mesesCompetencia.map((m) => m.label),
+      'Total da Loja (R$)',
+    ]
     const rows: string[][] = [headers]
 
+    const metricas = [
+      { key: 'resultado', rotulo: 'Resultado' },
+      { key: 'despesas', rotulo: 'Desp' },
+      { key: 'cmv', rotulo: 'CMV' },
+      { key: 'faturamento', rotulo: 'Fat' },
+    ] as const
+
     for (const item of lojasMapeadas) {
-      const row = [item.rotulo, `"${item.lojaNomeReal}"`]
-      for (const m of mesesCompetencia) {
-        const cel = matrizDados.get(`${item.numero}_${m.key}`) || { total: 0 }
-        row.push(cel.total.toFixed(2).replace('.', ','))
+      const tLj = mapaTotalLojaDre.get(item.numero) || {
+        resultado: 0,
+        despesas: 0,
+        cmv: 0,
+        faturamento: 0,
+        temMargem: false,
       }
-      const tLj = totaisCalculados.totalPorLoja.get(item.numero)?.total || 0
-      row.push(tLj.toFixed(2).replace('.', ','))
-      rows.push(row)
+
+      for (const met of metricas) {
+        const row = [item.rotulo, `"${item.lojaNomeReal}"`, met.rotulo]
+        for (const m of mesesCompetencia) {
+          const cel = mapaCelulaDre.get(`${item.numero}_${m.key}`) || {
+            resultado: 0,
+            despesas: 0,
+            cmv: 0,
+            faturamento: 0,
+            temMargem: false,
+          }
+          const valor = cel[met.key]
+          row.push(valor.toFixed(2).replace('.', ','))
+        }
+        const valTotLoja = tLj[met.key]
+        row.push(valTotLoja.toFixed(2).replace('.', ','))
+        rows.push(row)
+      }
     }
 
-    // Linha de total
-    const rowTotal = ['TOTAL GERAL', '']
-    for (const m of mesesCompetencia) {
-      const tMes = totaisCalculados.totalPorMes.get(m.key)?.total || 0
-      rowTotal.push(tMes.toFixed(2).replace('.', ','))
+    // Linhas de total geral (as 4 métricas)
+    for (const met of metricas) {
+      const rowTotal = ['TOTAL GERAL', '', met.rotulo]
+      for (const m of mesesCompetencia) {
+        const tMes = mapaTotalMesDre.get(m.key) || {
+          resultado: 0,
+          despesas: 0,
+          cmv: 0,
+          faturamento: 0,
+          temMargem: false,
+        }
+        rowTotal.push(tMes[met.key].toFixed(2).replace('.', ','))
+      }
+      rowTotal.push(totalGeralDre[met.key].toFixed(2).replace('.', ','))
+      rows.push(rowTotal)
     }
-    rowTotal.push(totaisCalculados.totalGeral.total.toFixed(2).replace('.', ','))
-    rows.push(rowTotal)
 
     const csvContent = '\uFEFF' + rows.map((r) => r.join(';')).join('\n')
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `Fechamento_Despesas_Boletos_${anoFiltro}.csv`
+    a.download = `Fechamento_Mes_Loja_DRE_${anoFiltro}.csv`
     a.click()
     URL.revokeObjectURL(url)
+  }
+
+  // Componente de renderização linear empilhado de uma célula (Resultado, Desp, CMV, Fat)
+  const renderCelulaQuatroLinhas = (cel?: CelulaDreIloGrade) => {
+    if (
+      !cel ||
+      (cel.faturamento === 0 && cel.despesas === 0 && cel.cmv === 0 && cel.resultado === 0)
+    ) {
+      return <span className="text-slate-300 font-mono">—</span>
+    }
+
+    const { resultado, despesas, cmv, faturamento } = cel
+    const resultadoNegativo = resultado < 0
+
+    return (
+      <div className="space-y-0.5 text-right font-mono leading-tight py-0.5 min-w-[105px]">
+        {/* Linha 1: Resultado (Fat - Desp - CMV) */}
+        <div className="flex items-center justify-between gap-1 text-[11px]">
+          <span className="text-slate-500 font-normal">Resultado:</span>
+          <span className={`font-bold ${resultadoNegativo ? 'text-red-600' : 'text-slate-900'}`}>
+            {formatBRL(resultado)}
+          </span>
+        </div>
+
+        {/* Linha 2: Desp */}
+        <div className="flex items-center justify-between gap-1 text-[10px] text-slate-600">
+          <span className="text-slate-400">Desp:</span>
+          <span>{formatBRL(despesas)}</span>
+        </div>
+
+        {/* Linha 3: CMV */}
+        <div className="flex items-center justify-between gap-1 text-[10px] text-slate-600">
+          <span className="text-slate-400">CMV:</span>
+          <span>{formatBRL(cmv)}</span>
+        </div>
+
+        {/* Linha 4: Fat */}
+        <div className="flex items-center justify-between gap-1 text-[10px] text-slate-600">
+          <span className="text-slate-400">Fat:</span>
+          <span>{formatBRL(faturamento)}</span>
+        </div>
+      </div>
+    )
   }
 
   return (
@@ -250,8 +267,9 @@ export const FechamentoMesLojaTab: React.FC<FechamentoMesLojaTabProps> = ({ loja
             Total por Mês × Loja — Fechamento Consolidado (Regime de Caixa)
           </div>
           <p className="text-[11px] text-slate-500 mt-0.5">
-            Matriz linear das lojas L1 a L11 com total de despesas e boletos pagos (data da baixa).
-            Texto linear sem badges.
+            Matriz linear das lojas L1 a L11 com as quatro linhas empilhadas por célula: Resultado,
+            Desp, CMV e Fat. Valores coerentes e sincronizados com a apuração da aba DRE. Texto
+            linear sem badges.
           </p>
         </div>
 
@@ -277,37 +295,11 @@ export const FechamentoMesLojaTab: React.FC<FechamentoMesLojaTabProps> = ({ loja
             </Select>
           </div>
 
-          {/* Alternância de visão: Consolidado | Lado a Lado */}
-          <div className="border border-slate-200 rounded p-0.5 bg-slate-50 flex items-center">
-            <button
-              type="button"
-              onClick={() => setVisao('consolidado')}
-              className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors ${
-                visao === 'consolidado'
-                  ? 'bg-amber-600 text-white'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Total Consolidado
-            </button>
-            <button
-              type="button"
-              onClick={() => setVisao('lado_a_lado')}
-              className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors ${
-                visao === 'lado_a_lado'
-                  ? 'bg-amber-600 text-white'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Despesas | Boletos
-            </button>
-          </div>
-
           <Button
             type="button"
             variant="outline"
             size="sm"
-            onClick={carregarParcelas}
+            onClick={carregarDadosMatriz}
             disabled={carregando}
             className="h-8 text-xs gap-1"
           >
@@ -328,280 +320,113 @@ export const FechamentoMesLojaTab: React.FC<FechamentoMesLojaTabProps> = ({ loja
         </div>
       </div>
 
-      {/* Resumo linear rápido dos totais */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+      {/* Resumo linear rápido dos totais anuais */}
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
         <div className="bg-white p-3 rounded-lg border border-slate-200">
-          <div className="text-[11px] text-slate-500">Total Despesas Pagas ({anoFiltro})</div>
-          <div className="text-base font-bold text-slate-900 font-mono mt-0.5">
-            {formatBRL(totaisCalculados.totalGeral.despesas)}
+          <div className="text-[11px] text-slate-500">Resultado Acumulado ({anoFiltro})</div>
+          <div
+            className={`text-base font-bold font-mono mt-0.5 ${
+              totalGeralDre.resultado < 0 ? 'text-red-600' : 'text-slate-900'
+            }`}
+          >
+            {formatBRL(totalGeralDre.resultado)}
           </div>
         </div>
         <div className="bg-white p-3 rounded-lg border border-slate-200">
-          <div className="text-[11px] text-slate-500">Total Boletos Pagos ({anoFiltro})</div>
+          <div className="text-[11px] text-slate-500">Total Despesas Caixa ({anoFiltro})</div>
           <div className="text-base font-bold text-slate-900 font-mono mt-0.5">
-            {formatBRL(totaisCalculados.totalGeral.boletos)}
+            {formatBRL(totalGeralDre.despesas)}
           </div>
         </div>
         <div className="bg-white p-3 rounded-lg border border-slate-200">
-          <div className="text-[11px] text-slate-500">
-            Total Geral (Despesas + Boletos) ({anoFiltro})
+          <div className="text-[11px] text-slate-500">Total CMV ({anoFiltro})</div>
+          <div className="text-base font-bold text-slate-900 font-mono mt-0.5">
+            {formatBRL(totalGeralDre.cmv)}
           </div>
-          <div className="text-base font-bold text-amber-900 font-mono mt-0.5">
-            {formatBRL(totaisCalculados.totalGeral.total)}
+        </div>
+        <div className="bg-white p-3 rounded-lg border border-slate-200">
+          <div className="text-[11px] text-slate-500">Faturamento Operacional ({anoFiltro})</div>
+          <div className="text-base font-bold text-slate-900 font-mono mt-0.5">
+            {formatBRL(totalGeralDre.faturamento)}
           </div>
         </div>
       </div>
 
-      {/* CASO 1: VISÃO CONSOLIDADA TOTAL (DESPESAS + BOLETOS) */}
-      {visao === 'consolidado' && (
-        <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-xs">
-          <div className="p-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-            <span className="font-bold text-slate-900 text-xs uppercase tracking-wide">
-              Matriz Consolidada — Despesas + Boletos Pagos (R$)
-            </span>
-            <span className="text-[11px] text-slate-500 font-mono">
-              Eixo: 11 Lojas (Linhas) × 12 Meses (Colunas)
-            </span>
-          </div>
+      {/* GRADE CONSOLIDADA COM AS 4 LINHAS POR CÉLULA */}
+      <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-xs">
+        <div className="p-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+          <span className="font-bold text-slate-900 text-xs uppercase tracking-wide">
+            Matriz Consolidada — Resultado, Despesas, CMV e Faturamento (R$)
+          </span>
+          <span className="text-[11px] text-slate-500 font-mono">
+            Eixo: 11 Lojas (Linhas) × 12 Meses (Colunas)
+          </span>
+        </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
-                <tr>
-                  <th className="p-2 font-semibold sticky left-0 bg-slate-100 z-10 w-16">Loja</th>
-                  <th className="p-2 font-semibold sticky left-16 bg-slate-100 z-10 w-44">
-                    Identificação
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
+              <tr>
+                <th className="p-2 font-semibold sticky left-0 bg-slate-100 z-10 w-14">Loja</th>
+                <th className="p-2 font-semibold sticky left-14 bg-slate-100 z-10 w-40">
+                  Identificação
+                </th>
+                {mesesCompetencia.map((m) => (
+                  <th key={m.key} className="p-2 font-semibold text-right min-w-[130px]">
+                    {m.label}
                   </th>
-                  {mesesCompetencia.map((m) => (
-                    <th key={m.key} className="p-2 font-semibold text-right min-w-[90px]">
-                      {m.label}
-                    </th>
-                  ))}
-                  <th className="p-2 font-semibold text-right min-w-[110px] bg-slate-200/70">
-                    Total Loja
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {lojasMapeadas.map((lj) => {
-                  const tLoja = totaisCalculados.totalPorLoja.get(lj.numero)?.total || 0
+                ))}
+                <th className="p-2 font-semibold text-right min-w-[140px] bg-slate-200/70">
+                  Total Loja
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {lojasMapeadas.map((lj) => {
+                const tLoja = mapaTotalLojaDre.get(lj.numero)
+                return (
+                  <tr key={lj.numero} className="hover:bg-slate-50/70 align-top">
+                    <td className="p-2 font-bold font-mono text-slate-900 sticky left-0 bg-white hover:bg-slate-50">
+                      {lj.rotulo}
+                    </td>
+                    <td className="p-2 text-slate-700 truncate max-w-[160px] sticky left-14 bg-white hover:bg-slate-50 font-medium">
+                      {lj.lojaNomeReal}
+                    </td>
+                    {mesesCompetencia.map((m) => {
+                      const cel = mapaCelulaDre.get(`${lj.numero}_${m.key}`)
+                      return (
+                        <td key={m.key} className="p-2 text-right">
+                          {renderCelulaQuatroLinhas(cel)}
+                        </td>
+                      )
+                    })}
+                    <td className="p-2 text-right bg-slate-50/80">
+                      {renderCelulaQuatroLinhas(tLoja)}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+            <tfoot className="bg-slate-100 border-t-2 border-slate-300 font-bold text-slate-900 align-top">
+              <tr>
+                <td className="p-2 sticky left-0 bg-slate-100 z-10 font-mono">TOTAL</td>
+                <td className="p-2 sticky left-14 bg-slate-100 z-10">Total Mensal</td>
+                {mesesCompetencia.map((m) => {
+                  const tMes = mapaTotalMesDre.get(m.key)
                   return (
-                    <tr key={lj.numero} className="hover:bg-slate-50">
-                      <td className="p-2 font-bold font-mono text-slate-900 sticky left-0 bg-white hover:bg-slate-50">
-                        {lj.rotulo}
-                      </td>
-                      <td className="p-2 text-slate-700 truncate max-w-[180px] sticky left-16 bg-white hover:bg-slate-50">
-                        {lj.lojaNomeReal}
-                      </td>
-                      {mesesCompetencia.map((m) => {
-                        const cel = matrizDados.get(`${lj.numero}_${m.key}`)
-                        const v = cel?.total || 0
-                        return (
-                          <td
-                            key={m.key}
-                            className={`p-2 text-right font-mono whitespace-nowrap ${
-                              v > 0 ? 'text-slate-900 font-medium' : 'text-slate-300'
-                            }`}
-                          >
-                            {v > 0 ? formatBRL(v) : '—'}
-                          </td>
-                        )
-                      })}
-                      <td className="p-2 text-right font-mono font-bold text-slate-900 whitespace-nowrap bg-slate-50">
-                        {tLoja > 0 ? formatBRL(tLoja) : '—'}
-                      </td>
-                    </tr>
+                    <td key={m.key} className="p-2 text-right">
+                      {renderCelulaQuatroLinhas(tMes)}
+                    </td>
                   )
                 })}
-              </tbody>
-              <tfoot className="bg-slate-100 border-t-2 border-slate-300 font-bold text-slate-900">
-                <tr>
-                  <td className="p-2 sticky left-0 bg-slate-100 z-10 font-mono">TOTAL</td>
-                  <td className="p-2 sticky left-16 bg-slate-100 z-10">Total Mensal</td>
-                  {mesesCompetencia.map((m) => {
-                    const tMes = totaisCalculados.totalPorMes.get(m.key)?.total || 0
-                    return (
-                      <td key={m.key} className="p-2 text-right font-mono whitespace-nowrap">
-                        {tMes > 0 ? formatBRL(tMes) : '—'}
-                      </td>
-                    )
-                  })}
-                  <td className="p-2 text-right font-mono whitespace-nowrap text-amber-950 bg-slate-200">
-                    {formatBRL(totaisCalculados.totalGeral.total)}
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
+                <td className="p-2 text-right bg-slate-200/90">
+                  {renderCelulaQuatroLinhas(totalGeralDre)}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
         </div>
-      )}
-
-      {/* CASO 2: VISÃO LADO A LADO (DOIS BLOCOS COM OS MESMOS EIXOS: DESPESAS | BOLETOS) */}
-      {visao === 'lado_a_lado' && (
-        <div className="space-y-4">
-          {/* BLOCO 1: DESPESAS */}
-          <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-xs">
-            <div className="p-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-              <span className="font-bold text-slate-900 text-xs uppercase tracking-wide">
-                Bloco 1 — Despesas Pagas (DRE / Estrutura Matricial)
-              </span>
-              <span className="text-[11px] font-mono text-slate-600">
-                Total Ano: {formatBRL(totaisCalculados.totalGeral.despesas)}
-              </span>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
-                  <tr>
-                    <th className="p-2 font-semibold sticky left-0 bg-slate-100 z-10 w-16">Loja</th>
-                    <th className="p-2 font-semibold sticky left-16 bg-slate-100 z-10 w-44">
-                      Identificação
-                    </th>
-                    {mesesCompetencia.map((m) => (
-                      <th key={m.key} className="p-2 font-semibold text-right min-w-[90px]">
-                        {m.label}
-                      </th>
-                    ))}
-                    <th className="p-2 font-semibold text-right min-w-[110px] bg-slate-200/70">
-                      Total Despesas
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {lojasMapeadas.map((lj) => {
-                    const tLoja = totaisCalculados.totalPorLoja.get(lj.numero)?.despesas || 0
-                    return (
-                      <tr key={lj.numero} className="hover:bg-slate-50">
-                        <td className="p-2 font-bold font-mono text-slate-900 sticky left-0 bg-white">
-                          {lj.rotulo}
-                        </td>
-                        <td className="p-2 text-slate-700 truncate max-w-[180px] sticky left-16 bg-white">
-                          {lj.lojaNomeReal}
-                        </td>
-                        {mesesCompetencia.map((m) => {
-                          const cel = matrizDados.get(`${lj.numero}_${m.key}`)
-                          const v = cel?.despesas || 0
-                          return (
-                            <td
-                              key={m.key}
-                              className={`p-2 text-right font-mono whitespace-nowrap ${
-                                v > 0 ? 'text-slate-900 font-medium' : 'text-slate-300'
-                              }`}
-                            >
-                              {v > 0 ? formatBRL(v) : '—'}
-                            </td>
-                          )
-                        })}
-                        <td className="p-2 text-right font-mono font-bold text-slate-900 whitespace-nowrap bg-slate-50">
-                          {tLoja > 0 ? formatBRL(tLoja) : '—'}
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-                <tfoot className="bg-slate-100 border-t-2 border-slate-300 font-bold text-slate-900">
-                  <tr>
-                    <td className="p-2 sticky left-0 bg-slate-100 z-10 font-mono">TOTAL</td>
-                    <td className="p-2 sticky left-16 bg-slate-100 z-10">Total Despesas</td>
-                    {mesesCompetencia.map((m) => {
-                      const tMes = totaisCalculados.totalPorMes.get(m.key)?.despesas || 0
-                      return (
-                        <td key={m.key} className="p-2 text-right font-mono whitespace-nowrap">
-                          {tMes > 0 ? formatBRL(tMes) : '—'}
-                        </td>
-                      )
-                    })}
-                    <td className="p-2 text-right font-mono whitespace-nowrap text-slate-900 bg-slate-200">
-                      {formatBRL(totaisCalculados.totalGeral.despesas)}
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-          </div>
-
-          {/* BLOCO 2: BOLETOS */}
-          <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-xs">
-            <div className="p-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-              <span className="font-bold text-slate-900 text-xs uppercase tracking-wide">
-                Bloco 2 — Boletos Pagos (Fornecedores / Estrutura Linear)
-              </span>
-              <span className="text-[11px] font-mono text-slate-600">
-                Total Ano: {formatBRL(totaisCalculados.totalGeral.boletos)}
-              </span>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
-                  <tr>
-                    <th className="p-2 font-semibold sticky left-0 bg-slate-100 z-10 w-16">Loja</th>
-                    <th className="p-2 font-semibold sticky left-16 bg-slate-100 z-10 w-44">
-                      Identificação
-                    </th>
-                    {mesesCompetencia.map((m) => (
-                      <th key={m.key} className="p-2 font-semibold text-right min-w-[90px]">
-                        {m.label}
-                      </th>
-                    ))}
-                    <th className="p-2 font-semibold text-right min-w-[110px] bg-slate-200/70">
-                      Total Boletos
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {lojasMapeadas.map((lj) => {
-                    const tLoja = totaisCalculados.totalPorLoja.get(lj.numero)?.boletos || 0
-                    return (
-                      <tr key={lj.numero} className="hover:bg-slate-50">
-                        <td className="p-2 font-bold font-mono text-slate-900 sticky left-0 bg-white">
-                          {lj.rotulo}
-                        </td>
-                        <td className="p-2 text-slate-700 truncate max-w-[180px] sticky left-16 bg-white">
-                          {lj.lojaNomeReal}
-                        </td>
-                        {mesesCompetencia.map((m) => {
-                          const cel = matrizDados.get(`${lj.numero}_${m.key}`)
-                          const v = cel?.boletos || 0
-                          return (
-                            <td
-                              key={m.key}
-                              className={`p-2 text-right font-mono whitespace-nowrap ${
-                                v > 0 ? 'text-slate-900 font-medium' : 'text-slate-300'
-                              }`}
-                            >
-                              {v > 0 ? formatBRL(v) : '—'}
-                            </td>
-                          )
-                        })}
-                        <td className="p-2 text-right font-mono font-bold text-slate-900 whitespace-nowrap bg-slate-50">
-                          {tLoja > 0 ? formatBRL(tLoja) : '—'}
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-                <tfoot className="bg-slate-100 border-t-2 border-slate-300 font-bold text-slate-900">
-                  <tr>
-                    <td className="p-2 sticky left-0 bg-slate-100 z-10 font-mono">TOTAL</td>
-                    <td className="p-2 sticky left-16 bg-slate-100 z-10">Total Boletos</td>
-                    {mesesCompetencia.map((m) => {
-                      const tMes = totaisCalculados.totalPorMes.get(m.key)?.boletos || 0
-                      return (
-                        <td key={m.key} className="p-2 text-right font-mono whitespace-nowrap">
-                          {tMes > 0 ? formatBRL(tMes) : '—'}
-                        </td>
-                      )
-                    })}
-                    <td className="p-2 text-right font-mono whitespace-nowrap text-slate-900 bg-slate-200">
-                      {formatBRL(totaisCalculados.totalGeral.boletos)}
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
+      </div>
     </div>
   )
 }

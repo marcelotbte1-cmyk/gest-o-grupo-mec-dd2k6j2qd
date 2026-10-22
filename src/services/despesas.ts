@@ -1360,24 +1360,23 @@ export async function calcularDreIloMes(params: {
   let despesasOperacionaisCaixa = 0
 
   for (const p of caixaResumo.parcelasCaixa) {
-    if (p.classificacao !== 'CMV') {
-      despesasOperacionaisCaixa += p.valor
-      const lj = lojaMap.get(p.lojaId)
-      const opInfo = lj
-        ? identificarOperacaoCodigoLoja(lj)
-        : { codigo: 'outras', nome: 'Operacional' }
-      itensDespesasCaixa.push({
-        id: p.id,
-        data: p.dataPosicionada,
-        descricao: `${p.descricao} (${p.identificadorParcela})`,
-        lojaCodigo: lj?.codigo || '—',
-        operacaoCodigo: opInfo.codigo,
-        operacaoNome: opInfo.nome,
-        valor: p.valor,
-        origem: 'despesas_parcelas (caixa)',
-        tipo: 'despesa',
-      })
-    }
+    // Regime de caixa da competência: despesas e boletos operacionais
+    despesasOperacionaisCaixa += p.valor
+    const lj = lojaMap.get(p.lojaId)
+    const opInfo = lj
+      ? identificarOperacaoCodigoLoja(lj)
+      : { codigo: 'outras', nome: 'Operacional' }
+    itensDespesasCaixa.push({
+      id: p.id,
+      data: p.dataPosicionada,
+      descricao: `${p.descricao} (${p.identificadorParcela})`,
+      lojaCodigo: lj?.codigo || '—',
+      operacaoCodigo: opInfo.codigo,
+      operacaoNome: opInfo.nome,
+      valor: p.valor,
+      origem: 'despesas_parcelas (caixa)',
+      tipo: 'despesa',
+    })
   }
 
   // Mapa de margens cadastradas
@@ -1432,8 +1431,8 @@ export async function calcularDreIloMes(params: {
 
   // Resultado ILO = Faturamento − Despesas (caixa) − CMV (percentual)
   // Se nenhuma margem estiver definida, CMV é 0 (e exibe aviso linear de DRE sem CMV)
-  const resultadoIlo =
-    faturamentoTotal - despesasOperacionaisCaixa - (temAlgumaMargemDefinida ? cmvTotal : 0)
+  const cmvTotalFinal = temAlgumaMargemDefinida ? cmvTotal : 0
+  const resultadoIlo = faturamentoTotal - despesasOperacionaisCaixa - cmvTotalFinal
   const iloMargemPct = faturamentoTotal > 0 ? (resultadoIlo / faturamentoTotal) * 100 : 0
 
   return {
@@ -1444,11 +1443,148 @@ export async function calcularDreIloMes(params: {
     fonteFaturamentoDescricao,
     operacoes: operacoesBlocos,
     despesasOperacionaisCaixa,
-    cmvTotal: temAlgumaMargemDefinida ? cmvTotal : 0,
+    cmvTotal: cmvTotalFinal,
     resultadoIlo,
     iloMargemPct,
     temAlgumaMargemDefinida,
     itensFaturamento,
     itensDespesasCaixa,
+  }
+}
+
+export interface CelulaDreIloGrade {
+  faturamento: number
+  despesas: number
+  cmv: number
+  resultado: number
+  temMargem: boolean
+}
+
+/**
+ * Calcula os dados de DRE/ILO (Faturamento, Despesas de Caixa, CMV e Resultado) para todo o ano
+ * de todas as lojas e consolidados mensais e anuais, reutilizando as mesmas regras de calcularDreIloMes.
+ */
+export async function carregarDadosDreGradeAno(params: { ano: number; lojas: Loja[] }): Promise<{
+  mapaCelula: Map<string, CelulaDreIloGrade> // chave: `${lojaNumero}_${competencia}`
+  mapaTotalLoja: Map<number, CelulaDreIloGrade> // chave: lojaNumero (1..11)
+  mapaTotalMes: Map<string, CelulaDreIloGrade> // chave: competencia YYYY-MM
+  totalGeral: CelulaDreIloGrade
+}> {
+  const { ano, lojas } = params
+  const competencias: string[] = []
+  for (let m = 1; m <= 12; m++) {
+    competencias.push(`${ano}-${String(m).padStart(2, '0')}`)
+  }
+
+  // Prepara mapeamento de lojas
+  const lojaMap = new Map<string, Loja>()
+  const lojaIdParaNumero = new Map<string, number>()
+  for (const l of lojas) {
+    lojaMap.set(l.id, l)
+    const num = parseInt(l.codigo.replace(/\D/g, ''), 10)
+    if (!isNaN(num) && num >= 1 && num <= 11) {
+      lojaIdParaNumero.set(l.id, num)
+    }
+  }
+
+  // Executa em paralelo ou em lote por competência chamando calcularDreIloMes para 'todas' e para cada loja
+  // Para máxima performance e consistência 100% idêntica ao DRE, para cada mês chamamos calcularDreIloMes
+  // tanto para cada loja individual quanto para 'todas' (consolidado do mês).
+  const mapaCelula = new Map<string, CelulaDreIloGrade>()
+  const mapaTotalLoja = new Map<number, CelulaDreIloGrade>()
+  const mapaTotalMes = new Map<string, CelulaDreIloGrade>()
+  const totalGeral: CelulaDreIloGrade = {
+    faturamento: 0,
+    despesas: 0,
+    cmv: 0,
+    resultado: 0,
+    temMargem: false,
+  }
+
+  for (let num = 1; num <= 11; num++) {
+    mapaTotalLoja.set(num, {
+      faturamento: 0,
+      despesas: 0,
+      cmv: 0,
+      resultado: 0,
+      temMargem: false,
+    })
+  }
+
+  // Processa os 12 meses
+  await Promise.all(
+    competencias.map(async (comp) => {
+      // 1. DRE consolidado do mês ('todas')
+      const dreMesConsolidado = await calcularDreIloMes({
+        competencia: comp,
+        lojaId: 'todas',
+        lojas,
+      })
+
+      mapaTotalMes.set(comp, {
+        faturamento: dreMesConsolidado.faturamentoTotal,
+        despesas: dreMesConsolidado.despesasOperacionaisCaixa,
+        cmv: dreMesConsolidado.cmvTotal,
+        resultado: dreMesConsolidado.resultadoIlo,
+        temMargem: dreMesConsolidado.temAlgumaMargemDefinida,
+      })
+
+      // 2. DRE individual de cada loja no mês
+      await Promise.all(
+        lojas.map(async (l) => {
+          const num = lojaIdParaNumero.get(l.id)
+          if (!num) return
+
+          const dreLoja = await calcularDreIloMes({
+            competencia: comp,
+            lojaId: l.id,
+            lojas,
+          })
+
+          const celula: CelulaDreIloGrade = {
+            faturamento: dreLoja.faturamentoTotal,
+            despesas: dreLoja.despesasOperacionaisCaixa,
+            cmv: dreLoja.cmvTotal,
+            resultado: dreLoja.resultadoIlo,
+            temMargem: dreLoja.temAlgumaMargemDefinida,
+          }
+
+          mapaCelula.set(`${num}_${comp}`, celula)
+        }),
+      )
+    }),
+  )
+
+  // Agora acumula os totais por loja (soma dos 12 meses daquela loja) e total geral
+  for (let num = 1; num <= 11; num++) {
+    const tLoja = mapaTotalLoja.get(num)!
+    for (const comp of competencias) {
+      const cel = mapaCelula.get(`${num}_${comp}`)
+      if (cel) {
+        tLoja.faturamento += cel.faturamento
+        tLoja.despesas += cel.despesas
+        tLoja.cmv += cel.cmv
+        tLoja.resultado += cel.resultado
+        if (cel.temMargem) tLoja.temMargem = true
+      }
+    }
+  }
+
+  for (const comp of competencias) {
+    const tMes = mapaTotalMes.get(comp)
+    if (tMes) {
+      totalGeral.faturamento += tMes.faturamento
+      totalGeral.despesas += tMes.despesas
+      totalGeral.cmv += tMes.cmv
+      totalGeral.resultado += tMes.resultado
+      if (tMes.temMargem) totalGeral.temMargem = true
+    }
+  }
+
+  return {
+    mapaCelula,
+    mapaTotalLoja,
+    mapaTotalMes,
+    totalGeral,
   }
 }
