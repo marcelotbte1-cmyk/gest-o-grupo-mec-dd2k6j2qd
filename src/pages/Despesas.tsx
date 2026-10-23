@@ -749,6 +749,25 @@ export const Despesas: React.FC = () => {
     return Array.from(mapa.values())
   }, [lojas, lancamentos])
 
+  // Agregação de parcelas pagas de caixa por loja (para bater com a Grade Dia a Dia)
+  const parcelasCaixaPorLoja = useMemo(() => {
+    const mapa = new Map<string, { despesas: number; cmv: number }>()
+    for (const p of parcelasCaixaGrade) {
+      if (!p.lojaId) continue
+      if (!mapa.has(p.lojaId)) {
+        mapa.set(p.lojaId, { despesas: 0, cmv: 0 })
+      }
+      const item = mapa.get(p.lojaId)!
+      const val = p.valor || 0
+      if (p.classificacao === 'CMV') {
+        item.cmv += val
+      } else {
+        item.despesas += val
+      }
+    }
+    return mapa
+  }, [parcelasCaixaGrade])
+
   // Totais consolidados de todas as lojas
   const totaisConsolidadosLojas = useMemo(() => {
     let totDesp = 0
@@ -1609,8 +1628,8 @@ export const Despesas: React.FC = () => {
               {resumoPorLoja.map((item) => {
                 const dadosDre = resumoDrePorLoja.get(item.loja.id)
                 const faturamento = dadosDre?.faturamento ?? 0
-                const despesas = item.totalDespesas // regime de caixa mantido
-                const cmv = dadosDre?.cmv ?? 0
+                const despesas = parcelasCaixaPorLoja.get(item.loja.id)?.despesas ?? 0
+                const cmv = parcelasCaixaPorLoja.get(item.loja.id)?.cmv ?? 0
                 const resultado = faturamento - despesas - cmv
                 const resultadoNegativo = resultado < 0
 
