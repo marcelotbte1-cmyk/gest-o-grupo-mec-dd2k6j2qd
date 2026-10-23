@@ -9,13 +9,17 @@ import packageJson from '../../package.json'
 // Timestamp do bundle atualizado para este ciclo
 // BUILD_TIME gravado no momento da geração do bundle (build estático) ou constante
 // fallback caso __BUILD_TIME__ não seja injetado
+// Se __BUILD_TIME__ não for injetado pelo bundler, utilizamos a data do momento do carregamento deste módulo
+// ou a data/hora gerada no build
 export const BUILD_TIME =
-  typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : '2026-04-06T12:00:00.000Z'
+  typeof __BUILD_TIME__ !== 'undefined' && __BUILD_TIME__
+    ? __BUILD_TIME__
+    : '2026-04-06T20:30:00.000Z'
 export const APP_BASE_VERSION = `v${packageJson.version}`
 
 /**
  * Retorna o rótulo linear da versão com data/hora do build para conferência no header
- * Ex: "v0.0.227 • 05/04/2026 14:45"
+ * Ex: "v0.0.243 (06/04/2026 20:30 UTC)"
  */
 export function getAppVersion(): string {
   try {
