@@ -982,116 +982,108 @@ export async function carregarParcelasCaixaMes(
   competencia: string | string[],
   lojaId?: string,
 ): Promise<ResultadoGradeCaixaMes> {
-  try {
-    const filterParts: string[] = ["status = 'Paga'"]
-    if (lojaId && lojaId !== 'todas') {
-      filterParts.push(`loja_id = '${lojaId}'`)
+  const filterParts: string[] = ["status = 'Paga'"]
+  if (lojaId && lojaId !== 'todas') {
+    filterParts.push(`loja_id = '${lojaId}'`)
+  }
+
+  const compsArray = Array.isArray(competencia) ? competencia : [competencia]
+  const parcelasPagas = await comRetry(
+    () =>
+      pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
+        filter: filterParts.join(' && '),
+        sort: 'data_pagamento,data_vencimento',
+        expand: 'lancamento_id,loja_id,fornecedor_id',
+      }),
+    2,
+    300,
+    `despesas_parcelas caixa (${compsArray.join(',')})`,
+  )
+
+  const parcelasCaixa: ParcelaCaixaGradeItem[] = []
+  let qtdFallback = 0
+
+  for (const p of parcelasPagas) {
+    let dataEfetiva = (p.data_pagamento || '').slice(0, 10)
+    let usouFallback = false
+
+    if (!dataEfetiva || !/^\d{4}-\d{2}-\d{2}$/.test(dataEfetiva)) {
+      dataEfetiva = (p.data_vencimento || '').slice(0, 10)
+      usouFallback = true
     }
 
-    const parcelasPagas = await pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
-      filter: filterParts.join(' && '),
-      sort: 'data_pagamento,data_vencimento',
-      expand: 'lancamento_id,loja_id,fornecedor_id',
+    const pertence = compsArray.some((c) => dataEfetiva.startsWith(c))
+    if (!pertence) {
+      // Se a data efetiva (baixa ou fallback) não cai em nenhuma das competências selecionadas
+      continue
+    }
+
+    if (usouFallback) {
+      qtdFallback += 1
+    }
+
+    const diaDoMes = parseInt(dataEfetiva.slice(8, 10), 10) || 1
+    const lancExpand = p.expand?.lancamento_id
+
+    const tipoFinal: TipoDespesaLancamento =
+      p.tipo || lancExpand?.tipo || (p.fornecedor_id ? 'fornecedor' : 'despesa')
+
+    const classFinal: ClassificacaoDespesa =
+      p.classificacao ||
+      lancExpand?.classificacao ||
+      (tipoFinal === 'fornecedor' ? 'CMV' : 'Despesa')
+
+    const fornNome =
+      p.fornecedor_nome ||
+      p.expand?.fornecedor_id?.nome_padronizado ||
+      lancExpand?.fornecedor_nome ||
+      lancExpand?.expand?.fornecedor_id?.nome_padronizado ||
+      ''
+
+    const descNome =
+      p.descricao ||
+      lancExpand?.observacao ||
+      lancExpand?.expand?.descricao_id?.descricao_padronizada ||
+      (classFinal === 'CMV' ? 'Compra / CMV' : 'Despesa')
+
+    parcelasCaixa.push({
+      id: p.id,
+      lancamentoId: p.lancamento_id,
+      lojaId: p.loja_id,
+      tipo: tipoFinal,
+      classificacao: classFinal,
+      fornecedorNome: fornNome,
+      descricao: descNome,
+      valor: p.valor || 0,
+      dataPosicionada: dataEfetiva,
+      diaDoMes,
+      usouFallbackVencimento: usouFallback,
+      dataPagamento: p.data_pagamento,
+      dataVencimento: p.data_vencimento,
+      numeroParcela: p.numero_parcela,
+      totalParcelas: p.total_parcelas,
+      identificadorParcela: p.identificador_parcela || `${p.numero_parcela}/${p.total_parcelas}`,
     })
+  }
 
-    const parcelasCaixa: ParcelaCaixaGradeItem[] = []
-    let qtdFallback = 0
-
-    const compsArray = Array.isArray(competencia) ? competencia : [competencia]
-
-    for (const p of parcelasPagas) {
-      let dataEfetiva = (p.data_pagamento || '').slice(0, 10)
-      let usouFallback = false
-
-      if (!dataEfetiva || !/^\d{4}-\d{2}-\d{2}$/.test(dataEfetiva)) {
-        dataEfetiva = (p.data_vencimento || '').slice(0, 10)
-        usouFallback = true
-      }
-
-      const pertence = compsArray.some((c) => dataEfetiva.startsWith(c))
-      if (!pertence) {
-        // Se a data efetiva (baixa ou fallback) não cai em nenhuma das competências selecionadas
-        continue
-      }
-
-      if (usouFallback) {
-        qtdFallback += 1
-      }
-
-      const diaDoMes = parseInt(dataEfetiva.slice(8, 10), 10) || 1
-      const lancExpand = p.expand?.lancamento_id
-
-      const tipoFinal: TipoDespesaLancamento =
-        p.tipo || lancExpand?.tipo || (p.fornecedor_id ? 'fornecedor' : 'despesa')
-
-      const classFinal: ClassificacaoDespesa =
-        p.classificacao ||
-        lancExpand?.classificacao ||
-        (tipoFinal === 'fornecedor' ? 'CMV' : 'Despesa')
-
-      const fornNome =
-        p.fornecedor_nome ||
-        p.expand?.fornecedor_id?.nome_padronizado ||
-        lancExpand?.fornecedor_nome ||
-        lancExpand?.expand?.fornecedor_id?.nome_padronizado ||
-        ''
-
-      const descNome =
-        p.descricao ||
-        lancExpand?.observacao ||
-        lancExpand?.expand?.descricao_id?.descricao_padronizada ||
-        (classFinal === 'CMV' ? 'Compra / CMV' : 'Despesa')
-
-      parcelasCaixa.push({
-        id: p.id,
-        lancamentoId: p.lancamento_id,
-        lojaId: p.loja_id,
-        tipo: tipoFinal,
-        classificacao: classFinal,
-        fornecedorNome: fornNome,
-        descricao: descNome,
-        valor: p.valor || 0,
-        dataPosicionada: dataEfetiva,
-        diaDoMes,
-        usouFallbackVencimento: usouFallback,
-        dataPagamento: p.data_pagamento,
-        dataVencimento: p.data_vencimento,
-        numeroParcela: p.numero_parcela,
-        totalParcelas: p.total_parcelas,
-        identificadorParcela: p.identificador_parcela || `${p.numero_parcela}/${p.total_parcelas}`,
-      })
+  let totDesp = 0
+  let totCmv = 0
+  for (const item of parcelasCaixa) {
+    if (item.classificacao === 'CMV') {
+      totCmv += item.valor
+    } else {
+      totDesp += item.valor
     }
+  }
 
-    let totDesp = 0
-    let totCmv = 0
-    for (const item of parcelasCaixa) {
-      if (item.classificacao === 'CMV') {
-        totCmv += item.valor
-      } else {
-        totDesp += item.valor
-      }
-    }
-
-    return {
-      competencia,
-      parcelasCaixa,
-      temAvisoFallback: qtdFallback > 0,
-      qtdFallback,
-      totalDespesasCaixa: totDesp,
-      totalCmvCaixa: totCmv,
-      totalGeralCaixa: totDesp + totCmv,
-    }
-  } catch (err) {
-    console.error('Erro ao carregar parcelas da grade de caixa:', err)
-    return {
-      competencia,
-      parcelasCaixa: [],
-      temAvisoFallback: false,
-      qtdFallback: 0,
-      totalDespesasCaixa: 0,
-      totalCmvCaixa: 0,
-      totalGeralCaixa: 0,
-    }
+  return {
+    competencia,
+    parcelasCaixa,
+    temAvisoFallback: qtdFallback > 0,
+    qtdFallback,
+    totalDespesasCaixa: totDesp,
+    totalCmvCaixa: totCmv,
+    totalGeralCaixa: totDesp + totCmv,
   }
 }
 
@@ -1119,15 +1111,40 @@ export function identificarOperacaoCodigoLoja(loja: Loja): { codigo: string; nom
   return { codigo: 'cacau_show', nome: 'Cacau Show' }
 }
 
-export async function listarMargensDRE(competencia: string): Promise<DreMargemCmv[]> {
-  try {
-    return await pb.collection('dre_margens_cmv').getFullList<DreMargemCmv>({
-      filter: `competencia = '${competencia}'`,
-    })
-  } catch (err) {
-    console.error('Erro ao listar margens DRE:', err)
-    return []
+/**
+ * Executa uma operação assíncrona com retry e espera exponencial leve
+ */
+async function comRetry<T>(
+  fn: () => Promise<T>,
+  tentativas = 2,
+  esperaBaseMs = 300,
+  contextoDesc = 'consulta',
+): Promise<T> {
+  let ultimoErro: any = null
+  for (let t = 1; t <= tentativas; t++) {
+    try {
+      return await fn()
+    } catch (err) {
+      ultimoErro = err
+      console.warn(`[DRE/ILO] Tentativa ${t}/${tentativas} falhou para ${contextoDesc}:`, err)
+      if (t < tentativas) {
+        await new Promise((resolve) => setTimeout(resolve, esperaBaseMs * t))
+      }
+    }
   }
+  throw ultimoErro
+}
+
+export async function listarMargensDRE(competencia: string): Promise<DreMargemCmv[]> {
+  return await comRetry(
+    () =>
+      pb.collection('dre_margens_cmv').getFullList<DreMargemCmv>({
+        filter: `competencia = '${competencia}'`,
+      }),
+    2,
+    300,
+    `dre_margens_cmv (${competencia})`,
+  )
 }
 
 export async function salvarMargemDRE(input: {
@@ -1193,19 +1210,26 @@ export async function buscarMargensSugeridasMesAnterior(
   }
 }
 
-/**
- * Computa o DRE / ILO do mês para a loja selecionada (ou consolidado 'todas'):
- * - FATURAMENTO mensal: da grade mensal de fechamentos (coleção fechamentos, total do mês por loja/operacao)
- * - DESPESAS do mês: regime de caixa (item A), já classificadas como 'Despesa'
- * - CMV: calculado por PERCENTUAL DE MARGEM por tipo de operação sobre o FATURAMENTO da operação no mês
- * - RESULTADO = ILO = Faturamento − Despesas (caixa) − CMV (percentual)
- */
-export async function calcularDreIloMes(params: {
+export interface DadosBrutosDreCompetencia {
   competencia: string
-  lojaId?: string // 'todas' ou id específico
-  lojas: Loja[]
-}): Promise<DreCompetenciaResumo> {
-  const { competencia, lojaId, lojas } = params
+  fechamentos: Fechamento[]
+  metasDistribuicao: MetaDistribuicaoDiaria[]
+  margens: DreMargemCmv[]
+  parcelasCaixa: ParcelaCaixaGradeItem[]
+}
+
+/**
+ * Busca de uma só vez (sem fan-out por loja) todos os dados brutos de uma competência:
+ * - fechamentos diários do mês
+ * - metas_distribuicao_diaria (se não houver fechamentos)
+ * - dre_margens_cmv da competência
+ * - despesas_parcelas em regime de caixa
+ * Em caso de erro temporário, tenta com retry (2 tentativas). Persistindo a falha,
+ * propaga o erro para a camada superior exibir aviso explícito sem zerar silenciosamente.
+ */
+export async function carregarDadosBrutosDreMes(
+  competencia: string,
+): Promise<DadosBrutosDreCompetencia> {
   const [anoStr, mesStr] = competencia.split('-')
   const ano = parseInt(anoStr, 10)
   const mes = parseInt(mesStr, 10)
@@ -1213,26 +1237,59 @@ export async function calcularDreIloMes(params: {
   const dataInicio = `${competencia}-01`
   const dataFim = `${competencia}-${String(ultimoDia).padStart(2, '0')}`
 
-  // 1. Busca fechamentos do período
-  let filterFech = `data >= '${dataInicio}' && data <= '${dataFim}'`
-  if (lojaId && lojaId !== 'todas') {
-    filterFech += ` && loja_id = '${lojaId}'`
+  // 1. Busca fechamentos, margens e parcelas de caixa em paralelo com retry
+  const [fechamentos, margens, caixaResumo] = await Promise.all([
+    comRetry(
+      () =>
+        pb.collection('fechamentos').getFullList<Fechamento>({
+          filter: `data >= '${dataInicio}' && data <= '${dataFim}'`,
+          expand: 'loja_id',
+        }),
+      2,
+      300,
+      `fechamentos (${competencia})`,
+    ),
+    listarMargensDRE(competencia),
+    carregarParcelasCaixaMes(competencia, 'todas'),
+  ])
+
+  // 2. Se NÃO houver fechamentos diários no mês, busca metas_distribuicao_diaria UMA vez para a competência inteira
+  let metasDistribuicao: MetaDistribuicaoDiaria[] = []
+  if (fechamentos.length === 0) {
+    metasDistribuicao = await comRetry(
+      () =>
+        pb.collection('metas_distribuicao_diaria').getFullList<MetaDistribuicaoDiaria>({
+          filter: `competencia = '${competencia}'`,
+          sort: 'data',
+        }),
+      2,
+      300,
+      `metas_distribuicao_diaria (${competencia})`,
+    )
   }
 
-  const [fechamentos, margensMes, caixaResumo] = await Promise.all([
-    pb
-      .collection('fechamentos')
-      .getFullList<Fechamento>({
-        filter: filterFech,
-        expand: 'loja_id',
-      })
-      .catch((e) => {
-        console.warn('Aviso ao listar fechamentos para DRE:', e)
-        return []
-      }),
-    listarMargensDRE(competencia),
-    carregarParcelasCaixaMes(competencia, lojaId),
-  ])
+  return {
+    competencia,
+    fechamentos,
+    metasDistribuicao,
+    margens,
+    parcelasCaixa: caixaResumo.parcelasCaixa,
+  }
+}
+
+/**
+ * Função pura e unificada que apura o DRE / ILO a partir dos dados brutos em memória:
+ * Garante apuração centavo a centavo estritamente idêntica para o DRE individual da loja
+ * e para a consolidação de múltiplas lojas/competências.
+ */
+export function apurarDreIloEmMemoria(params: {
+  competencia: string
+  lojaId?: string // 'todas' ou id específico
+  lojas: Loja[]
+  dadosBrutos: DadosBrutosDreCompetencia
+}): DreCompetenciaResumo {
+  const { competencia, lojaId, lojas, dadosBrutos } = params
+  const { fechamentos, metasDistribuicao, margens, parcelasCaixa } = dadosBrutos
 
   // Mapeia lojas
   const lojaMap = new Map<string, Loja>()
@@ -1256,9 +1313,6 @@ export async function calcularDreIloMes(params: {
     faturamentoPorOperacao.set(op.codigo, { nome: op.nome, total: 0, lojasIds: new Set() })
   }
 
-  // Fonte de faturamento: quando houver fechamentos diários na competência, prevalecem eles.
-  // Quando NÃO houver fechamentos diários, usar o realizado importado somando o campo
-  // realizado_faturamento_dia da coleção metas_distribuicao_diaria por loja/dia da competência.
   let fonteFaturamento: FonteFaturamentoDre = 'fechamentos'
   let fonteFaturamentoDescricao = 'Faturamento dos fechamentos diários'
 
@@ -1267,10 +1321,14 @@ export async function calcularDreIloMes(params: {
     fonteFaturamentoDescricao = 'Faturamento dos fechamentos diários'
 
     for (const f of fechamentos) {
+      if (lojaId && lojaId !== 'todas' && f.loja_id !== lojaId) {
+        continue
+      }
+
       const lj = lojaMap.get(f.loja_id) || f.expand?.loja_id
       if (!lj) continue
       const opInfo = identificarOperacaoCodigoLoja(lj)
-      const valFat = f.total_dia || f.total_pdv || f.total_loja || 0
+      const valFat = f.total_dia || f.total_pdv || 0
 
       if (!faturamentoPorOperacao.has(opInfo.codigo)) {
         faturamentoPorOperacao.set(opInfo.codigo, {
@@ -1296,27 +1354,14 @@ export async function calcularDreIloMes(params: {
       })
     }
   } else {
-    // Fallback: buscar na coleção metas_distribuicao_diaria apenas em modo leitura
     fonteFaturamento = 'metas_distribuicao_diaria'
     fonteFaturamentoDescricao = 'Faturamento do realizado importado das planilhas de fechamento'
 
-    let filterMetasDistr = `competencia = '${competencia}'`
-    if (lojaId && lojaId !== 'todas') {
-      filterMetasDistr += ` && loja_id = '${lojaId}'`
-    }
+    for (const item of metasDistribuicao) {
+      if (lojaId && lojaId !== 'todas' && item.loja_id !== lojaId) {
+        continue
+      }
 
-    const registrosMetasDistr = await pb
-      .collection('metas_distribuicao_diaria')
-      .getFullList<MetaDistribuicaoDiaria>({
-        filter: filterMetasDistr,
-        sort: 'data',
-      })
-      .catch((e) => {
-        console.warn('Aviso ao listar metas_distribuicao_diaria para DRE:', e)
-        return []
-      })
-
-    for (const item of registrosMetasDistr) {
       const valFat = Number(item.realizado_faturamento_dia) || 0
       if (valFat <= 0) continue
 
@@ -1359,8 +1404,11 @@ export async function calcularDreIloMes(params: {
   const itensDespesasCaixa: LinhaDreItem[] = []
   let despesasOperacionaisCaixa = 0
 
-  for (const p of caixaResumo.parcelasCaixa) {
-    // Regime de caixa da competência: despesas e boletos operacionais
+  for (const p of parcelasCaixa) {
+    if (lojaId && lojaId !== 'todas' && p.lojaId !== lojaId) {
+      continue
+    }
+
     despesasOperacionaisCaixa += p.valor
     const lj = lojaMap.get(p.lojaId)
     const opInfo = lj
@@ -1382,13 +1430,13 @@ export async function calcularDreIloMes(params: {
   // Mapa de margens cadastradas
   // Se lojaId for específico, procura a margem da loja ou de 'todas'
   const mapaMargem = new Map<string, number>()
-  for (const m of margensMes) {
+  for (const m of margens) {
     if (lojaId && lojaId !== 'todas') {
       if (m.loja_id === lojaId) {
         mapaMargem.set(m.operacao_codigo, m.margem_cmv_percentual)
       }
     } else {
-      // Consolidado: se tiver várias, faz a média ponderada ou direta
+      // Consolidado: primeira correspondência por operação
       if (!mapaMargem.has(m.operacao_codigo)) {
         mapaMargem.set(m.operacao_codigo, m.margem_cmv_percentual)
       }
@@ -1429,8 +1477,6 @@ export async function calcularDreIloMes(params: {
     }
   }
 
-  // Resultado ILO = Faturamento − Despesas (caixa) − CMV (percentual)
-  // Se nenhuma margem estiver definida, CMV é 0 (e exibe aviso linear de DRE sem CMV)
   const cmvTotalFinal = temAlgumaMargemDefinida ? cmvTotal : 0
   const resultadoIlo = faturamentoTotal - despesasOperacionaisCaixa - cmvTotalFinal
   const iloMargemPct = faturamentoTotal > 0 ? (resultadoIlo / faturamentoTotal) * 100 : 0
@@ -1450,6 +1496,25 @@ export async function calcularDreIloMes(params: {
     itensFaturamento,
     itensDespesasCaixa,
   }
+}
+
+/**
+ * Computa o DRE / ILO do mês para a loja selecionada (ou consolidado 'todas'):
+ * - Carrega os dados brutos da competência UMA vez
+ * - Apura os valores usando apurarDreIloEmMemoria
+ */
+export async function calcularDreIloMes(params: {
+  competencia: string
+  lojaId?: string // 'todas' ou id específico
+  lojas: Loja[]
+}): Promise<DreCompetenciaResumo> {
+  const dadosBrutos = await carregarDadosBrutosDreMes(params.competencia)
+  return apurarDreIloEmMemoria({
+    competencia: params.competencia,
+    lojaId: params.lojaId,
+    lojas: params.lojas,
+    dadosBrutos,
+  })
 }
 
 export interface CelulaDreIloGrade {
@@ -1511,14 +1576,17 @@ export async function carregarDadosDreGradeAno(params: { ano: number; lojas: Loj
     })
   }
 
-  // Processa os 12 meses
+  // Processa os 12 meses buscando os dados brutos UMA vez por competência (sem fan-out de requisições por loja)
   await Promise.all(
     competencias.map(async (comp) => {
-      // 1. DRE consolidado do mês ('todas')
-      const dreMesConsolidado = await calcularDreIloMes({
+      const dadosBrutos = await carregarDadosBrutosDreMes(comp)
+
+      // 1. DRE consolidado do mês ('todas') calculado em memória
+      const dreMesConsolidado = apurarDreIloEmMemoria({
         competencia: comp,
         lojaId: 'todas',
         lojas,
+        dadosBrutos,
       })
 
       mapaTotalMes.set(comp, {
@@ -1529,29 +1597,28 @@ export async function carregarDadosDreGradeAno(params: { ano: number; lojas: Loj
         temMargem: dreMesConsolidado.temAlgumaMargemDefinida,
       })
 
-      // 2. DRE individual de cada loja no mês
-      await Promise.all(
-        lojas.map(async (l) => {
-          const num = lojaIdParaNumero.get(l.id)
-          if (!num) return
+      // 2. DRE individual de cada loja no mês calculado em memória a partir dos mesmos dados brutos
+      for (const l of lojas) {
+        const num = lojaIdParaNumero.get(l.id)
+        if (!num) continue
 
-          const dreLoja = await calcularDreIloMes({
-            competencia: comp,
-            lojaId: l.id,
-            lojas,
-          })
+        const dreLoja = apurarDreIloEmMemoria({
+          competencia: comp,
+          lojaId: l.id,
+          lojas,
+          dadosBrutos,
+        })
 
-          const celula: CelulaDreIloGrade = {
-            faturamento: dreLoja.faturamentoTotal,
-            despesas: dreLoja.despesasOperacionaisCaixa,
-            cmv: dreLoja.cmvTotal,
-            resultado: dreLoja.resultadoIlo,
-            temMargem: dreLoja.temAlgumaMargemDefinida,
-          }
+        const celula: CelulaDreIloGrade = {
+          faturamento: dreLoja.faturamentoTotal,
+          despesas: dreLoja.despesasOperacionaisCaixa,
+          cmv: dreLoja.cmvTotal,
+          resultado: dreLoja.resultadoIlo,
+          temMargem: dreLoja.temAlgumaMargemDefinida,
+        }
 
-          mapaCelula.set(`${num}_${comp}`, celula)
-        }),
-      )
+        mapaCelula.set(`${num}_${comp}`, celula)
+      }
     }),
   )
 
@@ -1634,11 +1701,15 @@ export async function carregarDadosDreCompetencias(params: {
 
   await Promise.all(
     competencias.map(async (comp) => {
-      // 1. Total consolidado de todas as lojas para a competência
-      const dreConsolidado = await calcularDreIloMes({
+      // Busca dados brutos UMA única vez por competência (sem fan-out de requisições por loja)
+      const dadosBrutos = await carregarDadosBrutosDreMes(comp)
+
+      // 1. Total consolidado de todas as lojas para a competência (em memória)
+      const dreConsolidado = apurarDreIloEmMemoria({
         competencia: comp,
         lojaId: lojaId && lojaId !== 'todas' ? lojaId : 'todas',
         lojas,
+        dadosBrutos,
       })
 
       totalConsolidado.faturamento += dreConsolidado.faturamentoTotal
@@ -1649,27 +1720,26 @@ export async function carregarDadosDreCompetencias(params: {
         totalConsolidado.temMargem = true
       }
 
-      // 2. Apuração por loja individual da competência
-      await Promise.all(
-        lojasParaCalcular.map(async (l) => {
-          const dreLoja = await calcularDreIloMes({
-            competencia: comp,
-            lojaId: l.id,
-            lojas,
-          })
+      // 2. Apuração por loja individual da competência (em memória)
+      for (const l of lojasParaCalcular) {
+        const dreLoja = apurarDreIloEmMemoria({
+          competencia: comp,
+          lojaId: l.id,
+          lojas,
+          dadosBrutos,
+        })
 
-          const acc = mapaPorLojaId.get(l.id)
-          if (acc) {
-            acc.faturamento += dreLoja.faturamentoTotal
-            acc.despesas += dreLoja.despesasOperacionaisCaixa
-            acc.cmv += dreLoja.cmvTotal
-            acc.resultado += dreLoja.resultadoIlo
-            if (dreLoja.temAlgumaMargemDefinida) {
-              acc.temMargem = true
-            }
+        const acc = mapaPorLojaId.get(l.id)
+        if (acc) {
+          acc.faturamento += dreLoja.faturamentoTotal
+          acc.despesas += dreLoja.despesasOperacionaisCaixa
+          acc.cmv += dreLoja.cmvTotal
+          acc.resultado += dreLoja.resultadoIlo
+          if (dreLoja.temAlgumaMargemDefinida) {
+            acc.temMargem = true
           }
-        }),
-      )
+        }
+      }
     }),
   )
 

@@ -246,6 +246,7 @@ export const Despesas: React.FC = () => {
     temMargem: false,
   })
   const [carregandoDreCards, setCarregandoDreCards] = useState<boolean>(false)
+  const [erroDreCards, setErroDreCards] = useState<string | null>(null)
   const [carregando, setCarregando] = useState<boolean>(true)
 
   // Filtros de busca na grade
@@ -447,9 +448,11 @@ export const Despesas: React.FC = () => {
         resultado: 0,
         temMargem: false,
       })
+      setErroDreCards(null)
       return
     }
     setCarregandoDreCards(true)
+    setErroDreCards(null)
     try {
       const resDre = await carregarDadosDreCompetencias({
         competencias: competenciasSelecionadas,
@@ -458,8 +461,12 @@ export const Despesas: React.FC = () => {
       })
       setResumoDrePorLoja(resDre.mapaPorLojaId)
       setTotalConsolidadoDreGrade(resDre.totalConsolidado)
-    } catch (err) {
+    } catch (err: any) {
       console.error('Erro ao carregar DRE consolidado para cards:', err)
+      const compLabel = competenciasSelecionadas.join(', ')
+      setErroDreCards(
+        `Falha ao carregar faturamento de ${compLabel} — dados incompletos. Tente recarregar.`,
+      )
     } finally {
       setCarregandoDreCards(false)
     }
@@ -1549,6 +1556,20 @@ export const Despesas: React.FC = () => {
               <span className="font-mono text-[11px] text-amber-800">
                 Critério: Regime de Caixa
               </span>
+            </div>
+          )}
+
+          {/* AVISO LINEAR DE ERRO NO CARREGAMENTO DE FATURAMENTO / CMV (SEM BADGES) */}
+          {erroDreCards && (
+            <div className="p-3 bg-red-50/80 border border-red-200 rounded-lg text-red-900 text-xs flex items-center justify-between">
+              <span>{erroDreCards}</span>
+              <button
+                type="button"
+                onClick={() => carregarResumoDreCards(lojas)}
+                className="font-medium underline hover:text-red-950 ml-3"
+              >
+                Tentar novamente
+              </button>
             </div>
           )}
 

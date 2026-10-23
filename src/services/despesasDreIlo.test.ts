@@ -298,6 +298,91 @@ describe('calcularDreIloMes - Fonte de Faturamento e decomposição do ILO', () 
     expect(celulaJanL1?.resultado).toBe(5000)
   })
 
+  it('carregarDadosDreCompetencias deve carregar dados usando fallback de metas_distribuicao_diaria quando não há fechamentos e agregar por loja', async () => {
+    const mockCollection = vi.fn((name: string) => {
+      if (name === 'fechamentos') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([]),
+        }
+      }
+      if (name === 'metas_distribuicao_diaria') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([
+            {
+              id: 'mdd1',
+              competencia: '2026-01',
+              loja_id: 'loja1',
+              realizado_faturamento_dia: 12000,
+              data: '2026-01-05',
+            },
+            {
+              id: 'mdd2',
+              competencia: '2026-01',
+              loja_id: 'loja2',
+              realizado_faturamento_dia: 8000,
+              data: '2026-01-06',
+            },
+          ]),
+        }
+      }
+      if (name === 'dre_margens_cmv') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([
+            {
+              id: 'm1',
+              competencia: '2026-01',
+              operacao_codigo: 'cacau_show',
+              margem_cmv_percentual: 40,
+            },
+          ]),
+        }
+      }
+      if (name === 'despesas_parcelas') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([
+            {
+              id: 'p1',
+              loja_id: 'loja1',
+              tipo: 'despesa',
+              classificacao: 'Despesa',
+              descricao: 'Aluguel',
+              valor: 2000,
+              data_pagamento: '2026-01-10',
+              status: 'Paga',
+            },
+          ]),
+        }
+      }
+      return {
+        getFullList: vi.fn().mockResolvedValue([]),
+      }
+    })
+
+    vi.mocked(pb.collection).mockImplementation(mockCollection as any)
+
+    const resultadoMulti = await carregarDadosDreCompetencias({
+      competencias: ['2026-01'],
+      lojas: mockLojas,
+    })
+
+    const l1 = resultadoMulti.mapaPorLojaId.get('loja1')
+    expect(l1?.faturamento).toBe(12000)
+    expect(l1?.despesas).toBe(2000)
+    expect(l1?.cmv).toBe(4800) // 40% de 12000
+    expect(l1?.resultado).toBe(12000 - 2000 - 4800) // 5200
+
+    const l2 = resultadoMulti.mapaPorLojaId.get('loja2')
+    expect(l2?.faturamento).toBe(8000)
+    expect(l2?.despesas).toBe(0)
+    expect(l2?.cmv).toBe(3200) // 40% de 8000
+    expect(l2?.resultado).toBe(8000 - 0 - 3200) // 4800
+
+    expect(resultadoMulti.totalConsolidado.faturamento).toBe(20000)
+    expect(resultadoMulti.totalConsolidado.despesas).toBe(2000)
+    expect(resultadoMulti.totalConsolidado.cmv).toBe(8000)
+    expect(resultadoMulti.totalConsolidado.resultado).toBe(10000)
+  })
+
   it('carregarDadosDreCompetencias deve consolidar faturamento, despesas, cmv e resultado por loja para múltiplas competências', async () => {
     const mockCollection = vi.fn((name: string) => {
       if (name === 'fechamentos') {
@@ -307,8 +392,7 @@ describe('calcularDreIloMes - Fonte de Faturamento e decomposição do ILO', () 
               id: 'f1',
               loja_id: 'loja1',
               data: '2026-01-05',
-              total_informado: 10000,
-              total_calculado: 10000,
+              total_dia: 10000,
             },
           ]),
         }
