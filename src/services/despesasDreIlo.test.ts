@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { calcularDreIloMes } from './despesas'
+import {
+  calcularDreIloMes,
+  carregarDadosDreGradeAno,
+  carregarDadosDreCompetencias,
+} from './despesas'
 import pb from '@/lib/pocketbase/client'
 import type { Loja } from '@/types'
 
@@ -292,5 +296,70 @@ describe('calcularDreIloMes - Fonte de Faturamento e decomposição do ILO', () 
     expect(celulaJanL1?.despesas).toBe(1000)
     expect(celulaJanL1?.cmv).toBe(4000)
     expect(celulaJanL1?.resultado).toBe(5000)
+  })
+
+  it('carregarDadosDreCompetencias deve consolidar faturamento, despesas, cmv e resultado por loja para múltiplas competências', async () => {
+    const mockCollection = vi.fn((name: string) => {
+      if (name === 'fechamentos') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([
+            {
+              id: 'f1',
+              loja_id: 'loja1',
+              data: '2026-01-05',
+              total_informado: 10000,
+              total_calculado: 10000,
+            },
+          ]),
+        }
+      }
+      if (name === 'dre_margens_cmv') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([
+            {
+              id: 'm1',
+              competencia: '2026-01',
+              operacao_codigo: 'cacau_show',
+              margem_cmv_percentual: 40,
+            },
+          ]),
+        }
+      }
+      if (name === 'despesas_parcelas') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([
+            {
+              id: 'p1',
+              loja_id: 'loja1',
+              tipo: 'despesa',
+              classificacao: 'Despesa',
+              descricao: 'Luz',
+              valor: 1000,
+              data_pagamento: '2026-01-10',
+              status: 'Paga',
+            },
+          ]),
+        }
+      }
+      return {
+        getFullList: vi.fn().mockResolvedValue([]),
+      }
+    })
+
+    vi.mocked(pb.collection).mockImplementation(mockCollection as any)
+
+    const resultadoMulti = await carregarDadosDreCompetencias({
+      competencias: ['2026-01'],
+      lojas: mockLojas,
+    })
+
+    expect(resultadoMulti.mapaPorLojaId).toBeDefined()
+    const loja1Dados = resultadoMulti.mapaPorLojaId.get('loja1')
+    expect(loja1Dados).toBeDefined()
+    expect(loja1Dados?.faturamento).toBe(10000)
+    expect(loja1Dados?.despesas).toBe(1000)
+    expect(loja1Dados?.cmv).toBe(4000)
+    expect(loja1Dados?.resultado).toBe(5000)
+    expect(resultadoMulti.totalConsolidado.resultado).toBe(5000)
   })
 })

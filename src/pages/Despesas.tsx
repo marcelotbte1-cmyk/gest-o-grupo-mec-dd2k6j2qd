@@ -76,9 +76,11 @@ import { GradeCmvFornecedoresTab } from '@/components/despesas/GradeCmvFornecedo
 import { ModalImportarDespesasEBoletos } from '@/components/despesas/ModalImportarDespesasEBoletos'
 import {
   carregarParcelasCaixaMes,
+  carregarDadosDreCompetencias,
   gerarMesesDisponiveisDesde2026,
   type ParcelaCaixaGradeItem,
   type MesDisponivelItem,
+  type CelulaDreIloGrade,
 } from '@/services/despesas'
 import { FiltroCompetenciasMultiplas } from '@/components/despesas/FiltroCompetenciasMultiplas'
 import type { ClassificacaoDespesa, PeriodicidadeFiltroDespesa } from '@/types'
@@ -233,6 +235,17 @@ export const Despesas: React.FC = () => {
   const [totaisFornecedorAberto, setTotaisFornecedorAberto] = useState<
     Map<string, { totalEmAberto: number; qtdParcelas: number }>
   >(new Map())
+  const [resumoDrePorLoja, setResumoDrePorLoja] = useState<Map<string, CelulaDreIloGrade>>(
+    new Map(),
+  )
+  const [totalConsolidadoDreGrade, setTotalConsolidadoDreGrade] = useState<CelulaDreIloGrade>({
+    faturamento: 0,
+    despesas: 0,
+    cmv: 0,
+    resultado: 0,
+    temMargem: false,
+  })
+  const [carregandoDreCards, setCarregandoDreCards] = useState<boolean>(false)
   const [carregando, setCarregando] = useState<boolean>(true)
 
   // Filtros de busca na grade
@@ -385,6 +398,9 @@ export const Despesas: React.FC = () => {
         const res = await pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' })
         const ativas = res.filter((l) => l.codigo !== 'RET')
         setLojas(ativas)
+        if (ativas.length > 0) {
+          carregarDados(ativas)
+        }
       } catch (err) {
         console.error('Erro ao carregar lojas:', err)
       }
@@ -420,8 +436,37 @@ export const Despesas: React.FC = () => {
     }
   }
 
+  // Carregar apuração de DRE/CMV/Faturamento/Resultado das competências filtradas para os cards
+  const carregarResumoDreCards = async (lojasLista: Loja[]) => {
+    if (lojasLista.length === 0 || competenciasSelecionadas.length === 0) {
+      setResumoDrePorLoja(new Map())
+      setTotalConsolidadoDreGrade({
+        faturamento: 0,
+        despesas: 0,
+        cmv: 0,
+        resultado: 0,
+        temMargem: false,
+      })
+      return
+    }
+    setCarregandoDreCards(true)
+    try {
+      const resDre = await carregarDadosDreCompetencias({
+        competencias: competenciasSelecionadas,
+        lojas: lojasLista,
+        lojaId: lojaSelecionadaId,
+      })
+      setResumoDrePorLoja(resDre.mapaPorLojaId)
+      setTotalConsolidadoDreGrade(resDre.totalConsolidado)
+    } catch (err) {
+      console.error('Erro ao carregar DRE consolidado para cards:', err)
+    } finally {
+      setCarregandoDreCards(false)
+    }
+  }
+
   // 2. Carregar Cadastros Mestres e Lançamentos (múltiplas competências selecionadas)
-  const carregarDados = async () => {
+  const carregarDados = async (lojasLista = lojas) => {
     setCarregando(true)
     try {
       const [grps, descs, forns, lancs] = await Promise.all([
@@ -434,7 +479,11 @@ export const Despesas: React.FC = () => {
       setDescricoes(descs)
       setFornecedores(forns)
       setLancamentos(lancs)
-      await Promise.all([carregarAgendaEFornecedoresAberto(), carregarParcelasCaixaDaGrade()])
+      await Promise.all([
+        carregarAgendaEFornecedoresAberto(),
+        carregarParcelasCaixaDaGrade(),
+        carregarResumoDreCards(lojasLista),
+      ])
     } catch (err) {
       console.error('Erro ao carregar dados de despesas:', err)
       toast({
@@ -448,7 +497,9 @@ export const Despesas: React.FC = () => {
   }
 
   useEffect(() => {
-    carregarDados()
+    if (lojas.length > 0) {
+      carregarDados(lojas)
+    }
   }, [competenciasSelecionadas, lojaSelecionadaId])
 
   // Recalculo automático de parcelas para DESPESA
@@ -1534,36 +1585,60 @@ export const Despesas: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2 text-xs">
-              {resumoPorLoja.map((item) => (
-                <div
-                  key={item.loja.id}
-                  onClick={() =>
-                    setLojaSelecionadaId(
-                      lojaSelecionadaId === item.loja.id ? 'todas' : item.loja.id,
-                    )
-                  }
-                  className={`p-2.5 rounded border cursor-pointer transition-colors ${
-                    lojaSelecionadaId === item.loja.id
-                      ? 'bg-amber-50 border-amber-300 font-semibold'
-                      : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  <div className="text-[11px] text-slate-700 truncate font-semibold">
-                    {item.loja.codigo}
+              {resumoPorLoja.map((item) => {
+                const dadosDre = resumoDrePorLoja.get(item.loja.id)
+                const faturamento = dadosDre?.faturamento ?? 0
+                const despesas = item.totalDespesas // regime de caixa mantido
+                const cmv = dadosDre?.cmv ?? 0
+                const resultado = faturamento - despesas - cmv
+                const resultadoNegativo = resultado < 0
+
+                return (
+                  <div
+                    key={item.loja.id}
+                    onClick={() =>
+                      setLojaSelecionadaId(
+                        lojaSelecionadaId === item.loja.id ? 'todas' : item.loja.id,
+                      )
+                    }
+                    className={`p-2.5 rounded border cursor-pointer transition-colors ${
+                      lojaSelecionadaId === item.loja.id
+                        ? 'bg-amber-50 border-amber-300 font-semibold'
+                        : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    <div className="text-[11px] text-slate-700 truncate font-semibold">
+                      {item.loja.codigo}
+                    </div>
+                    {/* Linha 1: Resultado (destaque, negativo em vermelho) */}
+                    <div className="text-xs font-mono mt-0.5 flex items-center justify-between gap-1">
+                      <span className="text-[10px] text-slate-500 font-normal">Resultado:</span>
+                      <span
+                        className={`font-bold ${
+                          resultadoNegativo ? 'text-red-600' : 'text-slate-900'
+                        }`}
+                      >
+                        {formatBRL(resultado)}
+                      </span>
+                    </div>
+                    {/* Linhas 2, 3, 4: Desp, CMV, Fat (texto pequeno, linear, monoespaçado, sem badges) */}
+                    <div className="text-[10px] text-slate-600 font-mono mt-1 pt-1 border-t border-slate-200 flex flex-col gap-0.5">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-slate-500">Desp:</span>
+                        <span className="text-slate-800">{formatBRL(despesas)}</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-slate-500">CMV:</span>
+                        <span className="text-slate-800">{formatBRL(cmv)}</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-slate-500">Fat:</span>
+                        <span className="text-slate-800">{formatBRL(faturamento)}</span>
+                      </div>
+                    </div>
                   </div>
-                  <div className="text-xs font-bold text-slate-900 font-mono mt-0.5">
-                    Total: {formatBRL(item.totalGeral)}
-                  </div>
-                  <div className="text-[10px] text-slate-600 mt-1 pt-1 border-t border-slate-200 flex flex-col gap-0.5">
-                    <span className="text-slate-800">
-                      Desp: {formatBRL(item.totalDespesas)} ({item.qtdDespesas})
-                    </span>
-                    <span className="text-slate-800">
-                      CMV: {formatBRL(item.totalFornecedores)} ({item.qtdFornecedores})
-                    </span>
-                  </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </div>
 

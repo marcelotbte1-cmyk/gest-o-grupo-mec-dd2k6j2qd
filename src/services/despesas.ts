@@ -1588,3 +1588,93 @@ export async function carregarDadosDreGradeAno(params: { ano: number; lojas: Loj
     totalGeral,
   }
 }
+
+/**
+ * Carrega e consolida os dados de DRE/ILO (Faturamento, Despesas de Caixa, CMV e Resultado)
+ * para uma lista arbitrária de competências e uma loja opcional (ou 'todas'),
+ * reutilizando exatamente as mesmas apurações de calcularDreIloMes.
+ * Retorna um mapa por lojaId contendo o acumulado de todas as competências informadas,
+ * além do consolidado geral.
+ */
+export async function carregarDadosDreCompetencias(params: {
+  competencias: string[]
+  lojas: Loja[]
+  lojaId?: string
+}): Promise<{
+  mapaPorLojaId: Map<string, CelulaDreIloGrade>
+  totalConsolidado: CelulaDreIloGrade
+}> {
+  const { competencias, lojas, lojaId } = params
+
+  const mapaPorLojaId = new Map<string, CelulaDreIloGrade>()
+  for (const l of lojas) {
+    mapaPorLojaId.set(l.id, {
+      faturamento: 0,
+      despesas: 0,
+      cmv: 0,
+      resultado: 0,
+      temMargem: false,
+    })
+  }
+
+  const totalConsolidado: CelulaDreIloGrade = {
+    faturamento: 0,
+    despesas: 0,
+    cmv: 0,
+    resultado: 0,
+    temMargem: false,
+  }
+
+  if (competencias.length === 0) {
+    return { mapaPorLojaId, totalConsolidado }
+  }
+
+  const lojasParaCalcular =
+    lojaId && lojaId !== 'todas' ? lojas.filter((l) => l.id === lojaId) : lojas
+
+  await Promise.all(
+    competencias.map(async (comp) => {
+      // 1. Total consolidado de todas as lojas para a competência
+      const dreConsolidado = await calcularDreIloMes({
+        competencia: comp,
+        lojaId: lojaId && lojaId !== 'todas' ? lojaId : 'todas',
+        lojas,
+      })
+
+      totalConsolidado.faturamento += dreConsolidado.faturamentoTotal
+      totalConsolidado.despesas += dreConsolidado.despesasOperacionaisCaixa
+      totalConsolidado.cmv += dreConsolidado.cmvTotal
+      totalConsolidado.resultado += dreConsolidado.resultadoIlo
+      if (dreConsolidado.temAlgumaMargemDefinida) {
+        totalConsolidado.temMargem = true
+      }
+
+      // 2. Apuração por loja individual da competência
+      await Promise.all(
+        lojasParaCalcular.map(async (l) => {
+          const dreLoja = await calcularDreIloMes({
+            competencia: comp,
+            lojaId: l.id,
+            lojas,
+          })
+
+          const acc = mapaPorLojaId.get(l.id)
+          if (acc) {
+            acc.faturamento += dreLoja.faturamentoTotal
+            acc.despesas += dreLoja.despesasOperacionaisCaixa
+            acc.cmv += dreLoja.cmvTotal
+            acc.resultado += dreLoja.resultadoIlo
+            if (dreLoja.temAlgumaMargemDefinida) {
+              acc.temMargem = true
+            }
+          }
+        }),
+      )
+    }),
+  )
+
+  return {
+    mapaPorLojaId,
+    totalConsolidado,
+  }
+}
