@@ -84,6 +84,7 @@ import {
   type MesDisponivelItem,
   type CelulaDreIloGrade,
 } from '@/services/despesas'
+import { normalizarTexto } from '@/lib/fechamentoParser'
 import { FiltroCompetenciasMultiplas } from '@/components/despesas/FiltroCompetenciasMultiplas'
 import type { ClassificacaoDespesa, PeriodicidadeFiltroDespesa } from '@/types'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
