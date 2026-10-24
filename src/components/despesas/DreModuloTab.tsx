@@ -21,7 +21,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useToast } from '@/hooks/use-toast'
-import type { Loja, DreCompetenciaResumo, DreOperacaoBloco } from '@/types'
+import type { Loja, DreCompetenciaResumo, DreOperacaoBloco, LinhaDreItem } from '@/types'
 import {
   calcularDreIloMes,
   carregarDadosDreCompetencias,
