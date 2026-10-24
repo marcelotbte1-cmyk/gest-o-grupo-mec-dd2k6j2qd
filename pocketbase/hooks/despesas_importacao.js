@@ -7,6 +7,7 @@
  * Apaga primeiro as parcelas e depois os lançamentos dentro de transação,
  * eliminando chamadas ao /api/batch e exclusões individuais lentas.
  */
+
 routerAdd('POST', '/backend/v1/despesas/limpar-loja', (e) => {
   const authRecord = e.auth
   if (!authRecord) {
