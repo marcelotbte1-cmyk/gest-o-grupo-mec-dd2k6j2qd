@@ -1589,8 +1589,258 @@ export const Despesas: React.FC = () => {
             onLimparTodos={handleLimparTodosMeses}
           />
 
+          {/* FILTROS DA LISTA DE LANÇAMENTOS (MOVIDOS PARA LOGO ABAIXO DO FILTRO DE COMPETÊNCIAS) */}
+          <div className="flex flex-wrap items-center gap-2 bg-white p-3 rounded-lg border border-slate-200 text-xs">
+            {/* Filtro Classificação (Item B): Todos / CMV / Despesa */}
+            <div className="w-44">
+              <Select
+                value={filtroClassificacao}
+                onValueChange={(v) => setFiltroClassificacao(v as 'todas' | ClassificacaoDespesa)}
+              >
+                <SelectTrigger className="h-8 text-xs bg-white font-medium">
+                  <SelectValue placeholder="Classificação" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="todas" className="text-xs">
+                    Classificação: Todas
+                  </SelectItem>
+                  <SelectItem value="CMV" className="text-xs">
+                    Apenas CMV
+                  </SelectItem>
+                  <SelectItem value="Despesa" className="text-xs">
+                    Apenas Despesa
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* Filtro Periodicidade (Item C): à vista / parcelado / mensal / quinzenal / semanal / intervalo em dias */}
+            <div className="w-48">
+              <Select
+                value={filtroPeriodicidade}
+                onValueChange={(v) => setFiltroPeriodicidade(v as PeriodicidadeFiltroDespesa)}
+              >
+                <SelectTrigger className="h-8 text-xs bg-white font-medium">
+                  <SelectValue placeholder="Periodicidade" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="todas" className="text-xs">
+                    Periodicidade: Todas
+                  </SelectItem>
+                  <SelectItem value="a_vista" className="text-xs">
+                    À vista (1 parcela)
+                  </SelectItem>
+                  <SelectItem value="parcelado" className="text-xs">
+                    Parcelado (2x ou mais)
+                  </SelectItem>
+                  <SelectItem value="mensal" className="text-xs">
+                    Mensal
+                  </SelectItem>
+                  <SelectItem value="quinzenal" className="text-xs">
+                    Quinzenal (15 dias)
+                  </SelectItem>
+                  <SelectItem value="semanal" className="text-xs">
+                    Semanal (7 dias)
+                  </SelectItem>
+                  <SelectItem value="intervalo_dias" className="text-xs">
+                    Intervalo em dias
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* Seletor Loja */}
+            <div className="w-48">
+              <Select value={lojaSelecionadaId} onValueChange={setLojaSelecionadaId}>
+                <SelectTrigger className="h-8 text-xs bg-white">
+                  <SelectValue placeholder="Todas as Lojas" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="todas" className="text-xs">
+                    Todas as Lojas
+                  </SelectItem>
+                  {lojas.map((l) => (
+                    <SelectItem key={l.id} value={l.id} className="text-xs">
+                      {l.codigo} — {l.nome}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* Seletor Grupo */}
+            <div className="w-44">
+              <Select value={grupoFiltroId} onValueChange={setGrupoFiltroId}>
+                <SelectTrigger className="h-8 text-xs bg-white">
+                  <SelectValue placeholder="Todos os Grupos" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="todos" className="text-xs">
+                    Todos os Grupos
+                  </SelectItem>
+                  {grupos.map((g) => (
+                    <SelectItem key={g.id} value={g.id} className="text-xs">
+                      {g.nome} ({g.marca})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* Busca textual */}
+            <div className="flex-1 min-w-[200px] relative">
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
+              <Input
+                type="text"
+                placeholder="Buscar por data, descrição, fornecedor ou observação..."
+                value={buscaTexto}
+                onChange={(e) => setBuscaTexto(e.target.value)}
+                className="h-8 pl-8 text-xs"
+              />
+            </div>
+
+            {/* Botão explícito para Limpar Filtros (Item 2)(a) */}
+            <div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleLimparTodosFiltros}
+                className="h-8 text-xs text-slate-600 hover:text-slate-900 border-dashed"
+                title="Redefinir filtros para o padrão e limpar preferências salvas"
+              >
+                Limpar Filtros
+              </Button>
+            </div>
+          </div>
+
           {/* (4) SEPARAÇÃO NA EXIBIÇÃO: CARDS DE RESUMO POR LOJA EM SEÇÕES/COLUNAS SEPARADAS */}
           <div className="bg-white p-3.5 rounded-lg border border-slate-200 shadow-xs">
+            =======
+            {/* FILTROS DA LISTA DE LANÇAMENTOS (CLASSIFICAÇÃO CMV × DESPESA + PERIODICIDADE) */}
+            <div className="flex flex-wrap items-center gap-2 bg-white p-3 rounded-lg border border-slate-200 text-xs">
+              {/* Filtro Classificação (Item B): Todos / CMV / Despesa */}
+              <div className="w-44">
+                <Select
+                  value={filtroClassificacao}
+                  onValueChange={(v) => setFiltroClassificacao(v as 'todas' | ClassificacaoDespesa)}
+                >
+                  <SelectTrigger className="h-8 text-xs bg-white font-medium">
+                    <SelectValue placeholder="Classificação" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="todas" className="text-xs">
+                      Classificação: Todas
+                    </SelectItem>
+                    <SelectItem value="CMV" className="text-xs">
+                      Apenas CMV
+                    </SelectItem>
+                    <SelectItem value="Despesa" className="text-xs">
+                      Apenas Despesa
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Filtro Periodicidade (Item C): à vista / parcelado / mensal / quinzenal / semanal / intervalo em dias */}
+              <div className="w-48">
+                <Select
+                  value={filtroPeriodicidade}
+                  onValueChange={(v) => setFiltroPeriodicidade(v as PeriodicidadeFiltroDespesa)}
+                >
+                  <SelectTrigger className="h-8 text-xs bg-white font-medium">
+                    <SelectValue placeholder="Periodicidade" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="todas" className="text-xs">
+                      Periodicidade: Todas
+                    </SelectItem>
+                    <SelectItem value="a_vista" className="text-xs">
+                      À vista (1 parcela)
+                    </SelectItem>
+                    <SelectItem value="parcelado" className="text-xs">
+                      Parcelado (2x ou mais)
+                    </SelectItem>
+                    <SelectItem value="mensal" className="text-xs">
+                      Mensal
+                    </SelectItem>
+                    <SelectItem value="quinzenal" className="text-xs">
+                      Quinzenal (15 dias)
+                    </SelectItem>
+                    <SelectItem value="semanal" className="text-xs">
+                      Semanal (7 dias)
+                    </SelectItem>
+                    <SelectItem value="intervalo_dias" className="text-xs">
+                      Intervalo em dias
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Seletor Loja */}
+              <div className="w-48">
+                <Select value={lojaSelecionadaId} onValueChange={setLojaSelecionadaId}>
+                  <SelectTrigger className="h-8 text-xs bg-white">
+                    <SelectValue placeholder="Todas as Lojas" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="todas" className="text-xs">
+                      Todas as Lojas
+                    </SelectItem>
+                    {lojas.map((l) => (
+                      <SelectItem key={l.id} value={l.id} className="text-xs">
+                        {l.codigo} — {l.nome}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Seletor Grupo */}
+              <div className="w-44">
+                <Select value={grupoFiltroId} onValueChange={setGrupoFiltroId}>
+                  <SelectTrigger className="h-8 text-xs bg-white">
+                    <SelectValue placeholder="Todos os Grupos" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="todos" className="text-xs">
+                      Todos os Grupos
+                    </SelectItem>
+                    {grupos.map((g) => (
+                      <SelectItem key={g.id} value={g.id} className="text-xs">
+                        {g.nome} ({g.marca})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Busca textual */}
+              <div className="flex-1 min-w-[200px] relative">
+                <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
+                <Input
+                  type="text"
+                  placeholder="Buscar por data, descrição, fornecedor ou observação..."
+                  value={buscaTexto}
+                  onChange={(e) => setBuscaTexto(e.target.value)}
+                  className="h-8 pl-8 text-xs"
+                />
+              </div>
+
+              {/* Botão explícito para Limpar Filtros (Item 2)(a) */}
+              <div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleLimparTodosFiltros}
+                  className="h-8 text-xs text-slate-600 hover:text-slate-900 border-dashed"
+                  title="Redefinir filtros para o padrão e limpar preferências salvas"
+                >
+                  Limpar Filtros
+                </Button>
+              </div>
+            </div>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-2 mb-2 border-b border-slate-100 gap-1 text-xs">
               <div>
                 <span className="font-bold text-slate-900 uppercase tracking-wide">
@@ -1620,7 +1870,6 @@ export const Despesas: React.FC = () => {
                 </div>
               </div>
             </div>
-
             <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2 text-xs">
               {resumoPorLoja.map((item) => {
                 const dadosDre = resumoDrePorLoja.get(item.loja.id)
@@ -1780,131 +2029,6 @@ export const Despesas: React.FC = () => {
                   </tr>
                 </tfoot>
               </table>
-            </div>
-          </div>
-
-          {/* FILTROS DA LISTA DE LANÇAMENTOS (CLASSIFICAÇÃO CMV × DESPESA + PERIODICIDADE) */}
-          <div className="flex flex-wrap items-center gap-2 bg-white p-3 rounded-lg border border-slate-200 text-xs">
-            {/* Filtro Classificação (Item B): Todos / CMV / Despesa */}
-            <div className="w-44">
-              <Select
-                value={filtroClassificacao}
-                onValueChange={(v) => setFiltroClassificacao(v as 'todas' | ClassificacaoDespesa)}
-              >
-                <SelectTrigger className="h-8 text-xs bg-white font-medium">
-                  <SelectValue placeholder="Classificação" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="todas" className="text-xs">
-                    Classificação: Todas
-                  </SelectItem>
-                  <SelectItem value="CMV" className="text-xs">
-                    Apenas CMV
-                  </SelectItem>
-                  <SelectItem value="Despesa" className="text-xs">
-                    Apenas Despesa
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Filtro Periodicidade (Item C): à vista / parcelado / mensal / quinzenal / semanal / intervalo em dias */}
-            <div className="w-48">
-              <Select
-                value={filtroPeriodicidade}
-                onValueChange={(v) => setFiltroPeriodicidade(v as PeriodicidadeFiltroDespesa)}
-              >
-                <SelectTrigger className="h-8 text-xs bg-white font-medium">
-                  <SelectValue placeholder="Periodicidade" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="todas" className="text-xs">
-                    Periodicidade: Todas
-                  </SelectItem>
-                  <SelectItem value="a_vista" className="text-xs">
-                    À vista (1 parcela)
-                  </SelectItem>
-                  <SelectItem value="parcelado" className="text-xs">
-                    Parcelado (2x ou mais)
-                  </SelectItem>
-                  <SelectItem value="mensal" className="text-xs">
-                    Mensal
-                  </SelectItem>
-                  <SelectItem value="quinzenal" className="text-xs">
-                    Quinzenal (15 dias)
-                  </SelectItem>
-                  <SelectItem value="semanal" className="text-xs">
-                    Semanal (7 dias)
-                  </SelectItem>
-                  <SelectItem value="intervalo_dias" className="text-xs">
-                    Intervalo em dias
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Seletor Loja */}
-            <div className="w-48">
-              <Select value={lojaSelecionadaId} onValueChange={setLojaSelecionadaId}>
-                <SelectTrigger className="h-8 text-xs bg-white">
-                  <SelectValue placeholder="Todas as Lojas" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="todas" className="text-xs">
-                    Todas as Lojas
-                  </SelectItem>
-                  {lojas.map((l) => (
-                    <SelectItem key={l.id} value={l.id} className="text-xs">
-                      {l.codigo} — {l.nome}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Seletor Grupo */}
-            <div className="w-44">
-              <Select value={grupoFiltroId} onValueChange={setGrupoFiltroId}>
-                <SelectTrigger className="h-8 text-xs bg-white">
-                  <SelectValue placeholder="Todos os Grupos" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="todos" className="text-xs">
-                    Todos os Grupos
-                  </SelectItem>
-                  {grupos.map((g) => (
-                    <SelectItem key={g.id} value={g.id} className="text-xs">
-                      {g.nome} ({g.marca})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Busca textual */}
-            <div className="flex-1 min-w-[200px] relative">
-              <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
-              <Input
-                type="text"
-                placeholder="Buscar por data, descrição, fornecedor ou observação..."
-                value={buscaTexto}
-                onChange={(e) => setBuscaTexto(e.target.value)}
-                className="h-8 pl-8 text-xs"
-              />
-            </div>
-
-            {/* Botão explícito para Limpar Filtros (Item 2)(a) */}
-            <div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={handleLimparTodosFiltros}
-                className="h-8 text-xs text-slate-600 hover:text-slate-900 border-dashed"
-                title="Redefinir filtros para o padrão e limpar preferências salvas"
-              >
-                Limpar Filtros
-              </Button>
             </div>
           </div>
 
