@@ -66,6 +66,33 @@ export function gerarMesesDisponiveisDesde2026(): MesDisponivelItem[] {
   return lista
 }
 
+/**
+ * Converte valor digitado ou armazenado em formato pt-BR ou número puro para number seguro.
+ * Exemplos:
+ *  - "1.500,50" -> 1500.5
+ *  - "1500.50"  -> 1500.5
+ *  - "1500,50"  -> 1500.5
+ *  - 1500.5     -> 1500.5
+ */
+export function normalizarValorPtBR(valor: string | number | null | undefined): number {
+  if (valor === null || valor === undefined) return 0
+  if (typeof valor === 'number') {
+    return isNaN(valor) ? 0 : valor
+  }
+  const limpo = String(valor).trim()
+  if (!limpo) return 0
+
+  // Se tiver vírgula (padrão pt-BR com ou sem pontos de milhar, ex: "1.500,50" ou "1500,50")
+  if (limpo.includes(',')) {
+    const num = parseFloat(limpo.replace(/\./g, '').replace(',', '.'))
+    return isNaN(num) ? 0 : num
+  }
+
+  // Se não tem vírgula, pode ser número puro "1500.50" ou inteiro "1500"
+  const num = parseFloat(limpo)
+  return isNaN(num) ? 0 : num
+}
+
 export function identificarMarcaLoja(loja: Partial<Loja> | null | undefined): MarcaDespesa {
   if (!loja) return 'Cacau Show'
   const cod = (loja.codigo || '').toUpperCase()
