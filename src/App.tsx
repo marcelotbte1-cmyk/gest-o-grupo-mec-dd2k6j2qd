@@ -29,6 +29,7 @@ import AdminUsuarios from '@/pages/AdminUsuarios'
 import AdminAuditoria from '@/pages/AdminAuditoria'
 import AdminAparencia from '@/pages/AdminAparencia'
 import { AparenciaProvider } from '@/contexts/AparenciaContext'
+import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { ColaboradoresLista } from '@/pages/ColaboradoresLista'
 import { ColaboradorDetalhe } from '@/pages/ColaboradorDetalhe'
 import { FolgasControle } from '@/pages/FolgasControle'
@@ -97,324 +98,326 @@ export function App() {
     <AuthProvider>
       <AparenciaProvider>
         <BrowserRouter>
-          <Routes>
-            {/* Rotas Públicas (Sem login / Sem ProtectedRoute) */}
-            <Route path="/login" element={<Login />} />
-            <Route path="/admissao" element={<FormularioAdmissao />} />
-            <Route path="/admissao/:token" element={<FormularioAdmissao />} />
-            <Route path="/assinar-ponto/:token" element={<AssinaturaFolhaPontoPublica />} />
+          <ErrorBoundary>
+            <Routes>
+              {/* Rotas Públicas (Sem login / Sem ProtectedRoute) */}
+              <Route path="/login" element={<Login />} />
+              <Route path="/admissao" element={<FormularioAdmissao />} />
+              <Route path="/admissao/:token" element={<FormularioAdmissao />} />
+              <Route path="/assinar-ponto/:token" element={<AssinaturaFolhaPontoPublica />} />
 
-            {/* Rotas Autenticadas */}
-            <Route
-              path="/"
-              element={
-                <ProtectedRoute>
-                  <Index />
-                </ProtectedRoute>
-              }
-            />
+              {/* Rotas Autenticadas */}
+              <Route
+                path="/"
+                element={
+                  <ProtectedRoute>
+                    <Index />
+                  </ProtectedRoute>
+                }
+              />
 
-            {/* Operação */}
-            <Route
-              path="/fechamento/novo"
-              element={
-                <ProtectedRoute submodulo="fechamentos" acao="criar">
-                  <FechamentoForm />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/fechamento/editar/:id"
-              element={
-                <ProtectedRoute submodulo="fechamentos" acao="editar">
-                  <FechamentoForm />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/fechamento/:id"
-              element={
-                <ProtectedRoute submodulo="fechamentos" acao="visualizar">
-                  <FechamentoDetalhe />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/fechamentos"
-              element={
-                <ProtectedRoute submodulo="fechamentos" acao="visualizar">
-                  <FechamentosLista />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/fechamento-auditoria"
-              element={
-                <ProtectedRoute requireFinanceiro>
-                  <AuditoriaFechamentoCacau />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/caixinha"
-              element={
-                <ProtectedRoute requireFinanceiro>
-                  <Caixinha />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/envelopes"
-              element={
-                <ProtectedRoute>
-                  <Envelopes />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/fornecedor"
-              element={
-                <ProtectedRoute>
-                  <Fornecedor />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/ocorrencias"
-              element={
-                <ProtectedRoute submodulo="ocorrencias" acao="visualizar">
-                  <Ocorrencias />
-                </ProtectedRoute>
-              }
-            />
+              {/* Operação */}
+              <Route
+                path="/fechamento/novo"
+                element={
+                  <ProtectedRoute submodulo="fechamentos" acao="criar">
+                    <FechamentoForm />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/fechamento/editar/:id"
+                element={
+                  <ProtectedRoute submodulo="fechamentos" acao="editar">
+                    <FechamentoForm />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/fechamento/:id"
+                element={
+                  <ProtectedRoute submodulo="fechamentos" acao="visualizar">
+                    <FechamentoDetalhe />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/fechamentos"
+                element={
+                  <ProtectedRoute submodulo="fechamentos" acao="visualizar">
+                    <FechamentosLista />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/fechamento-auditoria"
+                element={
+                  <ProtectedRoute requireFinanceiro>
+                    <AuditoriaFechamentoCacau />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/caixinha"
+                element={
+                  <ProtectedRoute requireFinanceiro>
+                    <Caixinha />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/envelopes"
+                element={
+                  <ProtectedRoute>
+                    <Envelopes />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/fornecedor"
+                element={
+                  <ProtectedRoute>
+                    <Fornecedor />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/ocorrencias"
+                element={
+                  <ProtectedRoute submodulo="ocorrencias" acao="visualizar">
+                    <Ocorrencias />
+                  </ProtectedRoute>
+                }
+              />
 
-            {/* Gestão */}
-            <Route
-              path="/metas"
-              element={
-                <ProtectedRoute submodulo="metas" acao="visualizar">
-                  <Metas />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/impostos"
-              element={
-                <ProtectedRoute submodulo="impostos" acao="visualizar">
-                  <Impostos />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/contratos"
-              element={
-                <ProtectedRoute submodulo="contratos_locacao" acao="visualizar">
-                  <Contratos />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/despesas"
-              element={
-                <ProtectedRoute submodulo="despesas" acao="visualizar">
-                  <Despesas />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/importacoes"
-              element={
-                <ProtectedRoute submodulo="importacoes" acao="visualizar">
-                  <Importacoes />
-                </ProtectedRoute>
-              }
-            />
-            {/* Redirecionamentos para rotas descontinuadas substituídas pela Auditoria */}
-            <Route
-              path="/conciliacao/diaria"
-              element={<Navigate to="/fechamento-auditoria" replace />}
-            />
-            <Route
-              path="/conciliacao-pdv"
-              element={<Navigate to="/fechamento-auditoria" replace />}
-            />
-            <Route path="/recebiveis" element={<Navigate to="/fechamento-auditoria" replace />} />
+              {/* Gestão */}
+              <Route
+                path="/metas"
+                element={
+                  <ProtectedRoute submodulo="metas" acao="visualizar">
+                    <Metas />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/impostos"
+                element={
+                  <ProtectedRoute submodulo="impostos" acao="visualizar">
+                    <Impostos />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/contratos"
+                element={
+                  <ProtectedRoute submodulo="contratos_locacao" acao="visualizar">
+                    <Contratos />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/despesas"
+                element={
+                  <ProtectedRoute submodulo="despesas" acao="visualizar">
+                    <Despesas />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/importacoes"
+                element={
+                  <ProtectedRoute submodulo="importacoes" acao="visualizar">
+                    <Importacoes />
+                  </ProtectedRoute>
+                }
+              />
+              {/* Redirecionamentos para rotas descontinuadas substituídas pela Auditoria */}
+              <Route
+                path="/conciliacao/diaria"
+                element={<Navigate to="/fechamento-auditoria" replace />}
+              />
+              <Route
+                path="/conciliacao-pdv"
+                element={<Navigate to="/fechamento-auditoria" replace />}
+              />
+              <Route path="/recebiveis" element={<Navigate to="/fechamento-auditoria" replace />} />
 
-            {/* Recursos Humanos (RH) — Módulo Aditivo */}
-            <Route
-              path="/rh/colaboradores"
-              element={
-                <ProtectedRoute submodulo="colaboradores" acao="visualizar">
-                  <ColaboradoresLista />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/rh/colaboradores/:id"
-              element={
-                <ProtectedRoute submodulo="colaboradores" acao="visualizar">
-                  <ColaboradorDetalhe />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/rh/folgas"
-              element={
-                <ProtectedRoute submodulo="folgas" acao="visualizar">
-                  <FolgasControle />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/rh/ferias"
-              element={
-                <ProtectedRoute submodulo="ferias" acao="visualizar">
-                  <FeriasPeriodos />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/rh/mapa-ferias"
-              element={
-                <ProtectedRoute submodulo="mapa_ferias" acao="visualizar">
-                  <MapaFerias />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/rh/importacao"
-              element={
-                <ProtectedRoute submodulo="colaboradores" acao="criar">
-                  <ImportacaoRH />
-                </ProtectedRoute>
-              }
-            />
+              {/* Recursos Humanos (RH) — Módulo Aditivo */}
+              <Route
+                path="/rh/colaboradores"
+                element={
+                  <ProtectedRoute submodulo="colaboradores" acao="visualizar">
+                    <ColaboradoresLista />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/rh/colaboradores/:id"
+                element={
+                  <ProtectedRoute submodulo="colaboradores" acao="visualizar">
+                    <ColaboradorDetalhe />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/rh/folgas"
+                element={
+                  <ProtectedRoute submodulo="folgas" acao="visualizar">
+                    <FolgasControle />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/rh/ferias"
+                element={
+                  <ProtectedRoute submodulo="ferias" acao="visualizar">
+                    <FeriasPeriodos />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/rh/mapa-ferias"
+                element={
+                  <ProtectedRoute submodulo="mapa_ferias" acao="visualizar">
+                    <MapaFerias />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/rh/importacao"
+                element={
+                  <ProtectedRoute submodulo="colaboradores" acao="criar">
+                    <ImportacaoRH />
+                  </ProtectedRoute>
+                }
+              />
 
-            <Route
-              path="/rh/modelos-documentos"
-              element={
-                <ProtectedRoute submodulo="documentos" acao="visualizar">
-                  <ModelosDocumentosRH />
-                </ProtectedRoute>
-              }
-            />
+              <Route
+                path="/rh/modelos-documentos"
+                element={
+                  <ProtectedRoute submodulo="documentos" acao="visualizar">
+                    <ModelosDocumentosRH />
+                  </ProtectedRoute>
+                }
+              />
 
-            <Route
-              path="/rh/relatorios"
-              element={
-                <ProtectedRoute submodulo="relatorio_gestao" acao="visualizar">
-                  <RelatorioGestaoColaboradores />
-                </ProtectedRoute>
-              }
-            />
+              <Route
+                path="/rh/relatorios"
+                element={
+                  <ProtectedRoute submodulo="relatorio_gestao" acao="visualizar">
+                    <RelatorioGestaoColaboradores />
+                  </ProtectedRoute>
+                }
+              />
 
-            <Route
-              path="/rh/folhas-ponto"
-              element={
-                <ProtectedRoute submodulo="ponto" acao="visualizar">
-                  <FolhasPontoLista />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/rh/folhas-ponto/:id"
-              element={
-                <ProtectedRoute submodulo="ponto" acao="visualizar">
-                  <FolhaPontoGrade />
-                </ProtectedRoute>
-              }
-            />
+              <Route
+                path="/rh/folhas-ponto"
+                element={
+                  <ProtectedRoute submodulo="ponto" acao="visualizar">
+                    <FolhasPontoLista />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/rh/folhas-ponto/:id"
+                element={
+                  <ProtectedRoute submodulo="ponto" acao="visualizar">
+                    <FolhaPontoGrade />
+                  </ProtectedRoute>
+                }
+              />
 
-            <Route
-              path="/rh/politica-salarial"
-              element={
-                <ProtectedRoute submodulo="politica_salarial" acao="visualizar">
-                  <PoliticaSalarial />
-                </ProtectedRoute>
-              }
-            />
+              <Route
+                path="/rh/politica-salarial"
+                element={
+                  <ProtectedRoute submodulo="politica_salarial" acao="visualizar">
+                    <PoliticaSalarial />
+                  </ProtectedRoute>
+                }
+              />
 
-            <Route
-              path="/rh/resumo-contabilidade"
-              element={
-                <ProtectedRoute submodulo="resumo_contabilidade" acao="visualizar">
-                  <ResumoContabilidade />
-                </ProtectedRoute>
-              }
-            />
+              <Route
+                path="/rh/resumo-contabilidade"
+                element={
+                  <ProtectedRoute submodulo="resumo_contabilidade" acao="visualizar">
+                    <ResumoContabilidade />
+                  </ProtectedRoute>
+                }
+              />
 
-            <Route
-              path="/rh/administracao"
-              element={
-                <ProtectedRoute submodulo="administracao_rh" acao="visualizar">
-                  <AdminRH />
-                </ProtectedRoute>
-              }
-            />
+              <Route
+                path="/rh/administracao"
+                element={
+                  <ProtectedRoute submodulo="administracao_rh" acao="visualizar">
+                    <AdminRH />
+                  </ProtectedRoute>
+                }
+              />
 
-            {/* Dashboards */}
-            <Route
-              path="/dashboard-loja"
-              element={
-                <ProtectedRoute>
-                  <DashboardLoja />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/dashboard-financeiro"
-              element={
-                <ProtectedRoute>
-                  <DashboardFinanceiro />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/dashboard-executivo"
-              element={
-                <ProtectedRoute>
-                  <DashboardExecutivo />
-                </ProtectedRoute>
-              }
-            />
+              {/* Dashboards */}
+              <Route
+                path="/dashboard-loja"
+                element={
+                  <ProtectedRoute>
+                    <DashboardLoja />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/dashboard-financeiro"
+                element={
+                  <ProtectedRoute>
+                    <DashboardFinanceiro />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/dashboard-executivo"
+                element={
+                  <ProtectedRoute>
+                    <DashboardExecutivo />
+                  </ProtectedRoute>
+                }
+              />
 
-            {/* Administração */}
-            <Route
-              path="/admin/cadastros"
-              element={
-                <ProtectedRoute submodulo="cadastros_gerais" acao="visualizar">
-                  <AdminCadastros />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/admin/usuarios"
-              element={
-                <ProtectedRoute requireAdmin>
-                  <AdminUsuarios />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/admin/auditoria"
-              element={
-                <ProtectedRoute requireAdmin>
-                  <AdminAuditoria />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/admin/aparencia"
-              element={
-                <ProtectedRoute requireAdmin>
-                  <AdminAparencia />
-                </ProtectedRoute>
-              }
-            />
+              {/* Administração */}
+              <Route
+                path="/admin/cadastros"
+                element={
+                  <ProtectedRoute submodulo="cadastros_gerais" acao="visualizar">
+                    <AdminCadastros />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin/usuarios"
+                element={
+                  <ProtectedRoute requireAdmin>
+                    <AdminUsuarios />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin/auditoria"
+                element={
+                  <ProtectedRoute requireAdmin>
+                    <AdminAuditoria />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin/aparencia"
+                element={
+                  <ProtectedRoute requireAdmin>
+                    <AdminAparencia />
+                  </ProtectedRoute>
+                }
+              />
 
-            {/* 404 */}
-            <Route path="*" element={<NotFound />} />
-          </Routes>
+              {/* 404 */}
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </ErrorBoundary>
           <Toaster />
           <SonnerToaster richColors position="top-right" />
         </BrowserRouter>
