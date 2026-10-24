@@ -585,6 +585,22 @@ export const Despesas: React.FC = () => {
     }
   }
 
+  // Helper para verificar se um lançamento é de fornecedor (CMV)
+  const isLancamentoFornecedor = (lanc: DespesaLancamento) => {
+    return (
+      lanc.tipo === 'fornecedor' ||
+      (!lanc.tipo &&
+        (Boolean(lanc.fornecedor_id) || Boolean(lanc.fornecedor_nome)) &&
+        !lanc.grupo_id)
+    )
+  }
+
+  // Determina a classificação efetiva de um lançamento (CMV ou Despesa)
+  const getClassificacaoLancamento = (lanc: DespesaLancamento): ClassificacaoDespesa => {
+    if (lanc.classificacao) return lanc.classificacao
+    return isLancamentoFornecedor(lanc) ? 'CMV' : 'Despesa'
+  }
+
   // Lista de fornecedores filtrados para exibição na Aba Fornecedores
   // Regra: listar somente fornecedores com movimento de CMV, com alternância "CMV / Todos" para exibir também os de despesa.
   const fornecedoresExibicaoAba = useMemo(() => {
@@ -684,22 +700,6 @@ export const Despesas: React.FC = () => {
     const marca = identificarMarcaLoja(lojaFornLancObj)
     return marca === 'Havaianas' || fornecedoresValidosParaLoja.length === 0
   }, [lojaFornLancObj, fornecedoresValidosParaLoja])
-
-  // Helper para verificar se um lançamento é de fornecedor (CMV)
-  const isLancamentoFornecedor = (lanc: DespesaLancamento) => {
-    return (
-      lanc.tipo === 'fornecedor' ||
-      (!lanc.tipo &&
-        (Boolean(lanc.fornecedor_id) || Boolean(lanc.fornecedor_nome)) &&
-        !lanc.grupo_id)
-    )
-  }
-
-  // Determina a classificação efetiva de um lançamento (CMV ou Despesa)
-  const getClassificacaoLancamento = (lanc: DespesaLancamento): ClassificacaoDespesa => {
-    if (lanc.classificacao) return lanc.classificacao
-    return isLancamentoFornecedor(lanc) ? 'CMV' : 'Despesa'
-  }
 
   // Lançamentos filtrados na tabela da grade
   const lancamentosFiltrados = useMemo(() => {
