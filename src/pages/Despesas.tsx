@@ -78,6 +78,7 @@ import {
   carregarParcelasCaixaMes,
   carregarDadosDreCompetencias,
   gerarMesesDisponiveisDesde2026,
+  normalizarValorPtBR,
   type ParcelaCaixaGradeItem,
   type MesDisponivelItem,
   type CelulaDreIloGrade,
@@ -428,7 +429,7 @@ export const Despesas: React.FC = () => {
   // Carregar parcelas para a grade em REGIME DE CAIXA (múltiplas competências selecionadas)
   const carregarParcelasCaixaDaGrade = async () => {
     try {
-      const resCaixa = await carregarParcelasCaixaMes(competenciasSelecionadas, lojaSelecionadaId)
+      const resCaixa = await carregarParcelasCaixaMes(competenciasSelecionadas)
       setParcelasCaixaGrade(resCaixa.parcelasCaixa)
       setTemAvisoFallbackGrade(resCaixa.temAvisoFallback)
       setQtdFallbackGrade(resCaixa.qtdFallback)
@@ -517,7 +518,7 @@ export const Despesas: React.FC = () => {
     per: PeriodicidadeParcelamento,
     dias?: number,
   ) => {
-    const valorNum = parseFloat(valorStr.replace(/\./g, '').replace(',', '.')) || 0
+    const valorNum = normalizarValorPtBR(valorStr)
     const geradas = gerarParcelasAutomaticas({
       valorTotal: valorNum,
       qtdParcelas: qtd,
@@ -536,7 +537,7 @@ export const Despesas: React.FC = () => {
     per: PeriodicidadeParcelamento,
     dias?: number,
   ) => {
-    const valorNum = parseFloat(valorStr.replace(/\./g, '').replace(',', '.')) || 0
+    const valorNum = normalizarValorPtBR(valorStr)
     const geradas = gerarParcelasAutomaticas({
       valorTotal: valorNum,
       qtdParcelas: qtd,
@@ -664,9 +665,6 @@ export const Despesas: React.FC = () => {
       if (filtroTipoExibicao === 'despesas' && ehForn) return false
       if (filtroTipoExibicao === 'fornecedores' && !ehForn) return false
 
-      if (lojaSelecionadaId !== 'todas' && lanc.loja_id !== lojaSelecionadaId) {
-        return false
-      }
       if (grupoFiltroId !== 'todos' && lanc.grupo_id !== grupoFiltroId) {
         return false
       }
@@ -833,7 +831,6 @@ export const Despesas: React.FC = () => {
 
     // Aloca cada parcela paga na sua data efetiva de pagamento (ou fallback)
     for (const p of parcelasCaixaGrade) {
-      if (lojaSelecionadaId !== 'todas' && p.lojaId !== lojaSelecionadaId) continue
       const dataIso = p.dataPosicionada || ''
       if (!dataIso) continue
 
@@ -875,7 +872,7 @@ export const Despesas: React.FC = () => {
     const lista = Array.from(mapa.values())
     lista.sort((a, b) => a.dataIso.localeCompare(b.dataIso))
     return lista
-  }, [parcelasCaixaGrade, lojaSelecionadaId, competenciasSelecionadas])
+  }, [parcelasCaixaGrade, competenciasSelecionadas])
 
   const totaisDiaADia = useMemo(() => {
     let sumDespesas = 0
@@ -909,9 +906,9 @@ export const Despesas: React.FC = () => {
       lojaSelecionadaId !== 'todas' ? lojaSelecionadaId : lojas.length > 0 ? lojas[0].id : ''
     setFormDespLojaId(lojaInicialId)
     const hojeIso = new Date().toISOString().slice(0, 10)
-    const dataInicial = hojeIso.startsWith(competenciaSelecionada)
-      ? hojeIso
-      : `${competenciaSelecionada}-01`
+    const mesFiltrado =
+      competenciasSelecionadas.length > 0 ? competenciasSelecionadas[0] : competenciaSelecionada
+    const dataInicial = hojeIso.startsWith(mesFiltrado) ? hojeIso : `${mesFiltrado}-01`
     setFormDespData(dataInicial)
     setFormDespPrimeiroVenc(dataInicial)
     setFormDespClassificacao('Despesa')
@@ -934,9 +931,9 @@ export const Despesas: React.FC = () => {
       lojaSelecionadaId !== 'todas' ? lojaSelecionadaId : lojas.length > 0 ? lojas[0].id : ''
     setFormFornLancLojaId(lojaInicialId)
     const hojeIso = new Date().toISOString().slice(0, 10)
-    const dataInicial = hojeIso.startsWith(competenciaSelecionada)
-      ? hojeIso
-      : `${competenciaSelecionada}-01`
+    const mesFiltrado =
+      competenciasSelecionadas.length > 0 ? competenciasSelecionadas[0] : competenciaSelecionada
+    const dataInicial = hojeIso.startsWith(mesFiltrado) ? hojeIso : `${mesFiltrado}-01`
     setFormFornLancData(dataInicial)
     setFormFornPrimeiroVenc(dataInicial)
     setFormFornLancClassificacao('CMV')
@@ -1022,7 +1019,7 @@ export const Despesas: React.FC = () => {
       return
     }
 
-    const valorNum = parseFloat(formDespValor.replace(/\./g, '').replace(',', '.'))
+    const valorNum = normalizarValorPtBR(formDespValor)
     if (isNaN(valorNum) || valorNum <= 0) {
       toast({
         title: 'Valor inválido',
@@ -1115,7 +1112,7 @@ export const Despesas: React.FC = () => {
       return
     }
 
-    const valorNum = parseFloat(formFornLancValor.replace(/\./g, '').replace(',', '.'))
+    const valorNum = normalizarValorPtBR(formFornLancValor)
     if (isNaN(valorNum) || valorNum <= 0) {
       toast({
         title: 'Valor inválido',
@@ -1383,15 +1380,6 @@ export const Despesas: React.FC = () => {
         </div>
       </div>
 
-      {/* FILTRO DE SELEÇÃO MÚLTIPLA DE MESES (A PARTIR DE JAN/2026, ORDEM CRONOLÓGICA, SEM BADGES) */}
-      <FiltroCompetenciasMultiplas
-        mesesDisponiveis={mesesDisponiveis}
-        competenciasSelecionadas={competenciasSelecionadas}
-        onToggleCompetencia={handleToggleCompetencia}
-        onSelecionarTodos={handleSelecionarTodosMeses}
-        onLimparTodos={handleLimparTodosMeses}
-      />
-
       {/* (2) AGENDA DE PRÓXIMOS PAGAMENTOS (SEÇÃO FIXA NO TOPO DE /despesas) */}
       <AgendaProximosPagamentos
         parcelas={parcelasAgenda}
@@ -1591,6 +1579,15 @@ export const Despesas: React.FC = () => {
               </button>
             </div>
           )}
+
+          {/* FILTRO DE SELEÇÃO MÚLTIPLA DE MESES (ACIMA DO RESUMO DE CAIXA POR LOJA) */}
+          <FiltroCompetenciasMultiplas
+            mesesDisponiveis={mesesDisponiveis}
+            competenciasSelecionadas={competenciasSelecionadas}
+            onToggleCompetencia={handleToggleCompetencia}
+            onSelecionarTodos={handleSelecionarTodosMeses}
+            onLimparTodos={handleLimparTodosMeses}
+          />
 
           {/* (4) SEPARAÇÃO NA EXIBIÇÃO: CARDS DE RESUMO POR LOJA EM SEÇÕES/COLUNAS SEPARADAS */}
           <div className="bg-white p-3.5 rounded-lg border border-slate-200 shadow-xs">
@@ -2533,9 +2530,8 @@ export const Despesas: React.FC = () => {
                 Valor Total da Despesa (R$) *
               </Label>
               <Input
-                type="number"
-                step="0.01"
-                placeholder="Ex: 1500.50"
+                type="text"
+                placeholder="Ex: 1.500,50"
                 value={formDespValor}
                 onChange={(e) => {
                   const val = e.target.value
@@ -2555,7 +2551,7 @@ export const Despesas: React.FC = () => {
             {/* SEÇÃO DE PARCELAMENTO (ATÉ 5 PARCELAS) */}
             {!lancDespesaEdicao && (
               <SecaoParcelamentoLancamento
-                valorTotal={parseFloat(formDespValor) || 0}
+                valorTotal={normalizarValorPtBR(formDespValor)}
                 qtdParcelas={formDespQtdParcelas}
                 setQtdParcelas={(n) => {
                   setFormDespQtdParcelas(n)
@@ -2804,9 +2800,8 @@ export const Despesas: React.FC = () => {
                 Valor Total do Pagamento / Fornecedor (R$) *
               </Label>
               <Input
-                type="number"
-                step="0.01"
-                placeholder="Ex: 3450.00"
+                type="text"
+                placeholder="Ex: 1.500,50"
                 value={formFornLancValor}
                 onChange={(e) => {
                   const val = e.target.value
@@ -2826,7 +2821,7 @@ export const Despesas: React.FC = () => {
             {/* SEÇÃO DE PARCELAMENTO FORNECEDOR (ATÉ 5 PARCELAS) */}
             {!lancFornecedorEdicao && (
               <SecaoParcelamentoLancamento
-                valorTotal={parseFloat(formFornLancValor) || 0}
+                valorTotal={normalizarValorPtBR(formFornLancValor)}
                 qtdParcelas={formFornQtdParcelas}
                 setQtdParcelas={(n) => {
                   setFormFornQtdParcelas(n)

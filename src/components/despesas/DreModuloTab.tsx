@@ -24,6 +24,7 @@ import { useToast } from '@/hooks/use-toast'
 import type { Loja, DreCompetenciaResumo, DreOperacaoBloco } from '@/types'
 import {
   calcularDreIloMes,
+  carregarDadosDreCompetencias,
   salvarMargemDRE,
   buscarMargensSugeridasMesAnterior,
 } from '@/services/despesas'
@@ -66,50 +67,162 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
     'nenhum',
   )
 
-  // Carregar dados de DRE
+  // Modo de visualização do filtro próprio do DRE: 'ano' (Ano completo acumulado) ou 'mes' (Mês individual)
+  const [modoVisualizacaoDre, setModoVisualizacaoDre] = useState<'ano' | 'mes'>('mes')
+  const [anoFiltroDre, setAnoFiltroDre] = useState<number>(ano)
+
+  // Sincroniza anoFiltroDre se ano prop mudar
+  useEffect(() => {
+    setAnoFiltroDre(ano)
+  }, [ano])
+
+  // Carregar dados de DRE (Mês individual via calcularDreIloMes ou Ano completo acumulado via carregarDadosDreCompetencias)
   const carregarDadosDRE = async () => {
     setCarregando(true)
     try {
-      const resumo = await calcularDreIloMes({
-        competencia,
-        lojaId: lojaSelecionadaId,
-        lojas,
-      })
-      setDreResumo(resumo)
+      if (modoVisualizacaoDre === 'mes') {
+        const resumo = await calcularDreIloMes({
+          competencia,
+          lojaId: lojaSelecionadaId,
+          lojas,
+        })
+        setDreResumo(resumo)
 
-      // Monta estado das margens editáveis
-      const editMap: Record<string, string> = {}
-      for (const op of resumo.operacoes) {
-        if (op.temMargemDefinida && op.margemCmvPercentual !== undefined) {
-          editMap[op.operacaoCodigo] = String(op.margemCmvPercentual)
-        } else {
-          editMap[op.operacaoCodigo] = ''
-        }
-      }
-
-      // Se nenhuma margem existir no mês atual, busca do mês anterior como sugestão
-      if (!resumo.temAlgumaMargemDefinida) {
-        const margensAnt = await buscarMargensSugeridasMesAnterior(competencia)
-        if (margensAnt.length > 0) {
-          for (const m of margensAnt) {
-            if (!editMap[m.operacao_codigo]) {
-              editMap[m.operacao_codigo] = String(m.margem_cmv_percentual)
-            }
+        // Monta estado das margens editáveis
+        const editMap: Record<string, string> = {}
+        for (const op of resumo.operacoes) {
+          if (op.temMargemDefinida && op.margemCmvPercentual !== undefined) {
+            editMap[op.operacaoCodigo] = String(op.margemCmvPercentual)
+          } else {
+            editMap[op.operacaoCodigo] = ''
           }
-          setHouvePreenchimentoSugerido(true)
+        }
+
+        // Se nenhuma margem existir no mês atual, busca do mês anterior como sugestão
+        if (!resumo.temAlgumaMargemDefinida) {
+          const margensAnt = await buscarMargensSugeridasMesAnterior(competencia)
+          if (margensAnt.length > 0) {
+            for (const m of margensAnt) {
+              if (!editMap[m.operacao_codigo]) {
+                editMap[m.operacao_codigo] = String(m.margem_cmv_percentual)
+              }
+            }
+            setHouvePreenchimentoSugerido(true)
+          } else {
+            setHouvePreenchimentoSugerido(false)
+          }
         } else {
           setHouvePreenchimentoSugerido(false)
         }
-      } else {
-        setHouvePreenchimentoSugerido(false)
-      }
 
-      setMargensEditaveis(editMap)
+        setMargensEditaveis(editMap)
+      } else {
+        // Modo "Ano completo": apuração acumulada dos 12 meses do ano selecionado
+        const competenciasAno: string[] = []
+        for (let m = 1; m <= 12; m++) {
+          competenciasAno.push(`${anoFiltroDre}-${String(m).padStart(2, '0')}`)
+        }
+
+        // Carrega cada mês do ano em paralelo para compor o acumulado com detalhe de operações e itens
+        const resumosMeses = await Promise.all(
+          competenciasAno.map((comp) =>
+            calcularDreIloMes({
+              competencia: comp,
+              lojaId: lojaSelecionadaId,
+              lojas,
+            }),
+          ),
+        )
+
+        let faturamentoTotal = 0
+        let despesasOperacionaisCaixa = 0
+        let cmvTotal = 0
+        let temAlgumaMargemDefinida = false
+        const mapaOperacoes = new Map<
+          string,
+          {
+            operacaoNome: string
+            faturamento: number
+            valorCmv: number
+            temMargemDefinida: boolean
+            somaMargem: number
+            qtdComMargem: number
+          }
+        >()
+        const itensFaturamento: LinhaDreItem[] = []
+        const itensDespesasCaixa: LinhaDreItem[] = []
+
+        for (const r of resumosMeses) {
+          faturamentoTotal += r.faturamentoTotal
+          despesasOperacionaisCaixa += r.despesasOperacionaisCaixa
+          cmvTotal += r.cmvTotal
+          if (r.temAlgumaMargemDefinida) temAlgumaMargemDefinida = true
+
+          for (const op of r.operacoes) {
+            if (!mapaOperacoes.has(op.operacaoCodigo)) {
+              mapaOperacoes.set(op.operacaoCodigo, {
+                operacaoNome: op.operacaoNome,
+                faturamento: 0,
+                valorCmv: 0,
+                temMargemDefinida: false,
+                somaMargem: 0,
+                qtdComMargem: 0,
+              })
+            }
+            const agg = mapaOperacoes.get(op.operacaoCodigo)!
+            agg.faturamento += op.faturamento
+            agg.valorCmv += op.valorCmv
+            if (op.temMargemDefinida) {
+              agg.temMargemDefinida = true
+              agg.somaMargem += op.margemCmvPercentual || 0
+              agg.qtdComMargem += 1
+            }
+          }
+
+          itensFaturamento.push(...r.itensFaturamento)
+          itensDespesasCaixa.push(...r.itensDespesasCaixa)
+        }
+
+        const resultadoIlo = faturamentoTotal - despesasOperacionaisCaixa - cmvTotal
+        const iloMargemPct = faturamentoTotal > 0 ? (resultadoIlo / faturamentoTotal) * 100 : 0
+
+        const operacoesAcumuladas = Array.from(mapaOperacoes.entries()).map(([codigo, val]) => ({
+          operacaoCodigo: codigo,
+          operacaoNome: val.operacaoNome,
+          faturamento: val.faturamento,
+          margemCmvPercentual:
+            val.qtdComMargem > 0
+              ? Number((val.somaMargem / val.qtdComMargem).toFixed(2))
+              : undefined,
+          valorCmv: val.valorCmv,
+          temMargemDefinida: val.temMargemDefinida,
+        }))
+
+        const resumoAnual: DreCompetenciaResumo = {
+          competencia: `Ano ${anoFiltroDre} (Acumulado)`,
+          lojaId: lojaSelecionadaId,
+          faturamentoTotal,
+          fonteFaturamento: 'fechamentos',
+          fonteFaturamentoDescricao: `Apuração acumulada dos 12 meses de ${anoFiltroDre}`,
+          operacoes: operacoesAcumuladas,
+          despesasOperacionaisCaixa,
+          cmvTotal,
+          resultadoIlo,
+          iloMargemPct,
+          temAlgumaMargemDefinida,
+          itensFaturamento,
+          itensDespesasCaixa,
+        }
+
+        setDreResumo(resumoAnual)
+        setHouvePreenchimentoSugerido(false)
+        setMargensEditaveis({})
+      }
     } catch (err: any) {
       console.error('Erro ao calcular DRE:', err)
       toast({
         title: 'Erro ao carregar DRE',
-        description: 'Não foi possível apurar o DRE da competência.',
+        description: 'Não foi possível apurar o DRE.',
         variant: 'destructive',
       })
     } finally {
@@ -119,7 +232,7 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
 
   useEffect(() => {
     carregarDadosDRE()
-  }, [competencia, lojaSelecionadaId, lojas])
+  }, [competencia, lojaSelecionadaId, lojas, modoVisualizacaoDre, anoFiltroDre])
 
   // Navegação de mês
   const irMesAnterior = () => {
@@ -205,169 +318,236 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
 
   return (
     <div className="space-y-4 text-xs">
-      {/* Barra de Controles DRE: Navegação de Competência e Seletor de Loja */}
-      <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded p-1">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 text-slate-600 hover:text-slate-900"
-              onClick={irMesAnterior}
-              title="Competência anterior"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </Button>
-            <span className="text-xs font-bold px-2 text-slate-800 font-mono">
-              Competência {competencia}
-            </span>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 text-slate-600 hover:text-slate-900"
-              onClick={irProximoMes}
-              title="Próxima competência"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </Button>
-          </div>
+      {/* Barra de Controles DRE: Filtro Próprio com Modos "Mês individual" e "Ano completo", Navegação e Loja */}
+      <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs flex flex-col gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Seletor de Modo: Ano Completo vs Mês Individual */}
+            <div className="flex items-center border border-slate-200 rounded p-0.5 bg-slate-50">
+              <button
+                type="button"
+                onClick={() => setModoVisualizacaoDre('mes')}
+                className={`px-2.5 py-1 text-xs font-semibold rounded transition-colors ${
+                  modoVisualizacaoDre === 'mes'
+                    ? 'bg-white text-slate-900 shadow-xs border border-slate-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Mês individual
+              </button>
+              <button
+                type="button"
+                onClick={() => setModoVisualizacaoDre('ano')}
+                className={`px-2.5 py-1 text-xs font-semibold rounded transition-colors ${
+                  modoVisualizacaoDre === 'ano'
+                    ? 'bg-white text-slate-900 shadow-xs border border-slate-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Ano completo
+              </button>
+            </div>
 
-          <div className="w-56">
-            <Select value={lojaSelecionadaId} onValueChange={setLojaSelecionadaId}>
-              <SelectTrigger className="h-8 text-xs bg-white">
-                <SelectValue placeholder="Todas as Lojas (Consolidado)" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="todas" className="text-xs">
-                  Todas as Lojas (Consolidado)
-                </SelectItem>
-                {lojas.map((l) => (
-                  <SelectItem key={l.id} value={l.id} className="text-xs">
-                    {l.codigo} — {l.nome}
+            {/* Controles de Navegação de Mês (quando em Mês individual) */}
+            {modoVisualizacaoDre === 'mes' ? (
+              <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded p-1">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7 text-slate-600 hover:text-slate-900"
+                  onClick={irMesAnterior}
+                  title="Competência anterior"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </Button>
+                <span className="text-xs font-bold px-2 text-slate-800 font-mono">
+                  Competência {competencia}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7 text-slate-600 hover:text-slate-900"
+                  onClick={irProximoMes}
+                  title="Próxima competência"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </Button>
+              </div>
+            ) : (
+              /* Seletor de Ano (quando em Ano completo) */
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-slate-600 font-medium">Ano:</span>
+                <Select
+                  value={String(anoFiltroDre)}
+                  onValueChange={(v) => {
+                    const novoAno = parseInt(v, 10)
+                    setAnoFiltroDre(novoAno)
+                    onMudarCompetencia(novoAno, mes)
+                  }}
+                >
+                  <SelectTrigger className="h-8 w-28 text-xs bg-white font-mono font-bold">
+                    <SelectValue placeholder="Ano" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {[2025, 2026, 2027, 2028].map((a) => (
+                      <SelectItem key={a} value={String(a)} className="text-xs font-mono">
+                        {a}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <span className="text-[11px] text-slate-500 font-mono">
+                  (Acumulado dos 12 meses)
+                </span>
+              </div>
+            )}
+
+            {/* Seletor de Loja */}
+            <div className="w-56">
+              <Select value={lojaSelecionadaId} onValueChange={setLojaSelecionadaId}>
+                <SelectTrigger className="h-8 text-xs bg-white">
+                  <SelectValue placeholder="Todas as Lojas (Consolidado)" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="todas" className="text-xs">
+                    Todas as Lojas (Consolidado)
                   </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+                  {lojas.map((l) => (
+                    <SelectItem key={l.id} value={l.id} className="text-xs">
+                      {l.codigo} — {l.nome}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
-        </div>
 
-        <div className="text-[11px] text-slate-600 font-mono flex flex-wrap items-center gap-2">
-          <span>
-            Fonte faturamento:{' '}
-            <strong className="text-slate-800">
-              {dreResumo?.fonteFaturamentoDescricao || 'Apurando fonte...'}
-            </strong>
-          </span>
-          <span>•</span>
-          <span>Despesas: regime de caixa</span>
+          <div className="text-[11px] text-slate-600 font-mono flex flex-wrap items-center gap-2">
+            <span>
+              Fonte faturamento:{' '}
+              <strong className="text-slate-800">
+                {dreResumo?.fonteFaturamentoDescricao || 'Apurando fonte...'}
+              </strong>
+            </span>
+            <span>•</span>
+            <span>Despesas: regime de caixa</span>
+          </div>
         </div>
       </div>
 
       {/* Avisos Lineares (sem badges) */}
-      {!carregando && dreResumo && !dreResumo.temAlgumaMargemDefinida && (
-        <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-lg text-amber-900 text-xs flex items-start gap-2">
-          <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <p className="font-semibold">
-              Aviso linear: Nenhuma margem de CMV ajustada para a competência {competencia}.
-            </p>
-            <p className="text-[11px] text-amber-800">
-              {houvePreenchimentoSugerido
-                ? 'Os percentuais de margem do mês anterior foram sugeridos nos campos abaixo. Você pode editá-los e clicar em "Salvar Margens de CMV" para consolidar o cálculo do CMV e do ILO.'
-                : 'O DRE está sendo exibido sem o bloco de dedução de CMV até que as margens operacionais sejam informadas e salvas nos campos abaixo.'}
-            </p>
-          </div>
-        </div>
-      )}
-
-      {/* BLOCO DE AJUSTE MÊS A MÊS DAS MARGENS DE CMV POR OPERAÇÃO */}
-      <div className="bg-white p-3.5 rounded-lg border border-slate-200 shadow-xs space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-2 border-b border-slate-100 gap-2">
-          <div>
-            <div className="flex items-center gap-1.5">
-              <Percent className="w-4 h-4 text-slate-700" />
-              <span className="font-bold text-slate-900 uppercase tracking-wide">
-                Margens de CMV por Operação — Competência {competencia}
-              </span>
+      {!carregando &&
+        dreResumo &&
+        !dreResumo.temAlgumaMargemDefinida &&
+        modoVisualizacaoDre === 'mes' && (
+          <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-lg text-amber-900 text-xs flex items-start gap-2">
+            <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-semibold">
+                Aviso linear: Nenhuma margem de CMV ajustada para a competência {competencia}.
+              </p>
+              <p className="text-[11px] text-amber-800">
+                {houvePreenchimentoSugerido
+                  ? 'Os percentuais de margem do mês anterior foram sugeridos nos campos abaixo. Você pode editá-los e clicar em "Salvar Margens de CMV" para consolidar o cálculo do CMV e do ILO.'
+                  : 'O DRE está sendo exibido sem o bloco de dedução de CMV até que as margens operacionais sejam informadas e salvas nos campos abaixo.'}
+              </p>
             </div>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              O % de CMV é ajustável mês a mês dentro do DRE para refletir flutuações de margem.
-              Aplicado sobre o faturamento da respectiva operação.
-            </p>
+          </div>
+        )}
+
+      {/* BLOCO DE AJUSTE MÊS A MÊS DAS MARGENS DE CMV POR OPERAÇÃO (apenas no modo Mês individual) */}
+      {modoVisualizacaoDre === 'mes' && (
+        <div className="bg-white p-3.5 rounded-lg border border-slate-200 shadow-xs space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-2 border-b border-slate-100 gap-2">
+            <div>
+              <div className="flex items-center gap-1.5">
+                <Percent className="w-4 h-4 text-slate-700" />
+                <span className="font-bold text-slate-900 uppercase tracking-wide">
+                  Margens de CMV por Operação — Competência {competencia}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                O % de CMV é ajustável mês a mês dentro do DRE para refletir flutuações de margem.
+                Aplicado sobre o faturamento da respectiva operação.
+              </p>
+            </div>
+
+            {podeGerenciar && (
+              <Button
+                size="sm"
+                onClick={handleSalvarMargens}
+                disabled={salvandoMargens}
+                className="text-xs h-8 gap-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {salvandoMargens ? 'Gravando...' : 'Salvar Margens de CMV'}
+              </Button>
+            )}
           </div>
 
-          {podeGerenciar && (
-            <Button
-              size="sm"
-              onClick={handleSalvarMargens}
-              disabled={salvandoMargens}
-              className="text-xs h-8 gap-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold"
-            >
-              <Save className="w-3.5 h-3.5" />
-              {salvandoMargens ? 'Gravando...' : 'Salvar Margens de CMV'}
-            </Button>
-          )}
-        </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {dreResumo?.operacoes.map((op) => {
+              const valorInput = margensEditaveis[op.operacaoCodigo] ?? ''
+              const numVal = parseFloat(valorInput.replace(',', '.')) || 0
+              const cmvCalculadoPrev = op.faturamento * (numVal / 100)
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {dreResumo?.operacoes.map((op) => {
-            const valorInput = margensEditaveis[op.operacaoCodigo] ?? ''
-            const numVal = parseFloat(valorInput.replace(',', '.')) || 0
-            const cmvCalculadoPrev = op.faturamento * (numVal / 100)
+              return (
+                <div
+                  key={op.operacaoCodigo}
+                  className="p-3 rounded border border-slate-200 bg-slate-50/60 space-y-2"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-900 text-xs">{op.operacaoNome}</span>
+                    <span className="text-[11px] font-mono text-slate-600">
+                      Fat: {formatBRL(op.faturamento)}
+                    </span>
+                  </div>
 
-            return (
-              <div
-                key={op.operacaoCodigo}
-                className="p-3 rounded border border-slate-200 bg-slate-50/60 space-y-2"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-900 text-xs">{op.operacaoNome}</span>
-                  <span className="text-[11px] font-mono text-slate-600">
-                    Fat: {formatBRL(op.faturamento)}
-                  </span>
-                </div>
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1 relative">
+                      <Input
+                        type="number"
+                        step="0.01"
+                        placeholder="Ex: 38.5"
+                        value={valorInput}
+                        onChange={(e) => {
+                          const val = e.target.value
+                          setMargensEditaveis((prev) => ({
+                            ...prev,
+                            [op.operacaoCodigo]: val,
+                          }))
+                        }}
+                        disabled={!podeGerenciar}
+                        className="h-8 text-xs font-mono font-bold pr-7 bg-white"
+                      />
+                      <span className="absolute right-2.5 top-2 text-slate-500 text-xs font-mono">
+                        %
+                      </span>
+                    </div>
+                  </div>
 
-                <div className="flex items-center gap-2">
-                  <div className="flex-1 relative">
-                    <Input
-                      type="number"
-                      step="0.01"
-                      placeholder="Ex: 38.5"
-                      value={valorInput}
-                      onChange={(e) => {
-                        const val = e.target.value
-                        setMargensEditaveis((prev) => ({
-                          ...prev,
-                          [op.operacaoCodigo]: val,
-                        }))
-                      }}
-                      disabled={!podeGerenciar}
-                      className="h-8 text-xs font-mono font-bold pr-7 bg-white"
-                    />
-                    <span className="absolute right-2.5 top-2 text-slate-500 text-xs font-mono">
-                      %
+                  <div className="text-[10px] text-slate-500 flex items-center justify-between font-mono pt-1 border-t border-slate-200">
+                    <span>CMV estimado:</span>
+                    <span className="font-bold text-slate-800">
+                      {numVal > 0 ? formatBRL(cmvCalculadoPrev) : '—'}
                     </span>
                   </div>
                 </div>
-
-                <div className="text-[10px] text-slate-500 flex items-center justify-between font-mono pt-1 border-t border-slate-200">
-                  <span>CMV estimado:</span>
-                  <span className="font-bold text-slate-800">
-                    {numVal > 0 ? formatBRL(cmvCalculadoPrev) : '—'}
-                  </span>
-                </div>
-              </div>
-            )
-          })}
+              )
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* QUADRO DRE / ILO CONSOLIDADO */}
       <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-xs">
         <div className="p-3 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <span className="font-bold text-slate-900 uppercase tracking-wide">
-              Demonstrativo do Resultado Operacional (DRE) — {competencia}
+              Demonstrativo do Resultado Operacional (DRE) —{' '}
+              {modoVisualizacaoDre === 'ano'
+                ? `Ano ${anoFiltroDre} (Acumulado 12 meses)`
+                : competencia}
             </span>
             <p className="text-[11px] text-slate-500 mt-0.5">
               Escopo:{' '}
