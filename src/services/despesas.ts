@@ -128,11 +128,11 @@ export function normalizarCodigoLojaParaSigla(codigo: string): string {
 
 export async function listarDespesasGrupos(marcaFiltro?: MarcaDespesa): Promise<DespesaGrupo[]> {
   try {
-    const filters: string[] = []
+    const filters: string[] = ['ativo = true']
     if (marcaFiltro && marcaFiltro !== 'Todas') {
       filters.push(`(marca = '${marcaFiltro}' || marca = 'Todas')`)
     }
-    const filter = filters.length > 0 ? filters.join(' && ') : ''
+    const filter = filters.join(' && ')
     return await pb.collection('despesas_grupos').getFullList<DespesaGrupo>({
       filter,
       sort: 'nome',
@@ -174,9 +174,15 @@ export async function excluirDespesaGrupo(id: string): Promise<boolean> {
 // CRUD: DESCRIÇÕES DE DESPESAS
 // ==========================================
 
-export async function listarDespesasDescricoes(grupoId?: string): Promise<DespesaDescricao[]> {
+export async function listarDespesasDescricoes(
+  grupoId?: string,
+  apenasAtivas: boolean = true,
+): Promise<DespesaDescricao[]> {
   try {
-    const filter = grupoId ? `grupo_id = '${grupoId}'` : ''
+    const parts: string[] = []
+    if (apenasAtivas) parts.push('ativo = true')
+    if (grupoId) parts.push(`grupo_id = '${grupoId}'`)
+    const filter = parts.join(' && ')
     return await pb.collection('despesas_descricoes').getFullList<DespesaDescricao>({
       filter,
       sort: 'descricao_padronizada',
@@ -225,9 +231,13 @@ export async function excluirDespesaDescricao(id: string): Promise<boolean> {
 // CRUD: FORNECEDORES
 // ==========================================
 
-export async function listarDespesasFornecedores(): Promise<DespesaFornecedor[]> {
+export async function listarDespesasFornecedores(
+  apenasAtivos: boolean = true,
+): Promise<DespesaFornecedor[]> {
   try {
+    const filter = apenasAtivos ? 'ativo = true' : ''
     return await pb.collection('despesas_fornecedores').getFullList<DespesaFornecedor>({
+      filter,
       sort: 'nome_padronizado',
     })
   } catch (err) {

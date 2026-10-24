@@ -3304,44 +3304,15 @@ export async function salvarLoteDespesasEBoletos(params: {
     if (key) mapaGruposPorNome.set(key, g)
   }
 
-  // CORREÇÃO (3): Auto-cadastro idempotente de grupos de despesas detectados nas linhas azuis/planilha
-  // Nenhum lançamento de despesa importado pode ficar com grupo vazio / lançamento anônimo.
-  if (onProgresso) onProgresso('Verificando e auto-cadastrando grupos de despesas...', 5)
-  const gruposParaVerificar = new Set<string>()
-  for (const it of resultadoParse.lancamentosValidos) {
-    if (it.tipoAba === 'DESPESAS' && it.grupoNome) {
-      gruposParaVerificar.add(it.grupoNome)
-    }
-  }
-
-  for (const nomeGrupoRaw of gruposParaVerificar) {
-    const nomeGrupoTC = capitalizarTitulo(nomeGrupoRaw.trim())
-    const key = normalizarTexto(nomeGrupoTC)
-    if (!key) continue
-
-    let grupoObj = mapaGruposPorNome.get(key)
-    if (!grupoObj) {
-      try {
-        grupoObj = await executarComRetryPB(
-          () =>
-            pb.collection('despesas_grupos').create<DespesaGrupo>({
-              nome: nomeGrupoTC,
-              marca: 'Cacau Show',
-              ativo: true,
-              ordem: 0,
-              observacoes:
-                'Cadastrado automaticamente via importação a partir de linha azul/cabeçalho',
-            }),
-          5,
-          600,
-          `criação de grupo de despesas "${nomeGrupoTC}"`,
-        )
-        mapaGruposPorNome.set(key, grupoObj)
-      } catch (errG: any) {
-        console.warn(`Aviso ao criar grupo de despesa "${nomeGrupoTC}":`, errG)
-      }
-    }
-  }
+  // REGRA PERMANENTE: NUNCA MAIS auto-cadastrar grupos, fornecedores ou descrições automaticamente via importador.
+  // Somente o catálogo oficial da planilha vale. Itens não catalogados vão para "Sem Grupo Identificado"
+  // e mantêm descricao_id/fornecedor_id vazios, preservando o texto original no lançamento/parcela.
+  const grupoSemIdentificado =
+    gruposLista.find(
+      (g) =>
+        normalizarTexto(g.nome) === 'sem grupo identificado' ||
+        normalizarTexto(g.nome) === 'sem grupo',
+    ) || null
 
   const mapaLojasPorId = new Map<string, Loja>()
   for (const lj of lojasLista) {
@@ -3361,66 +3332,10 @@ export async function salvarLoteDespesasEBoletos(params: {
     }
   }
 
-  // Mapas de fornecedores
-  // (B) PADRÃO DE CAPITALIZAÇÃO: casar fornecedor existente ignorando diferença de capitalização antes de criar ou normalizar
+  // Mapas de fornecedores existentes apenas para consulta (somente os ativos/oficiais)
   const mapaFornecedorPorNome = new Map<string, DespesaFornecedor>()
   for (const f of fornecedoresExistentes) {
     mapaFornecedorPorNome.set(normalizarTexto(f.nome_padronizado), f)
-  }
-
-  // 2. Criação automática de novos fornecedores que ainda não existem (com Title Case, retry e pausa curta)
-  if (onProgresso) onProgresso('Criando novos fornecedores identificados...', 10)
-
-  let fornCount = 0
-  for (const nomeForn of resultadoParse.fornecedoresDetectados) {
-    const key = normalizarTexto(nomeForn)
-    const nomeTitleCase = capitalizarTitulo(nomeForn)
-    if (!key) continue
-
-    const fornExistente = mapaFornecedorPorNome.get(key)
-    if (fornExistente) {
-      // Se já existe mas está em CAIXA ALTA diferente do Title Case, atualiza para o novo padrão sem duplicar
-      if (fornExistente.nome_padronizado !== nomeTitleCase) {
-        try {
-          const atualizado = await executarComRetryPB(
-            () =>
-              pb.collection('despesas_fornecedores').update<DespesaFornecedor>(fornExistente.id, {
-                nome_padronizado: nomeTitleCase,
-              }),
-            4,
-            600,
-            `atualização de capitalização de fornecedor "${nomeTitleCase}"`,
-          )
-          mapaFornecedorPorNome.set(key, atualizado)
-        } catch (errUp: any) {
-          console.warn(`Aviso ao atualizar capitalização do fornecedor ${nomeTitleCase}:`, errUp)
-        }
-      }
-      continue
-    }
-
-    try {
-      const novo = await executarComRetryPB(
-        () =>
-          pb.collection('despesas_fornecedores').create<DespesaFornecedor>({
-            nome_padronizado: nomeTitleCase,
-            ativo: true,
-            observacoes: 'Cadastrado automaticamente via importação de Despesas/Boletos',
-          }),
-        6,
-        800,
-        `criação de fornecedor "${nomeTitleCase}"`,
-      )
-      mapaFornecedorPorNome.set(key, novo)
-      res.fornecedoresCriados++
-      fornCount++
-      if (fornCount % 5 === 0) {
-        await sleep(120)
-      }
-    } catch (err: any) {
-      console.warn(`Erro ao criar fornecedor ${nomeTitleCase}:`, err)
-      res.errosPorLinha.push(`Fornecedor "${nomeTitleCase}": ${err?.message || err}`)
-    }
   }
 
   // 3. Organiza os registros importados do arquivo por loja para reconciliação célula a célula (Item D)
@@ -3581,7 +3496,14 @@ export async function salvarLoteDespesasEBoletos(params: {
       let grupoIdFinal = item.grupoId
       if (!grupoIdFinal && item.grupoNome) {
         const g = mapaGruposPorNome.get(normalizarTexto(item.grupoNome))
-        if (g) grupoIdFinal = g.id
+        if (g) {
+          grupoIdFinal = g.id
+        } else if (grupoSemIdentificado) {
+          // Itens sem correspondência no catálogo oficial vão para "Sem Grupo Identificado"
+          grupoIdFinal = grupoSemIdentificado.id
+        }
+      } else if (!grupoIdFinal && grupoSemIdentificado) {
+        grupoIdFinal = grupoSemIdentificado.id
       }
 
       const payloadLanc: Record<string, any> = {

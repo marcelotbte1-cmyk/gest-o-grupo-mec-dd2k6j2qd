@@ -679,11 +679,22 @@ export const Despesas: React.FC = () => {
     let filtradas = filtrarItensParaLoja(descricoes, lojaDespObj)
     if (formDespGrupoId) {
       const grpObj = grupos.find((g) => g.id === formDespGrupoId)
-      filtradas = filtradas.filter(
-        (d) =>
-          d.grupo_id === formDespGrupoId ||
-          (grpObj && d.grupos_nomes && d.grupos_nomes.includes(grpObj.nome)),
-      )
+      const nomeGrupoNorm = grpObj?.nome ? normalizarTexto(grpObj.nome) : ''
+      filtradas = filtradas.filter((d) => {
+        if (d.grupo_id === formDespGrupoId) return true
+        if (grpObj && d.grupos_nomes) {
+          return d.grupos_nomes.some((gn) => {
+            const gnNorm = normalizarTexto(gn)
+            return (
+              gnNorm === nomeGrupoNorm ||
+              (nomeGrupoNorm === 'consumo' && gnNorm.includes('consumo')) ||
+              (nomeGrupoNorm === 'taxas e tarifas' && gnNorm.includes('taxa')) ||
+              (nomeGrupoNorm === 'diversos' && gnNorm.includes('divers'))
+            )
+          })
+        }
+        return false
+      })
     }
     return filtradas
   }, [descricoes, lojaDespObj, formDespGrupoId, grupos])
