@@ -75,6 +75,7 @@ import { GradeDespesasGruposTab } from '@/components/despesas/GradeDespesasGrupo
 import { GradeCmvFornecedoresTab } from '@/components/despesas/GradeCmvFornecedoresTab'
 import { ModalImportarDespesasEBoletos } from '@/components/despesas/ModalImportarDespesasEBoletos'
 import {
+  carregarTodasParcelasUmaVez,
   carregarParcelasCaixaMes,
   carregarDadosDreCompetencias,
   gerarMesesDisponiveisDesde2026,
@@ -415,12 +416,12 @@ export const Despesas: React.FC = () => {
   }, [])
 
   // Carregar Agenda de Vencimentos e Totais em Aberto de Fornecedores
-  const carregarAgendaEFornecedoresAberto = async () => {
+  const carregarAgendaEFornecedoresAberto = async (parcelasPrecarregadas?: DespesaParcela[]) => {
     setCarregandoAgenda(true)
     try {
       const [parcs, totaisForn] = await Promise.all([
-        listarParcelasDespesas(),
-        obterTotaisEmAbertoPorFornecedor(),
+        listarParcelasDespesas(undefined, parcelasPrecarregadas),
+        obterTotaisEmAbertoPorFornecedor(parcelasPrecarregadas),
       ])
       setParcelasAgenda(parcs)
       setTotaisFornecedorAberto(totaisForn)
@@ -431,9 +432,13 @@ export const Despesas: React.FC = () => {
     }
   }
   // Carregar parcelas para a grade em REGIME DE CAIXA (múltiplas competências selecionadas)
-  const carregarParcelasCaixaDaGrade = async () => {
+  const carregarParcelasCaixaDaGrade = async (parcelasPrecarregadas?: DespesaParcela[]) => {
     try {
-      const resCaixa = await carregarParcelasCaixaMes(competenciasSelecionadas)
+      const resCaixa = await carregarParcelasCaixaMes(
+        competenciasSelecionadas,
+        undefined,
+        parcelasPrecarregadas,
+      )
       setParcelasCaixaGrade(resCaixa.parcelasCaixa)
       setTemAvisoFallbackGrade(resCaixa.temAvisoFallback)
       setQtdFallbackGrade(resCaixa.qtdFallback)
@@ -443,7 +448,10 @@ export const Despesas: React.FC = () => {
   }
 
   // Carregar apuração de DRE/CMV/Faturamento/Resultado das competências filtradas para os cards
-  const carregarResumoDreCards = async (lojasLista: Loja[]) => {
+  const carregarResumoDreCards = async (
+    lojasLista: Loja[],
+    parcelasPrecarregadas?: DespesaParcela[],
+  ) => {
     if (lojasLista.length === 0 || competenciasSelecionadas.length === 0) {
       setResumoDrePorLoja(new Map())
       setTotalConsolidadoDreGrade({
@@ -463,6 +471,7 @@ export const Despesas: React.FC = () => {
         competencias: competenciasSelecionadas,
         lojas: lojasLista,
         lojaId: lojaSelecionadaId,
+        parcelasPrecarregadas,
       })
       setResumoDrePorLoja(resDre.mapaPorLojaId)
       setTotalConsolidadoDreGrade(resDre.totalConsolidado)
@@ -481,20 +490,21 @@ export const Despesas: React.FC = () => {
   const carregarDados = async (lojasLista = lojas) => {
     setCarregando(true)
     try {
-      const [grps, descs, forns, lancs] = await Promise.all([
+      const [grps, descs, forns, lancs, todasParcelas] = await Promise.all([
         listarDespesasGrupos(),
         listarDespesasDescricoes(),
         listarDespesasFornecedores(),
         listarLancamentosDespesas(competenciasSelecionadas),
+        carregarTodasParcelasUmaVez(),
       ])
       setGrupos(grps)
       setDescricoes(descs)
       setFornecedores(forns)
       setLancamentos(lancs)
       await Promise.all([
-        carregarAgendaEFornecedoresAberto(),
-        carregarParcelasCaixaDaGrade(),
-        carregarResumoDreCards(lojasLista),
+        carregarAgendaEFornecedoresAberto(todasParcelas),
+        carregarParcelasCaixaDaGrade(todasParcelas),
+        carregarResumoDreCards(lojasLista, todasParcelas),
       ])
     } catch (err) {
       console.error('Erro ao carregar dados de despesas:', err)

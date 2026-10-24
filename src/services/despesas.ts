@@ -661,12 +661,54 @@ export function gerarParcelasAutomaticas(params: GerarParcelasParams): PreviewPa
 // AGENDA DE PRÓXIMOS PAGAMENTOS (PARCELAS)
 // ==========================================
 
-export async function listarParcelasDespesas(filtros?: {
-  lojaId?: string
-  status?: StatusDespesaParcela
-  fornecedorId?: string
-}): Promise<DespesaParcela[]> {
+/**
+ * Busca todas as parcelas de despesas uma única vez do backend,
+ * sem filtro de status (traz Pendente e Paga), com sort e expand completos.
+ * Usada para deduplicação no carregamento da tela /despesas.
+ */
+export async function carregarTodasParcelasUmaVez(): Promise<DespesaParcela[]> {
   try {
+    return await comRetry(
+      () =>
+        pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
+          sort: 'data_vencimento',
+          expand: 'lancamento_id,loja_id,fornecedor_id',
+        }),
+      2,
+      300,
+      'despesas_parcelas carga unica',
+    )
+  } catch (err) {
+    console.error('Erro ao carregar todas as parcelas de despesas:', err)
+    return []
+  }
+}
+
+export async function listarParcelasDespesas(
+  filtros?: {
+    lojaId?: string
+    status?: StatusDespesaParcela
+    fornecedorId?: string
+  },
+  parcelasPrecarregadas?: DespesaParcela[],
+): Promise<DespesaParcela[]> {
+  try {
+    if (parcelasPrecarregadas) {
+      let lista = parcelasPrecarregadas
+      if (filtros?.lojaId && filtros.lojaId !== 'todas') {
+        lista = lista.filter((p) => p.loja_id === filtros.lojaId)
+      }
+      if (filtros?.status) {
+        lista = lista.filter((p) => p.status === filtros.status)
+      }
+      if (filtros?.fornecedorId) {
+        lista = lista.filter((p) => p.fornecedor_id === filtros.fornecedorId)
+      }
+      return [...lista].sort((a, b) =>
+        (a.data_vencimento || '').localeCompare(b.data_vencimento || ''),
+      )
+    }
+
     const parts: string[] = []
     if (filtros?.lojaId && filtros.lojaId !== 'todas') {
       parts.push(`loja_id = '${filtros.lojaId}'`)
@@ -730,14 +772,16 @@ export async function reabrirParcela(parcelaId: string): Promise<DespesaParcela>
 // TOTAL EM ABERTO POR FORNECEDOR (Módulo de Fornecedores)
 // ==========================================
 
-export async function obterTotaisEmAbertoPorFornecedor(): Promise<
-  Map<string, { totalEmAberto: number; qtdParcelas: number }>
-> {
+export async function obterTotaisEmAbertoPorFornecedor(
+  parcelasPrecarregadas?: DespesaParcela[],
+): Promise<Map<string, { totalEmAberto: number; qtdParcelas: number }>> {
   const mapa = new Map<string, { totalEmAberto: number; qtdParcelas: number }>()
   try {
-    const parcelasPendentes = await pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
-      filter: `status = 'Pendente'`,
-    })
+    const parcelasPendentes = parcelasPrecarregadas
+      ? parcelasPrecarregadas.filter((p) => p.status === 'Pendente')
+      : await pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
+          filter: `status = 'Pendente'`,
+        })
 
     for (const p of parcelasPendentes) {
       if (p.fornecedor_id) {
@@ -1008,24 +1052,34 @@ export interface ResultadoGradeCaixaMes {
 export async function carregarParcelasCaixaMes(
   competencia: string | string[],
   lojaId?: string,
+  parcelasPrecarregadas?: DespesaParcela[],
 ): Promise<ResultadoGradeCaixaMes> {
-  const filterParts: string[] = ["status = 'Paga'"]
-  if (lojaId && lojaId !== 'todas') {
-    filterParts.push(`loja_id = '${lojaId}'`)
-  }
-
   const compsArray = Array.isArray(competencia) ? competencia : [competencia]
-  const parcelasPagas = await comRetry(
-    () =>
-      pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
-        filter: filterParts.join(' && '),
-        sort: 'data_pagamento,data_vencimento',
-        expand: 'lancamento_id,loja_id,fornecedor_id',
-      }),
-    2,
-    300,
-    `despesas_parcelas caixa (${compsArray.join(',')})`,
-  )
+
+  let parcelasPagas: DespesaParcela[]
+  if (parcelasPrecarregadas) {
+    parcelasPagas = parcelasPrecarregadas.filter((p) => {
+      if (p.status !== 'Paga') return false
+      if (lojaId && lojaId !== 'todas' && p.loja_id !== lojaId) return false
+      return true
+    })
+  } else {
+    const filterParts: string[] = ["status = 'Paga'"]
+    if (lojaId && lojaId !== 'todas') {
+      filterParts.push(`loja_id = '${lojaId}'`)
+    }
+    parcelasPagas = await comRetry(
+      () =>
+        pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
+          filter: filterParts.join(' && '),
+          sort: 'data_pagamento,data_vencimento',
+          expand: 'lancamento_id,loja_id,fornecedor_id',
+        }),
+      2,
+      300,
+      `despesas_parcelas caixa (${compsArray.join(',')})`,
+    )
+  }
 
   const parcelasCaixa: ParcelaCaixaGradeItem[] = []
   let qtdFallback = 0
@@ -1256,6 +1310,8 @@ export interface DadosBrutosDreCompetencia {
  */
 export async function carregarDadosBrutosDreMes(
   competencia: string,
+  parcelasPrecarregadas?: DespesaParcela[],
+  fechamentosPrecarregados?: Fechamento[],
 ): Promise<DadosBrutosDreCompetencia> {
   const [anoStr, mesStr] = competencia.split('-')
   const ano = parseInt(anoStr, 10)
@@ -1264,9 +1320,15 @@ export async function carregarDadosBrutosDreMes(
   const dataInicio = `${competencia}-01`
   const dataFim = `${competencia}-${String(ultimoDia).padStart(2, '0')}`
 
-  // 1. Busca fechamentos, margens e parcelas de caixa em paralelo com retry
-  const [fechamentos, margens, caixaResumo] = await Promise.all([
-    comRetry(
+  // 1. Busca fechamentos (ou filtra em memória se pré-carregados), margens e parcelas de caixa
+  const buscaFechamentos = async (): Promise<Fechamento[]> => {
+    if (fechamentosPrecarregados) {
+      return fechamentosPrecarregados.filter((f) => {
+        const d = (f.data || '').slice(0, 10)
+        return d >= dataInicio && d <= dataFim
+      })
+    }
+    return await comRetry(
       () =>
         pb.collection('fechamentos').getFullList<Fechamento>({
           filter: `data >= '${dataInicio}' && data <= '${dataFim}'`,
@@ -1275,9 +1337,13 @@ export async function carregarDadosBrutosDreMes(
       2,
       300,
       `fechamentos (${competencia})`,
-    ),
+    )
+  }
+
+  const [fechamentos, margens, caixaResumo] = await Promise.all([
+    buscaFechamentos(),
     listarMargensDRE(competencia),
-    carregarParcelasCaixaMes(competencia, 'todas'),
+    carregarParcelasCaixaMes(competencia, 'todas', parcelasPrecarregadas),
   ])
 
   // 2. Se NÃO houver fechamentos diários no mês, busca metas_distribuicao_diaria UMA vez para a competência inteira
@@ -1694,11 +1760,12 @@ export async function carregarDadosDreCompetencias(params: {
   competencias: string[]
   lojas: Loja[]
   lojaId?: string
+  parcelasPrecarregadas?: DespesaParcela[]
 }): Promise<{
   mapaPorLojaId: Map<string, CelulaDreIloGrade>
   totalConsolidado: CelulaDreIloGrade
 }> {
-  const { competencias, lojas, lojaId } = params
+  const { competencias, lojas, lojaId, parcelasPrecarregadas } = params
 
   const mapaPorLojaId = new Map<string, CelulaDreIloGrade>()
   for (const l of lojas) {
@@ -1726,10 +1793,42 @@ export async function carregarDadosDreCompetencias(params: {
   const lojasParaCalcular =
     lojaId && lojaId !== 'todas' ? lojas.filter((l) => l.id === lojaId) : lojas
 
+  // Ordena competências para determinar o intervalo total [primeira-01, última-último-dia]
+  const compsOrdenadas = [...competencias].sort()
+  const primeiraComp = compsOrdenadas[0]
+  const ultimaComp = compsOrdenadas[compsOrdenadas.length - 1]
+  const [ultAnoStr, ultMesStr] = ultimaComp.split('-')
+  const ultAno = parseInt(ultAnoStr, 10)
+  const ultMes = parseInt(ultMesStr, 10)
+  const ultDia = new Date(ultAno, ultMes, 0).getDate()
+  const dataInicioTotal = `${primeiraComp}-01`
+  const dataFimTotal = `${ultimaComp}-${String(ultDia).padStart(2, '0')}`
+
+  // Busca os fechamentos UMA vez para o intervalo total das competências selecionadas
+  let fechamentosTodos: Fechamento[] = []
+  try {
+    fechamentosTodos = await comRetry(
+      () =>
+        pb.collection('fechamentos').getFullList<Fechamento>({
+          filter: `data >= '${dataInicioTotal}' && data <= '${dataFimTotal}'`,
+          expand: 'loja_id',
+        }),
+      2,
+      300,
+      `fechamentos intervalo (${dataInicioTotal} a ${dataFimTotal})`,
+    )
+  } catch (err) {
+    console.error('Erro ao buscar fechamentos consolidado DRE:', err)
+  }
+
   await Promise.all(
     competencias.map(async (comp) => {
-      // Busca dados brutos UMA única vez por competência (sem fan-out de requisições por loja)
-      const dadosBrutos = await carregarDadosBrutosDreMes(comp)
+      // Repassa as parcelas pré-carregadas e o lote de fechamentos para agrupar em memória
+      const dadosBrutos = await carregarDadosBrutosDreMes(
+        comp,
+        parcelasPrecarregadas,
+        fechamentosTodos,
+      )
 
       // 1. Total consolidado de todas as lojas para a competência (em memória)
       const dreConsolidado = apurarDreIloEmMemoria({
