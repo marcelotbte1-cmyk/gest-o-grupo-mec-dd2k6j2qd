@@ -66,6 +66,7 @@ import {
   gerarParcelasAutomaticas,
   listarParcelasDespesas,
   marcarParcelaComoPaga,
+  marcarParcelasComoPagasEmBloco,
   obterTotaisEmAbertoPorFornecedor,
 } from '@/services/despesas'
 import { AgendaProximosPagamentos } from '@/components/despesas/AgendaProximosPagamentos'

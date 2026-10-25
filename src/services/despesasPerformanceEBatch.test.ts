@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { marcarParcelasComoPagasEmBloco, salvarLancamentoDespesa } from './despesas'
-import { pb } from '@/lib/pocketbase/client'
+import pb from '@/lib/pocketbase/client'
 
 describe('Melhorias em /despesas: Performance de gravação e Pagamento em bloco', () => {
   beforeEach(() => {
@@ -83,6 +83,6 @@ describe('Melhorias em /despesas: Performance de gravação e Pagamento em bloco
     expect(lancSalvo.id).toBe('lanc100')
     expect(mockBatchCreate).toHaveBeenCalledTimes(3)
     expect(mockBatchSend).toHaveBeenCalledTimes(1)
-    expect(lancSalvo.parcelasGeradas).toHaveLength(3)
+    expect((lancSalvo as any).parcelasGeradas).toHaveLength(3)
   })
 })

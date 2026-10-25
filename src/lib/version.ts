@@ -14,7 +14,7 @@ import packageJson from '../../package.json'
 export const BUILD_TIME =
   typeof __BUILD_TIME__ !== 'undefined' && __BUILD_TIME__
     ? __BUILD_TIME__
-    : '2026-04-06T20:30:00.000Z'
+    : '2026-04-07T00:00:00.000Z'
 export const APP_BASE_VERSION = `v${packageJson.version}`
 
 /**

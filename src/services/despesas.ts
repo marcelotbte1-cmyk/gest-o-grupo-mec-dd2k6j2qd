@@ -569,7 +569,7 @@ export async function salvarLancamentoDespesa(
   try {
     const batch = pb.createBatch()
     for (const p of parcelasParaGravar) {
-      batch.collection('despesas_parcelas').create<DespesaParcela>({
+      batch.collection('despesas_parcelas').create({
         lancamento_id: criado.id,
         loja_id: input.loja_id,
         tipo: tipoFinal,
@@ -847,7 +847,7 @@ export async function marcarParcelasComoPagasEmBloco(params: {
   try {
     const batch = pb.createBatch()
     for (const id of parcelaIds) {
-      batch.collection('despesas_parcelas').update<DespesaParcela>(id, payload)
+      batch.collection('despesas_parcelas').update(id, payload)
     }
     const res = await batch.send()
     for (const item of res) {
