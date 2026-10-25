@@ -2010,8 +2010,11 @@ export const Despesas: React.FC = () => {
                 const dadosParcelas = parcelasCaixaPorLoja
                   ? parcelasCaixaPorLoja.get(lojaId)
                   : undefined
+                // Desp: parcelas PAGAS de classificação 'Despesa' (regime de caixa)
                 const despesas = dadosParcelas?.despesas ?? 0
-                const cmv = dadosParcelas?.cmv ?? 0
+                // CMV: margem cadastrada (dre_margens_cmv da competência) × faturamento do mês (idêntico à matriz)
+                const cmv = dadosDre?.cmv ?? 0
+                // Resultado = Fat − Desp paga − CMV calculado, negativo em vermelho
                 const resultado = faturamento - despesas - cmv
                 const resultadoNegativo = resultado < 0
 

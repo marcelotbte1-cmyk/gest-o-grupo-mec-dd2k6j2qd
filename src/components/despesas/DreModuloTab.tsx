@@ -23,10 +23,21 @@ import {
 import { useToast } from '@/hooks/use-toast'
 import type { Loja, DreCompetenciaResumo, DreOperacaoBloco, LinhaDreItem } from '@/types'
 import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from '@/components/ui/dialog'
+import {
   calcularDreIloMes,
   carregarDadosDreCompetencias,
   salvarMargemDRE,
   buscarMargensSugeridasMesAnterior,
+  replicarMargensMesAnterior,
+  replicarMargensAnoInteiro,
+  listarMargensDRE,
 } from '@/services/despesas'
 
 export interface DreModuloTabProps {
@@ -66,6 +77,24 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
   const [detalheAberto, setDetalheAberto] = useState<'nenhum' | 'faturamento' | 'despesas'>(
     'nenhum',
   )
+
+  // Estados dos modais de confirmação de replicação de margens
+  const [modalReplicarMesAberto, setModalReplicarMesAberto] = useState<boolean>(false)
+  const [modalReplicarAnoAberto, setModalReplicarAnoAberto] = useState<boolean>(false)
+  const [processandoReplicacao, setProcessandoReplicacao] = useState<boolean>(false)
+  const [previaReplicarMes, setPreviaReplicarMes] = useState<{
+    competenciaOrigem: string
+    competenciaDestino: string
+    quantidade: number
+    itens: { operacaoNome: string; margem: number; lojaCodigo?: string }[]
+  } | null>(null)
+  const [previaReplicarAno, setPreviaReplicarAno] = useState<{
+    ano: number
+    mesesSemMargem: string[]
+    quantidadePorMes: number
+    totalRegistros: number
+    itensOrigem: { operacaoNome: string; margem: number }[]
+  } | null>(null)
 
   // Modo de visualização do filtro próprio do DRE: 'ano' (Ano completo acumulado) ou 'mes' (Mês individual)
   const [modoVisualizacaoDre, setModoVisualizacaoDre] = useState<'ano' | 'mes'>('mes')
@@ -248,6 +277,172 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
       onMudarCompetencia(ano + 1, 1)
     } else {
       onMudarCompetencia(ano, mes + 1)
+    }
+  }
+
+  // Abrir modal de confirmação para "Replicar margens do mês anterior"
+  const handleAbrirModalReplicarMesAnterior = async () => {
+    try {
+      const [anoStr, mesStr] = competencia.split('-')
+      const anoNum = parseInt(anoStr, 10)
+      const mesNum = parseInt(mesStr, 10)
+      let anoAnt = anoNum
+      let mesAnt = mesNum - 1
+      if (mesAnt === 0) {
+        mesAnt = 12
+        anoAnt -= 1
+      }
+      const compAnterior = `${anoAnt}-${String(mesAnt).padStart(2, '0')}`
+
+      const margensAnt = await buscarMargensSugeridasMesAnterior(competencia)
+      if (margensAnt.length === 0) {
+        toast({
+          title: 'Mês anterior sem margens cadastradas',
+          description: `Não foram encontradas margens cadastradas na competência anterior (${compAnterior}).`,
+          variant: 'destructive',
+        })
+        return
+      }
+
+      setPreviaReplicarMes({
+        competenciaOrigem: compAnterior,
+        competenciaDestino: competencia,
+        quantidade: margensAnt.length,
+        itens: margensAnt.map((m) => {
+          const lj = lojas.find((l) => l.id === m.loja_id)
+          return {
+            operacaoNome: m.operacao_nome || m.operacao_codigo,
+            margem: m.margem_cmv_percentual,
+            lojaCodigo: lj?.codigo,
+          }
+        }),
+      })
+      setModalReplicarMesAberto(true)
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao carregar margens anteriores',
+        description: err?.message || 'Falha ao buscar competência anterior.',
+        variant: 'destructive',
+      })
+    }
+  }
+
+  // Executar confirmação de replicação do mês anterior
+  const handleConfirmarReplicarMesAnterior = async () => {
+    if (!podeGerenciar) return
+    setProcessandoReplicacao(true)
+    try {
+      const res = await replicarMargensMesAnterior({
+        competenciaDestino: competencia,
+        usuarioId,
+        usuarioNome,
+      })
+      toast({
+        title: 'Margens replicadas com sucesso',
+        description: `${res.totalCriados} registros de margens criados/atualizados para a competência ${competencia}.`,
+      })
+      setModalReplicarMesAberto(false)
+      await carregarDadosDRE()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao replicar margens',
+        description: err?.message || 'Falha ao replicar margens do mês anterior.',
+        variant: 'destructive',
+      })
+    } finally {
+      setProcessandoReplicacao(false)
+    }
+  }
+
+  // Abrir modal de confirmação para "Replicar para o ano inteiro"
+  const handleAbrirModalReplicarAnoInteiro = async () => {
+    try {
+      const compJaneiro = '2026-01'
+      const margensJaneiro = await listarMargensDRE(compJaneiro)
+      if (margensJaneiro.length === 0) {
+        toast({
+          title: 'Janeiro/2026 sem margens',
+          description: `Não há margens de CMV cadastradas para a competência ${compJaneiro} para usar como base.`,
+          variant: 'destructive',
+        })
+        return
+      }
+
+      // Descobre quais meses de 2026 ainda NÃO têm margem
+      const todas2026 = await listarMargensDRE('') // busca via dre_margens_cmv
+      // Busca direto do pocketbase para o ano de 2026
+      const pbModule = await import('@/lib/pocketbase/client')
+      const pbClient = pbModule.default
+      const pbMargens2026 = await pbClient.collection('dre_margens_cmv').getFullList({
+        filter: "competencia >= '2026-01' && competencia <= '2026-12'",
+      })
+
+      const mesesComMargem = new Set<string>()
+      for (const m of pbMargens2026) {
+        mesesComMargem.add(m.competencia)
+      }
+
+      const mesesSemMargem: string[] = []
+      for (let m = 2; m <= 12; m++) {
+        const comp = `2026-${String(m).padStart(2, '0')}`
+        if (!mesesComMargem.has(comp)) {
+          mesesSemMargem.push(comp)
+        }
+      }
+
+      if (mesesSemMargem.length === 0) {
+        toast({
+          title: 'Todos os meses de 2026 já possuem margens',
+          description: 'Todos os meses de 2026 já têm margem cadastrada. Nenhum registro pendente.',
+        })
+        return
+      }
+
+      const totalRegistros = mesesSemMargem.length * margensJaneiro.length
+      setPreviaReplicarAno({
+        ano: 2026,
+        mesesSemMargem,
+        quantidadePorMes: margensJaneiro.length,
+        totalRegistros,
+        itensOrigem: margensJaneiro.map((m) => ({
+          operacaoNome: m.operacao_nome || m.operacao_codigo,
+          margem: m.margem_cmv_percentual,
+        })),
+      })
+      setModalReplicarAnoAberto(true)
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao verificar margens de 2026',
+        description: err?.message || 'Falha ao consultar margens cadastradas.',
+        variant: 'destructive',
+      })
+    }
+  }
+
+  // Executar confirmação de replicação para o ano inteiro
+  const handleConfirmarReplicarAnoInteiro = async () => {
+    if (!podeGerenciar) return
+    setProcessandoReplicacao(true)
+    try {
+      const res = await replicarMargensAnoInteiro({
+        ano: 2026,
+        usuarioId,
+        usuarioNome,
+      })
+      toast({
+        title: 'Margens replicadas para 2026',
+        description: `${res.totalRegistrosCriados} registros criados para ${res.mesesReplicados.length} meses sem margem prévia.`,
+      })
+      setModalReplicarAnoAberto(false)
+      await carregarDadosDRE()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao replicar margens para 2026',
+        description: err?.message || 'Falha ao replicar margens para os meses do ano.',
+        variant: 'destructive',
+      })
+    } finally {
+      setProcessandoReplicacao(false)
     }
   }
 
@@ -473,15 +668,39 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
             </div>
 
             {podeGerenciar && (
-              <Button
-                size="sm"
-                onClick={handleSalvarMargens}
-                disabled={salvandoMargens}
-                className="text-xs h-8 gap-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold"
-              >
-                <Save className="w-3.5 h-3.5" />
-                {salvandoMargens ? 'Gravando...' : 'Salvar Margens de CMV'}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleAbrirModalReplicarMesAnterior}
+                  disabled={salvandoMargens || processandoReplicacao}
+                  className="text-xs h-8 text-slate-700 hover:text-slate-900 border-slate-300"
+                  title="Copia as margens do mês anterior para a competência aberta"
+                >
+                  Replicar margens do mês anterior
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleAbrirModalReplicarAnoInteiro}
+                  disabled={salvandoMargens || processandoReplicacao}
+                  className="text-xs h-8 text-slate-700 hover:text-slate-900 border-slate-300"
+                  title="Replica as margens de janeiro para todos os meses de 2026 ainda sem margem"
+                >
+                  Replicar para o ano inteiro
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={handleSalvarMargens}
+                  disabled={salvandoMargens || processandoReplicacao}
+                  className="text-xs h-8 gap-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  {salvandoMargens ? 'Gravando...' : 'Salvar Margens de CMV'}
+                </Button>
+              </div>
             )}
           </div>
 
@@ -1039,6 +1258,183 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
           ajustes mês a mês conforme negociações e flutuações de margem.
         </p>
       </div>
+
+      {/* Modal de Confirmação: Replicar margens do mês anterior */}
+      <Dialog open={modalReplicarMesAberto} onOpenChange={setModalReplicarMesAberto}>
+        <DialogContent className="sm:max-w-md bg-white text-slate-900 border border-slate-200 text-xs">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-slate-900">
+              Confirmar replicação de margens do mês anterior
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600">
+              Copiar percentuais de CMV da competência anterior para a competência atual.
+            </DialogDescription>
+          </DialogHeader>
+
+          {previaReplicarMes && (
+            <div className="space-y-3 py-2 text-xs">
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded space-y-1 font-mono text-[11px]">
+                <div>
+                  <span className="text-slate-500 font-sans">Origem:</span>{' '}
+                  <strong className="text-slate-900">{previaReplicarMes.competenciaOrigem}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-500 font-sans">Destino:</span>{' '}
+                  <strong className="text-slate-900">{previaReplicarMes.competenciaDestino}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-500 font-sans">
+                    Total de registros a serem criados:
+                  </span>{' '}
+                  <strong className="text-slate-900">
+                    {previaReplicarMes.quantidade} registro(s)
+                  </strong>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <span className="text-[11px] font-semibold text-slate-700">
+                  Margens que serão copiadas:
+                </span>
+                <div className="border border-slate-200 rounded divide-y divide-slate-100 max-h-48 overflow-y-auto">
+                  {previaReplicarMes.itens.map((it, idx) => (
+                    <div
+                      key={idx}
+                      className="p-2 flex items-center justify-between font-mono text-[11px]"
+                    >
+                      <span className="text-slate-800">
+                        {it.lojaCodigo ? `${it.lojaCodigo} — ` : ''}
+                        {it.operacaoNome}
+                      </span>
+                      <span className="font-bold text-slate-900">{it.margem}%</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <p className="text-[11px] text-slate-500">
+                Os registros existentes na competência {previaReplicarMes.competenciaDestino} serão
+                atualizados com estes percentuais.
+              </p>
+            </div>
+          )}
+
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={processandoReplicacao}
+              onClick={() => setModalReplicarMesAberto(false)}
+              className="text-xs"
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={processandoReplicacao}
+              onClick={handleConfirmarReplicarMesAnterior}
+              className="text-xs bg-slate-900 hover:bg-slate-800 text-white font-semibold"
+            >
+              {processandoReplicacao ? 'Gravando...' : 'Confirmar e Gravar'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal de Confirmação: Replicar margens para o ano inteiro */}
+      <Dialog open={modalReplicarAnoAberto} onOpenChange={setModalReplicarAnoAberto}>
+        <DialogContent className="sm:max-w-md bg-white text-slate-900 border border-slate-200 text-xs">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-slate-900">
+              Confirmar replicação de margens para o ano inteiro
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600">
+              Replica as margens cadastradas em janeiro para todos os meses de 2026 que ainda não
+              possuem margem.
+            </DialogDescription>
+          </DialogHeader>
+
+          {previaReplicarAno && (
+            <div className="space-y-3 py-2 text-xs">
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded space-y-1 font-mono text-[11px]">
+                <div>
+                  <span className="text-slate-500 font-sans">Mês base de origem:</span>{' '}
+                  <strong className="text-slate-900">2026-01 (Janeiro/2026)</strong>
+                </div>
+                <div>
+                  <span className="text-slate-500 font-sans">
+                    Meses de 2026 sem margem cadastrada:
+                  </span>{' '}
+                  <strong className="text-slate-900">
+                    {previaReplicarAno.mesesSemMargem.length} mês(es) (
+                    {previaReplicarAno.mesesSemMargem.join(', ')})
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-500 font-sans">Margens por mês:</span>{' '}
+                  <strong className="text-slate-900">
+                    {previaReplicarAno.quantidadePorMes} operação(ões)
+                  </strong>
+                </div>
+                <div className="pt-1 border-t border-slate-200 text-xs">
+                  <span className="text-slate-700 font-sans font-semibold">
+                    Total de registros a serem criados:
+                  </span>{' '}
+                  <strong className="text-slate-900 font-bold">
+                    {previaReplicarAno.totalRegistros} registro(s)
+                  </strong>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <span className="text-[11px] font-semibold text-slate-700">
+                  Percentuais base de Janeiro/2026:
+                </span>
+                <div className="border border-slate-200 rounded divide-y divide-slate-100 max-h-40 overflow-y-auto">
+                  {previaReplicarAno.itensOrigem.map((it, idx) => (
+                    <div
+                      key={idx}
+                      className="p-2 flex items-center justify-between font-mono text-[11px]"
+                    >
+                      <span className="text-slate-800">{it.operacaoNome}</span>
+                      <span className="font-bold text-slate-900">{it.margem}%</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <p className="text-[11px] text-slate-500">
+                Os meses que já possuem margem cadastrada não serão modificados. Apenas os meses
+                listados acima receberão os novos registros.
+              </p>
+            </div>
+          )}
+
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={processandoReplicacao}
+              onClick={() => setModalReplicarAnoAberto(false)}
+              className="text-xs"
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={processandoReplicacao}
+              onClick={handleConfirmarReplicarAnoInteiro}
+              className="text-xs bg-slate-900 hover:bg-slate-800 text-white font-semibold"
+            >
+              {processandoReplicacao ? 'Gravando...' : 'Confirmar e Gravar'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

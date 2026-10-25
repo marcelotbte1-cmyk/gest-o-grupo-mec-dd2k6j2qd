@@ -1475,6 +1475,104 @@ export async function buscarMargensSugeridasMesAnterior(
   }
 }
 
+/**
+ * Replicar margens do mês anterior para a competência destino informada.
+ * Apenas cria/atualiza os registros de dre_margens_cmv para as operações/lojas existentes no mês anterior.
+ */
+export async function replicarMargensMesAnterior(params: {
+  competenciaDestino: string
+  usuarioId?: string
+  usuarioNome?: string
+}): Promise<{ totalCriados: number; registros: DreMargemCmv[] }> {
+  const margensAnteriores = await buscarMargensSugeridasMesAnterior(params.competenciaDestino)
+  if (margensAnteriores.length === 0) {
+    return { totalCriados: 0, registros: [] }
+  }
+
+  const criados: DreMargemCmv[] = []
+  for (const m of margensAnteriores) {
+    const salvo = await salvarMargemDRE({
+      competencia: params.competenciaDestino,
+      loja_id: m.loja_id,
+      operacao_codigo: m.operacao_codigo,
+      operacao_nome: m.operacao_nome,
+      margem_cmv_percentual: m.margem_cmv_percentual,
+      ajustado_por_id: params.usuarioId,
+      ajustado_por_nome: params.usuarioNome,
+      observacao: `Replicado do mês anterior para ${params.competenciaDestino}`,
+    })
+    criados.push(salvo)
+  }
+
+  return { totalCriados: criados.length, registros: criados }
+}
+
+/**
+ * Replicar margens de janeiro do ano informado para todos os meses do mesmo ano
+ * que ainda não possuam nenhuma margem cadastrada.
+ * Retorna a quantidade de registros criados e os meses preenchidos.
+ */
+export async function replicarMargensAnoInteiro(params: {
+  ano: number
+  usuarioId?: string
+  usuarioNome?: string
+}): Promise<{
+  mesesReplicados: string[]
+  totalRegistrosCriados: number
+  margensJaneiroQtd: number
+}> {
+  const compJaneiro = `${params.ano}-01`
+  const margensJaneiro = await listarMargensDRE(compJaneiro)
+  if (margensJaneiro.length === 0) {
+    return { mesesReplicados: [], totalRegistrosCriados: 0, margensJaneiroQtd: 0 }
+  }
+
+  // Busca todas as margens do ano para saber quais meses já têm margem cadastrada
+  const todasMargensAno = await comRetry(
+    () =>
+      pb.collection('dre_margens_cmv').getFullList<DreMargemCmv>({
+        filter: `competencia >= '${params.ano}-01' && competencia <= '${params.ano}-12'`,
+      }),
+    2,
+    300,
+    `dre_margens_cmv ano ${params.ano}`,
+  )
+
+  const mesesComMargem = new Set<string>()
+  for (const m of todasMargensAno) {
+    mesesComMargem.add(m.competencia)
+  }
+
+  const mesesReplicados: string[] = []
+  let totalRegistrosCriados = 0
+
+  for (let m = 2; m <= 12; m++) {
+    const compMes = `${params.ano}-${String(m).padStart(2, '0')}`
+    if (!mesesComMargem.has(compMes)) {
+      mesesReplicados.push(compMes)
+      for (const base of margensJaneiro) {
+        await salvarMargemDRE({
+          competencia: compMes,
+          loja_id: base.loja_id,
+          operacao_codigo: base.operacao_codigo,
+          operacao_nome: base.operacao_nome,
+          margem_cmv_percentual: base.margem_cmv_percentual,
+          ajustado_por_id: params.usuarioId,
+          ajustado_por_nome: params.usuarioNome,
+          observacao: `Replicado de ${compJaneiro} para o ano ${params.ano}`,
+        })
+        totalRegistrosCriados += 1
+      }
+    }
+  }
+
+  return {
+    mesesReplicados,
+    totalRegistrosCriados,
+    margensJaneiroQtd: margensJaneiro.length,
+  }
+}
+
 export interface DadosBrutosDreCompetencia {
   competencia: string
   fechamentos: Fechamento[]
@@ -1714,6 +1812,15 @@ export function apurarDreIloEmMemoria(params: {
       }
     } else {
       // Consolidado: primeira correspondência por operação
+      if (!mapaMargem.has(m.operacao_codigo)) {
+        mapaMargem.set(m.operacao_codigo, m.margem_cmv_percentual)
+      }
+    }
+  }
+
+  // Fallback: se lojaId específica não tiver registro próprio na competência, aproveita margem da operação
+  if (lojaId && lojaId !== 'todas') {
+    for (const m of margens) {
       if (!mapaMargem.has(m.operacao_codigo)) {
         mapaMargem.set(m.operacao_codigo, m.margem_cmv_percentual)
       }
@@ -2014,24 +2121,8 @@ export async function carregarDadosDreCompetencias(params: {
         fechamentosTodos,
       )
 
-      // 1. Total consolidado de todas as lojas para a competência (em memória)
-      const dreConsolidado = apurarDreIloEmMemoria({
-        competencia: comp,
-        lojaId: lojaId && lojaId !== 'todas' ? lojaId : 'todas',
-        lojas,
-        dadosBrutos,
-      })
-
-      totalConsolidado.faturamento += dreConsolidado.faturamentoTotal
-      totalConsolidado.despesas += dreConsolidado.despesasOperacionaisCaixa
-      totalConsolidado.cmv += dreConsolidado.cmvTotal
-      totalConsolidado.resultado += dreConsolidado.resultadoIlo
-      if (dreConsolidado.temAlgumaMargemDefinida) {
-        totalConsolidado.temMargem = true
-      }
-
-      // 2. Apuração por loja individual da competência (em memória)
-      for (const l of lojasParaCalcular) {
+      // 1. Apuração por loja individual da competência (em memória) garantindo todas as lojas mapeadas
+      for (const l of lojas) {
         const dreLoja = apurarDreIloEmMemoria({
           competencia: comp,
           lojaId: l.id,
@@ -2052,6 +2143,23 @@ export async function carregarDadosDreCompetencias(params: {
       }
     }),
   )
+
+  // 2. Total consolidado apurado exatamente a partir da mesma fonte (soma das lojas)
+  const lojasParaConsolidar =
+    lojaId && lojaId !== 'todas' ? lojas.filter((l) => l.id === lojaId) : lojas
+
+  for (const l of lojasParaConsolidar) {
+    const dadosLoja = mapaPorLojaId.get(l.id)
+    if (dadosLoja) {
+      totalConsolidado.faturamento += dadosLoja.faturamento
+      totalConsolidado.despesas += dadosLoja.despesas
+      totalConsolidado.cmv += dadosLoja.cmv
+      totalConsolidado.resultado += dadosLoja.resultado
+      if (dadosLoja.temMargem) {
+        totalConsolidado.temMargem = true
+      }
+    }
+  }
 
   return {
     mapaPorLojaId,
