@@ -564,9 +564,12 @@ export async function salvarLancamentoDespesa(
     }
   }
 
-  for (const p of parcelasParaGravar) {
-    try {
-      await pb.collection('despesas_parcelas').create<DespesaParcela>({
+  // Gravação em lote (batch) das parcelas geradas
+  const parcelasCriadas: DespesaParcela[] = []
+  try {
+    const batch = pb.createBatch()
+    for (const p of parcelasParaGravar) {
+      batch.collection('despesas_parcelas').create<DespesaParcela>({
         lancamento_id: criado.id,
         loja_id: input.loja_id,
         tipo: tipoFinal,
@@ -585,12 +588,47 @@ export async function salvarLancamentoDespesa(
         pago_por_nome: p.status === 'Paga' ? input.usuario_nome || '' : '',
         observacao: input.observacao?.trim() || '',
       })
-    } catch (errParc) {
-      console.warn('Erro ao criar parcela da despesa:', errParc)
+    }
+    const batchRes = await batch.send()
+    for (const item of batchRes) {
+      if ((item as any)?.body) {
+        parcelasCriadas.push((item as any).body as DespesaParcela)
+      }
+    }
+  } catch (errBatch) {
+    console.warn('Erro ao criar parcelas via batch, tentando fallback individual:', errBatch)
+    for (const p of parcelasParaGravar) {
+      try {
+        const criada = await pb.collection('despesas_parcelas').create<DespesaParcela>({
+          lancamento_id: criado.id,
+          loja_id: input.loja_id,
+          tipo: tipoFinal,
+          classificacao: classificacaoFinal,
+          fornecedor_id: input.fornecedor_id || null,
+          fornecedor_nome: input.fornecedor_nome?.trim() || '',
+          descricao: descTexto || (tipoFinal === 'fornecedor' ? 'Conta de fornecedor' : 'Despesa'),
+          numero_parcela: p.numero,
+          total_parcelas: p.totalParcelas,
+          identificador_parcela: p.identificador,
+          valor: p.valor,
+          data_vencimento: p.dataVencimento,
+          status: p.status || 'Pendente',
+          data_pagamento: p.status === 'Paga' ? dataLimpa : null,
+          pago_por_id: p.status === 'Paga' ? input.usuario_id || null : null,
+          pago_por_nome: p.status === 'Paga' ? input.usuario_nome || '' : '',
+          observacao: input.observacao?.trim() || '',
+        })
+        parcelasCriadas.push(criada)
+      } catch (errParc) {
+        console.warn('Erro ao criar parcela da despesa (fallback):', errParc)
+      }
     }
   }
 
-  return criado
+  return {
+    ...criado,
+    parcelasGeradas: parcelasCriadas,
+  } as DespesaLancamento & { parcelasGeradas?: DespesaParcela[] }
 }
 
 // ==========================================
@@ -780,6 +818,57 @@ export async function marcarParcelaComoPaga(params: {
     pago_por_id: params.usuarioId || null,
     pago_por_nome: params.usuarioNome || '',
   })
+}
+
+/**
+ * Grava status 'Paga' + data_pagamento informada em lote para múltiplas parcelas (Item 3).
+ * Utiliza pb.createBatch() para uma única requisição atômica em bloco.
+ */
+export async function marcarParcelasComoPagasEmBloco(params: {
+  parcelaIds: string[]
+  dataPagamento: string // "YYYY-MM-DD"
+  usuarioId?: string
+  usuarioNome?: string
+}): Promise<{ sucesso: boolean; atualizadas: DespesaParcela[]; total: number }> {
+  const { parcelaIds, dataPagamento, usuarioId, usuarioNome } = params
+  if (!parcelaIds || parcelaIds.length === 0) {
+    return { sucesso: true, atualizadas: [], total: 0 }
+  }
+
+  const payload = {
+    status: 'Paga',
+    data_pagamento: dataPagamento,
+    pago_por_id: usuarioId || null,
+    pago_por_nome: usuarioNome || '',
+  }
+
+  const atualizadas: DespesaParcela[] = []
+
+  try {
+    const batch = pb.createBatch()
+    for (const id of parcelaIds) {
+      batch.collection('despesas_parcelas').update<DespesaParcela>(id, payload)
+    }
+    const res = await batch.send()
+    for (const item of res) {
+      if ((item as any)?.body) {
+        atualizadas.push((item as any).body as DespesaParcela)
+      }
+    }
+    return { sucesso: true, atualizadas, total: atualizadas.length }
+  } catch (errBatch) {
+    console.warn('Erro ao atualizar parcelas em lote via batch, tentando fallback:', errBatch)
+    // Fallback sequencial caso o endpoint de batch do backend apresente inconsistência
+    for (const id of parcelaIds) {
+      try {
+        const at = await pb.collection('despesas_parcelas').update<DespesaParcela>(id, payload)
+        atualizadas.push(at)
+      } catch (errSingle) {
+        console.error(`Erro ao atualizar parcela ${id}:`, errSingle)
+      }
+    }
+    return { sucesso: atualizadas.length > 0, atualizadas, total: atualizadas.length }
+  }
 }
 
 export async function reabrirParcela(parcelaId: string): Promise<DespesaParcela> {

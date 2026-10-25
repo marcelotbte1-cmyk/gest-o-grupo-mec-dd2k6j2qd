@@ -35,6 +35,7 @@ export interface AgendaProximosPagamentosProps {
   carregando: boolean
   podeGerenciar: boolean
   onMarcarComoPaga: (parcela: DespesaParcela, dataPagamento: string) => Promise<void>
+  onMarcarParcelasEmBloco?: (parcelaIds: string[], dataPagamento: string) => Promise<void>
   onRecarregar: () => void
   formatBRL: (val: number) => string
 }
@@ -61,6 +62,7 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
   carregando,
   podeGerenciar,
   onMarcarComoPaga,
+  onMarcarParcelasEmBloco,
   onRecarregar,
   formatBRL,
 }) => {
@@ -74,13 +76,21 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
     futuras: true,
   }))
 
-  // Modal de confirmação de baixa manual
+  // Modal de confirmação de baixa manual individual
   const [modalBaixaOpen, setModalBaixaOpen] = useState<boolean>(false)
   const [parcelaSelecionada, setParcelaSelecionada] = useState<DespesaParcela | null>(null)
   const [dataPagamentoInput, setDataPagamentoInput] = useState<string>(
     new Date().toISOString().slice(0, 10),
   )
   const [salvandoBaixa, setSalvandoBaixa] = useState<boolean>(false)
+
+  // (3) Pagamento em bloco: seleção múltipla, data comum e modal de confirmação
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [dataPagamentoBloco, setDataPagamentoBloco] = useState<string>(
+    new Date().toISOString().slice(0, 10),
+  )
+  const [modalBlocoOpen, setModalBlocoOpen] = useState<boolean>(false)
+  const [salvandoBloco, setSalvandoBloco] = useState<boolean>(false)
 
   const toggleGrupo = (chave: string) => {
     setGruposColapsados((prev) => ({ ...prev, [chave]: !prev[chave] }))
@@ -206,6 +216,80 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
     return parcelasPendentes.reduce((acc, p) => acc + (p.valor || 0), 0)
   }, [parcelasPendentes])
 
+  // Parcelas próximas ao vencimento: Vencidas + Esta semana + Próxima semana
+  const parcelasProximasAoVencimento = useMemo(() => {
+    const list: ItemParcelaAgrupada[] = []
+    for (const g of grupos) {
+      if (g.chave === 'vencidas' || g.chave === 'esta_semana' || g.chave === 'proxima_semana') {
+        list.push(...g.parcelas)
+      }
+    }
+    return list
+  }, [grupos])
+
+  // Itens atualmente selecionados
+  const parcelasSelecionadasLista = useMemo(() => {
+    return parcelasPendentes.filter((p) => selectedIds.has(p.id))
+  }, [parcelasPendentes, selectedIds])
+
+  const somaValoresSelecionados = useMemo(() => {
+    return parcelasSelecionadasLista.reduce((acc, p) => acc + (p.valor || 0), 0)
+  }, [parcelasSelecionadasLista])
+
+  // Alternar checkbox individual
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) {
+        next.delete(id)
+      } else {
+        next.add(id)
+      }
+      return next
+    })
+  }
+
+  // Botão "Selecionar todos os próximos ao vencimento"
+  const selecionarProximosAoVencimento = () => {
+    // Abre os grupos de vencidas, esta semana e próxima semana para visualização imediata
+    setGruposColapsados((prev) => ({
+      ...prev,
+      vencidas: false,
+      esta_semana: false,
+      proxima_semana: false,
+    }))
+    const ids = new Set<string>()
+    for (const p of parcelasProximasAoVencimento) {
+      ids.add(p.id)
+    }
+    setSelectedIds(ids)
+  }
+
+  const limparSelecao = () => {
+    setSelectedIds(new Set())
+  }
+
+  // Execução do pagamento em bloco
+  const confirmarPagamentoEmBloco = async () => {
+    if (selectedIds.size === 0 || !dataPagamentoBloco) return
+    setSalvandoBloco(true)
+    try {
+      const idsArray = Array.from(selectedIds)
+      if (onMarcarParcelasEmBloco) {
+        await onMarcarParcelasEmBloco(idsArray, dataPagamentoBloco)
+      } else {
+        // Fallback para onMarcarComoPaga individual se handler em bloco não injetado
+        for (const p of parcelasSelecionadasLista) {
+          await onMarcarComoPaga(p, dataPagamentoBloco)
+        }
+      }
+      setSelectedIds(new Set())
+      setModalBlocoOpen(false)
+    } finally {
+      setSalvandoBloco(false)
+    }
+  }
+
   const abrirConfirmacaoBaixa = (parcela: DespesaParcela) => {
     setParcelaSelecionada(parcela)
     setDataPagamentoInput(new Date().toISOString().slice(0, 10))
@@ -288,6 +372,61 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
         </div>
       </div>
 
+      {/* (3) BARRA DE PAGAMENTO EM BLOCO */}
+      {podeGerenciar && parcelasPendentes.length > 0 && (
+        <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={selecionarProximosAoVencimento}
+              className="h-8 text-xs text-slate-700 font-semibold"
+            >
+              Selecionar todos os próximos ao vencimento ({parcelasProximasAoVencimento.length})
+            </Button>
+
+            {selectedIds.size > 0 && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={limparSelecao}
+                className="h-8 text-xs text-slate-500 hover:text-slate-800"
+              >
+                Limpar seleção
+              </Button>
+            )}
+
+            <span className="text-slate-600 font-medium">
+              {selectedIds.size} selecionado(s) — soma: {formatBRL(somaValoresSelecionados)}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
+              <span className="text-slate-600 font-medium">Data comum:</span>
+              <Input
+                type="date"
+                value={dataPagamentoBloco}
+                onChange={(e) => setDataPagamentoBloco(e.target.value)}
+                className="h-8 text-xs font-mono w-36 bg-white"
+              />
+            </div>
+
+            <Button
+              type="button"
+              size="sm"
+              disabled={selectedIds.size === 0 || !dataPagamentoBloco || salvandoBloco}
+              onClick={() => setModalBlocoOpen(true)}
+              className="h-8 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+            >
+              Registrar pagamento em bloco
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Grupos de Período */}
       {carregando ? (
         <div className="p-8 text-center text-xs text-slate-500">
@@ -357,6 +496,30 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
                       <table className="w-full text-left text-xs border-collapse">
                         <thead>
                           <tr className="bg-slate-100/70 text-slate-700 border-b border-slate-200 text-[10px] uppercase">
+                            {podeGerenciar && (
+                              <th className="p-2.5 w-8 text-center font-semibold">
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Selecionar todas as parcelas de ${grupo.titulo}`}
+                                  checked={
+                                    grupo.parcelas.length > 0 &&
+                                    grupo.parcelas.every((p) => selectedIds.has(p.id))
+                                  }
+                                  onChange={(e) => {
+                                    const checked = e.target.checked
+                                    setSelectedIds((prev) => {
+                                      const next = new Set(prev)
+                                      for (const p of grupo.parcelas) {
+                                        if (checked) next.add(p.id)
+                                        else next.delete(p.id)
+                                      }
+                                      return next
+                                    })
+                                  }}
+                                  className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                                />
+                              </th>
+                            )}
                             <th className="p-2.5 font-semibold">Vencimento</th>
                             <th className="p-2.5 font-semibold">Fornecedor / Descrição</th>
                             <th className="p-2.5 font-semibold">Loja</th>
@@ -386,11 +549,24 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
                               <tr
                                 key={parc.id}
                                 className={
-                                  parc.diasAtraso && parc.diasAtraso > 0
-                                    ? 'bg-rose-50/40 hover:bg-rose-50/70 font-medium'
-                                    : 'hover:bg-slate-50'
+                                  selectedIds.has(parc.id)
+                                    ? 'bg-emerald-50/50 hover:bg-emerald-50/70 font-medium'
+                                    : parc.diasAtraso && parc.diasAtraso > 0
+                                      ? 'bg-rose-50/40 hover:bg-rose-50/70 font-medium'
+                                      : 'hover:bg-slate-50'
                                 }
                               >
+                                {podeGerenciar && (
+                                  <td className="p-2.5 text-center whitespace-nowrap">
+                                    <input
+                                      type="checkbox"
+                                      aria-label={`Selecionar parcela ${parc.identificador_parcela || parc.id}`}
+                                      checked={selectedIds.has(parc.id)}
+                                      onChange={() => toggleSelect(parc.id)}
+                                      className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                                    />
+                                  </td>
+                                )}
                                 <td className="p-2.5 font-mono text-slate-900 whitespace-nowrap">
                                   {dataFmt}
                                 </td>
@@ -450,7 +626,10 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
                         </tbody>
                         <tfoot className="bg-slate-50 border-t border-slate-200 text-xs">
                           <tr>
-                            <td colSpan={4} className="p-2 font-semibold text-slate-700">
+                            <td
+                              colSpan={podeGerenciar ? 5 : 4}
+                              className="p-2 font-semibold text-slate-700"
+                            >
                               Subtotal {grupo.titulo}:
                             </td>
                             <td className="p-2 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
@@ -553,6 +732,66 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
               className="text-xs h-8 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
             >
               {salvandoBaixa ? 'Registrando...' : 'Confirmar Baixa'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* (3) Modal de confirmação do Pagamento em Bloco */}
+      <Dialog open={modalBlocoOpen} onOpenChange={setModalBlocoOpen}>
+        <DialogContent className="max-w-md text-xs">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              Confirmar Pagamento em Bloco
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-3 py-2">
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded text-slate-700 space-y-2">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Quantidade de parcelas:</span>
+                <span className="font-semibold text-slate-900 font-mono">
+                  {selectedIds.size} selecionada(s)
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Data de pagamento comum:</span>
+                <span className="font-mono font-bold text-slate-900">
+                  {formatarDataBR(dataPagamentoBloco)}
+                </span>
+              </div>
+              <div className="flex justify-between pt-2 border-t border-slate-200">
+                <span className="font-semibold text-slate-800">Soma total dos valores:</span>
+                <span className="font-mono font-bold text-slate-900 text-sm">
+                  {formatBRL(somaValoresSelecionados)}
+                </span>
+              </div>
+            </div>
+
+            <p className="text-[11px] text-slate-500">
+              Todos os lançamentos e parcelas selecionados receberão o status Paga com a data
+              informada em uma única operação.
+            </p>
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setModalBlocoOpen(false)}
+              className="text-xs h-8"
+              disabled={salvandoBloco}
+            >
+              Cancelar
+            </Button>
+            <Button
+              size="sm"
+              onClick={confirmarPagamentoEmBloco}
+              disabled={salvandoBloco}
+              className="text-xs h-8 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+            >
+              {salvandoBloco ? 'Gravando em bloco...' : 'Confirmar Pagamento'}
             </Button>
           </DialogFooter>
         </DialogContent>

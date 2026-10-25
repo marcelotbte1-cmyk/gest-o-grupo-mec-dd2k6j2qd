@@ -601,6 +601,38 @@ export const Despesas: React.FC = () => {
     }
   }
 
+  // (3) Pagamento em bloco da Agenda de Pagamentos (atualiza status Paga + data comum)
+  const handleMarcarParcelasEmBloco = async (parcelaIds: string[], dataPagamento: string) => {
+    try {
+      const res = await marcarParcelasComoPagasEmBloco({
+        parcelaIds,
+        dataPagamento,
+        usuarioId: user?.id,
+        usuarioNome: user?.name || user?.email || 'Usuário',
+      })
+      if (res.sucesso) {
+        toast({
+          title: 'Pagamento em bloco concluído',
+          description: `${res.total} parcela(s) marcada(s) como Paga(s) em ${dataPagamento.split('-').reverse().join('/')}. Totais do regime de caixa atualizados.`,
+        })
+        // Recarrega agenda/em aberto e a grade de caixa para refletir as novas datas
+        await Promise.all([carregarAgendaEFornecedoresAberto(), carregarParcelasCaixaDaGrade()])
+      } else {
+        toast({
+          title: 'Erro no pagamento em bloco',
+          description: 'Nenhuma parcela pôde ser atualizada.',
+          variant: 'destructive',
+        })
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Erro no pagamento em bloco',
+        description: err?.message || 'Falha ao liquidar parcelas em lote.',
+        variant: 'destructive',
+      })
+    }
+  }
+
   // Helper para verificar se um lançamento é de fornecedor (CMV)
   const isLancamentoFornecedor = (lanc: DespesaLancamento) => {
     return (
@@ -1165,7 +1197,7 @@ export const Despesas: React.FC = () => {
       const dataCompetencia = formDespData.slice(0, 7)
       const [anoData, mesData] = dataCompetencia.split('-').map(Number)
 
-      await salvarLancamentoDespesa({
+      const salvo = await salvarLancamentoDespesa({
         id: lancDespesaEdicao?.id,
         tipo: 'despesa',
         classificacao: formDespClassificacao,
@@ -1188,6 +1220,41 @@ export const Despesas: React.FC = () => {
         motivo_auditoria: formDespMotivoAuditoria,
       })
 
+      // Enriquecer expand localmente para manter exibição imediata e correta
+      const lojaObj = lojas.find((l) => l.id === formDespLojaId)
+      const grupoObj = grupos.find((g) => g.id === formDespGrupoId)
+      const descObj = descricoes.find((d) => d.id === formDespDescricaoId)
+
+      const salvoComExpand: DespesaLancamento = {
+        ...salvo,
+        expand: {
+          loja_id: lojaObj,
+          grupo_id: grupoObj,
+          descricao_id: descObj,
+        },
+      }
+
+      // Atualiza estado local de lançamentos sem recarregar tudo do zero
+      setLancamentos((prev) => {
+        if (lancDespesaEdicao?.id) {
+          return prev.map((item) => (item.id === salvo.id ? salvoComExpand : item))
+        }
+        return [salvoComExpand, ...prev]
+      })
+
+      // Se gerou parcelas filhas, atualiza a agenda localmente
+      const novasParcelas = (salvo as any).parcelasGeradas as DespesaParcela[] | undefined
+      if (novasParcelas && novasParcelas.length > 0) {
+        const enriquecidas = novasParcelas.map((p) => ({
+          ...p,
+          expand: {
+            lancamento_id: salvoComExpand,
+            loja_id: lojaObj,
+          },
+        }))
+        setParcelasAgenda((prev) => [...enriquecidas, ...prev])
+      }
+
       // Se a competência do lançamento não estiver selecionada, adiciona-a à seleção para o usuário vê-lo
       setCompetenciasSelecionadas((prev) => {
         if (!prev.includes(dataCompetencia)) {
@@ -1202,7 +1269,6 @@ export const Despesas: React.FC = () => {
       })
 
       setModalLancDespesaOpen(false)
-      carregarDados()
     } catch (err: any) {
       toast({
         title: 'Erro ao salvar',
@@ -1277,7 +1343,7 @@ export const Despesas: React.FC = () => {
         fornObj?.nome_padronizado ||
         (permiteDigitacaoLivreFornecedor ? formFornLancNomeLivre.trim() : undefined)
 
-      await salvarLancamentoDespesa({
+      const salvo = await salvarLancamentoDespesa({
         id: lancFornecedorEdicao?.id,
         tipo: 'fornecedor',
         classificacao: formFornLancClassificacao,
@@ -1300,6 +1366,57 @@ export const Despesas: React.FC = () => {
         motivo_auditoria: formFornLancMotivoAuditoria,
       })
 
+      // Enriquecer expand localmente para manter exibição imediata e correta
+      const lojaObj = lojas.find((l) => l.id === formFornLancLojaId)
+
+      const salvoComExpand: DespesaLancamento = {
+        ...salvo,
+        expand: {
+          loja_id: lojaObj,
+          fornecedor_id: fornObj,
+        },
+      }
+
+      // Atualiza estado local de lançamentos sem recarregar tudo do zero
+      setLancamentos((prev) => {
+        if (lancFornecedorEdicao?.id) {
+          return prev.map((item) => (item.id === salvo.id ? salvoComExpand : item))
+        }
+        return [salvoComExpand, ...prev]
+      })
+
+      // Se gerou parcelas filhas, atualiza a agenda e saldo em aberto localmente
+      const novasParcelas = (salvo as any).parcelasGeradas as DespesaParcela[] | undefined
+      if (novasParcelas && novasParcelas.length > 0) {
+        const enriquecidas = novasParcelas.map((p) => ({
+          ...p,
+          expand: {
+            lancamento_id: salvoComExpand,
+            loja_id: lojaObj,
+            fornecedor_id: fornObj,
+          },
+        }))
+        setParcelasAgenda((prev) => [...enriquecidas, ...prev])
+
+        // Atualiza totais em aberto por fornecedor localmente
+        if (formFornLancFornecedorId) {
+          setTotaisFornecedorAberto((prev) => {
+            const novoMapa = new Map(prev)
+            const pendentesNovas = novasParcelas.filter((p) => p.status === 'Pendente')
+            const somaNovas = pendentesNovas.reduce((acc, p) => acc + (p.valor || 0), 0)
+            const atual = novoMapa.get(formFornLancFornecedorId) || {
+              totalEmAberto: 0,
+              qtdParcelas: 0,
+            }
+            novoMapa.set(formFornLancFornecedorId, {
+              totalEmAberto: atual.totalEmAberto + somaNovas,
+              qtdParcelas: atual.qtdParcelas + pendentesNovas.length,
+            })
+            return novoMapa
+          })
+        }
+      }
+
       // Se a competência do lançamento não estiver selecionada, adiciona-a à seleção para o usuário vê-lo
       setCompetenciasSelecionadas((prev) => {
         if (!prev.includes(dataCompetencia)) {
@@ -1316,7 +1433,6 @@ export const Despesas: React.FC = () => {
       })
 
       setModalLancFornecedorOpen(false)
-      carregarDados()
     } catch (err: any) {
       toast({
         title: 'Erro ao salvar fornecedor',
@@ -1525,6 +1641,7 @@ export const Despesas: React.FC = () => {
         carregando={carregandoAgenda}
         podeGerenciar={podeGerenciar}
         onMarcarComoPaga={handleMarcarParcelaComoPaga}
+        onMarcarParcelasEmBloco={handleMarcarParcelasEmBloco}
         onRecarregar={carregarAgendaEFornecedoresAberto}
         formatBRL={formatBRL}
       />
