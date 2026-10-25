@@ -133,10 +133,13 @@ export async function listarDespesasGrupos(marcaFiltro?: MarcaDespesa): Promise<
       filters.push(`(marca = '${marcaFiltro}' || marca = 'Todas')`)
     }
     const filter = filters.join(' && ')
-    return await pb.collection('despesas_grupos').getFullList<DespesaGrupo>({
+    const lista = await pb.collection('despesas_grupos').getFullList<DespesaGrupo>({
       filter,
       sort: 'nome',
     })
+    return [...lista].sort((a, b) =>
+      (a.nome || '').localeCompare(b.nome || '', 'pt-BR', { sensitivity: 'base' }),
+    )
   } catch (err) {
     console.error('Erro ao listar grupos de despesas:', err)
     return []
@@ -183,11 +186,16 @@ export async function listarDespesasDescricoes(
     if (apenasAtivas) parts.push('ativo = true')
     if (grupoId) parts.push(`grupo_id = '${grupoId}'`)
     const filter = parts.join(' && ')
-    return await pb.collection('despesas_descricoes').getFullList<DespesaDescricao>({
+    const lista = await pb.collection('despesas_descricoes').getFullList<DespesaDescricao>({
       filter,
       sort: 'descricao_padronizada',
       expand: 'grupo_id',
     })
+    return [...lista].sort((a, b) =>
+      (a.descricao_padronizada || '').localeCompare(b.descricao_padronizada || '', 'pt-BR', {
+        sensitivity: 'base',
+      }),
+    )
   } catch (err) {
     console.error('Erro ao listar descrições de despesas:', err)
     return []
@@ -236,10 +244,15 @@ export async function listarDespesasFornecedores(
 ): Promise<DespesaFornecedor[]> {
   try {
     const filter = apenasAtivos ? 'ativo = true' : ''
-    return await pb.collection('despesas_fornecedores').getFullList<DespesaFornecedor>({
+    const lista = await pb.collection('despesas_fornecedores').getFullList<DespesaFornecedor>({
       filter,
       sort: 'nome_padronizado',
     })
+    return [...lista].sort((a, b) =>
+      (a.nome_padronizado || '').localeCompare(b.nome_padronizado || '', 'pt-BR', {
+        sensitivity: 'base',
+      }),
+    )
   } catch (err) {
     console.error('Erro ao listar fornecedores de despesas:', err)
     return []
@@ -889,7 +902,78 @@ export async function excluirLancamentoDespesa(
 // válidos para a MARCA/GRUPO DE LOJAS da loja selecionada
 // ==========================================
 
-export function filtrarItensParaLoja<T extends { marcas?: string[]; lojas_codigos?: string[] }>(
+/**
+ * Normaliza qualquer valor recebido para array de strings limpas e não vazias de forma defensiva:
+ * - Se já for array: extrai apenas strings válidas (ou tenta converter array de char codes / JSON se aplicável).
+ * - Se for string: tenta JSON.parse (caso seja array serializado como "[...]") ou separa por vírgula.
+ * - Desconsidera qualquer elemento não-texto ou vazio.
+ * - Nunca lança erro com dado malformado.
+ */
+export function normalizarArrayStrings(dado: unknown): string[] {
+  if (!dado) return []
+
+  // Caso 1: String única ou serializada
+  if (typeof dado === 'string') {
+    const limpa = dado.trim()
+    if (!limpa) return []
+    if (limpa.startsWith('[') && limpa.endsWith(']')) {
+      try {
+        const parsed = JSON.parse(limpa)
+        return normalizarArrayStrings(parsed)
+      } catch {
+        // Se falhar o parse JSON, segue como string comum
+      }
+    }
+    return limpa
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0)
+  }
+
+  // Caso 2: Array de itens
+  if (Array.isArray(dado)) {
+    const resultado: string[] = []
+
+    // Verifica se é um array de números representando char codes (ex: [91, 57, ...])
+    const todosNumeros = dado.length > 0 && dado.every((item) => typeof item === 'number')
+    if (todosNumeros) {
+      try {
+        const decoded = String.fromCharCode(...(dado as number[]))
+        const resDecoded = normalizarArrayStrings(decoded)
+        if (resDecoded.length > 0) return resDecoded
+      } catch {
+        // Fallback se não decodificar
+      }
+    }
+
+    for (const item of dado) {
+      if (typeof item === 'string') {
+        const sLimpa = item.trim()
+        if (sLimpa.length > 0) {
+          if (sLimpa.startsWith('[') && sLimpa.endsWith(']')) {
+            resultado.push(...normalizarArrayStrings(sLimpa))
+          } else if (sLimpa.includes(',')) {
+            resultado.push(...normalizarArrayStrings(sLimpa))
+          } else {
+            resultado.push(sLimpa)
+          }
+        }
+      } else if (typeof item === 'number') {
+        // Descarta números isolados que não fazem parte de string de marca
+        continue
+      } else if (Array.isArray(item)) {
+        resultado.push(...normalizarArrayStrings(item))
+      }
+    }
+
+    // Deduplica mantendo ordem
+    return Array.from(new Set(resultado))
+  }
+
+  return []
+}
+
+export function filtrarItensParaLoja<T extends { marcas?: any; lojas_codigos?: any }>(
   itens: T[],
   loja: Loja | null | undefined,
 ): T[] {
@@ -898,9 +982,12 @@ export function filtrarItensParaLoja<T extends { marcas?: string[]; lojas_codigo
   const siglaLoja = normalizarCodigoLojaParaSigla(loja.codigo)
 
   return itens.filter((item) => {
+    const lojasNorm = normalizarArrayStrings(item?.lojas_codigos)
+    const marcasNorm = normalizarArrayStrings(item?.marcas)
+
     // 1. Se tem lojas_codigos explicitamente
-    if (item.lojas_codigos && item.lojas_codigos.length > 0) {
-      const matchLoja = item.lojas_codigos.some((c) => {
+    if (lojasNorm.length > 0) {
+      const matchLoja = lojasNorm.some((c) => {
         const norm = normalizarCodigoLojaParaSigla(c)
         return norm === siglaLoja || c.toUpperCase() === loja.codigo.toUpperCase()
       })
@@ -908,8 +995,9 @@ export function filtrarItensParaLoja<T extends { marcas?: string[]; lojas_codigo
     }
 
     // 2. Se tem marcas vinculadas
-    if (item.marcas && item.marcas.length > 0) {
-      const matchMarca = item.marcas.some((m) => {
+    if (marcasNorm.length > 0) {
+      const matchMarca = marcasNorm.some((m) => {
+        if (typeof m !== 'string') return false
         const normM = m.trim().toLowerCase()
         if (normM === 'todas') return true
         if (marcaLoja === 'Cacau Show' && normM.includes('cacau')) return true
@@ -922,10 +1010,7 @@ export function filtrarItensParaLoja<T extends { marcas?: string[]; lojas_codigo
     }
 
     // Se não tiver restrição nem de loja nem de marca, considera aplicável
-    if (
-      (!item.lojas_codigos || item.lojas_codigos.length === 0) &&
-      (!item.marcas || item.marcas.length === 0)
-    ) {
+    if (lojasNorm.length === 0 && marcasNorm.length === 0) {
       return true
     }
 

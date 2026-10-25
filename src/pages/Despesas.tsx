@@ -62,6 +62,7 @@ import {
   excluirLancamentoDespesa,
   identificarMarcaLoja,
   filtrarItensParaLoja,
+  normalizarArrayStrings,
   gerarParcelasAutomaticas,
   listarParcelasDespesas,
   marcarParcelaComoPaga,
@@ -498,9 +499,23 @@ export const Despesas: React.FC = () => {
         listarLancamentosDespesas(competenciasSelecionadas),
         carregarTodasParcelasUmaVez(),
       ])
-      setGrupos(grps)
-      setDescricoes(descs)
-      setFornecedores(forns)
+      // Ordenação alfabética pt-BR garantida na exibição/estado
+      const grpsOrdenados = [...grps].sort((a, b) =>
+        (a.nome || '').localeCompare(b.nome || '', 'pt-BR', { sensitivity: 'base' }),
+      )
+      const descsOrdenadas = [...descs].sort((a, b) =>
+        (a.descricao_padronizada || '').localeCompare(b.descricao_padronizada || '', 'pt-BR', {
+          sensitivity: 'base',
+        }),
+      )
+      const fornsOrdenados = [...forns].sort((a, b) =>
+        (a.nome_padronizado || '').localeCompare(b.nome_padronizado || '', 'pt-BR', {
+          sensitivity: 'base',
+        }),
+      )
+      setGrupos(grpsOrdenados)
+      setDescricoes(descsOrdenadas)
+      setFornecedores(fornsOrdenados)
       setLancamentos(lancs)
       await Promise.all([
         carregarAgendaEFornecedoresAberto(todasParcelas),
@@ -667,24 +682,30 @@ export const Despesas: React.FC = () => {
     return lojas.find((l) => l.id === formFornLancLojaId) || null
   }, [lojas, formFornLancLojaId])
 
-  // Grupos válidos para a loja selecionada no formulário de despesa
+  // Grupos válidos para a loja selecionada no formulário de despesa (ordenados alfabeticamente pt-BR)
   const gruposValidosParaLojaDesp = useMemo(() => {
-    if (!lojaDespObj) return grupos
-    const marcaLoja = identificarMarcaLoja(lojaDespObj)
-    return grupos.filter((g) => g.marca === marcaLoja || g.marca === 'Todas')
+    const base = !lojaDespObj
+      ? grupos
+      : grupos.filter((g) => {
+          const marcaLoja = identificarMarcaLoja(lojaDespObj)
+          return g.marca === marcaLoja || g.marca === 'Todas'
+        })
+    return [...base].sort((a, b) =>
+      (a.nome || '').localeCompare(b.nome || '', 'pt-BR', { sensitivity: 'base' }),
+    )
   }, [grupos, lojaDespObj])
 
-  // Descrições válidas para a loja e grupo selecionados no formulário de despesa
+  // Descrições válidas para a loja e grupo selecionados no formulário de despesa (ordenadas alfabeticamente pt-BR)
   const descricoesValidasParaLojaDesp = useMemo(() => {
-    if (!lojaDespObj) return descricoes
-    let filtradas = filtrarItensParaLoja(descricoes, lojaDespObj)
+    let filtradas = !lojaDespObj ? descricoes : filtrarItensParaLoja(descricoes, lojaDespObj)
     if (formDespGrupoId) {
       const grpObj = grupos.find((g) => g.id === formDespGrupoId)
       const nomeGrupoNorm = grpObj?.nome ? normalizarTexto(grpObj.nome) : ''
       filtradas = filtradas.filter((d) => {
         if (d.grupo_id === formDespGrupoId) return true
         if (grpObj && d.grupos_nomes) {
-          return d.grupos_nomes.some((gn) => {
+          const gns = normalizarArrayStrings(d.grupos_nomes)
+          return gns.some((gn) => {
             const gnNorm = normalizarTexto(gn)
             return (
               gnNorm === nomeGrupoNorm ||
@@ -697,13 +718,23 @@ export const Despesas: React.FC = () => {
         return false
       })
     }
-    return filtradas
+    return [...filtradas].sort((a, b) =>
+      (a.descricao_padronizada || '').localeCompare(b.descricao_padronizada || '', 'pt-BR', {
+        sensitivity: 'base',
+      }),
+    )
   }, [descricoes, lojaDespObj, formDespGrupoId, grupos])
 
-  // Fornecedores válidos para a loja selecionada no formulário de lançamento de fornecedor
+  // Fornecedores válidos para a loja selecionada no formulário de lançamento de fornecedor (ordenados alfabeticamente pt-BR)
   const fornecedoresValidosParaLoja = useMemo(() => {
-    if (!lojaFornLancObj) return fornecedores
-    return filtrarItensParaLoja(fornecedores, lojaFornLancObj)
+    const base = !lojaFornLancObj
+      ? fornecedores
+      : filtrarItensParaLoja(fornecedores, lojaFornLancObj)
+    return [...base].sort((a, b) =>
+      (a.nome_padronizado || '').localeCompare(b.nome_padronizado || '', 'pt-BR', {
+        sensitivity: 'base',
+      }),
+    )
   }, [fornecedores, lojaFornLancObj])
 
   // Lojas sem fornecedores pré-cadastrados (ex: grupo Havaianas) permitem digitação livre do nome
@@ -1323,9 +1354,13 @@ export const Despesas: React.FC = () => {
         ativo: true,
       })
 
-      // Atualiza lista local
+      // Atualiza lista local com ordenação alfabética pt-BR
       setFornecedores((ant) =>
-        [...ant, criado].sort((a, b) => a.nome_padronizado.localeCompare(b.nome_padronizado)),
+        [...ant, criado].sort((a, b) =>
+          (a.nome_padronizado || '').localeCompare(b.nome_padronizado || '', 'pt-BR', {
+            sensitivity: 'base',
+          }),
+        ),
       )
       setFormFornLancFornecedorId(criado.id)
       setInlineNovoFornecedorOpen(false)
@@ -1361,14 +1396,8 @@ export const Despesas: React.FC = () => {
 
     setSalvandoFornecedor(true)
     try {
-      const marcasArr = formFornMarcas
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-      const lojasArr = formFornLojas
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
+      const marcasArr = normalizarArrayStrings(formFornMarcas)
+      const lojasArr = normalizarArrayStrings(formFornLojas)
 
       if (fornecedorEdicao) {
         await atualizarDespesaFornecedor(fornecedorEdicao.id, {
@@ -2330,8 +2359,10 @@ export const Despesas: React.FC = () => {
               <tbody className="divide-y divide-slate-100">
                 {descricoes.map((d) => {
                   const grpNome = d.grupos_nomes?.join(', ') || d.expand?.grupo_id?.nome || '—'
-                  const marcasStr = d.marcas?.join(', ') || 'Todas'
-                  const lojasStr = d.lojas_codigos?.join(', ') || 'Todas'
+                  const marcasNorm = normalizarArrayStrings(d.marcas)
+                  const lojasNorm = normalizarArrayStrings(d.lojas_codigos)
+                  const marcasStr = marcasNorm.length > 0 ? marcasNorm.join(', ') : 'Todas'
+                  const lojasStr = lojasNorm.length > 0 ? lojasNorm.join(', ') : 'Todas'
 
                   return (
                     <tr key={d.id} className="hover:bg-slate-50">
@@ -2353,8 +2384,8 @@ export const Despesas: React.FC = () => {
                               setDescricaoEdicao(d)
                               setFormDescNome(d.descricao_padronizada)
                               setFormDescGrupoId(d.grupo_id || '')
-                              setFormDescMarcas(d.marcas?.join(', ') || '')
-                              setFormDescLojas(d.lojas_codigos?.join(', ') || '')
+                              setFormDescMarcas(normalizarArrayStrings(d.marcas).join(', '))
+                              setFormDescLojas(normalizarArrayStrings(d.lojas_codigos).join(', '))
                               setFormDescCodigos(d.codigos_originais || '')
                               setFormDescVariacoes(d.variacoes_encontradas || '')
                               setModalDescricaoOpen(true)
@@ -2492,9 +2523,15 @@ export const Despesas: React.FC = () => {
                         )}
                       </td>
                       <td className="p-2.5 text-slate-600">{f.contato || '—'}</td>
-                      <td className="p-2.5 text-slate-700">{f.marcas?.join(', ') || 'Todas'}</td>
                       <td className="p-2.5 text-slate-700">
-                        {f.lojas_codigos?.join(', ') || 'Todas'}
+                        {normalizarArrayStrings(f.marcas).length > 0
+                          ? normalizarArrayStrings(f.marcas).join(', ')
+                          : 'Todas'}
+                      </td>
+                      <td className="p-2.5 text-slate-700">
+                        {normalizarArrayStrings(f.lojas_codigos).length > 0
+                          ? normalizarArrayStrings(f.lojas_codigos).join(', ')
+                          : 'Todas'}
                       </td>
                       <td className="p-2.5 text-slate-500 max-w-xs truncate" title={f.observacoes}>
                         {f.observacoes || '—'}
@@ -2509,8 +2546,8 @@ export const Despesas: React.FC = () => {
                               setFormFornNome(f.nome_padronizado)
                               setFormFornCnpj(f.cnpj || '')
                               setFormFornContato(f.contato || '')
-                              setFormFornMarcas(f.marcas?.join(', ') || '')
-                              setFormFornLojas(f.lojas_codigos?.join(', ') || '')
+                              setFormFornMarcas(normalizarArrayStrings(f.marcas).join(', '))
+                              setFormFornLojas(normalizarArrayStrings(f.lojas_codigos).join(', '))
                               setFormFornObservacoes(f.observacoes || '')
                               setFormFornVariacoes(f.variacoes_encontradas || '')
                               setModalFornecedorOpen(true)
@@ -3553,14 +3590,8 @@ export const Despesas: React.FC = () => {
               size="sm"
               onClick={async () => {
                 if (!formDescNome.trim()) return
-                const marcasArr = formDescMarcas
-                  .split(',')
-                  .map((s) => s.trim())
-                  .filter(Boolean)
-                const lojasArr = formDescLojas
-                  .split(',')
-                  .map((s) => s.trim())
-                  .filter(Boolean)
+                const marcasArr = normalizarArrayStrings(formDescMarcas)
+                const lojasArr = normalizarArrayStrings(formDescLojas)
 
                 if (descricaoEdicao) {
                   await atualizarDespesaDescricao(descricaoEdicao.id, {
