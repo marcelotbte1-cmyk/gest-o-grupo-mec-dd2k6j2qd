@@ -1903,7 +1903,14 @@ export function apurarDreIloEmMemoria(params: {
       continue
     }
 
-    despesasOperacionaisCaixa += p.valor
+    const lancExpand = (p as any).expand?.lancamento_id
+    const classif =
+      p.classificacao ||
+      lancExpand?.classificacao ||
+      (p.tipo === 'fornecedor' || lancExpand?.tipo === 'fornecedor' ? 'CMV' : 'Despesa')
+    if (classif === 'CMV') continue
+
+    despesasOperacionaisCaixa += p.valor || 0
     const lj = lojaMap.get(p.lojaId)
     const opInfo = lj
       ? identificarOperacaoCodigoLoja(lj)

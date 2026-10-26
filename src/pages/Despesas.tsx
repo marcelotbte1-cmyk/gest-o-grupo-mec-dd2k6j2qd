@@ -585,7 +585,7 @@ export const Despesas: React.FC = () => {
   // Baixa manual de parcela individual da Agenda de Pagamentos
   const handleMarcarParcelaComoPaga = async (parcela: DespesaParcela, dataPagamento: string) => {
     try {
-      await marcarParcelaComoPaga({
+      const parcelaAtualizada = await marcarParcelaComoPaga({
         parcelaId: parcela.id,
         dataPagamento,
         usuarioId: user?.id,
@@ -595,7 +595,106 @@ export const Despesas: React.FC = () => {
         title: 'Parcela liquidada',
         description: `Parcela ${parcela.identificador_parcela} de R$ ${parcela.valor.toFixed(2)} marcada como Paga em ${dataPagamento.split('-').reverse().join('/')}. Incluída automaticamente na Grade Dia a Dia.`,
       })
-      await Promise.all([carregarAgendaEFornecedoresAberto(), carregarParcelasCaixaDaGrade()])
+
+      try {
+        const atualizadaCompleta: DespesaParcela = {
+          ...parcela,
+          ...parcelaAtualizada,
+          expand: parcela.expand,
+        }
+
+        // 1. Atualização in-place na parcelasAgenda
+        setParcelasAgenda((prev) =>
+          prev.map((item) =>
+            item.id === parcela.id ? { ...item, ...atualizadaCompleta, expand: item.expand } : item,
+          ),
+        )
+
+        // 2. Atualização in-place na parcelasCaixaGrade
+        const dataEfetiva = (atualizadaCompleta.data_pagamento || dataPagamento).slice(0, 10)
+        const diaDoMes = parseInt(dataEfetiva.slice(8, 10), 10) || 1
+        const lancExpand = atualizadaCompleta.expand?.lancamento_id
+        const tipoFinal =
+          atualizadaCompleta.tipo ||
+          lancExpand?.tipo ||
+          (atualizadaCompleta.fornecedor_id ? 'fornecedor' : 'despesa')
+        const classFinal =
+          atualizadaCompleta.classificacao ||
+          lancExpand?.classificacao ||
+          (tipoFinal === 'fornecedor' ? 'CMV' : 'Despesa')
+        const fornNome =
+          atualizadaCompleta.fornecedor_nome ||
+          atualizadaCompleta.expand?.fornecedor_id?.nome_padronizado ||
+          lancExpand?.fornecedor_nome ||
+          lancExpand?.expand?.fornecedor_id?.nome_padronizado ||
+          ''
+        const descNome =
+          atualizadaCompleta.descricao ||
+          lancExpand?.observacao ||
+          lancExpand?.expand?.descricao_id?.descricao_padronizada ||
+          (classFinal === 'CMV' ? 'Compra / CMV' : 'Despesa')
+
+        const itemCaixaNovo: ParcelaCaixaGradeItem = {
+          id: atualizadaCompleta.id,
+          lancamentoId: atualizadaCompleta.lancamento_id,
+          lojaId: atualizadaCompleta.loja_id,
+          tipo: tipoFinal,
+          classificacao: classFinal,
+          fornecedorNome: fornNome,
+          descricao: descNome,
+          valor: atualizadaCompleta.valor || 0,
+          dataPosicionada: dataEfetiva,
+          diaDoMes,
+          usouFallbackVencimento: false,
+          dataPagamento: atualizadaCompleta.data_pagamento,
+          dataVencimento: atualizadaCompleta.data_vencimento,
+          numeroParcela: atualizadaCompleta.numero_parcela,
+          totalParcelas: atualizadaCompleta.total_parcelas,
+          identificadorParcela:
+            atualizadaCompleta.identificador_parcela ||
+            `${atualizadaCompleta.numero_parcela}/${atualizadaCompleta.total_parcelas}`,
+        }
+
+        const caiNasCompetencias = competenciasSelecionadas.some((c) => dataEfetiva.startsWith(c))
+
+        setParcelasCaixaGrade((prev) => {
+          const index = prev.findIndex((p) => p.id === atualizadaCompleta.id)
+          if (index >= 0) {
+            if (caiNasCompetencias) {
+              const copia = [...prev]
+              copia[index] = itemCaixaNovo
+              return copia
+            } else {
+              return prev.filter((p) => p.id !== atualizadaCompleta.id)
+            }
+          } else if (caiNasCompetencias) {
+            return [...prev, itemCaixaNovo]
+          }
+          return prev
+        })
+
+        // 3. Abater localmente o saldo em aberto do fornecedor
+        const fornId = atualizadaCompleta.fornecedor_id || lancExpand?.fornecedor_id
+        if (fornId) {
+          setTotaisFornecedorAberto((prev) => {
+            const novoMapa = new Map(prev)
+            const atual = novoMapa.get(fornId)
+            if (atual) {
+              novoMapa.set(fornId, {
+                totalEmAberto: Math.max(0, atual.totalEmAberto - (atualizadaCompleta.valor || 0)),
+                qtdParcelas: Math.max(0, atual.qtdParcelas - 1),
+              })
+            }
+            return novoMapa
+          })
+        }
+      } catch (errLocal) {
+        console.warn(
+          'Falha na atualização local de parcela, executando recarga de segurança:',
+          errLocal,
+        )
+        await Promise.all([carregarAgendaEFornecedoresAberto(), carregarParcelasCaixaDaGrade()])
+      }
     } catch (err: any) {
       toast({
         title: 'Erro ao liquidar parcela',
@@ -619,8 +718,124 @@ export const Despesas: React.FC = () => {
           title: 'Pagamento em bloco concluído',
           description: `${res.total} parcela(s) marcada(s) como Paga(s) em ${dataPagamento.split('-').reverse().join('/')}. Totais do regime de caixa atualizados.`,
         })
-        // Recarrega agenda/em aberto e a grade de caixa para refletir as novas datas
-        await Promise.all([carregarAgendaEFornecedoresAberto(), carregarParcelasCaixaDaGrade()])
+
+        try {
+          const mapaAtualizadas = new Map<string, DespesaParcela>()
+          for (const at of res.atualizadas) {
+            mapaAtualizadas.set(at.id, at)
+          }
+
+          // Monta lista mesclada com expand original preservado
+          const listaAtualizadasComExpand: DespesaParcela[] = []
+          setParcelasAgenda((prev) =>
+            prev.map((item) => {
+              const at = mapaAtualizadas.get(item.id)
+              if (at) {
+                const mesclada: DespesaParcela = { ...item, ...at, expand: item.expand }
+                listaAtualizadasComExpand.push(mesclada)
+                return mesclada
+              }
+              return item
+            }),
+          )
+
+          // 2. Atualização in-place na parcelasCaixaGrade
+          const novosItensCaixa: ParcelaCaixaGradeItem[] = []
+          const mapaNovosItens = new Map<string, ParcelaCaixaGradeItem>()
+          const dataEfetivaPadrao = dataPagamento.slice(0, 10)
+
+          for (const at of listaAtualizadasComExpand) {
+            const dataEfetiva = (at.data_pagamento || dataEfetivaPadrao).slice(0, 10)
+            const cai = competenciasSelecionadas.some((c) => dataEfetiva.startsWith(c))
+            if (cai) {
+              const diaDoMes = parseInt(dataEfetiva.slice(8, 10), 10) || 1
+              const lancExpand = at.expand?.lancamento_id
+              const tipoFinal =
+                at.tipo || lancExpand?.tipo || (at.fornecedor_id ? 'fornecedor' : 'despesa')
+              const classFinal =
+                at.classificacao ||
+                lancExpand?.classificacao ||
+                (tipoFinal === 'fornecedor' ? 'CMV' : 'Despesa')
+              const fornNome =
+                at.fornecedor_nome ||
+                at.expand?.fornecedor_id?.nome_padronizado ||
+                lancExpand?.fornecedor_nome ||
+                lancExpand?.expand?.fornecedor_id?.nome_padronizado ||
+                ''
+              const descNome =
+                at.descricao ||
+                lancExpand?.observacao ||
+                lancExpand?.expand?.descricao_id?.descricao_padronizada ||
+                (classFinal === 'CMV' ? 'Compra / CMV' : 'Despesa')
+
+              const itemCaixa: ParcelaCaixaGradeItem = {
+                id: at.id,
+                lancamentoId: at.lancamento_id,
+                lojaId: at.loja_id,
+                tipo: tipoFinal,
+                classificacao: classFinal,
+                fornecedorNome: fornNome,
+                descricao: descNome,
+                valor: at.valor || 0,
+                dataPosicionada: dataEfetiva,
+                diaDoMes,
+                usouFallbackVencimento: false,
+                dataPagamento: at.data_pagamento,
+                dataVencimento: at.data_vencimento,
+                numeroParcela: at.numero_parcela,
+                totalParcelas: at.total_parcelas,
+                identificadorParcela:
+                  at.identificador_parcela || `${at.numero_parcela}/${at.total_parcelas}`,
+              }
+              mapaNovosItens.set(at.id, itemCaixa)
+              novosItensCaixa.push(itemCaixa)
+            }
+          }
+
+          setParcelasCaixaGrade((prev) => {
+            const idsAfetados = new Set(mapaAtualizadas.keys())
+            const restantes = prev.filter((p) => {
+              if (!idsAfetados.has(p.id)) return true
+              // Se foi afetado mas não cai nas competências selecionadas, remove
+              return mapaNovosItens.has(p.id)
+            })
+            // Substitui os existentes com os novos itens mapeados
+            const substituidos = restantes.map((p) => mapaNovosItens.get(p.id) || p)
+            // Adiciona os que não estavam previamente na grade
+            const idsJaNaGrade = new Set(substituidos.map((p) => p.id))
+            for (const novo of novosItensCaixa) {
+              if (!idsJaNaGrade.has(novo.id)) {
+                substituidos.push(novo)
+                idsJaNaGrade.add(novo.id)
+              }
+            }
+            return substituidos
+          })
+
+          // 3. Abate localmente os saldos em aberto dos fornecedores
+          setTotaisFornecedorAberto((prev) => {
+            const novoMapa = new Map(prev)
+            for (const at of listaAtualizadasComExpand) {
+              const fornId = at.fornecedor_id || at.expand?.lancamento_id?.fornecedor_id
+              if (fornId) {
+                const atual = novoMapa.get(fornId)
+                if (atual) {
+                  novoMapa.set(fornId, {
+                    totalEmAberto: Math.max(0, atual.totalEmAberto - (at.valor || 0)),
+                    qtdParcelas: Math.max(0, atual.qtdParcelas - 1),
+                  })
+                }
+              }
+            }
+            return novoMapa
+          })
+        } catch (errLocal) {
+          console.warn(
+            'Falha na atualização local de parcelas em bloco, executando recarga de segurança:',
+            errLocal,
+          )
+          await Promise.all([carregarAgendaEFornecedoresAberto(), carregarParcelasCaixaDaGrade()])
+        }
       } else {
         toast({
           title: 'Erro no pagamento em bloco',
