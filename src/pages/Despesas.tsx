@@ -1119,24 +1119,49 @@ export const Despesas: React.FC = () => {
     return Array.from(mapa.values())
   }, [lojas, lancamentos])
 
-  // Agregação de parcelas pagas de caixa por loja (para bater com a Grade Dia a Dia)
+  // Cache de IDs de grupos marcados como excluir_dre para separação no card Resumo de Caixa por Loja
+  const setGruposExcluirDre = useMemo(() => {
+    const setIds = new Set<string>()
+    for (const g of grupos) {
+      if (g.excluir_dre) {
+        setIds.add(g.id)
+      }
+    }
+    return setIds
+  }, [grupos])
+
+  // Agregação de parcelas pagas de caixa por loja (para bater com a Grade Dia a Dia e separar Fora DRE no card)
   const parcelasCaixaPorLoja = useMemo(() => {
-    const mapa = new Map<string, { despesas: number; cmv: number }>()
+    const mapa = new Map<string, { despesas: number; cmv: number; foraDre: number }>()
     for (const p of parcelasCaixaGrade) {
       if (!p.lojaId) continue
       if (!mapa.has(p.lojaId)) {
-        mapa.set(p.lojaId, { despesas: 0, cmv: 0 })
+        mapa.set(p.lojaId, { despesas: 0, cmv: 0, foraDre: 0 })
       }
       const item = mapa.get(p.lojaId)!
       const val = p.valor || 0
       if (p.classificacao === 'CMV') {
         item.cmv += val
       } else {
-        item.despesas += val
+        const estaForaDre = Boolean(p.grupoId && setGruposExcluirDre.has(p.grupoId))
+        if (estaForaDre) {
+          item.foraDre += val
+        } else {
+          item.despesas += val
+        }
       }
     }
     return mapa
-  }, [parcelasCaixaGrade])
+  }, [parcelasCaixaGrade, setGruposExcluirDre])
+
+  // Total Fora do DRE de todas as lojas no período
+  const totalForaDreConsolidado = useMemo(() => {
+    let tot = 0
+    for (const val of parcelasCaixaPorLoja.values()) {
+      tot += val.foraDre
+    }
+    return tot
+  }, [parcelasCaixaPorLoja])
 
   // Totais consolidados de todas as lojas
   const totaisConsolidadosLojas = useMemo(() => {
@@ -2218,6 +2243,12 @@ export const Despesas: React.FC = () => {
                   <span className="text-slate-500 mr-1">Total Geral Pago:</span>
                   <span className="font-bold text-amber-900">{formatBRL(totaisDiaADia.geral)}</span>
                 </div>
+                <div>
+                  <span className="text-slate-500 mr-1">Total Fora do DRE:</span>
+                  <span className="font-bold text-slate-700">
+                    {formatBRL(totalForaDreConsolidado)}
+                  </span>
+                </div>
               </div>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2 text-xs">
@@ -2229,8 +2260,9 @@ export const Despesas: React.FC = () => {
                 const dadosParcelas = parcelasCaixaPorLoja
                   ? parcelasCaixaPorLoja.get(lojaId)
                   : undefined
-                // Desp: parcelas PAGAS de classificação 'Despesa' (regime de caixa)
+                // Desp: parcelas PAGAS de classificação 'Despesa' (regime de caixa) excluindo fora_dre
                 const despesas = dadosParcelas?.despesas ?? 0
+                const foraDre = dadosParcelas?.foraDre ?? 0
                 // CMV: margem cadastrada (dre_margens_cmv da competência) × faturamento do mês (idêntico à matriz)
                 const cmv = dadosDre?.cmv ?? 0
                 // Resultado = Fat − Desp paga − CMV calculado, negativo em vermelho
@@ -2263,11 +2295,15 @@ export const Despesas: React.FC = () => {
                         {formatBRL(resultado)}
                       </span>
                     </div>
-                    {/* Linhas 2, 3, 4: Desp, CMV, Fat (texto pequeno, linear, monoespaçado, sem badges) */}
+                    {/* Linhas 2, 3, 4, 5: Desp, Fora DRE, CMV, Fat (texto pequeno, linear, monoespaçado, sem badges) */}
                     <div className="text-[10px] text-slate-600 font-mono mt-1 pt-1 border-t border-slate-200 flex flex-col gap-0.5">
                       <div className="flex items-center justify-between gap-1">
                         <span className="text-slate-500">Desp:</span>
                         <span className="text-slate-800">{formatBRL(despesas)}</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-slate-500">Fora DRE:</span>
+                        <span className="text-slate-800">{formatBRL(foraDre)}</span>
                       </div>
                       <div className="flex items-center justify-between gap-1">
                         <span className="text-slate-500">CMV:</span>

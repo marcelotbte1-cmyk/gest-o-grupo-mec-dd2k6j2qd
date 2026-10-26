@@ -1255,6 +1255,12 @@ export interface ParcelaCaixaGradeItem {
   identificadorParcela: string
 }
 
+export interface ResultadoCaixaLojaItem {
+  despesas: number
+  cmv: number
+  foraDre: number
+}
+
 export interface ResultadoGradeCaixaMes {
   competencia: string | string[]
   parcelasCaixa: ParcelaCaixaGradeItem[]
@@ -1263,6 +1269,8 @@ export interface ResultadoGradeCaixaMes {
   totalDespesasCaixa: number
   totalCmvCaixa: number
   totalGeralCaixa: number
+  totalForaDre: number
+  porLoja: Map<string, ResultadoCaixaLojaItem>
   gruposExcluidosDreIds?: string[]
 }
 
@@ -1375,17 +1383,41 @@ export async function carregarParcelasCaixaMes(
     })
   }
 
+  const gruposExcluidosDreIds = await listarIdsGruposExcluirDre()
+  const setExcluidos = new Set(gruposExcluidosDreIds)
+
   let totDesp = 0
   let totCmv = 0
+  let totForaDre = 0
+  const porLoja = new Map<string, ResultadoCaixaLojaItem>()
+
   for (const item of parcelasCaixa) {
+    const ljId = item.lojaId
+    if (ljId && !porLoja.has(ljId)) {
+      porLoja.set(ljId, { despesas: 0, cmv: 0, foraDre: 0 })
+    }
+    const lojaAcc = ljId ? porLoja.get(ljId)! : undefined
+
     if (item.classificacao === 'CMV') {
       totCmv += item.valor
+      if (lojaAcc) {
+        lojaAcc.cmv += item.valor
+      }
     } else {
-      totDesp += item.valor
+      const estaForaDre = Boolean(item.grupoId && setExcluidos.has(item.grupoId))
+      if (estaForaDre) {
+        totForaDre += item.valor
+        if (lojaAcc) {
+          lojaAcc.foraDre += item.valor
+        }
+      } else {
+        totDesp += item.valor
+        if (lojaAcc) {
+          lojaAcc.despesas += item.valor
+        }
+      }
     }
   }
-
-  const gruposExcluidosDreIds = await listarIdsGruposExcluirDre()
 
   return {
     competencia,
@@ -1395,6 +1427,8 @@ export async function carregarParcelasCaixaMes(
     totalDespesasCaixa: totDesp,
     totalCmvCaixa: totCmv,
     totalGeralCaixa: totDesp + totCmv,
+    totalForaDre: totForaDre,
+    porLoja,
     gruposExcluidosDreIds,
   }
 }

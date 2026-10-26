@@ -141,25 +141,66 @@ export function GradeDespesasGruposTab({
     return mapa
   }, [lancamentosFiltrados])
 
+  // Grupos normais (DRE) e grupos excluídos do DRE (apenas os que têm valor > 0 no período)
+  const gruposNormais = useMemo(() => {
+    return gruposOrdenados.filter((g) => !g.excluir_dre)
+  }, [gruposOrdenados])
+
+  const gruposExcluidosComValor = useMemo(() => {
+    return gruposOrdenados.filter((g) => {
+      if (!g.excluir_dre) return false
+      // Verifica se tem algum valor no período
+      return meses.some((m) => (matrizGrupos.get(`${g.id}_${m.key}`) || 0) > 0)
+    })
+  }, [gruposOrdenados, meses, matrizGrupos])
+
   // Subtotais por grupo (linha) e totais por mês (coluna)
+  // TOTAL GERAL da matriz agora inclui SOMENTE grupos onde excluir_dre !== true
+  // Totais Fora do DRE e Total Geral + Fora do DRE calculados separadamente
   const totaisCalculados = useMemo(() => {
     const totalPorGrupo = new Map<string, number>()
     const totalPorMes = new Map<string, number>()
     let totalGeral = 0
 
+    // Calcula subtotal para cada grupo da lista geral
     for (const g of gruposOrdenados) {
       let subGrupo = 0
       for (const m of meses) {
         const v = matrizGrupos.get(`${g.id}_${m.key}`) || 0
         subGrupo += v
-        totalPorMes.set(m.key, (totalPorMes.get(m.key) || 0) + v)
-        totalGeral += v
       }
       totalPorGrupo.set(g.id, subGrupo)
     }
 
-    return { totalPorGrupo, totalPorMes, totalGeral }
-  }, [gruposOrdenados, meses, matrizGrupos])
+    // TOTAL GERAL da matriz: soma APENAS os grupos normais (sem excluir_dre)
+    for (const g of gruposNormais) {
+      for (const m of meses) {
+        const v = matrizGrupos.get(`${g.id}_${m.key}`) || 0
+        totalPorMes.set(m.key, (totalPorMes.get(m.key) || 0) + v)
+        totalGeral += v
+      }
+    }
+
+    // Totais dos grupos Fora do DRE por mês e geral
+    const totalForaDrePorMes = new Map<string, number>()
+    let totalForaDreGeral = 0
+    for (const g of gruposExcluidosComValor) {
+      for (const m of meses) {
+        const v = matrizGrupos.get(`${g.id}_${m.key}`) || 0
+        totalForaDrePorMes.set(m.key, (totalForaDrePorMes.get(m.key) || 0) + v)
+        totalForaDreGeral += v
+      }
+    }
+
+    return {
+      totalPorGrupo,
+      totalPorMes,
+      totalGeral,
+      totalForaDrePorMes,
+      totalForaDreGeral,
+      totalTudoGeral: totalGeral + totalForaDreGeral,
+    }
+  }, [gruposOrdenados, gruposNormais, gruposExcluidosComValor, meses, matrizGrupos])
 
   const formatBRL = (val: number) =>
     val.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
@@ -302,8 +343,9 @@ export function GradeDespesasGruposTab({
                 })
               )}
             </tbody>
-            <tfoot className="bg-slate-100 border-t-2 border-slate-300 font-bold text-slate-900">
-              <tr>
+            <tfoot className="border-t-2 border-slate-300 font-bold text-slate-900">
+              {/* Linha 1: TOTAL GERAL (exclui grupos excluir_dre) */}
+              <tr className="bg-slate-100 font-bold">
                 <td className="p-2.5 sticky left-0 bg-slate-100 z-10 font-bold">TOTAL GERAL</td>
                 <td className="p-2.5 text-center text-slate-400 font-normal">—</td>
                 {meses.map((m) => {
@@ -316,6 +358,76 @@ export function GradeDespesasGruposTab({
                 })}
                 <td className="p-2.5 text-right font-mono whitespace-nowrap text-amber-950 bg-slate-200">
                   {formatBRL(totaisCalculados.totalGeral)}
+                </td>
+              </tr>
+
+              {/* Linhas de cada grupo excluir_dre com valores no período (itálico/cinza) */}
+              {gruposExcluidosComValor.map((g) => {
+                const subtotal = totaisCalculados.totalPorGrupo.get(g.id) || 0
+                return (
+                  <tr
+                    key={`fora_${g.id}`}
+                    className="bg-slate-50/70 text-slate-500 italic font-normal"
+                  >
+                    <td className="p-2.5 sticky left-0 bg-slate-50/70 z-10 text-slate-600">
+                      {g.nome} (fora do DRE)
+                    </td>
+                    <td className="p-2.5 text-center text-slate-400 font-normal">Sim</td>
+                    {meses.map((m) => {
+                      const val = matrizGrupos.get(`${g.id}_${m.key}`) || 0
+                      return (
+                        <td
+                          key={m.key}
+                          className="p-2.5 text-right font-mono whitespace-nowrap text-slate-500"
+                        >
+                          {val > 0 ? formatBRL(val) : '—'}
+                        </td>
+                      )
+                    })}
+                    <td className="p-2.5 text-right font-mono whitespace-nowrap text-slate-600 bg-slate-100/70">
+                      {subtotal > 0 ? formatBRL(subtotal) : '—'}
+                    </td>
+                  </tr>
+                )
+              })}
+
+              {/* Linha: Total Fora do DRE (se houver grupos fora do DRE com valor) */}
+              {gruposExcluidosComValor.length > 0 && (
+                <tr className="bg-slate-100/80 font-semibold text-slate-700">
+                  <td className="p-2.5 sticky left-0 bg-slate-100/80 z-10">Total Fora do DRE</td>
+                  <td className="p-2.5 text-center text-slate-400 font-normal">—</td>
+                  {meses.map((m) => {
+                    const totalMesFora = totaisCalculados.totalForaDrePorMes.get(m.key) || 0
+                    return (
+                      <td key={m.key} className="p-2.5 text-right font-mono whitespace-nowrap">
+                        {totalMesFora > 0 ? formatBRL(totalMesFora) : '—'}
+                      </td>
+                    )
+                  })}
+                  <td className="p-2.5 text-right font-mono whitespace-nowrap bg-slate-200/70">
+                    {formatBRL(totaisCalculados.totalForaDreGeral)}
+                  </td>
+                </tr>
+              )}
+
+              {/* Linha final: Total Geral + Fora do DRE com a soma de tudo */}
+              <tr className="bg-slate-200/90 font-bold text-slate-900 border-t border-slate-300">
+                <td className="p-2.5 sticky left-0 bg-slate-200/90 z-10 font-bold">
+                  Total Geral + Fora do DRE
+                </td>
+                <td className="p-2.5 text-center text-slate-400 font-normal">—</td>
+                {meses.map((m) => {
+                  const totalMes =
+                    (totaisCalculados.totalPorMes.get(m.key) || 0) +
+                    (totaisCalculados.totalForaDrePorMes.get(m.key) || 0)
+                  return (
+                    <td key={m.key} className="p-2.5 text-right font-mono whitespace-nowrap">
+                      {totalMes > 0 ? formatBRL(totalMes) : '—'}
+                    </td>
+                  )
+                })}
+                <td className="p-2.5 text-right font-mono whitespace-nowrap text-amber-950 bg-slate-300">
+                  {formatBRL(totaisCalculados.totalTudoGeral)}
                 </td>
               </tr>
             </tfoot>
