@@ -153,6 +153,7 @@ export async function criarDespesaGrupo(dados: Partial<DespesaGrupo>): Promise<D
     ativo: dados.ativo ?? true,
     ordem: dados.ordem ?? 0,
     observacoes: dados.observacoes?.trim() || '',
+    excluir_dre: dados.excluir_dre ?? false,
   })
 }
 

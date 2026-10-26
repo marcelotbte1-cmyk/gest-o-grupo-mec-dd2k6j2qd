@@ -280,13 +280,13 @@ export interface DespesaGrupo {
   id: string
   nome: string
   marca: MarcaDespesa
-  ativo?: boolean
+  ativo: boolean
   ordem?: number
   observacoes?: string
+  excluir_dre?: boolean
   created?: string
   updated?: string
 }
-
 export interface DespesaDescricao {
   id: string
   descricao_padronizada: string

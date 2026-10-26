@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-26T01:45:12.999Z",
+  "generatedAt": "2026-10-26T01:58:54.939Z",
   "collections": [
     {
       "name": "users",
@@ -6110,6 +6110,12 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "excluir_dre",
+          "type": "bool",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
