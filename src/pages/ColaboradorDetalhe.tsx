@@ -512,9 +512,12 @@ export const ColaboradorDetalhe: React.FC = () => {
         telefone_emergencia: String(editColabData.telefone_emergencia || '').trim(),
         nome_mae: editColabData.nome_mae || '',
         situacao: situacaoFinal,
-        // NUNCA zerar data_rescisao por engano: se o banco tem valor e usuário não limpou via reativação, preserva
+        // Ao definir 'Ativo', limpar data_rescisao explicitamente ('')
         data_rescisao:
-          rescisaoFinal || (situacaoFinal === 'Inativo' ? colaborador.data_rescisao : undefined),
+          situacaoFinal === 'Ativo'
+            ? ''
+            : rescisaoFinal ||
+              (situacaoFinal === 'Inativo' ? colaborador.data_rescisao : undefined),
         data_admissao: editColabData.data_admissao
           ? paraDataInput(editColabData.data_admissao)
           : undefined,
@@ -823,22 +826,26 @@ export const ColaboradorDetalhe: React.FC = () => {
       }
     }
 
-    // Se a situação do contrato for Inativo ou Rescindido e informar data_rescisao, garantir formato
-    const dataRescisaoFormatada = contratoForm.data_rescisao
-      ? paraDataInput(contratoForm.data_rescisao)
-      : undefined
+    // Se a situação for Ativo, garantir explicitamente data_rescisao vazia
+    const isAtivoStatus =
+      situacaoNome === 'Ativo' || situacaoNome === 'Efetivado' || situacaoNome === 'Prorrogado'
+    const dataRescisaoFormatada = isAtivoStatus
+      ? ''
+      : contratoForm.data_rescisao
+        ? paraDataInput(contratoForm.data_rescisao)
+        : ''
 
     const payload: Partial<ContratoTrabalho> = {
       ...contratoForm,
       situacao: situacaoNome,
-      data_rescisao: dataRescisaoFormatada,
+      data_rescisao: dataRescisaoFormatada as any,
       data_inicio: paraDataInput(contratoForm.data_inicio),
       primeira_prorrogacao: contratoForm.primeira_prorrogacao
         ? paraDataInput(contratoForm.primeira_prorrogacao)
-        : undefined,
+        : '',
       segunda_prorrogacao: contratoForm.segunda_prorrogacao
         ? paraDataInput(contratoForm.segunda_prorrogacao)
-        : undefined,
+        : '',
     }
 
     try {
@@ -862,10 +869,11 @@ export const ColaboradorDetalhe: React.FC = () => {
       } else if (
         situacaoNome === 'Ativo' ||
         situacaoNome === 'Efetivado' ||
-        situacaoNome === 'Prorrogado'
+        situacaoNome === 'Prorrogado' ||
+        situacaoNome === 'Experiência'
       ) {
-        if (colaborador?.situacao === 'Inativo') {
-          await updateColaborador(id, { situacao: 'Ativo' })
+        if (colaborador?.situacao === 'Inativo' || colaborador?.data_rescisao) {
+          await updateColaborador(id, { situacao: 'Ativo', data_rescisao: '' as any })
         }
       }
 

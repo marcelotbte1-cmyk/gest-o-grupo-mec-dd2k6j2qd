@@ -600,7 +600,17 @@ export async function updateColaborador(
   id: string,
   data: Partial<Colaborador>,
 ): Promise<Colaborador> {
-  const payload = sanitizarPayloadDatas(data, ['data_admissao', 'data_rescisao', 'data_nascimento'])
+  // Prevenção: ao editar colaborador definindo 'Ativo', limpar data_rescisao explicitamente se não foi informada
+  const dadosAjustados = { ...data }
+  if (dadosAjustados.situacao === 'Ativo' && !dadosAjustados.data_rescisao) {
+    dadosAjustados.data_rescisao = '' as any
+  }
+
+  const payload = sanitizarPayloadDatas(dadosAjustados, [
+    'data_admissao',
+    'data_rescisao',
+    'data_nascimento',
+  ])
   // Se estado_civil for vazio ou nulo explicitamente
   if (!payload.estado_civil) {
     ;(payload as any).estado_civil = ''
@@ -772,19 +782,19 @@ export async function reativarColaborador(
   let contratoRetornado: ContratoTrabalho | undefined
 
   if (params.tipoReativacao === 'correcao') {
-    // CORREÇÃO: Limpar explicitamente data_rescisao (passando null para remover do PB)
+    // CORREÇÃO: Limpar explicitamente data_rescisao (passando null/'' para remover do PB)
     colaboradorAtualizado = await updateColaborador(colaboradorId, {
       situacao: 'Ativo',
-      data_rescisao: null as any,
+      data_rescisao: '' as any,
     })
 
     // Sincronizar o contrato mais recente do colaborador
-    const contratos = await listContratosByColaborador(colaboradorId, true)
+    const contratos = await listContratosByColaborador(colaboradorId, false)
     const ultimoContrato = contratos[0]
     if (ultimoContrato) {
       contratoRetornado = await updateContrato(ultimoContrato.id, {
         situacao: 'Ativo',
-        data_rescisao: null as any,
+        data_rescisao: '' as any,
       })
     }
 
@@ -821,7 +831,7 @@ export async function reativarColaborador(
     // Preserva histórico anterior intacto e inicia novo vínculo
     const updatesColab: Partial<Colaborador> = {
       situacao: 'Ativo',
-      data_rescisao: null as any,
+      data_rescisao: '' as any,
     }
     if (params.novoCargoId) updatesColab.cargo_id = params.novoCargoId
     if (params.novaLojaAtuanteId) updatesColab.loja_atuante_id = params.novaLojaAtuanteId
@@ -829,7 +839,7 @@ export async function reativarColaborador(
 
     colaboradorAtualizado = await updateColaborador(colaboradorId, updatesColab)
 
-    // Criar NOVO contrato de trabalho para a recontratação
+    // Criar NOVO contrato de trabalho para a recontratação (novo contrato nasce sempre situacao='Ativo' e data_rescisao vazia)
     const dadosContrato = params.novoContrato || {
       data_inicio: dataVig,
       contrato_experiencia: false,
@@ -843,6 +853,7 @@ export async function reativarColaborador(
       segunda_prorrogacao: dadosContrato.segunda_prorrogacao,
       contrato_experiencia: dadosContrato.contrato_experiencia ?? false,
       situacao: 'Ativo',
+      data_rescisao: '' as any,
       observacoes: dadosContrato.observacoes || 'Contrato de recontratação',
     })
 
@@ -904,7 +915,15 @@ export async function listAllContratosAtivos(): Promise<ContratoTrabalho[]> {
 }
 
 export async function createContrato(data: Partial<ContratoTrabalho>): Promise<ContratoTrabalho> {
-  const payload = sanitizarPayloadDatas(data, [
+  // Prevenção permanente: contrato novo nasce sempre situacao='Ativo' e data_rescisao vazia/null,
+  // nunca herdando data_rescisao nem situacao 'Inativo'/'Rescindido' do contrato anterior.
+  const dadosHigienizados: Partial<ContratoTrabalho> = {
+    ...data,
+    situacao: 'Ativo',
+    data_rescisao: '' as any,
+  }
+
+  const payload = sanitizarPayloadDatas(dadosHigienizados, [
     'data_inicio',
     'primeira_prorrogacao',
     'segunda_prorrogacao',
@@ -920,7 +939,17 @@ export async function updateContrato(
   id: string,
   data: Partial<ContratoTrabalho>,
 ): Promise<ContratoTrabalho> {
-  const payload = sanitizarPayloadDatas(data, [
+  // Ao editar contrato definindo 'Ativo' (ou status ativo similar), limpar data_rescisao explicitamente
+  const dadosAjustados = { ...data }
+  if (
+    dadosAjustados.situacao === 'Ativo' ||
+    dadosAjustados.situacao === 'Efetivado' ||
+    dadosAjustados.situacao === 'Prorrogado'
+  ) {
+    dadosAjustados.data_rescisao = '' as any
+  }
+
+  const payload = sanitizarPayloadDatas(dadosAjustados, [
     'data_inicio',
     'primeira_prorrogacao',
     'segunda_prorrogacao',

@@ -58,6 +58,7 @@ import {
   setLojaTokenAdmissao,
   aprovarPreCadastro,
   rejeitarPreCadastro,
+  reativarColaborador,
 } from '@/services/rh'
 import {
   obterCamposIncompletos,
@@ -211,6 +212,7 @@ export const ColaboradoresLista: React.FC = () => {
   const [modalVisualizarAberto, setModalVisualizarAberto] = useState(false)
   const [motivoRejeicao, setMotivoRejeicao] = useState('')
   const [processandoAcao, setProcessandoAcao] = useState(false)
+  const [reativandoId, setReativandoId] = useState<string | null>(null)
 
   // Dados para aprovação de admissão
   const [dadosAprovacao, setDadosAprovacao] = useState({
@@ -1231,6 +1233,44 @@ export const ColaboradoresLista: React.FC = () => {
                       const isInativo = statusUnificado.isInativo
                       const situacaoEfetiva = statusUnificado.situacao
 
+                      // Divergência: Ativo no cadastro + contrato com rescisão
+                      const temDivergenciaRescisao =
+                        c.situacao === 'Ativo' &&
+                        !c.data_rescisao &&
+                        Boolean(
+                          contrato?.data_rescisao ||
+                          contrato?.situacao === 'Inativo' ||
+                          contrato?.situacao === 'Rescindido',
+                        )
+
+                      const dataRescisaoContratoFormatada = contrato?.data_rescisao
+                        ? formatarDataBR(contrato.data_rescisao)
+                        : ''
+
+                      const handleReativarRapido = async () => {
+                        try {
+                          setReativandoId(c.id)
+                          await reativarColaborador(c.id, {
+                            tipoReativacao: 'correcao',
+                            motivo:
+                              'Correção de rescisão residual em contrato de colaborador ativo',
+                          })
+                          toast({
+                            title: 'Contrato corrigido com sucesso!',
+                            description: `${c.nome_completo} está reativado e regularizado.`,
+                          })
+                          await carregarDados()
+                        } catch (err: any) {
+                          toast({
+                            title: 'Erro ao reativar',
+                            description: err?.message || 'Falha ao corrigir rescisão.',
+                            variant: 'destructive',
+                          })
+                        } finally {
+                          setReativandoId(null)
+                        }
+                      }
+
                       return (
                         <tr key={c.id} className="hover:bg-amber-50/40 transition-colors">
                           <td className="p-3 font-semibold text-slate-900">
@@ -1254,6 +1294,31 @@ export const ColaboradoresLista: React.FC = () => {
                               }
                               return null
                             })()}
+                            {temDivergenciaRescisao && (
+                              <div className="text-[11px] text-amber-700 font-normal mt-1 flex items-center gap-1 flex-wrap">
+                                <span>
+                                  Contrato com data de rescisão{' '}
+                                  {dataRescisaoContratoFormatada
+                                    ? `em ${dataRescisaoContratoFormatada} `
+                                    : ''}
+                                  —{' '}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={reativandoId === c.id}
+                                  onClick={(e) => {
+                                    e.preventDefault()
+                                    e.stopPropagation()
+                                    handleReativarRapido()
+                                  }}
+                                  className="underline text-amber-900 hover:text-amber-950 font-medium disabled:opacity-50"
+                                >
+                                  {reativandoId === c.id
+                                    ? 'Reativando...'
+                                    : 'clique em Reativar para corrigir'}
+                                </button>
+                              </div>
+                            )}
                           </td>
                           <td className="p-3 text-slate-600">
                             <span className="inline-flex items-center gap-1">
