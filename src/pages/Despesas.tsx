@@ -372,6 +372,7 @@ export const Despesas: React.FC = () => {
   const [formGrupoNome, setFormGrupoNome] = useState<string>('')
   const [formGrupoMarca, setFormGrupoMarca] = useState<MarcaDespesa>('Cacau Show')
   const [formGrupoObs, setFormGrupoObs] = useState<string>('')
+  const [formGrupoExcluirDre, setFormGrupoExcluirDre] = useState<boolean>(false)
 
   // Modais CRUD Descrições
   const [modalDescricaoOpen, setModalDescricaoOpen] = useState<boolean>(false)
@@ -2601,6 +2602,7 @@ export const Despesas: React.FC = () => {
                 setFormGrupoNome('')
                 setFormGrupoMarca('Cacau Show')
                 setFormGrupoObs('')
+                setFormGrupoExcluirDre(false)
                 setModalGrupoOpen(true)
               }}
               className="text-xs h-8 gap-1 bg-amber-600 hover:bg-amber-700 text-white"
@@ -2616,6 +2618,7 @@ export const Despesas: React.FC = () => {
                 <tr className="bg-slate-100 text-slate-700 border-b border-slate-200">
                   <th className="p-2.5 font-semibold">Nome do Grupo</th>
                   <th className="p-2.5 font-semibold">Marca Vinculada</th>
+                  <th className="p-2.5 font-semibold">Excluir DRE</th>
                   <th className="p-2.5 font-semibold">Observações</th>
                   <th className="p-2.5 font-semibold text-center">Ações</th>
                 </tr>
@@ -2625,6 +2628,9 @@ export const Despesas: React.FC = () => {
                   <tr key={g.id} className="hover:bg-slate-50">
                     <td className="p-2.5 font-medium text-slate-900">{g.nome}</td>
                     <td className="p-2.5 text-slate-700">{g.marca}</td>
+                    <td className="p-2.5 font-medium text-slate-700">
+                      {g.excluir_dre ? 'Sim' : 'Não'}
+                    </td>
                     <td className="p-2.5 text-slate-600">{g.observacoes || '—'}</td>
                     <td className="p-2.5 text-center">
                       <div className="flex items-center justify-center gap-1">
@@ -2636,6 +2642,7 @@ export const Despesas: React.FC = () => {
                             setFormGrupoNome(g.nome)
                             setFormGrupoMarca(g.marca)
                             setFormGrupoObs(g.observacoes || '')
+                            setFormGrupoExcluirDre(Boolean(g.excluir_dre))
                             setModalGrupoOpen(true)
                           }}
                           className="h-7 w-7 text-slate-600 hover:text-slate-900"
@@ -2661,6 +2668,12 @@ export const Despesas: React.FC = () => {
                 ))}
               </tbody>
             </table>
+          </div>
+
+          {/* Legenda linear permanente */}
+          <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-[11px] text-slate-600">
+            Grupos marcados como Excluir do DRE saem do cálculo de despesas operacionais do DRE/ILO
+            e continuam no fluxo de caixa, pagamentos e conciliação.
           </div>
         </div>
       )}
@@ -3803,6 +3816,21 @@ export const Despesas: React.FC = () => {
                 className="h-8 text-xs mt-1"
               />
             </div>
+            <div className="pt-1">
+              <label className="flex items-center gap-2 cursor-pointer text-slate-800 select-none">
+                <input
+                  type="checkbox"
+                  checked={formGrupoExcluirDre}
+                  onChange={(e) => setFormGrupoExcluirDre(e.target.checked)}
+                  className="rounded border-slate-300 text-amber-600 focus:ring-amber-500 h-4 w-4"
+                />
+                <span className="text-xs font-semibold">Excluir do DRE</span>
+              </label>
+              <p className="text-[10px] text-slate-500 mt-1 pl-6">
+                Despesas deste grupo saem do cômputo de despesas operacionais do DRE/ILO (ex.:
+                saídas de sócios). Continuam no fluxo de caixa e pagamentos.
+              </p>
+            </div>
           </div>
           <DialogFooter>
             <Button
@@ -3822,12 +3850,14 @@ export const Despesas: React.FC = () => {
                     nome: formGrupoNome,
                     marca: formGrupoMarca,
                     observacoes: formGrupoObs,
+                    excluir_dre: formGrupoExcluirDre,
                   })
                 } else {
                   await criarDespesaGrupo({
                     nome: formGrupoNome,
                     marca: formGrupoMarca,
                     observacoes: formGrupoObs,
+                    excluir_dre: formGrupoExcluirDre,
                   })
                 }
                 setModalGrupoOpen(false)

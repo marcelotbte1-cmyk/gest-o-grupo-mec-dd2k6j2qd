@@ -27,21 +27,27 @@ export function GradeDespesasGruposTab({
   const [anoFiltro, setAnoFiltro] = useState<number>(2026)
   const [carregando, setCarregando] = useState<boolean>(false)
   const [lancamentos, setLancamentos] = useState<DespesaLancamento[]>([])
+  const [gruposCadastrados, setGruposCadastrados] = useState<DespesaGrupo[]>([])
 
   const carregarDados = async () => {
     setCarregando(true)
     try {
-      // Busca lançamentos com tipo despesa do ano
+      // Busca lançamentos com tipo despesa do ano e lista de grupos
       const filterAno = `tipo = 'despesa' && competencia ~ '${anoFiltro}'`
-      const res = await pb.collection('despesas_lancamentos').getFullList<DespesaLancamento>({
-        filter: filterAno,
-        expand: 'grupo_id,loja_id,descricao_id',
-        sort: 'created',
-      })
+      const [res, grps] = await Promise.all([
+        pb.collection('despesas_lancamentos').getFullList<DespesaLancamento>({
+          filter: filterAno,
+          expand: 'grupo_id,loja_id,descricao_id',
+          sort: 'created',
+        }),
+        pb.collection('despesas_grupos').getFullList<DespesaGrupo>(),
+      ])
       setLancamentos(res)
+      setGruposCadastrados(grps)
     } catch (err) {
       console.error('Erro ao carregar despesas para grade de grupos:', err)
       setLancamentos([])
+      setGruposCadastrados([])
     } finally {
       setCarregando(false)
     }
@@ -83,22 +89,40 @@ export function GradeDespesasGruposTab({
     return lancamentos.filter((l) => l.loja_id === lojaFiltroId)
   }, [lancamentos, lojaFiltroId])
 
+  const mapaGruposCadastrados = useMemo(() => {
+    const map = new Map<string, DespesaGrupo>()
+    for (const g of gruposCadastrados) {
+      map.set(g.id, g)
+    }
+    return map
+  }, [gruposCadastrados])
+
   // Extrai lista única de Grupos na ordem de aparição da planilha
   const gruposOrdenados = useMemo(() => {
-    const gruposMap = new Map<string, string>()
+    const gruposMap = new Map<string, { nome: string; excluir_dre: boolean }>()
     for (const l of lancamentosFiltrados) {
+      const grupoObj =
+        (l.expand?.grupo_id as DespesaGrupo | undefined) ||
+        (l.grupo_id ? mapaGruposCadastrados.get(l.grupo_id) : undefined)
       const gNome =
-        l.expand?.grupo_id?.nome ||
+        grupoObj?.nome ||
         (l.observacao?.includes('Importado') ? l.fornecedor_nome : '') ||
         'Despesas Gerais'
       const gNomeFormatado = capitalizarTitulo(gNome)
       const gId = l.grupo_id || gNomeFormatado
       if (!gruposMap.has(gId)) {
-        gruposMap.set(gId, gNomeFormatado)
+        gruposMap.set(gId, {
+          nome: gNomeFormatado,
+          excluir_dre: Boolean(grupoObj?.excluir_dre),
+        })
       }
     }
-    return Array.from(gruposMap.entries()).map(([id, nome]) => ({ id, nome }))
-  }, [lancamentosFiltrados])
+    return Array.from(gruposMap.entries()).map(([id, info]) => ({
+      id,
+      nome: info.nome,
+      excluir_dre: info.excluir_dre,
+    }))
+  }, [lancamentosFiltrados, mapaGruposCadastrados])
 
   // Matriz [grupoId_mesKey] -> valor total
   const matrizGrupos = useMemo(() => {
@@ -228,6 +252,7 @@ export function GradeDespesasGruposTab({
                 <th className="p-2.5 sticky left-0 bg-slate-100 z-10 min-w-[220px]">
                   Grupo de Despesa
                 </th>
+                <th className="p-2.5 text-center min-w-[95px]">Excluir DRE</th>
                 {meses.map((m) => (
                   <th key={m.key} className="p-2.5 text-right min-w-[95px]">
                     {m.label}
@@ -241,7 +266,7 @@ export function GradeDespesasGruposTab({
             <tbody className="divide-y divide-slate-100">
               {gruposOrdenados.length === 0 ? (
                 <tr>
-                  <td colSpan={meses.length + 2} className="p-6 text-center text-slate-500">
+                  <td colSpan={meses.length + 3} className="p-6 text-center text-slate-500">
                     Nenhum grupo de despesas encontrado para os filtros selecionados.
                   </td>
                 </tr>
@@ -252,6 +277,9 @@ export function GradeDespesasGruposTab({
                     <tr key={g.id} className="hover:bg-slate-50">
                       <td className="p-2.5 font-medium text-slate-900 sticky left-0 bg-white hover:bg-slate-50">
                         {g.nome}
+                      </td>
+                      <td className="p-2.5 text-center text-slate-700 font-medium">
+                        {g.excluir_dre ? 'Sim' : 'Não'}
                       </td>
                       {meses.map((m) => {
                         const val = matrizGrupos.get(`${g.id}_${m.key}`) || 0
@@ -277,6 +305,7 @@ export function GradeDespesasGruposTab({
             <tfoot className="bg-slate-100 border-t-2 border-slate-300 font-bold text-slate-900">
               <tr>
                 <td className="p-2.5 sticky left-0 bg-slate-100 z-10 font-bold">TOTAL GERAL</td>
+                <td className="p-2.5 text-center text-slate-400 font-normal">—</td>
                 {meses.map((m) => {
                   const totalMes = totaisCalculados.totalPorMes.get(m.key) || 0
                   return (
@@ -292,6 +321,12 @@ export function GradeDespesasGruposTab({
             </tfoot>
           </table>
         </div>
+      </div>
+
+      {/* Legenda linear permanente */}
+      <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-[11px] text-slate-600">
+        Grupos marcados como Excluir do DRE saem do cálculo de despesas operacionais do DRE/ILO e
+        continuam no fluxo de caixa, pagamentos e conciliação.
       </div>
     </div>
   )

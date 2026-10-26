@@ -3,6 +3,7 @@ import {
   calcularDreIloMes,
   carregarDadosDreGradeAno,
   carregarDadosDreCompetencias,
+  apurarDreIloEmMemoria,
 } from './despesas'
 import pb from '@/lib/pocketbase/client'
 import type { Loja } from '@/types'
@@ -561,5 +562,137 @@ describe('calcularDreIloMes - Fonte de Faturamento e decomposição do ILO', () 
     const opCacau = resultado.operacoes.find((o) => o.operacaoCodigo === 'cacau_show')
     expect(opCacau?.margemCmvPercentual).toBe(40)
     expect(opCacau?.valorCmv).toBe(60000)
+  })
+
+  it('exclui parcelas de grupos com excluir_dre=true da apuração de despesas operacionais do DRE', () => {
+    const dadosBrutos = {
+      competencia: '2026-01',
+      fechamentos: [],
+      metasDistribuicao: [],
+      margens: [],
+      gruposExcluidosDreIds: ['68iktz24aimd7x1'],
+      parcelasCaixa: [
+        // Despesa comum L01 (R$ 5.000) - entra no DRE
+        {
+          id: 'p1',
+          lancamentoId: 'l1',
+          lojaId: 'loja1',
+          tipo: 'despesa' as const,
+          classificacao: 'Despesa' as const,
+          grupoId: 'grp_operacional',
+          fornecedorNome: 'Luz e Força',
+          descricao: 'Energia',
+          valor: 5000,
+          dataPosicionada: '2026-01-05',
+          diaDoMes: 5,
+          usouFallbackVencimento: false,
+          dataPagamento: '2026-01-05',
+          dataVencimento: '2026-01-05',
+          numeroParcela: 1,
+          totalParcelas: 1,
+          identificadorParcela: '1/1',
+        },
+        // 4 parcelas do grupo Despesas de Sócios (68iktz24aimd7x1) na L01 totalizando R$ 8.000 - NÃO devem entrar no DRE
+        {
+          id: 'p_socio1',
+          lancamentoId: 'l_socio1',
+          lojaId: 'loja1',
+          tipo: 'despesa' as const,
+          classificacao: 'Despesa' as const,
+          grupoId: '68iktz24aimd7x1',
+          fornecedorNome: '',
+          descricao: 'Lucas 10-13/01',
+          valor: 1000,
+          dataPosicionada: '2026-01-10',
+          diaDoMes: 10,
+          usouFallbackVencimento: false,
+          dataPagamento: '2026-01-10',
+          dataVencimento: '2026-01-10',
+          numeroParcela: 1,
+          totalParcelas: 1,
+          identificadorParcela: '1/1',
+        },
+        {
+          id: 'p_socio2',
+          lancamentoId: 'l_socio2',
+          lojaId: 'loja1',
+          tipo: 'despesa' as const,
+          classificacao: 'Despesa' as const,
+          grupoId: '68iktz24aimd7x1',
+          fornecedorNome: '',
+          descricao: 'Marcio 13/01',
+          valor: 4000,
+          dataPosicionada: '2026-01-13',
+          diaDoMes: 13,
+          usouFallbackVencimento: false,
+          dataPagamento: '2026-01-13',
+          dataVencimento: '2026-01-13',
+          numeroParcela: 1,
+          totalParcelas: 1,
+          identificadorParcela: '1/1',
+        },
+        {
+          id: 'p_socio3',
+          lancamentoId: 'l_socio3',
+          lojaId: 'loja1',
+          tipo: 'despesa' as const,
+          classificacao: 'Despesa' as const,
+          grupoId: '68iktz24aimd7x1',
+          fornecedorNome: '',
+          descricao: 'Marcio 19/01',
+          valor: 2000,
+          dataPosicionada: '2026-01-19',
+          diaDoMes: 19,
+          usouFallbackVencimento: false,
+          dataPagamento: '2026-01-19',
+          dataVencimento: '2026-01-19',
+          numeroParcela: 1,
+          totalParcelas: 1,
+          identificadorParcela: '1/1',
+        },
+        {
+          id: 'p_socio4',
+          lancamentoId: 'l_socio4',
+          lojaId: 'loja1',
+          tipo: 'despesa' as const,
+          classificacao: 'Despesa' as const,
+          grupoId: '68iktz24aimd7x1',
+          fornecedorNome: '',
+          descricao: 'Lucas 20-23/01',
+          valor: 1000,
+          dataPosicionada: '2026-01-20',
+          diaDoMes: 20,
+          usouFallbackVencimento: false,
+          dataPagamento: '2026-01-20',
+          dataVencimento: '2026-01-20',
+          numeroParcela: 1,
+          totalParcelas: 1,
+          identificadorParcela: '1/1',
+        },
+      ],
+    }
+
+    // Sem filtro de excluir_dre (passando lista vazia): despesas = 5000 + 8000 = 13000
+    const semExclusao = apurarDreIloEmMemoria({
+      competencia: '2026-01',
+      lojaId: 'loja1',
+      lojas: mockLojas,
+      dadosBrutos,
+      gruposExcluidosDreIds: [],
+    })
+    expect(semExclusao.despesasOperacionaisCaixa).toBe(13000)
+
+    // Com filtro ativo para '68iktz24aimd7x1': Desp da L01 cai exatamente R$ 8.000 ficando em 5.000
+    const comExclusao = apurarDreIloEmMemoria({
+      competencia: '2026-01',
+      lojaId: 'loja1',
+      lojas: mockLojas,
+      dadosBrutos,
+      gruposExcluidosDreIds: ['68iktz24aimd7x1'],
+    })
+    expect(comExclusao.despesasOperacionaisCaixa).toBe(5000)
+    expect(semExclusao.despesasOperacionaisCaixa - comExclusao.despesasOperacionaisCaixa).toBe(8000)
+    expect(comExclusao.itensDespesasCaixa).toHaveLength(1)
+    expect(comExclusao.itensDespesasCaixa[0].id).toBe('p1')
   })
 })

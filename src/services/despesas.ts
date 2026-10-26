@@ -22,6 +22,41 @@ import type {
   TipoDespesaLancamento,
 } from '@/types'
 
+// Cache em memória dos IDs de grupos com excluir_dre=true
+let cacheGruposExcluidosDre: { ids: string[]; timestamp: number } | null = null
+
+export function invalidarCacheGruposExcluidosDre(): void {
+  cacheGruposExcluidosDre = null
+}
+
+export async function listarIdsGruposExcluirDre(forcarRecarga = false): Promise<string[]> {
+  const agora = Date.now()
+  if (
+    !forcarRecarga &&
+    cacheGruposExcluidosDre &&
+    agora - cacheGruposExcluidosDre.timestamp < 30000
+  ) {
+    return cacheGruposExcluidosDre.ids
+  }
+  try {
+    const res = await comRetry(
+      () =>
+        pb.collection('despesas_grupos').getFullList<DespesaGrupo>({
+          filter: 'excluir_dre = true',
+        }),
+      2,
+      300,
+      'despesas_grupos excluir_dre',
+    )
+    const ids = res.map((g) => g.id)
+    cacheGruposExcluidosDre = { ids, timestamp: agora }
+    return ids
+  } catch (err) {
+    console.error('Erro ao buscar grupos com excluir_dre:', err)
+    return cacheGruposExcluidosDre?.ids || []
+  }
+}
+
 /**
  * Normaliza o segmento ou código da loja para o nome canônico de marca
  */
@@ -147,6 +182,7 @@ export async function listarDespesasGrupos(marcaFiltro?: MarcaDespesa): Promise<
 }
 
 export async function criarDespesaGrupo(dados: Partial<DespesaGrupo>): Promise<DespesaGrupo> {
+  invalidarCacheGruposExcluidosDre()
   return await pb.collection('despesas_grupos').create<DespesaGrupo>({
     nome: dados.nome?.trim(),
     marca: dados.marca || 'Cacau Show',
@@ -161,11 +197,13 @@ export async function atualizarDespesaGrupo(
   id: string,
   dados: Partial<DespesaGrupo>,
 ): Promise<DespesaGrupo> {
+  invalidarCacheGruposExcluidosDre()
   return await pb.collection('despesas_grupos').update<DespesaGrupo>(id, dados)
 }
 
 export async function excluirDespesaGrupo(id: string): Promise<boolean> {
   try {
+    invalidarCacheGruposExcluidosDre()
     await pb.collection('despesas_grupos').delete(id)
     return true
   } catch (err) {
@@ -1203,6 +1241,7 @@ export interface ParcelaCaixaGradeItem {
   lojaId: string
   tipo: TipoDespesaLancamento
   classificacao: ClassificacaoDespesa
+  grupoId?: string
   fornecedorNome: string
   descricao: string
   valor: number
@@ -1224,6 +1263,7 @@ export interface ResultadoGradeCaixaMes {
   totalDespesasCaixa: number
   totalCmvCaixa: number
   totalGeralCaixa: number
+  gruposExcluidosDreIds?: string[]
 }
 
 /**
@@ -1312,12 +1352,15 @@ export async function carregarParcelasCaixaMes(
       lancExpand?.expand?.descricao_id?.descricao_padronizada ||
       (classFinal === 'CMV' ? 'Compra / CMV' : 'Despesa')
 
+    const grpIdFinal = (p as any).grupo_id || lancExpand?.grupo_id || undefined
+
     parcelasCaixa.push({
       id: p.id,
       lancamentoId: p.lancamento_id,
       lojaId: p.loja_id,
       tipo: tipoFinal,
       classificacao: classFinal,
+      grupoId: grpIdFinal,
       fornecedorNome: fornNome,
       descricao: descNome,
       valor: p.valor || 0,
@@ -1342,6 +1385,8 @@ export async function carregarParcelasCaixaMes(
     }
   }
 
+  const gruposExcluidosDreIds = await listarIdsGruposExcluirDre()
+
   return {
     competencia,
     parcelasCaixa,
@@ -1350,6 +1395,7 @@ export async function carregarParcelasCaixaMes(
     totalDespesasCaixa: totDesp,
     totalCmvCaixa: totCmv,
     totalGeralCaixa: totDesp + totCmv,
+    gruposExcluidosDreIds,
   }
 }
 
@@ -1699,6 +1745,7 @@ export interface DadosBrutosDreCompetencia {
   metasDistribuicao: MetaDistribuicaoDiaria[]
   margens: DreMargemCmv[]
   parcelasCaixa: ParcelaCaixaGradeItem[]
+  gruposExcluidosDreIds?: string[]
 }
 
 /**
@@ -1742,10 +1789,11 @@ export async function carregarDadosBrutosDreMes(
     )
   }
 
-  const [fechamentos, margens, caixaResumo] = await Promise.all([
+  const [fechamentos, margens, caixaResumo, gruposExcluidos] = await Promise.all([
     buscaFechamentos(),
     listarMargensDRE(competencia),
     carregarParcelasCaixaMes(competencia, 'todas', parcelasPrecarregadas),
+    listarIdsGruposExcluirDre(),
   ])
 
   // 2. Se NÃO houver fechamentos diários no mês, busca metas_distribuicao_diaria UMA vez para a competência inteira
@@ -1769,6 +1817,10 @@ export async function carregarDadosBrutosDreMes(
     metasDistribuicao,
     margens,
     parcelasCaixa: caixaResumo.parcelasCaixa,
+    gruposExcluidosDreIds:
+      gruposExcluidos && gruposExcluidos.length > 0
+        ? gruposExcluidos
+        : caixaResumo.gruposExcluidosDreIds || [],
   }
 }
 
@@ -1782,9 +1834,17 @@ export function apurarDreIloEmMemoria(params: {
   lojaId?: string // 'todas' ou id específico
   lojas: Loja[]
   dadosBrutos: DadosBrutosDreCompetencia
+  gruposExcluidosDreIds?: string[]
 }): DreCompetenciaResumo {
   const { competencia, lojaId, lojas, dadosBrutos } = params
   const { fechamentos, metasDistribuicao, margens, parcelasCaixa } = dadosBrutos
+
+  const listaExcluidos =
+    params.gruposExcluidosDreIds ||
+    dadosBrutos.gruposExcluidosDreIds ||
+    cacheGruposExcluidosDre?.ids ||
+    []
+  const setGruposExcluidos = new Set(listaExcluidos)
 
   // Mapeia lojas
   const lojaMap = new Map<string, Loja>()
@@ -1895,7 +1955,7 @@ export function apurarDreIloEmMemoria(params: {
     }
   }
 
-  // Despesas operacionais do mês em regime de caixa (classificacao !== 'CMV')
+  // Despesas operacionais do mês em regime de caixa (classificacao !== 'CMV' e grupo não marcado como excluir_dre)
   const itensDespesasCaixa: LinhaDreItem[] = []
   let despesasOperacionaisCaixa = 0
 
@@ -1910,6 +1970,11 @@ export function apurarDreIloEmMemoria(params: {
       lancExpand?.classificacao ||
       (p.tipo === 'fornecedor' || lancExpand?.tipo === 'fornecedor' ? 'CMV' : 'Despesa')
     if (classif === 'CMV') continue
+
+    const grpId = p.grupoId || (p as any).grupo_id || lancExpand?.grupo_id
+    if (grpId && setGruposExcluidos.has(grpId)) {
+      continue
+    }
 
     despesasOperacionaisCaixa += p.valor || 0
     const lj = lojaMap.get(p.lojaId)
