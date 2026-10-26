@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useEffect } from 'react'
 import pb from '@/lib/pocketbase/client'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
-import { DespesaLancamento, DespesaParcela, Loja } from '@/types'
+import { DespesaGrupo, DespesaLancamento, DespesaParcela, Loja } from '@/types'
 import { Button } from '@/components/ui/button'
 import {
   Select,
