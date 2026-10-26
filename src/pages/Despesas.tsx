@@ -1490,18 +1490,32 @@ export const Despesas: React.FC = () => {
         return [salvoComExpand, ...prev]
       })
 
-      // Se gerou parcelas filhas, atualiza a agenda localmente
-      const novasParcelas = (salvo as any).parcelasGeradas as DespesaParcela[] | undefined
-      if (novasParcelas && novasParcelas.length > 0) {
-        const enriquecidas = novasParcelas.map((p) => ({
+      // Atualiza parcelas filhas na agenda e no regime de caixa da grade
+      const parcelasRetorno = (salvo as any).parcelasGeradas as DespesaParcela[] | undefined
+      if (parcelasRetorno && parcelasRetorno.length > 0) {
+        const enriquecidas = parcelasRetorno.map((p) => ({
           ...p,
           expand: {
             lancamento_id: salvoComExpand,
             loja_id: lojaObj,
           },
         }))
-        setParcelasAgenda((prev) => [...enriquecidas, ...prev])
+
+        // Na edição, substitui as parcelas existentes ou adiciona se novas
+        setParcelasAgenda((prev) => {
+          const mapaNovas = new Map(enriquecidas.map((p) => [p.id, p]))
+          const idsNovas = new Set(mapaNovas.keys())
+          const atualizadas = prev.map((item) =>
+            idsNovas.has(item.id) ? { ...item, ...mapaNovas.get(item.id) } : item,
+          )
+          const idsJaExistentes = new Set(prev.map((item) => item.id))
+          const verdadeiramenteNovas = enriquecidas.filter((p) => !idsJaExistentes.has(p.id))
+          return [...verdadeiramenteNovas, ...atualizadas]
+        })
       }
+
+      // Incrementa versão da grade mês × loja para invalidar cache da Grade Mensal
+      setVersaoGradeAno((v) => v + 1)
 
       // Se a competência do lançamento não estiver selecionada, adiciona-a à seleção para o usuário vê-lo
       setCompetenciasSelecionadas((prev) => {
@@ -1633,10 +1647,10 @@ export const Despesas: React.FC = () => {
         return [salvoComExpand, ...prev]
       })
 
-      // Se gerou parcelas filhas, atualiza a agenda e saldo em aberto localmente
-      const novasParcelas = (salvo as any).parcelasGeradas as DespesaParcela[] | undefined
-      if (novasParcelas && novasParcelas.length > 0) {
-        const enriquecidas = novasParcelas.map((p) => ({
+      // Atualiza parcelas filhas na agenda, regime de caixa e totais de fornecedor
+      const parcelasRetornoForn = (salvo as any).parcelasGeradas as DespesaParcela[] | undefined
+      if (parcelasRetornoForn && parcelasRetornoForn.length > 0) {
+        const enriquecidas = parcelasRetornoForn.map((p) => ({
           ...p,
           expand: {
             lancamento_id: salvoComExpand,
@@ -1644,26 +1658,41 @@ export const Despesas: React.FC = () => {
             fornecedor_id: fornObj,
           },
         }))
-        setParcelasAgenda((prev) => [...enriquecidas, ...prev])
+
+        setParcelasAgenda((prev) => {
+          const mapaNovas = new Map(enriquecidas.map((p) => [p.id, p]))
+          const idsNovas = new Set(mapaNovas.keys())
+          const atualizadas = prev.map((item) =>
+            idsNovas.has(item.id) ? { ...item, ...mapaNovas.get(item.id) } : item,
+          )
+          const idsJaExistentes = new Set(prev.map((item) => item.id))
+          const verdadeiramenteNovas = enriquecidas.filter((p) => !idsJaExistentes.has(p.id))
+          return [...verdadeiramenteNovas, ...atualizadas]
+        })
 
         // Atualiza totais em aberto por fornecedor localmente
         if (formFornLancFornecedorId) {
           setTotaisFornecedorAberto((prev) => {
             const novoMapa = new Map(prev)
-            const pendentesNovas = novasParcelas.filter((p) => p.status === 'Pendente')
+            const pendentesNovas = parcelasRetornoForn.filter((p) => p.status === 'Pendente')
             const somaNovas = pendentesNovas.reduce((acc, p) => acc + (p.valor || 0), 0)
             const atual = novoMapa.get(formFornLancFornecedorId) || {
               totalEmAberto: 0,
               qtdParcelas: 0,
             }
             novoMapa.set(formFornLancFornecedorId, {
-              totalEmAberto: atual.totalEmAberto + somaNovas,
-              qtdParcelas: atual.qtdParcelas + pendentesNovas.length,
+              totalEmAberto: lancFornecedorEdicao ? somaNovas : atual.totalEmAberto + somaNovas,
+              qtdParcelas: lancFornecedorEdicao
+                ? pendentesNovas.length
+                : atual.qtdParcelas + pendentesNovas.length,
             })
             return novoMapa
           })
         }
       }
+
+      // Incrementa versão da grade mês × loja para invalidar cache da Grade Mensal
+      setVersaoGradeAno((v) => v + 1)
 
       // Se a competência do lançamento não estiver selecionada, adiciona-a à seleção para o usuário vê-lo
       setCompetenciasSelecionadas((prev) => {

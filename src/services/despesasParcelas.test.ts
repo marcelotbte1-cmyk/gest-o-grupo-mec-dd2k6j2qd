@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { gerarParcelasAutomaticas, somarDataVencimento } from './despesas'
+import {
+  gerarParcelasAutomaticas,
+  somarDataVencimento,
+  calcularReprecificacaoParcelasPendentes,
+} from './despesas'
+import type { DespesaParcela } from '@/types'
 
 describe('Parcelamento de Despesas e Fornecedores', () => {
   it('deve gerar 1 parcela à vista sem alteração de valor', () => {
@@ -87,5 +92,80 @@ describe('Parcelamento de Despesas e Fornecedores', () => {
     // 31 de janeiro somado de 3 meses deve cair em 30 de abril
     const vencAbr = somarDataVencimento('2025-01-31', 3, 'mensal')
     expect(vencAbr).toBe('2025-04-30')
+  })
+
+  it('deve reprecificar parcela única pendente com o novo valor exato', () => {
+    // Caso real: FGTS de 131,92 / 133,92 alterado para 141,42
+    const parcelasPendentes: DespesaParcela[] = [
+      {
+        id: 'parc-1',
+        lancamento_id: 'lanc-1',
+        loja_id: 'lj-1',
+        numero_parcela: 1,
+        total_parcelas: 1,
+        identificador_parcela: '1/1',
+        valor: 131.92,
+        data_vencimento: '2026-10-06',
+        status: 'Pendente',
+      },
+    ]
+
+    const reprec = calcularReprecificacaoParcelasPendentes(parcelasPendentes, 141.42)
+    expect(reprec).toHaveLength(1)
+    expect(reprec[0].id).toBe('parc-1')
+    expect(reprec[0].valorNovo).toBe(141.42)
+    expect(reprec[0].valorAnterior).toBe(131.92)
+  })
+
+  it('deve reprecificar múltiplas parcelas pendentes distribuindo igualmente com ajuste na última', () => {
+    // 3 parcelas pendentes com novo total de 100,00 -> 33,33, 33,33 e 33,34
+    const parcelasPendentes: DespesaParcela[] = [
+      {
+        id: 'p1',
+        lancamento_id: 'l1',
+        loja_id: 'lj-1',
+        numero_parcela: 1,
+        total_parcelas: 3,
+        identificador_parcela: '1/3',
+        valor: 30,
+        data_vencimento: '2026-10-10',
+        status: 'Pendente',
+      },
+      {
+        id: 'p2',
+        lancamento_id: 'l1',
+        loja_id: 'lj-1',
+        numero_parcela: 2,
+        total_parcelas: 3,
+        identificador_parcela: '2/3',
+        valor: 30,
+        data_vencimento: '2026-11-10',
+        status: 'Pendente',
+      },
+      {
+        id: 'p3',
+        lancamento_id: 'l1',
+        loja_id: 'lj-1',
+        numero_parcela: 3,
+        total_parcelas: 3,
+        identificador_parcela: '3/3',
+        valor: 30,
+        data_vencimento: '2026-12-10',
+        status: 'Pendente',
+      },
+    ]
+
+    const reprec = calcularReprecificacaoParcelasPendentes(parcelasPendentes, 100)
+    expect(reprec).toHaveLength(3)
+    expect(reprec[0].valorNovo).toBe(33.33)
+    expect(reprec[1].valorNovo).toBe(33.33)
+    expect(reprec[2].valorNovo).toBe(33.34)
+    const soma = reprec.reduce((acc, r) => acc + r.valorNovo, 0)
+    expect(Math.round(soma * 100) / 100).toBe(100.0)
+  })
+
+  it('deve retornar array vazio se não houver parcelas pendentes', () => {
+    const reprec = calcularReprecificacaoParcelasPendentes([], 500)
+    expect(reprec).toEqual([])
   })
 })

@@ -484,6 +484,8 @@ export async function salvarLancamentoDespesa(
       ? [...atual.historico_auditoria]
       : []
 
+    const valorMudou = Math.abs((atual.valor || 0) - input.valor) >= 0.005
+
     const entradaAuditoria: HistoricoAuditoriaLancamento = {
       data: agoraIso,
       usuario_id: input.usuario_id,
@@ -514,24 +516,134 @@ export async function salvarLancamentoDespesa(
       console.warn('Aviso ao registrar auditoria geral:', e)
     }
 
-    return await pb.collection('despesas_lancamentos').update<DespesaLancamento>(input.id, {
-      tipo: tipoFinal,
-      classificacao: classificacaoFinal,
-      loja_id: input.loja_id,
-      data: dataLimpa,
-      competencia,
-      ano,
-      mes,
-      grupo_id: input.grupo_id || null,
-      descricao_id: input.descricao_id || null,
-      fornecedor_id: input.fornecedor_id || null,
-      fornecedor_nome: input.fornecedor_nome?.trim() || '',
-      valor: input.valor,
-      observacao: input.observacao?.trim() || '',
-      atualizado_por_id: input.usuario_id || null,
-      atualizado_por_nome: input.usuario_nome || '',
-      historico_auditoria: historicoAtual,
-    })
+    // Se o valor mudou, buscar as parcelas existentes para reprecificar as NÃO PAGAS (Pendente)
+    let parcelasAtualizadasRetorno: DespesaParcela[] = []
+    if (valorMudou) {
+      try {
+        const parcelasExistentes = await listarParcelasPorLancamento(input.id)
+        const parcelasPendentes = parcelasExistentes.filter((p) => p.status === 'Pendente')
+
+        if (parcelasPendentes.length > 0) {
+          const reprecificadas = calcularReprecificacaoParcelasPendentes(
+            parcelasPendentes,
+            input.valor,
+          )
+
+          // Atualiza as parcelas pendentes via batch ou sequencial mantendo datas de vencimento intactas
+          const mapaNovosValores = new Map(reprecificadas.map((r) => [r.id, r.valorNovo]))
+
+          try {
+            const batch = pb.createBatch()
+            for (const r of reprecificadas) {
+              batch.collection('despesas_parcelas').update(r.id, {
+                valor: r.valorNovo,
+                tipo: tipoFinal,
+                classificacao: classificacaoFinal,
+                loja_id: input.loja_id,
+                fornecedor_id: input.fornecedor_id || null,
+                fornecedor_nome: input.fornecedor_nome?.trim() || '',
+              })
+            }
+            const batchRes = await batch.send()
+            for (const item of batchRes) {
+              if ((item as any)?.body) {
+                parcelasAtualizadasRetorno.push((item as any).body as DespesaParcela)
+              }
+            }
+          } catch (errBatch) {
+            console.warn(
+              'Erro ao atualizar parcelas pendentes via batch, usando fallback:',
+              errBatch,
+            )
+            for (const r of reprecificadas) {
+              try {
+                const at = await pb.collection('despesas_parcelas').update<DespesaParcela>(r.id, {
+                  valor: r.valorNovo,
+                  tipo: tipoFinal,
+                  classificacao: classificacaoFinal,
+                  loja_id: input.loja_id,
+                  fornecedor_id: input.fornecedor_id || null,
+                  fornecedor_nome: input.fornecedor_nome?.trim() || '',
+                })
+                parcelasAtualizadasRetorno.push(at)
+              } catch (errSingle) {
+                console.error(`Erro ao atualizar parcela ${r.id}:`, errSingle)
+              }
+            }
+          }
+
+          // Se o batch retornou menos que o total, mescla com as existentes atualizadas
+          if (parcelasAtualizadasRetorno.length < reprecificadas.length) {
+            parcelasAtualizadasRetorno = parcelasPendentes.map((p) => {
+              const novoVal = mapaNovosValores.get(p.id)
+              return novoVal !== undefined ? { ...p, valor: novoVal } : p
+            })
+          }
+
+          // Montar descrição da reprecificação para trilha de auditoria
+          const detalhesReprecificacao = reprecificadas
+            .map(
+              (r) =>
+                `parcela ${r.id}: de R$ ${r.valorAnterior.toFixed(2)} para R$ ${r.valorNovo.toFixed(2)}`,
+            )
+            .join('; ')
+
+          const entradaAuditoriaParcelas: HistoricoAuditoriaLancamento = {
+            data: agoraIso,
+            usuario_id: input.usuario_id,
+            usuario_nome: input.usuario_nome,
+            valor_anterior: atual.valor,
+            valor_novo: input.valor,
+            acao: 'edicao',
+            detalhes: `Parcelas pendentes reprecificadas (${reprecificadas.length} parcela(s)): ${detalhesReprecificacao}`,
+          }
+          historicoAtual.push(entradaAuditoriaParcelas)
+
+          try {
+            await pb.collection('auditoria').create({
+              usuario_id: input.usuario_id || null,
+              entidade: 'despesas_parcelas',
+              registro_id: input.id,
+              campo: 'valor_parcelas_pendentes',
+              valor_anterior: String(atual.valor),
+              valor_novo: String(input.valor),
+              justificativa: `Reprecificação automática de ${reprecificadas.length} parcela(s) pendente(s) após edição do valor do lançamento para R$ ${input.valor.toFixed(2)} por ${input.usuario_nome || 'usuário'}: ${detalhesReprecificacao}`,
+            })
+          } catch (eParcAud) {
+            console.warn('Aviso ao registrar auditoria de parcelas reprecificadas:', eParcAud)
+          }
+        }
+      } catch (errParcs) {
+        console.error('Erro ao reprecificar parcelas pendentes na edição:', errParcs)
+      }
+    }
+
+    const atualizado = await pb
+      .collection('despesas_lancamentos')
+      .update<DespesaLancamento>(input.id, {
+        tipo: tipoFinal,
+        classificacao: classificacaoFinal,
+        loja_id: input.loja_id,
+        data: dataLimpa,
+        competencia,
+        ano,
+        mes,
+        grupo_id: input.grupo_id || null,
+        descricao_id: input.descricao_id || null,
+        fornecedor_id: input.fornecedor_id || null,
+        fornecedor_nome: input.fornecedor_nome?.trim() || '',
+        valor: input.valor,
+        observacao: input.observacao?.trim() || '',
+        atualizado_por_id: input.usuario_id || null,
+        atualizado_por_nome: input.usuario_nome || '',
+        historico_auditoria: historicoAtual,
+      })
+
+    return {
+      ...atualizado,
+      parcelasGeradas:
+        parcelasAtualizadasRetorno.length > 0 ? parcelasAtualizadasRetorno : undefined,
+    } as DespesaLancamento & { parcelasGeradas?: DespesaParcela[] }
   }
 
   // Criação
@@ -755,6 +867,39 @@ export function gerarParcelasAutomaticas(params: GerarParcelasParams): PreviewPa
   }
 
   return resultado
+}
+
+/**
+ * Calcula os novos valores das parcelas pendentes distribuindo o valor novo igualmente
+ * e ajustando os centavos na última parcela pendente (mesmo critério de gerarParcelasAutomaticas).
+ * Retorna lista de { id, valorNovo, valorAnterior } para as parcelas pendentes.
+ */
+export function calcularReprecificacaoParcelasPendentes(
+  parcelasPendentes: DespesaParcela[],
+  valorNovoTotal: number,
+): Array<{ id: string; valorNovo: number; valorAnterior: number }> {
+  const n = parcelasPendentes.length
+  if (n === 0) return []
+
+  const totalCentavos = Math.max(0, Math.round(valorNovoTotal * 100))
+  const centavosBase = Math.floor(totalCentavos / n)
+  const restoCentavos = totalCentavos - centavosBase * n
+
+  // Ordena por numero_parcela para garantir que a última parcela receba o ajuste de centavos
+  const ordenadas = [...parcelasPendentes].sort(
+    (a, b) => (a.numero_parcela || 0) - (b.numero_parcela || 0),
+  )
+
+  return ordenadas.map((p, idx) => {
+    const ehUltima = idx === n - 1
+    const centavosDesta = ehUltima ? centavosBase + restoCentavos : centavosBase
+    const valorNovo = centavosDesta / 100
+    return {
+      id: p.id,
+      valorNovo,
+      valorAnterior: p.valor || 0,
+    }
+  })
 }
 
 // ==========================================
