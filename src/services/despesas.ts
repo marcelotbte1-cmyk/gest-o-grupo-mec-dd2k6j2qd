@@ -1414,41 +1414,133 @@ export async function listarMargensDRE(competencia: string): Promise<DreMargemCm
 
 export async function salvarMargemDRE(input: {
   competencia: string
-  loja_id: string
+  loja_id?: string
   operacao_codigo: string
-  operacao_nome?: string
+  operacao_nome: string
   margem_cmv_percentual: number
   ajustado_por_id?: string
   ajustado_por_nome?: string
   observacao?: string
 }): Promise<DreMargemCmv> {
-  const existing = await pb
-    .collection('dre_margens_cmv')
-    .getFullList<DreMargemCmv>({
-      filter: `competencia = '${input.competencia}' && loja_id = '${input.loja_id}' && operacao_codigo = '${input.operacao_codigo}'`,
-    })
-    .catch(() => [])
-
-  if (existing.length > 0) {
-    return await pb.collection('dre_margens_cmv').update<DreMargemCmv>(existing[0].id, {
-      margem_cmv_percentual: input.margem_cmv_percentual,
-      operacao_nome: input.operacao_nome,
-      ajustado_por_id: input.ajustado_por_id || null,
-      ajustado_por_nome: input.ajustado_por_nome || '',
-      observacao: input.observacao || '',
-    })
-  }
-
-  return await pb.collection('dre_margens_cmv').create<DreMargemCmv>({
+  const registros = await salvarMargemOperacaoGrupo({
     competencia: input.competencia,
-    loja_id: input.loja_id,
     operacao_codigo: input.operacao_codigo,
     operacao_nome: input.operacao_nome,
     margem_cmv_percentual: input.margem_cmv_percentual,
-    ajustado_por_id: input.ajustado_por_id || null,
-    ajustado_por_nome: input.ajustado_por_nome || '',
-    observacao: input.observacao || '',
+    ajustado_por_id: input.ajustado_por_id,
+    ajustado_por_nome: input.ajustado_por_nome,
+    observacao: input.observacao,
   })
+
+  if (input.loja_id) {
+    const matchLoja = registros.find((r) => r.loja_id === input.loja_id)
+    if (matchLoja) return matchLoja
+  }
+  return registros[0] || ({} as DreMargemCmv)
+}
+
+/**
+ * Grava a margem de lucro bruto para TODO o grupo de lojas da operação na competência informada.
+ * Atualiza todos os registros existentes das lojas daquela operação e cria para as que faltarem,
+ * mantendo o grupo 100% homogêneo.
+ */
+export async function salvarMargemOperacaoGrupo(input: {
+  competencia: string
+  operacao_codigo: string
+  operacao_nome: string
+  margem_cmv_percentual: number
+  ajustado_por_id?: string
+  ajustado_por_nome?: string
+  observacao?: string
+}): Promise<DreMargemCmv[]> {
+  // 1. Carrega todas as lojas para identificar quais pertencem a esta operação
+  const todasLojas = await comRetry(
+    () => pb.collection('lojas').getFullList<Loja>(),
+    2,
+    300,
+    'listar lojas salvarMargemOperacaoGrupo',
+  ).catch(() => [] as Loja[])
+
+  const lojasDaOperacao = todasLojas.filter(
+    (l) => identificarOperacaoCodigoLoja(l).codigo === input.operacao_codigo,
+  )
+
+  // 2. Busca registros existentes de dre_margens_cmv para esta competência e operação
+  const existentes = await comRetry(
+    () =>
+      pb.collection('dre_margens_cmv').getFullList<DreMargemCmv>({
+        filter: `competencia = '${input.competencia}' && operacao_codigo = '${input.operacao_codigo}'`,
+      }),
+    2,
+    300,
+    `dre_margens_cmv ${input.competencia} ${input.operacao_codigo}`,
+  ).catch(() => [] as DreMargemCmv[])
+
+  const mapaExistentesPorLoja = new Map<string, DreMargemCmv>()
+  for (const ex of existentes) {
+    if (ex.loja_id) mapaExistentesPorLoja.set(ex.loja_id, ex)
+  }
+
+  const resultados: DreMargemCmv[] = []
+
+  // Se não houver lojas cadastradas na base para a operação, atualiza os registros órfãos ou cria um
+  if (lojasDaOperacao.length === 0) {
+    if (existentes.length > 0) {
+      for (const ex of existentes) {
+        const atualizado = await pb.collection('dre_margens_cmv').update<DreMargemCmv>(ex.id, {
+          margem_cmv_percentual: input.margem_cmv_percentual,
+          operacao_nome: input.operacao_nome,
+          ajustado_por_id: input.ajustado_por_id || null,
+          ajustado_por_nome: input.ajustado_por_nome || '',
+          observacao: input.observacao || 'Atualizado por operação (grupo)',
+        })
+        resultados.push(atualizado)
+      }
+    } else {
+      const criado = await pb.collection('dre_margens_cmv').create<DreMargemCmv>({
+        competencia: input.competencia,
+        loja_id: '',
+        operacao_codigo: input.operacao_codigo,
+        operacao_nome: input.operacao_nome,
+        margem_cmv_percentual: input.margem_cmv_percentual,
+        ajustado_por_id: input.ajustado_por_id || null,
+        ajustado_por_nome: input.ajustado_por_nome || '',
+        observacao: input.observacao || 'Cadastrado por operação (grupo)',
+      })
+      resultados.push(criado)
+    }
+    return resultados
+  }
+
+  // 3. Atualiza ou cria para cada loja da operação
+  for (const lj of lojasDaOperacao) {
+    const ex = mapaExistentesPorLoja.get(lj.id)
+    if (ex) {
+      const atualizado = await pb.collection('dre_margens_cmv').update<DreMargemCmv>(ex.id, {
+        margem_cmv_percentual: input.margem_cmv_percentual,
+        operacao_codigo: input.operacao_codigo,
+        operacao_nome: input.operacao_nome,
+        ajustado_por_id: input.ajustado_por_id || null,
+        ajustado_por_nome: input.ajustado_por_nome || '',
+        observacao: input.observacao || 'Atualizado por operação (grupo homogêneo)',
+      })
+      resultados.push(atualizado)
+    } else {
+      const criado = await pb.collection('dre_margens_cmv').create<DreMargemCmv>({
+        competencia: input.competencia,
+        loja_id: lj.id,
+        operacao_codigo: input.operacao_codigo,
+        operacao_nome: input.operacao_nome,
+        margem_cmv_percentual: input.margem_cmv_percentual,
+        ajustado_por_id: input.ajustado_por_id || null,
+        ajustado_por_nome: input.ajustado_por_nome || '',
+        observacao: input.observacao || 'Criado para loja do grupo da operação',
+      })
+      resultados.push(criado)
+    }
+  }
+
+  return resultados
 }
 
 /**
@@ -1477,7 +1569,7 @@ export async function buscarMargensSugeridasMesAnterior(
 
 /**
  * Replicar margens do mês anterior para a competência destino informada.
- * Apenas cria/atualiza os registros de dre_margens_cmv para as operações/lojas existentes no mês anterior.
+ * Aplica o modelo homogêneo por operação para todas as lojas da operação na competência destino.
  */
 export async function replicarMargensMesAnterior(params: {
   competenciaDestino: string
@@ -1489,11 +1581,25 @@ export async function replicarMargensMesAnterior(params: {
     return { totalCriados: 0, registros: [] }
   }
 
-  const criados: DreMargemCmv[] = []
+  // Agrupa margens anteriores por operacao_codigo (prevalecendo o registro mais recente)
+  const mapaPorOperacao = new Map<string, DreMargemCmv>()
   for (const m of margensAnteriores) {
-    const salvo = await salvarMargemDRE({
+    const anterior = mapaPorOperacao.get(m.operacao_codigo)
+    if (!anterior) {
+      mapaPorOperacao.set(m.operacao_codigo, m)
+    } else {
+      const dtM = m.updated || m.created || ''
+      const dtAnt = anterior.updated || anterior.created || ''
+      if (dtM >= dtAnt) {
+        mapaPorOperacao.set(m.operacao_codigo, m)
+      }
+    }
+  }
+
+  const criados: DreMargemCmv[] = []
+  for (const m of mapaPorOperacao.values()) {
+    const salvos = await salvarMargemOperacaoGrupo({
       competencia: params.competenciaDestino,
-      loja_id: m.loja_id,
       operacao_codigo: m.operacao_codigo,
       operacao_nome: m.operacao_nome,
       margem_cmv_percentual: m.margem_cmv_percentual,
@@ -1501,7 +1607,7 @@ export async function replicarMargensMesAnterior(params: {
       ajustado_por_nome: params.usuarioNome,
       observacao: `Replicado do mês anterior para ${params.competenciaDestino}`,
     })
-    criados.push(salvo)
+    criados.push(...salvos)
   }
 
   return { totalCriados: criados.length, registros: criados }
@@ -1527,6 +1633,21 @@ export async function replicarMargensAnoInteiro(params: {
     return { mesesReplicados: [], totalRegistrosCriados: 0, margensJaneiroQtd: 0 }
   }
 
+  // Agrupa janeiro por operacao_codigo (prevalecendo o mais recente)
+  const operacoesJaneiro = new Map<string, DreMargemCmv>()
+  for (const base of margensJaneiro) {
+    const anterior = operacoesJaneiro.get(base.operacao_codigo)
+    if (!anterior) {
+      operacoesJaneiro.set(base.operacao_codigo, base)
+    } else {
+      const dtB = base.updated || base.created || ''
+      const dtAnt = anterior.updated || anterior.created || ''
+      if (dtB >= dtAnt) {
+        operacoesJaneiro.set(base.operacao_codigo, base)
+      }
+    }
+  }
+
   // Busca todas as margens do ano para saber quais meses já têm margem cadastrada
   const todasMargensAno = await comRetry(
     () =>
@@ -1550,10 +1671,9 @@ export async function replicarMargensAnoInteiro(params: {
     const compMes = `${params.ano}-${String(m).padStart(2, '0')}`
     if (!mesesComMargem.has(compMes)) {
       mesesReplicados.push(compMes)
-      for (const base of margensJaneiro) {
-        await salvarMargemDRE({
+      for (const base of operacoesJaneiro.values()) {
+        const salvos = await salvarMargemOperacaoGrupo({
           competencia: compMes,
-          loja_id: base.loja_id,
           operacao_codigo: base.operacao_codigo,
           operacao_nome: base.operacao_nome,
           margem_cmv_percentual: base.margem_cmv_percentual,
@@ -1561,7 +1681,7 @@ export async function replicarMargensAnoInteiro(params: {
           ajustado_por_nome: params.usuarioNome,
           observacao: `Replicado de ${compJaneiro} para o ano ${params.ano}`,
         })
-        totalRegistrosCriados += 1
+        totalRegistrosCriados += salvos.length
       }
     }
   }
@@ -1569,10 +1689,9 @@ export async function replicarMargensAnoInteiro(params: {
   return {
     mesesReplicados,
     totalRegistrosCriados,
-    margensJaneiroQtd: margensJaneiro.length,
+    margensJaneiroQtd: operacoesJaneiro.size,
   }
 }
-
 export interface DadosBrutosDreCompetencia {
   competencia: string
   fechamentos: Fechamento[]
