@@ -1411,9 +1411,12 @@ export async function carregarParcelasCaixaMes(
           lojaAcc.foraDre += item.valor
         }
       } else {
-        totDesp += item.valor
-        if (lojaAcc) {
-          lojaAcc.despesas += item.valor
+        // Alinhamento Desp: exclui parcelas de lançamentos tipo='fornecedor' (boletos ficam só no caixa/grade dia a dia)
+        if (item.tipo !== 'fornecedor') {
+          totDesp += item.valor
+          if (lojaAcc) {
+            lojaAcc.despesas += item.valor
+          }
         }
       }
     }
@@ -2004,6 +2007,11 @@ export function apurarDreIloEmMemoria(params: {
       lancExpand?.classificacao ||
       (p.tipo === 'fornecedor' || lancExpand?.tipo === 'fornecedor' ? 'CMV' : 'Despesa')
     if (classif === 'CMV') continue
+
+    // Alinhamento Desp / DRE: exclui parcelas de lançamentos tipo='fornecedor'
+    const tipoEfetivo =
+      p.tipo || lancExpand?.tipo || ((p as any).fornecedor_id ? 'fornecedor' : 'despesa')
+    if (tipoEfetivo === 'fornecedor') continue
 
     const grpId = p.grupoId || (p as any).grupo_id || lancExpand?.grupo_id
     if (grpId && setGruposExcluidos.has(grpId)) {

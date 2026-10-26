@@ -32,8 +32,9 @@ export function GradeDespesasGruposTab({
   const carregarDados = async () => {
     setCarregando(true)
     try {
-      // Busca lançamentos com tipo despesa do ano e lista de grupos
-      const filterAno = `tipo = 'despesa' && competencia ~ '${anoFiltro}'`
+      // Busca lançamentos com tipo despesa e classificação Despesa do ano e lista de grupos
+      // Exclui lançamentos tipo='despesa' com classificação='CMV' (ex.: Mercadoria para Degustação)
+      const filterAno = `tipo = 'despesa' && classificacao = 'Despesa' && competencia ~ '${anoFiltro}'`
       const [res, grps] = await Promise.all([
         pb.collection('despesas_lancamentos').getFullList<DespesaLancamento>({
           filter: filterAno,
@@ -83,10 +84,11 @@ export function GradeDespesasGruposTab({
     return list
   }, [anoFiltro])
 
-  // Filtra por loja
+  // Filtra por loja e assegura classificacao = 'Despesa' (excluindo CMV mesmo que tipo='despesa')
   const lancamentosFiltrados = useMemo(() => {
-    if (lojaFiltroId === 'todas') return lancamentos
-    return lancamentos.filter((l) => l.loja_id === lojaFiltroId)
+    const apenasDespesas = lancamentos.filter((l) => (l.classificacao || 'Despesa') === 'Despesa')
+    if (lojaFiltroId === 'todas') return apenasDespesas
+    return apenasDespesas.filter((l) => l.loja_id === lojaFiltroId)
   }, [lancamentos, lojaFiltroId])
 
   const mapaGruposCadastrados = useMemo(() => {

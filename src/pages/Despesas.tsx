@@ -1147,7 +1147,10 @@ export const Despesas: React.FC = () => {
         if (estaForaDre) {
           item.foraDre += val
         } else {
-          item.despesas += val
+          // Alinhamento Desp: exclui parcelas cujo lançamento seja tipo='fornecedor' (boletos ficam só no caixa/grade dia a dia)
+          if (p.tipo !== 'fornecedor') {
+            item.despesas += val
+          }
         }
       }
     }

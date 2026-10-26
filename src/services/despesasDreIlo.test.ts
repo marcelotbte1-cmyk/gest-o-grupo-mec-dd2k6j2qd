@@ -695,4 +695,69 @@ describe('calcularDreIloMes - Fonte de Faturamento e decomposição do ILO', () 
     expect(comExclusao.itensDespesasCaixa).toHaveLength(1)
     expect(comExclusao.itensDespesasCaixa[0].id).toBe('p1')
   })
+
+  it('exclui parcelas de tipo="fornecedor" do Desp/despesasOperacionaisCaixa (boletos ficam só no caixa/grade dia a dia)', () => {
+    const dadosBrutos = {
+      competencia: '2026-01',
+      fechamentos: [],
+      metasDistribuicao: [],
+      margens: [],
+      gruposExcluidosDreIds: [],
+      parcelasCaixa: [
+        // Despesa comum tipo='despesa', classificacao='Despesa'
+        {
+          id: 'p_desp',
+          lancamentoId: 'l_desp',
+          lojaId: 'loja1',
+          tipo: 'despesa' as const,
+          classificacao: 'Despesa' as const,
+          grupoId: 'grp1',
+          fornecedorNome: 'Luz',
+          descricao: 'Energia',
+          valor: 5000,
+          dataPosicionada: '2026-01-05',
+          diaDoMes: 5,
+          usouFallbackVencimento: false,
+          dataPagamento: '2026-01-05',
+          dataVencimento: '2026-01-05',
+          numeroParcela: 1,
+          totalParcelas: 1,
+          identificadorParcela: '1/1',
+        },
+        // Parcela de boleto tipo='fornecedor', mas classificacao='Despesa' (ex.: boleto Água R$ 696,70 pago no caixa)
+        {
+          id: 'p_forn_desp',
+          lancamentoId: 'l_forn',
+          lojaId: 'loja1',
+          tipo: 'fornecedor' as const,
+          classificacao: 'Despesa' as const,
+          grupoId: 'grp_agua',
+          fornecedorNome: 'Água',
+          descricao: 'Boleto Água',
+          valor: 696.7,
+          dataPosicionada: '2026-01-05',
+          diaDoMes: 5,
+          usouFallbackVencimento: false,
+          dataPagamento: '2026-01-05',
+          dataVencimento: '2026-01-05',
+          numeroParcela: 1,
+          totalParcelas: 1,
+          identificadorParcela: '1/1',
+        },
+      ],
+    }
+
+    const resultado = apurarDreIloEmMemoria({
+      competencia: '2026-01',
+      lojaId: 'loja1',
+      lojas: mockLojas,
+      dadosBrutos,
+      gruposExcluidosDreIds: [],
+    })
+
+    // Desp deve contar SOMENTE p_desp (5000), excluindo o boleto tipo='fornecedor' (696.70)
+    expect(resultado.despesasOperacionaisCaixa).toBe(5000)
+    expect(resultado.itensDespesasCaixa).toHaveLength(1)
+    expect(resultado.itensDespesasCaixa[0].id).toBe('p_desp')
+  })
 })
