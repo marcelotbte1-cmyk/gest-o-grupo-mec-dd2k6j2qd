@@ -1921,27 +1921,39 @@ export function apurarDreIloEmMemoria(params: {
     })
   }
 
-  // Mapa de margens cadastradas
-  // Se lojaId for específico, procura a margem da loja ou de 'todas'
+  // Mapa de margens cadastradas: a margem da operação é homogênea.
+  // Se houver múltiplos registros para a operação, prevalece o mais recentemente atualizado (updated || created).
+  // Se lojaId for específico, tenta primeiro o registro da loja e depois o mais recente da operação.
   const mapaMargem = new Map<string, number>()
+  const mapaTimestampOperacao = new Map<string, string>()
+
   for (const m of margens) {
+    const tsM = m.updated || m.created || ''
     if (lojaId && lojaId !== 'todas') {
       if (m.loja_id === lojaId) {
         mapaMargem.set(m.operacao_codigo, m.margem_cmv_percentual)
+        mapaTimestampOperacao.set(m.operacao_codigo, '9999-99-99') // prioridade máxima para a própria loja
+      } else if (!mapaMargem.has(m.operacao_codigo)) {
+        mapaMargem.set(m.operacao_codigo, m.margem_cmv_percentual)
+        mapaTimestampOperacao.set(m.operacao_codigo, tsM)
+      } else {
+        const tsAtual = mapaTimestampOperacao.get(m.operacao_codigo) || ''
+        if (tsM > tsAtual) {
+          mapaMargem.set(m.operacao_codigo, m.margem_cmv_percentual)
+          mapaTimestampOperacao.set(m.operacao_codigo, tsM)
+        }
       }
     } else {
-      // Consolidado: primeira correspondência por operação
+      // Consolidado: prevalece o registro mais recentemente atualizado da operação
       if (!mapaMargem.has(m.operacao_codigo)) {
         mapaMargem.set(m.operacao_codigo, m.margem_cmv_percentual)
-      }
-    }
-  }
-
-  // Fallback: se lojaId específica não tiver registro próprio na competência, aproveita margem da operação
-  if (lojaId && lojaId !== 'todas') {
-    for (const m of margens) {
-      if (!mapaMargem.has(m.operacao_codigo)) {
-        mapaMargem.set(m.operacao_codigo, m.margem_cmv_percentual)
+        mapaTimestampOperacao.set(m.operacao_codigo, tsM)
+      } else {
+        const tsAtual = mapaTimestampOperacao.get(m.operacao_codigo) || ''
+        if (tsM > tsAtual) {
+          mapaMargem.set(m.operacao_codigo, m.margem_cmv_percentual)
+          mapaTimestampOperacao.set(m.operacao_codigo, tsM)
+        }
       }
     }
   }
@@ -1958,7 +1970,9 @@ export function apurarDreIloEmMemoria(params: {
 
     if (temMargem) {
       temAlgumaMargemDefinida = true
-      const valCmv = dados.total * (margemDef / 100)
+      // O percentual cadastrado em dre_margens_cmv é a MARGEM DE LUCRO BRUTO.
+      // CMV = faturamento × (100 − margem%) / 100.
+      const valCmv = dados.total * ((100 - margemDef) / 100)
       cmvTotal += valCmv
       operacoesBlocos.push({
         operacaoCodigo: opCod,

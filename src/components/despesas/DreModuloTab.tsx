@@ -33,7 +33,7 @@ import {
 import {
   calcularDreIloMes,
   carregarDadosDreCompetencias,
-  salvarMargemDRE,
+  salvarMargemOperacaoGrupo,
   buscarMargensSugeridasMesAnterior,
   replicarMargensMesAnterior,
   replicarMargensAnoInteiro,
@@ -52,6 +52,8 @@ export interface DreModuloTabProps {
   usuarioId?: string
   usuarioNome?: string
   formatBRL: (val: number) => string
+  onMargensAlteradas?: () => Promise<void> | void
+  recarregarGradeAno?: () => Promise<void> | void
 }
 
 export const DreModuloTab: React.FC<DreModuloTabProps> = ({
@@ -66,6 +68,8 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
   usuarioId,
   usuarioNome,
   formatBRL,
+  onMargensAlteradas,
+  recarregarGradeAno,
 }) => {
   const { toast } = useToast()
 
@@ -343,6 +347,12 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
       })
       setModalReplicarMesAberto(false)
       await carregarDadosDRE()
+      if (onMargensAlteradas) {
+        await onMargensAlteradas()
+      }
+      if (recarregarGradeAno) {
+        await recarregarGradeAno()
+      }
     } catch (err: any) {
       toast({
         title: 'Erro ao replicar margens',
@@ -430,11 +440,17 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
         usuarioNome,
       })
       toast({
-        title: 'Margens replicadas para 2026',
-        description: `${res.totalRegistrosCriados} registros criados para ${res.mesesReplicados.length} meses sem margem prévia.`,
+        title: 'Margens replicadas para o ano de 2026',
+        description: `${res.totalRegistrosCriados} registros criados em ${res.mesesReplicados.length} meses (${res.mesesReplicados.join(', ')}).`,
       })
       setModalReplicarAnoAberto(false)
       await carregarDadosDRE()
+      if (onMargensAlteradas) {
+        await onMargensAlteradas()
+      }
+      if (recarregarGradeAno) {
+        await recarregarGradeAno()
+      }
     } catch (err: any) {
       toast({
         title: 'Erro ao replicar margens para 2026',
@@ -451,9 +467,8 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
     if (!podeGerenciar) return
     setSalvandoMargens(true)
     try {
-      // Para cada operação que tiver valor digitado, salva no banco
+      // Edição da margem POR OPERAÇÃO gravando homogêneo em todas as lojas da operação via salvarMargemOperacaoGrupo
       const promessas: Promise<any>[] = []
-      const lojaAlvoId = lojaSelecionadaId !== 'todas' ? lojaSelecionadaId : lojas[0]?.id || ''
 
       for (const [opCod, valStr] of Object.entries(margensEditaveis)) {
         const valNum = parseFloat(valStr.replace(',', '.'))
@@ -461,49 +476,36 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
           const opNome =
             dreResumo?.operacoes.find((o) => o.operacaoCodigo === opCod)?.operacaoNome || opCod
 
-          // Se estiver em 'todas', salva para todas as lojas correspondentes ou individual
-          if (lojaSelecionadaId === 'todas') {
-            for (const l of lojas) {
-              promessas.push(
-                salvarMargemDRE({
-                  competencia,
-                  loja_id: l.id,
-                  operacao_codigo: opCod,
-                  operacao_nome: opNome,
-                  margem_cmv_percentual: valNum,
-                  ajustado_por_id: usuarioId,
-                  ajustado_por_nome: usuarioNome,
-                  observacao: `Ajuste consolidado DRE ${competencia}`,
-                }),
-              )
-            }
-          } else if (lojaAlvoId) {
-            promessas.push(
-              salvarMargemDRE({
-                competencia,
-                loja_id: lojaAlvoId,
-                operacao_codigo: opCod,
-                operacao_nome: opNome,
-                margem_cmv_percentual: valNum,
-                ajustado_por_id: usuarioId,
-                ajustado_por_nome: usuarioNome,
-                observacao: `Ajuste manual DRE ${competencia}`,
-              }),
-            )
-          }
+          promessas.push(
+            salvarMargemOperacaoGrupo({
+              competencia,
+              operacao_codigo: opCod,
+              operacao_nome: opNome,
+              margem_cmv_percentual: valNum,
+              ajustado_por_id: usuarioId,
+              ajustado_por_nome: usuarioNome,
+              observacao: `Ajuste da margem de lucro bruto DRE ${competencia}`,
+            }),
+          )
         }
       }
 
       await Promise.all(promessas)
       toast({
-        title: 'Margens de CMV gravadas',
-        description: `Percentuais de CMV da competência ${competencia} salvos com sucesso.`,
+        title: 'Margens de lucro bruto gravadas',
+        description: `Margens de lucro bruto da competência ${competencia} salvas com sucesso em todas as lojas da operação.`,
       })
       await carregarDadosDRE()
+      if (onMargensAlteradas) {
+        await onMargensAlteradas()
+      }
+      if (recarregarGradeAno) {
+        await recarregarGradeAno()
+      }
     } catch (err: any) {
       toast({
         title: 'Erro ao salvar margens',
-        description: err?.message || 'Falha ao gravar percentuais de CMV.',
+        description: err?.message || 'Falha ao gravar margem de lucro bruto.',
         variant: 'destructive',
       })
     } finally {
@@ -643,7 +645,7 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
               </p>
               <p className="text-[11px] text-amber-800">
                 {houvePreenchimentoSugerido
-                  ? 'Os percentuais de margem do mês anterior foram sugeridos nos campos abaixo. Você pode editá-los e clicar em "Salvar Margens de CMV" para consolidar o cálculo do CMV e do ILO.'
+                  ? 'Os percentuais de margem do mês anterior foram sugeridos nos campos abaixo. Você pode editá-los e clicar em "Salvar Margens de Lucro Bruto" para consolidar o cálculo do CMV e do ILO.'
                   : 'O DRE está sendo exibido sem o bloco de dedução de CMV até que as margens operacionais sejam informadas e salvas nos campos abaixo.'}
               </p>
             </div>
@@ -658,12 +660,12 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
               <div className="flex items-center gap-1.5">
                 <Percent className="w-4 h-4 text-slate-700" />
                 <span className="font-bold text-slate-900 uppercase tracking-wide">
-                  Margens de CMV por Operação — Competência {competencia}
+                  Margem de Lucro Bruto % por Operação — Competência {competencia}
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                O % de CMV é ajustável mês a mês dentro do DRE para refletir flutuações de margem.
-                Aplicado sobre o faturamento da respectiva operação.
+                A margem de lucro bruto % é cadastrada por operação e gravada de forma homogênea
+                para todas as lojas do grupo. CMV = faturamento × (100 − margem%) / 100.
               </p>
             </div>
 
@@ -698,7 +700,7 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
                   className="text-xs h-8 gap-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold"
                 >
                   <Save className="w-3.5 h-3.5" />
-                  {salvandoMargens ? 'Gravando...' : 'Salvar Margens de CMV'}
+                  {salvandoMargens ? 'Gravando...' : 'Salvar Margens de Lucro Bruto'}
                 </Button>
               </div>
             )}
@@ -708,7 +710,7 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
             {dreResumo?.operacoes.map((op) => {
               const valorInput = margensEditaveis[op.operacaoCodigo] ?? ''
               const numVal = parseFloat(valorInput.replace(',', '.')) || 0
-              const cmvCalculadoPrev = op.faturamento * (numVal / 100)
+              const cmvCalculadoPrev = op.faturamento * ((100 - numVal) / 100)
 
               return (
                 <div
@@ -722,26 +724,31 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <div className="flex-1 relative">
-                      <Input
-                        type="number"
-                        step="0.01"
-                        placeholder="Ex: 38.5"
-                        value={valorInput}
-                        onChange={(e) => {
-                          const val = e.target.value
-                          setMargensEditaveis((prev) => ({
-                            ...prev,
-                            [op.operacaoCodigo]: val,
-                          }))
-                        }}
-                        disabled={!podeGerenciar}
-                        className="h-8 text-xs font-mono font-bold pr-7 bg-white"
-                      />
-                      <span className="absolute right-2.5 top-2 text-slate-500 text-xs font-mono">
-                        %
-                      </span>
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-slate-600 font-medium block">
+                      Margem de lucro bruto %
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1 relative">
+                        <Input
+                          type="number"
+                          step="0.01"
+                          placeholder="Ex: 38.5"
+                          value={valorInput}
+                          onChange={(e) => {
+                            const val = e.target.value
+                            setMargensEditaveis((prev) => ({
+                              ...prev,
+                              [op.operacaoCodigo]: val,
+                            }))
+                          }}
+                          disabled={!podeGerenciar}
+                          className="h-8 text-xs font-mono font-bold pr-7 bg-white"
+                        />
+                        <span className="absolute right-2.5 top-2 text-slate-500 text-xs font-mono">
+                          %
+                        </span>
+                      </div>
                     </div>
                   </div>
 

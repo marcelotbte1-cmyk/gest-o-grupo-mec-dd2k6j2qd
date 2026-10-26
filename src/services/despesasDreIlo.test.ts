@@ -148,21 +148,24 @@ describe('calcularDreIloMes - Fonte de Faturamento e decomposição do ILO', () 
     // Despesas operacionais em caixa = 5000
     expect(resultado.despesasOperacionaisCaixa).toBe(5000)
 
-    // CMV = 10.000 * 0.41 (4.100) + 20.000 * 0.58 (11.600) = 15.700
-    expect(resultado.cmvTotal).toBe(15700)
+    // CMV = faturamento * (100 - margem%) / 100
+    // Cacau: 10.000 * (100 - 41) / 100 = 10.000 * 0.59 = 5.900
+    // Havaianas: 20.000 * (100 - 58) / 100 = 20.000 * 0.42 = 8.400
+    // CMV Total = 5.900 + 8.400 = 14.300
+    expect(resultado.cmvTotal).toBe(14300)
 
-    // ILO = 30.000 - 5.000 - 15.700 = 9.300
-    expect(resultado.resultadoIlo).toBe(9300)
-    expect(resultado.iloMargemPct).toBeCloseTo(31.0, 1)
+    // ILO = 30.000 - 5.000 - 14.300 = 10.700
+    expect(resultado.resultadoIlo).toBe(10700)
+    expect(resultado.iloMargemPct).toBeCloseTo((10700 / 30000) * 100, 1)
 
     // Operações detalhadas
     const opCacau = resultado.operacoes.find((o) => o.operacaoCodigo === 'cacau_show')
     expect(opCacau?.faturamento).toBe(10000)
-    expect(opCacau?.valorCmv).toBe(4100)
+    expect(opCacau?.valorCmv).toBe(5900)
 
     const opHav = resultado.operacoes.find((o) => o.operacaoCodigo === 'havaianas')
     expect(opHav?.faturamento).toBe(20000)
-    expect(opHav?.valorCmv).toBe(11600)
+    expect(opHav?.valorCmv).toBe(8400)
   })
 
   it('quando HOUVER fechamentos diários, eles devem prevalecer', async () => {
@@ -226,7 +229,8 @@ describe('calcularDreIloMes - Fonte de Faturamento e decomposição do ILO', () 
     expect(resultado.fonteFaturamento).toBe('fechamentos')
     expect(resultado.fonteFaturamentoDescricao).toBe('Faturamento dos fechamentos diários')
     expect(resultado.faturamentoTotal).toBe(15000)
-    expect(resultado.cmvTotal).toBe(15000 * 0.41)
+    // CMV = 15000 * (100 - 41) / 100 = 15000 * 0.59 = 8850
+    expect(resultado.cmvTotal).toBe(15000 * 0.59)
   })
 
   it('deve carregar grade DRE anual para FechamentoMesLojaTab com 4 linhas empilhadas', async () => {
@@ -294,8 +298,10 @@ describe('calcularDreIloMes - Fonte de Faturamento e decomposição do ILO', () 
     expect(celulaJanL1).toBeDefined()
     expect(celulaJanL1?.faturamento).toBe(10000)
     expect(celulaJanL1?.despesas).toBe(1000)
-    expect(celulaJanL1?.cmv).toBe(4000)
-    expect(celulaJanL1?.resultado).toBe(5000)
+    // CMV = 10.000 * (100 - 40) / 100 = 6.000
+    // Resultado = 10.000 - 1.000 - 6.000 = 3.000
+    expect(celulaJanL1?.cmv).toBe(6000)
+    expect(celulaJanL1?.resultado).toBe(3000)
   })
 
   it('carregarDadosDreCompetencias deve carregar dados usando fallback de metas_distribuicao_diaria quando não há fechamentos e agregar por loja', async () => {
@@ -368,19 +374,21 @@ describe('calcularDreIloMes - Fonte de Faturamento e decomposição do ILO', () 
     const l1 = resultadoMulti.mapaPorLojaId.get('loja1')
     expect(l1?.faturamento).toBe(12000)
     expect(l1?.despesas).toBe(2000)
-    expect(l1?.cmv).toBe(4800) // 40% de 12000
-    expect(l1?.resultado).toBe(12000 - 2000 - 4800) // 5200
+    // CMV = 12000 * (100 - 40) / 100 = 7200
+    expect(l1?.cmv).toBe(7200)
+    expect(l1?.resultado).toBe(12000 - 2000 - 7200) // 2800
 
     const l2 = resultadoMulti.mapaPorLojaId.get('loja2')
     expect(l2?.faturamento).toBe(8000)
     expect(l2?.despesas).toBe(0)
-    expect(l2?.cmv).toBe(3200) // 40% de 8000
-    expect(l2?.resultado).toBe(8000 - 0 - 3200) // 4800
+    // CMV = 8000 * (100 - 40) / 100 = 4800
+    expect(l2?.cmv).toBe(4800)
+    expect(l2?.resultado).toBe(8000 - 0 - 4800) // 3200
 
     expect(resultadoMulti.totalConsolidado.faturamento).toBe(20000)
     expect(resultadoMulti.totalConsolidado.despesas).toBe(2000)
-    expect(resultadoMulti.totalConsolidado.cmv).toBe(8000)
-    expect(resultadoMulti.totalConsolidado.resultado).toBe(10000)
+    expect(resultadoMulti.totalConsolidado.cmv).toBe(12000)
+    expect(resultadoMulti.totalConsolidado.resultado).toBe(6000)
   })
 
   it('carregarDadosDreCompetencias deve consolidar faturamento, despesas, cmv e resultado por loja para múltiplas competências', async () => {
@@ -442,8 +450,116 @@ describe('calcularDreIloMes - Fonte de Faturamento e decomposição do ILO', () 
     expect(loja1Dados).toBeDefined()
     expect(loja1Dados?.faturamento).toBe(10000)
     expect(loja1Dados?.despesas).toBe(1000)
-    expect(loja1Dados?.cmv).toBe(4000)
-    expect(loja1Dados?.resultado).toBe(5000)
-    expect(resultadoMulti.totalConsolidado.resultado).toBe(5000)
+    // CMV = 10000 * (100 - 40) / 100 = 6000
+    expect(loja1Dados?.cmv).toBe(6000)
+    expect(loja1Dados?.resultado).toBe(3000)
+    expect(resultadoMulti.totalConsolidado.resultado).toBe(3000)
+  })
+
+  it('validação obrigatória do usuário: L01, competência 2026-01, faturamento 273.325,27 × margem 38,57% → CMV = 273.325,27 × 61,43% = R$ 167.903,71', async () => {
+    const mockCollection = vi.fn((name: string) => {
+      if (name === 'fechamentos') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([
+            {
+              id: 'f_l01',
+              loja_id: 'loja1',
+              data: '2026-01-15',
+              total_dia: 273325.27,
+            },
+          ]),
+        }
+      }
+      if (name === 'dre_margens_cmv') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([
+            {
+              id: 'm_l01',
+              competencia: '2026-01',
+              loja_id: 'loja1',
+              operacao_codigo: 'cacau_show',
+              margem_cmv_percentual: 38.57,
+              updated: '2026-01-20 12:00:00.000Z',
+            },
+          ]),
+        }
+      }
+      if (name === 'despesas_parcelas') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([]),
+        }
+      }
+      return {
+        getFullList: vi.fn().mockResolvedValue([]),
+      }
+    })
+
+    vi.mocked(pb.collection).mockImplementation(mockCollection as any)
+
+    const resultado = await calcularDreIloMes({
+      competencia: '2026-01',
+      lojaId: 'loja1',
+      lojas: mockLojas,
+    })
+
+    expect(resultado.faturamentoTotal).toBeCloseTo(273325.27, 2)
+    // 273.325,27 * (100 - 38.57) / 100 = 273.325,27 * 0.6143 = 167.903,713361
+    expect(resultado.cmvTotal).toBeCloseTo(167903.71, 2)
+    expect(resultado.resultadoIlo).toBeCloseTo(273325.27 - 0 - 167903.71, 2)
+  })
+
+  it('no consolidado se houver margens divergentes na mesma operação prevalece a mais recente', async () => {
+    const mockCollection = vi.fn((name: string) => {
+      if (name === 'fechamentos') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([
+            {
+              id: 'f_l01',
+              loja_id: 'loja1',
+              data: '2026-01-10',
+              total_dia: 100000,
+            },
+          ]),
+        }
+      }
+      if (name === 'dre_margens_cmv') {
+        return {
+          getFullList: vi.fn().mockResolvedValue([
+            {
+              id: 'm_antiga',
+              competencia: '2026-01',
+              loja_id: 'loja1',
+              operacao_codigo: 'cacau_show',
+              margem_cmv_percentual: 30, // antiga
+              updated: '2026-01-01 10:00:00.000Z',
+            },
+            {
+              id: 'm_nova',
+              competencia: '2026-01',
+              loja_id: 'loja2',
+              operacao_codigo: 'cacau_show',
+              margem_cmv_percentual: 40, // mais recente deve prevalecer no consolidado
+              updated: '2026-01-15 15:00:00.000Z',
+            },
+          ]),
+        }
+      }
+      return {
+        getFullList: vi.fn().mockResolvedValue([]),
+      }
+    })
+
+    vi.mocked(pb.collection).mockImplementation(mockCollection as any)
+
+    const resultado = await calcularDreIloMes({
+      competencia: '2026-01',
+      lojas: mockLojas,
+    })
+
+    // Deve usar margem 40% (mais recente), portanto CMV = 100.000 * (100 - 40) / 100 = 60.000
+    expect(resultado.cmvTotal).toBe(60000)
+    const opCacau = resultado.operacoes.find((o) => o.operacaoCodigo === 'cacau_show')
+    expect(opCacau?.margemCmvPercentual).toBe(40)
+    expect(opCacau?.valorCmv).toBe(60000)
   })
 })

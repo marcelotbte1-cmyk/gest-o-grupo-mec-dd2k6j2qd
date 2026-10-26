@@ -450,6 +450,9 @@ export const Despesas: React.FC = () => {
     }
   }
 
+  // Versão de atualização da grade de fechamento mês × loja (ano inteiro)
+  const [versaoGradeAno, setVersaoGradeAno] = useState<number>(0)
+
   // Carregar apuração de DRE/CMV/Faturamento/Resultado das competências filtradas para os cards
   const carregarResumoDreCards = async (
     lojasLista: Loja[],
@@ -2339,7 +2342,9 @@ export const Despesas: React.FC = () => {
       )}
 
       {/* CONTEÚDO: ABA NOVO RESUMO - TOTAL POR MÊS × LOJA (ITEM 4) */}
-      {abaAtiva === 'fechamento' && <FechamentoMesLojaTab lojas={lojas} formatBRL={formatBRL} />}
+      {abaAtiva === 'fechamento' && (
+        <FechamentoMesLojaTab key={versaoGradeAno} lojas={lojas} formatBRL={formatBRL} />
+      )}
 
       {/* CONTEÚDO: ABA NOVA - DRE / ILO MENSAL (ITEM D) */}
       {abaAtiva === 'dre' && (
@@ -2358,6 +2363,12 @@ export const Despesas: React.FC = () => {
           usuarioId={user?.id}
           usuarioNome={user?.name || user?.email}
           formatBRL={formatBRL}
+          onMargensAlteradas={async () => {
+            await carregarResumoDreCards(lojas)
+          }}
+          recarregarGradeAno={() => {
+            setVersaoGradeAno((v) => v + 1)
+          }}
         />
       )}
 
