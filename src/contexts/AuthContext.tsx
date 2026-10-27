@@ -106,15 +106,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         lojas = userLojas.map((ul) => ul.expand?.loja_id).filter(Boolean) as Loja[]
       }
 
+      // Ordenar lojas de modo que unidades virtuais/sem colaboradores (CANAIS, RET) fiquem por último,
+      // mantendo lojas reais ('Loja 01' em diante) no topo.
+      const UNIDADES_VIRTUAIS = ['CANAIS', 'RET']
+      const ehVirtual = (cod?: string) =>
+        UNIDADES_VIRTUAIS.includes((cod || '').trim().toUpperCase())
+
+      lojas.sort((a, b) => {
+        const aVirt = ehVirtual(a.codigo)
+        const bVirt = ehVirtual(b.codigo)
+        if (aVirt && !bVirt) return 1
+        if (!aVirt && bVirt) return -1
+        return (a.codigo || '').localeCompare(b.codigo || '', 'pt-BR', { numeric: true })
+      })
+
       setLojasAutorizadas(lojas)
 
-      // Recuperar loja ativa selecionada pelo usuário ou default
+      // Recuperar loja ativa selecionada pelo usuário ou default:
+      // se a loja salva for inválida ou unidade virtual (CANAIS ou RET), usar a primeira loja real.
       const savedLojaId = localStorage.getItem('grupomec_loja_ativa_id')
       const found = lojas.find((l) => l.id === savedLojaId)
-      if (found) {
+      const primeiraLojaReal = lojas.find((l) => !ehVirtual(l.codigo)) || lojas[0] || null
+
+      if (found && !ehVirtual(found.codigo)) {
         setLojaAtivaState(found)
-      } else if (lojas.length > 0) {
-        setLojaAtivaState(lojas[0])
+      } else if (primeiraLojaReal) {
+        setLojaAtivaState(primeiraLojaReal)
+        // Se havia uma loja salva virtual (ou inválida), atualiza o localStorage para a loja real
+        if (savedLojaId && (!found || ehVirtual(found?.codigo))) {
+          localStorage.setItem('grupomec_loja_ativa_id', primeiraLojaReal.id)
+        }
       }
     } catch (err) {
       console.error('Erro ao carregar dados do usuário:', err)

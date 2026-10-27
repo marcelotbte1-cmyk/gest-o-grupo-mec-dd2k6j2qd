@@ -138,6 +138,9 @@ export function FolhasPontoLista() {
   const [gerarCicloAno, setGerarCicloAno] = useState<number>(2026)
   const [gerandoCiclo, setGerandoCiclo] = useState<boolean>(false)
 
+  // Unidades virtuais/sem colaboradores de folha de ponto que devem ser filtradas do seletor
+  const UNIDADES_SEM_PONTO = useMemo(() => ['CANAIS', 'RET'], [])
+
   // Carrega lista de lojas (respeitando canAccessAllStores para gerentes/usuários de loja única)
   useEffect(() => {
     async function carregarLojas() {
@@ -148,11 +151,8 @@ export function FolhasPontoLista() {
           setLojaSelecionadaId(lojaAtiva.id)
         } else {
           setLojas(registros)
-          if (lojaAtiva) {
-            setLojaSelecionadaId(lojaAtiva.id)
-          } else if (registros.length > 0) {
-            setLojaSelecionadaId('todas')
-          }
+          // Para usuários com canAccessAllStores, inicializa com 'todas' e não sobrescreve se já houver seleção
+          setLojaSelecionadaId((prev) => (prev ? prev : 'todas'))
         }
       } catch (err) {
         console.error('Erro ao buscar lojas:', err)
@@ -161,7 +161,7 @@ export function FolhasPontoLista() {
     if (!isFuncionario) {
       carregarLojas()
     }
-  }, [lojaAtiva, isFuncionario, canAccessAllStores, isGerente])
+  }, [isFuncionario, canAccessAllStores, isGerente]) // Intencionalmente não depende de lojaAtiva para evitar sobrescrever a seleção da tela ao trocar no cabeçalho
   // Se for funcionário, identifica o ID do colaborador correspondente
   useEffect(() => {
     async function identificarColab() {
@@ -810,11 +810,15 @@ export function FolhasPontoLista() {
                 </SelectTrigger>
                 <SelectContent>
                   {canAccessAllStores && <SelectItem value="todas">Todas as Lojas</SelectItem>}
-                  {lojas.map((l) => (
-                    <SelectItem key={l.id} value={l.id}>
-                      {l.codigo} - {l.nome}
-                    </SelectItem>
-                  ))}
+                  {lojas
+                    .filter(
+                      (l) => !UNIDADES_SEM_PONTO.includes((l.codigo || '').trim().toUpperCase()),
+                    )
+                    .map((l) => (
+                      <SelectItem key={l.id} value={l.id}>
+                        {l.codigo} - {l.nome}
+                      </SelectItem>
+                    ))}
                 </SelectContent>
               </Select>
             </div>
@@ -1955,11 +1959,15 @@ export function FolhasPontoLista() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="todas">Todas as Lojas Ativas</SelectItem>
-                  {lojas.map((l) => (
-                    <SelectItem key={l.id} value={l.id}>
-                      {l.codigo} - {l.nome} ({l.local_tipo})
-                    </SelectItem>
-                  ))}
+                  {lojas
+                    .filter(
+                      (l) => !UNIDADES_SEM_PONTO.includes((l.codigo || '').trim().toUpperCase()),
+                    )
+                    .map((l) => (
+                      <SelectItem key={l.id} value={l.id}>
+                        {l.codigo} - {l.nome} ({l.local_tipo})
+                      </SelectItem>
+                    ))}
                 </SelectContent>
               </Select>
             </div>
