@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-27T12:43:27.564Z",
+  "generatedAt": "2026-10-27T14:28:48.180Z",
   "collections": [
     {
       "name": "users",
@@ -119,8 +119,8 @@
       "name": "lojas",
       "type": "base",
       "apiRules": {
-        "list": "",
-        "view": "",
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
         "create": "@request.auth.id != ''",
         "update": "@request.auth.id != ''",
         "delete": "@request.auth.id != ''"
@@ -3665,9 +3665,9 @@
       "type": "base",
       "apiRules": {
         "list": "@request.auth.id != ''",
-        "view": "",
+        "view": "@request.auth.id != ''",
         "create": "@request.auth.id != ''",
-        "update": "",
+        "update": "@request.auth.id != ''",
         "delete": "@request.auth.id != ''"
       },
       "fields": [
@@ -3938,7 +3938,7 @@
       "type": "base",
       "apiRules": {
         "list": "@request.auth.id != ''",
-        "view": "",
+        "view": "@request.auth.id != ''",
         "create": "@request.auth.id != ''",
         "update": "@request.auth.id != ''",
         "delete": "@request.auth.id != ''"

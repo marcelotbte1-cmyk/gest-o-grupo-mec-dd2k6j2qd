@@ -45,8 +45,15 @@ export async function listarFolhasPontoPorLoja(
 
   const records = await pb.collection('ponto_folhas').getFullList<PontoFolha>({
     filter,
-    sort: '-competencia_ano,-competencia_mes,colaborador_id.nome_completo',
+    sort: '-competencia_ano,-competencia_mes,-created',
     expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id',
+  })
+
+  // Ordenação client-side por nome do colaborador para evitar dependência de campo aninhado no sort do backend
+  records.sort((a, b) => {
+    const nomeA = a.expand?.colaborador_id?.nome_completo || ''
+    const nomeB = b.expand?.colaborador_id?.nome_completo || ''
+    return nomeA.localeCompare(nomeB, 'pt-BR', { sensitivity: 'base' })
   })
 
   return records

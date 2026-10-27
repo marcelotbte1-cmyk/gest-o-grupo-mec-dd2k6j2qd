@@ -27,6 +27,7 @@ import {
   FileText,
   Printer,
   RefreshCw,
+  AlertCircle,
 } from 'lucide-react'
 import { ModalFechamentoMensal } from '@/components/ModalFechamentoMensal'
 import { formatarDataDDMMAA } from '@/lib/formatters'
@@ -88,6 +89,7 @@ export function FolhasPontoLista() {
 
   const [folhas, setFolhas] = useState<PontoFolha[]>([])
   const [carregando, setCarregando] = useState<boolean>(true)
+  const [erroAoCarregar, setErroAoCarregar] = useState<string | null>(null)
   const [abaAtiva, setAbaAtiva] = useState<'aberto' | 'encerradas'>('aberto')
 
   // Modal de Criação de Folha
@@ -198,6 +200,7 @@ export function FolhasPontoLista() {
       return
     }
     setCarregando(true)
+    setErroAoCarregar(null)
     try {
       const colabFiltroId = isFuncionario ? colaboradorLogadoId || 'nenhum' : undefined
       let lojaFiltro: string | undefined = undefined
@@ -216,8 +219,11 @@ export function FolhasPontoLista() {
         colabFiltroId,
       )
       setFolhas(dados)
-    } catch (err) {
+      setErroAoCarregar(null)
+    } catch (err: any) {
       console.error('Erro ao listar folhas de ponto:', err)
+      const msg = err?.message || 'Não foi possível carregar as folhas de ponto da competência.'
+      setErroAoCarregar(msg)
       toast.error('Erro ao carregar folhas de ponto.')
     } finally {
       setCarregando(false)
@@ -1081,6 +1087,25 @@ export function FolhasPontoLista() {
             <div className="p-12 text-center text-xs text-slate-500">
               <Clock className="w-6 h-6 text-amber-500 animate-spin mx-auto mb-2" />
               Carregando folhas de ponto...
+            </div>
+          ) : erroAoCarregar ? (
+            <div className="p-12 text-center">
+              <AlertCircle className="w-10 h-10 text-red-500 mx-auto mb-3" />
+              <p className="text-sm font-semibold text-slate-800">
+                Ocorreu um erro ao carregar as folhas de ponto
+              </p>
+              <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">{erroAoCarregar}</p>
+              <div className="flex items-center justify-center gap-2 mt-4">
+                <Button
+                  onClick={() => carregarFolhas()}
+                  size="sm"
+                  variant="outline"
+                  className="border-slate-300 text-slate-700 hover:bg-slate-50 text-xs"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 mr-1 text-slate-600" />
+                  Recarregar
+                </Button>
+              </div>
             </div>
           ) : folhasExibidas.length === 0 ? (
             <div className="p-12 text-center">

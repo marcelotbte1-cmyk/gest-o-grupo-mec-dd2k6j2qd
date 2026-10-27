@@ -66,10 +66,11 @@ export async function buscarIdsColaboradoresEmFerias(dataIso?: string): Promise<
   const hoje = dataIso ? dataIso.substring(0, 10) : new Date().toISOString().substring(0, 10)
   const idsFerias = new Set<string>()
 
+  // Consulta isolada em try/catch próprio que NUNCA bloqueia outras telas ou carregamento
   try {
     const registros = await pb.collection('ferias_periodos').getFullList<{
       colaborador_id: string
-      status?: string
+      situacao?: string
       periodo1_inicio?: string
       periodo1_fim?: string
       periodo2_inicio?: string
@@ -77,7 +78,7 @@ export async function buscarIdsColaboradoresEmFerias(dataIso?: string): Promise<
       periodo3_inicio?: string
       periodo3_fim?: string
     }>({
-      filter: `status != 'Cancelado'`,
+      filter: "situacao != 'Cancelado'",
     })
 
     for (const r of registros) {
@@ -98,7 +99,7 @@ export async function buscarIdsColaboradoresEmFerias(dataIso?: string): Promise<
       }
     }
   } catch (err) {
-    console.error('Erro ao buscar ferias_periodos para indicadores RH:', err)
+    console.warn('Consulta a ferias_periodos ignorada com segurança:', err)
   }
 
   return idsFerias
