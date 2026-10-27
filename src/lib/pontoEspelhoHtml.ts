@@ -18,34 +18,39 @@ export function gerarHtmlEspelhoPontoAssinado(
   const linhasTabela = lancamentos
     .map((l) => {
       const saldoDia = l.saldo_dia_minutos || 0
-      const saldoFormatado = l.eh_folga ? '-' : minutosParaHora(saldoDia, true)
-      const horasTrab = l.eh_folga ? '-' : minutosParaHora(l.horas_trabalhadas_minutos)
-      const prev = l.eh_folga ? '-' : minutosParaHora(l.jornada_prevista_minutos)
+      const ehAfastado = l.tipo_dia === 'afastado'
+      const ehSemHoras = l.eh_folga || ehAfastado || l.tipo_dia === 'falta_justificada'
+      const saldoFormatado = ehSemHoras ? '-' : minutosParaHora(saldoDia, true)
+      const horasTrab = ehSemHoras ? '-' : minutosParaHora(l.horas_trabalhadas_minutos)
+      const prev = ehSemHoras ? '-' : minutosParaHora(l.jornada_prevista_minutos)
+
+      const textoEntrada = ehAfastado ? 'AFASTADO' : l.eh_folga ? 'FOLGA' : l.entrada || '--:--'
+      const textoSaida = ehAfastado ? 'AFASTADO' : l.eh_folga ? 'FOLGA' : l.saida || '--:--'
 
       const bancoTipoLabel =
         l.banco_tipo === 'feriado' ? (isLojaShopping ? 'Feriado' : 'Dom/Fer') : 'Normal'
 
       return `
-      <tr style="${l.eh_folga ? 'background-color: #f8fafc;' : ''}">
+      <tr style="${l.eh_folga || ehAfastado ? 'background-color: #f8fafc;' : ''}">
         <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: center; font-family: monospace;">${formatarDataDDMMAA(l.data)}</td>
         <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: center; font-weight: bold;">${l.dia_semana}</td>
-        <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: center;">${l.eh_folga ? 'FOLGA' : l.entrada || '--:--'}</td>
-        <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: center;">${l.intervalo1_saida || '--:--'}</td>
-        <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: center;">${l.intervalo1_retorno || '--:--'}</td>
+        <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: center;">${textoEntrada}</td>
+        <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: center;">${ehAfastado ? '--:--' : l.intervalo1_saida || '--:--'}</td>
+        <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: center;">${ehAfastado ? '--:--' : l.intervalo1_retorno || '--:--'}</td>
         ${
           folha.tipo_jornada === '8h'
             ? `
-        <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: center;">${l.intervalo2_saida || '--:--'}</td>
-        <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: center;">${l.intervalo2_retorno || '--:--'}</td>
+        <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: center;">${ehAfastado ? '--:--' : l.intervalo2_saida || '--:--'}</td>
+        <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: center;">${ehAfastado ? '--:--' : l.intervalo2_retorno || '--:--'}</td>
         `
             : ''
         }
-        <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: center;">${l.eh_folga ? 'FOLGA' : l.saida || '--:--'}</td>
+        <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: center;">${textoSaida}</td>
         <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: right; font-family: monospace;">${horasTrab}</td>
         <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: right; font-family: monospace;">${prev}</td>
         <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: right; font-family: monospace; font-weight: bold;">${saldoFormatado}</td>
         <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: center; font-size: 10px;">${bancoTipoLabel}</td>
-        <td style="padding: 4px 6px; border: 1px solid #cbd5e1; font-size: 10px;">${l.nome_feriado ? '★ ' + l.nome_feriado + ' ' : ''}${l.justificativa || ''}</td>
+        <td style="padding: 4px 6px; border: 1px solid #cbd5e1; font-size: 10px;">${l.nome_feriado ? '★ ' + l.nome_feriado + ' ' : ''}${ehAfastado ? l.justificativa || 'Afastamento' : l.justificativa || ''}</td>
       </tr>
     `
     })

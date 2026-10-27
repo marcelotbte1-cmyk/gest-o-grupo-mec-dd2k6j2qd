@@ -344,6 +344,35 @@ routerAdd('POST', '/backend/v1/ponto/gerar-ciclo', (e) => {
 
     $app.save(novaFolha)
 
+    // 6.1 Identificar afastamento aberto para o colaborador
+    let afastamentoAbertoDataVig = null
+    let afastamentoMotivo = ''
+    try {
+      const movs = $app.findRecordsByFilter(
+        'colaborador_movimentacoes',
+        `colaborador_id = "${colab.id}" && (tipo = "Afastamento" || tipo = "Retorno de afastamento")`,
+        'data_vigencia,created',
+        100,
+        0,
+      )
+      for (let m = 0; m < movs.length; m++) {
+        const mv = movs[m]
+        const tipoMv = mv.getString('tipo')
+        const vig = (mv.getString('data_vigencia') || '').split(/[T\s]/)[0]
+        if (tipoMv === 'Afastamento') {
+          afastamentoAbertoDataVig = vig
+          afastamentoMotivo = mv.getString('motivo') || ''
+        } else if (tipoMv === 'Retorno de afastamento') {
+          if (vig >= (afastamentoAbertoDataVig || '')) {
+            afastamentoAbertoDataVig = null
+            afastamentoMotivo = ''
+          }
+        }
+      }
+    } catch (errMov) {
+      console.log(`[PONTO] Falha ao verificar afastamentos de ${colab.id}:`, errMov)
+    }
+
     // 7. Criar os lançamentos diários com regras de shopping x rua
     const isLojaShopping = lojaInfo.local_tipo === 'Loja de Shopping'
 
@@ -358,6 +387,9 @@ routerAdd('POST', '/backend/v1/ponto/gerar-ciclo', (e) => {
         bancoTipoInicial = item.diaSemana === 'DOM' || item.ehFeriado ? 'feriado' : 'normal'
       }
 
+      const ehAfastado =
+        Boolean(afastamentoAbertoDataVig) && item.dataIso > afastamentoAbertoDataVig
+
       const lanc = new Record(pontoLancCol)
       lanc.set('folha_id', novaFolha.id)
       lanc.set('data', item.dataIso)
@@ -365,7 +397,11 @@ routerAdd('POST', '/backend/v1/ponto/gerar-ciclo', (e) => {
       lanc.set('dia_ordem', item.diaOrdem)
       lanc.set('eh_feriado', item.ehFeriado)
       lanc.set('nome_feriado', item.nomeFeriado || '')
-      lanc.set('eh_folga', item.diaSemana === 'DOM')
+      lanc.set(
+        'tipo_dia',
+        ehAfastado ? 'afastado' : item.diaSemana === 'DOM' ? 'folga' : 'trabalho',
+      )
+      lanc.set('eh_folga', ehAfastado ? false : item.diaSemana === 'DOM')
       lanc.set('entrada', '')
       lanc.set('intervalo1_saida', '')
       lanc.set('intervalo1_retorno', '')
@@ -379,7 +415,10 @@ routerAdd('POST', '/backend/v1/ponto/gerar-ciclo', (e) => {
       lanc.set('saldo_dia_minutos', 0)
       lanc.set('banco_tipo', bancoTipoInicial)
       lanc.set('inconsistencias', '[]')
-      lanc.set('justificativa', '')
+      lanc.set(
+        'justificativa',
+        ehAfastado ? (afastamentoMotivo ? `Afastamento: ${afastamentoMotivo}` : 'Afastamento') : '',
+      )
       $app.save(lanc)
     }
 
@@ -761,6 +800,35 @@ cronAdd('ponto_gerar_folhas_ciclo_diario', '0 9 * * *', () => {
     )
     $app.save(novaFolha)
 
+    // Verificar se há afastamento aberto para o colaborador
+    let cronAfastamentoAbertoDataVig = null
+    let cronAfastamentoMotivo = ''
+    try {
+      const movs = $app.findRecordsByFilter(
+        'colaborador_movimentacoes',
+        `colaborador_id = "${colab.id}" && (tipo = "Afastamento" || tipo = "Retorno de afastamento")`,
+        'data_vigencia,created',
+        100,
+        0,
+      )
+      for (let m = 0; m < movs.length; m++) {
+        const mv = movs[m]
+        const tipoMv = mv.getString('tipo')
+        const vig = (mv.getString('data_vigencia') || '').split(/[T\s]/)[0]
+        if (tipoMv === 'Afastamento') {
+          cronAfastamentoAbertoDataVig = vig
+          cronAfastamentoMotivo = mv.getString('motivo') || ''
+        } else if (tipoMv === 'Retorno de afastamento') {
+          if (vig >= (cronAfastamentoAbertoDataVig || '')) {
+            cronAfastamentoAbertoDataVig = null
+            cronAfastamentoMotivo = ''
+          }
+        }
+      }
+    } catch (errMov) {
+      console.log(`[CRON] Falha ao verificar afastamentos de ${colab.id}:`, errMov)
+    }
+
     const isLojaShopping = lojaInfo.local_tipo === 'Loja de Shopping'
 
     for (let d = 0; d < datasCiclo.length; d++) {
@@ -772,6 +840,9 @@ cronAdd('ponto_gerar_folhas_ciclo_diario', '0 9 * * *', () => {
         bancoTipoInicial = item.diaSemana === 'DOM' || item.ehFeriado ? 'feriado' : 'normal'
       }
 
+      const ehAfastado =
+        Boolean(cronAfastamentoAbertoDataVig) && item.dataIso > cronAfastamentoAbertoDataVig
+
       const lanc = new Record(pontoLancCol)
       lanc.set('folha_id', novaFolha.id)
       lanc.set('data', item.dataIso)
@@ -779,7 +850,11 @@ cronAdd('ponto_gerar_folhas_ciclo_diario', '0 9 * * *', () => {
       lanc.set('dia_ordem', item.diaOrdem)
       lanc.set('eh_feriado', item.ehFeriado)
       lanc.set('nome_feriado', item.nomeFeriado || '')
-      lanc.set('eh_folga', item.diaSemana === 'DOM')
+      lanc.set(
+        'tipo_dia',
+        ehAfastado ? 'afastado' : item.diaSemana === 'DOM' ? 'folga' : 'trabalho',
+      )
+      lanc.set('eh_folga', ehAfastado ? false : item.diaSemana === 'DOM')
       lanc.set('entrada', '')
       lanc.set('intervalo1_saida', '')
       lanc.set('intervalo1_retorno', '')
@@ -793,7 +868,14 @@ cronAdd('ponto_gerar_folhas_ciclo_diario', '0 9 * * *', () => {
       lanc.set('saldo_dia_minutos', 0)
       lanc.set('banco_tipo', bancoTipoInicial)
       lanc.set('inconsistencias', '[]')
-      lanc.set('justificativa', '')
+      lanc.set(
+        'justificativa',
+        ehAfastado
+          ? cronAfastamentoMotivo
+            ? `Afastamento: ${cronAfastamentoMotivo}`
+            : 'Afastamento'
+          : '',
+      )
       $app.save(lanc)
     }
 

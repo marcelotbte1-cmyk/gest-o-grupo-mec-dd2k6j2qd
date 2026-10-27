@@ -357,6 +357,18 @@ export function recalcularEValidarGrade(
       return clone
     }
 
+    // (A.1) AFASTADO (recurso RH: saldo = 0, sem jornada prevista, sem banco de horas, sem inconsistências)
+    if (tipoDia === 'afastado') {
+      clone.horas_trabalhadas_minutos = 0
+      clone.jornada_prevista_minutos = 0
+      clone.credito_minutos = 0
+      clone.debito_minutos = 0
+      clone.saldo_dia_minutos = 0
+      clone.horas_compensar_minutos = 0
+      clone.inconsistencias = []
+      return clone
+    }
+
     // (B) FALTA JUSTIFICADA (atestado médico/declaração abona o dia)
     // Abona o dia: jornada prevista 0, débito 0, saldo 0, horas trabalhadas 0; SEM desconto e SEM crédito ao CNPJ.
     if (tipoDia === 'falta_justificada') {

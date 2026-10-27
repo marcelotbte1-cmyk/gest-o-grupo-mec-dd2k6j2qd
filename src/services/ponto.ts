@@ -500,6 +500,30 @@ export async function criarFolhaPonto(dados: {
     observacoes: dados.observacoes || '',
   })
 
+  // Verificar se há afastamento aberto para o colaborador
+  let afastamentoDataVig: string | null = null
+  let afastamentoMotivo = ''
+  try {
+    const movs = await pb.collection('colaborador_movimentacoes').getFullList({
+      filter: `colaborador_id = '${dados.colaboradorId}' && (tipo = 'Afastamento' || tipo = 'Retorno de afastamento')`,
+      sort: 'data_vigencia,created',
+    })
+    for (const mv of movs) {
+      const vig = (mv.data_vigencia || '').split(/[T\s]/)[0]
+      if (mv.tipo === 'Afastamento') {
+        afastamentoDataVig = vig
+        afastamentoMotivo = mv.motivo || ''
+      } else if (mv.tipo === 'Retorno de afastamento') {
+        if (vig >= (afastamentoDataVig || '')) {
+          afastamentoDataVig = null
+          afastamentoMotivo = ''
+        }
+      }
+    }
+  } catch {
+    /* intentionally ignored */
+  }
+
   // Criar os lançamentos diários vazios
   for (const item of datasGrade) {
     const bancoTipoInicial = isLojaShopping
@@ -510,7 +534,14 @@ export async function criarFolhaPonto(dados: {
         ? 'feriado'
         : 'normal'
 
-    const ehFolgaInicial = item.diaSemana === 'DOM'
+    const ehAfastado = Boolean(afastamentoDataVig) && item.dataIso > (afastamentoDataVig || '')
+    const ehFolgaInicial = !ehAfastado && item.diaSemana === 'DOM'
+    const tipoDiaInicial: TipoDiaPonto = ehAfastado
+      ? 'afastado'
+      : ehFolgaInicial
+        ? 'folga'
+        : 'trabalho'
+
     await pb.collection('ponto_lancamentos_diarios').create({
       folha_id: folha.id,
       data: item.dataIso,
@@ -518,7 +549,7 @@ export async function criarFolhaPonto(dados: {
       dia_ordem: item.diaOrdem,
       eh_feriado: item.ehFeriado,
       nome_feriado: item.nomeFeriado || '',
-      tipo_dia: ehFolgaInicial ? 'folga' : 'trabalho',
+      tipo_dia: tipoDiaInicial,
       eh_folga: ehFolgaInicial, // sugestão inicial: domingo como folga
       entrada: '',
       intervalo1_saida: '',
@@ -534,7 +565,11 @@ export async function criarFolhaPonto(dados: {
       horas_compensar_minutos: 0,
       banco_tipo: bancoTipoInicial,
       inconsistencias: [],
-      justificativa: '',
+      justificativa: ehAfastado
+        ? afastamentoMotivo
+          ? `Afastamento: ${afastamentoMotivo}`
+          : 'Afastamento'
+        : '',
     })
   }
 

@@ -264,46 +264,68 @@ export function AssinaturaFolhaPontoPublica() {
                           <span className="font-bold text-slate-700">{item.dia_semana}</span>
                         </td>
                         <td className="py-1.5 px-2 text-center font-mono">
-                          {item.eh_folga ? 'FOLGA' : item.entrada || '--:--'}
+                          {item.tipo_dia === 'afastado'
+                            ? 'AFASTADO'
+                            : item.eh_folga
+                              ? 'FOLGA'
+                              : item.entrada || '--:--'}
                         </td>
-                        <td className="py-1.5 px-2 text-center font-mono">
-                          {item.intervalo1_saida || '--:--'}
+                        <td className="border border-slate-300 px-2 py-1.5 text-center text-slate-600 font-mono">
+                          {item.tipo_dia === 'afastado'
+                            ? '--:--'
+                            : item.intervalo1_saida || '--:--'}
                         </td>
-                        <td className="py-1.5 px-2 text-center font-mono">
-                          {item.intervalo1_retorno || '--:--'}
+                        <td className="border border-slate-300 px-2 py-1.5 text-center text-slate-600 font-mono">
+                          {item.tipo_dia === 'afastado'
+                            ? '--:--'
+                            : item.intervalo1_retorno || '--:--'}
                         </td>
                         {folha.tipo_jornada === '8h' && (
                           <>
-                            <td className="py-1.5 px-2 text-center font-mono text-slate-500">
-                              {item.intervalo2_saida || '--:--'}
+                            <td className="border border-slate-300 px-2 py-1.5 text-center text-slate-600 font-mono">
+                              {item.tipo_dia === 'afastado'
+                                ? '--:--'
+                                : item.intervalo2_saida || '--:--'}
                             </td>
-                            <td className="py-1.5 px-2 text-center font-mono text-slate-500">
-                              {item.intervalo2_retorno || '--:--'}
+                            <td className="border border-slate-300 px-2 py-1.5 text-center text-slate-600 font-mono">
+                              {item.tipo_dia === 'afastado'
+                                ? '--:--'
+                                : item.intervalo2_retorno || '--:--'}
                             </td>
                           </>
                         )}
-                        <td className="py-1.5 px-2 text-center font-mono">
-                          {item.eh_folga ? 'FOLGA' : item.saida || '--:--'}
+                        <td className="border border-slate-300 px-2 py-1.5 text-center font-mono font-medium text-slate-900">
+                          {item.tipo_dia === 'afastado'
+                            ? 'AFASTADO'
+                            : item.eh_folga
+                              ? 'FOLGA'
+                              : item.saida || '--:--'}
                         </td>
-                        <td className="py-1.5 px-2 text-right font-mono">
-                          {item.eh_folga ? '-' : minutosParaHora(item.horas_trabalhadas_minutos)}
+                        <td className="border border-slate-300 px-2 py-1.5 text-right font-mono text-slate-700">
+                          {item.eh_folga || item.tipo_dia === 'afastado'
+                            ? '-'
+                            : minutosParaHora(item.horas_trabalhadas_minutos)}
                         </td>
-                        <td className="py-1.5 px-2 text-right font-mono text-slate-500">
-                          {item.eh_folga ? '-' : minutosParaHora(item.jornada_prevista_minutos)}
+                        <td className="border border-slate-300 px-2 py-1.5 text-right font-mono text-slate-500">
+                          {item.eh_folga || item.tipo_dia === 'afastado'
+                            ? '-'
+                            : minutosParaHora(item.jornada_prevista_minutos)}
                         </td>
                         <td
-                          className={`py-1.5 px-2 text-right font-mono font-bold ${
-                            item.eh_folga
+                          className={`border border-slate-300 px-2 py-1.5 text-right font-mono font-semibold ${
+                            item.eh_folga || item.tipo_dia === 'afastado'
                               ? 'text-slate-400'
                               : saldoDia > 0
-                                ? 'text-emerald-600'
+                                ? 'text-emerald-700'
                                 : saldoDia < 0
-                                  ? 'text-red-600'
+                                  ? 'text-rose-700'
                                   : 'text-slate-600'
                           }`}
                         >
-                          {item.eh_folga ? '-' : minutosParaHora(saldoDia, true)}
-                        </td>
+                          {item.eh_folga || item.tipo_dia === 'afastado'
+                            ? '-'
+                            : minutosParaHora(saldoDia, true)}
+                        </td>{' '}
                         <td className="py-1.5 px-2 text-center text-[10px]">
                           {item.banco_tipo === 'feriado'
                             ? isLojaShopping

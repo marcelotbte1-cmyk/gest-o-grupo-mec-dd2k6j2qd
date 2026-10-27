@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-27T15:56:03.121Z",
+  "generatedAt": "2026-10-27T16:59:23.624Z",
   "collections": [
     {
       "name": "users",
@@ -4090,7 +4090,13 @@
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": ["trabalho", "folga", "falta_injustificada", "falta_justificada"]
+          "selectValues": [
+            "trabalho",
+            "folga",
+            "falta_injustificada",
+            "falta_justificada",
+            "afastado"
+          ]
         },
         {
           "name": "tipo_atestado",

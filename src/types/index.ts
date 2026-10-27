@@ -1059,7 +1059,12 @@ export interface PontoInconsistencia {
   severidade: 'vermelho' | 'bloqueio'
 }
 
-export type TipoDiaPonto = 'trabalho' | 'folga' | 'falta_injustificada' | 'falta_justificada'
+export type TipoDiaPonto =
+  | 'trabalho'
+  | 'folga'
+  | 'falta_injustificada'
+  | 'falta_justificada'
+  | 'afastado'
 
 export interface PontoLancamentoDiario {
   id: string

@@ -254,10 +254,10 @@ export function FolhaPontoGrade() {
     })
   }
 
-  // Alteração de Tipo de Dia (Trabalho, Folga, Falta Injustificada, Falta Justificada)
+  // Alteração de Tipo de Dia (Trabalho, Folga, Falta Injustificada, Falta Justificada, Afastado)
   const handleAlterarTipoDia = (
     index: number,
-    novoTipo: 'trabalho' | 'folga' | 'falta_injustificada' | 'falta_justificada',
+    novoTipo: 'trabalho' | 'folga' | 'falta_injustificada' | 'falta_justificada' | 'afastado',
   ) => {
     if (!podeEditar) return
 
@@ -296,6 +296,23 @@ export function FolhaPontoGrade() {
         atualizado.intervalo2_saida = ''
         atualizado.intervalo2_retorno = ''
         atualizado.saida = ''
+      } else if (novoTipo === 'afastado') {
+        atualizado.eh_folga = false
+        atualizado.entrada = ''
+        atualizado.intervalo1_saida = ''
+        atualizado.intervalo1_retorno = ''
+        atualizado.intervalo2_saida = ''
+        atualizado.intervalo2_retorno = ''
+        atualizado.saida = ''
+        atualizado.horas_trabalhadas_minutos = 0
+        atualizado.jornada_prevista_minutos = 0
+        atualizado.credito_minutos = 0
+        atualizado.debito_minutos = 0
+        atualizado.saldo_dia_minutos = 0
+        atualizado.horas_compensar_minutos = 0
+        if (!atualizado.justificativa) {
+          atualizado.justificativa = 'Afastamento'
+        }
       } else {
         // trabalho
         atualizado.eh_folga = false
@@ -881,6 +898,26 @@ export function FolhaPontoGrade() {
           </div>
         </CardHeader>
 
+        {/* Legenda simples da grade em texto linear, sem badges */}
+        <div className="px-3 md:px-4 py-2 bg-slate-50/70 border-b border-slate-200 text-[11px] text-slate-600 flex flex-wrap items-center gap-x-4 gap-y-1">
+          <span className="font-semibold text-slate-800">Legenda dos Tipos de Dia:</span>
+          <span>
+            <strong>Trabalho:</strong> expediente comum conforme turno
+          </span>
+          <span>
+            <strong>Folga:</strong> DSR / folga da escala
+          </span>
+          <span>
+            <strong>Falta Injust.:</strong> desconto do dia e saldo negativo
+          </span>
+          <span>
+            <strong>Falta Just.:</strong> atestado médico (dia abonado)
+          </span>
+          <span>
+            <strong>Afastado:</strong> licença / afastamento INSS (saldo zero, sem débito/crédito)
+          </span>
+        </div>
+
         <CardContent className="p-0">
           <div className="w-full overflow-x-auto">
             <table className="w-full table-fixed text-[11px] text-left border-collapse">
@@ -987,7 +1024,8 @@ export function FolhaPontoGrade() {
                                 | 'trabalho'
                                 | 'folga'
                                 | 'falta_injustificada'
-                                | 'falta_justificada',
+                                | 'falta_justificada'
+                                | 'afastado',
                             )
                           }
                           className="h-7 w-[114px] text-[11px] font-medium bg-white border border-slate-300 rounded px-1 text-slate-800 focus:outline-none focus:ring-1 focus:ring-slate-400"
@@ -996,6 +1034,7 @@ export function FolhaPontoGrade() {
                           <option value="folga">Folga</option>
                           <option value="falta_injustificada">Falta Injust.</option>
                           <option value="falta_justificada">Falta Just.</option>
+                          <option value="afastado">Afastado</option>
                         </select>
                         {item.tipo_dia === 'falta_justificada' && item.tipo_atestado && (
                           <button
@@ -1025,6 +1064,7 @@ export function FolhaPontoGrade() {
                             item.tipo_dia === 'folga' ||
                             item.tipo_dia === 'falta_injustificada' ||
                             item.tipo_dia === 'falta_justificada' ||
+                            item.tipo_dia === 'afastado' ||
                             Boolean(item.eh_folga) ||
                             !podeEditar
                           }
@@ -1043,6 +1083,7 @@ export function FolhaPontoGrade() {
                             item.tipo_dia === 'folga' ||
                             item.tipo_dia === 'falta_injustificada' ||
                             item.tipo_dia === 'falta_justificada' ||
+                            item.tipo_dia === 'afastado' ||
                             Boolean(item.eh_folga) ||
                             !podeEditar
                           }
@@ -1061,6 +1102,7 @@ export function FolhaPontoGrade() {
                             item.tipo_dia === 'folga' ||
                             item.tipo_dia === 'falta_injustificada' ||
                             item.tipo_dia === 'falta_justificada' ||
+                            item.tipo_dia === 'afastado' ||
                             Boolean(item.eh_folga) ||
                             !podeEditar
                           }
@@ -1081,6 +1123,7 @@ export function FolhaPontoGrade() {
                                 item.tipo_dia === 'folga' ||
                                 item.tipo_dia === 'falta_injustificada' ||
                                 item.tipo_dia === 'falta_justificada' ||
+                                item.tipo_dia === 'afastado' ||
                                 Boolean(item.eh_folga) ||
                                 !podeEditar
                               }
@@ -1099,6 +1142,7 @@ export function FolhaPontoGrade() {
                                 item.tipo_dia === 'folga' ||
                                 item.tipo_dia === 'falta_injustificada' ||
                                 item.tipo_dia === 'falta_justificada' ||
+                                item.tipo_dia === 'afastado' ||
                                 Boolean(item.eh_folga) ||
                                 !podeEditar
                               }
@@ -1120,6 +1164,7 @@ export function FolhaPontoGrade() {
                             item.tipo_dia === 'folga' ||
                             item.tipo_dia === 'falta_injustificada' ||
                             item.tipo_dia === 'falta_justificada' ||
+                            item.tipo_dia === 'afastado' ||
                             Boolean(item.eh_folga) ||
                             !podeEditar
                           }
@@ -1134,6 +1179,7 @@ export function FolhaPontoGrade() {
                         {item.tipo_dia === 'folga' ||
                         item.tipo_dia === 'falta_justificada' ||
                         item.tipo_dia === 'falta_injustificada' ||
+                        item.tipo_dia === 'afastado' ||
                         item.eh_folga
                           ? '-'
                           : minutosParaHora(item.horas_trabalhadas_minutos)}
@@ -1142,6 +1188,7 @@ export function FolhaPontoGrade() {
                       <td className="py-1.5 px-1 text-right font-mono text-slate-500 text-xs">
                         {item.tipo_dia === 'folga' ||
                         item.tipo_dia === 'falta_justificada' ||
+                        item.tipo_dia === 'afastado' ||
                         item.eh_folga
                           ? '-'
                           : minutosParaHora(item.jornada_prevista_minutos)}
@@ -1151,6 +1198,7 @@ export function FolhaPontoGrade() {
                         className={`py-1.5 px-1 text-right font-mono font-bold text-xs ${
                           item.tipo_dia === 'folga' ||
                           item.tipo_dia === 'falta_justificada' ||
+                          item.tipo_dia === 'afastado' ||
                           item.eh_folga
                             ? 'text-slate-400'
                             : saldoDia > 0
@@ -1162,6 +1210,7 @@ export function FolhaPontoGrade() {
                       >
                         {item.tipo_dia === 'folga' ||
                         item.tipo_dia === 'falta_justificada' ||
+                        item.tipo_dia === 'afastado' ||
                         item.eh_folga
                           ? '-'
                           : minutosParaHora(saldoDia, true)}
@@ -1217,6 +1266,15 @@ export function FolhaPontoGrade() {
                           {item.tipo_dia === 'falta_justificada' && (
                             <span className="text-xs text-indigo-700 font-medium">
                               Falta justificada: {item.tipo_atestado || 'Atestado'} (dia abonado)
+                            </span>
+                          )}
+
+                          {item.tipo_dia === 'afastado' && (
+                            <span className="text-xs text-amber-800 font-medium">
+                              Afastado
+                              {item.justificativa
+                                ? `: ${item.justificativa.replace(/^Afastamento:\s*/i, '')}`
+                                : ''}
                             </span>
                           )}
 
