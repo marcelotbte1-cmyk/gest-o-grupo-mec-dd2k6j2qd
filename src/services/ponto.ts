@@ -5,6 +5,7 @@ import type {
   PontoLojaHorario,
   PontoCampanha,
   TipoJornadaPonto,
+  TipoDiaPonto,
   StatusFolhaPonto,
   DecisaoSaldoRH,
   DadosFechamentoPonto,
