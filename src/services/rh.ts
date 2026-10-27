@@ -682,6 +682,65 @@ export function derivarStatusColaborador(
   }
 }
 
+export interface AfastamentoAbertoInfo {
+  aberto: boolean
+  motivo?: string
+  dataVigencia?: string
+}
+
+/**
+ * Identifica se o colaborador possui um afastamento funcional aberto.
+ * Regra: possui movimentação tipo 'Afastamento' sem movimentação posterior 'Retorno de afastamento'
+ * (comparado por data_vigencia, desconsiderando excluídas logicamente).
+ */
+export function obterAfastamentoAberto(
+  movimentacoes?: ColaboradorMovimentacao[] | null,
+): AfastamentoAbertoInfo {
+  const movs = (movimentacoes || []).filter(
+    (m) => !m.excluido_em && (m.tipo === 'Afastamento' || m.tipo === 'Retorno de afastamento'),
+  )
+
+  if (movs.length === 0) {
+    return { aberto: false }
+  }
+
+  // Ordena cronologicamente por data_vigencia e created
+  const ordenadas = [...movs].sort((a, b) => {
+    const dataA = (a.data_vigencia || '').split(/[T\s]/)[0]
+    const dataB = (b.data_vigencia || '').split(/[T\s]/)[0]
+    if (dataA !== dataB) return dataA.localeCompare(dataB)
+    const crA = a.created || ''
+    const crB = b.created || ''
+    return crA.localeCompare(crB)
+  })
+
+  let afastamentoDataVig: string | null = null
+  let afastamentoMotivo = ''
+
+  for (const mv of ordenadas) {
+    const vig = (mv.data_vigencia || '').split(/[T\s]/)[0]
+    if (mv.tipo === 'Afastamento') {
+      afastamentoDataVig = vig
+      afastamentoMotivo = mv.motivo || ''
+    } else if (mv.tipo === 'Retorno de afastamento') {
+      if (afastamentoDataVig && vig >= afastamentoDataVig) {
+        afastamentoDataVig = null
+        afastamentoMotivo = ''
+      }
+    }
+  }
+
+  if (afastamentoDataVig) {
+    return {
+      aberto: true,
+      motivo: afastamentoMotivo.trim() || undefined,
+      dataVigencia: afastamentoDataVig,
+    }
+  }
+
+  return { aberto: false }
+}
+
 /**
  * SERVIÇO CENTRALIZADO: Inativar Colaborador
  * 1. Valida data de rescisão obrigatória
