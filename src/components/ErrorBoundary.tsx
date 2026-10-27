@@ -25,16 +25,28 @@ export class ErrorBoundary extends Component<Props, State> {
     console.error('ErrorBoundary capturou um erro não tratado:', error, errorInfo)
   }
 
-  private handleTentarNovamente = () => {
-    this.setState({ hasError: false, error: null })
+  private handleRecarregarPagina = () => {
+    // Quando ocorre erro de DOM (ex: removeChild / NotFoundError provocado por tradutores automáticos
+    // ou extensão reescrevendo nós), a árvore interna do React fica corrompida.
+    // Um simples re-render (setState) falha repetidamente; um full reload é obrigatório.
+    try {
+      window.location.reload()
+    } catch {
+      window.location.replace(window.location.href)
+    }
   }
-
   public render() {
     if (this.state.hasError) {
       const mensagemErro = this.state.error?.message || 'Erro inesperado durante a renderização.'
+      const isDomCorruption = /removeChild|insertBefore|appendChild|not found|Node/i.test(
+        mensagemErro,
+      )
 
       return (
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div
+          className="min-h-screen bg-slate-50 flex items-center justify-center p-4 notranslate"
+          translate="no"
+        >
           <div className="max-w-lg w-full bg-white border border-slate-200 rounded-xl p-6 shadow-sm space-y-4">
             <div className="flex items-center gap-3 text-red-600">
               <AlertTriangle className="w-6 h-6 shrink-0" />
@@ -44,8 +56,10 @@ export class ErrorBoundary extends Component<Props, State> {
             </div>
 
             <p className="text-xs text-slate-600 leading-relaxed">
-              O sistema encontrou uma falha de renderização no cliente. Você pode tentar recarregar
-              o conteúdo ou retornar para o início.
+              O sistema encontrou uma falha de renderização no cliente.
+              {isDomCorruption
+                ? ' Se o navegador traduziu a página automaticamente, desative a tradução para evitar conflitos com o sistema.'
+                : ' Você pode recarregar a página ou retornar para o início.'}
             </p>
 
             <div className="bg-slate-100 rounded-lg p-3 border border-slate-200 text-xs font-mono text-slate-800 break-words whitespace-pre-wrap max-h-48 overflow-y-auto">
@@ -55,11 +69,11 @@ export class ErrorBoundary extends Component<Props, State> {
             <div className="flex items-center gap-2 pt-2">
               <Button
                 type="button"
-                onClick={this.handleTentarNovamente}
+                onClick={this.handleRecarregarPagina}
                 className="gap-2 text-xs bg-amber-600 hover:bg-amber-700 text-white"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                Tentar novamente
+                Recarregar página
               </Button>
               <Button
                 type="button"
