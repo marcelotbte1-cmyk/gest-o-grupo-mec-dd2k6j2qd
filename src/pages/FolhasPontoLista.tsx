@@ -26,6 +26,7 @@ import {
   Edit,
   FileText,
   Printer,
+  RefreshCw,
 } from 'lucide-react'
 import { ModalFechamentoMensal } from '@/components/ModalFechamentoMensal'
 import { formatarDataDDMMAA } from '@/lib/formatters'
@@ -63,6 +64,9 @@ import {
   enviarFolhasParaAssinaturaEmLote,
   listarLancamentosFolha,
   excluirFolhaPontoComAuditoria,
+  verificarDivergenciasLojaAtuante,
+  alinharFolhasEmPreenchimentoColaborador,
+  type DivergenciaLojaAtuanteFolha,
 } from '@/services/ponto'
 import { minutosParaHora, formatarTituloFolha } from '@/lib/pontoCalculos'
 import { dispararDownloadZip, type ZipFileInput } from '@/lib/zipWriter'
@@ -108,6 +112,14 @@ export function FolhasPontoLista() {
 
   // Geração de ZIP (Item 3d)
   const [gerandoZip, setGerandoZip] = useState<boolean>(false)
+
+  // Verificação e Tratamento de Alinhamento de Loja Atuante (Passo 1 e 2)
+  const [verificandoAlinhamento, setVerificandoAlinhamento] = useState<boolean>(false)
+  const [alinhandoLoja, setAlinhandoLoja] = useState<boolean>(false)
+  const [modalAlinhamentoAberto, setModalAlinhamentoAberto] = useState<boolean>(false)
+  const [divergenciasEncontradas, setDivergenciasEncontradas] = useState<
+    DivergenciaLojaAtuanteFolha[]
+  >([])
 
   // Exclusão de Folha pelo Admin (Item 2)
   const [folhaExcluindoAdmin, setFolhaExcluindoAdmin] = useState<PontoFolha | null>(null)
@@ -717,6 +729,39 @@ export function FolhasPontoLista() {
             >
               <Plus className="w-4 h-4" />
               <span>Nova Folha</span>
+            </Button>
+          )}
+
+          {(isAdmin || can('ponto', 'editar')) && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={async () => {
+                setVerificandoAlinhamento(true)
+                try {
+                  const divs = await verificarDivergenciasLojaAtuante()
+                  setDivergenciasEncontradas(divs)
+                  setModalAlinhamentoAberto(true)
+                  if (divs.length === 0) {
+                    toast.success(
+                      'Nenhuma divergência de loja atuante encontrada nas folhas em preenchimento.',
+                    )
+                  }
+                } catch (err) {
+                  console.error('Erro ao verificar divergências de loja:', err)
+                  toast.error('Erro ao verificar divergências de loja atuante.')
+                } finally {
+                  setVerificandoAlinhamento(false)
+                }
+              }}
+              disabled={verificandoAlinhamento}
+              className="text-xs border-slate-300 text-slate-700 hover:bg-slate-50 flex items-center gap-1.5"
+              title="Compara a loja atuante do cadastro de colaboradores ativos com a loja das folhas em preenchimento"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-slate-600 ${verificandoAlinhamento ? 'animate-spin' : ''}`}
+              />
+              <span>Verificar Lojas Atuantes</span>
             </Button>
           )}
         </div>
@@ -1954,6 +1999,111 @@ export function FolhasPontoLista() {
                 </>
               )}
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal de Verificação e Tratamento de Loja Atuante (Passo 1 e 2) */}
+      <Dialog
+        open={modalAlinhamentoAberto}
+        onOpenChange={(aberto) => setModalAlinhamentoAberto(aberto)}
+      >
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+              <RefreshCw className="w-4 h-4 text-slate-700" />
+              <span>Verificação de Lojas Atuantes em Folhas em Preenchimento</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Compara a loja atuante atual do cadastro de colaboradores ativos com a loja das folhas
+              AINDA EM status &apos;Em preenchimento&apos;. Folhas já conferidas, aguardando
+              assinaturas ou encerradas não são tocadas.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="py-2 text-xs space-y-3">
+            {divergenciasEncontradas.length === 0 ? (
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded text-slate-700 text-center">
+                <p className="font-semibold text-slate-800">Tudo em conformidade!</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Nenhuma divergência encontrada entre os colaboradores ativos e as folhas em
+                  preenchimento.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="p-2.5 bg-amber-50 border border-amber-200 rounded text-amber-900 text-xs">
+                  Foram encontradas <strong>{divergenciasEncontradas.length}</strong>{' '}
+                  divergência(s). Ao confirmar o alinhamento, as folhas serão atualizadas para a
+                  loja atuante atual com auditoria gravada.
+                </div>
+
+                <div className="max-h-60 overflow-y-auto border border-slate-200 rounded divide-y divide-slate-100">
+                  {divergenciasEncontradas.map((div, idx) => (
+                    <div key={idx} className="p-2.5 text-xs flex flex-col gap-0.5">
+                      <div className="font-semibold text-slate-900 flex justify-between">
+                        <span>{div.colaboradorNome}</span>
+                        <span className="text-slate-500 font-normal">Ciclo {div.competencia}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-600 flex items-center gap-1">
+                        <span>
+                          Loja na folha: <strong>{div.lojaAnteriorNome}</strong>
+                        </span>
+                        <span>→</span>
+                        <span>
+                          Loja atual no cadastro:{' '}
+                          <strong className="text-emerald-700">{div.lojaNovaNome}</strong>
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setModalAlinhamentoAberto(false)}
+              className="text-xs"
+            >
+              Fechar
+            </Button>
+            {divergenciasEncontradas.length > 0 && (
+              <Button
+                size="sm"
+                disabled={alinhandoLoja}
+                onClick={async () => {
+                  setAlinhandoLoja(true)
+                  try {
+                    let corrigidos = 0
+                    for (const div of divergenciasEncontradas) {
+                      const res = await alinharFolhasEmPreenchimentoColaborador({
+                        colaboradorId: div.colaboradorId,
+                        novaLojaId: div.lojaNovaId,
+                        motivoAcao: 'Alinhamento em lote pelo painel RH',
+                        usuarioId: user?.id,
+                      })
+                      corrigidos += res.totalAlinhadas
+                    }
+                    toast.success(
+                      `${corrigidos} folha(s) alinhada(s) à nova loja com auditoria gravada!`,
+                    )
+                    setModalAlinhamentoAberto(false)
+                    carregarFolhas()
+                  } catch (err: any) {
+                    toast.error(err.message || 'Erro ao alinhar folhas.')
+                  } finally {
+                    setAlinhandoLoja(false)
+                  }
+                }}
+                className="bg-slate-900 hover:bg-slate-800 text-white text-xs"
+              >
+                {alinhandoLoja ? 'Alinhando...' : 'Alinhar Folhas à Loja Atual'}
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

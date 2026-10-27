@@ -997,6 +997,155 @@ export async function editarFolhaPontoAdmin(dados: {
   return folhaAtualizada
 }
 
+export interface DivergenciaLojaAtuanteFolha {
+  colaboradorId: string
+  colaboradorNome: string
+  folhaId: string
+  competencia: string
+  lojaAnteriorId: string
+  lojaAnteriorNome: string
+  lojaNovaId: string
+  lojaNovaNome: string
+}
+
+/**
+ * Alinha folhas em status 'Em preenchimento' de um colaborador ativo à sua nova loja atuante.
+ * Grava auditoria completa na entidade ponto_folhas com campo 'ALINHAMENTO LOJA ATUANTE'.
+ */
+export async function alinharFolhasEmPreenchimentoColaborador(params: {
+  colaboradorId: string
+  novaLojaId: string
+  motivoAcao?: string
+  usuarioId?: string
+}): Promise<{
+  totalAlinhadas: number
+  folhasAlinhadas: DivergenciaLojaAtuanteFolha[]
+}> {
+  const { colaboradorId, novaLojaId, motivoAcao, usuarioId } = params
+  if (!colaboradorId || !novaLojaId) {
+    return { totalAlinhadas: 0, folhasAlinhadas: [] }
+  }
+
+  const [colab, novaLoja, folhasEmAberto] = await Promise.all([
+    pb
+      .collection('colaboradores')
+      .getOne<Colaborador>(colaboradorId)
+      .catch(() => null),
+    pb
+      .collection('lojas')
+      .getOne<Loja>(novaLojaId)
+      .catch(() => null),
+    pb.collection('ponto_folhas').getFullList<PontoFolha>({
+      filter: `colaborador_id = '${colaboradorId}' && status = 'Em preenchimento'`,
+      expand: 'loja_atuante_id,colaborador_id',
+    }),
+  ])
+
+  const colabNome = colab?.nome_completo || 'Colaborador'
+  const lojaNovaNome = novaLoja ? `${novaLoja.codigo} - ${novaLoja.nome}` : novaLojaId
+  const respId = usuarioId || pb.authStore.record?.id || pb.authStore.model?.id || null
+
+  const folhasAlinhadas: DivergenciaLojaAtuanteFolha[] = []
+
+  for (const folha of folhasEmAberto) {
+    if (folha.loja_atuante_id !== novaLojaId) {
+      const lojaAnt = folha.expand?.loja_atuante_id
+      const lojaAnteriorNome = lojaAnt
+        ? `${lojaAnt.codigo} - ${lojaAnt.nome}`
+        : folha.loja_atuante_id
+      const comp = `${folha.competencia_mes}/${folha.competencia_ano}`
+
+      await pb.collection('ponto_folhas').update(folha.id, {
+        loja_atuante_id: novaLojaId,
+      })
+
+      try {
+        await pb.collection('auditoria').create({
+          usuario_id: respId,
+          entidade: 'ponto_folhas',
+          registro_id: folha.id,
+          campo: 'ALINHAMENTO LOJA ATUANTE',
+          valor_anterior: lojaAnteriorNome,
+          valor_novo: lojaNovaNome,
+          justificativa: `Alinhamento de loja atuante (${motivoAcao || 'Transferência funcional'}): Folha ${comp} de ${colabNome} transferida de ${lojaAnteriorNome} para ${lojaNovaNome}.`,
+        })
+      } catch (errAud) {
+        console.warn('Erro ao gravar auditoria de alinhamento de folha:', errAud)
+      }
+
+      folhasAlinhadas.push({
+        colaboradorId,
+        colaboradorNome: colabNome,
+        folhaId: folha.id,
+        competencia: comp,
+        lojaAnteriorId: folha.loja_atuante_id,
+        lojaAnteriorNome,
+        lojaNovaId: novaLojaId,
+        lojaNovaNome,
+      })
+    }
+  }
+
+  return {
+    totalAlinhadas: folhasAlinhadas.length,
+    folhasAlinhadas,
+  }
+}
+
+/**
+ * Varre todos os colaboradores com situacao='Ativo' e compara a loja_atuante_id do cadastro
+ * com a loja_atuante_id das folhas de ponto AINDA EM status 'Em preenchimento'.
+ */
+export async function verificarDivergenciasLojaAtuante(): Promise<DivergenciaLojaAtuanteFolha[]> {
+  const [colabsAtivos, todasLojas, folhasEmPreenchimento] = await Promise.all([
+    pb.collection('colaboradores').getFullList<Colaborador>({
+      filter: "situacao = 'Ativo'",
+    }),
+    pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
+    pb.collection('ponto_folhas').getFullList<PontoFolha>({
+      filter: "status = 'Em preenchimento'",
+      sort: '-competencia_ano,-competencia_mes',
+    }),
+  ])
+
+  const mapaLojas = new Map<string, string>()
+  for (const l of todasLojas) {
+    mapaLojas.set(l.id, `${l.codigo} - ${l.nome}`.trim())
+  }
+
+  const mapaColabAtuante = new Map<string, { nome: string; lojaAtuanteId: string }>()
+  for (const c of colabsAtivos) {
+    if (c.loja_atuante_id) {
+      mapaColabAtuante.set(c.id, {
+        nome: c.nome_completo,
+        lojaAtuanteId: c.loja_atuante_id,
+      })
+    }
+  }
+
+  const divergencias: DivergenciaLojaAtuanteFolha[] = []
+
+  for (const f of folhasEmPreenchimento) {
+    const colabInfo = mapaColabAtuante.get(f.colaborador_id)
+    if (!colabInfo) continue // Não é colaborador ativo ou sem loja atuante no cadastro
+
+    if (f.loja_atuante_id !== colabInfo.lojaAtuanteId) {
+      divergencias.push({
+        colaboradorId: f.colaborador_id,
+        colaboradorNome: colabInfo.nome,
+        folhaId: f.id,
+        competencia: `${f.competencia_mes}/${f.competencia_ano}`,
+        lojaAnteriorId: f.loja_atuante_id,
+        lojaAnteriorNome: mapaLojas.get(f.loja_atuante_id) || f.loja_atuante_id,
+        lojaNovaId: colabInfo.lojaAtuanteId,
+        lojaNovaNome: mapaLojas.get(colabInfo.lojaAtuanteId) || colabInfo.lojaAtuanteId,
+      })
+    }
+  }
+
+  return divergencias
+}
+
 /**
  * Gera um token aleatório seguro de 32 caracteres hexadecimais para assinatura sem login
  */

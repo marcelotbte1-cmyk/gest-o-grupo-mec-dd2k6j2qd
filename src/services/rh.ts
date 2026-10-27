@@ -621,6 +621,27 @@ export async function updateColaborador(
     .catch(() => null)
   const res = await pb.collection('colaboradores').update<Colaborador>(id, payload)
   await registrarAuditoriaRH('EDITAR', 'colaboradores', id, { anterior: ant, novo: res })
+
+  // Prevenção permanente: se a loja atuante foi alterada e o colaborador está ativo,
+  // alinhar imediatamente folhas em status 'Em preenchimento' com auditoria
+  if (
+    payload.loja_atuante_id &&
+    ant?.loja_atuante_id &&
+    payload.loja_atuante_id !== ant.loja_atuante_id &&
+    (res.situacao === 'Ativo' || (!res.situacao && ant?.situacao === 'Ativo'))
+  ) {
+    try {
+      const { alinharFolhasEmPreenchimentoColaborador } = await import('@/services/ponto')
+      await alinharFolhasEmPreenchimentoColaborador({
+        colaboradorId: id,
+        novaLojaId: payload.loja_atuante_id,
+        motivoAcao: 'Edição direta da loja atuante no cadastro do colaborador',
+      })
+    } catch (errAlin) {
+      console.warn('Erro ao alinhar folhas em preenchimento após edição do colaborador:', errAlin)
+    }
+  }
+
   return res
 }
 
@@ -1626,6 +1647,22 @@ export async function createColaboradorMovimentacao(
 
     if (Object.keys(updates).length > 0) {
       await updateColaborador(colaboradorId, updates)
+    }
+
+    // Prevenção permanente: quando registrar 'Transferência de Loja Atuante',
+    // alinhar automaticamente folhas em status 'Em preenchimento' à nova loja atuante
+    if (data.tipo === 'Transferência de Loja Atuante' && data.loja_atuante_nova_id) {
+      try {
+        const { alinharFolhasEmPreenchimentoColaborador } = await import('@/services/ponto')
+        await alinharFolhasEmPreenchimentoColaborador({
+          colaboradorId,
+          novaLojaId: data.loja_atuante_nova_id,
+          motivoAcao: 'Transferência de Loja Atuante (movimentação funcional)',
+          usuarioId: data.responsavel_id,
+        })
+      } catch (errAlin) {
+        console.warn('Erro ao alinhar folhas em preenchimento na transferência de loja:', errAlin)
+      }
     }
   }
 
