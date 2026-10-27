@@ -175,7 +175,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.removeItem('grupomec_loja_ativa_id')
   }
 
-  const canAccessAllStores = ['Administrador', 'Financeiro', 'Auxiliar financeiro'].includes(perfil)
+  const canAccessAllStores = ['Administrador', 'Financeiro', 'Auxiliar financeiro', 'RH'].includes(
+    perfil,
+  )
   const canApprove = ['Administrador', 'Financeiro'].includes(perfil)
   const canConciliate = ['Administrador', 'Financeiro'].includes(perfil)
   const canConfigure = perfil === 'Administrador'
