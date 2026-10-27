@@ -67,6 +67,7 @@ import type {
   PoliticaLojaPerfil,
 } from '@/types'
 import { findPoliticaPorLojaEPerfil } from '@/services/politicaSalarial'
+import { alinharFolhasEmPreenchimentoColaborador } from '@/services/ponto'
 import {
   getColaboradorById,
   updateColaborador,
@@ -527,6 +528,24 @@ export const ColaboradorDetalhe: React.FC = () => {
       }
 
       await updateColaborador(id, payloadColab)
+
+      // Se a loja atuante foi alterada, realinha imediatamente as folhas em preenchimento (em duplicidade defensiva com o hook backend)
+      if (
+        editColabData.loja_atuante_id &&
+        editColabData.loja_atuante_id !== colaborador.loja_atuante_id
+      ) {
+        try {
+          await alinharFolhasEmPreenchimentoColaborador({
+            colaboradorId: id,
+            novaLojaId: editColabData.loja_atuante_id,
+            motivoAcao: 'Edição de cadastro do colaborador',
+            usuarioId: user?.id,
+          })
+        } catch (errAlinhar) {
+          console.warn('Alinhamento de folhas pelo client:', errAlinhar)
+        }
+      }
+
       toast({ title: 'Dados atualizados com sucesso' })
       setModalEdicaoAberto(false)
       await carregarTudo()
@@ -717,6 +736,24 @@ export const ColaboradorDetalhe: React.FC = () => {
           payload,
           true, // sincronizar cadastro-mestre
         )
+
+        // Se informou loja atuante nova na movimentação, realinha folhas em preenchimento (defesa no frontend)
+        if (
+          movimentacaoForm.loja_atuante_nova_id &&
+          movimentacaoForm.loja_atuante_nova_id !== colaborador?.loja_atuante_id
+        ) {
+          try {
+            await alinharFolhasEmPreenchimentoColaborador({
+              colaboradorId: id,
+              novaLojaId: movimentacaoForm.loja_atuante_nova_id,
+              motivoAcao: `Movimentação registrada: ${movimentacaoForm.tipo || 'Transferência'}`,
+              usuarioId: user?.id,
+            })
+          } catch (errAlinharMov) {
+            console.warn('Alinhamento de folhas via movimentação pelo client:', errAlinharMov)
+          }
+        }
+
         toast({
           title: 'Movimentação registrada com sucesso!',
           description: 'O histórico foi salvo e os dados atuais do colaborador foram atualizados.',

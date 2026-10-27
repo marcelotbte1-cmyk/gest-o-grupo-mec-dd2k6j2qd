@@ -120,6 +120,9 @@ export function FolhasPontoLista() {
   const [divergenciasEncontradas, setDivergenciasEncontradas] = useState<
     DivergenciaLojaAtuanteFolha[]
   >([])
+  const [divergenciasPersistentes, setDivergenciasPersistentes] = useState<
+    DivergenciaLojaAtuanteFolha[]
+  >([])
 
   // Exclusão de Folha pelo Admin (Item 2)
   const [folhaExcluindoAdmin, setFolhaExcluindoAdmin] = useState<PontoFolha | null>(null)
@@ -233,6 +236,26 @@ export function FolhasPontoLista() {
   useEffect(() => {
     carregarFolhas()
   }, [carregarFolhas])
+
+  // Verificação automática em segundo plano para aviso sutil sem badges caso persista divergência
+  useEffect(() => {
+    let cancelado = false
+    async function checarDivergenciasSutis() {
+      if (isFuncionario) return
+      try {
+        const divs = await verificarDivergenciasLojaAtuante()
+        if (!cancelado) {
+          setDivergenciasPersistentes(divs)
+        }
+      } catch (e) {
+        console.warn('Verificação em segundo plano de divergências:', e)
+      }
+    }
+    checarDivergenciasSutis()
+    return () => {
+      cancelado = true
+    }
+  }, [folhas, isFuncionario])
 
   // Determina se a loja do colaborador selecionado aceita apenas 8h (L3, L4, L5)
   const colaboradorSelecionadoObj = colaboradoresElegiveis.find((c) => c.id === novoColaboradorId)
@@ -853,6 +876,40 @@ export function FolhasPontoLista() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Aviso sutil se persistir divergência de Loja Atuante (Texto linear simples, sem badges) */}
+      {divergenciasPersistentes.length > 0 && (
+        <div className="border border-amber-300/80 bg-amber-50/70 rounded-lg p-3 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="space-y-0.5">
+            <div className="font-semibold text-amber-900">
+              Aviso de Alinhamento: {divergenciasPersistentes.length} folha(s) em preenchimento com
+              loja divergente do cadastro atual.
+            </div>
+            <div className="text-[11px] text-amber-800">
+              {divergenciasPersistentes.slice(0, 3).map((d, i) => (
+                <span key={i} className="mr-3 inline-block">
+                  {d.colaboradorNome} ({d.competencia}): folha em {d.lojaAnteriorNome} → cadastro
+                  atual em {d.lojaNovaNome}
+                </span>
+              ))}
+              {divergenciasPersistentes.length > 3 && (
+                <span>e mais {divergenciasPersistentes.length - 3} colaborador(es).</span>
+              )}
+            </div>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setDivergenciasEncontradas(divergenciasPersistentes)
+              setModalAlinhamentoAberto(true)
+            }}
+            className="text-xs h-7 border-amber-400 bg-white hover:bg-amber-100 text-amber-900 shrink-0 self-start sm:self-auto"
+          >
+            Revisar e alinhar
+          </Button>
+        </div>
+      )}
 
       {/* PAINEL DE PENDÊNCIAS NO RH (Item 3c): Quem já assinou e quem falta por loja/competência */}
       <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 text-xs space-y-1.5">

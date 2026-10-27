@@ -1,246 +1,169 @@
-// Hooks para alinhamento automático e prevenção de divergências de loja atuante em folhas de ponto
-// Regra permanente do RH Grupo MeC:
-// Quando a loja atuante de um colaborador ativo for alterada:
-// 1. Via movimentação funcional 'Transferência de Loja Atuante'
-// 2. Ou via edição direta da loja_atuante_id no cadastro de colaboradores
-// E existir folha de ponto em status 'Em preenchimento' pertencente à loja anterior,
-// alinhar automaticamente a folha para a nova loja atuante e registrar auditoria completa.
-// NOTA PB_HOOKS: Todas as funções auxiliares devem ficar estritamente INLINE dentro de cada callback.
+/**
+ * Hook de PREVENÇÃO automática de divergências de Loja Atuante nas Folhas de Ponto.
+ *
+ * Dispara quando:
+ *  1. Um registro da collection 'colaboradores' é atualizado (onRecordAfterUpdateSuccess)
+ *     e a 'loja_atuante_id' foi alterada.
+ *  2. Um registro da collection 'colaborador_movimentacoes' é criado ou atualizado
+ *     (onRecordAfterCreateSuccess / onRecordAfterUpdateSuccess) cujo tipo seja 'Transferência de Loja Atuante'
+ *     (ou onde 'loja_atuante_nova_id' foi informada).
+ *
+ * Comportamento:
+ *  - Localiza todas as folhas de ponto do colaborador em status 'Em preenchimento'
+ *    (especialmente o ciclo corrente / aberto).
+ *  - Atualiza o campo 'loja_atuante_id' da folha para a nova loja atuante.
+ *  - Grava registro na collection 'auditoria' com campo='ALINHAMENTO LOJA ATUANTE'
+ *    e detalhes da transição.
+ *
+ * REGRA POCKETBASE JSVM: Não declarar funções no top-level pois callbacks rodam em VM isolada.
+ * Todo o fluxo de execução é inline dentro de cada handler.
+ */
 
-// 1. Disparo após criação de movimentação funcional
+// 1. Hook para atualização direta da loja_atuante_id no cadastro de colaboradores
+onRecordAfterUpdateSuccess((e) => {
+  try {
+    const original = e.record.originalCopy()
+    const lojaAnterior = original ? original.getString('loja_atuante_id') : ''
+    const lojaNova = e.record.getString('loja_atuante_id')
+
+    if (lojaNova && lojaNova !== lojaAnterior) {
+      const app = e.app
+      const colaboradorId = e.record.id
+      let respId = ''
+      try {
+        if (e.auth) {
+          respId = e.auth.id
+        }
+      } catch (_) {}
+
+      if (!respId) {
+        try {
+          const adminUsers = app.findRecordsByFilter('users', 'perfil = "Administrador"', '', 1, 0)
+          if (adminUsers && adminUsers.length > 0) respId = adminUsers[0].id
+        } catch (_) {}
+      }
+
+      let colabNome = e.record.getString('nome_completo') || 'Colaborador'
+
+      let descLojaNova = lojaNova
+      try {
+        const lNova = app.findRecordById('lojas', lojaNova)
+        if (lNova) {
+          descLojaNova =
+            `${lNova.getString('codigo') || ''} - ${lNova.getString('nome') || ''}`.trim()
+        }
+      } catch (_) {}
+
+      let folhas = []
+      try {
+        folhas = app.findRecordsByFilter(
+          'ponto_folhas',
+          `colaborador_id = "${colaboradorId}" && status = "Em preenchimento"`,
+          '-competencia_ano,-competencia_mes',
+          50,
+          0,
+        )
+      } catch (errBusca) {
+        console.warn(`[HOOK PONTO] Erro ao buscar folhas abertas de ${colaboradorId}:`, errBusca)
+      }
+
+      const auditCol = app.findCollectionByNameOrId('auditoria')
+
+      for (let i = 0; i < folhas.length; i++) {
+        const folha = folhas[i]
+        const lojaAtualFolha = folha.getString('loja_atuante_id')
+        if (lojaAtualFolha === lojaNova) continue
+
+        let descLojaAnt = lojaAtualFolha
+        try {
+          const lAnt = app.findRecordById('lojas', lojaAtualFolha)
+          if (lAnt) {
+            descLojaAnt =
+              `${lAnt.getString('codigo') || ''} - ${lAnt.getString('nome') || ''}`.trim()
+          }
+        } catch (_) {}
+
+        const compMes = folha.getInt('competencia_mes')
+        const compAno = folha.getInt('competencia_ano')
+
+        folha.set('loja_atuante_id', lojaNova)
+        app.save(folha)
+
+        console.log(
+          `[HOOK PONTO] Folha ${folha.id} (${compMes}/${compAno}) de ${colabNome} realinhada de "${descLojaAnt}" para "${descLojaNova}" (Edição de cadastro)`,
+        )
+
+        if (auditCol && respId) {
+          try {
+            const audit = new Record(auditCol)
+            audit.set('usuario_id', respId)
+            audit.set('entidade', 'ponto_folhas')
+            audit.set('registro_id', folha.id)
+            audit.set('campo', 'ALINHAMENTO LOJA ATUANTE')
+            audit.set('valor_anterior', descLojaAnt)
+            audit.set('valor_novo', descLojaNova)
+            audit.set(
+              'justificativa',
+              `Alinhamento automático via Hook de Prevenção (Edição de cadastro do colaborador): Folha ${compMes}/${compAno} de ${colabNome} transferida de ${descLojaAnt} para ${descLojaNova}.`,
+            )
+            app.save(audit)
+          } catch (errAudit) {
+            console.warn(
+              `[HOOK PONTO] Falha ao registrar auditoria para folha ${folha.id}:`,
+              errAudit,
+            )
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[HOOK PONTO] Erro no hook onRecordAfterUpdateSuccess colaboradores:', err)
+  }
+  e.next()
+}, 'colaboradores')
+
+// 2. Hook para criação de Movimentação (ex: Transferência de Loja Atuante)
 onRecordAfterCreateSuccess((e) => {
   try {
     const tipo = e.record.getString('tipo')
-    if (tipo === 'Transferência de Loja Atuante') {
-      const colabId = e.record.getString('colaborador_id')
-      const novaLojaId = e.record.getString('loja_atuante_nova_id')
-      const respId = e.record.getString('responsavel_id') || e.auth?.id
+    const lojaNova = e.record.getString('loja_atuante_nova_id')
+    const colabId = e.record.getString('colaborador_id')
 
-      if (colabId && novaLojaId) {
-        const getLojaDesc = function (lojaId) {
-          if (!lojaId) return 'Sem loja'
-          try {
-            const loja = $app.findRecordById('lojas', lojaId)
-            const cod = (loja.getString('codigo') || '').trim()
-            const nome = (loja.getString('nome') || '').trim()
-            return `${cod} - ${nome}`.trim()
-          } catch (_) {
-            return lojaId
-          }
-        }
-
-        let usuarioId = respId || ''
-        if (!usuarioId) {
-          try {
-            const adminUsers = $app.findRecordsByFilter(
-              'users',
-              'perfil = "Administrador"',
-              '',
-              1,
-              0,
-            )
-            if (adminUsers && adminUsers.length > 0) usuarioId = adminUsers[0].id
-          } catch (_) {}
-        }
-
-        let colabNome = 'Colaborador'
-        try {
-          const colab = $app.findRecordById('colaboradores', colabId)
-          colabNome = colab.getString('nome_completo') || 'Colaborador'
-        } catch (_) {}
-
-        let folhasEmAberto = []
-        try {
-          folhasEmAberto = $app.findRecordsByFilter(
-            'ponto_folhas',
-            `colaborador_id = "${colabId}" && status = "Em preenchimento"`,
-            '-competencia_ano,-competencia_mes',
-            50,
-            0,
-          )
-        } catch (errBusca) {
-          console.warn('[PONTO_ALINHAMENTO] Erro ao buscar folhas:', errBusca)
-        }
-
-        const auditCol = $app.findCollectionByNameOrId('auditoria')
-        for (let i = 0; i < folhasEmAberto.length; i++) {
-          const folha = folhasEmAberto[i]
-          const lojaAnteriorId = folha.getString('loja_atuante_id')
-          const compMes = folha.getInt('competencia_mes')
-          const compAno = folha.getInt('competencia_ano')
-
-          if (lojaAnteriorId !== novaLojaId) {
-            const descLojaAnterior = getLojaDesc(lojaAnteriorId)
-            const descLojaNova = getLojaDesc(novaLojaId)
-
-            folha.set('loja_atuante_id', novaLojaId)
-            $app.save(folha)
-
-            if (auditCol && usuarioId) {
-              try {
-                const audit = new Record(auditCol)
-                audit.set('usuario_id', usuarioId)
-                audit.set('entidade', 'ponto_folhas')
-                audit.set('registro_id', folha.id)
-                audit.set('campo', 'ALINHAMENTO LOJA ATUANTE')
-                audit.set('valor_anterior', descLojaAnterior)
-                audit.set('valor_novo', descLojaNova)
-                audit.set(
-                  'justificativa',
-                  `Alinhamento automático por Transferência de Loja Atuante (movimentação): Folha ${compMes}/${compAno} de ${colabNome} transferida de ${descLojaAnterior} para ${descLojaNova}.`,
-                )
-                $app.save(audit)
-              } catch (errAudit) {
-                console.warn('[PONTO_ALINHAMENTO] Erro ao gravar auditoria:', errAudit)
-              }
-            }
-          }
-        }
+    if (
+      colabId &&
+      lojaNova &&
+      (tipo === 'Transferência de Loja Atuante' || tipo === 'Transferência de Filial' || !tipo)
+    ) {
+      const app = e.app
+      let respId = e.record.getString('responsavel_id')
+      if (!respId && e.auth) {
+        respId = e.auth.id
       }
-    }
-  } catch (err) {
-    console.warn(
-      '[PONTO_ALINHAMENTO] Erro no hook onRecordAfterCreateSuccess colaborador_movimentacoes:',
-      err,
-    )
-  }
-  e.next()
-}, 'colaborador_movimentacoes')
-
-// 2. Disparo após atualização de movimentação funcional
-onRecordAfterUpdateSuccess((e) => {
-  try {
-    const tipo = e.record.getString('tipo')
-    if (tipo === 'Transferência de Loja Atuante') {
-      const colabId = e.record.getString('colaborador_id')
-      const novaLojaId = e.record.getString('loja_atuante_nova_id')
-      const respId = e.record.getString('responsavel_id') || e.auth?.id
-
-      if (colabId && novaLojaId) {
-        const getLojaDesc = function (lojaId) {
-          if (!lojaId) return 'Sem loja'
-          try {
-            const loja = $app.findRecordById('lojas', lojaId)
-            const cod = (loja.getString('codigo') || '').trim()
-            const nome = (loja.getString('nome') || '').trim()
-            return `${cod} - ${nome}`.trim()
-          } catch (_) {
-            return lojaId
-          }
-        }
-
-        let usuarioId = respId || ''
-        if (!usuarioId) {
-          try {
-            const adminUsers = $app.findRecordsByFilter(
-              'users',
-              'perfil = "Administrador"',
-              '',
-              1,
-              0,
-            )
-            if (adminUsers && adminUsers.length > 0) usuarioId = adminUsers[0].id
-          } catch (_) {}
-        }
-
-        let colabNome = 'Colaborador'
+      if (!respId) {
         try {
-          const colab = $app.findRecordById('colaboradores', colabId)
-          colabNome = colab.getString('nome_completo') || 'Colaborador'
-        } catch (_) {}
-
-        let folhasEmAberto = []
-        try {
-          folhasEmAberto = $app.findRecordsByFilter(
-            'ponto_folhas',
-            `colaborador_id = "${colabId}" && status = "Em preenchimento"`,
-            '-competencia_ano,-competencia_mes',
-            50,
-            0,
-          )
-        } catch (errBusca) {
-          console.warn('[PONTO_ALINHAMENTO] Erro ao buscar folhas:', errBusca)
-        }
-
-        const auditCol = $app.findCollectionByNameOrId('auditoria')
-        for (let i = 0; i < folhasEmAberto.length; i++) {
-          const folha = folhasEmAberto[i]
-          const lojaAnteriorId = folha.getString('loja_atuante_id')
-          const compMes = folha.getInt('competencia_mes')
-          const compAno = folha.getInt('competencia_ano')
-
-          if (lojaAnteriorId !== novaLojaId) {
-            const descLojaAnterior = getLojaDesc(lojaAnteriorId)
-            const descLojaNova = getLojaDesc(novaLojaId)
-
-            folha.set('loja_atuante_id', novaLojaId)
-            $app.save(folha)
-
-            if (auditCol && usuarioId) {
-              try {
-                const audit = new Record(auditCol)
-                audit.set('usuario_id', usuarioId)
-                audit.set('entidade', 'ponto_folhas')
-                audit.set('registro_id', folha.id)
-                audit.set('campo', 'ALINHAMENTO LOJA ATUANTE')
-                audit.set('valor_anterior', descLojaAnterior)
-                audit.set('valor_novo', descLojaNova)
-                audit.set(
-                  'justificativa',
-                  `Alinhamento automático por Transferência de Loja Atuante (edição): Folha ${compMes}/${compAno} de ${colabNome} transferida de ${descLojaAnterior} para ${descLojaNova}.`,
-                )
-                $app.save(audit)
-              } catch (errAudit) {
-                console.warn('[PONTO_ALINHAMENTO] Erro ao gravar auditoria:', errAudit)
-              }
-            }
-          }
-        }
-      }
-    }
-  } catch (err) {
-    console.warn(
-      '[PONTO_ALINHAMENTO] Erro no hook onRecordAfterUpdateSuccess colaborador_movimentacoes:',
-      err,
-    )
-  }
-  e.next()
-}, 'colaborador_movimentacoes')
-
-// 3. Disparo após atualização do cadastro de colaboradores (quando loja_atuante_id for editada)
-onRecordAfterUpdateSuccess((e) => {
-  try {
-    const novaLojaId = e.record.getString('loja_atuante_id')
-    const situacao = e.record.getString('situacao')
-    const colabId = e.record.id
-
-    // Só atua se o colaborador estiver Ativo e tiver loja definida
-    if (situacao === 'Ativo' && novaLojaId && colabId) {
-      const getLojaDesc = function (lojaId) {
-        if (!lojaId) return 'Sem loja'
-        try {
-          const loja = $app.findRecordById('lojas', lojaId)
-          const cod = (loja.getString('codigo') || '').trim()
-          const nome = (loja.getString('nome') || '').trim()
-          return `${cod} - ${nome}`.trim()
-        } catch (_) {
-          return lojaId
-        }
-      }
-
-      let usuarioId = e.auth?.id || ''
-      if (!usuarioId) {
-        try {
-          const adminUsers = $app.findRecordsByFilter('users', 'perfil = "Administrador"', '', 1, 0)
-          if (adminUsers && adminUsers.length > 0) usuarioId = adminUsers[0].id
+          const adminUsers = app.findRecordsByFilter('users', 'perfil = "Administrador"', '', 1, 0)
+          if (adminUsers && adminUsers.length > 0) respId = adminUsers[0].id
         } catch (_) {}
       }
 
-      const colabNome = e.record.getString('nome_completo') || 'Colaborador'
-
-      let folhasEmAberto = []
+      let colabNome = 'Colaborador'
       try {
-        folhasEmAberto = $app.findRecordsByFilter(
+        const c = app.findRecordById('colaboradores', colabId)
+        if (c) colabNome = c.getString('nome_completo') || 'Colaborador'
+      } catch (_) {}
+
+      let descLojaNova = lojaNova
+      try {
+        const lNova = app.findRecordById('lojas', lojaNova)
+        if (lNova) {
+          descLojaNova =
+            `${lNova.getString('codigo') || ''} - ${lNova.getString('nome') || ''}`.trim()
+        }
+      } catch (_) {}
+
+      let folhas = []
+      try {
+        folhas = app.findRecordsByFilter(
           'ponto_folhas',
           `colaborador_id = "${colabId}" && status = "Em preenchimento"`,
           '-competencia_ano,-competencia_mes',
@@ -248,167 +171,173 @@ onRecordAfterUpdateSuccess((e) => {
           0,
         )
       } catch (errBusca) {
-        console.warn('[PONTO_ALINHAMENTO] Erro ao buscar folhas:', errBusca)
+        console.warn(`[HOOK PONTO] Erro ao buscar folhas abertas de ${colabId}:`, errBusca)
       }
 
-      const auditCol = $app.findCollectionByNameOrId('auditoria')
-      for (let i = 0; i < folhasEmAberto.length; i++) {
-        const folha = folhasEmAberto[i]
-        const lojaAnteriorId = folha.getString('loja_atuante_id')
+      const auditCol = app.findCollectionByNameOrId('auditoria')
+
+      for (let i = 0; i < folhas.length; i++) {
+        const folha = folhas[i]
+        const lojaAtualFolha = folha.getString('loja_atuante_id')
+        if (lojaAtualFolha === lojaNova) continue
+
+        let descLojaAnt = lojaAtualFolha
+        try {
+          const lAnt = app.findRecordById('lojas', lojaAtualFolha)
+          if (lAnt) {
+            descLojaAnt =
+              `${lAnt.getString('codigo') || ''} - ${lAnt.getString('nome') || ''}`.trim()
+          }
+        } catch (_) {}
+
         const compMes = folha.getInt('competencia_mes')
         const compAno = folha.getInt('competencia_ano')
 
-        if (lojaAnteriorId !== novaLojaId) {
-          const descLojaAnterior = getLojaDesc(lojaAnteriorId)
-          const descLojaNova = getLojaDesc(novaLojaId)
+        folha.set('loja_atuante_id', lojaNova)
+        app.save(folha)
 
-          folha.set('loja_atuante_id', novaLojaId)
-          $app.save(folha)
+        console.log(
+          `[HOOK PONTO] Folha ${folha.id} (${compMes}/${compAno}) de ${colabNome} realinhada de "${descLojaAnt}" para "${descLojaNova}" (Movimentação: ${tipo || 'Transferência'})`,
+        )
 
-          if (auditCol && usuarioId) {
-            try {
-              const audit = new Record(auditCol)
-              audit.set('usuario_id', usuarioId)
-              audit.set('entidade', 'ponto_folhas')
-              audit.set('registro_id', folha.id)
-              audit.set('campo', 'ALINHAMENTO LOJA ATUANTE')
-              audit.set('valor_anterior', descLojaAnterior)
-              audit.set('valor_novo', descLojaNova)
-              audit.set(
-                'justificativa',
-                `Alinhamento automático por Edição no Cadastro de Colaborador: Folha ${compMes}/${compAno} de ${colabNome} transferida de ${descLojaAnterior} para ${descLojaNova}.`,
-              )
-              $app.save(audit)
-            } catch (errAudit) {
-              console.warn('[PONTO_ALINHAMENTO] Erro ao gravar auditoria:', errAudit)
-            }
+        if (auditCol && respId) {
+          try {
+            const audit = new Record(auditCol)
+            audit.set('usuario_id', respId)
+            audit.set('entidade', 'ponto_folhas')
+            audit.set('registro_id', folha.id)
+            audit.set('campo', 'ALINHAMENTO LOJA ATUANTE')
+            audit.set('valor_anterior', descLojaAnt)
+            audit.set('valor_novo', descLojaNova)
+            audit.set(
+              'justificativa',
+              `Alinhamento automático via Hook de Prevenção (Movimentação: ${tipo || 'Transferência de Loja Atuante'}): Folha ${compMes}/${compAno} de ${colabNome} transferida de ${descLojaAnt} para ${descLojaNova}.`,
+            )
+            app.save(audit)
+          } catch (errAudit) {
+            console.warn(
+              `[HOOK PONTO] Falha ao registrar auditoria para folha ${folha.id}:`,
+              errAudit,
+            )
           }
         }
       }
     }
   } catch (err) {
-    console.warn('[PONTO_ALINHAMENTO] Erro no hook onRecordAfterUpdateSuccess colaboradores:', err)
+    console.warn(
+      '[HOOK PONTO] Erro no hook onRecordAfterCreateSuccess colaborador_movimentacoes:',
+      err,
+    )
   }
   e.next()
-}, 'colaboradores')
+}, 'colaborador_movimentacoes')
 
-// 4. Endpoint HTTP utilitário para verificação e alinhamento sob demanda pelo RH
-routerAdd('POST', '/backend/v1/ponto/verificar-alinhamento-lojas', (e) => {
+// 3. Hook para atualização de Movimentação
+onRecordAfterUpdateSuccess((e) => {
   try {
-    const body = e.requestInfo().body || {}
-    const executarTratamento = Boolean(body.executarTratamento)
-    const usuarioId = e.auth?.id
+    const lojaNova = e.record.getString('loja_atuante_nova_id')
+    const colabId = e.record.getString('colaborador_id')
+    const tipo = e.record.getString('tipo')
 
-    const mapaLojas = {}
-    try {
-      const lojas = $app.findRecordsByFilter('lojas', '1=1', 'codigo', 100, 0)
-      for (let i = 0; i < lojas.length; i++) {
-        const l = lojas[i]
-        mapaLojas[l.id] = `${l.getString('codigo') || ''} - ${l.getString('nome') || ''}`.trim()
+    if (
+      colabId &&
+      lojaNova &&
+      (tipo === 'Transferência de Loja Atuante' || tipo === 'Transferência de Filial' || !tipo)
+    ) {
+      const app = e.app
+      let respId = e.record.getString('responsavel_id')
+      if (!respId && e.auth) {
+        respId = e.auth.id
       }
-    } catch (_) {}
-
-    const getLojaDesc = function (id) {
-      if (!id) return 'Sem loja'
-      return mapaLojas[id] || id
-    }
-
-    const colabs = $app.findRecordsByFilter(
-      'colaboradores',
-      'situacao = "Ativo"',
-      'nome_completo',
-      1000,
-      0,
-    )
-    const divergencias = []
-
-    for (let i = 0; i < colabs.length; i++) {
-      const colab = colabs[i]
-      const lojaAtuanteCadastroId = colab.getString('loja_atuante_id')
-      if (!lojaAtuanteCadastroId) continue
-
-      let folhas = []
-      try {
-        folhas = $app.findRecordsByFilter(
-          'ponto_folhas',
-          `colaborador_id = "${colab.id}" && status = "Em preenchimento"`,
-          '-competencia_ano,-competencia_mes',
-          50,
-          0,
-        )
-      } catch (_) {
-        continue
-      }
-
-      for (let f = 0; f < folhas.length; f++) {
-        const folha = folhas[f]
-        const folhaLojaId = folha.getString('loja_atuante_id')
-        if (folhaLojaId !== lojaAtuanteCadastroId) {
-          divergencias.push({
-            colaboradorId: colab.id,
-            colaboradorNome: colab.getString('nome_completo'),
-            folhaId: folha.id,
-            competencia: `${folha.getInt('competencia_mes')}/${folha.getInt('competencia_ano')}`,
-            lojaAnteriorId: folhaLojaId,
-            lojaAnteriorNome: getLojaDesc(folhaLojaId),
-            lojaNovaId: lojaAtuanteCadastroId,
-            lojaNovaNome: getLojaDesc(lojaAtuanteCadastroId),
-          })
-        }
-      }
-    }
-
-    let corrigidos = 0
-    if (executarTratamento && divergencias.length > 0) {
-      const auditCol = $app.findCollectionByNameOrId('auditoria')
-      let respId = usuarioId
       if (!respId) {
         try {
-          const adminUsers = $app.findRecordsByFilter('users', 'perfil = "Administrador"', '', 1, 0)
+          const adminUsers = app.findRecordsByFilter('users', 'perfil = "Administrador"', '', 1, 0)
           if (adminUsers && adminUsers.length > 0) respId = adminUsers[0].id
         } catch (_) {}
       }
 
-      for (let d = 0; d < divergencias.length; d++) {
-        const item = divergencias[d]
-        try {
-          const folhaRec = $app.findRecordById('ponto_folhas', item.folhaId)
-          if (folhaRec && folhaRec.getString('status') === 'Em preenchimento') {
-            folhaRec.set('loja_atuante_id', item.lojaNovaId)
-            $app.save(folhaRec)
-            corrigidos++
+      let colabNome = 'Colaborador'
+      try {
+        const c = app.findRecordById('colaboradores', colabId)
+        if (c) colabNome = c.getString('nome_completo') || 'Colaborador'
+      } catch (_) {}
 
-            if (auditCol && respId) {
-              const audit = new Record(auditCol)
-              audit.set('usuario_id', respId)
-              audit.set('entidade', 'ponto_folhas')
-              audit.set('registro_id', item.folhaId)
-              audit.set('campo', 'ALINHAMENTO LOJA ATUANTE')
-              audit.set('valor_anterior', item.lojaAnteriorNome)
-              audit.set('valor_novo', item.lojaNovaNome)
-              audit.set(
-                'justificativa',
-                `Alinhamento manual sob demanda RH: Folha ${item.competencia} de ${item.colaboradorNome} alinhada para ${item.lojaNovaNome}.`,
-              )
-              $app.save(audit)
-            }
+      let descLojaNova = lojaNova
+      try {
+        const lNova = app.findRecordById('lojas', lojaNova)
+        if (lNova) {
+          descLojaNova =
+            `${lNova.getString('codigo') || ''} - ${lNova.getString('nome') || ''}`.trim()
+        }
+      } catch (_) {}
+
+      let folhas = []
+      try {
+        folhas = app.findRecordsByFilter(
+          'ponto_folhas',
+          `colaborador_id = "${colabId}" && status = "Em preenchimento"`,
+          '-competencia_ano,-competencia_mes',
+          50,
+          0,
+        )
+      } catch (errBusca) {
+        console.warn(`[HOOK PONTO] Erro ao buscar folhas abertas de ${colabId}:`, errBusca)
+      }
+
+      const auditCol = app.findCollectionByNameOrId('auditoria')
+
+      for (let i = 0; i < folhas.length; i++) {
+        const folha = folhas[i]
+        const lojaAtualFolha = folha.getString('loja_atuante_id')
+        if (lojaAtualFolha === lojaNova) continue
+
+        let descLojaAnt = lojaAtualFolha
+        try {
+          const lAnt = app.findRecordById('lojas', lojaAtualFolha)
+          if (lAnt) {
+            descLojaAnt =
+              `${lAnt.getString('codigo') || ''} - ${lAnt.getString('nome') || ''}`.trim()
           }
-        } catch (errCorr) {
-          console.warn('[PONTO_ALINHAMENTO] Erro ao corrigir folha sob demanda:', errCorr)
+        } catch (_) {}
+
+        const compMes = folha.getInt('competencia_mes')
+        const compAno = folha.getInt('competencia_ano')
+
+        folha.set('loja_atuante_id', lojaNova)
+        app.save(folha)
+
+        console.log(
+          `[HOOK PONTO] Folha ${folha.id} (${compMes}/${compAno}) de ${colabNome} realinhada de "${descLojaAnt}" para "${descLojaNova}" (Edição de Movimentação)`,
+        )
+
+        if (auditCol && respId) {
+          try {
+            const audit = new Record(auditCol)
+            audit.set('usuario_id', respId)
+            audit.set('entidade', 'ponto_folhas')
+            audit.set('registro_id', folha.id)
+            audit.set('campo', 'ALINHAMENTO LOJA ATUANTE')
+            audit.set('valor_anterior', descLojaAnt)
+            audit.set('valor_novo', descLojaNova)
+            audit.set(
+              'justificativa',
+              `Alinhamento automático via Hook de Prevenção (Edição de Movimentação): Folha ${compMes}/${compAno} de ${colabNome} transferida de ${descLojaAnt} para ${descLojaNova}.`,
+            )
+            app.save(audit)
+          } catch (errAudit) {
+            console.warn(
+              `[HOOK PONTO] Falha ao registrar auditoria para folha ${folha.id}:`,
+              errAudit,
+            )
+          }
         }
       }
     }
-
-    return e.json(200, {
-      sucesso: true,
-      totalDivergencias: divergencias.length,
-      divergencias: divergencias,
-      totalCorrigidos: corrigidos,
-    })
-  } catch (errGeral) {
-    return e.json(500, {
-      sucesso: false,
-      error: `Erro ao verificar divergências: ${errGeral.message || String(errGeral)}`,
-    })
+  } catch (err) {
+    console.warn(
+      '[HOOK PONTO] Erro no hook onRecordAfterUpdateSuccess colaborador_movimentacoes:',
+      err,
+    )
   }
-})
+  e.next()
+}, 'colaborador_movimentacoes')
