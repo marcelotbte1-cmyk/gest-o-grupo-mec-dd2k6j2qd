@@ -299,7 +299,7 @@ routerAdd('POST', '/backend/v1/admissao/submeter', (e) => {
     )
     notif.set('perfil_alvo', 'Administrador,RH,Gerente')
     notif.set('lida', false)
-    notif.set('link', '/rh/colaboradores')
+    notif.set('link', '/rh/colaboradores?aba=pendentes')
     $app.save(notif)
   } catch (errNotif) {
     console.log('Erro ao salvar notificacao de pre-cadastro:', errNotif)

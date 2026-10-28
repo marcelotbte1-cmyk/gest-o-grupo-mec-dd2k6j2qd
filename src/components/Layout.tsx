@@ -844,7 +844,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                             </span>
                           </div>
                           <p className="text-[11px] text-slate-600 mt-0.5 line-clamp-2">
-                            {item.mensagem}
+                            {item.mensagem || item.descricao}
                           </p>
                           {item.link && (
                             <span className="inline-flex items-center gap-1 text-[10px] text-amber-700 font-medium mt-1">
@@ -869,7 +869,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
                 <div className="p-2 bg-slate-50 border-t border-slate-200 text-center">
                   <Link
-                    to="/rh/colaboradores"
+                    to="/rh/colaboradores?aba=pendentes"
                     className="text-[11px] text-amber-800 hover:text-amber-900 font-semibold"
                   >
                     Ver Pré-cadastros de Admissão →

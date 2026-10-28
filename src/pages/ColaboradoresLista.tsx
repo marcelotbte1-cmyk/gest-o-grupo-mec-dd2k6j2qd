@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Users,
   Plus,
@@ -195,8 +195,12 @@ export const ColaboradoresLista: React.FC = () => {
   const [modalNovoAberto, setModalNovoAberto] = useState(false)
   const [salvando, setSalvando] = useState(false)
 
+  const [searchParams, setSearchParams] = useSearchParams()
+
   // Aba Ativa: 'colaboradores' ou 'pendentes'
-  const [abaAtiva, setAbaAtiva] = useState<'colaboradores' | 'pendentes'>('colaboradores')
+  const [abaAtiva, setAbaAtiva] = useState<'colaboradores' | 'pendentes'>(() => {
+    return searchParams.get('aba') === 'pendentes' ? 'pendentes' : 'colaboradores'
+  })
 
   // Modal Link de Admissão / WhatsApp
   const [modalLinkAberto, setModalLinkAberto] = useState(false)
@@ -226,13 +230,26 @@ export const ColaboradoresLista: React.FC = () => {
     observacoes: '',
   })
 
-  // Checar se há aba na URL
+  // Sincronizar aba ativa quando o searchParams mudar (ex: navegação pela notificação / popstate)
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search)
-    if (params.get('aba') === 'pendentes') {
+    const abaParam = searchParams.get('aba')
+    if (abaParam === 'pendentes') {
       setAbaAtiva('pendentes')
+    } else if (abaParam === 'colaboradores') {
+      setAbaAtiva('colaboradores')
     }
-  }, [])
+  }, [searchParams])
+
+  const alternarAba = (novaAba: 'colaboradores' | 'pendentes') => {
+    setAbaAtiva(novaAba)
+    const novosParams = new URLSearchParams(searchParams)
+    if (novaAba === 'pendentes') {
+      novosParams.set('aba', 'pendentes')
+    } else {
+      novosParams.delete('aba')
+    }
+    setSearchParams(novosParams, { replace: true })
+  }
 
   // Carregar token quando muda loja no modal de link
   useEffect(() => {
@@ -869,8 +886,8 @@ export const ColaboradoresLista: React.FC = () => {
       <div className="flex items-center gap-2 border-b border-slate-200 pb-1">
         <button
           type="button"
-          onClick={() => setAbaAtiva('colaboradores')}
-          className={`flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-t-lg transition-colors border-b-2 -mb-[5px] ${
+          onClick={() => alternarAba('colaboradores')}
+          className={`flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-t-lg transition-colors border-b-2 -mb-[5px] relative ${
             abaAtiva === 'colaboradores'
               ? 'border-amber-600 text-amber-900 bg-white shadow-sm'
               : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100'
@@ -882,13 +899,14 @@ export const ColaboradoresLista: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => setAbaAtiva('pendentes')}
+          onClick={() => alternarAba('pendentes')}
           className={`flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-t-lg transition-colors border-b-2 -mb-[5px] relative ${
             abaAtiva === 'pendentes'
               ? 'border-amber-600 text-amber-900 bg-white shadow-sm'
               : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100'
           }`}
         >
+          {' '}
           <Clock className="w-4 h-4 text-amber-600" />
           <span>Pré-cadastros Pendentes</span>
           {preCadastrosPendentes.length > 0 && (
@@ -1008,11 +1026,11 @@ export const ColaboradoresLista: React.FC = () => {
                                 setPreCadastroSelecionado(p)
                                 setModalVisualizarAberto(true)
                               }}
-                              className="h-7 text-xs text-slate-600 hover:text-slate-900"
-                              title="Visualizar dados preenchidos"
+                              className="h-7 text-xs text-slate-700 hover:text-slate-900 hover:bg-slate-100"
+                              title="Visualizar dados completos do pré-cadastro"
                             >
-                              <Eye className="w-3.5 h-3.5 mr-1" />
-                              Ver
+                              <Eye className="w-3.5 h-3.5 mr-1 text-slate-500" />
+                              Ver Detalhes
                             </Button>
 
                             {(isAdmin ||

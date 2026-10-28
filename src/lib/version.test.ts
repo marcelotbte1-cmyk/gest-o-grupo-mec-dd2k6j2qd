@@ -25,8 +25,8 @@ describe('version.ts', () => {
     expect(isVersaoDiferente('', '0.0.286')).toBe(false)
   })
 
-  it('APP_RAW_VERSION é igual à versão definida no package.json (0.0.286)', () => {
-    expect(APP_RAW_VERSION).toBe('0.0.286')
+  it('APP_RAW_VERSION é igual à versão definida no package.json (0.0.287)', () => {
+    expect(APP_RAW_VERSION).toBe('0.0.287')
   })
 
   describe('consultarVersaoPublicada', () => {
