@@ -296,6 +296,7 @@ export const FormularioAdmissao: React.FC = () => {
     setEnviando(true)
     try {
       const criado = await submeterPreCadastro({
+        token: tokenFinal || undefined,
         ...formData,
         nome_completo: capitalizarNome(formData.nome_completo.trim()),
         nome_mae: formData.nome_mae ? capitalizarNome(formData.nome_mae.trim()) : '',
@@ -307,7 +308,7 @@ export const FormularioAdmissao: React.FC = () => {
           : '',
         contato_emergencia: formData.contato_emergencia.trim(),
         telefone_emergencia: formData.telefone_emergencia.trim(),
-      })
+      } as any)
 
       setColaboradorCriadoId(criado.id)
       setSucesso(true)
@@ -364,7 +365,7 @@ export const FormularioAdmissao: React.FC = () => {
                 <strong>Loja:</strong>{' '}
                 {lojaPreSelecionada?.nome ||
                   todasLojas.find((l) => l.id === formData.loja_id)?.nome ||
-                  'Loja Selecionada'}
+                  'Loja do Convite'}
               </p>
               <p>
                 <strong>CPF:</strong> {formatarCpf(formData.cpf)}
