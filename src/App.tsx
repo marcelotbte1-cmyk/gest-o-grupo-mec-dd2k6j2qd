@@ -30,6 +30,7 @@ import AdminAuditoria from '@/pages/AdminAuditoria'
 import AdminAparencia from '@/pages/AdminAparencia'
 import { AparenciaProvider } from '@/contexts/AparenciaContext'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
+import BannerNovaVersao from '@/components/BannerNovaVersao'
 import { ColaboradoresLista } from '@/pages/ColaboradoresLista'
 import { ColaboradorDetalhe } from '@/pages/ColaboradorDetalhe'
 import { FolgasControle } from '@/pages/FolgasControle'
@@ -98,6 +99,8 @@ export function App() {
     <AuthProvider>
       <AparenciaProvider>
         <BrowserRouter>
+          {/* Banner no nível raiz da aplicação para cobrir rotas públicas e autenticadas */}
+          <BannerNovaVersao className="fixed top-0 left-0 right-0 z-50" />
           <ErrorBoundary>
             <Routes>
               {/* Rotas Públicas (Sem login / Sem ProtectedRoute) */}
