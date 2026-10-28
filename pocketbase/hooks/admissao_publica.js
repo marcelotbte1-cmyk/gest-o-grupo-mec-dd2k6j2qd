@@ -66,10 +66,71 @@ routerAdd('GET', '/backend/v1/admissao/info', (e) => {
 routerAdd('POST', '/backend/v1/admissao/submeter', (e) => {
   const data = e.requestInfo().body || {}
 
+  // Resolver a loja SEMPRE pelo token recebido no body e IGNORAR qualquer loja_id enviado pelo cliente
+  const tokenRaw = (data.token || data.token_admissao || '').toString().trim()
+  let lojaFinalRecord = null
+
+  if (tokenRaw) {
+    // 1. Buscar loja por token_admissao
+    try {
+      lojaFinalRecord = $app.findFirstRecordByFilter('lojas', `token_admissao = {:token}`, {
+        token: tokenRaw,
+      })
+    } catch (_) {}
+
+    // 2. Fallback: buscar loja por id = token
+    if (!lojaFinalRecord) {
+      try {
+        lojaFinalRecord = $app.findRecordById('lojas', tokenRaw)
+      } catch (_) {}
+    }
+
+    // 3. Fallback: buscar por configuracoes_loja (chave = 'token_admissao' && valor = token)
+    if (!lojaFinalRecord) {
+      try {
+        const cfg = $app.findFirstRecordByFilter(
+          'configuracoes_loja',
+          `chave = 'token_admissao' && valor = {:token}`,
+          { token: tokenRaw },
+        )
+        if (cfg) {
+          const cfgLojaId = cfg.getString('loja_id')
+          if (cfgLojaId) {
+            lojaFinalRecord = $app.findRecordById('lojas', cfgLojaId)
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 4. Fallback: buscar lojas e comparar código normalizado
+    if (!lojaFinalRecord) {
+      try {
+        const todasLojas = $app.findRecordsByFilter('lojas', '1 = 1', '', 100, 0)
+        for (let idx = 0; idx < todasLojas.length; idx++) {
+          const lj = todasLojas[idx]
+          const codLimpo = (lj.getString('codigo') || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+          const tokenGerado = codLimpo ? `${codLimpo}-${lj.id.substring(0, 4)}` : lj.id
+          if (tokenGerado.toLowerCase() === tokenRaw.toLowerCase() || lj.id === tokenRaw) {
+            lojaFinalRecord = lj
+            break
+          }
+        }
+      } catch (_) {}
+    }
+  }
+
+  // Se não encontrou pelo token mas só há fallback extremo (ex: loja única ou fallback seguro)
+  if (!lojaFinalRecord) {
+    return e.json(400, {
+      error: 'Link de admissão inválido ou loja não identificada pelo convite.',
+    })
+  }
+
+  const lojaFinalId = lojaFinalRecord.id
+
   // Validações essenciais
   const nomeCompletoRaw = (data.nome_completo || '').toString().trim()
   const cpfRaw = (data.cpf || '').toString().trim()
-  const lojaId = (data.loja_id || data.loja_atuante_id || '').toString().trim()
   const cargoId = (data.cargo_id || '').toString().trim()
 
   if (!nomeCompletoRaw) {
@@ -206,12 +267,26 @@ routerAdd('POST', '/backend/v1/admissao/submeter', (e) => {
   if (cepLimpo) record.set('cep', cepLimpo)
   if (cidadeFormatada) record.set('cidade', cidadeFormatada)
   if (cargoId) record.set('cargo_id', cargoId)
-  if (lojaId) {
-    record.set('loja_atuante_id', lojaId)
-    record.set('loja_registro_id', lojaId)
-  }
+  // Usar a loja do token para loja_atuante_id e loja_registro_id
+  record.set('loja_atuante_id', lojaFinalId)
+  record.set('loja_registro_id', lojaFinalId)
 
   $app.save(record)
+
+  // Criar vínculo em usuarios_lojas logo após criar o colaborador,
+  // ANTES de qualquer checagem de permissão/acesso
+  try {
+    const usuariosLojasCol = $app.findCollectionByNameOrId('usuarios_lojas')
+    const vinculo = new Record(usuariosLojasCol)
+    vinculo.set('usuario', record.id)
+    vinculo.set('loja_id', lojaFinalId)
+    vinculo.set('perfil', 'Colaborador')
+    vinculo.set('loja_principal', true)
+    vinculo.set('ativo', true)
+    $app.save(vinculo)
+  } catch (errVinculo) {
+    console.log('Aviso ao criar vínculo em usuarios_lojas para admissão pública:', errVinculo)
+  }
 
   // Requisito 6: Criar notificação no sistema para o RH
   try {

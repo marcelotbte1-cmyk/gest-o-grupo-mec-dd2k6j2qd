@@ -2266,6 +2266,7 @@ export function preencherPlaceholdersModelo(
 // ==========================================
 
 export interface PreCadastroPayload {
+  token?: string
   nome_completo: string
   cpf: string
   rg?: string
@@ -2483,7 +2484,46 @@ export async function submeterPreCadastro(payload: PreCadastroPayload): Promise<
     cep: limparCep(payload.cep),
   }
 
+  // 3.1. Se houver endpoint backend dedicado (pb_hooks /backend/v1/admissao/submeter), tentar submeter por ele
+  // garantindo resolução segura da loja via token no backend e criação de vínculo em usuarios_lojas
+  try {
+    const res = await pb.send('/backend/v1/admissao/submeter', {
+      method: 'POST',
+      body: {
+        token: payload.token || undefined,
+        ...novoColaboradorData,
+      },
+    })
+    if (res && (res.colaborador || res.id)) {
+      return (res.colaborador || res) as Colaborador
+    }
+  } catch (errBackend: any) {
+    // Se o backend retornou mensagem de erro de validação (ex: CPF já cadastrado, loja não encontrada), propaga o erro
+    if (errBackend?.status && errBackend.status !== 404 && errBackend.data?.message) {
+      throw new Error(errBackend.data.message)
+    }
+    console.warn(
+      'Endpoint /backend/v1/admissao/submeter indisponível, usando fallback de gravação direta:',
+      errBackend,
+    )
+  }
+
   const criado = await pb.collection('colaboradores').create<Colaborador>(novoColaboradorData)
+
+  // Se gravado diretamente e tivermos loja_id, garantir vinculo preventivo em usuarios_lojas se aplicável
+  if (criado?.id && payload.loja_id) {
+    try {
+      await pb.collection('usuarios_lojas').create({
+        usuario: criado.id,
+        loja_id: payload.loja_id,
+        perfil: 'Colaborador',
+        loja_principal: true,
+        ativo: true,
+      })
+    } catch {
+      /* intentionally ignored - caso a regra de tabela não permita ao usuário anônimo gravar direto */
+    }
+  }
 
   // 4. Criar notificação para o RH
   try {
