@@ -15,7 +15,7 @@ if (!fs.existsSync(publicDir)) {
   fs.mkdirSync(publicDir, { recursive: true })
 }
 
-const versionStr = pkg.version === '0.0.290' ? '0.0.291' : pkg.version
+const versionStr = '0.0.295'
 
 const versionData = {
   version: versionStr,

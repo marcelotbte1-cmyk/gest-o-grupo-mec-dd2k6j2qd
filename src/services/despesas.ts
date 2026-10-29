@@ -525,8 +525,9 @@ export async function salvarLancamentoDespesa(
     }
 
     // Buscar SEMPRE as parcelas existentes para sincronizar vencimento (se a data mudou),
-    // reprecificar valor (se o valor mudou) e propagar loja/fornecedor/classificação apenas nas NÃO PAGAS (Pendente).
-    // Parcelas 'Paga' NUNCA são tocadas (preserva histórico de caixa).
+    // reprecificar valor (se o valor mudou) e propagar ATRIBUIÇÃO (loja/fornecedor/classificação/tipo)
+    // para TODAS as parcelas do lançamento, INCLUSIVE as 'Paga'.
+    // Imutáveis em parcela 'Paga' continuam: valor, data_vencimento, data_pagamento e status.
     let parcelasAtualizadasRetorno: DespesaParcela[] = []
     const dataAnteriorLimpa = (atual.data || '').trim().slice(0, 10)
     const dataMudou = dataAnteriorLimpa && dataAnteriorLimpa !== dataLimpa
@@ -536,22 +537,34 @@ export async function salvarLancamentoDespesa(
       const parcelasExistentes = await listarParcelasPorLancamento(input.id)
       const parcelasPendentes = parcelasExistentes.filter((p) => p.status === 'Pendente')
 
-      if (
-        parcelasPendentes.length > 0 &&
-        (valorMudou ||
-          (dataMudou && deltaDias !== 0) ||
-          lojaMudou ||
-          fornecedorMudou ||
-          classificacaoMudou ||
-          tipoMudou)
-      ) {
-        // Se o valor mudou, calcula a reprecificação das pendentes
-        const reprecificadas = valorMudou
-          ? calcularReprecificacaoParcelasPendentes(parcelasPendentes, input.valor)
-          : []
+      // Verifica se qualquer parcela existente (Pendente ou Paga) diverge em atribuição do input
+      // (autorrepara casos já divergentes, mesmo sem alteração de campos no lançamento pai)
+      const algumaParcelaDivergeAtribuicao = parcelasExistentes.some(
+        (p) =>
+          (p.loja_id || '') !== (input.loja_id || '') ||
+          (p.fornecedor_id || null) !== (input.fornecedor_id || null) ||
+          (p.fornecedor_nome || '').trim() !== (input.fornecedor_nome || '').trim() ||
+          (p.classificacao || '') !== classificacaoFinal ||
+          (p.tipo || '') !== tipoFinal,
+      )
+
+      const dispararSincronizacao =
+        (parcelasPendentes.length > 0 && (valorMudou || (dataMudou && deltaDias !== 0))) ||
+        lojaMudou ||
+        fornecedorMudou ||
+        classificacaoMudou ||
+        tipoMudou ||
+        algumaParcelaDivergeAtribuicao
+
+      if (parcelasExistentes.length > 0 && dispararSincronizacao) {
+        // Se o valor mudou, calcula a reprecificação apenas das pendentes
+        const reprecificadas =
+          valorMudou && parcelasPendentes.length > 0
+            ? calcularReprecificacaoParcelasPendentes(parcelasPendentes, input.valor)
+            : []
         const mapaNovosValores = new Map(reprecificadas.map((r) => [r.id, r.valorNovo]))
 
-        // Mapeia atualizações para cada parcela pendente
+        // Mapeia atualizações para parcelas pendentes e pagas
         const mudancasParcelas: Array<{
           parcela: DespesaParcela
           payload: Partial<DespesaParcela>
@@ -559,9 +572,15 @@ export async function salvarLancamentoDespesa(
           vencimentoNovo?: string
           valorAnterior?: number
           valorNovo?: number
+          ehPaga: boolean
+          lojaAnterior?: string
+          lojaNova?: string
         }> = []
 
-        for (const p of parcelasPendentes) {
+        for (const p of parcelasExistentes) {
+          const ehPaga = p.status === 'Paga'
+
+          // Payload de ATRIBUIÇÃO (centro de custo) comum a todas
           const payload: any = {
             tipo: tipoFinal,
             classificacao: classificacaoFinal,
@@ -576,28 +595,32 @@ export async function salvarLancamentoDespesa(
           let vencAnt: string | undefined
           let vencNov: string | undefined
 
-          if (valorMudou && mapaNovosValores.has(p.id)) {
-            vAnterior = p.valor || 0
-            vNovo = mapaNovosValores.get(p.id)!
-            payload.valor = vNovo
-            mudouCampo = true
+          // Se for Pendente, aplica também reprecificação de valor e deslocamento de vencimento
+          if (!ehPaga) {
+            if (valorMudou && mapaNovosValores.has(p.id)) {
+              vAnterior = p.valor || 0
+              vNovo = mapaNovosValores.get(p.id)!
+              payload.valor = vNovo
+              mudouCampo = true
+            }
+
+            if (dataMudou && deltaDias !== 0 && p.data_vencimento) {
+              vencAnt = p.data_vencimento.slice(0, 10)
+              vencNov = somarDiasISO(vencAnt, deltaDias)
+              payload.data_vencimento = vencNov
+              mudouCampo = true
+            }
           }
 
-          if (dataMudou && deltaDias !== 0 && p.data_vencimento) {
-            vencAnt = p.data_vencimento.slice(0, 10)
-            vencNov = somarDiasISO(vencAnt, deltaDias)
-            payload.data_vencimento = vencNov
-            mudouCampo = true
-          }
-
-          // Se loja, fornecedor, classificação ou tipo mudaram em relação à parcela existente
-          if (
-            (p.loja_id || '') !== (input.loja_id || '') ||
+          // Se loja, fornecedor, classificação ou tipo divergirem da parcela existente
+          const divergeLoja = (p.loja_id || '') !== (input.loja_id || '')
+          const divergeFornecedor =
             (p.fornecedor_id || null) !== (input.fornecedor_id || null) ||
-            (p.fornecedor_nome || '').trim() !== (input.fornecedor_nome || '').trim() ||
-            (p.classificacao || '') !== classificacaoFinal ||
-            (p.tipo || '') !== tipoFinal
-          ) {
+            (p.fornecedor_nome || '').trim() !== (input.fornecedor_nome || '').trim()
+          const divergeClassificacao = (p.classificacao || '') !== classificacaoFinal
+          const divergeTipo = (p.tipo || '') !== tipoFinal
+
+          if (divergeLoja || divergeFornecedor || divergeClassificacao || divergeTipo) {
             mudouCampo = true
           }
 
@@ -609,6 +632,9 @@ export async function salvarLancamentoDespesa(
               vencimentoNovo: vencNov,
               valorAnterior: vAnterior,
               valorNovo: vNovo,
+              ehPaga,
+              lojaAnterior: p.loja_id || '',
+              lojaNova: input.loja_id || '',
             })
           }
         }
@@ -627,7 +653,7 @@ export async function salvarLancamentoDespesa(
             }
           } catch (errBatch) {
             console.warn(
-              'Erro ao atualizar parcelas pendentes via batch, usando fallback:',
+              'Erro ao atualizar parcelas via batch, usando fallback individual:',
               errBatch,
             )
             for (const item of mudancasParcelas) {
@@ -653,9 +679,9 @@ export async function salvarLancamentoDespesa(
             })
           }
 
-          // Auditoria de mudança de data de vencimento
+          // Auditoria de mudança de data de vencimento (apenas pendentes)
           const mudancasData = mudancasParcelas.filter(
-            (m) => m.vencimentoAnterior && m.vencimentoNovo,
+            (m) => !m.ehPaga && m.vencimentoAnterior && m.vencimentoNovo,
           )
           if (mudancasData.length > 0) {
             const detalhesVenc = mudancasData
@@ -728,18 +754,26 @@ export async function salvarLancamentoDespesa(
             }
           }
 
-          // Auditoria de mudança de loja / fornecedor / classificação nas parcelas
-          if (lojaMudou || fornecedorMudou || classificacaoMudou) {
-            const mudancasLojas = mudancasParcelas.length
+          // Auditoria de mudança de loja / fornecedor / classificação / tipo nas parcelas PENDENTES
+          const mudancasPendentes = mudancasParcelas.filter((m) => !m.ehPaga)
+          if (
+            mudancasPendentes.length > 0 &&
+            (lojaMudou ||
+              fornecedorMudou ||
+              classificacaoMudou ||
+              tipoMudou ||
+              algumaParcelaDivergeAtribuicao)
+          ) {
             const motivosLojas: string[] = []
-            if (lojaMudou)
-              motivosLojas.push(`loja alterada de ${atual.loja_id} para ${input.loja_id}`)
+            if (lojaMudou || mudancasPendentes.some((m) => m.lojaAnterior !== m.lojaNova))
+              motivosLojas.push(`loja alterada para ${input.loja_id}`)
             if (fornecedorMudou)
               motivosLojas.push(
                 `fornecedor alterado para ${input.fornecedor_nome || input.fornecedor_id || 'vazio'}`,
               )
             if (classificacaoMudou)
               motivosLojas.push(`classificação alterada para ${classificacaoFinal}`)
+            if (tipoMudou) motivosLojas.push(`tipo alterado para ${tipoFinal}`)
             const textoMudanca = motivosLojas.join(', ')
 
             const entradaAuditoriaLoja: HistoricoAuditoriaLancamento = {
@@ -747,7 +781,7 @@ export async function salvarLancamentoDespesa(
               usuario_id: input.usuario_id,
               usuario_nome: input.usuario_nome,
               acao: 'edicao',
-              detalhes: `Parcelas pendentes sincronizadas (${mudancasLojas} parcela(s)): ${textoMudanca}`,
+              detalhes: `Parcelas pendentes sincronizadas (${mudancasPendentes.length} parcela(s)): ${textoMudanca}`,
             }
             historicoAtual.push(entradaAuditoriaLoja)
 
@@ -761,16 +795,74 @@ export async function salvarLancamentoDespesa(
                   : 'sincronizacao_parcelas_pendentes',
                 valor_anterior: String(atual.loja_id || ''),
                 valor_novo: String(input.loja_id || ''),
-                justificativa: `Sincronização de ${mudancasLojas} parcela(s) pendente(s) após edição do lançamento: ${textoMudanca} por ${input.usuario_nome || 'usuário'}`,
+                justificativa: `Sincronização de ${mudancasPendentes.length} parcela(s) pendente(s) após edição do lançamento: ${textoMudanca} por ${input.usuario_nome || 'usuário'}`,
               })
             } catch (eLojaAud) {
               console.warn('Aviso ao registrar auditoria de parcelas loja/fornecedor:', eLojaAud)
             }
           }
+
+          // Auditoria explícita das parcelas PAGAS alteradas em atribuição
+          const mudancasPagas = mudancasParcelas.filter((m) => m.ehPaga)
+          if (mudancasPagas.length > 0) {
+            const detalhesPagas = mudancasPagas
+              .map((m) => {
+                const rotuloParc =
+                  m.parcela.identificador_parcela ||
+                  (m.parcela.numero_parcela
+                    ? `${m.parcela.numero_parcela}/${m.parcela.total_parcelas || 1}`
+                    : m.parcela.id)
+                const partesAtr: string[] = []
+                if (m.lojaAnterior !== m.lojaNova) {
+                  partesAtr.push(`loja de ${m.lojaAnterior || 'vazia'} para ${m.lojaNova}`)
+                }
+                if (
+                  (m.parcela.fornecedor_id || null) !== (input.fornecedor_id || null) ||
+                  (m.parcela.fornecedor_nome || '').trim() !== (input.fornecedor_nome || '').trim()
+                ) {
+                  partesAtr.push(
+                    `fornecedor para ${input.fornecedor_nome || input.fornecedor_id || 'vazio'}`,
+                  )
+                }
+                if ((m.parcela.classificacao || '') !== classificacaoFinal) {
+                  partesAtr.push(
+                    `classificação de ${m.parcela.classificacao || 'vazia'} para ${classificacaoFinal}`,
+                  )
+                }
+                if ((m.parcela.tipo || '') !== tipoFinal) {
+                  partesAtr.push(`tipo de ${m.parcela.tipo || 'vazio'} para ${tipoFinal}`)
+                }
+                return `parcela ${rotuloParc}: ${partesAtr.join(', ')}`
+              })
+              .join('; ')
+
+            const entradaAuditoriaPagas: HistoricoAuditoriaLancamento = {
+              data: agoraIso,
+              usuario_id: input.usuario_id,
+              usuario_nome: input.usuario_nome,
+              acao: 'edicao',
+              detalhes: `Parcelas pagas atualizadas em atribuição (${mudancasPagas.length} parcela(s)): ${detalhesPagas}`,
+            }
+            historicoAtual.push(entradaAuditoriaPagas)
+
+            try {
+              await pb.collection('auditoria').create({
+                usuario_id: input.usuario_id || null,
+                entidade: 'despesas_parcelas',
+                registro_id: input.id,
+                campo: 'atribuicao_parcelas_pagas',
+                valor_anterior: String(atual.loja_id || ''),
+                valor_novo: String(input.loja_id || ''),
+                justificativa: `Propagação de atribuição para ${mudancasPagas.length} parcela(s) Paga(s): ${detalhesPagas} por ${input.usuario_nome || 'usuário'}`,
+              })
+            } catch (ePagasAud) {
+              console.warn('Aviso ao registrar auditoria de parcelas pagas:', ePagasAud)
+            }
+          }
         }
       }
     } catch (errParcs) {
-      console.error('Erro ao reprocessar parcelas pendentes na edição:', errParcs)
+      console.error('Erro ao reprocessar parcelas na edição:', errParcs)
     }
 
     const atualizado = await pb
