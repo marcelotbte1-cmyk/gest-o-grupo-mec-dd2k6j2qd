@@ -66,7 +66,31 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
   onRecarregar,
   formatBRL,
 }) => {
-  const [lojaFiltroId, setLojaFiltroId] = useState<string>('todas')
+  const STORAGE_KEY_LOJA_AGENDA = 'agenda_proximos_pagamentos_loja_id'
+
+  const [lojaFiltroId, setLojaFiltroId] = useState<string>(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        const salvo = localStorage.getItem(STORAGE_KEY_LOJA_AGENDA)
+        if (salvo) return salvo
+      }
+    } catch {
+      /* ignore */
+    }
+    return 'todas'
+  })
+
+  const handleMudarLojaFiltro = (novoId: string) => {
+    setLojaFiltroId(novoId)
+    try {
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(STORAGE_KEY_LOJA_AGENDA, novoId)
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
   // (2)(b) Seções por situação de vencimento começam RETRAÍDAS por padrão.
   // Estado de expansão mantido ao trocar de filtro (loja), mas ao abrir o módulo tudo começa retraído.
   const [gruposColapsados, setGruposColapsados] = useState<Record<string, boolean>>(() => ({
@@ -329,7 +353,7 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
           <div className="flex items-center gap-1.5 text-xs">
             <Filter className="w-3.5 h-3.5 text-slate-400" />
             <span className="text-slate-600 font-medium">Filtrar por loja:</span>
-            <Select value={lojaFiltroId} onValueChange={setLojaFiltroId}>
+            <Select value={lojaFiltroId} onValueChange={handleMudarLojaFiltro}>
               <SelectTrigger className="h-8 text-xs w-44 bg-white">
                 <SelectValue placeholder="Todas as Lojas" />
               </SelectTrigger>

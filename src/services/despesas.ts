@@ -485,6 +485,12 @@ export async function salvarLancamentoDespesa(
       : []
 
     const valorMudou = Math.abs((atual.valor || 0) - input.valor) >= 0.005
+    const lojaMudou = (atual.loja_id || '') !== (input.loja_id || '')
+    const fornecedorMudou =
+      (atual.fornecedor_id || null) !== (input.fornecedor_id || null) ||
+      (atual.fornecedor_nome || '').trim() !== (input.fornecedor_nome || '').trim()
+    const classificacaoMudou = (atual.classificacao || '') !== classificacaoFinal
+    const tipoMudou = (atual.tipo || '') !== tipoFinal
 
     const entradaAuditoria: HistoricoAuditoriaLancamento = {
       data: agoraIso,
@@ -495,7 +501,9 @@ export async function salvarLancamentoDespesa(
       acao: 'edicao',
       detalhes:
         input.motivo_auditoria ||
-        `Valor de ${labelTipo} alterado de R$ ${atual.valor.toFixed(2)} para R$ ${input.valor.toFixed(2)}`,
+        (lojaMudou
+          ? `Loja de ${labelTipo} alterada de ${atual.loja_id} para ${input.loja_id}`
+          : `Valor de ${labelTipo} alterado de R$ ${atual.valor.toFixed(2)} para R$ ${input.valor.toFixed(2)}`),
     }
     historicoAtual.push(entradaAuditoria)
 
@@ -505,9 +513,9 @@ export async function salvarLancamentoDespesa(
         usuario_id: input.usuario_id || null,
         entidade: 'despesas_lancamentos',
         registro_id: input.id,
-        campo: 'valor',
-        valor_anterior: String(atual.valor),
-        valor_novo: String(input.valor),
+        campo: lojaMudou ? 'loja_id' : valorMudou ? 'valor' : 'edicao',
+        valor_anterior: lojaMudou ? String(atual.loja_id) : String(atual.valor),
+        valor_novo: lojaMudou ? String(input.loja_id) : String(input.valor),
         justificativa:
           input.motivo_auditoria ||
           `Edição de ${labelTipo} em ${competencia} por ${input.usuario_nome || 'usuário'}`,
@@ -516,8 +524,8 @@ export async function salvarLancamentoDespesa(
       console.warn('Aviso ao registrar auditoria geral:', e)
     }
 
-    // Buscar SEMPRE as parcelas existentes para sincronizar vencimento (se a data mudou)
-    // e reprecificar valor (se o valor mudou) apenas nas NÃO PAGAS (Pendente).
+    // Buscar SEMPRE as parcelas existentes para sincronizar vencimento (se a data mudou),
+    // reprecificar valor (se o valor mudou) e propagar loja/fornecedor/classificação apenas nas NÃO PAGAS (Pendente).
     // Parcelas 'Paga' NUNCA são tocadas (preserva histórico de caixa).
     let parcelasAtualizadasRetorno: DespesaParcela[] = []
     const dataAnteriorLimpa = (atual.data || '').trim().slice(0, 10)
@@ -528,7 +536,15 @@ export async function salvarLancamentoDespesa(
       const parcelasExistentes = await listarParcelasPorLancamento(input.id)
       const parcelasPendentes = parcelasExistentes.filter((p) => p.status === 'Pendente')
 
-      if (parcelasPendentes.length > 0 && (valorMudou || (dataMudou && deltaDias !== 0))) {
+      if (
+        parcelasPendentes.length > 0 &&
+        (valorMudou ||
+          (dataMudou && deltaDias !== 0) ||
+          lojaMudou ||
+          fornecedorMudou ||
+          classificacaoMudou ||
+          tipoMudou)
+      ) {
         // Se o valor mudou, calcula a reprecificação das pendentes
         const reprecificadas = valorMudou
           ? calcularReprecificacaoParcelasPendentes(parcelasPendentes, input.valor)
@@ -571,6 +587,17 @@ export async function salvarLancamentoDespesa(
             vencAnt = p.data_vencimento.slice(0, 10)
             vencNov = somarDiasISO(vencAnt, deltaDias)
             payload.data_vencimento = vencNov
+            mudouCampo = true
+          }
+
+          // Se loja, fornecedor, classificação ou tipo mudaram em relação à parcela existente
+          if (
+            (p.loja_id || '') !== (input.loja_id || '') ||
+            (p.fornecedor_id || null) !== (input.fornecedor_id || null) ||
+            (p.fornecedor_nome || '').trim() !== (input.fornecedor_nome || '').trim() ||
+            (p.classificacao || '') !== classificacaoFinal ||
+            (p.tipo || '') !== tipoFinal
+          ) {
             mudouCampo = true
           }
 
@@ -698,6 +725,46 @@ export async function salvarLancamentoDespesa(
               })
             } catch (eParcAud) {
               console.warn('Aviso ao registrar auditoria de parcelas reprecificadas:', eParcAud)
+            }
+          }
+
+          // Auditoria de mudança de loja / fornecedor / classificação nas parcelas
+          if (lojaMudou || fornecedorMudou || classificacaoMudou) {
+            const mudancasLojas = mudancasParcelas.length
+            const motivosLojas: string[] = []
+            if (lojaMudou)
+              motivosLojas.push(`loja alterada de ${atual.loja_id} para ${input.loja_id}`)
+            if (fornecedorMudou)
+              motivosLojas.push(
+                `fornecedor alterado para ${input.fornecedor_nome || input.fornecedor_id || 'vazio'}`,
+              )
+            if (classificacaoMudou)
+              motivosLojas.push(`classificação alterada para ${classificacaoFinal}`)
+            const textoMudanca = motivosLojas.join(', ')
+
+            const entradaAuditoriaLoja: HistoricoAuditoriaLancamento = {
+              data: agoraIso,
+              usuario_id: input.usuario_id,
+              usuario_nome: input.usuario_nome,
+              acao: 'edicao',
+              detalhes: `Parcelas pendentes sincronizadas (${mudancasLojas} parcela(s)): ${textoMudanca}`,
+            }
+            historicoAtual.push(entradaAuditoriaLoja)
+
+            try {
+              await pb.collection('auditoria').create({
+                usuario_id: input.usuario_id || null,
+                entidade: 'despesas_parcelas',
+                registro_id: input.id,
+                campo: lojaMudou
+                  ? 'loja_id_parcelas_pendentes'
+                  : 'sincronizacao_parcelas_pendentes',
+                valor_anterior: String(atual.loja_id || ''),
+                valor_novo: String(input.loja_id || ''),
+                justificativa: `Sincronização de ${mudancasLojas} parcela(s) pendente(s) após edição do lançamento: ${textoMudanca} por ${input.usuario_nome || 'usuário'}`,
+              })
+            } catch (eLojaAud) {
+              console.warn('Aviso ao registrar auditoria de parcelas loja/fornecedor:', eLojaAud)
             }
           }
         }

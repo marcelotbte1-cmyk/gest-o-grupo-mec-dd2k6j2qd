@@ -12,9 +12,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { toast } from '@/hooks/use-toast'
-import { pb } from '@/lib/pocketbase/client'
+import pb from '@/lib/pocketbase/client'
 import { formatarCpf, limparCpf, validarCpf } from '@/lib/capitalizacao'
-import { PontoFolha } from '@/services/ponto'
+import type { PontoFolha } from '@/types'
 import { useAuth } from '@/contexts/AuthContext'
 
 interface ModalAssinaturaLoteGerenteProps {

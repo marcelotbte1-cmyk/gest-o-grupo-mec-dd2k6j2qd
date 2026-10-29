@@ -78,6 +78,7 @@ import { FechamentoMesLojaTab } from '@/components/despesas/FechamentoMesLojaTab
 import { GradeDespesasGruposTab } from '@/components/despesas/GradeDespesasGruposTab'
 import { GradeCmvFornecedoresTab } from '@/components/despesas/GradeCmvFornecedoresTab'
 import { ModalImportarDespesasEBoletos } from '@/components/despesas/ModalImportarDespesasEBoletos'
+import { AbaPagosDespesasCmvTab } from '@/components/despesas/AbaPagosDespesasCmvTab'
 import {
   carregarTodasParcelasUmaVez,
   carregarParcelasCaixaMes,
@@ -102,6 +103,7 @@ export const Despesas: React.FC = () => {
   // Abas principais
   const [abaAtiva, setAbaAtiva] = useState<
     | 'grade'
+    | 'pagos'
     | 'grade_despesas'
     | 'grade_cmv'
     | 'fechamento'
@@ -2209,6 +2211,18 @@ export const Despesas: React.FC = () => {
 
         <button
           type="button"
+          onClick={() => setAbaAtiva('pagos')}
+          className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
+            abaAtiva === 'pagos'
+              ? 'border-amber-600 text-amber-700 font-bold'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Pagos (Despesas e CMV)
+        </button>
+
+        <button
+          type="button"
           onClick={() => setAbaAtiva('grade_despesas')}
           className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
             abaAtiva === 'grade_despesas'
@@ -2962,6 +2976,30 @@ export const Despesas: React.FC = () => {
             </p>
           </div>
         </div>
+      )}
+
+      {/* CONTEÚDO: ABA NOVA - PAGOS (DESPESAS E CMV) — REGIME DE CAIXA */}
+      {abaAtiva === 'pagos' && (
+        <AbaPagosDespesasCmvTab
+          parcelasCaixaBrutas={parcelasCaixaGrade}
+          lojas={lojas}
+          grupos={grupos}
+          mesesDisponiveis={mesesDisponiveis}
+          competenciasSelecionadas={competenciasSelecionadas}
+          onToggleCompetencia={handleToggleCompetencia}
+          onSelecionarTodosCompetencias={handleSelecionarTodosMeses}
+          onLimparTodasCompetencias={handleLimparTodosMeses}
+          lojaSelecionadaId={lojaSelecionadaId}
+          setLojaSelecionadaId={setLojaSelecionadaId}
+          grupoFiltroId={grupoFiltroId}
+          setGrupoFiltroId={setGrupoFiltroId}
+          filtroClassificacao={filtroClassificacao}
+          setFiltroClassificacao={setFiltroClassificacao}
+          buscaTexto={buscaTexto}
+          setBuscaTexto={setBuscaTexto}
+          onLimparTodosFiltros={handleLimparTodosFiltros}
+          formatBRL={formatBRL}
+        />
       )}
 
       {/* CONTEÚDO: GRADE DE DESPESAS (GRUPOS × MESES) */}
