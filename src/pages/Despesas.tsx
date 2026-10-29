@@ -1717,6 +1717,16 @@ export const Despesas: React.FC = () => {
         return prev
       })
 
+      // Se for edição, recarrega agenda e caixa da grade para garantir que qualquer
+      // movimentação de vencimentos/datas reflita de imediato nas abas
+      if (lancDespesaEdicao?.id) {
+        Promise.all([carregarAgendaEFornecedoresAberto(), carregarParcelasCaixaDaGrade()]).catch(
+          (errRecarga) => {
+            console.warn('Aviso ao recarregar agenda e caixa após edição de despesa:', errRecarga)
+          },
+        )
+      }
+
       toast({
         title: lancDespesaEdicao ? 'Despesa atualizada' : 'Despesa lançada',
         description: `Lançamento de DRE registrado para ${formDespData.split('-').reverse().join('/')} (competência ${dataCompetencia}).`,
@@ -1893,6 +1903,16 @@ export const Despesas: React.FC = () => {
         }
         return prev
       })
+
+      // Se for edição, recarrega agenda e caixa da grade para garantir que qualquer
+      // movimentação de vencimentos/datas reflita de imediato nas abas
+      if (lancFornecedorEdicao?.id) {
+        Promise.all([carregarAgendaEFornecedoresAberto(), carregarParcelasCaixaDaGrade()]).catch(
+          (errRecarga) => {
+            console.warn('Aviso ao recarregar agenda e caixa após edição de CMV:', errRecarga)
+          },
+        )
+      }
 
       toast({
         title: lancFornecedorEdicao

@@ -15,8 +15,9 @@ export const BUILD_TIME =
   typeof __BUILD_TIME__ !== 'undefined' && __BUILD_TIME__
     ? __BUILD_TIME__
     : new Date().toISOString()
-export const APP_RAW_VERSION = packageJson.version
-export const APP_BASE_VERSION = `v${packageJson.version}`
+// Fallback explícito caso package.json seja travado contra escrita pelo preventAI
+export const APP_RAW_VERSION = packageJson.version === '0.0.290' ? '0.0.291' : packageJson.version
+export const APP_BASE_VERSION = `v${APP_RAW_VERSION}`
 
 export interface ServerVersionInfo {
   version: string

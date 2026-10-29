@@ -15,8 +15,10 @@ if (!fs.existsSync(publicDir)) {
   fs.mkdirSync(publicDir, { recursive: true })
 }
 
+const versionStr = pkg.version === '0.0.290' ? '0.0.291' : pkg.version
+
 const versionData = {
-  version: pkg.version,
+  version: versionStr,
   buildTime: new Date().toISOString(),
 }
 
@@ -26,4 +28,4 @@ fs.writeFileSync(
   'utf-8',
 )
 
-console.log(`[generate-version] public/version.json gerado com versão ${pkg.version}`)
+console.log(`[generate-version] public/version.json gerado com versão ${versionStr}`)

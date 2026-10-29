@@ -3,6 +3,8 @@ import {
   gerarParcelasAutomaticas,
   somarDataVencimento,
   calcularReprecificacaoParcelasPendentes,
+  calcularDeltaDias,
+  somarDiasISO,
 } from './despesas'
 import type { DespesaParcela } from '@/types'
 
@@ -167,5 +169,33 @@ describe('Parcelamento de Despesas e Fornecedores', () => {
   it('deve retornar array vazio se não houver parcelas pendentes', () => {
     const reprec = calcularReprecificacaoParcelasPendentes([], 500)
     expect(reprec).toEqual([])
+  })
+
+  it('deve calcular deltaDias corretamente entre datas de meses diferentes (ex: novembro antecipado para outubro)', () => {
+    // Caso de uso aceitação: lançamento em novembro (2026-11-20) antecipado para outubro (2026-10-20)
+    const delta = calcularDeltaDias('2026-10-20', '2026-11-20')
+    expect(delta).toBe(-31)
+
+    // Deslocando o vencimento de uma parcela de 2026-11-20 em -31 dias -> 2026-10-20
+    const novoVenc = somarDiasISO('2026-11-20', delta)
+    expect(novoVenc).toBe('2026-10-20')
+  })
+
+  it('deve preservar o espaçamento de multi-parcelas ao deslocar a data do lançamento', () => {
+    // Lançamento original em 2026-11-05 com parcelas em 2026-11-05 e 2026-12-05 (30 dias depois)
+    // Antecipado para 2026-10-05 (delta = -31 dias)
+    const delta = calcularDeltaDias('2026-10-05', '2026-11-05')
+    expect(delta).toBe(-31)
+
+    const vencParc1 = somarDiasISO('2026-11-05', delta)
+    const vencParc2 = somarDiasISO('2026-12-05', delta)
+
+    expect(vencParc1).toBe('2026-10-05')
+    expect(vencParc2).toBe('2026-11-04') // 30 dias após 2026-10-05
+  })
+
+  it('não deve alterar data se deltaDias for 0', () => {
+    expect(somarDiasISO('2026-10-15', 0)).toBe('2026-10-15')
+    expect(calcularDeltaDias('2026-10-15', '2026-10-15')).toBe(0)
   })
 })

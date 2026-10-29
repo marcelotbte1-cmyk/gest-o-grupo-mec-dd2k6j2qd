@@ -325,6 +325,8 @@ export interface HistoricoAuditoriaLancamento {
   usuario_nome?: string
   valor_anterior?: number
   valor_novo?: number
+  data_anterior?: string
+  data_nova?: string
   acao: 'criacao' | 'edicao' | 'exclusao'
   detalhes?: string
 }

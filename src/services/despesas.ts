@@ -516,33 +516,81 @@ export async function salvarLancamentoDespesa(
       console.warn('Aviso ao registrar auditoria geral:', e)
     }
 
-    // Se o valor mudou, buscar as parcelas existentes para reprecificar as NÃO PAGAS (Pendente)
+    // Buscar SEMPRE as parcelas existentes para sincronizar vencimento (se a data mudou)
+    // e reprecificar valor (se o valor mudou) apenas nas NÃO PAGAS (Pendente).
+    // Parcelas 'Paga' NUNCA são tocadas (preserva histórico de caixa).
     let parcelasAtualizadasRetorno: DespesaParcela[] = []
-    if (valorMudou) {
-      try {
-        const parcelasExistentes = await listarParcelasPorLancamento(input.id)
-        const parcelasPendentes = parcelasExistentes.filter((p) => p.status === 'Pendente')
+    const dataAnteriorLimpa = (atual.data || '').trim().slice(0, 10)
+    const dataMudou = dataAnteriorLimpa && dataAnteriorLimpa !== dataLimpa
+    const deltaDias = dataMudou ? calcularDeltaDias(dataLimpa, dataAnteriorLimpa) : 0
 
-        if (parcelasPendentes.length > 0) {
-          const reprecificadas = calcularReprecificacaoParcelasPendentes(
-            parcelasPendentes,
-            input.valor,
-          )
+    try {
+      const parcelasExistentes = await listarParcelasPorLancamento(input.id)
+      const parcelasPendentes = parcelasExistentes.filter((p) => p.status === 'Pendente')
 
-          // Atualiza as parcelas pendentes via batch ou sequencial mantendo datas de vencimento intactas
-          const mapaNovosValores = new Map(reprecificadas.map((r) => [r.id, r.valorNovo]))
+      if (parcelasPendentes.length > 0 && (valorMudou || (dataMudou && deltaDias !== 0))) {
+        // Se o valor mudou, calcula a reprecificação das pendentes
+        const reprecificadas = valorMudou
+          ? calcularReprecificacaoParcelasPendentes(parcelasPendentes, input.valor)
+          : []
+        const mapaNovosValores = new Map(reprecificadas.map((r) => [r.id, r.valorNovo]))
 
+        // Mapeia atualizações para cada parcela pendente
+        const mudancasParcelas: Array<{
+          parcela: DespesaParcela
+          payload: Partial<DespesaParcela>
+          vencimentoAnterior?: string
+          vencimentoNovo?: string
+          valorAnterior?: number
+          valorNovo?: number
+        }> = []
+
+        for (const p of parcelasPendentes) {
+          const payload: any = {
+            tipo: tipoFinal,
+            classificacao: classificacaoFinal,
+            loja_id: input.loja_id,
+            fornecedor_id: input.fornecedor_id || null,
+            fornecedor_nome: input.fornecedor_nome?.trim() || '',
+          }
+
+          let mudouCampo = false
+          let vAnterior: number | undefined
+          let vNovo: number | undefined
+          let vencAnt: string | undefined
+          let vencNov: string | undefined
+
+          if (valorMudou && mapaNovosValores.has(p.id)) {
+            vAnterior = p.valor || 0
+            vNovo = mapaNovosValores.get(p.id)!
+            payload.valor = vNovo
+            mudouCampo = true
+          }
+
+          if (dataMudou && deltaDias !== 0 && p.data_vencimento) {
+            vencAnt = p.data_vencimento.slice(0, 10)
+            vencNov = somarDiasISO(vencAnt, deltaDias)
+            payload.data_vencimento = vencNov
+            mudouCampo = true
+          }
+
+          if (mudouCampo) {
+            mudancasParcelas.push({
+              parcela: p,
+              payload,
+              vencimentoAnterior: vencAnt,
+              vencimentoNovo: vencNov,
+              valorAnterior: vAnterior,
+              valorNovo: vNovo,
+            })
+          }
+        }
+
+        if (mudancasParcelas.length > 0) {
           try {
             const batch = pb.createBatch()
-            for (const r of reprecificadas) {
-              batch.collection('despesas_parcelas').update(r.id, {
-                valor: r.valorNovo,
-                tipo: tipoFinal,
-                classificacao: classificacaoFinal,
-                loja_id: input.loja_id,
-                fornecedor_id: input.fornecedor_id || null,
-                fornecedor_nome: input.fornecedor_nome?.trim() || '',
-              })
+            for (const item of mudancasParcelas) {
+              batch.collection('despesas_parcelas').update(item.parcela.id, item.payload)
             }
             const batchRes = await batch.send()
             for (const item of batchRes) {
@@ -555,67 +603,107 @@ export async function salvarLancamentoDespesa(
               'Erro ao atualizar parcelas pendentes via batch, usando fallback:',
               errBatch,
             )
-            for (const r of reprecificadas) {
+            for (const item of mudancasParcelas) {
               try {
-                const at = await pb.collection('despesas_parcelas').update<DespesaParcela>(r.id, {
-                  valor: r.valorNovo,
-                  tipo: tipoFinal,
-                  classificacao: classificacaoFinal,
-                  loja_id: input.loja_id,
-                  fornecedor_id: input.fornecedor_id || null,
-                  fornecedor_nome: input.fornecedor_nome?.trim() || '',
-                })
+                const at = await pb
+                  .collection('despesas_parcelas')
+                  .update<DespesaParcela>(item.parcela.id, item.payload)
                 parcelasAtualizadasRetorno.push(at)
               } catch (errSingle) {
-                console.error(`Erro ao atualizar parcela ${r.id}:`, errSingle)
+                console.error(`Erro ao atualizar parcela ${item.parcela.id}:`, errSingle)
               }
             }
           }
 
           // Se o batch retornou menos que o total, mescla com as existentes atualizadas
-          if (parcelasAtualizadasRetorno.length < reprecificadas.length) {
-            parcelasAtualizadasRetorno = parcelasPendentes.map((p) => {
-              const novoVal = mapaNovosValores.get(p.id)
-              return novoVal !== undefined ? { ...p, valor: novoVal } : p
+          if (parcelasAtualizadasRetorno.length < mudancasParcelas.length) {
+            const mapaAtualizadas = new Map(parcelasAtualizadasRetorno.map((p) => [p.id, p]))
+            parcelasAtualizadasRetorno = mudancasParcelas.map((m) => {
+              if (mapaAtualizadas.has(m.parcela.id)) {
+                return mapaAtualizadas.get(m.parcela.id)!
+              }
+              return { ...m.parcela, ...m.payload } as DespesaParcela
             })
           }
 
-          // Montar descrição da reprecificação para trilha de auditoria
-          const detalhesReprecificacao = reprecificadas
-            .map(
-              (r) =>
-                `parcela ${r.id}: de R$ ${r.valorAnterior.toFixed(2)} para R$ ${r.valorNovo.toFixed(2)}`,
-            )
-            .join('; ')
+          // Auditoria de mudança de data de vencimento
+          const mudancasData = mudancasParcelas.filter(
+            (m) => m.vencimentoAnterior && m.vencimentoNovo,
+          )
+          if (mudancasData.length > 0) {
+            const detalhesVenc = mudancasData
+              .map(
+                (m) =>
+                  `parcela ${m.parcela.identificador_parcela || m.parcela.numero_parcela || m.parcela.id}: vencimento de ${m.vencimentoAnterior} para ${m.vencimentoNovo}`,
+              )
+              .join('; ')
 
-          const entradaAuditoriaParcelas: HistoricoAuditoriaLancamento = {
-            data: agoraIso,
-            usuario_id: input.usuario_id,
-            usuario_nome: input.usuario_nome,
-            valor_anterior: atual.valor,
-            valor_novo: input.valor,
-            acao: 'edicao',
-            detalhes: `Parcelas pendentes reprecificadas (${reprecificadas.length} parcela(s)): ${detalhesReprecificacao}`,
+            const entradaAuditoriaData: HistoricoAuditoriaLancamento = {
+              data: agoraIso,
+              usuario_id: input.usuario_id,
+              usuario_nome: input.usuario_nome,
+              data_anterior: dataAnteriorLimpa,
+              data_nova: dataLimpa,
+              acao: 'edicao',
+              detalhes: `Vencimento de parcelas pendentes ajustado (${mudancasData.length} parcela(s), delta ${deltaDias >= 0 ? '+' : ''}${deltaDias} dias): ${detalhesVenc}`,
+            }
+            historicoAtual.push(entradaAuditoriaData)
+
+            try {
+              await pb.collection('auditoria').create({
+                usuario_id: input.usuario_id || null,
+                entidade: 'despesas_parcelas',
+                registro_id: input.id,
+                campo: 'data_vencimento_parcelas_pendentes',
+                valor_anterior: dataAnteriorLimpa,
+                valor_novo: dataLimpa,
+                justificativa:
+                  input.motivo_auditoria ||
+                  `Ajuste de vencimento de ${mudancasData.length} parcela(s) pendente(s) após alteração da data do lançamento de ${dataAnteriorLimpa} para ${dataLimpa} (delta ${deltaDias >= 0 ? '+' : ''}${deltaDias} dias): ${detalhesVenc}`,
+              })
+            } catch (eDataAud) {
+              console.warn('Aviso ao registrar auditoria de parcelas data:', eDataAud)
+            }
           }
-          historicoAtual.push(entradaAuditoriaParcelas)
 
-          try {
-            await pb.collection('auditoria').create({
-              usuario_id: input.usuario_id || null,
-              entidade: 'despesas_parcelas',
-              registro_id: input.id,
-              campo: 'valor_parcelas_pendentes',
-              valor_anterior: String(atual.valor),
-              valor_novo: String(input.valor),
-              justificativa: `Reprecificação automática de ${reprecificadas.length} parcela(s) pendente(s) após edição do valor do lançamento para R$ ${input.valor.toFixed(2)} por ${input.usuario_nome || 'usuário'}: ${detalhesReprecificacao}`,
-            })
-          } catch (eParcAud) {
-            console.warn('Aviso ao registrar auditoria de parcelas reprecificadas:', eParcAud)
+          // Auditoria de reprecificação (se valor mudou)
+          if (valorMudou && reprecificadas.length > 0) {
+            const detalhesReprecificacao = reprecificadas
+              .map(
+                (r) =>
+                  `parcela ${r.id}: de R$ ${r.valorAnterior.toFixed(2)} para R$ ${r.valorNovo.toFixed(2)}`,
+              )
+              .join('; ')
+
+            const entradaAuditoriaParcelas: HistoricoAuditoriaLancamento = {
+              data: agoraIso,
+              usuario_id: input.usuario_id,
+              usuario_nome: input.usuario_nome,
+              valor_anterior: atual.valor,
+              valor_novo: input.valor,
+              acao: 'edicao',
+              detalhes: `Parcelas pendentes reprecificadas (${reprecificadas.length} parcela(s)): ${detalhesReprecificacao}`,
+            }
+            historicoAtual.push(entradaAuditoriaParcelas)
+
+            try {
+              await pb.collection('auditoria').create({
+                usuario_id: input.usuario_id || null,
+                entidade: 'despesas_parcelas',
+                registro_id: input.id,
+                campo: 'valor_parcelas_pendentes',
+                valor_anterior: String(atual.valor),
+                valor_novo: String(input.valor),
+                justificativa: `Reprecificação automática de ${reprecificadas.length} parcela(s) pendente(s) após edição do valor do lançamento para R$ ${input.valor.toFixed(2)} por ${input.usuario_nome || 'usuário'}: ${detalhesReprecificacao}`,
+              })
+            } catch (eParcAud) {
+              console.warn('Aviso ao registrar auditoria de parcelas reprecificadas:', eParcAud)
+            }
           }
         }
-      } catch (errParcs) {
-        console.error('Erro ao reprecificar parcelas pendentes na edição:', errParcs)
       }
+    } catch (errParcs) {
+      console.error('Erro ao reprocessar parcelas pendentes na edição:', errParcs)
     }
 
     const atualizado = await pb
@@ -797,6 +885,44 @@ export interface GerarParcelasParams {
 /**
  * Calcula a data somando N meses ou N dias mantendo formato YYYY-MM-DD
  */
+/**
+ * Converte string YYYY-MM-DD em Date UTC à meia-noite (evita problemas de timezone).
+ */
+export function parseDataISOUtc(dataISO: string): Date {
+  const [ano, mes, dia] = dataISO.slice(0, 10).split('-').map(Number)
+  return new Date(Date.UTC(ano, (mes || 1) - 1, dia || 1))
+}
+
+/**
+ * Formata Date UTC para YYYY-MM-DD.
+ */
+export function formatarDataISOUtc(d: Date): string {
+  const y = d.getUTCFullYear()
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0')
+  const dia = String(d.getUTCDate()).padStart(2, '0')
+  return `${y}-${m}-${dia}`
+}
+
+/**
+ * Calcula a diferença em dias corridos entre duas datas YYYY-MM-DD (dataNova - dataAnterior).
+ */
+export function calcularDeltaDias(dataNovaISO: string, dataAnteriorISO: string): number {
+  const dNova = parseDataISOUtc(dataNovaISO)
+  const dAnt = parseDataISOUtc(dataAnteriorISO)
+  const diffMs = dNova.getTime() - dAnt.getTime()
+  return Math.round(diffMs / (1000 * 60 * 60 * 24))
+}
+
+/**
+ * Adiciona deltaDias a uma data YYYY-MM-DD retornando YYYY-MM-DD em UTC.
+ */
+export function somarDiasISO(dataISO: string, deltaDias: number): string {
+  if (!deltaDias) return dataISO.slice(0, 10)
+  const d = parseDataISOUtc(dataISO)
+  d.setUTCDate(d.getUTCDate() + deltaDias)
+  return formatarDataISOUtc(d)
+}
+
 export function somarDataVencimento(
   dataBaseISO: string,
   parcelaIndex: number, // 0 = 1ª parcela, 1 = 2ª, etc.
