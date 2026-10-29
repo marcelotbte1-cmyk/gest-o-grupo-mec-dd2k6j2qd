@@ -289,6 +289,7 @@ export const ColaboradoresLista: React.FC = () => {
     nome_completo: '',
     situacao: 'Ativo',
     cargo_id: '',
+    cargo_confianca: false,
     loja_atuante_id: '',
     loja_registro_id: '',
     data_admissao: '',
@@ -592,6 +593,7 @@ export const ColaboradoresLista: React.FC = () => {
       loja_registro_id:
         colab.loja_registro_id || colab.expand?.loja_registro_id?.id || colab.loja_atuante_id || '',
       cargo_id: colab.cargo_id || colab.expand?.cargo_id?.id || '',
+      cargo_confianca: colab.cargo_confianca ?? false,
       contrato_experiencia: true,
       primeira_prorrogacao: '',
       segunda_prorrogacao: '',
@@ -1270,6 +1272,7 @@ export const ColaboradoresLista: React.FC = () => {
                   <tr>
                     <th className="p-3">Nome Completo</th>
                     <th className="p-3">Cargo</th>
+                    <th className="p-3">Cargo de Confiança</th>
                     <th className="p-3">Loja Atuante</th>
                     <th className="p-3">Loja de Registro</th>
                     <th className="p-3">Admissão</th>
@@ -1282,13 +1285,13 @@ export const ColaboradoresLista: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {loading ? (
                     <tr>
-                      <td colSpan={9} className="p-8 text-center text-slate-500">
+                      <td colSpan={10} className="p-8 text-center text-slate-500">
                         Carregando quadro de colaboradores...
                       </td>
                     </tr>
                   ) : colaboradoresFiltrados.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="p-8 text-center text-slate-500">
+                      <td colSpan={10} className="p-8 text-center text-slate-500">
                         Nenhum colaborador encontrado com os filtros selecionados.
                       </td>
                     </tr>
@@ -1394,6 +1397,11 @@ export const ColaboradoresLista: React.FC = () => {
                               <Briefcase className="w-3 h-3 text-slate-400" />
                               {c.expand?.cargo_id?.nome || '-'}
                             </span>
+                          </td>
+
+                          {/* Cargo de confiança: texto linear sem badges */}
+                          <td className="p-3 text-slate-700">
+                            {c.cargo_confianca ? 'Sim' : 'Não'}
                           </td>
 
                           {/* Coluna 1: Loja Atuante */}
@@ -1600,7 +1608,15 @@ export const ColaboradoresLista: React.FC = () => {
                   <Label className="text-xs font-medium">Cargo</Label>
                   <Select
                     value={formData.cargo_id || ''}
-                    onValueChange={(v) => setFormData({ ...formData, cargo_id: v })}
+                    onValueChange={(v) => {
+                      const cg = cargos.find((c) => c.id === v)
+                      const ehGer = (cg?.nome || '').toLowerCase().includes('gerente')
+                      setFormData({
+                        ...formData,
+                        cargo_id: v,
+                        cargo_confianca: ehGer ? true : formData.cargo_confianca,
+                      })
+                    }}
                   >
                     <SelectTrigger className="text-xs mt-1">
                       <SelectValue placeholder="Selecione o cargo" />
@@ -1613,6 +1629,24 @@ export const ColaboradoresLista: React.FC = () => {
                         </SelectItem>
                       ))}
                     </SelectContent>{' '}
+                  </Select>
+                </div>
+
+                <div>
+                  <Label className="text-xs font-medium">Cargo de confiança? *</Label>
+                  <Select
+                    value={formData.cargo_confianca ? 'sim' : 'nao'}
+                    onValueChange={(v) =>
+                      setFormData({ ...formData, cargo_confianca: v === 'sim' })
+                    }
+                  >
+                    <SelectTrigger className="text-xs mt-1">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="nao">Não</SelectItem>
+                      <SelectItem value="sim">Sim</SelectItem>
+                    </SelectContent>
                   </Select>
                 </div>
 
@@ -2434,25 +2468,55 @@ export const ColaboradoresLista: React.FC = () => {
               </div>
             </div>
 
-            <div>
-              <Label className="text-xs font-semibold text-slate-700">Cargo Efetivo</Label>
-              <Select
-                value={dadosAprovacao.cargo_id}
-                onValueChange={(val) => setDadosAprovacao({ ...dadosAprovacao, cargo_id: val })}
-              >
-                <SelectTrigger className="text-xs mt-1 h-9">
-                  <SelectValue placeholder="Selecione o cargo" />
-                </SelectTrigger>
-                <SelectContent>
-                  {cargos
-                    .filter((c) => c.ativo)
-                    .map((cg) => (
-                      <SelectItem key={cg.id} value={cg.id}>
-                        {cg.nome}
-                      </SelectItem>
-                    ))}
-                </SelectContent>
-              </Select>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <Label className="text-xs font-semibold text-slate-700">Cargo Efetivo</Label>
+                <Select
+                  value={dadosAprovacao.cargo_id}
+                  onValueChange={(val) => {
+                    const cg = cargos.find((c) => c.id === val)
+                    const ehGer = (cg?.nome || '').toLowerCase().includes('gerente')
+                    setDadosAprovacao({
+                      ...dadosAprovacao,
+                      cargo_id: val,
+                      cargo_confianca: ehGer ? true : dadosAprovacao.cargo_confianca,
+                    })
+                  }}
+                >
+                  <SelectTrigger className="text-xs mt-1 h-9">
+                    <SelectValue placeholder="Selecione o cargo" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {cargos
+                      .filter((c) => c.ativo)
+                      .map((cg) => (
+                        <SelectItem key={cg.id} value={cg.id}>
+                          {cg.nome}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div>
+                <Label className="text-xs font-semibold text-slate-700">
+                  Cargo de confiança? *
+                </Label>
+                <Select
+                  value={dadosAprovacao.cargo_confianca ? 'sim' : 'nao'}
+                  onValueChange={(v) =>
+                    setDadosAprovacao({ ...dadosAprovacao, cargo_confianca: v === 'sim' })
+                  }
+                >
+                  <SelectTrigger className="text-xs mt-1 h-9">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="nao">Não</SelectItem>
+                    <SelectItem value="sim">Sim</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
 
             <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 space-y-2">

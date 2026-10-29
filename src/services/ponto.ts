@@ -197,7 +197,7 @@ export async function excluirCampanha(id: string): Promise<void> {
  * - Exclui GERENTES (conforme requisito: "gerentes NÃO têm folha")
  */
 export async function listarColaboradoresElegiveisPonto(lojaId?: string): Promise<Colaborador[]> {
-  const filters = ["situacao = 'Ativo'"]
+  const filters = ["situacao = 'Ativo'", 'cargo_confianca != true']
   if (lojaId && lojaId !== 'todas') {
     filters.push(`loja_atuante_id = '${lojaId}'`)
   }
@@ -208,8 +208,11 @@ export async function listarColaboradoresElegiveisPonto(lojaId?: string): Promis
     expand: 'cargo_id,loja_atuante_id,loja_registro_id',
   })
 
-  // Filtrar gerentes e lideranças sem folha de ponto (utilizam Controle de Folgas)
+  // Filtrar gerentes e lideranças em cargo de confiança (não possuem folha de ponto, utilizam Controle de Folgas)
   return colabs.filter((c) => {
+    if (c.cargo_confianca === true) {
+      return false
+    }
     const nomeCargo = (c.expand?.cargo_id?.nome || '').toLowerCase().trim()
     return !nomeCargo.includes('gerente')
   })
@@ -264,20 +267,43 @@ export async function gerarFolhasCiclo(dados: {
   }
 
   // 2. Fallback client-side com PocketBase SDK
-  const colabs = await listarColaboradoresElegiveisPonto(dados.lojaId)
+  // Carrega todos ativos para poder contabilizar com precisão os pulados por 'cargo de confiança'
+  const filterTodosAtivos = ["situacao = 'Ativo'"]
+  if (dados.lojaId && dados.lojaId !== 'todas') {
+    filterTodosAtivos.push(`loja_atuante_id = '${dados.lojaId}'`)
+  }
+  const colabsAtivos = await pb.collection('colaboradores').getFullList<Colaborador>({
+    filter: filterTodosAtivos.join(' && '),
+    sort: 'nome_completo',
+    expand: 'cargo_id,loja_atuante_id,loja_registro_id',
+  })
   const todasLojas = await pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' })
   const mapaLojas = new Map(todasLojas.map((l) => [l.id, l]))
 
   let criadas = 0
   let puladas = 0
+  const puladosMotivos: Array<{ colaborador_id: string; nome: string; motivo: string }> = []
   const resumoPorLoja: Record<string, { criadas: number; puladas: number }> = {}
 
-  for (const c of colabs) {
+  for (const c of colabsAtivos) {
     if (!c.loja_atuante_id) continue
     const lojaObj = mapaLojas.get(c.loja_atuante_id)
     const lojaRotulo = lojaObj ? `${lojaObj.codigo} - ${lojaObj.nome}` : 'Loja'
     if (!resumoPorLoja[lojaRotulo]) {
       resumoPorLoja[lojaRotulo] = { criadas: 0, puladas: 0 }
+    }
+
+    const cargoNome = (c.expand?.cargo_id?.nome || '').toLowerCase().trim()
+    const ehCargoConfianca = c.cargo_confianca === true || cargoNome.includes('gerente')
+    if (ehCargoConfianca) {
+      puladas++
+      resumoPorLoja[lojaRotulo].puladas++
+      puladosMotivos.push({
+        colaborador_id: c.id,
+        nome: c.nome_completo,
+        motivo: 'cargo de confiança',
+      })
+      continue
     }
 
     // Verificar se já existe
@@ -359,6 +385,7 @@ export async function gerarFolhasCiclo(dados: {
       valor_novo: JSON.stringify({
         total_criadas: criadas,
         total_puladas: puladas,
+        pulados_motivos: puladosMotivos,
         loja_filtro: dados.lojaId || 'todas',
         resumo_por_loja: resumoPorLoja,
       }),
@@ -405,6 +432,12 @@ export async function criarFolhaPonto(dados: {
   const colab = await pb.collection('colaboradores').getOne<Colaborador>(dados.colaboradorId, {
     expand: 'cargo_id,loja_atuante_id',
   })
+
+  if (colab.cargo_confianca === true) {
+    throw new Error(
+      'Colaborador com cargo de confiança não possui folha de ponto conforme diretriz do Grupo MeC.',
+    )
+  }
 
   const cargoNome = (colab.expand?.cargo_id?.nome || '').toLowerCase().trim()
   if (cargoNome.includes('gerente')) {

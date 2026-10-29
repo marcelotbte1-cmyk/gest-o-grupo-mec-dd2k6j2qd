@@ -622,6 +622,27 @@ export async function updateColaborador(
   const res = await pb.collection('colaboradores').update<Colaborador>(id, payload)
   await registrarAuditoriaRH('EDITAR', 'colaboradores', id, { anterior: ant, novo: res })
 
+  // Auditoria específica quando cargo_confianca mudar (sem usar movimentações)
+  if (
+    ant &&
+    payload.cargo_confianca !== undefined &&
+    Boolean(ant.cargo_confianca) !== Boolean(payload.cargo_confianca)
+  ) {
+    try {
+      await pb.collection('auditoria').create({
+        usuario_id: pb.authStore.record?.id || null,
+        entidade: 'colaboradores',
+        registro_id: id,
+        campo: 'cargo_confianca',
+        valor_anterior: ant.cargo_confianca ? 'Sim' : 'Não',
+        valor_novo: payload.cargo_confianca ? 'Sim' : 'Não',
+        justificativa: `Alteração de cargo de confiança no cadastro do colaborador: de ${ant.cargo_confianca ? 'Sim' : 'Não'} para ${payload.cargo_confianca ? 'Sim' : 'Não'}.`,
+      })
+    } catch (errAuditoriaConfianca) {
+      console.warn('Erro ao gravar auditoria de cargo_confianca:', errAuditoriaConfianca)
+    }
+  }
+
   // Prevenção permanente: se a loja atuante foi alterada e o colaborador está ativo,
   // alinhar imediatamente folhas em status 'Em preenchimento' com auditoria
   if (
