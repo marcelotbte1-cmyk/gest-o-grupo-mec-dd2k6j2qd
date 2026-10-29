@@ -17,16 +17,16 @@ describe('version.ts', () => {
   })
 
   it('identifica corretamente quando a versão remota é diferente da versão local', () => {
-    expect(isVersaoDiferente('0.0.287', '0.0.286')).toBe(true)
-    expect(isVersaoDiferente('v0.0.287', '0.0.286')).toBe(true)
-    expect(isVersaoDiferente('0.0.286', '0.0.286')).toBe(false)
-    expect(isVersaoDiferente('v0.0.286', '0.0.286')).toBe(false)
-    expect(isVersaoDiferente(null, '0.0.286')).toBe(false)
-    expect(isVersaoDiferente('', '0.0.286')).toBe(false)
+    expect(isVersaoDiferente('0.0.288', '0.0.287')).toBe(true)
+    expect(isVersaoDiferente('v0.0.288', '0.0.287')).toBe(true)
+    expect(isVersaoDiferente('0.0.288', '0.0.288')).toBe(false)
+    expect(isVersaoDiferente('v0.0.288', '0.0.288')).toBe(false)
+    expect(isVersaoDiferente(null, '0.0.288')).toBe(false)
+    expect(isVersaoDiferente('', '0.0.288')).toBe(false)
   })
 
-  it('APP_RAW_VERSION é igual à versão definida no package.json (0.0.287)', () => {
-    expect(APP_RAW_VERSION).toBe('0.0.287')
+  it('APP_RAW_VERSION é igual à versão definida no package.json (0.0.288)', () => {
+    expect(APP_RAW_VERSION).toBe('0.0.288')
   })
 
   describe('consultarVersaoPublicada', () => {

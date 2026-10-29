@@ -996,11 +996,55 @@ export const Despesas: React.FC = () => {
     return marca === 'Havaianas' || fornecedoresValidosParaLoja.length === 0
   }, [lojaFornLancObj, fornecedoresValidosParaLoja])
 
+  // Ordenação da listagem detalhada de lançamentos
+  type ColunaOrdenacaoLancamentos =
+    | 'data'
+    | 'classificacao'
+    | 'fluxo'
+    | 'loja'
+    | 'grupo_fornecedor'
+    | 'descricao'
+    | 'valor'
+    | 'parcelamento'
+
+  const [ordenacaoLancamentos, setOrdenacaoLancamentos] = useState<{
+    key: ColunaOrdenacaoLancamentos
+    dir: 'asc' | 'desc'
+  }>({
+    key: 'data',
+    dir: 'desc',
+  })
+
+  const alternarOrdenacaoLancamentos = (key: ColunaOrdenacaoLancamentos) => {
+    setOrdenacaoLancamentos((prev) => {
+      if (prev.key === key) {
+        return { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+      }
+      return { key, dir: 'asc' }
+    })
+  }
+
   // Lançamentos filtrados na tabela da grade
   const lancamentosFiltrados = useMemo(() => {
-    return lancamentos.filter((lanc) => {
+    const filtrados = lancamentos.filter((lanc) => {
       const ehForn = isLancamentoFornecedor(lanc)
       const classif = getClassificacaoLancamento(lanc)
+
+      // Filtro por Loja Selecionada
+      if (lojaSelecionadaId !== 'todas' && lanc.loja_id !== lojaSelecionadaId) {
+        return false
+      }
+
+      // Filtro por Competências Selecionadas (data começa com YYYY-MM da competência)
+      if (competenciasSelecionadas.length > 0) {
+        const dataLanc = lanc.data || lanc.created?.slice(0, 10) || ''
+        const pertenceAAlgumaCompetencia = competenciasSelecionadas.some((comp) =>
+          dataLanc.startsWith(comp),
+        )
+        if (!pertenceAAlgumaCompetencia) {
+          return false
+        }
+      }
 
       // Filtro de Classificação (CMV × Despesa)
       if (filtroClassificacao !== 'todas' && classif !== filtroClassificacao) {
@@ -1069,14 +1113,80 @@ export const Despesas: React.FC = () => {
       }
       return true
     })
+
+    // Ordenação do resultado filtrado
+    const { key, dir } = ordenacaoLancamentos
+    const mult = dir === 'asc' ? 1 : -1
+
+    return filtrados.sort((a, b) => {
+      if (key === 'data') {
+        const dataA = a.data || a.created?.slice(0, 10) || ''
+        const dataB = b.data || b.created?.slice(0, 10) || ''
+        return dataA.localeCompare(dataB) * mult
+      }
+      if (key === 'classificacao') {
+        const ca = getClassificacaoLancamento(a)
+        const cb = getClassificacaoLancamento(b)
+        return ca.localeCompare(cb) * mult
+      }
+      if (key === 'fluxo') {
+        const fa = isLancamentoFornecedor(a) ? 'Fornecedor' : 'Despesa'
+        const fb = isLancamentoFornecedor(b) ? 'Fornecedor' : 'Despesa'
+        return fa.localeCompare(fb) * mult
+      }
+      if (key === 'loja') {
+        const la = a.expand?.loja_id?.codigo || ''
+        const lb = b.expand?.loja_id?.codigo || ''
+        return la.localeCompare(lb) * mult
+      }
+      if (key === 'grupo_fornecedor') {
+        const ehFornA = isLancamentoFornecedor(a)
+        const ehFornB = isLancamentoFornecedor(b)
+        const na =
+          (ehFornA
+            ? a.fornecedor_nome || a.expand?.fornecedor_id?.nome_padronizado
+            : a.expand?.grupo_id?.nome) || ''
+        const nb =
+          (ehFornB
+            ? b.fornecedor_nome || b.expand?.fornecedor_id?.nome_padronizado
+            : b.expand?.grupo_id?.nome) || ''
+        return na.localeCompare(nb) * mult
+      }
+      if (key === 'descricao') {
+        const ehFornA = isLancamentoFornecedor(a)
+        const ehFornB = isLancamentoFornecedor(b)
+        const da =
+          (ehFornA
+            ? a.observacao || 'Pagamento de Fornecedor'
+            : a.expand?.descricao_id?.descricao_padronizada) || ''
+        const db =
+          (ehFornB
+            ? b.observacao || 'Pagamento de Fornecedor'
+            : b.expand?.descricao_id?.descricao_padronizada) || ''
+        return da.localeCompare(db) * mult
+      }
+      if (key === 'valor') {
+        const va = a.valor || 0
+        const vb = b.valor || 0
+        return (va - vb) * mult
+      }
+      if (key === 'parcelamento') {
+        const pa = a.qtd_parcelas || 1
+        const pb = b.qtd_parcelas || 1
+        return (pa - pb) * mult
+      }
+      return 0
+    })
   }, [
     lancamentos,
     lojaSelecionadaId,
+    competenciasSelecionadas,
     grupoFiltroId,
     buscaTexto,
     filtroTipoExibicao,
     filtroClassificacao,
     filtroPeriodicidade,
+    ordenacaoLancamentos,
   ])
 
   // Resumo por Loja consolidado (mantendo DESPESAS = DRE e FORNECEDORES = CMV em seções separadas)
@@ -2461,15 +2571,135 @@ export const Despesas: React.FC = () => {
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="bg-slate-100 text-slate-700 border-b border-slate-200">
-                    <th className="p-2.5 font-semibold">Data (Dia)</th>
-                    <th className="p-2.5 font-semibold">Classificação</th>
-                    <th className="p-2.5 font-semibold">Fluxo</th>
-                    <th className="p-2.5 font-semibold">Loja</th>
-                    <th className="p-2.5 font-semibold">Grupo / Fornecedor</th>
-                    <th className="p-2.5 font-semibold">Descrição / Detalhe</th>
-                    <th className="p-2.5 font-semibold text-right">Valor (R$)</th>
-                    <th className="p-2.5 font-semibold">Parcelamento</th>
+                  <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 select-none">
+                    <th
+                      className="p-2.5 font-semibold cursor-pointer hover:bg-slate-200/70 transition-colors"
+                      onClick={() => alternarOrdenacaoLancamentos('data')}
+                      title="Ordenar por data"
+                    >
+                      <div className="flex items-center gap-1">
+                        <span>Data (Dia)</span>
+                        <span className="text-[10px] text-slate-500">
+                          {ordenacaoLancamentos.key === 'data'
+                            ? ordenacaoLancamentos.dir === 'asc'
+                              ? '▲'
+                              : '▼'
+                            : '↕'}
+                        </span>
+                      </div>
+                    </th>
+                    <th
+                      className="p-2.5 font-semibold cursor-pointer hover:bg-slate-200/70 transition-colors"
+                      onClick={() => alternarOrdenacaoLancamentos('classificacao')}
+                      title="Ordenar por classificação"
+                    >
+                      <div className="flex items-center gap-1">
+                        <span>Classificação</span>
+                        <span className="text-[10px] text-slate-500">
+                          {ordenacaoLancamentos.key === 'classificacao'
+                            ? ordenacaoLancamentos.dir === 'asc'
+                              ? '▲'
+                              : '▼'
+                            : '↕'}
+                        </span>
+                      </div>
+                    </th>
+                    <th
+                      className="p-2.5 font-semibold cursor-pointer hover:bg-slate-200/70 transition-colors"
+                      onClick={() => alternarOrdenacaoLancamentos('fluxo')}
+                      title="Ordenar por fluxo"
+                    >
+                      <div className="flex items-center gap-1">
+                        <span>Fluxo</span>
+                        <span className="text-[10px] text-slate-500">
+                          {ordenacaoLancamentos.key === 'fluxo'
+                            ? ordenacaoLancamentos.dir === 'asc'
+                              ? '▲'
+                              : '▼'
+                            : '↕'}
+                        </span>
+                      </div>
+                    </th>
+                    <th
+                      className="p-2.5 font-semibold cursor-pointer hover:bg-slate-200/70 transition-colors"
+                      onClick={() => alternarOrdenacaoLancamentos('loja')}
+                      title="Ordenar por loja"
+                    >
+                      <div className="flex items-center gap-1">
+                        <span>Loja</span>
+                        <span className="text-[10px] text-slate-500">
+                          {ordenacaoLancamentos.key === 'loja'
+                            ? ordenacaoLancamentos.dir === 'asc'
+                              ? '▲'
+                              : '▼'
+                            : '↕'}
+                        </span>
+                      </div>
+                    </th>
+                    <th
+                      className="p-2.5 font-semibold cursor-pointer hover:bg-slate-200/70 transition-colors"
+                      onClick={() => alternarOrdenacaoLancamentos('grupo_fornecedor')}
+                      title="Ordenar por grupo/fornecedor"
+                    >
+                      <div className="flex items-center gap-1">
+                        <span>Grupo / Fornecedor</span>
+                        <span className="text-[10px] text-slate-500">
+                          {ordenacaoLancamentos.key === 'grupo_fornecedor'
+                            ? ordenacaoLancamentos.dir === 'asc'
+                              ? '▲'
+                              : '▼'
+                            : '↕'}
+                        </span>
+                      </div>
+                    </th>
+                    <th
+                      className="p-2.5 font-semibold cursor-pointer hover:bg-slate-200/70 transition-colors"
+                      onClick={() => alternarOrdenacaoLancamentos('descricao')}
+                      title="Ordenar por descrição"
+                    >
+                      <div className="flex items-center gap-1">
+                        <span>Descrição / Detalhe</span>
+                        <span className="text-[10px] text-slate-500">
+                          {ordenacaoLancamentos.key === 'descricao'
+                            ? ordenacaoLancamentos.dir === 'asc'
+                              ? '▲'
+                              : '▼'
+                            : '↕'}
+                        </span>
+                      </div>
+                    </th>
+                    <th
+                      className="p-2.5 font-semibold text-right cursor-pointer hover:bg-slate-200/70 transition-colors"
+                      onClick={() => alternarOrdenacaoLancamentos('valor')}
+                      title="Ordenar por valor"
+                    >
+                      <div className="flex items-center justify-end gap-1">
+                        <span>Valor (R$)</span>
+                        <span className="text-[10px] text-slate-500">
+                          {ordenacaoLancamentos.key === 'valor'
+                            ? ordenacaoLancamentos.dir === 'asc'
+                              ? '▲'
+                              : '▼'
+                            : '↕'}
+                        </span>
+                      </div>
+                    </th>
+                    <th
+                      className="p-2.5 font-semibold cursor-pointer hover:bg-slate-200/70 transition-colors"
+                      onClick={() => alternarOrdenacaoLancamentos('parcelamento')}
+                      title="Ordenar por parcelamento"
+                    >
+                      <div className="flex items-center gap-1">
+                        <span>Parcelamento</span>
+                        <span className="text-[10px] text-slate-500">
+                          {ordenacaoLancamentos.key === 'parcelamento'
+                            ? ordenacaoLancamentos.dir === 'asc'
+                              ? '▲'
+                              : '▼'
+                            : '↕'}
+                        </span>
+                      </div>
+                    </th>
                     <th className="p-2.5 font-semibold">Auditoria</th>
                     {podeGerenciar && <th className="p-2.5 font-semibold text-center">Ações</th>}
                   </tr>

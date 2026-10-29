@@ -598,6 +598,8 @@ export const ColaboradorDetalhe: React.FC = () => {
         contato_emergencia: String(editColabData.contato_emergencia || '').trim(),
         telefone_emergencia: String(editColabData.telefone_emergencia || '').trim(),
         nome_mae: editColabData.nome_mae || '',
+        possui_filhos: editColabData.possui_filhos,
+        qtd_filhos: editColabData.qtd_filhos,
         data_admissao: editColabData.data_admissao
           ? paraDataInput(editColabData.data_admissao)
           : undefined,
@@ -3060,6 +3062,65 @@ export const ColaboradorDetalhe: React.FC = () => {
                     <SelectItem value="Outro">Outro</SelectItem>
                   </SelectContent>
                 </Select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium">Possui filhos?</Label>
+                <div className="flex items-center gap-4 pt-1">
+                  <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                    <input
+                      type="radio"
+                      name="edit_possui_filhos"
+                      checked={Boolean(editColabData.possui_filhos)}
+                      onChange={() =>
+                        setEditColabData({
+                          ...editColabData,
+                          possui_filhos: true,
+                          qtd_filhos:
+                            editColabData.qtd_filhos && editColabData.qtd_filhos > 0
+                              ? editColabData.qtd_filhos
+                              : 1,
+                        })
+                      }
+                      className="text-amber-600 focus:ring-amber-500"
+                    />
+                    <span>Sim</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                    <input
+                      type="radio"
+                      name="edit_possui_filhos"
+                      checked={!editColabData.possui_filhos}
+                      onChange={() =>
+                        setEditColabData({
+                          ...editColabData,
+                          possui_filhos: false,
+                          qtd_filhos: 0,
+                        })
+                      }
+                      className="text-amber-600 focus:ring-amber-500"
+                    />
+                    <span>Não</span>
+                  </label>
+                </div>
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">Quantidade de filhos</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  max={20}
+                  disabled={!editColabData.possui_filhos}
+                  value={editColabData.possui_filhos ? (editColabData.qtd_filhos ?? '') : 0}
+                  onChange={(e) =>
+                    setEditColabData({
+                      ...editColabData,
+                      qtd_filhos: parseInt(e.target.value) || 0,
+                    })
+                  }
+                  className="text-xs mt-1 disabled:bg-slate-50 disabled:text-slate-400"
+                />
               </div>
 
               <div>

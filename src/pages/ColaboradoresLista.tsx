@@ -45,7 +45,14 @@ import {
 import { useAuth } from '@/contexts/AuthContext'
 import { useToast } from '@/hooks/use-toast'
 import pb from '@/lib/pocketbase/client'
-import type { Cargo, Colaborador, Loja, ContratoTrabalho, ItemAuxiliarRH } from '@/types'
+import type {
+  Cargo,
+  Colaborador,
+  Loja,
+  ContratoTrabalho,
+  ItemAuxiliarRH,
+  ColaboradorMovimentacao,
+} from '@/types'
 import {
   createColaborador,
   createContrato,
@@ -59,6 +66,8 @@ import {
   aprovarPreCadastro,
   rejeitarPreCadastro,
   reativarColaborador,
+  obterAfastamentoAberto,
+  type AfastamentoAbertoInfo,
 } from '@/services/rh'
 import {
   obterCamposIncompletos,
@@ -95,6 +104,9 @@ export const ColaboradoresLista: React.FC = () => {
   const [situacoesDisponiveis, setSituacoesDisponiveis] = useState<ItemAuxiliarRH[]>([])
   const [lojas, setLojas] = useState<Loja[]>([])
   const [contratosMap, setContratosMap] = useState<Map<string, ContratoTrabalho>>(new Map())
+  const [afastamentosMap, setAfastamentosMap] = useState<Map<string, AfastamentoAbertoInfo>>(
+    new Map(),
+  )
   const [loading, setLoading] = useState(true)
 
   // Filtros persistidos na sessão (para manter o estado ao entrar nos detalhes e voltar)
@@ -370,25 +382,64 @@ export const ColaboradoresLista: React.FC = () => {
   const carregarDados = async () => {
     try {
       setLoading(true)
-      const [colabs, listaCargos, listaLojas, listaSits, todosContratos, feriasSet, folgaSet] =
-        await Promise.all([
-          listColaboradores({
-            lojaRegistroId: filtroLojaRegistro,
-            lojaAtuanteId: filtroLojaAtuante,
-            situacao: filtroSituacao,
-            cargoId: filtroCargo,
-            busca: filtroBusca,
-          }),
-          listCargos(false), // todos os cargos para histórico/filtro
-          pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
-          listSituacoesColaborador(false),
-          listAllContratosAtivos().catch(() => [] as ContratoTrabalho[]),
-          buscarIdsColaboradoresEmFerias(),
-          buscarIdsColaboradoresDeFolga(),
-        ])
+      const situacaoParaBusca = filtroSituacao === 'Afastado' ? 'all' : filtroSituacao
+
+      const [
+        colabs,
+        listaCargos,
+        listaLojas,
+        listaSits,
+        todosContratos,
+        feriasSet,
+        folgaSet,
+        todasMovsAfastamento,
+      ] = await Promise.all([
+        listColaboradores({
+          lojaRegistroId: filtroLojaRegistro,
+          lojaAtuanteId: filtroLojaAtuante,
+          situacao: situacaoParaBusca,
+          cargoId: filtroCargo,
+          busca: filtroBusca,
+        }),
+        listCargos(false), // todos os cargos para histórico/filtro
+        pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
+        listSituacoesColaborador(false),
+        listAllContratosAtivos().catch(() => [] as ContratoTrabalho[]),
+        buscarIdsColaboradoresEmFerias(),
+        buscarIdsColaboradoresDeFolga(),
+        pb
+          .collection('colaborador_movimentacoes')
+          .getFullList<ColaboradorMovimentacao>({
+            filter: `(tipo = 'Afastamento' || tipo = 'Retorno de afastamento') && (excluido_em = '' || excluido_em = null)`,
+            sort: 'data_vigencia,created',
+          })
+          .catch(() => [] as ColaboradorMovimentacao[]),
+      ])
 
       setIdsFeriasHoje(feriasSet)
       setIdsFolgaHoje(folgaSet)
+
+      // Mapear movimentações de afastamento por colaborador e derivar afastamento aberto
+      const movsPorColab = new Map<string, ColaboradorMovimentacao[]>()
+      for (const mv of todasMovsAfastamento) {
+        if (!mv.colaborador_id) continue
+        const lista = movsPorColab.get(mv.colaborador_id) || []
+        lista.push(mv)
+        movsPorColab.set(mv.colaborador_id, lista)
+      }
+
+      const afastMap = new Map<string, AfastamentoAbertoInfo>()
+      for (const [colabId, lista] of movsPorColab.entries()) {
+        const info = obterAfastamentoAberto(lista)
+        if (info.aberto) {
+          afastMap.set(colabId, info)
+        }
+      }
+      setAfastamentosMap(afastMap)
+
+      // Se filtroSituacao === 'Afastado', filtrar localmente quem tem afastamento aberto
+      const colabsFinais =
+        filtroSituacao === 'Afastado' ? colabs.filter((c) => afastMap.has(c.id)) : colabs
 
       // Mapear o contrato mais recente por colaborador
       const cMap = new Map<string, ContratoTrabalho>()
@@ -398,7 +449,7 @@ export const ColaboradoresLista: React.FC = () => {
         }
       }
 
-      setColaboradores(colabs)
+      setColaboradores(colabsFinais)
       setCargos(listaCargos)
       setLojas(listaLojas)
       setSituacoesDisponiveis(listaSits)
@@ -1392,15 +1443,30 @@ export const ColaboradoresLista: React.FC = () => {
                             )}
                           </td>
 
-                          {/* Situação: Inativo em vermelho (Texto linear, sem badges) */}
+                          {/* Situação: Inativo em vermelho / Afastado (motivo) / Ativo (Texto linear, sem badges) */}
                           <td className="p-3 text-center">
-                            <span
-                              className={`text-xs font-semibold ${
-                                isInativo ? 'text-red-700' : 'text-emerald-700'
-                              }`}
-                            >
-                              {situacaoEfetiva}
-                            </span>
+                            {(() => {
+                              const afast = afastamentosMap.get(c.id)
+                              if (!isInativo && afast?.aberto) {
+                                const textoAfastado = afast.motivo
+                                  ? `Afastado (${afast.motivo})`
+                                  : 'Afastado'
+                                return (
+                                  <span className="text-xs font-semibold text-amber-700">
+                                    {textoAfastado}
+                                  </span>
+                                )
+                              }
+                              return (
+                                <span
+                                  className={`text-xs font-semibold ${
+                                    isInativo ? 'text-red-700' : 'text-emerald-700'
+                                  }`}
+                                >
+                                  {situacaoEfetiva}
+                                </span>
+                              )
+                            })()}
                           </td>
                           <td className="p-3 text-right">
                             <Link to={`/rh/colaboradores/${c.id}`}>
