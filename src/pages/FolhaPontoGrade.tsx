@@ -75,6 +75,7 @@ export function FolhaPontoGrade() {
   const { user, can, isAdmin, perfil, lojaAtiva } = useAuth()
   const isFuncionario = perfil === 'Funcionário'
   const isGerente = perfil === 'Gerente de Loja'
+  const isLoja = perfil === 'Loja'
 
   const [folha, setFolha] = useState<PontoFolha | null>(null)
   const [lancamentos, setLancamentos] = useState<PontoLancamentoDiario[]>([])

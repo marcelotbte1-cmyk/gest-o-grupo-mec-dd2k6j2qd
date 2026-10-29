@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-29T19:46:06.538Z",
+  "generatedAt": "2026-10-29T21:31:40.464Z",
   "collections": [
     {
       "name": "users",
@@ -46,6 +46,12 @@
         },
         {
           "name": "ativo",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "trocar_senha_proximo_login",
           "type": "bool",
           "required": false,
           "system": false
@@ -274,7 +280,9 @@
             "Auxiliar financeiro",
             "Financeiro",
             "Administrador",
-            "RH"
+            "RH",
+            "Loja",
+            "Gerente de Loja"
           ]
         },
         {
@@ -2457,6 +2465,30 @@
           "type": "text",
           "required": false,
           "system": false
+        },
+        {
+          "name": "pin_ponto_hash",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "pin_ponto_criado_em",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "pin_ponto_resetado_em",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "pin_ponto_resetado_por",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -3923,6 +3955,36 @@
         {
           "name": "saldo_horas_compensar_minutos",
           "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "notificado_incompleto_em",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "notificado_3dias_em",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "motivo_solicitacao_ajuste",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "solicitado_ajuste_em",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "solicitado_ajuste_por",
+          "type": "text",
           "required": false,
           "system": false
         }
