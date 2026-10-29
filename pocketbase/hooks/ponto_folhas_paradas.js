@@ -39,10 +39,14 @@ routerAdd('POST', '/backend/v1/ponto/verificar-folhas-paradas', (e) => {
   } catch (_) {}
 
   const mapaColabs = {}
+  const mapaColabsConfianca = {}
   try {
     const colabs = $app.findRecordsByFilter('colaboradores', '1=1', '', 500, 0)
     for (let i = 0; i < colabs.length; i++) {
       mapaColabs[colabs[i].id] = colabs[i].getString('nome_completo')
+      if (colabs[i].getBool('cargo_confianca') === true) {
+        mapaColabsConfianca[colabs[i].id] = true
+      }
     }
   } catch (_) {}
 
@@ -67,6 +71,10 @@ routerAdd('POST', '/backend/v1/ponto/verificar-folhas-paradas', (e) => {
     const folhaId = folha.id
     const lojaId = folha.getString('loja_atuante_id')
     const colabId = folha.getString('colaborador_id')
+    // Colaborador marcado como cargo de confiança NÃO deve receber notificação de folha parada
+    if (colabId && mapaColabsConfianca[colabId]) {
+      continue
+    }
     const nomeColab = mapaColabs[colabId] || 'Colaborador'
     const nomeLoja = mapaLojas[lojaId] || 'Loja'
 
@@ -260,10 +268,14 @@ cronAdd('ponto_verificar_folhas_paradas_diario', '0 10 * * *', () => {
   } catch (_) {}
 
   const mapaColabs = {}
+  const mapaColabsConfianca = {}
   try {
     const colabs = $app.findRecordsByFilter('colaboradores', '1=1', '', 500, 0)
     for (let i = 0; i < colabs.length; i++) {
       mapaColabs[colabs[i].id] = colabs[i].getString('nome_completo')
+      if (colabs[i].getBool('cargo_confianca') === true) {
+        mapaColabsConfianca[colabs[i].id] = true
+      }
     }
   } catch (_) {}
 
@@ -286,6 +298,10 @@ cronAdd('ponto_verificar_folhas_paradas_diario', '0 10 * * *', () => {
     const folhaId = folha.id
     const lojaId = folha.getString('loja_atuante_id')
     const colabId = folha.getString('colaborador_id')
+    // Colaborador marcado como cargo de confiança NÃO deve receber notificação de folha parada
+    if (colabId && mapaColabsConfianca[colabId]) {
+      continue
+    }
     const nomeColab = mapaColabs[colabId] || 'Colaborador'
     const nomeLoja = mapaLojas[lojaId] || 'Loja'
 

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-29T23:08:29.809Z",
+  "generatedAt": "2026-10-29T23:46:00.676Z",
   "collections": [
     {
       "name": "users",
@@ -2487,6 +2487,12 @@
         {
           "name": "pin_ponto_resetado_por",
           "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "cargo_confianca",
+          "type": "bool",
           "required": false,
           "system": false
         }

@@ -219,8 +219,11 @@ routerAdd('POST', '/backend/v1/ponto/gerar-ciclo', (e) => {
       continue
     }
 
-    // 2. Regra de Elegibilidade: Funções de liderança (gerentes) usam Controle de Folgas e NÃO têm folha
-    if (cargoId && mapaCargosLideranca[cargoId]) {
+    // 2. Regra de Elegibilidade: cargo_confianca é a fonte da verdade da exclusão da folha de ponto.
+    // Redundância defensiva por nome do cargo contendo 'gerente' é mantida.
+    const ehCargoConfianca = colab.getBool('cargo_confianca') === true
+    const ehGerenteRedundancia = Boolean(cargoId && mapaCargosLideranca[cargoId])
+    if (ehCargoConfianca || ehGerenteRedundancia) {
       continue
     }
 
@@ -682,7 +685,12 @@ cronAdd('ponto_gerar_folhas_ciclo_diario', '0 9 * * *', () => {
     const lojaAtuanteId = colab.getString('loja_atuante_id')
 
     if (!lojaAtuanteId || !mapaLojas[lojaAtuanteId]) continue
-    if (cargoId && mapaCargosLideranca[cargoId]) continue
+
+    // Regra de Elegibilidade: cargo_confianca é a fonte da verdade da exclusão da folha.
+    // Redundância defensiva por cargo gerente é mantida.
+    const cronCargoConfianca = colab.getBool('cargo_confianca') === true
+    const cronGerenteRedundancia = Boolean(cargoId && mapaCargosLideranca[cargoId])
+    if (cronCargoConfianca || cronGerenteRedundancia) continue
 
     const lojaInfo = mapaLojas[lojaAtuanteId]
     const lojaCod = lojaInfo.codigo || ''
