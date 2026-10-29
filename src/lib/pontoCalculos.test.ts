@@ -407,8 +407,8 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     expect(resultado.saldoFeriadoMinutos).toBe(0)
   })
 
-  it('para loja de shopping, feriado trabalhado gera banco_tipo "feriado" e compõe saldoFeriadoMinutos', () => {
-    // Exemplo: Feriado trabalhado com hora extra (ex: 8h num feriado onde previsto é 7h20)
+  it('para loja de shopping, feriado trabalhado gera banco_tipo "feriado", jornada prevista 0 e todo tempo trabalhado vira crédito', () => {
+    // Feriado trabalhado 8h (480min): banco_tipo 'feriado', prevista = 0, credito = 480, saldo = +480
     const feriadoShopping: PontoLancamentoDiario = {
       id: 'fer1',
       folha_id: 'f1',
@@ -421,13 +421,187 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
       entrada: '10:00',
       intervalo1_saida: '14:00',
       intervalo1_retorno: '15:00',
-      saida: '19:00', // 8h trabalhadas (480m), previsto 440m -> crédito 40m
+      saida: '19:00', // 8h trabalhadas (480m)
     }
 
     const resultado = recalcularEValidarGrade([feriadoShopping], '8h', true)
     expect(resultado.lancamentosAtualizados[0].banco_tipo).toBe('feriado')
-    expect(resultado.saldoFeriadoMinutos).toBe(40)
+    expect(resultado.lancamentosAtualizados[0].jornada_prevista_minutos).toBe(0)
+    expect(resultado.lancamentosAtualizados[0].credito_minutos).toBe(480)
+    expect(resultado.lancamentosAtualizados[0].debito_minutos).toBe(0)
+    expect(resultado.lancamentosAtualizados[0].saldo_dia_minutos).toBe(480)
+    expect(resultado.saldoFeriadoMinutos).toBe(480)
     expect(resultado.saldoNormalMinutos).toBe(0)
+  })
+
+  it('para domingo ou feriado trabalhado com menos horas que a jornada cheia, saldo é positivo (sem sinal invertido)', () => {
+    // Exemplo: Domingo trabalhado em loja de rua (banco_tipo: feriado) por apenas 4h (240min).
+    // Antes gerava 240 - 480 = -240 (sinal invertido). Agora prevista = 0, credito = 240, debito = 0, saldo = +240.
+    const campanhas = [
+      {
+        id: 'c1',
+        loja_id: 'l1',
+        data: '2026-10-11',
+        descricao: 'Campanha',
+        ano: 2026,
+        nome_campanha: 'Campanha Especial',
+      },
+    ]
+    const domingoTrabalhadoCurto: PontoLancamentoDiario = {
+      id: 'dom_curto',
+      folha_id: 'f1',
+      data: '2026-10-11',
+      dia_semana: 'DOM',
+      dia_ordem: 16,
+      eh_feriado: false,
+      eh_folga: false,
+      tipo_dia: 'trabalho',
+      entrada: '10:00',
+      intervalo1_saida: '12:00',
+      intervalo1_retorno: '12:30',
+      saida: '14:30', // 4h trabalhadas (240m)
+    }
+
+    const resultado = recalcularEValidarGrade(
+      [domingoTrabalhadoCurto],
+      '8h',
+      false,
+      null,
+      campanhas,
+    )
+    const lanc = resultado.lancamentosAtualizados[0]
+    expect(lanc.banco_tipo).toBe('feriado')
+    expect(lanc.jornada_prevista_minutos).toBe(0)
+    expect(lanc.horas_trabalhadas_minutos).toBe(240)
+    expect(lanc.credito_minutos).toBe(240)
+    expect(lanc.debito_minutos).toBe(0)
+    expect(lanc.saldo_dia_minutos).toBe(240)
+    expect(resultado.saldoFeriadoMinutos).toBe(240)
+    expect(resultado.saldoNormalMinutos).toBe(0)
+  })
+
+  it('Folga Compensatória (abate horas): zera horas trabalhadas, debita jornada prevista e conta como dia sem trabalho no bloqueio de 7 dias', () => {
+    const lancamentoFolgaComp: PontoLancamentoDiario = {
+      id: 'fc1',
+      folha_id: 'f1',
+      data: '2026-10-06',
+      dia_semana: 'TER',
+      dia_ordem: 11,
+      tipo_dia: 'folga_compensatoria',
+      eh_folga: false,
+    }
+
+    // Para jornada 8h em loja de rua na terça-feira: prevista = 480min (8h)
+    const resultado = recalcularEValidarGrade([lancamentoFolgaComp], '8h', false)
+    const lanc = resultado.lancamentosAtualizados[0]
+    expect(lanc.tipo_dia).toBe('folga_compensatoria')
+    expect(lanc.horas_trabalhadas_minutos).toBe(0)
+    expect(lanc.jornada_prevista_minutos).toBe(480)
+    expect(lanc.credito_minutos).toBe(0)
+    expect(lanc.debito_minutos).toBe(480)
+    expect(lanc.saldo_dia_minutos).toBe(-480)
+    expect(lanc.horas_compensar_minutos).toBe(0)
+    expect(lanc.inconsistencias?.length).toBe(0)
+    expect(resultado.saldoNormalMinutos).toBe(-480)
+
+    // Verifica que zera o contador de 7 dias consecutivos
+    const dias7ComFolgaComp: PontoLancamentoDiario[] = [
+      {
+        id: 'd1',
+        folha_id: 'f1',
+        data: '2026-10-01',
+        dia_semana: 'QUI',
+        dia_ordem: 6,
+        tipo_dia: 'trabalho',
+        entrada: '09:00',
+        saida: '18:00',
+        intervalo1_saida: '12:00',
+        intervalo1_retorno: '13:00',
+      },
+      {
+        id: 'd2',
+        folha_id: 'f1',
+        data: '2026-10-02',
+        dia_semana: 'SEX',
+        dia_ordem: 7,
+        tipo_dia: 'trabalho',
+        entrada: '09:00',
+        saida: '18:00',
+        intervalo1_saida: '12:00',
+        intervalo1_retorno: '13:00',
+      },
+      {
+        id: 'd3',
+        folha_id: 'f1',
+        data: '2026-10-03',
+        dia_semana: 'SAB',
+        dia_ordem: 8,
+        tipo_dia: 'trabalho',
+        entrada: '09:00',
+        saida: '14:00',
+        intervalo1_saida: '12:00',
+        intervalo1_retorno: '12:30',
+      },
+      // Dia 4: folga compensatória
+      {
+        id: 'd4',
+        folha_id: 'f1',
+        data: '2026-10-04',
+        dia_semana: 'DOM',
+        dia_ordem: 9,
+        tipo_dia: 'folga_compensatoria',
+      },
+      {
+        id: 'd5',
+        folha_id: 'f1',
+        data: '2026-10-05',
+        dia_semana: 'SEG',
+        dia_ordem: 10,
+        tipo_dia: 'trabalho',
+        entrada: '09:00',
+        saida: '18:00',
+        intervalo1_saida: '12:00',
+        intervalo1_retorno: '13:00',
+      },
+      {
+        id: 'd6',
+        folha_id: 'f1',
+        data: '2026-10-06',
+        dia_semana: 'TER',
+        dia_ordem: 11,
+        tipo_dia: 'trabalho',
+        entrada: '09:00',
+        saida: '18:00',
+        intervalo1_saida: '12:00',
+        intervalo1_retorno: '13:00',
+      },
+      {
+        id: 'd7',
+        folha_id: 'f1',
+        data: '2026-10-07',
+        dia_semana: 'QUA',
+        dia_ordem: 12,
+        tipo_dia: 'trabalho',
+        entrada: '09:00',
+        saida: '18:00',
+        intervalo1_saida: '12:00',
+        intervalo1_retorno: '13:00',
+      },
+      {
+        id: 'd8',
+        folha_id: 'f1',
+        data: '2026-10-08',
+        dia_semana: 'QUI',
+        dia_ordem: 13,
+        tipo_dia: 'trabalho',
+        entrada: '09:00',
+        saida: '18:00',
+        intervalo1_saida: '12:00',
+        intervalo1_retorno: '13:00',
+      },
+    ]
+    const resBloqueio = recalcularEValidarGrade(dias7ComFolgaComp, '8h', false)
+    expect(resBloqueio.temBloqueio7Dias).toBe(false)
   })
 
   it('escala L6 com folga extra na semana seguinte ao domingo folgado não deve alertar como irregular', () => {

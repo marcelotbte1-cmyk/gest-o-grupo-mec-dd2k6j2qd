@@ -1062,6 +1062,7 @@ export interface PontoInconsistencia {
 export type TipoDiaPonto =
   | 'trabalho'
   | 'folga'
+  | 'folga_compensatoria'
   | 'falta_injustificada'
   | 'falta_justificada'
   | 'afastado'

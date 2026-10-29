@@ -357,6 +357,21 @@ export function recalcularEValidarGrade(
       return clone
     }
 
+    // (A.0) FOLGA COMPENSATÓRIA (folga extraordinária que debita a jornada do dia do banco de horas)
+    // zera horas_trabalhadas, jornada_prevista = previstaPadrao, credito 0, debito = previstaPadrao,
+    // saldo_dia = -previstaPadrao, horas_compensar 0, sem inconsistências;
+    // conta como dia sem trabalho no bloqueio de 7 dias consecutivos.
+    if (tipoDia === 'folga_compensatoria') {
+      clone.horas_trabalhadas_minutos = 0
+      clone.jornada_prevista_minutos = previstaPadrao
+      clone.credito_minutos = 0
+      clone.debito_minutos = previstaPadrao
+      clone.saldo_dia_minutos = -previstaPadrao
+      clone.horas_compensar_minutos = 0
+      clone.inconsistencias = []
+      return clone
+    }
+
     // (A.1) AFASTADO (recurso RH: saldo = 0, sem jornada prevista, sem banco de horas, sem inconsistências)
     if (tipoDia === 'afastado') {
       clone.horas_trabalhadas_minutos = 0
@@ -424,27 +439,44 @@ export function recalcularEValidarGrade(
       }
     }
 
-    // Jornada prevista do dia
-    clone.jornada_prevista_minutos = previstaPadrao
-    const prevista = previstaPadrao
+    // Jornada prevista do dia e tratamento de Domingo/Feriado 100% (banco_tipo === 'feriado')
+    // Regra: quando banco_tipo === 'feriado' e o dia é trabalho, jornada prevista = 0
+    // e saldo_dia = +horas trabalhadas (credito_minutos = trabalhado, debito 0)
+    // para evitar sinal invertido quando se trabalha menos que a jornada cheia (multiplicador 1x).
+    // Shopping em domingo comum permanece banco normal com previstaPadrao como antes.
+    const ehBancoFeriadoTrabalho = bancoTipo === 'feriado'
+    const jornadaPrevistaCalculada = ehBancoFeriadoTrabalho ? 0 : previstaPadrao
+
+    clone.jornada_prevista_minutos = jornadaPrevistaCalculada
+    const prevista = jornadaPrevistaCalculada
 
     // Crédito e débito
     if (trabalhadoMinutos > 0) {
-      const diferenca = trabalhadoMinutos - prevista
-      if (diferenca >= 0) {
-        clone.credito_minutos = diferenca
+      if (ehBancoFeriadoTrabalho) {
+        clone.credito_minutos = trabalhadoMinutos
         clone.debito_minutos = 0
+        clone.saldo_dia_minutos = trabalhadoMinutos
       } else {
-        clone.credito_minutos = 0
-        clone.debito_minutos = Math.abs(diferenca)
+        const diferenca = trabalhadoMinutos - prevista
+        if (diferenca >= 0) {
+          clone.credito_minutos = diferenca
+          clone.debito_minutos = 0
+        } else {
+          clone.credito_minutos = 0
+          clone.debito_minutos = Math.abs(diferenca)
+        }
+        clone.saldo_dia_minutos = diferenca
       }
-      clone.saldo_dia_minutos = diferenca
 
-      // Validação Vermelha: mais de 2h extras por dia (>120min de crédito)
-      if (clone.credito_minutos > 120) {
+      // Validação Vermelha: mais de 2h extras por dia (>120min de crédito além da prevista padrão em dias comuns)
+      // Em domingo/feriado trabalhado, o limite de 2h extras comuns não deve acusar jornada regular
+      const creditoReferenciaExtras = ehBancoFeriadoTrabalho
+        ? Math.max(0, trabalhadoMinutos - previstaPadrao)
+        : clone.credito_minutos
+      if (creditoReferenciaExtras > 120) {
         inconsistencias.push({
           tipo: 'extra_excessiva',
-          mensagem: `Mais de 2h extras no dia (+${minutosParaHora(clone.credito_minutos)} excedentes). Limite CLT é 2h.`,
+          mensagem: `Mais de 2h extras no dia (+${minutosParaHora(creditoReferenciaExtras)} excedentes). Limite CLT é 2h.`,
           severidade: 'vermelho',
         })
       }

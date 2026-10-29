@@ -11,7 +11,9 @@ import {
   Calendar,
   Layers,
   Building2,
+  FileSpreadsheet,
 } from 'lucide-react'
+import * as XLSX from 'xlsx'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -1021,6 +1023,86 @@ export const Despesas: React.FC = () => {
         return { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
       }
       return { key, dir: 'asc' }
+    })
+  }
+
+  // Exportação XLSX da listagem detalhada de despesas/CMV (respeitando filtros e ordenação, sem Auditoria)
+  const handleExportarXlsx = () => {
+    if (!lancamentosFiltrados || lancamentosFiltrados.length === 0) {
+      toast({
+        title: 'Nenhum lançamento',
+        description: 'Não há lançamentos para exportar com os filtros atuais.',
+      })
+      return
+    }
+
+    const linhasExportacao = lancamentosFiltrados.map((lanc) => {
+      const ehForn = isLancamentoFornecedor(lanc)
+      const classif = getClassificacaoLancamento(lanc)
+      const lojaObj = lanc.expand?.loja_id
+      const grupoObj = lanc.expand?.grupo_id
+      const descObj = lanc.expand?.descricao_id
+      const rawFornNome = lanc.fornecedor_nome || lanc.expand?.fornecedor_id?.nome_padronizado
+      const fornNome = rawFornNome ? capitalizarTitulo(rawFornNome) : ''
+      const rawGrupoNome = grupoObj?.nome
+      const grupoNome = rawGrupoNome ? capitalizarTitulo(rawGrupoNome) : ''
+      const rawDescNome = descObj?.descricao_padronizada
+      const descNome = rawDescNome ? capitalizarTitulo(rawDescNome) : ''
+      const dataFormatada = formatarDataBR(lanc.data || lanc.created?.slice(0, 10))
+      const qtdParc = lanc.qtd_parcelas || 1
+      const perTexto =
+        qtdParc > 1 ? `${qtdParc}x (${lanc.periodicidade || 'mensal'})` : 'À vista (1x)'
+
+      return {
+        'Data (Dia)': dataFormatada,
+        Classificação: classif,
+        Fluxo: ehForn ? 'Fornecedor' : 'Despesa',
+        Loja: lojaObj?.codigo || '',
+        'Grupo / Fornecedor': ehForn ? fornNome : grupoNome,
+        'Descrição / Detalhe': ehForn ? lanc.observacao || 'Pagamento de Fornecedor' : descNome,
+        'Valor (R$)': Number(lanc.valor || 0),
+        Parcelamento: perTexto,
+      }
+    })
+
+    const ws = XLSX.utils.json_to_sheet(linhasExportacao)
+
+    // Largura automática das colunas
+    ws['!cols'] = [
+      { wch: 14 }, // Data (Dia)
+      { wch: 16 }, // Classificação
+      { wch: 14 }, // Fluxo
+      { wch: 10 }, // Loja
+      { wch: 32 }, // Grupo / Fornecedor
+      { wch: 40 }, // Descrição / Detalhe
+      { wch: 16 }, // Valor (R$)
+      { wch: 22 }, // Parcelamento
+    ]
+
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Lancamentos_Despesas_CMV')
+
+    const lojaIdent =
+      lojaSelecionadaId === 'todas'
+        ? 'Todas_Lojas'
+        : (lojas.find((l) => l.id === lojaSelecionadaId)?.codigo || 'Loja').replace(
+            /[^a-zA-Z0-9]/g,
+            '_',
+          )
+
+    const compIdent =
+      competenciasSelecionadas.length === 1
+        ? competenciasSelecionadas[0]
+        : competenciasSelecionadas.length > 1
+          ? `${competenciasSelecionadas[0]}_a_${competenciasSelecionadas[competenciasSelecionadas.length - 1]}`
+          : 'Sem_Periodo'
+
+    const nomeArquivo = `Despesas_CMV_${lojaIdent}_${compIdent}.xlsx`
+    XLSX.writeFile(wb, nomeArquivo)
+
+    toast({
+      title: 'Exportação concluída',
+      description: `Arquivo ${nomeArquivo} gerado com ${linhasExportacao.length} lançamento(s).`,
     })
   }
 
@@ -2568,6 +2650,31 @@ export const Despesas: React.FC = () => {
 
           {/* TABELA DE LANÇAMENTOS (SEPARANDO DRE E CMV, LINEAR SEM BADGES) */}
           <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-sm">
+            {/* Cabeçalho da listagem detalhada com botão de exportar XLSX */}
+            <div className="p-3 bg-slate-50/80 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <span className="text-xs font-semibold text-slate-800 uppercase tracking-wide">
+                  Listagem Detalhada de Lançamentos
+                </span>
+                <span className="text-[11px] text-slate-500 ml-2">
+                  ({lancamentosFiltrados.length} lançamento
+                  {lancamentosFiltrados.length === 1 ? '' : 's'})
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleExportarXlsx}
+                disabled={lancamentosFiltrados.length === 0}
+                className="h-8 text-xs font-medium text-slate-700 hover:text-slate-900 border-slate-300 gap-1.5 self-start sm:self-auto"
+                title="Exportar lançamentos filtrados para planilha Excel (.xlsx)"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+                <span>Exportar XLSX</span>
+              </Button>
+            </div>
+
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
