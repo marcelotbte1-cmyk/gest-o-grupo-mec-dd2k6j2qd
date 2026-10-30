@@ -125,6 +125,7 @@ export function App() {
               <Route path="/admissao" element={<FormularioAdmissao />} />
               <Route path="/admissao/:token" element={<FormularioAdmissao />} />
               <Route path="/assinar-ponto/:token" element={<AssinaturaFolhaPontoPublica />} />
+              <Route path="/assinar/:token" element={<AssinaturaFolhaPontoPublica />} />
 
               {/* Rotas Autenticadas */}
               <Route

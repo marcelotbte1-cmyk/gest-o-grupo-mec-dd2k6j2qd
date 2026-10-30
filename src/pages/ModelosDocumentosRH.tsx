@@ -110,6 +110,7 @@ export function ModelosDocumentosRH() {
   const [modalGeracaoAberto, setModalGeracaoAberto] = useState(false)
   const [modeloSelecionado, setModeloSelecionado] = useState<ModeloDocumentoRH | null>(null)
   const [colaboradorSelecionadoId, setColaboradorSelecionadoId] = useState<string>('')
+  const [buscaColaboradorModal, setBuscaColaboradorModal] = useState<string>('')
   const [textoGerado, setTextoGerado] = useState<string>('')
   const [textoOriginalGerado, setTextoOriginalGerado] = useState<string>('')
   const [textoBaseTemplate, setTextoBaseTemplate] = useState<string>('')
@@ -133,7 +134,7 @@ export function ModelosDocumentosRH() {
       const [mods, tipos, colabs, ljList, empList] = await Promise.all([
         listModelosDocumentos({ tipoDocumentoId: tipoFiltro }),
         listTiposDocumentos(false), // carregar todos para exibir históricos
-        listColaboradores({ situacao: 'all' }),
+        listColaboradores({ situacao: 'ativo' }),
         pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
         pb.collection('empresas').getFullList<Empresa>({ sort: 'nome_fantasia' }),
       ])
@@ -542,12 +543,20 @@ export function ModelosDocumentosRH() {
   // Abrir tela de Geração / Visualização (sem auto-save)
   const handleAbrirGeracao = (m: ModeloDocumentoRH) => {
     setModeloSelecionado(m)
+    setBuscaColaboradorModal('')
     const primeiroColab = colaboradores[0]?.id || ''
     setColaboradorSelecionadoId(primeiroColab)
     setFormatoNaoExtraivel(null)
     atualizarPrevisualizacao(m, primeiroColab)
     setModalGeracaoAberto(true)
   }
+
+  // Colaboradores filtrados pela busca por nome em tempo real no modal
+  const colaboradoresModalFiltrados = useMemo(() => {
+    const termo = buscaColaboradorModal.toLowerCase().trim()
+    if (!termo) return colaboradores
+    return colaboradores.filter((c) => (c.nome_completo || '').toLowerCase().includes(termo))
+  }, [colaboradores, buscaColaboradorModal])
 
   const atualizarPrevisualizacao = async (m: ModeloDocumentoRH, colabId: string) => {
     const colab = colaboradores.find((c) => c.id === colabId)
@@ -1282,8 +1291,26 @@ export function ModelosDocumentosRH() {
           </DialogHeader>
 
           <div className="space-y-4 py-2">
-            <div>
-              <Label className="text-xs font-medium">Selecione o Colaborador *</Label>
+            <div className="space-y-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                <Label className="text-xs font-medium">Selecione o Colaborador (Ativo) *</Label>
+                <span className="text-[11px] text-slate-500">
+                  {colaboradoresModalFiltrados.length} colaborador(es) ativo(s)
+                </span>
+              </div>
+
+              {/* Campo de busca por nome em tempo real */}
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
+                <Input
+                  type="text"
+                  placeholder="Buscar colaborador ativo por nome..."
+                  value={buscaColaboradorModal}
+                  onChange={(e) => setBuscaColaboradorModal(e.target.value)}
+                  className="pl-8 text-xs h-8"
+                />
+              </div>
+
               <Select
                 value={colaboradorSelecionadoId}
                 onValueChange={(v) => {
@@ -1293,16 +1320,22 @@ export function ModelosDocumentosRH() {
                   }
                 }}
               >
-                <SelectTrigger className="text-xs mt-1">
+                <SelectTrigger className="text-xs">
                   <SelectValue placeholder="Selecione o colaborador" />
                 </SelectTrigger>
                 <SelectContent>
-                  {colaboradores.map((colab) => (
-                    <SelectItem key={colab.id} value={colab.id}>
-                      {colab.nome_completo} ({colab.expand?.cargo_id?.nome || 'Cargo não def.'}) —{' '}
-                      {colab.expand?.loja_atuante_id?.codigo || 'Loja'}
+                  {colaboradoresModalFiltrados.length === 0 ? (
+                    <SelectItem value="_nenhum" disabled>
+                      Nenhum colaborador ativo encontrado
                     </SelectItem>
-                  ))}
+                  ) : (
+                    colaboradoresModalFiltrados.map((colab) => (
+                      <SelectItem key={colab.id} value={colab.id}>
+                        {colab.nome_completo} ({colab.expand?.cargo_id?.nome || 'Cargo não def.'}) —{' '}
+                        {colab.expand?.loja_atuante_id?.codigo || 'Loja'}
+                      </SelectItem>
+                    ))
+                  )}
                 </SelectContent>
               </Select>
             </div>

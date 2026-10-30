@@ -324,7 +324,12 @@
     width: 100% !important;
   }
 
-  /* Compactação para fechamento exato em 2 páginas A4 */
+  /* Compactação para fechamento estrito em 1 ÚNICA PÁGINA A4 (Exigência Item 5) */
+  @page {
+    size: A4 portrait;
+    margin: 4mm 4mm 4mm 4mm;
+  }
+
   .folha-ponto-container {
     padding: 0 !important;
     margin: 0 !important;
@@ -332,17 +337,22 @@
   }
 
   .folha-ponto-cabecalho {
-    padding: 4px 6px !important;
-    margin-bottom: 4px !important;
-    font-size: 12px !important;
-    line-height: 1.2 !important;
+    padding: 2px 4px !important;
+    margin-bottom: 2px !important;
+    font-size: 9.5px !important;
+    line-height: 1.15 !important;
     border: 1px solid #cbd5e1 !important;
     background-color: #f8fafc !important;
   }
 
+  .folha-ponto-cabecalho * {
+    font-size: 9px !important;
+    line-height: 1.15 !important;
+  }
+
   .folha-ponto-table {
     width: 100% !important;
-    font-size: 11px !important;
+    font-size: 9px !important;
     border-collapse: collapse !important;
   }
 
@@ -353,21 +363,26 @@
   .folha-ponto-table tr {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
+    height: 20px !important;
+    max-height: 20px !important;
   }
 
   .folha-ponto-table th {
-    padding: 3px 4px !important;
-    font-size: 10.5px !important;
+    padding: 1px 2px !important;
+    font-size: 8.5px !important;
+    line-height: 1.1 !important;
     background-color: #f1f5f9 !important;
     color: #1e293b !important;
     border-bottom: 1px solid #94a3b8 !important;
+    height: 18px !important;
   }
 
   .folha-ponto-table td {
-    padding: 1.5px 2px !important;
-    height: 24px !important;
-    font-size: 11px !important;
-    line-height: 1.25 !important;
+    padding: 0px 2px !important;
+    height: 20px !important;
+    max-height: 20px !important;
+    font-size: 9px !important;
+    line-height: 1.15 !important;
   }
 
   .folha-ponto-table input,
@@ -376,9 +391,10 @@
     background: transparent !important;
     box-shadow: none !important;
     padding: 0 !important;
-    height: 21px !important;
-    font-size: 11px !important;
+    height: 18px !important;
+    font-size: 9px !important;
     color: #000000 !important;
+    line-height: 1.1 !important;
   }
 
   /* Ocultar cartões de resumo e estatísticas na impressão */
@@ -388,39 +404,55 @@
     display: none !important;
   }
 
-  /* Bloco de fechamento e destinação compacto */
+  /* Bloco de fechamento e destinação ultra-compacto */
   .folha-ponto-fechamento-bloco {
-    padding: 4px 6px !important;
-    margin-top: 4px !important;
-    margin-bottom: 4px !important;
-    font-size: 11.5px !important;
-    line-height: 1.2 !important;
+    padding: 2px 4px !important;
+    margin-top: 2px !important;
+    margin-bottom: 2px !important;
+    font-size: 9px !important;
+    line-height: 1.15 !important;
     border: 1px solid #cbd5e1 !important;
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
 
-  /* Caixas de assinatura compactas */
+  .folha-ponto-fechamento-bloco * {
+    font-size: 9px !important;
+    line-height: 1.15 !important;
+  }
+
+  /* Caixas de assinatura compactas para 1 única página A4 */
   .folha-ponto-assinaturas-bloco {
-    padding: 6px 8px !important;
-    margin-top: 6px !important;
+    padding: 3px 4px !important;
+    margin-top: 2px !important;
     border: 1px solid #64748b !important;
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
 
+  .folha-ponto-assinaturas-bloco h3 {
+    font-size: 9px !important;
+    margin: 0 !important;
+  }
+
+  .folha-ponto-assinaturas-bloco p {
+    font-size: 8.5px !important;
+    line-height: 1.1 !important;
+    margin: 0 !important;
+  }
+
   .folha-ponto-assinatura-box {
-    min-height: 78px !important;
-    padding: 4px 6px !important;
+    min-height: 46px !important;
+    padding: 2px 4px !important;
     border: 1px solid #94a3b8 !important;
-    font-size: 11px !important;
-    line-height: 1.2 !important;
+    font-size: 8.5px !important;
+    line-height: 1.1 !important;
   }
 
   .folha-ponto-assinatura-box p {
-    font-size: 10px !important;
-    padding: 2px !important;
+    font-size: 8px !important;
+    padding: 1px !important;
     margin: 0 !important;
-    line-height: 1.15 !important;
+    line-height: 1.05 !important;
   }
 }
