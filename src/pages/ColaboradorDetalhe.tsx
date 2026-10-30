@@ -430,6 +430,7 @@ export const ColaboradorDetalhe: React.FC = () => {
         const payloadDemaisCampos: Partial<Colaborador> = {
           nome_completo: editColabData.nome_completo,
           cargo_id: editColabData.cargo_id || '',
+          cargo_confianca: Boolean(editColabData.cargo_confianca),
           loja_atuante_id: editColabData.loja_atuante_id || '',
           loja_registro_id: editColabData.loja_registro_id || '',
           cpf: editColabData.cpf || '',
@@ -512,6 +513,7 @@ export const ColaboradorDetalhe: React.FC = () => {
         contato_emergencia: String(editColabData.contato_emergencia || '').trim(),
         telefone_emergencia: String(editColabData.telefone_emergencia || '').trim(),
         nome_mae: editColabData.nome_mae || '',
+        cargo_confianca: Boolean(editColabData.cargo_confianca),
         situacao: situacaoFinal,
         // Ao definir 'Ativo', limpar data_rescisao explicitamente ('')
         data_rescisao:
@@ -598,6 +600,7 @@ export const ColaboradorDetalhe: React.FC = () => {
         contato_emergencia: String(editColabData.contato_emergencia || '').trim(),
         telefone_emergencia: String(editColabData.telefone_emergencia || '').trim(),
         nome_mae: editColabData.nome_mae || '',
+        cargo_confianca: Boolean(editColabData.cargo_confianca),
         possui_filhos: editColabData.possui_filhos,
         qtd_filhos: editColabData.qtd_filhos,
         data_admissao: editColabData.data_admissao
@@ -1608,6 +1611,12 @@ export const ColaboradorDetalhe: React.FC = () => {
                   <span className="text-slate-400 block text-[10px]">Cargo</span>
                   <span className="font-semibold text-slate-800">
                     {colaborador.expand?.cargo_id?.nome || '-'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px]">Cargo de confiança?</span>
+                  <span className="font-medium text-slate-800">
+                    {colaborador.cargo_confianca ? 'Sim' : 'Não'}
                   </span>
                 </div>
                 <div>
@@ -2939,6 +2948,24 @@ export const ColaboradorDetalhe: React.FC = () => {
                           {cg.perfil_politica_chave ? ` (Perfil: ${cg.perfil_politica_chave})` : ''}
                         </SelectItem>
                       ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">Cargo de confiança? *</Label>
+                <Select
+                  value={editColabData.cargo_confianca ? 'sim' : 'nao'}
+                  onValueChange={(v) =>
+                    setEditColabData({ ...editColabData, cargo_confianca: v === 'sim' })
+                  }
+                >
+                  <SelectTrigger className="text-xs mt-1">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="nao">Não</SelectItem>
+                    <SelectItem value="sim">Sim</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

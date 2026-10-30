@@ -661,6 +661,7 @@ export interface Colaborador {
   nome_completo: string
   situacao: SituacaoColaborador | string
   cargo_id?: string
+  cargo_confianca?: boolean
   loja_atuante_id?: string
   loja_registro_id?: string
   data_admissao?: string
