@@ -663,10 +663,10 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
                                           size="sm"
                                           variant="ghost"
                                           onClick={() => onExcluirLancamento(parc.lancamento_id)}
-                                          className="h-7 text-[11px] px-2 text-rose-600 hover:text-rose-800 hover:bg-rose-50"
+                                          className="h-7 text-[11px] px-2 text-rose-600 hover:text-rose-800 hover:bg-rose-50 font-medium"
                                           title="Excluir lançamento e todas as parcelas definitivamente"
                                         >
-                                          Excluir
+                                          Excluir lançamento
                                         </Button>
                                       )}
                                     </div>

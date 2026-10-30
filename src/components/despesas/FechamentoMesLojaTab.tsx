@@ -20,6 +20,7 @@ import pb from '@/lib/pocketbase/client'
 import type { DespesaLancamento, DespesaParcela } from '@/types'
 import { carregarDadosDreGradeAno, type CelulaDreIloGrade } from '@/services/despesas'
 import { ModalTrocarLojaLancamento } from '@/components/despesas/ModalTrocarLojaLancamento'
+import { ModalConfirmarExclusaoLancamento } from '@/components/despesas/ModalConfirmarExclusaoLancamento'
 
 export interface FechamentoMesLojaTabProps {
   lojas: Loja[]
@@ -175,6 +176,12 @@ export const FechamentoMesLojaTab: React.FC<FechamentoMesLojaTabProps> = ({
   // Modal Trocar Loja acionado de dentro do modal de detalhe
   const [modalTrocarLojaOpen, setModalTrocarLojaOpen] = useState<boolean>(false)
   const [lancamentoParaTroca, setLancamentoParaTroca] = useState<DespesaLancamento | null>(null)
+
+  // Modal Excluir Lançamento acionado de dentro do modal de detalhe
+  const [modalExcluirOpen, setModalExcluirOpen] = useState<boolean>(false)
+  const [lancamentoParaExclusao, setLancamentoParaExclusao] = useState<DespesaLancamento | null>(
+    null,
+  )
 
   // Abre modal de detalhe para a célula clicada
   const abrirDetalheCelula = async (
@@ -597,18 +604,34 @@ export const FechamentoMesLojaTab: React.FC<FechamentoMesLojaTabProps> = ({
                           </td>
                           {podeGerenciar && (
                             <td className="p-2 text-center whitespace-nowrap">
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => {
-                                  setLancamentoParaTroca(lanc)
-                                  setModalTrocarLojaOpen(true)
-                                }}
-                                className="h-7 text-xs px-2.5 text-slate-700 hover:text-slate-900 border-slate-300"
-                              >
-                                Trocar loja
-                              </Button>
+                              <div className="flex items-center justify-center gap-1.5">
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => {
+                                    setLancamentoParaTroca(lanc)
+                                    setModalTrocarLojaOpen(true)
+                                  }}
+                                  className="h-7 text-xs px-2.5 text-slate-700 hover:text-amber-800 hover:bg-amber-50 border-slate-300 font-medium"
+                                  title="Trocar loja do lançamento e de todas as parcelas"
+                                >
+                                  Trocar loja
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => {
+                                    setLancamentoParaExclusao(lanc)
+                                    setModalExcluirOpen(true)
+                                  }}
+                                  className="h-7 text-xs px-2.5 text-rose-600 hover:text-rose-800 hover:bg-rose-50 font-medium"
+                                  title="Excluir lançamento e todas as parcelas definitivamente"
+                                >
+                                  Excluir lançamento
+                                </Button>
+                              </div>
                             </td>
                           )}
                         </tr>
@@ -647,6 +670,25 @@ export const FechamentoMesLojaTab: React.FC<FechamentoMesLojaTabProps> = ({
             setLancamentosCelula((prev) => prev.filter((l) => l.id !== lancamentoParaTroca.id))
           }
           // 2. Recarrega os dados completos da matriz DRE / Caixa
+          await carregarDadosMatriz()
+          if (onLancamentoAlterado) {
+            onLancamentoAlterado()
+          }
+        }}
+      />
+
+      {/* MODAL EXCLUIR LANÇAMENTO ACIONADO DE DENTRO DO DETALHE DA MATRIZ */}
+      <ModalConfirmarExclusaoLancamento
+        open={modalExcluirOpen}
+        onOpenChange={setModalExcluirOpen}
+        lancamento={lancamentoParaExclusao}
+        lojas={lojas}
+        usuarioId={usuarioId || pb.authStore.record?.id || pb.authStore.model?.id}
+        onSucesso={async (lancExcluido) => {
+          // 1. Remove o lançamento e parcelas do modal de detalhe
+          setLancamentosCelula((prev) => prev.filter((l) => l.id !== lancExcluido.id))
+          setParcelasCelula((prev) => prev.filter((p) => p.lancamento_id !== lancExcluido.id))
+          // 2. Recarrega a matriz completa e notifica a página principal
           await carregarDadosMatriz()
           if (onLancamentoAlterado) {
             onLancamentoAlterado()
