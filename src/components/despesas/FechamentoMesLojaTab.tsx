@@ -9,11 +9,24 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { RefreshCw, Download } from 'lucide-react'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from '@/components/ui/dialog'
+import pb from '@/lib/pocketbase/client'
+import type { DespesaLancamento, DespesaParcela } from '@/types'
 import { carregarDadosDreGradeAno, type CelulaDreIloGrade } from '@/services/despesas'
+import { ModalTrocarLojaLancamento } from '@/components/despesas/ModalTrocarLojaLancamento'
 
 export interface FechamentoMesLojaTabProps {
   lojas: Loja[]
   formatBRL: (v: number) => string
+  usuarioId?: string
+  podeGerenciar?: boolean
+  onLancamentoAlterado?: () => void
 }
 
 export interface CelulaMatrizLojaMes {
@@ -52,7 +65,13 @@ export const MESES_LABEL: Record<string, string> = {
   '12': 'Dez',
 }
 
-export const FechamentoMesLojaTab: React.FC<FechamentoMesLojaTabProps> = ({ lojas, formatBRL }) => {
+export const FechamentoMesLojaTab: React.FC<FechamentoMesLojaTabProps> = ({
+  lojas,
+  formatBRL,
+  usuarioId,
+  podeGerenciar = true,
+  onLancamentoAlterado,
+}) => {
   const anoAtual = new Date().getFullYear()
   const [anoFiltro, setAnoFiltro] = useState<number>(anoAtual >= 2026 ? anoAtual : 2026)
   const [carregando, setCarregando] = useState<boolean>(true)
@@ -141,6 +160,67 @@ export const FechamentoMesLojaTab: React.FC<FechamentoMesLojaTabProps> = ({ loja
     }
     return list
   }, [anoFiltro])
+
+  // Modal de detalhe dos lançamentos/boletos ao clicar na célula de uma Loja × Mês
+  const [modalDetalheOpen, setModalDetalheOpen] = useState<boolean>(false)
+  const [celulaSelecionadaInfo, setCelulaSelecionadaInfo] = useState<{
+    loja: (typeof lojasMapeadas)[0]
+    competencia: string
+    mesLabel: string
+  } | null>(null)
+  const [lancamentosCelula, setLancamentosCelula] = useState<DespesaLancamento[]>([])
+  const [parcelasCelula, setParcelasCelula] = useState<DespesaParcela[]>([])
+  const [carregandoDetalhe, setCarregandoDetalhe] = useState<boolean>(false)
+
+  // Modal Trocar Loja acionado de dentro do modal de detalhe
+  const [modalTrocarLojaOpen, setModalTrocarLojaOpen] = useState<boolean>(false)
+  const [lancamentoParaTroca, setLancamentoParaTroca] = useState<DespesaLancamento | null>(null)
+
+  // Abre modal de detalhe para a célula clicada
+  const abrirDetalheCelula = async (
+    itemLoja: (typeof lojasMapeadas)[0],
+    competencia: string,
+    mesLabel: string,
+  ) => {
+    setCelulaSelecionadaInfo({
+      loja: itemLoja,
+      competencia,
+      mesLabel,
+    })
+    setModalDetalheOpen(true)
+    setCarregandoDetalhe(true)
+    setLancamentosCelula([])
+    setParcelasCelula([])
+
+    try {
+      const lojaRealId = itemLoja.lojaId
+      if (!lojaRealId) {
+        setCarregandoDetalhe(false)
+        return
+      }
+
+      // Busca lançamentos da competência para a loja
+      const lancs = await pb.collection('despesas_lancamentos').getFullList<DespesaLancamento>({
+        filter: `loja_id = '${lojaRealId}' && (competencia = '${competencia}' || data ~ '${competencia}')`,
+        sort: '-data',
+        expand: 'loja_id,grupo_id,descricao_id,fornecedor_id',
+      })
+
+      // Busca parcelas da loja na competência (vencimento ou pagamento no mês)
+      const parc = await pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
+        filter: `loja_id = '${lojaRealId}' && (data_vencimento ~ '${competencia}' || data_pagamento ~ '${competencia}')`,
+        sort: '-data_vencimento',
+        expand: 'lancamento_id,loja_id,fornecedor_id',
+      })
+
+      setLancamentosCelula(lancs)
+      setParcelasCelula(parc)
+    } catch (err) {
+      console.error('Erro ao carregar lançamentos da célula:', err)
+    } finally {
+      setCarregandoDetalhe(false)
+    }
+  }
 
   // Exportação CSV da grade contendo as 4 linhas para cada loja e mês
   const handleExportarCsv = () => {
@@ -395,7 +475,12 @@ export const FechamentoMesLojaTab: React.FC<FechamentoMesLojaTabProps> = ({ loja
                     {mesesCompetencia.map((m) => {
                       const cel = mapaCelulaDre.get(`${lj.numero}_${m.key}`)
                       return (
-                        <td key={m.key} className="p-2 text-right">
+                        <td
+                          key={m.key}
+                          onClick={() => abrirDetalheCelula(lj, m.key, m.label)}
+                          className="p-2 text-right cursor-pointer hover:bg-amber-50/70 transition-colors"
+                          title={`Clique para detalhar boletos e lançamentos de ${lj.rotulo} em ${m.label}`}
+                        >
                           {renderCelulaQuatroLinhas(cel)}
                         </td>
                       )
@@ -427,6 +512,147 @@ export const FechamentoMesLojaTab: React.FC<FechamentoMesLojaTabProps> = ({ loja
           </table>
         </div>
       </div>
+
+      {/* MODAL DETALHE DE LANÇAMENTOS E BOLETOS DA CÉLULA (COM BOTÃO "TROCAR LOJA" LINEAR) */}
+      <Dialog open={modalDetalheOpen} onOpenChange={setModalDetalheOpen}>
+        <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto text-xs">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-slate-900 flex items-center justify-between">
+              <span>
+                Lançamentos e Boletos — {celulaSelecionadaInfo?.loja.rotulo} (
+                {celulaSelecionadaInfo?.loja.lojaNomeReal}) — {celulaSelecionadaInfo?.mesLabel}
+              </span>
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <p className="text-[11px] text-slate-500">
+              Visualize os lançamentos e boletos deste centro de custo. Você pode acionar{' '}
+              <strong>Trocar loja</strong> em qualquer lançamento — inclusive com parcelas pagas,
+              abertas ou vencidas — transferindo todo o boleto e recalculando a matriz
+              automaticamente.
+            </p>
+
+            {carregandoDetalhe ? (
+              <div className="py-8 text-center text-slate-500">
+                Carregando lançamentos e boletos...
+              </div>
+            ) : lancamentosCelula.length === 0 ? (
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded text-center text-slate-500">
+                Nenhum lançamento registrado diretamente nesta competência para{' '}
+                {celulaSelecionadaInfo?.loja.rotulo}.
+              </div>
+            ) : (
+              <div className="border border-slate-200 rounded-lg overflow-hidden">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
+                    <tr>
+                      <th className="p-2 font-semibold">Data</th>
+                      <th className="p-2 font-semibold">Classif.</th>
+                      <th className="p-2 font-semibold">Fornecedor / Descrição</th>
+                      <th className="p-2 font-semibold text-right">Valor</th>
+                      <th className="p-2 font-semibold">Parcelas</th>
+                      {podeGerenciar && <th className="p-2 font-semibold text-center">Ações</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {lancamentosCelula.map((lanc) => {
+                      const descOuForn =
+                        lanc.fornecedor_nome ||
+                        lanc.expand?.fornecedor_id?.nome_padronizado ||
+                        lanc.expand?.descricao_id?.descricao_padronizada ||
+                        lanc.expand?.grupo_id?.nome ||
+                        lanc.observacao ||
+                        'Lançamento'
+
+                      const parcelasDoLanc = parcelasCelula.filter(
+                        (p) => p.lancamento_id === lanc.id,
+                      )
+                      const temPaga = parcelasDoLanc.some((p) => p.status === 'Paga')
+                      const statusLinear = temPaga
+                        ? 'Contém Paga'
+                        : lanc.qtd_parcelas && lanc.qtd_parcelas > 1
+                          ? `${lanc.qtd_parcelas}x`
+                          : '1x'
+
+                      return (
+                        <tr key={lanc.id} className="hover:bg-slate-50">
+                          <td className="p-2 font-mono text-slate-700 whitespace-nowrap">
+                            {lanc.data ? lanc.data.split('-').reverse().join('/') : '—'}
+                          </td>
+                          <td className="p-2 text-slate-700 whitespace-nowrap font-medium">
+                            {lanc.classificacao || (lanc.tipo === 'fornecedor' ? 'CMV' : 'Despesa')}
+                          </td>
+                          <td
+                            className="p-2 text-slate-900 font-medium max-w-xs truncate"
+                            title={descOuForn}
+                          >
+                            {descOuForn}
+                          </td>
+                          <td className="p-2 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
+                            {formatBRL(lanc.valor || 0)}
+                          </td>
+                          <td className="p-2 font-mono text-slate-600 whitespace-nowrap text-[11px]">
+                            {statusLinear}
+                          </td>
+                          {podeGerenciar && (
+                            <td className="p-2 text-center whitespace-nowrap">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                  setLancamentoParaTroca(lanc)
+                                  setModalTrocarLojaOpen(true)
+                                }}
+                                className="h-7 text-xs px-2.5 text-slate-700 hover:text-slate-900 border-slate-300"
+                              >
+                                Trocar loja
+                              </Button>
+                            </td>
+                          )}
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setModalDetalheOpen(false)}
+              className="text-xs h-8"
+            >
+              Fechar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL TROCAR LOJA ACIONADO DE DENTRO DO DETALHE DA MATRIZ */}
+      <ModalTrocarLojaLancamento
+        open={modalTrocarLojaOpen}
+        onOpenChange={setModalTrocarLojaOpen}
+        lancamento={lancamentoParaTroca}
+        lojas={lojas}
+        usuarioId={usuarioId || pb.authStore.record?.id || pb.authStore.model?.id}
+        onSucesso={async () => {
+          // 1. Remove o lançamento do modal de detalhe da loja antiga
+          if (lancamentoParaTroca) {
+            setLancamentosCelula((prev) => prev.filter((l) => l.id !== lancamentoParaTroca.id))
+          }
+          // 2. Recarrega os dados completos da matriz DRE / Caixa
+          await carregarDadosMatriz()
+          if (onLancamentoAlterado) {
+            onLancamentoAlterado()
+          }
+        }}
+      />
     </div>
   )
 }

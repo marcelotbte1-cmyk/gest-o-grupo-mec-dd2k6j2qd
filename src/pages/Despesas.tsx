@@ -79,6 +79,7 @@ import { GradeDespesasGruposTab } from '@/components/despesas/GradeDespesasGrupo
 import { GradeCmvFornecedoresTab } from '@/components/despesas/GradeCmvFornecedoresTab'
 import { ModalImportarDespesasEBoletos } from '@/components/despesas/ModalImportarDespesasEBoletos'
 import { AbaPagosDespesasCmvTab } from '@/components/despesas/AbaPagosDespesasCmvTab'
+import { ModalTrocarLojaLancamento } from '@/components/despesas/ModalTrocarLojaLancamento'
 import {
   carregarTodasParcelasUmaVez,
   carregarParcelasCaixaMes,
@@ -312,6 +313,12 @@ export const Despesas: React.FC = () => {
       description: 'Todos os filtros foram restaurados para o padrão.',
     })
   }
+
+  // Modal Trocar Loja do Lançamento (ação linear disponível em edição/detalhe para todos os status)
+  const [modalTrocarLojaOpen, setModalTrocarLojaOpen] = useState<boolean>(false)
+  const [lancamentoParaTrocaLoja, setLancamentoParaTrocaLoja] = useState<DespesaLancamento | null>(
+    null,
+  )
 
   // Modal 1: Lançamento de Despesa (DRE) - com parcelamento e classificação
   const [modalLancDespesaOpen, setModalLancDespesaOpen] = useState<boolean>(false)
@@ -3026,7 +3033,23 @@ export const Despesas: React.FC = () => {
 
       {/* CONTEÚDO: ABA NOVO RESUMO - TOTAL POR MÊS × LOJA (ITEM 4) */}
       {abaAtiva === 'fechamento' && (
-        <FechamentoMesLojaTab key={versaoGradeAno} lojas={lojas} formatBRL={formatBRL} />
+        <FechamentoMesLojaTab
+          key={versaoGradeAno}
+          lojas={lojas}
+          formatBRL={formatBRL}
+          usuarioId={user?.id || pb.authStore.record?.id || pb.authStore.model?.id}
+          podeGerenciar={podeGerenciar}
+          onLancamentoAlterado={async () => {
+            setVersaoGradeAno((v) => v + 1)
+            await Promise.all([
+              carregarAgendaEFornecedoresAberto(),
+              carregarParcelasCaixaDaGrade(),
+              carregarResumoDreCards(lojas),
+            ]).catch((err) => {
+              console.warn('Erro ao sincronizar após troca de loja na matriz:', err)
+            })
+          }}
+        />
       )}
 
       {/* CONTEÚDO: ABA NOVA - DRE / ILO MENSAL (ITEM D) */}
@@ -3669,23 +3692,41 @@ export const Despesas: React.FC = () => {
             )}
           </div>
 
-          <DialogFooter className="gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setModalLancDespesaOpen(false)}
-              className="text-xs h-8"
-            >
-              Cancelar
-            </Button>
-            <Button
-              size="sm"
-              onClick={handleSalvarLancamentoDespesa}
-              disabled={salvandoDespesa}
-              className="text-xs h-8 bg-amber-600 hover:bg-amber-700 text-white font-semibold"
-            >
-              {salvandoDespesa ? 'Salvando...' : 'Salvar Despesa'}
-            </Button>
+          <DialogFooter className="gap-2 flex-wrap sm:justify-between items-center">
+            <div>
+              {lancDespesaEdicao && podeGerenciar && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setLancamentoParaTrocaLoja(lancDespesaEdicao)
+                    setModalTrocarLojaOpen(true)
+                  }}
+                  className="text-xs h-8 text-slate-700 hover:text-slate-900 border-slate-300"
+                >
+                  Trocar loja
+                </Button>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setModalLancDespesaOpen(false)}
+                className="text-xs h-8"
+              >
+                Cancelar
+              </Button>
+              <Button
+                size="sm"
+                onClick={handleSalvarLancamentoDespesa}
+                disabled={salvandoDespesa}
+                className="text-xs h-8 bg-amber-600 hover:bg-amber-700 text-white font-semibold"
+              >
+                {salvandoDespesa ? 'Salvando...' : 'Salvar Despesa'}
+              </Button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -3963,23 +4004,41 @@ export const Despesas: React.FC = () => {
             )}
           </div>
 
-          <DialogFooter className="gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setModalLancFornecedorOpen(false)}
-              className="text-xs h-8"
-            >
-              Cancelar
-            </Button>
-            <Button
-              size="sm"
-              onClick={handleSalvarLancamentoFornecedor}
-              disabled={salvandoLancFornecedor}
-              className="text-xs h-8 bg-slate-900 hover:bg-slate-800 text-white font-semibold"
-            >
-              {salvandoLancFornecedor ? 'Salvando...' : 'Salvar Fornecedor (CMV)'}
-            </Button>
+          <DialogFooter className="gap-2 flex-wrap sm:justify-between items-center">
+            <div>
+              {lancFornecedorEdicao && podeGerenciar && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setLancamentoParaTrocaLoja(lancFornecedorEdicao)
+                    setModalTrocarLojaOpen(true)
+                  }}
+                  className="text-xs h-8 text-slate-700 hover:text-slate-900 border-slate-300"
+                >
+                  Trocar loja
+                </Button>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setModalLancFornecedorOpen(false)}
+                className="text-xs h-8"
+              >
+                Cancelar
+              </Button>
+              <Button
+                size="sm"
+                onClick={handleSalvarLancamentoFornecedor}
+                disabled={salvandoLancFornecedor}
+                className="text-xs h-8 bg-slate-900 hover:bg-slate-800 text-white font-semibold"
+              >
+                {salvandoLancFornecedor ? 'Salvando...' : 'Salvar Fornecedor (CMV)'}
+              </Button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -4174,6 +4233,88 @@ export const Despesas: React.FC = () => {
         usuarioId={user?.id}
         usuarioNome={user?.name || user?.email || 'Usuário'}
         onImportadoSucesso={carregarDados}
+      />
+
+      {/* MODAL: TROCAR LOJA DO LANÇAMENTO (PROPAGAÇÃO COMPLETA PARA O BOLETO E TODAS AS PARCELAS) */}
+      <ModalTrocarLojaLancamento
+        open={modalTrocarLojaOpen}
+        onOpenChange={setModalTrocarLojaOpen}
+        lancamento={lancamentoParaTrocaLoja}
+        lojas={lojas}
+        usuarioId={user?.id || pb.authStore.record?.id || pb.authStore.model?.id}
+        onSucesso={async (novaLoja, lancAtualizado) => {
+          // 1. Atualiza estado local de lançamentos imediatamente
+          setLancamentos((prev) =>
+            prev.map((item) =>
+              item.id === lancAtualizado.id
+                ? {
+                    ...item,
+                    ...lancAtualizado,
+                    loja_id: novaLoja.id,
+                    expand: {
+                      ...item.expand,
+                      loja_id: novaLoja,
+                    },
+                  }
+                : item,
+            ),
+          )
+
+          // 2. Atualiza estado de parcelas na agenda imediatamente
+          setParcelasAgenda((prev) =>
+            prev.map((p) =>
+              p.lancamento_id === lancAtualizado.id
+                ? {
+                    ...p,
+                    loja_id: novaLoja.id,
+                    expand: {
+                      ...p.expand,
+                      loja_id: novaLoja,
+                    },
+                  }
+                : p,
+            ),
+          )
+
+          // 3. Atualiza formulários de edição abertos, caso estejam em exibição
+          if (lancDespesaEdicao && lancDespesaEdicao.id === lancAtualizado.id) {
+            setFormDespLojaId(novaLoja.id)
+            setLancDespesaEdicao((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    loja_id: novaLoja.id,
+                    expand: { ...prev.expand, loja_id: novaLoja },
+                  }
+                : null,
+            )
+            setModalLancDespesaOpen(false)
+          }
+
+          if (lancFornecedorEdicao && lancFornecedorEdicao.id === lancAtualizado.id) {
+            setFormFornLancLojaId(novaLoja.id)
+            setLancFornecedorEdicao((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    loja_id: novaLoja.id,
+                    expand: { ...prev.expand, loja_id: novaLoja },
+                  }
+                : null,
+            )
+            setModalLancFornecedorOpen(false)
+          }
+
+          // 4. Invalida cache da grade ano e recarrega dados de caixa/resumo em paralelo
+          setVersaoGradeAno((v) => v + 1)
+          await Promise.all([
+            carregarAgendaEFornecedoresAberto(),
+            carregarParcelasCaixaDaGrade(),
+            carregarResumoDreCards(lojas),
+          ]).catch((errRecarga) => {
+            console.warn('Aviso ao recarregar dados após troca de loja:', errRecarga)
+          })
+        }}
       />
 
       {/* MODAL: HISTÓRICO DE AUDITORIA DO LANÇAMENTO */}
