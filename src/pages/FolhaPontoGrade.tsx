@@ -58,7 +58,8 @@ import {
 } from '@/services/ponto'
 import { ModalFechamentoMensal } from '@/components/ModalFechamentoMensal'
 import { ModalAssinaturaEletronica } from '@/components/ModalAssinaturaEletronica'
-import { FileCheck2 } from 'lucide-react'
+import { ModalResetPinColaborador } from '@/components/rh/ModalResetPinColaborador'
+import { FileCheck2, KeyRound } from 'lucide-react'
 import pb from '@/lib/pocketbase/client'
 import {
   minutosParaHora,
@@ -72,7 +73,7 @@ import { excluirFolhaPontoComAuditoria, editarFolhaPontoAdmin } from '@/services
 export function FolhaPontoGrade() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { user, can, isAdmin, perfil, lojaAtiva } = useAuth()
+  const { user, can, isAdmin, perfil, lojaAtiva, lojasAutorizadas } = useAuth()
   const isFuncionario = perfil === 'Funcionário'
   const isGerente = perfil === 'Gerente de Loja'
   const isLoja = perfil === 'Loja'
@@ -102,14 +103,18 @@ export function FolhaPontoGrade() {
   const [justificativaEdicao, setJustificativaEdicao] = useState<string>('')
   const [salvandoAdmin, setSalvandoAdmin] = useState<boolean>(false)
 
+  // Modal de Reset de PIN (exclusivo para RH/Gerente/Admin com auditoria)
+  const [modalResetPinAberto, setModalResetPinAberto] = useState<boolean>(false)
+
   // Carrega os dados da folha e lançamentos
   const carregarDados = useCallback(async () => {
     if (!id) return
     setCarregando(true)
     try {
-      // Regra de Acesso (G):
+      // Regra de Acesso:
       // - Funcionário acessa SOMENTE a própria folha
       // - Gerente acessa apenas folhas da SUA loja
+      // - Perfil 'Loja' acessa apenas folhas da SUA loja vinculada (usuarios_lojas ou lojaAtiva)
       // - RH / Administrador: acesso total
       let colabId: string | null = null
       if (isFuncionario && user) {
@@ -146,6 +151,27 @@ export function FolhaPontoGrade() {
         toast.error('Acesso restrito: você só pode acessar folhas da sua loja atuante.')
         navigate('/rh/folhas-ponto')
         return
+      }
+
+      if (isLoja) {
+        const idsLojasVinculadas = new Set<string>()
+        if (lojaAtiva?.id) idsLojasVinculadas.add(lojaAtiva.id)
+        if (lojasAutorizadas && Array.isArray(lojasAutorizadas)) {
+          for (const l of lojasAutorizadas) {
+            if (l.id) idsLojasVinculadas.add(l.id)
+          }
+        }
+        if (
+          f.loja_atuante_id &&
+          idsLojasVinculadas.size > 0 &&
+          !idsLojasVinculadas.has(f.loja_atuante_id)
+        ) {
+          toast.error(
+            'Acesso restrito: o perfil Loja só pode abrir folhas de sua própria loja vinculada.',
+          )
+          navigate('/rh/folhas-ponto')
+          return
+        }
       }
 
       setFolha(f)
@@ -473,20 +499,30 @@ export function FolhaPontoGrade() {
     }
   }
 
-  // Administrador pode editar qualquer folha mesmo Fechada ou Aguardando Assinaturas
-  // Usuários comuns (RH/Gerente) respeitam regras anteriores
-  const podeEditar =
-    isAdmin ||
-    ((can('ponto', 'editar') ||
-      (can('colaboradores', 'editar') && folha?.status !== 'Conferida')) &&
-      folha?.status !== 'Fechada' &&
-      folha?.status !== 'Aguardando assinaturas')
+  // Regras de Edição:
+  // - Administrador pode editar qualquer folha mesmo Fechada ou Aguardando Assinaturas
+  // - Perfil 'Loja' edita APENAS quando status === 'Em preenchimento' (demais status são somente leitura)
+  // - Usuários comuns (RH/Gerente) respeitam regras padrão
+  const podeEditar = isLoja
+    ? folha?.status === 'Em preenchimento'
+    : isAdmin ||
+      ((can('ponto', 'editar') ||
+        (can('colaboradores', 'editar') && folha?.status !== 'Conferida')) &&
+        folha?.status !== 'Fechada' &&
+        folha?.status !== 'Aguardando assinaturas')
 
-  // Permissão estrita para fechar a folha: RH / Admin (Gerente e Funcionário NÃO fecham)
+  // Permissão estrita para fechar a folha: RH / Admin (Gerente, Funcionário e Loja NÃO fecham)
   const podeFechar =
     !isFuncionario &&
     !isGerente &&
+    !isLoja &&
     (isAdmin || can('ponto', 'editar') || can('colaboradores', 'editar'))
+
+  // Permissão para resetar PIN do colaborador: apenas RH, Gerente ou Admin com auditoria (NUNCA perfil Loja ou Funcionário)
+  const podeResetarPin =
+    !isLoja &&
+    !isFuncionario &&
+    (isAdmin || isGerente || can('colaboradores', 'editar') || can('ponto', 'editar'))
 
   if (carregando) {
     return (
@@ -568,31 +604,50 @@ export function FolhaPontoGrade() {
                 <span>Salvar Grade</span>
               </Button>
 
-              {folha.status !== 'Conferida' &&
-              folha.status !== 'Fechada' &&
-              folha.status !== 'Aguardando assinaturas' ? (
-                <Button
-                  size="sm"
-                  disabled={salvando || temBloqueio7Dias}
-                  onClick={() => handleSalvar('Conferida')}
-                  className="h-8 text-xs bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-sm"
-                >
-                  <CheckCircle className="w-3.5 h-3.5" />
-                  <span>Concluir & Conferir</span>
-                </Button>
-              ) : folha.status === 'Conferida' ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={salvando}
-                  onClick={() => handleSalvar('Em preenchimento')}
-                  className="h-8 text-xs text-slate-600 hover:text-slate-900"
-                >
-                  <Unlock className="w-3.5 h-3.5 mr-1" />
-                  Reabrir Conferência
-                </Button>
-              ) : null}
+              {/* Perfil 'Loja' NUNCA pode conferir/homologar como gerente nem fechar folha */}
+              {!isLoja && (
+                <>
+                  {folha.status !== 'Conferida' &&
+                  folha.status !== 'Fechada' &&
+                  folha.status !== 'Aguardando assinaturas' ? (
+                    <Button
+                      size="sm"
+                      disabled={salvando || temBloqueio7Dias}
+                      onClick={() => handleSalvar('Conferida')}
+                      className="h-8 text-xs bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-sm"
+                    >
+                      <CheckCircle className="w-3.5 h-3.5" />
+                      <span>Concluir & Conferir</span>
+                    </Button>
+                  ) : folha.status === 'Conferida' ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={salvando}
+                      onClick={() => handleSalvar('Em preenchimento')}
+                      className="h-8 text-xs text-slate-600 hover:text-slate-900"
+                    >
+                      <Unlock className="w-3.5 h-3.5 mr-1" />
+                      Reabrir Conferência
+                    </Button>
+                  ) : null}
+                </>
+              )}
             </>
+          )}
+
+          {/* Botão de Reset de PIN: Exclusivo RH / Gerente / Admin (com auditoria) */}
+          {podeResetarPin && colab && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setModalResetPinAberto(true)}
+              className="h-8 text-xs border-slate-300 text-slate-700 hover:bg-slate-100 flex items-center gap-1"
+              title="Redefinir PIN de acesso do colaborador no ponto da Loja (requer justificativa de auditoria)"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-amber-600" />
+              <span>Reset de PIN</span>
+            </Button>
           )}
 
           {/* Botão Fechamento Mensal (Passo 2) - Apenas RH / Admin */}
@@ -1621,15 +1676,20 @@ export function FolhaPontoGrade() {
                     </div>
                   </div>
 
-                  {/* Botão de assinar na própria tela para o gerente ou RH/Admin */}
+                  {/* Botão de assinar na própria tela para o gerente ou RH/Admin (perfil 'Loja' NUNCO assina como gerente) */}
                   <div className="text-center print:hidden">
                     <Button
                       size="sm"
+                      disabled={isLoja}
                       onClick={() => {
+                        if (isLoja) {
+                          toast.error('O perfil Loja não pode assinar como gerente.')
+                          return
+                        }
                         setPapelAssinaturaModal('gerente')
                         setModalAssinaturaAberto(true)
                       }}
-                      className="h-7 text-xs bg-indigo-700 hover:bg-indigo-800 text-white w-full sm:w-auto"
+                      className="h-7 text-xs bg-indigo-700 hover:bg-indigo-800 text-white w-full sm:w-auto disabled:opacity-50"
                     >
                       <ShieldCheck className="w-3.5 h-3.5 mr-1" />
                       Assinar como Gerente (Portaria 671)
@@ -1817,6 +1877,17 @@ export function FolhaPontoGrade() {
           setFolha(folhaAtualizada)
         }}
       />
+
+      {/* Modal de Reset de PIN com Auditoria Obrigatória (apenas RH/Gerente/Admin) */}
+      {colab && (
+        <ModalResetPinColaborador
+          aberto={modalResetPinAberto}
+          onOpenChange={setModalResetPinAberto}
+          colaboradorId={colab.id}
+          colaboradorNome={colab.nome_completo}
+          colaboradorCpf={colab.cpf}
+        />
+      )}
 
       {/* Modal de Assinatura Eletrônica Simples (Item 3a) */}
       {modalAssinaturaAberto && (

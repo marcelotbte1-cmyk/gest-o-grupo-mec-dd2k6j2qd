@@ -72,14 +72,24 @@ import {
 import { minutosParaHora, formatarTituloFolha } from '@/lib/pontoCalculos'
 import { dispararDownloadZip, type ZipFileInput } from '@/lib/zipWriter'
 import { gerarHtmlEspelhoPontoAssinado } from '@/lib/pontoEspelhoHtml'
+import { ModalIdentificacaoColaboradorLoja } from '@/components/rh/ModalIdentificacaoColaboradorLoja'
+import type { ColaboradorPinInfo } from '@/services/pontoPinService'
 
 export function FolhasPontoLista() {
   const navigate = useNavigate()
   const { lojaAtiva, canAccessAllStores, user, can, isAdmin, perfil } = useAuth()
   const isFuncionario = perfil === 'Funcionário'
   const isGerente = perfil === 'Gerente de Loja'
+  const isLoja = perfil === 'Loja'
   const [colaboradorLogadoId, setColaboradorLogadoId] = useState<string | null>(null)
   const [carregandoColab, setCarregandoColab] = useState<boolean>(isFuncionario)
+
+  // Estado do fluxo específico do Perfil 'Loja': Identificação pessoal obrigatória por CPF+PIN
+  const [colaboradorLojaAutenticado, setColaboradorLojaAutenticado] =
+    useState<ColaboradorPinInfo | null>(null)
+  const [modalSeletorFolhasLojaAberto, setModalSeletorFolhasLojaAberto] = useState<boolean>(false)
+  const [folhasAbertasColaboradorLoja, setFolhasAbertasColaboradorLoja] = useState<PontoFolha[]>([])
+  const [buscandoFolhaLoja, setBuscandoFolhaLoja] = useState<boolean>(false)
 
   const [lojas, setLojas] = useState<Loja[]>([])
   const [lojaSelecionadaId, setLojaSelecionadaId] = useState<string>('')
@@ -194,8 +204,12 @@ export function FolhasPontoLista() {
     identificarColab()
   }, [isFuncionario, user])
 
-  // Carrega folhas do filtro
+  // Carrega folhas do filtro (demais perfis inalterados; perfil 'Loja' NUNCA carrega a lista)
   const carregarFolhas = useCallback(async () => {
+    if (isLoja) {
+      setCarregando(false)
+      return
+    }
     if (isFuncionario && carregandoColab) {
       return
     }
@@ -229,6 +243,7 @@ export function FolhasPontoLista() {
       setCarregando(false)
     }
   }, [
+    isLoja,
     lojaSelecionadaId,
     competenciaAno,
     competenciaMes,
@@ -242,6 +257,80 @@ export function FolhasPontoLista() {
   useEffect(() => {
     carregarFolhas()
   }, [carregarFolhas])
+
+  // Processa colaborador autenticado com CPF+PIN no perfil 'Loja'
+  const handleColaboradorLojaAutenticado = async (colabInfo: ColaboradorPinInfo) => {
+    setColaboradorLojaAutenticado(colabInfo)
+    setBuscandoFolhaLoja(true)
+
+    // Determina a competência atual do ciclo de ponto (26 a 25)
+    // Ciclo 26/09 a 25/10 => competência mes=10
+    // Ciclo 26/10 a 25/11 => competência mes=11
+    const agora = new Date()
+    const diaAtual = agora.getDate()
+    let mesComp = agora.getMonth() + 1
+    let anoComp = agora.getFullYear()
+    if (diaAtual >= 26) {
+      mesComp += 1
+      if (mesComp > 12) {
+        mesComp = 1
+        anoComp += 1
+      }
+    }
+
+    try {
+      // 1. Tenta buscar folha 'Em preenchimento' da competência atual
+      let filtro = `colaborador_id = '${colabInfo.id}' && status = 'Em preenchimento' && competencia_ano = ${anoComp} && competencia_mes = ${mesComp}`
+      let folhasAbertas = await pb.collection('ponto_folhas').getFullList<PontoFolha>({
+        filter: filtro,
+        sort: '-competencia_ano,-competencia_mes,-created',
+        expand: 'colaborador_id,loja_atuante_id',
+      })
+
+      // Se não encontrou da competência atual calculada, busca qualquer folha 'Em preenchimento' deste colaborador
+      if (folhasAbertas.length === 0) {
+        folhasAbertas = await pb.collection('ponto_folhas').getFullList<PontoFolha>({
+          filter: `colaborador_id = '${colabInfo.id}' && status = 'Em preenchimento'`,
+          sort: '-competencia_ano,-competencia_mes,-created',
+          expand: 'colaborador_id,loja_atuante_id',
+        })
+      }
+
+      if (folhasAbertas.length === 1) {
+        toast.success(`Identificação confirmada! Abrindo a folha de ${colabInfo.nome_completo}...`)
+        navigate(`/rh/folhas-ponto/${folhasAbertas[0].id}`)
+      } else if (folhasAbertas.length > 1) {
+        setFolhasAbertasColaboradorLoja(folhasAbertas)
+        setModalSeletorFolhasLojaAberto(true)
+      } else {
+        // Nenhuma folha 'Em preenchimento' encontrada
+        // Busca se existe folha recente já em conferência ou fechada para orientar
+        const qualquerFolha = await pb.collection('ponto_folhas').getList<PontoFolha>(1, 1, {
+          filter: `colaborador_id = '${colabInfo.id}'`,
+          sort: '-competencia_ano,-competencia_mes,-created',
+        })
+
+        if (qualquerFolha.items.length > 0) {
+          const ultima = qualquerFolha.items[0]
+          toast.info(
+            `Sua última folha (${ultima.competencia_mes}/${ultima.competencia_ano}) está com status '${ultima.status}'. Abrindo em modo visualização...`,
+          )
+          navigate(`/rh/folhas-ponto/${ultima.id}`)
+        } else {
+          toast.error(
+            'Nenhuma folha de ponto encontrada para o seu cadastro. Solicite a geração ao Gerente ou RH.',
+          )
+          setColaboradorLojaAutenticado(null)
+        }
+      }
+    } catch (err: any) {
+      console.error('Erro ao buscar folha do colaborador da loja:', err)
+      toast.error('Erro ao localizar sua folha de ponto. Tente novamente.')
+      setColaboradorLojaAutenticado(null)
+    } finally {
+      setBuscandoFolhaLoja(false)
+    }
+  }
 
   // Verificação automática em segundo plano para aviso sutil sem badges caso persista divergência
   useEffect(() => {
@@ -590,7 +679,79 @@ export function FolhasPontoLista() {
   const podeFechar =
     !isFuncionario &&
     !isGerente &&
+    !isLoja &&
     (isAdmin || can('ponto', 'editar') || can('colaboradores', 'editar'))
+
+  // PERFIL 'LOJA': NÃO mostrar a lista — identificar por CPF+PIN e abrir direto a folha
+  if (isLoja) {
+    return (
+      <div className="min-h-[70vh] flex flex-col items-center justify-center p-4">
+        {/* Modal de Identificação obrigatório por CPF+PIN */}
+        <ModalIdentificacaoColaboradorLoja
+          aberto={!colaboradorLojaAutenticado || buscandoFolhaLoja}
+          lojaId={lojaAtiva?.id}
+          lojaNome={lojaAtiva ? `${lojaAtiva.codigo} - ${lojaAtiva.nome}` : undefined}
+          onColaboradorAutenticado={handleColaboradorLojaAutenticado}
+        />
+
+        {buscandoFolhaLoja && (
+          <div className="text-center text-xs text-slate-600 space-y-2">
+            <Clock className="w-8 h-8 text-amber-600 animate-spin mx-auto" />
+            <p className="font-semibold text-slate-800">
+              Localizando sua folha de ponto em preenchimento...
+            </p>
+          </div>
+        )}
+
+        {/* Seletor se houver mais de uma folha aberta para o colaborador */}
+        <Dialog
+          open={modalSeletorFolhasLojaAberto}
+          onOpenChange={(v) => {
+            if (!v) {
+              setModalSeletorFolhasLojaAberto(false)
+              setColaboradorLojaAutenticado(null)
+            }
+          }}
+        >
+          <DialogContent className="max-w-md [&>button]:hidden">
+            <DialogHeader>
+              <DialogTitle className="text-base font-bold text-slate-900">
+                Selecione a Folha de Ponto
+              </DialogTitle>
+              <DialogDescription className="text-xs text-slate-500">
+                Olá, {colaboradorLojaAutenticado?.nome_completo}! Você possui mais de uma folha em
+                preenchimento. Selecione qual deseja abrir:
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-2 py-2">
+              {folhasAbertasColaboradorLoja.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => {
+                    setModalSeletorFolhasLojaAberto(false)
+                    navigate(`/rh/folhas-ponto/${f.id}`)
+                  }}
+                  className="w-full text-left p-3 rounded-lg border border-slate-200 hover:border-slate-900 hover:bg-slate-50 transition-colors flex items-center justify-between"
+                >
+                  <div>
+                    <div className="font-semibold text-xs text-slate-900">
+                      {formatarTituloFolha(f.competencia_ano, f.competencia_mes)}
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      Status: {f.status} • Jornada {f.tipo_jornada}
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-slate-400" />
+                </button>
+              ))}
+            </div>
+          </DialogContent>
+        </Dialog>
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto p-4 md:p-6">
