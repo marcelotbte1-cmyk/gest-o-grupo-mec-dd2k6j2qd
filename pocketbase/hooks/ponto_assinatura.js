@@ -370,10 +370,8 @@ routerAdd('POST', '/backend/v1/ponto/assinatura/{token}', (e) => {
     papel === 'gerente' ? true : Boolean(folhaRecord.getString('assinatura_gerente_cpf'))
 
   if (temAssinaturaFuncionario && temAssinaturaGerente) {
+    // Quando funcionário e gerente assinam, a folha fica 'Fechada'
     folhaRecord.set('status', 'Fechada')
-    if (!folhaRecord.getString('fechado_em')) {
-      folhaRecord.set('fechado_em', agoraIso)
-    }
   }
 
   $app.save(folhaRecord)

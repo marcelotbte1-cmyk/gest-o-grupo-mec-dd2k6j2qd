@@ -705,7 +705,7 @@ export async function salvarGradePonto(
 
   if (status) {
     updatePayload.status = status
-    if (status === 'Conferida') {
+    if (status === 'Conferida' || status === 'Concluída pelo gerente') {
       updatePayload.conferido_por_id = usuarioId || null
       updatePayload.conferido_em = new Date().toISOString()
     }
@@ -842,8 +842,9 @@ export async function fecharFolhaPonto(dados: {
   }
 
   // Atualizar a folha atual com status 'Aguardando assinaturas' (se ainda faltar assinatura)
-  // ou 'Fechada' caso já tenham assinado. Conforme Item 3a:
-  // "Após o Fechamento Mensal pelo RH, a folha fica 'Aguardando assinaturas' com botão 'Assinar' para o FUNCIONÁRIO e o GERENTE"
+  // ou 'Fechada' caso já tenham assinado. Conforme Item 2:
+  // "APÓS a distribuição, o sistema GERA um LINK de assinatura para o celular do gerente e de cada funcionário
+  // (página pública/leve de assinatura por token, sem login, abrindo a folha finalizada para conferir e assinar)"
   const jaTemAmbasAssinaturas = Boolean(
     folha.assinatura_funcionario_cpf && folha.assinatura_gerente_cpf,
   )
@@ -851,22 +852,49 @@ export async function fecharFolhaPonto(dados: {
     ? 'Fechada'
     : 'Aguardando assinaturas'
 
-  const folhaFechada = await pb.collection('ponto_folhas').update<PontoFolha>(
-    dados.folhaId,
-    {
-      status: statusAposFechamento,
-      saldo_repassado_normal_minutos: dados.repassadoNormalMinutos,
-      saldo_repassado_feriado_minutos: dados.repassadoFeriadoMinutos,
-      saldo_pago_normal_minutos: dados.pagoNormalMinutos,
-      saldo_pago_feriado_minutos: dados.pagoFeriadoMinutos,
-      fechado_por_id: dados.usuarioId,
-      fechado_em: agoraIso,
-      dados_fechamento: payloadDadosFechamento,
-    },
-    {
+  const expiraData = new Date()
+  expiraData.setDate(expiraData.getDate() + 30)
+  const expiraIso = expiraData.toISOString()
+
+  const payloadUpdate: Record<string, any> = {
+    status: statusAposFechamento,
+    saldo_repassado_normal_minutos: dados.repassadoNormalMinutos,
+    saldo_repassado_feriado_minutos: dados.repassadoFeriadoMinutos,
+    saldo_pago_normal_minutos: dados.pagoNormalMinutos,
+    saldo_pago_feriado_minutos: dados.pagoFeriadoMinutos,
+    fechado_por_id: dados.usuarioId,
+    fechado_em: agoraIso,
+    dados_fechamento: payloadDadosFechamento,
+    enviado_para_assinatura_em: agoraIso,
+  }
+
+  // Gera token público para o funcionário caso não tenha ou esteja vencido
+  if (
+    !folha.assinatura_funcionario_cpf &&
+    (!folha.assinatura_funcionario_token ||
+      !folha.assinatura_funcionario_token_expira ||
+      new Date(folha.assinatura_funcionario_token_expira) < new Date())
+  ) {
+    payloadUpdate.assinatura_funcionario_token = gerarTokenSeguro()
+    payloadUpdate.assinatura_funcionario_token_expira = expiraIso
+  }
+
+  // Gera token público para o gerente caso não tenha ou esteja vencido
+  if (
+    !folha.assinatura_gerente_cpf &&
+    (!folha.assinatura_gerente_token ||
+      !folha.assinatura_gerente_token_expira ||
+      new Date(folha.assinatura_gerente_token_expira) < new Date())
+  ) {
+    payloadUpdate.assinatura_gerente_token = gerarTokenSeguro()
+    payloadUpdate.assinatura_gerente_token_expira = expiraIso
+  }
+
+  const folhaFechada = await pb
+    .collection('ponto_folhas')
+    .update<PontoFolha>(dados.folhaId, payloadUpdate, {
       expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id',
-    },
-  )
+    })
 
   // Registrar na collection 'auditoria' (campo real: entidade)
   try {
@@ -1266,10 +1294,13 @@ export async function enviarFolhasParaAssinaturaEmLote(dados: {
     expand: 'colaborador_id,loja_atuante_id',
   })
 
-  // Aptas para envio/renovação de links
+  // Aptas para envio/renovação de links (apenas folhas após fechamento RH: Em fechamento RH, Aguardando assinaturas, Fechada)
   const aptas = todasDoCiclo.filter(
     (f) =>
-      f.status === 'Fechada' || f.status === 'Conferida' || f.status === 'Aguardando assinaturas',
+      f.status === 'Fechada' ||
+      f.status === 'Aguardando assinaturas' ||
+      f.status === 'Em fechamento RH' ||
+      f.status === 'Conferida',
   )
 
   const agora = new Date()
@@ -1383,6 +1414,47 @@ export async function obterFolhaPorTokenAssinatura(token: string): Promise<{
  * Valida CPF digitado contra o cadastro oficial.
  * Quando ambas as assinaturas estiverem presentes, migra a folha para 'Fechada' (aba Encerradas).
  */
+/**
+ * Arquiva a folha de ponto pelo RH/Admin após as assinaturas (fase final: 'Fechada/Arquivada')
+ */
+export async function arquivarFolhaPonto(dados: {
+  folhaId: string
+  usuarioId: string
+  usuarioNome: string
+  justificativa?: string
+}): Promise<PontoFolha> {
+  const folha = await pb.collection('ponto_folhas').getOne<PontoFolha>(dados.folhaId)
+  const agoraIso = new Date().toISOString()
+
+  const atualizada = await pb.collection('ponto_folhas').update<PontoFolha>(
+    dados.folhaId,
+    {
+      status: 'Fechada/Arquivada',
+      arquivado_em: agoraIso,
+      arquivado_por_id: dados.usuarioId,
+    },
+    {
+      expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id,arquivado_por_id',
+    },
+  )
+
+  try {
+    await pb.collection('auditoria').create({
+      usuario_id: dados.usuarioId,
+      entidade: 'ponto_folhas',
+      registro_id: dados.folhaId,
+      campo: 'ARQUIVAMENTO DE FOLHA DE PONTO PELO RH',
+      valor_anterior: folha.status,
+      valor_novo: 'Fechada/Arquivada',
+      justificativa: `Folha assinada arquivada pelo RH (${dados.usuarioNome}) em ${agoraIso}.${dados.justificativa ? ' Obs: ' + dados.justificativa : ''}`,
+    })
+  } catch (err) {
+    console.warn('Falha na auditoria de arquivamento:', err)
+  }
+
+  return atualizada
+}
+
 export async function registrarAssinaturaEletronica(dados: {
   folhaId: string
   papel: 'funcionario' | 'gerente'

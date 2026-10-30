@@ -957,9 +957,13 @@ export interface PontoCampanha {
 
 export type StatusFolhaPonto =
   | 'Em preenchimento'
+  | 'Concluída pelo gerente'
   | 'Conferida'
+  | 'Em fechamento RH'
   | 'Aguardando assinaturas'
   | 'Fechada'
+  | 'Fechada/Arquivada'
+  | 'Arquivada'
 
 export type DecisaoSaldoRH =
   | 'repassar_integral'
@@ -1008,6 +1012,8 @@ export interface PontoFolha {
   fechado_em?: string
   dados_fechamento?: DadosFechamentoPonto | null
   observacoes?: string
+  arquivado_em?: string
+  arquivado_por_id?: string
   conferido_por_id?: string
   conferido_em?: string
   // Assinaturas Eletrônicas (Portaria 671/2021)
@@ -1039,6 +1045,11 @@ export interface PontoFolha {
       email?: string
     }
     fechado_por_id?: {
+      id?: string
+      name?: string
+      email?: string
+    }
+    arquivado_por_id?: {
       id?: string
       name?: string
       email?: string
