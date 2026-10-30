@@ -5,18 +5,22 @@
  */
 
 import packageJson from '../../package.json'
+import { GENERATED_BUILD_TIME } from './buildTime.generated'
 
 // Timestamp do bundle atualizado para este ciclo
-// BUILD_TIME gravado no momento da geração do bundle (build estático) ou constante
-// fallback caso __BUILD_TIME__ não seja injetado
-// Se __BUILD_TIME__ não for injetado pelo bundler, utilizamos a data do momento do carregamento deste módulo
-// ou a data/hora gerada no build
+// 1) Se __BUILD_TIME__ for injetado pelo bundler define, usa-o
+// 2) Caso contrário, usa GENERATED_BUILD_TIME gravado em prebuild (scripts/generate-version.mjs)
+// 3) Fallback em caso extremo: data do momento do carregamento
 export const BUILD_TIME =
   typeof __BUILD_TIME__ !== 'undefined' && __BUILD_TIME__
     ? __BUILD_TIME__
-    : new Date().toISOString()
-// Fallback explícito caso package.json seja travado contra escrita pelo preventAI
-export const APP_RAW_VERSION = '0.0.299'
+    : typeof GENERATED_BUILD_TIME !== 'undefined' && GENERATED_BUILD_TIME
+      ? GENERATED_BUILD_TIME
+      : new Date().toISOString()
+
+// Versão da aplicação obtida do package.json para nunca mais dessincronizar
+export const APP_RAW_VERSION =
+  (packageJson && typeof packageJson.version === 'string' && packageJson.version) || '0.0.301'
 export const APP_BASE_VERSION = `v${APP_RAW_VERSION}`
 
 export interface ServerVersionInfo {

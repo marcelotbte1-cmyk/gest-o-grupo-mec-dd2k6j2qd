@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import packageJson from '../../package.json'
 import {
   normalizarVersao,
   isVersaoDiferente,
@@ -25,8 +26,9 @@ describe('version.ts', () => {
     expect(isVersaoDiferente('', '0.0.288')).toBe(false)
   })
 
-  it('APP_RAW_VERSION reflete a versão atual da aplicação (0.0.291)', () => {
-    expect(APP_RAW_VERSION).toBe('0.0.291')
+  it('APP_RAW_VERSION reflete a versão atual da aplicação vinda do package.json', () => {
+    expect(APP_RAW_VERSION).toMatch(/^\d+\.\d+\.\d+$/)
+    expect(APP_RAW_VERSION).toBe(packageJson.version)
   })
 
   describe('consultarVersaoPublicada', () => {

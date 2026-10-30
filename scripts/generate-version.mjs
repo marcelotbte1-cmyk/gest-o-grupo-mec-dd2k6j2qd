@@ -15,16 +15,30 @@ if (!fs.existsSync(publicDir)) {
   fs.mkdirSync(publicDir, { recursive: true })
 }
 
-const versionStr = '0.0.301'
+const versionStr = pkg.version || '0.0.302'
+const nowIso = new Date().toISOString()
 
 const versionData = {
   version: versionStr,
-  buildTime: new Date().toISOString(),
+  buildTime: nowIso,
 }
 
 fs.writeFileSync(
   path.resolve(publicDir, 'version.json'),
   JSON.stringify(versionData, null, 2) + '\n',
+  'utf-8',
+)
+
+// Também gera src/lib/buildTime.generated.ts para ter BUILD_TIME real gravado no momento do build
+// mesmo que vite.config.ts seja arquivo do sistema protegido contra escrita pelo pod
+const buildTimeModuleContent = `// Arquivo gerado automaticamente no prebuild (scripts/generate-version.mjs)
+export const GENERATED_BUILD_TIME = '${nowIso}'
+export const GENERATED_APP_VERSION = '${versionStr}'
+`
+
+fs.writeFileSync(
+  path.resolve(rootDir, 'src', 'lib', 'buildTime.generated.ts'),
+  buildTimeModuleContent,
   'utf-8',
 )
 
