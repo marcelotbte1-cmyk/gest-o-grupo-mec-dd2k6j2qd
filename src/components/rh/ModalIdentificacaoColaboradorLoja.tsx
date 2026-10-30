@@ -18,6 +18,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useAuth } from '@/contexts/AuthContext'
 import { toast } from '@/hooks/use-toast'
 import { formatarCpf, limparCpf } from '@/lib/capitalizacao'
 import {
@@ -38,6 +39,7 @@ interface ModalIdentificacaoColaboradorLojaProps {
 export const ModalIdentificacaoColaboradorLoja: React.FC<
   ModalIdentificacaoColaboradorLojaProps
 > = ({ aberto, lojaId, lojaNome, onColaboradorAutenticado, onCancelar }) => {
+  const { user } = useAuth()
   const [etapa, setEtapa] = useState<'cpf' | 'primeiro_acesso' | 'pin'>('cpf')
   const [cpf, setCpf] = useState('')
   const [pin, setPin] = useState('')
@@ -106,6 +108,7 @@ export const ModalIdentificacaoColaboradorLoja: React.FC<
         colaboradorEncontrado.cpf,
         pin,
         pinConfirmacao,
+        user?.id,
       )
 
       if (res.success) {
@@ -116,11 +119,11 @@ export const ModalIdentificacaoColaboradorLoja: React.FC<
         })
         onColaboradorAutenticado({ ...colaboradorEncontrado, temPin: true })
       } else {
-        setErroMsg(res.mensagem || 'Não foi possível cadastrar o PIN.')
+        setErroMsg(res.mensagem || 'Falha ao cadastrar PIN. Procure o Gerente.')
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err)
-      setErroMsg(`Erro ao registrar PIN: ${msg}`)
+      console.error('[MODAL IDENTIFICACAO] Erro ao cadastrar PIN:', err)
+      setErroMsg('Falha ao cadastrar PIN. Procure o Gerente.')
     } finally {
       setCarregando(false)
     }

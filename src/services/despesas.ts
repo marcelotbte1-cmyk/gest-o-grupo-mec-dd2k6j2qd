@@ -509,17 +509,22 @@ export async function salvarLancamentoDespesa(
 
     // Também registra na auditoria geral
     try {
-      await pb.collection('auditoria').create({
-        usuario_id: input.usuario_id || null,
-        entidade: 'despesas_lancamentos',
-        registro_id: input.id,
-        campo: lojaMudou ? 'loja_id' : valorMudou ? 'valor' : 'edicao',
-        valor_anterior: lojaMudou ? String(atual.loja_id) : String(atual.valor),
-        valor_novo: lojaMudou ? String(input.loja_id) : String(input.valor),
-        justificativa:
-          input.motivo_auditoria ||
-          `Edição de ${labelTipo} em ${competencia} por ${input.usuario_nome || 'usuário'}`,
-      })
+      const userAuditId =
+        input.usuario_id || pb.authStore.record?.id || pb.authStore.model?.id || ''
+
+      if (userAuditId) {
+        await pb.collection('auditoria').create({
+          usuario_id: userAuditId,
+          entidade: 'despesas_lancamentos',
+          registro_id: input.id,
+          campo: lojaMudou ? 'loja_id' : valorMudou ? 'valor' : 'edicao',
+          valor_anterior: lojaMudou ? String(atual.loja_id) : String(atual.valor),
+          valor_novo: lojaMudou ? String(input.loja_id) : String(input.valor),
+          justificativa:
+            input.motivo_auditoria ||
+            `Edição de ${labelTipo} em ${competencia} por ${input.usuario_nome || 'usuário'}`,
+        })
+      }
     } catch (e) {
       console.warn('Aviso ao registrar auditoria geral:', e)
     }
@@ -703,17 +708,22 @@ export async function salvarLancamentoDespesa(
             historicoAtual.push(entradaAuditoriaData)
 
             try {
-              await pb.collection('auditoria').create({
-                usuario_id: input.usuario_id || null,
-                entidade: 'despesas_parcelas',
-                registro_id: input.id,
-                campo: 'data_vencimento_parcelas_pendentes',
-                valor_anterior: dataAnteriorLimpa,
-                valor_novo: dataLimpa,
-                justificativa:
-                  input.motivo_auditoria ||
-                  `Ajuste de vencimento de ${mudancasData.length} parcela(s) pendente(s) após alteração da data do lançamento de ${dataAnteriorLimpa} para ${dataLimpa} (delta ${deltaDias >= 0 ? '+' : ''}${deltaDias} dias): ${detalhesVenc}`,
-              })
+              const userAuditId =
+                input.usuario_id || pb.authStore.record?.id || pb.authStore.model?.id || ''
+
+              if (userAuditId) {
+                await pb.collection('auditoria').create({
+                  usuario_id: userAuditId,
+                  entidade: 'despesas_parcelas',
+                  registro_id: input.id,
+                  campo: 'data_vencimento_parcelas_pendentes',
+                  valor_anterior: dataAnteriorLimpa,
+                  valor_novo: dataLimpa,
+                  justificativa:
+                    input.motivo_auditoria ||
+                    `Ajuste de vencimento de ${mudancasData.length} parcela(s) pendente(s) após alteração da data do lançamento de ${dataAnteriorLimpa} para ${dataLimpa} (delta ${deltaDias >= 0 ? '+' : ''}${deltaDias} dias): ${detalhesVenc}`,
+                })
+              }
             } catch (eDataAud) {
               console.warn('Aviso ao registrar auditoria de parcelas data:', eDataAud)
             }
@@ -740,15 +750,20 @@ export async function salvarLancamentoDespesa(
             historicoAtual.push(entradaAuditoriaParcelas)
 
             try {
-              await pb.collection('auditoria').create({
-                usuario_id: input.usuario_id || null,
-                entidade: 'despesas_parcelas',
-                registro_id: input.id,
-                campo: 'valor_parcelas_pendentes',
-                valor_anterior: String(atual.valor),
-                valor_novo: String(input.valor),
-                justificativa: `Reprecificação automática de ${reprecificadas.length} parcela(s) pendente(s) após edição do valor do lançamento para R$ ${input.valor.toFixed(2)} por ${input.usuario_nome || 'usuário'}: ${detalhesReprecificacao}`,
-              })
+              const userAuditId =
+                input.usuario_id || pb.authStore.record?.id || pb.authStore.model?.id || ''
+
+              if (userAuditId) {
+                await pb.collection('auditoria').create({
+                  usuario_id: userAuditId,
+                  entidade: 'despesas_parcelas',
+                  registro_id: input.id,
+                  campo: 'valor_parcelas_pendentes',
+                  valor_anterior: String(atual.valor),
+                  valor_novo: String(input.valor),
+                  justificativa: `Reprecificação automática de ${reprecificadas.length} parcela(s) pendente(s) após edição do valor do lançamento para R$ ${input.valor.toFixed(2)} por ${input.usuario_nome || 'usuário'}: ${detalhesReprecificacao}`,
+                })
+              }
             } catch (eParcAud) {
               console.warn('Aviso ao registrar auditoria de parcelas reprecificadas:', eParcAud)
             }
@@ -786,17 +801,22 @@ export async function salvarLancamentoDespesa(
             historicoAtual.push(entradaAuditoriaLoja)
 
             try {
-              await pb.collection('auditoria').create({
-                usuario_id: input.usuario_id || null,
-                entidade: 'despesas_parcelas',
-                registro_id: input.id,
-                campo: lojaMudou
-                  ? 'loja_id_parcelas_pendentes'
-                  : 'sincronizacao_parcelas_pendentes',
-                valor_anterior: String(atual.loja_id || ''),
-                valor_novo: String(input.loja_id || ''),
-                justificativa: `Sincronização de ${mudancasPendentes.length} parcela(s) pendente(s) após edição do lançamento: ${textoMudanca} por ${input.usuario_nome || 'usuário'}`,
-              })
+              const userAuditId =
+                input.usuario_id || pb.authStore.record?.id || pb.authStore.model?.id || ''
+
+              if (userAuditId) {
+                await pb.collection('auditoria').create({
+                  usuario_id: userAuditId,
+                  entidade: 'despesas_parcelas',
+                  registro_id: input.id,
+                  campo: lojaMudou
+                    ? 'loja_id_parcelas_pendentes'
+                    : 'sincronizacao_parcelas_pendentes',
+                  valor_anterior: String(atual.loja_id || ''),
+                  valor_novo: String(input.loja_id || ''),
+                  justificativa: `Sincronização de ${mudancasPendentes.length} parcela(s) pendente(s) após edição do lançamento: ${textoMudanca} por ${input.usuario_nome || 'usuário'}`,
+                })
+              }
             } catch (eLojaAud) {
               console.warn('Aviso ao registrar auditoria de parcelas loja/fornecedor:', eLojaAud)
             }
@@ -846,15 +866,20 @@ export async function salvarLancamentoDespesa(
             historicoAtual.push(entradaAuditoriaPagas)
 
             try {
-              await pb.collection('auditoria').create({
-                usuario_id: input.usuario_id || null,
-                entidade: 'despesas_parcelas',
-                registro_id: input.id,
-                campo: 'atribuicao_parcelas_pagas',
-                valor_anterior: String(atual.loja_id || ''),
-                valor_novo: String(input.loja_id || ''),
-                justificativa: `Propagação de atribuição para ${mudancasPagas.length} parcela(s) Paga(s): ${detalhesPagas} por ${input.usuario_nome || 'usuário'}`,
-              })
+              const userAuditId =
+                input.usuario_id || pb.authStore.record?.id || pb.authStore.model?.id || ''
+
+              if (userAuditId) {
+                await pb.collection('auditoria').create({
+                  usuario_id: userAuditId,
+                  entidade: 'despesas_parcelas',
+                  registro_id: input.id,
+                  campo: 'atribuicao_parcelas_pagas',
+                  valor_anterior: String(atual.loja_id || ''),
+                  valor_novo: String(input.loja_id || ''),
+                  justificativa: `Propagação de atribuição para ${mudancasPagas.length} parcela(s) Paga(s): ${detalhesPagas} por ${input.usuario_nome || 'usuário'}`,
+                })
+              }
             } catch (ePagasAud) {
               console.warn('Aviso ao registrar auditoria de parcelas pagas:', ePagasAud)
             }
@@ -925,15 +950,19 @@ export async function salvarLancamentoDespesa(
   })
 
   try {
-    await pb.collection('auditoria').create({
-      usuario_id: input.usuario_id || null,
-      entidade: 'despesas_lancamentos',
-      registro_id: criado.id,
-      campo: 'valor',
-      valor_anterior: '0',
-      valor_novo: String(input.valor),
-      justificativa: `Criação de ${labelTipo} em ${dataLimpa} (competência ${competencia}) por ${input.usuario_nome || 'usuário'}`,
-    })
+    const userAuditId = input.usuario_id || pb.authStore.record?.id || pb.authStore.model?.id || ''
+
+    if (userAuditId) {
+      await pb.collection('auditoria').create({
+        usuario_id: userAuditId,
+        entidade: 'despesas_lancamentos',
+        registro_id: criado.id,
+        campo: 'valor',
+        valor_anterior: '0',
+        valor_novo: String(input.valor),
+        justificativa: `Criação de ${labelTipo} em ${dataLimpa} (competência ${competencia}) por ${input.usuario_nome || 'usuário'}`,
+      })
+    }
   } catch {
     /* intentionally ignored */
   }
@@ -1430,17 +1459,21 @@ export async function excluirLancamentoDespesa(
 
     if (atual) {
       try {
-        await pb.collection('auditoria').create({
-          usuario_id: usuarioId || null,
-          entidade: 'despesas_lancamentos',
-          registro_id: id,
-          campo: 'exclusao',
-          valor_anterior: String(atual.valor),
-          valor_novo: '0',
-          justificativa:
-            justificativa ||
-            `Exclusão de despesa no valor de R$ ${atual.valor.toFixed(2)} por ${usuarioNome || 'usuário'}`,
-        })
+        const userAuditId = usuarioId || pb.authStore.record?.id || pb.authStore.model?.id || ''
+
+        if (userAuditId) {
+          await pb.collection('auditoria').create({
+            usuario_id: userAuditId,
+            entidade: 'despesas_lancamentos',
+            registro_id: id,
+            campo: 'exclusao',
+            valor_anterior: String(atual.valor),
+            valor_novo: '0',
+            justificativa:
+              justificativa ||
+              `Exclusão de despesa no valor de R$ ${atual.valor.toFixed(2)} por ${usuarioNome || 'usuário'}`,
+          })
+        }
       } catch {
         /* intentionally ignored */
       }

@@ -582,9 +582,11 @@ export async function salvarCancelamentoCelula(params: {
 
   // Trilha global de auditoria
   try {
-    if (usuarioId) {
+    const userAuditId = usuarioId || pb.authStore.record?.id || pb.authStore.model?.id || ''
+
+    if (userAuditId) {
       await pb.collection('auditoria').create({
-        usuario_id: usuarioId,
+        usuario_id: userAuditId,
         entidade: 'fechamento_cancelamentos',
         registro_id: recordSaved.id,
         campo: `valores.${colunaKey}`,

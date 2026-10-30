@@ -376,21 +376,25 @@ export async function gerarFolhasCiclo(dados: {
 
   // Registrar auditoria
   try {
-    await pb.collection('auditoria').create({
-      usuario_id: dados.usuarioId || null,
-      entidade: 'ponto_folhas',
-      registro_id: `lote_ciclo_${dados.competenciaAno}_${dados.competenciaMes}`,
-      campo: 'GERAÇÃO MANUAL DE FOLHAS DO CICLO',
-      valor_anterior: '',
-      valor_novo: JSON.stringify({
-        total_criadas: criadas,
-        total_puladas: puladas,
-        pulados_motivos: puladosMotivos,
-        loja_filtro: dados.lojaId || 'todas',
-        resumo_por_loja: resumoPorLoja,
-      }),
-      justificativa: `RH gerou folhas faltantes do ciclo ${dados.competenciaMes}/${dados.competenciaAno}: ${criadas} criada(s), ${puladas} já existente(s).`,
-    })
+    const userAuditId = dados.usuarioId || pb.authStore.record?.id || pb.authStore.model?.id || ''
+
+    if (userAuditId) {
+      await pb.collection('auditoria').create({
+        usuario_id: userAuditId,
+        entidade: 'ponto_folhas',
+        registro_id: `lote_ciclo_${dados.competenciaAno}_${dados.competenciaMes}`,
+        campo: 'GERAÇÃO MANUAL DE FOLHAS DO CICLO',
+        valor_anterior: '',
+        valor_novo: JSON.stringify({
+          total_criadas: criadas,
+          total_puladas: puladas,
+          pulados_motivos: puladosMotivos,
+          loja_filtro: dados.lojaId || 'todas',
+          resumo_por_loja: resumoPorLoja,
+        }),
+        justificativa: `RH gerou folhas faltantes do ciclo ${dados.competenciaMes}/${dados.competenciaAno}: ${criadas} criada(s), ${puladas} já existente(s).`,
+      })
+    }
   } catch (errAudit) {
     console.warn('Falha na auditoria de geração manual do ciclo:', errAudit)
   }
@@ -1481,23 +1485,27 @@ export async function registrarAssinaturaEletronica(dados: {
 
   // Gravar registro na collection auditoria
   try {
-    await pb.collection('auditoria').create({
-      usuario_id: dados.usuarioId || null,
-      entidade: 'ponto_folhas',
-      registro_id: dados.folhaId,
-      campo: `ASSINATURA ELETRÔNICA SIMPLES (${dados.papel.toUpperCase()})`,
-      valor_anterior: '',
-      valor_novo: JSON.stringify({
-        papel: dados.papel,
-        cpf: dados.cpfDigitado,
-        nome: payload.assinatura_funcionario_nome || payload.assinatura_gerente_nome,
-        em: agoraIso,
-        ip: clientIp,
-        via_token: Boolean(dados.tokenUtilizado),
-        status_resultante: folhaAtualizada.status,
-      }),
-      justificativa: `Assinatura eletrônica conforme Portaria MTP 671/2021 realizada por ${dados.papel} (CPF: ${dados.cpfDigitado}) em ${agoraIso}.`,
-    })
+    const userAuditId = dados.usuarioId || pb.authStore.record?.id || pb.authStore.model?.id || ''
+
+    if (userAuditId) {
+      await pb.collection('auditoria').create({
+        usuario_id: userAuditId,
+        entidade: 'ponto_folhas',
+        registro_id: dados.folhaId,
+        campo: `ASSINATURA ELETRÔNICA SIMPLES (${dados.papel.toUpperCase()})`,
+        valor_anterior: '',
+        valor_novo: JSON.stringify({
+          papel: dados.papel,
+          cpf: dados.cpfDigitado,
+          nome: payload.assinatura_funcionario_nome || payload.assinatura_gerente_nome,
+          em: agoraIso,
+          ip: clientIp,
+          via_token: Boolean(dados.tokenUtilizado),
+          status_resultante: folhaAtualizada.status,
+        }),
+        justificativa: `Assinatura eletrônica conforme Portaria MTP 671/2021 realizada por ${dados.papel} (CPF: ${dados.cpfDigitado}) em ${agoraIso}.`,
+      })
+    }
   } catch (errAuditoria) {
     console.warn('Falha ao gravar auditoria da assinatura eletrônica:', errAuditoria)
   }

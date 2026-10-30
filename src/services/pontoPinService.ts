@@ -103,6 +103,7 @@ export async function cadastrarPinPrimeiroAcesso(
   cpf: string,
   pin: string,
   confirmacaoPin: string,
+  usuarioId?: string,
 ): Promise<{ success: boolean; mensagem?: string }> {
   if (pin !== confirmacaoPin) {
     return { success: false, mensagem: 'Os PINs digitados não conferem.' }
@@ -111,30 +112,53 @@ export async function cadastrarPinPrimeiroAcesso(
     return { success: false, mensagem: 'O PIN deve conter exatamente 4 dígitos numéricos.' }
   }
 
+  const agoraIso = new Date().toISOString()
+
   try {
     const hash = await gerarHashPin(cpf, pin)
-    const agoraIso = new Date().toISOString()
 
+    // 1. Gravar hash do PIN no colaborador (o sucesso do fluxo depende desta gravação)
     await pb.collection('colaboradores').update(colaboradorId, {
       pin_ponto_hash: hash,
       pin_ponto_criado_em: agoraIso,
     })
-
-    // Registrar na auditoria
-    await pb.collection('auditoria').create({
-      entidade: 'colaboradores',
-      registro_id: colaboradorId,
-      campo: 'PRIMEIRO ACESSO: CRIAÇÃO DE PIN DE 4 DÍGITOS',
-      valor_anterior: '',
-      valor_novo: 'PIN_CRIADO_HASH_SHA256',
-      justificativa: `Colaborador cadastrou seu PIN pessoal de 4 dígitos no primeiro acesso ao computador da loja em ${agoraIso}.`,
-    })
-
-    return { success: true }
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    return { success: false, mensagem: `Falha ao cadastrar PIN: ${msg}` }
+  } catch (errPin: unknown) {
+    console.error('[PONTO PIN] Falha ao atualizar PIN do colaborador:', errPin)
+    return {
+      success: false,
+      mensagem: 'Falha ao cadastrar PIN. Procure o Gerente.',
+    }
   }
+
+  // 2. Registrar na trilha de auditoria SEPARADAMENTE:
+  // Se a auditoria falhar por qualquer motivo (ou usuarioId indisponível), o PIN já foi gravado
+  // com sucesso e o fluxo deve seguir normalmente.
+  const usuarioEfetivoId = usuarioId || pb.authStore.record?.id || pb.authStore.model?.id || ''
+
+  if (usuarioEfetivoId) {
+    try {
+      await pb.collection('auditoria').create({
+        usuario_id: usuarioEfetivoId,
+        entidade: 'colaboradores',
+        registro_id: colaboradorId,
+        campo: 'PRIMEIRO ACESSO: CRIAÇÃO DE PIN DE 4 DÍGITOS',
+        valor_anterior: '',
+        valor_novo: 'PIN_CRIADO_HASH_SHA256',
+        justificativa: `Colaborador cadastrou seu PIN pessoal de 4 dígitos no primeiro acesso ao computador da loja em ${agoraIso}.`,
+      })
+    } catch (errAudit: unknown) {
+      console.warn(
+        '[PONTO PIN] Aviso: falha ao gravar log de auditoria do cadastro de PIN (PIN preservado com sucesso):',
+        errAudit,
+      )
+    }
+  } else {
+    console.warn(
+      '[PONTO PIN] Aviso: auditoria não registrada pois usuario_id não estava disponível.',
+    )
+  }
+
+  return { success: true }
 }
 
 /**
