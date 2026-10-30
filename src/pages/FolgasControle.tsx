@@ -73,13 +73,27 @@ export const FolgasControle: React.FC = () => {
   const carregarDados = async () => {
     try {
       setLoading(true)
-      const [allFolgas, colabs, listaLojas] = await Promise.all([
+      // No módulo de Controle de Folgas, exibir SOMENTE colaboradores com cargo_confianca = true
+      // (funcionários comuns têm folga controlada via folha de ponto)
+      const [allFolgas, colabsConfianca, listaLojas] = await Promise.all([
         listAllFolgas(),
-        listColaboradores({ situacao: 'Ativo' }),
+        pb.collection('colaboradores').getFullList<Colaborador>({
+          filter: "situacao = 'Ativo' && cargo_confianca = true",
+          sort: 'nome_completo',
+          expand: 'cargo_id,loja_atuante_id,loja_registro_id',
+        }),
         pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
       ])
-      setMovimentos(allFolgas)
-      setColaboradores(colabs)
+
+      // Filtra os movimentos para manter apenas os de colaboradores com cargo de confiança
+      const idsConfianca = new Set(colabsConfianca.map((c) => c.id))
+      const folgasFiltradas = allFolgas.filter((m) => {
+        const colabId = m.colaborador_id || m.expand?.colaborador_id?.id
+        return colabId ? idsConfianca.has(colabId) : false
+      })
+
+      setMovimentos(folgasFiltradas)
+      setColaboradores(colabsConfianca)
       setLojas(listaLojas)
     } catch (err: any) {
       console.error('Erro ao carregar folgas:', err)

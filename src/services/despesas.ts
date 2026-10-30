@@ -1445,6 +1445,130 @@ export async function obterVencimentosDoDia(dataRef?: string): Promise<ResumoVen
   }
 }
 
+/**
+ * Altera a loja de um lançamento existente e propaga a nova loja para TODAS as parcelas
+ * vinculadas (inclusive parcelas com status 'Paga'), em loop de updates atômicos/sequenciais.
+ * Registra auditoria com usuario_id obrigatório (relação users), loja_anterior e loja_nova.
+ */
+export async function alterarLojaLancamento(
+  id: string,
+  novaLojaId: string,
+  usuarioId?: string,
+  motivo?: string,
+): Promise<{ lancamento: DespesaLancamento; totalParcelasAtualizadas: number }> {
+  const userAuditId = usuarioId || pb.authStore.record?.id || pb.authStore.model?.id || ''
+  if (!userAuditId) {
+    throw new Error(
+      'Usuário autenticado é obrigatório para registrar a alteração de loja na auditoria.',
+    )
+  }
+  if (!novaLojaId) {
+    throw new Error('Loja de destino não informada.')
+  }
+
+  // 1. Carrega lançamento atual
+  const lancAtual = await pb
+    .collection('despesas_lancamentos')
+    .getOne<DespesaLancamento>(id, { expand: 'loja_id' })
+
+  const lojaAnteriorId = lancAtual.loja_id
+  if (lojaAnteriorId === novaLojaId) {
+    return { lancamento: lancAtual, totalParcelasAtualizadas: 0 }
+  }
+
+  // Busca lojas para obter identificação legível na justificativa
+  const [lojaAntObj, lojaNovaObj] = await Promise.all([
+    lojaAnteriorId
+      ? pb
+          .collection('lojas')
+          .getOne<Loja>(lojaAnteriorId)
+          .catch(() => null)
+      : null,
+    pb
+      .collection('lojas')
+      .getOne<Loja>(novaLojaId)
+      .catch(() => null),
+  ])
+
+  const labelAnt = lojaAntObj?.codigo
+    ? `${lojaAntObj.codigo} (${lojaAntObj.nome})`
+    : lojaAnteriorId || 'vazio'
+  const labelNova = lojaNovaObj?.codigo ? `${lojaNovaObj.codigo} (${lojaNovaObj.nome})` : novaLojaId
+  const agoraIso = new Date().toISOString()
+
+  // 2. Busca todas as parcelas do lançamento (incluindo Pagas e Pendentes)
+  const parcelas = await pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
+    filter: `lancamento_id = '${id}'`,
+  })
+
+  // 3. Atualiza todas as parcelas em loop
+  let parcelasAtualizadasCount = 0
+  for (const p of parcelas) {
+    await pb.collection('despesas_parcelas').update(p.id, {
+      loja_id: novaLojaId,
+    })
+    parcelasAtualizadasCount++
+  }
+
+  // 4. Monta trilha no historico_auditoria do lançamento
+  const historicoAtual = Array.isArray(lancAtual.historico_auditoria)
+    ? [...lancAtual.historico_auditoria]
+    : []
+
+  const usuarioNome =
+    pb.authStore.record?.name ||
+    pb.authStore.record?.email ||
+    pb.authStore.model?.name ||
+    pb.authStore.model?.email ||
+    'Usuário'
+
+  const justificativaTexto =
+    motivo?.trim() ||
+    `Troca de centro de custo de ${labelAnt} para ${labelNova} propagada para todas as ${parcelas.length} parcela(s) (incl. Pagas)`
+
+  const entradaAuditoria: HistoricoAuditoriaLancamento = {
+    data: agoraIso,
+    usuario_id: userAuditId,
+    usuario_nome: usuarioNome,
+    campo: 'loja_id',
+    valor_anterior: lojaAnteriorId,
+    valor_novo: novaLojaId,
+    acao: 'edicao',
+    detalhes: justificativaTexto,
+  }
+  historicoAtual.push(entradaAuditoria)
+
+  // 5. Atualiza o lançamento principal
+  const lancamentoAtualizado = await pb
+    .collection('despesas_lancamentos')
+    .update<DespesaLancamento>(id, {
+      loja_id: novaLojaId,
+      atualizado_por_id: userAuditId,
+      atualizado_por_nome: usuarioNome,
+      historico_auditoria: historicoAtual,
+    })
+
+  // 6. Registra auditoria obrigatória na coleção 'auditoria' (com usuario_id relation users)
+  try {
+    await pb.collection('auditoria').create({
+      usuario_id: userAuditId,
+      entidade: 'despesas_lancamentos',
+      registro_id: id,
+      campo: 'loja_id',
+      valor_anterior: String(lojaAnteriorId || ''),
+      valor_novo: String(novaLojaId),
+      justificativa: justificativaTexto,
+    })
+  } catch (eAudit) {
+    console.warn('Aviso ao registrar auditoria de troca de loja:', eAudit)
+  }
+
+  return {
+    lancamento: lancamentoAtualizado,
+    totalParcelasAtualizadas: parcelasAtualizadasCount,
+  }
+}
+
 export async function excluirLancamentoDespesa(
   id: string,
   usuarioId?: string,

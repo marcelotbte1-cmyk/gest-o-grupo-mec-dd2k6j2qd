@@ -645,4 +645,49 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     expect(extrairApenasDataISO('2026-10-26 00:00:00.000Z')).toBe('2026-10-26')
     expect(extrairApenasDataISO('2026-09-26T00:00:00.000Z')).toBe('2026-09-26')
   })
+
+  it('funcionário com 8h positivas + folga extra = saldo reduz em 8h', () => {
+    // Cenário:
+    // Dia 1 (Segunda-feira): trabalhou 16h no dia (jornada prevista 8h = 480min, crédito = +480min, ou seja, +8h positivas)
+    // Dia 2 (Terça-feira): folga EXTRA lançada pelo gerente (tipo_dia 'folga' em dia de semana escalado)
+    // Esperado: no Dia 2 a folga consome 8h da jornada escalada (-480min),
+    // reduzindo o saldo acumulado da folha de +8h (480min) para 0h (0min).
+    const lancamentos: PontoLancamentoDiario[] = [
+      {
+        id: 'd1',
+        folha_id: 'f1',
+        data: '2026-10-05',
+        dia_semana: 'SEG',
+        dia_ordem: 1,
+        tipo_dia: 'trabalho',
+        entrada: '08:00',
+        saida: '00:00', // 16h = 960min (sem intervalo aqui p/ cálculo direto)
+        horas_trabalhadas_minutos: 960,
+      },
+      {
+        id: 'd2',
+        folha_id: 'f1',
+        data: '2026-10-06',
+        dia_semana: 'TER',
+        dia_ordem: 2,
+        tipo_dia: 'folga', // folga extra em dia escalado
+      },
+    ]
+
+    const resultado = recalcularEValidarGrade(lancamentos, '8h', false)
+    const dia1 = resultado.lancamentosAtualizados[0]
+    const dia2 = resultado.lancamentosAtualizados[1]
+
+    // Dia 1: trabalhou 16h (960 min) contra 8h prevista (480 min) => saldo dia = +480 min (+8h)
+    expect(dia1.jornada_prevista_minutos).toBe(480)
+    expect(dia1.saldo_dia_minutos).toBe(480)
+
+    // Dia 2: folga extra consome a jornada escalada do dia => saldo dia = -480 min (-8h)
+    expect(dia2.jornada_prevista_minutos).toBe(480)
+    expect(dia2.debito_minutos).toBe(480)
+    expect(dia2.saldo_dia_minutos).toBe(-480)
+
+    // Saldo acumulado: 480 - 480 = 0 (reduz exatamente em 8h na mesma atualização)
+    expect(resultado.saldoNormalMinutos).toBe(0)
+  })
 })

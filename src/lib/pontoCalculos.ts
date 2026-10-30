@@ -345,28 +345,32 @@ export function recalcularEValidarGrade(
       false,
     )
 
-    // (A) FOLGA
-    if (tipoDia === 'folga') {
+    // (A) FOLGA REGULAR (DSR / folga da escala padrão) vs FOLGA EXTRA
+    // Regra: quando um dia é marcado como folga EXTRA (tipo_dia 'folga' além do escalado ou 'folga_compensatoria'),
+    // o saldo de horas do dia fica NEGATIVO no valor da jornada escalada (folga consome as horas do dia),
+    // de modo que o saldo acumulado da folha diminua automaticamente na mesma atualização.
+    // Dias de DSR regular (domingo padrão ou dia sem jornada prevista) continuam saldo zero.
+    if (tipoDia === 'folga' || tipoDia === 'folga_compensatoria') {
       clone.horas_trabalhadas_minutos = 0
-      clone.jornada_prevista_minutos = 0
-      clone.credito_minutos = 0
-      clone.debito_minutos = 0
-      clone.saldo_dia_minutos = 0
-      clone.horas_compensar_minutos = 0
-      clone.inconsistencias = []
-      return clone
-    }
 
-    // (A.0) FOLGA COMPENSATÓRIA (folga extraordinária que debita a jornada do dia do banco de horas)
-    // zera horas_trabalhadas, jornada_prevista = previstaPadrao, credito 0, debito = previstaPadrao,
-    // saldo_dia = -previstaPadrao, horas_compensar 0, sem inconsistências;
-    // conta como dia sem trabalho no bloqueio de 7 dias consecutivos.
-    if (tipoDia === 'folga_compensatoria') {
-      clone.horas_trabalhadas_minutos = 0
-      clone.jornada_prevista_minutos = previstaPadrao
-      clone.credito_minutos = 0
-      clone.debito_minutos = previstaPadrao
-      clone.saldo_dia_minutos = -previstaPadrao
+      // Se é domingo (DSR natural da escala em rua) ou dia sem escala (previstaPadrao === 0)
+      // é uma folga regular: saldo zero.
+      // Se era dia escalado de trabalho (previstaPadrao > 0) e o gerente marcou folga (folga extra/concedida),
+      // a folga debita a jornada prevista escalada (-previstaPadrao), diminuindo o saldo de horas da folha.
+      const ehFolgaEscaladaRegular = ehDomingo || previstaPadrao === 0
+
+      if (ehFolgaEscaladaRegular && tipoDia !== 'folga_compensatoria') {
+        clone.jornada_prevista_minutos = 0
+        clone.credito_minutos = 0
+        clone.debito_minutos = 0
+        clone.saldo_dia_minutos = 0
+      } else {
+        clone.jornada_prevista_minutos = previstaPadrao
+        clone.credito_minutos = 0
+        clone.debito_minutos = previstaPadrao
+        clone.saldo_dia_minutos = -previstaPadrao
+      }
+
       clone.horas_compensar_minutos = 0
       clone.inconsistencias = []
       return clone

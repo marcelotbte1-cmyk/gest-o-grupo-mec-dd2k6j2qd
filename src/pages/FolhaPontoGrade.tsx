@@ -1272,20 +1272,19 @@ export function FolhaPontoGrade() {
                       </td>
                       {/* Previsto */}
                       <td className="py-0.5 px-0.5 text-right font-mono text-slate-500 text-[11px] print:text-[8.5px]">
-                        {item.tipo_dia === 'folga' ||
-                        item.tipo_dia === 'falta_justificada' ||
+                        {item.tipo_dia === 'falta_justificada' ||
                         item.tipo_dia === 'afastado' ||
-                        item.eh_folga
+                        (!item.jornada_prevista_minutos &&
+                          (item.tipo_dia === 'folga' || item.eh_folga))
                           ? '-'
                           : minutosParaHora(item.jornada_prevista_minutos)}
                       </td>
                       {/* Saldo Dia */}
                       <td
                         className={`py-0.5 px-0.5 text-right font-mono font-bold text-[11px] print:text-[8.5px] ${
-                          item.tipo_dia === 'folga' ||
                           item.tipo_dia === 'falta_justificada' ||
                           item.tipo_dia === 'afastado' ||
-                          item.eh_folga
+                          (saldoDia === 0 && (item.tipo_dia === 'folga' || item.eh_folga))
                             ? 'text-slate-400'
                             : saldoDia > 0
                               ? 'text-emerald-600'
@@ -1294,10 +1293,9 @@ export function FolhaPontoGrade() {
                                 : 'text-slate-600'
                         }`}
                       >
-                        {item.tipo_dia === 'folga' ||
-                        item.tipo_dia === 'falta_justificada' ||
+                        {item.tipo_dia === 'falta_justificada' ||
                         item.tipo_dia === 'afastado' ||
-                        item.eh_folga
+                        (saldoDia === 0 && (item.tipo_dia === 'folga' || item.eh_folga))
                           ? '-'
                           : minutosParaHora(saldoDia, true)}
                       </td>
@@ -1339,7 +1337,16 @@ export function FolhaPontoGrade() {
                             )}
 
                           {item.tipo_dia === 'folga' && (
-                            <span className="text-xs text-slate-400 italic">Folga / DSR</span>
+                            <span className="text-xs text-slate-500">
+                              {saldoDia < 0 ? (
+                                <span className="text-rose-700 font-medium">
+                                  Folga extra (-{minutosParaHora(item.jornada_prevista_minutos)}{' '}
+                                  débito banco)
+                                </span>
+                              ) : (
+                                <span className="italic text-slate-400">Folga / DSR</span>
+                              )}
+                            </span>
                           )}
 
                           {item.tipo_dia === 'folga_compensatoria' && (
