@@ -64,6 +64,7 @@ export type PerfilPermissaoKey =
   | 'Financeiro'
   | 'Auxiliar Financeiro'
   | 'Gerente de Loja'
+  | 'Loja'
   | 'RH'
   | (string & {})
 
@@ -242,6 +243,14 @@ export const PERFIS_LISTA: PerfilInfo[] = [
     isAdmin: false,
     isBase: true,
   },
+  {
+    key: 'Loja',
+    nome: 'Loja',
+    descricao:
+      'Terminal compartilhado da loja: acesso estrito à Folha de Ponto mediante CPF e PIN do colaborador',
+    isAdmin: false,
+    isBase: true,
+  },
 ]
 
 export const PERMISSOES_PADRAO: MatrizPermissoes = {
@@ -388,6 +397,30 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     conciliacao_diaria: { visualizar: false, criar: false, editar: false, excluir: false },
     importacoes: { visualizar: true, criar: false, editar: false, excluir: false },
     recebiveis: { visualizar: true, criar: false, editar: false, excluir: false },
+  },
+  Loja: {
+    colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
+    contratos: { visualizar: false, criar: false, editar: false, excluir: false },
+    contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
+    despesas: { visualizar: false, criar: false, editar: false, excluir: false },
+    ferias: { visualizar: false, criar: false, editar: false, excluir: false },
+    folgas: { visualizar: false, criar: false, editar: false, excluir: false },
+    documentos: { visualizar: false, criar: false, editar: false, excluir: false },
+    ponto: { visualizar: true, criar: true, editar: true, excluir: false },
+    fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
+    metas: { visualizar: false, criar: false, editar: false, excluir: false },
+    impostos: { visualizar: false, criar: false, editar: false, excluir: false },
+    cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
+    politica_salarial: { visualizar: false, criar: false, editar: false, excluir: false },
+    resumo_contabilidade: { visualizar: false, criar: false, editar: false, excluir: false },
+    relatorio_gestao: { visualizar: false, criar: false, editar: false, excluir: false },
+    mapa_ferias: { visualizar: false, criar: false, editar: false, excluir: false },
+    administracao_rh: { visualizar: false, criar: false, editar: false, excluir: false },
+    ocorrencias: { visualizar: false, criar: false, editar: false, excluir: false },
+    conciliacao_pdv: { visualizar: false, criar: false, editar: false, excluir: false },
+    conciliacao_diaria: { visualizar: false, criar: false, editar: false, excluir: false },
+    importacoes: { visualizar: false, criar: false, editar: false, excluir: false },
+    recebiveis: { visualizar: false, criar: false, editar: false, excluir: false },
   },
 }
 

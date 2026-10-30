@@ -2,6 +2,7 @@ export type PerfilUsuario =
   | 'Funcionário'
   | 'Gerente'
   | 'Gerente de Loja'
+  | 'Loja'
   | 'Auxiliar financeiro'
   | 'Auxiliar Financeiro'
   | 'Financeiro'

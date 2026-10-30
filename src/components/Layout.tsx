@@ -181,78 +181,82 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
   const isActive = (path: string) => location.pathname === path
 
-  const navFinanceiro = [
-    { label: 'Início', path: '/', icon: Store, visible: true },
-    {
-      label: 'Fechamento Diário',
-      path: '/fechamento/novo',
-      icon: Receipt,
-      visible: can('fechamentos', 'criar') || can('fechamentos', 'visualizar'),
-    },
-    {
-      label: 'Histórico de Fechamentos',
-      path: '/fechamentos',
-      icon: Receipt,
-      visible: can('fechamentos', 'visualizar'),
-    },
-    {
-      label: 'Auditoria Cacau Show',
-      path: '/fechamento-auditoria',
-      icon: CheckCircle2,
-      visible: canConciliate || isAdmin,
-    },
-    {
-      label: 'Caixinha',
-      path: '/caixinha',
-      icon: Wallet,
-      visible: can('fechamentos', 'visualizar') || isAdmin,
-    },
-    {
-      label: 'Envelopes / Depósitos',
-      path: '/envelopes',
-      icon: Mail,
-      visible: can('fechamentos', 'visualizar') || isAdmin,
-    },
-    ...(lojaAtiva?.modulo_fornecedor
-      ? [{ label: 'Fornecedor', path: '/fornecedor', icon: Truck, visible: true }]
-      : []),
-    {
-      label: 'Ocorrências',
-      path: '/ocorrencias',
-      icon: AlertTriangle,
-      visible: can('ocorrencias', 'visualizar') || isAdmin,
-    },
-    {
-      label: 'Metas',
-      path: '/metas',
-      icon: Target,
-      visible: can('metas', 'visualizar') || isAdmin,
-    },
-    {
-      label: 'Impostos',
-      path: '/impostos',
-      icon: Building2,
-      visible: can('impostos', 'visualizar') || isAdmin,
-    },
-    {
-      label: 'Contratos',
-      path: '/contratos',
-      icon: FileText,
-      visible: can('contratos_locacao', 'visualizar') || isAdmin,
-    },
-    {
-      label: 'Despesas e Fornecedores',
-      path: '/despesas',
-      icon: Wallet,
-      visible: can('despesas', 'visualizar') || isAdmin || perfil === 'Financeiro',
-    },
-    {
-      label: 'Importações',
-      path: '/importacoes',
-      icon: UploadCloud,
-      visible: can('importacoes', 'visualizar') || isAdmin,
-    },
-  ].filter((item) => item.visible !== false)
+  const isLoja = perfil === 'Loja'
+
+  const navFinanceiro = isLoja
+    ? []
+    : [
+        { label: 'Início', path: '/', icon: Store, visible: true },
+        {
+          label: 'Fechamento Diário',
+          path: '/fechamento/novo',
+          icon: Receipt,
+          visible: can('fechamentos', 'criar') || can('fechamentos', 'visualizar'),
+        },
+        {
+          label: 'Histórico de Fechamentos',
+          path: '/fechamentos',
+          icon: Receipt,
+          visible: can('fechamentos', 'visualizar'),
+        },
+        {
+          label: 'Auditoria Cacau Show',
+          path: '/fechamento-auditoria',
+          icon: CheckCircle2,
+          visible: canConciliate || isAdmin,
+        },
+        {
+          label: 'Caixinha',
+          path: '/caixinha',
+          icon: Wallet,
+          visible: can('fechamentos', 'visualizar') || isAdmin,
+        },
+        {
+          label: 'Envelopes / Depósitos',
+          path: '/envelopes',
+          icon: Mail,
+          visible: can('fechamentos', 'visualizar') || isAdmin,
+        },
+        ...(lojaAtiva?.modulo_fornecedor
+          ? [{ label: 'Fornecedor', path: '/fornecedor', icon: Truck, visible: true }]
+          : []),
+        {
+          label: 'Ocorrências',
+          path: '/ocorrencias',
+          icon: AlertTriangle,
+          visible: can('ocorrencias', 'visualizar') || isAdmin,
+        },
+        {
+          label: 'Metas',
+          path: '/metas',
+          icon: Target,
+          visible: can('metas', 'visualizar') || isAdmin,
+        },
+        {
+          label: 'Impostos',
+          path: '/impostos',
+          icon: Building2,
+          visible: can('impostos', 'visualizar') || isAdmin,
+        },
+        {
+          label: 'Contratos',
+          path: '/contratos',
+          icon: FileText,
+          visible: can('contratos_locacao', 'visualizar') || isAdmin,
+        },
+        {
+          label: 'Despesas e Fornecedores',
+          path: '/despesas',
+          icon: Wallet,
+          visible: can('despesas', 'visualizar') || isAdmin || perfil === 'Financeiro',
+        },
+        {
+          label: 'Importações',
+          path: '/importacoes',
+          icon: UploadCloud,
+          visible: can('importacoes', 'visualizar') || isAdmin,
+        },
+      ].filter((item) => item.visible !== false)
 
   const navRH = hasAccessRH
     ? [
@@ -319,18 +323,20 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       ].filter((item) => item.visible !== false)
     : []
 
-  const navDashboards = [
-    { label: 'Dashboard da Loja', path: '/dashboard-loja', icon: LayoutDashboard },
-    ...(canAccessAllStores
-      ? [
-          { label: 'Dashboard Financeiro', path: '/dashboard-financeiro', icon: TrendingUp },
-          { label: 'Dashboard Executivo', path: '/dashboard-executivo', icon: BarChart3 },
-        ]
-      : []),
-  ]
+  const navDashboards = isLoja
+    ? []
+    : [
+        { label: 'Dashboard da Loja', path: '/dashboard-loja', icon: LayoutDashboard },
+        ...(canAccessAllStores
+          ? [
+              { label: 'Dashboard Financeiro', path: '/dashboard-financeiro', icon: TrendingUp },
+              { label: 'Dashboard Executivo', path: '/dashboard-executivo', icon: BarChart3 },
+            ]
+          : []),
+      ]
 
   const navAdmin =
-    canConfigure || isAdmin || can('cadastros_gerais', 'visualizar')
+    !isLoja && (canConfigure || isAdmin || can('cadastros_gerais', 'visualizar'))
       ? [
           {
             label: 'Cadastros e Regras',
@@ -400,57 +406,59 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
           <div className="flex items-center gap-1 shrink-0">
             {/* Atalho Topo: Dashboards */}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className={`h-7 w-7 rounded transition-colors ${
-                    navDashboards.some((item) => isActive(item.path))
-                      ? 'bg-white/20 ring-1 ring-white/30'
-                      : 'hover:bg-white/10'
-                  }`}
-                  style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
-                  title="Dashboards"
+            {navDashboards.length > 0 && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className={`h-7 w-7 rounded transition-colors ${
+                      navDashboards.some((item) => isActive(item.path))
+                        ? 'bg-white/20 ring-1 ring-white/30'
+                        : 'hover:bg-white/10'
+                    }`}
+                    style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
+                    title="Dashboards"
+                  >
+                    <BarChart3 className="w-4 h-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  className="w-52 border text-slate-200"
+                  style={{
+                    backgroundColor: 'var(--theme-sidebar-bg, #0f172a)',
+                    color: 'var(--theme-sidebar-text, #e2e8f0)',
+                    borderColor: 'rgba(255, 255, 255, 0.15)',
+                  }}
                 >
-                  <BarChart3 className="w-4 h-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="end"
-                className="w-52 border text-slate-200"
-                style={{
-                  backgroundColor: 'var(--theme-sidebar-bg, #0f172a)',
-                  color: 'var(--theme-sidebar-text, #e2e8f0)',
-                  borderColor: 'rgba(255, 255, 255, 0.15)',
-                }}
-              >
-                <DropdownMenuLabel
-                  className="text-xs font-semibold uppercase tracking-wider opacity-70"
-                  style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
-                >
-                  Dashboards
-                </DropdownMenuLabel>
-                <DropdownMenuSeparator className="bg-white/10" />
-                {navDashboards.map((item) => {
-                  const Icon = item.icon
-                  const active = isActive(item.path)
-                  return (
-                    <DropdownMenuItem
-                      key={item.path}
-                      onClick={() => navigate(item.path)}
-                      className={`text-xs cursor-pointer flex items-center gap-2 ${
-                        active ? 'bg-white/20 font-semibold' : 'hover:bg-white/10'
-                      }`}
-                      style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      <span>{item.label}</span>
-                    </DropdownMenuItem>
-                  )
-                })}
-              </DropdownMenuContent>
-            </DropdownMenu>
+                  <DropdownMenuLabel
+                    className="text-xs font-semibold uppercase tracking-wider opacity-70"
+                    style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
+                  >
+                    Dashboards
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator className="bg-white/10" />
+                  {navDashboards.map((item) => {
+                    const Icon = item.icon
+                    const active = isActive(item.path)
+                    return (
+                      <DropdownMenuItem
+                        key={item.path}
+                        onClick={() => navigate(item.path)}
+                        className={`text-xs cursor-pointer flex items-center gap-2 ${
+                          active ? 'bg-white/20 font-semibold' : 'hover:bg-white/10'
+                        }`}
+                        style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        <span>{item.label}</span>
+                      </DropdownMenuItem>
+                    )
+                  })}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
 
             {/* Atalho Topo: Administração */}
             {navAdmin.length > 0 && (
@@ -601,37 +609,39 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
         {/* Navigation Items */}
         <div className="flex-1 overflow-y-auto py-2 px-3 space-y-4">
-          <div>
-            <div
-              className="px-2 mb-1 text-[11px] font-semibold tracking-wider uppercase opacity-70"
-              style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
-            >
-              Financeiro
+          {navFinanceiro.length > 0 && (
+            <div>
+              <div
+                className="px-2 mb-1 text-[11px] font-semibold tracking-wider uppercase opacity-70"
+                style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
+              >
+                Financeiro
+              </div>
+              <div className="space-y-0.5">
+                {navFinanceiro.map((item) => {
+                  const Icon = item.icon
+                  const active = isActive(item.path)
+                  return (
+                    <Link
+                      key={item.path}
+                      to={item.path}
+                      className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors"
+                      style={{
+                        color: 'var(--theme-sidebar-text, #e2e8f0)',
+                        backgroundColor: active ? 'rgba(255, 255, 255, 0.15)' : 'transparent',
+                        borderLeft: active
+                          ? '3px solid rgba(255, 255, 255, 0.8)'
+                          : '3px solid transparent',
+                      }}
+                    >
+                      <Icon className="w-4 h-4 shrink-0 opacity-90" />
+                      <span className={active ? 'font-semibold' : 'opacity-90'}>{item.label}</span>
+                    </Link>
+                  )
+                })}
+              </div>
             </div>
-            <div className="space-y-0.5">
-              {navFinanceiro.map((item) => {
-                const Icon = item.icon
-                const active = isActive(item.path)
-                return (
-                  <Link
-                    key={item.path}
-                    to={item.path}
-                    className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors"
-                    style={{
-                      color: 'var(--theme-sidebar-text, #e2e8f0)',
-                      backgroundColor: active ? 'rgba(255, 255, 255, 0.15)' : 'transparent',
-                      borderLeft: active
-                        ? '3px solid rgba(255, 255, 255, 0.8)'
-                        : '3px solid transparent',
-                    }}
-                  >
-                    <Icon className="w-4 h-4 shrink-0 opacity-90" />
-                    <span className={active ? 'font-semibold' : 'opacity-90'}>{item.label}</span>
-                  </Link>
-                )
-              })}
-            </div>
-          </div>
+          )}
 
           {navRH.length > 0 && (
             <div>
@@ -939,48 +949,50 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               </span>
               <div className="flex items-center gap-1.5">
                 {/* Dashboards mobile dropdown */}
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className={`h-7 px-2 text-xs flex items-center gap-1 ${
-                        navDashboards.some((item) => isActive(item.path))
-                          ? 'bg-white/20'
-                          : 'hover:bg-white/10'
-                      }`}
-                      style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
-                    >
-                      <BarChart3 className="w-3.5 h-3.5" />
-                      <span>Dashboards</span>
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent
-                    align="end"
-                    className="w-48 border text-slate-200"
-                    style={{
-                      backgroundColor: 'var(--theme-sidebar-bg, #0f172a)',
-                      color: 'var(--theme-sidebar-text, #e2e8f0)',
-                      borderColor: 'rgba(255, 255, 255, 0.15)',
-                    }}
-                  >
-                    {navDashboards.map((item) => (
-                      <DropdownMenuItem
-                        key={item.path}
-                        onClick={() => {
-                          setMobileMenuOpen(false)
-                          navigate(item.path)
-                        }}
-                        className={`text-xs cursor-pointer ${
-                          isActive(item.path) ? 'bg-white/20 font-semibold' : 'hover:bg-white/10'
+                {navDashboards.length > 0 && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className={`h-7 px-2 text-xs flex items-center gap-1 ${
+                          navDashboards.some((item) => isActive(item.path))
+                            ? 'bg-white/20'
+                            : 'hover:bg-white/10'
                         }`}
                         style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
                       >
-                        {item.label}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                        <BarChart3 className="w-3.5 h-3.5" />
+                        <span>Dashboards</span>
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="end"
+                      className="w-48 border text-slate-200"
+                      style={{
+                        backgroundColor: 'var(--theme-sidebar-bg, #0f172a)',
+                        color: 'var(--theme-sidebar-text, #e2e8f0)',
+                        borderColor: 'rgba(255, 255, 255, 0.15)',
+                      }}
+                    >
+                      {navDashboards.map((item) => (
+                        <DropdownMenuItem
+                          key={item.path}
+                          onClick={() => {
+                            setMobileMenuOpen(false)
+                            navigate(item.path)
+                          }}
+                          className={`text-xs cursor-pointer ${
+                            isActive(item.path) ? 'bg-white/20 font-semibold' : 'hover:bg-white/10'
+                          }`}
+                          style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
+                        >
+                          {item.label}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
 
                 {/* Administração mobile dropdown */}
                 {navAdmin.length > 0 && (
@@ -1030,28 +1042,30 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               </div>
             </div>
 
-            <div className="space-y-1">
-              <p className="text-xs font-semibold uppercase opacity-70">Financeiro</p>
-              {navFinanceiro.map((item) => {
-                const Icon = item.icon
-                const active = isActive(item.path)
-                return (
-                  <Link
-                    key={item.path}
-                    to={item.path}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="flex items-center gap-2 px-2 py-1.5 text-xs rounded transition-colors"
-                    style={{
-                      color: 'var(--theme-sidebar-text, #e2e8f0)',
-                      backgroundColor: active ? 'rgba(255, 255, 255, 0.15)' : 'transparent',
-                    }}
-                  >
-                    <Icon className="w-3.5 h-3.5" />
-                    <span>{item.label}</span>
-                  </Link>
-                )
-              })}
-            </div>
+            {navFinanceiro.length > 0 && (
+              <div className="space-y-1">
+                <p className="text-xs font-semibold uppercase opacity-70">Financeiro</p>
+                {navFinanceiro.map((item) => {
+                  const Icon = item.icon
+                  const active = isActive(item.path)
+                  return (
+                    <Link
+                      key={item.path}
+                      to={item.path}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="flex items-center gap-2 px-2 py-1.5 text-xs rounded transition-colors"
+                      style={{
+                        color: 'var(--theme-sidebar-text, #e2e8f0)',
+                        backgroundColor: active ? 'rgba(255, 255, 255, 0.15)' : 'transparent',
+                      }}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{item.label}</span>
+                    </Link>
+                  )
+                })}
+              </div>
+            )}
 
             {navRH.length > 0 && (
               <div className="space-y-1">
