@@ -15,7 +15,7 @@ if (!fs.existsSync(publicDir)) {
   fs.mkdirSync(publicDir, { recursive: true })
 }
 
-const versionStr = pkg.version || '0.0.302'
+const versionStr = pkg.version || '0.0.303'
 const nowIso = new Date().toISOString()
 
 const versionData = {

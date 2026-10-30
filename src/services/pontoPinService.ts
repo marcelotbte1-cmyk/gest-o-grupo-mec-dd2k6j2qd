@@ -1,5 +1,5 @@
 import pb from '@/lib/pocketbase/client'
-import { limparCpf } from '@/lib/capitalizacao'
+import { formatarCpf, limparCpf } from '@/lib/capitalizacao'
 
 /**
  * Gera hash SHA-256 seguro do PIN de 4 dígitos salteado com o CPF limpo do colaborador.
@@ -46,9 +46,10 @@ export async function buscarColaboradorPorCpfParaPonto(
   }
 
   try {
-    let filtro = `cpf = '${cpfLimpo}'`
+    const cpfFormatado = formatarCpf(cpfLimpo)
+    let filtro = `(cpf = '${cpfLimpo}' || cpf = '${cpfFormatado}')`
     if (lojaId) {
-      filtro += ` && (loja_atuante_id = '${lojaId}' || loja_id = '${lojaId}')`
+      filtro += ` && (loja_atuante_id = '${lojaId}' || loja_registro_id = '${lojaId}')`
     }
 
     const registros = await pb.collection('colaboradores').getList(1, 1, {
@@ -81,15 +82,15 @@ export async function buscarColaboradorPorCpfParaPonto(
         nome_completo: item.nome_completo,
         cpf: item.cpf,
         situacao: item.situacao,
-        loja_atuante_id: item.loja_atuante_id || item.loja_id,
+        loja_atuante_id: item.loja_atuante_id || item.loja_registro_id,
         temPin,
       },
     }
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
+    console.error('[PONTO] Falha ao consultar colaborador por CPF:', err)
     return {
       encontrado: false,
-      mensagemErro: `Erro ao consultar colaborador: ${msg}`,
+      mensagemErro: 'Erro ao consultar colaborador. Verifique o CPF ou procure o Gerente.',
     }
   }
 }

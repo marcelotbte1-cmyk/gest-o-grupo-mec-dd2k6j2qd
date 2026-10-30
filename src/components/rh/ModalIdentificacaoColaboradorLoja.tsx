@@ -77,8 +77,8 @@ export const ModalIdentificacaoColaboradorLoja: React.FC<
         setPin('')
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err)
-      setErroMsg(`Erro ao consultar CPF: ${msg}`)
+      console.error('[MODAL IDENTIFICACAO] Erro ao consultar CPF:', err)
+      setErroMsg('Erro ao consultar colaborador. Verifique o CPF ou procure o Gerente.')
     } finally {
       setCarregando(false)
     }
