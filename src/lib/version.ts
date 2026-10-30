@@ -16,7 +16,7 @@ export const BUILD_TIME =
     ? __BUILD_TIME__
     : new Date().toISOString()
 // Fallback explícito caso package.json seja travado contra escrita pelo preventAI
-export const APP_RAW_VERSION = '0.0.295'
+export const APP_RAW_VERSION = '0.0.299'
 export const APP_BASE_VERSION = `v${APP_RAW_VERSION}`
 
 export interface ServerVersionInfo {

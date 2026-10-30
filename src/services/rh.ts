@@ -2573,6 +2573,7 @@ export async function aprovarPreCadastro(
     loja_atuante_id?: string
     loja_registro_id?: string
     cargo_id?: string
+    cargo_confianca?: boolean
     contrato_experiencia?: boolean
     primeira_prorrogacao?: string
     segunda_prorrogacao?: string
@@ -2589,6 +2590,8 @@ export async function aprovarPreCadastro(
   if (dadosAprovacao.loja_atuante_id) updates.loja_atuante_id = dadosAprovacao.loja_atuante_id
   if (dadosAprovacao.loja_registro_id) updates.loja_registro_id = dadosAprovacao.loja_registro_id
   if (dadosAprovacao.cargo_id) updates.cargo_id = dadosAprovacao.cargo_id
+  if (dadosAprovacao.cargo_confianca !== undefined)
+    updates.cargo_confianca = dadosAprovacao.cargo_confianca
 
   const atualizado = await updateColaborador(colaboradorId, updates)
 

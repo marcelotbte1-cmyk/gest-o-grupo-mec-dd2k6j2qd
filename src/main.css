@@ -291,3 +291,136 @@
     animation: spotlight 2s ease forwards;
   }
 }
+
+/* ========================================================
+   CSS DE IMPRESSÃO - FOLHA DE PONTO (A4 Retrato, 2 Páginas)
+   ======================================================== */
+@page {
+  size: A4 portrait;
+  margin: 8mm 10mm;
+}
+
+@media print {
+  /* Ocultar elementos de layout e navegação do sistema */
+  aside,
+  header,
+  nav,
+  .no-print,
+  .print\:hidden,
+  [data-no-print='true'],
+  div[role='banner'],
+  .fixed.top-0 {
+    display: none !important;
+  }
+
+  body,
+  html,
+  #root,
+  main {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+  }
+
+  /* Compactação para fechamento exato em 2 páginas A4 */
+  .folha-ponto-container {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+  }
+
+  .folha-ponto-cabecalho {
+    padding: 4px 6px !important;
+    margin-bottom: 4px !important;
+    font-size: 10px !important;
+    line-height: 1.2 !important;
+    border: 1px solid #cbd5e1 !important;
+    background-color: #f8fafc !important;
+  }
+
+  .folha-ponto-table {
+    width: 100% !important;
+    font-size: 9px !important;
+    border-collapse: collapse !important;
+  }
+
+  .folha-ponto-table thead {
+    display: table-header-group !important;
+  }
+
+  .folha-ponto-table tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .folha-ponto-table th {
+    padding: 2px 3px !important;
+    font-size: 8.5px !important;
+    background-color: #f1f5f9 !important;
+    color: #1e293b !important;
+    border-bottom: 1px solid #94a3b8 !important;
+  }
+
+  .folha-ponto-table td {
+    padding: 1.5px 2px !important;
+    height: 19px !important;
+    font-size: 9px !important;
+    line-height: 1.1 !important;
+  }
+
+  .folha-ponto-table input,
+  .folha-ponto-table select {
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    height: 16px !important;
+    font-size: 9px !important;
+    color: #000000 !important;
+  }
+
+  /* Ocultar cartões de resumo e estatísticas na impressão */
+  .folha-ponto-cards-resumo,
+  .folha-ponto-legendas,
+  .folha-ponto-alertas-topo {
+    display: none !important;
+  }
+
+  /* Bloco de fechamento e destinação compacto */
+  .folha-ponto-fechamento-bloco {
+    padding: 4px 6px !important;
+    margin-top: 4px !important;
+    margin-bottom: 4px !important;
+    font-size: 9.5px !important;
+    line-height: 1.2 !important;
+    border: 1px solid #cbd5e1 !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* Caixas de assinatura compactas */
+  .folha-ponto-assinaturas-bloco {
+    padding: 6px 8px !important;
+    margin-top: 6px !important;
+    border: 1px solid #64748b !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .folha-ponto-assinatura-box {
+    min-height: 58px !important;
+    padding: 4px 6px !important;
+    border: 1px solid #94a3b8 !important;
+    font-size: 9px !important;
+    line-height: 1.15 !important;
+  }
+
+  .folha-ponto-assinatura-box p {
+    font-size: 8.5px !important;
+    padding: 2px !important;
+    margin: 0 !important;
+    line-height: 1.1 !important;
+  }
+}

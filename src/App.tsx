@@ -31,6 +31,7 @@ import AdminAparencia from '@/pages/AdminAparencia'
 import { AparenciaProvider } from '@/contexts/AparenciaContext'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import BannerNovaVersao from '@/components/BannerNovaVersao'
+import { ModalTrocaSenhaObrigatoria } from '@/components/ModalTrocaSenhaObrigatoria'
 import { ColaboradoresLista } from '@/pages/ColaboradoresLista'
 import { ColaboradorDetalhe } from '@/pages/ColaboradorDetalhe'
 import { FolgasControle } from '@/pages/FolgasControle'
@@ -65,7 +66,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   requireAdmin = false,
   requireFinanceiro = false,
 }) => {
-  const { user, isLoading, isAdmin, canConciliate, can } = useAuth()
+  const { user, isLoading, isAdmin, canConciliate, can, loadUserData } = useAuth()
 
   if (isLoading) {
     return (
@@ -91,7 +92,23 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     return <Navigate to="/" replace />
   }
 
-  return <Layout>{children}</Layout>
+  const precisaTrocarSenha = Boolean(user?.trocar_senha_proximo_login)
+
+  return (
+    <>
+      {precisaTrocarSenha && (
+        <ModalTrocaSenhaObrigatoria
+          open={true}
+          userId={user.id}
+          userEmail={user.email}
+          onSenhaAlterada={() => {
+            loadUserData()
+          }}
+        />
+      )}
+      <Layout>{children}</Layout>
+    </>
+  )
 }
 
 export function App() {

@@ -231,11 +231,22 @@ export const ColaboradoresLista: React.FC = () => {
   const [reativandoId, setReativandoId] = useState<string | null>(null)
 
   // Dados para aprovação de admissão
-  const [dadosAprovacao, setDadosAprovacao] = useState({
+  const [dadosAprovacao, setDadosAprovacao] = useState<{
+    data_admissao: string
+    loja_atuante_id: string
+    loja_registro_id: string
+    cargo_id: string
+    cargo_confianca?: boolean
+    contrato_experiencia: boolean
+    primeira_prorrogacao: string
+    segunda_prorrogacao: string
+    observacoes: string
+  }>({
     data_admissao: new Date().toISOString().split('T')[0],
     loja_atuante_id: '',
     loja_registro_id: '',
     cargo_id: '',
+    cargo_confianca: false,
     contrato_experiencia: true,
     primeira_prorrogacao: '',
     segunda_prorrogacao: '',

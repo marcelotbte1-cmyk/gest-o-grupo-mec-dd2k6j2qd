@@ -35,6 +35,7 @@ interface AuthContextType {
   can: (submodulo: SubmoduloPermissao, acao: keyof AcoesPermissao) => boolean
   atualizarMatrizPermissoes: (novaMatriz: MatrizPermissoes) => Promise<void>
   carregarPermissoes: () => Promise<void>
+  loadUserData: () => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
@@ -239,6 +240,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         can,
         atualizarMatrizPermissoes,
         carregarPermissoes,
+        loadUserData,
       }}
     >
       {children}

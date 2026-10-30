@@ -521,13 +521,15 @@ export function FolhaPontoGrade() {
   const tituloPeriodo = formatarTituloFolha(folha.competencia_ano, folha.competencia_mes)
 
   return (
-    <div className="space-y-5 max-w-[1400px] mx-auto p-3 md:p-6 print:p-0 print:space-y-3">
+    <div className="space-y-3 max-w-[1400px] mx-auto p-2 md:p-4 print:p-0 print:space-y-2 folha-ponto-container">
       {/* Título Principal CENTRALIZADO no TOPO da Folha (Item 3) */}
-      <div className="text-center border-b border-slate-200 pb-3 pt-1">
-        <h1 className="text-2xl md:text-3xl font-black text-slate-900 tracking-tight">
+      <div className="text-center border-b border-slate-200 pb-1.5 pt-0.5 print:pb-1">
+        <h1 className="text-xl md:text-2xl print:text-lg font-black text-slate-900 tracking-tight">
           {tituloPeriodo}
         </h1>
-        <p className="text-xs text-slate-500 mt-1">Controle Individual de Ponto e Banco de Horas</p>
+        <p className="text-xs print:text-[10px] text-slate-500 mt-0.5">
+          Controle Individual de Ponto e Banco de Horas
+        </p>
       </div>
 
       {/* Barra de Ações e Navegação (Logo abaixo do título centralizado) */}
@@ -678,8 +680,8 @@ export function FolhaPontoGrade() {
       </div>
 
       {/* Cabeçalho do Funcionário: TEXTO LINEAR, SEM BALÕES/BADGES COLORIDOS (Exigência C) */}
-      <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-1">
-        <div className="text-sm md:text-base font-bold text-slate-900 flex items-center gap-2 flex-wrap">
+      <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 space-y-0.5 folha-ponto-cabecalho">
+        <div className="text-xs md:text-sm print:text-xs font-bold text-slate-900 flex items-center gap-2 flex-wrap">
           <span>{colab?.nome_completo || 'Colaborador não identificado'}</span>
           <span className="text-xs text-slate-400 font-normal">|</span>
           <span className="text-xs font-semibold text-slate-700">
@@ -757,43 +759,45 @@ export function FolhaPontoGrade() {
       </div>
 
       {/* ALERTA CRÍTICO: Bloqueio 7 dias consecutivos */}
-      {temBloqueio7Dias && (
-        <div className="bg-red-50 border-2 border-red-500 rounded-lg p-3 text-red-900 flex items-start gap-3 shadow-md animate-pulse">
-          <Ban className="w-6 h-6 text-red-600 shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <h4 className="font-bold text-sm text-red-800 uppercase tracking-wide">
-              Bloqueio Absoluto: 7º Dia Consecutivo Sem Folga Detectado
-            </h4>
-            <p className="text-xs text-red-700">
-              A Consolidação das Leis do Trabalho (CLT) proíbe rigorosamente o trabalho por 7 dias
-              seguidos sem descanso semanal remunerado (DSR). A gravação e conclusão desta folha
-              estão bloqueadas até que seja inserida a folha devida.
-            </p>
-            <ul className="list-disc list-inside text-[11px] font-semibold text-red-800 pt-1">
-              {errosBloqueio.map((err, i) => (
-                <li key={i}>{err}</li>
-              ))}
-            </ul>
+      <div className="folha-ponto-alertas-topo">
+        {temBloqueio7Dias && (
+          <div className="bg-red-50 border-2 border-red-500 rounded-lg p-3 text-red-900 flex items-start gap-3 shadow-md animate-pulse">
+            <Ban className="w-6 h-6 text-red-600 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <h4 className="font-bold text-sm text-red-800 uppercase tracking-wide">
+                Bloqueio Absoluto: 7º Dia Consecutivo Sem Folga Detectado
+              </h4>
+              <p className="text-xs text-red-700">
+                A Consolidação das Leis do Trabalho (CLT) proíbe rigorosamente o trabalho por 7 dias
+                seguidos sem descanso semanal remunerado (DSR). A gravação e conclusão desta folha
+                estão bloqueadas até que seja inserida a folha devida.
+              </p>
+              <ul className="list-disc list-inside text-[11px] font-semibold text-red-800 pt-1">
+                {errosBloqueio.map((err, i) => (
+                  <li key={i}>{err}</li>
+                ))}
+              </ul>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Alerta de Advertências em Vermelho (permitindo salvar) */}
-      {totalAlertasVermelhos > 0 && !temBloqueio7Dias && (
-        <div className="bg-rose-50 border border-rose-200 rounded-lg p-3 text-rose-900 flex items-center justify-between text-xs">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-            <span>
-              Existem <strong>{totalAlertasVermelhos} inconsistência(s)</strong> em vermelho na
-              grade (extras excessivas, intervalos reduzidos ou descanso &lt;11h). O salvamento é
-              permitido para justificativa, mas confira as anotações.
-            </span>
+        {/* Alerta de Advertências em Vermelho (permitindo salvar) */}
+        {totalAlertasVermelhos > 0 && !temBloqueio7Dias && (
+          <div className="bg-rose-50 border border-rose-200 rounded-lg p-3 text-rose-900 flex items-center justify-between text-xs">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>
+                Existem <strong>{totalAlertasVermelhos} inconsistência(s)</strong> em vermelho na
+                grade (extras excessivas, intervalos reduzidos ou descanso &lt;11h). O salvamento é
+                permitido para justificativa, mas confira as anotações.
+              </span>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Cards de Resumo e Banco de Horas Separado */}
-      <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-3 folha-ponto-cards-resumo print:hidden">
         <Card className="border-slate-200 bg-white">
           <CardContent className="p-3">
             <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
@@ -914,7 +918,7 @@ export function FolhaPontoGrade() {
         </CardHeader>
 
         {/* Legenda simples da grade em texto linear, sem badges */}
-        <div className="px-3 md:px-4 py-2 bg-slate-50/70 border-b border-slate-200 text-[11px] text-slate-600 flex flex-wrap items-center gap-x-4 gap-y-1">
+        <div className="px-3 md:px-4 py-2 bg-slate-50/70 border-b border-slate-200 text-[11px] text-slate-600 flex flex-wrap items-center gap-x-4 gap-y-1 folha-ponto-legendas print:hidden">
           <span className="font-semibold text-slate-800">Legenda dos Tipos de Dia:</span>
           <span>
             <strong>Trabalho:</strong> expediente comum conforme turno
@@ -939,26 +943,36 @@ export function FolhaPontoGrade() {
 
         <CardContent className="p-0">
           <div className="w-full overflow-x-auto">
-            <table className="w-full table-fixed text-[11px] text-left border-collapse">
+            <table className="w-full table-fixed text-[11px] print:text-[9px] text-left border-collapse folha-ponto-table">
               <thead>
-                <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200 font-semibold text-[11px]">
-                  <th className="py-2 px-1.5 w-[94px]">Data/Sem</th>
-                  <th className="py-2 px-1 text-center w-[120px]">Tipo do Dia</th>
-                  <th className="py-2 px-1 text-center w-[88px]">Entrada</th>
-                  <th className="py-2 px-1 text-center w-[88px]">1º Int. S</th>
-                  <th className="py-2 px-1 text-center w-[88px]">1º Int. R</th>
+                <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200 font-semibold text-[11px] print:text-[8.5px]">
+                  <th className="py-1 px-1 w-[80px] print:w-[65px]">Data/Sem</th>
+                  <th className="py-1 px-0.5 text-center w-[105px] print:w-[85px]">Tipo do Dia</th>
+                  <th className="py-1 px-0.5 text-center w-[78px] print:w-[50px]">Entrada</th>
+                  <th className="py-1 px-0.5 text-center w-[78px] print:w-[50px]">1º Int. S</th>
+                  <th className="py-1 px-0.5 text-center w-[78px] print:w-[50px]">1º Int. R</th>
                   {folha.tipo_jornada === '8h' && (
                     <>
-                      <th className="py-2 px-1 text-center w-[88px]">2º Int. S</th>
-                      <th className="py-2 px-1 text-center w-[88px]">2º Int. R</th>
+                      <th className="py-1 px-0.5 text-center w-[78px] print:w-[50px]">2º Int. S</th>
+                      <th className="py-1 px-0.5 text-center w-[78px] print:w-[50px]">2º Int. R</th>
                     </>
                   )}
-                  <th className="py-2 px-1 text-center w-[88px]">Saída</th>
-                  <th className="py-2 px-1 text-right w-[60px] text-xs">Trab.</th>
-                  <th className="py-2 px-1 text-right w-[58px] text-xs">Prev.</th>
-                  <th className="py-2 px-1 text-right w-[64px] text-xs">Saldo</th>
-                  <th className="py-2 px-1 text-center w-[60px] text-xs">Banco</th>
-                  <th className="py-2 px-2 w-auto text-xs">Alertas e Ocorrências</th>
+                  <th className="py-1 px-0.5 text-center w-[78px] print:w-[50px]">Saída</th>
+                  <th className="py-1 px-0.5 text-right w-[50px] print:w-[40px] text-[11px] print:text-[8.5px]">
+                    Trab.
+                  </th>
+                  <th className="py-1 px-0.5 text-right w-[48px] print:w-[38px] text-[11px] print:text-[8.5px]">
+                    Prev.
+                  </th>
+                  <th className="py-1 px-0.5 text-right w-[54px] print:w-[44px] text-[11px] print:text-[8.5px]">
+                    Saldo
+                  </th>
+                  <th className="py-1 px-0.5 text-center w-[52px] print:w-[42px] text-[11px] print:text-[8.5px]">
+                    Banco
+                  </th>
+                  <th className="py-1 px-1.5 w-auto text-[11px] print:text-[8.5px]">
+                    Alertas e Ocorrências
+                  </th>
                 </tr>
               </thead>
 
@@ -992,7 +1006,7 @@ export function FolhaPontoGrade() {
                       }`}
                     >
                       {/* Data DD/MM/AA / Dia da Semana correto (Coluna Dia removida) */}
-                      <td className="py-1.5 px-1">
+                      <td className="py-0.5 px-1 print:py-0">
                         <div className="flex items-center gap-1 font-semibold text-slate-800 text-[11px]">
                           <span className="font-mono tracking-tight">{dataFormatadaDDMMAA}</span>
                           <span
@@ -1032,23 +1046,12 @@ export function FolhaPontoGrade() {
                         </div>
                       </td>
                       {/* Seletor do Tipo do Dia */}
-                      <td className="py-1.5 px-1 text-center">
+                      <td className="py-0.5 px-0.5 text-center print:py-0">
                         <select
                           value={item.tipo_dia || (item.eh_folga ? 'folga' : 'trabalho')}
                           disabled={!podeEditar}
-                          onChange={(e) =>
-                            handleAlterarTipoDia(
-                              index,
-                              e.target.value as
-                                | 'trabalho'
-                                | 'folga'
-                                | 'folga_compensatoria'
-                                | 'falta_injustificada'
-                                | 'falta_justificada'
-                                | 'afastado',
-                            )
-                          }
-                          className="h-7 w-[114px] text-[11px] font-medium bg-white border border-slate-300 rounded px-1 text-slate-800 focus:outline-none focus:ring-1 focus:ring-slate-400"
+                          onChange={(e) => handleAlterarTipoDia(index, e.target.value as any)}
+                          className="h-6 print:h-4 w-full max-w-[102px] print:max-w-[80px] text-[10.5px] print:text-[8.5px] font-medium bg-white border border-slate-300 rounded px-0.5 text-slate-800 focus:outline-none focus:ring-1 focus:ring-slate-400"
                         >
                           <option value="trabalho">Trabalho</option>
                           <option value="folga">Folga</option>
@@ -1077,7 +1080,7 @@ export function FolhaPontoGrade() {
                         )}
                       </td>
                       {/* Entrada */}
-                      <td className="py-1.5 px-1 text-center">
+                      <td className="py-0.5 px-0.5 text-center print:py-0">
                         <Input
                           type="time"
                           value={item.entrada || ''}
@@ -1091,13 +1094,13 @@ export function FolhaPontoGrade() {
                             !podeEditar
                           }
                           onChange={(e) => handleAlterarCampo(index, 'entrada', e.target.value)}
-                          className={`h-7 w-[80px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center ${
+                          className={`h-6 print:h-4 w-full max-w-[72px] print:max-w-[48px] mx-auto text-[10.5px] print:text-[8.5px] font-mono px-0.5 py-0 text-center ${
                             temVermelho ? 'border-rose-300 bg-rose-50/50' : ''
                           }`}
                         />
                       </td>
                       {/* Intervalo 1 Saída */}
-                      <td className="py-1.5 px-1 text-center">
+                      <td className="py-0.5 px-0.5 text-center print:py-0">
                         <Input
                           type="time"
                           value={item.intervalo1_saida || ''}
@@ -1113,11 +1116,11 @@ export function FolhaPontoGrade() {
                           onChange={(e) =>
                             handleAlterarCampo(index, 'intervalo1_saida', e.target.value)
                           }
-                          className="h-7 w-[80px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center"
+                          className="h-6 print:h-4 w-full max-w-[72px] print:max-w-[48px] mx-auto text-[10.5px] print:text-[8.5px] font-mono px-0.5 py-0 text-center"
                         />
                       </td>
                       {/* Intervalo 1 Retorno */}
-                      <td className="py-1.5 px-1 text-center">
+                      <td className="py-0.5 px-0.5 text-center print:py-0">
                         <Input
                           type="time"
                           value={item.intervalo1_retorno || ''}
@@ -1133,13 +1136,13 @@ export function FolhaPontoGrade() {
                           onChange={(e) =>
                             handleAlterarCampo(index, 'intervalo1_retorno', e.target.value)
                           }
-                          className="h-7 w-[80px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center"
+                          className="h-6 print:h-4 w-full max-w-[72px] print:max-w-[48px] mx-auto text-[10.5px] print:text-[8.5px] font-mono px-0.5 py-0 text-center"
                         />
                       </td>
                       {/* Intervalo 2 (opcional para 8h dividido) */}
                       {folha.tipo_jornada === '8h' && (
                         <>
-                          <td className="py-1.5 px-1 text-center">
+                          <td className="py-0.5 px-0.5 text-center print:py-0">
                             <Input
                               type="time"
                               value={item.intervalo2_saida || ''}
@@ -1156,10 +1159,10 @@ export function FolhaPontoGrade() {
                               onChange={(e) =>
                                 handleAlterarCampo(index, 'intervalo2_saida', e.target.value)
                               }
-                              className="h-7 w-[80px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center text-slate-600 placeholder:text-slate-300"
+                              className="h-6 print:h-4 w-full max-w-[72px] print:max-w-[48px] mx-auto text-[10.5px] print:text-[8.5px] font-mono px-0.5 py-0 text-center text-slate-600 placeholder:text-slate-300"
                             />
                           </td>
-                          <td className="py-1.5 px-1 text-center">
+                          <td className="py-0.5 px-0.5 text-center print:py-0">
                             <Input
                               type="time"
                               value={item.intervalo2_retorno || ''}
@@ -1176,13 +1179,13 @@ export function FolhaPontoGrade() {
                               onChange={(e) =>
                                 handleAlterarCampo(index, 'intervalo2_retorno', e.target.value)
                               }
-                              className="h-7 w-[80px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center text-slate-600 placeholder:text-slate-300"
+                              className="h-6 print:h-4 w-full max-w-[72px] print:max-w-[48px] mx-auto text-[10.5px] print:text-[8.5px] font-mono px-0.5 py-0 text-center text-slate-600 placeholder:text-slate-300"
                             />
                           </td>
                         </>
                       )}
                       {/* Saída */}
-                      <td className="py-1.5 px-1 text-center">
+                      <td className="py-0.5 px-0.5 text-center print:py-0">
                         <Input
                           type="time"
                           value={item.saida || ''}
@@ -1196,13 +1199,13 @@ export function FolhaPontoGrade() {
                             !podeEditar
                           }
                           onChange={(e) => handleAlterarCampo(index, 'saida', e.target.value)}
-                          className={`h-7 w-[80px] mx-auto text-[11px] font-mono px-1 py-0.5 text-center ${
+                          className={`h-6 print:h-4 w-full max-w-[72px] print:max-w-[48px] mx-auto text-[10.5px] print:text-[8.5px] font-mono px-0.5 py-0 text-center ${
                             temVermelho ? 'border-rose-300 bg-rose-50/50' : ''
                           }`}
                         />
                       </td>
                       {/* Horas Trabalhadas */}
-                      <td className="py-1.5 px-1 text-right font-mono font-medium text-slate-800 text-xs">
+                      <td className="py-0.5 px-0.5 text-right font-mono font-medium text-slate-800 text-[11px] print:text-[8.5px]">
                         {item.tipo_dia === 'folga' ||
                         item.tipo_dia === 'folga_compensatoria' ||
                         item.tipo_dia === 'falta_justificada' ||
@@ -1213,7 +1216,7 @@ export function FolhaPontoGrade() {
                           : minutosParaHora(item.horas_trabalhadas_minutos)}
                       </td>
                       {/* Previsto */}
-                      <td className="py-1.5 px-1 text-right font-mono text-slate-500 text-xs">
+                      <td className="py-0.5 px-0.5 text-right font-mono text-slate-500 text-[11px] print:text-[8.5px]">
                         {item.tipo_dia === 'folga' ||
                         item.tipo_dia === 'falta_justificada' ||
                         item.tipo_dia === 'afastado' ||
@@ -1223,7 +1226,7 @@ export function FolhaPontoGrade() {
                       </td>
                       {/* Saldo Dia */}
                       <td
-                        className={`py-1.5 px-1 text-right font-mono font-bold text-xs ${
+                        className={`py-0.5 px-0.5 text-right font-mono font-bold text-[11px] print:text-[8.5px] ${
                           item.tipo_dia === 'folga' ||
                           item.tipo_dia === 'falta_justificada' ||
                           item.tipo_dia === 'afastado' ||
@@ -1244,7 +1247,7 @@ export function FolhaPontoGrade() {
                           : minutosParaHora(saldoDia, true)}
                       </td>
                       {/* Banco Tipo - Texto Linear Simples */}
-                      <td className="py-1.5 px-1 text-center text-xs">
+                      <td className="py-0.5 px-0.5 text-center text-[10.5px] print:text-[8.5px]">
                         <span
                           className={
                             item.banco_tipo === 'feriado'
@@ -1260,7 +1263,7 @@ export function FolhaPontoGrade() {
                         </span>
                       </td>
                       {/* Validações e Alertas */}
-                      <td className="py-1.5 px-2">
+                      <td className="py-0.5 px-1 print:py-0">
                         <div className="space-y-0.5 text-xs">
                           {alertas.length === 0 &&
                             item.tipo_dia === 'trabalho' &&
@@ -1348,7 +1351,7 @@ export function FolhaPontoGrade() {
         folha.status === 'Aguardando assinaturas' ||
         Boolean(folha.dados_fechamento) ||
         Boolean(folha.fechado_em)) && (
-        <div className="bg-slate-50 border border-slate-300 rounded-lg p-4 space-y-2 text-xs text-slate-800">
+        <div className="bg-slate-50 border border-slate-300 rounded-lg p-2.5 space-y-1 text-xs text-slate-800 folha-ponto-fechamento-bloco">
           <div className="font-bold uppercase tracking-wide text-slate-900 border-b border-slate-200 pb-1.5 flex items-center justify-between flex-wrap gap-2">
             <span>Destinação dos Saldos — Fechamento</span>
             <span className="text-[11px] font-normal text-slate-600">
@@ -1457,66 +1460,68 @@ export function FolhaPontoGrade() {
       )}
 
       {/* Bloco de Assinaturas e Atestados Legais (Exigência D) */}
-      <div className="bg-white border border-slate-200 rounded-lg p-5 shadow-sm space-y-6 print:border-slate-800 print:shadow-none print:break-inside-avoid">
-        <div className="border-b border-slate-200 pb-2">
-          <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">
+      <div className="bg-white border border-slate-200 rounded-lg p-3 print:p-2 shadow-sm space-y-3 print:space-y-1.5 print:border-slate-800 print:shadow-none print:break-inside-avoid folha-ponto-assinaturas-bloco">
+        <div className="border-b border-slate-200 pb-1">
+          <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
             Termos de Declaração, Atestado e Assinaturas
           </h3>
-          <p className="text-xs text-slate-500">
+          <p className="text-[11px] print:text-[9px] text-slate-500">
             Assinaturas formais de conformidade para a validade do espelho de ponto.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 pt-2">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 print:gap-3 pt-1">
           {/* Campo de Assinatura do Funcionário */}
-          <div className="flex flex-col justify-between border border-slate-200 rounded-lg p-4 bg-slate-50/50 print:bg-white print:border-slate-400">
-            <div className="space-y-2">
+          <div className="flex flex-col justify-between border border-slate-200 rounded p-2.5 print:p-2 bg-slate-50/50 print:bg-white print:border-slate-400 min-h-[60px] folha-ponto-assinatura-box">
+            <div className="space-y-1">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-800 uppercase tracking-wider block">
+                <span className="text-[11px] print:text-[9px] font-bold text-slate-800 uppercase tracking-wider block">
                   Atestado do Funcionário
                 </span>
                 {folha.assinatura_funcionario_cpf ? (
-                  <span className="text-[11px] font-semibold text-emerald-700">
+                  <span className="text-[10px] print:text-[8.5px] font-semibold text-emerald-700">
                     Assinado Eletronicamente
                   </span>
                 ) : (
-                  <span className="text-[11px] text-amber-700 font-medium">
+                  <span className="text-[10px] print:text-[8.5px] text-amber-700 font-medium">
                     Aguardando Assinatura
                   </span>
                 )}
               </div>
-              <p className="text-xs text-slate-700 leading-relaxed italic bg-white p-3 rounded border border-slate-200">
+              <p className="text-[10.5px] print:text-[8px] text-slate-700 leading-tight italic bg-white p-1.5 rounded border border-slate-200">
                 "Atesto que as informações registradas nesta folha de ponto, foram preenchidas por
                 mim, sendo de minha inteira responsabilidade. Declaro estar ciente da destinação dos
                 saldos descrita acima."
               </p>
             </div>
 
-            <div className="mt-8 pt-4 border-t border-slate-400 space-y-1.5">
+            <div className="mt-3 print:mt-1 pt-1.5 border-t border-slate-400 space-y-1">
               {folha.assinatura_funcionario_cpf ? (
-                <div className="text-center text-xs space-y-0.5">
+                <div className="text-center text-[10.5px] print:text-[8px] space-y-0.5">
                   <div className="font-bold text-slate-900">
                     {folha.assinatura_funcionario_nome || colab?.nome_completo}
                   </div>
-                  <div className="text-[11px] text-slate-600">
+                  <div className="text-[10px] print:text-[8px] text-slate-600">
                     CPF: {folha.assinatura_funcionario_cpf}
                   </div>
-                  <div className="text-[10px] text-slate-500">
+                  <div className="text-[9px] print:text-[7.5px] text-slate-500">
                     Assinado em:{' '}
                     {new Date(folha.assinatura_funcionario_em || '').toLocaleString('pt-BR')} • IP:{' '}
                     {folha.assinatura_funcionario_ip || 'Auditado'}
                   </div>
-                  <div className="text-[9px] text-emerald-800 font-semibold pt-1">
+                  <div className="text-[8.5px] text-emerald-800 font-semibold pt-0.5">
                     Portaria MTP nº 671/2021
                   </div>
                 </div>
               ) : (
-                <div className="space-y-3">
+                <div className="space-y-1.5">
                   <div className="text-center">
-                    <div className="text-xs font-bold text-slate-900">
+                    <div className="text-[11px] print:text-[8.5px] font-bold text-slate-900">
                       {colab?.nome_completo || 'Assinatura do Funcionário'}
                     </div>
-                    <div className="text-[11px] text-slate-500">CPF: {colab?.cpf || '---'}</div>
+                    <div className="text-[10px] print:text-[8px] text-slate-500">
+                      CPF: {colab?.cpf || '---'}
+                    </div>
                   </div>
 
                   {/* Botão de assinar na própria tela para o funcionário ou RH/Admin */}
@@ -1527,7 +1532,7 @@ export function FolhaPontoGrade() {
                         setPapelAssinaturaModal('funcionario')
                         setModalAssinaturaAberto(true)
                       }}
-                      className="h-8 text-xs bg-indigo-700 hover:bg-indigo-800 text-white w-full sm:w-auto"
+                      className="h-7 text-xs bg-indigo-700 hover:bg-indigo-800 text-white w-full sm:w-auto"
                     >
                       <ShieldCheck className="w-3.5 h-3.5 mr-1" />
                       Assinar como Funcionário (Portaria 671)
@@ -1536,7 +1541,7 @@ export function FolhaPontoGrade() {
 
                   {/* Exibição do Link Seguro para WhatsApp / Despacho Manual */}
                   {folha.assinatura_funcionario_token && (
-                    <div className="p-2 bg-slate-100 rounded text-[11px] text-slate-600 space-y-1 print:hidden">
+                    <div className="p-1.5 bg-slate-100 rounded text-[10px] text-slate-600 space-y-0.5 print:hidden">
                       <div className="font-semibold text-slate-700 flex items-center justify-between">
                         <span>Link seguro para o funcionário:</span>
                         <button
@@ -1551,7 +1556,7 @@ export function FolhaPontoGrade() {
                           Copiar Link
                         </button>
                       </div>
-                      <div className="truncate font-mono text-[10px] text-slate-500">
+                      <div className="truncate font-mono text-[9.5px] text-slate-500">
                         {`${window.location.origin}/assinar-ponto/${folha.assinatura_funcionario_token}`}
                       </div>
                     </div>
@@ -1562,56 +1567,56 @@ export function FolhaPontoGrade() {
           </div>
 
           {/* Campo de Assinatura do Gerente */}
-          <div className="flex flex-col justify-between border border-slate-200 rounded-lg p-4 bg-slate-50/50 print:bg-white print:border-slate-400">
-            <div className="space-y-2">
+          <div className="flex flex-col justify-between border border-slate-200 rounded p-2.5 print:p-2 bg-slate-50/50 print:bg-white print:border-slate-400 min-h-[60px] folha-ponto-assinatura-box">
+            <div className="space-y-1">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-800 uppercase tracking-wider block">
+                <span className="text-[11px] print:text-[9px] font-bold text-slate-800 uppercase tracking-wider block">
                   Atestado do Gerente
                 </span>
                 {folha.assinatura_gerente_cpf ? (
-                  <span className="text-[11px] font-semibold text-emerald-700">
+                  <span className="text-[10px] print:text-[8.5px] font-semibold text-emerald-700">
                     Assinado Eletronicamente
                   </span>
                 ) : (
-                  <span className="text-[11px] text-amber-700 font-medium">
+                  <span className="text-[10px] print:text-[8.5px] text-amber-700 font-medium">
                     Aguardando Assinatura
                   </span>
                 )}
               </div>
-              <p className="text-xs text-slate-700 leading-relaxed italic bg-white p-3 rounded border border-slate-200">
+              <p className="text-[10.5px] print:text-[8px] text-slate-700 leading-tight italic bg-white p-1.5 rounded border border-slate-200">
                 "Atesto que as informações registradas nesta folha de ponto, assim como o cálculo
                 das horas foram conferidas por mim. Declaro estar ciente da destinação dos saldos
                 descrita acima."
               </p>
             </div>
 
-            <div className="mt-8 pt-4 border-t border-slate-400 space-y-1.5">
+            <div className="mt-3 print:mt-1 pt-1.5 border-t border-slate-400 space-y-1">
               {folha.assinatura_gerente_cpf ? (
-                <div className="text-center text-xs space-y-0.5">
+                <div className="text-center text-[10.5px] print:text-[8px] space-y-0.5">
                   <div className="font-bold text-slate-900">
                     {folha.assinatura_gerente_nome || 'Gerência Responsável'}
                   </div>
-                  <div className="text-[11px] text-slate-600">
+                  <div className="text-[10px] print:text-[8px] text-slate-600">
                     CPF: {folha.assinatura_gerente_cpf}
                   </div>
-                  <div className="text-[10px] text-slate-500">
+                  <div className="text-[9px] print:text-[7.5px] text-slate-500">
                     Assinado em:{' '}
                     {new Date(folha.assinatura_gerente_em || '').toLocaleString('pt-BR')} • IP:{' '}
                     {folha.assinatura_gerente_ip || 'Auditado'}
                   </div>
-                  <div className="text-[9px] text-emerald-800 font-semibold pt-1">
+                  <div className="text-[8.5px] text-emerald-800 font-semibold pt-0.5">
                     Portaria MTP nº 671/2021
                   </div>
                 </div>
               ) : (
-                <div className="space-y-3">
+                <div className="space-y-1.5">
                   <div className="text-center">
-                    <div className="text-xs font-bold text-slate-900">
+                    <div className="text-[11px] print:text-[8.5px] font-bold text-slate-900">
                       {folha.expand?.conferido_por_id?.name ||
                         loja?.gerente ||
                         'Gerência / Responsável'}
                     </div>
-                    <div className="text-[11px] text-slate-500">
+                    <div className="text-[10px] print:text-[8px] text-slate-500">
                       Gerência / Loja {loja?.codigo || ''}
                     </div>
                   </div>
@@ -1624,7 +1629,7 @@ export function FolhaPontoGrade() {
                         setPapelAssinaturaModal('gerente')
                         setModalAssinaturaAberto(true)
                       }}
-                      className="h-8 text-xs bg-indigo-700 hover:bg-indigo-800 text-white w-full sm:w-auto"
+                      className="h-7 text-xs bg-indigo-700 hover:bg-indigo-800 text-white w-full sm:w-auto"
                     >
                       <ShieldCheck className="w-3.5 h-3.5 mr-1" />
                       Assinar como Gerente (Portaria 671)
@@ -1633,7 +1638,7 @@ export function FolhaPontoGrade() {
 
                   {/* Exibição do Link Seguro para WhatsApp / Despacho Manual */}
                   {folha.assinatura_gerente_token && (
-                    <div className="p-2 bg-slate-100 rounded text-[11px] text-slate-600 space-y-1 print:hidden">
+                    <div className="p-1.5 bg-slate-100 rounded text-[10px] text-slate-600 space-y-0.5 print:hidden">
                       <div className="font-semibold text-slate-700 flex items-center justify-between">
                         <span>Link seguro para o gerente:</span>
                         <button
@@ -1648,7 +1653,7 @@ export function FolhaPontoGrade() {
                           Copiar Link
                         </button>
                       </div>
-                      <div className="truncate font-mono text-[10px] text-slate-500">
+                      <div className="truncate font-mono text-[9.5px] text-slate-500">
                         {`${window.location.origin}/assinar-ponto/${folha.assinatura_gerente_token}`}
                       </div>
                     </div>
