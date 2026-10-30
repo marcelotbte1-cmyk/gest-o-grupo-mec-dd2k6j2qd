@@ -34,6 +34,9 @@ export interface AbaPagosDespesasCmvTabProps {
   setBuscaTexto: (t: string) => void
   onLimparTodosFiltros: () => void
   formatBRL: (v: number) => string
+  podeGerenciar?: boolean
+  onTrocarLoja?: (lancamentoId: string) => void
+  onExcluirLancamento?: (lancamentoId: string) => void
 }
 
 type CampoOrdenacaoPagos =
@@ -64,6 +67,9 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
   setBuscaTexto,
   onLimparTodosFiltros,
   formatBRL,
+  podeGerenciar = false,
+  onTrocarLoja,
+  onExcluirLancamento,
 }) => {
   const [colunaOrdenacao, setColunaOrdenacao] = useState<CampoOrdenacaoPagos>('data_pagamento')
   const [direcaoOrdenacao, setDirecaoOrdenacao] = useState<'asc' | 'desc'>('asc')
@@ -485,6 +491,9 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
                 >
                   Valor {renderIconeOrdenacao('valor')}
                 </th>
+                {podeGerenciar && (
+                  <th className="p-2.5 font-semibold text-center whitespace-nowrap">Ações</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -549,6 +558,36 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
                       <td className="p-2.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
                         {formatBRL(p.valor || 0)}
                       </td>
+
+                      {/* Ações para Administrador e Financeiro: Trocar loja e Excluir lançamento */}
+                      {podeGerenciar && (
+                        <td className="p-2.5 text-center whitespace-nowrap">
+                          <div className="flex items-center justify-center gap-1.5">
+                            {onTrocarLoja && p.lancamentoId && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => onTrocarLoja(p.lancamentoId)}
+                                className="h-7 text-[11px] px-2 text-slate-700 hover:text-amber-800 hover:bg-amber-50 border-slate-300 font-medium"
+                                title="Trocar loja do lançamento e de todas as parcelas (inclusive Pagas)"
+                              >
+                                Trocar loja
+                              </Button>
+                            )}
+                            {onExcluirLancamento && p.lancamentoId && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => onExcluirLancamento(p.lancamentoId)}
+                                className="h-7 text-[11px] px-2 text-rose-600 hover:text-rose-800 hover:bg-rose-50 font-medium"
+                                title="Excluir lançamento e todas as parcelas definitivamente"
+                              >
+                                Excluir lançamento
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   )
                 })
@@ -564,6 +603,9 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
                   <td className="p-2.5 text-right font-mono font-bold text-amber-900 text-sm whitespace-nowrap">
                     {formatBRL(totais.geral)}
                   </td>
+                  {podeGerenciar && (
+                    <td className="p-2.5 text-center font-mono text-slate-400">—</td>
+                  )}
                 </tr>
               </tfoot>
             )}

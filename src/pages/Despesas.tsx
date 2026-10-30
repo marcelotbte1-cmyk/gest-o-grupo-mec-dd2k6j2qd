@@ -80,6 +80,8 @@ import { GradeCmvFornecedoresTab } from '@/components/despesas/GradeCmvFornecedo
 import { ModalImportarDespesasEBoletos } from '@/components/despesas/ModalImportarDespesasEBoletos'
 import { AbaPagosDespesasCmvTab } from '@/components/despesas/AbaPagosDespesasCmvTab'
 import { ModalTrocarLojaLancamento } from '@/components/despesas/ModalTrocarLojaLancamento'
+import { ModalConfirmarExclusaoLancamento } from '@/components/despesas/ModalConfirmarExclusaoLancamento'
+import { obterLancamentoDespesaPorId } from '@/services/despesas'
 import {
   carregarTodasParcelasUmaVez,
   carregarParcelasCaixaMes,
@@ -319,6 +321,47 @@ export const Despesas: React.FC = () => {
   const [lancamentoParaTrocaLoja, setLancamentoParaTrocaLoja] = useState<DespesaLancamento | null>(
     null,
   )
+
+  // Modal Excluir Lançamento (ação linear com confirmação obrigatória e sem badges)
+  const [modalExcluirLancamentoOpen, setModalExcluirLancamentoOpen] = useState<boolean>(false)
+  const [lancamentoParaExclusao, setLancamentoParaExclusao] = useState<DespesaLancamento | null>(
+    null,
+  )
+
+  // Abertura com resolução do lançamento por id (a partir de parcelas pagas, vencidas, etc)
+  const abrirTrocaLojaPorLancamentoId = async (lancamentoId: string) => {
+    let lanc = lancamentos.find((l) => l.id === lancamentoId) || null
+    if (!lanc) {
+      lanc = await obterLancamentoDespesaPorId(lancamentoId)
+    }
+    if (!lanc) {
+      toast({
+        title: 'Lançamento não encontrado',
+        description: 'Não foi possível carregar os dados do lançamento vinculado.',
+        variant: 'destructive',
+      })
+      return
+    }
+    setLancamentoParaTrocaLoja(lanc)
+    setModalTrocarLojaOpen(true)
+  }
+
+  const abrirExclusaoPorLancamentoId = async (lancamentoId: string) => {
+    let lanc = lancamentos.find((l) => l.id === lancamentoId) || null
+    if (!lanc) {
+      lanc = await obterLancamentoDespesaPorId(lancamentoId)
+    }
+    if (!lanc) {
+      toast({
+        title: 'Lançamento não encontrado',
+        description: 'Não foi possível carregar os dados do lançamento vinculado.',
+        variant: 'destructive',
+      })
+      return
+    }
+    setLancamentoParaExclusao(lanc)
+    setModalExcluirLancamentoOpen(true)
+  }
 
   // Modal 1: Lançamento de Despesa (DRE) - com parcelamento e classificação
   const [modalLancDespesaOpen, setModalLancDespesaOpen] = useState<boolean>(false)
@@ -2060,43 +2103,32 @@ export const Despesas: React.FC = () => {
     }
   }
 
-  // Excluir Lançamento (Despesa ou Fornecedor)
-  const handleExcluirLancamento = async (lanc: DespesaLancamento) => {
-    const ehForn = isLancamentoFornecedor(lanc)
-    const rotulo = ehForn ? 'o lançamento de fornecedor (CMV)' : 'a despesa (DRE)'
-    const confirmacao = window.confirm(
-      `Deseja realmente excluir ${rotulo} de R$ ${lanc.valor.toFixed(2)}? Uma trilha de auditoria será registrada.`,
-    )
-    if (!confirmacao) return
+  // Excluir Lançamento (Despesa ou Fornecedor) via modal com confirmação explícita
+  const handleExcluirLancamento = (lanc: DespesaLancamento) => {
+    setLancamentoParaExclusao(lanc)
+    setModalExcluirLancamentoOpen(true)
+  }
 
-    const motivo = window.prompt('Informe a justificativa da exclusão para registro na auditoria:')
-    if (!motivo) {
-      toast({
-        title: 'Exclusão cancelada',
-        description: 'A justificativa é obrigatória para a auditoria.',
-      })
-      return
-    }
+  // Pós-exclusão: sincroniza estado local da listagem, parcelas pagas, agenda e recarrega totais
+  const handleExclusaoSucesso = async (lancExcluido: DespesaLancamento) => {
+    // 1. Remove do estado local de lançamentos
+    setLancamentos((prev) => prev.filter((l) => l.id !== lancExcluido.id))
 
-    try {
-      await excluirLancamentoDespesa(
-        lanc.id,
-        user?.id,
-        user?.name || user?.email || 'Usuário',
-        motivo,
-      )
-      toast({
-        title: 'Lançamento excluído',
-        description: 'Registro removido com auditoria gravada.',
-      })
-      carregarDados()
-    } catch (err: any) {
-      toast({
-        title: 'Erro ao excluir',
-        description: err?.message || 'Falha ao remover lançamento.',
-        variant: 'destructive',
-      })
-    }
+    // 2. Remove da lista de parcelas da agenda
+    setParcelasAgenda((prev) => prev.filter((p) => p.lancamento_id !== lancExcluido.id))
+
+    // 3. Remove da lista de parcelas da grade/pagos
+    setParcelasCaixaGrade((prev) => prev.filter((p) => p.lancamentoId !== lancExcluido.id))
+
+    // 4. Invalida cache da grade ano e recarrega dados de caixa, fornecedores e DRE em paralelo
+    setVersaoGradeAno((v) => v + 1)
+    await Promise.all([
+      carregarAgendaEFornecedoresAberto(),
+      carregarParcelasCaixaDaGrade(),
+      carregarResumoDreCards(lojas),
+    ]).catch((errRecarga) => {
+      console.warn('Aviso ao recarregar dados após exclusão:', errRecarga)
+    })
   }
 
   // Formatação em BRL
@@ -2146,6 +2178,8 @@ export const Despesas: React.FC = () => {
         onMarcarParcelasEmBloco={handleMarcarParcelasEmBloco}
         onRecarregar={carregarAgendaEFornecedoresAberto}
         formatBRL={formatBRL}
+        onTrocarLoja={abrirTrocaLojaPorLancamentoId}
+        onExcluirLancamento={abrirExclusaoPorLancamentoId}
       />
 
       {/* (1) NOVA BARRA DE AÇÃO NO TOPO DA PÁGINA COM 4 BOTÕES BEM VISÍVEIS (TEXTOS EXATOS, LINEAR SEM BADGES) */}
@@ -3010,6 +3044,9 @@ export const Despesas: React.FC = () => {
           setBuscaTexto={setBuscaTexto}
           onLimparTodosFiltros={handleLimparTodosFiltros}
           formatBRL={formatBRL}
+          podeGerenciar={podeGerenciar}
+          onTrocarLoja={abrirTrocaLojaPorLancamentoId}
+          onExcluirLancamento={abrirExclusaoPorLancamentoId}
         />
       )}
 
@@ -4276,6 +4313,18 @@ export const Despesas: React.FC = () => {
             ),
           )
 
+          // 2.1 Atualiza estado local da aba Pagos (parcelasCaixaGrade) imediatamente
+          setParcelasCaixaGrade((prev) =>
+            prev.map((item) =>
+              item.lancamentoId === lancAtualizado.id
+                ? {
+                    ...item,
+                    lojaId: novaLoja.id,
+                  }
+                : item,
+            ),
+          )
+
           // 3. Atualiza formulários de edição abertos, caso estejam em exibição
           if (lancDespesaEdicao && lancDespesaEdicao.id === lancAtualizado.id) {
             setFormDespLojaId(novaLoja.id)
@@ -4315,6 +4364,17 @@ export const Despesas: React.FC = () => {
             console.warn('Aviso ao recarregar dados após troca de loja:', errRecarga)
           })
         }}
+      />
+
+      {/* MODAL: CONFIRMAR EXCLUSÃO DEFINITIVA DO LANÇAMENTO E DE SUAS PARCELAS */}
+      <ModalConfirmarExclusaoLancamento
+        open={modalExcluirLancamentoOpen}
+        onOpenChange={setModalExcluirLancamentoOpen}
+        lancamento={lancamentoParaExclusao}
+        lojas={lojas}
+        usuarioId={user?.id || pb.authStore.record?.id || pb.authStore.model?.id}
+        usuarioNome={user?.name || user?.email || 'Usuário'}
+        onSucesso={handleExclusaoSucesso}
       />
 
       {/* MODAL: HISTÓRICO DE AUDITORIA DO LANÇAMENTO */}

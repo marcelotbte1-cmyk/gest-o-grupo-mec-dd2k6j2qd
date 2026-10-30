@@ -1450,6 +1450,17 @@ export async function obterVencimentosDoDia(dataRef?: string): Promise<ResumoVen
  * vinculadas (inclusive parcelas com status 'Paga'), em loop de updates atômicos/sequenciais.
  * Registra auditoria com usuario_id obrigatório (relação users), loja_anterior e loja_nova.
  */
+export async function obterLancamentoDespesaPorId(id: string): Promise<DespesaLancamento | null> {
+  try {
+    return await pb.collection('despesas_lancamentos').getOne<DespesaLancamento>(id, {
+      expand: 'loja_id,fornecedor_id,descricao_id,grupo_id',
+    })
+  } catch (err) {
+    console.warn(`Erro ao carregar lançamento ${id}:`, err)
+    return null
+  }
+}
+
 export async function alterarLojaLancamento(
   id: string,
   novaLojaId: string,
@@ -1572,34 +1583,67 @@ export async function excluirLancamentoDespesa(
   usuarioNome?: string,
   justificativa?: string,
 ): Promise<boolean> {
+  const userAuditId = usuarioId || pb.authStore.record?.id || pb.authStore.model?.id || ''
+  if (!userAuditId) {
+    throw new Error('Usuário autenticado é obrigatório para registrar a exclusão na auditoria.')
+  }
+
   try {
     const atual = await pb
       .collection('despesas_lancamentos')
-      .getOne<DespesaLancamento>(id)
+      .getOne<DespesaLancamento>(id, { expand: 'loja_id,fornecedor_id,descricao_id,grupo_id' })
       .catch(() => null)
 
-    if (atual) {
-      try {
-        const userAuditId = usuarioId || pb.authStore.record?.id || pb.authStore.model?.id || ''
+    // 1. Busca todas as parcelas do lançamento (Pagas, Pendentes, Vencidas)
+    const parcelas = await pb
+      .collection('despesas_parcelas')
+      .getFullList<DespesaParcela>({
+        filter: `lancamento_id = '${id}'`,
+      })
+      .catch(() => [])
 
-        if (userAuditId) {
-          await pb.collection('auditoria').create({
-            usuario_id: userAuditId,
-            entidade: 'despesas_lancamentos',
-            registro_id: id,
-            campo: 'exclusao',
-            valor_anterior: String(atual.valor),
-            valor_novo: '0',
-            justificativa:
-              justificativa ||
-              `Exclusão de despesa no valor de R$ ${atual.valor.toFixed(2)} por ${usuarioNome || 'usuário'}`,
-          })
-        }
-      } catch {
-        /* intentionally ignored */
-      }
+    // 2. Exclusão em cascata explícita de todas as parcelas vinculadas (garantia de zero parcelas órfãs)
+    for (const p of parcelas) {
+      await pb
+        .collection('despesas_parcelas')
+        .delete(p.id)
+        .catch((eParc) => {
+          console.warn(`Aviso ao excluir parcela ${p.id} em cascata:`, eParc)
+        })
     }
 
+    // 3. Auditoria obrigatória na coleção 'auditoria' (usuario_id relation users)
+    const valorAtual = atual?.valor || 0
+    const lojaNome = atual?.expand?.loja_id?.codigo
+      ? `${atual.expand.loja_id.codigo} — ${atual.expand.loja_id.nome}`
+      : atual?.loja_id || 'Loja não informada'
+    const descTexto =
+      atual?.fornecedor_nome ||
+      atual?.expand?.fornecedor_id?.nome_padronizado ||
+      atual?.expand?.descricao_id?.descricao_padronizada ||
+      atual?.expand?.grupo_id?.nome ||
+      atual?.observacao ||
+      'Lançamento'
+
+    const auditJustificativa =
+      justificativa?.trim() ||
+      `Exclusão em cascata do boleto (${descTexto}) no valor de R$ ${valorAtual.toFixed(2)} [${lojaNome}] e suas ${parcelas.length} parcelas por ${usuarioNome || 'Usuário'}`
+
+    try {
+      await pb.collection('auditoria').create({
+        usuario_id: userAuditId,
+        entidade: 'despesas_lancamentos',
+        registro_id: id,
+        campo: 'exclusao',
+        valor_anterior: String(valorAtual),
+        valor_novo: '0',
+        justificativa: auditJustificativa,
+      })
+    } catch (eAudit) {
+      console.warn('Aviso ao registrar auditoria de exclusão de lançamento:', eAudit)
+    }
+
+    // 4. Exclui o lançamento pai
     await pb.collection('despesas_lancamentos').delete(id)
     return true
   } catch (err) {

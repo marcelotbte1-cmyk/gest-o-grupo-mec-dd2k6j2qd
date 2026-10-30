@@ -38,6 +38,8 @@ export interface AgendaProximosPagamentosProps {
   onMarcarParcelasEmBloco?: (parcelaIds: string[], dataPagamento: string) => Promise<void>
   onRecarregar: () => void
   formatBRL: (val: number) => string
+  onTrocarLoja?: (lancamentoId: string) => void
+  onExcluirLancamento?: (lancamentoId: string) => void
 }
 
 export type GrupoPeriodoKey = 'vencidas' | 'esta_semana' | 'proxima_semana' | 'futuras'
@@ -65,6 +67,8 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
   onMarcarParcelasEmBloco,
   onRecarregar,
   formatBRL,
+  onTrocarLoja,
+  onExcluirLancamento,
 }) => {
   const STORAGE_KEY_LOJA_AGENDA = 'agenda_proximos_pagamentos_loja_id'
 
@@ -632,16 +636,40 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
                                 </td>
                                 {podeGerenciar && (
                                   <td className="p-2.5 text-center whitespace-nowrap">
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() => abrirConfirmacaoBaixa(parc)}
-                                      className="h-7 text-[11px] gap-1 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 border-emerald-300 font-semibold"
-                                      title="Dar baixa manual nesta parcela individual"
-                                    >
-                                      <CheckCircle2 className="w-3.5 h-3.5" />
-                                      Pagar
-                                    </Button>
+                                    <div className="flex items-center justify-center gap-1">
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => abrirConfirmacaoBaixa(parc)}
+                                        className="h-7 text-[11px] gap-1 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 border-emerald-300 font-semibold"
+                                        title="Dar baixa manual nesta parcela individual"
+                                      >
+                                        <CheckCircle2 className="w-3.5 h-3.5" />
+                                        Pagar
+                                      </Button>
+                                      {onTrocarLoja && parc.lancamento_id && (
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          onClick={() => onTrocarLoja(parc.lancamento_id)}
+                                          className="h-7 text-[11px] px-2 text-slate-700 hover:text-amber-800 hover:bg-amber-50 border-slate-300"
+                                          title="Trocar loja do lançamento e de todas as parcelas"
+                                        >
+                                          Trocar loja
+                                        </Button>
+                                      )}
+                                      {onExcluirLancamento && parc.lancamento_id && (
+                                        <Button
+                                          size="sm"
+                                          variant="ghost"
+                                          onClick={() => onExcluirLancamento(parc.lancamento_id)}
+                                          className="h-7 text-[11px] px-2 text-rose-600 hover:text-rose-800 hover:bg-rose-50"
+                                          title="Excluir lançamento e todas as parcelas definitivamente"
+                                        >
+                                          Excluir
+                                        </Button>
+                                      )}
+                                    </div>
                                   </td>
                                 )}
                               </tr>
