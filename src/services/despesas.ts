@@ -1530,9 +1530,6 @@ export async function alterarLojaLancamento(
     data: agoraIso,
     usuario_id: userAuditId,
     usuario_nome: usuarioNome,
-    campo: 'loja_id',
-    valor_anterior: lojaAnteriorId,
-    valor_novo: novaLojaId,
     acao: 'edicao',
     detalhes: justificativaTexto,
   }
