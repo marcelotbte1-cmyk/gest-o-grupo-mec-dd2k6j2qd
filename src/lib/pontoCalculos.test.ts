@@ -719,4 +719,66 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     // Saldo acumulado: 480 - 480 = 0 (reduz exatamente em 8h na mesma atualização)
     expect(resultado.saldoNormalMinutos).toBe(0)
   })
+
+  it('Três tipos de folga: folga semanal (não abate nada), folga banco horas (abate normal) e folga feriado (abate feriado)', () => {
+    const lancamentos: PontoLancamentoDiario[] = [
+      // 1. Folga semanal (DSR / descanso previsto na escala): não abate nada
+      {
+        id: 'f_sem',
+        folha_id: 'f1',
+        data: '2026-10-06',
+        dia_semana: 'TER',
+        dia_ordem: 11,
+        tipo_dia: 'folga_semanal',
+      },
+      // 2. Folga banco de horas: abate jornada prevista do banco NORMAL
+      {
+        id: 'f_banco',
+        folha_id: 'f1',
+        data: '2026-10-07',
+        dia_semana: 'QUA',
+        dia_ordem: 12,
+        tipo_dia: 'folga_banco_horas',
+      },
+      // 3. Folga feriado: abate jornada prevista do banco de FERIADOS
+      {
+        id: 'f_fer',
+        folha_id: 'f1',
+        data: '2026-10-08',
+        dia_semana: 'QUI',
+        dia_ordem: 13,
+        tipo_dia: 'folga_feriado',
+      },
+    ]
+
+    const resultado = recalcularEValidarGrade(lancamentos, '8h', false)
+    const [lSemanal, lBanco, lFeriado] = resultado.lancamentosAtualizados
+
+    // Folga semanal: saldo zero
+    expect(lSemanal.tipo_dia).toBe('folga_semanal')
+    expect(lSemanal.eh_folga).toBe(true)
+    expect(lSemanal.jornada_prevista_minutos).toBe(0)
+    expect(lSemanal.debito_minutos).toBe(0)
+    expect(lSemanal.saldo_dia_minutos).toBe(0)
+
+    // Folga banco horas: abate do banco normal (-480min)
+    expect(lBanco.tipo_dia).toBe('folga_banco_horas')
+    expect(lBanco.eh_folga).toBe(true)
+    expect(lBanco.banco_tipo).toBe('normal')
+    expect(lBanco.jornada_prevista_minutos).toBe(480)
+    expect(lBanco.debito_minutos).toBe(480)
+    expect(lBanco.saldo_dia_minutos).toBe(-480)
+
+    // Folga feriado: abate do banco de feriados (-480min)
+    expect(lFeriado.tipo_dia).toBe('folga_feriado')
+    expect(lFeriado.eh_folga).toBe(true)
+    expect(lFeriado.banco_tipo).toBe('feriado')
+    expect(lFeriado.jornada_prevista_minutos).toBe(480)
+    expect(lFeriado.debito_minutos).toBe(480)
+    expect(lFeriado.saldo_dia_minutos).toBe(-480)
+
+    // Saldos consolidados da folha
+    expect(resultado.saldoNormalMinutos).toBe(-480)
+    expect(resultado.saldoFeriadoMinutos).toBe(-480)
+  })
 })

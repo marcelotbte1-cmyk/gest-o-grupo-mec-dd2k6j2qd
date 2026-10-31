@@ -100,7 +100,7 @@ export function FolhasPontoLista() {
   const [folhas, setFolhas] = useState<PontoFolha[]>([])
   const [carregando, setCarregando] = useState<boolean>(true)
   const [erroAoCarregar, setErroAoCarregar] = useState<string | null>(null)
-  const [abaAtiva, setAbaAtiva] = useState<'aberto' | 'encerradas'>('aberto')
+  const [abaAtiva, setAbaAtiva] = useState<'aberto' | 'fechadas' | 'arquivadas'>('aberto')
 
   // Modal de Criação de Folha
   const [modalNovoAberto, setModalNovoAberto] = useState<boolean>(false)
@@ -445,15 +445,32 @@ export function FolhasPontoLista() {
     })
   }, [folhas, busca])
 
-  // Divisão por status para contagem nas abas:
-  // "Em aberto" inclui: Em preenchimento, Conferida, Aguardando assinaturas
-  // "Encerradas" inclui: Fechada (com ambas assinaturas registradas e ciclo homologado)
+  // Divisão por situação/status para abas e filtros:
+  // 1. "Em aberto": Em preenchimento, Conferida, Concluída pelo gerente, Em fechamento RH, Aguardando assinaturas
+  //    (NÃO inclui Fechada nem Arquivada)
+  // 2. "Fechadas/Assinadas": Fechada (concluídas com assinaturas e fechamento, prontas para arquivar pelo RH)
+  // 3. "Arquivadas": Fechada/Arquivada, Arquivada (após arquivadas, somem de Em aberto e aparecem somente aqui)
   const folhasEmAberto = useMemo(() => {
-    return folhasFiltradasPorBusca.filter((f) => f.status !== 'Fechada')
+    return folhasFiltradasPorBusca.filter(
+      (f) => f.status !== 'Fechada' && f.status !== 'Fechada/Arquivada' && f.status !== 'Arquivada',
+    )
   }, [folhasFiltradasPorBusca])
 
-  const folhasEncerradas = useMemo(() => {
+  const folhasFechadasAssinadas = useMemo(() => {
     return folhasFiltradasPorBusca.filter((f) => f.status === 'Fechada')
+  }, [folhasFiltradasPorBusca])
+
+  const folhasArquivadas = useMemo(() => {
+    return folhasFiltradasPorBusca.filter(
+      (f) => f.status === 'Fechada/Arquivada' || f.status === 'Arquivada',
+    )
+  }, [folhasFiltradasPorBusca])
+
+  // Alias para relatórios e exportações que consideram folhas homologadas
+  const folhasEncerradas = useMemo(() => {
+    return folhasFiltradasPorBusca.filter(
+      (f) => f.status === 'Fechada' || f.status === 'Fechada/Arquivada' || f.status === 'Arquivada',
+    )
   }, [folhasFiltradasPorBusca])
 
   // Função para exportar CSV do Relatório Resumo do Ciclo (Item 3)
@@ -638,8 +655,10 @@ export function FolhasPontoLista() {
 
   // Folhas exibidas na aba ativa
   const folhasExibidas = useMemo(() => {
-    return abaAtiva === 'aberto' ? folhasEmAberto : folhasEncerradas
-  }, [abaAtiva, folhasEmAberto, folhasEncerradas])
+    if (abaAtiva === 'aberto') return folhasEmAberto
+    if (abaAtiva === 'fechadas') return folhasFechadasAssinadas
+    return folhasArquivadas
+  }, [abaAtiva, folhasEmAberto, folhasFechadasAssinadas, folhasArquivadas])
 
   // Métricas agregadas da aba ativa
   const totais = useMemo(() => {
@@ -1140,12 +1159,12 @@ export function FolhasPontoLista() {
         </div>
       </div>
 
-      {/* Abas por Status: Em aberto vs. Encerradas (Texto linear, sem balões coloridos) */}
-      <div className="flex items-center gap-6 border-b border-slate-200 text-xs">
+      {/* Abas e Filtros por Situação: Em aberto, Fechadas/Assinadas e Arquivadas (Texto linear, sem badges) */}
+      <div className="flex items-center gap-6 border-b border-slate-200 text-xs overflow-x-auto">
         <button
           type="button"
           onClick={() => setAbaAtiva('aberto')}
-          className={`pb-2.5 font-medium transition-colors border-b-2 -mb-px flex items-center gap-1.5 ${
+          className={`pb-2.5 font-medium transition-colors border-b-2 -mb-px flex items-center gap-1.5 shrink-0 ${
             abaAtiva === 'aberto'
               ? 'border-slate-900 text-slate-900 font-bold'
               : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -1153,21 +1172,38 @@ export function FolhasPontoLista() {
         >
           <span>Em aberto ({folhasEmAberto.length})</span>
           <span className="text-[10px] text-slate-400 font-normal">
-            • Em preenchimento, conferidas e aguardando assinaturas
+            • Preenchimento, conferidas e aguardando assinaturas
           </span>
         </button>
 
         <button
           type="button"
-          onClick={() => setAbaAtiva('encerradas')}
-          className={`pb-2.5 font-medium transition-colors border-b-2 -mb-px flex items-center gap-1.5 ${
-            abaAtiva === 'encerradas'
+          onClick={() => setAbaAtiva('fechadas')}
+          className={`pb-2.5 font-medium transition-colors border-b-2 -mb-px flex items-center gap-1.5 shrink-0 ${
+            abaAtiva === 'fechadas'
               ? 'border-slate-900 text-slate-900 font-bold'
               : 'border-transparent text-slate-500 hover:text-slate-800'
           }`}
         >
-          <span>Encerradas ({folhasEncerradas.length})</span>
-          <span className="text-[10px] text-slate-400 font-normal">• Fechadas e assinadas</span>
+          <span>Fechadas / Assinadas ({folhasFechadasAssinadas.length})</span>
+          <span className="text-[10px] text-slate-400 font-normal">
+            • Prontas para arquivar pelo RH
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setAbaAtiva('arquivadas')}
+          className={`pb-2.5 font-medium transition-colors border-b-2 -mb-px flex items-center gap-1.5 shrink-0 ${
+            abaAtiva === 'arquivadas'
+              ? 'border-slate-900 text-slate-900 font-bold'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <span>Arquivadas ({folhasArquivadas.length})</span>
+          <span className="text-[10px] text-slate-400 font-normal">
+            • Histórico arquivado (desarquivamento só Admin)
+          </span>
         </button>
       </div>
 
@@ -1176,13 +1212,19 @@ export function FolhasPontoLista() {
         <Card className="border-slate-200 bg-white">
           <CardContent className="p-3">
             <div className="text-[11px] font-medium text-slate-500 uppercase">
-              {abaAtiva === 'aberto' ? 'Folhas Em Aberto' : 'Folhas Encerradas'}
+              {abaAtiva === 'aberto'
+                ? 'Folhas Em Aberto'
+                : abaAtiva === 'fechadas'
+                  ? 'Fechadas / Assinadas'
+                  : 'Folhas Arquivadas'}
             </div>
             <div className="text-xl font-bold text-slate-900 mt-0.5">{totais.total}</div>
             <div className="text-[10px] text-slate-400 mt-0.5">
               {abaAtiva === 'aberto'
                 ? `${totais.emPreenchimento} em preenchimento • ${totais.conferidas} conferidas`
-                : `${totais.fechadas} com fechamento homologado`}
+                : abaAtiva === 'fechadas'
+                  ? `${totais.fechadas} aguardando arquivamento`
+                  : `${folhasArquivadas.length} arquivadas`}
             </div>
           </CardContent>
         </Card>
@@ -1256,12 +1298,16 @@ export function FolhasPontoLista() {
             <CardTitle className="text-sm font-semibold text-slate-800">
               {abaAtiva === 'aberto'
                 ? `Folhas Em Aberto (${folhasExibidas.length})`
-                : `Folhas Encerradas (${folhasExibidas.length})`}
+                : abaAtiva === 'fechadas'
+                  ? `Folhas Fechadas e Assinadas (${folhasExibidas.length})`
+                  : `Folhas Arquivadas (${folhasExibidas.length})`}
             </CardTitle>
             <CardDescription className="text-xs text-slate-500 mt-0.5">
               {abaAtiva === 'aberto'
-                ? 'Folhas em preenchimento e conferidas aguardando fechamento mensal pelo RH'
-                : 'Folhas fechadas com saldos finais e destinação decidida (repassado vs. pago)'}
+                ? 'Folhas em preenchimento, conferidas e em processo de assinatura'
+                : abaAtiva === 'fechadas'
+                  ? 'Folhas fechadas com assinaturas prontas para arquivamento pelo RH'
+                  : 'Folhas arquivadas definitivamente — somente o Administrador pode desarquivar'}
             </CardDescription>
           </div>
         </CardHeader>
@@ -1297,12 +1343,16 @@ export function FolhasPontoLista() {
               <p className="text-sm font-medium text-slate-700">
                 {abaAtiva === 'aberto'
                   ? 'Nenhuma folha em aberto encontrada para este filtro'
-                  : 'Nenhuma folha encerrada encontrada para este filtro'}
+                  : abaAtiva === 'fechadas'
+                    ? 'Nenhuma folha fechada/assinada encontrada para este filtro'
+                    : 'Nenhuma folha arquivada encontrada para este filtro'}
               </p>
               <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
                 {abaAtiva === 'aberto'
-                  ? 'Todas as folhas deste período foram fechadas ou ainda não foram geradas.'
-                  : 'As folhas fechadas com decisão de saldos aparecerão nesta aba.'}
+                  ? 'Todas as folhas deste período foram fechadas/arquivadas ou ainda não foram geradas.'
+                  : abaAtiva === 'fechadas'
+                    ? 'As folhas fechadas prontas para arquivamento aparecerão nesta aba.'
+                    : 'As folhas arquivadas pelo RH aparecerão nesta aba.'}
               </p>
               {podeCriar && abaAtiva === 'aberto' && (
                 <div className="flex items-center justify-center gap-2 mt-4">
@@ -1344,7 +1394,7 @@ export function FolhasPontoLista() {
                     <th className="py-2.5 px-3 font-semibold text-right">Horas Trab.</th>
                     <th className="py-2.5 px-3 font-semibold text-right">Saldo Normal</th>
                     <th className="py-2.5 px-3 font-semibold text-right">Saldo Dom/Fer</th>
-                    {abaAtiva === 'encerradas' && (
+                    {abaAtiva !== 'aberto' && (
                       <th className="py-2.5 px-3 font-semibold">Destino do Saldo</th>
                     )}
                     <th className="py-2.5 px-3 text-center font-semibold">Ação</th>
@@ -1473,8 +1523,8 @@ export function FolhasPontoLista() {
                           {minutosParaHora(saldoFeriado, true)}
                         </td>
 
-                        {/* Destino dos Saldos na aba Encerradas (Texto linear simples) */}
-                        {abaAtiva === 'encerradas' && (
+                        {/* Destino dos Saldos nas abas Fechadas e Arquivadas (Texto linear simples) */}
+                        {abaAtiva !== 'aberto' && (
                           <td className="py-3 px-3 text-[11px] text-slate-600">
                             <div className="space-y-0.5">
                               <div>

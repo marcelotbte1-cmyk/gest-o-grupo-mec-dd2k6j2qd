@@ -324,10 +324,16 @@ export function recalcularEValidarGrade(
     // Normalizar tipo_dia e eh_folga para compatibilidade bidirecional
     let tipoDia = clone.tipo_dia
     if (!tipoDia) {
-      tipoDia = clone.eh_folga ? 'folga' : 'trabalho'
+      tipoDia = clone.eh_folga ? 'folga_semanal' : 'trabalho'
     }
     clone.tipo_dia = tipoDia
-    clone.eh_folga = tipoDia === 'folga'
+    const ehQualquerFolga =
+      tipoDia === 'folga' ||
+      tipoDia === 'folga_semanal' ||
+      tipoDia === 'folga_banco_horas' ||
+      tipoDia === 'folga_feriado' ||
+      tipoDia === 'folga_compensatoria'
+    clone.eh_folga = ehQualquerFolga
 
     // Determinar banco_tipo padrão para o dia
     let bancoTipo: 'normal' | 'feriado' = 'normal'
@@ -346,34 +352,64 @@ export function recalcularEValidarGrade(
       false,
     )
 
-    // (A) FOLGA REGULAR (DSR / folga da escala padrão) vs FOLGA EXTRA
-    // Regra: quando um dia é marcado como folga EXTRA (tipo_dia 'folga' além do escalado ou 'folga_compensatoria'),
-    // o saldo de horas do dia fica NEGATIVO no valor da jornada escalada (folga consome as horas do dia),
-    // de modo que o saldo acumulado da folha diminua automaticamente na mesma atualização.
-    // Dias de DSR regular (domingo padrão ou dia sem jornada prevista) continuam saldo zero.
-    if (tipoDia === 'folga' || tipoDia === 'folga_compensatoria') {
+    // (A) TRÊS TIPOS DE FOLGA + LEGADOS:
+    // 1. Folga semanal ('folga_semanal' ou legado 'folga' regular): descanso previsto na escala, NÃO abate nada (saldo zero).
+    // 2. Folga banco horas ('folga_banco_horas' ou legado 'folga_compensatoria' / folga extra): abate da jornada prevista do banco NORMAL de horas (-previstaPadrao, banco_tipo='normal').
+    // 3. Folga feriado ('folga_feriado'): folga concedida compensando feriado trabalhado, abate da jornada prevista do banco de FERIADOS (-previstaPadrao, banco_tipo='feriado').
+    if (ehQualquerFolga) {
       clone.horas_trabalhadas_minutos = 0
+      clone.horas_compensar_minutos = 0
+      clone.inconsistencias = []
 
-      // Se é domingo (DSR natural da escala em rua) ou dia sem escala (previstaPadrao === 0)
-      // é uma folga regular: saldo zero.
-      // Se era dia escalado de trabalho (previstaPadrao > 0) e o gerente marcou folga (folga extra/concedida),
-      // a folga debita a jornada prevista escalada (-previstaPadrao), diminuindo o saldo de horas da folha.
-      const ehFolgaEscaladaRegular = ehDomingo || previstaPadrao === 0
+      const ehDomingoOuSemEscala = ehDomingo || previstaPadrao === 0
 
-      if (ehFolgaEscaladaRegular && tipoDia !== 'folga_compensatoria') {
+      // Se for explicitamente 'folga_banco_horas' OU 'folga_compensatoria'
+      if (tipoDia === 'folga_banco_horas' || tipoDia === 'folga_compensatoria') {
+        const jornadaAbate = previstaPadrao > 0 ? previstaPadrao : tipoJornada === '6h' ? 360 : 480
+        clone.banco_tipo = 'normal'
+        clone.jornada_prevista_minutos = jornadaAbate
+        clone.credito_minutos = 0
+        clone.debito_minutos = jornadaAbate
+        clone.saldo_dia_minutos = -jornadaAbate
+        return clone
+      }
+
+      // Se for explicitamente 'folga_feriado'
+      if (tipoDia === 'folga_feriado') {
+        const jornadaAbate = previstaPadrao > 0 ? previstaPadrao : tipoJornada === '6h' ? 360 : 480
+        clone.banco_tipo = 'feriado'
+        clone.jornada_prevista_minutos = jornadaAbate
+        clone.credito_minutos = 0
+        clone.debito_minutos = jornadaAbate
+        clone.saldo_dia_minutos = -jornadaAbate
+        return clone
+      }
+
+      // Se for 'folga_semanal' ou legado 'folga'
+      if (tipoDia === 'folga_semanal') {
+        // Folga semanal é descanso previsto: NÃO abate nada do saldo
+        clone.jornada_prevista_minutos = 0
+        clone.credito_minutos = 0
+        clone.debito_minutos = 0
+        clone.saldo_dia_minutos = 0
+        return clone
+      }
+
+      // Legado tipo_dia === 'folga':
+      // Se era dia regular sem escala ou domingo, saldo zero; se era dia de trabalho marcado com folga, abatia banco normal.
+      if (ehDomingoOuSemEscala) {
         clone.jornada_prevista_minutos = 0
         clone.credito_minutos = 0
         clone.debito_minutos = 0
         clone.saldo_dia_minutos = 0
       } else {
+        clone.banco_tipo = 'normal'
         clone.jornada_prevista_minutos = previstaPadrao
         clone.credito_minutos = 0
         clone.debito_minutos = previstaPadrao
         clone.saldo_dia_minutos = -previstaPadrao
       }
 
-      clone.horas_compensar_minutos = 0
-      clone.inconsistencias = []
       return clone
     }
 

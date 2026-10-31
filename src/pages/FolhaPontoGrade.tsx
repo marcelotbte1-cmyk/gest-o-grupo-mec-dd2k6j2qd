@@ -233,16 +233,20 @@ export function FolhaPontoGrade() {
   // - Administrador pode editar e tem autonomia total em todas as fases.
   const gerenteBloqueadoPorFuncionario = isGerente && Boolean(folha?.aberta_por_funcionario)
 
+  const ehArquivada = folha?.status === 'Fechada/Arquivada' || folha?.status === 'Arquivada'
+
   const podeEditar = isAdmin
     ? true
-    : isLoja
-      ? folha?.status === 'Em preenchimento'
-      : gerenteBloqueadoPorFuncionario
-        ? false
-        : (can('ponto', 'editar') ||
-            (can('colaboradores', 'editar') && folha?.status !== 'Conferida')) &&
-          folha?.status !== 'Fechada' &&
-          folha?.status !== 'Aguardando assinaturas'
+    : ehArquivada
+      ? false
+      : isLoja
+        ? folha?.status === 'Em preenchimento'
+        : gerenteBloqueadoPorFuncionario
+          ? false
+          : (can('ponto', 'editar') ||
+              (can('colaboradores', 'editar') && folha?.status !== 'Conferida')) &&
+            folha?.status !== 'Fechada' &&
+            folha?.status !== 'Aguardando assinaturas'
 
   // Perfil RH dedicado ou Admin com poderes de gestão de ponto
   const isRH =
@@ -254,7 +258,13 @@ export function FolhaPontoGrade() {
       (can('ponto', 'editar') || can('colaboradores', 'editar')))
 
   // Permissão estrita para fechar a folha: RH / Admin (Gerente, Funcionário e Loja NÃO fecham)
-  const podeFechar = isRH
+  // Folha arquivada NÃO pode ser fechada novamente sem desarquivar
+  const podeFechar = isRH && !ehArquivada
+
+  // As 2 assinaturas concluídas (Funcionário e Gerente)
+  const funcionarioAssinou = Boolean(folha?.assinatura_funcionario_cpf)
+  const gerenteAssinou = Boolean(folha?.assinatura_gerente_cpf)
+  const duasAssinaturasConcluidas = funcionarioAssinou && gerenteAssinou
 
   // ITEM (3) RESETAR PIN:
   // "Gerente não pode ter o campo resetar pin na tela de folha de ponto, somente o RH e o administrador podem ter esta condição."
@@ -417,12 +427,15 @@ export function FolhaPontoGrade() {
     })
   }
 
-  // Alteração de Tipo de Dia (Trabalho, Folga, Folga Compensatória, Falta Injustificada, Falta Justificada, Afastado)
+  // Alteração de Tipo de Dia (Trabalho, Folga semanal, Folga banco horas, Folga feriado, Falta Injustificada, Falta Justificada, Afastado)
   const handleAlterarTipoDia = (
     index: number,
     novoTipo:
       | 'trabalho'
       | 'folga'
+      | 'folga_semanal'
+      | 'folga_banco_horas'
+      | 'folga_feriado'
       | 'folga_compensatoria'
       | 'falta_injustificada'
       | 'falta_justificada'
@@ -455,16 +468,14 @@ export function FolhaPontoGrade() {
 
       const atualizado = { ...item, tipo_dia: novoTipo }
 
-      if (novoTipo === 'folga') {
+      if (
+        novoTipo === 'folga' ||
+        novoTipo === 'folga_semanal' ||
+        novoTipo === 'folga_banco_horas' ||
+        novoTipo === 'folga_feriado' ||
+        novoTipo === 'folga_compensatoria'
+      ) {
         atualizado.eh_folga = true
-        atualizado.entrada = ''
-        atualizado.intervalo1_saida = ''
-        atualizado.intervalo1_retorno = ''
-        atualizado.intervalo2_saida = ''
-        atualizado.intervalo2_retorno = ''
-        atualizado.saida = ''
-      } else if (novoTipo === 'folga_compensatoria') {
-        atualizado.eh_folga = false
         atualizado.entrada = ''
         atualizado.intervalo1_saida = ''
         atualizado.intervalo1_retorno = ''
@@ -817,19 +828,33 @@ export function FolhaPontoGrade() {
                 </Button>
               )}
 
-            {/* 4. BOTÃO "Assinar e Arquivar" (Item 10: Admin vê em qualquer fase; RH após assinaturas ou fechada) */}
-            {(isAdmin ||
-              (podeFechar &&
-                (folha.status === 'Aguardando assinaturas' || folha.status === 'Fechada'))) && (
+            {/* 4. BOTÃO "Arquivar folha" (Item 7: RH e Admin conferem com as 2 assinaturas concluídas ou fechada) */}
+            {folha.status !== 'Fechada/Arquivada' &&
+              folha.status !== 'Arquivada' &&
+              (isAdmin || (isRH && (duasAssinaturasConcluidas || folha.status === 'Fechada'))) && (
+                <Button
+                  size="sm"
+                  disabled={arquivando}
+                  onClick={handleArquivarFolha}
+                  className="h-8 text-xs bg-emerald-700 hover:bg-emerald-800 text-white flex items-center gap-1.5 shadow-sm font-medium"
+                  title="Arquivar folha de ponto com assinaturas concluídas"
+                >
+                  <Archive className="w-4 h-4 text-white" />
+                  <span>{arquivando ? 'Arquivando...' : 'Arquivar folha'}</span>
+                </Button>
+              )}
+
+            {/* Ícone de Imprimir Folha em destaque no cabeçalho quando assinaturas concluídas (Item 7) */}
+            {duasAssinaturasConcluidas && (
               <Button
+                variant="outline"
                 size="sm"
-                disabled={arquivando}
-                onClick={handleArquivarFolha}
-                className="h-8 text-xs bg-emerald-700 hover:bg-emerald-800 text-white flex items-center gap-1.5 shadow-sm font-medium"
-                title="Assinar e arquivar folha de ponto encerrada"
+                onClick={() => window.print()}
+                className="h-8 text-xs border-indigo-400 text-indigo-700 hover:bg-indigo-50 flex items-center gap-1.5 shadow-sm font-medium"
+                title="Imprimir folha assinada"
               >
-                <Archive className="w-4 h-4 text-white" />
-                <span>{arquivando ? 'Arquivando...' : 'Assinar e Arquivar'}</span>
+                <Printer className="w-4 h-4 text-indigo-600" />
+                <span>Imprimir</span>
               </Button>
             )}
           </div>
@@ -897,36 +922,66 @@ export function FolhaPontoGrade() {
             </>
           )}
 
-          {/* Se a folha estiver Fechada ou Fechada/Arquivada e for RH/Admin, permite reabertura */}
-          {podeFechar &&
-            (folha.status === 'Fechada' ||
-              folha.status === 'Fechada/Arquivada' ||
-              folha.status === 'Arquivada') && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={async () => {
-                  if (!window.confirm('Deseja reabrir esta folha fechada para correções?')) return
-                  try {
-                    const reaberta = await reabrirFolhaPonto(
-                      folha.id,
-                      user?.id || '',
-                      user?.name || 'RH',
-                      'Reabertura manual solicitada na grade',
-                    )
-                    setFolha(reaberta)
-                    toast.success('Folha reaberta para edições.')
-                  } catch (e: any) {
-                    toast.error(e.message || 'Erro ao reabrir folha.')
-                  }
-                }}
-                className="h-7 text-xs text-slate-600 hover:text-slate-900 flex items-center gap-1"
-                title="Reabrir a folha para edições"
-              >
-                <Unlock className="w-3 h-3 mr-0.5" />
-                <span>Reabrir folha</span>
-              </Button>
-            )}
+          {/* Se a folha estiver Arquivada: SOMENTE Administrador pode desarquivar/reabrir (RH NÃO pode desarquivar) */}
+          {(folha.status === 'Fechada/Arquivada' || folha.status === 'Arquivada') && isAdmin && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={async () => {
+                if (
+                  !window.confirm(
+                    'Deseja desarquivar esta folha de ponto? Ela voltará para Fechada/Assinada para correções.',
+                  )
+                )
+                  return
+                try {
+                  const reaberta = await reabrirFolhaPonto(
+                    folha.id,
+                    user?.id || '',
+                    user?.name || 'Administrador',
+                    'Desarquivamento manual efetuado pelo Administrador',
+                  )
+                  setFolha(reaberta)
+                  toast.success('Folha desarquivada com sucesso pelo Administrador!')
+                } catch (e: any) {
+                  toast.error(e.message || 'Erro ao desarquivar folha.')
+                }
+              }}
+              className="h-7 text-xs border-purple-300 text-purple-700 hover:bg-purple-50 flex items-center gap-1"
+              title="Desarquivar folha (Exclusivo Administrador)"
+            >
+              <Unlock className="w-3 h-3 mr-0.5 text-purple-600" />
+              <span>Desarquivar folha</span>
+            </Button>
+          )}
+
+          {/* Se a folha estiver Fechada (mas NÃO arquivada), RH e Admin podem reabrir */}
+          {folha.status === 'Fechada' && podeFechar && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={async () => {
+                if (!window.confirm('Deseja reabrir esta folha fechada para correções?')) return
+                try {
+                  const reaberta = await reabrirFolhaPonto(
+                    folha.id,
+                    user?.id || '',
+                    user?.name || 'RH',
+                    'Reabertura manual solicitada na grade',
+                  )
+                  setFolha(reaberta)
+                  toast.success('Folha reaberta para edições.')
+                } catch (e: any) {
+                  toast.error(e.message || 'Erro ao reabrir folha.')
+                }
+              }}
+              className="h-7 text-xs text-slate-600 hover:text-slate-900 flex items-center gap-1"
+              title="Reabrir a folha para edições"
+            >
+              <Unlock className="w-3 h-3 mr-0.5" />
+              <span>Reabrir folha</span>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -1181,11 +1236,13 @@ export function FolhaPontoGrade() {
             <strong>Trabalho:</strong> expediente comum conforme turno
           </span>
           <span>
-            <strong>Folga:</strong> DSR / folga da escala
+            <strong>Folga semanal:</strong> descanso previsto, não abate nada
           </span>
           <span>
-            <strong>Folga (abate horas):</strong> folga extraordinária que debita a jornada do dia
-            do banco
+            <strong>Folga banco horas:</strong> folga concedida que abate do saldo normal
+          </span>
+          <span>
+            <strong>Folga feriado:</strong> folga que abate do saldo de feriados
           </span>
           <span>
             <strong>Falta Injust.:</strong> desconto do dia e saldo negativo
@@ -1194,7 +1251,7 @@ export function FolhaPontoGrade() {
             <strong>Falta Just.:</strong> atestado médico (dia abonado)
           </span>
           <span>
-            <strong>Afastado:</strong> licença / afastamento INSS (saldo zero, sem débito/crédito)
+            <strong>Afastado:</strong> licença / afastamento INSS (saldo zero)
           </span>
         </div>
 
@@ -1305,14 +1362,15 @@ export function FolhaPontoGrade() {
                       {/* Seletor do Tipo do Dia */}
                       <td className="py-0.5 px-0.5 text-center print:py-0">
                         <select
-                          value={item.tipo_dia || (item.eh_folga ? 'folga' : 'trabalho')}
+                          value={item.tipo_dia || (item.eh_folga ? 'folga_semanal' : 'trabalho')}
                           disabled={!podeEditar}
                           onChange={(e) => handleAlterarTipoDia(index, e.target.value as any)}
-                          className="h-6 print:h-4 w-full max-w-[102px] print:max-w-[80px] text-[10.5px] print:text-[8.5px] font-medium bg-white border border-slate-300 rounded px-0.5 text-slate-800 focus:outline-none focus:ring-1 focus:ring-slate-400"
+                          className="h-6 print:h-4 w-full max-w-[108px] print:max-w-[80px] text-[10.5px] print:text-[8.5px] font-medium bg-white border border-slate-300 rounded px-0.5 text-slate-800 focus:outline-none focus:ring-1 focus:ring-slate-400"
                         >
                           <option value="trabalho">Trabalho</option>
-                          <option value="folga">Folga</option>
-                          <option value="folga_compensatoria">Folga (abate horas)</option>
+                          <option value="folga_semanal">Folga semanal</option>
+                          <option value="folga_banco_horas">Folga banco horas</option>
+                          <option value="folga_feriado">Folga feriado</option>
                           <option value="falta_injustificada">Falta Injust.</option>
                           <option value="falta_justificada">Falta Just.</option>
                           <option value="afastado">Afastado</option>
@@ -1539,23 +1597,24 @@ export function FolhaPontoGrade() {
                               </div>
                             )}
 
-                          {item.tipo_dia === 'folga' && (
-                            <span className="text-xs text-slate-500">
-                              {saldoDia < 0 ? (
-                                <span className="text-rose-700 font-medium">
-                                  Folga extra (-{minutosParaHora(item.jornada_prevista_minutos)}{' '}
-                                  débito banco)
-                                </span>
-                              ) : (
-                                <span className="italic text-slate-400">Folga / DSR</span>
-                              )}
+                          {(item.tipo_dia === 'folga_semanal' ||
+                            (item.tipo_dia === 'folga' && saldoDia === 0)) && (
+                            <span className="text-xs italic text-slate-400">Folga semanal</span>
+                          )}
+
+                          {(item.tipo_dia === 'folga_banco_horas' ||
+                            item.tipo_dia === 'folga_compensatoria' ||
+                            (item.tipo_dia === 'folga' && saldoDia < 0)) && (
+                            <span className="text-xs text-rose-700 font-medium">
+                              Folga banco horas (-{minutosParaHora(item.jornada_prevista_minutos)}{' '}
+                              débito banco normal)
                             </span>
                           )}
 
-                          {item.tipo_dia === 'folga_compensatoria' && (
-                            <span className="text-xs text-rose-700 font-medium">
-                              Folga compensatória (-{minutosParaHora(item.jornada_prevista_minutos)}{' '}
-                              débito banco)
+                          {item.tipo_dia === 'folga_feriado' && (
+                            <span className="text-xs text-indigo-700 font-medium">
+                              Folga feriado (-{minutosParaHora(item.jornada_prevista_minutos)}{' '}
+                              débito saldo feriados)
                             </span>
                           )}
 

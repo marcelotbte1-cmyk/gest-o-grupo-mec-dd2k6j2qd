@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-31T12:26:18.048Z",
+  "generatedAt": "2026-10-31T12:50:07.862Z",
   "collections": [
     {
       "name": "users",
@@ -4195,6 +4195,9 @@
           "selectValues": [
             "trabalho",
             "folga",
+            "folga_semanal",
+            "folga_banco_horas",
+            "folga_feriado",
             "folga_compensatoria",
             "falta_injustificada",
             "falta_justificada",
