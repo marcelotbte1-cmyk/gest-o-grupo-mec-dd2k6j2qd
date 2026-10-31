@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-31T02:26:05.016Z",
+  "generatedAt": "2026-10-31T12:26:18.048Z",
   "collections": [
     {
       "name": "users",
@@ -4015,6 +4015,18 @@
           "required": false,
           "system": false,
           "collectionRef": "users"
+        },
+        {
+          "name": "aberta_por_funcionario",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_horas_justificadas_minutos",
+          "type": "number",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -4209,6 +4221,12 @@
         },
         {
           "name": "horas_compensar_minutos",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "horas_justificadas_minutos",
           "type": "number",
           "required": false,
           "system": false

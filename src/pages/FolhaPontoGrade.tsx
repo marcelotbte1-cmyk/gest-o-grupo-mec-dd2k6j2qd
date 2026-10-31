@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
   Clock,
@@ -110,6 +110,13 @@ export function FolhaPontoGrade() {
   const [modalResetPinAberto, setModalResetPinAberto] = useState<boolean>(false)
   const [arquivando, setArquivando] = useState<boolean>(false)
 
+  // ITEM (1) SALVAMENTO AUTOMÁTICO com debounce de ~1.5s
+  const [statusAutosave, setStatusAutosave] = useState<'ocioso' | 'salvando' | 'salvo' | 'erro'>(
+    'ocioso',
+  )
+  const lancamentosIniciaisCarregadosRef = useRef<boolean>(false)
+  const debounceAutosaveTimerRef = useRef<NodeJS.Timeout | null>(null)
+
   // Carrega os dados da folha e lançamentos
   const carregarDados = useCallback(async () => {
     if (!id) return
@@ -182,6 +189,7 @@ export function FolhaPontoGrade() {
 
       const l = await listarLancamentosFolha(id)
       setLancamentos(l)
+      lancamentosIniciaisCarregadosRef.current = false
 
       if (f.loja_atuante_id) {
         const [horario, camp] = await Promise.all([
@@ -208,12 +216,22 @@ export function FolhaPontoGrade() {
   const [indexDiaAtestado, setIndexDiaAtestado] = useState<number | null>(null)
   const [formAtestado, setFormAtestado] = useState<{
     tipo_atestado: string
-    atestado_dias: number
+    horas_justificadas: number
     atestado_referencia: string
   }>({
     tipo_atestado: 'Médico',
-    atestado_dias: 1,
+    horas_justificadas: 8,
     atestado_referencia: '',
+  })
+
+  // Ref para ter sempre os dados mais recentes no autosave sem disparar loops
+  const dadosAutosaveRef = useRef({
+    folha,
+    lancamentosAtualizados: [] as PontoLancamentoDiario[],
+    podeEditar: false,
+    temBloqueio7Dias: false,
+    salvando: false,
+    userId: user?.id,
   })
 
   // Recálculo dinâmico na memória a cada digitação de batida ou folga
@@ -223,6 +241,7 @@ export function FolhaPontoGrade() {
     saldoFeriadoMinutos,
     saldoHorasCompensarMinutos,
     totalTrabalhadoMinutos,
+    totalJustificadoMinutos,
     temBloqueio7Dias,
     errosBloqueio,
     totalAlertasVermelhos,
@@ -234,6 +253,7 @@ export function FolhaPontoGrade() {
         saldoFeriadoMinutos: 0,
         saldoHorasCompensarMinutos: 0,
         totalTrabalhadoMinutos: 0,
+        totalJustificadoMinutos: 0,
         temBloqueio7Dias: false,
         errosBloqueio: [],
         totalAlertasVermelhos: 0,
@@ -250,6 +270,76 @@ export function FolhaPontoGrade() {
       campanhasLoja,
     )
   }, [lancamentos, folha, horarioLoja, campanhasLoja])
+
+  // Mantém refs atualizadas para o timer do debounce de autosave
+  useEffect(() => {
+    dadosAutosaveRef.current = {
+      folha,
+      lancamentosAtualizados,
+      podeEditar,
+      temBloqueio7Dias,
+      salvando,
+      userId: user?.id,
+    }
+  }, [folha, lancamentosAtualizados, podeEditar, temBloqueio7Dias, salvando, user?.id])
+
+  // ITEM (1) DEBOUNCE AUTOSAVE (~1.5s):
+  // Sempre que houver alteração nos lançamentos na fase 'Em preenchimento', salva automaticamente.
+  useEffect(() => {
+    // Não executa no primeiro render antes do carregamento
+    if (!lancamentosIniciaisCarregadosRef.current) {
+      if (lancamentos.length > 0) {
+        lancamentosIniciaisCarregadosRef.current = true
+      }
+      return
+    }
+
+    if (!folha || folha.status !== 'Em preenchimento' || !podeEditar || temBloqueio7Dias) {
+      return
+    }
+
+    if (debounceAutosaveTimerRef.current) {
+      clearTimeout(debounceAutosaveTimerRef.current)
+    }
+
+    setStatusAutosave('salvando')
+
+    debounceAutosaveTimerRef.current = setTimeout(async () => {
+      const atual = dadosAutosaveRef.current
+      if (
+        !atual.folha ||
+        atual.folha.status !== 'Em preenchimento' ||
+        !atual.podeEditar ||
+        atual.temBloqueio7Dias ||
+        atual.salvando
+      ) {
+        setStatusAutosave('ocioso')
+        return
+      }
+
+      try {
+        const resp = await salvarGradePonto(
+          atual.folha.id,
+          atual.lancamentosAtualizados,
+          atual.folha.tipo_jornada,
+          atual.folha.expand?.loja_atuante_id || null,
+          atual.folha.status,
+          atual.userId,
+        )
+        setFolha(resp.folha)
+        setStatusAutosave('salvo')
+      } catch (e) {
+        console.warn('Erro silencioso no autosave:', e)
+        setStatusAutosave('erro')
+      }
+    }, 1500)
+
+    return () => {
+      if (debounceAutosaveTimerRef.current) {
+        clearTimeout(debounceAutosaveTimerRef.current)
+      }
+    }
+  }, [lancamentos])
 
   // Alternar se o dia é feriado (ex.: Feriado Municipal ou Estadual)
   const handleToggleFeriado = (index: number) => {
@@ -301,9 +391,15 @@ export function FolhaPontoGrade() {
     if (novoTipo === 'falta_justificada') {
       const item = lancamentos[index]
       setIndexDiaAtestado(index)
+      const prevMinutos =
+        item?.horas_justificadas_minutos !== undefined
+          ? item.horas_justificadas_minutos
+          : folha?.tipo_jornada === '6h'
+            ? 360
+            : 480
       setFormAtestado({
         tipo_atestado: item?.tipo_atestado || 'Médico',
-        atestado_dias: item?.atestado_dias || 1,
+        horas_justificadas: Number((prevMinutos / 60).toFixed(2)),
         atestado_referencia: item?.atestado_referencia || '',
       })
       setModalAtestadoAberto(true)
@@ -395,9 +491,11 @@ export function FolhaPontoGrade() {
     }
   }
 
-  // Confirmação do diálogo de Falta Justificada (Atestado)
+  // Confirmação do diálogo de Falta Justificada por Horas (Item 2)
   const handleConfirmarAtestado = () => {
     if (indexDiaAtestado === null) return
+
+    const minutosJustificados = Math.round(Math.max(0, formAtestado.horas_justificadas) * 60)
 
     setLancamentos((prev) => {
       const clone = [...prev]
@@ -409,21 +507,16 @@ export function FolhaPontoGrade() {
         tipo_dia: 'falta_justificada',
         eh_folga: false,
         tipo_atestado: formAtestado.tipo_atestado || 'Médico',
-        atestado_dias: formAtestado.atestado_dias || 1,
+        horas_justificadas_minutos: minutosJustificados,
+        atestado_dias: 1,
         atestado_referencia: formAtestado.atestado_referencia || '',
-        entrada: '',
-        intervalo1_saida: '',
-        intervalo1_retorno: '',
-        intervalo2_saida: '',
-        intervalo2_retorno: '',
-        saida: '',
       }
       return clone
     })
 
     setModalAtestadoAberto(false)
     setIndexDiaAtestado(null)
-    toast.success('Atestado registrado! Dia abonado sem débito.')
+    toast.success(`Falta justificada registrada com ${formAtestado.horas_justificadas}h abonadas!`)
   }
 
   // Preencher horário padrão de acordo com a loja e escala
@@ -531,16 +624,26 @@ export function FolhaPontoGrade() {
   }
 
   // Regras de Edição:
-  // - Administrador pode editar qualquer folha mesmo Fechada ou Aguardando Assinaturas
-  // - Perfil 'Loja' edita APENAS quando status === 'Em preenchimento' (demais status são somente leitura)
-  // - Usuários comuns (RH/Gerente) respeitam regras padrão
-  const podeEditar = isLoja
-    ? folha?.status === 'Em preenchimento'
-    : isAdmin ||
-      ((can('ponto', 'editar') ||
-        (can('colaboradores', 'editar') && folha?.status !== 'Conferida')) &&
-        folha?.status !== 'Fechada' &&
-        folha?.status !== 'Aguardando assinaturas')
+  // ITEM (4) GERENTE NÃO EDITA FOLHA DO FUNCIONÁRIO:
+  // "quando o funcionário salva a folha de ponto e o gerente abre para conferir e concluir,
+  // ele não pode editar uma folha de ponto que foi aberta pelo funcionário com o pin,
+  // ele precisa pedir ao funcionário que entre na sua folha e corrija qualquer divergência encontrada"
+  // - Bloquear inputs para gerente em folha aberta por funcionário (só visualizar/conferir).
+  // - Permitir edição só em folhas que o próprio gerente abriu/preencheu.
+  // ITEM (10) ADMIN AUTONOMIA TOTAL:
+  // - Administrador pode editar e tem autonomia total em todas as fases.
+  const gerenteBloqueadoPorFuncionario = isGerente && Boolean(folha?.aberta_por_funcionario)
+
+  const podeEditar = isAdmin
+    ? true
+    : isLoja
+      ? folha?.status === 'Em preenchimento'
+      : gerenteBloqueadoPorFuncionario
+        ? false
+        : (can('ponto', 'editar') ||
+            (can('colaboradores', 'editar') && folha?.status !== 'Conferida')) &&
+          folha?.status !== 'Fechada' &&
+          folha?.status !== 'Aguardando assinaturas'
 
   // Perfil RH dedicado ou Admin com poderes de gestão de ponto
   const isRH =
@@ -554,11 +657,10 @@ export function FolhaPontoGrade() {
   // Permissão estrita para fechar a folha: RH / Admin (Gerente, Funcionário e Loja NÃO fecham)
   const podeFechar = isRH
 
-  // Permissão para resetar PIN do colaborador: apenas RH, Gerente ou Admin com auditoria (NUNCA perfil Loja ou Funcionário)
+  // ITEM (3) RESETAR PIN:
+  // "Gerente não pode ter o campo resetar pin na tela de folha de ponto, somente o RH e o administrador podem ter esta condição."
   const podeResetarPin =
-    !isLoja &&
-    !isFuncionario &&
-    (isAdmin || isGerente || isRH || can('colaboradores', 'editar') || can('ponto', 'editar'))
+    !isLoja && !isFuncionario && !isGerente && (isAdmin || isRH || can('colaboradores', 'editar'))
 
   if (carregando) {
     return (
@@ -620,8 +722,8 @@ export function FolhaPontoGrade() {
           </Button>
 
           <div className="flex items-center gap-2 flex-wrap">
-            {/* 1. Ícone VERDE "Salvar folha" (funcionário / quem pode editar na fase 'Em preenchimento') */}
-            {podeEditar && folha.status === 'Em preenchimento' && (
+            {/* 1. Ícone VERDE "Salvar folha" (Item 10: Admin vê e pode em qualquer fase; outros: podeEditar e Em preenchimento) */}
+            {(isAdmin || (podeEditar && folha.status === 'Em preenchimento')) && (
               <Button
                 variant="outline"
                 size="sm"
@@ -635,27 +737,24 @@ export function FolhaPontoGrade() {
               </Button>
             )}
 
-            {/* 2. Ícone AZUL "Conferir e Concluir" (gerente / admin — só na fase 'Em preenchimento') */}
-            {!isLoja &&
-              !isFuncionario &&
-              (isGerente || isAdmin) &&
-              folha.status === 'Em preenchimento' && (
-                <Button
-                  size="sm"
-                  disabled={salvando || temBloqueio7Dias}
-                  onClick={() => handleSalvar('Concluída pelo gerente')}
-                  className="h-8 text-xs bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-1.5 shadow-sm font-medium"
-                  title="Gerente confere as batidas e marca a folha como concluída para o RH"
-                >
-                  <CheckCircle className="w-4 h-4 text-white" />
-                  <span>Conferir e Concluir</span>
-                </Button>
-              )}
+            {/* 2. Ícone AZUL "Conferir e Concluir" (Item 10: Admin vê em qualquer fase; gerente só em Em preenchimento) */}
+            {(isAdmin ||
+              (!isLoja && !isFuncionario && isGerente && folha.status === 'Em preenchimento')) && (
+              <Button
+                size="sm"
+                disabled={salvando || temBloqueio7Dias}
+                onClick={() => handleSalvar('Concluída pelo gerente')}
+                className="h-8 text-xs bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-1.5 shadow-sm font-medium"
+                title="Conferir as batidas e marcar a folha como concluída para o RH"
+              >
+                <CheckCircle className="w-4 h-4 text-white" />
+                <span>Conferir e Concluir</span>
+              </Button>
+            )}
 
-            {/* Reabertura de conferência para gerente ou admin se estiver 'Concluída pelo gerente' ou 'Conferida' */}
-            {!isLoja &&
-              !isFuncionario &&
-              (isGerente || isAdmin) &&
+            {/* ITEM (5) REABRIR PARA CONFERÊNCIA:
+                "após conferido gerente não pode ter na sua tela reabrir para conferência, após conferida e concluída somente o RH e o admin têm esta competência." */}
+            {(isAdmin || isRH) &&
               (folha.status === 'Concluída pelo gerente' || folha.status === 'Conferida') && (
                 <Button
                   variant="ghost"
@@ -663,29 +762,30 @@ export function FolhaPontoGrade() {
                   disabled={salvando}
                   onClick={() => handleSalvar('Em preenchimento')}
                   className="h-8 text-xs text-slate-600 hover:text-slate-900 flex items-center gap-1"
-                  title="Reabrir a folha para ajustes no preenchimento"
+                  title="Reabrir a folha para ajustes no preenchimento (exclusivo RH e Admin)"
                 >
                   <Unlock className="w-3.5 h-3.5 mr-0.5 text-slate-500" />
                   <span>Reabrir Conferência</span>
                 </Button>
               )}
 
-            {/* 3. Ícone AMARELO "Fechamento mensal" (RH / admin — só quando folha está 'Concluída pelo gerente' ou 'Conferida') */}
-            {podeFechar &&
-              (folha.status === 'Concluída pelo gerente' || folha.status === 'Conferida') && (
-                <Button
-                  size="sm"
-                  onClick={() => setModalFechamentoAberto(true)}
-                  className="h-8 text-xs bg-amber-500 hover:bg-amber-600 text-white flex items-center gap-1.5 shadow-sm font-medium"
-                  title="RH: Fechamento mensal e distribuição de horas no banco/pagamento"
-                >
-                  <FileCheck2 className="w-4 h-4 text-white" />
-                  <span>Fechamento mensal</span>
-                </Button>
-              )}
+            {/* 3. Ícone AMARELO "Fechamento mensal" (Item 10: Admin tem em qualquer fase; RH vê após conferência do gerente) */}
+            {(isAdmin ||
+              (podeFechar &&
+                (folha.status === 'Concluída pelo gerente' || folha.status === 'Conferida'))) && (
+              <Button
+                size="sm"
+                onClick={() => setModalFechamentoAberto(true)}
+                className="h-8 text-xs bg-amber-500 hover:bg-amber-600 text-white flex items-center gap-1.5 shadow-sm font-medium"
+                title="Fechamento mensal e distribuição de horas no banco/pagamento"
+              >
+                <FileCheck2 className="w-4 h-4 text-white" />
+                <span>Fechamento mensal</span>
+              </Button>
+            )}
 
             {/* Revisar Fechamento (quando já foi fechado pelo RH ou em fases posteriores) */}
-            {podeFechar &&
+            {(isAdmin || podeFechar) &&
               (folha.status === 'Aguardando assinaturas' ||
                 folha.status === 'Fechada' ||
                 folha.status === 'Fechada/Arquivada') && (
@@ -701,20 +801,21 @@ export function FolhaPontoGrade() {
                 </Button>
               )}
 
-            {/* 4. BOTÃO "Assinar e Arquivar" do RH: passo final quando as assinaturas estão prontas */}
-            {podeFechar &&
-              (folha.status === 'Aguardando assinaturas' || folha.status === 'Fechada') && (
-                <Button
-                  size="sm"
-                  disabled={arquivando}
-                  onClick={handleArquivarFolha}
-                  className="h-8 text-xs bg-emerald-700 hover:bg-emerald-800 text-white flex items-center gap-1.5 shadow-sm font-medium"
-                  title="RH: Assinar e arquivar folha de ponto encerrada"
-                >
-                  <Archive className="w-4 h-4 text-white" />
-                  <span>{arquivando ? 'Arquivando...' : 'Assinar e Arquivar'}</span>
-                </Button>
-              )}
+            {/* 4. BOTÃO "Assinar e Arquivar" (Item 10: Admin vê em qualquer fase; RH após assinaturas ou fechada) */}
+            {(isAdmin ||
+              (podeFechar &&
+                (folha.status === 'Aguardando assinaturas' || folha.status === 'Fechada'))) && (
+              <Button
+                size="sm"
+                disabled={arquivando}
+                onClick={handleArquivarFolha}
+                className="h-8 text-xs bg-emerald-700 hover:bg-emerald-800 text-white flex items-center gap-1.5 shadow-sm font-medium"
+                title="Assinar e arquivar folha de ponto encerrada"
+              >
+                <Archive className="w-4 h-4 text-white" />
+                <span>{arquivando ? 'Arquivando...' : 'Assinar e Arquivar'}</span>
+              </Button>
+            )}
           </div>
         </div>
 
@@ -1200,22 +1301,29 @@ export function FolhaPontoGrade() {
                           <option value="falta_justificada">Falta Just.</option>
                           <option value="afastado">Afastado</option>
                         </select>
-                        {item.tipo_dia === 'falta_justificada' && item.tipo_atestado && (
+                        {item.tipo_dia === 'falta_justificada' && (
                           <button
                             type="button"
                             onClick={() => {
                               setIndexDiaAtestado(index)
+                              const mins =
+                                item.horas_justificadas_minutos !== undefined
+                                  ? item.horas_justificadas_minutos
+                                  : folha.tipo_jornada === '6h'
+                                    ? 360
+                                    : 480
                               setFormAtestado({
                                 tipo_atestado: item.tipo_atestado || 'Médico',
-                                atestado_dias: item.atestado_dias || 1,
+                                horas_justificadas: Number((mins / 60).toFixed(2)),
                                 atestado_referencia: item.atestado_referencia || '',
                               })
                               setModalAtestadoAberto(true)
                             }}
-                            className="block text-[10px] text-indigo-700 hover:underline mt-0.5 truncate max-w-[114px] mx-auto text-left"
-                            title={`${item.tipo_atestado} (${item.atestado_dias}d) ${item.atestado_referencia || ''}`}
+                            className="block text-[10px] text-indigo-700 hover:underline mt-0.5 truncate max-w-[114px] mx-auto text-left font-medium"
+                            title={`${item.tipo_atestado || 'Atestado'} (${minutosParaHora(item.horas_justificadas_minutos || 0)} just.) ${item.atestado_referencia || ''}`}
                           >
-                            ✎ {item.tipo_atestado}
+                            ✎ {item.tipo_atestado || 'Atestado'} (
+                            {minutosParaHora(item.horas_justificadas_minutos || 0)})
                           </button>
                         )}
                       </td>
@@ -1228,7 +1336,6 @@ export function FolhaPontoGrade() {
                             item.tipo_dia === 'folga' ||
                             item.tipo_dia === 'folga_compensatoria' ||
                             item.tipo_dia === 'falta_injustificada' ||
-                            item.tipo_dia === 'falta_justificada' ||
                             item.tipo_dia === 'afastado' ||
                             Boolean(item.eh_folga) ||
                             !podeEditar
@@ -1248,7 +1355,6 @@ export function FolhaPontoGrade() {
                             item.tipo_dia === 'folga' ||
                             item.tipo_dia === 'folga_compensatoria' ||
                             item.tipo_dia === 'falta_injustificada' ||
-                            item.tipo_dia === 'falta_justificada' ||
                             item.tipo_dia === 'afastado' ||
                             Boolean(item.eh_folga) ||
                             !podeEditar
@@ -1268,7 +1374,6 @@ export function FolhaPontoGrade() {
                             item.tipo_dia === 'folga' ||
                             item.tipo_dia === 'folga_compensatoria' ||
                             item.tipo_dia === 'falta_injustificada' ||
-                            item.tipo_dia === 'falta_justificada' ||
                             item.tipo_dia === 'afastado' ||
                             Boolean(item.eh_folga) ||
                             !podeEditar
@@ -1290,7 +1395,6 @@ export function FolhaPontoGrade() {
                                 item.tipo_dia === 'folga' ||
                                 item.tipo_dia === 'folga_compensatoria' ||
                                 item.tipo_dia === 'falta_injustificada' ||
-                                item.tipo_dia === 'falta_justificada' ||
                                 item.tipo_dia === 'afastado' ||
                                 Boolean(item.eh_folga) ||
                                 !podeEditar
@@ -1310,7 +1414,6 @@ export function FolhaPontoGrade() {
                                 item.tipo_dia === 'folga' ||
                                 item.tipo_dia === 'folga_compensatoria' ||
                                 item.tipo_dia === 'falta_injustificada' ||
-                                item.tipo_dia === 'falta_justificada' ||
                                 item.tipo_dia === 'afastado' ||
                                 Boolean(item.eh_folga) ||
                                 !podeEditar
@@ -1333,7 +1436,6 @@ export function FolhaPontoGrade() {
                             item.tipo_dia === 'folga' ||
                             item.tipo_dia === 'folga_compensatoria' ||
                             item.tipo_dia === 'falta_injustificada' ||
-                            item.tipo_dia === 'falta_justificada' ||
                             item.tipo_dia === 'afastado' ||
                             Boolean(item.eh_folga) ||
                             !podeEditar
@@ -1348,17 +1450,19 @@ export function FolhaPontoGrade() {
                       <td className="py-0.5 px-0.5 text-right font-mono font-medium text-slate-800 text-[11px] print:text-[8.5px]">
                         {item.tipo_dia === 'folga' ||
                         item.tipo_dia === 'folga_compensatoria' ||
-                        item.tipo_dia === 'falta_justificada' ||
                         item.tipo_dia === 'falta_injustificada' ||
                         item.tipo_dia === 'afastado' ||
                         item.eh_folga
                           ? '-'
-                          : minutosParaHora(item.horas_trabalhadas_minutos)}
+                          : item.tipo_dia === 'falta_justificada'
+                            ? item.horas_trabalhadas_minutos
+                              ? minutosParaHora(item.horas_trabalhadas_minutos)
+                              : '00:00'
+                            : minutosParaHora(item.horas_trabalhadas_minutos)}
                       </td>
                       {/* Previsto */}
                       <td className="py-0.5 px-0.5 text-right font-mono text-slate-500 text-[11px] print:text-[8.5px]">
-                        {item.tipo_dia === 'falta_justificada' ||
-                        item.tipo_dia === 'afastado' ||
+                        {item.tipo_dia === 'afastado' ||
                         (!item.jornada_prevista_minutos &&
                           (item.tipo_dia === 'folga' || item.eh_folga))
                           ? '-'
@@ -1367,7 +1471,6 @@ export function FolhaPontoGrade() {
                       {/* Saldo Dia */}
                       <td
                         className={`py-0.5 px-0.5 text-right font-mono font-bold text-[11px] print:text-[8.5px] ${
-                          item.tipo_dia === 'falta_justificada' ||
                           item.tipo_dia === 'afastado' ||
                           (saldoDia === 0 && (item.tipo_dia === 'folga' || item.eh_folga))
                             ? 'text-slate-400'
@@ -1378,8 +1481,7 @@ export function FolhaPontoGrade() {
                                 : 'text-slate-600'
                         }`}
                       >
-                        {item.tipo_dia === 'falta_justificada' ||
-                        item.tipo_dia === 'afastado' ||
+                        {item.tipo_dia === 'afastado' ||
                         (saldoDia === 0 && (item.tipo_dia === 'folga' || item.eh_folga))
                           ? '-'
                           : minutosParaHora(saldoDia, true)}
@@ -1450,7 +1552,8 @@ export function FolhaPontoGrade() {
 
                           {item.tipo_dia === 'falta_justificada' && (
                             <span className="text-xs text-indigo-700 font-medium">
-                              Falta justificada: {item.tipo_atestado || 'Atestado'} (dia abonado)
+                              Falta justificada: {item.tipo_atestado || 'Atestado'} (
+                              {minutosParaHora(item.horas_justificadas_minutos || 0)} abonadas)
                             </span>
                           )}
 
@@ -1914,20 +2017,27 @@ export function FolhaPontoGrade() {
             </div>
 
             <div>
-              <Label className="text-xs font-semibold text-slate-700">Quantidade de Dias</Label>
+              <Label className="text-xs font-semibold text-slate-700">
+                Quantidade de Horas Justificadas (no dia) *
+              </Label>
               <Input
                 type="number"
-                min={1}
-                max={30}
-                value={formAtestado.atestado_dias}
+                step="0.5"
+                min={0.5}
+                max={24}
+                value={formAtestado.horas_justificadas}
                 onChange={(e) =>
                   setFormAtestado((prev) => ({
                     ...prev,
-                    atestado_dias: Math.max(1, parseInt(e.target.value, 10) || 1),
+                    horas_justificadas: Math.max(0.5, parseFloat(e.target.value) || 0),
                   }))
                 }
-                className="mt-1 h-8 text-xs"
+                className="mt-1 h-8 text-xs font-mono"
               />
+              <p className="text-[11px] text-slate-500 mt-1">
+                Exemplo: se trabalhou 4h e foi ao médico nas outras 4h, lance 4h aqui para somar 8h
+                no total do dia.
+              </p>
             </div>
 
             <div>

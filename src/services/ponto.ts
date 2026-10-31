@@ -431,6 +431,7 @@ export async function criarFolhaPonto(dados: {
   competenciaMes: number
   tipoJornada: TipoJornadaPonto
   observacoes?: string
+  abertaPorFuncionario?: boolean
 }): Promise<PontoFolha> {
   // Carrega colaborador para saber a loja atuante
   const colab = await pb.collection('colaboradores').getOne<Colaborador>(dados.colaboradorId, {
@@ -530,6 +531,7 @@ export async function criarFolhaPonto(dados: {
     titulo,
     tipo_jornada: dados.tipoJornada,
     status: 'Em preenchimento',
+    aberta_por_funcionario: Boolean(dados.abertaPorFuncionario),
     saldo_inicial_normal_minutos: saldoInicialNormal,
     saldo_inicial_feriado_minutos: saldoInicialFeriado,
     saldo_normal_minutos: saldoInicialNormal,
@@ -664,6 +666,7 @@ export async function salvarGradePonto(
           tipo_atestado: item.tipo_atestado || '',
           atestado_dias: item.atestado_dias || 0,
           atestado_referencia: item.atestado_referencia || '',
+          horas_justificadas_minutos: item.horas_justificadas_minutos || 0,
           horas_compensar_minutos: item.horas_compensar_minutos || 0,
           eh_feriado: Boolean(item.eh_feriado),
           nome_feriado: item.nome_feriado || '',
@@ -701,6 +704,7 @@ export async function salvarGradePonto(
     saldo_feriado_minutos: saldoFeriadoFinalCalculado,
     saldo_horas_compensar_minutos: resultado.saldoHorasCompensarMinutos,
     total_horas_trabalhadas_minutos: resultado.totalTrabalhadoMinutos,
+    total_horas_justificadas_minutos: resultado.totalJustificadoMinutos,
   }
 
   if (status) {
@@ -716,6 +720,25 @@ export async function salvarGradePonto(
     .update<PontoFolha>(folhaId, updatePayload, {
       expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id',
     })
+
+  // ITEM (6) NOTIFICAÇÃO AO RH:
+  // Quando a folha é concluída/conferida pelo gerente, notificar o RH para fechamento mensal
+  if (status === 'Concluída pelo gerente' || status === 'Conferida') {
+    try {
+      const colabNome = folhaAtualizada.expand?.colaborador_id?.nome_completo || 'Colaborador'
+      const lojaNome = folhaAtualizada.expand?.loja_atuante_id?.codigo || 'Loja'
+      const comp = `${folhaAtualizada.competencia_mes}/${folhaAtualizada.competencia_ano}`
+      await pb.collection('notificacoes').create({
+        titulo: 'Folha conferida pelo gerente',
+        descricao: `Folha de ${colabNome} (${lojaNome} - ${comp}) foi conferida pelo gerente e aguarda fechamento mensal pelo RH.`,
+        perfil_alvo: 'RH',
+        lida: false,
+        link: `/rh/folhas-ponto/${folhaId}`,
+      })
+    } catch (errNotif) {
+      console.warn('Falha ao criar notificação de conferência de folha para o RH:', errNotif)
+    }
+  }
 
   // REGRA (2): CRIAÇÃO AUTOMÁTICA DA PRÓXIMA FOLHA
   // Quando o funcionário preencher a saída do último dia do período (dia 25),

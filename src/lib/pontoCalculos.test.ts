@@ -303,8 +303,8 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     expect(res.saldoHorasCompensarMinutos).toBe(440)
   })
 
-  it('Falta Justificada (Atestado): abona o dia sem débito e sem crédito ao CNPJ', () => {
-    // Shopping 8h
+  it('Falta Justificada (Atestado) integral ou parcial por horas: soma trabalhadas + justificadas', () => {
+    // Shopping 8h - dia inteiro justificado (prevista 440min em shopping terça-feira, horas_justificadas = 440)
     const diaFaltaJust: PontoLancamentoDiario = {
       id: 'atestado1',
       folha_id: 'f1',
@@ -313,7 +313,7 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
       dia_ordem: 2,
       tipo_dia: 'falta_justificada',
       tipo_atestado: 'Médico',
-      atestado_dias: 1,
+      horas_justificadas_minutos: 440,
       atestado_referencia: 'CRM 123456/SP',
       eh_folga: false,
     }
@@ -321,12 +321,41 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     const res = recalcularEValidarGrade([diaFaltaJust], '8h', true)
     const atualizado = res.lancamentosAtualizados[0]
     expect(atualizado.horas_trabalhadas_minutos).toBe(0)
-    expect(atualizado.jornada_prevista_minutos).toBe(0)
+    expect(atualizado.horas_justificadas_minutos).toBe(440)
     expect(atualizado.debito_minutos).toBe(0)
     expect(atualizado.saldo_dia_minutos).toBe(0)
     expect(atualizado.horas_compensar_minutos).toBe(0)
     expect(res.saldoNormalMinutos).toBe(0)
-    expect(res.saldoHorasCompensarMinutos).toBe(0)
+    expect(res.totalJustificadoMinutos).toBe(440)
+
+    // Falta Justificada PARCIAL: trabalhou 4h (240m) + 4h justificadas (240m) em loja de rua 8h (prevista 480m)
+    // 4h trabalhadas + 4h justificadas = 8h completas => saldo 0
+    const diaParcial: PontoLancamentoDiario = {
+      id: 'atestado_parcial',
+      folha_id: 'f1',
+      data: '2026-10-07',
+      dia_semana: 'QUA',
+      dia_ordem: 3,
+      tipo_dia: 'falta_justificada',
+      tipo_atestado: 'Médico Consulta',
+      horas_justificadas_minutos: 240, // 4h justificadas
+      entrada: '09:00',
+      intervalo1_saida: '11:00',
+      intervalo1_retorno: '11:30',
+      saida: '13:30', // 4h trabalhadas (240 min)
+      eh_folga: false,
+    }
+
+    const resParcial = recalcularEValidarGrade([diaParcial], '8h', false)
+    const atualizadoParcial = resParcial.lancamentosAtualizados[0]
+    expect(atualizadoParcial.horas_trabalhadas_minutos).toBe(240)
+    expect(atualizadoParcial.horas_justificadas_minutos).toBe(240)
+    expect(atualizadoParcial.debito_minutos).toBe(0)
+    expect(atualizadoParcial.credito_minutos).toBe(0)
+    expect(atualizadoParcial.saldo_dia_minutos).toBe(0)
+    expect(resParcial.saldoNormalMinutos).toBe(0)
+    expect(resParcial.totalTrabalhadoMinutos).toBe(240)
+    expect(resParcial.totalJustificadoMinutos).toBe(240)
   })
 
   it('para loja de shopping, domingo trabalhado comum deve ter banco normal e abater folgas normais', () => {

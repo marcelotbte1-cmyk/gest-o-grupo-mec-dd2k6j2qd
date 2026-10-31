@@ -302,6 +302,7 @@ export function recalcularEValidarGrade(
   saldoFeriadoMinutos: number
   saldoHorasCompensarMinutos: number
   totalTrabalhadoMinutos: number
+  totalJustificadoMinutos: number
   temBloqueio7Dias: boolean
   errosBloqueio: string[]
   totalAlertasVermelhos: number
@@ -388,16 +389,50 @@ export function recalcularEValidarGrade(
       return clone
     }
 
-    // (B) FALTA JUSTIFICADA (atestado médico/declaração abona o dia)
-    // Abona o dia: jornada prevista 0, débito 0, saldo 0, horas trabalhadas 0; SEM desconto e SEM crédito ao CNPJ.
+    // (B) FALTA JUSTIFICADA POR HORAS (Item 2 do pacote)
+    // Permite abono parcial ou integral por horas (ex: 4h trabalhadas + 4h justificadas = 8h completas).
+    // Se horas_justificadas_minutos não estiver definido, o padrão é o dia todo (previstaPadrao).
     if (tipoDia === 'falta_justificada') {
-      clone.horas_trabalhadas_minutos = 0
-      clone.jornada_prevista_minutos = 0
-      clone.credito_minutos = 0
-      clone.debito_minutos = 0
-      clone.saldo_dia_minutos = 0
+      const horasJustificadas =
+        clone.horas_justificadas_minutos !== undefined
+          ? clone.horas_justificadas_minutos
+          : previstaPadrao
+      clone.horas_justificadas_minutos = horasJustificadas
+
+      const { trabalhadoMinutos, incompleto } = calcularHorasTrabalhadasDia(clone)
+      clone.horas_trabalhadas_minutos = trabalhadoMinutos
+
+      if (incompleto && trabalhadoMinutos > 0) {
+        inconsistencias.push({
+          tipo: 'horario_incompleto',
+          mensagem: 'Horário incompleto (falta entrada ou saída).',
+          severidade: 'vermelho',
+        })
+      }
+
+      // Soma efetivamente trabalhadas + horas justificadas para compor a jornada do dia
+      const horasTotaisComposta = trabalhadoMinutos + horasJustificadas
+      const jornadaPrevistaCalculada = bancoTipo === 'feriado' ? 0 : previstaPadrao
+      clone.jornada_prevista_minutos = jornadaPrevistaCalculada
+
+      if (bancoTipo === 'feriado') {
+        clone.credito_minutos = horasTotaisComposta
+        clone.debito_minutos = 0
+        clone.saldo_dia_minutos = horasTotaisComposta
+      } else {
+        const diferenca = horasTotaisComposta - jornadaPrevistaCalculada
+        if (diferenca >= 0) {
+          clone.credito_minutos = diferenca
+          clone.debito_minutos = 0
+        } else {
+          clone.credito_minutos = 0
+          clone.debito_minutos = Math.abs(diferenca)
+        }
+        clone.saldo_dia_minutos = diferenca
+      }
+
       clone.horas_compensar_minutos = 0
-      clone.inconsistencias = []
+      clone.inconsistencias = inconsistencias
       return clone
     }
 
@@ -582,10 +617,12 @@ export function recalcularEValidarGrade(
   let saldoFeriadoMinutos = 0
   let saldoHorasCompensarMinutos = 0
   let totalTrabalhadoMinutos = 0
+  let totalJustificadoMinutos = 0
   let totalAlertasVermelhos = 0
 
   for (const item of atualizados) {
     totalTrabalhadoMinutos += item.horas_trabalhadas_minutos || 0
+    totalJustificadoMinutos += item.horas_justificadas_minutos || 0
     const saldoDia = item.saldo_dia_minutos || 0
     saldoHorasCompensarMinutos += item.horas_compensar_minutos || 0
 
@@ -610,6 +647,7 @@ export function recalcularEValidarGrade(
     saldoFeriadoMinutos,
     saldoHorasCompensarMinutos,
     totalTrabalhadoMinutos,
+    totalJustificadoMinutos,
     temBloqueio7Dias,
     errosBloqueio,
     totalAlertasVermelhos,

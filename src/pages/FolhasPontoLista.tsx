@@ -296,9 +296,19 @@ export function FolhasPontoLista() {
         })
       }
 
+      // Ao abrir folha pelo fluxo do funcionário autenticado por PIN, marcar aberta_por_funcionario no PocketBase se ainda não estiver marcado
       if (folhasAbertas.length === 1) {
+        const folhaDestino = folhasAbertas[0]
+        if (!folhaDestino.aberta_por_funcionario) {
+          await pb
+            .collection('ponto_folhas')
+            .update(folhaDestino.id, {
+              aberta_por_funcionario: true,
+            })
+            .catch(() => null)
+        }
         toast.success(`Identificação confirmada! Abrindo a folha de ${colabInfo.nome_completo}...`)
-        navigate(`/rh/folhas-ponto/${folhasAbertas[0].id}`)
+        navigate(`/rh/folhas-ponto/${folhaDestino.id}`)
       } else if (folhasAbertas.length > 1) {
         setFolhasAbertasColaboradorLoja(folhasAbertas)
         setModalSeletorFolhasLojaAberto(true)
@@ -729,12 +739,21 @@ export function FolhasPontoLista() {
                 <button
                   key={f.id}
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
+                    if (!f.aberta_por_funcionario) {
+                      await pb
+                        .collection('ponto_folhas')
+                        .update(f.id, {
+                          aberta_por_funcionario: true,
+                        })
+                        .catch(() => null)
+                    }
                     setModalSeletorFolhasLojaAberto(false)
                     navigate(`/rh/folhas-ponto/${f.id}`)
                   }}
-                  className="w-full text-left p-3 rounded-lg border border-slate-200 hover:border-slate-900 hover:bg-slate-50 transition-colors flex items-center justify-between"
+                  className="w-full text-left p-2.5 rounded border border-slate-200 hover:border-slate-400 hover:bg-slate-50 transition flex items-center justify-between"
                 >
+                  {' '}
                   <div>
                     <div className="font-semibold text-xs text-slate-900">
                       {formatarTituloFolha(f.competencia_ano, f.competencia_mes)}

@@ -1002,6 +1002,8 @@ export interface PontoFolha {
   saldo_feriado_minutos: number
   saldo_horas_compensar_minutos?: number
   total_horas_trabalhadas_minutos: number
+  total_horas_justificadas_minutos?: number
+  aberta_por_funcionario?: boolean
   saldo_inicial_normal_minutos?: number
   saldo_inicial_feriado_minutos?: number
   saldo_repassado_normal_minutos?: number
@@ -1092,6 +1094,7 @@ export interface PontoLancamentoDiario {
   tipo_atestado?: string
   atestado_dias?: number
   atestado_referencia?: string
+  horas_justificadas_minutos?: number
   horas_compensar_minutos?: number
   eh_feriado?: boolean
   nome_feriado?: string
