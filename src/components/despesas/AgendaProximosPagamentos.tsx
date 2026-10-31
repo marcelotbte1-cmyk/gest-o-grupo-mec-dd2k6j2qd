@@ -339,15 +339,15 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
   return (
     <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-4">
       {/* Cabeçalho da Agenda */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-slate-200 gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 bg-amber-500 rounded-lg border border-amber-600 gap-3 text-black">
         <div>
           <div className="flex items-center gap-2">
-            <Calendar className="w-5 h-5 text-amber-600" />
-            <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wide">
-              Próximos Vencimentos — Agenda de Pagamentos
+            <Calendar className="w-5 h-5 text-black" />
+            <h2 className="text-sm font-bold text-black uppercase tracking-wide">
+              PRÓXIMOS VENCIMENTOS — AGENDA DE PAGAMENTOS
             </h2>
           </div>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-black/80 font-medium mt-0.5">
             Parcelas e despesas pendentes ordenadas por vencimento e agrupadas por período.
           </p>
         </div>

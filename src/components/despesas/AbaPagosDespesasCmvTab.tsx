@@ -413,32 +413,32 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
       </div>
 
       {/* CARD DE RESUMO / TOTAIS (TEXTO LINEAR, SEM BADGES) */}
-      <div className="bg-white p-3.5 rounded-lg border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+      <div className="bg-amber-500 p-3.5 rounded-lg border border-amber-600 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-black">
         <div>
-          <span className="font-bold text-slate-900 uppercase tracking-wide">
+          <span className="font-bold text-black uppercase tracking-wide">
             Parcelas Pagas (Regime de Caixa)
           </span>
-          <p className="text-[11px] text-slate-500 mt-0.5">
+          <p className="text-[11px] text-black/80 font-medium mt-0.5">
             Posicionadas pela data efetiva de pagamento/baixa. Listagem linear sem badges, com
             totais consolidados.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
           <div>
-            <span className="text-slate-500 mr-1">Qtd Parcelas:</span>
-            <span className="font-bold text-slate-900">{totais.qtd}</span>
+            <span className="text-black/80 font-semibold mr-1">Qtd Parcelas:</span>
+            <span className="font-bold text-black">{totais.qtd}</span>
           </div>
           <div>
-            <span className="text-slate-500 mr-1">Despesas Pagas:</span>
-            <span className="font-bold text-slate-900">{formatBRL(totais.despesas)}</span>
+            <span className="text-black/80 font-semibold mr-1">Despesas Pagas:</span>
+            <span className="font-bold text-black">{formatBRL(totais.despesas)}</span>
           </div>
           <div>
-            <span className="text-slate-500 mr-1">CMV Pago:</span>
-            <span className="font-bold text-slate-900">{formatBRL(totais.cmv)}</span>
+            <span className="text-black/80 font-semibold mr-1">CMV Pago:</span>
+            <span className="font-bold text-black">{formatBRL(totais.cmv)}</span>
           </div>
           <div>
-            <span className="text-slate-500 mr-1">Total Geral Pago:</span>
-            <span className="font-bold text-amber-900">{formatBRL(totais.geral)}</span>
+            <span className="text-black/80 font-semibold mr-1">Total Geral Pago:</span>
+            <span className="font-bold text-black">{formatBRL(totais.geral)}</span>
           </div>
         </div>
       </div>
@@ -528,9 +528,6 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
                       {/* Loja */}
                       <td className="p-2.5 whitespace-nowrap text-slate-800 font-medium">
                         {lojaObj?.codigo || '—'}
-                        {lojaObj?.nome && (
-                          <span className="text-slate-400 font-normal ml-1">({lojaObj.nome})</span>
-                        )}
                       </td>
 
                       {/* Grupo / Fornecedor */}

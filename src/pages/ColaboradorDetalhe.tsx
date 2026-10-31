@@ -439,6 +439,7 @@ export const ColaboradorDetalhe: React.FC = () => {
           ctps_numero: editColabData.ctps_numero || '',
           ctps_serie: editColabData.ctps_serie || '',
           pis: editColabData.pis || '',
+          nacionalidade: editColabData.nacionalidade || '',
           celular: editColabData.celular || '',
           email: editColabData.email || '',
           endereco: editColabData.endereco || '',
@@ -499,6 +500,7 @@ export const ColaboradorDetalhe: React.FC = () => {
         ctps_numero: editColabData.ctps_numero || '',
         ctps_serie: editColabData.ctps_serie || '',
         pis: editColabData.pis || '',
+        nacionalidade: editColabData.nacionalidade || '',
         celular: editColabData.celular || '',
         email: editColabData.email || '',
         endereco: editColabData.endereco || '',
@@ -588,6 +590,7 @@ export const ColaboradorDetalhe: React.FC = () => {
         ctps_numero: editColabData.ctps_numero || '',
         ctps_serie: editColabData.ctps_serie || '',
         pis: editColabData.pis || '',
+        nacionalidade: editColabData.nacionalidade || '',
         celular: editColabData.celular || '',
         email: editColabData.email || '',
         endereco: editColabData.endereco || '',
@@ -1695,7 +1698,7 @@ export const ColaboradorDetalhe: React.FC = () => {
               </CardContent>
             </Card>
 
-            {/* Bloco 3: Pessoal e Família (sem Nacionalidade e sem Profissão) */}
+            {/* Bloco 3: Pessoal e Família */}
             <Card className="border-slate-200 shadow-sm">
               <CardHeader className="p-4 pb-2 border-b border-slate-100">
                 <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
@@ -1707,6 +1710,12 @@ export const ColaboradorDetalhe: React.FC = () => {
                   <span className="text-slate-400 block text-[10px]">Data de Nascimento</span>
                   <span className="font-mono text-slate-700">
                     {formatarData(colaborador.data_nascimento)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px]">Nacionalidade</span>
+                  <span className="text-slate-800">
+                    {colaborador.nacionalidade || 'Brasileira'}
                   </span>
                 </div>
                 <div>
@@ -3066,6 +3075,18 @@ export const ColaboradorDetalhe: React.FC = () => {
                   value={editColabData.pis || ''}
                   onChange={(e) => setEditColabData({ ...editColabData, pis: e.target.value })}
                   className="text-xs mt-1 font-mono"
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-medium">Nacionalidade</Label>
+                <Input
+                  value={editColabData.nacionalidade ?? 'Brasileira'}
+                  onChange={(e) =>
+                    setEditColabData({ ...editColabData, nacionalidade: e.target.value })
+                  }
+                  placeholder="Ex: Brasileira"
+                  className="text-xs mt-1"
                 />
               </div>
 

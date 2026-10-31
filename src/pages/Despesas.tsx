@@ -1112,6 +1112,7 @@ export const Despesas: React.FC = () => {
         Loja: lojaObj?.codigo || '',
         'Grupo / Fornecedor': ehForn ? fornNome : grupoNome,
         'Descrição / Detalhe': ehForn ? lanc.observacao || 'Pagamento de Fornecedor' : descNome,
+        Observação: lanc.observacao || '',
         'Valor (R$)': Number(lanc.valor || 0),
         Parcelamento: perTexto,
       }
@@ -1127,6 +1128,7 @@ export const Despesas: React.FC = () => {
       { wch: 10 }, // Loja
       { wch: 32 }, // Grupo / Fornecedor
       { wch: 40 }, // Descrição / Detalhe
+      { wch: 35 }, // Observação
       { wch: 16 }, // Valor (R$)
       { wch: 22 }, // Parcelamento
     ]
@@ -2147,13 +2149,13 @@ export const Despesas: React.FC = () => {
   return (
     <div className="space-y-5 max-w-[1500px] mx-auto pb-12">
       {/* CABEÇALHO */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-amber-500 p-4 rounded-xl border border-amber-600 shadow-sm text-black">
         <div>
           <div className="flex items-center gap-2">
-            <Wallet className="w-5 h-5 text-amber-600" />
-            <h1 className="text-lg font-bold text-slate-900">Despesas e Fornecedores por Loja</h1>
+            <Wallet className="w-5 h-5 text-black" />
+            <h1 className="text-lg font-bold text-black">Despesas e Fornecedores por Loja</h1>
           </div>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-black/80 font-medium mt-0.5">
             Gestão operacional por dia de lançamento e competência mensal: Despesas alimentam DRE,
             pagamentos de Fornecedores alimentam CMV (texto linear sem badges).
           </p>
@@ -2161,8 +2163,8 @@ export const Despesas: React.FC = () => {
 
         {/* Resumo linear dos meses selecionados no cabeçalho */}
         <div className="flex items-center gap-2 text-xs">
-          <span className="text-slate-500 font-medium">Competência(s):</span>
-          <span className="font-mono font-bold text-slate-800 bg-slate-100 px-2 py-1 rounded border border-slate-200">
+          <span className="text-black font-semibold">Competência(s):</span>
+          <span className="font-mono font-bold text-black bg-amber-400 px-2 py-1 rounded border border-amber-600">
             {labelMesesSelecionados}
           </span>
         </div>
@@ -2182,14 +2184,14 @@ export const Despesas: React.FC = () => {
         onExcluirLancamento={abrirExclusaoPorLancamentoId}
       />
 
-      {/* (1) NOVA BARRA DE AÇÃO NO TOPO DA PÁGINA COM 4 BOTÕES BEM VISÍVEIS (TEXTOS EXATOS, LINEAR SEM BADGES) */}
+      {/* (1) NOVA BARRA DE AÇÃO NO TOPO DA PÁGINA COM BOTÕES BEM VISÍVEIS */}
       {podeGerenciar && (
-        <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2.5">
+        <div className="bg-amber-500/15 p-3 rounded-xl border border-amber-500/40 shadow-xs flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
             {/* Botão 1: + Despesa */}
             <Button
               onClick={abrirNovoLancamentoDespesa}
-              className="text-xs h-9 bg-amber-600 hover:bg-amber-700 text-white font-semibold shadow-xs px-3.5"
+              className="text-xs h-9 bg-amber-500 hover:bg-amber-600 text-black font-semibold shadow-xs px-3.5 border border-amber-600"
             >
               + Despesa
             </Button>
@@ -2206,7 +2208,7 @@ export const Despesas: React.FC = () => {
             <Button
               onClick={abrirCadastroDespesas}
               variant="outline"
-              className="text-xs h-9 border-amber-600 text-amber-900 hover:bg-amber-50 font-semibold px-3.5"
+              className="text-xs h-9 border-amber-600 bg-amber-50 text-black hover:bg-amber-100 font-semibold px-3.5"
             >
               + Cadastro de Despesas
             </Button>
@@ -2215,7 +2217,7 @@ export const Despesas: React.FC = () => {
             <Button
               onClick={abrirCadastroFornecedor}
               variant="outline"
-              className="text-xs h-9 border-slate-300 text-slate-800 hover:bg-slate-100 font-semibold px-3.5"
+              className="text-xs h-9 border-slate-300 bg-white text-slate-800 hover:bg-slate-100 font-semibold px-3.5"
             >
               + Cadastro de Fornecedor
             </Button>
@@ -2224,27 +2226,28 @@ export const Despesas: React.FC = () => {
             <Button
               onClick={() => setModalImportarOpen(true)}
               variant="outline"
-              className="text-xs h-9 border-amber-600 bg-amber-50/50 text-amber-900 hover:bg-amber-100 font-semibold px-3.5 flex items-center gap-1.5"
+              className="text-xs h-9 border-amber-600 bg-amber-500/20 text-black hover:bg-amber-500/30 font-semibold px-3.5 flex items-center gap-1.5"
             >
               Importar Planilha de Despesas e Boletos
             </Button>
           </div>
 
-          <div className="text-[11px] text-slate-500 font-medium hidden lg:block">
+          <div className="text-[11px] text-slate-700 font-medium hidden lg:block">
             Despesas = DRE | Fornecedores = CMV (separados contabilmente)
           </div>
         </div>
       )}
 
-      {/* NAVEGAÇÃO ENTRE ABAS */}
-      <div className="flex border-b border-slate-200 gap-2 text-xs">
+      {/* NAVEGAÇÃO ENTRE ABAS — LAYOUT LARANJA */}
+      <div className="flex flex-wrap items-center bg-slate-100 p-1 rounded-lg border border-slate-200 gap-1 text-xs">
         <button
           type="button"
           onClick={() => setAbaAtiva('grade')}
-          className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
+          data-state={abaAtiva === 'grade' ? 'active' : 'inactive'}
+          className={`py-2 px-3 font-semibold rounded-md transition-all ${
             abaAtiva === 'grade'
-              ? 'border-amber-600 text-amber-700'
-              : 'border-transparent text-slate-600 hover:text-slate-900'
+              ? 'bg-amber-500 text-black shadow-xs'
+              : 'text-slate-700 hover:text-black hover:bg-slate-200/70'
           }`}
         >
           Grade Mensal (Caixa:{' '}
@@ -2257,10 +2260,11 @@ export const Despesas: React.FC = () => {
         <button
           type="button"
           onClick={() => setAbaAtiva('pagos')}
-          className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
+          data-state={abaAtiva === 'pagos' ? 'active' : 'inactive'}
+          className={`py-2 px-3 font-semibold rounded-md transition-all ${
             abaAtiva === 'pagos'
-              ? 'border-amber-600 text-amber-700 font-bold'
-              : 'border-transparent text-slate-600 hover:text-slate-900'
+              ? 'bg-amber-500 text-black shadow-xs'
+              : 'text-slate-700 hover:text-black hover:bg-slate-200/70'
           }`}
         >
           Pagos (Despesas e CMV)
@@ -2269,10 +2273,11 @@ export const Despesas: React.FC = () => {
         <button
           type="button"
           onClick={() => setAbaAtiva('grade_despesas')}
-          className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
+          data-state={abaAtiva === 'grade_despesas' ? 'active' : 'inactive'}
+          className={`py-2 px-3 font-semibold rounded-md transition-all ${
             abaAtiva === 'grade_despesas'
-              ? 'border-amber-600 text-amber-700 font-bold'
-              : 'border-transparent text-slate-600 hover:text-slate-900'
+              ? 'bg-amber-500 text-black shadow-xs'
+              : 'text-slate-700 hover:text-black hover:bg-slate-200/70'
           }`}
         >
           Grade Despesas (Grupos)
@@ -2281,10 +2286,11 @@ export const Despesas: React.FC = () => {
         <button
           type="button"
           onClick={() => setAbaAtiva('grade_cmv')}
-          className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
+          data-state={abaAtiva === 'grade_cmv' ? 'active' : 'inactive'}
+          className={`py-2 px-3 font-semibold rounded-md transition-all ${
             abaAtiva === 'grade_cmv'
-              ? 'border-amber-600 text-amber-700 font-bold'
-              : 'border-transparent text-slate-600 hover:text-slate-900'
+              ? 'bg-amber-500 text-black shadow-xs'
+              : 'text-slate-700 hover:text-black hover:bg-slate-200/70'
           }`}
         >
           Grade CMV (Fornecedores)
@@ -2293,10 +2299,11 @@ export const Despesas: React.FC = () => {
         <button
           type="button"
           onClick={() => setAbaAtiva('fechamento')}
-          className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
+          data-state={abaAtiva === 'fechamento' ? 'active' : 'inactive'}
+          className={`py-2 px-3 font-semibold rounded-md transition-all ${
             abaAtiva === 'fechamento'
-              ? 'border-amber-600 text-amber-700 font-bold'
-              : 'border-transparent text-slate-600 hover:text-slate-900'
+              ? 'bg-amber-500 text-black shadow-xs'
+              : 'text-slate-700 hover:text-black hover:bg-slate-200/70'
           }`}
         >
           Total por Mês × Loja
@@ -2305,10 +2312,11 @@ export const Despesas: React.FC = () => {
         <button
           type="button"
           onClick={() => setAbaAtiva('dre')}
-          className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
+          data-state={abaAtiva === 'dre' ? 'active' : 'inactive'}
+          className={`py-2 px-3 font-semibold rounded-md transition-all ${
             abaAtiva === 'dre'
-              ? 'border-amber-600 text-amber-700 font-bold'
-              : 'border-transparent text-slate-600 hover:text-slate-900'
+              ? 'bg-amber-500 text-black shadow-xs'
+              : 'text-slate-700 hover:text-black hover:bg-slate-200/70'
           }`}
         >
           DRE / ILO Mensal
@@ -2319,21 +2327,23 @@ export const Despesas: React.FC = () => {
             <button
               type="button"
               onClick={() => setAbaAtiva('grupos')}
-              className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
+              data-state={abaAtiva === 'grupos' ? 'active' : 'inactive'}
+              className={`py-2 px-3 font-semibold rounded-md transition-all ${
                 abaAtiva === 'grupos'
-                  ? 'border-amber-600 text-amber-700'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
+                  ? 'bg-amber-500 text-black shadow-xs'
+                  : 'text-slate-700 hover:text-black hover:bg-slate-200/70'
               }`}
             >
-              Grupos de Despesas ({grupos.length})
+              Grupos ({grupos.length})
             </button>
             <button
               type="button"
               onClick={() => setAbaAtiva('descricoes')}
-              className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
+              data-state={abaAtiva === 'descricoes' ? 'active' : 'inactive'}
+              className={`py-2 px-3 font-semibold rounded-md transition-all ${
                 abaAtiva === 'descricoes'
-                  ? 'border-amber-600 text-amber-700'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
+                  ? 'bg-amber-500 text-black shadow-xs'
+                  : 'text-slate-700 hover:text-black hover:bg-slate-200/70'
               }`}
             >
               Descrições ({descricoes.length})
@@ -2341,10 +2351,11 @@ export const Despesas: React.FC = () => {
             <button
               type="button"
               onClick={() => setAbaAtiva('fornecedores')}
-              className={`py-2 px-3 font-semibold border-b-2 transition-colors ${
+              data-state={abaAtiva === 'fornecedores' ? 'active' : 'inactive'}
+              className={`py-2 px-3 font-semibold rounded-md transition-all ${
                 abaAtiva === 'fornecedores'
-                  ? 'border-amber-600 text-amber-700'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
+                  ? 'bg-amber-500 text-black shadow-xs'
+                  : 'text-slate-700 hover:text-black hover:bg-slate-200/70'
               }`}
             >
               Fornecedores ({fornecedores.length})
@@ -2519,38 +2530,34 @@ export const Despesas: React.FC = () => {
 
           {/* (4) SEPARAÇÃO NA EXIBIÇÃO: CARDS DE RESUMO POR LOJA EM SEÇÕES/COLUNAS SEPARADAS */}
           <div className="bg-white p-3.5 rounded-lg border border-slate-200 shadow-xs">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-2 mb-2 border-b border-slate-100 gap-1 text-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between p-3 mb-3 bg-amber-500 rounded-lg border border-amber-600 gap-2 text-xs text-black">
               <div>
-                <span className="font-bold text-slate-900 uppercase tracking-wide">
+                <span className="font-bold text-black uppercase tracking-wide">
                   Resumo de Caixa por Loja — {labelMesesSelecionados}
                 </span>
-                <p className="text-[11px] text-slate-500 mt-0.5">
+                <p className="text-[11px] text-black/80 font-medium mt-0.5">
                   Regime de Caixa: apenas valores efetivamente pagos no mês compõem os totais da
                   grade. Parcelas pendentes continuam monitoradas na agenda.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
                 <div>
-                  <span className="text-slate-500 mr-1">Total Despesas Caixa:</span>
-                  <span className="font-bold text-slate-900">
-                    {formatBRL(totaisDiaADia.despesas)}
-                  </span>
+                  <span className="text-black/80 font-semibold mr-1">Total Despesas Caixa:</span>
+                  <span className="font-bold text-black">{formatBRL(totaisDiaADia.despesas)}</span>
                 </div>
                 <div>
-                  <span className="text-slate-500 mr-1">Total CMV Caixa:</span>
-                  <span className="font-bold text-slate-900">
+                  <span className="text-black/80 font-semibold mr-1">Total CMV Caixa:</span>
+                  <span className="font-bold text-black">
                     {formatBRL(totaisDiaADia.fornecedores)}
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-500 mr-1">Total Geral Pago:</span>
-                  <span className="font-bold text-amber-900">{formatBRL(totaisDiaADia.geral)}</span>
+                  <span className="text-black/80 font-semibold mr-1">Total Geral Pago:</span>
+                  <span className="font-bold text-black">{formatBRL(totaisDiaADia.geral)}</span>
                 </div>
                 <div>
-                  <span className="text-slate-500 mr-1">Total Fora do DRE:</span>
-                  <span className="font-bold text-slate-700">
-                    {formatBRL(totalForaDreConsolidado)}
-                  </span>
+                  <span className="text-black/80 font-semibold mr-1">Total Fora do DRE:</span>
+                  <span className="font-bold text-black">{formatBRL(totalForaDreConsolidado)}</span>
                 </div>
               </div>
             </div>
@@ -2625,9 +2632,9 @@ export const Despesas: React.FC = () => {
 
           {/* (4) SEPARAÇÃO NA EXIBIÇÃO: GRADE MÊS × LOJA DIA A DIA COM COLUNAS SEPARADAS */}
           <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-sm">
-            <div className="p-3 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="p-3 bg-amber-500 border-b border-amber-600 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-black">
               <div>
-                <span className="font-bold text-slate-800 uppercase tracking-wide">
+                <span className="font-bold text-black uppercase tracking-wide">
                   Grade Dia a Dia (Regime de Caixa) —{' '}
                   {lojaSelecionadaId === 'todas'
                     ? 'Todas as Lojas'
@@ -2635,27 +2642,25 @@ export const Despesas: React.FC = () => {
                       'Loja Selecionada'}{' '}
                   ({labelMesesSelecionados})
                 </span>
-                <p className="text-[11px] text-slate-500 mt-0.5">
+                <p className="text-[11px] text-black/80 font-medium mt-0.5">
                   Posicionamento pela DATA DA BAIXA do pagamento. Parcelas pendentes não entram na
                   grade.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-4 text-xs font-mono">
                 <div>
-                  <span className="text-slate-500 mr-1">Despesas Pagas:</span>
-                  <span className="font-bold text-slate-900">
-                    {formatBRL(totaisDiaADia.despesas)}
-                  </span>
+                  <span className="text-black/80 font-semibold mr-1">Despesas Pagas:</span>
+                  <span className="font-bold text-black">{formatBRL(totaisDiaADia.despesas)}</span>
                 </div>
                 <div>
-                  <span className="text-slate-500 mr-1">CMV Pago:</span>
-                  <span className="font-bold text-slate-900">
+                  <span className="text-black/80 font-semibold mr-1">CMV Pago:</span>
+                  <span className="font-bold text-black">
                     {formatBRL(totaisDiaADia.fornecedores)}
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-500 mr-1">Total Pago:</span>
-                  <span className="font-bold text-amber-900">{formatBRL(totaisDiaADia.geral)}</span>
+                  <span className="text-black/80 font-semibold mr-1">Total Pago:</span>
+                  <span className="font-bold text-black">{formatBRL(totaisDiaADia.geral)}</span>
                 </div>
               </div>
             </div>
@@ -2730,26 +2735,25 @@ export const Despesas: React.FC = () => {
           {/* TABELA DE LANÇAMENTOS (SEPARANDO DRE E CMV, LINEAR SEM BADGES) */}
           <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-sm">
             {/* Cabeçalho da listagem detalhada com botão de exportar XLSX */}
-            <div className="p-3 bg-slate-50/80 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="p-3 bg-amber-500 border-b border-amber-600 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-black">
               <div>
-                <span className="text-xs font-semibold text-slate-800 uppercase tracking-wide">
+                <span className="text-xs font-bold text-black uppercase tracking-wide">
                   Listagem Detalhada de Lançamentos
                 </span>
-                <span className="text-[11px] text-slate-500 ml-2">
+                <span className="text-[11px] text-black/80 font-semibold ml-2">
                   ({lancamentosFiltrados.length} lançamento
                   {lancamentosFiltrados.length === 1 ? '' : 's'})
                 </span>
               </div>
               <Button
                 type="button"
-                variant="outline"
                 size="sm"
                 onClick={handleExportarXlsx}
                 disabled={lancamentosFiltrados.length === 0}
-                className="h-8 text-xs font-medium text-slate-700 hover:text-slate-900 border-slate-300 gap-1.5 self-start sm:self-auto"
+                className="h-8 text-xs font-semibold text-black bg-amber-400 hover:bg-amber-300 border border-amber-600 gap-1.5 self-start sm:self-auto shadow-xs"
                 title="Exportar lançamentos filtrados para planilha Excel (.xlsx)"
               >
-                <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+                <FileSpreadsheet className="w-4 h-4 text-black" />
                 <span>Exportar XLSX</span>
               </Button>
             </div>
