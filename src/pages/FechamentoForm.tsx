@@ -592,12 +592,18 @@ export const FechamentoForm: React.FC = () => {
 
       <form onSubmit={handleSalvar} className="space-y-6">
         {/* BLOCO 1: CABEÇALHO DO FECHAMENTO (DATA, PDV, RESPONSÁVEL, TEMPERATURA, TICKETS) */}
-        <Card className="border-slate-200 shadow-sm">
-          <CardHeader className="p-4 pb-2 border-b border-slate-100 flex flex-row items-center justify-between">
-            <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800">
+        <Card className="border-slate-200 shadow-sm overflow-hidden">
+          <CardHeader
+            className="p-4 pb-2.5 border-b flex flex-row items-center justify-between transition-colors"
+            style={{
+              backgroundColor: 'var(--cor-cabecalho-faixa, rgba(251, 191, 36, 0.2))',
+              borderColor: 'var(--cor-cabecalho-faixa-borda, #e2e8f0)',
+            }}
+          >
+            <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-900">
               Dados Operacionais do Fechamento
             </CardTitle>
-            <span className="text-[11px] text-slate-500 font-mono">
+            <span className="text-[11px] text-slate-600 font-mono">
               {loading
                 ? 'Consultando dia...'
                 : fechamentoExistente

@@ -648,9 +648,17 @@ export const Metas: React.FC = () => {
         <button
           type="button"
           onClick={() => setAbaAtiva('grade_mensal')}
+          style={
+            abaAtiva === 'grade_mensal'
+              ? {
+                  backgroundColor: 'var(--cor-cabecalho-fundo, #0f172a)',
+                  color: 'var(--cor-cabecalho-texto, #ffffff)',
+                }
+              : undefined
+          }
           className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 ${
             abaAtiva === 'grade_mensal'
-              ? 'bg-slate-900 text-white'
+              ? 'shadow-xs'
               : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
           }`}
         >
@@ -661,9 +669,17 @@ export const Metas: React.FC = () => {
         <button
           type="button"
           onClick={() => setAbaAtiva('distribuicao_diaria')}
+          style={
+            abaAtiva === 'distribuicao_diaria'
+              ? {
+                  backgroundColor: 'var(--cor-cabecalho-fundo, #0f172a)',
+                  color: 'var(--cor-cabecalho-texto, #ffffff)',
+                }
+              : undefined
+          }
           className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 ${
             abaAtiva === 'distribuicao_diaria'
-              ? 'bg-slate-900 text-white'
+              ? 'shadow-xs'
               : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
           }`}
         >
@@ -865,11 +881,17 @@ export const Metas: React.FC = () => {
 
           {/* TABELA ESTILO PLANILHA COM DESTAQUES VERMELHO (PLANEJAMENTO) E VERDE (META BATIDA) */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="p-3 border-b border-slate-100 flex items-center justify-between">
-              <div className="text-xs text-slate-600">
+            <div
+              className="p-3 border-b flex items-center justify-between transition-colors"
+              style={{
+                backgroundColor: 'var(--cor-cabecalho-faixa, #ffffff)',
+                borderColor: 'var(--cor-cabecalho-faixa-borda, #f1f5f9)',
+              }}
+            >
+              <div className="text-xs text-slate-800 font-medium">
                 Grade de Metas da Loja: <strong>{lojaAtiva?.codigo}</strong> — {lojaAtiva?.nome}
               </div>
-              <div className="text-[11px] text-slate-400">
+              <div className="text-[11px] text-slate-500">
                 Clique no botão de edição de cada mês para lançar metas ou puxar realizado dos
                 fechamentos
               </div>
@@ -1521,8 +1543,14 @@ export const Metas: React.FC = () => {
 
           {/* Grade Diária */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="p-3 border-b border-slate-100 flex items-center justify-between">
-              <div className="text-xs text-slate-600">
+            <div
+              className="p-3 border-b flex items-center justify-between transition-colors"
+              style={{
+                backgroundColor: 'var(--cor-cabecalho-faixa, #ffffff)',
+                borderColor: 'var(--cor-cabecalho-faixa-borda, #f1f5f9)',
+              }}
+            >
+              <div className="text-xs text-slate-800 font-medium">
                 Acompanhamento Diário: <strong>{lojaAtiva?.codigo}</strong> —{' '}
                 {MESES.find((m) => m.num === mesDistribuicao)?.nome} / {anoSelecionado}
               </div>

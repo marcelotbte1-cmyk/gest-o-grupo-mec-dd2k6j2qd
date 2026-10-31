@@ -83,8 +83,14 @@ export const DashboardLoja: React.FC = () => {
 
       {/* Grid Indicadores Principais */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <Card className="border-slate-200 shadow-sm p-4 bg-white">
-          <span className="text-[10px] text-slate-400 uppercase font-semibold">
+        <Card
+          className="shadow-sm p-4 transition-colors border"
+          style={{
+            backgroundColor: 'var(--cor-cabecalho-faixa, #ffffff)',
+            borderColor: 'var(--cor-cabecalho-faixa-borda, #e2e8f0)',
+          }}
+        >
+          <span className="text-[10px] text-slate-500 uppercase font-semibold">
             Faturamento (Hoje)
           </span>
           <div className="text-xl font-bold text-slate-900">
@@ -95,24 +101,42 @@ export const DashboardLoja: React.FC = () => {
           </span>
         </Card>
 
-        <Card className="border-slate-200 shadow-sm p-4 bg-white">
-          <span className="text-[10px] text-slate-400 uppercase font-semibold">
+        <Card
+          className="shadow-sm p-4 transition-colors border"
+          style={{
+            backgroundColor: 'var(--cor-cabecalho-faixa, #ffffff)',
+            borderColor: 'var(--cor-cabecalho-faixa-borda, #e2e8f0)',
+          }}
+        >
+          <span className="text-[10px] text-slate-500 uppercase font-semibold">
             Faturamento Acumulado
           </span>
           <div className="text-xl font-bold text-emerald-600">{formatBRL(faturamentoMes)}</div>
           <span className="text-[11px] text-slate-500">Total do mês corrente</span>
         </Card>
 
-        <Card className="border-slate-200 shadow-sm p-4 bg-white">
-          <span className="text-[10px] text-slate-400 uppercase font-semibold">
+        <Card
+          className="shadow-sm p-4 transition-colors border"
+          style={{
+            backgroundColor: 'var(--cor-cabecalho-faixa, #ffffff)',
+            borderColor: 'var(--cor-cabecalho-faixa-borda, #e2e8f0)',
+          }}
+        >
+          <span className="text-[10px] text-slate-500 uppercase font-semibold">
             Ticket Médio (Mês)
           </span>
           <div className="text-xl font-bold text-slate-900">{formatBRL(ticketMedioMes)}</div>
           <span className="text-[11px] text-slate-500">{totalTicketsMes} tickets totais</span>
         </Card>
 
-        <Card className="border-slate-200 shadow-sm p-4 bg-white">
-          <span className="text-[10px] text-slate-400 uppercase font-semibold">
+        <Card
+          className="shadow-sm p-4 transition-colors border"
+          style={{
+            backgroundColor: 'var(--cor-cabecalho-faixa, #ffffff)',
+            borderColor: 'var(--cor-cabecalho-faixa-borda, #e2e8f0)',
+          }}
+        >
+          <span className="text-[10px] text-slate-500 uppercase font-semibold">
             Divergências Abertas
           </span>
           <div
@@ -125,14 +149,20 @@ export const DashboardLoja: React.FC = () => {
       </div>
 
       {/* Metas e Atingimento */}
-      <Card className="border-slate-200 shadow-sm p-4">
-        <CardHeader className="p-0 pb-3 border-b border-slate-100 flex flex-row items-center justify-between">
+      <Card className="border-slate-200 shadow-sm overflow-hidden">
+        <CardHeader
+          className="p-3.5 pb-2.5 border-b flex flex-row items-center justify-between transition-colors"
+          style={{
+            backgroundColor: 'var(--cor-cabecalho-faixa, #ffffff)',
+            borderColor: 'var(--cor-cabecalho-faixa-borda, #f1f5f9)',
+          }}
+        >
           <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
             <Target className="w-4 h-4 text-amber-600" />
             Atingimento das Metas do Mês
           </CardTitle>
         </CardHeader>
-        <CardContent className="p-0 pt-3 space-y-4">
+        <CardContent className="p-4 pt-3 space-y-4">
           {metas.length === 0 ? (
             <p className="text-xs text-slate-400 italic">Nenhuma meta configurada para este mês.</p>
           ) : (
@@ -156,7 +186,13 @@ export const DashboardLoja: React.FC = () => {
 
       {/* Histórico dos últimos 7 dias na Loja */}
       <Card className="border-slate-200 shadow-sm overflow-hidden">
-        <CardHeader className="p-4 pb-2 border-b border-slate-100">
+        <CardHeader
+          className="p-4 pb-2.5 border-b transition-colors"
+          style={{
+            backgroundColor: 'var(--cor-cabecalho-faixa, #ffffff)',
+            borderColor: 'var(--cor-cabecalho-faixa-borda, #f1f5f9)',
+          }}
+        >
           <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800">
             Evolução Recente de Fechamentos
           </CardTitle>

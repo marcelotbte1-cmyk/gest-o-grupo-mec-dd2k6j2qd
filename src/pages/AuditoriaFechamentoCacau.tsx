@@ -1066,9 +1066,15 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
       </div>
 
       {/* Seletor de Operação Linear */}
-      <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+      <div
+        className="rounded-lg p-2.5 text-xs flex flex-wrap items-center justify-between gap-2 border transition-colors"
+        style={{
+          backgroundColor: 'var(--cor-cabecalho-faixa, #f8fafc)',
+          borderColor: 'var(--cor-cabecalho-faixa-borda, #e2e8f0)',
+        }}
+      >
         <div className="flex items-center gap-2">
-          <span className="font-semibold text-slate-700 text-xs uppercase tracking-wider">
+          <span className="font-semibold text-slate-800 text-xs uppercase tracking-wider">
             Operação:
           </span>
           <div className="flex flex-wrap gap-2">
@@ -1087,9 +1093,18 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
                       })
                     }
                   }}
+                  style={
+                    isSelected
+                      ? {
+                          backgroundColor: 'var(--cor-cabecalho-botao-ativo, #d97706)',
+                          borderColor: 'var(--cor-cabecalho-botao-ativo-borda, #b45309)',
+                          color: 'var(--cor-cabecalho-texto, #ffffff)',
+                        }
+                      : undefined
+                  }
                   className={`px-2.5 py-1 rounded text-xs font-medium border transition-colors ${
                     isSelected
-                      ? 'bg-amber-600 border-amber-600 text-white font-semibold'
+                      ? 'font-semibold shadow-xs'
                       : isAtivo
                         ? 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
                         : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
@@ -1107,14 +1122,24 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
       </div>
 
       {/* Barra de Filtros */}
-      <Card className="border-slate-200 shadow-sm">
+      <Card
+        className="shadow-sm border transition-colors"
+        style={{
+          backgroundColor: 'var(--cor-cabecalho-faixa, #ffffff)',
+          borderColor: 'var(--cor-cabecalho-faixa-borda, #e2e8f0)',
+        }}
+      >
         <CardContent className="p-3 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
           <div className="space-y-1">
-            <label className="text-slate-600 font-medium">Loja Cacau Show</label>
+            <label className="text-slate-700 font-medium">Loja Cacau Show</label>
             <select
               value={lojaFiltro}
               onChange={(e) => setLojaFiltro(e.target.value)}
-              className="w-full h-8 px-2 rounded-md border border-slate-200 bg-white text-xs"
+              className="w-full h-8 px-2 rounded-md border text-xs"
+              style={{
+                backgroundColor: 'var(--cor-cabecalho-input-bg, #ffffff)',
+                borderColor: 'var(--cor-cabecalho-input-border, #cbd5e1)',
+              }}
             >
               <option value="todas">Todas as Lojas Cacau Show</option>
               {lojas.map((l) => (
@@ -1126,22 +1151,30 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
           </div>
 
           <div className="space-y-1">
-            <label className="text-slate-600 font-medium">Data Inicial (Mês Atual)</label>
+            <label className="text-slate-700 font-medium">Data Inicial (Mês Atual)</label>
             <Input
               type="date"
               value={dataInicio}
               onChange={(e) => setDataInicio(e.target.value)}
-              className="h-8 text-xs bg-white"
+              className="h-8 text-xs"
+              style={{
+                backgroundColor: 'var(--cor-cabecalho-input-bg, #ffffff)',
+                borderColor: 'var(--cor-cabecalho-input-border, #cbd5e1)',
+              }}
             />
           </div>
 
           <div className="space-y-1">
-            <label className="text-slate-600 font-medium">Data Final</label>
+            <label className="text-slate-700 font-medium">Data Final</label>
             <Input
               type="date"
               value={dataFim}
               onChange={(e) => setDataFim(e.target.value)}
-              className="h-8 text-xs bg-white"
+              className="h-8 text-xs"
+              style={{
+                backgroundColor: 'var(--cor-cabecalho-input-bg, #ffffff)',
+                borderColor: 'var(--cor-cabecalho-input-border, #cbd5e1)',
+              }}
             />
           </div>
         </CardContent>
@@ -1149,38 +1182,62 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
 
       {/* Resumo da Matriz no Período */}
       <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs">
-        <div className="p-2.5 bg-white border border-slate-200 rounded-lg">
-          <span className="text-[10px] text-slate-500 uppercase tracking-wider block">
+        <div
+          className="p-2.5 rounded-lg border transition-colors shadow-xs"
+          style={{
+            backgroundColor: 'var(--cor-cabecalho-faixa, #ffffff)',
+            borderColor: 'var(--cor-cabecalho-faixa-borda, #e2e8f0)',
+          }}
+        >
+          <span className="text-[10px] text-slate-500 uppercase tracking-wider block font-semibold">
             Fechamento Total
           </span>
           <span className="text-sm font-bold text-slate-900 font-mono">
             {formatBRL(resumoPeriodo.fechamento)}
           </span>
-          <span className="text-[10px] text-slate-400 block">{resumoPeriodo.totalDias} dia(s)</span>
+          <span className="text-[10px] text-slate-500 block">{resumoPeriodo.totalDias} dia(s)</span>
         </div>
 
-        <div className="p-2.5 bg-white border border-slate-200 rounded-lg">
-          <span className="text-[10px] text-slate-500 uppercase tracking-wider block">
+        <div
+          className="p-2.5 rounded-lg border transition-colors shadow-xs"
+          style={{
+            backgroundColor: 'var(--cor-cabecalho-faixa, #ffffff)',
+            borderColor: 'var(--cor-cabecalho-faixa-borda, #e2e8f0)',
+          }}
+        >
+          <span className="text-[10px] text-slate-500 uppercase tracking-wider block font-semibold">
             Canc/Sangria PDV (Abatimento)
           </span>
           <span className="text-sm font-bold text-amber-900 font-mono">
             {formatBRL(resumoPeriodo.cancelamentos)}
           </span>
-          <span className="text-[10px] text-slate-400 block">Conferidos no PDV</span>
+          <span className="text-[10px] text-slate-500 block">Conferidos no PDV</span>
         </div>
 
-        <div className="p-2.5 bg-white border border-slate-200 rounded-lg">
-          <span className="text-[10px] text-slate-500 uppercase tracking-wider block">
+        <div
+          className="p-2.5 rounded-lg border transition-colors shadow-xs"
+          style={{
+            backgroundColor: 'var(--cor-cabecalho-faixa, #ffffff)',
+            borderColor: 'var(--cor-cabecalho-faixa-borda, #e2e8f0)',
+          }}
+        >
+          <span className="text-[10px] text-slate-500 uppercase tracking-wider block font-semibold">
             Conciliação Total
           </span>
           <span className="text-sm font-bold text-slate-900 font-mono">
             {formatBRL(resumoPeriodo.conciliacao)}
           </span>
-          <span className="text-[10px] text-slate-400 block">Operadoras e cartões</span>
+          <span className="text-[10px] text-slate-500 block">Operadoras e cartões</span>
         </div>
 
-        <div className="p-2.5 bg-white border border-slate-200 rounded-lg">
-          <span className="text-[10px] text-slate-500 uppercase tracking-wider block">
+        <div
+          className="p-2.5 rounded-lg border transition-colors shadow-xs"
+          style={{
+            backgroundColor: 'var(--cor-cabecalho-faixa, #ffffff)',
+            borderColor: 'var(--cor-cabecalho-faixa-borda, #e2e8f0)',
+          }}
+        >
+          <span className="text-[10px] text-slate-500 uppercase tracking-wider block font-semibold">
             Resultado Acumulado (Conc + Canc − Fech)
           </span>
           <span
@@ -1203,8 +1260,14 @@ export const AuditoriaFechamentoCacau: React.FC = () => {
           </span>
         </div>
 
-        <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg flex flex-col justify-center">
-          <span className="text-[10px] text-slate-500 uppercase tracking-wider block">
+        <div
+          className="p-2.5 rounded-lg border flex flex-col justify-center transition-colors shadow-xs"
+          style={{
+            backgroundColor: 'var(--cor-cabecalho-faixa, #f8fafc)',
+            borderColor: 'var(--cor-cabecalho-faixa-borda, #e2e8f0)',
+          }}
+        >
+          <span className="text-[10px] text-slate-500 uppercase tracking-wider block font-semibold">
             Fórmula de Auditoria
           </span>
           <p className="text-[11px] text-slate-600 leading-tight">

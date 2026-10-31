@@ -253,7 +253,13 @@ export const FechamentosLista: React.FC = () => {
       </div>
 
       {/* SELETOR DE OPERAÇÃO: CACAU SHOW ATIVA, DEMAIS EM IMPLANTAÇÃO (TEXTO LINEAR, SEM BADGES) */}
-      <Card className="border-slate-200 bg-slate-50/60 shadow-sm p-3">
+      <Card
+        className="shadow-sm p-3 transition-colors border"
+        style={{
+          backgroundColor: 'var(--cor-cabecalho-faixa, rgba(248, 250, 252, 0.6))',
+          borderColor: 'var(--cor-cabecalho-faixa-borda, #e2e8f0)',
+        }}
+      >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2">
             <span className="font-semibold text-slate-800">Operação:</span>
@@ -261,10 +267,19 @@ export const FechamentosLista: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setOperacaoSelecionada('cacau_show')}
-                className={`px-3 py-1 rounded text-xs font-semibold transition-colors ${
+                style={
                   operacaoSelecionada === 'cacau_show'
-                    ? 'bg-amber-600 text-white'
-                    : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                    ? {
+                        backgroundColor: 'var(--cor-cabecalho-botao-ativo, #d97706)',
+                        borderColor: 'var(--cor-cabecalho-botao-ativo-borda, #b45309)',
+                        color: 'var(--cor-cabecalho-texto, #ffffff)',
+                      }
+                    : undefined
+                }
+                className={`px-3 py-1 rounded text-xs font-semibold transition-colors border ${
+                  operacaoSelecionada === 'cacau_show'
+                    ? 'shadow-xs'
+                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
                 }`}
               >
                 Cacau Show (ativa)
@@ -310,6 +325,14 @@ export const FechamentosLista: React.FC = () => {
         <button
           type="button"
           onClick={() => setAbaAtiva('historico')}
+          style={
+            abaAtiva === 'historico'
+              ? {
+                  borderBottomColor: 'var(--cor-cabecalho-destaque, #d97706)',
+                  color: 'var(--cor-cabecalho-borda, #b45309)',
+                }
+              : undefined
+          }
           className={`py-2 px-4 font-semibold border-b-2 transition-colors ${
             abaAtiva === 'historico'
               ? 'border-amber-600 text-amber-700'
@@ -321,6 +344,14 @@ export const FechamentosLista: React.FC = () => {
         <button
           type="button"
           onClick={() => setAbaAtiva('sobras_faltas')}
+          style={
+            abaAtiva === 'sobras_faltas'
+              ? {
+                  borderBottomColor: 'var(--cor-cabecalho-destaque, #d97706)',
+                  color: 'var(--cor-cabecalho-borda, #b45309)',
+                }
+              : undefined
+          }
           className={`py-2 px-4 font-semibold border-b-2 transition-colors ${
             abaAtiva === 'sobras_faltas'
               ? 'border-amber-600 text-amber-700'
@@ -332,7 +363,13 @@ export const FechamentosLista: React.FC = () => {
       </div>
 
       {/* Barra de Filtros */}
-      <Card className="border-slate-200 shadow-sm p-4">
+      <Card
+        className="shadow-sm p-4 transition-colors border"
+        style={{
+          backgroundColor: 'var(--cor-cabecalho-faixa, #ffffff)',
+          borderColor: 'var(--cor-cabecalho-faixa-borda, #e2e8f0)',
+        }}
+      >
         <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs">
           {canAccessAllStores && (
             <div className="space-y-1">
@@ -776,7 +813,13 @@ export const FechamentosLista: React.FC = () => {
       {abaAtiva === 'sobras_faltas' && (
         <div className="space-y-4">
           {/* Card Resumo por Responsável */}
-          <Card className="border-slate-200 shadow-sm p-4">
+          <Card
+            className="shadow-sm p-4 transition-colors border"
+            style={{
+              backgroundColor: 'var(--cor-cabecalho-faixa, #ffffff)',
+              borderColor: 'var(--cor-cabecalho-faixa-borda, #e2e8f0)',
+            }}
+          >
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800 mb-3">
               Apuração de Sobras e Faltas por Responsável no Período
             </h3>
@@ -827,7 +870,13 @@ export const FechamentosLista: React.FC = () => {
 
           {/* Tabela Detalhada de Sobras/Faltas (Texto Linear) */}
           <Card className="border-slate-200 shadow-sm overflow-hidden">
-            <div className="p-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs">
+            <div
+              className="p-3 border-b flex items-center justify-between text-xs transition-colors"
+              style={{
+                backgroundColor: 'var(--cor-cabecalho-faixa, #f8fafc)',
+                borderColor: 'var(--cor-cabecalho-faixa-borda, #e2e8f0)',
+              }}
+            >
               <span className="font-bold text-slate-800">
                 Detalhamento dos Lançamentos com Sobra ou Falta
               </span>

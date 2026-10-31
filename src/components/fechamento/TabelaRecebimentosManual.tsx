@@ -65,9 +65,19 @@ export const TabelaRecebimentosManual: React.FC<TabelaRecebimentosManualProps> =
   return (
     <div className="space-y-3">
       {/* Cabeçalho da Seção com layout Master Retail */}
-      <div className="bg-[#1860a8] text-white px-4 py-2.5 rounded-t-md font-serif text-lg font-bold flex items-center justify-between shadow-sm">
+      <div
+        className="px-4 py-2.5 rounded-t-md font-serif text-lg font-bold flex items-center justify-between shadow-sm border-b transition-colors"
+        style={{
+          backgroundColor: 'var(--cor-cabecalho-fundo, #1860a8)',
+          color: 'var(--cor-cabecalho-texto, #ffffff)',
+          borderColor: 'var(--cor-cabecalho-borda, #0c4a6e)',
+        }}
+      >
         <span>Recebimentos</span>
-        <span className="text-xs font-sans font-normal opacity-90">
+        <span
+          className="text-xs font-sans font-normal opacity-90"
+          style={{ color: 'var(--cor-cabecalho-texto, #ffffff)' }}
+        >
           Espelho Master Retail • Digitação Manual do Caixa
         </span>
       </div>

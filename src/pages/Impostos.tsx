@@ -874,7 +874,13 @@ export const Impostos: React.FC = () => {
 
       {/* TABELA GRADE CNPJ / LOJA CONFORME A PERIODICIDADE (MENSAL / TRIMESTRAL / SEMESTRAL / ANUAL) */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="p-3.5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div
+          className="p-3.5 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-2 transition-colors"
+          style={{
+            backgroundColor: 'var(--cor-cabecalho-faixa, #ffffff)',
+            borderColor: 'var(--cor-cabecalho-faixa-borda, #f1f5f9)',
+          }}
+        >
           <div>
             <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
               <FileSpreadsheet className="w-4 h-4 text-amber-600" />
