@@ -311,15 +311,29 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
         onLimparTodos={onLimparTodasCompetencias}
       />
 
-      {/* BARRA DE FILTROS (BARRA LARANJA CLARO ~20% MAIS CLARO COM TEXTO PRETO) */}
-      <div className="flex flex-wrap items-center gap-2 bg-amber-400/35 p-3 rounded-lg border border-amber-500/60 shadow-xs text-xs text-black">
+      {/* BARRA DE FILTROS (BARRA DE FILTROS COM COR DINÂMICA) */}
+      <div
+        className="flex flex-wrap items-center gap-2 p-3 rounded-lg border shadow-xs text-xs transition-colors"
+        style={{
+          backgroundColor: 'var(--cor-cabecalho-faixa, rgba(251, 191, 36, 0.35))',
+          borderColor: 'var(--cor-cabecalho-faixa-borda, rgba(217, 119, 6, 0.6))',
+          color: '#0f172a',
+        }}
+      >
         {/* Classificação: Todas / CMV / Despesa */}
         <div className="w-44">
           <Select
             value={filtroClassificacao}
             onValueChange={(v) => setFiltroClassificacao(v as 'todas' | ClassificacaoDespesa)}
           >
-            <SelectTrigger className="h-8 text-xs bg-amber-50/90 border-amber-500 text-black font-semibold">
+            <SelectTrigger
+              className="h-8 text-xs font-semibold border"
+              style={{
+                backgroundColor: 'var(--cor-cabecalho-input-bg, rgba(254, 243, 199, 0.95))',
+                borderColor: 'var(--cor-cabecalho-input-border, #d97706)',
+                color: '#0f172a',
+              }}
+            >
               <SelectValue placeholder="Classificação" />
             </SelectTrigger>
             <SelectContent>
@@ -339,7 +353,14 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
         {/* Seletor Loja */}
         <div className="w-48">
           <Select value={lojaSelecionadaId} onValueChange={setLojaSelecionadaId}>
-            <SelectTrigger className="h-8 text-xs bg-amber-50/90 border-amber-500 text-black font-semibold">
+            <SelectTrigger
+              className="h-8 text-xs font-semibold border"
+              style={{
+                backgroundColor: 'var(--cor-cabecalho-input-bg, rgba(254, 243, 199, 0.95))',
+                borderColor: 'var(--cor-cabecalho-input-border, #d97706)',
+                color: '#0f172a',
+              }}
+            >
               <SelectValue placeholder="Todas as Lojas" />
             </SelectTrigger>
             <SelectContent>
@@ -358,7 +379,14 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
         {/* Seletor Grupo */}
         <div className="w-44">
           <Select value={grupoFiltroId} onValueChange={setGrupoFiltroId}>
-            <SelectTrigger className="h-8 text-xs bg-amber-50/90 border-amber-500 text-black font-semibold">
+            <SelectTrigger
+              className="h-8 text-xs font-semibold border"
+              style={{
+                backgroundColor: 'var(--cor-cabecalho-input-bg, rgba(254, 243, 199, 0.95))',
+                borderColor: 'var(--cor-cabecalho-input-border, #d97706)',
+                color: '#0f172a',
+              }}
+            >
               <SelectValue placeholder="Todos os Grupos" />
             </SelectTrigger>
             <SelectContent>
@@ -376,13 +404,18 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
 
         {/* Busca textual */}
         <div className="flex-1 min-w-[200px] relative">
-          <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-black/60" />
+          <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-500" />
           <Input
             type="text"
             placeholder="Buscar por data, descrição, fornecedor ou grupo..."
             value={buscaTexto}
             onChange={(e) => setBuscaTexto(e.target.value)}
-            className="h-8 pl-8 text-xs bg-amber-50/90 border-amber-500 text-black placeholder:text-black/60 font-medium"
+            className="h-8 pl-8 text-xs font-medium border"
+            style={{
+              backgroundColor: 'var(--cor-cabecalho-input-bg, rgba(254, 243, 199, 0.95))',
+              borderColor: 'var(--cor-cabecalho-input-border, #d97706)',
+              color: '#0f172a',
+            }}
           />
         </div>
 
@@ -392,7 +425,12 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
           variant="outline"
           size="sm"
           onClick={onLimparTodosFiltros}
-          className="h-8 text-xs font-semibold text-black bg-amber-400 hover:bg-amber-300 border border-amber-600 shadow-xs"
+          className="h-8 text-xs font-semibold border shadow-xs"
+          style={{
+            backgroundColor: 'var(--cor-cabecalho-destaque, #fbbf24)',
+            borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+            color: 'var(--cor-cabecalho-texto, #000000)',
+          }}
           title="Redefinir filtros"
         >
           Limpar Filtros
@@ -404,16 +442,28 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
           variant="outline"
           size="sm"
           onClick={exportarXlsx}
-          className="h-8 text-xs font-semibold text-black bg-amber-400 hover:bg-amber-300 border border-amber-600 gap-1.5 shadow-xs"
+          className="h-8 text-xs font-semibold border gap-1.5 shadow-xs"
+          style={{
+            backgroundColor: 'var(--cor-cabecalho-destaque, #fbbf24)',
+            borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+            color: 'var(--cor-cabecalho-texto, #000000)',
+          }}
           title="Exportar parcelas pagas filtradas para Excel"
         >
-          <Download className="w-3.5 h-3.5 text-black" />
+          <Download className="w-3.5 h-3.5" />
           Exportar XLSX ({parcelasFiltradas.length})
         </Button>
       </div>
 
       {/* CARD DE RESUMO / TOTAIS (TEXTO LINEAR, SEM BADGES) */}
-      <div className="bg-amber-500 p-3.5 rounded-lg border border-amber-600 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-black">
+      <div
+        className="p-3.5 rounded-lg border shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs transition-colors"
+        style={{
+          backgroundColor: 'var(--cor-cabecalho-fundo, #f59e0b)',
+          borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+          color: 'var(--cor-cabecalho-texto, #000000)',
+        }}
+      >
         <div>
           <span className="font-bold text-black uppercase tracking-wide">
             Parcelas Pagas (Regime de Caixa)

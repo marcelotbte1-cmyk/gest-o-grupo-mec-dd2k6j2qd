@@ -339,26 +339,52 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
   return (
     <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-4">
       {/* Cabeçalho da Agenda */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 bg-amber-500 rounded-lg border border-amber-600 gap-3 text-black">
+      <div
+        className="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 rounded-lg border gap-3 transition-colors shadow-xs"
+        style={{
+          backgroundColor: 'var(--cor-cabecalho-fundo, #f59e0b)',
+          borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+          color: 'var(--cor-cabecalho-texto, #000000)',
+        }}
+      >
         <div>
           <div className="flex items-center gap-2">
-            <Calendar className="w-5 h-5 text-black" />
-            <h2 className="text-sm font-bold text-black uppercase tracking-wide">
+            <Calendar
+              className="w-5 h-5"
+              style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+            />
+            <h2
+              className="text-sm font-bold uppercase tracking-wide"
+              style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+            >
               PRÓXIMOS VENCIMENTOS — AGENDA DE PAGAMENTOS
             </h2>
           </div>
-          <p className="text-xs text-black/80 font-medium mt-0.5">
+          <p
+            className="text-xs font-medium mt-0.5"
+            style={{ color: 'var(--cor-cabecalho-texto, #000000)', opacity: 0.85 }}
+          >
             Parcelas e despesas pendentes ordenadas por vencimento e agrupadas por período.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
           {/* Filtro por loja */}
-          <div className="flex items-center gap-1.5 text-xs text-black">
-            <Filter className="w-3.5 h-3.5 text-black/70" />
-            <span className="text-black font-semibold">Filtrar por loja:</span>
+          <div
+            className="flex items-center gap-1.5 text-xs"
+            style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+          >
+            <Filter className="w-3.5 h-3.5 opacity-70" />
+            <span className="font-semibold">Filtrar por loja:</span>
             <Select value={lojaFiltroId} onValueChange={handleMudarLojaFiltro}>
-              <SelectTrigger className="h-8 text-xs w-44 bg-amber-50/95 border-amber-600 text-black font-semibold">
+              <SelectTrigger
+                className="h-8 text-xs w-44 font-semibold border"
+                style={{
+                  backgroundColor: 'var(--cor-cabecalho-input-bg, rgba(254, 243, 199, 0.95))',
+                  borderColor: 'var(--cor-cabecalho-input-border, #d97706)',
+                  color: '#0f172a',
+                }}
+              >
                 <SelectValue placeholder="Todas as Lojas" />
               </SelectTrigger>
               <SelectContent>
@@ -378,7 +404,12 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
             variant="outline"
             size="sm"
             onClick={onRecarregar}
-            className="h-8 text-xs gap-1 text-black font-semibold bg-amber-400 hover:bg-amber-300 border-amber-600 shadow-xs"
+            className="h-8 text-xs gap-1 font-semibold border shadow-xs"
+            style={{
+              backgroundColor: 'var(--cor-cabecalho-destaque, #fbbf24)',
+              borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+              color: 'var(--cor-cabecalho-texto, #000000)',
+            }}
             title="Atualizar agenda"
           >
             <RefreshCw className="w-3.5 h-3.5" />
@@ -386,14 +417,21 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
           </Button>
 
           {/* Card Totalizador Geral em Aberto */}
-          <div className="px-3 py-1.5 bg-amber-400/80 border border-amber-600 rounded text-right text-black">
-            <span className="text-[10px] text-black/80 uppercase font-bold block leading-tight">
+          <div
+            className="px-3 py-1.5 rounded text-right border"
+            style={{
+              backgroundColor: 'var(--cor-cabecalho-destaque, #fbbf24)',
+              borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+              color: 'var(--cor-cabecalho-texto, #000000)',
+            }}
+          >
+            <span className="text-[10px] uppercase font-bold block leading-tight opacity-85">
               Total Geral em Aberto
             </span>
-            <span className="text-sm font-bold font-mono text-black leading-tight">
+            <span className="text-sm font-bold font-mono leading-tight">
               {formatBRL(totalGeralEmAberto)}
             </span>
-            <span className="text-[10px] text-black/70 block leading-tight font-medium">
+            <span className="text-[10px] block leading-tight font-medium opacity-80">
               {parcelasPendentes.length} parcela(s)
             </span>
           </div>

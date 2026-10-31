@@ -59,6 +59,19 @@
     --theme-sidebar-text: #e2e8f0;
     --theme-error: #ef4444;
 
+    /* Variáveis padrão dos cabeçalhos/títulos/subtítulos de seção */
+    --cor-cabecalho-fundo: #f59e0b;
+    --cor-cabecalho-texto: #000000;
+    --cor-cabecalho-borda: #d97706;
+    --cor-cabecalho-faixa: rgba(251, 191, 36, 0.35);
+    --cor-cabecalho-faixa-borda: rgba(217, 119, 6, 0.6);
+    --cor-cabecalho-botao-inativo: rgba(251, 191, 36, 0.8);
+    --cor-cabecalho-botao-ativo: #f59e0b;
+    --cor-cabecalho-botao-ativo-borda: #d97706;
+    --cor-cabecalho-input-bg: rgba(254, 243, 199, 0.95);
+    --cor-cabecalho-input-border: #d97706;
+    --cor-cabecalho-destaque: #fbbf24;
+
     --chart-1: 34 100% 44%;
     --chart-2: 189 100% 38%;
     --chart-3: 209 100% 32%;
@@ -290,6 +303,41 @@
   .animate-spotlight {
     animation: spotlight 2s ease forwards;
   }
+
+  /* Classes utilitárias dinâmicas para cabeçalhos e títulos de seção */
+  .secao-cabecalho-fundo {
+    background-color: var(--cor-cabecalho-fundo) !important;
+    color: var(--cor-cabecalho-texto) !important;
+    border-color: var(--cor-cabecalho-borda) !important;
+  }
+
+  .secao-cabecalho-fundo * {
+    color: var(--cor-cabecalho-texto) !important;
+  }
+
+  .secao-cabecalho-faixa {
+    background-color: var(--cor-cabecalho-faixa) !important;
+    border-color: var(--cor-cabecalho-faixa-borda) !important;
+  }
+
+  .secao-cabecalho-destaque {
+    background-color: var(--cor-cabecalho-destaque) !important;
+    color: var(--cor-cabecalho-texto) !important;
+    border-color: var(--cor-cabecalho-borda) !important;
+  }
+}
+
+/* Quando uma cor personalizada estiver ativa, cabeçalhos de cards do sistema ganham o tema */
+html.tema-cabecalho-personalizado .secao-card-header,
+html.tema-cabecalho-personalizado [data-secao-header='true'] {
+  background-color: var(--cor-cabecalho-fundo) !important;
+  color: var(--cor-cabecalho-texto) !important;
+  border-bottom-color: var(--cor-cabecalho-borda) !important;
+}
+
+html.tema-cabecalho-personalizado .secao-card-header *,
+html.tema-cabecalho-personalizado [data-secao-header='true'] * {
+  color: var(--cor-cabecalho-texto) !important;
 }
 
 /* ========================================================

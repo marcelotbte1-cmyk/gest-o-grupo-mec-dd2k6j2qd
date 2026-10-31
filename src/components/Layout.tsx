@@ -47,6 +47,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { getAppVersion } from '@/lib/version'
+import { SeletorCorCabecalho } from '@/components/SeletorCorCabecalho'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -745,6 +746,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Botão de Paleta de Cores dos Títulos (Admin e RH) */}
+            {(isAdmin ||
+              perfil === 'RH' ||
+              perfil === 'Administrador' ||
+              can('administracao_rh', 'visualizar')) && <SeletorCorCabecalho />}
+
             {/* Sino de Notificações com Dropdown */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

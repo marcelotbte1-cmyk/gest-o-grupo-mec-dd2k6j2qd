@@ -28,14 +28,30 @@ export const FiltroCompetenciasMultiplas: React.FC<FiltroCompetenciasMultiplasPr
   const nenhumSelecionado = selecionados === 0
 
   return (
-    <div className="bg-amber-500 text-black p-3 rounded-lg border border-amber-600 shadow-xs text-xs space-y-2">
+    <div
+      className="p-3 rounded-lg border shadow-xs text-xs space-y-2 transition-colors"
+      style={{
+        backgroundColor: 'var(--cor-cabecalho-fundo, #f59e0b)',
+        borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+        color: 'var(--cor-cabecalho-texto, #000000)',
+      }}
+    >
       {/* Linha superior: Título descritivo + resumo em texto linear + botões Todos / Limpar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-600/40 pb-2">
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 border-b pb-2"
+        style={{ borderColor: 'rgba(0, 0, 0, 0.18)' }}
+      >
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-bold text-black uppercase tracking-wide text-[11px]">
+          <span
+            className="font-bold uppercase tracking-wide text-[11px]"
+            style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+          >
             Filtrar por Mês (Competência):
           </span>
-          <span className="text-[11px] text-black font-semibold font-mono">
+          <span
+            className="text-[11px] font-semibold font-mono"
+            style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+          >
             {todosSelecionados
               ? `Todos os ${total} meses selecionados`
               : nenhumSelecionado
@@ -50,10 +66,18 @@ export const FiltroCompetenciasMultiplas: React.FC<FiltroCompetenciasMultiplasPr
             type="button"
             size="sm"
             onClick={onSelecionarTodos}
-            className="h-7 px-2.5 text-[11px] font-semibold text-black bg-amber-400 hover:bg-amber-300 border border-amber-600 shadow-xs"
+            className="h-7 px-2.5 text-[11px] font-semibold border shadow-xs"
+            style={{
+              backgroundColor: 'var(--cor-cabecalho-destaque, #fbbf24)',
+              borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+              color: 'var(--cor-cabecalho-texto, #000000)',
+            }}
             title="Marcar todos os meses disponíveis"
           >
-            <CheckSquare className="w-3 h-3 mr-1 text-black" />
+            <CheckSquare
+              className="w-3 h-3 mr-1"
+              style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+            />
             Todos
           </Button>
 
@@ -61,10 +85,18 @@ export const FiltroCompetenciasMultiplas: React.FC<FiltroCompetenciasMultiplasPr
             type="button"
             size="sm"
             onClick={onLimparTodos}
-            className="h-7 px-2.5 text-[11px] font-semibold text-black bg-amber-400 hover:bg-amber-300 border border-amber-600 shadow-xs"
+            className="h-7 px-2.5 text-[11px] font-semibold border shadow-xs"
+            style={{
+              backgroundColor: 'var(--cor-cabecalho-destaque, #fbbf24)',
+              borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+              color: 'var(--cor-cabecalho-texto, #000000)',
+            }}
             title="Desmarcar todos os meses"
           >
-            <Square className="w-3 h-3 mr-1 text-black" />
+            <Square
+              className="w-3 h-3 mr-1"
+              style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+            />
             Limpar
           </Button>
         </div>
@@ -80,19 +112,21 @@ export const FiltroCompetenciasMultiplas: React.FC<FiltroCompetenciasMultiplasPr
               type="button"
               onClick={() => onToggleCompetencia(m.chave)}
               aria-pressed={ativo}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border text-xs font-mono transition-colors select-none ${
-                ativo
-                  ? 'border-black bg-black text-amber-300 font-bold shadow-xs'
-                  : 'border-amber-600/60 bg-amber-400/70 text-black font-semibold hover:border-amber-700 hover:bg-amber-400'
-              }`}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border text-xs font-mono transition-colors select-none font-semibold shadow-xs"
+              style={{
+                backgroundColor: ativo ? '#0f172a' : 'var(--cor-cabecalho-destaque, #fbbf24)',
+                borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+                color: ativo ? '#ffffff' : 'var(--cor-cabecalho-texto, #000000)',
+              }}
               title={`${m.label} (${m.chave}) — clique para ${ativo ? 'desmarcar' : 'marcar'}`}
             >
               <span
-                className={`inline-flex items-center justify-center w-3.5 h-3.5 rounded-sm border ${
-                  ativo
-                    ? 'border-amber-300 bg-amber-400 text-black'
-                    : 'border-amber-700 bg-amber-200/80'
-                }`}
+                className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-sm border"
+                style={{
+                  backgroundColor: ativo ? '#22c55e' : 'rgba(0,0,0,0.2)',
+                  borderColor: 'transparent',
+                  color: '#ffffff',
+                }}
               >
                 {ativo && <Check className="w-3 h-3 stroke-[3]" />}
               </span>

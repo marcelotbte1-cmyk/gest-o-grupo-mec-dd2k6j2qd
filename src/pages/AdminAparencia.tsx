@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { useAparencia } from '@/contexts/AparenciaContext'
+import { useCorCabecalho } from '@/contexts/CorCabecalhoContext'
 import { CORES_PADRAO, type AparenciaConfig } from '@/services/aparencia'
 import { useToast } from '@/hooks/use-toast'
 import { RotateCcw, Save, Check, Eye, Info, Palette, AlertCircle, HelpCircle } from 'lucide-react'
@@ -151,6 +152,7 @@ export const AdminAparencia: React.FC = () => {
   const {
     config,
     coresPreview,
+    isLoading,
     isSaving,
     hasChanges,
     atualizarCorPreview,
@@ -159,6 +161,13 @@ export const AdminAparencia: React.FC = () => {
     restaurarPadrao,
   } = useAparencia()
 
+  const {
+    corAtivaId,
+    corAtiva,
+    coresDisponiveis,
+    definirCor,
+    restaurarPadrao: restaurarCorCabecalhoPadrao,
+  } = useCorCabecalho()
   const { toast } = useToast()
   const [salvandoLocal, setSalvandoLocal] = useState(false)
 
@@ -289,6 +298,70 @@ export const AdminAparencia: React.FC = () => {
             Última alteração por: {config.atualizado_por_nome}
           </span>
         )}
+      </div>
+
+      {/* Seletor Global de Cor dos Títulos e Subtítulos de Seção */}
+      <div className="bg-white border border-slate-200 rounded p-4 shadow-sm">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+          <div>
+            <h2 className="text-sm font-bold text-slate-800 flex items-center gap-1.5">
+              <Palette className="w-4 h-4 text-amber-600" />
+              Cor dos Títulos e Subtítulos de Seção (Controle Global)
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Define a cor de fundo dos cabeçalhos de cards, faixas de abas e filtros em todo o
+              sistema, com contraste automático (laranja→preto; tons escuros→branco). Persistido no
+              navegador.
+            </p>
+          </div>
+          <div className="text-xs font-medium">
+            Ativo agora:{' '}
+            <strong className="text-slate-900">
+              {corAtiva ? corAtiva.nome : 'Padrão original'}
+            </strong>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-8 gap-2 pt-1">
+          {coresDisponiveis.map((cor) => {
+            const isAtiva = corAtivaId === cor.id
+            return (
+              <button
+                key={cor.id}
+                type="button"
+                onClick={() => definirCor(cor.id)}
+                className={`p-2.5 rounded-lg border text-left transition-all flex flex-col justify-between gap-2 ${
+                  isAtiva ? 'ring-2 ring-slate-900 shadow-sm' : 'hover:border-slate-400'
+                }`}
+                style={{
+                  backgroundColor: cor.corHex,
+                  color: cor.textoHex,
+                  borderColor: cor.bordaHex,
+                }}
+              >
+                <div className="flex items-center justify-between w-full">
+                  <span className="text-[11px] font-bold truncate">{cor.nome}</span>
+                  {isAtiva && <span className="text-[10px] font-mono font-bold">✓</span>}
+                </div>
+                <span className="text-[9px] opacity-80 block">Fonte {cor.textoCor}</span>
+              </button>
+            )
+          })}
+
+          <button
+            type="button"
+            onClick={restaurarCorCabecalhoPadrao}
+            className={`p-2.5 rounded-lg border text-left transition-all flex flex-col justify-between gap-2 bg-slate-100 border-slate-300 text-slate-800 ${
+              !corAtivaId ? 'ring-2 ring-slate-900 shadow-sm font-semibold' : 'hover:bg-slate-200'
+            }`}
+          >
+            <div className="flex items-center justify-between w-full">
+              <span className="text-[11px] font-bold">Padrão</span>
+              {!corAtivaId && <span className="text-[10px] font-mono font-bold">✓</span>}
+            </div>
+            <span className="text-[9px] text-slate-500 block">Original</span>
+          </button>
+        </div>
       </div>
 
       {/* Paletas Predefinidas para Seleção Rápida */}

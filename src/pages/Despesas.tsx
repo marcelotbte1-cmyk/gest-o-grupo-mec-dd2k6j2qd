@@ -2149,22 +2149,47 @@ export const Despesas: React.FC = () => {
   return (
     <div className="space-y-5 max-w-[1500px] mx-auto pb-12">
       {/* CABEÇALHO */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-amber-500 p-4 rounded-xl border border-amber-600 shadow-sm text-black">
+      <div
+        className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 rounded-xl border shadow-sm transition-colors"
+        style={{
+          backgroundColor: 'var(--cor-cabecalho-fundo, #f59e0b)',
+          borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+          color: 'var(--cor-cabecalho-texto, #000000)',
+        }}
+      >
         <div>
           <div className="flex items-center gap-2">
-            <Wallet className="w-5 h-5 text-black" />
-            <h1 className="text-lg font-bold text-black">Despesas e Fornecedores por Loja</h1>
+            <Wallet className="w-5 h-5" style={{ color: 'var(--cor-cabecalho-texto, #000000)' }} />
+            <h1
+              className="text-lg font-bold"
+              style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+            >
+              Despesas e Fornecedores por Loja
+            </h1>
           </div>
-          <p className="text-xs text-black/80 font-medium mt-0.5">
+          <p
+            className="text-xs font-medium mt-0.5"
+            style={{ color: 'var(--cor-cabecalho-texto, #000000)', opacity: 0.85 }}
+          >
             Gestão operacional por dia de lançamento e competência mensal: Despesas alimentam DRE,
             pagamentos de Fornecedores alimentam CMV (texto linear sem badges).
           </p>
         </div>
 
         {/* Resumo linear dos meses selecionados no cabeçalho */}
-        <div className="flex items-center gap-2 text-xs">
-          <span className="text-black font-semibold">Competência(s):</span>
-          <span className="font-mono font-bold text-black bg-amber-400 px-2 py-1 rounded border border-amber-600">
+        <div
+          className="flex items-center gap-2 text-xs"
+          style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+        >
+          <span className="font-semibold">Competência(s):</span>
+          <span
+            className="font-mono font-bold px-2 py-1 rounded border"
+            style={{
+              backgroundColor: 'var(--cor-cabecalho-destaque, #fbbf24)',
+              borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+              color: 'var(--cor-cabecalho-texto, #000000)',
+            }}
+          >
             {labelMesesSelecionados}
           </span>
         </div>
@@ -2238,17 +2263,28 @@ export const Despesas: React.FC = () => {
         </div>
       )}
 
-      {/* NAVEGAÇÃO ENTRE ABAS — LAYOUT LARANJA CLARO (20% MAIS CLARO, TEXTO PRETO) */}
-      <div className="flex flex-wrap items-center bg-amber-400/35 p-1 rounded-lg border border-amber-500/60 gap-1 text-xs">
+      {/* NAVEGAÇÃO ENTRE ABAS — BARRA DINÂMICA CONFORME COR DA PALETA */}
+      <div
+        className="flex flex-wrap items-center p-1 rounded-lg border gap-1 text-xs transition-colors"
+        style={{
+          backgroundColor: 'var(--cor-cabecalho-faixa, rgba(251, 191, 36, 0.35))',
+          borderColor: 'var(--cor-cabecalho-faixa-borda, rgba(217, 119, 6, 0.6))',
+        }}
+      >
         <button
           type="button"
           onClick={() => setAbaAtiva('grade')}
           data-state={abaAtiva === 'grade' ? 'active' : 'inactive'}
-          className={`py-2 px-3 font-semibold rounded-md transition-all ${
-            abaAtiva === 'grade'
-              ? 'bg-amber-500 text-black shadow-xs border border-amber-600'
-              : 'bg-amber-400/80 text-black hover:bg-amber-400 hover:text-black border border-amber-500/50'
-          }`}
+          className="py-2 px-3 font-semibold rounded-md transition-all border shadow-xs"
+          style={{
+            backgroundColor:
+              abaAtiva === 'grade'
+                ? 'var(--cor-cabecalho-botao-ativo, #f59e0b)'
+                : 'var(--cor-cabecalho-botao-inativo, rgba(251, 191, 36, 0.8))',
+            color: 'var(--cor-cabecalho-texto, #000000)',
+            borderColor:
+              abaAtiva === 'grade' ? 'var(--cor-cabecalho-borda, #d97706)' : 'transparent',
+          }}
         >
           Grade Mensal (Caixa:{' '}
           {competenciasSelecionadas.length === 1
@@ -2261,11 +2297,16 @@ export const Despesas: React.FC = () => {
           type="button"
           onClick={() => setAbaAtiva('pagos')}
           data-state={abaAtiva === 'pagos' ? 'active' : 'inactive'}
-          className={`py-2 px-3 font-semibold rounded-md transition-all ${
-            abaAtiva === 'pagos'
-              ? 'bg-amber-500 text-black shadow-xs border border-amber-600'
-              : 'bg-amber-400/80 text-black hover:bg-amber-400 hover:text-black border border-amber-500/50'
-          }`}
+          className="py-2 px-3 font-semibold rounded-md transition-all border shadow-xs"
+          style={{
+            backgroundColor:
+              abaAtiva === 'pagos'
+                ? 'var(--cor-cabecalho-botao-ativo, #f59e0b)'
+                : 'var(--cor-cabecalho-botao-inativo, rgba(251, 191, 36, 0.8))',
+            color: 'var(--cor-cabecalho-texto, #000000)',
+            borderColor:
+              abaAtiva === 'pagos' ? 'var(--cor-cabecalho-borda, #d97706)' : 'transparent',
+          }}
         >
           Pagos (Despesas e CMV)
         </button>
@@ -2274,11 +2315,16 @@ export const Despesas: React.FC = () => {
           type="button"
           onClick={() => setAbaAtiva('grade_despesas')}
           data-state={abaAtiva === 'grade_despesas' ? 'active' : 'inactive'}
-          className={`py-2 px-3 font-semibold rounded-md transition-all ${
-            abaAtiva === 'grade_despesas'
-              ? 'bg-amber-500 text-black shadow-xs border border-amber-600'
-              : 'bg-amber-400/80 text-black hover:bg-amber-400 hover:text-black border border-amber-500/50'
-          }`}
+          className="py-2 px-3 font-semibold rounded-md transition-all border shadow-xs"
+          style={{
+            backgroundColor:
+              abaAtiva === 'grade_despesas'
+                ? 'var(--cor-cabecalho-botao-ativo, #f59e0b)'
+                : 'var(--cor-cabecalho-botao-inativo, rgba(251, 191, 36, 0.8))',
+            color: 'var(--cor-cabecalho-texto, #000000)',
+            borderColor:
+              abaAtiva === 'grade_despesas' ? 'var(--cor-cabecalho-borda, #d97706)' : 'transparent',
+          }}
         >
           Grade Despesas (Grupos)
         </button>
@@ -2287,11 +2333,16 @@ export const Despesas: React.FC = () => {
           type="button"
           onClick={() => setAbaAtiva('grade_cmv')}
           data-state={abaAtiva === 'grade_cmv' ? 'active' : 'inactive'}
-          className={`py-2 px-3 font-semibold rounded-md transition-all ${
-            abaAtiva === 'grade_cmv'
-              ? 'bg-amber-500 text-black shadow-xs border border-amber-600'
-              : 'bg-amber-400/80 text-black hover:bg-amber-400 hover:text-black border border-amber-500/50'
-          }`}
+          className="py-2 px-3 font-semibold rounded-md transition-all border shadow-xs"
+          style={{
+            backgroundColor:
+              abaAtiva === 'grade_cmv'
+                ? 'var(--cor-cabecalho-botao-ativo, #f59e0b)'
+                : 'var(--cor-cabecalho-botao-inativo, rgba(251, 191, 36, 0.8))',
+            color: 'var(--cor-cabecalho-texto, #000000)',
+            borderColor:
+              abaAtiva === 'grade_cmv' ? 'var(--cor-cabecalho-borda, #d97706)' : 'transparent',
+          }}
         >
           Grade CMV (Fornecedores)
         </button>
@@ -2300,11 +2351,16 @@ export const Despesas: React.FC = () => {
           type="button"
           onClick={() => setAbaAtiva('fechamento')}
           data-state={abaAtiva === 'fechamento' ? 'active' : 'inactive'}
-          className={`py-2 px-3 font-semibold rounded-md transition-all ${
-            abaAtiva === 'fechamento'
-              ? 'bg-amber-500 text-black shadow-xs border border-amber-600'
-              : 'bg-amber-400/80 text-black hover:bg-amber-400 hover:text-black border border-amber-500/50'
-          }`}
+          className="py-2 px-3 font-semibold rounded-md transition-all border shadow-xs"
+          style={{
+            backgroundColor:
+              abaAtiva === 'fechamento'
+                ? 'var(--cor-cabecalho-botao-ativo, #f59e0b)'
+                : 'var(--cor-cabecalho-botao-inativo, rgba(251, 191, 36, 0.8))',
+            color: 'var(--cor-cabecalho-texto, #000000)',
+            borderColor:
+              abaAtiva === 'fechamento' ? 'var(--cor-cabecalho-borda, #d97706)' : 'transparent',
+          }}
         >
           Total por Mês × Loja
         </button>
@@ -2313,11 +2369,15 @@ export const Despesas: React.FC = () => {
           type="button"
           onClick={() => setAbaAtiva('dre')}
           data-state={abaAtiva === 'dre' ? 'active' : 'inactive'}
-          className={`py-2 px-3 font-semibold rounded-md transition-all ${
-            abaAtiva === 'dre'
-              ? 'bg-amber-500 text-black shadow-xs border border-amber-600'
-              : 'bg-amber-400/80 text-black hover:bg-amber-400 hover:text-black border border-amber-500/50'
-          }`}
+          className="py-2 px-3 font-semibold rounded-md transition-all border shadow-xs"
+          style={{
+            backgroundColor:
+              abaAtiva === 'dre'
+                ? 'var(--cor-cabecalho-botao-ativo, #f59e0b)'
+                : 'var(--cor-cabecalho-botao-inativo, rgba(251, 191, 36, 0.8))',
+            color: 'var(--cor-cabecalho-texto, #000000)',
+            borderColor: abaAtiva === 'dre' ? 'var(--cor-cabecalho-borda, #d97706)' : 'transparent',
+          }}
         >
           DRE / ILO Mensal
         </button>
@@ -2328,11 +2388,16 @@ export const Despesas: React.FC = () => {
               type="button"
               onClick={() => setAbaAtiva('grupos')}
               data-state={abaAtiva === 'grupos' ? 'active' : 'inactive'}
-              className={`py-2 px-3 font-semibold rounded-md transition-all ${
-                abaAtiva === 'grupos'
-                  ? 'bg-amber-500 text-black shadow-xs border border-amber-600'
-                  : 'bg-amber-400/80 text-black hover:bg-amber-400 hover:text-black border border-amber-500/50'
-              }`}
+              className="py-2 px-3 font-semibold rounded-md transition-all border shadow-xs"
+              style={{
+                backgroundColor:
+                  abaAtiva === 'grupos'
+                    ? 'var(--cor-cabecalho-botao-ativo, #f59e0b)'
+                    : 'var(--cor-cabecalho-botao-inativo, rgba(251, 191, 36, 0.8))',
+                color: 'var(--cor-cabecalho-texto, #000000)',
+                borderColor:
+                  abaAtiva === 'grupos' ? 'var(--cor-cabecalho-borda, #d97706)' : 'transparent',
+              }}
             >
               Grupos ({grupos.length})
             </button>
@@ -2340,11 +2405,16 @@ export const Despesas: React.FC = () => {
               type="button"
               onClick={() => setAbaAtiva('descricoes')}
               data-state={abaAtiva === 'descricoes' ? 'active' : 'inactive'}
-              className={`py-2 px-3 font-semibold rounded-md transition-all ${
-                abaAtiva === 'descricoes'
-                  ? 'bg-amber-500 text-black shadow-xs border border-amber-600'
-                  : 'bg-amber-400/80 text-black hover:bg-amber-400 hover:text-black border border-amber-500/50'
-              }`}
+              className="py-2 px-3 font-semibold rounded-md transition-all border shadow-xs"
+              style={{
+                backgroundColor:
+                  abaAtiva === 'descricoes'
+                    ? 'var(--cor-cabecalho-botao-ativo, #f59e0b)'
+                    : 'var(--cor-cabecalho-botao-inativo, rgba(251, 191, 36, 0.8))',
+                color: 'var(--cor-cabecalho-texto, #000000)',
+                borderColor:
+                  abaAtiva === 'descricoes' ? 'var(--cor-cabecalho-borda, #d97706)' : 'transparent',
+              }}
             >
               Descrições ({descricoes.length})
             </button>
@@ -2352,11 +2422,18 @@ export const Despesas: React.FC = () => {
               type="button"
               onClick={() => setAbaAtiva('fornecedores')}
               data-state={abaAtiva === 'fornecedores' ? 'active' : 'inactive'}
-              className={`py-2 px-3 font-semibold rounded-md transition-all ${
-                abaAtiva === 'fornecedores'
-                  ? 'bg-amber-500 text-black shadow-xs border border-amber-600'
-                  : 'bg-amber-400/80 text-black hover:bg-amber-400 hover:text-black border border-amber-500/50'
-              }`}
+              className="py-2 px-3 font-semibold rounded-md transition-all border shadow-xs"
+              style={{
+                backgroundColor:
+                  abaAtiva === 'fornecedores'
+                    ? 'var(--cor-cabecalho-botao-ativo, #f59e0b)'
+                    : 'var(--cor-cabecalho-botao-inativo, rgba(251, 191, 36, 0.8))',
+                color: 'var(--cor-cabecalho-texto, #000000)',
+                borderColor:
+                  abaAtiva === 'fornecedores'
+                    ? 'var(--cor-cabecalho-borda, #d97706)'
+                    : 'transparent',
+              }}
             >
               Fornecedores ({fornecedores.length})
             </button>
@@ -2403,15 +2480,29 @@ export const Despesas: React.FC = () => {
             onLimparTodos={handleLimparTodosMeses}
           />
 
-          {/* FILTROS DA LISTA DE LANÇAMENTOS (BARRA LARANJA CLARO ~20% MAIS CLARO COM TEXTO PRETO) */}
-          <div className="flex flex-wrap items-center gap-2 bg-amber-400/35 p-3 rounded-lg border border-amber-500/60 shadow-xs text-xs text-black">
+          {/* FILTROS DA LISTA DE LANÇAMENTOS (BARRA DINÂMICA DE FILTROS) */}
+          <div
+            className="flex flex-wrap items-center gap-2 p-3 rounded-lg border shadow-xs text-xs transition-colors"
+            style={{
+              backgroundColor: 'var(--cor-cabecalho-faixa, rgba(251, 191, 36, 0.35))',
+              borderColor: 'var(--cor-cabecalho-faixa-borda, rgba(217, 119, 6, 0.6))',
+              color: '#0f172a',
+            }}
+          >
             {/* Filtro Classificação (Item B): Todos / CMV / Despesa */}
             <div className="w-44">
               <Select
                 value={filtroClassificacao}
                 onValueChange={(v) => setFiltroClassificacao(v as 'todas' | ClassificacaoDespesa)}
               >
-                <SelectTrigger className="h-8 text-xs bg-amber-50/90 border-amber-500 text-black font-semibold">
+                <SelectTrigger
+                  className="h-8 text-xs font-semibold border"
+                  style={{
+                    backgroundColor: 'var(--cor-cabecalho-input-bg, rgba(254, 243, 199, 0.95))',
+                    borderColor: 'var(--cor-cabecalho-input-border, #d97706)',
+                    color: '#0f172a',
+                  }}
+                >
                   <SelectValue placeholder="Classificação" />
                 </SelectTrigger>
                 <SelectContent>
@@ -2434,7 +2525,14 @@ export const Despesas: React.FC = () => {
                 value={filtroPeriodicidade}
                 onValueChange={(v) => setFiltroPeriodicidade(v as PeriodicidadeFiltroDespesa)}
               >
-                <SelectTrigger className="h-8 text-xs bg-amber-50/90 border-amber-500 text-black font-semibold">
+                <SelectTrigger
+                  className="h-8 text-xs font-semibold border"
+                  style={{
+                    backgroundColor: 'var(--cor-cabecalho-input-bg, rgba(254, 243, 199, 0.95))',
+                    borderColor: 'var(--cor-cabecalho-input-border, #d97706)',
+                    color: '#0f172a',
+                  }}
+                >
                   <SelectValue placeholder="Periodicidade" />
                 </SelectTrigger>
                 <SelectContent>
@@ -2466,7 +2564,14 @@ export const Despesas: React.FC = () => {
             {/* Seletor Loja */}
             <div className="w-48">
               <Select value={lojaSelecionadaId} onValueChange={setLojaSelecionadaId}>
-                <SelectTrigger className="h-8 text-xs bg-amber-50/90 border-amber-500 text-black font-semibold">
+                <SelectTrigger
+                  className="h-8 text-xs font-semibold border"
+                  style={{
+                    backgroundColor: 'var(--cor-cabecalho-input-bg, rgba(254, 243, 199, 0.95))',
+                    borderColor: 'var(--cor-cabecalho-input-border, #d97706)',
+                    color: '#0f172a',
+                  }}
+                >
                   <SelectValue placeholder="Todas as Lojas" />
                 </SelectTrigger>
                 <SelectContent>
@@ -2485,7 +2590,14 @@ export const Despesas: React.FC = () => {
             {/* Seletor Grupo */}
             <div className="w-44">
               <Select value={grupoFiltroId} onValueChange={setGrupoFiltroId}>
-                <SelectTrigger className="h-8 text-xs bg-amber-50/90 border-amber-500 text-black font-semibold">
+                <SelectTrigger
+                  className="h-8 text-xs font-semibold border"
+                  style={{
+                    backgroundColor: 'var(--cor-cabecalho-input-bg, rgba(254, 243, 199, 0.95))',
+                    borderColor: 'var(--cor-cabecalho-input-border, #d97706)',
+                    color: '#0f172a',
+                  }}
+                >
                   <SelectValue placeholder="Todos os Grupos" />
                 </SelectTrigger>
                 <SelectContent>
@@ -2503,13 +2615,18 @@ export const Despesas: React.FC = () => {
 
             {/* Busca textual */}
             <div className="flex-1 min-w-[200px] relative">
-              <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-black/60" />
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-500" />
               <Input
                 type="text"
                 placeholder="Buscar por data, descrição, fornecedor ou observação..."
                 value={buscaTexto}
                 onChange={(e) => setBuscaTexto(e.target.value)}
-                className="h-8 pl-8 text-xs bg-amber-50/90 border-amber-500 text-black placeholder:text-black/60 font-medium"
+                className="h-8 pl-8 text-xs font-medium border"
+                style={{
+                  backgroundColor: 'var(--cor-cabecalho-input-bg, rgba(254, 243, 199, 0.95))',
+                  borderColor: 'var(--cor-cabecalho-input-border, #d97706)',
+                  color: '#0f172a',
+                }}
               />
             </div>
 
@@ -2520,7 +2637,12 @@ export const Despesas: React.FC = () => {
                 variant="outline"
                 size="sm"
                 onClick={handleLimparTodosFiltros}
-                className="h-8 text-xs font-semibold text-black bg-amber-400 hover:bg-amber-300 border border-amber-600 shadow-xs"
+                className="h-8 text-xs font-semibold border shadow-xs"
+                style={{
+                  backgroundColor: 'var(--cor-cabecalho-destaque, #fbbf24)',
+                  borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+                  color: 'var(--cor-cabecalho-texto, #000000)',
+                }}
                 title="Redefinir filtros para o padrão e limpar preferências salvas"
               >
                 Limpar Filtros
@@ -2530,34 +2652,48 @@ export const Despesas: React.FC = () => {
 
           {/* (4) SEPARAÇÃO NA EXIBIÇÃO: CARDS DE RESUMO POR LOJA EM SEÇÕES/COLUNAS SEPARADAS */}
           <div className="bg-white p-3.5 rounded-lg border border-slate-200 shadow-xs">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between p-3 mb-3 bg-amber-500 rounded-lg border border-amber-600 gap-2 text-xs text-black">
+            <div
+              className="flex flex-col sm:flex-row sm:items-center justify-between p-3 mb-3 rounded-lg border gap-2 text-xs transition-colors"
+              style={{
+                backgroundColor: 'var(--cor-cabecalho-fundo, #f59e0b)',
+                borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+                color: 'var(--cor-cabecalho-texto, #000000)',
+              }}
+            >
               <div>
-                <span className="font-bold text-black uppercase tracking-wide">
+                <span
+                  className="font-bold uppercase tracking-wide"
+                  style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+                >
                   Resumo de Caixa por Loja — {labelMesesSelecionados}
                 </span>
-                <p className="text-[11px] text-black/80 font-medium mt-0.5">
+                <p
+                  className="text-[11px] font-medium mt-0.5"
+                  style={{ color: 'var(--cor-cabecalho-texto, #000000)', opacity: 0.85 }}
+                >
                   Regime de Caixa: apenas valores efetivamente pagos no mês compõem os totais da
                   grade. Parcelas pendentes continuam monitoradas na agenda.
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
+              <div
+                className="flex flex-wrap items-center gap-3 font-mono text-xs"
+                style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+              >
                 <div>
-                  <span className="text-black/80 font-semibold mr-1">Total Despesas Caixa:</span>
-                  <span className="font-bold text-black">{formatBRL(totaisDiaADia.despesas)}</span>
+                  <span className="opacity-85 font-semibold mr-1">Total Despesas Caixa:</span>
+                  <span className="font-bold">{formatBRL(totaisDiaADia.despesas)}</span>
                 </div>
                 <div>
-                  <span className="text-black/80 font-semibold mr-1">Total CMV Caixa:</span>
-                  <span className="font-bold text-black">
-                    {formatBRL(totaisDiaADia.fornecedores)}
-                  </span>
+                  <span className="opacity-85 font-semibold mr-1">Total CMV Caixa:</span>
+                  <span className="font-bold">{formatBRL(totaisDiaADia.fornecedores)}</span>
                 </div>
                 <div>
-                  <span className="text-black/80 font-semibold mr-1">Total Geral Pago:</span>
-                  <span className="font-bold text-black">{formatBRL(totaisDiaADia.geral)}</span>
+                  <span className="opacity-85 font-semibold mr-1">Total Geral Pago:</span>
+                  <span className="font-bold">{formatBRL(totaisDiaADia.geral)}</span>
                 </div>
                 <div>
-                  <span className="text-black/80 font-semibold mr-1">Total Fora do DRE:</span>
-                  <span className="font-bold text-black">{formatBRL(totalForaDreConsolidado)}</span>
+                  <span className="opacity-85 font-semibold mr-1">Total Fora do DRE:</span>
+                  <span className="font-bold">{formatBRL(totalForaDreConsolidado)}</span>
                 </div>
               </div>
             </div>
@@ -2632,9 +2768,19 @@ export const Despesas: React.FC = () => {
 
           {/* (4) SEPARAÇÃO NA EXIBIÇÃO: GRADE MÊS × LOJA DIA A DIA COM COLUNAS SEPARADAS */}
           <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-sm">
-            <div className="p-3 bg-amber-500 border-b border-amber-600 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-black">
+            <div
+              className="p-3 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs transition-colors"
+              style={{
+                backgroundColor: 'var(--cor-cabecalho-fundo, #f59e0b)',
+                borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+                color: 'var(--cor-cabecalho-texto, #000000)',
+              }}
+            >
               <div>
-                <span className="font-bold text-black uppercase tracking-wide">
+                <span
+                  className="font-bold uppercase tracking-wide"
+                  style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+                >
                   Grade Dia a Dia (Regime de Caixa) —{' '}
                   {lojaSelecionadaId === 'todas'
                     ? 'Todas as Lojas'
@@ -2642,25 +2788,29 @@ export const Despesas: React.FC = () => {
                       'Loja Selecionada'}{' '}
                   ({labelMesesSelecionados})
                 </span>
-                <p className="text-[11px] text-black/80 font-medium mt-0.5">
+                <p
+                  className="text-[11px] font-medium mt-0.5"
+                  style={{ color: 'var(--cor-cabecalho-texto, #000000)', opacity: 0.85 }}
+                >
                   Posicionamento pela DATA DA BAIXA do pagamento. Parcelas pendentes não entram na
                   grade.
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-4 text-xs font-mono">
+              <div
+                className="flex flex-wrap items-center gap-4 text-xs font-mono"
+                style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+              >
                 <div>
-                  <span className="text-black/80 font-semibold mr-1">Despesas Pagas:</span>
-                  <span className="font-bold text-black">{formatBRL(totaisDiaADia.despesas)}</span>
+                  <span className="opacity-85 font-semibold mr-1">Despesas Pagas:</span>
+                  <span className="font-bold">{formatBRL(totaisDiaADia.despesas)}</span>
                 </div>
                 <div>
-                  <span className="text-black/80 font-semibold mr-1">CMV Pago:</span>
-                  <span className="font-bold text-black">
-                    {formatBRL(totaisDiaADia.fornecedores)}
-                  </span>
+                  <span className="opacity-85 font-semibold mr-1">CMV Pago:</span>
+                  <span className="font-bold">{formatBRL(totaisDiaADia.fornecedores)}</span>
                 </div>
                 <div>
-                  <span className="text-black/80 font-semibold mr-1">Total Pago:</span>
-                  <span className="font-bold text-black">{formatBRL(totaisDiaADia.geral)}</span>
+                  <span className="opacity-85 font-semibold mr-1">Total Pago:</span>
+                  <span className="font-bold">{formatBRL(totaisDiaADia.geral)}</span>
                 </div>
               </div>
             </div>
@@ -2735,12 +2885,25 @@ export const Despesas: React.FC = () => {
           {/* TABELA DE LANÇAMENTOS (SEPARANDO DRE E CMV, LINEAR SEM BADGES) */}
           <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-sm">
             {/* Cabeçalho da listagem detalhada com botão de exportar XLSX */}
-            <div className="p-3 bg-amber-500 border-b border-amber-600 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-black">
+            <div
+              className="p-3 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-2 transition-colors"
+              style={{
+                backgroundColor: 'var(--cor-cabecalho-fundo, #f59e0b)',
+                borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+                color: 'var(--cor-cabecalho-texto, #000000)',
+              }}
+            >
               <div>
-                <span className="text-xs font-bold text-black uppercase tracking-wide">
+                <span
+                  className="text-xs font-bold uppercase tracking-wide"
+                  style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+                >
                   Listagem Detalhada de Lançamentos
                 </span>
-                <span className="text-[11px] text-black/80 font-semibold ml-2">
+                <span
+                  className="text-[11px] font-semibold ml-2"
+                  style={{ color: 'var(--cor-cabecalho-texto, #000000)', opacity: 0.85 }}
+                >
                   ({lancamentosFiltrados.length} lançamento
                   {lancamentosFiltrados.length === 1 ? '' : 's'})
                 </span>
@@ -2750,10 +2913,15 @@ export const Despesas: React.FC = () => {
                 size="sm"
                 onClick={handleExportarXlsx}
                 disabled={lancamentosFiltrados.length === 0}
-                className="h-8 text-xs font-semibold text-black bg-amber-400 hover:bg-amber-300 border border-amber-600 gap-1.5 self-start sm:self-auto shadow-xs"
+                className="h-8 text-xs font-semibold border gap-1.5 self-start sm:self-auto shadow-xs"
+                style={{
+                  backgroundColor: 'var(--cor-cabecalho-destaque, #fbbf24)',
+                  borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+                  color: 'var(--cor-cabecalho-texto, #000000)',
+                }}
                 title="Exportar lançamentos filtrados para planilha Excel (.xlsx)"
               >
-                <FileSpreadsheet className="w-4 h-4 text-black" />
+                <FileSpreadsheet className="w-4 h-4" />
                 <span>Exportar XLSX</span>
               </Button>
             </div>
