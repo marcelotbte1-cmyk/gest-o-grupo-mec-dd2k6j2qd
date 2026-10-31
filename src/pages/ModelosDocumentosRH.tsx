@@ -134,7 +134,7 @@ export function ModelosDocumentosRH() {
       const [mods, tipos, colabs, ljList, empList] = await Promise.all([
         listModelosDocumentos({ tipoDocumentoId: tipoFiltro }),
         listTiposDocumentos(false), // carregar todos para exibir históricos
-        listColaboradores({ situacao: 'ativo' }),
+        listColaboradores({ situacao: 'Ativo' }),
         pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
         pb.collection('empresas').getFullList<Empresa>({ sort: 'nome_fantasia' }),
       ])
