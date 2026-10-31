@@ -2211,12 +2211,23 @@ export const Despesas: React.FC = () => {
 
       {/* (1) NOVA BARRA DE AÇÃO NO TOPO DA PÁGINA COM BOTÕES BEM VISÍVEIS */}
       {podeGerenciar && (
-        <div className="bg-amber-500/15 p-3 rounded-xl border border-amber-500/40 shadow-xs flex flex-wrap items-center justify-between gap-2.5">
+        <div
+          className="p-3 rounded-xl border shadow-xs flex flex-wrap items-center justify-between gap-2.5 transition-colors"
+          style={{
+            backgroundColor: 'var(--cor-cabecalho-faixa, rgba(245, 158, 11, 0.15))',
+            borderColor: 'var(--cor-cabecalho-faixa-borda, rgba(245, 158, 11, 0.4))',
+          }}
+        >
           <div className="flex flex-wrap items-center gap-2">
             {/* Botão 1: + Despesa */}
             <Button
               onClick={abrirNovoLancamentoDespesa}
-              className="text-xs h-9 bg-amber-500 hover:bg-amber-600 text-black font-semibold shadow-xs px-3.5 border border-amber-600"
+              className="text-xs h-9 font-semibold shadow-xs px-3.5 border hover:opacity-90 transition-opacity"
+              style={{
+                backgroundColor: 'var(--cor-cabecalho-fundo, #f59e0b)',
+                borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+                color: 'var(--cor-cabecalho-texto, #000000)',
+              }}
             >
               + Despesa
             </Button>
@@ -2224,7 +2235,12 @@ export const Despesas: React.FC = () => {
             {/* Botão 2: + Fornecedor */}
             <Button
               onClick={abrirNovoLancamentoFornecedor}
-              className="text-xs h-9 bg-slate-900 hover:bg-slate-800 text-white font-semibold shadow-xs px-3.5"
+              className="text-xs h-9 font-semibold shadow-xs px-3.5 border hover:opacity-90 transition-opacity"
+              style={{
+                backgroundColor: 'var(--cor-cabecalho-fundo, #f59e0b)',
+                borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+                color: 'var(--cor-cabecalho-texto, #000000)',
+              }}
             >
               + Fornecedor
             </Button>
@@ -2233,7 +2249,12 @@ export const Despesas: React.FC = () => {
             <Button
               onClick={abrirCadastroDespesas}
               variant="outline"
-              className="text-xs h-9 border-amber-600 bg-amber-50 text-black hover:bg-amber-100 font-semibold px-3.5"
+              className="text-xs h-9 font-semibold px-3.5 border hover:opacity-90 transition-opacity"
+              style={{
+                backgroundColor: 'var(--cor-cabecalho-input-bg, #fffbeb)',
+                borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+                color: 'var(--cor-cabecalho-texto, #000000)',
+              }}
             >
               + Cadastro de Despesas
             </Button>
@@ -2242,7 +2263,12 @@ export const Despesas: React.FC = () => {
             <Button
               onClick={abrirCadastroFornecedor}
               variant="outline"
-              className="text-xs h-9 border-slate-300 bg-white text-slate-800 hover:bg-slate-100 font-semibold px-3.5"
+              className="text-xs h-9 font-semibold px-3.5 border hover:opacity-90 transition-opacity"
+              style={{
+                backgroundColor: 'var(--cor-cabecalho-input-bg, #fffbeb)',
+                borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+                color: 'var(--cor-cabecalho-texto, #000000)',
+              }}
             >
               + Cadastro de Fornecedor
             </Button>
@@ -2251,13 +2277,21 @@ export const Despesas: React.FC = () => {
             <Button
               onClick={() => setModalImportarOpen(true)}
               variant="outline"
-              className="text-xs h-9 border-amber-600 bg-amber-500/20 text-black hover:bg-amber-500/30 font-semibold px-3.5 flex items-center gap-1.5"
+              className="text-xs h-9 font-semibold px-3.5 flex items-center gap-1.5 border hover:opacity-90 transition-opacity"
+              style={{
+                backgroundColor: 'var(--cor-cabecalho-destaque, rgba(245, 158, 11, 0.2))',
+                borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+                color: 'var(--cor-cabecalho-texto, #000000)',
+              }}
             >
               Importar Planilha de Despesas e Boletos
             </Button>
           </div>
 
-          <div className="text-[11px] text-slate-700 font-medium hidden lg:block">
+          <div
+            className="text-[11px] font-medium hidden lg:block"
+            style={{ color: 'var(--cor-cabecalho-texto, #000000)', opacity: 0.8 }}
+          >
             Despesas = DRE | Fornecedores = CMV (separados contabilmente)
           </div>
         </div>
@@ -3290,8 +3324,18 @@ export const Despesas: React.FC = () => {
       {/* CONTEÚDO: ABA 2 - GRUPOS DE DESPESAS */}
       {abaAtiva === 'grupos' && podeGerenciar && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between bg-amber-400/35 p-3 rounded-lg border border-amber-500/60 shadow-xs text-xs text-black">
-            <span className="text-xs text-black font-medium">
+          <div
+            className="flex items-center justify-between p-3 rounded-lg border shadow-xs text-xs transition-colors"
+            style={{
+              backgroundColor: 'var(--cor-cabecalho-faixa, rgba(251, 191, 36, 0.35))',
+              borderColor: 'var(--cor-cabecalho-faixa-borda, rgba(217, 119, 6, 0.6))',
+              color: 'var(--cor-cabecalho-texto, #000000)',
+            }}
+          >
+            <span
+              className="text-xs font-medium"
+              style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+            >
               Grupos cadastrados vinculados a marcas específicas ou válidos para todas.
             </span>
             <Button
@@ -3304,9 +3348,17 @@ export const Despesas: React.FC = () => {
                 setFormGrupoExcluirDre(false)
                 setModalGrupoOpen(true)
               }}
-              className="text-xs h-8 gap-1 bg-amber-500 hover:bg-amber-600 text-black font-semibold border border-amber-600 shadow-xs"
+              className="text-xs h-8 gap-1 font-semibold border shadow-xs hover:opacity-90 transition-opacity"
+              style={{
+                backgroundColor: 'var(--cor-cabecalho-fundo, #f59e0b)',
+                borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+                color: 'var(--cor-cabecalho-texto, #000000)',
+              }}
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus
+                className="w-3.5 h-3.5"
+                style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+              />
               Novo Grupo
             </Button>
           </div>
@@ -3380,8 +3432,18 @@ export const Despesas: React.FC = () => {
       {/* CONTEÚDO: ABA 3 - DESCRIÇÕES DE DESPESAS */}
       {abaAtiva === 'descricoes' && podeGerenciar && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between bg-amber-400/35 p-3 rounded-lg border border-amber-500/60 shadow-xs text-xs text-black">
-            <span className="text-xs text-black font-medium">
+          <div
+            className="flex items-center justify-between p-3 rounded-lg border shadow-xs text-xs transition-colors"
+            style={{
+              backgroundColor: 'var(--cor-cabecalho-faixa, rgba(251, 191, 36, 0.35))',
+              borderColor: 'var(--cor-cabecalho-faixa-borda, rgba(217, 119, 6, 0.6))',
+              color: 'var(--cor-cabecalho-texto, #000000)',
+            }}
+          >
+            <span
+              className="text-xs font-medium"
+              style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+            >
               Descrições padronizadas associadas a grupos, marcas e lojas aplicáveis.
             </span>
             <Button
@@ -3396,9 +3458,17 @@ export const Despesas: React.FC = () => {
                 setFormDescVariacoes('')
                 setModalDescricaoOpen(true)
               }}
-              className="text-xs h-8 gap-1 bg-amber-500 hover:bg-amber-600 text-black font-semibold border border-amber-600 shadow-xs"
+              className="text-xs h-8 gap-1 font-semibold border shadow-xs hover:opacity-90 transition-opacity"
+              style={{
+                backgroundColor: 'var(--cor-cabecalho-fundo, #f59e0b)',
+                borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+                color: 'var(--cor-cabecalho-texto, #000000)',
+              }}
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus
+                className="w-3.5 h-3.5"
+                style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+              />
               Nova Descrição
             </Button>
           </div>
@@ -3482,22 +3552,44 @@ export const Despesas: React.FC = () => {
       {/* CONTEÚDO: ABA 4 - FORNECEDORES */}
       {abaAtiva === 'fornecedores' && podeGerenciar && (
         <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-amber-400/35 p-3 rounded-lg border border-amber-500/60 shadow-xs text-xs text-black">
+          <div
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-lg border shadow-xs text-xs transition-colors"
+            style={{
+              backgroundColor: 'var(--cor-cabecalho-faixa, rgba(251, 191, 36, 0.35))',
+              borderColor: 'var(--cor-cabecalho-faixa-borda, rgba(217, 119, 6, 0.6))',
+              color: 'var(--cor-cabecalho-texto, #000000)',
+            }}
+          >
             <div className="space-y-1">
-              <span className="text-xs text-black font-medium block">
+              <span
+                className="text-xs font-medium block"
+                style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+              >
                 Fornecedores cadastrados e marcas/lojas vinculadas com saldo total em aberto
                 atualizado.
               </span>
               <div className="flex items-center gap-2 text-xs">
-                <span className="text-black font-semibold">Exibir:</span>
+                <span
+                  className="font-semibold"
+                  style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+                >
+                  Exibir:
+                </span>
                 <button
                   type="button"
                   onClick={() => setFiltroAbaFornecedores('cmv')}
-                  className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors ${
-                    filtroAbaFornecedores === 'cmv'
-                      ? 'bg-amber-500 text-black border border-amber-600 shadow-xs'
-                      : 'bg-amber-400/70 text-black border border-amber-500/50 hover:bg-amber-400'
-                  }`}
+                  className="px-2.5 py-1 rounded text-xs font-semibold transition-all border shadow-xs"
+                  style={{
+                    backgroundColor:
+                      filtroAbaFornecedores === 'cmv'
+                        ? 'var(--cor-cabecalho-botao-ativo, #f59e0b)'
+                        : 'var(--cor-cabecalho-botao-inativo, rgba(251, 191, 36, 0.7))',
+                    color: 'var(--cor-cabecalho-texto, #000000)',
+                    borderColor:
+                      filtroAbaFornecedores === 'cmv'
+                        ? 'var(--cor-cabecalho-borda, #d97706)'
+                        : 'var(--cor-cabecalho-faixa-borda, rgba(217, 119, 6, 0.5))',
+                  }}
                 >
                   CMV (
                   {
@@ -3518,15 +3610,25 @@ export const Despesas: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setFiltroAbaFornecedores('todos')}
-                  className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors ${
-                    filtroAbaFornecedores === 'todos'
-                      ? 'bg-amber-500 text-black border border-amber-600 shadow-xs'
-                      : 'bg-amber-400/70 text-black border border-amber-500/50 hover:bg-amber-400'
-                  }`}
+                  className="px-2.5 py-1 rounded text-xs font-semibold transition-all border shadow-xs"
+                  style={{
+                    backgroundColor:
+                      filtroAbaFornecedores === 'todos'
+                        ? 'var(--cor-cabecalho-botao-ativo, #f59e0b)'
+                        : 'var(--cor-cabecalho-botao-inativo, rgba(251, 191, 36, 0.7))',
+                    color: 'var(--cor-cabecalho-texto, #000000)',
+                    borderColor:
+                      filtroAbaFornecedores === 'todos'
+                        ? 'var(--cor-cabecalho-borda, #d97706)'
+                        : 'var(--cor-cabecalho-faixa-borda, rgba(217, 119, 6, 0.5))',
+                  }}
                 >
                   Todos ({fornecedores.length})
                 </button>
-                <span className="text-[11px] text-black/70 font-medium">
+                <span
+                  className="text-[11px] font-medium"
+                  style={{ color: 'var(--cor-cabecalho-texto, #000000)', opacity: 0.75 }}
+                >
                   {filtroAbaFornecedores === 'cmv'
                     ? 'Mostrando apenas fornecedores com movimento de CMV'
                     : 'Mostrando todos os fornecedores cadastrados'}
@@ -3536,9 +3638,17 @@ export const Despesas: React.FC = () => {
             <Button
               size="sm"
               onClick={abrirCadastroFornecedor}
-              className="text-xs h-8 gap-1 bg-amber-500 hover:bg-amber-600 text-black font-semibold border border-amber-600 self-start sm:self-auto shadow-xs"
+              className="text-xs h-8 gap-1 font-semibold border self-start sm:self-auto shadow-xs hover:opacity-90 transition-opacity"
+              style={{
+                backgroundColor: 'var(--cor-cabecalho-fundo, #f59e0b)',
+                borderColor: 'var(--cor-cabecalho-borda, #d97706)',
+                color: 'var(--cor-cabecalho-texto, #000000)',
+              }}
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus
+                className="w-3.5 h-3.5"
+                style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+              />
               Novo Fornecedor
             </Button>
           </div>
