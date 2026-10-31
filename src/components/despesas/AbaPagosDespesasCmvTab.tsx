@@ -311,15 +311,15 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
         onLimparTodos={onLimparTodasCompetencias}
       />
 
-      {/* BARRA DE FILTROS */}
-      <div className="flex flex-wrap items-center gap-2 bg-white p-3 rounded-lg border border-slate-200 text-xs">
+      {/* BARRA DE FILTROS (BARRA LARANJA CLARO ~20% MAIS CLARO COM TEXTO PRETO) */}
+      <div className="flex flex-wrap items-center gap-2 bg-amber-400/35 p-3 rounded-lg border border-amber-500/60 shadow-xs text-xs text-black">
         {/* Classificação: Todas / CMV / Despesa */}
         <div className="w-44">
           <Select
             value={filtroClassificacao}
             onValueChange={(v) => setFiltroClassificacao(v as 'todas' | ClassificacaoDespesa)}
           >
-            <SelectTrigger className="h-8 text-xs bg-white font-medium">
+            <SelectTrigger className="h-8 text-xs bg-amber-50/90 border-amber-500 text-black font-semibold">
               <SelectValue placeholder="Classificação" />
             </SelectTrigger>
             <SelectContent>
@@ -339,7 +339,7 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
         {/* Seletor Loja */}
         <div className="w-48">
           <Select value={lojaSelecionadaId} onValueChange={setLojaSelecionadaId}>
-            <SelectTrigger className="h-8 text-xs bg-white">
+            <SelectTrigger className="h-8 text-xs bg-amber-50/90 border-amber-500 text-black font-semibold">
               <SelectValue placeholder="Todas as Lojas" />
             </SelectTrigger>
             <SelectContent>
@@ -358,7 +358,7 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
         {/* Seletor Grupo */}
         <div className="w-44">
           <Select value={grupoFiltroId} onValueChange={setGrupoFiltroId}>
-            <SelectTrigger className="h-8 text-xs bg-white">
+            <SelectTrigger className="h-8 text-xs bg-amber-50/90 border-amber-500 text-black font-semibold">
               <SelectValue placeholder="Todos os Grupos" />
             </SelectTrigger>
             <SelectContent>
@@ -376,13 +376,13 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
 
         {/* Busca textual */}
         <div className="flex-1 min-w-[200px] relative">
-          <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
+          <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-black/60" />
           <Input
             type="text"
             placeholder="Buscar por data, descrição, fornecedor ou grupo..."
             value={buscaTexto}
             onChange={(e) => setBuscaTexto(e.target.value)}
-            className="h-8 pl-8 text-xs"
+            className="h-8 pl-8 text-xs bg-amber-50/90 border-amber-500 text-black placeholder:text-black/60 font-medium"
           />
         </div>
 
@@ -392,7 +392,7 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
           variant="outline"
           size="sm"
           onClick={onLimparTodosFiltros}
-          className="h-8 text-xs text-slate-600 hover:text-slate-900 border-dashed"
+          className="h-8 text-xs font-semibold text-black bg-amber-400 hover:bg-amber-300 border border-amber-600 shadow-xs"
           title="Redefinir filtros"
         >
           Limpar Filtros
@@ -404,10 +404,10 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
           variant="outline"
           size="sm"
           onClick={exportarXlsx}
-          className="h-8 text-xs text-slate-700 hover:text-slate-900 gap-1.5"
+          className="h-8 text-xs font-semibold text-black bg-amber-400 hover:bg-amber-300 border border-amber-600 gap-1.5 shadow-xs"
           title="Exportar parcelas pagas filtradas para Excel"
         >
-          <Download className="w-3.5 h-3.5" />
+          <Download className="w-3.5 h-3.5 text-black" />
           Exportar XLSX ({parcelasFiltradas.length})
         </Button>
       </div>

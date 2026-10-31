@@ -515,19 +515,19 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
 
   return (
     <div className="space-y-4 text-xs">
-      {/* Barra de Controles DRE: Filtro Próprio com Modos "Mês individual" e "Ano completo", Navegação e Loja */}
-      <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs flex flex-col gap-3">
+      {/* Barra de Controles DRE: Filtro Próprio com Modos "Mês individual" e "Ano completo", Navegação e Loja (BARRA LARANJA CLARO ~20% MAIS CLARO COM TEXTO PRETO) */}
+      <div className="bg-amber-400/35 p-3 rounded-lg border border-amber-500/60 shadow-xs flex flex-col gap-3 text-black">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
             {/* Seletor de Modo: Ano Completo vs Mês Individual */}
-            <div className="flex items-center border border-slate-200 rounded p-0.5 bg-slate-50">
+            <div className="flex items-center border border-amber-500/60 rounded p-0.5 bg-amber-400/40">
               <button
                 type="button"
                 onClick={() => setModoVisualizacaoDre('mes')}
                 className={`px-2.5 py-1 text-xs font-semibold rounded transition-colors ${
                   modoVisualizacaoDre === 'mes'
-                    ? 'bg-white text-slate-900 shadow-xs border border-slate-200'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-amber-500 text-black shadow-xs border border-amber-600'
+                    : 'text-black/80 hover:text-black hover:bg-amber-400/50'
                 }`}
               >
                 Mês individual
@@ -537,8 +537,8 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
                 onClick={() => setModoVisualizacaoDre('ano')}
                 className={`px-2.5 py-1 text-xs font-semibold rounded transition-colors ${
                   modoVisualizacaoDre === 'ano'
-                    ? 'bg-white text-slate-900 shadow-xs border border-slate-200'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-amber-500 text-black shadow-xs border border-amber-600'
+                    : 'text-black/80 hover:text-black hover:bg-amber-400/50'
                 }`}
               >
                 Ano completo
@@ -547,23 +547,23 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
 
             {/* Controles de Navegação de Mês (quando em Mês individual) */}
             {modoVisualizacaoDre === 'mes' ? (
-              <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded p-1">
+              <div className="flex items-center gap-1 bg-amber-50/90 border border-amber-500 rounded p-1">
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-7 w-7 text-slate-600 hover:text-slate-900"
+                  className="h-7 w-7 text-black hover:text-black hover:bg-amber-200/60"
                   onClick={irMesAnterior}
                   title="Competência anterior"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </Button>
-                <span className="text-xs font-bold px-2 text-slate-800 font-mono">
+                <span className="text-xs font-bold px-2 text-black font-mono">
                   Competência {competencia}
                 </span>
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-7 w-7 text-slate-600 hover:text-slate-900"
+                  className="h-7 w-7 text-black hover:text-black hover:bg-amber-200/60"
                   onClick={irProximoMes}
                   title="Próxima competência"
                 >
@@ -573,7 +573,7 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
             ) : (
               /* Seletor de Ano (quando em Ano completo) */
               <div className="flex items-center gap-2">
-                <span className="text-xs text-slate-600 font-medium">Ano:</span>
+                <span className="text-xs text-black font-semibold">Ano:</span>
                 <Select
                   value={String(anoFiltroDre)}
                   onValueChange={(v) => {
@@ -582,7 +582,7 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
                     onMudarCompetencia(novoAno, mes)
                   }}
                 >
-                  <SelectTrigger className="h-8 w-28 text-xs bg-white font-mono font-bold">
+                  <SelectTrigger className="h-8 w-28 text-xs bg-amber-50/90 border-amber-500 text-black font-mono font-bold">
                     <SelectValue placeholder="Ano" />
                   </SelectTrigger>
                   <SelectContent>
@@ -593,7 +593,7 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
                     ))}
                   </SelectContent>
                 </Select>
-                <span className="text-[11px] text-slate-500 font-mono">
+                <span className="text-[11px] text-black/70 font-mono font-medium">
                   (Acumulado dos 12 meses)
                 </span>
               </div>
@@ -602,7 +602,7 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
             {/* Seletor de Loja */}
             <div className="w-56">
               <Select value={lojaSelecionadaId} onValueChange={setLojaSelecionadaId}>
-                <SelectTrigger className="h-8 text-xs bg-white">
+                <SelectTrigger className="h-8 text-xs bg-amber-50/90 border-amber-500 text-black font-semibold">
                   <SelectValue placeholder="Todas as Lojas (Consolidado)" />
                 </SelectTrigger>
                 <SelectContent>
@@ -619,10 +619,10 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
             </div>
           </div>
 
-          <div className="text-[11px] text-slate-600 font-mono flex flex-wrap items-center gap-2">
+          <div className="text-[11px] text-black font-mono flex flex-wrap items-center gap-2">
             <span>
               Fonte faturamento:{' '}
-              <strong className="text-slate-800">
+              <strong className="text-black font-bold">
                 {dreResumo?.fonteFaturamentoDescricao || 'Apurando fonte...'}
               </strong>
             </span>

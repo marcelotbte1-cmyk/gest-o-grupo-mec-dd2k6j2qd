@@ -2238,16 +2238,16 @@ export const Despesas: React.FC = () => {
         </div>
       )}
 
-      {/* NAVEGAÇÃO ENTRE ABAS — LAYOUT LARANJA */}
-      <div className="flex flex-wrap items-center bg-slate-100 p-1 rounded-lg border border-slate-200 gap-1 text-xs">
+      {/* NAVEGAÇÃO ENTRE ABAS — LAYOUT LARANJA CLARO (20% MAIS CLARO, TEXTO PRETO) */}
+      <div className="flex flex-wrap items-center bg-amber-400/35 p-1 rounded-lg border border-amber-500/60 gap-1 text-xs">
         <button
           type="button"
           onClick={() => setAbaAtiva('grade')}
           data-state={abaAtiva === 'grade' ? 'active' : 'inactive'}
           className={`py-2 px-3 font-semibold rounded-md transition-all ${
             abaAtiva === 'grade'
-              ? 'bg-amber-500 text-black shadow-xs'
-              : 'text-slate-700 hover:text-black hover:bg-slate-200/70'
+              ? 'bg-amber-500 text-black shadow-xs border border-amber-600'
+              : 'bg-amber-400/80 text-black hover:bg-amber-400 hover:text-black border border-amber-500/50'
           }`}
         >
           Grade Mensal (Caixa:{' '}
@@ -2263,8 +2263,8 @@ export const Despesas: React.FC = () => {
           data-state={abaAtiva === 'pagos' ? 'active' : 'inactive'}
           className={`py-2 px-3 font-semibold rounded-md transition-all ${
             abaAtiva === 'pagos'
-              ? 'bg-amber-500 text-black shadow-xs'
-              : 'text-slate-700 hover:text-black hover:bg-slate-200/70'
+              ? 'bg-amber-500 text-black shadow-xs border border-amber-600'
+              : 'bg-amber-400/80 text-black hover:bg-amber-400 hover:text-black border border-amber-500/50'
           }`}
         >
           Pagos (Despesas e CMV)
@@ -2276,8 +2276,8 @@ export const Despesas: React.FC = () => {
           data-state={abaAtiva === 'grade_despesas' ? 'active' : 'inactive'}
           className={`py-2 px-3 font-semibold rounded-md transition-all ${
             abaAtiva === 'grade_despesas'
-              ? 'bg-amber-500 text-black shadow-xs'
-              : 'text-slate-700 hover:text-black hover:bg-slate-200/70'
+              ? 'bg-amber-500 text-black shadow-xs border border-amber-600'
+              : 'bg-amber-400/80 text-black hover:bg-amber-400 hover:text-black border border-amber-500/50'
           }`}
         >
           Grade Despesas (Grupos)
@@ -2289,8 +2289,8 @@ export const Despesas: React.FC = () => {
           data-state={abaAtiva === 'grade_cmv' ? 'active' : 'inactive'}
           className={`py-2 px-3 font-semibold rounded-md transition-all ${
             abaAtiva === 'grade_cmv'
-              ? 'bg-amber-500 text-black shadow-xs'
-              : 'text-slate-700 hover:text-black hover:bg-slate-200/70'
+              ? 'bg-amber-500 text-black shadow-xs border border-amber-600'
+              : 'bg-amber-400/80 text-black hover:bg-amber-400 hover:text-black border border-amber-500/50'
           }`}
         >
           Grade CMV (Fornecedores)
@@ -2302,8 +2302,8 @@ export const Despesas: React.FC = () => {
           data-state={abaAtiva === 'fechamento' ? 'active' : 'inactive'}
           className={`py-2 px-3 font-semibold rounded-md transition-all ${
             abaAtiva === 'fechamento'
-              ? 'bg-amber-500 text-black shadow-xs'
-              : 'text-slate-700 hover:text-black hover:bg-slate-200/70'
+              ? 'bg-amber-500 text-black shadow-xs border border-amber-600'
+              : 'bg-amber-400/80 text-black hover:bg-amber-400 hover:text-black border border-amber-500/50'
           }`}
         >
           Total por Mês × Loja
@@ -2315,8 +2315,8 @@ export const Despesas: React.FC = () => {
           data-state={abaAtiva === 'dre' ? 'active' : 'inactive'}
           className={`py-2 px-3 font-semibold rounded-md transition-all ${
             abaAtiva === 'dre'
-              ? 'bg-amber-500 text-black shadow-xs'
-              : 'text-slate-700 hover:text-black hover:bg-slate-200/70'
+              ? 'bg-amber-500 text-black shadow-xs border border-amber-600'
+              : 'bg-amber-400/80 text-black hover:bg-amber-400 hover:text-black border border-amber-500/50'
           }`}
         >
           DRE / ILO Mensal
@@ -2330,8 +2330,8 @@ export const Despesas: React.FC = () => {
               data-state={abaAtiva === 'grupos' ? 'active' : 'inactive'}
               className={`py-2 px-3 font-semibold rounded-md transition-all ${
                 abaAtiva === 'grupos'
-                  ? 'bg-amber-500 text-black shadow-xs'
-                  : 'text-slate-700 hover:text-black hover:bg-slate-200/70'
+                  ? 'bg-amber-500 text-black shadow-xs border border-amber-600'
+                  : 'bg-amber-400/80 text-black hover:bg-amber-400 hover:text-black border border-amber-500/50'
               }`}
             >
               Grupos ({grupos.length})
@@ -2342,8 +2342,8 @@ export const Despesas: React.FC = () => {
               data-state={abaAtiva === 'descricoes' ? 'active' : 'inactive'}
               className={`py-2 px-3 font-semibold rounded-md transition-all ${
                 abaAtiva === 'descricoes'
-                  ? 'bg-amber-500 text-black shadow-xs'
-                  : 'text-slate-700 hover:text-black hover:bg-slate-200/70'
+                  ? 'bg-amber-500 text-black shadow-xs border border-amber-600'
+                  : 'bg-amber-400/80 text-black hover:bg-amber-400 hover:text-black border border-amber-500/50'
               }`}
             >
               Descrições ({descricoes.length})
@@ -2354,8 +2354,8 @@ export const Despesas: React.FC = () => {
               data-state={abaAtiva === 'fornecedores' ? 'active' : 'inactive'}
               className={`py-2 px-3 font-semibold rounded-md transition-all ${
                 abaAtiva === 'fornecedores'
-                  ? 'bg-amber-500 text-black shadow-xs'
-                  : 'text-slate-700 hover:text-black hover:bg-slate-200/70'
+                  ? 'bg-amber-500 text-black shadow-xs border border-amber-600'
+                  : 'bg-amber-400/80 text-black hover:bg-amber-400 hover:text-black border border-amber-500/50'
               }`}
             >
               Fornecedores ({fornecedores.length})
@@ -2403,15 +2403,15 @@ export const Despesas: React.FC = () => {
             onLimparTodos={handleLimparTodosMeses}
           />
 
-          {/* FILTROS DA LISTA DE LANÇAMENTOS (MOVIDOS PARA LOGO ABAIXO DO FILTRO DE COMPETÊNCIAS) */}
-          <div className="flex flex-wrap items-center gap-2 bg-white p-3 rounded-lg border border-slate-200 text-xs">
+          {/* FILTROS DA LISTA DE LANÇAMENTOS (BARRA LARANJA CLARO ~20% MAIS CLARO COM TEXTO PRETO) */}
+          <div className="flex flex-wrap items-center gap-2 bg-amber-400/35 p-3 rounded-lg border border-amber-500/60 shadow-xs text-xs text-black">
             {/* Filtro Classificação (Item B): Todos / CMV / Despesa */}
             <div className="w-44">
               <Select
                 value={filtroClassificacao}
                 onValueChange={(v) => setFiltroClassificacao(v as 'todas' | ClassificacaoDespesa)}
               >
-                <SelectTrigger className="h-8 text-xs bg-white font-medium">
+                <SelectTrigger className="h-8 text-xs bg-amber-50/90 border-amber-500 text-black font-semibold">
                   <SelectValue placeholder="Classificação" />
                 </SelectTrigger>
                 <SelectContent>
@@ -2434,7 +2434,7 @@ export const Despesas: React.FC = () => {
                 value={filtroPeriodicidade}
                 onValueChange={(v) => setFiltroPeriodicidade(v as PeriodicidadeFiltroDespesa)}
               >
-                <SelectTrigger className="h-8 text-xs bg-white font-medium">
+                <SelectTrigger className="h-8 text-xs bg-amber-50/90 border-amber-500 text-black font-semibold">
                   <SelectValue placeholder="Periodicidade" />
                 </SelectTrigger>
                 <SelectContent>
@@ -2466,7 +2466,7 @@ export const Despesas: React.FC = () => {
             {/* Seletor Loja */}
             <div className="w-48">
               <Select value={lojaSelecionadaId} onValueChange={setLojaSelecionadaId}>
-                <SelectTrigger className="h-8 text-xs bg-white">
+                <SelectTrigger className="h-8 text-xs bg-amber-50/90 border-amber-500 text-black font-semibold">
                   <SelectValue placeholder="Todas as Lojas" />
                 </SelectTrigger>
                 <SelectContent>
@@ -2485,7 +2485,7 @@ export const Despesas: React.FC = () => {
             {/* Seletor Grupo */}
             <div className="w-44">
               <Select value={grupoFiltroId} onValueChange={setGrupoFiltroId}>
-                <SelectTrigger className="h-8 text-xs bg-white">
+                <SelectTrigger className="h-8 text-xs bg-amber-50/90 border-amber-500 text-black font-semibold">
                   <SelectValue placeholder="Todos os Grupos" />
                 </SelectTrigger>
                 <SelectContent>
@@ -2503,13 +2503,13 @@ export const Despesas: React.FC = () => {
 
             {/* Busca textual */}
             <div className="flex-1 min-w-[200px] relative">
-              <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-black/60" />
               <Input
                 type="text"
                 placeholder="Buscar por data, descrição, fornecedor ou observação..."
                 value={buscaTexto}
                 onChange={(e) => setBuscaTexto(e.target.value)}
-                className="h-8 pl-8 text-xs"
+                className="h-8 pl-8 text-xs bg-amber-50/90 border-amber-500 text-black placeholder:text-black/60 font-medium"
               />
             </div>
 
@@ -2520,7 +2520,7 @@ export const Despesas: React.FC = () => {
                 variant="outline"
                 size="sm"
                 onClick={handleLimparTodosFiltros}
-                className="h-8 text-xs text-slate-600 hover:text-slate-900 border-dashed"
+                className="h-8 text-xs font-semibold text-black bg-amber-400 hover:bg-amber-300 border border-amber-600 shadow-xs"
                 title="Redefinir filtros para o padrão e limpar preferências salvas"
               >
                 Limpar Filtros
@@ -3122,8 +3122,8 @@ export const Despesas: React.FC = () => {
       {/* CONTEÚDO: ABA 2 - GRUPOS DE DESPESAS */}
       {abaAtiva === 'grupos' && podeGerenciar && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between bg-white p-3 rounded-lg border border-slate-200">
-            <span className="text-xs text-slate-600">
+          <div className="flex items-center justify-between bg-amber-400/35 p-3 rounded-lg border border-amber-500/60 shadow-xs text-xs text-black">
+            <span className="text-xs text-black font-medium">
               Grupos cadastrados vinculados a marcas específicas ou válidos para todas.
             </span>
             <Button
@@ -3136,7 +3136,7 @@ export const Despesas: React.FC = () => {
                 setFormGrupoExcluirDre(false)
                 setModalGrupoOpen(true)
               }}
-              className="text-xs h-8 gap-1 bg-amber-600 hover:bg-amber-700 text-white"
+              className="text-xs h-8 gap-1 bg-amber-500 hover:bg-amber-600 text-black font-semibold border border-amber-600 shadow-xs"
             >
               <Plus className="w-3.5 h-3.5" />
               Novo Grupo
@@ -3212,8 +3212,8 @@ export const Despesas: React.FC = () => {
       {/* CONTEÚDO: ABA 3 - DESCRIÇÕES DE DESPESAS */}
       {abaAtiva === 'descricoes' && podeGerenciar && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between bg-white p-3 rounded-lg border border-slate-200">
-            <span className="text-xs text-slate-600">
+          <div className="flex items-center justify-between bg-amber-400/35 p-3 rounded-lg border border-amber-500/60 shadow-xs text-xs text-black">
+            <span className="text-xs text-black font-medium">
               Descrições padronizadas associadas a grupos, marcas e lojas aplicáveis.
             </span>
             <Button
@@ -3228,7 +3228,7 @@ export const Despesas: React.FC = () => {
                 setFormDescVariacoes('')
                 setModalDescricaoOpen(true)
               }}
-              className="text-xs h-8 gap-1 bg-amber-600 hover:bg-amber-700 text-white"
+              className="text-xs h-8 gap-1 bg-amber-500 hover:bg-amber-600 text-black font-semibold border border-amber-600 shadow-xs"
             >
               <Plus className="w-3.5 h-3.5" />
               Nova Descrição
@@ -3314,21 +3314,21 @@ export const Despesas: React.FC = () => {
       {/* CONTEÚDO: ABA 4 - FORNECEDORES */}
       {abaAtiva === 'fornecedores' && podeGerenciar && (
         <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-lg border border-slate-200">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-amber-400/35 p-3 rounded-lg border border-amber-500/60 shadow-xs text-xs text-black">
             <div className="space-y-1">
-              <span className="text-xs text-slate-600 block">
+              <span className="text-xs text-black font-medium block">
                 Fornecedores cadastrados e marcas/lojas vinculadas com saldo total em aberto
                 atualizado.
               </span>
               <div className="flex items-center gap-2 text-xs">
-                <span className="text-slate-500 font-medium">Exibir:</span>
+                <span className="text-black font-semibold">Exibir:</span>
                 <button
                   type="button"
                   onClick={() => setFiltroAbaFornecedores('cmv')}
                   className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors ${
                     filtroAbaFornecedores === 'cmv'
-                      ? 'bg-amber-600 text-white'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      ? 'bg-amber-500 text-black border border-amber-600 shadow-xs'
+                      : 'bg-amber-400/70 text-black border border-amber-500/50 hover:bg-amber-400'
                   }`}
                 >
                   CMV (
@@ -3352,13 +3352,13 @@ export const Despesas: React.FC = () => {
                   onClick={() => setFiltroAbaFornecedores('todos')}
                   className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors ${
                     filtroAbaFornecedores === 'todos'
-                      ? 'bg-slate-800 text-white'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      ? 'bg-amber-500 text-black border border-amber-600 shadow-xs'
+                      : 'bg-amber-400/70 text-black border border-amber-500/50 hover:bg-amber-400'
                   }`}
                 >
                   Todos ({fornecedores.length})
                 </button>
-                <span className="text-[11px] text-slate-400">
+                <span className="text-[11px] text-black/70 font-medium">
                   {filtroAbaFornecedores === 'cmv'
                     ? 'Mostrando apenas fornecedores com movimento de CMV'
                     : 'Mostrando todos os fornecedores cadastrados'}
@@ -3368,7 +3368,7 @@ export const Despesas: React.FC = () => {
             <Button
               size="sm"
               onClick={abrirCadastroFornecedor}
-              className="text-xs h-8 gap-1 bg-amber-600 hover:bg-amber-700 text-white self-start sm:self-auto"
+              className="text-xs h-8 gap-1 bg-amber-500 hover:bg-amber-600 text-black font-semibold border border-amber-600 self-start sm:self-auto shadow-xs"
             >
               <Plus className="w-3.5 h-3.5" />
               Novo Fornecedor
