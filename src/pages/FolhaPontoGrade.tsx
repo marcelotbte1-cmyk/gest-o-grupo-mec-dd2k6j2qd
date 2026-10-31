@@ -114,8 +114,9 @@ export function FolhaPontoGrade() {
   const [statusAutosave, setStatusAutosave] = useState<'ocioso' | 'salvando' | 'salvo' | 'erro'>(
     'ocioso',
   )
+  const [ultimoAutosaveEm, setUltimoAutosaveEm] = useState<string | null>(null)
   const lancamentosIniciaisCarregadosRef = useRef<boolean>(false)
-  const debounceAutosaveTimerRef = useRef<NodeJS.Timeout | null>(null)
+  const debounceAutosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Carrega os dados da folha e lançamentos
   const carregarDados = useCallback(async () => {
@@ -224,11 +225,47 @@ export function FolhaPontoGrade() {
     atestado_referencia: '',
   })
 
+  // Regras de Edição:
+  // ITEM (4) GERENTE NÃO EDITA FOLHA DO FUNCIONÁRIO:
+  // - Bloquear inputs para gerente em folha aberta por funcionário (só visualizar/conferir).
+  // - Permitir edição só em folhas que o próprio gerente abriu/preencheu.
+  // ITEM (10) ADMIN AUTONOMIA TOTAL:
+  // - Administrador pode editar e tem autonomia total em todas as fases.
+  const gerenteBloqueadoPorFuncionario = isGerente && Boolean(folha?.aberta_por_funcionario)
+
+  const podeEditar = isAdmin
+    ? true
+    : isLoja
+      ? folha?.status === 'Em preenchimento'
+      : gerenteBloqueadoPorFuncionario
+        ? false
+        : (can('ponto', 'editar') ||
+            (can('colaboradores', 'editar') && folha?.status !== 'Conferida')) &&
+          folha?.status !== 'Fechada' &&
+          folha?.status !== 'Aguardando assinaturas'
+
+  // Perfil RH dedicado ou Admin com poderes de gestão de ponto
+  const isRH =
+    isAdmin ||
+    perfil === 'RH' ||
+    (!isFuncionario &&
+      !isGerente &&
+      !isLoja &&
+      (can('ponto', 'editar') || can('colaboradores', 'editar')))
+
+  // Permissão estrita para fechar a folha: RH / Admin (Gerente, Funcionário e Loja NÃO fecham)
+  const podeFechar = isRH
+
+  // ITEM (3) RESETAR PIN:
+  // "Gerente não pode ter o campo resetar pin na tela de folha de ponto, somente o RH e o administrador podem ter esta condição."
+  const podeResetarPin =
+    !isLoja && !isFuncionario && !isGerente && (isAdmin || isRH || can('colaboradores', 'editar'))
+
   // Ref para ter sempre os dados mais recentes no autosave sem disparar loops
   const dadosAutosaveRef = useRef({
     folha,
     lancamentosAtualizados: [] as PontoLancamentoDiario[],
-    podeEditar: false,
+    podeEditar,
     temBloqueio7Dias: false,
     salvando: false,
     userId: user?.id,
@@ -328,6 +365,11 @@ export function FolhaPontoGrade() {
         )
         setFolha(resp.folha)
         setStatusAutosave('salvo')
+        const agora = new Date()
+        const hh = String(agora.getHours()).padStart(2, '0')
+        const mm = String(agora.getMinutes()).padStart(2, '0')
+        const ss = String(agora.getSeconds()).padStart(2, '0')
+        setUltimoAutosaveEm(`${hh}:${mm}:${ss}`)
       } catch (e) {
         console.warn('Erro silencioso no autosave:', e)
         setStatusAutosave('erro')
@@ -339,7 +381,7 @@ export function FolhaPontoGrade() {
         clearTimeout(debounceAutosaveTimerRef.current)
       }
     }
-  }, [lancamentos])
+  }, [lancamentos, folha?.status, podeEditar, temBloqueio7Dias])
 
   // Alternar se o dia é feriado (ex.: Feriado Municipal ou Estadual)
   const handleToggleFeriado = (index: number) => {
@@ -623,45 +665,6 @@ export function FolhaPontoGrade() {
     }
   }
 
-  // Regras de Edição:
-  // ITEM (4) GERENTE NÃO EDITA FOLHA DO FUNCIONÁRIO:
-  // "quando o funcionário salva a folha de ponto e o gerente abre para conferir e concluir,
-  // ele não pode editar uma folha de ponto que foi aberta pelo funcionário com o pin,
-  // ele precisa pedir ao funcionário que entre na sua folha e corrija qualquer divergência encontrada"
-  // - Bloquear inputs para gerente em folha aberta por funcionário (só visualizar/conferir).
-  // - Permitir edição só em folhas que o próprio gerente abriu/preencheu.
-  // ITEM (10) ADMIN AUTONOMIA TOTAL:
-  // - Administrador pode editar e tem autonomia total em todas as fases.
-  const gerenteBloqueadoPorFuncionario = isGerente && Boolean(folha?.aberta_por_funcionario)
-
-  const podeEditar = isAdmin
-    ? true
-    : isLoja
-      ? folha?.status === 'Em preenchimento'
-      : gerenteBloqueadoPorFuncionario
-        ? false
-        : (can('ponto', 'editar') ||
-            (can('colaboradores', 'editar') && folha?.status !== 'Conferida')) &&
-          folha?.status !== 'Fechada' &&
-          folha?.status !== 'Aguardando assinaturas'
-
-  // Perfil RH dedicado ou Admin com poderes de gestão de ponto
-  const isRH =
-    isAdmin ||
-    perfil === 'RH' ||
-    (!isFuncionario &&
-      !isGerente &&
-      !isLoja &&
-      (can('ponto', 'editar') || can('colaboradores', 'editar')))
-
-  // Permissão estrita para fechar a folha: RH / Admin (Gerente, Funcionário e Loja NÃO fecham)
-  const podeFechar = isRH
-
-  // ITEM (3) RESETAR PIN:
-  // "Gerente não pode ter o campo resetar pin na tela de folha de ponto, somente o RH e o administrador podem ter esta condição."
-  const podeResetarPin =
-    !isLoja && !isFuncionario && !isGerente && (isAdmin || isRH || can('colaboradores', 'editar'))
-
   if (carregando) {
     return (
       <div className="p-12 text-center text-xs text-slate-500">
@@ -722,6 +725,19 @@ export function FolhaPontoGrade() {
           </Button>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {/* Indicador textual linear discreto de salvamento automático */}
+            {folha.status === 'Em preenchimento' && (
+              <span className="text-[11px] text-slate-500 font-normal mr-1">
+                {statusAutosave === 'salvando'
+                  ? 'Salvando alterações...'
+                  : statusAutosave === 'erro'
+                    ? 'Erro ao salvar automaticamente'
+                    : ultimoAutosaveEm
+                      ? `Salvo automaticamente às ${ultimoAutosaveEm}`
+                      : 'Alterações salvas automaticamente'}
+              </span>
+            )}
+
             {/* 1. Ícone VERDE "Salvar folha" (Item 10: Admin vê e pode em qualquer fase; outros: podeEditar e Em preenchimento) */}
             {(isAdmin || (podeEditar && folha.status === 'Em preenchimento')) && (
               <Button

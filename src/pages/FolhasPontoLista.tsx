@@ -1393,15 +1393,22 @@ export function FolhasPontoLista() {
 
                         {/* Status em texto linear simples sem balões coloridos */}
                         <td className="py-3 px-3 text-center">
-                          {folha.status === 'Fechada' ? (
+                          {folha.status === 'Fechada' ||
+                          folha.status === 'Fechada/Arquivada' ||
+                          folha.status === 'Arquivada' ? (
                             <span className="text-xs font-semibold text-indigo-700">Encerrada</span>
                           ) : folha.status === 'Aguardando assinaturas' ? (
                             <span className="text-xs font-semibold text-amber-700">
                               Aguardando assinaturas
                             </span>
-                          ) : folha.status === 'Conferida' ? (
+                          ) : folha.status === 'Concluída pelo gerente' ||
+                            folha.status === 'Conferida' ? (
                             <span className="text-xs font-semibold text-emerald-700">
-                              Conferida
+                              Conferida pelo gerente — aguardando fechamento RH
+                            </span>
+                          ) : folha.status === 'Em fechamento RH' ? (
+                            <span className="text-xs font-semibold text-indigo-700">
+                              Em fechamento RH
                             </span>
                           ) : (
                             <span className="text-xs text-slate-600">Em preenchimento</span>
