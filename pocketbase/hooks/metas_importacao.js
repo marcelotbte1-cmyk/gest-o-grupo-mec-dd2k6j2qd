@@ -626,7 +626,79 @@ routerAdd('POST', '/backend/v1/metas/importar-fechamentos-retroativos', (e) => {
           diasGravados++
         }
 
-        // Auditoria vinculada a metas_distribuicao_diaria
+        // TAREFA (1): ao concluir a importação de uma competência, RECALCULAR e regravar
+        // o realizado_faturamento (e demais realizados existentes) da grade histórica metas_mensais
+        // como o SOMATÓRIO da distribuição diária importada, atualizando origem_dados
+        // para indicar 'soma da distribuição diária'
+        try {
+          const recsDistr = txApp.findRecordsByFilter(
+            'metas_distribuicao_diaria',
+            `loja_id = {:lojaId} && competencia = {:comp}`,
+            '',
+            100,
+            0,
+            { lojaId: lojaId, comp: competencia },
+          )
+
+          let somaFatDiaria = 0
+          let somaTksDiaria = 0
+          let somaVolDiaria = 0
+
+          for (let rd = 0; rd < recsDistr.length; rd++) {
+            const rItem = recsDistr[rd]
+            somaFatDiaria += rItem.getFloat('realizado_faturamento_dia') || 0
+            somaTksDiaria += rItem.getInt('realizado_tickets_dia') || 0
+            somaVolDiaria += rItem.getInt('realizado_volume_dia') || 0
+          }
+
+          somaFatDiaria = Math.round(somaFatDiaria * 100) / 100
+
+          const metasMensaisExistentes = txApp.findRecordsByFilter(
+            'metas_mensais',
+            `loja_id = {:lojaId} && competencia = {:comp}`,
+            '',
+            1,
+            0,
+            { lojaId: lojaId, comp: competencia },
+          )
+
+          if (metasMensaisExistentes.length > 0) {
+            const recMensal = metasMensaisExistentes[0]
+            recMensal.set('realizado_faturamento', somaFatDiaria)
+            recMensal.set('origem_dados', 'soma da distribuição diária')
+
+            if (somaTksDiaria > 0) {
+              recMensal.set('realizado_tickets', somaTksDiaria)
+              recMensal.set('realizado_tm', Math.round((somaFatDiaria / somaTksDiaria) * 100) / 100)
+            } else {
+              const tksExist = recMensal.getInt('realizado_tickets') || 0
+              if (tksExist > 0) {
+                recMensal.set('realizado_tm', Math.round((somaFatDiaria / tksExist) * 100) / 100)
+              }
+            }
+
+            if (somaVolDiaria > 0) {
+              recMensal.set('realizado_volume', somaVolDiaria)
+              recMensal.set('realizado_pm', Math.round((somaFatDiaria / somaVolDiaria) * 100) / 100)
+              const tksFinal =
+                (somaTksDiaria > 0 ? somaTksDiaria : recMensal.getInt('realizado_tickets')) || 0
+              if (tksFinal > 0) {
+                recMensal.set('realizado_pa', Math.round((somaVolDiaria / tksFinal) * 100) / 100)
+              }
+            } else {
+              const volExist = recMensal.getInt('realizado_volume') || 0
+              if (volExist > 0) {
+                recMensal.set('realizado_pm', Math.round((somaFatDiaria / volExist) * 100) / 100)
+              }
+            }
+
+            txApp.save(recMensal)
+          }
+        } catch (errRecalc) {
+          console.warn('[Fechamento Import Hook] Erro ao recalcular metas_mensais:', errRecalc)
+        }
+
+        // Auditoria vinculada a metas_distribuicao_diaria e metas_mensais
         if (usuarioId) {
           try {
             const auditRec = new Record(auditCol)
@@ -637,11 +709,11 @@ routerAdd('POST', '/backend/v1/metas/importar-fechamentos-retroativos', (e) => {
             auditRec.set('valor_anterior', '')
             auditRec.set(
               'valor_novo',
-              `Fechamento retroativo ${nomeArquivo}: ${diasGravados} dias gravados (${diasComVenda} com venda, ${diasFechados} fechados, soma R$ ${somaDiasLidos})`,
+              `Fechamento retroativo ${nomeArquivo}: ${diasGravados} dias gravados (${diasComVenda} com venda, ${diasFechados} fechados, soma R$ ${somaDiasLidos}) - metas_mensais recalculada`,
             )
             auditRec.set(
               'justificativa',
-              `Importação diária retroativa de fechamento para loja ${lojaCodigo} (${competencia})`,
+              `Importação diária retroativa de fechamento para loja ${lojaCodigo} (${competencia}) com reconciliação da grade histórica`,
             )
             txApp.save(auditRec)
           } catch (_) {}

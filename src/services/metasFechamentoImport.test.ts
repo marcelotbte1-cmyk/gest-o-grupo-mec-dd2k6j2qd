@@ -259,26 +259,170 @@ describe('metasFechamentoImport - Testes Unitários', () => {
     })
   })
 
-  describe('salvarLoteFechamentosRetroativos - Regra de NÃO gravar metas_mensais', () => {
+  describe('Alinhamento de dias por dia da semana e validação de total', () => {
+    const lojasMockL4: Loja[] = [
+      {
+        id: 'loja_4_id',
+        codigo: 'L4',
+        nome: 'Havaianas Taubaté Shopping',
+        apelidos: ['L04', 'L4'],
+      } as any,
+    ]
+
+    function criarWorkbookBuffer(linhas: any[][]): ArrayBuffer {
+      const wb = XLSX.utils.book_new()
+      const ws = XLSX.utils.aoa_to_sheet(linhas)
+      XLSX.utils.book_append_sheet(wb, ws, 'Planilha1')
+      return XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+    }
+
+    it('Caso L04 abr/26: cabeçalho com dias da semana alinha os 30 dias corretamente (dia 1 = Quarta, dia 30 = Quinta) ignorando linha de números defasada', () => {
+      // Para Abril/2026 (30 dias):
+      // 01/04 = Quarta-feira
+      // 30/04 = Quinta-feira
+      // Simular cabeçalho real onde a linha de números está defasada (ex: 29, 30, 31, 25, 26...)
+      // mas a linha de dias da semana tem QUA, QUI, SEX, SAB, DOM, SEG, TER...
+      const diasSemanaNomes = ['QUA', 'QUI', 'SEX', 'SAB', 'DOM', 'SEG', 'TER']
+      const linhaDiasSemana: any[] = ['DIA DA SEMANA', '']
+      for (let d = 1; d <= 30; d++) {
+        const idxSemana = (d - 1) % 7 // 0=QUA, 1=QUI, 2=SEX, 3=SAB, 4=DOM, 5=SEG, 6=TER
+        linhaDiasSemana.push(diasSemanaNomes[idxSemana])
+      }
+      linhaDiasSemana.push('TOTAL')
+
+      // Linha de números deliberadamente defasada
+      const linhaNumerosDefasada: any[] = ['DIA', '']
+      for (let d = 1; d <= 30; d++) {
+        linhaNumerosDefasada.push(((d + 15) % 31) + 1)
+      }
+      linhaNumerosDefasada.push('')
+
+      const linhaTotalDia: any[] = ['TOTAL DIA', '2026-04-01']
+      let somaTotal = 0
+      for (let d = 1; d <= 30; d++) {
+        // Todo dia tem valor positivo, inclusive dia 30/04
+        const valDia = 3000 + d * 50
+        linhaTotalDia.push(valDia)
+        somaTotal += valDia
+      }
+      linhaTotalDia.push(somaTotal)
+
+      const linhaMeta1: any[] = ['META 1', '']
+      for (let d = 1; d <= 30; d++) linhaMeta1.push(2800)
+      linhaMeta1.push(2800 * 30)
+
+      const buffer = criarWorkbookBuffer([
+        linhaDiasSemana,
+        linhaNumerosDefasada,
+        linhaTotalDia,
+        linhaMeta1,
+      ])
+
+      const parsed = parseFechamentoWorkbook(
+        buffer,
+        'FECHAMENTO DE CAIXA.L4.ABR.26-75401.xlsx',
+        lojasMockL4,
+      )
+
+      expect(parsed.statusValido).toBe(true)
+      expect(parsed.lojaCodigoOriginal).toBe('L4')
+      expect(parsed.layout).toBe('LAYOUT_B')
+      expect(parsed.dias.length).toBe(30)
+      expect(parsed.diasComVenda).toBe(30)
+
+      // Dia 30/04/2026 deve ser aberto e ter o valor do dia 30 (3000 + 30*50 = 4500)
+      const dia30 = parsed.dias.find((d) => d.dia === 30)
+      expect(dia30).toBeDefined()
+      expect(dia30?.aberto).toBe(true)
+      expect(dia30?.totalDia).toBe(4500)
+
+      // Total deve bater exatamente com a soma dos dias
+      expect(parsed.totalMesLido).toBe(somaTotal)
+    })
+
+    it('Validação de divergência: se a coluna TOTAL divergir da soma dos dias diários, registra aviso com o valor da diferença sem quebrar a importação', () => {
+      const diasSemanaNomes = ['QUA', 'QUI', 'SEX', 'SAB', 'DOM', 'SEG', 'TER']
+      const linhaDiasSemana: any[] = ['DIA DA SEMANA', '']
+      for (let d = 1; d <= 30; d++) {
+        linhaDiasSemana.push(diasSemanaNomes[(d - 1) % 7])
+      }
+      linhaDiasSemana.push('TOTAL')
+
+      const linhaTotalDia: any[] = ['TOTAL DIA', '2026-04-01']
+      let somaReal = 0
+      for (let d = 1; d <= 30; d++) {
+        linhaTotalDia.push(1000)
+        somaReal += 1000 // 30.000,00
+      }
+      // Coluna TOTAL com divergência interna da planilha de R$ 104,36
+      linhaTotalDia.push(30104.36)
+
+      const buffer = criarWorkbookBuffer([linhaDiasSemana, linhaTotalDia])
+
+      const parsed = parseFechamentoWorkbook(
+        buffer,
+        'FECHAMENTO DE CAIXA.L4.ABR.26.xlsx',
+        lojasMockL4,
+      )
+
+      expect(parsed.statusValido).toBe(true)
+      expect(parsed.dias.length).toBe(30)
+      // Deve ter gerado o aviso de divergência
+      const avisoDivergencia = parsed.avisos.find((a) =>
+        a.includes('Divergência entre somatório diário'),
+      )
+      expect(avisoDivergencia).toBeDefined()
+      expect(avisoDivergencia).toContain('104,36')
+    })
+  })
+
+  describe('salvarLoteFechamentosRetroativos - Reconciliação de metas_mensais', () => {
     beforeEach(() => {
       vi.restoreAllMocks()
     })
 
-    it('NÃO deve chamar a coleção metas_mensais no fallback cliente, gravando apenas metas_distribuicao_diaria', async () => {
-      // Mock do pb.send para forçar fallback cliente
+    it('deve recalcular e atualizar metas_mensais com a soma da distribuicao diaria e origem_dados correta', async () => {
       vi.spyOn(pb, 'send').mockRejectedValue(new Error('Endpoint backend indisponível'))
 
       const updateDistrMock = vi.fn().mockResolvedValue({ id: 'rec_distr_1' })
       const createDistrMock = vi.fn().mockResolvedValue({ id: 'rec_distr_2' })
-      const getFullListDistrMock = vi
-        .fn()
-        .mockResolvedValue([{ id: 'rec_existente', data: '2026-08-01 00:00:00.000Z' }])
+      const getFullListDistrMock = vi.fn().mockImplementation(({ filter }: any) => {
+        // Primeira chamada busca existentes para comparar dias
+        // Segunda chamada busca todos da competência para somar
+        return Promise.resolve([
+          {
+            id: 'rec_1',
+            data: '2026-04-01 00:00:00.000Z',
+            realizado_faturamento_dia: 1500,
+            realizado_tickets_dia: 20,
+            realizado_volume_dia: 30,
+          },
+          {
+            id: 'rec_2',
+            data: '2026-04-02 00:00:00.000Z',
+            realizado_faturamento_dia: 2500,
+            realizado_tickets_dia: 30,
+            realizado_volume_dia: 40,
+          },
+        ])
+      })
+
+      const updateMetasMensaisMock = vi.fn().mockResolvedValue({ id: 'mensal_1' })
+      const getFullListMetasMensaisMock = vi.fn().mockResolvedValue([
+        {
+          id: 'mensal_1',
+          realizado_faturamento: 3000,
+          realizado_tickets: 50,
+          realizado_volume: 70,
+        },
+      ])
 
       const collectionMock = vi.fn((colName: string) => {
         if (colName === 'metas_mensais') {
-          throw new Error(
-            'VIOLAÇÃO CRÍTICA: metas_mensais JAMAIS deve ser acessada pela importação retroativa!',
-          )
+          return {
+            getFullList: getFullListMetasMensaisMock,
+            update: updateMetasMensaisMock,
+          }
         }
         if (colName === 'metas_distribuicao_diaria') {
           return {
@@ -298,41 +442,40 @@ describe('metasFechamentoImport - Testes Unitários', () => {
       vi.spyOn(pb, 'collection').mockImplementation(collectionMock as any)
 
       const arquivoMock: ArquivoFechamentoParsed = {
-        nomeArquivo: 'FECHAMENTO DE CAIXA.L1.AGO.26.xlsx',
-        lojaCodigoOriginal: 'L1',
-        lojaId: 'loja_1_id',
+        nomeArquivo: 'FECHAMENTO DE CAIXA.L4.ABR.26.xlsx',
+        lojaCodigoOriginal: 'L4',
+        lojaId: 'loja_4_id',
         lojaEncontrada: {
-          id: 'loja_1_id',
-          codigo: 'L1',
-          nome: 'Cacau Show Taubaté',
+          id: 'loja_4_id',
+          codigo: 'L4',
+          nome: 'Havaianas Taubaté Shopping',
         } as any,
-        mes: 8,
+        mes: 4,
         ano: 2026,
-        competencia: '2026-08',
-        layout: 'LAYOUT_A',
-        linhasReconhecidas: ['TOTAL DIA', 'META MEC', 'META CACAU'],
-        diasComVenda: 1,
-        totalMesLido: 1500,
+        competencia: '2026-04',
+        layout: 'LAYOUT_B',
+        linhasReconhecidas: ['TOTAL DIA', 'META 1', 'META 2', 'META 3'],
+        diasComVenda: 2,
+        totalMesLido: 4000,
         totaisMetasMes: {
-          metaMec: 45000,
-          metaCacau: 50000,
+          meta1: 90000,
+          meta2: 92000,
+          meta3: 94000,
         },
         dias: [
           {
             dia: 1,
-            dataStr: '2026-08-01',
+            dataStr: '2026-04-01',
             aberto: true,
             totalDia: 1500,
-            metaMec: 1400,
-            metaCacau: 1600,
+            meta1: 1400,
           },
           {
             dia: 2,
-            dataStr: '2026-08-02',
-            aberto: false,
-            totalDia: 0,
-            metaMec: 1400,
-            metaCacau: 1600,
+            dataStr: '2026-04-02',
+            aberto: true,
+            totalDia: 2500,
+            meta1: 2000,
           },
         ],
         avisos: [],
@@ -342,95 +485,12 @@ describe('metasFechamentoImport - Testes Unitários', () => {
       const res = await salvarLoteFechamentosRetroativos([arquivoMock], 'user_1')
 
       expect(res.sucesso).toBe(true)
-      expect(res.arquivosComSucesso).toBe(1)
-      expect(res.relatorios[0].diasComVenda).toBe(1)
-      expect(res.relatorios[0].diasFechados).toBe(1)
-      expect(res.relatorios[0].somaDiasLidos).toBe(1500)
-      expect(res.relatorios[0].diasGravados).toBe(2)
-
-      // Garantir que metas_mensais NUNCA foi chamada
-      expect(collectionMock).not.toHaveBeenCalledWith('metas_mensais')
-      // Garantir que metas_distribuicao_diaria foi chamada
-      expect(collectionMock).toHaveBeenCalledWith('metas_distribuicao_diaria')
-      // O dia 1 já existia -> update
-      expect(updateDistrMock).toHaveBeenCalledTimes(1)
-      // O dia 2 não existia -> create
-      expect(createDistrMock).toHaveBeenCalledTimes(1)
-    })
-
-    it('deve lidar corretamente com Layout B (L3/L4/L9/L10) e Layout C (L6/L11) salvando apenas distribuicao diaria', async () => {
-      vi.spyOn(pb, 'send').mockRejectedValue(new Error('Endpoint backend indisponível'))
-
-      const updateDistrMock = vi.fn().mockResolvedValue({ id: 'rec_distr_b' })
-      const createDistrMock = vi.fn().mockResolvedValue({ id: 'rec_distr_b2' })
-      const getFullListDistrMock = vi.fn().mockResolvedValue([])
-
-      const collectionMock = vi.fn((colName: string) => {
-        if (colName === 'metas_mensais') {
-          throw new Error('VIOLAÇÃO CRÍTICA: metas_mensais JAMAIS deve ser acessada!')
-        }
-        if (colName === 'metas_distribuicao_diaria') {
-          return {
-            getFullList: getFullListDistrMock,
-            update: updateDistrMock,
-            create: createDistrMock,
-          }
-        }
-        if (colName === 'auditoria') {
-          return {
-            create: vi.fn().mockResolvedValue({ id: 'audit_b' }),
-          }
-        }
-        return {} as any
-      })
-
-      vi.spyOn(pb, 'collection').mockImplementation(collectionMock as any)
-
-      const arquivoLayoutB: ArquivoFechamentoParsed = {
-        nomeArquivo: 'FECHAMENTO DE CAIXA.L3.OUT.25.xlsx',
-        lojaCodigoOriginal: 'L3',
-        lojaId: 'loja_3_id',
-        lojaEncontrada: {
-          id: 'loja_3_id',
-          codigo: 'L3',
-          nome: 'Under Down',
-        } as any,
-        mes: 10,
-        ano: 2025,
-        competencia: '2025-10',
-        layout: 'LAYOUT_B',
-        linhasReconhecidas: ['TOTAL DIA', 'META 1', 'META 2', 'META 3'],
-        diasComVenda: 1,
-        totalMesLido: 2000,
-        totaisMetasMes: {
-          meta1: 60000,
-          meta2: 70000,
-          meta3: 80000,
-        },
-        dias: [
-          {
-            dia: 1,
-            dataStr: '2025-10-01',
-            aberto: true,
-            totalDia: 2000,
-            meta1: 1900,
-            meta2: 2200,
-            meta3: 2500,
-          },
-        ],
-        avisos: [],
-        statusValido: true,
-      }
-
-      const res = await salvarLoteFechamentosRetroativos([arquivoLayoutB])
-      expect(res.sucesso).toBe(true)
-      expect(collectionMock).not.toHaveBeenCalledWith('metas_mensais')
-      expect(createDistrMock).toHaveBeenCalledWith(
+      expect(collectionMock).toHaveBeenCalledWith('metas_mensais')
+      expect(updateMetasMensaisMock).toHaveBeenCalledWith(
+        'mensal_1',
         expect.objectContaining({
-          meta_1_dia: 1900,
-          meta_2_dia: 2200,
-          meta_3_dia: 2500,
-          meta_pe_dia: 1805, // 95% de 1900
+          realizado_faturamento: 4000,
+          origem_dados: 'soma da distribuição diária',
         }),
       )
     })

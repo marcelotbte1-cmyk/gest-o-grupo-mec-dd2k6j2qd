@@ -447,22 +447,40 @@ export function parseFechamentoWorkbook(
   // 6. Determinar número de dias do mês pela competência do arquivo
   const totalDiasMes = new Date(ano, mes, 0).getDate()
 
-  // 7. Localizar a coluna inicial dos dias (colunas após o cabeçalho)
-  // Nas amostras reais inspecionadas:
-  // Coluna 0: Rótulo ("TOTAL DIA", "TOTAL LOJA", "META MEC", etc.)
-  // Coluna 1: Data de referência do mês (ex.: "2026-08-01", "2025-10-01", etc.)
-  // Coluna 2..N: Dias 1..totalDiasMes
-  // Coluna seguinte: "TOTAL"
-  // Colunas seguintes: Anotações, TAXAS, etc.
-  let colDiaInicio = 2
+  // Mapeamento canônico dos dias da semana (0=Dom, 1=Seg, 2=Ter, 3=Qua, 4=Qui, 5=Sex, 6=Sáb)
+  const MAPA_NOMES_DIA_SEMANA: Record<string, number> = {
+    DOM: 0,
+    DOMINGO: 0,
+    SEG: 1,
+    SEGUNDA: 1,
+    'SEGUNDA FEIRA': 1,
+    TER: 2,
+    TERCA: 2,
+    TERÇA: 2,
+    'TERCA FEIRA': 2,
+    'TERÇA FEIRA': 2,
+    QUA: 3,
+    QUARTA: 3,
+    'QUARTA FEIRA': 3,
+    QUI: 4,
+    QUINTA: 4,
+    'QUINTA FEIRA': 4,
+    SEX: 5,
+    SEXTA: 5,
+    'SEXTA FEIRA': 5,
+    SAB: 6,
+    SABADO: 6,
+    SÁBADO: 6,
+  }
+
+  // 7. Localizar a coluna "TOTAL" e a linha com dias da semana no cabeçalho
   let colTotal = -1
 
-  // Procurar onde está a palavra "TOTAL" na primeira linha ou segunda linha
-  for (let r = 0; r < Math.min(rows.length, 5); r++) {
+  for (let r = 0; r < Math.min(rows.length, 10); r++) {
     const row = rows[r] || []
     for (let c = 1; c < row.length; c++) {
       const valNorm = normalizarRotuloLinha(String(row[c]))
-      if (valNorm === 'TOTAL') {
+      if (valNorm === 'TOTAL' || valNorm === 'TOTAL GERAL') {
         colTotal = c
         break
       }
@@ -470,15 +488,99 @@ export function parseFechamentoWorkbook(
     if (colTotal > 0) break
   }
 
-  // Se colTotal não achou pelo cabeçalho, calcular baseado em colDiaInicio + totalDiasMes
-  if (colTotal < 0) {
-    colTotal = colDiaInicio + totalDiasMes
-  } else {
-    // Se colTotal foi achada (ex.: coluna 33) e totalDiasMes é 31 -> colDiaInicio = 33 - 31 = 2
-    // Se mês tem 30 dias e colTotal é 32 -> colDiaInicio = 32 - 30 = 2
+  // Procurar linha de cabeçalho que contém dias da semana (DOM, SEG, TER, QUA, QUI, SEX, SAB)
+  // Ignorando a linha de números que pode estar defasada/desalinhada na planilha
+  let linhaDiasSemanaIdx = -1
+  let colDiaInicioDetectada = -1
+
+  // Dia 1 do mês tem um dia da semana conhecido (ex.: abr/26 -> 2026-04-01 foi Quarta-feira = 3)
+  const diaSemanaEsperadoDia1 = new Date(ano, mes - 1, 1).getDay()
+
+  for (let r = 0; r < Math.min(rows.length, 8); r++) {
+    const row = rows[r] || []
+    let matchesDiasSemana = 0
+    let primeiraColDiaSemana = -1
+
+    for (let c = 1; c < Math.min(row.length, 45); c++) {
+      const valNorm = normalizarRotuloLinha(String(row[c] || ''))
+      if (valNorm && MAPA_NOMES_DIA_SEMANA[valNorm] !== undefined) {
+        matchesDiasSemana++
+        if (primeiraColDiaSemana < 0) {
+          primeiraColDiaSemana = c
+        }
+      }
+    }
+
+    // Se encontrou pelo menos 7 dias da semana consecutivos ou espalhados nessa linha
+    if (matchesDiasSemana >= 7) {
+      linhaDiasSemanaIdx = r
+      colDiaInicioDetectada = primeiraColDiaSemana
+      break
+    }
+  }
+
+  // Determinar coluna inicial dos dias
+  let colDiaInicio = 2
+  if (colDiaInicioDetectada >= 1) {
+    colDiaInicio = colDiaInicioDetectada
+  } else if (colTotal > totalDiasMes) {
     const delta = colTotal - totalDiasMes
     if (delta >= 1 && delta <= 3) {
       colDiaInicio = delta
+    }
+  }
+
+  if (colTotal < 0) {
+    colTotal = colDiaInicio + totalDiasMes
+  }
+
+  // Mapear cada dia do mês (1..totalDiasMes) para a sua coluna exata na planilha
+  // Se houver linha de dias da semana no cabeçalho, ancoramos cada dia pela SEQUÊNCIA do mês + dia da semana
+  // Dia 1 tem dia da semana esperado = diaSemanaEsperadoDia1.
+  // Ignoramos a linha de números do cabeçalho que pode estar defasada.
+  const mapaDiaParaColuna = new Map<number, number>()
+
+  if (linhaDiasSemanaIdx >= 0) {
+    const rowCabSemana = rows[linhaDiasSemanaIdx] || []
+    let colCursor = colDiaInicio
+
+    for (let dia = 1; dia <= totalDiasMes; dia++) {
+      const diaSemanaEsperado = new Date(ano, mes - 1, dia).getDay()
+      let colunaEncontrada = -1
+
+      // 1. Tentar na posição sequencial exata
+      const valNaPosicao = normalizarRotuloLinha(String(rowCabSemana[colCursor] || ''))
+      if (
+        MAPA_NOMES_DIA_SEMANA[valNaPosicao] !== undefined &&
+        MAPA_NOMES_DIA_SEMANA[valNaPosicao] === diaSemanaEsperado
+      ) {
+        colunaEncontrada = colCursor
+      } else {
+        // 2. Se houver desvio, buscar nas colunas vizinhas próximas (janela de -2 a +2)
+        for (let offset = -2; offset <= 2; offset++) {
+          const cTentativa = colCursor + offset
+          if (cTentativa >= colDiaInicio && (colTotal < 0 || cTentativa < colTotal)) {
+            const valTent = normalizarRotuloLinha(String(rowCabSemana[cTentativa] || ''))
+            if (MAPA_NOMES_DIA_SEMANA[valTent] === diaSemanaEsperado) {
+              colunaEncontrada = cTentativa
+              break
+            }
+          }
+        }
+      }
+
+      // Se não encontrou por dia da semana, fallback para a posição sequencial contínua
+      if (colunaEncontrada < 0) {
+        colunaEncontrada = colDiaInicio + (dia - 1)
+      }
+
+      mapaDiaParaColuna.set(dia, colunaEncontrada)
+      colCursor = colunaEncontrada + 1
+    }
+  } else {
+    // Sequência direta 1..totalDiasMes a partir de colDiaInicio
+    for (let dia = 1; dia <= totalDiasMes; dia++) {
+      mapaDiaParaColuna.set(dia, colDiaInicio + (dia - 1))
     }
   }
 
@@ -677,7 +779,7 @@ export function parseFechamentoWorkbook(
   let somaMeta3 = 0
 
   for (let dia = 1; dia <= totalDiasMes; dia++) {
-    const colIndex = colDiaInicio + (dia - 1)
+    const colIndex = mapaDiaParaColuna.get(dia) ?? colDiaInicio + (dia - 1)
     const dataStr = `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`
 
     const rawTotalDia = rowTotalDia[colIndex]
@@ -755,6 +857,17 @@ export function parseFechamentoWorkbook(
   }
 
   const totalMesLido = extrairTotalLinhaOuSoma(rowTotalDia, somaTotalDia)
+
+  // VALIDAÇÃO na importação: comparar o somatório diário importado com a coluna TOTAL da planilha
+  // e, se divergir, registrar aviso visível no relatório da importação com o valor da diferença,
+  // sem interromper a gravação dos dias corretos.
+  const somaDiariaArredondada = Math.round(somaTotalDia * 100) / 100
+  const difTotalPlanilha = Math.round(Math.abs(somaDiariaArredondada - totalMesLido) * 100) / 100
+  if (difTotalPlanilha > 0.05) {
+    avisos.push(
+      `Divergência entre somatório diário importado (R$ ${somaDiariaArredondada.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}) e a coluna TOTAL da planilha (R$ ${totalMesLido.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}): diferença de R$ ${difTotalPlanilha.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.`,
+    )
+  }
 
   const totaisMetasMes: ArquivoFechamentoParsed['totaisMetasMes'] = {}
   if (layout === 'LAYOUT_A') {
@@ -996,6 +1109,72 @@ export async function salvarLoteFechamentosRetroativos(
         diasGravados++
       }
 
+      // TAREFA (1): ao concluir a importação de uma competência, RECALCULAR e regravar
+      // o realizado_faturamento (e demais realizados existentes) da grade histórica metas_mensais
+      // como o SOMATÓRIO da distribuição diária importada, atualizando origem_dados
+      // para indicar 'soma da distribuição diária'
+      try {
+        const registrosComp = await pb.collection('metas_distribuicao_diaria').getFullList({
+          filter: `loja_id = '${loja.id}' && competencia = '${competencia}'`,
+        })
+
+        let somaRealizadoFat = 0
+        let somaRealizadoTickets = 0
+        let somaRealizadoVolume = 0
+
+        for (const reg of registrosComp) {
+          const fatDia = Number(reg.realizado_faturamento_dia) || 0
+          const tksDia = Number(reg.realizado_tickets_dia) || 0
+          const volDia = Number(reg.realizado_volume_dia) || 0
+          somaRealizadoFat += fatDia
+          somaRealizadoTickets += tksDia
+          somaRealizadoVolume += volDia
+        }
+
+        somaRealizadoFat = Math.round(somaRealizadoFat * 100) / 100
+
+        const metasMensaisExistentes = await pb.collection('metas_mensais').getFullList({
+          filter: `loja_id = '${loja.id}' && competencia = '${competencia}'`,
+        })
+
+        if (metasMensaisExistentes.length > 0) {
+          const metaMensalRec = metasMensaisExistentes[0]
+          const payloadMetaMensal: Record<string, any> = {
+            realizado_faturamento: somaRealizadoFat,
+            origem_dados: 'soma da distribuição diária',
+          }
+
+          if (somaRealizadoTickets > 0) {
+            payloadMetaMensal.realizado_tickets = somaRealizadoTickets
+            payloadMetaMensal.realizado_tm =
+              Math.round((somaRealizadoFat / somaRealizadoTickets) * 100) / 100
+          } else if (metaMensalRec.realizado_tickets && metaMensalRec.realizado_tickets > 0) {
+            payloadMetaMensal.realizado_tm =
+              Math.round((somaRealizadoFat / metaMensalRec.realizado_tickets) * 100) / 100
+          }
+
+          if (somaRealizadoVolume > 0) {
+            payloadMetaMensal.realizado_volume = somaRealizadoVolume
+            payloadMetaMensal.realizado_pm =
+              Math.round((somaRealizadoFat / somaRealizadoVolume) * 100) / 100
+            if (somaRealizadoTickets > 0) {
+              payloadMetaMensal.realizado_pa =
+                Math.round((somaRealizadoVolume / somaRealizadoTickets) * 100) / 100
+            }
+          } else if (metaMensalRec.realizado_volume && metaMensalRec.realizado_volume > 0) {
+            payloadMetaMensal.realizado_pm =
+              Math.round((somaRealizadoFat / metaMensalRec.realizado_volume) * 100) / 100
+          }
+
+          await pb.collection('metas_mensais').update(metaMensalRec.id, payloadMetaMensal)
+        }
+      } catch (errRecalc) {
+        console.warn(
+          `[Fechamento Import] Aviso ao recalcular metas_mensais para ${loja.codigo} (${competencia}):`,
+          errRecalc,
+        )
+      }
+
       // Trilha de auditoria
       if (usuarioId) {
         try {
@@ -1005,8 +1184,8 @@ export async function salvarLoteFechamentosRetroativos(
             registro_id: loja.id,
             campo: 'importacao_retroativa_fechamento',
             valor_anterior: '',
-            valor_novo: `Importado de ${arq.nomeArquivo}: ${diasGravados} dias gravados (${arq.diasComVenda} com venda, ${diasFechados} fechados, soma R$ ${somaDiasLidos})`,
-            justificativa: `Importação retroativa de distribuição diária para loja ${loja.codigo} (${competencia})`,
+            valor_novo: `Importado de ${arq.nomeArquivo}: ${diasGravados} dias gravados (${arq.diasComVenda} com venda, ${diasFechados} fechados, soma R$ ${somaDiasLidos}) - metas_mensais recalculada`,
+            justificativa: `Importação retroativa de distribuição diária para loja ${loja.codigo} (${competencia}) com reconciliação da grade histórica`,
           })
         } catch (eAudit) {
           console.warn('Aviso de auditoria:', eAudit)
