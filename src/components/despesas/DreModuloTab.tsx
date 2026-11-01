@@ -82,9 +82,15 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
     'nenhum',
   )
 
-  // Estados dos modais de confirmação de replicação de margens
+  // Estados dos modais de confirmação de replicação e aplicação de margens
   const [modalReplicarMesAberto, setModalReplicarMesAberto] = useState<boolean>(false)
   const [modalReplicarAnoAberto, setModalReplicarAnoAberto] = useState<boolean>(false)
+  const [modalAplicarGrupoAberto, setModalAplicarGrupoAberto] = useState<boolean>(false)
+  const [operacaoParaAplicarGrupo, setOperacaoParaAplicarGrupo] = useState<{
+    codigo: string
+    nome: string
+    margem: number
+  } | null>(null)
   const [processandoReplicacao, setProcessandoReplicacao] = useState<boolean>(false)
   const [previaReplicarMes, setPreviaReplicarMes] = useState<{
     competenciaOrigem: string
@@ -462,12 +468,12 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
     }
   }
 
-  // Salvar margens de CMV editadas
+  // Salvar margens de CMV editadas (se loja específica selecionada, grava apenas para ela; se 'todas', grava para a loja ou avisa)
   const handleSalvarMargens = async () => {
     if (!podeGerenciar) return
     setSalvandoMargens(true)
     try {
-      // Edição da margem POR OPERAÇÃO gravando homogêneo em todas as lojas da operação via salvarMargemOperacaoGrupo
+      const ehLojaEspecifica = lojaSelecionadaId && lojaSelecionadaId !== 'todas'
       const promessas: Promise<any>[] = []
 
       for (const [opCod, valStr] of Object.entries(margensEditaveis)) {
@@ -476,24 +482,45 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
           const opNome =
             dreResumo?.operacoes.find((o) => o.operacaoCodigo === opCod)?.operacaoNome || opCod
 
-          promessas.push(
-            salvarMargemOperacaoGrupo({
-              competencia,
-              operacao_codigo: opCod,
-              operacao_nome: opNome,
-              margem_cmv_percentual: valNum,
-              ajustado_por_id: usuarioId,
-              ajustado_por_nome: usuarioNome,
-              observacao: `Ajuste da margem de lucro bruto DRE ${competencia}`,
-            }),
-          )
+          if (ehLojaEspecifica) {
+            // Decisão: grava apenas com o loja_id da loja selecionada, SEM homogeneizar o grupo
+            promessas.push(
+              salvarMargemLojaOperacao({
+                competencia,
+                loja_id: lojaSelecionadaId,
+                operacao_codigo: opCod,
+                operacao_nome: opNome,
+                margem_cmv_percentual: valNum,
+                ajustado_por_id: usuarioId,
+                ajustado_por_nome: usuarioNome,
+                observacao: `Ajuste da margem de lucro bruto da loja (${competencia})`,
+              }),
+            )
+          } else {
+            // Com 'todas' selecionado, salva registro geral da operação
+            promessas.push(
+              salvarMargemDRE({
+                competencia,
+                operacao_codigo: opCod,
+                operacao_nome: opNome,
+                margem_cmv_percentual: valNum,
+                ajustado_por_id: usuarioId,
+                ajustado_por_nome: usuarioNome,
+                observacao: `Margem de referência da operação DRE ${competencia}`,
+              }),
+            )
+          }
         }
       }
 
       await Promise.all(promessas)
+      const lojaNome = ehLojaEspecifica
+        ? lojas.find((l) => l.id === lojaSelecionadaId)?.codigo || 'da loja selecionada'
+        : 'referência da operação'
+
       toast({
         title: 'Margens de lucro bruto gravadas',
-        description: `Margens de lucro bruto da competência ${competencia} salvas com sucesso em todas as lojas da operação.`,
+        description: `Margens de lucro bruto da competência ${competencia} salvas com sucesso para ${lojaNome}.`,
       })
       await carregarDadosDRE()
       if (onMargensAlteradas) {
@@ -510,6 +537,64 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
       })
     } finally {
       setSalvandoMargens(false)
+    }
+  }
+
+  // Ação explícita com modal de confirmação para aplicar a margem a TODAS as lojas da operação
+  const handleAbrirModalAplicarGrupo = (opCod: string, opNome: string) => {
+    const valStr = margensEditaveis[opCod] ?? ''
+    const valNum = parseFloat(valStr.replace(',', '.'))
+    if (isNaN(valNum) || valNum <= 0) {
+      toast({
+        title: 'Margem inválida',
+        description: 'Informe um percentual de margem válido antes de aplicar a todas as lojas.',
+        variant: 'destructive',
+      })
+      return
+    }
+    setOperacaoParaAplicarGrupo({
+      codigo: opCod,
+      nome: opNome,
+      margem: valNum,
+    })
+    setModalAplicarGrupoAberto(true)
+  }
+
+  const handleConfirmarAplicarGrupo = async () => {
+    if (!operacaoParaAplicarGrupo || !podeGerenciar) return
+    setProcessandoReplicacao(true)
+    try {
+      await salvarMargemOperacaoGrupo({
+        competencia,
+        operacao_codigo: operacaoParaAplicarGrupo.codigo,
+        operacao_nome: operacaoParaAplicarGrupo.nome,
+        margem_cmv_percentual: operacaoParaAplicarGrupo.margem,
+        ajustado_por_id: usuarioId,
+        ajustado_por_nome: usuarioNome,
+        observacao: `Aplicação explícita em grupo para todas as lojas da operação ${operacaoParaAplicarGrupo.nome} (${competencia})`,
+      })
+
+      toast({
+        title: 'Margem aplicada a todas as lojas da operação',
+        description: `A margem de ${operacaoParaAplicarGrupo.margem}% foi aplicada a todas as lojas da operação ${operacaoParaAplicarGrupo.nome} na competência ${competencia}.`,
+      })
+      setModalAplicarGrupoAberto(false)
+      setOperacaoParaAplicarGrupo(null)
+      await carregarDadosDRE()
+      if (onMargensAlteradas) {
+        await onMargensAlteradas()
+      }
+      if (recarregarGradeAno) {
+        await recarregarGradeAno()
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao aplicar margem em grupo',
+        description: err?.message || 'Falha ao replicar margem para todas as lojas.',
+        variant: 'destructive',
+      })
+    } finally {
+      setProcessandoReplicacao(false)
     }
   }
 
@@ -705,12 +790,17 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
               <div className="flex items-center gap-1.5">
                 <Percent className="w-4 h-4 text-slate-700" />
                 <span className="font-bold text-slate-900 uppercase tracking-wide">
-                  Margem de Lucro Bruto % por Operação — Competência {competencia}
+                  Margem de Lucro Bruto % —{' '}
+                  {lojaSelecionadaId === 'todas'
+                    ? 'Consolidado / Operação'
+                    : lojas.find((l) => l.id === lojaSelecionadaId)?.codigo || 'Loja'}{' '}
+                  — Competência {competencia}
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                A margem de lucro bruto % é cadastrada por operação e gravada de forma homogênea
-                para todas as lojas do grupo. CMV = faturamento × (100 − margem%) / 100.
+                {lojaSelecionadaId === 'todas'
+                  ? 'Visualização consolidada. Para aplicar uma margem em lote a todas as lojas de uma operação, use a ação explícita com confirmação no card.'
+                  : `Editando a margem exclusiva da loja ${lojas.find((l) => l.id === lojaSelecionadaId)?.codigo || ''}. O salvamento afeta apenas esta loja, sem alterar as demais do grupo.`}
               </p>
             </div>
 
@@ -803,6 +893,23 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
                       {numVal > 0 ? formatBRL(cmvCalculadoPrev) : '—'}
                     </span>
                   </div>
+
+                  {lojaSelecionadaId === 'todas' && podeGerenciar && (
+                    <div className="pt-1">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          handleAbrirModalAplicarGrupo(op.operacaoCodigo, op.operacaoNome)
+                        }
+                        className="w-full h-7 text-[10px] text-slate-700 hover:text-slate-900 border-dashed border-slate-300"
+                        title="Ação explícita: replica este percentual para todas as lojas desta operação"
+                      >
+                        Aplicar a todas as lojas da operação
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )
             })}
@@ -1483,6 +1590,74 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
               className="text-xs bg-slate-900 hover:bg-slate-800 text-white font-semibold"
             >
               {processandoReplicacao ? 'Gravando...' : 'Confirmar e Gravar'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal de Confirmação: Aplicar margem a todas as lojas da operação (Ação Explícita) */}
+      <Dialog open={modalAplicarGrupoAberto} onOpenChange={setModalAplicarGrupoAberto}>
+        <DialogContent className="sm:max-w-md bg-white text-slate-900 border border-slate-200 text-xs">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-slate-900">
+              Aplicar margem a todas as lojas da operação?
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600">
+              Esta ação explícita atualizará a margem de CMV de todas as lojas que pertencem à
+              operação selecionada nesta competência.
+            </DialogDescription>
+          </DialogHeader>
+
+          {operacaoParaAplicarGrupo && (
+            <div className="space-y-3 py-2 text-xs">
+              <div className="p-3 bg-amber-50/60 border border-amber-200 rounded space-y-1 font-mono text-[11px] text-amber-950">
+                <div>
+                  <span className="text-slate-600 font-sans">Operação:</span>{' '}
+                  <strong className="text-slate-900">{operacaoParaAplicarGrupo.nome}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-600 font-sans">Competência:</span>{' '}
+                  <strong className="text-slate-900">{competencia}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-600 font-sans">Nova margem de lucro bruto:</span>{' '}
+                  <strong className="text-slate-900 text-sm font-bold">
+                    {operacaoParaAplicarGrupo.margem}%
+                  </strong>
+                </div>
+              </div>
+
+              <p className="text-[11px] text-slate-500">
+                Todas as lojas associadas à operação{' '}
+                <strong>{operacaoParaAplicarGrupo.nome}</strong> terão seus registros atualizados
+                para <strong>{operacaoParaAplicarGrupo.margem}%</strong> na competência{' '}
+                {competencia}.
+              </p>
+            </div>
+          )}
+
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={processandoReplicacao}
+              onClick={() => {
+                setModalAplicarGrupoAberto(false)
+                setOperacaoParaAplicarGrupo(null)
+              }}
+              className="text-xs"
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={processandoReplicacao}
+              onClick={handleConfirmarAplicarGrupo}
+              className="text-xs bg-slate-900 hover:bg-slate-800 text-white font-semibold"
+            >
+              {processandoReplicacao ? 'Aplicando...' : 'Confirmar e Aplicar'}
             </Button>
           </DialogFooter>
         </DialogContent>

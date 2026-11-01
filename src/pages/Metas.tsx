@@ -998,7 +998,17 @@ export const Metas: React.FC = () => {
                     {ehHavaianas && (
                       <>
                         <th className="p-2.5 text-right border-r border-slate-200">Volume (pçs)</th>
+                        <th className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                          Volume {anoSelecionado - 1}
+                        </th>
+                        <th className="p-2.5 text-center border-r border-slate-200">
+                          Volume vs Ant.
+                        </th>
                         <th className="p-2.5 text-right border-r border-slate-200">PM (R$)</th>
+                        <th className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                          PM {anoSelecionado - 1}
+                        </th>
+                        <th className="p-2.5 text-center border-r border-slate-200">PM vs Ant.</th>
                         <th className="p-2.5 text-center border-r border-slate-200">P/A</th>
                         <th className="p-2.5 text-center border-r border-slate-200 text-slate-500">
                           P/A {anoSelecionado - 1}
@@ -1129,10 +1139,22 @@ export const Metas: React.FC = () => {
                       tmAnt > 0 && tmAtual > 0 ? ((tmAtual - tmAnt) / tmAnt) * 100 : null
 
                     // PM e P/A (Havaianas): derivados automáticos sempre calculados dos realizados
+                    const volAtual = at?.realizado_volume || 0
+                    const volAnt = ant?.realizado_volume || 0
+                    const volVsAnt =
+                      volAnt > 0 && volAtual > 0 ? ((volAtual - volAnt) / volAnt) * 100 : null
+
                     const pmAtual =
                       at?.realizado_volume && realizadoFat
                         ? realizadoFat / at.realizado_volume
                         : at?.realizado_pm || 0
+                    const pmAnt =
+                      ant?.realizado_volume && (ant?.realizado_faturamento || 0) > 0
+                        ? (ant.realizado_faturamento || 0) / ant.realizado_volume
+                        : ant?.realizado_pm || 0
+                    const pmVsAnt =
+                      pmAnt > 0 && pmAtual > 0 ? ((pmAtual - pmAnt) / pmAnt) * 100 : null
+
                     const paAtual =
                       at?.realizado_tickets && at?.realizado_volume
                         ? at.realizado_volume / at.realizado_tickets
@@ -1411,9 +1433,37 @@ export const Metas: React.FC = () => {
                             <td className="p-2.5 text-right border-r border-slate-200 text-slate-700">
                               {formatNumero(at?.realizado_volume)}
                             </td>
+                            <td className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                              {formatNumero(volAnt)}
+                            </td>
+                            <td
+                              className={`p-2.5 text-center border-r border-slate-200 ${
+                                volVsAnt === null
+                                  ? 'text-slate-400'
+                                  : volVsAnt >= 0
+                                    ? 'text-emerald-700 font-medium'
+                                    : 'text-rose-600 font-medium'
+                              }`}
+                            >
+                              {volVsAnt !== null ? formatPercent(volVsAnt, true) : '-'}
+                            </td>
                             <td className="p-2.5 text-right border-r border-slate-200 text-slate-700 font-medium">
                               {formatBRL(pmAtual)}
-                            </td>{' '}
+                            </td>
+                            <td className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                              {formatBRL(pmAnt)}
+                            </td>
+                            <td
+                              className={`p-2.5 text-center border-r border-slate-200 ${
+                                pmVsAnt === null
+                                  ? 'text-slate-400'
+                                  : pmVsAnt >= 0
+                                    ? 'text-emerald-700 font-medium'
+                                    : 'text-rose-600 font-medium'
+                              }`}
+                            >
+                              {pmVsAnt !== null ? formatPercent(pmVsAnt, true) : '-'}
+                            </td>
                             <td className="p-2.5 text-center border-r border-slate-200 text-slate-700 font-medium">
                               {paAtual ? paAtual.toFixed(2) : '-'}
                             </td>
