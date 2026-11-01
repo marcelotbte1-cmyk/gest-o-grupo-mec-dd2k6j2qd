@@ -359,7 +359,9 @@ export const ModalImportarFechamentosRetroativos: React.FC<
                                   ? 'Layout A (Cacau)'
                                   : arq.layout === 'LAYOUT_B'
                                     ? 'Layout B (Under/Havaianas)'
-                                    : 'Layout C (Pingo Doce)'}
+                                    : arq.layout === 'LAYOUT_C'
+                                      ? 'Layout C (Pingo Doce)'
+                                      : 'não identificado'}
                               </span>
                             </span>
                           </div>

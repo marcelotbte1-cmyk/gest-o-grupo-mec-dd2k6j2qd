@@ -64,6 +64,34 @@ describe('metasFechamentoImport - Testes Unitários', () => {
       expect(res04.ano).toBe(2025)
     })
 
+    it('deve extrair mês+ano colados no nome: FECHAMENTO DE CAIXA.L3.OUT26.xlsx', () => {
+      const res = extrairMetadadosNomeArquivo('FECHAMENTO DE CAIXA.L3.OUT26.xlsx')
+      expect(res.sucesso).toBe(true)
+      expect(res.lojaCodigo).toBe('L3')
+      expect(res.mes).toBe(10)
+      expect(res.ano).toBe(2026)
+      expect(res.competencia).toBe('2026-10')
+      expect(identificarLayoutLoja(res.lojaCodigo)).toBe('LAYOUT_B')
+    })
+
+    it('deve extrair mês+ano colados com hash sufixo: FECHAMENTO DE CAIXA.L3.OUT26-14a8f.xlsx', () => {
+      const res = extrairMetadadosNomeArquivo('FECHAMENTO DE CAIXA.L3.OUT26-14a8f.xlsx')
+      expect(res.sucesso).toBe(true)
+      expect(res.lojaCodigo).toBe('L3')
+      expect(res.mes).toBe(10)
+      expect(res.ano).toBe(2026)
+      expect(res.competencia).toBe('2026-10')
+      expect(identificarLayoutLoja(res.lojaCodigo)).toBe('LAYOUT_B')
+    })
+
+    it('deve continuar funcionando com separador entre mês e ano (SET.26)', () => {
+      const res = extrairMetadadosNomeArquivo('FECHAMENTO DE CAIXA.L11.SET.26.xlsx')
+      expect(res.sucesso).toBe(true)
+      expect(res.lojaCodigo).toBe('L11')
+      expect(res.mes).toBe(9)
+      expect(res.ano).toBe(2026)
+    })
+
     it('deve falhar amigavelmente para arquivo fora do padrão', () => {
       const res = extrairMetadadosNomeArquivo('relatorio_vendas_geral.xlsx')
       expect(res.sucesso).toBe(false)
@@ -256,6 +284,141 @@ describe('metasFechamentoImport - Testes Unitários', () => {
       // Deve registrar aviso sobre a coluna excedente sem descartar silenciosamente
       const avisoExcedente = parsed.avisos.find((a) => a.includes('excedente'))
       expect(avisoExcedente).toBeDefined()
+    })
+  })
+
+  describe('Resiliência de Abas e Layout Não Identificado', () => {
+    const lojasMockL10: Loja[] = [
+      {
+        id: 'loja_10_id',
+        codigo: 'L10',
+        nome: 'Havaianas Shopping Patio Pinda',
+        apelidos: ['L10', 'LOJA 10'],
+      } as any,
+    ]
+
+    function criarWorkbookComAbas(abas: Record<string, any[][]>): ArrayBuffer {
+      const wb = XLSX.utils.book_new()
+      for (const [nomeAba, dados] of Object.entries(abas)) {
+        const ws = XLSX.utils.aoa_to_sheet(dados)
+        XLSX.utils.book_append_sheet(wb, ws, nomeAba)
+      }
+      return XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+    }
+
+    it('quando extração do nome falha, parseFechamentoWorkbook retorna layout "NAO_IDENTIFICADO" em vez de "LAYOUT_A"', () => {
+      const wb = XLSX.utils.book_new()
+      const ws = XLSX.utils.aoa_to_sheet([['DADOS']])
+      XLSX.utils.book_append_sheet(wb, ws, 'Planilha1')
+      const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+
+      const parsed = parseFechamentoWorkbook(buffer, 'nome_aleatorio_invalido.xlsx', lojasMockL10)
+      expect(parsed.statusValido).toBe(false)
+      expect(parsed.layout).toBe('NAO_IDENTIFICADO')
+      expect(parsed.layout).not.toBe('LAYOUT_A')
+    })
+
+    it('arquivo com dados na aba "Página2" deve ser lido com aviso e vendas reconhecidas', () => {
+      const cabecalho = ['DIA', 'DATA']
+      for (let d = 1; d <= 30; d++) cabecalho.push(String(d))
+      cabecalho.push('TOTAL')
+
+      const linhaTotalDia: any[] = ['TOTAL DIA', '2026-04-01']
+      for (let d = 1; d <= 30; d++) linhaTotalDia.push(1000)
+      linhaTotalDia.push(30000)
+
+      const linhaMeta1: any[] = ['META 1', '']
+      for (let d = 1; d <= 30; d++) linhaMeta1.push(900)
+      linhaMeta1.push(27000)
+
+      const buffer = criarWorkbookComAbas({
+        Página2: [cabecalho, linhaTotalDia, linhaMeta1],
+      })
+
+      const parsed = parseFechamentoWorkbook(
+        buffer,
+        'FECHAMENTO DE CAIXA.L10.ABR.26.xlsx',
+        lojasMockL10,
+      )
+
+      expect(parsed.statusValido).toBe(true)
+      expect(parsed.lojaCodigoOriginal).toBe('L10')
+      expect(parsed.layout).toBe('LAYOUT_B')
+      expect(parsed.diasComVenda).toBe(30)
+      expect(parsed.totalMesLido).toBe(30000)
+      const avisoAba = parsed.avisos.find((a) => a.includes('Dados lidos da aba Página2'))
+      expect(avisoAba).toBeDefined()
+    })
+
+    it('arquivo com abas ["BAZAR", "Página2"] deve ler Página2 e registrar aviso', () => {
+      const cabecalho = ['DIA', 'DATA']
+      for (let d = 1; d <= 30; d++) cabecalho.push(String(d))
+      cabecalho.push('TOTAL')
+
+      const linhaTotalDia: any[] = ['TOTAL DIA', '2026-04-01']
+      for (let d = 1; d <= 30; d++) linhaTotalDia.push(1500)
+      linhaTotalDia.push(45000)
+
+      const buffer = criarWorkbookComAbas({
+        BAZAR: [['Aba secundária sem dados relevantes']],
+        Página2: [cabecalho, linhaTotalDia],
+      })
+
+      const parsed = parseFechamentoWorkbook(
+        buffer,
+        'FECHAMENTO DE CAIXA.L10.ABR.26.xlsx',
+        lojasMockL10,
+      )
+
+      expect(parsed.statusValido).toBe(true)
+      expect(parsed.diasComVenda).toBe(30)
+      expect(parsed.totalMesLido).toBe(45000)
+      expect(parsed.avisos.some((a) => a.includes('Dados lidos da aba Página2'))).toBe(true)
+      expect(parsed.avisos.some((a) => a.includes('Abas secundárias ignoradas'))).toBe(true)
+    })
+
+    it('arquivo com abas ["Planilha1", "BAZAR"] continua priorizando Planilha1', () => {
+      const cabecalho = ['DIA', 'DATA']
+      for (let d = 1; d <= 30; d++) cabecalho.push(String(d))
+      cabecalho.push('TOTAL')
+
+      const linhaTotalDiaP1: any[] = ['TOTAL DIA', '2026-04-01']
+      for (let d = 1; d <= 30; d++) linhaTotalDiaP1.push(2000)
+      linhaTotalDiaP1.push(60000)
+
+      const buffer = criarWorkbookComAbas({
+        Planilha1: [cabecalho, linhaTotalDiaP1],
+        BAZAR: [['Conteúdo BAZAR']],
+      })
+
+      const parsed = parseFechamentoWorkbook(
+        buffer,
+        'FECHAMENTO DE CAIXA.L10.ABR.26.xlsx',
+        lojasMockL10,
+      )
+
+      expect(parsed.statusValido).toBe(true)
+      expect(parsed.totalMesLido).toBe(60000)
+      // Como foi Planilha1 (a prioritária padrão), não gera aviso de "Dados lidos da aba..."
+      expect(parsed.avisos.some((a) => a.includes('Dados lidos da aba'))).toBe(false)
+      expect(parsed.avisos.some((a) => a.includes('BAZAR'))).toBe(true)
+    })
+
+    it('se não encontrar linhas DIA/TOTAL DIA, erro lista as abas encontradas', () => {
+      const buffer = criarWorkbookComAbas({
+        AbaSemDados: [['Vazio']],
+        OutraAba: [['Tambem vazio']],
+      })
+
+      const parsed = parseFechamentoWorkbook(
+        buffer,
+        'FECHAMENTO DE CAIXA.L10.ABR.26.xlsx',
+        lojasMockL10,
+      )
+
+      expect(parsed.statusValido).toBe(false)
+      expect(parsed.erroFatal).toContain('AbaSemDados')
+      expect(parsed.erroFatal).toContain('OutraAba')
     })
   })
 

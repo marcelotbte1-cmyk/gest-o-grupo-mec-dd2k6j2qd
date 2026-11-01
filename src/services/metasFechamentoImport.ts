@@ -3,7 +3,7 @@ import type { Loja } from '@/types'
 import pb from '@/lib/pocketbase/client'
 import { normalizarCodigoLojaParaSigla } from '@/services/despesas'
 
-export type LayoutFechamentoTipo = 'LAYOUT_A' | 'LAYOUT_B' | 'LAYOUT_C'
+export type LayoutFechamentoTipo = 'LAYOUT_A' | 'LAYOUT_B' | 'LAYOUT_C' | 'NAO_IDENTIFICADO'
 
 export interface MetaDiaFechamentoItem {
   dia: number // 1..31
@@ -223,8 +223,9 @@ export function extrairMetadadosNomeArquivo(nomeArquivo: string): {
 
   // Regex tolerante para "L{N}" ou "LOJA {N}"
   // e mês (3 letras ou nome) e ano (2 ou 4 dígitos)
-  // Aceita separadores: ponto, espaço, hífen, underline
-  const regex = /(?:L|LOJA)[\s._-]*0*([0-9]+)[._\-\s]+([A-Z]{3,9})[._\-\s]+([0-9]{2,4})/i
+  // Aceita separadores entre loja e mês (ponto, espaço, hífen, underline).
+  // O separador entre MÊS e ANO é OPCIONAL (aceita OUT26, SET26, JAN26, DEZ25, assim como OUT.26, SET-26, etc.)
+  const regex = /(?:L|LOJA)[\s._-]*0*([0-9]+)[._\-\s]+([A-Z]{3,9})[._\-\s]*([0-9]{2,4})/i
   const match = base.match(regex)
 
   if (!match) {
@@ -334,7 +335,7 @@ export function parseFechamentoWorkbook(
       mes: 0,
       ano: 0,
       competencia: '',
-      layout: 'LAYOUT_A',
+      layout: 'NAO_IDENTIFICADO',
       linhasReconhecidas: [],
       diasComVenda: 0,
       totalMesLido: 0,
@@ -384,10 +385,11 @@ export function parseFechamentoWorkbook(
     }
   }
 
-  // 5. Ler SOMENTE a aba "Planilha1" (ignorar BAZAR, etc.)
-  const nomeAbaAlvo = workbook.SheetNames.find((n) => n.trim().toLowerCase() === 'planilha1')
-
-  if (!nomeAbaAlvo) {
+  // 5. Seleção resiliente da aba
+  // Priorizar 'planilha1', depois buscar em lista canônica ['página1', 'pagina1', 'página2', 'pagina2', 'sheet1', 'plan1'].
+  // Se nenhuma casar, fallback para a PRIMEIRA aba do arquivo se existir.
+  const abasDisponiveis = workbook.SheetNames || []
+  if (abasDisponiveis.length === 0) {
     return {
       nomeArquivo,
       lojaCodigoOriginal: lojaCodigo,
@@ -402,16 +404,52 @@ export function parseFechamentoWorkbook(
       totalMesLido: 0,
       totaisMetasMes: {},
       dias: [],
-      avisos: [
-        `Aba "Planilha1" não encontrada no arquivo (abas encontradas: ${workbook.SheetNames.join(', ')}).`,
-      ],
+      avisos: ['Arquivo Excel não contém nenhuma aba.'],
       statusValido: false,
-      erroFatal: `Aba "Planilha1" não encontrada no arquivo "${nomeArquivo}".`,
+      erroFatal: 'Arquivo Excel sem abas.',
     }
   }
 
+  const NOMES_ABAS_CONHECIDAS = [
+    'planilha1',
+    'página1',
+    'pagina1',
+    'página2',
+    'pagina2',
+    'sheet1',
+    'plan1',
+  ]
+
+  let nomeAbaAlvo: string | undefined = abasDisponiveis.find(
+    (n) => n.trim().toLowerCase() === 'planilha1',
+  )
+
+  let usouAbaAlternativaOuFallback = false
+
+  if (!nomeAbaAlvo) {
+    // Buscar primeira aba correspondente na lista canônica
+    for (const alvo of NOMES_ABAS_CONHECIDAS) {
+      const encontrada = abasDisponiveis.find((n) => n.trim().toLowerCase() === alvo)
+      if (encontrada) {
+        nomeAbaAlvo = encontrada
+        usouAbaAlternativaOuFallback = true
+        break
+      }
+    }
+  }
+
+  // Se ainda não encontrou nenhuma das canônicas, fallback para a primeira aba do arquivo
+  if (!nomeAbaAlvo && abasDisponiveis.length > 0) {
+    nomeAbaAlvo = abasDisponiveis[0]
+    usouAbaAlternativaOuFallback = true
+  }
+
+  if (usouAbaAlternativaOuFallback && nomeAbaAlvo) {
+    avisos.push(`Dados lidos da aba ${nomeAbaAlvo}`)
+  }
+
   // Avisar sobre abas extras ignoradas (ex.: BAZAR)
-  const abasIgnoradas = workbook.SheetNames.filter((n) => n.trim().toLowerCase() !== 'planilha1')
+  const abasIgnoradas = abasDisponiveis.filter((n) => n !== nomeAbaAlvo)
   if (abasIgnoradas.length > 0) {
     avisos.push(`Abas secundárias ignoradas conforme regra: ${abasIgnoradas.join(', ')}`)
   }
@@ -438,9 +476,9 @@ export function parseFechamentoWorkbook(
       totalMesLido: 0,
       totaisMetasMes: {},
       dias: [],
-      avisos: ['A aba "Planilha1" está vazia.'],
+      avisos: [`A aba "${nomeAbaAlvo}" está vazia.`],
       statusValido: false,
-      erroFatal: 'Aba Planilha1 vazia.',
+      erroFatal: `Aba ${nomeAbaAlvo} vazia.`,
     }
   }
 
@@ -728,7 +766,7 @@ export function parseFechamentoWorkbook(
         'Linha de vendas do dia ("TOTAL DIA" ou "TOTAL LOJA") não foi encontrada na planilha.',
       ],
       statusValido: false,
-      erroFatal: 'Linha "TOTAL DIA" / "TOTAL LOJA" não encontrada na Planilha1.',
+      erroFatal: `Linha "TOTAL DIA" / "TOTAL LOJA" não encontrada na aba "${nomeAbaAlvo}" (abas do arquivo: ${abasDisponiveis.join(', ')}).`,
     }
   }
 
