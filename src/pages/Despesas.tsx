@@ -1325,6 +1325,36 @@ export const Despesas: React.FC = () => {
     ordenacaoLancamentos,
   ])
 
+  // Somatório dos lançamentos filtrados
+  const somatorioLancamentosFiltrados = useMemo(() => {
+    let totGeral = 0
+    let totDesp = 0
+    let totForn = 0
+    let qtdDesp = 0
+    let qtdForn = 0
+
+    for (const lanc of lancamentosFiltrados) {
+      const val = Number(lanc.valor || 0)
+      totGeral += val
+      if (isLancamentoFornecedor(lanc)) {
+        totForn += val
+        qtdForn += 1
+      } else {
+        totDesp += val
+        qtdDesp += 1
+      }
+    }
+
+    return {
+      totGeral,
+      totDesp,
+      totForn,
+      qtdGeral: lancamentosFiltrados.length,
+      qtdDesp,
+      qtdForn,
+    }
+  }, [lancamentosFiltrados])
+
   // Resumo por Loja consolidado (mantendo DESPESAS = DRE e FORNECEDORES = CMV em seções separadas)
   const resumoPorLoja = useMemo(() => {
     const mapa = new Map<
@@ -1376,10 +1406,71 @@ export const Despesas: React.FC = () => {
     return setIds
   }, [grupos])
 
-  // Agregação de parcelas pagas de caixa por loja (para bater com a Grade Dia a Dia e separar Fora DRE no card)
+  // Parcelas de caixa filtradas pelos controles ativos (loja, tipo/classificação, grupo, busca)
+  const parcelasCaixaFiltradas = useMemo(() => {
+    return parcelasCaixaGrade.filter((p) => {
+      // 1. Filtro de Loja
+      if (lojaSelecionadaId !== 'todas' && p.lojaId !== lojaSelecionadaId) {
+        return false
+      }
+
+      // 2. Filtro de Classificação (CMV vs Despesa)
+      const classif: ClassificacaoDespesa = p.classificacao === 'CMV' ? 'CMV' : 'Despesa'
+      if (filtroClassificacao !== 'todas' && classif !== filtroClassificacao) {
+        return false
+      }
+
+      // 3. Filtro legado Tipo Exibição (despesas vs fornecedores)
+      const ehForn = p.tipo === 'fornecedor' || classif === 'CMV'
+      if (filtroTipoExibicao === 'despesas' && ehForn) return false
+      if (filtroTipoExibicao === 'fornecedores' && !ehForn) return false
+
+      // 4. Filtro de Grupo
+      if (grupoFiltroId !== 'todos' && p.grupoId !== grupoFiltroId) {
+        return false
+      }
+
+      // 5. Busca textual
+      if (buscaTexto.trim()) {
+        const termo = buscaTexto.toLowerCase()
+        const lojaObj = p.lojaId ? lojas.find((l) => l.id === p.lojaId) : undefined
+        const lojaNome = (lojaObj?.nome || '').toLowerCase()
+        const lojaCod = (lojaObj?.codigo || '').toLowerCase()
+        const descNome = (p.descricao || '').toLowerCase()
+        const fornNome = (p.fornecedorNome || '').toLowerCase()
+        const dataP = (p.dataPosicionada || p.dataPagamento || p.dataVencimento || '').toLowerCase()
+        const tipoStr = ehForn ? 'fornecedor cmv' : 'despesa dre'
+        const classStr = classif.toLowerCase()
+
+        if (
+          !descNome.includes(termo) &&
+          !fornNome.includes(termo) &&
+          !lojaNome.includes(termo) &&
+          !lojaCod.includes(termo) &&
+          !dataP.includes(termo) &&
+          !tipoStr.includes(termo) &&
+          !classStr.includes(termo)
+        ) {
+          return false
+        }
+      }
+
+      return true
+    })
+  }, [
+    parcelasCaixaGrade,
+    lojaSelecionadaId,
+    filtroClassificacao,
+    filtroTipoExibicao,
+    grupoFiltroId,
+    buscaTexto,
+    lojas,
+  ])
+
+  // Agregação de parcelas pagas de caixa por loja (respeitando filtros ativos)
   const parcelasCaixaPorLoja = useMemo(() => {
     const mapa = new Map<string, { despesas: number; cmv: number; foraDre: number }>()
-    for (const p of parcelasCaixaGrade) {
+    for (const p of parcelasCaixaFiltradas) {
       if (!p.lojaId) continue
       if (!mapa.has(p.lojaId)) {
         mapa.set(p.lojaId, { despesas: 0, cmv: 0, foraDre: 0 })
@@ -1401,9 +1492,9 @@ export const Despesas: React.FC = () => {
       }
     }
     return mapa
-  }, [parcelasCaixaGrade, setGruposExcluirDre])
+  }, [parcelasCaixaFiltradas, setGruposExcluirDre])
 
-  // Total Fora do DRE de todas as lojas no período
+  // Total Fora do DRE das lojas filtradas no período
   const totalForaDreConsolidado = useMemo(() => {
     let tot = 0
     for (const val of parcelasCaixaPorLoja.values()) {
@@ -1435,7 +1526,7 @@ export const Despesas: React.FC = () => {
   }, [resumoPorLoja])
 
   // Resumo dia a dia na GRADE: REGIME DE CAIXA (ITEM A)
-  // Só despesas/parcelas PAGAS entram na grade, posicionadas na DATA DA BAIXA.
+  // Só despesas/parcelas PAGAS entram na grade, posicionadas na DATA DA BAIXA, respeitando os filtros ativos.
   // Quando 1 mês está selecionado: gera todos os dias 1..N daquele mês.
   // Quando múltiplos meses (ou todos) estão selecionados: gera os dias com movimentação (ou as datas dos meses).
   const resumoDiaADia = useMemo(() => {
@@ -1475,8 +1566,8 @@ export const Despesas: React.FC = () => {
       }
     }
 
-    // Aloca cada parcela paga na sua data efetiva de pagamento (ou fallback)
-    for (const p of parcelasCaixaGrade) {
+    // Aloca cada parcela paga filtrada na sua data efetiva de pagamento (ou fallback)
+    for (const p of parcelasCaixaFiltradas) {
       const dataIso = p.dataPosicionada || ''
       if (!dataIso) continue
 
@@ -1518,7 +1609,7 @@ export const Despesas: React.FC = () => {
     const lista = Array.from(mapa.values())
     lista.sort((a, b) => a.dataIso.localeCompare(b.dataIso))
     return lista
-  }, [parcelasCaixaGrade, competenciasSelecionadas])
+  }, [parcelasCaixaFiltradas, competenciasSelecionadas])
 
   const totaisDiaADia = useMemo(() => {
     let sumDespesas = 0
@@ -2732,71 +2823,79 @@ export const Despesas: React.FC = () => {
               </div>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2 text-xs">
-              {(resumoPorLoja || []).map((item) => {
-                const lojaId = item?.loja?.id
-                if (!lojaId) return null
-                const dadosDre = resumoDrePorLoja ? resumoDrePorLoja.get(lojaId) : undefined
-                const faturamento = dadosDre?.faturamento ?? 0
-                const dadosParcelas = parcelasCaixaPorLoja
-                  ? parcelasCaixaPorLoja.get(lojaId)
-                  : undefined
-                // Desp: parcelas PAGAS de classificação 'Despesa' (regime de caixa) excluindo fora_dre
-                const despesas = dadosParcelas?.despesas ?? 0
-                const foraDre = dadosParcelas?.foraDre ?? 0
-                // CMV: margem cadastrada (dre_margens_cmv da competência) × faturamento do mês (idêntico à matriz)
-                const cmv = dadosDre?.cmv ?? 0
-                // Resultado = Fat − Desp paga − CMV calculado, negativo em vermelho
-                const resultado = faturamento - despesas - cmv
-                const resultadoNegativo = resultado < 0
+              {(resumoPorLoja || [])
+                .filter((item) => {
+                  if (!item?.loja?.id) return false
+                  if (lojaSelecionadaId !== 'todas' && item.loja.id !== lojaSelecionadaId) {
+                    return false
+                  }
+                  return true
+                })
+                .map((item) => {
+                  const lojaId = item?.loja?.id
+                  if (!lojaId) return null
+                  const dadosDre = resumoDrePorLoja ? resumoDrePorLoja.get(lojaId) : undefined
+                  const faturamento = dadosDre?.faturamento ?? 0
+                  const dadosParcelas = parcelasCaixaPorLoja
+                    ? parcelasCaixaPorLoja.get(lojaId)
+                    : undefined
+                  // Desp: parcelas PAGAS de classificação 'Despesa' (regime de caixa) excluindo fora_dre
+                  const despesas = dadosParcelas?.despesas ?? 0
+                  const foraDre = dadosParcelas?.foraDre ?? 0
+                  // CMV: margem cadastrada (dre_margens_cmv da competência) × faturamento do mês (idêntico à matriz)
+                  const cmv = dadosDre?.cmv ?? 0
+                  // Resultado = Fat − Desp paga − CMV calculado, negativo em vermelho
+                  const resultado = faturamento - despesas - cmv
+                  const resultadoNegativo = resultado < 0
 
-                return (
-                  <div
-                    key={lojaId}
-                    onClick={() =>
-                      setLojaSelecionadaId(lojaSelecionadaId === lojaId ? 'todas' : lojaId)
-                    }
-                    className={`p-2.5 rounded border cursor-pointer transition-colors ${
-                      lojaSelecionadaId === lojaId
-                        ? 'bg-amber-50 border-amber-300 font-semibold'
-                        : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
-                    }`}
-                  >
-                    <div className="text-[11px] text-slate-700 truncate font-semibold">
-                      {item.loja.codigo}
+                  return (
+                    <div
+                      key={lojaId}
+                      onClick={() =>
+                        setLojaSelecionadaId(lojaSelecionadaId === lojaId ? 'todas' : lojaId)
+                      }
+                      className={`p-2.5 rounded border cursor-pointer transition-colors ${
+                        lojaSelecionadaId === lojaId
+                          ? 'bg-amber-50 border-amber-300 font-semibold'
+                          : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      <div className="text-[11px] text-slate-700 truncate font-semibold">
+                        {item.loja.codigo}
+                      </div>
+                      {/* Linha 1: Resultado (destaque, negativo em vermelho) */}
+                      <div className="text-xs font-mono mt-0.5 flex items-center justify-between gap-1">
+                        <span className="text-[10px] text-slate-500 font-normal">Resultado:</span>
+                        <span
+                          className={`font-bold ${
+                            resultadoNegativo ? 'text-red-600' : 'text-slate-900'
+                          }`}
+                        >
+                          {formatBRL(resultado)}
+                        </span>
+                      </div>
+                      {/* Linhas 2, 3, 4, 5: Desp, Fora DRE, CMV, Fat (texto pequeno, linear, monoespaçado, sem badges) */}
+                      <div className="text-[10px] text-slate-600 font-mono mt-1 pt-1 border-t border-slate-200 flex flex-col gap-0.5">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-slate-500">Desp:</span>
+                          <span className="text-slate-800">{formatBRL(despesas)}</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-slate-500">Fora DRE:</span>
+                          <span className="text-slate-800">{formatBRL(foraDre)}</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-slate-500">CMV:</span>
+                          <span className="text-slate-800">{formatBRL(cmv)}</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-slate-500">Fat:</span>
+                          <span className="text-slate-800">{formatBRL(faturamento)}</span>
+                        </div>
+                      </div>
                     </div>
-                    {/* Linha 1: Resultado (destaque, negativo em vermelho) */}
-                    <div className="text-xs font-mono mt-0.5 flex items-center justify-between gap-1">
-                      <span className="text-[10px] text-slate-500 font-normal">Resultado:</span>
-                      <span
-                        className={`font-bold ${
-                          resultadoNegativo ? 'text-red-600' : 'text-slate-900'
-                        }`}
-                      >
-                        {formatBRL(resultado)}
-                      </span>
-                    </div>
-                    {/* Linhas 2, 3, 4, 5: Desp, Fora DRE, CMV, Fat (texto pequeno, linear, monoespaçado, sem badges) */}
-                    <div className="text-[10px] text-slate-600 font-mono mt-1 pt-1 border-t border-slate-200 flex flex-col gap-0.5">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-slate-500">Desp:</span>
-                        <span className="text-slate-800">{formatBRL(despesas)}</span>
-                      </div>
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-slate-500">Fora DRE:</span>
-                        <span className="text-slate-800">{formatBRL(foraDre)}</span>
-                      </div>
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-slate-500">CMV:</span>
-                        <span className="text-slate-800">{formatBRL(cmv)}</span>
-                      </div>
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-slate-500">Fat:</span>
-                        <span className="text-slate-800">{formatBRL(faturamento)}</span>
-                      </div>
-                    </div>
-                  </div>
-                )
-              })}
+                  )
+                })}
             </div>
           </div>
 
@@ -3208,6 +3307,38 @@ export const Despesas: React.FC = () => {
                     })
                   )}
                 </tbody>
+                {lancamentosFiltrados.length > 0 && (
+                  <tfoot className="bg-slate-200 font-bold border-t-2 border-slate-300 text-slate-900">
+                    <tr>
+                      <td colSpan={6} className="p-2.5 font-mono text-slate-900">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs">
+                          <span>
+                            TOTAL DO FILTRO ({somatorioLancamentosFiltrados.qtdGeral} lançamento
+                            {somatorioLancamentosFiltrados.qtdGeral === 1 ? '' : 's'})
+                          </span>
+                          <span className="text-[11px] font-normal text-slate-700">
+                            {somatorioLancamentosFiltrados.qtdDesp > 0 &&
+                              `Despesas: ${formatBRL(somatorioLancamentosFiltrados.totDesp)} (${somatorioLancamentosFiltrados.qtdDesp})`}
+                            {somatorioLancamentosFiltrados.qtdDesp > 0 &&
+                              somatorioLancamentosFiltrados.qtdForn > 0 &&
+                              ' | '}
+                            {somatorioLancamentosFiltrados.qtdForn > 0 &&
+                              `Fornecedores: ${formatBRL(somatorioLancamentosFiltrados.totForn)} (${somatorioLancamentosFiltrados.qtdForn})`}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="p-2.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
+                        {formatBRL(somatorioLancamentosFiltrados.totGeral)}
+                      </td>
+                      <td
+                        colSpan={podeGerenciar ? 3 : 2}
+                        className="p-2.5 text-slate-500 font-normal font-mono text-[11px]"
+                      >
+                        —
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
               </table>
             </div>
           </div>
