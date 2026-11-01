@@ -1157,14 +1157,12 @@ export const Metas: React.FC = () => {
                             {mes.nome.substring(0, 3)}/{anoSelecionado}
                           </span>
                           {bateuMetaRef && (
-                            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100/80 px-1 py-0.5 rounded">
-                              BATIDA
+                            <span className="text-[10px] font-semibold text-emerald-700">
+                              (Batida)
                             </span>
                           )}
                           {ehPlanejamentoFuturo && (
-                            <span className="text-[10px] font-bold text-rose-700 bg-rose-100/80 px-1 py-0.5 rounded">
-                              PLAN
-                            </span>
+                            <span className="text-[10px] font-semibold text-rose-600">(Plan)</span>
                           )}
                         </td>
 

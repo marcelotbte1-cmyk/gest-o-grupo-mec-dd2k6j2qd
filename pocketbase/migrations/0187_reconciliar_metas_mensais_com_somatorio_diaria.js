@@ -17,7 +17,8 @@ migrate(
         )
         .all()
 
-      const totalTabelas = (checkTables && checkTables[0] && (checkTables[0].total || checkTables[0]['count(*)'])) || 0
+      const totalTabelas =
+        (checkTables && checkTables[0] && (checkTables[0].total || checkTables[0]['count(*)'])) || 0
       if (totalTabelas < 2) {
         console.log('[MIGRATION 0187] Tabelas de metas ainda não existem. No-op.')
         return
@@ -81,17 +82,22 @@ migrate(
           WHERE loja_id = {:lojaId} AND competencia = {:comp}
         `
 
-        const resExec = db.newQuery(sqlUpdate).bind({
-          somaFat: somaFat,
-          somaTks: somaTks,
-          somaVol: somaVol,
-          lojaId: lojaId,
-          comp: comp,
-        }).execute()
+        const resExec = db
+          .newQuery(sqlUpdate)
+          .bind({
+            somaFat: somaFat,
+            somaTks: somaTks,
+            somaVol: somaVol,
+            lojaId: lojaId,
+            comp: comp,
+          })
+          .execute()
 
         // Se não atualizou nenhuma linha (registro ainda não existia), inserir
         const rowsExistentes = db
-          .newQuery('SELECT id FROM metas_mensais WHERE loja_id = {:lojaId} AND competencia = {:comp}')
+          .newQuery(
+            'SELECT id FROM metas_mensais WHERE loja_id = {:lojaId} AND competencia = {:comp}',
+          )
           .bind({ lojaId: lojaId, comp: comp })
           .all()
 
@@ -117,15 +123,17 @@ migrate(
             )
           `
 
-          db.newQuery(sqlInsert).bind({
-            lojaId: lojaId,
-            ano: ano,
-            mes: mes,
-            comp: comp,
-            somaFat: somaFat,
-            somaTks: somaTks,
-            somaVol: somaVol,
-          }).execute()
+          db.newQuery(sqlInsert)
+            .bind({
+              lojaId: lojaId,
+              ano: ano,
+              mes: mes,
+              comp: comp,
+              somaFat: somaFat,
+              somaTks: somaTks,
+              somaVol: somaVol,
+            })
+            .execute()
         }
       }
 
