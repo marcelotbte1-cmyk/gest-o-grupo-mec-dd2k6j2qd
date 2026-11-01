@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import pb from '@/lib/pocketbase/client'
+import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
 import type { Loja, Fechamento, Empresa } from '@/types'
 import { BarChart3, Building2, TrendingUp, Store, Target, Users, Calendar } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -10,7 +11,11 @@ export const DashboardExecutivo: React.FC = () => {
   const [fechamentos, setFechamentos] = useState<Fechamento[]>([])
   const [empresas, setEmpresas] = useState<Empresa[]>([])
   const [loading, setLoading] = useState(true)
-  const [periodo, setPeriodo] = useState(new Date().toISOString().substring(0, 7))
+  const [periodo, setPeriodo] = useFiltroPersistente<string>(
+    'dashboard_executivo',
+    'periodo',
+    new Date().toISOString().substring(0, 7),
+  )
 
   useEffect(() => {
     const carregarExecutivo = async () => {

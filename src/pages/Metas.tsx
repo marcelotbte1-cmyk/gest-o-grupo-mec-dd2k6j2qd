@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useMemo } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
+import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
 import pb from '@/lib/pocketbase/client'
 import type {
   Loja,
@@ -74,16 +75,36 @@ export const Metas: React.FC = () => {
 
   // Estado geral
   const [lojas, setLojas] = useState<Loja[]>([])
-  const [lojaSelecionadaId, setLojaSelecionadaId] = useState<string>('')
-  const [anoSelecionado, setAnoSelecionado] = useState<number>(new Date().getFullYear())
-  const [tipoPeriodo, setTipoPeriodo] = useState<'ano' | 'personalizado'>('ano')
-  const [dataInicioPersonalizada, setDataInicioPersonalizada] = useState<string>(
+  const [lojaSelecionadaId, setLojaSelecionadaId] = useFiltroPersistente<string>(
+    'metas',
+    'loja',
+    '',
+  )
+  const [anoSelecionado, setAnoSelecionado] = useFiltroPersistente<number>(
+    'metas',
+    'ano',
+    new Date().getFullYear(),
+  )
+  const [tipoPeriodo, setTipoPeriodo] = useFiltroPersistente<'ano' | 'personalizado'>(
+    'metas',
+    'tipoPeriodo',
+    'ano',
+  )
+  const [dataInicioPersonalizada, setDataInicioPersonalizada] = useFiltroPersistente<string>(
+    'metas',
+    'dataInicio',
     `${new Date().getFullYear()}-01-01`,
   )
-  const [dataFimPersonalizada, setDataFimPersonalizada] = useState<string>(
+  const [dataFimPersonalizada, setDataFimPersonalizada] = useFiltroPersistente<string>(
+    'metas',
+    'dataFim',
     `${new Date().getFullYear()}-12-31`,
   )
-  const [abaAtiva, setAbaAtiva] = useState<'grade_mensal' | 'distribuicao_diaria'>('grade_mensal')
+  const [abaAtiva, setAbaAtiva] = useFiltroPersistente<'grade_mensal' | 'distribuicao_diaria'>(
+    'metas',
+    'aba',
+    'grade_mensal',
+  )
 
   // Configuração do modelo da loja
   const [modelos, setModelos] = useState<MetaModeloOperacao[]>([])
@@ -128,9 +149,9 @@ export const Metas: React.FC = () => {
         setModelos(modelosRes)
 
         if (operacionais.length > 0) {
-          setLojaSelecionadaId(operacionais[0].id)
+          setLojaSelecionadaId((prev) => (prev ? prev : operacionais[0].id))
         } else if (lojasRes.length > 0) {
-          setLojaSelecionadaId(lojasRes[0].id)
+          setLojaSelecionadaId((prev) => (prev ? prev : lojasRes[0].id))
         }
       } catch (err) {
         console.error('Erro ao inicializar metas:', err)

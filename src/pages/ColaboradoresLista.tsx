@@ -109,11 +109,12 @@ export const ColaboradoresLista: React.FC = () => {
   )
   const [loading, setLoading] = useState(true)
 
-  // Filtros persistidos na sessão (para manter o estado ao entrar nos detalhes e voltar)
+  // Filtros persistidos (localStorage com fallback em sessionStorage)
   const FILTROS_STORAGE_KEY = 'mec_rh_colaboradores_filtros'
   const filtrosIniciaisSalvos = useMemo(() => {
     try {
-      const salvo = sessionStorage.getItem(FILTROS_STORAGE_KEY)
+      const salvo =
+        localStorage.getItem(FILTROS_STORAGE_KEY) || sessionStorage.getItem(FILTROS_STORAGE_KEY)
       if (salvo) return JSON.parse(salvo)
     } catch {
       /* ignore */
@@ -137,20 +138,19 @@ export const ColaboradoresLista: React.FC = () => {
   const [filtroBusca, setFiltroBusca] = useState<string>(filtrosIniciaisSalvos?.busca || '')
   const [exibirDadosSensiveis, setExibirDadosSensiveis] = useState<boolean>(false)
 
-  // Salva no sessionStorage sempre que qualquer filtro mudar
+  // Salva no localStorage e sessionStorage sempre que qualquer filtro mudar
   useEffect(() => {
     try {
-      sessionStorage.setItem(
-        FILTROS_STORAGE_KEY,
-        JSON.stringify({
-          lojaRegistro: filtroLojaRegistro,
-          lojaAtuante: filtroLojaAtuante,
-          situacao: filtroSituacao,
-          cargo: filtroCargo,
-          vinculo: filtroVinculo,
-          busca: filtroBusca,
-        }),
-      )
+      const payload = JSON.stringify({
+        lojaRegistro: filtroLojaRegistro,
+        lojaAtuante: filtroLojaAtuante,
+        situacao: filtroSituacao,
+        cargo: filtroCargo,
+        vinculo: filtroVinculo,
+        busca: filtroBusca,
+      })
+      localStorage.setItem(FILTROS_STORAGE_KEY, payload)
+      sessionStorage.setItem(FILTROS_STORAGE_KEY, payload)
     } catch {
       /* ignore */
     }
@@ -176,6 +176,7 @@ export const ColaboradoresLista: React.FC = () => {
     setFiltroApenasIncompletos(false)
     setFiltroBusca('')
     try {
+      localStorage.removeItem(FILTROS_STORAGE_KEY)
       sessionStorage.removeItem(FILTROS_STORAGE_KEY)
     } catch {
       /* ignore */

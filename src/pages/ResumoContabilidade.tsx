@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
+import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
 import pb from '@/lib/pocketbase/client'
 import { Loja, RhResumoContabilidade, ItemResumoContabilidade } from '@/types'
 import {
@@ -67,12 +68,24 @@ export const ResumoContabilidade: React.FC = () => {
 
   // Competência inicial: mês corrente
   const dataHoje = new Date()
-  const [ano, setAno] = useState<number>(dataHoje.getFullYear())
-  const [mes, setMes] = useState<number>(dataHoje.getMonth() + 1)
+  const [ano, setAno] = useFiltroPersistente<number>(
+    'rh_resumo_contabilidade',
+    'ano',
+    dataHoje.getFullYear(),
+  )
+  const [mes, setMes] = useFiltroPersistente<number>(
+    'rh_resumo_contabilidade',
+    'mes',
+    dataHoje.getMonth() + 1,
+  )
 
   // Lojas
   const [lojas, setLojas] = useState<Loja[]>([])
-  const [lojaSelecionadaId, setLojaSelecionadaId] = useState<string>('')
+  const [lojaSelecionadaId, setLojaSelecionadaId] = useFiltroPersistente<string>(
+    'rh_resumo_contabilidade',
+    'loja',
+    '',
+  )
 
   // Estado do resumo carregado
   const [resumo, setResumo] = useState<RhResumoContabilidade | null>(null)

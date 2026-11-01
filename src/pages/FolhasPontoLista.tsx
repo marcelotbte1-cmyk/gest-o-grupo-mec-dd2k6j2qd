@@ -53,6 +53,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useAuth } from '@/contexts/AuthContext'
+import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
 import { toast } from 'sonner'
 import pb from '@/lib/pocketbase/client'
 import type { Loja, PontoFolha, Colaborador, TipoJornadaPonto } from '@/types'
@@ -92,10 +93,22 @@ export function FolhasPontoLista() {
   const [buscandoFolhaLoja, setBuscandoFolhaLoja] = useState<boolean>(false)
 
   const [lojas, setLojas] = useState<Loja[]>([])
-  const [lojaSelecionadaId, setLojaSelecionadaId] = useState<string>('')
-  const [competenciaAno, setCompetenciaAno] = useState<number>(2026)
-  const [competenciaMes, setCompetenciaMes] = useState<number>(10)
-  const [busca, setBusca] = useState<string>('')
+  const [lojaSelecionadaId, setLojaSelecionadaId] = useFiltroPersistente<string>(
+    'rh_folhas_ponto',
+    'loja',
+    '',
+  )
+  const [competenciaAno, setCompetenciaAno] = useFiltroPersistente<number>(
+    'rh_folhas_ponto',
+    'ano',
+    2026,
+  )
+  const [competenciaMes, setCompetenciaMes] = useFiltroPersistente<number>(
+    'rh_folhas_ponto',
+    'mes',
+    10,
+  )
+  const [busca, setBusca] = useFiltroPersistente<string>('rh_folhas_ponto', 'busca', '')
 
   const [folhas, setFolhas] = useState<PontoFolha[]>([])
   const [carregando, setCarregando] = useState<boolean>(true)

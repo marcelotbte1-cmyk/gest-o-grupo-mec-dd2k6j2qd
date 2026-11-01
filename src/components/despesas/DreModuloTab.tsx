@@ -33,6 +33,8 @@ import {
 import {
   calcularDreIloMes,
   carregarDadosDreCompetencias,
+  salvarMargemLojaOperacao,
+  salvarMargemDRE,
   salvarMargemOperacaoGrupo,
   buscarMargensSugeridasMesAnterior,
   replicarMargensMesAnterior,

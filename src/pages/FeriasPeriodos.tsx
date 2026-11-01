@@ -60,6 +60,7 @@ import {
   getParametrosRh,
 } from '@/services/rh'
 import { paraDataInput } from '@/lib/formatters'
+import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
 
 export const FeriasPeriodos: React.FC = () => {
   const { toast } = useToast()
@@ -73,9 +74,21 @@ export const FeriasPeriodos: React.FC = () => {
   const [loading, setLoading] = useState(true)
 
   // Filtros
-  const [filtroLoja, setFiltroLoja] = useState<string>('all')
-  const [filtroSituacao, setFiltroSituacao] = useState<string>('all')
-  const [filtroBusca, setFiltroBusca] = useState<string>('')
+  const [filtroLoja, setFiltroLoja] = useFiltroPersistente<string>(
+    'rh_ferias_periodos',
+    'loja',
+    'all',
+  )
+  const [filtroSituacao, setFiltroSituacao] = useFiltroPersistente<string>(
+    'rh_ferias_periodos',
+    'situacao',
+    'all',
+  )
+  const [filtroBusca, setFiltroBusca] = useFiltroPersistente<string>(
+    'rh_ferias_periodos',
+    'busca',
+    '',
+  )
 
   // Colaboradores ativos sem nenhum período aquisitivo cadastrado
   const colaboradoresSemPeriodo = colaboradores.filter((c) => {

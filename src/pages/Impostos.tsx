@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
+import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
 import pb from '@/lib/pocketbase/client'
 import type { Loja, Empresa } from '@/types'
 import {
@@ -69,17 +70,33 @@ export const Impostos: React.FC = () => {
 
   const [lojas, setLojas] = useState<Loja[]>([])
   const [empresas, setEmpresas] = useState<Empresa[]>([])
-  const [lojaSelecionadaId, setLojaSelecionadaId] = useState<string>('')
+  const [lojaSelecionadaId, setLojaSelecionadaId] = useFiltroPersistente<string>(
+    'impostos',
+    'loja',
+    '',
+  )
   const [loading, setLoading] = useState<boolean>(true)
   const [resumo, setResumo] = useState<ResumoImpostosLoja | null>(null)
 
   // Filtros de período (início/fim livres e atalho de ano)
-  const [filtroPeriodoInicio, setFiltroPeriodoInicio] = useState<string>('')
-  const [filtroPeriodoFim, setFiltroPeriodoFim] = useState<string>('')
-  const [anoFiltro, setAnoFiltro] = useState<string>('2026')
+  const [filtroPeriodoInicio, setFiltroPeriodoInicio] = useFiltroPersistente<string>(
+    'impostos',
+    'periodoInicio',
+    '',
+  )
+  const [filtroPeriodoFim, setFiltroPeriodoFim] = useFiltroPersistente<string>(
+    'impostos',
+    'periodoFim',
+    '',
+  )
+  const [anoFiltro, setAnoFiltro] = useFiltroPersistente<string>('impostos', 'ano', '2026')
 
   // Novo filtro de Periodicidade: Mensal / Trimestral / Semestral / Anual
-  const [periodicidade, setPeriodicidade] = useState<PeriodicidadeFiltro>('mensal')
+  const [periodicidade, setPeriodicidade] = useFiltroPersistente<PeriodicidadeFiltro>(
+    'impostos',
+    'periodicidade',
+    'mensal',
+  )
 
   // Modal de Lançamento / Edição Manual
   const [modalLancamentoOpen, setModalLancamentoOpen] = useState(false)

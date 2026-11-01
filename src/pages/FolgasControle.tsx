@@ -46,6 +46,7 @@ import {
   calcularSaldoFolgas,
 } from '@/services/rh'
 import { paraDataInput } from '@/lib/formatters'
+import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
 
 export const FolgasControle: React.FC = () => {
   const { user, lojaAtiva } = useAuth()
@@ -57,9 +58,21 @@ export const FolgasControle: React.FC = () => {
   const [loading, setLoading] = useState(true)
 
   // Filtros
-  const [filtroLoja, setFiltroLoja] = useState<string>('all')
-  const [filtroTipo, setFiltroTipo] = useState<string>('all')
-  const [filtroBusca, setFiltroBusca] = useState<string>('')
+  const [filtroLoja, setFiltroLoja] = useFiltroPersistente<string>(
+    'rh_folgas_controle',
+    'loja',
+    'all',
+  )
+  const [filtroTipo, setFiltroTipo] = useFiltroPersistente<string>(
+    'rh_folgas_controle',
+    'tipo',
+    'all',
+  )
+  const [filtroBusca, setFiltroBusca] = useFiltroPersistente<string>(
+    'rh_folgas_controle',
+    'busca',
+    '',
+  )
 
   // Modal Novo Movimento
   const [modalAberto, setModalAberto] = useState(false)

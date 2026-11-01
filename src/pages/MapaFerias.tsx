@@ -29,6 +29,8 @@ interface ItemFeriasMapa {
   abonoData?: string
 }
 
+import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
+
 export const MapaFerias: React.FC = () => {
   const { can, isAdmin } = useAuth()
   const { toast } = useToast()
@@ -40,12 +42,24 @@ export const MapaFerias: React.FC = () => {
 
   // Controle de Mês/Ano do Mapa
   const hoje = new Date()
-  const [mesAtual, setMesAtual] = useState<number>(hoje.getMonth()) // 0 a 11
-  const [anoAtual, setAnoAtual] = useState<number>(hoje.getFullYear())
+  const [mesAtual, setMesAtual] = useFiltroPersistente<number>(
+    'rh_mapa_ferias',
+    'mes',
+    hoje.getMonth(),
+  )
+  const [anoAtual, setAnoAtual] = useFiltroPersistente<number>(
+    'rh_mapa_ferias',
+    'ano',
+    hoje.getFullYear(),
+  )
 
   // Filtros
-  const [filtroLoja, setFiltroLoja] = useState<string>('all')
-  const [filtroCargo, setFiltroCargo] = useState<string>('all')
+  const [filtroLoja, setFiltroLoja] = useFiltroPersistente<string>('rh_mapa_ferias', 'loja', 'all')
+  const [filtroCargo, setFiltroCargo] = useFiltroPersistente<string>(
+    'rh_mapa_ferias',
+    'cargo',
+    'all',
+  )
 
   const nomesMeses = [
     'Janeiro',

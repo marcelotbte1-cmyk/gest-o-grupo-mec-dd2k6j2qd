@@ -26,6 +26,7 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog'
 import { useToast } from '@/hooks/use-toast'
+import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
 import {
   LinhaCaixinhaItem,
   ResultadoParseCaixinha,
@@ -79,14 +80,22 @@ export const Caixinha: React.FC = () => {
   const { toast } = useToast()
 
   // Seleção de Loja
-  const [lojaSelecionadaId, setLojaSelecionadaId] = useState<string>(lojaAtiva?.id || '')
+  const [lojaSelecionadaId, setLojaSelecionadaId] = useFiltroPersistente<string>(
+    'caixinha',
+    'loja',
+    lojaAtiva?.id || '',
+  )
 
   // Lista de Movimentos da Loja Selecionada
   const [movimentos, setMovimentos] = useState<LinhaCaixinhaItem[]>([])
   const [loading, setLoading] = useState(true)
 
   // Filtro de Mês Ref
-  const [filtroMesRef, setFiltroMesRef] = useState<string>('todos')
+  const [filtroMesRef, setFiltroMesRef] = useFiltroPersistente<string>(
+    'caixinha',
+    'mesRef',
+    'todos',
+  )
 
   // Modais
   const [modalNovoAberto, setModalNovoAberto] = useState(false)

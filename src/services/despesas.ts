@@ -2577,7 +2577,12 @@ export function apurarDreIloEmMemoria(params: {
   const itensFaturamento: LinhaDreItem[] = []
   const faturamentoPorOperacao = new Map<
     string,
-    { nome: string; total: number; lojasIds: Set<string> }
+    {
+      nome: string
+      total: number
+      lojasIds: Set<string>
+      itens: Array<{ lojaId: string; valor: number }>
+    }
   >()
 
   // Inicializa as 4 operações padrão
@@ -2588,7 +2593,12 @@ export function apurarDreIloEmMemoria(params: {
     { codigo: 'under_down', nome: 'Under Down' },
   ]
   for (const op of operacoesPadrao) {
-    faturamentoPorOperacao.set(op.codigo, { nome: op.nome, total: 0, lojasIds: new Set() })
+    faturamentoPorOperacao.set(op.codigo, {
+      nome: op.nome,
+      total: 0,
+      lojasIds: new Set(),
+      itens: [],
+    })
   }
 
   let fonteFaturamento: FonteFaturamentoDre = 'fechamentos'
@@ -2613,11 +2623,13 @@ export function apurarDreIloEmMemoria(params: {
           nome: opInfo.nome,
           total: 0,
           lojasIds: new Set(),
+          itens: [],
         })
       }
       const bucket = faturamentoPorOperacao.get(opInfo.codigo)!
       bucket.total += valFat
       bucket.lojasIds.add(lj.id)
+      bucket.itens.push({ lojaId: lj.id, valor: valFat })
 
       itensFaturamento.push({
         id: f.id,
@@ -2653,12 +2665,14 @@ export function apurarDreIloEmMemoria(params: {
           nome: opInfo.nome,
           total: 0,
           lojasIds: new Set(),
+          itens: [],
         })
       }
       const bucket = faturamentoPorOperacao.get(opInfo.codigo)!
       bucket.total += valFat
       if (lj?.id) {
         bucket.lojasIds.add(lj.id)
+        bucket.itens.push({ lojaId: lj.id, valor: valFat })
       }
 
       const dataDia =

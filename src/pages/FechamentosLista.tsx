@@ -21,6 +21,7 @@ import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { formatarDataBR } from '@/lib/formatters'
 import { useToast } from '@/hooks/use-toast'
+import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
 import {
   Dialog,
   DialogContent,
@@ -59,12 +60,24 @@ export const FechamentosLista: React.FC = () => {
 
   const [fechamentos, setFechamentos] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
-  const [statusFiltro, setStatusFiltro] = useState<string>('todos')
-  const [modalidadeFiltro, setModalidadeFiltro] = useState<string>('todas')
-  const [conciliacaoFiltro, setConciliacaoFiltro] = useState<string>('todas')
-  const [dataInicio, setDataInicio] = useState<string>('')
-  const [dataFim, setDataFim] = useState<string>('')
-  const [lojaFiltro, setLojaFiltro] = useState<string>('')
+  const [statusFiltro, setStatusFiltro] = useFiltroPersistente<string>(
+    'fechamentos',
+    'status',
+    'todos',
+  )
+  const [modalidadeFiltro, setModalidadeFiltro] = useFiltroPersistente<string>(
+    'fechamentos',
+    'modalidade',
+    'todas',
+  )
+  const [conciliacaoFiltro, setConciliacaoFiltro] = useFiltroPersistente<string>(
+    'fechamentos',
+    'conciliacao',
+    'todas',
+  )
+  const [dataInicio, setDataInicio] = useFiltroPersistente<string>('fechamentos', 'dataInicio', '')
+  const [dataFim, setDataFim] = useFiltroPersistente<string>('fechamentos', 'dataFim', '')
+  const [lojaFiltro, setLojaFiltro] = useFiltroPersistente<string>('fechamentos', 'loja', '')
 
   // Estados de exclusão unitária e em lote
   const [fechamentoParaExcluir, setFechamentoParaExcluir] = useState<any | null>(null)

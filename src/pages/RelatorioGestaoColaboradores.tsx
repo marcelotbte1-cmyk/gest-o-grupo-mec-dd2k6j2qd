@@ -38,6 +38,7 @@ import {
 import { Colaborador, ContratoTrabalho, Loja, Empresa, Cargo } from '@/types'
 import { formatarDataBR, getNomeCurtoLoja, formatarPrimeiroESegundoNome } from '@/lib/formatters'
 import { calcularStatusContrato } from '@/lib/contratos'
+import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
 
 export function RelatorioGestaoColaboradores() {
   const { can, isAdmin } = useAuth()
@@ -52,14 +53,46 @@ export function RelatorioGestaoColaboradores() {
   const [situacoesContrato, setSituacoesContrato] = useState<AuxiliarRHItem[]>([])
 
   // Filtros
-  const [filtroStatus, setFiltroStatus] = useState<'Todos' | 'Ativos' | 'Inativos'>('Todos')
-  const [filtroEmpresaCnpj, setFiltroEmpresaCnpj] = useState<string>('all')
-  const [filtroLojaAtuante, setFiltroLojaAtuante] = useState<string>('all')
-  const [filtroLojaRegistro, setFiltroLojaRegistro] = useState<string>('all')
-  const [filtroCargo, setFiltroCargo] = useState<string>('all')
-  const [filtroSituacao, setFiltroSituacao] = useState<string>('all')
-  const [filtroVinculo, setFiltroVinculo] = useState<'all' | 'Experiência' | 'Efetivo'>('all')
-  const [buscaTexto, setBuscaTexto] = useState('')
+  const [filtroStatus, setFiltroStatus] = useFiltroPersistente<'Todos' | 'Ativos' | 'Inativos'>(
+    'rh_relatorio_gestao',
+    'status',
+    'Todos',
+  )
+  const [filtroEmpresaCnpj, setFiltroEmpresaCnpj] = useFiltroPersistente<string>(
+    'rh_relatorio_gestao',
+    'empresaCnpj',
+    'all',
+  )
+  const [filtroLojaAtuante, setFiltroLojaAtuante] = useFiltroPersistente<string>(
+    'rh_relatorio_gestao',
+    'lojaAtuante',
+    'all',
+  )
+  const [filtroLojaRegistro, setFiltroLojaRegistro] = useFiltroPersistente<string>(
+    'rh_relatorio_gestao',
+    'lojaRegistro',
+    'all',
+  )
+  const [filtroCargo, setFiltroCargo] = useFiltroPersistente<string>(
+    'rh_relatorio_gestao',
+    'cargo',
+    'all',
+  )
+  const [filtroSituacao, setFiltroSituacao] = useFiltroPersistente<string>(
+    'rh_relatorio_gestao',
+    'situacao',
+    'all',
+  )
+  const [filtroVinculo, setFiltroVinculo] = useFiltroPersistente<'all' | 'Experiência' | 'Efetivo'>(
+    'rh_relatorio_gestao',
+    'vinculo',
+    'all',
+  )
+  const [buscaTexto, setBuscaTexto] = useFiltroPersistente<string>(
+    'rh_relatorio_gestao',
+    'busca',
+    '',
+  )
 
   const carregarDados = async () => {
     try {

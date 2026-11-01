@@ -17,6 +17,7 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog'
 import { useToast } from '@/hooks/use-toast'
+import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
 import { formatarDataBR } from '@/lib/formatters'
 
 export const Ocorrencias: React.FC = () => {
@@ -24,7 +25,11 @@ export const Ocorrencias: React.FC = () => {
   const { lojaAtiva, canAccessAllStores, user, can, isAdmin } = useAuth()
   const [ocorrencias, setOcorrencias] = useState<Ocorrencia[]>([])
   const [loading, setLoading] = useState(true)
-  const [statusFiltro, setStatusFiltro] = useState<string>('todos')
+  const [statusFiltro, setStatusFiltro] = useFiltroPersistente<string>(
+    'ocorrencias',
+    'status',
+    'todos',
+  )
   const [modalOpen, setModalOpen] = useState(false)
   const [modalExcluirAberto, setModalExcluirAberto] = useState(false)
   const [ocorrenciaParaExcluir, setOcorrenciaParaExcluir] = useState<Ocorrencia | null>(null)
