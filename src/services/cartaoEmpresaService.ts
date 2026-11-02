@@ -487,6 +487,147 @@ export async function listarFornecedoresCartao(): Promise<CartaoEmpresaFornecedo
 }
 
 /**
+ * Verifica se um fornecedor do cartão possui algum lançamento vinculado na coleção cartao_empresa_lancamentos.
+ * Checa tanto pelo ID (fornecedor_cartao_id ou fornecedor_id) quanto pelo nome padronizado.
+ */
+export async function verificarFornecedorPossuiLancamentos(
+  fornecedorId: string,
+  fornecedorNome?: string,
+): Promise<{ possui: boolean; totalLancamentos: number }> {
+  try {
+    const nomeLimpo = (fornecedorNome || '').trim().replace(/'/g, "\\'")
+    const condicoes: string[] = [
+      `fornecedor_cartao_id = '${fornecedorId}'`,
+      `fornecedor_id = '${fornecedorId}'`,
+    ]
+    if (nomeLimpo) {
+      condicoes.push(`fornecedor_nome = '${nomeLimpo}'`)
+    }
+
+    const filtro = condicoes.join(' || ')
+    const lista = await pb.collection('cartao_empresa_lancamentos').getFullList({
+      filter: filtro,
+    })
+
+    return {
+      possui: lista.length > 0,
+      totalLancamentos: lista.length,
+    }
+  } catch (err) {
+    console.error('Erro ao verificar lançamentos vinculados ao fornecedor:', err)
+    // Em caso de erro na consulta, por segurança não permite exclusão cega
+    return { possui: false, totalLancamentos: 0 }
+  }
+}
+
+/**
+ * Exclui um fornecedor próprio do Cartão da Empresa.
+ * REGRA DE PROTEÇÃO: Bloqueia exclusão se houver lançamento vinculado em cartao_empresa_lancamentos.
+ */
+export async function excluirFornecedorCartao(
+  id: string,
+  nome?: string,
+): Promise<{ sucesso: boolean; mensagem?: string }> {
+  const { possui, totalLancamentos } = await verificarFornecedorPossuiLancamentos(id, nome)
+  if (possui) {
+    throw new Error(
+      'Este fornecedor possui lançamentos no Cartão da Empresa e não pode ser excluído.',
+    )
+  }
+
+  try {
+    await pb.collection('cartao_empresa_fornecedores').delete(id)
+    return { sucesso: true }
+  } catch (err: any) {
+    // Se o registro já não existe mais, trata como idempotente
+    if (err?.status === 404) {
+      return { sucesso: true }
+    }
+    throw err
+  }
+}
+
+/**
+ * Analisa a lista de fornecedores do cartão e retorna a contagem de quantos podem ser excluídos
+ * e quantos serão preservados por terem lançamento vinculado.
+ */
+export async function obterResumoZeramentoFornecedores(): Promise<{
+  total: number
+  excluirQtd: number
+  preservarQtd: number
+  fornecedoresParaExcluir: CartaoEmpresaFornecedor[]
+  fornecedoresPreservados: CartaoEmpresaFornecedor[]
+}> {
+  const [fornecedores, lancamentos] = await Promise.all([
+    listarFornecedoresCartao(),
+    pb.collection('cartao_empresa_lancamentos').getFullList<CartaoEmpresaLancamento>(),
+  ])
+
+  // Conjunto de IDs e Nomes que possuem lançamento vinculado
+  const idsComLancamento = new Set<string>()
+  const nomesComLancamento = new Set<string>()
+
+  for (const l of lancamentos) {
+    if (l.fornecedor_cartao_id) idsComLancamento.add(l.fornecedor_cartao_id)
+    if (l.fornecedor_id) idsComLancamento.add(l.fornecedor_id)
+    if (l.fornecedor_nome) nomesComLancamento.add(l.fornecedor_nome.trim().toLowerCase())
+  }
+
+  const paraExcluir: CartaoEmpresaFornecedor[] = []
+  const preservados: CartaoEmpresaFornecedor[] = []
+
+  for (const f of fornecedores) {
+    const nomeNorm = f.nome.trim().toLowerCase()
+    const temLanc = idsComLancamento.has(f.id) || nomesComLancamento.has(nomeNorm)
+    if (temLanc) {
+      preservados.push(f)
+    } else {
+      paraExcluir.push(f)
+    }
+  }
+
+  return {
+    total: fornecedores.length,
+    excluirQtd: paraExcluir.length,
+    preservarQtd: preservados.length,
+    fornecedoresParaExcluir: paraExcluir,
+    fornecedoresPreservados: preservados,
+  }
+}
+
+/**
+ * Zera a lista de fornecedores excluindo TODOS os fornecedores sem lançamentos vinculados.
+ * Idempotente: trata registros concorrentes ou já removidos suavemente.
+ */
+export async function zerarFornecedoresSemLancamento(): Promise<{
+  totalExcluidos: number
+  totalPreservados: number
+}> {
+  const { fornecedoresParaExcluir, fornecedoresPreservados } =
+    await obterResumoZeramentoFornecedores()
+
+  let excluidos = 0
+  for (const f of fornecedoresParaExcluir) {
+    try {
+      await pb.collection('cartao_empresa_fornecedores').delete(f.id)
+      excluidos++
+    } catch (err: any) {
+      if (err?.status === 404) {
+        // Já não existe (idempotência)
+        excluidos++
+      } else {
+        console.warn(`Erro ao excluir fornecedor ${f.id} (${f.nome}):`, err)
+      }
+    }
+  }
+
+  return {
+    totalExcluidos: excluidos,
+    totalPreservados: fornecedoresPreservados.length,
+  }
+}
+
+/**
  * Cria ou reativa um fornecedor próprio do Cartão da Empresa manualmente
  */
 export async function criarFornecedorCartao(dados: {

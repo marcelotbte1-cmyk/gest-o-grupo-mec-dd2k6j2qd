@@ -17,6 +17,9 @@ import {
   excluirLancamentoCartao,
   enquadrarLancamentoCartao,
   fecharCompetenciaCartao,
+  excluirFornecedorCartao,
+  obterResumoZeramentoFornecedores,
+  zerarFornecedoresSemLancamento,
   TipoEnquadramentoCartao,
   ClassificacaoEnquadramentoCartao,
 } from '@/services/cartaoEmpresaService'
@@ -155,6 +158,21 @@ export default function CartaoEmpresa() {
   const [salvandoFornManual, setSalvandoFornManual] = useState<boolean>(false)
   const [importandoXlsx, setImportandoXlsx] = useState<boolean>(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  // Estado para exclusão individual de fornecedor do cartão
+  const [fornParaExcluir, setFornParaExcluir] = useState<CartaoEmpresaFornecedor | null>(null)
+  const [modalExcluirFornAberto, setModalExcluirFornAberto] = useState<boolean>(false)
+  const [excluindoForn, setExcluindoForn] = useState<boolean>(false)
+
+  // Estado para zeramento da lista de fornecedores do cartão (Admin / Financeiro)
+  const [modalZerarFornAberto, setModalZerarFornAberto] = useState<boolean>(false)
+  const [zerandoForn, setZerandoForn] = useState<boolean>(false)
+  const [carregandoResumoZerar, setCarregandoResumoZerar] = useState<boolean>(false)
+  const [resumoZerar, setResumoZerar] = useState<{
+    total: number
+    excluirQtd: number
+    preservarQtd: number
+  } | null>(null)
 
   // Modal de Confirmação de Fechamento da Competência
   const [modalConfirmarFechamento, setModalConfirmarFechamento] = useState<boolean>(false)
@@ -476,6 +494,87 @@ export default function CartaoEmpresa() {
       })
     } finally {
       setSalvandoAuditoria(false)
+    }
+  }
+
+  // Abrir modal de confirmação de exclusão individual de fornecedor
+  const abrirExclusaoFornecedor = (forn: CartaoEmpresaFornecedor) => {
+    setFornParaExcluir(forn)
+    setModalExcluirFornAberto(true)
+  }
+
+  // Executar exclusão individual com regra de proteção de vínculo
+  const confirmarExclusaoFornecedor = async () => {
+    if (!fornParaExcluir) return
+    setExcluindoForn(true)
+    try {
+      await excluirFornecedorCartao(fornParaExcluir.id, fornParaExcluir.nome)
+      toast({
+        title: 'Fornecedor excluído',
+        description: `Fornecedor '${fornParaExcluir.nome}' removido com sucesso.`,
+      })
+      setModalExcluirFornAberto(false)
+      setFornParaExcluir(null)
+      await carregarFornecedoresCartao()
+    } catch (err: any) {
+      console.error('Erro ao excluir fornecedor:', err)
+      toast({
+        title: 'Exclusão bloqueada',
+        description:
+          err.message ||
+          'Este fornecedor possui lançamentos no Cartão da Empresa e não pode ser excluído.',
+        variant: 'destructive',
+      })
+    } finally {
+      setExcluindoForn(false)
+    }
+  }
+
+  // Abrir modal de confirmação do zeramento da lista
+  const abrirModalZerarFornecedores = async () => {
+    setCarregandoResumoZerar(true)
+    setModalZerarFornAberto(true)
+    try {
+      const resumo = await obterResumoZeramentoFornecedores()
+      setResumoZerar({
+        total: resumo.total,
+        excluirQtd: resumo.excluirQtd,
+        preservarQtd: resumo.preservarQtd,
+      })
+    } catch (err: any) {
+      console.error('Erro ao obter resumo do zeramento:', err)
+      toast({
+        title: 'Erro ao analisar fornecedores',
+        description: err.message || 'Falha ao verificar lançamentos vinculados.',
+        variant: 'destructive',
+      })
+      setModalZerarFornAberto(false)
+    } finally {
+      setCarregandoResumoZerar(false)
+    }
+  }
+
+  // Executar o zeramento de todos os fornecedores sem lançamentos vinculados
+  const confirmarZerarFornecedores = async () => {
+    setZerandoForn(true)
+    try {
+      const resultado = await zerarFornecedoresSemLancamento()
+      toast({
+        title: 'Lista de fornecedores zerada',
+        description: `${resultado.totalExcluidos} fornecedor(es) excluído(s). ${resultado.totalPreservados} fornecedor(es) com lançamentos vinculados foram preservados.`,
+      })
+      setModalZerarFornAberto(false)
+      setResumoZerar(null)
+      await carregarFornecedoresCartao()
+    } catch (err: any) {
+      console.error('Erro ao zerar fornecedores:', err)
+      toast({
+        title: 'Erro ao zerar lista',
+        description: err.message || 'Falha ao remover fornecedores sem lançamentos.',
+        variant: 'destructive',
+      })
+    } finally {
+      setZerandoForn(false)
     }
   }
 
@@ -1566,14 +1665,27 @@ export default function CartaoEmpresa() {
               </form>
             </div>
 
-            {/* Lista dos Fornecedores Cadastrados */}
+            {/* Lista dos Fornecedores Cadastrados com Ações */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <span className="font-semibold text-slate-700 text-xs">
                   Fornecedores Cadastrados ({fornecedoresCartao.length})
                 </span>
+                {/* Botão Zerar lista visível somente para perfis Administrador e Financeiro */}
+                {isFinanceiro && fornecedoresCartao.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={abrirModalZerarFornecedores}
+                    className="h-7 text-[11px] border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 gap-1"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    Zerar lista
+                  </Button>
+                )}
               </div>
-              <div className="border rounded-md max-h-48 overflow-y-auto divide-y divide-slate-100 bg-white">
+              <div className="border rounded-md max-h-56 overflow-y-auto divide-y divide-slate-100 bg-white">
                 {fornecedoresCartao.length === 0 ? (
                   <div className="p-4 text-center text-slate-500 text-xs">
                     Nenhum fornecedor cadastrado na lista própria do Cartão. Use o botão acima para
@@ -1583,12 +1695,27 @@ export default function CartaoEmpresa() {
                   fornecedoresCartao.map((f) => (
                     <div
                       key={f.id}
-                      className="p-2 flex items-center justify-between text-xs hover:bg-slate-50"
+                      className="p-2 flex items-center justify-between text-xs hover:bg-slate-50 gap-2"
                     >
-                      <span className="font-medium text-slate-800">{f.nome}</span>
-                      <span className="text-[10px] text-slate-400">
-                        {f.origem === 'importacao_xlsx' ? 'XLSX' : 'Manual'}
-                      </span>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-medium text-slate-800 truncate">{f.nome}</span>
+                        <span className="text-[10px] text-slate-400 shrink-0">
+                          {f.origem === 'importacao_xlsx' ? 'XLSX' : 'Manual'}
+                        </span>
+                      </div>
+                      <div className="flex items-center shrink-0">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => abrirExclusaoFornecedor(f)}
+                          className="h-6 px-2 text-[11px] text-red-600 hover:text-red-700 hover:bg-red-50 gap-1"
+                          title="Excluir fornecedor da lista"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          Excluir
+                        </Button>
+                      </div>
                     </div>
                   ))
                 )}
@@ -1608,6 +1735,89 @@ export default function CartaoEmpresa() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* AlertDialog de Confirmação de Exclusão de Fornecedor Individual */}
+      <AlertDialog open={modalExcluirFornAberto} onOpenChange={setModalExcluirFornAberto}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-base font-bold text-slate-900">
+              Excluir fornecedor?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-slate-600 space-y-1">
+              <span>Esta ação não pode ser desfeita.</span>
+              {fornParaExcluir && (
+                <span className="block font-medium text-slate-800 mt-1">
+                  Fornecedor: {fornParaExcluir.nome}
+                </span>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={excluindoForn} className="text-xs">
+              Cancelar
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={confirmarExclusaoFornecedor}
+              disabled={excluindoForn}
+              className="bg-red-600 text-white hover:bg-red-700 text-xs"
+            >
+              {excluindoForn ? 'Excluindo...' : 'Excluir'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* AlertDialog de Confirmação de Zeramento da Lista de Fornecedores */}
+      <AlertDialog open={modalZerarFornAberto} onOpenChange={setModalZerarFornAberto}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-base font-bold text-slate-900">
+              Zerar lista de fornecedores?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-slate-600 space-y-2">
+              {carregandoResumoZerar ? (
+                <span>Analisando lançamentos vinculados aos fornecedores...</span>
+              ) : resumoZerar ? (
+                <div className="space-y-1.5">
+                  <p>Esta ação irá excluir todos os fornecedores sem lançamentos vinculados.</p>
+                  <div className="bg-slate-50 border rounded p-2.5 space-y-1 text-slate-700">
+                    <div>
+                      Fornecedores a excluir:{' '}
+                      <strong className="text-red-600">{resumoZerar.excluirQtd}</strong>
+                    </div>
+                    <div>
+                      Fornecedores a preservar (possuem lançamentos):{' '}
+                      <strong className="text-slate-900">{resumoZerar.preservarQtd}</strong>
+                    </div>
+                  </div>
+                  {resumoZerar.excluirQtd === 0 && (
+                    <p className="text-amber-700">
+                      Todos os fornecedores cadastrados possuem lançamentos vinculados e não podem
+                      ser excluídos.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <span>Deseja zerar a lista de fornecedores sem lançamento vinculado?</span>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={zerandoForn} className="text-xs">
+              Cancelar
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={confirmarZerarFornecedores}
+              disabled={
+                zerandoForn || carregandoResumoZerar || (resumoZerar?.excluirQtd ?? 0) === 0
+              }
+              className="bg-red-600 text-white hover:bg-red-700 text-xs"
+            >
+              {zerandoForn ? 'Excluindo...' : 'Confirmar e Zerar'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
