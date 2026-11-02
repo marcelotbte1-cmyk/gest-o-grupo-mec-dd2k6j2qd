@@ -20,7 +20,9 @@ export const BUILD_TIME =
 
 // Versão da aplicação obtida do package.json para nunca mais dessincronizar
 export const APP_RAW_VERSION =
-  (packageJson && typeof packageJson.version === 'string' && packageJson.version) || '0.0.302'
+  typeof GENERATED_APP_VERSION !== 'undefined' && GENERATED_APP_VERSION
+    ? GENERATED_APP_VERSION
+    : (packageJson && typeof packageJson.version === 'string' && packageJson.version) || '0.0.331'
 export const APP_BASE_VERSION = `v${APP_RAW_VERSION}`
 
 export interface ServerVersionInfo {
