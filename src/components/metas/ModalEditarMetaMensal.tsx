@@ -96,6 +96,8 @@ export const ModalEditarMetaMensal: React.FC<ModalEditarMetaMensalProps> = ({
     ['LOJA 03', 'LOJA 3', 'L03', 'L3'].some((c) => codLojaLimpo.includes(c)) ||
     nomeLojaLimpo.includes('UNDER DOWN') ||
     segmentoLojaLimpo.includes('UNDER DOWN') ||
+    codLojaLimpo.includes('CANAIS') ||
+    nomeLojaLimpo.includes('CANAIS') ||
     modelo?.codigo === 'under_down'
 
   const ehHavaianas =

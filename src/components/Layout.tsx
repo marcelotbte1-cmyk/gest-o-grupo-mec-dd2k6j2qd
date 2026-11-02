@@ -182,10 +182,42 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
   const isActive = (path: string) => location.pathname === path
 
-  const isLoja = perfil === 'Loja'
+  const isPerfilLojaOuGerente =
+    !isAdmin &&
+    (['Gerente de Loja', 'Gerente', 'Loja', 'Funcionário', 'Funcionario'].includes(perfil) ||
+      (lojasAutorizadas.length === 1 &&
+        !['Administrador', 'Financeiro', 'Auxiliar financeiro', 'Auxiliar Financeiro'].includes(
+          perfil,
+        )))
 
-  const navFinanceiro = isLoja
-    ? []
+  const navFinanceiro = isPerfilLojaOuGerente
+    ? [
+        { label: 'Início', path: '/', icon: Store, visible: true },
+        {
+          label: 'Fechamento Diário',
+          path: '/fechamento/novo',
+          icon: Receipt,
+          visible: true,
+        },
+        {
+          label: 'Histórico de Fechamentos',
+          path: '/fechamentos',
+          icon: Receipt,
+          visible: true,
+        },
+        {
+          label: 'Caixinha',
+          path: '/caixinha',
+          icon: Wallet,
+          visible: true,
+        },
+        {
+          label: 'Metas',
+          path: '/metas',
+          icon: Target,
+          visible: true,
+        },
+      ].filter((item) => item.visible !== false)
     : [
         { label: 'Início', path: '/', icon: Store, visible: true },
         {
@@ -259,72 +291,82 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         },
       ].filter((item) => item.visible !== false)
 
-  const navRH = hasAccessRH
+  const navRH = isPerfilLojaOuGerente
     ? [
         {
-          label: 'Colaboradores',
-          path: '/rh/colaboradores',
-          icon: UserCheck,
-          visible: can('colaboradores', 'visualizar') || can('contratos', 'visualizar') || isAdmin,
-        },
-        {
-          label: 'Modelos e Documentos',
-          path: '/rh/modelos-documentos',
-          icon: FileText,
-          visible: can('documentos', 'visualizar') || isAdmin,
-        },
-        {
-          label: 'Folhas de Ponto',
+          label: 'Folha de Ponto',
           path: '/rh/folhas-ponto',
           icon: Clock,
-          visible: can('ponto', 'visualizar') || isAdmin,
+          visible: true,
         },
-        {
-          label: 'Política Salarial',
-          path: '/rh/politica-salarial',
-          icon: Sliders,
-          visible: can('politica_salarial', 'visualizar') || isAdmin,
-        },
-        {
-          label: 'Resumo para Contabilidade',
-          path: '/rh/resumo-contabilidade',
-          icon: FileSpreadsheet,
-          visible: can('resumo_contabilidade', 'visualizar') || isAdmin,
-        },
-        {
-          label: 'Relatório de Gestão',
-          path: '/rh/relatorios',
-          icon: BarChart3,
-          visible: can('relatorio_gestao', 'visualizar') || isAdmin,
-        },
-        {
-          label: 'Controle de Folgas',
-          path: '/rh/folgas',
-          icon: CalendarCheck,
-          visible: can('folgas', 'visualizar') || isAdmin,
-        },
-        {
-          label: 'Férias (Períodos)',
-          path: '/rh/ferias',
-          icon: Palmtree,
-          visible: can('ferias', 'visualizar') || isAdmin,
-        },
-        {
-          label: 'Mapa de Férias',
-          path: '/rh/mapa-ferias',
-          icon: CalendarDays,
-          visible: can('mapa_ferias', 'visualizar') || isAdmin,
-        },
-        {
-          label: 'Administração RH',
-          path: '/rh/administracao',
-          icon: Sliders,
-          visible: can('administracao_rh', 'visualizar') || isAdmin,
-        },
-      ].filter((item) => item.visible !== false)
-    : []
+      ]
+    : hasAccessRH
+      ? [
+          {
+            label: 'Colaboradores',
+            path: '/rh/colaboradores',
+            icon: UserCheck,
+            visible:
+              can('colaboradores', 'visualizar') || can('contratos', 'visualizar') || isAdmin,
+          },
+          {
+            label: 'Modelos e Documentos',
+            path: '/rh/modelos-documentos',
+            icon: FileText,
+            visible: can('documentos', 'visualizar') || isAdmin,
+          },
+          {
+            label: 'Folhas de Ponto',
+            path: '/rh/folhas-ponto',
+            icon: Clock,
+            visible: can('ponto', 'visualizar') || isAdmin,
+          },
+          {
+            label: 'Política Salarial',
+            path: '/rh/politica-salarial',
+            icon: Sliders,
+            visible: can('politica_salarial', 'visualizar') || isAdmin,
+          },
+          {
+            label: 'Resumo para Contabilidade',
+            path: '/rh/resumo-contabilidade',
+            icon: FileSpreadsheet,
+            visible: can('resumo_contabilidade', 'visualizar') || isAdmin,
+          },
+          {
+            label: 'Relatório de Gestão',
+            path: '/rh/relatorios',
+            icon: BarChart3,
+            visible: can('relatorio_gestao', 'visualizar') || isAdmin,
+          },
+          {
+            label: 'Controle de Folgas',
+            path: '/rh/folgas',
+            icon: CalendarCheck,
+            visible: can('folgas', 'visualizar') || isAdmin,
+          },
+          {
+            label: 'Férias (Períodos)',
+            path: '/rh/ferias',
+            icon: Palmtree,
+            visible: can('ferias', 'visualizar') || isAdmin,
+          },
+          {
+            label: 'Mapa de Férias',
+            path: '/rh/mapa-ferias',
+            icon: CalendarDays,
+            visible: can('mapa_ferias', 'visualizar') || isAdmin,
+          },
+          {
+            label: 'Administração RH',
+            path: '/rh/administracao',
+            icon: Sliders,
+            visible: can('administracao_rh', 'visualizar') || isAdmin,
+          },
+        ].filter((item) => item.visible !== false)
+      : []
 
-  const navDashboards = isLoja
+  const navDashboards = isPerfilLojaOuGerente
     ? []
     : [
         { label: 'Dashboard da Loja', path: '/dashboard-loja', icon: LayoutDashboard },
@@ -336,8 +378,11 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           : []),
       ]
 
+  const isLoja = perfil === 'Loja'
   const navAdmin =
-    !isLoja && (canConfigure || isAdmin || can('cadastros_gerais', 'visualizar'))
+    !isPerfilLojaOuGerente &&
+    !isLoja &&
+    (canConfigure || isAdmin || can('cadastros_gerais', 'visualizar'))
       ? [
           {
             label: 'Cadastros e Regras',
@@ -540,8 +585,11 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         >
           <div className="text-xs font-medium mb-1 flex items-center justify-between opacity-80">
             <span>Loja Ativa:</span>
-            {canAccessAllStores && (
+            {canAccessAllStores && lojasAutorizadas.length > 1 && (
               <span className="text-[10px] font-semibold opacity-90">Multiloja</span>
+            )}
+            {lojasAutorizadas.length <= 1 && (
+              <span className="text-[10px] opacity-75">Loja Fixa</span>
             )}
           </div>
           {canAccessAllStores && lojasAutorizadas.length > 1 ? (

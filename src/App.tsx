@@ -50,7 +50,13 @@ import { PoliticaSalarial } from '@/pages/PoliticaSalarial'
 import { ResumoContabilidade } from '@/pages/ResumoContabilidade'
 import NotFound from '@/pages/NotFound'
 
-import type { SubmoduloPermissao, AcoesPermissao } from '@/lib/permissoes'
+import {
+  type SubmoduloPermissao,
+  type AcoesPermissao,
+  ehPerfilLojaOuGerente,
+  rotaPermitidaLojaGerente,
+} from '@/lib/permissoes'
+import { useLocation } from 'react-router-dom'
 
 interface ProtectedRouteProps {
   children: React.ReactNode
@@ -67,7 +73,8 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   requireAdmin = false,
   requireFinanceiro = false,
 }) => {
-  const { user, isLoading, isAdmin, canConciliate, can, loadUserData } = useAuth()
+  const { user, perfil, isLoading, isAdmin, canConciliate, can, loadUserData } = useAuth()
+  const location = useLocation()
 
   if (isLoading) {
     return (
@@ -79,6 +86,15 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 
   if (!user) {
     return <Navigate to="/login" replace />
+  }
+
+  // Isolamento estrito por rota para usuários de loja e gerentes:
+  // Apenas: 1. Início, 2. Fechamento Diário, 3. Histórico de Fechamento, 4. Caixinha, 5. Metas, 6. Folha de Ponto
+  // Qualquer rota fora dessas 6 redireciona defensivamente para "/" (Início).
+  if (!isAdmin && ehPerfilLojaOuGerente(perfil || user?.perfil)) {
+    if (!rotaPermitidaLojaGerente(location.pathname)) {
+      return <Navigate to="/" replace />
+    }
   }
 
   if (requireAdmin && !isAdmin) {
@@ -183,7 +199,7 @@ export function App() {
                 <Route
                   path="/caixinha"
                   element={
-                    <ProtectedRoute requireFinanceiro>
+                    <ProtectedRoute submodulo="fechamentos" acao="visualizar">
                       <Caixinha />
                     </ProtectedRoute>
                   }

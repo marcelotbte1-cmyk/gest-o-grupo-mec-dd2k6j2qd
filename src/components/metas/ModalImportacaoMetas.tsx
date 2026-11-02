@@ -185,9 +185,18 @@ export const ModalImportacaoMetas: React.FC<ModalImportacaoMetasProps> = ({
     setAbaSelecionada(nomeAba)
     const lj = reconciliarAbaComLoja(nomeAba, lojasDisponiveis) || lojaAtual
     const cod = (lj.codigo || '').toUpperCase()
+    const nome = (lj.nome || '').toUpperCase()
     let codModelo = 'cacau_pingo'
-    if (cod.includes('03') || cod.includes('UNDER')) codModelo = 'under_down'
-    else if (cod.includes('04') || cod.includes('09') || cod.includes('10')) codModelo = 'havaianas'
+    if (
+      cod.includes('03') ||
+      cod.includes('UNDER') ||
+      cod.includes('CANAIS') ||
+      nome.includes('CANAIS')
+    ) {
+      codModelo = 'under_down'
+    } else if (cod.includes('04') || cod.includes('09') || cod.includes('10')) {
+      codModelo = 'havaianas'
+    }
 
     const auto = autoMapearColunas(aba.colunas, codModelo)
     setMapeamentoManual(auto)

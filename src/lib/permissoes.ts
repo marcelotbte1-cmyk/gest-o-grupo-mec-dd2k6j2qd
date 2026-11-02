@@ -344,11 +344,11 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     relatorio_gestao: { visualizar: false, criar: false, editar: false, excluir: false },
     mapa_ferias: { visualizar: false, criar: false, editar: false, excluir: false },
     administracao_rh: { visualizar: false, criar: false, editar: false, excluir: false },
-    ocorrencias: { visualizar: true, criar: true, editar: false, excluir: false },
-    conciliacao_pdv: { visualizar: true, criar: false, editar: false, excluir: false },
-    conciliacao_diaria: { visualizar: true, criar: false, editar: false, excluir: false },
-    importacoes: { visualizar: true, criar: false, editar: false, excluir: false },
-    recebiveis: { visualizar: true, criar: false, editar: false, excluir: false },
+    ocorrencias: { visualizar: false, criar: false, editar: false, excluir: false },
+    conciliacao_pdv: { visualizar: false, criar: false, editar: false, excluir: false },
+    conciliacao_diaria: { visualizar: false, criar: false, editar: false, excluir: false },
+    importacoes: { visualizar: false, criar: false, editar: false, excluir: false },
+    recebiveis: { visualizar: false, criar: false, editar: false, excluir: false },
   },
   Funcionário: {
     colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -368,11 +368,11 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     relatorio_gestao: { visualizar: false, criar: false, editar: false, excluir: false },
     mapa_ferias: { visualizar: false, criar: false, editar: false, excluir: false },
     administracao_rh: { visualizar: false, criar: false, editar: false, excluir: false },
-    ocorrencias: { visualizar: true, criar: true, editar: false, excluir: false },
-    conciliacao_pdv: { visualizar: true, criar: false, editar: false, excluir: false },
+    ocorrencias: { visualizar: false, criar: false, editar: false, excluir: false },
+    conciliacao_pdv: { visualizar: false, criar: false, editar: false, excluir: false },
     conciliacao_diaria: { visualizar: false, criar: false, editar: false, excluir: false },
-    importacoes: { visualizar: true, criar: false, editar: false, excluir: false },
-    recebiveis: { visualizar: true, criar: false, editar: false, excluir: false },
+    importacoes: { visualizar: false, criar: false, editar: false, excluir: false },
+    recebiveis: { visualizar: false, criar: false, editar: false, excluir: false },
   },
   RH: {
     colaboradores: { visualizar: true, criar: true, editar: true, excluir: true },
@@ -407,8 +407,8 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     folgas: { visualizar: false, criar: false, editar: false, excluir: false },
     documentos: { visualizar: false, criar: false, editar: false, excluir: false },
     ponto: { visualizar: true, criar: true, editar: true, excluir: false },
-    fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
-    metas: { visualizar: false, criar: false, editar: false, excluir: false },
+    fechamentos: { visualizar: true, criar: true, editar: true, excluir: false },
+    metas: { visualizar: true, criar: false, editar: false, excluir: false },
     impostos: { visualizar: false, criar: false, editar: false, excluir: false },
     cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
     politica_salarial: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -702,4 +702,48 @@ export function verificarPermissaoSync(
   if (!pSub) return false
 
   return Boolean(pSub[acao])
+}
+
+/**
+ * Retorna true se o perfil é estritamente restrito a operações de loja
+ * ('Gerente de Loja', 'Gerente', 'Loja', 'Funcionário')
+ */
+export function ehPerfilLojaOuGerente(perfil?: PerfilUsuario | string | null): boolean {
+  if (!perfil) return false
+  const p = normalizarPerfil(perfil).toLowerCase()
+  return p === 'gerente de loja' || p === 'loja' || p === 'funcionário' || p === 'funcionario'
+}
+
+/**
+ * Lista dos 6 módulos estritamente permitidos para usuários de loja e gerentes:
+ * 1. Início (/)
+ * 2. Fechamento Diário (/fechamento/novo, /fechamento/editar/:id, /fechamento/:id)
+ * 3. Histórico de Fechamento (/fechamentos)
+ * 4. Caixinha (/caixinha)
+ * 5. Metas (/metas)
+ * 6. Folha de Ponto (/rh/folhas-ponto, /rh/folhas-ponto/:id)
+ */
+export const SUBMODULOS_PERMITIDOS_LOJA_GERENTE: SubmoduloPermissao[] = [
+  'fechamentos',
+  'metas',
+  'ponto',
+]
+
+/**
+ * Verifica se uma rota do aplicativo é permitida para perfil de loja/gerente
+ */
+export function rotaPermitidaLojaGerente(pathname: string): boolean {
+  const p = pathname.toLowerCase().split('?')[0].split('#')[0]
+
+  if (p === '/' || p === '') return true
+  if (p === '/fechamento/novo') return true
+  if (p.startsWith('/fechamento/editar/')) return true
+  if (p.startsWith('/fechamento/') && !p.startsWith('/fechamento-auditoria')) return true
+  if (p === '/fechamentos') return true
+  if (p === '/caixinha') return true
+  if (p === '/metas') return true
+  if (p === '/rh/folhas-ponto') return true
+  if (p.startsWith('/rh/folhas-ponto/')) return true
+
+  return false
 }

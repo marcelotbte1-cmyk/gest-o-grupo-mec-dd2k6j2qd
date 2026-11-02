@@ -45,7 +45,14 @@ export async function obterOuCriarConfigLoja(lojaId: string): Promise<MetaLojaCo
     const seg = (loja.segmento || '').toLowerCase()
 
     let codModelo: CodigoModeloOperacao = 'cacau_pingo'
-    if (cod.includes('03') || cod.includes('UNDER') || seg.includes('multimarcas')) {
+    if (
+      cod.includes('03') ||
+      cod.includes('UNDER') ||
+      seg.includes('multimarcas') ||
+      cod.includes('CANAIS') ||
+      (loja.nome || '').toUpperCase().includes('CANAIS')
+    ) {
+      // Canais (Vendas Corporativas da Loja 02 Cacau Show) segue o mesmo modelo Under Down (M1, M2, M3)
       codModelo = 'under_down'
     } else if (
       cod.includes('04') ||

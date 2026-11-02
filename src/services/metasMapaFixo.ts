@@ -504,7 +504,7 @@ export const MAPA_FIXO_PLANILHA_METAS: MapaAbaLojaFixa[] = [
     blocos: gerarBlocosAnuaisPadrao(COLUNAS_FIXAS_CACAU_PINGO),
   },
 
-  // CANAIS - Linha de Vendas Corporativas Cacau Show
+  // CANAIS - Linha de Vendas Corporativas Cacau Show (modelo Under Down: M1/M2/M3)
   {
     abaNomesAceitos: [
       'CANAIS',
@@ -515,14 +515,14 @@ export const MAPA_FIXO_PLANILHA_METAS: MapaAbaLojaFixa[] = [
       'CORPORATIVO CACAU',
     ],
     lojaCodigo: 'CANAIS',
-    modelo: 'cacau_pingo',
+    modelo: 'under_down',
     tabelaContinua: {
       linhaCabecalho: 0,
       linhaInicioDados: 1,
-      linhaFimDados: 70,
-      colunas: COLUNAS_TABELA_CONTINUA_CACAU,
+      linhaFimDados: 75,
+      colunas: COLUNAS_TABELA_CONTINUA_UNDER_DOWN,
     },
-    blocos: gerarBlocosAnuaisPadrao(COLUNAS_FIXAS_CACAU_PINGO),
+    blocos: gerarBlocosAnuaisPadrao(COLUNAS_FIXAS_UNDER_DOWN),
   },
 ]
 
