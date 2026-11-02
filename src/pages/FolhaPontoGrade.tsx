@@ -212,6 +212,11 @@ export function FolhaPontoGrade() {
     carregarDados()
   }, [carregarDados])
 
+  // Modal de Confirmação de Troca de Carga Horária (Exclusivo L01)
+  const [modalTrocaCargaAberto, setModalTrocaCargaAberto] = useState<boolean>(false)
+  const [novaCargaSelecionada, setNovaCargaSelecionada] = useState<'6h' | '8h'>('8h')
+  const [alterandoCargaHoraria, setAlterandoCargaHoraria] = useState<boolean>(false)
+
   // Estado para o modal de Atestado da Falta Justificada
   const [modalAtestadoAberto, setModalAtestadoAberto] = useState<boolean>(false)
   const [indexDiaAtestado, setIndexDiaAtestado] = useState<number | null>(null)
@@ -541,6 +546,133 @@ export function FolhaPontoGrade() {
       toast.error(err.message || 'Erro ao arquivar folha de ponto.')
     } finally {
       setArquivando(false)
+    }
+  }
+
+  // EXCLUSIVO L01: Identifica se a folha pertence à Loja 01
+  const ehFolhaL01 = useMemo(() => {
+    const cod = (folha?.expand?.loja_atuante_id?.codigo || '').trim().toUpperCase()
+    return cod === 'L01' || cod === 'L1' || cod === 'LOJA 01' || cod === 'LOJA 1'
+  }, [folha?.expand?.loja_atuante_id?.codigo])
+
+  // Bloqueio de troca de carga horária: folha com assinaturas ou status Fechada / Arquivada
+  const bloqueiaTrocaCarga = useMemo(() => {
+    if (!folha) return true
+    if (
+      folha.status === 'Fechada' ||
+      folha.status === 'Fechada/Arquivada' ||
+      folha.status === 'Arquivada'
+    ) {
+      return true
+    }
+    if (Boolean(folha.assinatura_funcionario_cpf) || Boolean(folha.assinatura_gerente_cpf)) {
+      return true
+    }
+    return false
+  }, [folha])
+
+  // Solicita confirmação para alterar carga horária (Exclusivo L01)
+  const handleSolicitarTrocaCarga = (novaCarga: '6h' | '8h') => {
+    if (!folha || folha.tipo_jornada === novaCarga) return
+    if (bloqueiaTrocaCarga) {
+      toast.error(
+        'Não é permitido alterar a carga horária de uma folha já assinada ou fechada/arquivada.',
+      )
+      return
+    }
+    setNovaCargaSelecionada(novaCarga)
+    setModalTrocaCargaAberto(true)
+  }
+
+  // Executa a troca de carga horária, regera as jornadas previstas/intervalos preservando marcações reais e recalcula saldos
+  const handleConfirmarTrocaCarga = async () => {
+    if (!folha) return
+    const novaCarga = novaCargaSelecionada
+    const eh6h = novaCarga === '6h'
+    const isShopping = folha.expand?.loja_atuante_id?.local_tipo === 'Loja de Shopping'
+
+    setAlterandoCargaHoraria(true)
+    try {
+      // Regerar jornada_prevista e intervalos dos dias conforme padrão existente preservando batidas reais
+      const novosLancamentos: PontoLancamentoDiario[] = lancamentos.map((item) => {
+        const clone = { ...item }
+
+        // Preserva marcações reais preenchidas:
+        // Se o dia estiver em branco e for dia de trabalho, aplica o novo horário padrão
+        // Se já tiver horários preenchidos, preserva as batidas reais de entrada e saída
+        const temEntrada = Boolean(clone.entrada && clone.entrada.trim() !== '')
+        const temSaida = Boolean(clone.saida && clone.saida.trim() !== '')
+        const temBatidaReal = temEntrada || temSaida
+
+        if (!temBatidaReal && !clone.eh_folga && clone.tipo_dia === 'trabalho') {
+          if (eh6h) {
+            clone.entrada = '10:00'
+            clone.intervalo1_saida = '13:00'
+            clone.intervalo1_retorno = '13:30'
+            clone.intervalo2_saida = ''
+            clone.intervalo2_retorno = ''
+            clone.saida = '16:30'
+          } else {
+            if (isShopping) {
+              clone.entrada = '10:00'
+              clone.intervalo1_saida = '14:00'
+              clone.intervalo1_retorno = '15:00'
+              clone.intervalo2_saida = ''
+              clone.intervalo2_retorno = ''
+              clone.saida = '18:20'
+            } else {
+              if (clone.dia_semana === 'SAB') {
+                clone.entrada = '09:00'
+                clone.intervalo1_saida = ''
+                clone.intervalo1_retorno = ''
+                clone.intervalo2_saida = ''
+                clone.intervalo2_retorno = ''
+                clone.saida = '13:00'
+              } else {
+                clone.entrada = '09:00'
+                clone.intervalo1_saida = '13:00'
+                clone.intervalo1_retorno = '14:00'
+                clone.intervalo2_saida = ''
+                clone.intervalo2_retorno = ''
+                clone.saida = '18:00'
+              }
+            }
+          }
+        } else if (eh6h) {
+          // Em jornada 6h, limpa o 2º intervalo (exclusivo de 8h)
+          clone.intervalo2_saida = ''
+          clone.intervalo2_retorno = ''
+        }
+
+        return clone
+      })
+
+      // Atualiza primeiro a folha mestre com o novo tipo_jornada
+      await pb.collection('ponto_folhas').update(folha.id, {
+        tipo_jornada: novaCarga,
+      })
+
+      // Salva a grade com recálculo das jornadas previstas e saldos
+      const resp = await salvarGradePonto(
+        folha.id,
+        novosLancamentos,
+        novaCarga,
+        folha.expand?.loja_atuante_id || null,
+        folha.status,
+        user?.id,
+      )
+
+      setFolha(resp.folha)
+      setLancamentos(resp.lancamentos)
+      setModalTrocaCargaAberto(false)
+      toast.success(
+        `Carga horária alterada para ${novaCarga === '6h' ? '6h (36h sem, 30min lanche)' : '8h (44h sem, 1h almoço)'} com jornadas previstas e saldos recalculados!`,
+      )
+    } catch (err: any) {
+      console.error('Erro ao alterar carga horária:', err)
+      toast.error(err.message || 'Erro ao alterar carga horária.')
+    } finally {
+      setAlterandoCargaHoraria(false)
     }
   }
 
@@ -990,9 +1122,34 @@ export function FolhaPontoGrade() {
         <div className="text-xs md:text-sm print:text-xs font-bold text-slate-900 flex items-center gap-2 flex-wrap">
           <span>{colab?.nome_completo || 'Colaborador não identificado'}</span>
           <span className="text-xs text-slate-400 font-normal">|</span>
-          <span className="text-xs font-semibold text-slate-700">
-            {folha.tipo_jornada === '8h' ? '8h / 44h semanais' : '6h / 36h semanais'}
-          </span>
+          {ehFolhaL01 ? (
+            <span className="text-xs font-semibold text-slate-800 flex items-center gap-1.5 print:hidden">
+              <span className="text-slate-600 font-medium">Carga Horária:</span>
+              <select
+                value={folha.tipo_jornada}
+                disabled={bloqueiaTrocaCarga || !podeEditar || alterandoCargaHoraria}
+                onChange={(e) => handleSolicitarTrocaCarga(e.target.value as '6h' | '8h')}
+                className="h-6 text-xs font-semibold bg-white border border-slate-300 rounded px-1.5 text-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-400 cursor-pointer disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
+                title={
+                  bloqueiaTrocaCarga
+                    ? 'Bloqueado: folha já possui assinaturas ou status Fechada/Arquivada'
+                    : 'Alterar carga horária da folha (Exclusivo L01)'
+                }
+              >
+                <option value="6h">6h / 36h sem (30min lanche)</option>
+                <option value="8h">8h / 44h sem (1h almoço)</option>
+              </select>
+            </span>
+          ) : (
+            <span className="text-xs font-semibold text-slate-700">
+              {folha.tipo_jornada === '8h' ? '8h / 44h semanais' : '6h / 36h semanais'}
+            </span>
+          )}
+          {ehFolhaL01 && (
+            <span className="text-xs font-semibold text-slate-700 hidden print:inline">
+              {folha.tipo_jornada === '8h' ? '8h / 44h semanais' : '6h / 36h semanais'}
+            </span>
+          )}
           <span className="text-xs text-slate-400 font-normal">|</span>
           <span className="text-xs font-medium text-slate-600">
             Status:{' '}
@@ -2199,6 +2356,68 @@ export function FolhaPontoGrade() {
           }}
         />
       )}
+
+      {/* Modal de Confirmação de Troca de Carga Horária (Exclusivo L01) */}
+      <Dialog open={modalTrocaCargaAberto} onOpenChange={setModalTrocaCargaAberto}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+              <Clock className="w-4 h-4 text-amber-600" />
+              <span>Alterar Carga Horária — Loja 01</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Isso recalcula as jornadas previstas de todos os dias preservando as marcações reais
+              preenchidas.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 py-2 text-xs">
+            <div className="p-2.5 bg-amber-50 border border-amber-200 rounded text-amber-900 space-y-1">
+              <div className="font-semibold text-amber-950">Atenção ao recálculo da grade:</div>
+              <div>
+                • Carga atual:{' '}
+                <strong>
+                  {folha?.tipo_jornada === '6h' ? '6h / 36h semanais' : '8h / 44h semanais'}
+                </strong>
+              </div>
+              <div>
+                • Nova carga:{' '}
+                <strong className="text-emerald-800">
+                  {novaCargaSelecionada === '6h'
+                    ? '6h / 36h semanais (30min lanche)'
+                    : '8h / 44h semanais (1h almoço)'}
+                </strong>
+              </div>
+              <div className="pt-1 text-[11px] text-amber-800">
+                Todas as batidas reais já registradas serão preservadas. Os saldos diários e o banco
+                de horas serão recalculados automaticamente para a nova jornada contratual.
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={alterandoCargaHoraria}
+              onClick={() => setModalTrocaCargaAberto(false)}
+              className="text-xs"
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={alterandoCargaHoraria}
+              onClick={handleConfirmarTrocaCarga}
+              className="bg-slate-900 hover:bg-slate-800 text-white text-xs"
+            >
+              {alterandoCargaHoraria ? 'Recalculando...' : 'Confirmar e Recalcular'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Modal de Exclusão do Administrador (Item 2) */}
       <Dialog open={modalExcluirAdminAberto} onOpenChange={setModalExcluirAdminAberto}>

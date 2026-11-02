@@ -872,15 +872,103 @@ export const Metas: React.FC = () => {
 
             {modeloCodigo === 'havaianas' ? (
               <div className="bg-white p-3 rounded-lg border border-slate-200">
-                <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-                  Volume / PM / P/A
-                </span>
-                <strong className="text-sm font-bold text-slate-900">
-                  {formatNumero(totaisAno.realizadoVolume)} pçs
-                </strong>
-                <span className="text-[10px] text-slate-500 block">
-                  PM: {formatBRL(totaisAno.pmGeral)} • PA: {totaisAno.paGeral.toFixed(2)}
-                </span>
+                {(() => {
+                  const volAnt = totaisAno.volAnoAnteriorMesmoPeriodo || 0
+                  const volAtual = totaisAno.realizadoVolume || 0
+                  const diffVolPct =
+                    volAnt > 0 && volAtual > 0 ? ((volAtual - volAnt) / volAnt) * 100 : null
+
+                  const fatAnt = totaisAno.fatAnoAnteriorMesmoPeriodo || 0
+                  const tksAnt = totaisAno.tksAnoAnteriorMesmoPeriodo || 0
+
+                  const pmAnt = volAnt > 0 && fatAnt > 0 ? fatAnt / volAnt : 0
+                  const pmAtual = totaisAno.pmGeral || 0
+                  const diffPmPct =
+                    pmAnt > 0 && pmAtual > 0 ? ((pmAtual - pmAnt) / pmAnt) * 100 : null
+
+                  const paAnt = tksAnt > 0 && volAnt > 0 ? volAnt / tksAnt : 0
+                  const paAtual = totaisAno.paGeral || 0
+                  const diffPaPct =
+                    paAnt > 0 && paAtual > 0 ? ((paAtual - paAnt) / paAnt) * 100 : null
+
+                  return (
+                    <>
+                      <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                        Volume / PM / P/A vs Ant. ({anoSelecionado - 1})
+                      </span>
+                      <div className="flex items-baseline justify-between gap-1">
+                        <strong className="text-sm font-bold text-slate-900">
+                          {formatNumero(volAtual)} pçs
+                        </strong>
+                        {diffVolPct !== null ? (
+                          <span
+                            className={`text-[11px] font-bold flex items-center gap-0.5 ${
+                              diffVolPct >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                            }`}
+                          >
+                            {diffVolPct >= 0 ? (
+                              <TrendingUp className="w-3 h-3" />
+                            ) : (
+                              <TrendingDown className="w-3 h-3" />
+                            )}
+                            {diffVolPct >= 0 ? '+' : ''}
+                            {diffVolPct.toFixed(1)}%
+                          </span>
+                        ) : (
+                          <span className="text-[11px] font-medium text-slate-400">−</span>
+                        )}
+                      </div>
+                      <span
+                        className="text-[10px] text-slate-500 block truncate"
+                        title={
+                          volAnt > 0
+                            ? `Ant: ${formatNumero(volAnt)} pçs vs Atual: ${formatNumero(volAtual)} pçs`
+                            : undefined
+                        }
+                      >
+                        Ant: {volAnt > 0 ? `${formatNumero(volAnt)} pçs` : '−'}
+                      </span>
+                      <div className="mt-1 pt-1 border-t border-slate-100 flex items-center justify-between text-[10px]">
+                        <span
+                          className="text-slate-500 truncate"
+                          title={`PM: ${formatBRL(pmAtual)} (Ant: ${pmAnt > 0 ? formatBRL(pmAnt) : '−'}) • PA: ${paAtual > 0 ? paAtual.toFixed(2) : '−'} (Ant: ${paAnt > 0 ? paAnt.toFixed(2) : '−'})`}
+                        >
+                          PM: <strong>{formatBRL(pmAtual)}</strong>
+                          {diffPmPct !== null ? (
+                            <span
+                              className={`ml-1 font-semibold ${
+                                diffPmPct >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                              }`}
+                            >
+                              ({diffPmPct >= 0 ? '+' : ''}
+                              {diffPmPct.toFixed(1)}%)
+                            </span>
+                          ) : (
+                            <span className="ml-1 text-slate-400 font-normal">
+                              ({pmAnt > 0 ? formatBRL(pmAnt) : '−'})
+                            </span>
+                          )}
+                          {' • '}
+                          PA: <strong>{paAtual > 0 ? paAtual.toFixed(2) : '0,00'}</strong>
+                          {diffPaPct !== null ? (
+                            <span
+                              className={`ml-1 font-semibold ${
+                                diffPaPct >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                              }`}
+                            >
+                              ({diffPaPct >= 0 ? '+' : ''}
+                              {diffPaPct.toFixed(1)}%)
+                            </span>
+                          ) : (
+                            <span className="ml-1 text-slate-400 font-normal">
+                              ({paAnt > 0 ? paAnt.toFixed(2) : '−'})
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                    </>
+                  )
+                })()}
               </div>
             ) : (
               <div className="bg-white p-3 rounded-lg border border-slate-200">
