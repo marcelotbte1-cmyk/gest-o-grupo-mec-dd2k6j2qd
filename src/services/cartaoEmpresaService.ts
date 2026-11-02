@@ -1,5 +1,5 @@
 import pb from '@/lib/pocketbase/client'
-import { criarLancamentoDespesa } from '@/services/despesas'
+import { salvarLancamentoDespesa } from '@/services/despesas'
 import type { DespesaFornecedor, DespesaGrupo, Loja } from '@/types'
 
 export type StatusCompetenciaCartao = 'Aberta' | 'Em auditoria' | 'Fechada'
@@ -508,15 +508,15 @@ export async function fecharCompetenciaCartao(params: {
         .join(' - ')
 
       try {
-        const criada = await criarLancamentoDespesa({
+        const criada = await salvarLancamentoDespesa({
           tipo: tipoFinal,
           classificacao: classifFinal,
           loja_id: lojaId,
           data: lanc.data,
           competencia: lanc.competencia,
-          grupo_id: tipoFinal === 'despesa' ? lanc.grupo_id || null : null,
-          descricao_id: tipoFinal === 'despesa' ? lanc.descricao_id || null : null,
-          fornecedor_id: lanc.fornecedor_id || null,
+          grupo_id: tipoFinal === 'despesa' ? lanc.grupo_id || undefined : undefined,
+          descricao_id: tipoFinal === 'despesa' ? lanc.descricao_id || undefined : undefined,
+          fornecedor_id: lanc.fornecedor_id || undefined,
           fornecedor_nome: lanc.fornecedor_nome,
           valor: valorLoja,
           observacao: obsRateio,
@@ -525,8 +525,8 @@ export async function fecharCompetenciaCartao(params: {
           qtd_parcelas: 1,
         })
 
-        if (criada && criada.id) {
-          idsDespesasGeradas.push(criada.id)
+        if (criada && (criada as any).id) {
+          idsDespesasGeradas.push((criada as any).id)
           totalDespesasCriadas++
         }
       } catch (errDesp) {

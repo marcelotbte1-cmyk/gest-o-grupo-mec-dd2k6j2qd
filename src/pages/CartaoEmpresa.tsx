@@ -1,9 +1,7 @@
 import React, { useEffect, useState, useMemo } from 'react'
 import Layout from '@/components/Layout'
 import { useAuth } from '@/contexts/AuthContext'
-import { usePermissoes } from '@/contexts/PermissoesContext'
 import pb from '@/lib/pocketbase/client'
-import { formatarMoeda } from '@/lib/formatters'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
 import {
   CartaoEmpresaCompetencia,
@@ -19,7 +17,7 @@ import {
   TipoEnquadramentoCartao,
   ClassificacaoEnquadramentoCartao,
 } from '@/services/cartaoEmpresaService'
-import { buscarGruposDespesa, buscarDescricoesDespesa } from '@/services/despesas'
+import { listarDespesasGrupos, listarDespesasDescricoes } from '@/services/despesas'
 import type { DespesaFornecedor, DespesaGrupo, DespesaDescricao, Loja } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -83,9 +81,13 @@ function gerarCompetenciasRecentes(): string[] {
   return comps
 }
 
+const formatarMoeda = (val?: number) => {
+  if (val === undefined || val === null || isNaN(val)) return 'R$ 0,00'
+  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val)
+}
+
 export default function CartaoEmpresa() {
-  const { user } = useAuth()
-  const { can, isAdmin, perfil } = usePermissoes()
+  const { user, can, isAdmin, perfil } = useAuth()
 
   // Usuários de loja NÃO acessam este módulo
   const isFinanceiro = isAdmin || perfil === 'Financeiro' || perfil === 'Auxiliar Financeiro'
@@ -158,8 +160,8 @@ export default function CartaoEmpresa() {
             filter: 'ativo = true',
             sort: 'nome_padronizado',
           }),
-          buscarGruposDespesa().catch(() => []),
-          buscarDescricoesDespesa().catch(() => []),
+          listarDespesasGrupos().catch(() => []),
+          listarDespesasDescricoes().catch(() => []),
         ])
         setLojas(lojasRes)
         setFornecedores(fornRes)
