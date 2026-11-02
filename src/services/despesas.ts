@@ -2143,6 +2143,7 @@ export async function salvarMargemLojaOperacao(input: {
     () =>
       pb.collection('dre_margens_cmv').getFullList<DreMargemCmv>({
         filter: `competencia = '${input.competencia}' && loja_id = '${input.loja_id}' && operacao_codigo = '${input.operacao_codigo}'`,
+        sort: '-updated,-created',
       }),
     2,
     300,
@@ -2150,15 +2151,29 @@ export async function salvarMargemLojaOperacao(input: {
   ).catch(() => [] as DreMargemCmv[])
 
   if (existentes.length > 0) {
-    return await pb.collection('dre_margens_cmv').update<DreMargemCmv>(existentes[0].id, {
-      margem_cmv_percentual: input.margem_cmv_percentual,
-      operacao_codigo: input.operacao_codigo,
-      operacao_nome: input.operacao_nome,
-      ajustado_por_id: input.ajustado_por_id || null,
-      ajustado_por_nome: input.ajustado_por_nome || '',
-      observacao:
-        input.observacao || `Ajuste da margem de lucro bruto da loja ${input.competencia}`,
-    })
+    const atualizado = await pb
+      .collection('dre_margens_cmv')
+      .update<DreMargemCmv>(existentes[0].id, {
+        margem_cmv_percentual: input.margem_cmv_percentual,
+        operacao_codigo: input.operacao_codigo,
+        operacao_nome: input.operacao_nome,
+        ajustado_por_id: input.ajustado_por_id || null,
+        ajustado_por_nome: input.ajustado_por_nome || '',
+        observacao:
+          input.observacao || `Ajuste da margem de lucro bruto da loja ${input.competencia}`,
+      })
+
+    // Se porventura houver duplicatas legadas do mesmo par loja+operacao, exclui para manter a tabela limpa
+    if (existentes.length > 1) {
+      for (let i = 1; i < existentes.length; i++) {
+        await pb
+          .collection('dre_margens_cmv')
+          .delete(existentes[i].id)
+          .catch(() => {})
+      }
+    }
+
+    return atualizado
   }
 
   return await pb.collection('dre_margens_cmv').create<DreMargemCmv>({
@@ -2240,6 +2255,7 @@ export async function salvarMargemOperacaoGrupo(input: {
     () =>
       pb.collection('dre_margens_cmv').getFullList<DreMargemCmv>({
         filter: `competencia = '${input.competencia}' && operacao_codigo = '${input.operacao_codigo}'`,
+        sort: '-updated,-created',
       }),
     2,
     300,
@@ -2247,8 +2263,23 @@ export async function salvarMargemOperacaoGrupo(input: {
   ).catch(() => [] as DreMargemCmv[])
 
   const mapaExistentesPorLoja = new Map<string, DreMargemCmv>()
+  const duplicatasParaRemover: string[] = []
   for (const ex of existentes) {
-    if (ex.loja_id) mapaExistentesPorLoja.set(ex.loja_id, ex)
+    if (ex.loja_id) {
+      if (!mapaExistentesPorLoja.has(ex.loja_id)) {
+        mapaExistentesPorLoja.set(ex.loja_id, ex)
+      } else {
+        duplicatasParaRemover.push(ex.id)
+      }
+    }
+  }
+
+  // Remove duplicatas em segundo plano/segurança
+  for (const dupId of duplicatasParaRemover) {
+    await pb
+      .collection('dre_margens_cmv')
+      .delete(dupId)
+      .catch(() => {})
   }
 
   const resultados: DreMargemCmv[] = []
@@ -2740,8 +2771,9 @@ export function apurarDreIloEmMemoria(params: {
   // (a) Se lojaId for específico: busca margem exata daquela loja para a operação; se não houver, cai para margem geral da operação
   // (b) Se consolidado ('todas'): calcula o CMV loja a loja usando a margem de cada loja (ou fallback da operação para aquela loja),
   // e agrega no bloco da operação.
-  // Mapa de margem específica por [loja_id, operacao_codigo]
+  // Mapa de margem específica por [loja_id, operacao_codigo] (prevalecendo o registro mais recente)
   const mapaMargemLojaOperacao = new Map<string, number>()
+  const mapaTimestampLojaOperacao = new Map<string, string>()
   // Mapa de margem fallback por operacao_codigo (mais recente ou sem loja_id)
   const mapaMargemOperacaoFallback = new Map<string, number>()
   const mapaTimestampOperacaoFallback = new Map<string, string>()
@@ -2749,11 +2781,16 @@ export function apurarDreIloEmMemoria(params: {
   for (const m of margens) {
     const tsM = m.updated || m.created || ''
     if (m.loja_id) {
-      mapaMargemLojaOperacao.set(`${m.loja_id}_${m.operacao_codigo}`, m.margem_cmv_percentual)
+      const chaveLojaOp = `${m.loja_id}_${m.operacao_codigo}`
+      const tsLojaAtual = mapaTimestampLojaOperacao.get(chaveLojaOp) || ''
+      if (!mapaMargemLojaOperacao.has(chaveLojaOp) || tsM >= tsLojaAtual) {
+        mapaMargemLojaOperacao.set(chaveLojaOp, m.margem_cmv_percentual)
+        mapaTimestampLojaOperacao.set(chaveLojaOp, tsM)
+      }
     }
     // Para fallback da operação
     const tsAtual = mapaTimestampOperacaoFallback.get(m.operacao_codigo) || ''
-    if (!mapaMargemOperacaoFallback.has(m.operacao_codigo) || tsM > tsAtual) {
+    if (!mapaMargemOperacaoFallback.has(m.operacao_codigo) || tsM >= tsAtual) {
       mapaMargemOperacaoFallback.set(m.operacao_codigo, m.margem_cmv_percentual)
       mapaTimestampOperacaoFallback.set(m.operacao_codigo, tsM)
     }

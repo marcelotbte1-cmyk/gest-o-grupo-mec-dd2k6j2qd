@@ -81,6 +81,7 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
   const [salvandoLojaId, setSalvandoLojaId] = useState<string | null>(null)
   const [dreResumo, setDreResumo] = useState<DreCompetenciaResumo | null>(null)
   const [margensEditaveis, setMargensEditaveis] = useState<Record<string, string>>({})
+  // Estado para edição e exibição individual da margem por loja x operação (chave: `${loja_id}_${operacao_codigo}` -> percentual string)
   const [margensPorLoja, setMargensPorLoja] = useState<Record<string, string>>({})
   const [houvePreenchimentoSugerido, setHouvePreenchimentoSugerido] = useState<boolean>(false)
   const [detalheAberto, setDetalheAberto] = useState<'nenhum' | 'faturamento' | 'despesas'>(
@@ -132,16 +133,25 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
         })
         setDreResumo(resumo)
 
-        // Busca todas as margens cadastradas na competência para carregar loja a loja
+        // Busca todas as margens cadastradas na competência para carregar loja x operação
+        // Chaveia por `${loja_id}_${operacao_codigo}`, mantendo o registro com updated mais recente
         const margensDaCompetencia = await listarMargensDRE(competencia)
         const mapaLojaMargem: Record<string, string> = {}
+        const mapaTimestamp: Record<string, string> = {}
         for (const m of margensDaCompetencia) {
           if (
             m.loja_id &&
+            m.operacao_codigo &&
             m.margem_cmv_percentual !== undefined &&
             m.margem_cmv_percentual !== null
           ) {
-            mapaLojaMargem[m.loja_id] = String(m.margem_cmv_percentual)
+            const chave = `${m.loja_id}_${m.operacao_codigo}`
+            const tsM = m.updated || m.created || ''
+            const tsAtual = mapaTimestamp[chave] || ''
+            if (!mapaLojaMargem[chave] || tsM >= tsAtual) {
+              mapaLojaMargem[chave] = String(m.margem_cmv_percentual)
+              mapaTimestamp[chave] = tsM
+            }
           }
         }
         setMargensPorLoja(mapaLojaMargem)
@@ -495,7 +505,8 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
     operacaoNome: string,
   ) => {
     if (!podeGerenciar) return
-    const valStr = margensPorLoja[loja.id] ?? ''
+    const chaveLojaOp = `${loja.id}_${operacaoCodigo}`
+    const valStr = margensPorLoja[chaveLojaOp] ?? ''
     const valNum = parseFloat(valStr.replace(',', '.'))
     if (isNaN(valNum) || valNum < 0) {
       toast({
@@ -948,7 +959,8 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
                 let somaCmvLojas = 0
                 let temAlgumaMargemLoja = false
                 for (const lj of lojasDestaOperacao) {
-                  const mStr = margensPorLoja[lj.id] ?? ''
+                  const chaveLojaOp = `${lj.id}_${op.operacaoCodigo}`
+                  const mStr = margensPorLoja[chaveLojaOp] ?? ''
                   const mNum = parseFloat(mStr.replace(',', '.'))
                   const fatLj = faturamentoPorLojaId.get(lj.id) || 0
                   if (!isNaN(mNum) && mNum >= 0) {
@@ -993,7 +1005,8 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
 
                       <div className="space-y-2">
                         {lojasDestaOperacao.map((lj) => {
-                          const valLoja = margensPorLoja[lj.id] ?? ''
+                          const chaveLojaOp = `${lj.id}_${op.operacaoCodigo}`
+                          const valLoja = margensPorLoja[chaveLojaOp] ?? ''
                           const numLoja = parseFloat(valLoja.replace(',', '.'))
                           const temMargem = !isNaN(numLoja) && numLoja >= 0
                           const rotuloLinear = `${lj.codigo} ${temMargem ? `${numLoja.toFixed(1).replace('.', ',')}%` : 'sem margem'}`
@@ -1026,7 +1039,7 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
                                       const v = e.target.value
                                       setMargensPorLoja((prev) => ({
                                         ...prev,
-                                        [lj.id]: v,
+                                        [chaveLojaOp]: v,
                                       }))
                                     }}
                                     disabled={!podeGerenciar || salvandoEsta}
