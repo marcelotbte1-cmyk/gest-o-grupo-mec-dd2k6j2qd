@@ -53,4 +53,4 @@ fs.writeFileSync(
 )
 
 console.log(`[generate-version] public/version.json gerado com versão ${versionStr}`)
-// Force build commit trigger 0.0.341
+// Force build commit trigger 0.0.344

@@ -63,7 +63,7 @@ const MESES = [
 ]
 
 export const Metas: React.FC = () => {
-  const { user, perfil, isAdmin } = useAuth()
+  const { user, perfil, isAdmin, canAccessAllStores, lojasAutorizadas } = useAuth()
 
   // Permissões: Admin e Financeiro têm acesso pleno de edição e importação (restringir conforme regra de negócio)
   const perfilNome = (user?.perfil || perfil || '').toLowerCase()
@@ -143,22 +143,100 @@ export const Metas: React.FC = () => {
           listarModelosOperacao(),
         ])
 
-        // Filtra lojas ativas e retira a retaguarda se desejar, mas mantém todas operacionais
-        const operacionais = lojasRes.filter((l) => l.codigo !== 'RET')
-        setLojas(operacionais.length > 0 ? operacionais : lojasRes)
+        // Determinar se o usuário tem visão irrestrita ou restrita por loja
+        // Administrador, Financeiro, Auxiliar financeiro e RH continuam vendo todas.
+        // Loja / Gerente / Gerente de Loja / Funcionário veem SOMENTE a própria loja.
+        // DECISÃO DO USUÁRIO: EXCEÇÃO — somente usuários vinculados à Loja 02 (Cacau Show Centro I)
+        // também veem a loja CANAIS (Vendas Corporativas) na seleção de metas, pois este canal
+        // acontece dentro da L02; nenhuma outra loja vê Canais.
+        const perfilNormalizado = (perfil || user?.perfil || '').trim()
+        const podeVerTodasLojas =
+          isAdmin ||
+          canAccessAllStores ||
+          [
+            'Administrador',
+            'Financeiro',
+            'Auxiliar financeiro',
+            'Auxiliar Financeiro',
+            'RH',
+          ].includes(perfilNormalizado)
+
+        let lojasFiltradas: Loja[] = []
+
+        if (podeVerTodasLojas) {
+          // Administrador, Financeiro, Auxiliar e RH: todas as operacionais (exclui RET)
+          lojasFiltradas = lojasRes.filter((l) => (l.codigo || '').trim().toUpperCase() !== 'RET')
+        } else {
+          // Usuários de loja/gerente: filtrar estritamente pelas lojas autorizadas do usuário logado
+          const idsAutorizados = new Set(lojasAutorizadas.map((l) => l.id))
+
+          // Identificar se o usuário tem vínculo ativo com a Loja 02 (Cacau Show Centro I)
+          const temVinculoL02 = lojasAutorizadas.some((l) => {
+            const cod = (l.codigo || '').trim().toUpperCase()
+            const apelidos = Array.isArray(l.apelidos)
+              ? l.apelidos.map((a: string) => String(a).toUpperCase())
+              : []
+            return (
+              cod === 'LOJA 02' ||
+              cod === 'L02' ||
+              cod === 'L2' ||
+              apelidos.includes('L02') ||
+              apelidos.includes('SP TAUBATE CENTRO') ||
+              apelidos.includes('CACAU SHOW CENTRO I') ||
+              (l.nome || '').toUpperCase().includes('CENTRO I')
+            )
+          })
+
+          // Encontrar o registro de CANAIS na lista geral
+          const lojaCanais = lojasRes.find((l) => {
+            const cod = (l.codigo || '').trim().toUpperCase()
+            const apelidos = Array.isArray(l.apelidos)
+              ? l.apelidos.map((a: string) => String(a).toUpperCase())
+              : []
+            return (
+              cod === 'CANAIS' ||
+              apelidos.includes('CANAIS') ||
+              (l.nome || '').toUpperCase().includes('CANAIS')
+            )
+          })
+
+          // Base: apenas lojas autorizadas do usuário (excluindo RET)
+          const lojasBase = lojasRes.filter(
+            (l) => idsAutorizados.has(l.id) && (l.codigo || '').trim().toUpperCase() !== 'RET',
+          )
+
+          // Se vinculado à L02, adiciona CANAIS como segunda opção (se já não estiver na lista)
+          if (temVinculoL02 && lojaCanais && !lojasBase.some((l) => l.id === lojaCanais.id)) {
+            lojasFiltradas = [...lojasBase, lojaCanais]
+          } else {
+            lojasFiltradas = lojasBase
+          }
+        }
+
+        // Fallback caso a lista fique vazia (ex: usuário recém-criado sem loja)
+        const listaFinal = lojasFiltradas.length > 0 ? lojasFiltradas : lojasRes
+        setLojas(listaFinal)
         setModelos(modelosRes)
 
-        if (operacionais.length > 0) {
-          setLojaSelecionadaId((prev) => (prev ? prev : operacionais[0].id))
-        } else if (lojasRes.length > 0) {
-          setLojaSelecionadaId((prev) => (prev ? prev : lojasRes[0].id))
-        }
+        // Seleção padrão do usuário de loja é a própria loja
+        // Na L02, continuar L02 por padrão, com Canais como segunda opção.
+        // Se a lojaSelecionadaId anterior não pertencer à lista permitida, redefine.
+        setLojaSelecionadaId((prev) => {
+          if (prev && listaFinal.some((l) => l.id === prev)) {
+            return prev
+          }
+          // Prioriza a loja autorizada principal (não-CANAIS)
+          const primeiraNaoVirtual =
+            listaFinal.find((l) => (l.codigo || '').trim().toUpperCase() !== 'CANAIS') ||
+            listaFinal[0]
+          return primeiraNaoVirtual ? primeiraNaoVirtual.id : ''
+        })
       } catch (err) {
         console.error('Erro ao inicializar metas:', err)
       }
     }
     init()
-  }, [])
+  }, [lojasAutorizadas, perfil, isAdmin, canAccessAllStores, user])
 
   // Carregar config da loja e metas do ano
   const carregarDadosLoja = async () => {
