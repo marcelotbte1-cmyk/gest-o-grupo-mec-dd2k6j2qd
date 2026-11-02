@@ -284,6 +284,18 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           visible: can('despesas', 'visualizar') || isAdmin || perfil === 'Financeiro',
         },
         {
+          label: 'Cartão da Empresa',
+          path: '/cartao-empresa',
+          icon: CreditCard,
+          visible:
+            !isPerfilLojaOuGerente &&
+            (can('cartao_empresa', 'visualizar') ||
+              isAdmin ||
+              perfil === 'Financeiro' ||
+              perfil === 'Responsável pelas Compras' ||
+              perfil === 'Compras'),
+        },
+        {
           label: 'Importações',
           path: '/importacoes',
           icon: UploadCloud,

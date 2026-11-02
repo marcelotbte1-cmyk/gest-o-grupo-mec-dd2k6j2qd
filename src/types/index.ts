@@ -8,6 +8,8 @@ export type PerfilUsuario =
   | 'Financeiro'
   | 'RH'
   | 'Administrador'
+  | 'Responsável pelas Compras'
+  | 'Compras'
   | (string & {})
 
 export type StatusFechamento =

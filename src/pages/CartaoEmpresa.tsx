@@ -1,0 +1,1270 @@
+import React, { useEffect, useState, useMemo } from 'react'
+import Layout from '@/components/Layout'
+import { useAuth } from '@/contexts/AuthContext'
+import { usePermissoes } from '@/contexts/PermissoesContext'
+import pb from '@/lib/pocketbase/client'
+import { formatarMoeda } from '@/lib/formatters'
+import { capitalizarTitulo } from '@/lib/capitalizacao'
+import {
+  CartaoEmpresaCompetencia,
+  CartaoEmpresaLancamento,
+  listarCompetenciasCartao,
+  listarLancamentosCartao,
+  obterOuCriarCompetenciaCartao,
+  criarLancamentoCartao,
+  atualizarLancamentoCartao,
+  excluirLancamentoCartao,
+  enquadrarLancamentoCartao,
+  fecharCompetenciaCartao,
+  TipoEnquadramentoCartao,
+  ClassificacaoEnquadramentoCartao,
+} from '@/services/cartaoEmpresaService'
+import { buscarGruposDespesa, buscarDescricoesDespesa } from '@/services/despesas'
+import type { DespesaFornecedor, DespesaGrupo, DespesaDescricao, Loja } from '@/types'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import { Label } from '@/components/ui/label'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+  DialogDescription,
+} from '@/components/ui/dialog'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Checkbox } from '@/components/ui/checkbox'
+import {
+  CreditCard,
+  Plus,
+  FileText,
+  Paperclip,
+  CheckCircle,
+  Lock,
+  Calendar,
+  Building,
+  DollarSign,
+  AlertCircle,
+  Download,
+  Trash2,
+  Edit,
+  ShieldCheck,
+  Search,
+} from 'lucide-react'
+import { toast } from '@/hooks/use-toast'
+
+// Gera opções de competência para o seletor (últimos 24 meses)
+function gerarCompetenciasRecentes(): string[] {
+  const comps: string[] = []
+  const hoje = new Date()
+  for (let i = 0; i < 24; i++) {
+    const d = new Date(hoje.getFullYear(), hoje.getMonth() - i, 1)
+    const yyyy = d.getFullYear()
+    const mm = String(d.getMonth() + 1).padStart(2, '0')
+    comps.push(`${yyyy}-${mm}`)
+  }
+  return comps
+}
+
+export default function CartaoEmpresa() {
+  const { user } = useAuth()
+  const { can, isAdmin, perfil } = usePermissoes()
+
+  // Usuários de loja NÃO acessam este módulo
+  const isFinanceiro = isAdmin || perfil === 'Financeiro' || perfil === 'Auxiliar Financeiro'
+  const isCompras = perfil === 'Responsável pelas Compras' || perfil === 'Compras'
+  const podeLancar = isCompras || isFinanceiro || can('cartao_empresa', 'criar')
+  const podeAuditar = isFinanceiro || can('cartao_empresa', 'editar')
+  const podeFechar = isFinanceiro || isAdmin
+
+  // Competência selecionada (padrão mês atual)
+  const [competenciaSelecionada, setCompetenciaSelecionada] = useState<string>(() => {
+    const hoje = new Date()
+    return `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}`
+  })
+
+  const [competenciaInfo, setCompetenciaInfo] = useState<CartaoEmpresaCompetencia | null>(null)
+  const [lancamentos, setLancamentos] = useState<CartaoEmpresaLancamento[]>([])
+  const [carregando, setCarregando] = useState<boolean>(true)
+
+  // Dados auxiliares de apoio
+  const [lojas, setLojas] = useState<Loja[]>([])
+  const [fornecedores, setFornecedores] = useState<DespesaFornecedor[]>([])
+  const [grupos, setGrupos] = useState<DespesaGrupo[]>([])
+  const [descricoes, setDescricoes] = useState<DespesaDescricao[]>([])
+
+  // Filtros de busca na lista
+  const [filtroTexto, setFiltroTexto] = useState<string>('')
+  const [filtroStatus, setFiltroStatus] = useState<string>('todos')
+
+  // Modais de Criação / Edição de Lançamento
+  const [modalLancamentoAberto, setModalLancamentoAberto] = useState<boolean>(false)
+  const [lancamentoEdicao, setLancamentoEdicao] = useState<CartaoEmpresaLancamento | null>(null)
+
+  // Formulário de Lançamento
+  const [formLancData, setFormLancData] = useState<string>('')
+  const [formLancFornecedorId, setFormLancFornecedorId] = useState<string>('')
+  const [formLancFornecedorNome, setFormLancFornecedorNome] = useState<string>('')
+  const [formLancValor, setFormLancValor] = useState<string>('')
+  const [formLancNfNumero, setFormLancNfNumero] = useState<string>('')
+  const [formLancNfArquivo, setFormLancNfArquivo] = useState<File | null>(null)
+  const [formLancDescricao, setFormLancDescricao] = useState<string>('')
+  const [formLancLojasMarcadas, setFormLancLojasMarcadas] = useState<Record<string, boolean>>({})
+  const [salvandoLancamento, setSalvandoLancamento] = useState<boolean>(false)
+
+  // Modal de Auditoria e Enquadramento (Financeiro)
+  const [modalAuditoriaAberto, setModalAuditoriaAberto] = useState<boolean>(false)
+  const [lancamentoParaAuditar, setLancamentoParaAuditar] =
+    useState<CartaoEmpresaLancamento | null>(null)
+  const [auditClassificacao, setAuditClassificacao] =
+    useState<ClassificacaoEnquadramentoCartao>('Despesa')
+  const [auditTipo, setAuditTipo] = useState<TipoEnquadramentoCartao>('despesa')
+  const [auditGrupoId, setAuditGrupoId] = useState<string>('')
+  const [auditDescricaoId, setAuditDescricaoId] = useState<string>('')
+  const [salvandoAuditoria, setSalvandoAuditoria] = useState<boolean>(false)
+
+  // Modal de Confirmação de Fechamento da Competência
+  const [modalConfirmarFechamento, setModalConfirmarFechamento] = useState<boolean>(false)
+  const [fechandoCompetencia, setFechandoCompetencia] = useState<boolean>(false)
+
+  // Modal de Exclusão
+  const [modalExcluirAberto, setModalExcluirAberto] = useState<boolean>(false)
+  const [idExclusao, setIdExclusao] = useState<string | null>(null)
+
+  // Carrega lojas, fornecedores, grupos e descrições na montagem
+  useEffect(() => {
+    async function carregarAuxiliares() {
+      try {
+        const [lojasRes, fornRes, gruposRes, descRes] = await Promise.all([
+          pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
+          pb.collection('despesas_fornecedores').getFullList<DespesaFornecedor>({
+            filter: 'ativo = true',
+            sort: 'nome_padronizado',
+          }),
+          buscarGruposDespesa().catch(() => []),
+          buscarDescricoesDespesa().catch(() => []),
+        ])
+        setLojas(lojasRes)
+        setFornecedores(fornRes)
+        setGrupos(gruposRes)
+        setDescricoes(descRes)
+      } catch (err) {
+        console.error('Erro ao carregar dados auxiliares:', err)
+      }
+    }
+    carregarAuxiliares()
+  }, [])
+
+  // Carrega a competência atual e seus lançamentos
+  const carregarDadosCompetencia = async (comp: string) => {
+    setCarregando(true)
+    try {
+      const compInfo = await obterOuCriarCompetenciaCartao(comp)
+      setCompetenciaInfo(compInfo)
+      const lancs = await listarLancamentosCartao(comp)
+      setLancamentos(lancs)
+    } catch (err) {
+      console.error('Erro ao carregar competência do cartão:', err)
+      toast({
+        title: 'Erro ao carregar',
+        description: 'Não foi possível carregar os lançamentos do cartão para a competência.',
+        variant: 'destructive',
+      })
+    } finally {
+      setCarregando(false)
+    }
+  }
+
+  useEffect(() => {
+    if (competenciaSelecionada) {
+      carregarDadosCompetencia(competenciaSelecionada)
+    }
+  }, [competenciaSelecionada])
+
+  const competenciaEstaFechada = competenciaInfo?.status === 'Fechada'
+
+  // Abrir Modal de Novo Lançamento
+  const abrirNovoLancamento = () => {
+    setLancamentoEdicao(null)
+    const hojeStr = new Date().toISOString().slice(0, 10)
+    // Se a competência selecionada for diferente do mês atual, usa o primeiro dia da competência
+    const [anoComp, mesComp] = competenciaSelecionada.split('-')
+    const dataInicial = hojeStr.startsWith(competenciaSelecionada)
+      ? hojeStr
+      : `${anoComp}-${mesComp}-01`
+
+    setFormLancData(dataInicial)
+    setFormLancFornecedorId('')
+    setFormLancFornecedorNome('')
+    setFormLancValor('')
+    setFormLancNfNumero('')
+    setFormLancNfArquivo(null)
+    setFormLancDescricao('')
+    // Inicia todas as lojas desmarcadas
+    const checks: Record<string, boolean> = {}
+    lojas.forEach((l) => {
+      checks[l.id] = false
+    })
+    setFormLancLojasMarcadas(checks)
+    setModalLancamentoAberto(true)
+  }
+
+  // Abrir Modal de Edição de Lançamento
+  const abrirEdicaoLancamento = (lanc: CartaoEmpresaLancamento) => {
+    if (competenciaEstaFechada) {
+      toast({
+        title: 'Competência fechada',
+        description: 'Lançamentos de competência fechada não podem mais ser editados.',
+        variant: 'destructive',
+      })
+      return
+    }
+    setLancamentoEdicao(lanc)
+    setFormLancData(lanc.data)
+    setFormLancFornecedorId(lanc.fornecedor_id || '')
+    setFormLancFornecedorNome(lanc.fornecedor_nome || '')
+    setFormLancValor(String(lanc.valor || ''))
+    setFormLancNfNumero(lanc.nf_numero || '')
+    setFormLancNfArquivo(null)
+    setFormLancDescricao(lanc.descricao || '')
+    const checks: Record<string, boolean> = {}
+    lojas.forEach((l) => {
+      checks[l.id] = (lanc.lojas_ids || []).includes(l.id)
+    })
+    setFormLancLojasMarcadas(checks)
+    setModalLancamentoAberto(true)
+  }
+
+  // Toggle de todas as lojas
+  const marcarTodasLojas = (marcar: boolean) => {
+    const checks: Record<string, boolean> = {}
+    lojas.forEach((l) => {
+      checks[l.id] = marcar
+    })
+    setFormLancLojasMarcadas(checks)
+  }
+
+  // Salvar Lançamento (Criar ou Atualizar)
+  const salvarLancamento = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!formLancData) {
+      toast({
+        title: 'Campo obrigatório',
+        description: 'Informe a data da compra.',
+        variant: 'destructive',
+      })
+      return
+    }
+    const valorNum = parseFloat(formLancValor.replace(',', '.'))
+    if (isNaN(valorNum) || valorNum <= 0) {
+      toast({
+        title: 'Valor inválido',
+        description: 'Informe um valor numérico válido.',
+        variant: 'destructive',
+      })
+      return
+    }
+    if (!formLancFornecedorNome && !formLancFornecedorId) {
+      toast({
+        title: 'Fornecedor obrigatório',
+        description: 'Selecione ou informe o fornecedor.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    const lojasSelecionadasIds = Object.keys(formLancLojasMarcadas).filter(
+      (id) => formLancLojasMarcadas[id],
+    )
+    if (lojasSelecionadasIds.length === 0) {
+      toast({
+        title: 'Destinação por loja obrigatória',
+        description: 'Selecione ao menos 1 loja de destinação para este gasto.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    const lojasSelecionadasNomes = lojasSelecionadasIds
+      .map((id) => lojas.find((l) => l.id === id)?.codigo || '')
+      .filter(Boolean)
+
+    setSalvandoLancamento(true)
+    try {
+      if (lancamentoEdicao) {
+        await atualizarLancamentoCartao({
+          id: lancamentoEdicao.id,
+          data: formLancData,
+          fornecedor_id: formLancFornecedorId || null,
+          fornecedor_nome: formLancFornecedorNome,
+          valor: valorNum,
+          nf_numero: formLancNfNumero,
+          nf_anexo: formLancNfArquivo,
+          descricao: formLancDescricao,
+          lojas_ids: lojasSelecionadasIds,
+          lojas_nomes: lojasSelecionadasNomes,
+          usuario_id: user?.id,
+          usuario_nome: user?.name,
+        })
+        toast({
+          title: 'Lançamento atualizado',
+          description: 'Gasto no cartão atualizado com sucesso.',
+        })
+      } else {
+        await criarLancamentoCartao({
+          competencia: competenciaSelecionada,
+          data: formLancData,
+          fornecedor_id: formLancFornecedorId || null,
+          fornecedor_nome: formLancFornecedorNome,
+          valor: valorNum,
+          nf_numero: formLancNfNumero,
+          nf_anexo: formLancNfArquivo,
+          descricao: formLancDescricao,
+          lojas_ids: lojasSelecionadasIds,
+          lojas_nomes: lojasSelecionadasNomes,
+          usuario_id: user?.id,
+          usuario_nome: user?.name,
+        })
+        toast({
+          title: 'Lançamento registrado',
+          description: 'Compra no cartão salva com sucesso.',
+        })
+      }
+      setModalLancamentoAberto(false)
+      await carregarDadosCompetencia(competenciaSelecionada)
+    } catch (err: any) {
+      console.error('Erro ao salvar lançamento:', err)
+      toast({
+        title: 'Erro ao salvar',
+        description: err.message || 'Falha ao gravar lançamento do cartão.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoLancamento(false)
+    }
+  }
+
+  // Abrir Modal de Auditoria/Enquadramento pelo Financeiro
+  const abrirAuditoria = (lanc: CartaoEmpresaLancamento) => {
+    if (competenciaEstaFechada) {
+      toast({
+        title: 'Competência fechada',
+        description: 'Lançamentos de competência fechada não podem mais ser auditados.',
+        variant: 'destructive',
+      })
+      return
+    }
+    setLancamentoParaAuditar(lanc)
+    const classifAtual = lanc.classificacao || 'Despesa'
+    setAuditClassificacao(classifAtual)
+    setAuditTipo(classifAtual === 'CMV' ? 'fornecedor' : 'despesa')
+    setAuditGrupoId(lanc.grupo_id || '')
+    setAuditDescricaoId(lanc.descricao_id || '')
+    setModalAuditoriaAberto(true)
+  }
+
+  // Salvar Auditoria/Enquadramento
+  const salvarAuditoria = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!lancamentoParaAuditar) return
+
+    if (auditClassificacao === 'Despesa' && !auditGrupoId) {
+      toast({
+        title: 'Grupo obrigatório',
+        description: 'Para enquadramento como Despesa, selecione o grupo de despesas.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    setSalvandoAuditoria(true)
+    try {
+      await enquadrarLancamentoCartao({
+        id: lancamentoParaAuditar.id,
+        classificacao: auditClassificacao,
+        tipo_enquadramento: auditClassificacao === 'CMV' ? 'fornecedor' : 'despesa',
+        grupo_id: auditClassificacao === 'Despesa' ? auditGrupoId : null,
+        descricao_id: auditClassificacao === 'Despesa' ? auditDescricaoId : null,
+        usuario_id: user?.id,
+        usuario_nome: user?.name,
+      })
+      toast({
+        title: 'Auditoria concluída',
+        description: `Lançamento enquadrado com sucesso como ${auditClassificacao}.`,
+      })
+      setModalAuditoriaAberto(false)
+      await carregarDadosCompetencia(competenciaSelecionada)
+    } catch (err: any) {
+      console.error('Erro ao auditar lançamento:', err)
+      toast({
+        title: 'Erro ao auditar',
+        description: err.message || 'Falha ao salvar auditoria do lançamento.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoAuditoria(false)
+    }
+  }
+
+  // Confirmar e Executar Fechamento da Competência
+  const executarFechamentoCompetencia = async () => {
+    setFechandoCompetencia(true)
+    try {
+      const res = await fecharCompetenciaCartao({
+        competencia: competenciaSelecionada,
+        usuario_id: user?.id,
+        usuario_nome: user?.name,
+        lojasCadastradas: lojas,
+      })
+      toast({
+        title: 'Competência Fechada com Sucesso!',
+        description: `${res.totalProcessados} lançamento(s) processado(s) e ${res.totalDespesasCriadas} despesa(s) gerada(s) por loja na DRE.`,
+      })
+      setModalConfirmarFechamento(false)
+      await carregarDadosCompetencia(competenciaSelecionada)
+    } catch (err: any) {
+      console.error('Erro ao fechar competência:', err)
+      toast({
+        title: 'Falha no fechamento',
+        description: err.message || 'Erro ao fechar competência do cartão.',
+        variant: 'destructive',
+      })
+    } finally {
+      setFechandoCompetencia(false)
+    }
+  }
+
+  // Confirmar Exclusão
+  const confirmarExclusao = async () => {
+    if (!idExclusao) return
+    try {
+      await excluirLancamentoCartao(idExclusao)
+      toast({ title: 'Lançamento excluído', description: 'Registro removido com sucesso.' })
+      setModalExcluirAberto(false)
+      setIdExclusao(null)
+      await carregarDadosCompetencia(competenciaSelecionada)
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao excluir',
+        description: err.message || 'Não foi possível excluir o lançamento.',
+        variant: 'destructive',
+      })
+    }
+  }
+
+  // Filtro dos lançamentos exibidos na grade
+  const lancamentosFiltrados = useMemo(() => {
+    return lancamentos.filter((lanc) => {
+      if (filtroStatus !== 'todos' && lanc.status !== filtroStatus) {
+        return false
+      }
+      if (filtroTexto.trim()) {
+        const termo = filtroTexto.toLowerCase()
+        const forn = (lanc.fornecedor_nome || '').toLowerCase()
+        const desc = (lanc.descricao || '').toLowerCase()
+        const nf = (lanc.nf_numero || '').toLowerCase()
+        if (!forn.includes(termo) && !desc.includes(termo) && !nf.includes(termo)) {
+          return false
+        }
+      }
+      return true
+    })
+  }, [lancamentos, filtroStatus, filtroTexto])
+
+  // Cálculos consolidados da competência
+  const totalCompetencia = useMemo(() => {
+    return lancamentos.reduce((acc, cur) => acc + (cur.valor || 0), 0)
+  }, [lancamentos])
+
+  const totalAuditados = useMemo(() => {
+    return lancamentos.filter((l) => l.status === 'Auditado').length
+  }, [lancamentos])
+
+  const descricoesFiltradasPorGrupo = useMemo(() => {
+    if (!auditGrupoId) return descricoes
+    return descricoes.filter((d) => d.grupo_id === auditGrupoId)
+  }, [descricoes, auditGrupoId])
+
+  return (
+    <Layout>
+      <div className="p-4 md:p-6 space-y-6 max-w-7xl mx-auto">
+        {/* Cabeçalho do Módulo */}
+        <div className="border-b pb-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <CreditCard className="w-6 h-6 text-slate-700" />
+              <h1 className="text-xl md:text-2xl font-bold tracking-tight text-slate-900">
+                Cartão da Empresa
+              </h1>
+            </div>
+            <p className="text-sm text-slate-600 mt-1">
+              Comprovação mensal de compras com cartão de crédito corporativo, auditoria financeira
+              e rateio automático na DRE por loja.
+            </p>
+          </div>
+
+          {/* Seletor de Competência e Ações */}
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-slate-700">Competência:</span>
+              <Select
+                value={competenciaSelecionada}
+                onValueChange={(val) => setCompetenciaSelecionada(val)}
+              >
+                <SelectTrigger className="w-36 h-9 text-xs font-medium">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {gerarCompetenciasRecentes().map((c) => (
+                    <SelectItem key={c} value={c} className="text-xs">
+                      {c}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {podeLancar && !competenciaEstaFechada && (
+              <Button
+                onClick={abrirNovoLancamento}
+                size="sm"
+                className="h-9 gap-1.5 text-xs bg-slate-900 text-white hover:bg-slate-800"
+              >
+                <Plus className="w-4 h-4" />
+                Novo Lançamento
+              </Button>
+            )}
+
+            {podeFechar && !competenciaEstaFechada && lancamentos.length > 0 && (
+              <Button
+                onClick={() => setModalConfirmarFechamento(true)}
+                size="sm"
+                variant="outline"
+                className="h-9 gap-1.5 text-xs border-emerald-600 text-emerald-700 hover:bg-emerald-50"
+              >
+                <Lock className="w-4 h-4" />
+                Fechar Competência
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* Régua Linear de Status e Resumo (Texto linear, sem badges) */}
+        <div className="bg-white border rounded-lg p-4 grid grid-cols-1 md:grid-cols-4 gap-4 text-xs text-slate-700">
+          <div>
+            <span className="font-semibold text-slate-500 block">Status da Competência</span>
+            <span className="text-sm font-bold text-slate-900 mt-0.5 block">
+              {competenciaEstaFechada ? 'Fechada (Imutável)' : competenciaInfo?.status || 'Aberta'}
+            </span>
+            {competenciaEstaFechada && competenciaInfo?.fechado_por_nome && (
+              <span className="text-[11px] text-slate-500 block mt-0.5">
+                Fechado por {competenciaInfo.fechado_por_nome}
+              </span>
+            )}
+          </div>
+
+          <div>
+            <span className="font-semibold text-slate-500 block">Total de Compras</span>
+            <span className="text-sm font-bold text-slate-900 mt-0.5 block">
+              {formatarMoeda(totalCompetencia)}
+            </span>
+            <span className="text-[11px] text-slate-500 block mt-0.5">
+              {lancamentos.length} compra(s) registrada(s)
+            </span>
+          </div>
+
+          <div>
+            <span className="font-semibold text-slate-500 block">Progresso da Auditoria</span>
+            <span className="text-sm font-bold text-slate-900 mt-0.5 block">
+              {totalAuditados} de {lancamentos.length} auditados
+            </span>
+            <span className="text-[11px] text-slate-500 block mt-0.5">
+              {lancamentos.length - totalAuditados === 0
+                ? 'Todos os itens auditados'
+                : `${lancamentos.length - totalAuditados} pendente(s) de enquadramento`}
+            </span>
+          </div>
+
+          <div>
+            <span className="font-semibold text-slate-500 block">Integração DRE</span>
+            <span className="text-sm font-bold text-slate-900 mt-0.5 block">
+              {competenciaEstaFechada ? 'Rateado nas lojas' : 'Pendente de fechamento'}
+            </span>
+            <span className="text-[11px] text-slate-500 block mt-0.5">
+              Divisão igual pelas lojas marcadas
+            </span>
+          </div>
+        </div>
+
+        {/* Filtros e Busca */}
+        <div className="flex flex-col md:flex-row items-center justify-between gap-3 text-xs">
+          <div className="relative w-full md:w-80">
+            <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-2.5" />
+            <Input
+              value={filtroTexto}
+              onChange={(e) => setFiltroTexto(e.target.value)}
+              placeholder="Buscar por fornecedor, NF ou descrição..."
+              className="pl-8 h-9 text-xs"
+            />
+          </div>
+
+          <div className="flex items-center gap-2 w-full md:w-auto justify-end">
+            <span className="text-slate-600 font-medium">Status do lançamento:</span>
+            <Select value={filtroStatus} onValueChange={setFiltroStatus}>
+              <SelectTrigger className="w-40 h-9 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="todos" className="text-xs">
+                  Todos ({lancamentos.length})
+                </SelectItem>
+                <SelectItem value="Lancado" className="text-xs">
+                  Lançado ({lancamentos.filter((l) => l.status === 'Lancado').length})
+                </SelectItem>
+                <SelectItem value="Em auditoria" className="text-xs">
+                  Em auditoria ({lancamentos.filter((l) => l.status === 'Em auditoria').length})
+                </SelectItem>
+                <SelectItem value="Auditado" className="text-xs">
+                  Auditado ({lancamentos.filter((l) => l.status === 'Auditado').length})
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
+        {/* Grade de Lançamentos */}
+        <div className="bg-white border rounded-lg overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="bg-slate-50 border-b text-slate-700 font-semibold uppercase tracking-wider text-[11px]">
+                <tr>
+                  <th className="py-2.5 px-3">Data</th>
+                  <th className="py-2.5 px-3">Fornecedor</th>
+                  <th className="py-2.5 px-3">Descrição Livre</th>
+                  <th className="py-2.5 px-3">NF / Anexo</th>
+                  <th className="py-2.5 px-3 text-right">Valor Total</th>
+                  <th className="py-2.5 px-3">Destinação Lojas</th>
+                  <th className="py-2.5 px-3">Enquadramento</th>
+                  <th className="py-2.5 px-3">Status</th>
+                  <th className="py-2.5 px-3 text-center">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-slate-700">
+                {carregando ? (
+                  <tr>
+                    <td colSpan={9} className="py-8 text-center text-slate-500">
+                      Carregando lançamentos da competência...
+                    </td>
+                  </tr>
+                ) : lancamentosFiltrados.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="py-8 text-center text-slate-500">
+                      Nenhum lançamento registrado nesta competência.
+                    </td>
+                  </tr>
+                ) : (
+                  lancamentosFiltrados.map((lanc) => {
+                    const temAnexo = Boolean(lanc.nf_anexo)
+                    const urlAnexo = temAnexo ? pb.files.getUrl(lanc, lanc.nf_anexo!) : null
+                    const qtdLojas = (lanc.lojas_ids || []).length
+                    const rateioUnitario = qtdLojas > 0 ? lanc.valor / qtdLojas : lanc.valor
+
+                    return (
+                      <tr key={lanc.id} className="hover:bg-slate-50/80 transition-colors">
+                        {/* Data */}
+                        <td className="py-2.5 px-3 whitespace-nowrap font-medium text-slate-900">
+                          {lanc.data.split('-').reverse().join('/')}
+                        </td>
+
+                        {/* Fornecedor */}
+                        <td className="py-2.5 px-3 font-semibold text-slate-900">
+                          {lanc.fornecedor_nome}
+                        </td>
+
+                        {/* Descrição livre */}
+                        <td className="py-2.5 px-3 max-w-xs truncate" title={lanc.descricao}>
+                          {lanc.descricao || '—'}
+                        </td>
+
+                        {/* NF / Anexo */}
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <span>{lanc.nf_numero ? `NF ${lanc.nf_numero}` : 'S/N'}</span>
+                            {urlAnexo && (
+                              <a
+                                href={urlAnexo}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-slate-600 hover:text-slate-900 inline-flex items-center"
+                                title="Visualizar nota fiscal anexada"
+                              >
+                                <Paperclip className="w-3.5 h-3.5 text-blue-600" />
+                              </a>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* Valor Total */}
+                        <td className="py-2.5 px-3 text-right font-bold text-slate-900 whitespace-nowrap">
+                          {formatarMoeda(lanc.valor)}
+                        </td>
+
+                        {/* Destinação Lojas */}
+                        <td className="py-2.5 px-3">
+                          <div className="flex flex-col text-[11px]">
+                            <span className="font-medium text-slate-900">
+                              {qtdLojas === lojas.length
+                                ? 'Todas as lojas'
+                                : (lanc.lojas_nomes || []).join(', ') || `${qtdLojas} loja(s)`}
+                            </span>
+                            {qtdLojas > 1 && (
+                              <span className="text-slate-500">
+                                {qtdLojas} parcelas de {formatarMoeda(rateioUnitario)}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* Enquadramento (Despesa x CMV) */}
+                        <td className="py-2.5 px-3">
+                          {lanc.classificacao ? (
+                            <div className="flex flex-col text-[11px]">
+                              <span className="font-semibold text-slate-900">
+                                {lanc.classificacao === 'CMV'
+                                  ? 'CMV (Fornecedor)'
+                                  : `Despesa: ${lanc.expand?.grupo_id?.nome || 'Grupo Definido'}`}
+                              </span>
+                              {lanc.auditado_por_nome && (
+                                <span className="text-slate-500 text-[10px]">
+                                  Auditado por {lanc.auditado_por_nome}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400 italic">Pendente de auditoria</span>
+                          )}
+                        </td>
+
+                        {/* Status linear, sem badges */}
+                        <td className="py-2.5 px-3 whitespace-nowrap text-[11px]">
+                          {lanc.status === 'Auditado' && (
+                            <span className="text-emerald-700 font-semibold">Auditado</span>
+                          )}
+                          {lanc.status === 'Em auditoria' && (
+                            <span className="text-amber-700 font-semibold">Em auditoria</span>
+                          )}
+                          {lanc.status === 'Lancado' && (
+                            <span className="text-slate-600 font-semibold">Lançado</span>
+                          )}
+                        </td>
+
+                        {/* Ações */}
+                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                          <div className="flex items-center justify-center gap-1">
+                            {/* Auditoria pelo Financeiro */}
+                            {podeAuditar && !competenciaEstaFechada && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 px-2 text-xs text-blue-700 hover:text-blue-900 hover:bg-blue-50"
+                                onClick={() => abrirAuditoria(lanc)}
+                                title="Auditar e enquadrar gasto"
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5 mr-1" />
+                                Auditar
+                              </Button>
+                            )}
+
+                            {/* Editar pelo Compras / Financeiro */}
+                            {podeLancar && !competenciaEstaFechada && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 w-7 p-0 text-slate-600 hover:text-slate-900"
+                                onClick={() => abrirEdicaoLancamento(lanc)}
+                                title="Editar lançamento"
+                              >
+                                <Edit className="w-3.5 h-3.5" />
+                              </Button>
+                            )}
+
+                            {/* Excluir */}
+                            {podeLancar && !competenciaEstaFechada && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 w-7 p-0 text-red-600 hover:text-red-800"
+                                onClick={() => {
+                                  setIdExclusao(lanc.id)
+                                  setModalExcluirAberto(true)
+                                }}
+                                title="Excluir lançamento"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </Button>
+                            )}
+
+                            {competenciaEstaFechada && (
+                              <span className="text-[10px] text-slate-400 italic">Fechado</span>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Modal de Lançamento / Edição */}
+        <Dialog open={modalLancamentoAberto} onOpenChange={setModalLancamentoAberto}>
+          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle className="text-base font-bold text-slate-900">
+                {lancamentoEdicao
+                  ? 'Editar Lançamento do Cartão'
+                  : 'Novo Lançamento — Cartão da Empresa'}
+              </DialogTitle>
+              <DialogDescription className="text-xs text-slate-600">
+                Competência: <strong className="text-slate-900">{competenciaSelecionada}</strong>.
+                Registre os dados da nota e marque as lojas de destino.
+              </DialogDescription>
+            </DialogHeader>
+
+            <form onSubmit={salvarLancamento} className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {/* Data */}
+                <div>
+                  <Label className="text-xs font-semibold text-slate-700">Data da Compra *</Label>
+                  <Input
+                    type="date"
+                    value={formLancData}
+                    onChange={(e) => setFormLancData(e.target.value)}
+                    required
+                    className="h-8 text-xs mt-1"
+                  />
+                </div>
+
+                {/* Fornecedor Pré-cadastrado */}
+                <div className="md:col-span-2">
+                  <Label className="text-xs font-semibold text-slate-700">
+                    Fornecedor (Pré-cadastrado) *
+                  </Label>
+                  <div className="flex gap-1.5 mt-1">
+                    <Select
+                      value={formLancFornecedorId}
+                      onValueChange={(val) => {
+                        setFormLancFornecedorId(val)
+                        const f = fornecedores.find((item) => item.id === val)
+                        if (f) setFormLancFornecedorNome(f.nome_padronizado)
+                      }}
+                    >
+                      <SelectTrigger className="h-8 text-xs flex-1">
+                        <SelectValue placeholder="Selecione um fornecedor cadastrado" />
+                      </SelectTrigger>
+                      <SelectContent className="max-h-60">
+                        {fornecedores.map((f) => (
+                          <SelectItem key={f.id} value={f.id} className="text-xs">
+                            {f.nome_padronizado}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {/* Campo de nome livre caso o fornecedor não esteja na lista inicial */}
+                  <Input
+                    value={formLancFornecedorNome}
+                    onChange={(e) => setFormLancFornecedorNome(capitalizarTitulo(e.target.value))}
+                    placeholder="Ou digite o nome do fornecedor..."
+                    className="h-8 text-xs mt-1.5"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {/* Valor Total */}
+                <div>
+                  <Label className="text-xs font-semibold text-slate-700">Valor Total (R$) *</Label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={formLancValor}
+                    onChange={(e) => setFormLancValor(e.target.value)}
+                    placeholder="0,00"
+                    required
+                    className="h-8 text-xs mt-1"
+                  />
+                </div>
+
+                {/* Número da NF */}
+                <div>
+                  <Label className="text-xs font-semibold text-slate-700">Número da NF</Label>
+                  <Input
+                    value={formLancNfNumero}
+                    onChange={(e) => setFormLancNfNumero(e.target.value)}
+                    placeholder="Ex: 12345"
+                    className="h-8 text-xs mt-1"
+                  />
+                </div>
+              </div>
+
+              {/* Anexo de Arquivo da NF */}
+              <div>
+                <Label className="text-xs font-semibold text-slate-700">
+                  Anexo da Nota Fiscal (PDF, Imagem)
+                </Label>
+                <Input
+                  type="file"
+                  accept="image/*,application/pdf"
+                  onChange={(e) => setFormLancNfArquivo(e.target.files?.[0] || null)}
+                  className="h-9 text-xs mt-1 file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-xs file:bg-slate-100"
+                />
+                {lancamentoEdicao?.nf_anexo && !formLancNfArquivo && (
+                  <span className="text-[11px] text-slate-500 block mt-1">
+                    Arquivo atual: {lancamentoEdicao.nf_anexo}
+                  </span>
+                )}
+              </div>
+
+              {/* Descrição Livre */}
+              <div>
+                <Label className="text-xs font-semibold text-slate-700">
+                  Descrição Livre do Gasto
+                </Label>
+                <Textarea
+                  value={formLancDescricao}
+                  onChange={(e) => setFormLancDescricao(e.target.value)}
+                  placeholder="Detalhes sobre a compra realizada (ex: compra emergencial de lâmpadas LED, materiais de escritório...)"
+                  rows={2}
+                  className="text-xs mt-1"
+                />
+              </div>
+
+              {/* Destinação por Loja via Checkboxes */}
+              <div className="border rounded-md p-3 bg-slate-50/60">
+                <div className="flex items-center justify-between pb-2 border-b mb-2">
+                  <Label className="text-xs font-bold text-slate-800">
+                    Destinação por Loja (Rateio Proporcional) *
+                  </Label>
+                  <div className="flex gap-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 text-[11px] px-1.5"
+                      onClick={() => marcarTodasLojas(true)}
+                    >
+                      Marcar Todas
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 text-[11px] px-1.5"
+                      onClick={() => marcarTodasLojas(false)}
+                    >
+                      Desmarcar
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
+                  {lojas.map((l) => (
+                    <label
+                      key={l.id}
+                      className="flex items-center gap-2 p-1.5 rounded hover:bg-white text-slate-800 cursor-pointer border border-transparent hover:border-slate-200"
+                    >
+                      <Checkbox
+                        checked={Boolean(formLancLojasMarcadas[l.id])}
+                        onCheckedChange={(checked) => {
+                          setFormLancLojasMarcadas((prev) => ({
+                            ...prev,
+                            [l.id]: Boolean(checked),
+                          }))
+                        }}
+                      />
+                      <span className="text-xs truncate font-medium">
+                        {l.codigo} - {l.nome}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+
+                <div className="mt-2 text-[11px] text-slate-600">
+                  Lojas selecionadas:{' '}
+                  <strong>
+                    {Object.values(formLancLojasMarcadas).filter(Boolean).length} de {lojas.length}
+                  </strong>
+                </div>
+              </div>
+
+              <DialogFooter className="pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setModalLancamentoAberto(false)}
+                  disabled={salvandoLancamento}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={salvandoLancamento}
+                  className="bg-slate-900 text-white hover:bg-slate-800"
+                >
+                  {salvandoLancamento ? 'Salvando...' : 'Salvar Lançamento'}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+
+        {/* Modal de Auditoria e Enquadramento (Financeiro) */}
+        <Dialog open={modalAuditoriaAberto} onOpenChange={setModalAuditoriaAberto}>
+          <DialogContent className="max-w-lg">
+            <DialogHeader>
+              <DialogTitle className="text-base font-bold text-slate-900">
+                Auditoria Financeira — Enquadramento de Gasto
+              </DialogTitle>
+              <DialogDescription className="text-xs text-slate-600">
+                Defina se este gasto entra como Despesa operacional (com grupo) ou como CMV (custo
+                de mercadoria/fornecedor).
+              </DialogDescription>
+            </DialogHeader>
+
+            {lancamentoParaAuditar && (
+              <form onSubmit={salvarAuditoria} className="space-y-4 text-xs">
+                {/* Resumo do lançamento */}
+                <div className="bg-slate-50 p-3 rounded border space-y-1">
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Fornecedor:</span>
+                    <strong className="text-slate-900">
+                      {lancamentoParaAuditar.fornecedor_nome}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Valor Total:</span>
+                    <strong className="text-slate-900">
+                      {formatarMoeda(lancamentoParaAuditar.valor)}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Nota Fiscal:</span>
+                    <span className="text-slate-900">
+                      {lancamentoParaAuditar.nf_numero
+                        ? `NF ${lancamentoParaAuditar.nf_numero}`
+                        : 'S/N'}
+                    </span>
+                  </div>
+                  {lancamentoParaAuditar.descricao && (
+                    <div className="flex justify-between pt-1 border-t mt-1">
+                      <span className="text-slate-500">Descrição:</span>
+                      <span className="text-slate-800 text-right">
+                        {lancamentoParaAuditar.descricao}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Tipo de Enquadramento */}
+                <div>
+                  <Label className="text-xs font-semibold text-slate-700">
+                    Enquadramento Contábil *
+                  </Label>
+                  <div className="grid grid-cols-2 gap-3 mt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuditClassificacao('Despesa')
+                        setAuditTipo('despesa')
+                      }}
+                      className={`p-3 rounded border text-left transition-all ${
+                        auditClassificacao === 'Despesa'
+                          ? 'border-slate-900 bg-slate-900 text-white'
+                          : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-800'
+                      }`}
+                    >
+                      <span className="font-bold text-xs block">Despesa Operacional</span>
+                      <span className="text-[11px] opacity-80 block mt-0.5">
+                        Alimenta grupo de despesa na DRE
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuditClassificacao('CMV')
+                        setAuditTipo('fornecedor')
+                        setAuditGrupoId('')
+                        setAuditDescricaoId('')
+                      }}
+                      className={`p-3 rounded border text-left transition-all ${
+                        auditClassificacao === 'CMV'
+                          ? 'border-slate-900 bg-slate-900 text-white'
+                          : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-800'
+                      }`}
+                    >
+                      <span className="font-bold text-xs block">CMV (Fornecedor)</span>
+                      <span className="text-[11px] opacity-80 block mt-0.5">
+                        Custo de mercadoria do fornecedor
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Seleção de Grupo e Descrição (se Despesa) */}
+                {auditClassificacao === 'Despesa' && (
+                  <div className="space-y-3 pt-1">
+                    <div>
+                      <Label className="text-xs font-semibold text-slate-700">
+                        Grupo de Despesa *
+                      </Label>
+                      <Select value={auditGrupoId} onValueChange={setAuditGrupoId}>
+                        <SelectTrigger className="h-8 text-xs mt-1">
+                          <SelectValue placeholder="Selecione o grupo na DRE..." />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-60">
+                          {grupos.map((g) => (
+                            <SelectItem key={g.id} value={g.id} className="text-xs">
+                              {g.nome} ({g.marca})
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div>
+                      <Label className="text-xs font-semibold text-slate-700">
+                        Classificação / Descrição Padronizada (Opcional)
+                      </Label>
+                      <Select value={auditDescricaoId} onValueChange={setAuditDescricaoId}>
+                        <SelectTrigger className="h-8 text-xs mt-1">
+                          <SelectValue placeholder="Selecione a descrição se houver..." />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-60">
+                          {descricoesFiltradasPorGrupo.map((d) => (
+                            <SelectItem key={d.id} value={d.id} className="text-xs">
+                              {d.descricao_padronizada}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                )}
+
+                <DialogFooter className="pt-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setModalAuditoriaAberto(false)}
+                    disabled={salvandoAuditoria}
+                  >
+                    Cancelar
+                  </Button>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={salvandoAuditoria}
+                    className="bg-slate-900 text-white hover:bg-slate-800"
+                  >
+                    {salvandoAuditoria ? 'Gravando...' : 'Confirmar Enquadramento'}
+                  </Button>
+                </DialogFooter>
+              </form>
+            )}
+          </DialogContent>
+        </Dialog>
+
+        {/* Modal de Confirmação de Fechamento da Competência */}
+        <AlertDialog open={modalConfirmarFechamento} onOpenChange={setModalConfirmarFechamento}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle className="text-base font-bold text-slate-900">
+                Confirmar Fechamento da Competência {competenciaSelecionada}?
+              </AlertDialogTitle>
+              <AlertDialogDescription className="text-xs text-slate-600 space-y-2">
+                <p>
+                  Esta ação é <strong>explícita e definitiva</strong>. Ao fechar a competência:
+                </p>
+                <ul className="list-disc pl-4 space-y-1">
+                  <li>
+                    O valor de cada lançamento será <strong>dividido igualmente</strong> entre as
+                    lojas marcadas.
+                  </li>
+                  <li>
+                    Cada parcela será inserida automaticamente como despesa por loja no módulo de
+                    Despesas existente (alimentando a DRE).
+                  </li>
+                  <li>
+                    Todos os lançamentos desta competência ficarão{' '}
+                    <strong>bloqueados para novas edições</strong>.
+                  </li>
+                </ul>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={fechandoCompetencia} className="text-xs">
+                Cancelar
+              </AlertDialogCancel>
+              <AlertDialogAction
+                onClick={executarFechamentoCompetencia}
+                disabled={fechandoCompetencia}
+                className="bg-emerald-700 text-white hover:bg-emerald-800 text-xs"
+              >
+                {fechandoCompetencia ? 'Fechando e Rateando...' : 'Confirmar e Fechar Competência'}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
+        {/* Modal de Confirmação de Exclusão */}
+        <AlertDialog open={modalExcluirAberto} onOpenChange={setModalExcluirAberto}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle className="text-base font-bold text-slate-900">
+                Excluir Lançamento?
+              </AlertDialogTitle>
+              <AlertDialogDescription className="text-xs text-slate-600">
+                Tem certeza que deseja remover este lançamento do Cartão da Empresa? Esta ação não
+                pode ser desfeita.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel className="text-xs">Cancelar</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={confirmarExclusao}
+                className="bg-red-600 text-white hover:bg-red-700 text-xs"
+              >
+                Excluir
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </div>
+    </Layout>
+  )
+}

@@ -19,6 +19,7 @@ import Metas from '@/pages/Metas'
 import Impostos from '@/pages/Impostos'
 import Contratos from '@/pages/Contratos'
 import Despesas from '@/pages/Despesas'
+import CartaoEmpresa from '@/pages/CartaoEmpresa'
 import AuditoriaFechamentoCacau from '@/pages/AuditoriaFechamentoCacau'
 import Importacoes from '@/pages/Importacoes'
 import DashboardLoja from '@/pages/DashboardLoja'
@@ -259,6 +260,14 @@ export function App() {
                   element={
                     <ProtectedRoute submodulo="despesas" acao="visualizar">
                       <Despesas />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/cartao-empresa"
+                  element={
+                    <ProtectedRoute submodulo="cartao_empresa" acao="visualizar">
+                      <CartaoEmpresa />
                     </ProtectedRoute>
                   }
                 />
