@@ -53,4 +53,4 @@ fs.writeFileSync(
 )
 
 console.log(`[generate-version] public/version.json gerado com versão ${versionStr}`)
-// Force build commit trigger 0.0.347 — exclusao e zeramento fornecedores cartao
+// Force build commit trigger 0.0.347 — force build commit
