@@ -5,7 +5,7 @@
  */
 
 import packageJson from '../../package.json'
-import { GENERATED_BUILD_TIME } from './buildTime.generated'
+import { GENERATED_BUILD_TIME, GENERATED_APP_VERSION } from './buildTime.generated'
 
 // Timestamp do bundle atualizado para este ciclo
 // 1) Se __BUILD_TIME__ for injetado pelo bundler define, usa-o
@@ -18,7 +18,7 @@ export const BUILD_TIME =
       ? GENERATED_BUILD_TIME
       : new Date().toISOString()
 
-// Versão da aplicação obtida do package.json para nunca mais dessincronizar
+// Versão da aplicação obtida do buildTime.generated / package.json para nunca mais dessincronizar
 export const APP_RAW_VERSION =
   typeof GENERATED_APP_VERSION !== 'undefined' && GENERATED_APP_VERSION
     ? GENERATED_APP_VERSION

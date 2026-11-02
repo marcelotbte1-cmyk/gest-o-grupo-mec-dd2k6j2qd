@@ -40,6 +40,7 @@ import {
   replicarMargensMesAnterior,
   replicarMargensAnoInteiro,
   listarMargensDRE,
+  identificarOperacaoCodigoLoja,
 } from '@/services/despesas'
 
 export interface DreModuloTabProps {
@@ -77,8 +78,10 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
 
   const [carregando, setCarregando] = useState<boolean>(true)
   const [salvandoMargens, setSalvandoMargens] = useState<boolean>(false)
+  const [salvandoLojaId, setSalvandoLojaId] = useState<string | null>(null)
   const [dreResumo, setDreResumo] = useState<DreCompetenciaResumo | null>(null)
   const [margensEditaveis, setMargensEditaveis] = useState<Record<string, string>>({})
+  const [margensPorLoja, setMargensPorLoja] = useState<Record<string, string>>({})
   const [houvePreenchimentoSugerido, setHouvePreenchimentoSugerido] = useState<boolean>(false)
   const [detalheAberto, setDetalheAberto] = useState<'nenhum' | 'faturamento' | 'despesas'>(
     'nenhum',
@@ -128,6 +131,20 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
           lojas,
         })
         setDreResumo(resumo)
+
+        // Busca todas as margens cadastradas na competência para carregar loja a loja
+        const margensDaCompetencia = await listarMargensDRE(competencia)
+        const mapaLojaMargem: Record<string, string> = {}
+        for (const m of margensDaCompetencia) {
+          if (
+            m.loja_id &&
+            m.margem_cmv_percentual !== undefined &&
+            m.margem_cmv_percentual !== null
+          ) {
+            mapaLojaMargem[m.loja_id] = String(m.margem_cmv_percentual)
+          }
+        }
+        setMargensPorLoja(mapaLojaMargem)
 
         // Monta estado das margens editáveis
         const editMap: Record<string, string> = {}
@@ -258,6 +275,7 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
         setDreResumo(resumoAnual)
         setHouvePreenchimentoSugerido(false)
         setMargensEditaveis({})
+        setMargensPorLoja({})
       }
     } catch (err: any) {
       console.error('Erro ao calcular DRE:', err)
@@ -467,6 +485,60 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
       })
     } finally {
       setProcessandoReplicacao(false)
+    }
+  }
+
+  // Salvar a margem de lucro bruto de UMA loja individualmente no consolidado
+  const handleSalvarMargemIndividualLoja = async (
+    loja: Loja,
+    operacaoCodigo: string,
+    operacaoNome: string,
+  ) => {
+    if (!podeGerenciar) return
+    const valStr = margensPorLoja[loja.id] ?? ''
+    const valNum = parseFloat(valStr.replace(',', '.'))
+    if (isNaN(valNum) || valNum < 0) {
+      toast({
+        title: 'Margem inválida',
+        description: `Informe um percentual de margem válido para a loja ${loja.codigo}.`,
+        variant: 'destructive',
+      })
+      return
+    }
+
+    setSalvandoLojaId(loja.id)
+    try {
+      await salvarMargemLojaOperacao({
+        competencia,
+        loja_id: loja.id,
+        operacao_codigo: operacaoCodigo,
+        operacao_nome: operacaoNome,
+        margem_cmv_percentual: valNum,
+        ajustado_por_id: usuarioId,
+        ajustado_por_nome: usuarioNome,
+        observacao: `Margem individual da loja ${loja.codigo} (${competencia})`,
+      })
+
+      toast({
+        title: 'Margem individual salva',
+        description: `Margem de ${valNum}% salva com sucesso para ${loja.codigo}. As demais lojas não foram alteradas.`,
+      })
+
+      await carregarDadosDRE()
+      if (onMargensAlteradas) {
+        await onMargensAlteradas()
+      }
+      if (recarregarGradeAno) {
+        await recarregarGradeAno()
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao salvar margem individual',
+        description: err?.message || `Falha ao gravar margem da loja ${loja.codigo}.`,
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoLojaId(null)
     }
   }
 
@@ -847,12 +919,57 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
             {dreResumo?.operacoes.map((op) => {
               const valorInput = margensEditaveis[op.operacaoCodigo] ?? ''
               const numVal = parseFloat(valorInput.replace(',', '.')) || 0
-              const cmvCalculadoPrev = op.faturamento * ((100 - numVal) / 100)
+
+              // Identifica as lojas pertencentes a esta operação
+              const lojasDestaOperacao = lojas.filter(
+                (l) => identificarOperacaoCodigoLoja(l).codigo === op.operacaoCodigo,
+              )
+
+              // Mapeia o faturamento de cada loja nesta operação a partir dos itens detalhados de faturamento
+              const faturamentoPorLojaId = new Map<string, number>()
+              if (dreResumo?.itensFaturamento) {
+                for (const item of dreResumo.itensFaturamento) {
+                  if (item.operacaoCodigo === op.operacaoCodigo) {
+                    const ljEncontrada = lojas.find((l) => l.codigo === item.lojaCodigo)
+                    if (ljEncontrada) {
+                      faturamentoPorLojaId.set(
+                        ljEncontrada.id,
+                        (faturamentoPorLojaId.get(ljEncontrada.id) || 0) + item.valor,
+                      )
+                    }
+                  }
+                }
+              }
+
+              // Se lojaSelecionadaId !== 'todas', calcula pelo campo de referência único
+              // Se 'todas', recalcula o CMV da operação somando o CMV de cada loja usando a margem individual da própria loja
+              let cmvCalculadoPrev = 0
+              if (lojaSelecionadaId === 'todas') {
+                let somaCmvLojas = 0
+                let temAlgumaMargemLoja = false
+                for (const lj of lojasDestaOperacao) {
+                  const mStr = margensPorLoja[lj.id] ?? ''
+                  const mNum = parseFloat(mStr.replace(',', '.'))
+                  const fatLj = faturamentoPorLojaId.get(lj.id) || 0
+                  if (!isNaN(mNum) && mNum >= 0) {
+                    temAlgumaMargemLoja = true
+                    somaCmvLojas += fatLj * ((100 - mNum) / 100)
+                  } else if (numVal > 0) {
+                    // Fallback para a margem geral da operação se houver
+                    temAlgumaMargemLoja = true
+                    somaCmvLojas += fatLj * ((100 - numVal) / 100)
+                  }
+                }
+                cmvCalculadoPrev = temAlgumaMargemLoja ? somaCmvLojas : op.valorCmv || 0
+              } else {
+                cmvCalculadoPrev =
+                  numVal > 0 ? op.faturamento * ((100 - numVal) / 100) : op.valorCmv || 0
+              }
 
               return (
                 <div
                   key={op.operacaoCodigo}
-                  className="p-3 rounded border border-slate-200 bg-slate-50/60 space-y-2"
+                  className="p-3 rounded border border-slate-200 bg-slate-50/60 space-y-2.5"
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-slate-900 text-xs">{op.operacaoNome}</span>
@@ -861,57 +978,176 @@ export const DreModuloTab: React.FC<DreModuloTabProps> = ({
                     </span>
                   </div>
 
-                  <div className="space-y-1">
-                    <label className="text-[11px] text-slate-600 font-medium block">
-                      Margem de lucro bruto %
-                    </label>
-                    <div className="flex items-center gap-2">
-                      <div className="flex-1 relative">
-                        <Input
-                          type="number"
-                          step="0.01"
-                          placeholder="Ex: 38.5"
-                          value={valorInput}
-                          onChange={(e) => {
-                            const val = e.target.value
-                            setMargensEditaveis((prev) => ({
-                              ...prev,
-                              [op.operacaoCodigo]: val,
-                            }))
-                          }}
-                          disabled={!podeGerenciar}
-                          className="h-8 text-xs font-mono font-bold pr-7 bg-white"
-                        />
-                        <span className="absolute right-2.5 top-2 text-slate-500 text-xs font-mono">
-                          %
+                  {/* VISÃO INDIVIDUAL DE LOJAS QUANDO EM "TODAS AS LOJAS (CONSOLIDADO)" */}
+                  {lojaSelecionadaId === 'todas' ? (
+                    <div className="space-y-2 pt-1 border-t border-slate-200">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-bold uppercase tracking-wide text-slate-700">
+                          Margem por Loja
+                        </span>
+                        <span className="text-[10px] text-slate-500 font-mono">
+                          {lojasDestaOperacao.length}{' '}
+                          {lojasDestaOperacao.length === 1 ? 'loja' : 'lojas'}
                         </span>
                       </div>
+
+                      <div className="space-y-2">
+                        {lojasDestaOperacao.map((lj) => {
+                          const valLoja = margensPorLoja[lj.id] ?? ''
+                          const numLoja = parseFloat(valLoja.replace(',', '.'))
+                          const temMargem = !isNaN(numLoja) && numLoja >= 0
+                          const rotuloLinear = `${lj.codigo} ${temMargem ? `${numLoja.toFixed(1).replace('.', ',')}%` : 'sem margem'}`
+                          const fatLj = faturamentoPorLojaId.get(lj.id) || 0
+                          const cmvLj = temMargem ? fatLj * ((100 - numLoja) / 100) : 0
+                          const salvandoEsta = salvandoLojaId === lj.id
+
+                          return (
+                            <div
+                              key={lj.id}
+                              className="p-2 bg-white rounded border border-slate-200 text-xs space-y-1.5"
+                            >
+                              <div className="flex items-center justify-between font-mono">
+                                <span className="font-semibold text-slate-900 text-[11px]">
+                                  {rotuloLinear}
+                                </span>
+                                <span className="text-[10px] text-slate-500">
+                                  Fat: {formatBRL(fatLj)}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-1.5">
+                                <div className="flex-1 relative">
+                                  <Input
+                                    type="number"
+                                    step="0.01"
+                                    placeholder="sem margem"
+                                    value={valLoja}
+                                    onChange={(e) => {
+                                      const v = e.target.value
+                                      setMargensPorLoja((prev) => ({
+                                        ...prev,
+                                        [lj.id]: v,
+                                      }))
+                                    }}
+                                    disabled={!podeGerenciar || salvandoEsta}
+                                    className="h-7 text-xs font-mono font-bold pr-6 bg-slate-50/50"
+                                  />
+                                  <span className="absolute right-2 top-1.5 text-slate-500 text-[11px] font-mono">
+                                    %
+                                  </span>
+                                </div>
+                                {podeGerenciar && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    disabled={salvandoEsta || salvandoMargens}
+                                    onClick={() =>
+                                      handleSalvarMargemIndividualLoja(
+                                        lj,
+                                        op.operacaoCodigo,
+                                        op.operacaoNome,
+                                      )
+                                    }
+                                    className="h-7 px-2 text-[11px] bg-slate-900 hover:bg-slate-800 text-white font-medium"
+                                    title={`Salvar margem individual da loja ${lj.codigo}`}
+                                  >
+                                    {salvandoEsta ? '...' : 'Salvar'}
+                                  </Button>
+                                )}
+                              </div>
+
+                              <div className="text-[10px] text-slate-500 font-mono flex items-center justify-between">
+                                <span>CMV da loja:</span>
+                                <span className="font-semibold text-slate-800">
+                                  {temMargem ? formatBRL(cmvLj) : '—'}
+                                </span>
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+
+                      {/* Campo de referência geral / lote para aplicar a todas as lojas com confirmação */}
+                      <div className="pt-2 border-t border-slate-200 space-y-1.5">
+                        <label className="text-[10px] text-slate-600 font-medium block">
+                          Margem padrão para aplicar em lote %
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 relative">
+                            <Input
+                              type="number"
+                              step="0.01"
+                              placeholder="Ex: 38.0"
+                              value={valorInput}
+                              onChange={(e) => {
+                                const val = e.target.value
+                                setMargensEditaveis((prev) => ({
+                                  ...prev,
+                                  [op.operacaoCodigo]: val,
+                                }))
+                              }}
+                              disabled={!podeGerenciar}
+                              className="h-7 text-xs font-mono font-bold pr-6 bg-white"
+                            />
+                            <span className="absolute right-2 top-1.5 text-slate-500 text-[11px] font-mono">
+                              %
+                            </span>
+                          </div>
+                        </div>
+
+                        {podeGerenciar && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              handleAbrirModalAplicarGrupo(op.operacaoCodigo, op.operacaoNome)
+                            }
+                            className="w-full h-7 text-[10px] text-slate-700 hover:text-slate-900 border-dashed border-slate-300"
+                            title="Ação explícita: replica este percentual para todas as lojas desta operação"
+                          >
+                            Aplicar a todas as lojas da operação
+                          </Button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-
-                  <div className="text-[10px] text-slate-500 flex items-center justify-between font-mono pt-1 border-t border-slate-200">
-                    <span>CMV estimado:</span>
-                    <span className="font-bold text-slate-800">
-                      {numVal > 0 ? formatBRL(cmvCalculadoPrev) : '—'}
-                    </span>
-                  </div>
-
-                  {lojaSelecionadaId === 'todas' && podeGerenciar && (
-                    <div className="pt-1">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          handleAbrirModalAplicarGrupo(op.operacaoCodigo, op.operacaoNome)
-                        }
-                        className="w-full h-7 text-[10px] text-slate-700 hover:text-slate-900 border-dashed border-slate-300"
-                        title="Ação explícita: replica este percentual para todas as lojas desta operação"
-                      >
-                        Aplicar a todas as lojas da operação
-                      </Button>
+                  ) : (
+                    /* VISÃO DE LOJA ESPECÍFICA (SELETOR DE LOJA INDIVIDUAL) */
+                    <div className="space-y-1">
+                      <label className="text-[11px] text-slate-600 font-medium block">
+                        Margem de lucro bruto %
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <div className="flex-1 relative">
+                          <Input
+                            type="number"
+                            step="0.01"
+                            placeholder="Ex: 38.5"
+                            value={valorInput}
+                            onChange={(e) => {
+                              const val = e.target.value
+                              setMargensEditaveis((prev) => ({
+                                ...prev,
+                                [op.operacaoCodigo]: val,
+                              }))
+                            }}
+                            disabled={!podeGerenciar}
+                            className="h-8 text-xs font-mono font-bold pr-7 bg-white"
+                          />
+                          <span className="absolute right-2.5 top-2 text-slate-500 text-xs font-mono">
+                            %
+                          </span>
+                        </div>
+                      </div>
                     </div>
                   )}
+
+                  <div className="text-[10px] text-slate-500 flex items-center justify-between font-mono pt-1 border-t border-slate-200">
+                    <span>CMV estimado da operação:</span>
+                    <span className="font-bold text-slate-800">
+                      {cmvCalculadoPrev > 0 ? formatBRL(cmvCalculadoPrev) : '—'}
+                    </span>
+                  </div>
                 </div>
               )
             })}
