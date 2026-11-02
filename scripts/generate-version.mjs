@@ -16,7 +16,7 @@ if (!fs.existsSync(publicDir)) {
 }
 
 // Se version.json fixo contiver versão mais recente definida manualmente (ex: 0.0.331), prioriza
-let fixedVersion = '0.0.331'
+let fixedVersion = '0.0.336'
 try {
   const vJsonPath = path.resolve(publicDir, 'version.json')
   if (fs.existsSync(vJsonPath)) {
@@ -25,7 +25,7 @@ try {
   }
 } catch {}
 
-const versionStr = fixedVersion || pkg.version || '0.0.331'
+const versionStr = fixedVersion || '0.0.336'
 const nowIso = new Date().toISOString()
 
 const versionData = {
