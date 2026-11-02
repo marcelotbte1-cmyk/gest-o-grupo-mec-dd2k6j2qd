@@ -1,13 +1,16 @@
-import React, { useEffect, useState, useMemo } from 'react'
-import Layout from '@/components/Layout'
+import React, { useEffect, useState, useMemo, useRef } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
 import {
   CartaoEmpresaCompetencia,
   CartaoEmpresaLancamento,
+  CartaoEmpresaFornecedor,
   listarCompetenciasCartao,
   listarLancamentosCartao,
+  listarFornecedoresCartao,
+  criarFornecedorCartao,
+  importarFornecedoresCartaoXlsx,
   obterOuCriarCompetenciaCartao,
   criarLancamentoCartao,
   atualizarLancamentoCartao,
@@ -18,7 +21,7 @@ import {
   ClassificacaoEnquadramentoCartao,
 } from '@/services/cartaoEmpresaService'
 import { listarDespesasGrupos, listarDespesasDescricoes } from '@/services/despesas'
-import type { DespesaFornecedor, DespesaGrupo, DespesaDescricao, Loja } from '@/types'
+import type { DespesaGrupo, DespesaDescricao, Loja } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -65,6 +68,8 @@ import {
   Edit,
   ShieldCheck,
   Search,
+  Upload,
+  Users,
 } from 'lucide-react'
 import { toast } from '@/hooks/use-toast'
 
@@ -108,7 +113,7 @@ export default function CartaoEmpresa() {
 
   // Dados auxiliares de apoio
   const [lojas, setLojas] = useState<Loja[]>([])
-  const [fornecedores, setFornecedores] = useState<DespesaFornecedor[]>([])
+  const [fornecedoresCartao, setFornecedoresCartao] = useState<CartaoEmpresaFornecedor[]>([])
   const [grupos, setGrupos] = useState<DespesaGrupo[]>([])
   const [descricoes, setDescricoes] = useState<DespesaDescricao[]>([])
 
@@ -140,7 +145,16 @@ export default function CartaoEmpresa() {
   const [auditTipo, setAuditTipo] = useState<TipoEnquadramentoCartao>('despesa')
   const [auditGrupoId, setAuditGrupoId] = useState<string>('')
   const [auditDescricaoId, setAuditDescricaoId] = useState<string>('')
+  const [auditLojasMarcadas, setAuditLojasMarcadas] = useState<Record<string, boolean>>({})
   const [salvandoAuditoria, setSalvandoAuditoria] = useState<boolean>(false)
+
+  // Modal de Gerenciamento / Importação de Fornecedores do Cartão
+  const [modalFornecedoresAberto, setModalFornecedoresAberto] = useState<boolean>(false)
+  const [novoFornNome, setNovoFornNome] = useState<string>('')
+  const [novoFornCnpj, setNovoFornCnpj] = useState<string>('')
+  const [salvandoFornManual, setSalvandoFornManual] = useState<boolean>(false)
+  const [importandoXlsx, setImportandoXlsx] = useState<boolean>(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   // Modal de Confirmação de Fechamento da Competência
   const [modalConfirmarFechamento, setModalConfirmarFechamento] = useState<boolean>(false)
@@ -150,21 +164,27 @@ export default function CartaoEmpresa() {
   const [modalExcluirAberto, setModalExcluirAberto] = useState<boolean>(false)
   const [idExclusao, setIdExclusao] = useState<string | null>(null)
 
-  // Carrega lojas, fornecedores, grupos e descrições na montagem
+  // Carrega lojas, fornecedores próprios do cartão, grupos e descrições na montagem
+  const carregarFornecedoresCartao = async () => {
+    try {
+      const lista = await listarFornecedoresCartao()
+      setFornecedoresCartao(lista)
+    } catch (err) {
+      console.error('Erro ao carregar fornecedores do cartão:', err)
+    }
+  }
+
   useEffect(() => {
     async function carregarAuxiliares() {
       try {
-        const [lojasRes, fornRes, gruposRes, descRes] = await Promise.all([
+        const [lojasRes, fornCartaoRes, gruposRes, descRes] = await Promise.all([
           pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
-          pb.collection('despesas_fornecedores').getFullList<DespesaFornecedor>({
-            filter: 'ativo = true',
-            sort: 'nome_padronizado',
-          }),
+          listarFornecedoresCartao(),
           listarDespesasGrupos().catch(() => []),
           listarDespesasDescricoes().catch(() => []),
         ])
         setLojas(lojasRes)
-        setFornecedores(fornRes)
+        setFornecedoresCartao(fornCartaoRes)
         setGrupos(gruposRes)
         setDescricoes(descRes)
       } catch (err) {
@@ -379,10 +399,26 @@ export default function CartaoEmpresa() {
     setAuditTipo(classifAtual === 'CMV' ? 'fornecedor' : 'despesa')
     setAuditGrupoId(lanc.grupo_id || '')
     setAuditDescricaoId(lanc.descricao_id || '')
+
+    // Inicializa as lojas marcadas conforme a destinação atual do lançamento
+    const checks: Record<string, boolean> = {}
+    lojas.forEach((l) => {
+      checks[l.id] = (lanc.lojas_ids || []).includes(l.id)
+    })
+    setAuditLojasMarcadas(checks)
     setModalAuditoriaAberto(true)
   }
 
-  // Salvar Auditoria/Enquadramento
+  // Toggle de todas as lojas na auditoria
+  const marcarTodasLojasAuditoria = (marcar: boolean) => {
+    const checks: Record<string, boolean> = {}
+    lojas.forEach((l) => {
+      checks[l.id] = marcar
+    })
+    setAuditLojasMarcadas(checks)
+  }
+
+  // Salvar Auditoria/Enquadramento e Destinação por loja
   const salvarAuditoria = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!lancamentoParaAuditar) return
@@ -396,6 +432,22 @@ export default function CartaoEmpresa() {
       return
     }
 
+    const lojasSelecionadasIds = Object.keys(auditLojasMarcadas).filter(
+      (id) => auditLojasMarcadas[id],
+    )
+    if (lojasSelecionadasIds.length === 0) {
+      toast({
+        title: 'Destinação por loja obrigatória',
+        description: 'Selecione ao menos 1 loja de destinação para este lançamento.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    const lojasSelecionadasNomes = lojasSelecionadasIds
+      .map((id) => lojas.find((l) => l.id === id)?.codigo || '')
+      .filter(Boolean)
+
     setSalvandoAuditoria(true)
     try {
       await enquadrarLancamentoCartao({
@@ -404,12 +456,14 @@ export default function CartaoEmpresa() {
         tipo_enquadramento: auditClassificacao === 'CMV' ? 'fornecedor' : 'despesa',
         grupo_id: auditClassificacao === 'Despesa' ? auditGrupoId : null,
         descricao_id: auditClassificacao === 'Despesa' ? auditDescricaoId : null,
+        lojas_ids: lojasSelecionadasIds,
+        lojas_nomes: lojasSelecionadasNomes,
         usuario_id: user?.id,
         usuario_nome: user?.name,
       })
       toast({
         title: 'Auditoria concluída',
-        description: `Lançamento enquadrado com sucesso como ${auditClassificacao}.`,
+        description: `Lançamento enquadrado com sucesso como ${auditClassificacao} com destinação atualizada.`,
       })
       setModalAuditoriaAberto(false)
       await carregarDadosCompetencia(competenciaSelecionada)
@@ -422,6 +476,73 @@ export default function CartaoEmpresa() {
       })
     } finally {
       setSalvandoAuditoria(false)
+    }
+  }
+
+  // Cadastro Manual de Fornecedor no painel próprio
+  const handleCadastrarFornecedorManual = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const nomeLimpo = capitalizarTitulo(novoFornNome.trim())
+    if (!nomeLimpo) {
+      toast({
+        title: 'Nome obrigatório',
+        description: 'Informe o nome do fornecedor.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    setSalvandoFornManual(true)
+    try {
+      await criarFornecedorCartao({
+        nome: nomeLimpo,
+        cnpj: novoFornCnpj.trim() || undefined,
+      })
+      toast({
+        title: 'Fornecedor salvo',
+        description: `Fornecedor '${nomeLimpo}' cadastrado com sucesso na lista do Cartão.`,
+      })
+      setNovoFornNome('')
+      setNovoFornCnpj('')
+      await carregarFornecedoresCartao()
+    } catch (err: any) {
+      console.error('Erro ao cadastrar fornecedor:', err)
+      toast({
+        title: 'Erro ao salvar',
+        description: err.message || 'Falha ao cadastrar fornecedor.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoFornManual(false)
+    }
+  }
+
+  // Importação de Fornecedores via Planilha XLSX (Coluna B)
+  const handleImportarXlsxFornecedores = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    setImportandoXlsx(true)
+    try {
+      const buffer = await file.arrayBuffer()
+      const resultado = await importarFornecedoresCartaoXlsx(buffer)
+      toast({
+        title: 'Importação de Fornecedores Concluída',
+        description: `${resultado.novosCriados} novo(s) fornecedor(es) cadastrado(s) da Coluna B (${resultado.jaExistentes} já existiam).`,
+      })
+      await carregarFornecedoresCartao()
+    } catch (err: any) {
+      console.error('Erro ao importar XLSX:', err)
+      toast({
+        title: 'Erro na importação',
+        description: err.message || 'Falha ao processar a planilha XLSX.',
+        variant: 'destructive',
+      })
+    } finally {
+      setImportandoXlsx(false)
+      if (fileInputRef.current) {
+        fileInputRef.current.value = ''
+      }
     }
   }
 
@@ -505,468 +626,708 @@ export default function CartaoEmpresa() {
   }, [descricoes, auditGrupoId])
 
   return (
-    <Layout>
-      <div className="p-4 md:p-6 space-y-6 max-w-7xl mx-auto">
-        {/* Cabeçalho do Módulo */}
-        <div className="border-b pb-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <CreditCard className="w-6 h-6 text-slate-700" />
-              <h1 className="text-xl md:text-2xl font-bold tracking-tight text-slate-900">
-                Cartão da Empresa
-              </h1>
-            </div>
-            <p className="text-sm text-slate-600 mt-1">
-              Comprovação mensal de compras com cartão de crédito corporativo, auditoria financeira
-              e rateio automático na DRE por loja.
-            </p>
+    <div className="p-4 md:p-6 space-y-6 max-w-7xl mx-auto">
+      {/* Cabeçalho do Módulo */}
+      <div className="border-b pb-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2">
+            <CreditCard className="w-6 h-6 text-slate-700" />
+            <h1 className="text-xl md:text-2xl font-bold tracking-tight text-slate-900">
+              Cartão da Empresa
+            </h1>
           </div>
-
-          {/* Seletor de Competência e Ações */}
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-700">Competência:</span>
-              <Select
-                value={competenciaSelecionada}
-                onValueChange={(val) => setCompetenciaSelecionada(val)}
-              >
-                <SelectTrigger className="w-36 h-9 text-xs font-medium">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {gerarCompetenciasRecentes().map((c) => (
-                    <SelectItem key={c} value={c} className="text-xs">
-                      {c}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {podeLancar && !competenciaEstaFechada && (
-              <Button
-                onClick={abrirNovoLancamento}
-                size="sm"
-                className="h-9 gap-1.5 text-xs bg-slate-900 text-white hover:bg-slate-800"
-              >
-                <Plus className="w-4 h-4" />
-                Novo Lançamento
-              </Button>
-            )}
-
-            {podeFechar && !competenciaEstaFechada && lancamentos.length > 0 && (
-              <Button
-                onClick={() => setModalConfirmarFechamento(true)}
-                size="sm"
-                variant="outline"
-                className="h-9 gap-1.5 text-xs border-emerald-600 text-emerald-700 hover:bg-emerald-50"
-              >
-                <Lock className="w-4 h-4" />
-                Fechar Competência
-              </Button>
-            )}
-          </div>
+          <p className="text-sm text-slate-600 mt-1">
+            Comprovação mensal de compras com cartão de crédito corporativo, auditoria financeira e
+            rateio automático na DRE por loja.
+          </p>
         </div>
 
-        {/* Régua Linear de Status e Resumo (Texto linear, sem badges) */}
-        <div className="bg-white border rounded-lg p-4 grid grid-cols-1 md:grid-cols-4 gap-4 text-xs text-slate-700">
-          <div>
-            <span className="font-semibold text-slate-500 block">Status da Competência</span>
-            <span className="text-sm font-bold text-slate-900 mt-0.5 block">
-              {competenciaEstaFechada ? 'Fechada (Imutável)' : competenciaInfo?.status || 'Aberta'}
-            </span>
-            {competenciaEstaFechada && competenciaInfo?.fechado_por_nome && (
-              <span className="text-[11px] text-slate-500 block mt-0.5">
-                Fechado por {competenciaInfo.fechado_por_nome}
-              </span>
-            )}
-          </div>
-
-          <div>
-            <span className="font-semibold text-slate-500 block">Total de Compras</span>
-            <span className="text-sm font-bold text-slate-900 mt-0.5 block">
-              {formatarMoeda(totalCompetencia)}
-            </span>
-            <span className="text-[11px] text-slate-500 block mt-0.5">
-              {lancamentos.length} compra(s) registrada(s)
-            </span>
-          </div>
-
-          <div>
-            <span className="font-semibold text-slate-500 block">Progresso da Auditoria</span>
-            <span className="text-sm font-bold text-slate-900 mt-0.5 block">
-              {totalAuditados} de {lancamentos.length} auditados
-            </span>
-            <span className="text-[11px] text-slate-500 block mt-0.5">
-              {lancamentos.length - totalAuditados === 0
-                ? 'Todos os itens auditados'
-                : `${lancamentos.length - totalAuditados} pendente(s) de enquadramento`}
-            </span>
-          </div>
-
-          <div>
-            <span className="font-semibold text-slate-500 block">Integração DRE</span>
-            <span className="text-sm font-bold text-slate-900 mt-0.5 block">
-              {competenciaEstaFechada ? 'Rateado nas lojas' : 'Pendente de fechamento'}
-            </span>
-            <span className="text-[11px] text-slate-500 block mt-0.5">
-              Divisão igual pelas lojas marcadas
-            </span>
-          </div>
-        </div>
-
-        {/* Filtros e Busca */}
-        <div className="flex flex-col md:flex-row items-center justify-between gap-3 text-xs">
-          <div className="relative w-full md:w-80">
-            <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-2.5" />
-            <Input
-              value={filtroTexto}
-              onChange={(e) => setFiltroTexto(e.target.value)}
-              placeholder="Buscar por fornecedor, NF ou descrição..."
-              className="pl-8 h-9 text-xs"
-            />
-          </div>
-
-          <div className="flex items-center gap-2 w-full md:w-auto justify-end">
-            <span className="text-slate-600 font-medium">Status do lançamento:</span>
-            <Select value={filtroStatus} onValueChange={setFiltroStatus}>
-              <SelectTrigger className="w-40 h-9 text-xs">
+        {/* Seletor de Competência e Ações */}
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold text-slate-700">Competência:</span>
+            <Select
+              value={competenciaSelecionada}
+              onValueChange={(val) => setCompetenciaSelecionada(val)}
+            >
+              <SelectTrigger className="w-36 h-9 text-xs font-medium">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="todos" className="text-xs">
-                  Todos ({lancamentos.length})
-                </SelectItem>
-                <SelectItem value="Lancado" className="text-xs">
-                  Lançado ({lancamentos.filter((l) => l.status === 'Lancado').length})
-                </SelectItem>
-                <SelectItem value="Em auditoria" className="text-xs">
-                  Em auditoria ({lancamentos.filter((l) => l.status === 'Em auditoria').length})
-                </SelectItem>
-                <SelectItem value="Auditado" className="text-xs">
-                  Auditado ({lancamentos.filter((l) => l.status === 'Auditado').length})
-                </SelectItem>
+                {gerarCompetenciasRecentes().map((c) => (
+                  <SelectItem key={c} value={c} className="text-xs">
+                    {c}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
+
+          {/* Gerenciar Fornecedores do Cartão */}
+          <Button
+            onClick={() => setModalFornecedoresAberto(true)}
+            size="sm"
+            variant="outline"
+            className="h-9 gap-1.5 text-xs text-slate-700 hover:bg-slate-100"
+          >
+            <Users className="w-4 h-4" />
+            Fornecedores ({fornecedoresCartao.length})
+          </Button>
+
+          {podeLancar && !competenciaEstaFechada && (
+            <Button
+              onClick={abrirNovoLancamento}
+              size="sm"
+              className="h-9 gap-1.5 text-xs bg-slate-900 text-white hover:bg-slate-800"
+            >
+              <Plus className="w-4 h-4" />
+              Novo Lançamento
+            </Button>
+          )}
+
+          {podeFechar && !competenciaEstaFechada && lancamentos.length > 0 && (
+            <Button
+              onClick={() => setModalConfirmarFechamento(true)}
+              size="sm"
+              variant="outline"
+              className="h-9 gap-1.5 text-xs border-emerald-600 text-emerald-700 hover:bg-emerald-50"
+            >
+              <Lock className="w-4 h-4" />
+              Fechar Competência
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Régua Linear de Status e Resumo (Texto linear, sem badges) */}
+      <div className="bg-white border rounded-lg p-4 grid grid-cols-1 md:grid-cols-4 gap-4 text-xs text-slate-700">
+        <div>
+          <span className="font-semibold text-slate-500 block">Status da Competência</span>
+          <span className="text-sm font-bold text-slate-900 mt-0.5 block">
+            {competenciaEstaFechada ? 'Fechada (Imutável)' : competenciaInfo?.status || 'Aberta'}
+          </span>
+          {competenciaEstaFechada && competenciaInfo?.fechado_por_nome && (
+            <span className="text-[11px] text-slate-500 block mt-0.5">
+              Fechado por {competenciaInfo.fechado_por_nome}
+            </span>
+          )}
         </div>
 
-        {/* Grade de Lançamentos */}
-        <div className="bg-white border rounded-lg overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead className="bg-slate-50 border-b text-slate-700 font-semibold uppercase tracking-wider text-[11px]">
+        <div>
+          <span className="font-semibold text-slate-500 block">Total de Compras</span>
+          <span className="text-sm font-bold text-slate-900 mt-0.5 block">
+            {formatarMoeda(totalCompetencia)}
+          </span>
+          <span className="text-[11px] text-slate-500 block mt-0.5">
+            {lancamentos.length} compra(s) registrada(s)
+          </span>
+        </div>
+
+        <div>
+          <span className="font-semibold text-slate-500 block">Progresso da Auditoria</span>
+          <span className="text-sm font-bold text-slate-900 mt-0.5 block">
+            {totalAuditados} de {lancamentos.length} auditados
+          </span>
+          <span className="text-[11px] text-slate-500 block mt-0.5">
+            {lancamentos.length - totalAuditados === 0
+              ? 'Todos os itens auditados'
+              : `${lancamentos.length - totalAuditados} pendente(s) de enquadramento`}
+          </span>
+        </div>
+
+        <div>
+          <span className="font-semibold text-slate-500 block">Integração DRE</span>
+          <span className="text-sm font-bold text-slate-900 mt-0.5 block">
+            {competenciaEstaFechada ? 'Rateado nas lojas' : 'Pendente de fechamento'}
+          </span>
+          <span className="text-[11px] text-slate-500 block mt-0.5">
+            Divisão igual pelas lojas marcadas
+          </span>
+        </div>
+      </div>
+
+      {/* Filtros e Busca */}
+      <div className="flex flex-col md:flex-row items-center justify-between gap-3 text-xs">
+        <div className="relative w-full md:w-80">
+          <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-2.5" />
+          <Input
+            value={filtroTexto}
+            onChange={(e) => setFiltroTexto(e.target.value)}
+            placeholder="Buscar por fornecedor, NF ou descrição..."
+            className="pl-8 h-9 text-xs"
+          />
+        </div>
+
+        <div className="flex items-center gap-2 w-full md:w-auto justify-end">
+          <span className="text-slate-600 font-medium">Status do lançamento:</span>
+          <Select value={filtroStatus} onValueChange={setFiltroStatus}>
+            <SelectTrigger className="w-40 h-9 text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="todos" className="text-xs">
+                Todos ({lancamentos.length})
+              </SelectItem>
+              <SelectItem value="Lancado" className="text-xs">
+                Lançado ({lancamentos.filter((l) => l.status === 'Lancado').length})
+              </SelectItem>
+              <SelectItem value="Em auditoria" className="text-xs">
+                Em auditoria ({lancamentos.filter((l) => l.status === 'Em auditoria').length})
+              </SelectItem>
+              <SelectItem value="Auditado" className="text-xs">
+                Auditado ({lancamentos.filter((l) => l.status === 'Auditado').length})
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      {/* Grade de Lançamentos */}
+      <div className="bg-white border rounded-lg overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead className="bg-slate-50 border-b text-slate-700 font-semibold uppercase tracking-wider text-[11px]">
+              <tr>
+                <th className="py-2.5 px-3">Data</th>
+                <th className="py-2.5 px-3">Fornecedor</th>
+                <th className="py-2.5 px-3">Descrição Livre</th>
+                <th className="py-2.5 px-3">NF / Anexo</th>
+                <th className="py-2.5 px-3 text-right">Valor Total</th>
+                <th className="py-2.5 px-3">Destinação Lojas</th>
+                <th className="py-2.5 px-3">Enquadramento</th>
+                <th className="py-2.5 px-3">Status</th>
+                <th className="py-2.5 px-3 text-center">Ações</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-slate-700">
+              {carregando ? (
                 <tr>
-                  <th className="py-2.5 px-3">Data</th>
-                  <th className="py-2.5 px-3">Fornecedor</th>
-                  <th className="py-2.5 px-3">Descrição Livre</th>
-                  <th className="py-2.5 px-3">NF / Anexo</th>
-                  <th className="py-2.5 px-3 text-right">Valor Total</th>
-                  <th className="py-2.5 px-3">Destinação Lojas</th>
-                  <th className="py-2.5 px-3">Enquadramento</th>
-                  <th className="py-2.5 px-3">Status</th>
-                  <th className="py-2.5 px-3 text-center">Ações</th>
+                  <td colSpan={9} className="py-8 text-center text-slate-500">
+                    Carregando lançamentos da competência...
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-slate-700">
-                {carregando ? (
-                  <tr>
-                    <td colSpan={9} className="py-8 text-center text-slate-500">
-                      Carregando lançamentos da competência...
-                    </td>
-                  </tr>
-                ) : lancamentosFiltrados.length === 0 ? (
-                  <tr>
-                    <td colSpan={9} className="py-8 text-center text-slate-500">
-                      Nenhum lançamento registrado nesta competência.
-                    </td>
-                  </tr>
-                ) : (
-                  lancamentosFiltrados.map((lanc) => {
-                    const temAnexo = Boolean(lanc.nf_anexo)
-                    const urlAnexo = temAnexo ? pb.files.getUrl(lanc, lanc.nf_anexo!) : null
-                    const qtdLojas = (lanc.lojas_ids || []).length
-                    const rateioUnitario = qtdLojas > 0 ? lanc.valor / qtdLojas : lanc.valor
+              ) : lancamentosFiltrados.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="py-8 text-center text-slate-500">
+                    Nenhum lançamento registrado nesta competência.
+                  </td>
+                </tr>
+              ) : (
+                lancamentosFiltrados.map((lanc) => {
+                  const temAnexo = Boolean(lanc.nf_anexo)
+                  const urlAnexo = temAnexo ? pb.files.getUrl(lanc, lanc.nf_anexo!) : null
+                  const qtdLojas = (lanc.lojas_ids || []).length
+                  const rateioUnitario = qtdLojas > 0 ? lanc.valor / qtdLojas : lanc.valor
 
-                    return (
-                      <tr key={lanc.id} className="hover:bg-slate-50/80 transition-colors">
-                        {/* Data */}
-                        <td className="py-2.5 px-3 whitespace-nowrap font-medium text-slate-900">
-                          {lanc.data.split('-').reverse().join('/')}
-                        </td>
+                  return (
+                    <tr key={lanc.id} className="hover:bg-slate-50/80 transition-colors">
+                      {/* Data */}
+                      <td className="py-2.5 px-3 whitespace-nowrap font-medium text-slate-900">
+                        {lanc.data.split('-').reverse().join('/')}
+                      </td>
 
-                        {/* Fornecedor */}
-                        <td className="py-2.5 px-3 font-semibold text-slate-900">
-                          {lanc.fornecedor_nome}
-                        </td>
+                      {/* Fornecedor */}
+                      <td className="py-2.5 px-3 font-semibold text-slate-900">
+                        {lanc.fornecedor_nome}
+                      </td>
 
-                        {/* Descrição livre */}
-                        <td className="py-2.5 px-3 max-w-xs truncate" title={lanc.descricao}>
-                          {lanc.descricao || '—'}
-                        </td>
+                      {/* Descrição livre */}
+                      <td className="py-2.5 px-3 max-w-xs truncate" title={lanc.descricao}>
+                        {lanc.descricao || '—'}
+                      </td>
 
-                        {/* NF / Anexo */}
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <div className="flex items-center gap-1.5">
-                            <span>{lanc.nf_numero ? `NF ${lanc.nf_numero}` : 'S/N'}</span>
-                            {urlAnexo && (
-                              <a
-                                href={urlAnexo}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-slate-600 hover:text-slate-900 inline-flex items-center"
-                                title="Visualizar nota fiscal anexada"
-                              >
-                                <Paperclip className="w-3.5 h-3.5 text-blue-600" />
-                              </a>
-                            )}
-                          </div>
-                        </td>
+                      {/* NF / Anexo */}
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <div className="flex items-center gap-1.5">
+                          <span>{lanc.nf_numero ? `NF ${lanc.nf_numero}` : 'S/N'}</span>
+                          {urlAnexo && (
+                            <a
+                              href={urlAnexo}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-slate-600 hover:text-slate-900 inline-flex items-center"
+                              title="Visualizar nota fiscal anexada"
+                            >
+                              <Paperclip className="w-3.5 h-3.5 text-blue-600" />
+                            </a>
+                          )}
+                        </div>
+                      </td>
 
-                        {/* Valor Total */}
-                        <td className="py-2.5 px-3 text-right font-bold text-slate-900 whitespace-nowrap">
-                          {formatarMoeda(lanc.valor)}
-                        </td>
+                      {/* Valor Total */}
+                      <td className="py-2.5 px-3 text-right font-bold text-slate-900 whitespace-nowrap">
+                        {formatarMoeda(lanc.valor)}
+                      </td>
 
-                        {/* Destinação Lojas */}
-                        <td className="py-2.5 px-3">
-                          <div className="flex flex-col text-[11px]">
-                            <span className="font-medium text-slate-900">
-                              {qtdLojas === lojas.length
-                                ? 'Todas as lojas'
-                                : (lanc.lojas_nomes || []).join(', ') || `${qtdLojas} loja(s)`}
+                      {/* Destinação Lojas */}
+                      <td className="py-2.5 px-3">
+                        <div className="flex flex-col text-[11px]">
+                          <span className="font-medium text-slate-900">
+                            {qtdLojas === lojas.length
+                              ? 'Todas as lojas'
+                              : (lanc.lojas_nomes || []).join(', ') || `${qtdLojas} loja(s)`}
+                          </span>
+                          {qtdLojas > 1 && (
+                            <span className="text-slate-500">
+                              {qtdLojas} parcelas de {formatarMoeda(rateioUnitario)}
                             </span>
-                            {qtdLojas > 1 && (
-                              <span className="text-slate-500">
-                                {qtdLojas} parcelas de {formatarMoeda(rateioUnitario)}
+                          )}
+                        </div>
+                      </td>
+
+                      {/* Enquadramento (Despesa x CMV) */}
+                      <td className="py-2.5 px-3">
+                        {lanc.classificacao ? (
+                          <div className="flex flex-col text-[11px]">
+                            <span className="font-semibold text-slate-900">
+                              {lanc.classificacao === 'CMV'
+                                ? 'CMV (Fornecedor)'
+                                : `Despesa: ${lanc.expand?.grupo_id?.nome || 'Grupo Definido'}`}
+                            </span>
+                            {lanc.auditado_por_nome && (
+                              <span className="text-slate-500 text-[10px]">
+                                Auditado por {lanc.auditado_por_nome}
                               </span>
                             )}
                           </div>
-                        </td>
+                        ) : (
+                          <span className="text-slate-400 italic">Pendente de auditoria</span>
+                        )}
+                      </td>
 
-                        {/* Enquadramento (Despesa x CMV) */}
-                        <td className="py-2.5 px-3">
-                          {lanc.classificacao ? (
-                            <div className="flex flex-col text-[11px]">
-                              <span className="font-semibold text-slate-900">
-                                {lanc.classificacao === 'CMV'
-                                  ? 'CMV (Fornecedor)'
-                                  : `Despesa: ${lanc.expand?.grupo_id?.nome || 'Grupo Definido'}`}
-                              </span>
-                              {lanc.auditado_por_nome && (
-                                <span className="text-slate-500 text-[10px]">
-                                  Auditado por {lanc.auditado_por_nome}
-                                </span>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="text-slate-400 italic">Pendente de auditoria</span>
+                      {/* Status linear, sem badges */}
+                      <td className="py-2.5 px-3 whitespace-nowrap text-[11px]">
+                        {lanc.status === 'Auditado' && (
+                          <span className="text-emerald-700 font-semibold">Auditado</span>
+                        )}
+                        {lanc.status === 'Em auditoria' && (
+                          <span className="text-amber-700 font-semibold">Em auditoria</span>
+                        )}
+                        {lanc.status === 'Lancado' && (
+                          <span className="text-slate-600 font-semibold">Lançado</span>
+                        )}
+                      </td>
+
+                      {/* Ações */}
+                      <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                        <div className="flex items-center justify-center gap-1">
+                          {/* Auditoria pelo Financeiro */}
+                          {podeAuditar && !competenciaEstaFechada && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 px-2 text-xs text-blue-700 hover:text-blue-900 hover:bg-blue-50"
+                              onClick={() => abrirAuditoria(lanc)}
+                              title="Auditar e enquadrar gasto"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5 mr-1" />
+                              Auditar
+                            </Button>
                           )}
-                        </td>
 
-                        {/* Status linear, sem badges */}
-                        <td className="py-2.5 px-3 whitespace-nowrap text-[11px]">
-                          {lanc.status === 'Auditado' && (
-                            <span className="text-emerald-700 font-semibold">Auditado</span>
+                          {/* Editar pelo Compras / Financeiro */}
+                          {podeLancar && !competenciaEstaFechada && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 w-7 p-0 text-slate-600 hover:text-slate-900"
+                              onClick={() => abrirEdicaoLancamento(lanc)}
+                              title="Editar lançamento"
+                            >
+                              <Edit className="w-3.5 h-3.5" />
+                            </Button>
                           )}
-                          {lanc.status === 'Em auditoria' && (
-                            <span className="text-amber-700 font-semibold">Em auditoria</span>
+
+                          {/* Excluir */}
+                          {podeLancar && !competenciaEstaFechada && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 w-7 p-0 text-red-600 hover:text-red-800"
+                              onClick={() => {
+                                setIdExclusao(lanc.id)
+                                setModalExcluirAberto(true)
+                              }}
+                              title="Excluir lançamento"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
                           )}
-                          {lanc.status === 'Lancado' && (
-                            <span className="text-slate-600 font-semibold">Lançado</span>
+
+                          {competenciaEstaFechada && (
+                            <span className="text-[10px] text-slate-400 italic">Fechado</span>
                           )}
-                        </td>
-
-                        {/* Ações */}
-                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                          <div className="flex items-center justify-center gap-1">
-                            {/* Auditoria pelo Financeiro */}
-                            {podeAuditar && !competenciaEstaFechada && (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="h-7 px-2 text-xs text-blue-700 hover:text-blue-900 hover:bg-blue-50"
-                                onClick={() => abrirAuditoria(lanc)}
-                                title="Auditar e enquadrar gasto"
-                              >
-                                <ShieldCheck className="w-3.5 h-3.5 mr-1" />
-                                Auditar
-                              </Button>
-                            )}
-
-                            {/* Editar pelo Compras / Financeiro */}
-                            {podeLancar && !competenciaEstaFechada && (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="h-7 w-7 p-0 text-slate-600 hover:text-slate-900"
-                                onClick={() => abrirEdicaoLancamento(lanc)}
-                                title="Editar lançamento"
-                              >
-                                <Edit className="w-3.5 h-3.5" />
-                              </Button>
-                            )}
-
-                            {/* Excluir */}
-                            {podeLancar && !competenciaEstaFechada && (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="h-7 w-7 p-0 text-red-600 hover:text-red-800"
-                                onClick={() => {
-                                  setIdExclusao(lanc.id)
-                                  setModalExcluirAberto(true)
-                                }}
-                                title="Excluir lançamento"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </Button>
-                            )}
-
-                            {competenciaEstaFechada && (
-                              <span className="text-[10px] text-slate-400 italic">Fechado</span>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    )
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })
+              )}
+            </tbody>
+          </table>
         </div>
+      </div>
 
-        {/* Modal de Lançamento / Edição */}
-        <Dialog open={modalLancamentoAberto} onOpenChange={setModalLancamentoAberto}>
-          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle className="text-base font-bold text-slate-900">
-                {lancamentoEdicao
-                  ? 'Editar Lançamento do Cartão'
-                  : 'Novo Lançamento — Cartão da Empresa'}
-              </DialogTitle>
-              <DialogDescription className="text-xs text-slate-600">
-                Competência: <strong className="text-slate-900">{competenciaSelecionada}</strong>.
-                Registre os dados da nota e marque as lojas de destino.
-              </DialogDescription>
-            </DialogHeader>
+      {/* Modal de Lançamento / Edição */}
+      <Dialog open={modalLancamentoAberto} onOpenChange={setModalLancamentoAberto}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900">
+              {lancamentoEdicao
+                ? 'Editar Lançamento do Cartão'
+                : 'Novo Lançamento — Cartão da Empresa'}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600">
+              Competência: <strong className="text-slate-900">{competenciaSelecionada}</strong>.
+              Registre os dados da nota e marque as lojas de destino.
+            </DialogDescription>
+          </DialogHeader>
 
-            <form onSubmit={salvarLancamento} className="space-y-4 text-xs">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                {/* Data */}
-                <div>
-                  <Label className="text-xs font-semibold text-slate-700">Data da Compra *</Label>
-                  <Input
-                    type="date"
-                    value={formLancData}
-                    onChange={(e) => setFormLancData(e.target.value)}
-                    required
-                    className="h-8 text-xs mt-1"
-                  />
-                </div>
+          <form onSubmit={salvarLancamento} className="space-y-4 text-xs">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {/* Data */}
+              <div>
+                <Label className="text-xs font-semibold text-slate-700">Data da Compra *</Label>
+                <Input
+                  type="date"
+                  value={formLancData}
+                  onChange={(e) => setFormLancData(e.target.value)}
+                  required
+                  className="h-8 text-xs mt-1"
+                />
+              </div>
 
-                {/* Fornecedor Pré-cadastrado */}
-                <div className="md:col-span-2">
+              {/* Fornecedor Próprio do Cartão da Empresa */}
+              <div className="md:col-span-2">
+                <div className="flex items-center justify-between">
                   <Label className="text-xs font-semibold text-slate-700">
-                    Fornecedor (Pré-cadastrado) *
+                    Fornecedor do Cartão *
                   </Label>
-                  <div className="flex gap-1.5 mt-1">
-                    <Select
-                      value={formLancFornecedorId}
-                      onValueChange={(val) => {
-                        setFormLancFornecedorId(val)
-                        const f = fornecedores.find((item) => item.id === val)
-                        if (f) setFormLancFornecedorNome(f.nome_padronizado)
+                  <button
+                    type="button"
+                    onClick={() => setModalFornecedoresAberto(true)}
+                    className="text-[11px] text-blue-600 hover:text-blue-800 underline"
+                  >
+                    Gerenciar / Importar XLSX
+                  </button>
+                </div>
+                <div className="flex gap-1.5 mt-1">
+                  <Select
+                    value={formLancFornecedorId}
+                    onValueChange={(val) => {
+                      setFormLancFornecedorId(val)
+                      const f = fornecedoresCartao.find((item) => item.id === val)
+                      if (f) setFormLancFornecedorNome(f.nome)
+                    }}
+                  >
+                    <SelectTrigger className="h-8 text-xs flex-1">
+                      <SelectValue
+                        placeholder={
+                          fornecedoresCartao.length > 0
+                            ? 'Selecione o fornecedor do cartão'
+                            : 'Nenhum fornecedor cadastrado ainda'
+                        }
+                      />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-60">
+                      {fornecedoresCartao.map((f) => (
+                        <SelectItem key={f.id} value={f.id} className="text-xs">
+                          {f.nome}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                {/* Campo de nome livre caso queira digitar diretamente */}
+                <Input
+                  value={formLancFornecedorNome}
+                  onChange={(e) => setFormLancFornecedorNome(capitalizarTitulo(e.target.value))}
+                  placeholder="Ou digite o nome do fornecedor..."
+                  className="h-8 text-xs mt-1.5"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {/* Valor Total */}
+              <div>
+                <Label className="text-xs font-semibold text-slate-700">Valor Total (R$) *</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  value={formLancValor}
+                  onChange={(e) => setFormLancValor(e.target.value)}
+                  placeholder="0,00"
+                  required
+                  className="h-8 text-xs mt-1"
+                />
+              </div>
+
+              {/* Número da NF */}
+              <div>
+                <Label className="text-xs font-semibold text-slate-700">Número da NF</Label>
+                <Input
+                  value={formLancNfNumero}
+                  onChange={(e) => setFormLancNfNumero(e.target.value)}
+                  placeholder="Ex: 12345"
+                  className="h-8 text-xs mt-1"
+                />
+              </div>
+            </div>
+
+            {/* Anexo de Arquivo da NF */}
+            <div>
+              <Label className="text-xs font-semibold text-slate-700">
+                Anexo da Nota Fiscal (PDF, Imagem)
+              </Label>
+              <Input
+                type="file"
+                accept="image/*,application/pdf"
+                onChange={(e) => setFormLancNfArquivo(e.target.files?.[0] || null)}
+                className="h-9 text-xs mt-1 file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-xs file:bg-slate-100"
+              />
+              {lancamentoEdicao?.nf_anexo && !formLancNfArquivo && (
+                <span className="text-[11px] text-slate-500 block mt-1">
+                  Arquivo atual: {lancamentoEdicao.nf_anexo}
+                </span>
+              )}
+            </div>
+
+            {/* Descrição Livre */}
+            <div>
+              <Label className="text-xs font-semibold text-slate-700">
+                Descrição Livre do Gasto
+              </Label>
+              <Textarea
+                value={formLancDescricao}
+                onChange={(e) => setFormLancDescricao(e.target.value)}
+                placeholder="Detalhes sobre a compra realizada (ex: compra emergencial de lâmpadas LED, materiais de escritório...)"
+                rows={2}
+                className="text-xs mt-1"
+              />
+            </div>
+
+            {/* Destinação por Loja via Checkboxes */}
+            <div className="border rounded-md p-3 bg-slate-50/60">
+              <div className="flex items-center justify-between pb-2 border-b mb-2">
+                <Label className="text-xs font-bold text-slate-800">
+                  Destinação por Loja (Rateio Proporcional) *
+                </Label>
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 text-[11px] px-1.5"
+                    onClick={() => marcarTodasLojas(true)}
+                  >
+                    Marcar Todas
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 text-[11px] px-1.5"
+                    onClick={() => marcarTodasLojas(false)}
+                  >
+                    Desmarcar
+                  </Button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
+                {lojas.map((l) => (
+                  <label
+                    key={l.id}
+                    className="flex items-center gap-2 p-1.5 rounded hover:bg-white text-slate-800 cursor-pointer border border-transparent hover:border-slate-200"
+                  >
+                    <Checkbox
+                      checked={Boolean(formLancLojasMarcadas[l.id])}
+                      onCheckedChange={(checked) => {
+                        setFormLancLojasMarcadas((prev) => ({
+                          ...prev,
+                          [l.id]: Boolean(checked),
+                        }))
                       }}
-                    >
-                      <SelectTrigger className="h-8 text-xs flex-1">
-                        <SelectValue placeholder="Selecione um fornecedor cadastrado" />
+                    />
+                    <span className="text-xs truncate font-medium">
+                      {l.codigo} - {l.nome}
+                    </span>
+                  </label>
+                ))}
+              </div>
+
+              <div className="mt-2 text-[11px] text-slate-600">
+                Lojas selecionadas:{' '}
+                <strong>
+                  {Object.values(formLancLojasMarcadas).filter(Boolean).length} de {lojas.length}
+                </strong>
+              </div>
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalLancamentoAberto(false)}
+                disabled={salvandoLancamento}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={salvandoLancamento}
+                className="bg-slate-900 text-white hover:bg-slate-800"
+              >
+                {salvandoLancamento ? 'Salvando...' : 'Salvar Lançamento'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal de Auditoria e Enquadramento (Financeiro) */}
+      <Dialog open={modalAuditoriaAberto} onOpenChange={setModalAuditoriaAberto}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900">
+              Auditoria Financeira — Enquadramento de Gasto
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600">
+              Defina se este gasto entra como Despesa operacional (com grupo) ou como CMV (custo de
+              mercadoria/fornecedor).
+            </DialogDescription>
+          </DialogHeader>
+
+          {lancamentoParaAuditar && (
+            <form onSubmit={salvarAuditoria} className="space-y-4 text-xs">
+              {/* Resumo do lançamento */}
+              <div className="bg-slate-50 p-3 rounded border space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Fornecedor:</span>
+                  <strong className="text-slate-900">
+                    {lancamentoParaAuditar.fornecedor_nome}
+                  </strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Valor Total:</span>
+                  <strong className="text-slate-900">
+                    {formatarMoeda(lancamentoParaAuditar.valor)}
+                  </strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Nota Fiscal:</span>
+                  <span className="text-slate-900">
+                    {lancamentoParaAuditar.nf_numero
+                      ? `NF ${lancamentoParaAuditar.nf_numero}`
+                      : 'S/N'}
+                  </span>
+                </div>
+                {lancamentoParaAuditar.descricao && (
+                  <div className="flex justify-between pt-1 border-t mt-1">
+                    <span className="text-slate-500">Descrição:</span>
+                    <span className="text-slate-800 text-right">
+                      {lancamentoParaAuditar.descricao}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Tipo de Enquadramento */}
+              <div>
+                <Label className="text-xs font-semibold text-slate-700">
+                  Enquadramento Contábil *
+                </Label>
+                <div className="grid grid-cols-2 gap-3 mt-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuditClassificacao('Despesa')
+                      setAuditTipo('despesa')
+                    }}
+                    className={`p-3 rounded border text-left transition-all ${
+                      auditClassificacao === 'Despesa'
+                        ? 'border-slate-900 bg-slate-900 text-white'
+                        : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-800'
+                    }`}
+                  >
+                    <span className="font-bold text-xs block">Despesa Operacional</span>
+                    <span className="text-[11px] opacity-80 block mt-0.5">
+                      Alimenta grupo de despesa na DRE
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuditClassificacao('CMV')
+                      setAuditTipo('fornecedor')
+                      setAuditGrupoId('')
+                      setAuditDescricaoId('')
+                    }}
+                    className={`p-3 rounded border text-left transition-all ${
+                      auditClassificacao === 'CMV'
+                        ? 'border-slate-900 bg-slate-900 text-white'
+                        : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-800'
+                    }`}
+                  >
+                    <span className="font-bold text-xs block">CMV (Fornecedor)</span>
+                    <span className="text-[11px] opacity-80 block mt-0.5">
+                      Custo de mercadoria do fornecedor
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Seleção de Grupo e Descrição (se Despesa) */}
+              {auditClassificacao === 'Despesa' && (
+                <div className="space-y-3 pt-1">
+                  <div>
+                    <Label className="text-xs font-semibold text-slate-700">
+                      Grupo de Despesa *
+                    </Label>
+                    <Select value={auditGrupoId} onValueChange={setAuditGrupoId}>
+                      <SelectTrigger className="h-8 text-xs mt-1">
+                        <SelectValue placeholder="Selecione o grupo na DRE..." />
                       </SelectTrigger>
                       <SelectContent className="max-h-60">
-                        {fornecedores.map((f) => (
-                          <SelectItem key={f.id} value={f.id} className="text-xs">
-                            {f.nome_padronizado}
+                        {grupos.map((g) => (
+                          <SelectItem key={g.id} value={g.id} className="text-xs">
+                            {g.nome} ({g.marca})
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
                   </div>
-                  {/* Campo de nome livre caso o fornecedor não esteja na lista inicial */}
-                  <Input
-                    value={formLancFornecedorNome}
-                    onChange={(e) => setFormLancFornecedorNome(capitalizarTitulo(e.target.value))}
-                    placeholder="Ou digite o nome do fornecedor..."
-                    className="h-8 text-xs mt-1.5"
-                  />
+
+                  <div>
+                    <Label className="text-xs font-semibold text-slate-700">
+                      Classificação / Descrição Padronizada (Opcional)
+                    </Label>
+                    <Select value={auditDescricaoId} onValueChange={setAuditDescricaoId}>
+                      <SelectTrigger className="h-8 text-xs mt-1">
+                        <SelectValue placeholder="Selecione a descrição se houver..." />
+                      </SelectTrigger>
+                      <SelectContent className="max-h-60">
+                        {descricoesFiltradasPorGrupo.map((d) => (
+                          <SelectItem key={d.id} value={d.id} className="text-xs">
+                            {d.descricao_padronizada}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
-              </div>
+              )}
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {/* Valor Total */}
-                <div>
-                  <Label className="text-xs font-semibold text-slate-700">Valor Total (R$) *</Label>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    value={formLancValor}
-                    onChange={(e) => setFormLancValor(e.target.value)}
-                    placeholder="0,00"
-                    required
-                    className="h-8 text-xs mt-1"
-                  />
-                </div>
-
-                {/* Número da NF */}
-                <div>
-                  <Label className="text-xs font-semibold text-slate-700">Número da NF</Label>
-                  <Input
-                    value={formLancNfNumero}
-                    onChange={(e) => setFormLancNfNumero(e.target.value)}
-                    placeholder="Ex: 12345"
-                    className="h-8 text-xs mt-1"
-                  />
-                </div>
-              </div>
-
-              {/* Anexo de Arquivo da NF */}
-              <div>
-                <Label className="text-xs font-semibold text-slate-700">
-                  Anexo da Nota Fiscal (PDF, Imagem)
-                </Label>
-                <Input
-                  type="file"
-                  accept="image/*,application/pdf"
-                  onChange={(e) => setFormLancNfArquivo(e.target.files?.[0] || null)}
-                  className="h-9 text-xs mt-1 file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-xs file:bg-slate-100"
-                />
-                {lancamentoEdicao?.nf_anexo && !formLancNfArquivo && (
-                  <span className="text-[11px] text-slate-500 block mt-1">
-                    Arquivo atual: {lancamentoEdicao.nf_anexo}
-                  </span>
-                )}
-              </div>
-
-              {/* Descrição Livre */}
-              <div>
-                <Label className="text-xs font-semibold text-slate-700">
-                  Descrição Livre do Gasto
-                </Label>
-                <Textarea
-                  value={formLancDescricao}
-                  onChange={(e) => setFormLancDescricao(e.target.value)}
-                  placeholder="Detalhes sobre a compra realizada (ex: compra emergencial de lâmpadas LED, materiais de escritório...)"
-                  rows={2}
-                  className="text-xs mt-1"
-                />
-              </div>
-
-              {/* Destinação por Loja via Checkboxes */}
-              <div className="border rounded-md p-3 bg-slate-50/60">
+              {/* Edição da Destinação por Loja na Auditoria Financeira */}
+              <div className="border rounded-md p-3 bg-slate-50/60 mt-3">
                 <div className="flex items-center justify-between pb-2 border-b mb-2">
                   <Label className="text-xs font-bold text-slate-800">
-                    Destinação por Loja (Rateio Proporcional) *
+                    Destinação por Loja (Rateio no Fechamento) *
                   </Label>
                   <div className="flex gap-2">
                     <Button
@@ -974,7 +1335,7 @@ export default function CartaoEmpresa() {
                       variant="ghost"
                       size="sm"
                       className="h-6 text-[11px] px-1.5"
-                      onClick={() => marcarTodasLojas(true)}
+                      onClick={() => marcarTodasLojasAuditoria(true)}
                     >
                       Marcar Todas
                     </Button>
@@ -983,23 +1344,23 @@ export default function CartaoEmpresa() {
                       variant="ghost"
                       size="sm"
                       className="h-6 text-[11px] px-1.5"
-                      onClick={() => marcarTodasLojas(false)}
+                      onClick={() => marcarTodasLojasAuditoria(false)}
                     >
                       Desmarcar
                     </Button>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 md:grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-2 max-h-40 overflow-y-auto pr-1">
                   {lojas.map((l) => (
                     <label
                       key={l.id}
                       className="flex items-center gap-2 p-1.5 rounded hover:bg-white text-slate-800 cursor-pointer border border-transparent hover:border-slate-200"
                     >
                       <Checkbox
-                        checked={Boolean(formLancLojasMarcadas[l.id])}
+                        checked={Boolean(auditLojasMarcadas[l.id])}
                         onCheckedChange={(checked) => {
-                          setFormLancLojasMarcadas((prev) => ({
+                          setAuditLojasMarcadas((prev) => ({
                             ...prev,
                             [l.id]: Boolean(checked),
                           }))
@@ -1012,11 +1373,22 @@ export default function CartaoEmpresa() {
                   ))}
                 </div>
 
-                <div className="mt-2 text-[11px] text-slate-600">
-                  Lojas selecionadas:{' '}
-                  <strong>
-                    {Object.values(formLancLojasMarcadas).filter(Boolean).length} de {lojas.length}
-                  </strong>
+                <div className="mt-2 text-[11px] text-slate-600 flex justify-between items-center">
+                  <span>
+                    Lojas selecionadas:{' '}
+                    <strong>
+                      {Object.values(auditLojasMarcadas).filter(Boolean).length} de {lojas.length}
+                    </strong>
+                  </span>
+                  {Object.values(auditLojasMarcadas).filter(Boolean).length > 0 && (
+                    <span className="text-slate-500">
+                      {Object.values(auditLojasMarcadas).filter(Boolean).length} parcelas de{' '}
+                      {formatarMoeda(
+                        lancamentoParaAuditar.valor /
+                          Object.values(auditLojasMarcadas).filter(Boolean).length,
+                      )}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -1025,248 +1397,217 @@ export default function CartaoEmpresa() {
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => setModalLancamentoAberto(false)}
-                  disabled={salvandoLancamento}
+                  onClick={() => setModalAuditoriaAberto(false)}
+                  disabled={salvandoAuditoria}
                 >
                   Cancelar
                 </Button>
                 <Button
                   type="submit"
                   size="sm"
-                  disabled={salvandoLancamento}
+                  disabled={salvandoAuditoria}
                   className="bg-slate-900 text-white hover:bg-slate-800"
                 >
-                  {salvandoLancamento ? 'Salvando...' : 'Salvar Lançamento'}
+                  {salvandoAuditoria ? 'Gravando...' : 'Confirmar Enquadramento'}
                 </Button>
               </DialogFooter>
             </form>
-          </DialogContent>
-        </Dialog>
+          )}
+        </DialogContent>
+      </Dialog>
 
-        {/* Modal de Auditoria e Enquadramento (Financeiro) */}
-        <Dialog open={modalAuditoriaAberto} onOpenChange={setModalAuditoriaAberto}>
-          <DialogContent className="max-w-lg">
-            <DialogHeader>
-              <DialogTitle className="text-base font-bold text-slate-900">
-                Auditoria Financeira — Enquadramento de Gasto
-              </DialogTitle>
-              <DialogDescription className="text-xs text-slate-600">
-                Defina se este gasto entra como Despesa operacional (com grupo) ou como CMV (custo
-                de mercadoria/fornecedor).
-              </DialogDescription>
-            </DialogHeader>
+      {/* Modal de Confirmação de Fechamento da Competência */}
+      <AlertDialog open={modalConfirmarFechamento} onOpenChange={setModalConfirmarFechamento}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-base font-bold text-slate-900">
+              Confirmar Fechamento da Competência {competenciaSelecionada}?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-slate-600 space-y-2">
+              <p>
+                Esta ação é <strong>explícita e definitiva</strong>. Ao fechar a competência:
+              </p>
+              <ul className="list-disc pl-4 space-y-1">
+                <li>
+                  O valor de cada lançamento será <strong>dividido igualmente</strong> entre as
+                  lojas marcadas.
+                </li>
+                <li>
+                  Cada parcela será inserida automaticamente como despesa por loja no módulo de
+                  Despesas existente (alimentando a DRE).
+                </li>
+                <li>
+                  Todos os lançamentos desta competência ficarão{' '}
+                  <strong>bloqueados para novas edições</strong>.
+                </li>
+              </ul>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={fechandoCompetencia} className="text-xs">
+              Cancelar
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={executarFechamentoCompetencia}
+              disabled={fechandoCompetencia}
+              className="bg-emerald-700 text-white hover:bg-emerald-800 text-xs"
+            >
+              {fechandoCompetencia ? 'Fechando e Rateando...' : 'Confirmar e Fechar Competência'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
-            {lancamentoParaAuditar && (
-              <form onSubmit={salvarAuditoria} className="space-y-4 text-xs">
-                {/* Resumo do lançamento */}
-                <div className="bg-slate-50 p-3 rounded border space-y-1">
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Fornecedor:</span>
-                    <strong className="text-slate-900">
-                      {lancamentoParaAuditar.fornecedor_nome}
-                    </strong>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Valor Total:</span>
-                    <strong className="text-slate-900">
-                      {formatarMoeda(lancamentoParaAuditar.valor)}
-                    </strong>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Nota Fiscal:</span>
-                    <span className="text-slate-900">
-                      {lancamentoParaAuditar.nf_numero
-                        ? `NF ${lancamentoParaAuditar.nf_numero}`
-                        : 'S/N'}
-                    </span>
-                  </div>
-                  {lancamentoParaAuditar.descricao && (
-                    <div className="flex justify-between pt-1 border-t mt-1">
-                      <span className="text-slate-500">Descrição:</span>
-                      <span className="text-slate-800 text-right">
-                        {lancamentoParaAuditar.descricao}
-                      </span>
-                    </div>
-                  )}
-                </div>
+      {/* Modal de Confirmação de Exclusão */}
+      <AlertDialog open={modalExcluirAberto} onOpenChange={setModalExcluirAberto}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-base font-bold text-slate-900">
+              Excluir Lançamento?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-slate-600">
+              Tem certeza que deseja remover este lançamento do Cartão da Empresa? Esta ação não
+              pode ser desfeita.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="text-xs">Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={confirmarExclusao}
+              className="bg-red-600 text-white hover:bg-red-700 text-xs"
+            >
+              Excluir
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
-                {/* Tipo de Enquadramento */}
+      {/* Modal de Fornecedores do Cartão da Empresa (Upload XLSX + Cadastro Manual) */}
+      <Dialog open={modalFornecedoresAberto} onOpenChange={setModalFornecedoresAberto}>
+        <DialogContent className="max-w-xl max-h-[85vh] flex flex-col">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900">
+              Fornecedores — Cartão da Empresa
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600">
+              Lista própria exclusiva do módulo Cartão da Empresa. Importe os fornecedores da coluna
+              B da planilha de gastos ou cadastre manualmente.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 text-xs overflow-y-auto pr-1">
+            {/* Importação via Planilha XLSX */}
+            <div className="bg-slate-50 border rounded-lg p-3.5 space-y-2">
+              <div className="flex items-center justify-between">
                 <div>
-                  <Label className="text-xs font-semibold text-slate-700">
-                    Enquadramento Contábil *
-                  </Label>
-                  <div className="grid grid-cols-2 gap-3 mt-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuditClassificacao('Despesa')
-                        setAuditTipo('despesa')
-                      }}
-                      className={`p-3 rounded border text-left transition-all ${
-                        auditClassificacao === 'Despesa'
-                          ? 'border-slate-900 bg-slate-900 text-white'
-                          : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-800'
-                      }`}
-                    >
-                      <span className="font-bold text-xs block">Despesa Operacional</span>
-                      <span className="text-[11px] opacity-80 block mt-0.5">
-                        Alimenta grupo de despesa na DRE
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuditClassificacao('CMV')
-                        setAuditTipo('fornecedor')
-                        setAuditGrupoId('')
-                        setAuditDescricaoId('')
-                      }}
-                      className={`p-3 rounded border text-left transition-all ${
-                        auditClassificacao === 'CMV'
-                          ? 'border-slate-900 bg-slate-900 text-white'
-                          : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-800'
-                      }`}
-                    >
-                      <span className="font-bold text-xs block">CMV (Fornecedor)</span>
-                      <span className="text-[11px] opacity-80 block mt-0.5">
-                        Custo de mercadoria do fornecedor
-                      </span>
-                    </button>
-                  </div>
+                  <h3 className="font-semibold text-slate-900 text-xs">
+                    Importar Planilha XLSX (Coluna B)
+                  </h3>
+                  <p className="text-[11px] text-slate-600">
+                    Lê os fornecedores da coluna B com Title Case padronizado. Reimportações são
+                    idempotentes (não duplicam registros). Nenhuma despesa ou valor da planilha é
+                    lançado.
+                  </p>
                 </div>
+              </div>
 
-                {/* Seleção de Grupo e Descrição (se Despesa) */}
-                {auditClassificacao === 'Despesa' && (
-                  <div className="space-y-3 pt-1">
-                    <div>
-                      <Label className="text-xs font-semibold text-slate-700">
-                        Grupo de Despesa *
-                      </Label>
-                      <Select value={auditGrupoId} onValueChange={setAuditGrupoId}>
-                        <SelectTrigger className="h-8 text-xs mt-1">
-                          <SelectValue placeholder="Selecione o grupo na DRE..." />
-                        </SelectTrigger>
-                        <SelectContent className="max-h-60">
-                          {grupos.map((g) => (
-                            <SelectItem key={g.id} value={g.id} className="text-xs">
-                              {g.nome} ({g.marca})
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
+              <div className="pt-1 flex items-center gap-2">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".xlsx,.xls"
+                  className="hidden"
+                  onChange={handleImportarXlsxFornecedores}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={importandoXlsx}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="h-8 gap-1.5 text-xs text-slate-800"
+                >
+                  <Upload className="w-3.5 h-3.5 text-slate-600" />
+                  {importandoXlsx ? 'Importando Planilha...' : 'Selecionar Arquivo XLSX'}
+                </Button>
+                <span className="text-[11px] text-slate-500">
+                  Planilha modelo: CAIXINHA CARTÃO DE CRÉDITO
+                </span>
+              </div>
+            </div>
 
-                    <div>
-                      <Label className="text-xs font-semibold text-slate-700">
-                        Classificação / Descrição Padronizada (Opcional)
-                      </Label>
-                      <Select value={auditDescricaoId} onValueChange={setAuditDescricaoId}>
-                        <SelectTrigger className="h-8 text-xs mt-1">
-                          <SelectValue placeholder="Selecione a descrição se houver..." />
-                        </SelectTrigger>
-                        <SelectContent className="max-h-60">
-                          {descricoesFiltradasPorGrupo.map((d) => (
-                            <SelectItem key={d.id} value={d.id} className="text-xs">
-                              {d.descricao_padronizada}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  </div>
-                )}
-
-                <DialogFooter className="pt-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setModalAuditoriaAberto(false)}
-                    disabled={salvandoAuditoria}
-                  >
-                    Cancelar
-                  </Button>
+            {/* Cadastro Manual */}
+            <div className="border rounded-lg p-3.5 space-y-2">
+              <h3 className="font-semibold text-slate-900 text-xs">Cadastrar Fornecedor Avulso</h3>
+              <form
+                onSubmit={handleCadastrarFornecedorManual}
+                className="grid grid-cols-1 md:grid-cols-3 gap-2 items-end pt-1"
+              >
+                <div className="md:col-span-2">
+                  <Label className="text-xs text-slate-700">Nome do Fornecedor *</Label>
+                  <Input
+                    value={novoFornNome}
+                    onChange={(e) => setNovoFornNome(capitalizarTitulo(e.target.value))}
+                    placeholder="Ex: Kalunga Comércio, Posto Shell..."
+                    required
+                    className="h-8 text-xs mt-1"
+                  />
+                </div>
+                <div>
                   <Button
                     type="submit"
                     size="sm"
-                    disabled={salvandoAuditoria}
-                    className="bg-slate-900 text-white hover:bg-slate-800"
+                    disabled={salvandoFornManual || !novoFornNome.trim()}
+                    className="h-8 w-full text-xs bg-slate-900 text-white hover:bg-slate-800"
                   >
-                    {salvandoAuditoria ? 'Gravando...' : 'Confirmar Enquadramento'}
+                    {salvandoFornManual ? 'Salvando...' : 'Adicionar'}
                   </Button>
-                </DialogFooter>
+                </div>
               </form>
-            )}
-          </DialogContent>
-        </Dialog>
+            </div>
 
-        {/* Modal de Confirmação de Fechamento da Competência */}
-        <AlertDialog open={modalConfirmarFechamento} onOpenChange={setModalConfirmarFechamento}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle className="text-base font-bold text-slate-900">
-                Confirmar Fechamento da Competência {competenciaSelecionada}?
-              </AlertDialogTitle>
-              <AlertDialogDescription className="text-xs text-slate-600 space-y-2">
-                <p>
-                  Esta ação é <strong>explícita e definitiva</strong>. Ao fechar a competência:
-                </p>
-                <ul className="list-disc pl-4 space-y-1">
-                  <li>
-                    O valor de cada lançamento será <strong>dividido igualmente</strong> entre as
-                    lojas marcadas.
-                  </li>
-                  <li>
-                    Cada parcela será inserida automaticamente como despesa por loja no módulo de
-                    Despesas existente (alimentando a DRE).
-                  </li>
-                  <li>
-                    Todos os lançamentos desta competência ficarão{' '}
-                    <strong>bloqueados para novas edições</strong>.
-                  </li>
-                </ul>
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel disabled={fechandoCompetencia} className="text-xs">
-                Cancelar
-              </AlertDialogCancel>
-              <AlertDialogAction
-                onClick={executarFechamentoCompetencia}
-                disabled={fechandoCompetencia}
-                className="bg-emerald-700 text-white hover:bg-emerald-800 text-xs"
-              >
-                {fechandoCompetencia ? 'Fechando e Rateando...' : 'Confirmar e Fechar Competência'}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+            {/* Lista dos Fornecedores Cadastrados */}
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="font-semibold text-slate-700 text-xs">
+                  Fornecedores Cadastrados ({fornecedoresCartao.length})
+                </span>
+              </div>
+              <div className="border rounded-md max-h-48 overflow-y-auto divide-y divide-slate-100 bg-white">
+                {fornecedoresCartao.length === 0 ? (
+                  <div className="p-4 text-center text-slate-500 text-xs">
+                    Nenhum fornecedor cadastrado na lista própria do Cartão. Use o botão acima para
+                    subir a planilha XLSX ou cadastre manualmente.
+                  </div>
+                ) : (
+                  fornecedoresCartao.map((f) => (
+                    <div
+                      key={f.id}
+                      className="p-2 flex items-center justify-between text-xs hover:bg-slate-50"
+                    >
+                      <span className="font-medium text-slate-800">{f.nome}</span>
+                      <span className="text-[10px] text-slate-400">
+                        {f.origem === 'importacao_xlsx' ? 'XLSX' : 'Manual'}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
 
-        {/* Modal de Confirmação de Exclusão */}
-        <AlertDialog open={modalExcluirAberto} onOpenChange={setModalExcluirAberto}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle className="text-base font-bold text-slate-900">
-                Excluir Lançamento?
-              </AlertDialogTitle>
-              <AlertDialogDescription className="text-xs text-slate-600">
-                Tem certeza que deseja remover este lançamento do Cartão da Empresa? Esta ação não
-                pode ser desfeita.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel className="text-xs">Cancelar</AlertDialogCancel>
-              <AlertDialogAction
-                onClick={confirmarExclusao}
-                className="bg-red-600 text-white hover:bg-red-700 text-xs"
-              >
-                Excluir
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-      </div>
-    </Layout>
+          <DialogFooter className="pt-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setModalFornecedoresAberto(false)}
+            >
+              Fechar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
   )
 }

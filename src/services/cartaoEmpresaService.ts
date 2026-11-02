@@ -1,4 +1,5 @@
 import pb from '@/lib/pocketbase/client'
+import { capitalizarTitulo } from '@/lib/capitalizacao'
 import { salvarLancamentoDespesa } from '@/services/despesas'
 import type { DespesaFornecedor, DespesaGrupo, Loja } from '@/types'
 
@@ -23,6 +24,17 @@ export interface CartaoEmpresaCompetencia {
   updated: string
 }
 
+export interface CartaoEmpresaFornecedor {
+  id: string
+  nome: string
+  cnpj?: string
+  ativo: boolean
+  origem?: string
+  observacoes?: string
+  created: string
+  updated: string
+}
+
 export interface CartaoEmpresaLancamento {
   id: string
   competencia: string // "YYYY-MM"
@@ -30,6 +42,7 @@ export interface CartaoEmpresaLancamento {
   mes: number
   data: string // "YYYY-MM-DD"
   fornecedor_id?: string | null
+  fornecedor_cartao_id?: string | null
   fornecedor_nome: string
   valor: number
   nf_numero?: string
@@ -55,6 +68,7 @@ export interface CartaoEmpresaLancamento {
   // Expansões
   expand?: {
     fornecedor_id?: DespesaFornecedor
+    fornecedor_cartao_id?: CartaoEmpresaFornecedor
     grupo_id?: DespesaGrupo
   }
 }
@@ -95,6 +109,8 @@ export interface EnquadrarLancamentoInput {
   classificacao: ClassificacaoEnquadramentoCartao
   grupo_id?: string | null
   descricao_id?: string | null
+  lojas_ids?: string[]
+  lojas_nomes?: string[]
   usuario_id?: string
   usuario_nome?: string
 }
@@ -203,7 +219,10 @@ export async function criarLancamentoCartao(
     formData.append('ano', String(ano))
     formData.append('mes', String(mes))
     formData.append('data', input.data)
-    if (input.fornecedor_id) formData.append('fornecedor_id', input.fornecedor_id)
+    if (input.fornecedor_id) {
+      formData.append('fornecedor_cartao_id', input.fornecedor_id)
+      formData.append('fornecedor_id', input.fornecedor_id)
+    }
     formData.append('fornecedor_nome', input.fornecedor_nome)
     formData.append('valor', String(input.valor))
     if (input.nf_numero) formData.append('nf_numero', input.nf_numero)
@@ -217,7 +236,9 @@ export async function criarLancamentoCartao(
 
     criado = await pb
       .collection('cartao_empresa_lancamentos')
-      .create<CartaoEmpresaLancamento>(formData, { expand: 'fornecedor_id,grupo_id' })
+      .create<CartaoEmpresaLancamento>(formData, {
+        expand: 'fornecedor_cartao_id,fornecedor_id,grupo_id',
+      })
   } else {
     criado = await pb.collection('cartao_empresa_lancamentos').create<CartaoEmpresaLancamento>(
       {
@@ -226,6 +247,7 @@ export async function criarLancamentoCartao(
         mes,
         data: input.data,
         fornecedor_id: input.fornecedor_id || null,
+        fornecedor_cartao_id: input.fornecedor_id || null,
         fornecedor_nome: input.fornecedor_nome,
         valor: input.valor,
         nf_numero: input.nf_numero || '',
@@ -236,7 +258,7 @@ export async function criarLancamentoCartao(
         criado_por_id: input.usuario_id || null,
         criado_por_nome: input.usuario_nome || '',
       },
-      { expand: 'fornecedor_id,grupo_id' },
+      { expand: 'fornecedor_cartao_id,fornecedor_id,grupo_id' },
     )
   }
 
@@ -284,8 +306,10 @@ export async function atualizarLancamentoCartao(
   if (input.nf_anexo instanceof File) {
     const formData = new FormData()
     if (input.data) formData.append('data', input.data)
-    if (input.fornecedor_id !== undefined)
+    if (input.fornecedor_id !== undefined) {
       formData.append('fornecedor_id', input.fornecedor_id || '')
+      formData.append('fornecedor_cartao_id', input.fornecedor_id || '')
+    }
     if (input.fornecedor_nome) formData.append('fornecedor_nome', input.fornecedor_nome)
     if (input.valor !== undefined) formData.append('valor', String(input.valor))
     if (input.nf_numero !== undefined) formData.append('nf_numero', input.nf_numero)
@@ -297,12 +321,15 @@ export async function atualizarLancamentoCartao(
     atualizado = await pb
       .collection('cartao_empresa_lancamentos')
       .update<CartaoEmpresaLancamento>(input.id, formData, {
-        expand: 'fornecedor_id,grupo_id',
+        expand: 'fornecedor_cartao_id,fornecedor_id,grupo_id',
       })
   } else {
     const payload: Record<string, any> = {}
     if (input.data) payload.data = input.data
-    if (input.fornecedor_id !== undefined) payload.fornecedor_id = input.fornecedor_id || null
+    if (input.fornecedor_id !== undefined) {
+      payload.fornecedor_id = input.fornecedor_id || null
+      payload.fornecedor_cartao_id = input.fornecedor_id || null
+    }
     if (input.fornecedor_nome) payload.fornecedor_nome = input.fornecedor_nome
     if (input.valor !== undefined) payload.valor = input.valor
     if (input.nf_numero !== undefined) payload.nf_numero = input.nf_numero
@@ -313,7 +340,7 @@ export async function atualizarLancamentoCartao(
     atualizado = await pb
       .collection('cartao_empresa_lancamentos')
       .update<CartaoEmpresaLancamento>(input.id, payload, {
-        expand: 'fornecedor_id,grupo_id',
+        expand: 'fornecedor_cartao_id,fornecedor_id,grupo_id',
       })
   }
 
@@ -357,22 +384,30 @@ export async function enquadrarLancamentoCartao(
   }
 
   const agoraIso = new Date().toISOString()
+  const payloadAuditoria: Record<string, any> = {
+    tipo_enquadramento: input.tipo_enquadramento,
+    classificacao: input.classificacao,
+    grupo_id: input.grupo_id || null,
+    descricao_id: input.descricao_id || null,
+    status: 'Auditado',
+    auditado_por_id: input.usuario_id || null,
+    auditado_por_nome: input.usuario_nome || '',
+    auditado_em: agoraIso,
+  }
+
+  // Permite que o Financeiro atualize a destinação por loja durante a auditoria
+  if (input.lojas_ids && input.lojas_ids.length > 0) {
+    payloadAuditoria.lojas_ids = input.lojas_ids
+    if (input.lojas_nomes) {
+      payloadAuditoria.lojas_nomes = input.lojas_nomes
+    }
+  }
+
   const atualizado = await pb
     .collection('cartao_empresa_lancamentos')
-    .update<CartaoEmpresaLancamento>(
-      input.id,
-      {
-        tipo_enquadramento: input.tipo_enquadramento,
-        classificacao: input.classificacao,
-        grupo_id: input.grupo_id || null,
-        descricao_id: input.descricao_id || null,
-        status: 'Auditado',
-        auditado_por_id: input.usuario_id || null,
-        auditado_por_nome: input.usuario_nome || '',
-        auditado_em: agoraIso,
-      },
-      { expand: 'fornecedor_id,grupo_id' },
-    )
+    .update<CartaoEmpresaLancamento>(input.id, payloadAuditoria, {
+      expand: 'fornecedor_cartao_id,fornecedor_id,grupo_id',
+    })
 
   // Se a competência estava 'Aberta', passa para 'Em auditoria'
   if (regComp.status === 'Aberta') {
@@ -437,6 +472,174 @@ async function recalcularTotaisCompetencia(competencia: string): Promise<void> {
  *    - Marca lançamento como fechado (fechado_em, fechado_por_id)
  * 2. Atualiza a competência para status 'Fechada' com fechado_em, fechado_por_id, fechado_por_nome
  */
+/**
+ * Lista os fornecedores PRÓPRIOS do módulo Cartão da Empresa
+ */
+export async function listarFornecedoresCartao(): Promise<CartaoEmpresaFornecedor[]> {
+  try {
+    return await pb.collection('cartao_empresa_fornecedores').getFullList<CartaoEmpresaFornecedor>({
+      sort: 'nome',
+    })
+  } catch (err) {
+    console.error('Erro ao listar fornecedores do cartão:', err)
+    return []
+  }
+}
+
+/**
+ * Cria ou reativa um fornecedor próprio do Cartão da Empresa manualmente
+ */
+export async function criarFornecedorCartao(dados: {
+  nome: string
+  cnpj?: string
+  observacoes?: string
+}): Promise<CartaoEmpresaFornecedor> {
+  const nomeLimpo = dados.nome.trim()
+  if (!nomeLimpo) {
+    throw new Error('Nome do fornecedor é obrigatório.')
+  }
+
+  // Verifica existência para garantir idempotência
+  const existentes = await pb
+    .collection('cartao_empresa_fornecedores')
+    .getFullList<CartaoEmpresaFornecedor>({
+      filter: `nome ~ '${nomeLimpo.replace(/'/g, "\\'")}'`,
+    })
+
+  const exato = existentes.find((e) => e.nome.trim().toLowerCase() === nomeLimpo.toLowerCase())
+
+  if (exato) {
+    if (!exato.ativo) {
+      return await pb
+        .collection('cartao_empresa_fornecedores')
+        .update<CartaoEmpresaFornecedor>(exato.id, {
+          ativo: true,
+          cnpj: dados.cnpj || exato.cnpj || '',
+          observacoes: dados.observacoes || exato.observacoes || '',
+        })
+    }
+    return exato
+  }
+
+  return await pb.collection('cartao_empresa_fornecedores').create<CartaoEmpresaFornecedor>({
+    nome: nomeLimpo,
+    cnpj: dados.cnpj || '',
+    ativo: true,
+    origem: 'manual',
+    observacoes: dados.observacoes || '',
+  })
+}
+
+/**
+ * Importa fornecedores a partir de planilha XLSX lendo a COLUNA B.
+ * - Aplica capitalização Title Case padronizada com conectivos de/da/do/das/dos/e/para/com em minúsculas
+ * - Idempotência estrita: reimportar não duplica fornecedores existentes
+ * - Nenhuma linha de gasto vira lançamento (apenas extração de fornecedores da Coluna B)
+ */
+export async function importarFornecedoresCartaoXlsx(
+  fileBuffer: ArrayBuffer,
+): Promise<{ totalLidos: number; novosCriados: number; jaExistentes: number }> {
+  const XLSX = await import('xlsx')
+  const workbook = XLSX.read(fileBuffer, { type: 'array' })
+
+  if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
+    throw new Error('A planilha enviada não contém nenhuma aba.')
+  }
+
+  // Lista os já existentes no banco para verificação em memória rápida e confiável
+  const existentesNoBanco = await listarFornecedoresCartao()
+  const mapaExistentes = new Map<string, CartaoEmpresaFornecedor>()
+  for (const f of existentesNoBanco) {
+    mapaExistentes.set(f.nome.trim().toLowerCase(), f)
+  }
+
+  const nomesCandidatosUnicos = new Set<string>()
+
+  // Itera sobre as abas ou a primeira aba da planilha
+  for (const sheetName of workbook.SheetNames) {
+    const sheet = workbook.Sheets[sheetName]
+    if (!sheet) continue
+
+    // Converte a aba em matriz de células (linhas x colunas)
+    const rows = XLSX.utils.sheet_to_json<any[]>(sheet, { header: 1, defval: '' })
+
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r]
+      if (!row || !Array.isArray(row)) continue
+
+      // Coluna B é o índice 1
+      const valorColunaB = row[1]
+      if (valorColunaB === undefined || valorColunaB === null) continue
+
+      const textoBruto = String(valorColunaB).trim()
+      if (!textoBruto) continue
+
+      // Ignora termos de cabeçalho conhecidos
+      const lower = textoBruto.toLowerCase()
+      if (
+        lower === 'fornecedor' ||
+        lower === 'fornecedores' ||
+        lower === 'estabelecimento' ||
+        lower === 'nome' ||
+        lower === 'descrição' ||
+        lower === 'descricao' ||
+        lower === 'histórico' ||
+        lower === 'historico' ||
+        lower.startsWith('caixinha') ||
+        lower.startsWith('cartão') ||
+        lower.startsWith('cartao') ||
+        lower === 'total' ||
+        lower.startsWith('subtotal')
+      ) {
+        continue
+      }
+
+      // Aplica Title Case padronizado do projeto
+      const nomePadronizado = capitalizarTitulo(textoBruto)
+      if (nomePadronizado && nomePadronizado.length >= 2) {
+        nomesCandidatosUnicos.add(nomePadronizado)
+      }
+    }
+  }
+
+  let novosCriados = 0
+  let jaExistentes = 0
+
+  for (const nome of Array.from(nomesCandidatosUnicos)) {
+    const key = nome.toLowerCase()
+    if (mapaExistentes.has(key)) {
+      jaExistentes++
+      continue
+    }
+
+    try {
+      const criado = await pb
+        .collection('cartao_empresa_fornecedores')
+        .create<CartaoEmpresaFornecedor>({
+          nome,
+          ativo: true,
+          origem: 'importacao_xlsx',
+          observacoes: 'Importado via planilha de caixinha / cartão de crédito',
+        })
+      mapaExistentes.set(key, criado)
+      novosCriados++
+    } catch (err: any) {
+      // Se deu conflito de índice único (já inserido em corrida), conta como existente
+      if (err?.status === 400 || String(err).includes('UNIQUE')) {
+        jaExistentes++
+      } else {
+        console.warn(`Erro ao inserir fornecedor '${nome}':`, err)
+      }
+    }
+  }
+
+  return {
+    totalLidos: nomesCandidatosUnicos.size,
+    novosCriados,
+    jaExistentes,
+  }
+}
+
 export async function fecharCompetenciaCartao(params: {
   competencia: string
   usuario_id?: string
