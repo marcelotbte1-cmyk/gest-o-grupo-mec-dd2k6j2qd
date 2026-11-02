@@ -43,6 +43,10 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  ShoppingCart,
+  Package,
+  Wrench,
+  Boxes,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -300,6 +304,42 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           path: '/importacoes',
           icon: UploadCloud,
           visible: can('importacoes', 'visualizar') || isAdmin,
+        },
+      ].filter((item) => item.visible !== false)
+
+  // Submódulo Manutenção (e Compras/Logística para admin/financeiro)
+  const navComprasLogisticaMnt = isPerfilLojaOuGerente
+    ? [
+        {
+          label: 'Manutenção',
+          path: '/manutencao',
+          icon: Wrench,
+          visible: true,
+        },
+      ].filter((item) => item.visible !== false)
+    : [
+        {
+          label: 'Compras',
+          path: '/compras',
+          icon: ShoppingCart,
+          visible:
+            can('compras', 'visualizar') ||
+            isAdmin ||
+            perfil === 'Financeiro' ||
+            perfil === 'Responsável pelas Compras' ||
+            perfil === 'Compras',
+        },
+        {
+          label: 'Logística',
+          path: '/logistica',
+          icon: Package,
+          visible: can('logistica', 'visualizar') || isAdmin || perfil === 'Financeiro',
+        },
+        {
+          label: 'Manutenção',
+          path: '/manutencao',
+          icon: Wrench,
+          visible: can('manutencao', 'visualizar') || isAdmin || perfil === 'Financeiro',
         },
       ].filter((item) => item.visible !== false)
 
@@ -680,6 +720,40 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               </div>
               <div className="space-y-0.5">
                 {navFinanceiro.map((item) => {
+                  const Icon = item.icon
+                  const active = isActive(item.path)
+                  return (
+                    <Link
+                      key={item.path}
+                      to={item.path}
+                      className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors"
+                      style={{
+                        color: 'var(--theme-sidebar-text, #e2e8f0)',
+                        backgroundColor: active ? 'rgba(255, 255, 255, 0.15)' : 'transparent',
+                        borderLeft: active
+                          ? '3px solid rgba(255, 255, 255, 0.8)'
+                          : '3px solid transparent',
+                      }}
+                    >
+                      <Icon className="w-4 h-4 shrink-0 opacity-90" />
+                      <span className={active ? 'font-semibold' : 'opacity-90'}>{item.label}</span>
+                    </Link>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          {navComprasLogisticaMnt.length > 0 && (
+            <div>
+              <div
+                className="px-2 mb-1 text-[11px] font-semibold tracking-wider uppercase flex items-center justify-between opacity-70"
+                style={{ color: 'var(--theme-sidebar-text, #e2e8f0)' }}
+              >
+                <span>Compras / Logística / Mnt</span>
+              </div>
+              <div className="space-y-0.5">
+                {navComprasLogisticaMnt.map((item) => {
                   const Icon = item.icon
                   const active = isActive(item.path)
                   return (
@@ -1113,6 +1187,33 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               <div className="space-y-1">
                 <p className="text-xs font-semibold uppercase opacity-70">Financeiro</p>
                 {navFinanceiro.map((item) => {
+                  const Icon = item.icon
+                  const active = isActive(item.path)
+                  return (
+                    <Link
+                      key={item.path}
+                      to={item.path}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="flex items-center gap-2 px-2 py-1.5 text-xs rounded transition-colors"
+                      style={{
+                        color: 'var(--theme-sidebar-text, #e2e8f0)',
+                        backgroundColor: active ? 'rgba(255, 255, 255, 0.15)' : 'transparent',
+                      }}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{item.label}</span>
+                    </Link>
+                  )
+                })}
+              </div>
+            )}
+
+            {navComprasLogisticaMnt.length > 0 && (
+              <div className="space-y-1">
+                <p className="text-xs font-semibold uppercase opacity-70">
+                  Compras / Logística / Mnt
+                </p>
+                {navComprasLogisticaMnt.map((item) => {
                   const Icon = item.icon
                   const active = isActive(item.path)
                   return (

@@ -34,6 +34,9 @@ export type SubmoduloPermissao =
   | 'contratos_locacao'
   | 'despesas'
   | 'cartao_empresa'
+  | 'compras'
+  | 'logistica'
+  | 'manutencao'
   | 'ferias'
   | 'folgas'
   | 'documentos'
@@ -109,6 +112,21 @@ export const SUBMODULOS_CONFIG: {
     nome: 'Cartão da Empresa',
     descricao:
       'Comprovação de compras com cartão corporativo, fechamento mensal por competência e rateio DRE',
+  },
+  {
+    id: 'compras',
+    nome: 'Compras',
+    descricao: 'Gestão e lançamentos de pedidos e solicitações de compras por loja',
+  },
+  {
+    id: 'logistica',
+    nome: 'Logística',
+    descricao: 'Gestão e controle de remessas, transferências e entregas entre lojas e matriz',
+  },
+  {
+    id: 'manutencao',
+    nome: 'Manutenção',
+    descricao: 'Controle de manutenções preventivas e corretivas com cálculo de prazos por loja',
   },
   {
     id: 'ferias',
@@ -274,6 +292,9 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     contratos_locacao: { visualizar: true, criar: true, editar: true, excluir: true },
     despesas: { visualizar: true, criar: true, editar: true, excluir: true },
     cartao_empresa: { visualizar: true, criar: true, editar: true, excluir: true },
+    compras: { visualizar: true, criar: true, editar: true, excluir: true },
+    logistica: { visualizar: true, criar: true, editar: true, excluir: true },
+    manutencao: { visualizar: true, criar: true, editar: true, excluir: true },
     ferias: { visualizar: true, criar: true, editar: true, excluir: true },
     folgas: { visualizar: true, criar: true, editar: true, excluir: true },
     documentos: { visualizar: true, criar: true, editar: true, excluir: true },
@@ -299,6 +320,9 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     contratos_locacao: { visualizar: true, criar: true, editar: true, excluir: true },
     despesas: { visualizar: true, criar: true, editar: true, excluir: true },
     cartao_empresa: { visualizar: true, criar: true, editar: true, excluir: true },
+    compras: { visualizar: true, criar: true, editar: true, excluir: true },
+    logistica: { visualizar: true, criar: true, editar: true, excluir: true },
+    manutencao: { visualizar: true, criar: true, editar: true, excluir: true },
     ferias: { visualizar: true, criar: true, editar: true, excluir: false },
     folgas: { visualizar: true, criar: true, editar: true, excluir: false },
     documentos: { visualizar: true, criar: true, editar: true, excluir: false },
@@ -324,6 +348,9 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
     despesas: { visualizar: true, criar: true, editar: false, excluir: false },
     cartao_empresa: { visualizar: true, criar: true, editar: false, excluir: false },
+    compras: { visualizar: true, criar: true, editar: true, excluir: false },
+    logistica: { visualizar: true, criar: true, editar: true, excluir: false },
+    manutencao: { visualizar: true, criar: true, editar: true, excluir: false },
     ferias: { visualizar: true, criar: false, editar: false, excluir: false },
     folgas: { visualizar: true, criar: false, editar: false, excluir: false },
     documentos: { visualizar: true, criar: true, editar: false, excluir: false },
@@ -349,6 +376,9 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
     despesas: { visualizar: false, criar: false, editar: false, excluir: false },
     cartao_empresa: { visualizar: false, criar: false, editar: false, excluir: false },
+    compras: { visualizar: false, criar: false, editar: false, excluir: false },
+    logistica: { visualizar: false, criar: false, editar: false, excluir: false },
+    manutencao: { visualizar: true, criar: true, editar: true, excluir: false },
     ferias: { visualizar: false, criar: false, editar: false, excluir: false },
     folgas: { visualizar: false, criar: false, editar: false, excluir: false },
     documentos: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -374,6 +404,9 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
     despesas: { visualizar: false, criar: false, editar: false, excluir: false },
     cartao_empresa: { visualizar: false, criar: false, editar: false, excluir: false },
+    compras: { visualizar: false, criar: false, editar: false, excluir: false },
+    logistica: { visualizar: false, criar: false, editar: false, excluir: false },
+    manutencao: { visualizar: false, criar: false, editar: false, excluir: false },
     ferias: { visualizar: false, criar: false, editar: false, excluir: false },
     folgas: { visualizar: false, criar: false, editar: false, excluir: false },
     documentos: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -399,6 +432,9 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
     despesas: { visualizar: false, criar: false, editar: false, excluir: false },
     cartao_empresa: { visualizar: false, criar: false, editar: false, excluir: false },
+    compras: { visualizar: false, criar: false, editar: false, excluir: false },
+    logistica: { visualizar: false, criar: false, editar: false, excluir: false },
+    manutencao: { visualizar: false, criar: false, editar: false, excluir: false },
     ferias: { visualizar: true, criar: true, editar: true, excluir: true },
     folgas: { visualizar: true, criar: true, editar: true, excluir: true },
     documentos: { visualizar: true, criar: true, editar: true, excluir: true },
@@ -424,6 +460,9 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
     despesas: { visualizar: false, criar: false, editar: false, excluir: false },
     cartao_empresa: { visualizar: false, criar: false, editar: false, excluir: false },
+    compras: { visualizar: false, criar: false, editar: false, excluir: false },
+    logistica: { visualizar: false, criar: false, editar: false, excluir: false },
+    manutencao: { visualizar: true, criar: true, editar: true, excluir: false },
     ferias: { visualizar: false, criar: false, editar: false, excluir: false },
     folgas: { visualizar: false, criar: false, editar: false, excluir: false },
     documentos: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -449,6 +488,9 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
     despesas: { visualizar: false, criar: false, editar: false, excluir: false },
     cartao_empresa: { visualizar: true, criar: true, editar: true, excluir: false },
+    compras: { visualizar: true, criar: true, editar: true, excluir: false },
+    logistica: { visualizar: true, criar: true, editar: true, excluir: false },
+    manutencao: { visualizar: true, criar: true, editar: true, excluir: false },
     ferias: { visualizar: false, criar: false, editar: false, excluir: false },
     folgas: { visualizar: false, criar: false, editar: false, excluir: false },
     documentos: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -774,6 +816,7 @@ export const SUBMODULOS_PERMITIDOS_LOJA_GERENTE: SubmoduloPermissao[] = [
   'fechamentos',
   'metas',
   'ponto',
+  'manutencao',
 ]
 
 /**
@@ -791,9 +834,12 @@ export function rotaPermitidaLojaGerente(pathname: string): boolean {
   if (p === '/metas') return true
   if (p === '/rh/folhas-ponto') return true
   if (p.startsWith('/rh/folhas-ponto/')) return true
+  if (p === '/manutencao') return true
 
-  // Módulo Cartão da Empresa NUNCA é acessível por perfil estrito de loja/gerente
+  // Módulos restritos para perfil estrito de loja/gerente
   if (p === '/cartao-empresa') return false
+  if (p === '/compras') return false
+  if (p === '/logistica') return false
 
   return false
 }

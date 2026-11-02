@@ -217,5 +217,18 @@ export function paraDataInput(valor?: string | Date | null): string {
   return ''
 }
 
+/**
+ * Formata um número para o padrão monetário brasileiro R$ 0,00
+ */
+export function formatarMoeda(valor?: number | null): string {
+  if (valor === undefined || valor === null || isNaN(valor)) return 'R$ 0,00'
+  return valor.toLocaleString('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })
+}
+
 // Alias retrocompatível
 export const toInputDate = paraDataInput

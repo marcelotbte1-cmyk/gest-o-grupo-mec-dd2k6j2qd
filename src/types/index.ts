@@ -1480,3 +1480,121 @@ export interface MetaDistribuicaoDiaria {
     loja_id?: Loja
   }
 }
+
+// ==========================================
+// MÓDULO: COMPRAS / LOGÍSTICA / MANUTENÇÃO
+// ==========================================
+
+export type PeriodicidadeManutencao =
+  | 'Anual'
+  | 'Semestral'
+  | 'Trimestral'
+  | 'Bimestral'
+  | 'Mensal'
+  | 'Quinzenal'
+  | 'Semanal'
+  | 'Livre'
+
+export interface ExecucaoManutencaoHistorico {
+  data_realizacao: string
+  observacao?: string
+  registrado_em?: string
+  registrado_por_nome?: string
+}
+
+export interface ManutencaoPreventiva {
+  id: string
+  loja_id: string
+  numero?: number
+  atividade: string
+  periodicidade: PeriodicidadeManutencao
+  periodicidade_dias?: number
+  data_base?: string
+  data_realizacao?: string
+  data_a_ser_feita?: string
+  mes_conclusao?: string
+  observacao?: string
+  historico_execucoes?: ExecucaoManutencaoHistorico[]
+  chave_dedup?: string
+  created?: string
+  updated?: string
+  expand?: {
+    loja_id?: Loja
+  }
+}
+
+export type SituacaoManutencaoCorretiva = 'Pendente' | 'Resolvido'
+export type PrioridadeManutencaoCorretiva = 'Alta' | 'Média' | 'Baixa'
+
+export interface ManutencaoCorretiva {
+  id: string
+  loja_id: string
+  data: string
+  atividade_servico: string
+  situacao: SituacaoManutencaoCorretiva
+  prioridade: PrioridadeManutencaoCorretiva
+  responsavel?: string
+  local?: string
+  semana_data?: string
+  comprar?: string
+  observacao?: string
+  data_resolucao?: string
+  resolvido_por_id?: string
+  created?: string
+  updated?: string
+  expand?: {
+    loja_id?: Loja
+    resolvido_por_id?: {
+      id: string
+      name?: string
+      email?: string
+    }
+  }
+}
+
+export type StatusCompraPedido = 'Pendente' | 'Aprovado' | 'Em cotação' | 'Entregue' | 'Cancelado'
+
+export interface CompraPedido {
+  id: string
+  loja_id: string
+  data: string
+  descricao: string
+  fornecedor?: string
+  valor?: number
+  status: StatusCompraPedido
+  responsavel?: string
+  observacao?: string
+  created?: string
+  updated?: string
+  expand?: {
+    loja_id?: Loja
+  }
+}
+
+export type TipoLogisticaRemessa =
+  | 'Transferência'
+  | 'Entrega'
+  | 'Devolução'
+  | 'Suprimentos'
+  | 'Outro'
+
+export type StatusLogisticaRemessa = 'Planejado' | 'Em trânsito' | 'Entregue' | 'Cancelado'
+
+export interface LogisticaRemessa {
+  id: string
+  loja_id: string
+  data: string
+  descricao: string
+  tipo: TipoLogisticaRemessa
+  status: StatusLogisticaRemessa
+  origem?: string
+  destino?: string
+  responsavel?: string
+  valor?: number
+  observacao?: string
+  created?: string
+  updated?: string
+  expand?: {
+    loja_id?: Loja
+  }
+}

@@ -20,6 +20,9 @@ import Impostos from '@/pages/Impostos'
 import Contratos from '@/pages/Contratos'
 import Despesas from '@/pages/Despesas'
 import CartaoEmpresa from '@/pages/CartaoEmpresa'
+import Compras from '@/pages/Compras'
+import Logistica from '@/pages/Logistica'
+import Manutencao from '@/pages/Manutencao'
 import AuditoriaFechamentoCacau from '@/pages/AuditoriaFechamentoCacau'
 import Importacoes from '@/pages/Importacoes'
 import DashboardLoja from '@/pages/DashboardLoja'
@@ -268,6 +271,30 @@ export function App() {
                   element={
                     <ProtectedRoute submodulo="cartao_empresa" acao="visualizar">
                       <CartaoEmpresa />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/compras"
+                  element={
+                    <ProtectedRoute submodulo="compras" acao="visualizar">
+                      <Compras />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/logistica"
+                  element={
+                    <ProtectedRoute submodulo="logistica" acao="visualizar">
+                      <Logistica />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/manutencao"
+                  element={
+                    <ProtectedRoute submodulo="manutencao" acao="visualizar">
+                      <Manutencao />
                     </ProtectedRoute>
                   }
                 />
