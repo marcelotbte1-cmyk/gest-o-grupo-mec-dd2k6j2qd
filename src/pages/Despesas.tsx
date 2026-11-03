@@ -923,6 +923,62 @@ export const Despesas: React.FC = () => {
     return isLancamentoFornecedor(lanc) ? 'CMV' : 'Despesa'
   }
 
+  // Situação do lançamento derivada das parcelas da agenda (coleção despesas_parcelas já
+  // carregada em parcelasAgenda, vinculadas por lancamento_id). Recalculada em memo sempre
+  // que uma baixa (individual ou em bloco) atualiza parcelasAgenda em-place, de modo que a
+  // listagem detalhada reflita o pagamento imediatamente, sem recarregar a página.
+  // Regras: todas as parcelas Paga → 'Pago'; nenhuma paga → 'A pagar'; parcial → 'Parcial (n/m pagas)';
+  // lançamento sem parcela vinculada → 'A pagar'.
+  const situacaoLancamentos = useMemo(() => {
+    const mapa = new Map<
+      string,
+      { texto: string; ordenacao: number; pagas: number; total: number }
+    >()
+    for (const p of parcelasAgenda) {
+      if (!p.lancamento_id) continue
+      const atual = mapa.get(p.lancamento_id) || { texto: '', ordenacao: 0, pagas: 0, total: 0 }
+      atual.total += 1
+      if (p.status === 'Paga') atual.pagas += 1
+      mapa.set(p.lancamento_id, atual)
+    }
+    const resultado = new Map<
+      string,
+      { texto: string; ordenacao: number; pagas: number; total: number }
+    >()
+    for (const [lancamentoId, cont] of mapa) {
+      let texto: string
+      let ordenacao: number
+      if (cont.total > 0 && cont.pagas === cont.total) {
+        texto = 'Pago'
+        ordenacao = 0
+      } else if (cont.pagas > 0) {
+        texto = `Parcial (${cont.pagas}/${cont.total} pagas)`
+        ordenacao = 1
+      } else {
+        texto = 'A pagar'
+        ordenacao = 2
+      }
+      resultado.set(lancamentoId, { texto, ordenacao, pagas: cont.pagas, total: cont.total })
+    }
+    return resultado
+  }, [parcelasAgenda])
+
+  const getSituacaoLancamento = (lancamentoId: string) => {
+    // Sem parcela vinculada → 'A pagar'
+    return (
+      situacaoLancamentos.get(lancamentoId) || {
+        texto: 'A pagar',
+        ordenacao: 2,
+        pagas: 0,
+        total: 0,
+      }
+    )
+  }
+
+  const corTextoSituacao = (ordenacao: number) => {
+    return ordenacao === 0 ? 'text-emerald-700' : 'text-rose-700'
+  }
+
   // Lista de fornecedores filtrados para exibição na Aba Fornecedores
   // Regra: listar somente fornecedores com movimento de CMV, com alternância "CMV / Todos" para exibir também os de despesa.
   const fornecedoresExibicaoAba = useMemo(() => {
@@ -1060,6 +1116,7 @@ export const Despesas: React.FC = () => {
     | 'descricao'
     | 'valor'
     | 'parcelamento'
+    | 'situacao'
 
   const [ordenacaoLancamentos, setOrdenacaoLancamentos] = useState<{
     key: ColunaOrdenacaoLancamentos
@@ -1115,6 +1172,7 @@ export const Despesas: React.FC = () => {
         Observação: lanc.observacao || '',
         'Valor (R$)': Number(lanc.valor || 0),
         Parcelamento: perTexto,
+        Situação: getSituacaoLancamento(lanc.id).texto,
       }
     })
 
@@ -1131,6 +1189,7 @@ export const Despesas: React.FC = () => {
       { wch: 35 }, // Observação
       { wch: 16 }, // Valor (R$)
       { wch: 22 }, // Parcelamento
+      { wch: 24 }, // Situação
     ]
 
     const wb = XLSX.utils.book_new()
@@ -1311,6 +1370,11 @@ export const Despesas: React.FC = () => {
         const pb = b.qtd_parcelas || 1
         return (pa - pb) * mult
       }
+      if (key === 'situacao') {
+        const sa = getSituacaoLancamento(a.id)
+        const sb = getSituacaoLancamento(b.id)
+        return (sa.ordenacao - sb.ordenacao) * mult
+      }
       return 0
     })
   }, [
@@ -1323,6 +1387,7 @@ export const Despesas: React.FC = () => {
     filtroClassificacao,
     filtroPeriodicidade,
     ordenacaoLancamentos,
+    situacaoLancamentos,
   ])
 
   // Somatório dos lançamentos filtrados
@@ -3191,6 +3256,22 @@ export const Despesas: React.FC = () => {
                         </span>
                       </div>
                     </th>
+                    <th
+                      className="p-2.5 font-semibold cursor-pointer hover:bg-slate-200/70 transition-colors"
+                      onClick={() => alternarOrdenacaoLancamentos('situacao')}
+                      title="Ordenar por situação"
+                    >
+                      <div className="flex items-center gap-1">
+                        <span>Situação</span>
+                        <span className="text-[10px] text-slate-500">
+                          {ordenacaoLancamentos.key === 'situacao'
+                            ? ordenacaoLancamentos.dir === 'asc'
+                              ? '▲'
+                              : '▼'
+                            : '↕'}
+                        </span>
+                      </div>
+                    </th>
                     <th className="p-2.5 font-semibold">Auditoria</th>
                     {podeGerenciar && <th className="p-2.5 font-semibold text-center">Ações</th>}
                   </tr>
@@ -3198,13 +3279,13 @@ export const Despesas: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {carregando ? (
                     <tr>
-                      <td colSpan={10} className="p-6 text-center text-slate-500">
+                      <td colSpan={11} className="p-6 text-center text-slate-500">
                         Carregando despesas e fornecedores da competência...
                       </td>
                     </tr>
                   ) : !lancamentosFiltrados || lancamentosFiltrados.length === 0 ? (
                     <tr>
-                      <td colSpan={10} className="p-6 text-center text-slate-500">
+                      <td colSpan={11} className="p-6 text-center text-slate-500">
                         {competenciasSelecionadas.length === 0
                           ? 'Nenhum mês selecionado no filtro de competências.'
                           : `Nenhum lançamento registrado para os ${competenciasSelecionadas.length} mês(es) selecionados nos filtros.`}
@@ -3259,6 +3340,11 @@ export const Despesas: React.FC = () => {
                           <td className="p-2.5 text-slate-600 whitespace-nowrap font-mono text-[11px]">
                             {perTexto}
                           </td>
+                          <td
+                            className={`p-2.5 whitespace-nowrap font-semibold text-[11px] ${corTextoSituacao(getSituacaoLancamento(lanc.id).ordenacao)}`}
+                          >
+                            {getSituacaoLancamento(lanc.id).texto}
+                          </td>
                           <td className="p-2.5 text-slate-500 whitespace-nowrap">
                             {qtdAuditoria > 0 ? (
                               <button
@@ -3310,7 +3396,7 @@ export const Despesas: React.FC = () => {
                 {lancamentosFiltrados.length > 0 && (
                   <tfoot className="bg-slate-200 font-bold border-t-2 border-slate-300 text-slate-900">
                     <tr>
-                      <td colSpan={6} className="p-2.5 font-mono text-slate-900">
+                      <td colSpan={7} className="p-2.5 font-mono text-slate-900">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs">
                           <span>
                             TOTAL DO FILTRO ({somatorioLancamentosFiltrados.qtdGeral} lançamento
@@ -3331,7 +3417,7 @@ export const Despesas: React.FC = () => {
                         {formatBRL(somatorioLancamentosFiltrados.totGeral)}
                       </td>
                       <td
-                        colSpan={podeGerenciar ? 3 : 2}
+                        colSpan={podeGerenciar ? 2 : 1}
                         className="p-2.5 text-slate-500 font-normal font-mono text-[11px]"
                       >
                         —

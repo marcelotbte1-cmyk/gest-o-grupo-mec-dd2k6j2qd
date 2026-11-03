@@ -95,6 +95,46 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
     }
   }
 
+  // Filtro de vencimento por MÊS (competência YYYY-MM). Padrão 'todos' mantém o comportamento
+  // atual (todas as pendências, agrupadas por período). Ao trocar de mês, a seleção em bloco
+  // é limpa para não levar itens fora do filtro para o pagamento em bloco.
+  const [mesFiltro, setMesFiltro] = useState<string>('todos')
+
+  const mesesDisponiveisAgenda = useMemo(() => {
+    const setMeses = new Set<string>()
+    for (const p of parcelas) {
+      if (p.status !== 'Pendente') continue
+      const mes = (p.data_vencimento || '').slice(0, 7)
+      if (mes.length === 7) setMeses.add(mes)
+    }
+    return Array.from(setMeses).sort()
+  }, [parcelas])
+
+  const labelMesAgenda = (mes: string) => {
+    const [ano, num] = mes.split('-')
+    const nomes = [
+      'Janeiro',
+      'Fevereiro',
+      'Março',
+      'Abril',
+      'Maio',
+      'Junho',
+      'Julho',
+      'Agosto',
+      'Setembro',
+      'Outubro',
+      'Novembro',
+      'Dezembro',
+    ]
+    const idx = parseInt(num, 10) - 1
+    return `${nomes[idx] || num}/${ano}`
+  }
+
+  const handleMudarMesFiltro = (novoMes: string) => {
+    setMesFiltro(novoMes)
+    setSelectedIds(new Set())
+  }
+
   // (2)(b) Seções por situação de vencimento começam RETRAÍDAS por padrão.
   // Estado de expansão mantido ao trocar de filtro (loja), mas ao abrir o módulo tudo começa retraído.
   const [gruposColapsados, setGruposColapsados] = useState<Record<string, boolean>>(() => ({
@@ -124,14 +164,15 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
     setGruposColapsados((prev) => ({ ...prev, [chave]: !prev[chave] }))
   }
 
-  // Filtra parcelas pendentes e por loja
+  // Filtra parcelas pendentes, por loja e por mês de vencimento (competência YYYY-MM)
   const parcelasPendentes = useMemo(() => {
     return parcelas.filter((p) => {
       if (p.status !== 'Pendente') return false
       if (lojaFiltroId !== 'todas' && p.loja_id !== lojaFiltroId) return false
+      if (mesFiltro !== 'todos' && (p.data_vencimento || '').slice(0, 7) !== mesFiltro) return false
       return true
     })
-  }, [parcelas, lojaFiltroId])
+  }, [parcelas, lojaFiltroId, mesFiltro])
 
   // Agrupamento temporal: Vencidas (com dias de atraso), Esta semana, Próxima semana, Demais (semanas/meses futuros)
   const grupos = useMemo(() => {
@@ -400,6 +441,37 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
             </Select>
           </div>
 
+          {/* Filtro por mês de vencimento (competência) */}
+          <div
+            className="flex items-center gap-1.5 text-xs"
+            style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+          >
+            <Calendar className="w-3.5 h-3.5 opacity-70" />
+            <span className="font-semibold">Vencimento:</span>
+            <Select value={mesFiltro} onValueChange={handleMudarMesFiltro}>
+              <SelectTrigger
+                className="h-8 text-xs w-40 font-semibold border"
+                style={{
+                  backgroundColor: 'var(--cor-cabecalho-input-bg, rgba(254, 243, 199, 0.95))',
+                  borderColor: 'var(--cor-cabecalho-input-border, #d97706)',
+                  color: '#0f172a',
+                }}
+              >
+                <SelectValue placeholder="Todos os meses" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="todos" className="text-xs">
+                  Todos os meses
+                </SelectItem>
+                {mesesDisponiveisAgenda.map((mes) => (
+                  <SelectItem key={mes} value={mes} className="text-xs">
+                    {labelMesAgenda(mes)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
           <Button
             variant="outline"
             size="sm"
@@ -415,6 +487,14 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
             <RefreshCw className="w-3.5 h-3.5" />
             Atualizar
           </Button>
+          {mesFiltro !== 'todos' && (
+            <span
+              className="text-[10px] font-semibold px-1.5"
+              style={{ color: 'var(--cor-cabecalho-texto, #000000)', opacity: 0.85 }}
+            >
+              Mês filtrado: {labelMesAgenda(mesFiltro)}
+            </span>
+          )}
 
           {/* Card Totalizador Geral em Aberto */}
           <div
@@ -501,8 +581,9 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
       ) : parcelasPendentes.length === 0 ? (
         <div className="p-6 text-center text-xs text-slate-500 bg-slate-50 rounded-lg border border-slate-200">
           Nenhuma parcela em aberto no momento
-          {lojaFiltroId !== 'todas' ? ' para a loja selecionada' : ''}. Todas as obrigações estão em
-          dia.
+          {lojaFiltroId !== 'todas' ? ' para a loja selecionada' : ''}
+          {mesFiltro !== 'todos' ? ` com vencimento em ${labelMesAgenda(mesFiltro)}` : ''}. Todas as
+          obrigações estão em dia.
         </div>
       ) : (
         <div className="space-y-3">
