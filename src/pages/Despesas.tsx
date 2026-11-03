@@ -963,6 +963,27 @@ export const Despesas: React.FC = () => {
     return resultado
   }, [parcelasAgenda])
 
+  // Mapa lancamento_id → conjunto de competências (YYYY-MM) em que o lançamento tem parcela
+  // PENDENTE (status diferente de 'Paga') vencendo, derivado de parcelasAgenda. Usado pelo
+  // filtro de competências da Listagem Detalhada para incluir também os lançamentos cujas
+  // parcelas a pagar vencem nas competências selecionadas, mesmo que a data do lançamento
+  // pertença a outra competência (ex.: boleto importado em 2026-01 com parcela de 2026-12).
+  const parcelasPendentesPorLancamento = useMemo(() => {
+    const mapa = new Map<string, Set<string>>()
+    for (const p of parcelasAgenda) {
+      if (!p.lancamento_id || p.status === 'Paga') continue
+      const comp = (p.data_vencimento || '').slice(0, 7)
+      if (!comp) continue
+      let conjunto = mapa.get(p.lancamento_id)
+      if (!conjunto) {
+        conjunto = new Set<string>()
+        mapa.set(p.lancamento_id, conjunto)
+      }
+      conjunto.add(comp)
+    }
+    return mapa
+  }, [parcelasAgenda])
+
   const getSituacaoLancamento = (lancamentoId: string) => {
     // Sem parcela vinculada → 'A pagar'
     return (
@@ -1230,14 +1251,24 @@ export const Despesas: React.FC = () => {
         return false
       }
 
-      // Filtro por Competências Selecionadas (data começa com YYYY-MM da competência)
+      // Filtro por Competências Selecionadas — passa se (a) a data do lançamento pertence a
+      // alguma competência selecionada OU (b) o lançamento tem parcela pendente (status
+      // diferente de 'Paga', da agenda já carregada em parcelasAgenda) cuja data de
+      // vencimento caia em alguma competência selecionada. Regime de caixa (Grade Dia a Dia)
+      // não é alterado: este filtro vale apenas para a listagem detalhada.
       if (competenciasSelecionadas.length > 0) {
         const dataLanc = lanc.data || lanc.created?.slice(0, 10) || ''
         const pertenceAAlgumaCompetencia = competenciasSelecionadas.some((comp) =>
           dataLanc.startsWith(comp),
         )
         if (!pertenceAAlgumaCompetencia) {
-          return false
+          const competenciasPendentes = parcelasPendentesPorLancamento.get(lanc.id)
+          const temParcelaPendenteNaCompetencia = competenciasSelecionadas.some((comp) =>
+            competenciasPendentes?.has(comp),
+          )
+          if (!temParcelaPendenteNaCompetencia) {
+            return false
+          }
         }
       }
 
@@ -1388,6 +1419,7 @@ export const Despesas: React.FC = () => {
     filtroPeriodicidade,
     ordenacaoLancamentos,
     situacaoLancamentos,
+    parcelasPendentesPorLancamento,
   ])
 
   // Somatório dos lançamentos filtrados
