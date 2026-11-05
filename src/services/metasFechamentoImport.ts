@@ -511,7 +511,7 @@ export function parseFechamentoWorkbook(
     SÁBADO: 6,
   }
 
-  // 7. Localizar a coluna "TOTAL" e a linha com dias da semana no cabeçalho
+  // 7. Localizar a coluna "TOTAL" e inspecionar cabeçalhos de dias da semana
   let colTotal = -1
 
   for (let r = 0; r < Math.min(rows.length, 10); r++) {
@@ -526,13 +526,9 @@ export function parseFechamentoWorkbook(
     if (colTotal > 0) break
   }
 
-  // Procurar linha de cabeçalho que contém dias da semana (DOM, SEG, TER, QUA, QUI, SEX, SAB)
-  // Ignorando a linha de números que pode estar defasada/desalinhada na planilha
+  // Procurar linha global de cabeçalho com dias da semana (DOM, SEG, TER, QUA, QUI, SEX, SAB)
   let linhaDiasSemanaIdx = -1
   let colDiaInicioDetectada = -1
-
-  // Dia 1 do mês tem um dia da semana conhecido (ex.: abr/26 -> 2026-04-01 foi Quarta-feira = 3)
-  const diaSemanaEsperadoDia1 = new Date(ano, mes - 1, 1).getDay()
 
   for (let r = 0; r < Math.min(rows.length, 8); r++) {
     const row = rows[r] || []
@@ -549,7 +545,6 @@ export function parseFechamentoWorkbook(
       }
     }
 
-    // Se encontrou pelo menos 7 dias da semana consecutivos ou espalhados nessa linha
     if (matchesDiasSemana >= 7) {
       linhaDiasSemanaIdx = r
       colDiaInicioDetectada = primeiraColDiaSemana
@@ -557,7 +552,7 @@ export function parseFechamentoWorkbook(
     }
   }
 
-  // Determinar coluna inicial dos dias
+  // Determinar coluna inicial padrão dos dias
   let colDiaInicio = 2
   if (colDiaInicioDetectada >= 1) {
     colDiaInicio = colDiaInicioDetectada
@@ -572,12 +567,74 @@ export function parseFechamentoWorkbook(
     colTotal = colDiaInicio + totalDiasMes
   }
 
-  // Mapear cada dia do mês (1..totalDiasMes) para a sua coluna exata na planilha
-  // Se houver linha de dias da semana no cabeçalho, ancoramos cada dia pela SEQUÊNCIA do mês + dia da semana
-  // Dia 1 tem dia da semana esperado = diaSemanaEsperadoDia1.
-  // Ignoramos a linha de números do cabeçalho que pode estar defasada.
-  const mapaDiaParaColuna = new Map<number, number>()
+  // Helper para extrair data da coluna 1 (ou coluna 0)
+  const extrairDataDaLinha = (row: any[]): { ano: number; mes: number; dia: number } | null => {
+    const candidatos = [row[1], row[0]]
+    for (const val of candidatos) {
+      if (val === undefined || val === null || val === '') continue
 
+      // 1. Objeto Date do JS
+      if (val instanceof Date && !isNaN(val.getTime())) {
+        return {
+          ano: val.getFullYear(),
+          mes: val.getMonth() + 1,
+          dia: val.getDate(),
+        }
+      }
+
+      // 2. Serial do Excel
+      if (typeof val === 'number' && val > 30000 && val < 60000) {
+        const dataJs = new Date(Math.round((val - 25569) * 86400 * 1000) + 43200000)
+        if (!isNaN(dataJs.getTime())) {
+          return {
+            ano: dataJs.getUTCFullYear(),
+            mes: dataJs.getUTCMonth() + 1,
+            dia: dataJs.getUTCDate(),
+          }
+        }
+      }
+
+      // 3. String de data
+      const s = String(val).trim()
+      const mIso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/)
+      if (mIso) {
+        const a = parseInt(mIso[1], 10)
+        const m = parseInt(mIso[2], 10)
+        const d = parseInt(mIso[3], 10)
+        if (a >= 2020 && a <= 2035 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+          return { ano: a, mes: m, dia: d }
+        }
+      }
+
+      const mBr = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})/)
+      if (mBr) {
+        const d = parseInt(mBr[1], 10)
+        const m = parseInt(mBr[2], 10)
+        let a = parseInt(mBr[3], 10)
+        if (a < 100) a += 2000
+        if (a >= 2020 && a <= 2035 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+          return { ano: a, mes: m, dia: d }
+        }
+      }
+    }
+    return null
+  }
+
+  // Helper para inspecionar se uma linha contém cabeçalhos de dia da semana
+  const inspecionarCabecalhoDiasSemana = (row: any[]): Map<number, number> => {
+    // Retorna mapa: coluna -> diaDaSemana (0=Dom..6=Sab)
+    const mapa = new Map<number, number>()
+    for (let c = 1; c < Math.min(row.length, 45); c++) {
+      const valNorm = normalizarRotuloLinha(String(row[c] || ''))
+      if (valNorm && MAPA_NOMES_DIA_SEMANA[valNorm] !== undefined) {
+        mapa.set(c, MAPA_NOMES_DIA_SEMANA[valNorm])
+      }
+    }
+    return mapa
+  }
+
+  // Mapear cada dia do mês (1..totalDiasMes) para a sua coluna exata na planilha (modo sequencial)
+  const mapaDiaParaColuna = new Map<number, number>()
   if (linhaDiasSemanaIdx >= 0) {
     const rowCabSemana = rows[linhaDiasSemanaIdx] || []
     let colCursor = colDiaInicio
@@ -586,7 +643,6 @@ export function parseFechamentoWorkbook(
       const diaSemanaEsperado = new Date(ano, mes - 1, dia).getDay()
       let colunaEncontrada = -1
 
-      // 1. Tentar na posição sequencial exata
       const valNaPosicao = normalizarRotuloLinha(String(rowCabSemana[colCursor] || ''))
       if (
         MAPA_NOMES_DIA_SEMANA[valNaPosicao] !== undefined &&
@@ -594,7 +650,6 @@ export function parseFechamentoWorkbook(
       ) {
         colunaEncontrada = colCursor
       } else {
-        // 2. Se houver desvio, buscar nas colunas vizinhas próximas (janela de -2 a +2)
         for (let offset = -2; offset <= 2; offset++) {
           const cTentativa = colCursor + offset
           if (cTentativa >= colDiaInicio && (colTotal < 0 || cTentativa < colTotal)) {
@@ -607,7 +662,6 @@ export function parseFechamentoWorkbook(
         }
       }
 
-      // Se não encontrou por dia da semana, fallback para a posição sequencial contínua
       if (colunaEncontrada < 0) {
         colunaEncontrada = colDiaInicio + (dia - 1)
       }
@@ -616,13 +670,30 @@ export function parseFechamentoWorkbook(
       colCursor = colunaEncontrada + 1
     }
   } else {
-    // Sequência direta 1..totalDiasMes a partir de colDiaInicio
     for (let dia = 1; dia <= totalDiasMes; dia++) {
       mapaDiaParaColuna.set(dia, colDiaInicio + (dia - 1))
     }
   }
 
-  // 8. Localizar as linhas fundamentais: TOTAL DIA / TOTAL LOJA e as Metas
+  // 8. Estrutura para suportar o formato com cabeçalho repetido por linha (e data na coluna 1)
+  // Se a planilha repete o cabeçalho SAB/DOM/SEG... por linha ou bloco, mapeamos cada linha de dados
+  // pelo seu próprio cabeçalho (ou imediatamente acima) e pela data da coluna 1.
+  interface LinhaAlvoInfo {
+    rowIndex: number
+    row: any[]
+    tipo: 'TOTAL_DIA' | 'META_MEC' | 'META_CACAU' | 'META_1' | 'META_2' | 'META_3'
+    dataLida: { ano: number; mes: number; dia: number } | null
+    cabecalhoProprioOuAcima: Map<number, number> | null
+  }
+
+  const linhasAlvoDetectadas: LinhaAlvoInfo[] = []
+  let ultimoCabecalhoDiasSemana: Map<number, number> | null = null
+
+  // Se já identificamos uma linha global de cabeçalho, guardamos
+  if (linhaDiasSemanaIdx >= 0) {
+    ultimoCabecalhoDiasSemana = inspecionarCabecalhoDiasSemana(rows[linhaDiasSemanaIdx] || [])
+  }
+
   let rowTotalDia: any[] | null = null
   let rowMetaMec: any[] | null = null
   let rowMetaCacau: any[] | null = null
@@ -634,12 +705,18 @@ export function parseFechamentoWorkbook(
 
   for (let r = 0; r < rows.length; r++) {
     const row = rows[r] || []
+
+    // Verificar se esta linha funciona como cabeçalho de dias da semana
+    const mapaSemanaDestaLinha = inspecionarCabecalhoDiasSemana(row)
+    if (mapaSemanaDestaLinha.size >= 4) {
+      ultimoCabecalhoDiasSemana = mapaSemanaDestaLinha
+    }
+
     // O rótulo costuma estar na coluna 0, mas por tolerância checamos coluna 0 ou 1
     const rotulo0 = normalizarRotuloLinha(String(row[0] || ''))
     const rotulo1 = normalizarRotuloLinha(String(row[1] || ''))
 
     // (b) Ignorar QUALQUER linha de percentual que comece por % independentemente do rótulo
-    // (% META MEC, % META 1, % META CACAU, % META 2, etc.)
     if (
       rotulo0.startsWith('%') ||
       rotulo1.startsWith('%') ||
@@ -651,99 +728,108 @@ export function parseFechamentoWorkbook(
 
     const casar = (alvo: string) => rotulo0 === alvo || rotulo1 === alvo
 
-    // (a) Localizar a linha de vendas do dia aceitando sinônimos: TOTAL DIA, TOTAL LOJA
-    // com comparação normalizada (maiúsculas, sem acento, espaços/hífens colapsados)
+    let tipoEncontrado: LinhaAlvoInfo['tipo'] | null = null
+    let nomeReconhecido = ''
+
+    // (a) Localizar linha de vendas do dia: TOTAL DIA, TOTAL LOJA
     if (
-      !rowTotalDia &&
-      (casar('TOTAL DIA') ||
-        casar('TOTAL DO DIA') ||
-        casar('TOTAL LOJA') ||
-        casar('TOTAL DA LOJA') ||
-        rotulo0.startsWith('TOTAL DIA') ||
-        rotulo0.startsWith('TOTAL LOJA'))
+      casar('TOTAL DIA') ||
+      casar('TOTAL DO DIA') ||
+      casar('TOTAL LOJA') ||
+      casar('TOTAL DA LOJA') ||
+      rotulo0.startsWith('TOTAL DIA') ||
+      rotulo0.startsWith('TOTAL LOJA')
     ) {
-      rowTotalDia = row
-      const nomeIdentificado =
+      tipoEncontrado = 'TOTAL_DIA'
+      nomeReconhecido =
         casar('TOTAL LOJA') || rotulo0.startsWith('TOTAL LOJA') ? 'TOTAL LOJA' : 'TOTAL DIA'
-      linhasReconhecidas.push(`${nomeIdentificado} (linha ${r + 1})`)
-      continue
+      if (!rowTotalDia) {
+        rowTotalDia = row
+      }
+    } else if (
+      casar('META MEC') ||
+      rotulo0 === 'META MEC' ||
+      rotulo0 === 'METAMEC' ||
+      rotulo0.startsWith('META MEC')
+    ) {
+      tipoEncontrado = 'META_MEC'
+      nomeReconhecido = 'META MEC'
+      if (!rowMetaMec) rowMetaMec = row
+    } else if (
+      casar('META CACAU') ||
+      rotulo0 === 'META CACAU' ||
+      rotulo0 === 'METACACAU' ||
+      rotulo0.startsWith('META CACAU')
+    ) {
+      tipoEncontrado = 'META_CACAU'
+      nomeReconhecido = 'META CACAU'
+      if (!rowMetaCacau) rowMetaCacau = row
+    } else if (
+      casar('META 1') ||
+      casar('META 01') ||
+      rotulo0 === 'META 1' ||
+      rotulo0 === 'META01' ||
+      rotulo0 === 'META1' ||
+      rotulo0.startsWith('META 1 ') ||
+      rotulo0.startsWith('META 01 ')
+    ) {
+      tipoEncontrado = 'META_1'
+      nomeReconhecido = 'META 1'
+      if (!rowMeta1) rowMeta1 = row
+    } else if (
+      casar('META 2') ||
+      casar('META 02') ||
+      rotulo0 === 'META 2' ||
+      rotulo0 === 'META02' ||
+      rotulo0 === 'META2' ||
+      rotulo0.startsWith('META 2 ') ||
+      rotulo0.startsWith('META 02 ')
+    ) {
+      tipoEncontrado = 'META_2'
+      nomeReconhecido = 'META 2'
+      if (!rowMeta2) rowMeta2 = row
+    } else if (
+      casar('META 3') ||
+      casar('META 03') ||
+      rotulo0 === 'META 3' ||
+      rotulo0 === 'META03' ||
+      rotulo0 === 'META3' ||
+      rotulo0.startsWith('META 3 ') ||
+      rotulo0.startsWith('META 03 ')
+    ) {
+      tipoEncontrado = 'META_3'
+      nomeReconhecido = 'META 3'
+      if (!rowMeta3) rowMeta3 = row
     }
 
-    // (c) Reconhecer as linhas de metas por rótulo normalizado tolerando acento/espaço:
-    // META MEC
-    if (
-      !rowMetaMec &&
-      (casar('META MEC') ||
-        rotulo0 === 'META MEC' ||
-        rotulo0 === 'METAMEC' ||
-        rotulo0.startsWith('META MEC'))
-    ) {
-      rowMetaMec = row
-      linhasReconhecidas.push(`META MEC (linha ${r + 1})`)
-      continue
-    }
+    if (tipoEncontrado) {
+      const dataLida = extrairDataDaLinha(row)
+      // Se a própria linha tiver cabeçalhos de dia da semana misturados com dados, usar o dela,
+      // senão usar o último cabeçalho imediatamente acima
+      const cabecalhoEfetivo =
+        mapaSemanaDestaLinha.size >= 4 ? mapaSemanaDestaLinha : ultimoCabecalhoDiasSemana
 
-    // META CACAU
-    if (
-      !rowMetaCacau &&
-      (casar('META CACAU') ||
-        rotulo0 === 'META CACAU' ||
-        rotulo0 === 'METACACAU' ||
-        rotulo0.startsWith('META CACAU'))
-    ) {
-      rowMetaCacau = row
-      linhasReconhecidas.push(`META CACAU (linha ${r + 1})`)
-      continue
-    }
+      linhasAlvoDetectadas.push({
+        rowIndex: r,
+        row,
+        tipo: tipoEncontrado,
+        dataLida,
+        cabecalhoProprioOuAcima: cabecalhoEfetivo ? new Map(cabecalhoEfetivo) : null,
+      })
 
-    // META 1
-    if (
-      !rowMeta1 &&
-      (casar('META 1') ||
-        casar('META 01') ||
-        rotulo0 === 'META 1' ||
-        rotulo0 === 'META01' ||
-        rotulo0 === 'META1' ||
-        rotulo0.startsWith('META 1 ') ||
-        rotulo0.startsWith('META 01 '))
-    ) {
-      rowMeta1 = row
-      linhasReconhecidas.push(`META 1 (linha ${r + 1})`)
-      continue
-    }
-
-    // META 2
-    if (
-      !rowMeta2 &&
-      (casar('META 2') ||
-        casar('META 02') ||
-        rotulo0 === 'META 2' ||
-        rotulo0 === 'META02' ||
-        rotulo0 === 'META2' ||
-        rotulo0.startsWith('META 2 ') ||
-        rotulo0.startsWith('META 02 '))
-    ) {
-      rowMeta2 = row
-      linhasReconhecidas.push(`META 2 (linha ${r + 1})`)
-      continue
-    }
-
-    // META 3
-    if (
-      !rowMeta3 &&
-      (casar('META 3') ||
-        casar('META 03') ||
-        rotulo0 === 'META 3' ||
-        rotulo0 === 'META03' ||
-        rotulo0 === 'META3' ||
-        rotulo0.startsWith('META 3 ') ||
-        rotulo0.startsWith('META 03 '))
-    ) {
-      rowMeta3 = row
-      linhasReconhecidas.push(`META 3 (linha ${r + 1})`)
-      continue
+      linhasReconhecidas.push(`${nomeReconhecido} (linha ${r + 1})`)
     }
   }
+
+  // Detectar se estamos no formato com cabeçalho repetido por linha:
+  // caracterizado por múltiplas linhas TOTAL_DIA tendo cada uma sua data na coluna 1,
+  // OU uma linha TOTAL_DIA com data na coluna 1 e cabeçalho de dias da semana repetido.
+  const linhasTotalDiaComData = linhasAlvoDetectadas.filter(
+    (l) => l.tipo === 'TOTAL_DIA' && l.dataLida !== null,
+  )
+  const isFormatoLinhasRepetidasPorData =
+    linhasTotalDiaComData.length > 1 ||
+    (linhasTotalDiaComData.length === 1 && linhasAlvoDetectadas.length > 2)
 
   // 9. Validações conforme o layout esperado
   if (!rowTotalDia) {
@@ -805,8 +891,12 @@ export function parseFechamentoWorkbook(
   }
 
   // 10. Extrair valores dia a dia
-  // As colunas de dia são colunas seguidas a partir de colDiaInicio
-  // Dia N = N-ésimo dia do mês (1..totalDiasMes), ancorado estritamente no mês/ano extraído do nome
+  // DOIS MODOS DE EXTRAÇÃO:
+  // (A) Modo Cabeçalho Repetido por Linha: cada linha de dados traz sua data na coluna 1,
+  //     usa o cabeçalho de dias da semana da própria linha (ou imediatamente acima),
+  //     e atribui o valor à coluna cujo RÓTULO de dia da semana corresponde ao dia da semana da data.
+  //     Sem correspondência ou com ambiguidade, NÃO grava deslocado — deixa o dia sem valor e registra aviso.
+  // (B) Modo Padrão / Sequencial: lê coluna-a-coluna via mapaDiaParaColuna com ancoragem global.
   const diasParsed: MetaDiaFechamentoItem[] = []
   let diasComVenda = 0
   let somaTotalDia = 0
@@ -816,75 +906,210 @@ export function parseFechamentoWorkbook(
   let somaMeta2 = 0
   let somaMeta3 = 0
 
-  for (let dia = 1; dia <= totalDiasMes; dia++) {
-    const colIndex = mapaDiaParaColuna.get(dia) ?? colDiaInicio + (dia - 1)
-    const dataStr = `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`
-
-    const rawTotalDia = rowTotalDia[colIndex]
-    const temValorTotal = celulaTemValorValido(rawTotalDia)
-    const totalDiaNum = temValorTotal ? parseNumeroMoedaFechamento(rawTotalDia) : 0
-
-    // Regra do usuário: "Dias com TOTAL DIA vazio são dias fechados: nenhum lançamento para aquele dia."
-    // Note: se a célula estiver em branco ou sem valor válido, aberto = false
-    const aberto = temValorTotal && totalDiaNum > 0
-
-    const itemDia: MetaDiaFechamentoItem = {
-      dia,
-      dataStr,
-      aberto,
-      totalDia: totalDiaNum,
+  if (isFormatoLinhasRepetidasPorData) {
+    // Inicializar mapa de itens de dia vazios para 1..totalDiasMes
+    const itensPorDia = new Map<number, MetaDiaFechamentoItem>()
+    for (let dia = 1; dia <= totalDiasMes; dia++) {
+      const dataStr = `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`
+      itensPorDia.set(dia, {
+        dia,
+        dataStr,
+        aberto: false,
+        totalDia: 0,
+        metaMec: 0,
+        metaCacau: 0,
+        meta1: 0,
+        meta2: 0,
+        meta3: 0,
+      })
     }
 
-    if (aberto) {
-      diasComVenda++
-      somaTotalDia += totalDiaNum
+    // Processar cada linha alvo detectada
+    for (const linhaInfo of linhasAlvoDetectadas) {
+      const { rowIndex, row, tipo, dataLida, cabecalhoProprioOuAcima } = linhaInfo
+
+      // Se a linha não tiver data na coluna 1 (ou 0), não temos âncora de data confiável
+      if (!dataLida) {
+        avisos.push(
+          `Linha ${rowIndex + 1} (${tipo}): data não identificada na coluna 1. Linha ignorada para evitar deslocamento.`,
+        )
+        continue
+      }
+
+      // Validar se o mês/ano coincide com o arquivo
+      if (dataLida.mes !== mes || dataLida.ano !== ano) {
+        avisos.push(
+          `Linha ${rowIndex + 1} (${tipo}): data ${String(dataLida.dia).padStart(2, '0')}/${String(dataLida.mes).padStart(2, '0')}/${dataLida.ano} não pertence à competência ${competencia}.`,
+        )
+        continue
+      }
+
+      const diaNum = dataLida.dia
+      if (diaNum < 1 || diaNum > totalDiasMes) {
+        avisos.push(
+          `Linha ${rowIndex + 1} (${tipo}): dia ${diaNum} fora do intervalo do mês (1..${totalDiasMes}).`,
+        )
+        continue
+      }
+
+      const diaSemanaEsperado = new Date(dataLida.ano, dataLida.mes - 1, diaNum).getDay()
+      const itemDia = itensPorDia.get(diaNum)!
+
+      // Localizar a coluna de dados:
+      // Deve usar o cabeçalho de dias da semana da PRÓPRIA linha (ou imediatamente acima)
+      // e atribuir à coluna cujo RÓTULO corresponde ao dia da semana da data.
+      let colunaEscolhida = -1
+      let colunasCorrespondentes: number[] = []
+
+      if (cabecalhoProprioOuAcima && cabecalhoProprioOuAcima.size > 0) {
+        for (const [colIdx, diaSemanaCab] of cabecalhoProprioOuAcima.entries()) {
+          if (diaSemanaCab === diaSemanaEsperado) {
+            colunasCorrespondentes.push(colIdx)
+          }
+        }
+      }
+
+      const formatarDataBr = `${String(diaNum).padStart(2, '0')}/${String(mes).padStart(2, '0')}/${ano}`
+
+      if (colunasCorrespondentes.length === 1) {
+        colunaEscolhida = colunasCorrespondentes[0]
+      } else if (colunasCorrespondentes.length > 1) {
+        // Ambiguidade: mais de uma coluna rotulada com o mesmo dia da semana no cabeçalho
+        // Procurar aquela que possui valor numérico válido
+        const comValor = colunasCorrespondentes.filter((c) => celulaTemValorValido(row[c]))
+        if (comValor.length === 1) {
+          colunaEscolhida = comValor[0]
+        } else {
+          avisos.push(
+            `Linha ${rowIndex + 1}, data ${formatarDataBr}: ambiguidade com ${colunasCorrespondentes.length} colunas para o dia da semana. Dia deixado sem valor para evitar gravação deslocada.`,
+          )
+          continue
+        }
+      } else {
+        // Nenhuma coluna com rótulo correspondente
+        avisos.push(
+          `Linha ${rowIndex + 1}, data ${formatarDataBr}: nenhum rótulo de dia da semana correspondente encontrado. Dia deixado sem valor.`,
+        )
+        continue
+      }
+
+      // Extrair o valor da coluna escolhida
+      const rawValor = row[colunaEscolhida]
+      const temValor = celulaTemValorValido(rawValor)
+      const valorNum = temValor ? parseNumeroMoedaFechamento(rawValor) : 0
+
+      if (tipo === 'TOTAL_DIA') {
+        itemDia.totalDia = valorNum
+        itemDia.aberto = temValor && valorNum > 0
+      } else if (tipo === 'META_MEC') {
+        itemDia.metaMec = valorNum
+        if (layout === 'LAYOUT_A') itemDia.meta1 = valorNum
+      } else if (tipo === 'META_CACAU') {
+        itemDia.metaCacau = valorNum
+        if (layout === 'LAYOUT_A') itemDia.meta2 = valorNum
+      } else if (tipo === 'META_1') {
+        itemDia.meta1 = valorNum
+        if (layout === 'LAYOUT_A') itemDia.metaMec = valorNum
+      } else if (tipo === 'META_2') {
+        itemDia.meta2 = valorNum
+        if (layout === 'LAYOUT_A') itemDia.metaCacau = valorNum
+      } else if (tipo === 'META_3') {
+        itemDia.meta3 = valorNum
+      }
     }
 
-    // Metas diárias
-    if (layout === 'LAYOUT_A') {
-      // Cacau: metaMec e metaCacau
-      if (rowMetaMec) {
-        itemDia.metaMec = parseNumeroMoedaFechamento(rowMetaMec[colIndex])
-        itemDia.meta1 = itemDia.metaMec
-        somaMetaMec += itemDia.metaMec
-        somaMeta1 += itemDia.meta1
-      }
-      if (rowMetaCacau) {
-        itemDia.metaCacau = parseNumeroMoedaFechamento(rowMetaCacau[colIndex])
-        itemDia.meta2 = itemDia.metaCacau
-        somaMetaCacau += itemDia.metaCacau
-        somaMeta2 += itemDia.meta2
-      }
-    } else {
-      // Outras lojas: L3/L4/L9/L10 ou L6/L11
-      if (rowMetaMec) {
-        itemDia.metaMec = parseNumeroMoedaFechamento(rowMetaMec[colIndex])
-        somaMetaMec += itemDia.metaMec
-      }
-      if (rowMetaCacau) {
-        itemDia.metaCacau = parseNumeroMoedaFechamento(rowMetaCacau[colIndex])
-        somaMetaCacau += itemDia.metaCacau
-      }
-      if (rowMeta1) {
-        itemDia.meta1 = parseNumeroMoedaFechamento(rowMeta1[colIndex])
-        somaMeta1 += itemDia.meta1
-      }
-      if (rowMeta2) {
-        itemDia.meta2 = parseNumeroMoedaFechamento(rowMeta2[colIndex])
-        somaMeta2 += itemDia.meta2
-      }
-      if (rowMeta3) {
-        itemDia.meta3 = parseNumeroMoedaFechamento(rowMeta3[colIndex])
-        somaMeta3 += itemDia.meta3
-      }
-    }
+    // Consolidar diasParsed e somas
+    for (let dia = 1; dia <= totalDiasMes; dia++) {
+      const item = itensPorDia.get(dia)!
+      diasParsed.push(item)
 
-    diasParsed.push(itemDia)
+      if (item.aberto && item.totalDia > 0) {
+        diasComVenda++
+        somaTotalDia += item.totalDia
+      }
+
+      if (item.metaMec) somaMetaMec += item.metaMec
+      if (item.metaCacau) somaMetaCacau += item.metaCacau
+      if (item.meta1) somaMeta1 += item.meta1
+      if (item.meta2) somaMeta2 += item.meta2
+      if (item.meta3) somaMeta3 += item.meta3
+    }
+  } else {
+    // MODO PADRÃO / SEQUENCIAL
+    for (let dia = 1; dia <= totalDiasMes; dia++) {
+      const colIndex = mapaDiaParaColuna.get(dia) ?? colDiaInicio + (dia - 1)
+      const dataStr = `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`
+
+      const rawTotalDia = rowTotalDia[colIndex]
+      const temValorTotal = celulaTemValorValido(rawTotalDia)
+      const totalDiaNum = temValorTotal ? parseNumeroMoedaFechamento(rawTotalDia) : 0
+
+      // Regra do usuário: "Dias com TOTAL DIA vazio são dias fechados: nenhum lançamento para aquele dia."
+      const aberto = temValorTotal && totalDiaNum > 0
+
+      const itemDia: MetaDiaFechamentoItem = {
+        dia,
+        dataStr,
+        aberto,
+        totalDia: totalDiaNum,
+      }
+
+      if (aberto) {
+        diasComVenda++
+        somaTotalDia += totalDiaNum
+      }
+
+      // Metas diárias
+      if (layout === 'LAYOUT_A') {
+        // Cacau: metaMec e metaCacau
+        if (rowMetaMec) {
+          itemDia.metaMec = parseNumeroMoedaFechamento(rowMetaMec[colIndex])
+          itemDia.meta1 = itemDia.metaMec
+          somaMetaMec += itemDia.metaMec
+          somaMeta1 += itemDia.meta1
+        }
+        if (rowMetaCacau) {
+          itemDia.metaCacau = parseNumeroMoedaFechamento(rowMetaCacau[colIndex])
+          itemDia.meta2 = itemDia.metaCacau
+          somaMetaCacau += itemDia.metaCacau
+          somaMeta2 += itemDia.meta2
+        }
+      } else {
+        // Outras lojas: L3/L4/L9/L10 ou L6/L11
+        if (rowMetaMec) {
+          itemDia.metaMec = parseNumeroMoedaFechamento(rowMetaMec[colIndex])
+          somaMetaMec += itemDia.metaMec
+        }
+        if (rowMetaCacau) {
+          itemDia.metaCacau = parseNumeroMoedaFechamento(rowMetaCacau[colIndex])
+          somaMetaCacau += itemDia.metaCacau
+        }
+        if (rowMeta1) {
+          itemDia.meta1 = parseNumeroMoedaFechamento(rowMeta1[colIndex])
+          somaMeta1 += itemDia.meta1
+        }
+        if (rowMeta2) {
+          itemDia.meta2 = parseNumeroMoedaFechamento(rowMeta2[colIndex])
+          somaMeta2 += itemDia.meta2
+        }
+        if (rowMeta3) {
+          itemDia.meta3 = parseNumeroMoedaFechamento(rowMeta3[colIndex])
+          somaMeta3 += itemDia.meta3
+        }
+      }
+
+      diasParsed.push(itemDia)
+    }
   }
 
   // 11. Totais do mês das metas e faturamento
   // Extrair valor da coluna "TOTAL" se disponível, ou usar a soma acumulada
   const extrairTotalLinhaOuSoma = (linha: any[] | null, somaAcumulada: number): number => {
+    if (isFormatoLinhasRepetidasPorData) {
+      // No formato de linhas repetidas por data, cada linha é um dia diferente
+      // e a soma acumulada dos dias lidos representa o total do mês lido
+      return Math.round(somaAcumulada * 100) / 100
+    }
     if (!linha || colTotal < 0) return Math.round(somaAcumulada * 100) / 100
     const rawVal = linha[colTotal]
     if (celulaTemValorValido(rawVal)) {
@@ -894,7 +1119,36 @@ export function parseFechamentoWorkbook(
     return Math.round(somaAcumulada * 100) / 100
   }
 
-  const totalMesLido = extrairTotalLinhaOuSoma(rowTotalDia, somaTotalDia)
+  // Tentar encontrar uma linha de resumo 'TOTAL DO MÊS' ou 'TOTAL MÊS' ou usar a soma
+  let totalPlanilhaResumo: number | null = null
+  if (isFormatoLinhasRepetidasPorData) {
+    for (const r of rows) {
+      const r0 = normalizarRotuloLinha(String(r[0] || ''))
+      const r1 = normalizarRotuloLinha(String(r[1] || ''))
+      if (
+        r0.includes('TOTAL MES') ||
+        r0.includes('TOTAL DO MES') ||
+        r0.includes('TOTAL GERAL') ||
+        r1.includes('TOTAL MES') ||
+        r1.includes('TOTAL DO MES') ||
+        r1.includes('TOTAL GERAL')
+      ) {
+        // Buscar primeiro valor numérico válido na linha
+        for (let c = 1; c < r.length; c++) {
+          if (celulaTemValorValido(r[c])) {
+            const num = parseNumeroMoedaFechamento(r[c])
+            if (num > 0) {
+              totalPlanilhaResumo = num
+              break
+            }
+          }
+        }
+        if (totalPlanilhaResumo) break
+      }
+    }
+  }
+
+  const totalMesLido = totalPlanilhaResumo ?? extrairTotalLinhaOuSoma(rowTotalDia, somaTotalDia)
 
   // VALIDAÇÃO na importação: comparar o somatório diário importado com a coluna TOTAL da planilha
   // e, se divergir, registrar aviso visível no relatório da importação com o valor da diferença,

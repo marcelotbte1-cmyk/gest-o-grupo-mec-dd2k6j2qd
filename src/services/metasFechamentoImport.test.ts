@@ -657,5 +657,70 @@ describe('metasFechamentoImport - Testes Unitários', () => {
         }),
       )
     })
+
+    it('Caso L1 NOV/25: planilha com cabeçalho repetido por linha e data na coluna 1 alinha corretamente por dia da semana', () => {
+      // Simulação do formato da planilha L1 NOV/25:
+      // Cabeçalho de dias da semana (SAB, DOM, SEG, TER, QUA, QUI, SEX)
+      // Cada linha traz data na coluna 1 e valores alinhados pelo rótulo do dia da semana
+      // 01/11/2025 = Sábado -> coluna SAB tem 18.808,12
+      // 02/11/2025 = Domingo -> coluna DOM tem 14.828,53
+      // 03/11/2025 = Segunda -> dia fechado (coluna SEG tem 0 ou vazio)
+      const lojasMockL1: Loja[] = [
+        {
+          id: 'loja_1_id',
+          codigo: 'L1',
+          nome: 'Cacau Show Shopping Taubaté',
+          apelidos: ['L1', 'L01'],
+        } as any,
+      ]
+
+      const wb = XLSX.utils.book_new()
+      const cabecalho1 = ['DIA', 'DATA', 'SAB', 'DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'TOTAL']
+      const linhaDia1 = ['TOTAL DIA', '2025-11-01', 18808.12, '', '', '', '', '', '', 18808.12]
+      const linhaDia2 = ['TOTAL DIA', '2025-11-02', '', 14828.53, '', '', '', '', '', 14828.53]
+      const linhaDia3 = ['TOTAL DIA', '2025-11-03', '', '', 0, '', '', '', '', 0]
+      const linhaTotalMes = ['TOTAL DO MES', '', '', '', '', '', '', '', '', 33636.65]
+
+      const ws = XLSX.utils.aoa_to_sheet([
+        cabecalho1,
+        linhaDia1,
+        linhaDia2,
+        linhaDia3,
+        linhaTotalMes,
+      ])
+      XLSX.utils.book_append_sheet(wb, ws, 'Planilha1')
+      const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
+
+      const parsed = parseFechamentoWorkbook(
+        buffer,
+        'FECHAMENTO DE CAIXA.L1.NOV.25.xlsx',
+        lojasMockL1,
+      )
+
+      expect(parsed.statusValido).toBe(true)
+      expect(parsed.competencia).toBe('2025-11')
+      expect(parsed.mes).toBe(11)
+      expect(parsed.ano).toBe(2025)
+
+      // Verificar 01/11 (Sáb), 02/11 (Dom) e 03/11 (Seg)
+      const dia1 = parsed.dias.find((d) => d.dia === 1)
+      const dia2 = parsed.dias.find((d) => d.dia === 2)
+      const dia3 = parsed.dias.find((d) => d.dia === 3)
+
+      expect(dia1).toBeDefined()
+      expect(dia1?.totalDia).toBe(18808.12)
+      expect(dia1?.aberto).toBe(true)
+
+      expect(dia2).toBeDefined()
+      expect(dia2?.totalDia).toBe(14828.53)
+      expect(dia2?.aberto).toBe(true)
+
+      expect(dia3).toBeDefined()
+      expect(dia3?.totalDia).toBe(0)
+      expect(dia3?.aberto).toBe(false)
+
+      // Total lido bate com o total da planilha (33636.65)
+      expect(parsed.totalMesLido).toBe(33636.65)
+    })
   })
 })
