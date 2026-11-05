@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-03T19:59:45.082Z",
+  "generatedAt": "2026-11-05T02:25:32.375Z",
   "collections": [
     {
       "name": "users",
@@ -559,6 +559,36 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "pesos_diarios_propostos",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "pesos_diarios_competencia",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "pesos_diarios_fator",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "pesos_diarios_gravado_em",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "pesos_diarios_aplicado_por",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [

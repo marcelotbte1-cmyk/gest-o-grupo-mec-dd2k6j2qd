@@ -9,6 +9,7 @@ import type {
   Loja,
 } from '@/types'
 import { obterFeriado } from '@/lib/pontoCalculos'
+import { obterPesosDiarios2025 } from './metasPesos2025'
 
 /**
  * Listar modelos de operação cadastrados
@@ -981,6 +982,18 @@ export async function gerarDistribuicaoDiaria(
 
   const pesosSemana = await calcularPesosDiasSemana(lojaId)
 
+  // Pesos diários específicos propostos com base no realizado de 2025 (alinhamento
+  // posicional). Só valem para a competência gravada; caso contrário, comportamento atual.
+  let pesosDiariosEspecificos: Record<string, number> | null = null
+  try {
+    const pesosDiarios = await obterPesosDiarios2025(lojaId, competencia)
+    if (pesosDiarios && pesosDiarios.competencia === competencia) {
+      pesosDiariosEspecificos = pesosDiarios.pesos
+    }
+  } catch (err) {
+    console.warn('Aviso ao consultar pesos diários 2025 da loja:', err)
+  }
+
   // Carregar dados da loja para identificar se é Rua ou Shopping
   let tipoLocal: 'rua' | 'shopping' = 'shopping'
   try {
@@ -1055,11 +1068,21 @@ export async function gerarDistribuicaoDiaria(
       }
     }
 
-    // Aplicação do peso configurado para o dia da semana no rateio.
+    // Aplicação do peso no rateio:
+    // 1. Prioridade: peso diário específico proposto com base em 2025 (pesos_diarios_2025).
+    // 2. Sem peso específico: peso configurado do dia da semana (comportamento atual).
     // Dias fechados continuam tendo peso zero (regra existente mantida).
-    const pesoBaseConfig =
-      typeof pesosSemana[diaSemanaNum] === 'number' ? pesosSemana[diaSemanaNum] : 1
-    const pesoBruto = aberto ? Math.max(0, pesoBaseConfig) : 0
+    let pesoBruto = 0
+    if (aberto) {
+      const pesoEspecifico = pesosDiariosEspecificos?.[dataStr]
+      if (pesoEspecifico !== undefined && pesoEspecifico !== null) {
+        pesoBruto = Math.max(0, Number(pesoEspecifico) || 0)
+      } else {
+        const pesoBaseConfig =
+          typeof pesosSemana[diaSemanaNum] === 'number' ? pesosSemana[diaSemanaNum] : 1
+        pesoBruto = Math.max(0, pesoBaseConfig)
+      }
+    }
     somaPesosMes += pesoBruto
 
     dias.push({
@@ -1094,6 +1117,10 @@ export async function gerarDistribuicaoDiaria(
     }
   }
 
+  // 4. Ajuste de arredondamento: a meta do ÚLTIMO DIA COM VENDA fecha o somatório
+  //    exatamente na meta mensal (diferença de centavos dos arredondamentos).
+  const ultimoDiaComVenda = [...dias].reverse().find((d) => d.aberto && d.pesoBruto > 0)
+
   const resultados: MetaDistribuicaoDiaria[] = []
 
   for (const d of dias) {
@@ -1121,6 +1148,18 @@ export async function gerarDistribuicaoDiaria(
           ? Math.round(metaTicketsMensal * proporcao)
           : 0
 
+    // Ajuste de arredondamento no último dia com venda: o somatório do faturamento
+    // fecha exatamente na meta mensal (diferença de centavos dos arredondamentos).
+    let ajusteArredondamento = 0
+    if (ultimoDiaComVenda && d.dia === ultimoDiaComVenda.dia) {
+      const jaDistribuidoFat = resultados.reduce(
+        (s, r) => s + (Number(r.meta_faturamento_dia) || 0),
+        0,
+      )
+      ajusteArredondamento =
+        Math.round(((metaFaturamentoMensal || 0) - jaDistribuidoFat) * 100) / 100
+    }
+
     const fReal = fechamentosPorData.get(d.dataStr)
     const jaExiste = existentesMap.get(d.dataStr)
 
@@ -1141,6 +1180,12 @@ export async function gerarDistribuicaoDiaria(
       meta_tm_dia: metaTmDia,
       meta_tickets_dia: metaTicketsDia,
       observacao: d.motivoFechado || jaExiste?.observacao,
+    }
+
+    if (ajusteArredondamento !== 0 && d.dia === ultimoDiaComVenda?.dia) {
+      // Ajuste concentrado no faturamento do último dia com venda (centavos de arredondamento)
+      payload.meta_faturamento_dia =
+        Math.round(((payload.meta_faturamento_dia || 0) + ajusteArredondamento) * 100) / 100
     }
 
     // Se houver realizado no fechamento e não houver realizado manual prevalecendo

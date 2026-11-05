@@ -27,6 +27,7 @@ import {
   PESOS_DIAS_SEMANA_DEFAULT_UNIFORME,
 } from '@/services/metas'
 import { useAuth } from '@/contexts/AuthContext'
+import { ModalProporPesos2025 } from './ModalProporPesos2025'
 
 interface ModalConfigurarModeloLojaProps {
   open: boolean
@@ -35,6 +36,9 @@ interface ModalConfigurarModeloLojaProps {
   configExistente: MetaLojaConfig | null
   modelos: MetaModeloOperacao[]
   onSucesso: () => void
+  competencia?: string
+  podeAplicarTodas?: boolean
+  todasAsLojas?: Loja[]
 }
 
 const DIAS_SEMANA_ROTULOS: { dia: number; rotulo: string; descricao: string }[] = [
@@ -54,6 +58,9 @@ export const ModalConfigurarModeloLoja: React.FC<ModalConfigurarModeloLojaProps>
   configExistente,
   modelos,
   onSucesso,
+  competencia,
+  podeAplicarTodas = false,
+  todasAsLojas = [],
 }) => {
   const { user } = useAuth()
   const { toast } = useToast()
@@ -67,6 +74,7 @@ export const ModalConfigurarModeloLoja: React.FC<ModalConfigurarModeloLojaProps>
     ...PESOS_DIAS_SEMANA_DEFAULT_UNIFORME,
   })
   const [carregandoPesos, setCarregandoPesos] = useState(false)
+  const [modalPesos2025Open, setModalPesos2025Open] = useState(false)
 
   React.useEffect(() => {
     if (configExistente) {
@@ -194,13 +202,25 @@ export const ModalConfigurarModeloLoja: React.FC<ModalConfigurarModeloLojaProps>
                 <Scale className="w-4 h-4 text-indigo-600" />
                 Pesos por Dia da Semana (Rateio da Meta Mensal)
               </div>
-              <button
-                type="button"
-                onClick={handleRestaurarPesosUniforme}
-                className="text-[11px] text-indigo-600 hover:underline text-left font-normal"
-              >
-                Restaurar distribuição uniforme (peso 1)
-              </button>
+              <div className="flex items-center gap-3">
+                {competencia && (
+                  <button
+                    type="button"
+                    onClick={() => setModalPesos2025Open(true)}
+                    className="text-[11px] text-indigo-600 hover:underline text-left font-normal"
+                    title="Propor os pesos de cada dia do mês vigente a partir do realizado de 2025 (alinhamento posicional de dia da semana)"
+                  >
+                    Propor pesos com base em 2025
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleRestaurarPesosUniforme}
+                  className="text-[11px] text-indigo-600 hover:underline text-left font-normal"
+                >
+                  Restaurar distribuição uniforme (peso 1)
+                </button>
+              </div>
             </div>
 
             <p className="text-[11px] text-slate-600 leading-snug">
@@ -242,6 +262,18 @@ export const ModalConfigurarModeloLoja: React.FC<ModalConfigurarModeloLojaProps>
             )}
           </div>
         </div>
+
+        {competencia && (
+          <ModalProporPesos2025
+            open={modalPesos2025Open}
+            onOpenChange={setModalPesos2025Open}
+            loja={loja}
+            competencia={competencia}
+            podeAplicarTodas={podeAplicarTodas}
+            todasAsLojas={todasAsLojas}
+            onSucesso={onSucesso}
+          />
+        )}
 
         <DialogFooter className="border-t border-slate-100 pt-3">
           <Button

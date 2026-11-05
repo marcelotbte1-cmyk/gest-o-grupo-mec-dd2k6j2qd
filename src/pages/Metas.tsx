@@ -134,6 +134,17 @@ export const Metas: React.FC = () => {
   const [diaParaEditar, setDiaParaEditar] = useState<MetaDistribuicaoDiaria | null>(null)
   const [modalCampanhasOpen, setModalCampanhasOpen] = useState(false)
 
+  // Admin/Financeiro/RH/Auxiliar financeiro podem propor pesos para todas as lojas
+  // (mesma regra de visão multi-loja das migrações 0192/0196). Usuários de loja
+  // propõem/aplicam SOMENTE da própria loja.
+  const perfilNomeNormalizado = (perfil || user?.perfil || '').trim()
+  const podeAplicarPesosTodasLojas =
+    isAdmin ||
+    canAccessAllStores ||
+    ['Administrador', 'Financeiro', 'Auxiliar financeiro', 'Auxiliar Financeiro', 'RH'].includes(
+      perfilNomeNormalizado,
+    )
+
   // Carregar lojas e modelos ao iniciar
   useEffect(() => {
     async function init() {
@@ -150,7 +161,7 @@ export const Metas: React.FC = () => {
         // também veem a loja CANAIS (Vendas Corporativas) na seleção de metas, pois este canal
         // acontece dentro da L02; nenhuma outra loja vê Canais.
         const perfilNormalizado = (perfil || user?.perfil || '').trim()
-        const podeVerTodasLojas =
+        const podeVerTodasLojasLocal =
           isAdmin ||
           canAccessAllStores ||
           [
@@ -163,7 +174,7 @@ export const Metas: React.FC = () => {
 
         let lojasFiltradas: Loja[] = []
 
-        if (podeVerTodasLojas) {
+        if (podeVerTodasLojasLocal) {
           // Administrador, Financeiro, Auxiliar e RH: todas as operacionais (exclui RET)
           lojasFiltradas = lojasRes.filter((l) => (l.codigo || '').trim().toUpperCase() !== 'RET')
         } else {
@@ -2385,6 +2396,9 @@ export const Metas: React.FC = () => {
           configExistente={lojaConfig}
           modelos={modelos}
           onSucesso={carregarDadosLoja}
+          competencia={`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`}
+          podeAplicarTodas={podeAplicarPesosTodasLojas}
+          todasAsLojas={lojas}
         />
       )}
 
