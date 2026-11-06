@@ -113,6 +113,56 @@ describe('proporPesosComBase2025', () => {
     expect(dia4.origemPeso).toBe('zero_sem_venda')
   })
 
+  it('dia fechado em 2026 (feriado/domingo) mantém peso 0 e meta 0, mas preenche dataEquivalente2025 e venda/tickets de 2025', async () => {
+    // Simula L02 (loja de rua) onde 02/11/2026 é Finados (feriado -> fechado)
+    // 02/11/2026 é 1ª segunda de nov/2026; equivalente 2025 é 03/11/2025 (1ª segunda de nov/2025)
+    porLoja['loja-rua-feriado'] = [
+      {
+        data: '2025-11-03',
+        realizado_faturamento_dia: 2853.51,
+        loja_id: 'loja-rua-feriado',
+        competencia: '2025-11',
+      },
+      {
+        data: '2025-11-10',
+        realizado_faturamento_dia: 3000,
+        loja_id: 'loja-rua-feriado',
+        competencia: '2025-11',
+      },
+    ]
+    metasMensaisPorLoja['loja-rua-feriado'] = [{ competencia: '2026-11', meta_1: 5000 }]
+
+    // Mock lojas para retornar loja de rua L02
+    const originalLojas = colecoes.lojas
+    colecoes.lojas = () => ({
+      getOne: async () => ({ codigo: 'Loja 02', nome: 'Cacau Show Centro I' }),
+    })
+
+    // Mock obterFeriado para identificar 2026-11-02 como Finados
+    const { obterFeriado } = await import('@/lib/pontoCalculos')
+    vi.mocked(obterFeriado).mockImplementation((dt: string) => {
+      if (dt === '2026-11-02') return 'Finados'
+      return undefined
+    })
+
+    try {
+      const res = await proporPesosComBase2025('loja-rua-feriado', '2026-11')
+      const dia2 = res.dias.find((d) => d.dia === 2)!
+      expect(dia2.diaSemana).toBe('Segunda')
+      expect(dia2.fechado).toBe(true)
+      expect(dia2.motivoFechado).toContain('Finados')
+      // Referência de 2025 preservada e visível:
+      expect(dia2.dataEquivalente2025).toBe('2025-11-03')
+      expect(dia2.venda2025).toBe(2853.51)
+      // Meta e peso zerados em dia fechado:
+      expect(dia2.peso).toBe(0)
+      expect(dia2.origemPeso).toBe('zero_fechado')
+    } finally {
+      colecoes.lojas = originalLojas
+      vi.mocked(obterFeriado).mockReset()
+    }
+  })
+
   it('sem dado diário de 2025: usa realizado mensal como fallback e marca semDadoDiario2025', async () => {
     metasMensaisPorLoja['loja-d'] = [
       { competencia: '2025-11', realizado: 50000 },

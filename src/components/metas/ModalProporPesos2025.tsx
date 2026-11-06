@@ -314,7 +314,7 @@ export const ModalProporPesos2025: React.FC<ModalProporPesos2025Props> = ({
                           )}
                         </td>
                         <td className="px-2 py-1 text-right font-mono text-slate-600">
-                          {d.fechado ? '—' : tks2025 > 0 ? tks2025 : '—'}
+                          {tks2025 > 0 ? tks2025 : '—'}
                         </td>
                         <td className={`px-2 py-1 text-right font-mono font-medium ${corTickets}`}>
                           {d.fechado ? '—' : tksProp > 0 ? tksProp : '0'}

@@ -242,19 +242,20 @@ export async function proporPesosComBase2025(
 
     const data2025Equivalente = inverso2025.get(`${info.diaSemana}:${info.ocorrencia}`) || null
 
+    if (data2025Equivalente) {
+      dataEquivalente = data2025Equivalente
+      venda2025 = vendas2025PorData.get(data2025Equivalente) || 0
+    }
+
     if (!abertura.aberto) {
       origem = 'zero_fechado'
       peso = 0
     } else if (semDadoDiario2025) {
       // Fallback mensal: manter pesos atuais (normalizados pela meta na distribuição)
       origem = 'posicional'
-      dataEquivalente = data2025Equivalente
-      venda2025 = data2025Equivalente ? vendas2025PorData.get(data2025Equivalente) || 0 : 0
       peso = 0 // peso "atual" — resolvido na prévia pelos pesos por dia da semana
     } else if (data2025Equivalente && vendas2025PorData.has(data2025Equivalente)) {
       origem = 'posicional'
-      dataEquivalente = data2025Equivalente
-      venda2025 = vendas2025PorData.get(data2025Equivalente) || 0
       peso = venda2025
       if (venda2025 <= 0) origem = 'zero_sem_venda'
     } else {
@@ -293,18 +294,20 @@ export async function proporPesosComBase2025(
 
   let somaTicketsPropostosExcetoUltimo = 0
   for (const d of dias) {
+    const tks2025Referencia = d.dataEquivalente2025
+      ? tickets2025PorData.get(d.dataEquivalente2025) || 0
+      : d.origemPeso === 'media_anteriores'
+        ? Math.round(mediasAnteriores.get(d.data)?.mediaTickets || 0)
+        : 0
+
     if (d.fechado || d.peso <= 0) {
-      d.tickets2025 = 0
+      d.tickets2025 = tks2025Referencia
       d.ticketsPropostos = 0
       d.tmProposta = 0
       continue
     }
 
-    const tks2025 = d.dataEquivalente2025
-      ? tickets2025PorData.get(d.dataEquivalente2025) || 0
-      : d.origemPeso === 'media_anteriores'
-        ? Math.round(mediasAnteriores.get(d.data)?.mediaTickets || 0)
-        : 0
+    const tks2025 = tks2025Referencia
     d.tickets2025 = tks2025
 
     let tksProp = 0
