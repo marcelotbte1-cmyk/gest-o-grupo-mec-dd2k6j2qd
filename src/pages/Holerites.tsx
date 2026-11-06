@@ -37,6 +37,10 @@ import {
   getUrlArquivoHolerite,
   getUrlAssinaturaHolerite,
 } from '@/services/holerites'
+import {
+  baixarHoleriteComAssinatura,
+  formatarNomeDownloadHolerite,
+} from '@/services/holeriteDownloadService'
 import { ModalImportarHolerites } from '@/components/rh/ModalImportarHolerites'
 import { ModalAssinarHolerite } from '@/components/rh/ModalAssinarHolerite'
 
@@ -511,13 +515,18 @@ export function HoleritesPage() {
                           <Button
                             variant="ghost"
                             size="sm"
-                            asChild
+                            onClick={() =>
+                              baixarHoleriteComAssinatura({
+                                holerite: h,
+                                colaborador: h.expand?.colaborador,
+                                arquivoUrl,
+                                assinaturaUrl,
+                              })
+                            }
                             className="h-7 w-7 p-0 text-slate-600 hover:text-slate-900"
-                            title="Baixar holerite (PDF)"
+                            title={`Baixar ${formatarNomeDownloadHolerite(h, h.expand?.colaborador)}`}
                           >
-                            <a href={arquivoUrl} target="_blank" rel="noopener noreferrer" download>
-                              <Download className="w-3.5 h-3.5" />
-                            </a>
+                            <Download className="w-3.5 h-3.5" />
                           </Button>
                         )}
 
