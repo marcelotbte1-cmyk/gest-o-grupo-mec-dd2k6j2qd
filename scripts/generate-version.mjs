@@ -53,4 +53,4 @@ fs.writeFileSync(
 )
 
 console.log(`[generate-version] public/version.json gerado com versão ${versionStr}`)
-// Force build commit trigger 0.0.349 — compras/logistica/manutencao (force build commit)
+// Force build commit trigger 0.0.388 — metas proposta pesos base 2025 dias fechados (force build commit)
