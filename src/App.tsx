@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from '@/contexts/AuthContext'
 import Layout from '@/components/Layout'
 import { Toaster } from '@/components/ui/toaster'
 import { Toaster as SonnerToaster } from '@/components/ui/sonner'
+import { toast } from '@/hooks/use-toast'
 
 // Páginas
 import Login from '@/pages/Login'
@@ -97,19 +98,39 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   // Qualquer rota fora dessas 6 redireciona defensivamente para "/" (Início).
   if (!isAdmin && ehPerfilLojaOuGerente(perfil || user?.perfil)) {
     if (!rotaPermitidaLojaGerente(location.pathname)) {
+      toast({
+        title: 'Acesso Restrito',
+        description: 'Você não tem permissão para acessar este módulo.',
+        variant: 'destructive',
+      })
       return <Navigate to="/" replace />
     }
   }
 
   if (requireAdmin && !isAdmin) {
+    toast({
+      title: 'Acesso Restrito',
+      description: 'Você não tem permissão para acessar este módulo.',
+      variant: 'destructive',
+    })
     return <Navigate to="/" replace />
   }
 
   if (requireFinanceiro && !isAdmin && !canConciliate) {
+    toast({
+      title: 'Acesso Restrito',
+      description: 'Você não tem permissão para acessar este módulo.',
+      variant: 'destructive',
+    })
     return <Navigate to="/" replace />
   }
 
   if (submodulo && !isAdmin && !can(submodulo, acao)) {
+    toast({
+      title: 'Acesso Restrito',
+      description: 'Você não tem permissão para acessar este módulo.',
+      variant: 'destructive',
+    })
     return <Navigate to="/" replace />
   }
 
