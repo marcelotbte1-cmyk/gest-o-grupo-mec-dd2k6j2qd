@@ -26,7 +26,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/contexts/AuthContext'
-import { pb } from '@/lib/pocketbase/client'
+import pb from '@/lib/pocketbase/client'
 import type { Loja, Colaborador } from '@/types'
 import {
   type Holerite,
@@ -452,10 +452,9 @@ export function HoleritesPage() {
                             className="rounded border-slate-300"
                           />
                         ) : (
-                          <CheckCircle2
-                            className="w-4 h-4 text-emerald-600 mx-auto"
-                            title="Holerite assinado e arquivado"
-                          />
+                          <span title="Holerite assinado e arquivado" className="inline-block">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 mx-auto" />
+                          </span>
                         )}
                       </td>
 

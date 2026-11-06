@@ -1,4 +1,4 @@
-import { pb } from '@/lib/pocketbase/client'
+import pb from '@/lib/pocketbase/client'
 import type { Colaborador, Loja } from '@/types'
 
 export type HoleriteStatus = 'importado' | 'aguardando_assinatura' | 'assinado'
