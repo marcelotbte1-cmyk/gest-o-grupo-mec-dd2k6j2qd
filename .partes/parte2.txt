@@ -1,0 +1,325 @@
+
+/**
+ * Sincroniza as metas (metas_distribuicao_diaria, metas_mensais) e o FAT fiscal
+ * (darf_simples_mensais) após a exclusão de um fechamento.
+ *
+ * Regras:
+ * - metas_distribuicao_diaria.realizado_faturamento_dia daquele loja+data é zerado APENAS
+ *   quando o realizado veio de fechamento/auditoria. O schema de metas_distribuicao_diaria
+ *   NÃO tem campo de origem persistido (auditado=false significa que a auditoria não
+ *   passou por aquele dia); para decidir, olhamos o fechamento EXCLUÍDO daquele loja+dia:
+ *   se ele estava auditado (auditado=true, auditado_em/valor_final_auditado preenchidos),
+ *   o realizado do dia veio do fluxo de fechamento/auditoria e é zerado. Quando o realizado
+ *   veio de PLANILHA importada (fonte da verdade, regra permanente), NÃO é zerado.
+ * - metas_mensais.realizado_faturamento da competência é recalculado somando os
+ *   fechamentos RESTANTES da loja no mês (valor_final_auditado > 0 ? valor_final_auditado : total_dia).
+ * - darf_simples_mensais.faturamento_base da competência recebe o mesmo recálculo
+ *   quando o registro existir.
+ *
+ * Nunca lança: qualquer falha vira aviso (string) no retorno — a exclusão principal
+ * NUNCA é impedida por erro de sincronização.
+ */
+async function sincronizarMetasAposExclusao(
+  lojaId: string,
+  dataIso: string,
+): Promise<string[]> {
+  const avisos: string[] = []
+  try {
+    if (!lojaId || !dataIso) return avisos
+    const partsData = dataIso.split('-')
+    const anoStr = partsData[0]
+    const mesStr = partsData[1]
+    if (!anoStr || anoStr.length !== 4 || !mesStr) return avisos
+    const competencia = `${anoStr}-${mesStr.padStart(2, '0')}`
+
+    // Marcador de origem do realizado do dia: o fechamento daquele loja+data, LIDO ANTES
+    // da exclusão (depois dela não existe mais). Auditado = realizado veio da auditoria
+    // (bloco 3.a da auditarDiaFechamento); sem auditoria e com importação de planilha
+    // anterior = realizado de planilha, fonte da verdade, que NUNCA é zerado.
+    const diaVinhaAuditado = (() => {
+      try {
+        const regs = await pb.collection('fechamentos').getFullList({
+          filter: `loja_id = '${lojaId}' && data >= '${dataIso} 00:00:00.000Z' && data <= '${dataIso} 23:59:59.999Z'`,
+          limit: 1,
+        })
+        if (regs.length === 0) return false
+        const f: any = regs[0]
+        return Boolean(f.auditado) || Boolean(f.auditado_em) ||
+          (typeof f.valor_final_auditado === 'number' && f.valor_final_auditado > 0)
+      } catch (errOrigem: any) {
+        console.warn('Aviso ao determinar origem do realizado na exclusão:', errOrigem)
+        avisos.push(
+          `Aviso ao determinar origem do realizado de ${dataIso}: ${errOrigem?.message || String(errOrigem)}`,
+        )
+        return false
+      }
+    })()
+
+    // a) metas_distribuicao_diaria do loja+data (o registro não tem campo de origem
+    //    persistido — auditado=true é a marca do fluxo de auditoria/fechamento)
+    try {
+      const registrosDistr = await pb.collection('metas_distribuicao_diaria').getFullList({
+        filter: `loja_id = '${lojaId}' && data >= '${dataIso} 00:00:00.000Z' && data <= '${dataIso} 23:59:59.999Z'`,
+        limit: 1,
+      })
+      if (registrosDistr.length > 0) {
+        const reg: any = registrosDistr[0]
+        const tinhaRealizado = Number(reg.realizado_faturamento_dia) > 0 ||
+          Number(reg.realizado_tickets_dia) > 0
+        if (diaVinhaAuditado) {
+          if (tinhaRealizado || reg.auditado) {
+            await pb.collection('metas_distribuicao_diaria').update(reg.id, {
+              realizado_faturamento_dia: 0,
+              realizado_tickets_dia: 0,
+              realizado_tm_dia: 0,
+              auditado: false,
+            })
+          }
+        } else if (tinhaRealizado) {
+          // Origem planilha (fonte da verdade, regra permanente): NÃO zerar o realizado
+          // importado — apenas informativo; o recálculo mensal abaixo continua.
+          avisos.push(
+            `metas_distribuicao_diaria do dia ${dataIso} mantido (realizado de planilha importada — fonte da verdade): realizado_dia não zerado.`,
+          )
+        }
+      }
+    } catch (errDistr: any) {
+      console.warn('Aviso ao sincronizar metas_distribuicao_diaria na exclusão:', errDistr)
+      avisos.push(`Aviso ao zerar realizado_dia de ${dataIso}: ${errDistr?.message || String(errDistr)}`)
+    }
+
+    // b) Recalcular metas_mensais.realizado_faturamento da competência
+    //    (mesma fórmula do bloco 3.b da auditoria: soma dos fechamentos RESTANTES,
+    //    valor_final_auditado > 0 ? valor_final_auditado : total_dia)
+    try {
+      const somaRealizadoMes = await somarFechamentosRestantes(lojaId, competencia)
+      const metasMensais = await pb.collection('metas_mensais').getFullList({
+        filter: `loja_id = '${lojaId}' && competencia = '${competencia}'`,
+        limit: 1,
+      })
+      if (metasMensais.length > 0) {
+        await pb.collection('metas_mensais').update(metasMensais[0].id, {
+          realizado_faturamento: somaRealizadoMes,
+        })
+      }
+    } catch (errMes: any) {
+      console.warn('Aviso ao sincronizar metas_mensais na exclusão:', errMes)
+      avisos.push(`Aviso ao recalcular realizado mensal: ${errMes?.message || String(errMes)}`)
+    }
+
+    // c) FAT fiscal no módulo Impostos (darf_simples_mensais.faturamento_base)
+    //    (mesma fórmula do bloco 3.c da auditoria)
+    try {
+      const somaFatFiscal = await somarFechamentosRestantes(lojaId, competencia)
+      const darfs = await pb.collection('darf_simples_mensais').getFullList({
+        filter: `loja_id = '${lojaId}' && competencia = '${competencia}'`,
+        limit: 1,
+      })
+      if (darfs.length > 0) {
+        await pb.collection('darf_simples_mensais').update(darfs[0].id, {
+          faturamento_base: somaFatFiscal,
+          origem_dados: 'fechamento_auditado',
+        })
+      }
+    } catch (errDarf: any) {
+      console.warn('Aviso ao sincronizar darf_simples_mensais na exclusão:', errDarf)
+      avisos.push(`Aviso ao recalcular faturamento_base (DARF): ${errDarf?.message || String(errDarf)}`)
+    }
+  } catch (errFluxo: any) {
+    console.error('Erro no fluxo de sincronização de metas pós-exclusão:', errFluxo)
+    avisos.push(`Erro na sincronização de metas: ${errFluxo?.message || String(errFluxo)}`)
+  }
+  return avisos
+}
+
+/**
+ * Exclui um fechamento e todos os registros filhos vinculados (itens, ocorrências,
+ * caixinha, vendas_pdv, iFood, Mazza, conciliação, cancelamentos) e, em seguida,
+ * sincroniza metas e impostos (sincronizarMetasAposExclusao).
+ */
+export async function excluirFechamentoComFilhos(
+  fechamentoId: string,
+  lojaId: string,
+  dataIso: string,
+): Promise<{
+  sucesso: boolean
+  avisosMetas: string[]
+  removidos: {
+    fechamento: boolean
+    itens: number
+    ocorrencias: number
+    caixinha: number
+    ifood: number
+    mazza: number
+    conc: number
+  }
+}> {
+  const removidos = {
+    fechamento: false,
+    itens: 0,
+    ocorrencias: 0,
+    caixinha: 0,
+    ifood: 0,
+    mazza: 0,
+    conc: 0,
+  }
+
+  let avisosMetas: string[] = []
+
+  try {
+    // 1. Remover fechamento_itens
+    try {
+      const itens = await pb.collection('fechamento_itens').getFullList({
+        filter: `fechamento_id = '${fechamentoId}'`,
+      })
+      for (const it of itens) {
+        await pb.collection('fechamento_itens').delete(it.id)
+        removidos.itens++
+      }
+    } catch {
+      /* intentionally ignored */
+    }
+
+    // 2. Remover ocorrências vinculadas ao fechamento ou à data da loja
+    try {
+      const ocs = await pb.collection('ocorrencias').getFullList({
+        filter: `fechamento_id = '${fechamentoId}' || (loja_id = '${lojaId}' && descricao ~ '${dataIso}')`,
+      })
+      for (const oc of ocs) {
+        await pb.collection('ocorrencias').delete(oc.id)
+        removidos.ocorrencias++
+      }
+    } catch {
+      /* intentionally ignored */
+    }
+
+    // 3. Remover movimentações de caixinha vinculadas
+    try {
+      const cxs = await pb.collection('caixinha_movimentos').getFullList({
+        filter: `fechamento_id = '${fechamentoId}' || (loja_id = '${lojaId}' && descricao ~ '${dataIso}')`,
+      })
+      for (const cx of cxs) {
+        await pb.collection('caixinha_movimentos').delete(cx.id)
+        removidos.caixinha++
+      }
+    } catch {
+      /* intentionally ignored */
+    }
+
+    // 4. Remover vendas_pdv do dia
+    try {
+      const vp = await pb.collection('vendas_pdv').getFullList({
+        filter: `loja_id = '${lojaId}' && data ~ '${dataIso}'`,
+      })
+      for (const v of vp) {
+        await pb.collection('vendas_pdv').delete(v.id)
+      }
+    } catch {
+      /* intentionally ignored */
+    }
+
+    // 5. Remover registros iFood do dia
+    try {
+      const ifoods = await pb.collection('ifood_vendas').getFullList({
+        filter: `loja_id = '${lojaId}' && data ~ '${dataIso}'`,
+      })
+      for (const ifd of ifoods) {
+        await pb.collection('ifood_vendas').delete(ifd.id)
+        removidos.ifood++
+      }
+    } catch {
+      /* intentionally ignored */
+    }
+
+    // 6. Remover sessões Mazza do dia
+    try {
+      const mzs = await pb.collection('mazza_sessoes').getFullList({
+        filter: `loja_id = '${lojaId}' && data ~ '${dataIso}'`,
+      })
+      for (const mz of mzs) {
+        await pb.collection('mazza_sessoes').delete(mz.id)
+        removidos.mazza++
+      }
+    } catch {
+      /* intentionally ignored */
+    }
+
+    // 7. Remover lançamentos de conciliação daquele loja+dia
+    try {
+      const chave = `${lojaId}_${dataIso}`
+      const concs = await pb.collection('conciliacao_lancamentos').getFullList({
+        filter: `chave_dedup = '${chave}' || (loja_id = '${lojaId}' && data ~ '${dataIso}')`,
+      })
+      for (const c of concs) {
+        await pb.collection('conciliacao_lancamentos').delete(c.id)
+        removidos.conc++
+      }
+    } catch {
+      /* intentionally ignored */
+    }
+
+    // 8. Remover cancelamentos manuais daquele loja+dia
+    try {
+      const chave = `${lojaId}_${dataIso}`
+      const cancs = await pb.collection('fechamento_cancelamentos').getFullList({
+        filter: `chave_dedup = '${chave}' || (loja_id = '${lojaId}' && data ~ '${dataIso}')`,
+      })
+      for (const ca of cancs) {
+        await pb.collection('fechamento_cancelamentos').delete(ca.id)
+      }
+    } catch {
+      /* intentionally ignored */
+    }
+
+    // 9. Remover o próprio fechamento
+    await pb.collection('fechamentos').delete(fechamentoId)
+    removidos.fechamento = true
+
+    // Sincronização de metas/impostos após a exclusão — NUNCA impede a exclusão principal
+    try {
+      avisosMetas = await sincronizarMetasAposExclusao(lojaId, dataIso)
+    } catch (errSync: any) {
+      console.warn('Aviso na sincronização de metas pós-exclusão:', errSync)
+      avisosMetas.push(`Erro na sincronização de metas: ${errSync?.message || String(errSync)}`)
+    }
+
+    return { sucesso: true, avisosMetas, removidos }
+  } catch (err) {
+    console.error('Erro ao excluir fechamento com dependências:', err)
+    throw err
+  }
+}
+
+/**
+ * Exclusão em lote por loja + intervalo de datas
+ */
+export async function excluirLoteFechamentos(
+  lojaId: string,
+  dataInicioIso: string,
+  dataFimIso: string,
+): Promise<{ totalExcluidos: number; erros: string[] }> {
+  let totalExcluidos = 0
+  const erros: string[] = []
+
+  let filter = `data >= '${dataInicioIso} 00:00:00.000Z' && data <= '${dataFimIso} 23:59:59.999Z'`
+  if (lojaId && lojaId !== 'todas') {
+    filter += ` && loja_id = '${lojaId}'`
+  }
+
+  try {
+    const fechamentos = await pb.collection('fechamentos').getFullList({ filter })
+    for (const f of fechamentos) {
+      try {
+        const dIso = f.data ? f.data.split(/[T\s]/)[0] : ''
+        await excluirFechamentoComFilhos(f.id, f.loja_id, dIso)
+        totalExcluidos++
+      } catch (e: any) {
+        erros.push(`Erro no fechamento ${f.id} (${f.data}): ${e.message || String(e)}`)
+      }
+    }
+  } catch (err: any) {
+    erros.push(`Falha geral ao listar fechamentos para exclusão: ${err.message || String(err)}`)
+  }
+
+  return { totalExcluidos, erros }
+}
