@@ -46,6 +46,7 @@ import { ModalConfigurarModeloLoja } from '@/components/metas/ModalConfigurarMod
 import { ModalEditarDiaDistribuicao } from '@/components/metas/ModalEditarDiaDistribuicao'
 import { ModalCampanhasLoja } from '@/components/metas/ModalCampanhasLoja'
 import { ModalImportarFechamentosRetroativos } from '@/components/metas/ModalImportarFechamentosRetroativos'
+import { GradeConsolidadaGrupo, LojaMetasAgrupadas } from '@/components/metas/GradeConsolidadaGrupo'
 
 const MESES = [
   { num: 1, nome: 'Janeiro' },
@@ -116,6 +117,10 @@ export const Metas: React.FC = () => {
   const [distribuicoesIntervalo, setDistribuicoesIntervalo] = useState<MetaDistribuicaoDiaria[]>([])
   const [fechamentosIntervalo, setFechamentosIntervalo] = useState<Fechamento[]>([])
   const [loading, setLoading] = useState(true)
+
+  // Dados consolidados de todas as lojas (quando lojaSelecionadaId === 'todas')
+  const [lojasConsolidadas, setLojasConsolidadas] = useState<LojaMetasAgrupadas[]>([])
+  const [loadingConsolidado, setLoadingConsolidado] = useState(false)
 
   // Distribuição Diária
   const [mesDistribuicao, setMesDistribuicao] = useState<number>(new Date().getMonth() + 1)
@@ -233,6 +238,9 @@ export const Metas: React.FC = () => {
         // Na L02, continuar L02 por padrão, com Canais como segunda opção.
         // Se a lojaSelecionadaId anterior não pertencer à lista permitida, redefine.
         setLojaSelecionadaId((prev) => {
+          if (prev === 'todas' && podeVerTodasLojasLocal) {
+            return 'todas'
+          }
           if (prev && listaFinal.some((l) => l.id === prev)) {
             return prev
           }
@@ -249,9 +257,43 @@ export const Metas: React.FC = () => {
     init()
   }, [lojasAutorizadas, perfil, isAdmin, canAccessAllStores, user])
 
+  const modoTodasLojas = lojaSelecionadaId === 'todas' && podeAplicarPesosTodasLojas
+
+  // Carregar dados consolidados de todas as lojas
+  const carregarDadosTodasLojas = async () => {
+    if (!modoTodasLojas || lojas.length === 0) return
+    try {
+      setLoadingConsolidado(true)
+      const comp = `${anoSelecionado}-${String(mesDistribuicao).padStart(2, '0')}`
+      const resultados = await Promise.all(
+        lojas.map(async (loja) => {
+          const [metasRes, distRes] = await Promise.all([
+            listarMetasMensaisLoja(loja.id, anoSelecionado),
+            listarDistribuicaoDiaria(loja.id, comp),
+          ])
+          return {
+            loja,
+            metasAtual: metasRes.atual,
+            metasAnterior: metasRes.anterior,
+            distribuicaoDiaria: distRes,
+          }
+        }),
+      )
+      setLojasConsolidadas(resultados)
+    } catch (err) {
+      console.error('Erro ao carregar dados consolidados de todas as lojas:', err)
+    } finally {
+      setLoadingConsolidado(false)
+    }
+  }
+
   // Carregar config da loja e metas do ano
   const carregarDadosLoja = async () => {
     if (!lojaSelecionadaId) return
+    if (modoTodasLojas) {
+      await carregarDadosTodasLojas()
+      return
+    }
     try {
       setLoading(true)
       const [cfg, metasRes] = await Promise.all([
@@ -271,11 +313,15 @@ export const Metas: React.FC = () => {
 
   useEffect(() => {
     carregarDadosLoja()
-  }, [lojaSelecionadaId, anoSelecionado])
+  }, [lojaSelecionadaId, anoSelecionado, modoTodasLojas, lojas])
 
   // Carregar distribuição diária se a aba estiver ativa
   const carregarDistribuicao = async () => {
     if (!lojaSelecionadaId) return
+    if (modoTodasLojas) {
+      await carregarDadosTodasLojas()
+      return
+    }
     try {
       setLoadingDistribuicao(true)
       const comp = `${anoSelecionado}-${String(mesDistribuicao).padStart(2, '0')}`
@@ -292,7 +338,7 @@ export const Metas: React.FC = () => {
     if (abaAtiva === 'distribuicao_diaria') {
       carregarDistribuicao()
     }
-  }, [lojaSelecionadaId, anoSelecionado, mesDistribuicao, abaAtiva])
+  }, [lojaSelecionadaId, anoSelecionado, mesDistribuicao, abaAtiva, modoTodasLojas])
 
   const lojaAtiva = useMemo(
     () => lojas.find((l) => l.id === lojaSelecionadaId) || null,
@@ -636,6 +682,14 @@ export const Metas: React.FC = () => {
                 <SelectValue placeholder="Selecione a Loja" />
               </SelectTrigger>
               <SelectContent>
+                {podeAplicarPesosTodasLojas && (
+                  <SelectItem
+                    value="todas"
+                    className="text-xs font-semibold text-indigo-900 bg-indigo-50/50"
+                  >
+                    Todas as lojas (Consolidado)
+                  </SelectItem>
+                )}
                 {lojas.map((l) => (
                   <SelectItem key={l.id} value={l.id} className="text-xs">
                     {l.codigo} — {l.nome}
@@ -710,7 +764,7 @@ export const Metas: React.FC = () => {
             </div>
           )}
 
-          {podeEditarMetas && (
+          {podeEditarMetas && !modoTodasLojas && (
             <>
               <Button
                 variant="default"
@@ -808,1534 +862,1579 @@ export const Metas: React.FC = () => {
         </div>
       </div>
 
-      {/* ABA 1: GRADE HISTÓRICA DE METAS */}
-      {abaAtiva === 'grade_mensal' && (
-        <div className="space-y-4">
-          {/* Card Resumo Anual / Período Ajustável */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
-            <div className="bg-white p-3 rounded-lg border border-slate-200">
-              <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-                {totaisAno.ehPersonalizado
-                  ? `Meta do Período (${totaisAno.tituloMetaPrincipal})`
-                  : `${totaisAno.tituloMetaPrincipal} Anual`}
-              </span>
-              <strong className="text-sm font-bold text-slate-900">
-                {formatBRL(totaisAno.metaPrincipal)}
-              </strong>
-              {totaisAno.ehPersonalizado && (
-                <span className="text-[10px] text-indigo-600 font-medium block">
-                  Período recalculado
-                </span>
-              )}
-            </div>
-
-            <div className="bg-white p-3 rounded-lg border border-slate-200">
-              <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-                {totaisAno.ehPersonalizado ? 'Realizado no Período' : 'Realizado Acumulado'}
-              </span>
-              <strong className="text-sm font-bold text-slate-900">
-                {formatBRL(totaisAno.realizadoFat)}
-              </strong>
-              <span className="text-[10px] text-slate-500 block">
-                {totaisAno.ehPersonalizado
-                  ? `${totaisAno.mesesComRealizado} dia(s) com fechamento`
-                  : `${totaisAno.mesesComRealizado} mês(es) com fechamento`}
-              </span>
-            </div>
-
-            <div className="bg-white p-3 rounded-lg border border-slate-200">
-              <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-                Atingimento ({totaisAno.tituloMetaPrincipal})
-              </span>
-              <strong
-                className={`text-sm font-bold ${
-                  totaisAno.atingimentoGeral >= 100 ? 'text-emerald-700' : 'text-slate-800'
-                }`}
-              >
-                {formatPercent(totaisAno.atingimentoGeral)}
-              </strong>
-              {totaisAno.ehPersonalizado && (
-                <span className="text-[10px] text-slate-500 block">
-                  Faturamento x Meta no período
-                </span>
-              )}
-            </div>
-
-            <div className="bg-white p-3 rounded-lg border border-slate-200">
-              <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-                {totaisAno.ehPersonalizado
-                  ? `Vs Mesmo Período (${anoSelecionado - 1})`
-                  : `Vs Mesmo Período (${anoSelecionado - 1})`}
-              </span>
-              <div>
-                <strong
-                  className={`text-sm font-bold flex items-center gap-1 ${
-                    totaisAno.crescimentoVsAnoAnterior >= 0 ? 'text-emerald-700' : 'text-rose-600'
-                  }`}
-                >
-                  {totaisAno.crescimentoVsAnoAnterior >= 0 ? (
-                    <TrendingUp className="w-3.5 h-3.5" />
-                  ) : (
-                    <TrendingDown className="w-3.5 h-3.5" />
-                  )}
-                  {formatPercent(totaisAno.crescimentoVsAnoAnterior, true)}
-                </strong>
-                <span
-                  className="text-[10px] text-slate-500 block truncate"
-                  title={`Ant: ${formatBRL(totaisAno.fatAnoAnteriorMesmoPeriodo)} vs Atual: ${formatBRL(totaisAno.realizadoFat)}`}
-                >
-                  Ant: {formatBRL(totaisAno.fatAnoAnteriorMesmoPeriodo)} vs Atual:{' '}
-                  {formatBRL(totaisAno.realizadoFat)}
-                </span>
-                {totaisAno.ehPersonalizado && (
-                  <span className="text-[9px] text-indigo-600 font-medium block">
-                    {dataInicioPersonalizada.split('-').reverse().join('/')} a{' '}
-                    {dataFimPersonalizada.split('-').reverse().join('/')}
+      {/* MODO TODAS AS LOJAS: GRADE CONSOLIDADA DO GRUPO */}
+      {modoTodasLojas ? (
+        <GradeConsolidadaGrupo
+          lojasMetas={lojasConsolidadas}
+          anoSelecionado={anoSelecionado}
+          mesDistribuicao={mesDistribuicao}
+          abaAtiva={abaAtiva}
+          loading={loadingConsolidado}
+        />
+      ) : (
+        <>
+          {/* ABA 1: GRADE HISTÓRICA DE METAS */}
+          {abaAtiva === 'grade_mensal' && (
+            <div className="space-y-4">
+              {/* Card Resumo Anual / Período Ajustável */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
+                <div className="bg-white p-3 rounded-lg border border-slate-200">
+                  <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                    {totaisAno.ehPersonalizado
+                      ? `Meta do Período (${totaisAno.tituloMetaPrincipal})`
+                      : `${totaisAno.tituloMetaPrincipal} Anual`}
                   </span>
-                )}
-              </div>
-            </div>
-
-            <div className="bg-white p-3 rounded-lg border border-slate-200">
-              {(() => {
-                const tksAnt = totaisAno.tksAnoAnteriorMesmoPeriodo || 0
-                const tksAtual = totaisAno.realizadoTickets || 0
-                const diffTksPct =
-                  tksAnt > 0 && tksAtual > 0 ? ((tksAtual - tksAnt) / tksAnt) * 100 : null
-
-                const tmAnt =
-                  tksAnt > 0 && totaisAno.fatAnoAnteriorMesmoPeriodo > 0
-                    ? totaisAno.fatAnoAnteriorMesmoPeriodo / tksAnt
-                    : 0
-                const tmAtual = totaisAno.tmGeral || 0
-                const diffTmPct =
-                  tmAnt > 0 && tmAtual > 0 ? ((tmAtual - tmAnt) / tmAnt) * 100 : null
-
-                return (
-                  <>
-                    <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-                      Tickets vs Ant. ({anoSelecionado - 1})
+                  <strong className="text-sm font-bold text-slate-900">
+                    {formatBRL(totaisAno.metaPrincipal)}
+                  </strong>
+                  {totaisAno.ehPersonalizado && (
+                    <span className="text-[10px] text-indigo-600 font-medium block">
+                      Período recalculado
                     </span>
-                    <div className="flex items-baseline justify-between gap-1">
-                      <strong className="text-sm font-bold text-slate-900">
-                        {formatNumero(tksAtual)} tks
-                      </strong>
-                      {diffTksPct !== null && (
-                        <span
-                          className={`text-[11px] font-bold flex items-center gap-0.5 ${
-                            diffTksPct >= 0 ? 'text-emerald-700' : 'text-rose-600'
-                          }`}
-                        >
-                          {diffTksPct >= 0 ? '+' : ''}
-                          {diffTksPct.toFixed(1)}%
-                        </span>
+                  )}
+                </div>
+
+                <div className="bg-white p-3 rounded-lg border border-slate-200">
+                  <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                    {totaisAno.ehPersonalizado ? 'Realizado no Período' : 'Realizado Acumulado'}
+                  </span>
+                  <strong className="text-sm font-bold text-slate-900">
+                    {formatBRL(totaisAno.realizadoFat)}
+                  </strong>
+                  <span className="text-[10px] text-slate-500 block">
+                    {totaisAno.ehPersonalizado
+                      ? `${totaisAno.mesesComRealizado} dia(s) com fechamento`
+                      : `${totaisAno.mesesComRealizado} mês(es) com fechamento`}
+                  </span>
+                </div>
+
+                <div className="bg-white p-3 rounded-lg border border-slate-200">
+                  <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                    Atingimento ({totaisAno.tituloMetaPrincipal})
+                  </span>
+                  <strong
+                    className={`text-sm font-bold ${
+                      totaisAno.atingimentoGeral >= 100 ? 'text-emerald-700' : 'text-slate-800'
+                    }`}
+                  >
+                    {formatPercent(totaisAno.atingimentoGeral)}
+                  </strong>
+                  {totaisAno.ehPersonalizado && (
+                    <span className="text-[10px] text-slate-500 block">
+                      Faturamento x Meta no período
+                    </span>
+                  )}
+                </div>
+
+                <div className="bg-white p-3 rounded-lg border border-slate-200">
+                  <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                    {totaisAno.ehPersonalizado
+                      ? `Vs Mesmo Período (${anoSelecionado - 1})`
+                      : `Vs Mesmo Período (${anoSelecionado - 1})`}
+                  </span>
+                  <div>
+                    <strong
+                      className={`text-sm font-bold flex items-center gap-1 ${
+                        totaisAno.crescimentoVsAnoAnterior >= 0
+                          ? 'text-emerald-700'
+                          : 'text-rose-600'
+                      }`}
+                    >
+                      {totaisAno.crescimentoVsAnoAnterior >= 0 ? (
+                        <TrendingUp className="w-3.5 h-3.5" />
+                      ) : (
+                        <TrendingDown className="w-3.5 h-3.5" />
                       )}
-                    </div>
+                      {formatPercent(totaisAno.crescimentoVsAnoAnterior, true)}
+                    </strong>
                     <span
                       className="text-[10px] text-slate-500 block truncate"
-                      title={`Ant: ${formatNumero(tksAnt)} tks vs Atual: ${formatNumero(tksAtual)} tks`}
+                      title={`Ant: ${formatBRL(totaisAno.fatAnoAnteriorMesmoPeriodo)} vs Atual: ${formatBRL(totaisAno.realizadoFat)}`}
                     >
-                      Ant: {formatNumero(tksAnt)} tks
+                      Ant: {formatBRL(totaisAno.fatAnoAnteriorMesmoPeriodo)} vs Atual:{' '}
+                      {formatBRL(totaisAno.realizadoFat)}
                     </span>
-                    <div className="mt-1 pt-1 border-t border-slate-100 flex items-center justify-between text-[10px]">
-                      <span className="text-slate-500">
-                        TM: <strong>{formatBRL(tmAtual)}</strong>
+                    {totaisAno.ehPersonalizado && (
+                      <span className="text-[9px] text-indigo-600 font-medium block">
+                        {dataInicioPersonalizada.split('-').reverse().join('/')} a{' '}
+                        {dataFimPersonalizada.split('-').reverse().join('/')}
                       </span>
-                      {diffTmPct !== null && (
-                        <span
-                          className={`font-semibold ${
-                            diffTmPct >= 0 ? 'text-emerald-700' : 'text-rose-600'
-                          }`}
-                          title={`Ant: ${formatBRL(tmAnt)} vs Atual: ${formatBRL(tmAtual)}`}
-                        >
-                          {diffTmPct >= 0 ? '+' : ''}
-                          {diffTmPct.toFixed(1)}%
-                        </span>
-                      )}
-                    </div>
-                  </>
-                )
-              })()}
-            </div>
-
-            {modeloCodigo === 'havaianas' ? (
-              <div className="bg-white p-3 rounded-lg border border-slate-200">
-                {(() => {
-                  const volAnt = totaisAno.volAnoAnteriorMesmoPeriodo || 0
-                  const volAtual = totaisAno.realizadoVolume || 0
-                  const diffVolPct =
-                    volAnt > 0 && volAtual > 0 ? ((volAtual - volAnt) / volAnt) * 100 : null
-
-                  const fatAnt = totaisAno.fatAnoAnteriorMesmoPeriodo || 0
-                  const tksAnt = totaisAno.tksAnoAnteriorMesmoPeriodo || 0
-
-                  const pmAnt = volAnt > 0 && fatAnt > 0 ? fatAnt / volAnt : 0
-                  const pmAtual = totaisAno.pmGeral || 0
-                  const diffPmPct =
-                    pmAnt > 0 && pmAtual > 0 ? ((pmAtual - pmAnt) / pmAnt) * 100 : null
-
-                  const paAnt = tksAnt > 0 && volAnt > 0 ? volAnt / tksAnt : 0
-                  const paAtual = totaisAno.paGeral || 0
-                  const diffPaPct =
-                    paAnt > 0 && paAtual > 0 ? ((paAtual - paAnt) / paAnt) * 100 : null
-
-                  return (
-                    <>
-                      <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-                        Volume / PM / P/A vs Ant. ({anoSelecionado - 1})
-                      </span>
-                      <div className="flex items-baseline justify-between gap-1">
-                        <strong className="text-sm font-bold text-slate-900">
-                          {formatNumero(volAtual)} pçs
-                        </strong>
-                        {diffVolPct !== null ? (
-                          <span
-                            className={`text-[11px] font-bold flex items-center gap-0.5 ${
-                              diffVolPct >= 0 ? 'text-emerald-700' : 'text-rose-600'
-                            }`}
-                          >
-                            {diffVolPct >= 0 ? (
-                              <TrendingUp className="w-3 h-3" />
-                            ) : (
-                              <TrendingDown className="w-3 h-3" />
-                            )}
-                            {diffVolPct >= 0 ? '+' : ''}
-                            {diffVolPct.toFixed(1)}%
-                          </span>
-                        ) : (
-                          <span className="text-[11px] font-medium text-slate-400">−</span>
-                        )}
-                      </div>
-                      <span
-                        className="text-[10px] text-slate-500 block truncate"
-                        title={
-                          volAnt > 0
-                            ? `Ant: ${formatNumero(volAnt)} pçs vs Atual: ${formatNumero(volAtual)} pçs`
-                            : undefined
-                        }
-                      >
-                        Ant: {volAnt > 0 ? `${formatNumero(volAnt)} pçs` : '−'}
-                      </span>
-                      <div className="mt-1 pt-1 border-t border-slate-100 flex items-center justify-between text-[10px]">
-                        <span
-                          className="text-slate-500 truncate"
-                          title={`PM: ${formatBRL(pmAtual)} (Ant: ${pmAnt > 0 ? formatBRL(pmAnt) : '−'}) • PA: ${paAtual > 0 ? paAtual.toFixed(2) : '−'} (Ant: ${paAnt > 0 ? paAnt.toFixed(2) : '−'})`}
-                        >
-                          PM: <strong>{formatBRL(pmAtual)}</strong>
-                          {diffPmPct !== null ? (
-                            <span
-                              className={`ml-1 font-semibold ${
-                                diffPmPct >= 0 ? 'text-emerald-700' : 'text-rose-600'
-                              }`}
-                            >
-                              ({diffPmPct >= 0 ? '+' : ''}
-                              {diffPmPct.toFixed(1)}%)
-                            </span>
-                          ) : (
-                            <span className="ml-1 text-slate-400 font-normal">
-                              ({pmAnt > 0 ? formatBRL(pmAnt) : '−'})
-                            </span>
-                          )}
-                          {' • '}
-                          PA: <strong>{paAtual > 0 ? paAtual.toFixed(2) : '0,00'}</strong>
-                          {diffPaPct !== null ? (
-                            <span
-                              className={`ml-1 font-semibold ${
-                                diffPaPct >= 0 ? 'text-emerald-700' : 'text-rose-600'
-                              }`}
-                            >
-                              ({diffPaPct >= 0 ? '+' : ''}
-                              {diffPaPct.toFixed(1)}%)
-                            </span>
-                          ) : (
-                            <span className="ml-1 text-slate-400 font-normal">
-                              ({paAnt > 0 ? paAnt.toFixed(2) : '−'})
-                            </span>
-                          )}
-                        </span>
-                      </div>
-                    </>
-                  )
-                })()}
-              </div>
-            ) : (
-              <div className="bg-white p-3 rounded-lg border border-slate-200">
-                <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-                  Modelo Ativo — {lojaAtiva?.codigo}
-                </span>
-                <strong
-                  className="text-xs font-semibold text-slate-800 block truncate"
-                  title={`${lojaAtiva?.codigo} — ${lojaAtiva?.nome}`}
-                >
-                  {lojaAtiva?.codigo} — {lojaAtiva?.nome}
-                </strong>
-                <span className="text-[10px] text-slate-500 block mt-0.5">
-                  {modeloAtivo?.nome || 'Cacau / Pingo Doce'}
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* TABELA ESTILO PLANILHA COM DESTAQUES VERMELHO (PLANEJAMENTO) E VERDE (META BATIDA) */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-            <div
-              className="p-3 border-b flex items-center justify-between transition-colors"
-              style={{
-                backgroundColor: 'var(--cor-cabecalho-faixa, #ffffff)',
-                borderColor: 'var(--cor-cabecalho-faixa-borda, #f1f5f9)',
-              }}
-            >
-              <div className="text-xs text-slate-800 font-medium">
-                Grade de Metas da Loja: <strong>{lojaAtiva?.codigo}</strong> — {lojaAtiva?.nome}
-              </div>
-              <div className="text-[11px] text-slate-500">
-                Clique no botão de edição de cada mês para lançar metas ou puxar realizado dos
-                fechamentos
-              </div>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left border-collapse">
-                <thead className="bg-slate-100/80 text-slate-700 font-semibold border-b border-slate-200">
-                  <tr>
-                    <th className="p-2.5 border-r border-slate-200 sticky left-0 bg-slate-100 z-10 w-28">
-                      Mês / Ano
-                    </th>
-                    {/* Cabeçalho dos tipos de meta por perfil */}
-                    {ehCacauShow && (
-                      <>
-                        <th className="p-2.5 text-right border-r border-slate-200 text-amber-950 font-bold">
-                          Meta MEC
-                        </th>
-                        <th className="p-2.5 text-right border-r border-slate-200 text-amber-950 font-bold">
-                          Meta Cacau
-                        </th>
-                      </>
                     )}
-                    {ehPingoDoce && (
-                      <>
-                        <th className="p-2.5 text-right border-r border-slate-200 font-bold">
-                          Meta 1
-                        </th>
-                        <th className="p-2.5 text-right border-r border-slate-200 font-bold">
-                          Meta 2
-                        </th>
-                      </>
-                    )}
-                    {(ehUnderDown || ehHavaianas) && (
-                      <>
-                        <th className="p-2.5 text-right border-r border-slate-200 text-blue-900 font-bold">
-                          PE
-                        </th>
-                        <th className="p-2.5 text-right border-r border-slate-200 text-emerald-900 font-bold">
-                          Meta 1
-                        </th>
-                        <th className="p-2.5 text-right border-r border-slate-200 font-bold">
-                          Meta 2
-                        </th>
-                        <th className="p-2.5 text-right border-r border-slate-200 font-bold">
-                          Meta 3
-                        </th>
-                      </>
-                    )}
-                    <th className="p-2.5 text-right border-r border-slate-200 font-bold">
-                      Realizado Fat.
-                    </th>
-                    <th className="p-2.5 text-center border-r border-slate-200">% Ating.</th>
-                    <th className="p-2.5 text-right border-r border-slate-200">
-                      Fat. {anoSelecionado - 1}
-                    </th>
-                    <th className="p-2.5 text-center border-r border-slate-200">% vs Ant.</th>
+                  </div>
+                </div>
 
-                    {/* Indicadores complementares e comparativos com ano anterior */}
-                    <th className="p-2.5 text-right border-r border-slate-200">Tickets</th>
-
-                    {/* Cacau Show e Pingo Doce: Tickets ano anterior ao lado dos tickets + % Tickets vs Ano Anterior */}
-                    {(ehCacauShow || ehPingoDoce) && (
-                      <>
-                        <th className="p-2.5 text-right border-r border-slate-200 text-slate-500">
-                          Tks {anoSelecionado - 1}
-                        </th>
-                        <th className="p-2.5 text-center border-r border-slate-200">Tks vs Ant.</th>
-                      </>
-                    )}
-
-                    {/* Under Down (L03): coluna comparativa de tickets x ano anterior */}
-                    {ehUnderDown && (
-                      <>
-                        <th className="p-2.5 text-right border-r border-slate-200 text-slate-500">
-                          Tks {anoSelecionado - 1}
-                        </th>
-                        <th className="p-2.5 text-center border-r border-slate-200">Tks vs Ant.</th>
-                      </>
-                    )}
-
-                    {/* Havaianas (L04, L09, L10): DUAS colunas comparativas: tickets e P/A x ano anterior */}
-                    {ehHavaianas && (
-                      <>
-                        <th className="p-2.5 text-right border-r border-slate-200 text-slate-500">
-                          Tks {anoSelecionado - 1}
-                        </th>
-                        <th className="p-2.5 text-center border-r border-slate-200">Tks vs Ant.</th>
-                      </>
-                    )}
-
-                    <th className="p-2.5 text-right border-r border-slate-200">TM (R$)</th>
-                    <th className="p-2.5 text-center border-r border-slate-200">TM vs Ant.</th>
-
-                    {/* Específicos Under Down */}
-                    {ehUnderDown && (
-                      <>
-                        <th className="p-2.5 text-right border-r border-slate-200">Desconto R$</th>
-                        <th className="p-2.5 text-center border-r border-slate-200">% Desconto</th>
-                      </>
-                    )}
-
-                    {/* Específicos Havaianas */}
-                    {ehHavaianas && (
-                      <>
-                        <th className="p-2.5 text-right border-r border-slate-200">Volume (pçs)</th>
-                        <th className="p-2.5 text-right border-r border-slate-200 text-slate-500">
-                          Volume {anoSelecionado - 1}
-                        </th>
-                        <th className="p-2.5 text-center border-r border-slate-200">
-                          Volume vs Ant.
-                        </th>
-                        <th className="p-2.5 text-right border-r border-slate-200">PM (R$)</th>
-                        <th className="p-2.5 text-right border-r border-slate-200 text-slate-500">
-                          PM {anoSelecionado - 1}
-                        </th>
-                        <th className="p-2.5 text-center border-r border-slate-200">PM vs Ant.</th>
-                        <th className="p-2.5 text-center border-r border-slate-200">P/A</th>
-                        <th className="p-2.5 text-center border-r border-slate-200 text-slate-500">
-                          P/A {anoSelecionado - 1}
-                        </th>
-                        <th className="p-2.5 text-center border-r border-slate-200">P/A vs Ant.</th>
-                      </>
-                    )}
-
-                    <th className="p-2.5 text-center w-24">Ações</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {mesesExibidos.map((mes) => {
-                    const at = mapaMetasAtual.get(mes.num)
-                    const ant = mapaMetasAnterior.get(mes.num)
-
-                    // Mapeamento por perfil:
-                    // Cacau Show: Meta MEC = meta_1, Meta Cacau = meta_2
-                    // Pingo Doce: Meta 1 = meta_1, Meta 2 = meta_2
-                    // Under Down e Havaianas: PE = meta_mec, Meta 1 = meta_1, Meta 2 = meta_2, Meta 3 = meta_3
-                    const meta1 = at?.meta_1 || 0
-                    const metaMec = ehCacauShow
-                      ? at?.meta_1 || at?.meta_mec || 0
-                      : at?.meta_mec || 0
-                    const metaCacau = ehCacauShow
-                      ? at?.meta_2 || at?.meta_cacau || 0
-                      : at?.meta_cacau || 0
-                    // Under Down e Havaianas: PE é sempre exatamente 95% da meta 1
-                    const metaPe =
-                      ehUnderDown || ehHavaianas
-                        ? meta1 > 0
-                          ? Math.round(meta1 * 0.95 * 100) / 100
-                          : at?.meta_mec || 0
-                        : at?.meta_mec || 0
-                    const meta2 = at?.meta_2 || 0
-                    const meta3 = at?.meta_3 || 0
-                    const realizadoFat = at?.realizado_faturamento || 0
-
-                    // Meta de referência para atingimento do mês
-                    let metaRefMes = meta1
-                    if (ehCacauShow) {
-                      metaRefMes = metaMec > 0 ? metaMec : metaCacau
-                    } else if (ehPingoDoce) {
-                      metaRefMes = meta1 > 0 ? meta1 : meta2
-                    } else {
-                      // Under Down e Havaianas
-                      metaRefMes = meta1 > 0 ? meta1 : metaPe > 0 ? metaPe : meta2
-                    }
-
-                    const atingimento =
-                      metaRefMes > 0 && realizadoFat > 0 ? (realizadoFat / metaRefMes) * 100 : 0
-                    const bateuMetaRef =
-                      realizadoFat > 0 && metaRefMes > 0 && realizadoFat >= metaRefMes
-
-                    // REGRA: Iluminar SOMENTE a célula da MAIOR meta atingida
-                    let bateuMec = false
-                    let bateuCacau = false
-                    let bateuPe = false
-                    let bateuM1 = false
-                    let bateuM2 = false
-                    let bateuM3 = false
-
-                    if (realizadoFat > 0) {
-                      if (ehCacauShow) {
-                        // Ordem de patamar: Meta MEC (1) -> Meta Cacau (2)
-                        // Atingiu Meta Cacau (maior)? Ilumina SOMENTE Meta Cacau.
-                        // Senão, se atingiu Meta MEC? Ilumina SOMENTE Meta MEC.
-                        if (metaCacau > 0 && realizadoFat >= metaCacau) {
-                          bateuCacau = true
-                        } else if (metaMec > 0 && realizadoFat >= metaMec) {
-                          bateuMec = true
-                        }
-                      } else if (ehPingoDoce) {
-                        // Ordem: Meta 1 -> Meta 2
-                        if (meta2 > 0 && realizadoFat >= meta2) {
-                          bateuM2 = true
-                        } else if (meta1 > 0 && realizadoFat >= meta1) {
-                          bateuM1 = true
-                        }
-                      } else {
-                        // Under Down / Havaianas: PE -> Meta 1 -> Meta 2 -> Meta 3
-                        if (meta3 > 0 && realizadoFat >= meta3) {
-                          bateuM3 = true
-                        } else if (meta2 > 0 && realizadoFat >= meta2) {
-                          bateuM2 = true
-                        } else if (meta1 > 0 && realizadoFat >= meta1) {
-                          bateuM1 = true
-                        } else if (metaPe > 0 && realizadoFat >= metaPe) {
-                          bateuPe = true
-                        }
-                      }
-                    }
-
-                    // Destaque funcional em vermelho para meses futuros / em planejamento (meta lançada sem realizado)
-                    const ehPlanejamentoFuturo =
-                      metaRefMes > 0 && (!realizadoFat || realizadoFat === 0)
-
-                    // Comparativo de Faturamento com mesmo mês do ano anterior
-                    const fatAnterior = ant?.realizado_faturamento || 0
-                    const compVsAnt =
-                      fatAnterior > 0 && realizadoFat > 0
-                        ? ((realizadoFat - fatAnterior) / fatAnterior) * 100
-                        : null
-
-                    // Tickets e comparativo
-                    const tksAtual = at?.realizado_tickets || 0
-                    const tksAnt = ant?.realizado_tickets || 0
-                    const tksVsAnt =
+                <div className="bg-white p-3 rounded-lg border border-slate-200">
+                  {(() => {
+                    const tksAnt = totaisAno.tksAnoAnteriorMesmoPeriodo || 0
+                    const tksAtual = totaisAno.realizadoTickets || 0
+                    const diffTksPct =
                       tksAnt > 0 && tksAtual > 0 ? ((tksAtual - tksAnt) / tksAnt) * 100 : null
 
-                    // TM: para Under Down e Havaianas prevalece SEMPRE a derivação exata dos realizados para nunca dessincronizar
-                    const tmAtual =
-                      ehUnderDown || ehHavaianas
-                        ? at?.realizado_tickets && realizadoFat
-                          ? realizadoFat / at.realizado_tickets
-                          : 0
-                        : at?.realizado_tm ||
-                          (at?.realizado_tickets && realizadoFat
-                            ? realizadoFat / at.realizado_tickets
-                            : 0)
                     const tmAnt =
-                      ehUnderDown || ehHavaianas
-                        ? ant?.realizado_tickets && (ant?.realizado_faturamento || 0)
-                          ? (ant.realizado_faturamento || 0) / ant.realizado_tickets
-                          : ant?.realizado_tm || 0
-                        : ant?.realizado_tm || 0
-                    const tmVsAnt =
+                      tksAnt > 0 && totaisAno.fatAnoAnteriorMesmoPeriodo > 0
+                        ? totaisAno.fatAnoAnteriorMesmoPeriodo / tksAnt
+                        : 0
+                    const tmAtual = totaisAno.tmGeral || 0
+                    const diffTmPct =
                       tmAnt > 0 && tmAtual > 0 ? ((tmAtual - tmAnt) / tmAnt) * 100 : null
 
-                    // PM e P/A (Havaianas): derivados automáticos sempre calculados dos realizados
-                    const volAtual = at?.realizado_volume || 0
-                    const volAnt = ant?.realizado_volume || 0
-                    const volVsAnt =
-                      volAnt > 0 && volAtual > 0 ? ((volAtual - volAnt) / volAnt) * 100 : null
-
-                    const pmAtual =
-                      at?.realizado_volume && realizadoFat
-                        ? realizadoFat / at.realizado_volume
-                        : at?.realizado_pm || 0
-                    const pmAnt =
-                      ant?.realizado_volume && (ant?.realizado_faturamento || 0) > 0
-                        ? (ant.realizado_faturamento || 0) / ant.realizado_volume
-                        : ant?.realizado_pm || 0
-                    const pmVsAnt =
-                      pmAnt > 0 && pmAtual > 0 ? ((pmAtual - pmAnt) / pmAnt) * 100 : null
-
-                    const paAtual =
-                      at?.realizado_tickets && at?.realizado_volume
-                        ? at.realizado_volume / at.realizado_tickets
-                        : at?.realizado_pa || 0
-                    const paAnt =
-                      ant?.realizado_tickets && ant?.realizado_volume
-                        ? ant.realizado_volume / ant.realizado_tickets
-                        : ant?.realizado_pa || 0
-                    const paVsAnt =
-                      paAnt > 0 && paAtual > 0 ? ((paAtual - paAnt) / paAnt) * 100 : null
-
                     return (
-                      <tr
-                        key={mes.num}
-                        className={`transition-colors hover:bg-slate-50/70 ${
-                          ehPlanejamentoFuturo ? 'bg-rose-50/30' : ''
-                        }`}
-                      >
-                        {/* Mês / Ano */}
-                        <td className="p-2.5 font-medium text-slate-800 border-r border-slate-200 sticky left-0 bg-inherit z-10 flex items-center justify-between">
-                          <span>
-                            {mes.nome.substring(0, 3)}/{anoSelecionado}
-                          </span>
-                          {bateuMetaRef && (
-                            <span className="text-[10px] font-semibold text-emerald-700">
-                              (Batida)
+                      <>
+                        <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                          Tickets vs Ant. ({anoSelecionado - 1})
+                        </span>
+                        <div className="flex items-baseline justify-between gap-1">
+                          <strong className="text-sm font-bold text-slate-900">
+                            {formatNumero(tksAtual)} tks
+                          </strong>
+                          {diffTksPct !== null && (
+                            <span
+                              className={`text-[11px] font-bold flex items-center gap-0.5 ${
+                                diffTksPct >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                              }`}
+                            >
+                              {diffTksPct >= 0 ? '+' : ''}
+                              {diffTksPct.toFixed(1)}%
                             </span>
                           )}
-                          {ehPlanejamentoFuturo && (
-                            <span className="text-[10px] font-semibold text-rose-600">(Plan)</span>
+                        </div>
+                        <span
+                          className="text-[10px] text-slate-500 block truncate"
+                          title={`Ant: ${formatNumero(tksAnt)} tks vs Atual: ${formatNumero(tksAtual)} tks`}
+                        >
+                          Ant: {formatNumero(tksAnt)} tks
+                        </span>
+                        <div className="mt-1 pt-1 border-t border-slate-100 flex items-center justify-between text-[10px]">
+                          <span className="text-slate-500">
+                            TM: <strong>{formatBRL(tmAtual)}</strong>
+                          </span>
+                          {diffTmPct !== null && (
+                            <span
+                              className={`font-semibold ${
+                                diffTmPct >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                              }`}
+                              title={`Ant: ${formatBRL(tmAnt)} vs Atual: ${formatBRL(tmAtual)}`}
+                            >
+                              {diffTmPct >= 0 ? '+' : ''}
+                              {diffTmPct.toFixed(1)}%
+                            </span>
                           )}
-                        </td>
+                        </div>
+                      </>
+                    )
+                  })()}
+                </div>
 
-                        {/* Colunas de Meta por perfil — Iluminar em verde claro SOMENTE a célula da meta batida */}
+                {modeloCodigo === 'havaianas' ? (
+                  <div className="bg-white p-3 rounded-lg border border-slate-200">
+                    {(() => {
+                      const volAnt = totaisAno.volAnoAnteriorMesmoPeriodo || 0
+                      const volAtual = totaisAno.realizadoVolume || 0
+                      const diffVolPct =
+                        volAnt > 0 && volAtual > 0 ? ((volAtual - volAnt) / volAnt) * 100 : null
 
-                        {/* 1. CACAU SHOW: Meta MEC + Meta Cacau */}
+                      const fatAnt = totaisAno.fatAnoAnteriorMesmoPeriodo || 0
+                      const tksAnt = totaisAno.tksAnoAnteriorMesmoPeriodo || 0
+
+                      const pmAnt = volAnt > 0 && fatAnt > 0 ? fatAnt / volAnt : 0
+                      const pmAtual = totaisAno.pmGeral || 0
+                      const diffPmPct =
+                        pmAnt > 0 && pmAtual > 0 ? ((pmAtual - pmAnt) / pmAnt) * 100 : null
+
+                      const paAnt = tksAnt > 0 && volAnt > 0 ? volAnt / tksAnt : 0
+                      const paAtual = totaisAno.paGeral || 0
+                      const diffPaPct =
+                        paAnt > 0 && paAtual > 0 ? ((paAtual - paAnt) / paAnt) * 100 : null
+
+                      return (
+                        <>
+                          <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                            Volume / PM / P/A vs Ant. ({anoSelecionado - 1})
+                          </span>
+                          <div className="flex items-baseline justify-between gap-1">
+                            <strong className="text-sm font-bold text-slate-900">
+                              {formatNumero(volAtual)} pçs
+                            </strong>
+                            {diffVolPct !== null ? (
+                              <span
+                                className={`text-[11px] font-bold flex items-center gap-0.5 ${
+                                  diffVolPct >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                                }`}
+                              >
+                                {diffVolPct >= 0 ? (
+                                  <TrendingUp className="w-3 h-3" />
+                                ) : (
+                                  <TrendingDown className="w-3 h-3" />
+                                )}
+                                {diffVolPct >= 0 ? '+' : ''}
+                                {diffVolPct.toFixed(1)}%
+                              </span>
+                            ) : (
+                              <span className="text-[11px] font-medium text-slate-400">−</span>
+                            )}
+                          </div>
+                          <span
+                            className="text-[10px] text-slate-500 block truncate"
+                            title={
+                              volAnt > 0
+                                ? `Ant: ${formatNumero(volAnt)} pçs vs Atual: ${formatNumero(volAtual)} pçs`
+                                : undefined
+                            }
+                          >
+                            Ant: {volAnt > 0 ? `${formatNumero(volAnt)} pçs` : '−'}
+                          </span>
+                          <div className="mt-1 pt-1 border-t border-slate-100 flex items-center justify-between text-[10px]">
+                            <span
+                              className="text-slate-500 truncate"
+                              title={`PM: ${formatBRL(pmAtual)} (Ant: ${pmAnt > 0 ? formatBRL(pmAnt) : '−'}) • PA: ${paAtual > 0 ? paAtual.toFixed(2) : '−'} (Ant: ${paAnt > 0 ? paAnt.toFixed(2) : '−'})`}
+                            >
+                              PM: <strong>{formatBRL(pmAtual)}</strong>
+                              {diffPmPct !== null ? (
+                                <span
+                                  className={`ml-1 font-semibold ${
+                                    diffPmPct >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                                  }`}
+                                >
+                                  ({diffPmPct >= 0 ? '+' : ''}
+                                  {diffPmPct.toFixed(1)}%)
+                                </span>
+                              ) : (
+                                <span className="ml-1 text-slate-400 font-normal">
+                                  ({pmAnt > 0 ? formatBRL(pmAnt) : '−'})
+                                </span>
+                              )}
+                              {' • '}
+                              PA: <strong>{paAtual > 0 ? paAtual.toFixed(2) : '0,00'}</strong>
+                              {diffPaPct !== null ? (
+                                <span
+                                  className={`ml-1 font-semibold ${
+                                    diffPaPct >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                                  }`}
+                                >
+                                  ({diffPaPct >= 0 ? '+' : ''}
+                                  {diffPaPct.toFixed(1)}%)
+                                </span>
+                              ) : (
+                                <span className="ml-1 text-slate-400 font-normal">
+                                  ({paAnt > 0 ? paAnt.toFixed(2) : '−'})
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                        </>
+                      )
+                    })()}
+                  </div>
+                ) : (
+                  <div className="bg-white p-3 rounded-lg border border-slate-200">
+                    <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                      Modelo Ativo — {lojaAtiva?.codigo}
+                    </span>
+                    <strong
+                      className="text-xs font-semibold text-slate-800 block truncate"
+                      title={`${lojaAtiva?.codigo} — ${lojaAtiva?.nome}`}
+                    >
+                      {lojaAtiva?.codigo} — {lojaAtiva?.nome}
+                    </strong>
+                    <span className="text-[10px] text-slate-500 block mt-0.5">
+                      {modeloAtivo?.nome || 'Cacau / Pingo Doce'}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* TABELA ESTILO PLANILHA COM DESTAQUES VERMELHO (PLANEJAMENTO) E VERDE (META BATIDA) */}
+              <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                <div
+                  className="p-3 border-b flex items-center justify-between transition-colors"
+                  style={{
+                    backgroundColor: 'var(--cor-cabecalho-faixa, #ffffff)',
+                    borderColor: 'var(--cor-cabecalho-faixa-borda, #f1f5f9)',
+                  }}
+                >
+                  <div className="text-xs text-slate-800 font-medium">
+                    Grade de Metas da Loja: <strong>{lojaAtiva?.codigo}</strong> — {lojaAtiva?.nome}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Clique no botão de edição de cada mês para lançar metas ou puxar realizado dos
+                    fechamentos
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left border-collapse">
+                    <thead className="bg-slate-100/80 text-slate-700 font-semibold border-b border-slate-200">
+                      <tr>
+                        <th className="p-2.5 border-r border-slate-200 sticky left-0 bg-slate-100 z-10 w-28">
+                          Mês / Ano
+                        </th>
+                        {/* Cabeçalho dos tipos de meta por perfil */}
                         {ehCacauShow && (
                           <>
-                            <td
-                              className={`p-2.5 text-right border-r border-slate-200 font-medium ${
-                                bateuMec
-                                  ? 'bg-emerald-100/70 text-emerald-950 font-bold'
-                                  : ehPlanejamentoFuturo
-                                    ? 'text-rose-700 font-bold'
-                                    : 'text-slate-800'
-                              }`}
-                            >
-                              {formatBRL(metaMec)}
-                            </td>
-                            <td
-                              className={`p-2.5 text-right border-r border-slate-200 font-medium ${
-                                bateuCacau
-                                  ? 'bg-emerald-100/70 text-emerald-950 font-bold'
-                                  : 'text-slate-700'
-                              }`}
-                            >
-                              {formatBRL(metaCacau)}
-                            </td>
+                            <th className="p-2.5 text-right border-r border-slate-200 text-amber-950 font-bold">
+                              Meta MEC
+                            </th>
+                            <th className="p-2.5 text-right border-r border-slate-200 text-amber-950 font-bold">
+                              Meta Cacau
+                            </th>
                           </>
                         )}
-
-                        {/* 2. PINGO DOCE: Meta 1 + Meta 2 */}
                         {ehPingoDoce && (
                           <>
-                            <td
-                              className={`p-2.5 text-right border-r border-slate-200 font-medium ${
-                                bateuM1
-                                  ? 'bg-emerald-100/70 text-emerald-950 font-bold'
-                                  : ehPlanejamentoFuturo
-                                    ? 'text-rose-700 font-bold'
-                                    : 'text-slate-800'
-                              }`}
-                            >
-                              {formatBRL(meta1)}
-                            </td>
-                            <td
-                              className={`p-2.5 text-right border-r border-slate-200 font-medium ${
-                                bateuM2
-                                  ? 'bg-emerald-100/70 text-emerald-950 font-bold'
-                                  : 'text-slate-700'
-                              }`}
-                            >
-                              {formatBRL(meta2)}
-                            </td>
+                            <th className="p-2.5 text-right border-r border-slate-200 font-bold">
+                              Meta 1
+                            </th>
+                            <th className="p-2.5 text-right border-r border-slate-200 font-bold">
+                              Meta 2
+                            </th>
                           </>
                         )}
-
-                        {/* 3. UNDER DOWN & HAVAIANAS: PE + Meta 1 + Meta 2 + Meta 3 */}
                         {(ehUnderDown || ehHavaianas) && (
                           <>
-                            <td
-                              className={`p-2.5 text-right border-r border-slate-200 font-medium ${
-                                bateuPe
-                                  ? 'bg-emerald-100/70 text-emerald-950 font-bold'
-                                  : 'text-blue-900'
-                              }`}
-                            >
-                              {formatBRL(metaPe)}
-                            </td>
-                            <td
-                              className={`p-2.5 text-right border-r border-slate-200 font-medium ${
-                                bateuM1
-                                  ? 'bg-emerald-100/70 text-emerald-950 font-bold'
-                                  : ehPlanejamentoFuturo
-                                    ? 'text-rose-700 font-bold'
-                                    : 'text-emerald-900'
-                              }`}
-                            >
-                              {formatBRL(meta1)}
-                            </td>
-                            <td
-                              className={`p-2.5 text-right border-r border-slate-200 font-medium ${
-                                bateuM2
-                                  ? 'bg-emerald-100/70 text-emerald-950 font-bold'
-                                  : 'text-slate-700'
-                              }`}
-                            >
-                              {formatBRL(meta2)}
-                            </td>
-                            <td
-                              className={`p-2.5 text-right border-r border-slate-200 font-medium ${
-                                bateuM3
-                                  ? 'bg-emerald-100/70 text-emerald-950 font-bold'
-                                  : 'text-slate-700'
-                              }`}
-                            >
-                              {formatBRL(meta3)}
-                            </td>
+                            <th className="p-2.5 text-right border-r border-slate-200 text-blue-900 font-bold">
+                              PE
+                            </th>
+                            <th className="p-2.5 text-right border-r border-slate-200 text-emerald-900 font-bold">
+                              Meta 1
+                            </th>
+                            <th className="p-2.5 text-right border-r border-slate-200 font-bold">
+                              Meta 2
+                            </th>
+                            <th className="p-2.5 text-right border-r border-slate-200 font-bold">
+                              Meta 3
+                            </th>
                           </>
                         )}
+                        <th className="p-2.5 text-right border-r border-slate-200 font-bold">
+                          Realizado Fat.
+                        </th>
+                        <th className="p-2.5 text-center border-r border-slate-200">% Ating.</th>
+                        <th className="p-2.5 text-right border-r border-slate-200">
+                          Fat. {anoSelecionado - 1}
+                        </th>
+                        <th className="p-2.5 text-center border-r border-slate-200">% vs Ant.</th>
 
-                        {/* Realizado Faturamento */}
-                        <td
-                          className={`p-2.5 text-right border-r border-slate-200 font-bold ${
-                            bateuMetaRef
-                              ? 'text-emerald-800 bg-emerald-50'
-                              : realizadoFat > 0
-                                ? 'text-slate-900'
-                                : 'text-slate-400'
-                          }`}
-                        >
-                          {formatBRL(realizadoFat)}
-                        </td>
+                        {/* Indicadores complementares e comparativos com ano anterior */}
+                        <th className="p-2.5 text-right border-r border-slate-200">Tickets</th>
 
-                        {/* % Atingimento */}
-                        <td
-                          className={`p-2.5 text-center border-r border-slate-200 font-semibold ${
-                            bateuMetaRef
-                              ? 'text-emerald-800'
-                              : atingimento > 0
-                                ? 'text-slate-700'
-                                : 'text-slate-400'
-                          }`}
-                        >
-                          {formatPercent(atingimento)}
-                        </td>
-
-                        {/* Faturamento Ano Anterior */}
-                        <td className="p-2.5 text-right border-r border-slate-200 text-slate-500">
-                          {formatBRL(fatAnterior)}
-                        </td>
-
-                        {/* % vs Ano Anterior */}
-                        <td
-                          className={`p-2.5 text-center border-r border-slate-200 font-semibold ${
-                            compVsAnt === null
-                              ? 'text-slate-400'
-                              : compVsAnt >= 0
-                                ? 'text-emerald-700'
-                                : 'text-rose-600'
-                          }`}
-                        >
-                          {compVsAnt !== null ? formatPercent(compVsAnt, true) : '-'}
-                        </td>
-
-                        {/* Tickets */}
-                        <td className="p-2.5 text-right border-r border-slate-200 text-slate-700">
-                          {formatNumero(tksAtual)}
-                        </td>
-
-                        {/* Cacau Show e Pingo Doce: Tickets ano anterior + % Tickets vs Ano Anterior */}
+                        {/* Cacau Show e Pingo Doce: Tickets ano anterior ao lado dos tickets + % Tickets vs Ano Anterior */}
                         {(ehCacauShow || ehPingoDoce) && (
                           <>
-                            <td className="p-2.5 text-right border-r border-slate-200 text-slate-500">
-                              {formatNumero(tksAnt)}
-                            </td>
-                            <td
-                              className={`p-2.5 text-center border-r border-slate-200 ${
-                                tksVsAnt === null
-                                  ? 'text-slate-400'
-                                  : tksVsAnt >= 0
-                                    ? 'text-emerald-700 font-medium'
-                                    : 'text-rose-600 font-medium'
-                              }`}
-                            >
-                              {tksVsAnt !== null ? formatPercent(tksVsAnt, true) : '-'}
-                            </td>
+                            <th className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                              Tks {anoSelecionado - 1}
+                            </th>
+                            <th className="p-2.5 text-center border-r border-slate-200">
+                              Tks vs Ant.
+                            </th>
                           </>
                         )}
 
-                        {/* Under Down (L03): Tickets ano anterior + comparativo */}
+                        {/* Under Down (L03): coluna comparativa de tickets x ano anterior */}
                         {ehUnderDown && (
                           <>
-                            <td className="p-2.5 text-right border-r border-slate-200 text-slate-500">
-                              {formatNumero(tksAnt)}
-                            </td>
-                            <td
-                              className={`p-2.5 text-center border-r border-slate-200 ${
-                                tksVsAnt === null
-                                  ? 'text-slate-400'
-                                  : tksVsAnt >= 0
-                                    ? 'text-emerald-700 font-medium'
-                                    : 'text-rose-600 font-medium'
-                              }`}
-                            >
-                              {tksVsAnt !== null ? formatPercent(tksVsAnt, true) : '-'}
-                            </td>
+                            <th className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                              Tks {anoSelecionado - 1}
+                            </th>
+                            <th className="p-2.5 text-center border-r border-slate-200">
+                              Tks vs Ant.
+                            </th>
                           </>
                         )}
 
-                        {/* Havaianas (L04, L09, L10): Tickets ano anterior + comparativo */}
+                        {/* Havaianas (L04, L09, L10): DUAS colunas comparativas: tickets e P/A x ano anterior */}
                         {ehHavaianas && (
                           <>
-                            <td className="p-2.5 text-right border-r border-slate-200 text-slate-500">
-                              {formatNumero(tksAnt)}
-                            </td>
-                            <td
-                              className={`p-2.5 text-center border-r border-slate-200 ${
-                                tksVsAnt === null
-                                  ? 'text-slate-400'
-                                  : tksVsAnt >= 0
-                                    ? 'text-emerald-700 font-medium'
-                                    : 'text-rose-600 font-medium'
-                              }`}
-                            >
-                              {tksVsAnt !== null ? formatPercent(tksVsAnt, true) : '-'}
-                            </td>
+                            <th className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                              Tks {anoSelecionado - 1}
+                            </th>
+                            <th className="p-2.5 text-center border-r border-slate-200">
+                              Tks vs Ant.
+                            </th>
                           </>
                         )}
 
-                        {/* TM */}
-                        <td className="p-2.5 text-right border-r border-slate-200 text-slate-700 font-medium">
-                          {formatBRL(tmAtual)}
-                        </td>
+                        <th className="p-2.5 text-right border-r border-slate-200">TM (R$)</th>
+                        <th className="p-2.5 text-center border-r border-slate-200">TM vs Ant.</th>
 
-                        {/* TM vs Ant */}
-                        <td
-                          className={`p-2.5 text-center border-r border-slate-200 ${
-                            tmVsAnt === null
-                              ? 'text-slate-400'
-                              : tmVsAnt >= 0
-                                ? 'text-emerald-700 font-medium'
-                                : 'text-rose-600 font-medium'
-                          }`}
-                        >
-                          {tmVsAnt !== null ? formatPercent(tmVsAnt, true) : '-'}
-                        </td>
-
-                        {/* Under Down Extras */}
+                        {/* Específicos Under Down */}
                         {ehUnderDown && (
                           <>
-                            <td className="p-2.5 text-right border-r border-slate-200 text-slate-700">
-                              {formatBRL(at?.realizado_desconto_valor)}
-                            </td>
-                            <td className="p-2.5 text-center border-r border-slate-200 text-slate-700 font-medium">
-                              {at?.realizado_desconto_percentual
-                                ? `${at.realizado_desconto_percentual}%`
-                                : '-'}
-                            </td>
+                            <th className="p-2.5 text-right border-r border-slate-200">
+                              Desconto R$
+                            </th>
+                            <th className="p-2.5 text-center border-r border-slate-200">
+                              % Desconto
+                            </th>
                           </>
                         )}
 
-                        {/* Havaianas Extras */}
+                        {/* Específicos Havaianas */}
                         {ehHavaianas && (
                           <>
-                            <td className="p-2.5 text-right border-r border-slate-200 text-slate-700">
-                              {formatNumero(at?.realizado_volume)}
-                            </td>
-                            <td className="p-2.5 text-right border-r border-slate-200 text-slate-500">
-                              {formatNumero(volAnt)}
-                            </td>
-                            <td
-                              className={`p-2.5 text-center border-r border-slate-200 ${
-                                volVsAnt === null
-                                  ? 'text-slate-400'
-                                  : volVsAnt >= 0
-                                    ? 'text-emerald-700 font-medium'
-                                    : 'text-rose-600 font-medium'
-                              }`}
-                            >
-                              {volVsAnt !== null ? formatPercent(volVsAnt, true) : '-'}
-                            </td>
-                            <td className="p-2.5 text-right border-r border-slate-200 text-slate-700 font-medium">
-                              {formatBRL(pmAtual)}
-                            </td>
-                            <td className="p-2.5 text-right border-r border-slate-200 text-slate-500">
-                              {formatBRL(pmAnt)}
-                            </td>
-                            <td
-                              className={`p-2.5 text-center border-r border-slate-200 ${
-                                pmVsAnt === null
-                                  ? 'text-slate-400'
-                                  : pmVsAnt >= 0
-                                    ? 'text-emerald-700 font-medium'
-                                    : 'text-rose-600 font-medium'
-                              }`}
-                            >
-                              {pmVsAnt !== null ? formatPercent(pmVsAnt, true) : '-'}
-                            </td>
-                            <td className="p-2.5 text-center border-r border-slate-200 text-slate-700 font-medium">
-                              {paAtual ? paAtual.toFixed(2) : '-'}
-                            </td>
-                            <td className="p-2.5 text-center border-r border-slate-200 text-slate-500 font-medium">
-                              {paAnt ? paAnt.toFixed(2) : '-'}
-                            </td>
-                            <td
-                              className={`p-2.5 text-center border-r border-slate-200 ${
-                                paVsAnt === null
-                                  ? 'text-slate-400'
-                                  : paVsAnt >= 0
-                                    ? 'text-emerald-700 font-medium'
-                                    : 'text-rose-600 font-medium'
-                              }`}
-                            >
-                              {paVsAnt !== null ? formatPercent(paVsAnt, true) : '-'}
-                            </td>
+                            <th className="p-2.5 text-right border-r border-slate-200">
+                              Volume (pçs)
+                            </th>
+                            <th className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                              Volume {anoSelecionado - 1}
+                            </th>
+                            <th className="p-2.5 text-center border-r border-slate-200">
+                              Volume vs Ant.
+                            </th>
+                            <th className="p-2.5 text-right border-r border-slate-200">PM (R$)</th>
+                            <th className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                              PM {anoSelecionado - 1}
+                            </th>
+                            <th className="p-2.5 text-center border-r border-slate-200">
+                              PM vs Ant.
+                            </th>
+                            <th className="p-2.5 text-center border-r border-slate-200">P/A</th>
+                            <th className="p-2.5 text-center border-r border-slate-200 text-slate-500">
+                              P/A {anoSelecionado - 1}
+                            </th>
+                            <th className="p-2.5 text-center border-r border-slate-200">
+                              P/A vs Ant.
+                            </th>
                           </>
                         )}
 
-                        {/* Ações */}
-                        <td className="p-2 text-center">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={!podeEditarMetas}
-                            onClick={() => {
-                              setMesParaEditar(mes.num)
-                              setModalEditarMensalOpen(true)
-                            }}
-                            className="h-7 text-xs px-2 text-slate-600 hover:text-slate-900"
-                            title="Editar metas ou realizado deste mês"
-                          >
-                            <Edit2 className="w-3.5 h-3.5 mr-1" />
-                            Editar
-                          </Button>
-                        </td>
+                        <th className="p-2.5 text-center w-24">Ações</th>
                       </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {mesesExibidos.map((mes) => {
+                        const at = mapaMetasAtual.get(mes.num)
+                        const ant = mapaMetasAnterior.get(mes.num)
 
-      {/* ABA 2: DISTRIBUIÇÃO DIÁRIA DE METAS */}
-      {abaAtiva === 'distribuicao_diaria' && (
-        <div className="space-y-4">
-          {/* Barra de controle de mês e geração */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-xl border border-slate-200">
-            <div className="flex items-center gap-3">
-              <span className="text-xs text-slate-600 font-medium">Mês de Referência:</span>
-              <div className="w-40">
-                <Select
-                  value={String(mesDistribuicao)}
-                  onValueChange={(v) => setMesDistribuicao(parseInt(v, 10))}
-                >
-                  <SelectTrigger className="text-xs h-8 bg-white font-medium">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {MESES.map((m) => (
-                      <SelectItem key={m.num} value={String(m.num)} className="text-xs">
-                        {m.nome} / {anoSelecionado}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                        // Mapeamento por perfil:
+                        // Cacau Show: Meta MEC = meta_1, Meta Cacau = meta_2
+                        // Pingo Doce: Meta 1 = meta_1, Meta 2 = meta_2
+                        // Under Down e Havaianas: PE = meta_mec, Meta 1 = meta_1, Meta 2 = meta_2, Meta 3 = meta_3
+                        const meta1 = at?.meta_1 || 0
+                        const metaMec = ehCacauShow
+                          ? at?.meta_1 || at?.meta_mec || 0
+                          : at?.meta_mec || 0
+                        const metaCacau = ehCacauShow
+                          ? at?.meta_2 || at?.meta_cacau || 0
+                          : at?.meta_cacau || 0
+                        // Under Down e Havaianas: PE é sempre exatamente 95% da meta 1
+                        const metaPe =
+                          ehUnderDown || ehHavaianas
+                            ? meta1 > 0
+                              ? Math.round(meta1 * 0.95 * 100) / 100
+                              : at?.meta_mec || 0
+                            : at?.meta_mec || 0
+                        const meta2 = at?.meta_2 || 0
+                        const meta3 = at?.meta_3 || 0
+                        const realizadoFat = at?.realizado_faturamento || 0
+
+                        // Meta de referência para atingimento do mês
+                        let metaRefMes = meta1
+                        if (ehCacauShow) {
+                          metaRefMes = metaMec > 0 ? metaMec : metaCacau
+                        } else if (ehPingoDoce) {
+                          metaRefMes = meta1 > 0 ? meta1 : meta2
+                        } else {
+                          // Under Down e Havaianas
+                          metaRefMes = meta1 > 0 ? meta1 : metaPe > 0 ? metaPe : meta2
+                        }
+
+                        const atingimento =
+                          metaRefMes > 0 && realizadoFat > 0 ? (realizadoFat / metaRefMes) * 100 : 0
+                        const bateuMetaRef =
+                          realizadoFat > 0 && metaRefMes > 0 && realizadoFat >= metaRefMes
+
+                        // REGRA: Iluminar SOMENTE a célula da MAIOR meta atingida
+                        let bateuMec = false
+                        let bateuCacau = false
+                        let bateuPe = false
+                        let bateuM1 = false
+                        let bateuM2 = false
+                        let bateuM3 = false
+
+                        if (realizadoFat > 0) {
+                          if (ehCacauShow) {
+                            // Ordem de patamar: Meta MEC (1) -> Meta Cacau (2)
+                            // Atingiu Meta Cacau (maior)? Ilumina SOMENTE Meta Cacau.
+                            // Senão, se atingiu Meta MEC? Ilumina SOMENTE Meta MEC.
+                            if (metaCacau > 0 && realizadoFat >= metaCacau) {
+                              bateuCacau = true
+                            } else if (metaMec > 0 && realizadoFat >= metaMec) {
+                              bateuMec = true
+                            }
+                          } else if (ehPingoDoce) {
+                            // Ordem: Meta 1 -> Meta 2
+                            if (meta2 > 0 && realizadoFat >= meta2) {
+                              bateuM2 = true
+                            } else if (meta1 > 0 && realizadoFat >= meta1) {
+                              bateuM1 = true
+                            }
+                          } else {
+                            // Under Down / Havaianas: PE -> Meta 1 -> Meta 2 -> Meta 3
+                            if (meta3 > 0 && realizadoFat >= meta3) {
+                              bateuM3 = true
+                            } else if (meta2 > 0 && realizadoFat >= meta2) {
+                              bateuM2 = true
+                            } else if (meta1 > 0 && realizadoFat >= meta1) {
+                              bateuM1 = true
+                            } else if (metaPe > 0 && realizadoFat >= metaPe) {
+                              bateuPe = true
+                            }
+                          }
+                        }
+
+                        // Destaque funcional em vermelho para meses futuros / em planejamento (meta lançada sem realizado)
+                        const ehPlanejamentoFuturo =
+                          metaRefMes > 0 && (!realizadoFat || realizadoFat === 0)
+
+                        // Comparativo de Faturamento com mesmo mês do ano anterior
+                        const fatAnterior = ant?.realizado_faturamento || 0
+                        const compVsAnt =
+                          fatAnterior > 0 && realizadoFat > 0
+                            ? ((realizadoFat - fatAnterior) / fatAnterior) * 100
+                            : null
+
+                        // Tickets e comparativo
+                        const tksAtual = at?.realizado_tickets || 0
+                        const tksAnt = ant?.realizado_tickets || 0
+                        const tksVsAnt =
+                          tksAnt > 0 && tksAtual > 0 ? ((tksAtual - tksAnt) / tksAnt) * 100 : null
+
+                        // TM: para Under Down e Havaianas prevalece SEMPRE a derivação exata dos realizados para nunca dessincronizar
+                        const tmAtual =
+                          ehUnderDown || ehHavaianas
+                            ? at?.realizado_tickets && realizadoFat
+                              ? realizadoFat / at.realizado_tickets
+                              : 0
+                            : at?.realizado_tm ||
+                              (at?.realizado_tickets && realizadoFat
+                                ? realizadoFat / at.realizado_tickets
+                                : 0)
+                        const tmAnt =
+                          ehUnderDown || ehHavaianas
+                            ? ant?.realizado_tickets && (ant?.realizado_faturamento || 0)
+                              ? (ant.realizado_faturamento || 0) / ant.realizado_tickets
+                              : ant?.realizado_tm || 0
+                            : ant?.realizado_tm || 0
+                        const tmVsAnt =
+                          tmAnt > 0 && tmAtual > 0 ? ((tmAtual - tmAnt) / tmAnt) * 100 : null
+
+                        // PM e P/A (Havaianas): derivados automáticos sempre calculados dos realizados
+                        const volAtual = at?.realizado_volume || 0
+                        const volAnt = ant?.realizado_volume || 0
+                        const volVsAnt =
+                          volAnt > 0 && volAtual > 0 ? ((volAtual - volAnt) / volAnt) * 100 : null
+
+                        const pmAtual =
+                          at?.realizado_volume && realizadoFat
+                            ? realizadoFat / at.realizado_volume
+                            : at?.realizado_pm || 0
+                        const pmAnt =
+                          ant?.realizado_volume && (ant?.realizado_faturamento || 0) > 0
+                            ? (ant.realizado_faturamento || 0) / ant.realizado_volume
+                            : ant?.realizado_pm || 0
+                        const pmVsAnt =
+                          pmAnt > 0 && pmAtual > 0 ? ((pmAtual - pmAnt) / pmAnt) * 100 : null
+
+                        const paAtual =
+                          at?.realizado_tickets && at?.realizado_volume
+                            ? at.realizado_volume / at.realizado_tickets
+                            : at?.realizado_pa || 0
+                        const paAnt =
+                          ant?.realizado_tickets && ant?.realizado_volume
+                            ? ant.realizado_volume / ant.realizado_tickets
+                            : ant?.realizado_pa || 0
+                        const paVsAnt =
+                          paAnt > 0 && paAtual > 0 ? ((paAtual - paAnt) / paAnt) * 100 : null
+
+                        return (
+                          <tr
+                            key={mes.num}
+                            className={`transition-colors hover:bg-slate-50/70 ${
+                              ehPlanejamentoFuturo ? 'bg-rose-50/30' : ''
+                            }`}
+                          >
+                            {/* Mês / Ano */}
+                            <td className="p-2.5 font-medium text-slate-800 border-r border-slate-200 sticky left-0 bg-inherit z-10 flex items-center justify-between">
+                              <span>
+                                {mes.nome.substring(0, 3)}/{anoSelecionado}
+                              </span>
+                              {bateuMetaRef && (
+                                <span className="text-[10px] font-semibold text-emerald-700">
+                                  (Batida)
+                                </span>
+                              )}
+                              {ehPlanejamentoFuturo && (
+                                <span className="text-[10px] font-semibold text-rose-600">
+                                  (Plan)
+                                </span>
+                              )}
+                            </td>
+
+                            {/* Colunas de Meta por perfil — Iluminar em verde claro SOMENTE a célula da meta batida */}
+
+                            {/* 1. CACAU SHOW: Meta MEC + Meta Cacau */}
+                            {ehCacauShow && (
+                              <>
+                                <td
+                                  className={`p-2.5 text-right border-r border-slate-200 font-medium ${
+                                    bateuMec
+                                      ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                      : ehPlanejamentoFuturo
+                                        ? 'text-rose-700 font-bold'
+                                        : 'text-slate-800'
+                                  }`}
+                                >
+                                  {formatBRL(metaMec)}
+                                </td>
+                                <td
+                                  className={`p-2.5 text-right border-r border-slate-200 font-medium ${
+                                    bateuCacau
+                                      ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                      : 'text-slate-700'
+                                  }`}
+                                >
+                                  {formatBRL(metaCacau)}
+                                </td>
+                              </>
+                            )}
+
+                            {/* 2. PINGO DOCE: Meta 1 + Meta 2 */}
+                            {ehPingoDoce && (
+                              <>
+                                <td
+                                  className={`p-2.5 text-right border-r border-slate-200 font-medium ${
+                                    bateuM1
+                                      ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                      : ehPlanejamentoFuturo
+                                        ? 'text-rose-700 font-bold'
+                                        : 'text-slate-800'
+                                  }`}
+                                >
+                                  {formatBRL(meta1)}
+                                </td>
+                                <td
+                                  className={`p-2.5 text-right border-r border-slate-200 font-medium ${
+                                    bateuM2
+                                      ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                      : 'text-slate-700'
+                                  }`}
+                                >
+                                  {formatBRL(meta2)}
+                                </td>
+                              </>
+                            )}
+
+                            {/* 3. UNDER DOWN & HAVAIANAS: PE + Meta 1 + Meta 2 + Meta 3 */}
+                            {(ehUnderDown || ehHavaianas) && (
+                              <>
+                                <td
+                                  className={`p-2.5 text-right border-r border-slate-200 font-medium ${
+                                    bateuPe
+                                      ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                      : 'text-blue-900'
+                                  }`}
+                                >
+                                  {formatBRL(metaPe)}
+                                </td>
+                                <td
+                                  className={`p-2.5 text-right border-r border-slate-200 font-medium ${
+                                    bateuM1
+                                      ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                      : ehPlanejamentoFuturo
+                                        ? 'text-rose-700 font-bold'
+                                        : 'text-emerald-900'
+                                  }`}
+                                >
+                                  {formatBRL(meta1)}
+                                </td>
+                                <td
+                                  className={`p-2.5 text-right border-r border-slate-200 font-medium ${
+                                    bateuM2
+                                      ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                      : 'text-slate-700'
+                                  }`}
+                                >
+                                  {formatBRL(meta2)}
+                                </td>
+                                <td
+                                  className={`p-2.5 text-right border-r border-slate-200 font-medium ${
+                                    bateuM3
+                                      ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                      : 'text-slate-700'
+                                  }`}
+                                >
+                                  {formatBRL(meta3)}
+                                </td>
+                              </>
+                            )}
+
+                            {/* Realizado Faturamento */}
+                            <td
+                              className={`p-2.5 text-right border-r border-slate-200 font-bold ${
+                                bateuMetaRef
+                                  ? 'text-emerald-800 bg-emerald-50'
+                                  : realizadoFat > 0
+                                    ? 'text-slate-900'
+                                    : 'text-slate-400'
+                              }`}
+                            >
+                              {formatBRL(realizadoFat)}
+                            </td>
+
+                            {/* % Atingimento */}
+                            <td
+                              className={`p-2.5 text-center border-r border-slate-200 font-semibold ${
+                                bateuMetaRef
+                                  ? 'text-emerald-800'
+                                  : atingimento > 0
+                                    ? 'text-slate-700'
+                                    : 'text-slate-400'
+                              }`}
+                            >
+                              {formatPercent(atingimento)}
+                            </td>
+
+                            {/* Faturamento Ano Anterior */}
+                            <td className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                              {formatBRL(fatAnterior)}
+                            </td>
+
+                            {/* % vs Ano Anterior */}
+                            <td
+                              className={`p-2.5 text-center border-r border-slate-200 font-semibold ${
+                                compVsAnt === null
+                                  ? 'text-slate-400'
+                                  : compVsAnt >= 0
+                                    ? 'text-emerald-700'
+                                    : 'text-rose-600'
+                              }`}
+                            >
+                              {compVsAnt !== null ? formatPercent(compVsAnt, true) : '-'}
+                            </td>
+
+                            {/* Tickets */}
+                            <td className="p-2.5 text-right border-r border-slate-200 text-slate-700">
+                              {formatNumero(tksAtual)}
+                            </td>
+
+                            {/* Cacau Show e Pingo Doce: Tickets ano anterior + % Tickets vs Ano Anterior */}
+                            {(ehCacauShow || ehPingoDoce) && (
+                              <>
+                                <td className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                                  {formatNumero(tksAnt)}
+                                </td>
+                                <td
+                                  className={`p-2.5 text-center border-r border-slate-200 ${
+                                    tksVsAnt === null
+                                      ? 'text-slate-400'
+                                      : tksVsAnt >= 0
+                                        ? 'text-emerald-700 font-medium'
+                                        : 'text-rose-600 font-medium'
+                                  }`}
+                                >
+                                  {tksVsAnt !== null ? formatPercent(tksVsAnt, true) : '-'}
+                                </td>
+                              </>
+                            )}
+
+                            {/* Under Down (L03): Tickets ano anterior + comparativo */}
+                            {ehUnderDown && (
+                              <>
+                                <td className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                                  {formatNumero(tksAnt)}
+                                </td>
+                                <td
+                                  className={`p-2.5 text-center border-r border-slate-200 ${
+                                    tksVsAnt === null
+                                      ? 'text-slate-400'
+                                      : tksVsAnt >= 0
+                                        ? 'text-emerald-700 font-medium'
+                                        : 'text-rose-600 font-medium'
+                                  }`}
+                                >
+                                  {tksVsAnt !== null ? formatPercent(tksVsAnt, true) : '-'}
+                                </td>
+                              </>
+                            )}
+
+                            {/* Havaianas (L04, L09, L10): Tickets ano anterior + comparativo */}
+                            {ehHavaianas && (
+                              <>
+                                <td className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                                  {formatNumero(tksAnt)}
+                                </td>
+                                <td
+                                  className={`p-2.5 text-center border-r border-slate-200 ${
+                                    tksVsAnt === null
+                                      ? 'text-slate-400'
+                                      : tksVsAnt >= 0
+                                        ? 'text-emerald-700 font-medium'
+                                        : 'text-rose-600 font-medium'
+                                  }`}
+                                >
+                                  {tksVsAnt !== null ? formatPercent(tksVsAnt, true) : '-'}
+                                </td>
+                              </>
+                            )}
+
+                            {/* TM */}
+                            <td className="p-2.5 text-right border-r border-slate-200 text-slate-700 font-medium">
+                              {formatBRL(tmAtual)}
+                            </td>
+
+                            {/* TM vs Ant */}
+                            <td
+                              className={`p-2.5 text-center border-r border-slate-200 ${
+                                tmVsAnt === null
+                                  ? 'text-slate-400'
+                                  : tmVsAnt >= 0
+                                    ? 'text-emerald-700 font-medium'
+                                    : 'text-rose-600 font-medium'
+                              }`}
+                            >
+                              {tmVsAnt !== null ? formatPercent(tmVsAnt, true) : '-'}
+                            </td>
+
+                            {/* Under Down Extras */}
+                            {ehUnderDown && (
+                              <>
+                                <td className="p-2.5 text-right border-r border-slate-200 text-slate-700">
+                                  {formatBRL(at?.realizado_desconto_valor)}
+                                </td>
+                                <td className="p-2.5 text-center border-r border-slate-200 text-slate-700 font-medium">
+                                  {at?.realizado_desconto_percentual
+                                    ? `${at.realizado_desconto_percentual}%`
+                                    : '-'}
+                                </td>
+                              </>
+                            )}
+
+                            {/* Havaianas Extras */}
+                            {ehHavaianas && (
+                              <>
+                                <td className="p-2.5 text-right border-r border-slate-200 text-slate-700">
+                                  {formatNumero(at?.realizado_volume)}
+                                </td>
+                                <td className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                                  {formatNumero(volAnt)}
+                                </td>
+                                <td
+                                  className={`p-2.5 text-center border-r border-slate-200 ${
+                                    volVsAnt === null
+                                      ? 'text-slate-400'
+                                      : volVsAnt >= 0
+                                        ? 'text-emerald-700 font-medium'
+                                        : 'text-rose-600 font-medium'
+                                  }`}
+                                >
+                                  {volVsAnt !== null ? formatPercent(volVsAnt, true) : '-'}
+                                </td>
+                                <td className="p-2.5 text-right border-r border-slate-200 text-slate-700 font-medium">
+                                  {formatBRL(pmAtual)}
+                                </td>
+                                <td className="p-2.5 text-right border-r border-slate-200 text-slate-500">
+                                  {formatBRL(pmAnt)}
+                                </td>
+                                <td
+                                  className={`p-2.5 text-center border-r border-slate-200 ${
+                                    pmVsAnt === null
+                                      ? 'text-slate-400'
+                                      : pmVsAnt >= 0
+                                        ? 'text-emerald-700 font-medium'
+                                        : 'text-rose-600 font-medium'
+                                  }`}
+                                >
+                                  {pmVsAnt !== null ? formatPercent(pmVsAnt, true) : '-'}
+                                </td>
+                                <td className="p-2.5 text-center border-r border-slate-200 text-slate-700 font-medium">
+                                  {paAtual ? paAtual.toFixed(2) : '-'}
+                                </td>
+                                <td className="p-2.5 text-center border-r border-slate-200 text-slate-500 font-medium">
+                                  {paAnt ? paAnt.toFixed(2) : '-'}
+                                </td>
+                                <td
+                                  className={`p-2.5 text-center border-r border-slate-200 ${
+                                    paVsAnt === null
+                                      ? 'text-slate-400'
+                                      : paVsAnt >= 0
+                                        ? 'text-emerald-700 font-medium'
+                                        : 'text-rose-600 font-medium'
+                                  }`}
+                                >
+                                  {paVsAnt !== null ? formatPercent(paVsAnt, true) : '-'}
+                                </td>
+                              </>
+                            )}
+
+                            {/* Ações */}
+                            <td className="p-2 text-center">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={!podeEditarMetas}
+                                onClick={() => {
+                                  setMesParaEditar(mes.num)
+                                  setModalEditarMensalOpen(true)
+                                }}
+                                className="h-7 text-xs px-2 text-slate-600 hover:text-slate-900"
+                                title="Editar metas ou realizado deste mês"
+                              >
+                                <Edit2 className="w-3.5 h-3.5 mr-1" />
+                                Editar
+                              </Button>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
+          )}
 
-            <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={carregarDistribuicao}
-                disabled={loadingDistribuicao}
-                className="text-xs h-8 gap-1"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${loadingDistribuicao ? 'animate-spin' : ''}`} />
-                Atualizar
-              </Button>
+          {/* ABA 2: DISTRIBUIÇÃO DIÁRIA DE METAS */}
+          {abaAtiva === 'distribuicao_diaria' && (
+            <div className="space-y-4">
+              {/* Barra de controle de mês e geração */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-xl border border-slate-200">
+                <div className="flex items-center gap-3">
+                  <span className="text-xs text-slate-600 font-medium">Mês de Referência:</span>
+                  <div className="w-40">
+                    <Select
+                      value={String(mesDistribuicao)}
+                      onValueChange={(v) => setMesDistribuicao(parseInt(v, 10))}
+                    >
+                      <SelectTrigger className="text-xs h-8 bg-white font-medium">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {MESES.map((m) => (
+                          <SelectItem key={m.num} value={String(m.num)} className="text-xs">
+                            {m.nome} / {anoSelecionado}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
 
-              {podeEditarMetas && (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => setModalCampanhasOpen(true)}
-                    className="text-xs h-8 gap-1.5 border-amber-300 text-amber-800 hover:bg-amber-50"
-                    title="Cadastrar domingos e feriados em que esta loja abrirá para campanhas"
+                    onClick={carregarDistribuicao}
+                    disabled={loadingDistribuicao}
+                    className="text-xs h-8 gap-1"
                   >
-                    <CalendarDays className="w-3.5 h-3.5 text-amber-600" />
-                    Aberturas de Campanha
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${loadingDistribuicao ? 'animate-spin' : ''}`}
+                    />
+                    Atualizar
                   </Button>
 
-                  <Button
-                    size="sm"
-                    onClick={() => setModalDistribuicaoHistoricaOpen(true)}
-                    disabled={
-                      !metaMensalCompetenciaAtual ||
-                      (!metaMensalCompetenciaAtual.meta_1 &&
-                        !metaMensalCompetenciaAtual.meta_mec &&
-                        !metaMensalCompetenciaAtual.meta_2)
-                    }
-                    className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs h-8 gap-1.5 font-medium shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                    title={
-                      !metaMensalCompetenciaAtual ||
-                      (!metaMensalCompetenciaAtual.meta_1 &&
-                        !metaMensalCompetenciaAtual.meta_mec &&
-                        !metaMensalCompetenciaAtual.meta_2)
-                        ? 'Defina a meta mensal desta competência na grade histórica antes de gerar a distribuição diária'
-                        : 'Gera a distribuição diária proporcional ao histórico do mesmo mês e dia da semana do ano anterior'
-                    }
-                  >
-                    <CalendarDays className="w-3.5 h-3.5" />
-                    Gerar distribuição diária
-                  </Button>
+                  {podeEditarMetas && (
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setModalCampanhasOpen(true)}
+                        className="text-xs h-8 gap-1.5 border-amber-300 text-amber-800 hover:bg-amber-50"
+                        title="Cadastrar domingos e feriados em que esta loja abrirá para campanhas"
+                      >
+                        <CalendarDays className="w-3.5 h-3.5 text-amber-600" />
+                        Aberturas de Campanha
+                      </Button>
+
+                      <Button
+                        size="sm"
+                        onClick={() => setModalDistribuicaoHistoricaOpen(true)}
+                        disabled={
+                          !metaMensalCompetenciaAtual ||
+                          (!metaMensalCompetenciaAtual.meta_1 &&
+                            !metaMensalCompetenciaAtual.meta_mec &&
+                            !metaMensalCompetenciaAtual.meta_2)
+                        }
+                        className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs h-8 gap-1.5 font-medium shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                        title={
+                          !metaMensalCompetenciaAtual ||
+                          (!metaMensalCompetenciaAtual.meta_1 &&
+                            !metaMensalCompetenciaAtual.meta_mec &&
+                            !metaMensalCompetenciaAtual.meta_2)
+                            ? 'Defina a meta mensal desta competência na grade histórica antes de gerar a distribuição diária'
+                            : 'Gera a distribuição diária proporcional ao histórico do mesmo mês e dia da semana do ano anterior'
+                        }
+                      >
+                        <CalendarDays className="w-3.5 h-3.5" />
+                        Gerar distribuição diária
+                      </Button>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-          </div>
+              </div>
 
-          {/* Grade Diária */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-            <div
-              className="p-3 border-b flex items-center justify-between transition-colors"
-              style={{
-                backgroundColor: 'var(--cor-cabecalho-faixa, #ffffff)',
-                borderColor: 'var(--cor-cabecalho-faixa-borda, #f1f5f9)',
-              }}
-            >
-              <div className="text-xs text-slate-800 font-medium">
-                Acompanhamento Diário: <strong>{lojaAtiva?.codigo}</strong> —{' '}
-                {MESES.find((m) => m.num === mesDistribuicao)?.nome} / {anoSelecionado}
-              </div>
-              <div className="text-[11px] text-slate-500">
-                Distribuição ponderada pelos dias da semana com base no histórico de vendas da loja
-              </div>
-            </div>
+              {/* Grade Diária */}
+              <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                <div
+                  className="p-3 border-b flex items-center justify-between transition-colors"
+                  style={{
+                    backgroundColor: 'var(--cor-cabecalho-faixa, #ffffff)',
+                    borderColor: 'var(--cor-cabecalho-faixa-borda, #f1f5f9)',
+                  }}
+                >
+                  <div className="text-xs text-slate-800 font-medium">
+                    Acompanhamento Diário: <strong>{lojaAtiva?.codigo}</strong> —{' '}
+                    {MESES.find((m) => m.num === mesDistribuicao)?.nome} / {anoSelecionado}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Distribuição ponderada pelos dias da semana com base no histórico de vendas da
+                    loja
+                  </div>
+                </div>
 
-            {loadingDistribuicao ? (
-              <div className="p-8 text-center text-xs text-slate-400">
-                Carregando distribuição diária...
-              </div>
-            ) : distribuicaoDiaria.length === 0 ? (
-              <div className="p-8 text-center space-y-2">
-                <Info className="w-6 h-6 text-slate-400 mx-auto" />
-                <p className="text-xs text-slate-600">
-                  Nenhuma distribuição diária gerada para este mês ainda.
-                </p>
-                {podeEditarMetas && (
-                  <Button
-                    size="sm"
-                    onClick={() => setModalDistribuicaoHistoricaOpen(true)}
-                    disabled={
-                      !metaMensalCompetenciaAtual ||
-                      (!metaMensalCompetenciaAtual.meta_1 &&
-                        !metaMensalCompetenciaAtual.meta_mec &&
-                        !metaMensalCompetenciaAtual.meta_2)
-                    }
-                    className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
-                    title={
-                      !metaMensalCompetenciaAtual ||
-                      (!metaMensalCompetenciaAtual.meta_1 &&
-                        !metaMensalCompetenciaAtual.meta_mec &&
-                        !metaMensalCompetenciaAtual.meta_2)
-                        ? 'Defina a meta mensal desta competência na grade histórica antes de gerar a distribuição diária'
-                        : 'Gera a distribuição diária proporcional ao histórico do mesmo mês e dia da semana do ano anterior'
-                    }
-                  >
-                    <CalendarDays className="w-3.5 h-3.5" />
-                    Gerar distribuição diária
-                  </Button>
+                {loadingDistribuicao ? (
+                  <div className="p-8 text-center text-xs text-slate-400">
+                    Carregando distribuição diária...
+                  </div>
+                ) : distribuicaoDiaria.length === 0 ? (
+                  <div className="p-8 text-center space-y-2">
+                    <Info className="w-6 h-6 text-slate-400 mx-auto" />
+                    <p className="text-xs text-slate-600">
+                      Nenhuma distribuição diária gerada para este mês ainda.
+                    </p>
+                    {podeEditarMetas && (
+                      <Button
+                        size="sm"
+                        onClick={() => setModalDistribuicaoHistoricaOpen(true)}
+                        disabled={
+                          !metaMensalCompetenciaAtual ||
+                          (!metaMensalCompetenciaAtual.meta_1 &&
+                            !metaMensalCompetenciaAtual.meta_mec &&
+                            !metaMensalCompetenciaAtual.meta_2)
+                        }
+                        className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                        title={
+                          !metaMensalCompetenciaAtual ||
+                          (!metaMensalCompetenciaAtual.meta_1 &&
+                            !metaMensalCompetenciaAtual.meta_mec &&
+                            !metaMensalCompetenciaAtual.meta_2)
+                            ? 'Defina a meta mensal desta competência na grade histórica antes de gerar a distribuição diária'
+                            : 'Gera a distribuição diária proporcional ao histórico do mesmo mês e dia da semana do ano anterior'
+                        }
+                      >
+                        <CalendarDays className="w-3.5 h-3.5" />
+                        Gerar distribuição diária
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-left border-collapse">
+                      <thead className="bg-slate-100/80 text-slate-700 font-semibold border-b border-slate-200">
+                        <tr>
+                          <th className="p-2 border-r border-slate-200 w-24">Data</th>
+                          <th className="p-2 border-r border-slate-200 w-24">Dia Semana</th>
+                          <th className="p-2 text-center border-r border-slate-200 w-16">Peso %</th>
+
+                          {/* Colunas de Meta conforme perfil da loja */}
+                          {ehCacauShow && (
+                            <>
+                              <th className="p-2 text-right border-r border-slate-200 text-amber-950 font-bold">
+                                Meta MEC
+                              </th>
+                              <th className="p-2 text-right border-r border-slate-200 text-amber-950 font-bold">
+                                Meta Cacau
+                              </th>
+                            </>
+                          )}
+
+                          {ehPingoDoce && (
+                            <>
+                              <th className="p-2 text-right border-r border-slate-200 font-bold">
+                                Meta 1
+                              </th>
+                              <th className="p-2 text-right border-r border-slate-200 font-bold">
+                                Meta 2
+                              </th>
+                            </>
+                          )}
+
+                          {(ehUnderDown || ehHavaianas) && (
+                            <>
+                              <th className="p-2 text-right border-r border-slate-200 text-blue-900 font-bold">
+                                PE
+                              </th>
+                              <th className="p-2 text-right border-r border-slate-200 text-emerald-900 font-bold">
+                                Meta 1
+                              </th>
+                              <th className="p-2 text-right border-r border-slate-200 font-bold">
+                                Meta 2
+                              </th>
+                              <th className="p-2 text-right border-r border-slate-200 font-bold">
+                                Meta 3
+                              </th>
+                            </>
+                          )}
+
+                          <th className="p-2 text-right border-r border-slate-200 font-bold">
+                            Realizado Fat.
+                          </th>
+                          <th className="p-2 text-center border-r border-slate-200">% Ating.</th>
+
+                          <th className="p-2 text-right border-r border-slate-200">Meta TM</th>
+                          <th className="p-2 text-right border-r border-slate-200">TM Real.</th>
+                          <th className="p-2 text-right border-r border-slate-200">Meta Tickets</th>
+                          <th className="p-2 text-right border-r border-slate-200">
+                            Tickets Real.
+                          </th>
+
+                          <th className="p-2 w-28">Observações</th>
+                          <th className="p-2 text-center w-16">Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {distribuicaoDiaria.map((item) => {
+                          const dataFormatada = item.data
+                            ? item.data.substring(0, 10).split('-').reverse().join('/')
+                            : `Dia ${item.dia_mes}`
+
+                          // Mapeamento por perfil na distribuição diária
+                          const metaDiaMec = ehCacauShow
+                            ? item.meta_mec_dia || item.meta_1_dia || item.meta_faturamento_dia || 0
+                            : item.meta_mec_dia || 0
+                          const metaDiaCacau = ehCacauShow
+                            ? item.meta_cacau_dia || item.meta_2_dia || 0
+                            : item.meta_cacau_dia || 0
+                          const metaDiaPe =
+                            item.meta_pe_dia ||
+                            (ehUnderDown || ehHavaianas ? item.meta_mec_dia || 0 : 0)
+                          const metaDia1 =
+                            item.meta_1_dia ||
+                            (ehPingoDoce || ehUnderDown || ehHavaianas
+                              ? item.meta_faturamento_dia || 0
+                              : item.meta_1_dia || 0)
+                          const metaDia2 = item.meta_2_dia || 0
+                          const metaDia3 = item.meta_3_dia || 0
+
+                          const realDia = item.realizado_faturamento_dia || 0
+
+                          // Meta de referência para cálculo do atingimento do dia
+                          let metaRefDia = item.meta_faturamento_dia || 0
+                          if (ehCacauShow) {
+                            metaRefDia = metaDiaMec > 0 ? metaDiaMec : metaDiaCacau
+                          } else if (ehPingoDoce) {
+                            metaRefDia = metaDia1 > 0 ? metaDia1 : metaDia2
+                          } else {
+                            metaRefDia =
+                              metaDia1 > 0 ? metaDia1 : metaDiaPe > 0 ? metaDiaPe : metaDia2
+                          }
+
+                          const ating =
+                            metaRefDia > 0 && realDia > 0 ? (realDia / metaRefDia) * 100 : 0
+                          const bateuDia = realDia > 0 && metaRefDia > 0 && realDia >= metaRefDia
+                          const ehFimDeSemana =
+                            item.dia_semana === 'Sábado' || item.dia_semana === 'Domingo'
+
+                          // REGRA: Iluminar SOMENTE a célula da MAIOR meta atingida
+                          let bateuMec = false
+                          let bateuCacau = false
+                          let bateuPe = false
+                          let bateuM1 = false
+                          let bateuM2 = false
+                          let bateuM3 = false
+
+                          if (realDia > 0) {
+                            if (ehCacauShow) {
+                              if (metaDiaCacau > 0 && realDia >= metaDiaCacau) {
+                                bateuCacau = true
+                              } else if (metaDiaMec > 0 && realDia >= metaDiaMec) {
+                                bateuMec = true
+                              }
+                            } else if (ehPingoDoce) {
+                              if (metaDia2 > 0 && realDia >= metaDia2) {
+                                bateuM2 = true
+                              } else if (metaDia1 > 0 && realDia >= metaDia1) {
+                                bateuM1 = true
+                              }
+                            } else {
+                              if (metaDia3 > 0 && realDia >= metaDia3) {
+                                bateuM3 = true
+                              } else if (metaDia2 > 0 && realDia >= metaDia2) {
+                                bateuM2 = true
+                              } else if (metaDia1 > 0 && realDia >= metaDia1) {
+                                bateuM1 = true
+                              } else if (metaDiaPe > 0 && realDia >= metaDiaPe) {
+                                bateuPe = true
+                              }
+                            }
+                          }
+
+                          return (
+                            <tr
+                              key={item.id}
+                              className={`hover:bg-slate-50/70 transition-colors ${
+                                ehFimDeSemana ? 'bg-slate-50/40' : ''
+                              }`}
+                            >
+                              <td className="p-2 font-medium text-slate-800 border-r border-slate-200">
+                                {dataFormatada}
+                              </td>
+                              <td
+                                className={`p-2 border-r border-slate-200 ${
+                                  ehFimDeSemana ? 'font-semibold text-indigo-900' : 'text-slate-600'
+                                }`}
+                              >
+                                {item.dia_semana}
+                              </td>
+                              <td className="p-2 text-center border-r border-slate-200 text-slate-500 font-mono">
+                                {item.peso_dia ? `${item.peso_dia}%` : '-'}
+                              </td>
+
+                              {/* Cacau Show: Meta MEC + Meta Cacau */}
+                              {ehCacauShow && (
+                                <>
+                                  <td
+                                    className={`p-2 text-right border-r border-slate-200 font-medium ${
+                                      bateuMec
+                                        ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                        : 'text-slate-700'
+                                    }`}
+                                  >
+                                    {formatBRL(metaDiaMec)}
+                                  </td>
+                                  <td
+                                    className={`p-2 text-right border-r border-slate-200 font-medium ${
+                                      bateuCacau
+                                        ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                        : 'text-slate-700'
+                                    }`}
+                                  >
+                                    {formatBRL(metaDiaCacau)}
+                                  </td>
+                                </>
+                              )}
+
+                              {/* Pingo Doce: Meta 1 + Meta 2 */}
+                              {ehPingoDoce && (
+                                <>
+                                  <td
+                                    className={`p-2 text-right border-r border-slate-200 font-medium ${
+                                      bateuM1
+                                        ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                        : 'text-slate-700'
+                                    }`}
+                                  >
+                                    {formatBRL(metaDia1)}
+                                  </td>
+                                  <td
+                                    className={`p-2 text-right border-r border-slate-200 font-medium ${
+                                      bateuM2
+                                        ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                        : 'text-slate-700'
+                                    }`}
+                                  >
+                                    {formatBRL(metaDia2)}
+                                  </td>
+                                </>
+                              )}
+
+                              {/* Under Down e Havaianas: PE + Meta 1 + Meta 2 + Meta 3 */}
+                              {(ehUnderDown || ehHavaianas) && (
+                                <>
+                                  <td
+                                    className={`p-2 text-right border-r border-slate-200 font-medium ${
+                                      bateuPe
+                                        ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                        : 'text-blue-900'
+                                    }`}
+                                  >
+                                    {formatBRL(metaDiaPe)}
+                                  </td>
+                                  <td
+                                    className={`p-2 text-right border-r border-slate-200 font-medium ${
+                                      bateuM1
+                                        ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                        : 'text-emerald-900'
+                                    }`}
+                                  >
+                                    {formatBRL(metaDia1)}
+                                  </td>
+                                  <td
+                                    className={`p-2 text-right border-r border-slate-200 font-medium ${
+                                      bateuM2
+                                        ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                        : 'text-slate-700'
+                                    }`}
+                                  >
+                                    {formatBRL(metaDia2)}
+                                  </td>
+                                  <td
+                                    className={`p-2 text-right border-r border-slate-200 font-medium ${
+                                      bateuM3
+                                        ? 'bg-emerald-100/70 text-emerald-950 font-bold'
+                                        : 'text-slate-700'
+                                    }`}
+                                  >
+                                    {formatBRL(metaDia3)}
+                                  </td>
+                                </>
+                              )}
+
+                              {/* Realizado Faturamento */}
+                              <td
+                                className={`p-2 text-right border-r border-slate-200 font-bold ${
+                                  bateuDia
+                                    ? 'text-emerald-800 bg-emerald-50'
+                                    : realDia > 0
+                                      ? 'text-slate-900'
+                                      : 'text-slate-400'
+                                }`}
+                              >
+                                <div>{formatBRL(realDia)}</div>
+                                {realDia > 0 && (
+                                  <div
+                                    className={`text-[10px] font-normal ${
+                                      item.origem_realizado === 'auditado' || item.auditado
+                                        ? 'text-emerald-700'
+                                        : 'text-slate-500'
+                                    }`}
+                                  >
+                                    {item.origem_realizado === 'auditado' || item.auditado
+                                      ? 'auditado'
+                                      : 'bruto — pendente de auditoria'}
+                                  </div>
+                                )}
+                              </td>
+
+                              {/* % Atingimento */}
+                              <td
+                                className={`p-2 text-center border-r border-slate-200 font-semibold ${
+                                  bateuDia
+                                    ? 'text-emerald-700'
+                                    : ating > 0
+                                      ? 'text-slate-700'
+                                      : 'text-slate-400'
+                                }`}
+                              >
+                                {formatPercent(ating)}
+                              </td>
+
+                              <td className="p-2 text-right border-r border-slate-200 text-slate-600">
+                                {formatBRL(item.meta_tm_dia)}
+                              </td>
+                              <td className="p-2 text-right border-r border-slate-200 text-slate-700">
+                                {formatBRL(item.realizado_tm_dia)}
+                              </td>
+                              <td className="p-2 text-right border-r border-slate-200 text-slate-600">
+                                {formatNumero(item.meta_tickets_dia)}
+                              </td>
+                              <td className="p-2 text-right border-r border-slate-200 text-slate-700">
+                                {formatNumero(item.realizado_tickets_dia)}
+                              </td>
+
+                              <td className="p-2 text-slate-500 truncate max-w-[120px]">
+                                {item.observacao || '-'}
+                              </td>
+                              <td className="p-2 text-center">
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={!podeEditarMetas}
+                                  onClick={() => {
+                                    setDiaParaEditar(item)
+                                    setModalEditarDiaOpen(true)
+                                  }}
+                                  className="h-6 text-[11px] px-2 text-slate-600 hover:text-slate-900"
+                                >
+                                  Editar
+                                </Button>
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                      {/* Rodapé Somatório da Distribuição Diária: TOTAL DO MÊS */}
+                      {(() => {
+                        let somaRealizado = 0
+                        let somaMetaMec = 0
+                        let somaMetaCacau = 0
+                        let somaMetaPe = 0
+                        let somaMeta1 = 0
+                        let somaMeta2 = 0
+                        let somaMeta3 = 0
+                        let somaMetaTm = 0
+                        let somaRealizadoTm = 0
+                        let somaMetaTickets = 0
+                        let somaRealizadoTickets = 0
+                        let qtdDiasComTmReal = 0
+                        let qtdDiasComMetaTm = 0
+
+                        for (const d of distribuicaoDiaria) {
+                          const real = d.realizado_faturamento_dia || 0
+                          somaRealizado += real
+
+                          if (ehCacauShow) {
+                            somaMetaMec +=
+                              d.meta_mec_dia || d.meta_1_dia || d.meta_faturamento_dia || 0
+                            somaMetaCacau += d.meta_cacau_dia || d.meta_2_dia || 0
+                          } else if (ehPingoDoce) {
+                            somaMeta1 += d.meta_1_dia || d.meta_faturamento_dia || 0
+                            somaMeta2 += d.meta_2_dia || 0
+                          } else {
+                            // Under Down / Havaianas
+                            somaMetaPe += d.meta_pe_dia || d.meta_mec_dia || 0
+                            somaMeta1 += d.meta_1_dia || d.meta_faturamento_dia || 0
+                            somaMeta2 += d.meta_2_dia || 0
+                            somaMeta3 += d.meta_3_dia || 0
+                          }
+
+                          if (d.meta_tm_dia && d.meta_tm_dia > 0) {
+                            somaMetaTm += d.meta_tm_dia
+                            qtdDiasComMetaTm++
+                          }
+                          if (d.realizado_tm_dia && d.realizado_tm_dia > 0) {
+                            somaRealizadoTm += d.realizado_tm_dia
+                            qtdDiasComTmReal++
+                          }
+                          somaMetaTickets += d.meta_tickets_dia || 0
+                          somaRealizadoTickets += d.realizado_tickets_dia || 0
+                        }
+
+                        // Meta de referência para cálculo do atingimento acumulado do mês
+                        let metaRefMes = 0
+                        if (ehCacauShow) {
+                          metaRefMes = somaMetaMec > 0 ? somaMetaMec : somaMetaCacau
+                        } else if (ehPingoDoce) {
+                          metaRefMes = somaMeta1 > 0 ? somaMeta1 : somaMeta2
+                        } else {
+                          metaRefMes =
+                            somaMeta1 > 0 ? somaMeta1 : somaMetaPe > 0 ? somaMetaPe : somaMeta2
+                        }
+
+                        const atingimentoMes =
+                          metaRefMes > 0 && somaRealizado > 0
+                            ? (somaRealizado / metaRefMes) * 100
+                            : 0
+                        const bateuMes = metaRefMes > 0 && somaRealizado >= metaRefMes
+
+                        return (
+                          <tfoot className="bg-slate-100 font-bold border-t-2 border-slate-300 text-slate-800">
+                            <tr>
+                              <td
+                                className="p-2 border-r border-slate-200 text-slate-900 font-bold"
+                                colSpan={2}
+                              >
+                                TOTAL DO MÊS
+                              </td>
+                              <td className="p-2 text-center border-r border-slate-200 text-slate-500 font-mono">
+                                -
+                              </td>
+
+                              {/* Cacau Show: Meta MEC + Meta Cacau */}
+                              {ehCacauShow && (
+                                <>
+                                  <td className="p-2 text-right border-r border-slate-200 text-amber-950 font-bold">
+                                    {formatBRL(somaMetaMec)}
+                                  </td>
+                                  <td className="p-2 text-right border-r border-slate-200 text-amber-950 font-bold">
+                                    {formatBRL(somaMetaCacau)}
+                                  </td>
+                                </>
+                              )}
+
+                              {/* Pingo Doce: Meta 1 + Meta 2 */}
+                              {ehPingoDoce && (
+                                <>
+                                  <td className="p-2 text-right border-r border-slate-200 font-bold">
+                                    {formatBRL(somaMeta1)}
+                                  </td>
+                                  <td className="p-2 text-right border-r border-slate-200 font-bold">
+                                    {formatBRL(somaMeta2)}
+                                  </td>
+                                </>
+                              )}
+
+                              {/* Under Down e Havaianas: PE + Meta 1 + Meta 2 + Meta 3 */}
+                              {(ehUnderDown || ehHavaianas) && (
+                                <>
+                                  <td className="p-2 text-right border-r border-slate-200 text-blue-900 font-bold">
+                                    {formatBRL(somaMetaPe)}
+                                  </td>
+                                  <td className="p-2 text-right border-r border-slate-200 text-emerald-900 font-bold">
+                                    {formatBRL(somaMeta1)}
+                                  </td>
+                                  <td className="p-2 text-right border-r border-slate-200 font-bold">
+                                    {formatBRL(somaMeta2)}
+                                  </td>
+                                  <td className="p-2 text-right border-r border-slate-200 font-bold">
+                                    {formatBRL(somaMeta3)}
+                                  </td>
+                                </>
+                              )}
+
+                              {/* Realizado Faturamento Total */}
+                              <td
+                                className={`p-2 text-right border-r border-slate-200 font-bold ${
+                                  bateuMes
+                                    ? 'text-emerald-800 bg-emerald-50'
+                                    : somaRealizado > 0
+                                      ? 'text-slate-900'
+                                      : 'text-slate-400'
+                                }`}
+                              >
+                                {formatBRL(somaRealizado)}
+                              </td>
+
+                              {/* % Atingimento Acumulado do Mês */}
+                              <td
+                                className={`p-2 text-center border-r border-slate-200 font-bold ${
+                                  bateuMes
+                                    ? 'text-emerald-700'
+                                    : atingimentoMes > 0
+                                      ? 'text-slate-700'
+                                      : 'text-slate-400'
+                                }`}
+                              >
+                                {formatPercent(atingimentoMes)}
+                              </td>
+
+                              {/* TM e Tickets */}
+                              <td className="p-2 text-right border-r border-slate-200 text-slate-600 font-normal">
+                                {qtdDiasComMetaTm > 0
+                                  ? formatBRL(somaMetaTm / qtdDiasComMetaTm)
+                                  : '-'}
+                              </td>
+                              <td className="p-2 text-right border-r border-slate-200 text-slate-700 font-normal">
+                                {somaRealizadoTickets > 0 && somaRealizado > 0
+                                  ? formatBRL(somaRealizado / somaRealizadoTickets)
+                                  : qtdDiasComTmReal > 0
+                                    ? formatBRL(somaRealizadoTm / qtdDiasComTmReal)
+                                    : '-'}
+                              </td>
+                              <td className="p-2 text-right border-r border-slate-200 text-slate-600 font-normal">
+                                {formatNumero(somaMetaTickets)}
+                              </td>
+                              <td className="p-2 text-right border-r border-slate-200 text-slate-700 font-normal">
+                                {formatNumero(somaRealizadoTickets)}
+                              </td>
+
+                              <td className="p-2 text-slate-500 font-normal">-</td>
+                              <td className="p-2 text-center text-slate-400 font-normal">-</td>
+                            </tr>
+                          </tfoot>
+                        )
+                      })()}
+                    </table>
+                  </div>
                 )}
               </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left border-collapse">
-                  <thead className="bg-slate-100/80 text-slate-700 font-semibold border-b border-slate-200">
-                    <tr>
-                      <th className="p-2 border-r border-slate-200 w-24">Data</th>
-                      <th className="p-2 border-r border-slate-200 w-24">Dia Semana</th>
-                      <th className="p-2 text-center border-r border-slate-200 w-16">Peso %</th>
-
-                      {/* Colunas de Meta conforme perfil da loja */}
-                      {ehCacauShow && (
-                        <>
-                          <th className="p-2 text-right border-r border-slate-200 text-amber-950 font-bold">
-                            Meta MEC
-                          </th>
-                          <th className="p-2 text-right border-r border-slate-200 text-amber-950 font-bold">
-                            Meta Cacau
-                          </th>
-                        </>
-                      )}
-
-                      {ehPingoDoce && (
-                        <>
-                          <th className="p-2 text-right border-r border-slate-200 font-bold">
-                            Meta 1
-                          </th>
-                          <th className="p-2 text-right border-r border-slate-200 font-bold">
-                            Meta 2
-                          </th>
-                        </>
-                      )}
-
-                      {(ehUnderDown || ehHavaianas) && (
-                        <>
-                          <th className="p-2 text-right border-r border-slate-200 text-blue-900 font-bold">
-                            PE
-                          </th>
-                          <th className="p-2 text-right border-r border-slate-200 text-emerald-900 font-bold">
-                            Meta 1
-                          </th>
-                          <th className="p-2 text-right border-r border-slate-200 font-bold">
-                            Meta 2
-                          </th>
-                          <th className="p-2 text-right border-r border-slate-200 font-bold">
-                            Meta 3
-                          </th>
-                        </>
-                      )}
-
-                      <th className="p-2 text-right border-r border-slate-200 font-bold">
-                        Realizado Fat.
-                      </th>
-                      <th className="p-2 text-center border-r border-slate-200">% Ating.</th>
-
-                      <th className="p-2 text-right border-r border-slate-200">Meta TM</th>
-                      <th className="p-2 text-right border-r border-slate-200">TM Real.</th>
-                      <th className="p-2 text-right border-r border-slate-200">Meta Tickets</th>
-                      <th className="p-2 text-right border-r border-slate-200">Tickets Real.</th>
-
-                      <th className="p-2 w-28">Observações</th>
-                      <th className="p-2 text-center w-16">Ações</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {distribuicaoDiaria.map((item) => {
-                      const dataFormatada = item.data
-                        ? item.data.substring(0, 10).split('-').reverse().join('/')
-                        : `Dia ${item.dia_mes}`
-
-                      // Mapeamento por perfil na distribuição diária
-                      const metaDiaMec = ehCacauShow
-                        ? item.meta_mec_dia || item.meta_1_dia || item.meta_faturamento_dia || 0
-                        : item.meta_mec_dia || 0
-                      const metaDiaCacau = ehCacauShow
-                        ? item.meta_cacau_dia || item.meta_2_dia || 0
-                        : item.meta_cacau_dia || 0
-                      const metaDiaPe =
-                        item.meta_pe_dia ||
-                        (ehUnderDown || ehHavaianas ? item.meta_mec_dia || 0 : 0)
-                      const metaDia1 =
-                        item.meta_1_dia ||
-                        (ehPingoDoce || ehUnderDown || ehHavaianas
-                          ? item.meta_faturamento_dia || 0
-                          : item.meta_1_dia || 0)
-                      const metaDia2 = item.meta_2_dia || 0
-                      const metaDia3 = item.meta_3_dia || 0
-
-                      const realDia = item.realizado_faturamento_dia || 0
-
-                      // Meta de referência para cálculo do atingimento do dia
-                      let metaRefDia = item.meta_faturamento_dia || 0
-                      if (ehCacauShow) {
-                        metaRefDia = metaDiaMec > 0 ? metaDiaMec : metaDiaCacau
-                      } else if (ehPingoDoce) {
-                        metaRefDia = metaDia1 > 0 ? metaDia1 : metaDia2
-                      } else {
-                        metaRefDia = metaDia1 > 0 ? metaDia1 : metaDiaPe > 0 ? metaDiaPe : metaDia2
-                      }
-
-                      const ating = metaRefDia > 0 && realDia > 0 ? (realDia / metaRefDia) * 100 : 0
-                      const bateuDia = realDia > 0 && metaRefDia > 0 && realDia >= metaRefDia
-                      const ehFimDeSemana =
-                        item.dia_semana === 'Sábado' || item.dia_semana === 'Domingo'
-
-                      // REGRA: Iluminar SOMENTE a célula da MAIOR meta atingida
-                      let bateuMec = false
-                      let bateuCacau = false
-                      let bateuPe = false
-                      let bateuM1 = false
-                      let bateuM2 = false
-                      let bateuM3 = false
-
-                      if (realDia > 0) {
-                        if (ehCacauShow) {
-                          if (metaDiaCacau > 0 && realDia >= metaDiaCacau) {
-                            bateuCacau = true
-                          } else if (metaDiaMec > 0 && realDia >= metaDiaMec) {
-                            bateuMec = true
-                          }
-                        } else if (ehPingoDoce) {
-                          if (metaDia2 > 0 && realDia >= metaDia2) {
-                            bateuM2 = true
-                          } else if (metaDia1 > 0 && realDia >= metaDia1) {
-                            bateuM1 = true
-                          }
-                        } else {
-                          if (metaDia3 > 0 && realDia >= metaDia3) {
-                            bateuM3 = true
-                          } else if (metaDia2 > 0 && realDia >= metaDia2) {
-                            bateuM2 = true
-                          } else if (metaDia1 > 0 && realDia >= metaDia1) {
-                            bateuM1 = true
-                          } else if (metaDiaPe > 0 && realDia >= metaDiaPe) {
-                            bateuPe = true
-                          }
-                        }
-                      }
-
-                      return (
-                        <tr
-                          key={item.id}
-                          className={`hover:bg-slate-50/70 transition-colors ${
-                            ehFimDeSemana ? 'bg-slate-50/40' : ''
-                          }`}
-                        >
-                          <td className="p-2 font-medium text-slate-800 border-r border-slate-200">
-                            {dataFormatada}
-                          </td>
-                          <td
-                            className={`p-2 border-r border-slate-200 ${
-                              ehFimDeSemana ? 'font-semibold text-indigo-900' : 'text-slate-600'
-                            }`}
-                          >
-                            {item.dia_semana}
-                          </td>
-                          <td className="p-2 text-center border-r border-slate-200 text-slate-500 font-mono">
-                            {item.peso_dia ? `${item.peso_dia}%` : '-'}
-                          </td>
-
-                          {/* Cacau Show: Meta MEC + Meta Cacau */}
-                          {ehCacauShow && (
-                            <>
-                              <td
-                                className={`p-2 text-right border-r border-slate-200 font-medium ${
-                                  bateuMec
-                                    ? 'bg-emerald-100/70 text-emerald-950 font-bold'
-                                    : 'text-slate-700'
-                                }`}
-                              >
-                                {formatBRL(metaDiaMec)}
-                              </td>
-                              <td
-                                className={`p-2 text-right border-r border-slate-200 font-medium ${
-                                  bateuCacau
-                                    ? 'bg-emerald-100/70 text-emerald-950 font-bold'
-                                    : 'text-slate-700'
-                                }`}
-                              >
-                                {formatBRL(metaDiaCacau)}
-                              </td>
-                            </>
-                          )}
-
-                          {/* Pingo Doce: Meta 1 + Meta 2 */}
-                          {ehPingoDoce && (
-                            <>
-                              <td
-                                className={`p-2 text-right border-r border-slate-200 font-medium ${
-                                  bateuM1
-                                    ? 'bg-emerald-100/70 text-emerald-950 font-bold'
-                                    : 'text-slate-700'
-                                }`}
-                              >
-                                {formatBRL(metaDia1)}
-                              </td>
-                              <td
-                                className={`p-2 text-right border-r border-slate-200 font-medium ${
-                                  bateuM2
-                                    ? 'bg-emerald-100/70 text-emerald-950 font-bold'
-                                    : 'text-slate-700'
-                                }`}
-                              >
-                                {formatBRL(metaDia2)}
-                              </td>
-                            </>
-                          )}
-
-                          {/* Under Down e Havaianas: PE + Meta 1 + Meta 2 + Meta 3 */}
-                          {(ehUnderDown || ehHavaianas) && (
-                            <>
-                              <td
-                                className={`p-2 text-right border-r border-slate-200 font-medium ${
-                                  bateuPe
-                                    ? 'bg-emerald-100/70 text-emerald-950 font-bold'
-                                    : 'text-blue-900'
-                                }`}
-                              >
-                                {formatBRL(metaDiaPe)}
-                              </td>
-                              <td
-                                className={`p-2 text-right border-r border-slate-200 font-medium ${
-                                  bateuM1
-                                    ? 'bg-emerald-100/70 text-emerald-950 font-bold'
-                                    : 'text-emerald-900'
-                                }`}
-                              >
-                                {formatBRL(metaDia1)}
-                              </td>
-                              <td
-                                className={`p-2 text-right border-r border-slate-200 font-medium ${
-                                  bateuM2
-                                    ? 'bg-emerald-100/70 text-emerald-950 font-bold'
-                                    : 'text-slate-700'
-                                }`}
-                              >
-                                {formatBRL(metaDia2)}
-                              </td>
-                              <td
-                                className={`p-2 text-right border-r border-slate-200 font-medium ${
-                                  bateuM3
-                                    ? 'bg-emerald-100/70 text-emerald-950 font-bold'
-                                    : 'text-slate-700'
-                                }`}
-                              >
-                                {formatBRL(metaDia3)}
-                              </td>
-                            </>
-                          )}
-
-                          {/* Realizado Faturamento */}
-                          <td
-                            className={`p-2 text-right border-r border-slate-200 font-bold ${
-                              bateuDia
-                                ? 'text-emerald-800 bg-emerald-50'
-                                : realDia > 0
-                                  ? 'text-slate-900'
-                                  : 'text-slate-400'
-                            }`}
-                          >
-                            <div>{formatBRL(realDia)}</div>
-                            {realDia > 0 && (
-                              <div
-                                className={`text-[10px] font-normal ${
-                                  item.origem_realizado === 'auditado' || item.auditado
-                                    ? 'text-emerald-700'
-                                    : 'text-slate-500'
-                                }`}
-                              >
-                                {item.origem_realizado === 'auditado' || item.auditado
-                                  ? 'auditado'
-                                  : 'bruto — pendente de auditoria'}
-                              </div>
-                            )}
-                          </td>
-
-                          {/* % Atingimento */}
-                          <td
-                            className={`p-2 text-center border-r border-slate-200 font-semibold ${
-                              bateuDia
-                                ? 'text-emerald-700'
-                                : ating > 0
-                                  ? 'text-slate-700'
-                                  : 'text-slate-400'
-                            }`}
-                          >
-                            {formatPercent(ating)}
-                          </td>
-
-                          <td className="p-2 text-right border-r border-slate-200 text-slate-600">
-                            {formatBRL(item.meta_tm_dia)}
-                          </td>
-                          <td className="p-2 text-right border-r border-slate-200 text-slate-700">
-                            {formatBRL(item.realizado_tm_dia)}
-                          </td>
-                          <td className="p-2 text-right border-r border-slate-200 text-slate-600">
-                            {formatNumero(item.meta_tickets_dia)}
-                          </td>
-                          <td className="p-2 text-right border-r border-slate-200 text-slate-700">
-                            {formatNumero(item.realizado_tickets_dia)}
-                          </td>
-
-                          <td className="p-2 text-slate-500 truncate max-w-[120px]">
-                            {item.observacao || '-'}
-                          </td>
-                          <td className="p-2 text-center">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              disabled={!podeEditarMetas}
-                              onClick={() => {
-                                setDiaParaEditar(item)
-                                setModalEditarDiaOpen(true)
-                              }}
-                              className="h-6 text-[11px] px-2 text-slate-600 hover:text-slate-900"
-                            >
-                              Editar
-                            </Button>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                  {/* Rodapé Somatório da Distribuição Diária: TOTAL DO MÊS */}
-                  {(() => {
-                    let somaRealizado = 0
-                    let somaMetaMec = 0
-                    let somaMetaCacau = 0
-                    let somaMetaPe = 0
-                    let somaMeta1 = 0
-                    let somaMeta2 = 0
-                    let somaMeta3 = 0
-                    let somaMetaTm = 0
-                    let somaRealizadoTm = 0
-                    let somaMetaTickets = 0
-                    let somaRealizadoTickets = 0
-                    let qtdDiasComTmReal = 0
-                    let qtdDiasComMetaTm = 0
-
-                    for (const d of distribuicaoDiaria) {
-                      const real = d.realizado_faturamento_dia || 0
-                      somaRealizado += real
-
-                      if (ehCacauShow) {
-                        somaMetaMec += d.meta_mec_dia || d.meta_1_dia || d.meta_faturamento_dia || 0
-                        somaMetaCacau += d.meta_cacau_dia || d.meta_2_dia || 0
-                      } else if (ehPingoDoce) {
-                        somaMeta1 += d.meta_1_dia || d.meta_faturamento_dia || 0
-                        somaMeta2 += d.meta_2_dia || 0
-                      } else {
-                        // Under Down / Havaianas
-                        somaMetaPe += d.meta_pe_dia || d.meta_mec_dia || 0
-                        somaMeta1 += d.meta_1_dia || d.meta_faturamento_dia || 0
-                        somaMeta2 += d.meta_2_dia || 0
-                        somaMeta3 += d.meta_3_dia || 0
-                      }
-
-                      if (d.meta_tm_dia && d.meta_tm_dia > 0) {
-                        somaMetaTm += d.meta_tm_dia
-                        qtdDiasComMetaTm++
-                      }
-                      if (d.realizado_tm_dia && d.realizado_tm_dia > 0) {
-                        somaRealizadoTm += d.realizado_tm_dia
-                        qtdDiasComTmReal++
-                      }
-                      somaMetaTickets += d.meta_tickets_dia || 0
-                      somaRealizadoTickets += d.realizado_tickets_dia || 0
-                    }
-
-                    // Meta de referência para cálculo do atingimento acumulado do mês
-                    let metaRefMes = 0
-                    if (ehCacauShow) {
-                      metaRefMes = somaMetaMec > 0 ? somaMetaMec : somaMetaCacau
-                    } else if (ehPingoDoce) {
-                      metaRefMes = somaMeta1 > 0 ? somaMeta1 : somaMeta2
-                    } else {
-                      metaRefMes =
-                        somaMeta1 > 0 ? somaMeta1 : somaMetaPe > 0 ? somaMetaPe : somaMeta2
-                    }
-
-                    const atingimentoMes =
-                      metaRefMes > 0 && somaRealizado > 0 ? (somaRealizado / metaRefMes) * 100 : 0
-                    const bateuMes = metaRefMes > 0 && somaRealizado >= metaRefMes
-
-                    return (
-                      <tfoot className="bg-slate-100 font-bold border-t-2 border-slate-300 text-slate-800">
-                        <tr>
-                          <td
-                            className="p-2 border-r border-slate-200 text-slate-900 font-bold"
-                            colSpan={2}
-                          >
-                            TOTAL DO MÊS
-                          </td>
-                          <td className="p-2 text-center border-r border-slate-200 text-slate-500 font-mono">
-                            -
-                          </td>
-
-                          {/* Cacau Show: Meta MEC + Meta Cacau */}
-                          {ehCacauShow && (
-                            <>
-                              <td className="p-2 text-right border-r border-slate-200 text-amber-950 font-bold">
-                                {formatBRL(somaMetaMec)}
-                              </td>
-                              <td className="p-2 text-right border-r border-slate-200 text-amber-950 font-bold">
-                                {formatBRL(somaMetaCacau)}
-                              </td>
-                            </>
-                          )}
-
-                          {/* Pingo Doce: Meta 1 + Meta 2 */}
-                          {ehPingoDoce && (
-                            <>
-                              <td className="p-2 text-right border-r border-slate-200 font-bold">
-                                {formatBRL(somaMeta1)}
-                              </td>
-                              <td className="p-2 text-right border-r border-slate-200 font-bold">
-                                {formatBRL(somaMeta2)}
-                              </td>
-                            </>
-                          )}
-
-                          {/* Under Down e Havaianas: PE + Meta 1 + Meta 2 + Meta 3 */}
-                          {(ehUnderDown || ehHavaianas) && (
-                            <>
-                              <td className="p-2 text-right border-r border-slate-200 text-blue-900 font-bold">
-                                {formatBRL(somaMetaPe)}
-                              </td>
-                              <td className="p-2 text-right border-r border-slate-200 text-emerald-900 font-bold">
-                                {formatBRL(somaMeta1)}
-                              </td>
-                              <td className="p-2 text-right border-r border-slate-200 font-bold">
-                                {formatBRL(somaMeta2)}
-                              </td>
-                              <td className="p-2 text-right border-r border-slate-200 font-bold">
-                                {formatBRL(somaMeta3)}
-                              </td>
-                            </>
-                          )}
-
-                          {/* Realizado Faturamento Total */}
-                          <td
-                            className={`p-2 text-right border-r border-slate-200 font-bold ${
-                              bateuMes
-                                ? 'text-emerald-800 bg-emerald-50'
-                                : somaRealizado > 0
-                                  ? 'text-slate-900'
-                                  : 'text-slate-400'
-                            }`}
-                          >
-                            {formatBRL(somaRealizado)}
-                          </td>
-
-                          {/* % Atingimento Acumulado do Mês */}
-                          <td
-                            className={`p-2 text-center border-r border-slate-200 font-bold ${
-                              bateuMes
-                                ? 'text-emerald-700'
-                                : atingimentoMes > 0
-                                  ? 'text-slate-700'
-                                  : 'text-slate-400'
-                            }`}
-                          >
-                            {formatPercent(atingimentoMes)}
-                          </td>
-
-                          {/* TM e Tickets */}
-                          <td className="p-2 text-right border-r border-slate-200 text-slate-600 font-normal">
-                            {qtdDiasComMetaTm > 0 ? formatBRL(somaMetaTm / qtdDiasComMetaTm) : '-'}
-                          </td>
-                          <td className="p-2 text-right border-r border-slate-200 text-slate-700 font-normal">
-                            {somaRealizadoTickets > 0 && somaRealizado > 0
-                              ? formatBRL(somaRealizado / somaRealizadoTickets)
-                              : qtdDiasComTmReal > 0
-                                ? formatBRL(somaRealizadoTm / qtdDiasComTmReal)
-                                : '-'}
-                          </td>
-                          <td className="p-2 text-right border-r border-slate-200 text-slate-600 font-normal">
-                            {formatNumero(somaMetaTickets)}
-                          </td>
-                          <td className="p-2 text-right border-r border-slate-200 text-slate-700 font-normal">
-                            {formatNumero(somaRealizadoTickets)}
-                          </td>
-
-                          <td className="p-2 text-slate-500 font-normal">-</td>
-                          <td className="p-2 text-center text-slate-400 font-normal">-</td>
-                        </tr>
-                      </tfoot>
-                    )
-                  })()}
-                </table>
-              </div>
-            )}
-          </div>
-        </div>
+            </div>
+          )}
+        </>
       )}
 
       {/* MODAL 1: IMPORTAÇÃO DE PLANILHA */}
-      {lojaAtiva && (
+      {lojaAtiva && !modoTodasLojas && (
         <ModalImportacaoMetas
           open={modalImportacaoOpen}
           onOpenChange={setModalImportacaoOpen}
