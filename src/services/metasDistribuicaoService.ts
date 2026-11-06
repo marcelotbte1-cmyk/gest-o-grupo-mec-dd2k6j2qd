@@ -676,9 +676,7 @@ export function calcularDistribuicaoFuturaPura(params: {
     // Proporção final (dias fechados recebem peso 0; dias abertos rateiam proporcionalmente)
     const proporcao = d.aberto && somaPesosAbertos > 0 ? d.pesoBase / somaPesosAbertos : 0
 
-    const pesoFinalPct = proposto
-      ? Math.round(proposto.pesoFinalPct * 100) / 100
-      : Math.round(proporcao * 10000) / 100
+    const pesoFinalPct = Math.round(proporcao * 10000) / 100
 
     const metaFatDia = proposto
       ? Math.round(proposto.metaFaturamentoDia * 100) / 100
