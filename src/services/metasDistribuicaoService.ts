@@ -16,6 +16,12 @@ import pb from '@/lib/pocketbase/client'
 import type { Loja, MetaDistribuicaoDiaria, MetaMensal } from '@/types'
 import { obterFeriado } from '@/lib/pontoCalculos'
 import { identificarLayoutLoja, LayoutFechamentoTipo } from './metasFechamentoImport'
+import {
+  carregarPesosPropostosParaGeracao,
+  mapearDatasEquivalentes2025,
+  extrairTickets2025PorData,
+} from './metasDistribuicaoPesos2025'
+import { formatarDataHoraGravacao } from './metasDistribuicaoFormat'
 
 export const NOMES_DIAS_SEMANA = [
   'Domingo',
@@ -87,7 +93,23 @@ export interface ResumoCalculoDistribuicao {
   mensagemHistorico?: string
   pesosPorDiaSemana: Record<number, HistoricoDiaSemanaResumo>
   dias: DiaDistribuicaoCalculado[]
+  // Origem dos pesos: 'pesos_propostos_2025' quando a geração usou a proposta
+  // gravada em configuracoes_loja ('Propor pesos com base em 2025');
+  // ausente quando usa a régua por dia da semana
+  origemPesos?: 'pesos_propostos_2025'
+  pesosPropostosGravadoEm?: string
+  fatorPesosPropostos?: number
   totaisMetasCalculadas: {
+    metaFaturamento: number
+    metaMec: number
+    metaCacau: number
+    metaPe: number
+    meta1: number
+    meta2: number
+    meta3: number
+    metaTickets: number
+  }
+  totaisMetasOriginal: {
     metaFaturamento: number
     metaMec: number
     metaCacau: number
@@ -397,6 +419,15 @@ export function calcularDistribuicaoFuturaPura(params: {
       ticket_medio?: number
     }
   >
+  // Pesos diários propostos ("Propor pesos com base em 2025") para a MESMA
+  // competência futura. Presente => a distribuição usa os pesos POR DATA
+  // (venda 2025 do dia posicionalmente equivalente × fator gravado).
+  pesosPropostosPorData?: Record<string, number>
+  fatorPesosPropostos?: number
+  gravadoEmPesosPropostos?: string
+  // Registros diários do mês histórico (necessários para tickets 2025 no modo
+  // pesos propostos; opcional nos demais modos)
+  historicoDias?: Partial<MetaDistribuicaoDiaria>[]
   avisosIniciais?: string[]
 }): ResumoCalculoDistribuicao {
   const {
@@ -411,8 +442,15 @@ export function calcularDistribuicaoFuturaPura(params: {
     diasHistoricoEncontrados,
     campanhasDatas = [],
     fechamentosExistentesPorData = new Map(),
+    pesosPropostosPorData,
+    fatorPesosPropostos,
+    gravadoEmPesosPropostos,
+    historicoDias = [],
     avisosIniciais = [],
   } = params
+
+  const usarPesosPropostos =
+    !!pesosPropostosPorData && Object.keys(pesosPropostosPorData).length > 0
 
   const avisos = [...avisosIniciais]
   const [anoFuturo, mesFuturo] = competenciaFutura.split('-').map((v) => parseInt(v, 10))
@@ -512,8 +550,114 @@ export function calcularDistribuicaoFuturaPura(params: {
     )
   }
 
+  // ====== MODO PESOS PROPOSTOS ("Propor pesos com base em 2025") ======
+  // Meta do dia = peso gravado (venda 2025 do dia posicionalmente equivalente)
+  // × fator gravado na proposta. Dias fechados recebem zero e NÃO entram no
+  // rateio. O resíduo (arredondamentos + meta − soma base) fecha no ÚLTIMO
+  // dia aberto COM base maior que zero.
+  let diasPropostos: {
+    metaFaturamentoDia: number
+    metaMecDia: number
+    metaCacauDia: number
+    metaPeDia: number
+    meta1Dia: number
+    meta2Dia: number
+    meta3Dia: number
+    metaTicketsDia: number
+    metaTmDia: number
+    avisoAjuste?: string
+  } | null = null
+
+  if (usarPesosPropostos) {
+    const fator = fatorPesosPropostos && fatorPesosPropostos > 0 ? fatorPesosPropostos : 1
+    const somaPesosAbertosProp = diasMontados.reduce(
+      (acc, d) => acc + (d.aberto ? pesosPropostosPorData![d.dataStr] || 0 : 0),
+      0,
+    )
+
+    if (somaPesosAbertosProp <= 0) {
+      avisos.push(
+        'A proposta de pesos diários 2025 gravada não possui vendas para os dias abertos desta competência; a geração usou os pesos históricos por dia da semana.',
+      )
+    } else {
+      const bruto = (d: DiaMontado) =>
+        d.aberto ? (pesosPropostosPorData![d.dataStr] || 0) * fator : 0
+
+      // Equivalência posicional com 2025 (para tickets 2025 no dia equivalente)
+      const datasEquivalentes = mapearDatasEquivalentes2025(competenciaFutura, competenciaHistorica)
+
+      // Passo 1: metas brutas por dia, antes do ajuste de fechamento
+      const metasBrutas = new Map<number, number>()
+      for (const d of diasMontados) metasBrutas.set(d.dia, bruto(d))
+
+      // Passo 2: ajuste de fechamento no último dia aberto com base > 0
+      const ultimoDiaBase = [...diasMontados].reverse().find((d) => d.aberto && bruto(d) > 0)
+      const somaBruta = diasMontados.reduce((acc, dd) => acc + (metasBrutas.get(dd.dia) || 0), 0)
+      if (ultimoDiaBase) {
+        const ajusteUltimoDia = Math.round((metas.metaFaturamentoMensal - somaBruta) * 100) / 100
+        metasBrutas.set(ultimoDiaBase.dia, metasBrutas.get(ultimoDiaBase.dia)! + ajusteUltimoDia)
+      }
+
+      // proporção de cada dia sobre a soma das bases da proposta
+      const proporcaoProp = (d: DiaMontado) =>
+        somaPesosAbertosProp > 0 && d.aberto
+          ? (pesosPropostosPorData![d.dataStr] || 0) / somaPesosAbertosProp
+          : 0
+
+      // Tickets: venda 2025 do equivalente × fator (inteiro), quando a proposta
+      // gravada os define; caso contrário, rateio pela meta de tickets mensal.
+      const tks2025PorData = extrairTickets2025PorData(historicoDias)
+      const metaTicketsMensalEfetiva =
+        metas.metaTicketsMensal && metas.metaTicketsMensal > 0
+          ? metas.metaTicketsMensal
+          : metas.metaTmMensal && metas.metaTmMensal > 0
+            ? Math.round(metas.metaFaturamentoMensal / metas.metaTmMensal)
+            : 0
+
+      const diaSemanal: { metaTicketsDia: number; metaTmDia: number }[] = []
+      for (const d of diasMontados) {
+        const metaFatDia = metasBrutas.get(d.dia) || 0
+        const tks2025 = historicoDias.length
+          ? (() => {
+              const eq = datasEquivalentes.get(d.dataStr)
+              if (!eq) return 0
+              const v = tks2025PorData.get(eq) || 0
+              return v > 0 ? Math.round(v * fator) : 0
+            })()
+          : 0
+
+        let tksDia = 0
+        if (tks2025 > 0) {
+          tksDia = tks2025
+        } else if (metaTicketsMensalEfetiva > 0 && somaPesosAbertosProp > 0) {
+          tksDia = Math.round(metaTicketsMensalEfetiva * proporcaoProp(d))
+        }
+
+        // TM do dia = meta do dia ÷ tickets do dia (mesma lógica da proposta)
+        const tmDia = tksDia > 0 ? Math.round((metaFatDia / tksDia) * 100) / 100 : 0
+        diaSemanal.push({ metaTicketsDia: tksDia, metaTmDia: tmDia })
+      }
+
+      diasPropostos = diaSemanal as unknown as NonNullable<typeof diasPropostos>
+    }
+  }
+
   // Soma dos pesos base apenas dos dias abertos
   const somaPesosAbertos = diasMontados.reduce((acc, d) => acc + (d.aberto ? d.pesoBase : 0), 0)
+
+  // Proporção da base 2025 do dia sobre a soma das bases (modo pesos propostos)
+  const somaPesosAbertosProp =
+    usarPesosPropostos && pesosPropostosPorData
+      ? diasMontados.reduce(
+          (acc, d) => acc + (d.aberto ? pesosPropostosPorData[d.dataStr] || 0 : 0),
+          0,
+        )
+      : 0
+  const proporcaoPropostos = (dia: number): number => {
+    const d = diasMontados[dia - 1]
+    if (!d || !d.aberto || somaPesosAbertosProp <= 0) return 0
+    return (pesosPropostosPorData?.[d.dataStr] || 0) / somaPesosAbertosProp
+  }
 
   const diasCalculados: DiaDistribuicaoCalculado[] = []
 
@@ -527,41 +671,79 @@ export function calcularDistribuicaoFuturaPura(params: {
   let somaTicketsCalc = 0
 
   for (const d of diasMontados) {
+    const proposto = usarPesosPropostos && diasPropostos ? diasPropostos[d.dia - 1] : null
+
     // Proporção final (dias fechados recebem peso 0; dias abertos rateiam proporcionalmente)
     const proporcao = d.aberto && somaPesosAbertos > 0 ? d.pesoBase / somaPesosAbertos : 0
 
-    const pesoFinalPct = Math.round(proporcao * 10000) / 100
+    const pesoFinalPct = proposto
+      ? Math.round(proposto.pesoFinalPct * 100) / 100
+      : Math.round(proporcao * 10000) / 100
 
-    const metaFatDia = d.aberto
-      ? Math.round(metas.metaFaturamentoMensal * proporcao * 100) / 100
-      : 0
-    const metaMecDia =
-      d.aberto && metas.metaMecMensal ? Math.round(metas.metaMecMensal * proporcao * 100) / 100 : 0
-    const metaCacauDia =
-      d.aberto && metas.metaCacauMensal
+    const metaFatDia = proposto
+      ? Math.round(proposto.metaFaturamentoDia * 100) / 100
+      : d.aberto
+        ? Math.round(metas.metaFaturamentoMensal * proporcao * 100) / 100
+        : 0
+    const metaMecDia = proposto
+      ? d.aberto && metas.metaMecMensal
+        ? Math.round(metas.metaMecMensal * proporcaoPropostos(d.dia) * 100) / 100
+        : 0
+      : d.aberto && metas.metaMecMensal
+        ? Math.round(metas.metaMecMensal * proporcao * 100) / 100
+        : 0
+    const metaCacauDia = proposto
+      ? d.aberto && metas.metaCacauMensal
+        ? Math.round(metas.metaCacauMensal * proporcaoPropostos(d.dia) * 100) / 100
+        : 0
+      : d.aberto && metas.metaCacauMensal
         ? Math.round(metas.metaCacauMensal * proporcao * 100) / 100
         : 0
-    const metaPeDia =
-      d.aberto && metas.metaPeMensal ? Math.round(metas.metaPeMensal * proporcao * 100) / 100 : 0
-    const meta1Dia =
-      d.aberto && metas.meta1Mensal
+    const metaPeDia = proposto
+      ? d.aberto && metas.metaPeMensal
+        ? Math.round(metas.metaPeMensal * proporcaoPropostos(d.dia) * 100) / 100
+        : 0
+      : d.aberto && metas.metaPeMensal
+        ? Math.round(metas.metaPeMensal * proporcao * 100) / 100
+        : 0
+    const meta1Dia = proposto
+      ? d.aberto && metas.meta1Mensal
+        ? Math.round(metas.meta1Mensal * proporcaoPropostos(d.dia) * 100) / 100
+        : d.aberto
+          ? metaFatDia
+          : 0
+      : d.aberto && metas.meta1Mensal
         ? Math.round(metas.meta1Mensal * proporcao * 100) / 100
         : d.aberto
           ? metaFatDia
           : 0
-    const meta2Dia =
-      d.aberto && metas.meta2Mensal ? Math.round(metas.meta2Mensal * proporcao * 100) / 100 : 0
-    const meta3Dia =
-      d.aberto && metas.meta3Mensal ? Math.round(metas.meta3Mensal * proporcao * 100) / 100 : 0
+    const meta2Dia = proposto
+      ? d.aberto && metas.meta2Mensal
+        ? Math.round(metas.meta2Mensal * proporcaoPropostos(d.dia) * 100) / 100
+        : 0
+      : d.aberto && metas.meta2Mensal
+        ? Math.round(metas.meta2Mensal * proporcao * 100) / 100
+        : 0
+    const meta3Dia = proposto
+      ? d.aberto && metas.meta3Mensal
+        ? Math.round(metas.meta3Mensal * proporcaoPropostos(d.dia) * 100) / 100
+        : 0
+      : d.aberto && metas.meta3Mensal
+        ? Math.round(metas.meta3Mensal * proporcao * 100) / 100
+        : 0
 
-    const metaTmDia = metas.metaTmMensal || 0
-    const metaTicketsDia = d.aberto
-      ? metaTmDia > 0
-        ? Math.round(metaFatDia / metaTmDia)
-        : metas.metaTicketsMensal
-          ? Math.round(metas.metaTicketsMensal * proporcao)
-          : 0
-      : 0
+    const metaTmDia = proposto ? proposto.metaTmDia : metas.metaTmMensal || 0
+    const metaTicketsDia = proposto
+      ? d.aberto
+        ? proposto.metaTicketsDia
+        : 0
+      : d.aberto
+        ? metaTmDia > 0
+          ? Math.round(metaFatDia / metaTmDia)
+          : metas.metaTicketsMensal
+            ? Math.round(metas.metaTicketsMensal * proporcao)
+            : 0
+        : 0
 
     // Fechamento real já existente para a data
     const fReal = fechamentosExistentesPorData.get(d.dataStr)
@@ -613,7 +795,7 @@ export function calcularDistribuicaoFuturaPura(params: {
       realizadoTmDia: realizadoTm,
       origemRealizado,
       auditado,
-      aviso: d.avisoDia,
+      aviso: [d.avisoDia, proposto?.avisoAjuste].filter(Boolean).join(' ') || undefined,
     })
   }
 
@@ -633,6 +815,14 @@ export function calcularDistribuicaoFuturaPura(params: {
     temBaseHistorica,
     pesosPorDiaSemana,
     dias: diasCalculados,
+    ...(usarPesosPropostos && diasPropostos
+      ? {
+          origemPesos: 'pesos_propostos_2025' as const,
+          pesosPropostosGravadoEm: gravadoEmPesosPropostos,
+          fatorPesosPropostos:
+            fatorPesosPropostos && fatorPesosPropostos > 0 ? fatorPesosPropostos : 1,
+        }
+      : {}),
     totaisMetasCalculadas: {
       metaFaturamento: Math.round(somaMetaFatCalc * 100) / 100,
       metaMec: Math.round(somaMetaMecCalc * 100) / 100,
@@ -642,6 +832,16 @@ export function calcularDistribuicaoFuturaPura(params: {
       meta2: Math.round(somaMeta2Calc * 100) / 100,
       meta3: Math.round(somaMeta3Calc * 100) / 100,
       metaTickets: somaTicketsCalc,
+    },
+    totaisMetasOriginal: {
+      metaFaturamento: metas.metaFaturamentoMensal,
+      metaMec: metas.metaMecMensal || 0,
+      metaCacau: metas.metaCacauMensal || 0,
+      metaPe: metas.metaPeMensal || 0,
+      meta1: metas.meta1Mensal || 0,
+      meta2: metas.meta2Mensal || 0,
+      meta3: metas.meta3Mensal || 0,
+      metaTickets: metas.metaTicketsMensal || 0,
     },
     avisos,
   }
@@ -705,6 +905,12 @@ export async function prepararPreviaDistribuicaoHistorica(
 
   const resultadoPesos = calcularPesosHistoricosDiasSemana(historicoDistribuicao, totalDiasMesHist)
 
+  // 3b. Pesos diários propostos gravados ("Propor pesos com base em 2025"):
+  // quando a proposta gravada em configuracoes_loja é para a MESMA competência
+  // futura, a distribuição usa os pesos POR DATA (venda 2025 do dia
+  // posicionalmente equivalente × fator gravado) no lugar da régua semanal.
+  const pesosPropostos = await carregarPesosPropostosParaGeracao(lojaId, competenciaFutura)
+
   // 5. Buscar campanhas cadastradas para a loja nesta competência futura
   const [anoFuturo] = competenciaFutura.split('-').map((v) => parseInt(v, 10))
   let campanhasDatas: string[] = []
@@ -746,6 +952,14 @@ export async function prepararPreviaDistribuicaoHistorica(
     diasHistoricoEncontrados: historicoDistribuicao.length,
     campanhasDatas,
     fechamentosExistentesPorData: fechamentosMap,
+    ...(pesosPropostos
+      ? {
+          pesosPropostosPorData: pesosPropostos.pesos,
+          fatorPesosPropostos: pesosPropostos.fator,
+          gravadoEmPesosPropostos: pesosPropostos.gravadoEm,
+        }
+      : {}),
+    historicoDias: historicoDistribuicao,
     avisosIniciais: resultadoPesos.avisos,
   })
 }
@@ -843,7 +1057,10 @@ export async function salvarDistribuicaoDiariaConfirmada(
         campo: 'geracao_distribuicao_historica',
         valor_anterior: '',
         valor_novo: `Distribuição gerada para ${resumo.lojaCodigo} em ${resumo.competenciaFutura} (${diasCriados + diasAtualizados} dias, base ${resumo.competenciaHistorica})`,
-        justificativa: `Redistribuição proporcional por peso histórico do dia da semana do ano anterior`,
+        justificativa:
+          resumo.origemPesos === 'pesos_propostos_2025'
+            ? 'Distribuição proporcional pelos pesos diários propostos com base no realizado de 2025'
+            : `Redistribuição proporcional por peso histórico do dia da semana do ano anterior`,
       })
     } catch (eAudit) {
       console.warn('Aviso ao registrar auditoria da distribuição:', eAudit)

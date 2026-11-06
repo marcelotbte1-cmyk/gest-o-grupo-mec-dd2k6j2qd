@@ -16,6 +16,7 @@ import {
   salvarDistribuicaoDiariaConfirmada,
   ResumoCalculoDistribuicao,
 } from '@/services/metasDistribuicaoService'
+import { formatarDataHoraGravacao } from '@/services/metasDistribuicaoFormat'
 import { useAuth } from '@/contexts/AuthContext'
 
 interface ModalDistribuicaoHistoricaProps {
@@ -220,7 +221,11 @@ export const ModalDistribuicaoHistorica: React.FC<ModalDistribuicaoHistoricaProp
               {/* CARD RESUMO EXECUTIVO (TEXTO LINEAR SEM BADGES) */}
               <div className="bg-white p-3.5 rounded-xl border border-slate-200 text-xs space-y-2.5">
                 <div className="font-semibold text-slate-800 pb-1.5 border-b border-slate-100 flex items-center justify-between">
-                  <span>Resumo do Rateio — Regra de Equivalência de Dias da Semana</span>
+                  <span>
+                    {resumoPrevia.origemPesos === 'pesos_propostos_2025'
+                      ? 'Resumo do Rateio — Pesos diários propostos com base em 2025'
+                      : 'Resumo do Rateio — Regra de Equivalência de Dias da Semana'}
+                  </span>
                   <span className="text-[11px] text-slate-500 font-normal">
                     Fonte mensal: metas_mensais (inalterada)
                   </span>
@@ -279,33 +284,56 @@ export const ModalDistribuicaoHistorica: React.FC<ModalDistribuicaoHistoricaProp
                   </div>
                 </div>
 
-                {/* PESOS CALCULADOS POR DIA DA SEMANA HISTÓRICO */}
-                <div className="pt-2 border-t border-slate-100">
-                  <span className="text-[11px] font-semibold text-slate-700 block mb-1">
-                    Pesos históricos por dia da semana (mesmo mês ano anterior):
-                  </span>
-                  <div className="grid grid-cols-7 gap-1.5 text-center text-[11px]">
-                    {[0, 1, 2, 3, 4, 5, 6].map((d) => {
-                      const itemSem = resumoPrevia.pesosPorDiaSemana[d]
-                      const pesoPct = itemSem
-                        ? (itemSem.pesoHistoricoBruto * 100).toFixed(1)
-                        : '0.0'
-                      return (
-                        <div key={d} className="bg-slate-50 border border-slate-200 p-1 rounded">
-                          <span className="text-slate-500 block font-medium">
-                            {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'][d]}
-                          </span>
-                          <strong className="text-slate-800 font-mono">{pesoPct}%</strong>
-                          {itemSem?.semHistorico && (
-                            <span className="text-[9px] text-amber-700 block leading-tight">
-                              médio
-                            </span>
-                          )}
-                        </div>
-                      )
-                    })}
+                {/* ORIGEM DOS PESOS QUANDO HÁ PROPOSTA GRAVADA PARA A COMPETÊNCIA */}
+                {resumoPrevia.origemPesos === 'pesos_propostos_2025' && (
+                  <div className="pt-2 border-t border-slate-100">
+                    <span className="text-[11px] text-slate-600 block leading-relaxed">
+                      Origem dos pesos: <strong>Pesos diários propostos com base em 2025</strong>{' '}
+                      (gravados em {formatarDataHoraGravacao(resumoPrevia.pesosPropostosGravadoEm)})
+                      — fator aplicado:{' '}
+                      <strong>
+                        {(resumoPrevia.fatorPesosPropostos || 1) - 1 >= 0 ? '+' : ''}
+                        {(((resumoPrevia.fatorPesosPropostos || 1) - 1) * 100)
+                          .toFixed(1)
+                          .replace('.', ',')}
+                        % sobre 2025
+                      </strong>
+                      . Cada dia recebe a venda 2025 do dia posicionalmente equivalente (1ª segunda
+                      ↔ 1ª segunda) multiplicada pelo fator, fechando o somatório com a meta mensal
+                      no último dia com venda.
+                    </span>
                   </div>
-                </div>
+                )}
+
+                {/* PESOS CALCULADOS POR DIA DA SEMANA HISTÓRICO */}
+                {resumoPrevia.origemPesos !== 'pesos_propostos_2025' && (
+                  <div className="pt-2 border-t border-slate-100">
+                    <span className="text-[11px] font-semibold text-slate-700 block mb-1">
+                      Pesos históricos por dia da semana (mesmo mês ano anterior):
+                    </span>
+                    <div className="grid grid-cols-7 gap-1.5 text-center text-[11px]">
+                      {[0, 1, 2, 3, 4, 5, 6].map((d) => {
+                        const itemSem = resumoPrevia.pesosPorDiaSemana[d]
+                        const pesoPct = itemSem
+                          ? (itemSem.pesoHistoricoBruto * 100).toFixed(1)
+                          : '0.0'
+                        return (
+                          <div key={d} className="bg-slate-50 border border-slate-200 p-1 rounded">
+                            <span className="text-slate-500 block font-medium">
+                              {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'][d]}
+                            </span>
+                            <strong className="text-slate-800 font-mono">{pesoPct}%</strong>
+                            {itemSem?.semHistorico && (
+                              <span className="text-[9px] text-amber-700 block leading-tight">
+                                médio
+                              </span>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* AVISOS DO RATEIO (CASOS DE BORDA) */}
                 {resumoPrevia.avisos.length > 0 && (
