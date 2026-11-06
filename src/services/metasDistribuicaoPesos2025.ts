@@ -118,3 +118,30 @@ export function descreverOrigemPesosPropostos(resumo: {
     resumo.pesosPropostosGravadoEm,
   )})`
 }
+
+/**
+ * Realizados do mês histórico por data: faturamento (maior registro por data, como na
+ * proposta de pesos) e tickets do mesmo registro. Base do fallback de média para dias
+ * sem equivalente posicional.
+ */
+export function extrairRealizadosHistoricoPorData(
+  historicoDias: Partial<MetaDistribuicaoDiaria>[],
+): {
+  vendas: Map<string, number>
+  tickets: Map<string, number>
+} {
+  const vendas = new Map<string, number>()
+  const tickets = new Map<string, number>()
+  for (const item of historicoDias) {
+    const data = (item.data || '').substring(0, 10)
+    if (!data) continue
+    const val = Number(item.realizado_faturamento_dia) || 0
+    const tks = Number(item.realizado_tickets_dia) || 0
+    const atual = vendas.get(data)
+    if (atual === undefined || val > atual) {
+      vendas.set(data, val)
+      tickets.set(data, tks)
+    }
+  }
+  return { vendas, tickets }
+}

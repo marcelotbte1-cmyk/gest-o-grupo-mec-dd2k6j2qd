@@ -216,24 +216,14 @@ export async function proporPesosComBase2025(
     inverso2025.set(`${info.diaSemana}:${info.ocorrencia}`, data)
   }
 
-  // Média dos realizados das ocorrências ANTERIORES do mesmo dia da semana em 2025
-  const mediaAnterioresPorOcorrencia = new Map<string, number>()
-  for (const [chave, data2025] of inverso2025.entries()) {
-    const [wdStr, occStr] = chave.split(':')
-    const wd = Number(wdStr)
-    const occ = Number(occStr)
-    const valores: number[] = []
-    for (let o = 1; o < occ; o++) {
-      const dAnt = inverso2025.get(`${wd}:${o}`)
-      if (!dAnt) continue
-      const v = vendas2025PorData.get(dAnt)
-      if (v !== undefined && v > 0) valores.push(v)
-    }
-    mediaAnterioresPorOcorrencia.set(
-      chave,
-      valores.length > 0 ? valores.reduce((s, v) => s + v, 0) / valores.length : 0,
-    )
-  }
+  // Média dos realizados (faturamento e tickets) das ocorrências ANTERIORES do mesmo
+  // dia da semana em 2025, por data do mês vigente (fallback para dias sem equivalente)
+  const mediasAnteriores = calcularMediasOcorrenciasAnteriores(
+    competencia,
+    competencia2025,
+    vendas2025PorData,
+    tickets2025PorData,
+  )
 
   // 5. Regras de abertura do mês vigente
   const aberturas = await calcularAberturaDias(lojaId, anoAtual, mes)
@@ -270,7 +260,7 @@ export async function proporPesosComBase2025(
     } else {
       // Sem equivalente posicional: média das ocorrências anteriores do mesmo dia da semana
       origem = 'media_anteriores'
-      peso = mediaAnterioresPorOcorrencia.get(`${info.diaSemana}:${info.ocorrencia}`) || 0
+      peso = mediasAnteriores.get(dataAtual)?.mediaFaturamento || 0
       if (peso <= 0) origem = 'zero_sem_venda'
     }
 
@@ -310,7 +300,11 @@ export async function proporPesosComBase2025(
       continue
     }
 
-    const tks2025 = d.dataEquivalente2025 ? tickets2025PorData.get(d.dataEquivalente2025) || 0 : 0
+    const tks2025 = d.dataEquivalente2025
+      ? tickets2025PorData.get(d.dataEquivalente2025) || 0
+      : d.origemPeso === 'media_anteriores'
+        ? Math.round(mediasAnteriores.get(d.data)?.mediaTickets || 0)
+        : 0
     d.tickets2025 = tks2025
 
     let tksProp = 0
@@ -363,6 +357,73 @@ export function formatarFatorCrescimento(fator: number): string {
   const pct = (fator - 1) * 100
   const sinal = pct > 0 ? '+' : pct < 0 ? '' : ''
   return `${sinal}${pct.toFixed(1).replace('.', ',')}% sobre 2025`
+}
+
+/**
+ * Média dos realizados das ocorrências ANTERIORES do mesmo dia da semana no mês
+ * histórico, por data do mês futuro (ex.: 5ª segunda ↔ média das segundas 1ª a 4ª).
+ * Usada como fallback de peso e de tickets para dias sem equivalente posicional e
+ * para dias abertos com peso gravado zero. Valores zero ou ausentes não entram na média.
+ */
+export interface MediaOcorrenciasAnteriores {
+  diaSemanaNome: string
+  ocorrencia: number
+  qtdAnteriores: number
+  mediaFaturamento: number
+  mediaTickets: number
+}
+
+export function calcularMediasOcorrenciasAnteriores(
+  competenciaFutura: string,
+  competenciaHistorica: string,
+  vendasHistPorData: Map<string, number>,
+  ticketsHistPorData: Map<string, number>,
+): Map<string, MediaOcorrenciasAnteriores> {
+  const montarOcorrencias = (competencia: string) => {
+    const [ano, mes] = competencia.split('-').map((v) => parseInt(v, 10))
+    const totalDias = new Date(ano, mes, 0).getDate()
+    const contador: Record<number, number> = {}
+    const porData = new Map<string, { diaSemana: number; ocorrencia: number }>()
+    for (let d = 1; d <= totalDias; d++) {
+      const wd = new Date(Date.UTC(ano, mes - 1, d, 12)).getUTCDay()
+      contador[wd] = (contador[wd] || 0) + 1
+      const data = `${ano}-${String(mes).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+      porData.set(data, { diaSemana: wd, ocorrencia: contador[wd] })
+    }
+    return porData
+  }
+
+  const futuras = montarOcorrencias(competenciaFutura)
+  const historicas = montarOcorrencias(competenciaHistorica)
+  const inversoHist = new Map<string, string>()
+  for (const [data, info] of historicas.entries()) {
+    inversoHist.set(`${info.diaSemana}:${info.ocorrencia}`, data)
+  }
+
+  const media = (valores: number[]) =>
+    valores.length > 0 ? valores.reduce((s, v) => s + v, 0) / valores.length : 0
+
+  const resultado = new Map<string, MediaOcorrenciasAnteriores>()
+  for (const [dataFutura, info] of futuras.entries()) {
+    const vendas: number[] = []
+    const tickets: number[] = []
+    for (let o = 1; o < info.ocorrencia; o++) {
+      const dAnt = inversoHist.get(`${info.diaSemana}:${o}`)
+      if (!dAnt) continue
+      const v = vendasHistPorData.get(dAnt)
+      if (v !== undefined && v > 0) vendas.push(v)
+      const t = ticketsHistPorData.get(dAnt)
+      if (t !== undefined && t > 0) tickets.push(t)
+    }
+    resultado.set(dataFutura, {
+      diaSemanaNome: NOMES_DIAS_SEMANA[info.diaSemana],
+      ocorrencia: info.ocorrencia,
+      qtdAnteriores: vendas.length,
+      mediaFaturamento: media(vendas),
+      mediaTickets: media(tickets),
+    })
+  }
+  return resultado
 }
 
 /**

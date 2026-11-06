@@ -20,7 +20,9 @@ import {
   carregarPesosPropostosParaGeracao,
   mapearDatasEquivalentes2025,
   extrairTickets2025PorData,
+  extrairRealizadosHistoricoPorData,
 } from './metasDistribuicaoPesos2025'
+import { calcularMediasOcorrenciasAnteriores } from './metasPesos2025'
 import { formatarDataHoraGravacao } from './metasDistribuicaoFormat'
 
 export const NOMES_DIAS_SEMANA = [
@@ -568,10 +570,55 @@ export function calcularDistribuicaoFuturaPura(params: {
     avisoAjuste?: string
   } | null = null
 
+  // Pesos efetivos por data: o peso gravado; para dia ABERTO com peso gravado zero ou
+  // ausente, média das ocorrências anteriores do mesmo dia da semana em 2025 (fallback)
+  const pesosEfetivosProp: Record<string, number> = {}
+  const ticketsFallbackProp = new Map<string, number>()
+
   if (usarPesosPropostos) {
     const fator = fatorPesosPropostos && fatorPesosPropostos > 0 ? fatorPesosPropostos : 1
+    const datasEquivalentesProp = mapearDatasEquivalentes2025(
+      competenciaFutura,
+      competenciaHistorica,
+    )
+    const realizados2025 = extrairRealizadosHistoricoPorData(historicoDias)
+    const mediasFallback = calcularMediasOcorrenciasAnteriores(
+      competenciaFutura,
+      competenciaHistorica,
+      realizados2025.vendas,
+      realizados2025.tickets,
+    )
+    for (const d of diasMontados) {
+      const gravado = pesosPropostosPorData![d.dataStr] || 0
+      pesosEfetivosProp[d.dataStr] = gravado
+      if (!d.aberto || gravado > 0) continue
+      const media = mediasFallback.get(d.dataStr)
+      const ocorrencia = Math.ceil(d.dia / 7)
+      const [anoD, mesD, diaD] = d.dataStr.split('-')
+      const dataBR = `${diaD}/${mesD}/${anoD}`
+      const motivo = datasEquivalentesProp.get(d.dataStr)
+        ? 'com peso gravado zero em 2025'
+        : 'sem equivalente em 2025'
+      const nomeDia = d.diaSemanaNome.toLowerCase()
+      if (media && media.mediaFaturamento > 0) {
+        pesosEfetivosProp[d.dataStr] = media.mediaFaturamento
+        ticketsFallbackProp.set(d.dataStr, media.mediaTickets)
+        const valorMedia = media.mediaFaturamento.toLocaleString('pt-BR', {
+          style: 'currency',
+          currency: 'BRL',
+        })
+        avisos.push(
+          `${dataBR} (${ocorrencia}ª ${nomeDia}) ${motivo} — usada a média das ocorrências anteriores de ${d.diaSemanaNome} (${valorMedia}) × fator.`,
+        )
+      } else {
+        avisos.push(
+          `${dataBR} (${ocorrencia}ª ${nomeDia}) ${motivo} e sem ocorrências anteriores com venda em 2025 — peso mantido zero.`,
+        )
+      }
+    }
+
     const somaPesosAbertosProp = diasMontados.reduce(
-      (acc, d) => acc + (d.aberto ? pesosPropostosPorData![d.dataStr] || 0 : 0),
+      (acc, d) => acc + (d.aberto ? pesosEfetivosProp[d.dataStr] || 0 : 0),
       0,
     )
 
@@ -580,11 +627,10 @@ export function calcularDistribuicaoFuturaPura(params: {
         'A proposta de pesos diários 2025 gravada não possui vendas para os dias abertos desta competência; a geração usou os pesos históricos por dia da semana.',
       )
     } else {
-      const bruto = (d: DiaMontado) =>
-        d.aberto ? (pesosPropostosPorData![d.dataStr] || 0) * fator : 0
+      const bruto = (d: DiaMontado) => (d.aberto ? (pesosEfetivosProp[d.dataStr] || 0) * fator : 0)
 
       // Equivalência posicional com 2025 (para tickets 2025 no dia equivalente)
-      const datasEquivalentes = mapearDatasEquivalentes2025(competenciaFutura, competenciaHistorica)
+      const datasEquivalentes = datasEquivalentesProp
 
       // Passo 1: metas brutas por dia, antes do ajuste de fechamento
       const metasBrutas = new Map<number, number>()
@@ -601,7 +647,7 @@ export function calcularDistribuicaoFuturaPura(params: {
       // proporção de cada dia sobre a soma das bases da proposta
       const proporcaoProp = (d: DiaMontado) =>
         somaPesosAbertosProp > 0 && d.aberto
-          ? (pesosPropostosPorData![d.dataStr] || 0) / somaPesosAbertosProp
+          ? (pesosEfetivosProp[d.dataStr] || 0) / somaPesosAbertosProp
           : 0
 
       // Tickets: venda 2025 do equivalente × fator (inteiro), quando a proposta
@@ -617,14 +663,16 @@ export function calcularDistribuicaoFuturaPura(params: {
       const diaSemanal: { metaTicketsDia: number; metaTmDia: number }[] = []
       for (const d of diasMontados) {
         const metaFatDia = metasBrutas.get(d.dia) || 0
-        const tks2025 = historicoDias.length
-          ? (() => {
-              const eq = datasEquivalentes.get(d.dataStr)
-              if (!eq) return 0
-              const v = tks2025PorData.get(eq) || 0
-              return v > 0 ? Math.round(v * fator) : 0
-            })()
-          : 0
+        const tks2025 = ticketsFallbackProp.has(d.dataStr)
+          ? Math.round(ticketsFallbackProp.get(d.dataStr)! * fator)
+          : historicoDias.length
+            ? (() => {
+                const eq = datasEquivalentes.get(d.dataStr)
+                if (!eq) return 0
+                const v = tks2025PorData.get(eq) || 0
+                return v > 0 ? Math.round(v * fator) : 0
+              })()
+            : 0
 
         let tksDia = 0
         if (tks2025 > 0) {
@@ -646,17 +694,13 @@ export function calcularDistribuicaoFuturaPura(params: {
   const somaPesosAbertos = diasMontados.reduce((acc, d) => acc + (d.aberto ? d.pesoBase : 0), 0)
 
   // Proporção da base 2025 do dia sobre a soma das bases (modo pesos propostos)
-  const somaPesosAbertosProp =
-    usarPesosPropostos && pesosPropostosPorData
-      ? diasMontados.reduce(
-          (acc, d) => acc + (d.aberto ? pesosPropostosPorData[d.dataStr] || 0 : 0),
-          0,
-        )
-      : 0
+  const somaPesosAbertosProp = usarPesosPropostos
+    ? diasMontados.reduce((acc, d) => acc + (d.aberto ? pesosEfetivosProp[d.dataStr] || 0 : 0), 0)
+    : 0
   const proporcaoPropostos = (dia: number): number => {
     const d = diasMontados[dia - 1]
     if (!d || !d.aberto || somaPesosAbertosProp <= 0) return 0
-    return (pesosPropostosPorData?.[d.dataStr] || 0) / somaPesosAbertosProp
+    return (pesosEfetivosProp[d.dataStr] || 0) / somaPesosAbertosProp
   }
 
   const diasCalculados: DiaDistribuicaoCalculado[] = []
