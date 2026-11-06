@@ -351,6 +351,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           icon: Clock,
           visible: true,
         },
+        {
+          label: 'Holerite',
+          path: '/rh/holerites',
+          icon: FileText,
+          visible: true,
+        },
       ]
     : hasAccessRH
       ? [
@@ -372,6 +378,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             path: '/rh/folhas-ponto',
             icon: Clock,
             visible: can('ponto', 'visualizar') || isAdmin,
+          },
+          {
+            label: 'Holerite',
+            path: '/rh/holerites',
+            icon: FileText,
+            visible: can('holerites', 'visualizar') || isAdmin || perfil === 'RH',
           },
           {
             label: 'Política Salarial',

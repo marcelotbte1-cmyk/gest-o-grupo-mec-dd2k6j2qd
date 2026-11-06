@@ -41,6 +41,7 @@ export type SubmoduloPermissao =
   | 'folgas'
   | 'documentos'
   | 'ponto'
+  | 'holerites'
   | 'fechamentos'
   | 'metas'
   | 'impostos'
@@ -145,8 +146,13 @@ export const SUBMODULOS_CONFIG: {
   },
   {
     id: 'ponto',
-    nome: 'Folhas de Ponto',
-    descricao: 'Gestão de folhas de ponto mensais, grade diária, saldos e escalas',
+    nome: 'Folha de Ponto',
+    descricao: 'Lançamentos, conferência e fechamento de folha de ponto',
+  },
+  {
+    id: 'holerites',
+    nome: 'Holerites',
+    descricao: 'Importação de demonstrativos de pagamento, envio para assinatura e arquivamento',
   },
   {
     id: 'fechamentos',
@@ -299,6 +305,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     folgas: { visualizar: true, criar: true, editar: true, excluir: true },
     documentos: { visualizar: true, criar: true, editar: true, excluir: true },
     ponto: { visualizar: true, criar: true, editar: true, excluir: true },
+    holerites: { visualizar: true, criar: true, editar: true, excluir: true },
     fechamentos: { visualizar: true, criar: true, editar: true, excluir: true },
     metas: { visualizar: true, criar: true, editar: true, excluir: true },
     impostos: { visualizar: true, criar: true, editar: true, excluir: true },
@@ -327,6 +334,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     folgas: { visualizar: true, criar: true, editar: true, excluir: false },
     documentos: { visualizar: true, criar: true, editar: true, excluir: false },
     ponto: { visualizar: true, criar: true, editar: true, excluir: false },
+    holerites: { visualizar: true, criar: true, editar: true, excluir: false },
     fechamentos: { visualizar: true, criar: true, editar: true, excluir: true },
     metas: { visualizar: true, criar: true, editar: true, excluir: true },
     impostos: { visualizar: true, criar: true, editar: true, excluir: true },
@@ -355,6 +363,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     folgas: { visualizar: true, criar: false, editar: false, excluir: false },
     documentos: { visualizar: true, criar: true, editar: false, excluir: false },
     ponto: { visualizar: true, criar: false, editar: false, excluir: false },
+    holerites: { visualizar: false, criar: false, editar: false, excluir: false },
     fechamentos: { visualizar: true, criar: true, editar: true, excluir: false },
     metas: { visualizar: true, criar: false, editar: false, excluir: false },
     impostos: { visualizar: true, criar: false, editar: false, excluir: false },
@@ -383,6 +392,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     folgas: { visualizar: false, criar: false, editar: false, excluir: false },
     documentos: { visualizar: false, criar: false, editar: false, excluir: false },
     ponto: { visualizar: true, criar: true, editar: true, excluir: false },
+    holerites: { visualizar: false, criar: false, editar: false, excluir: false },
     fechamentos: { visualizar: true, criar: true, editar: true, excluir: false },
     metas: { visualizar: true, criar: false, editar: false, excluir: false },
     impostos: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -411,6 +421,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     folgas: { visualizar: false, criar: false, editar: false, excluir: false },
     documentos: { visualizar: false, criar: false, editar: false, excluir: false },
     ponto: { visualizar: true, criar: false, editar: true, excluir: false },
+    holerites: { visualizar: false, criar: false, editar: false, excluir: false },
     fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
     metas: { visualizar: false, criar: false, editar: false, excluir: false },
     impostos: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -439,6 +450,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     folgas: { visualizar: true, criar: true, editar: true, excluir: true },
     documentos: { visualizar: true, criar: true, editar: true, excluir: true },
     ponto: { visualizar: true, criar: true, editar: true, excluir: true },
+    holerites: { visualizar: true, criar: true, editar: true, excluir: true },
     fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
     metas: { visualizar: false, criar: false, editar: false, excluir: false },
     impostos: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -467,6 +479,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     folgas: { visualizar: false, criar: false, editar: false, excluir: false },
     documentos: { visualizar: false, criar: false, editar: false, excluir: false },
     ponto: { visualizar: true, criar: true, editar: true, excluir: false },
+    holerites: { visualizar: false, criar: false, editar: false, excluir: false },
     fechamentos: { visualizar: true, criar: true, editar: true, excluir: false },
     metas: { visualizar: true, criar: false, editar: false, excluir: false },
     impostos: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -495,6 +508,7 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     folgas: { visualizar: false, criar: false, editar: false, excluir: false },
     documentos: { visualizar: false, criar: false, editar: false, excluir: false },
     ponto: { visualizar: false, criar: false, editar: false, excluir: false },
+    holerites: { visualizar: false, criar: false, editar: false, excluir: false },
     fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
     metas: { visualizar: false, criar: false, editar: false, excluir: false },
     impostos: { visualizar: false, criar: false, editar: false, excluir: false },
@@ -834,6 +848,7 @@ export function rotaPermitidaLojaGerente(pathname: string): boolean {
   if (p === '/metas') return true
   if (p === '/rh/folhas-ponto') return true
   if (p.startsWith('/rh/folhas-ponto/')) return true
+  if (p === '/rh/holerites') return true
   if (p === '/manutencao') return true
 
   // Módulos restritos para perfil estrito de loja/gerente

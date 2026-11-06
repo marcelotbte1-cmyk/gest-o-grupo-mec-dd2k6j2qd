@@ -51,6 +51,8 @@ import { ModelosDocumentosRH } from '@/pages/ModelosDocumentosRH'
 import { RelatorioGestaoColaboradores } from '@/pages/RelatorioGestaoColaboradores'
 import { FormularioAdmissao } from '@/pages/FormularioAdmissao'
 import { AssinaturaFolhaPontoPublica } from '@/pages/AssinaturaFolhaPontoPublica'
+import { AssinaturaHoleritePublica } from '@/pages/AssinaturaHoleritePublica'
+import { HoleritesPage } from '@/pages/Holerites'
 import { PoliticaSalarial } from '@/pages/PoliticaSalarial'
 import { ResumoContabilidade } from '@/pages/ResumoContabilidade'
 import NotFound from '@/pages/NotFound'
@@ -169,6 +171,7 @@ export function App() {
                 <Route path="/admissao/:token" element={<FormularioAdmissao />} />
                 <Route path="/assinar-ponto/:token" element={<AssinaturaFolhaPontoPublica />} />
                 <Route path="/assinar/:token" element={<AssinaturaFolhaPontoPublica />} />
+                <Route path="/assinar-holerite/:token" element={<AssinaturaHoleritePublica />} />
 
                 {/* Rotas Autenticadas */}
                 <Route
@@ -422,6 +425,15 @@ export function App() {
                   element={
                     <ProtectedRoute submodulo="ponto" acao="visualizar">
                       <FolhaPontoGrade />
+                    </ProtectedRoute>
+                  }
+                />
+
+                <Route
+                  path="/rh/holerites"
+                  element={
+                    <ProtectedRoute submodulo="holerites" acao="visualizar">
+                      <HoleritesPage />
                     </ProtectedRoute>
                   }
                 />

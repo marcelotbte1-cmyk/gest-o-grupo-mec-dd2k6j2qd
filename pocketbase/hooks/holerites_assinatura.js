@@ -1,0 +1,259 @@
+// Endpoints públicos para visualização e assinatura de holerites por token
+// GET /backend/v1/holerites/assinatura/{token}: obtém metadados do holerite para conferência
+// POST /backend/v1/holerites/assinatura/{token}: registra assinatura capturando IP, CPF, nome e imagem
+
+routerAdd('GET', '/backend/v1/holerites/assinatura/{token}', (e) => {
+  const token = (e.request.pathValue('token') || '').trim()
+  if (!token) {
+    return e.json(400, { error: 'Token de assinatura não fornecido.' })
+  }
+
+  let holeriteRecord = null
+  try {
+    const records = $app.findRecordsByFilter('holerites', `token_assinatura = {:token}`, '', 1, 0, {
+      token: token,
+    })
+    if (records.length > 0) {
+      holeriteRecord = records[0]
+    }
+  } catch (err) {
+    return e.json(500, { error: 'Erro ao buscar holerite: ' + err.message })
+  }
+
+  if (!holeriteRecord) {
+    return e.json(404, { error: 'Link de assinatura de holerite inválido ou não encontrado.' })
+  }
+
+  const expiraStr = holeriteRecord.getString('token_expira')
+  let expirado = false
+  if (expiraStr) {
+    const expiraDate = new Date(expiraStr)
+    if (expiraDate < new Date()) {
+      expirado = true
+    }
+  }
+
+  // Buscar colaborador
+  let colaborador = null
+  const colabId = holeriteRecord.getString('colaborador')
+  if (colabId) {
+    try {
+      const c = $app.findRecordById('colaboradores', colabId)
+      let cargoNome = ''
+      const cargoId = c.getString('cargo_id')
+      if (cargoId) {
+        try {
+          const cargoRec = $app.findRecordById('cargos', cargoId)
+          cargoNome = cargoRec.getString('nome')
+        } catch (_) {}
+      }
+      colaborador = {
+        id: c.id,
+        nome_completo: c.getString('nome_completo'),
+        cpf: c.getString('cpf'),
+        expand: {
+          cargo_id: { id: cargoId, nome: cargoNome },
+        },
+      }
+    } catch (_) {}
+  }
+
+  // Buscar loja
+  let loja = null
+  const lojaId = holeriteRecord.getString('loja')
+  if (lojaId) {
+    try {
+      const l = $app.findRecordById('lojas', lojaId)
+      loja = {
+        id: l.id,
+        codigo: l.getString('codigo'),
+        nome: l.getString('nome'),
+      }
+    } catch (_) {}
+  }
+
+  const arquivo = holeriteRecord.getString('arquivo')
+  const assinaturaImagem = holeriteRecord.getString('assinatura_imagem')
+
+  return e.json(200, {
+    holerite: {
+      id: holeriteRecord.id,
+      loja: lojaId,
+      competencia: holeriteRecord.getString('competencia'),
+      colaborador: colabId,
+      status: holeriteRecord.getString('status'),
+      enviado_em: holeriteRecord.getString('enviado_em'),
+      assinado_em: holeriteRecord.getString('assinado_em'),
+      ip_assinatura: holeriteRecord.getString('ip_assinatura'),
+      assinatura_nome: holeriteRecord.getString('assinatura_nome'),
+      assinatura_cpf: holeriteRecord.getString('assinatura_cpf'),
+      arquivo: arquivo,
+      assinatura_imagem: assinaturaImagem,
+      arquivo_url: arquivo ? `/api/files/holerites/${holeriteRecord.id}/${arquivo}` : null,
+      assinatura_imagem_url: assinaturaImagem
+        ? `/api/files/holerites/${holeriteRecord.id}/${assinaturaImagem}`
+        : null,
+      expand: {
+        colaborador: colaborador,
+        loja: loja,
+      },
+    },
+    expirado: expirado,
+  })
+})
+
+routerAdd('POST', '/backend/v1/holerites/assinatura/{token}', (e) => {
+  const token = (e.request.pathValue('token') || '').trim()
+  if (!token) {
+    return e.json(400, { error: 'Token de assinatura não fornecido.' })
+  }
+
+  let holeriteRecord = null
+  try {
+    const records = $app.findRecordsByFilter('holerites', `token_assinatura = {:token}`, '', 1, 0, {
+      token: token,
+    })
+    if (records.length > 0) {
+      holeriteRecord = records[0]
+    }
+  } catch (err) {
+    return e.json(500, { error: 'Erro ao buscar holerite: ' + err.message })
+  }
+
+  if (!holeriteRecord) {
+    return e.json(404, { error: 'Link de assinatura inválido ou não encontrado.' })
+  }
+
+  if (holeriteRecord.getString('status') === 'assinado') {
+    return e.json(400, {
+      error: 'Este holerite já foi assinado anteriormente e está arquivado (imutável).',
+    })
+  }
+
+  const expiraStr = holeriteRecord.getString('token_expira')
+  if (expiraStr && new Date(expiraStr) < new Date()) {
+    return e.json(400, { error: 'Este link de assinatura expirou. Solicite um novo envio ao RH.' })
+  }
+
+  // Parse body
+  let body = {}
+  try {
+    body = e.requestInfo().body || {}
+  } catch (_) {
+    try {
+      body = e.request.json()
+    } catch (_) {}
+  }
+
+  const cpfDigitado = (body.cpf || '').trim()
+  const nomeDigitado = (body.nome || '').trim()
+  const imagemBase64 = (body.imagem_base64 || '').trim()
+
+  const cpfLimpo = cpfDigitado.replace(/\D/g, '')
+  if (!cpfLimpo || cpfLimpo.length !== 11) {
+    return e.json(400, { error: 'CPF inválido. Deve conter 11 dígitos numéricos.' })
+  }
+
+  // Validar CPF contra colaborador vinculado
+  let colabRecord = null
+  const colabId = holeriteRecord.getString('colaborador')
+  if (colabId) {
+    try {
+      colabRecord = $app.findRecordById('colaboradores', colabId)
+    } catch (_) {}
+  }
+
+  if (colabRecord) {
+    const cpfColab = (colabRecord.getString('cpf') || '').replace(/\D/g, '')
+    if (cpfColab && cpfColab !== cpfLimpo) {
+      return e.json(400, {
+        error: 'O CPF digitado não confere com o CPF do colaborador deste holerite.',
+      })
+    }
+  }
+
+  // Capturar IP
+  let clientIp = '127.0.0.1'
+  try {
+    const headerIp =
+      e.request.header.get('X-Forwarded-For') || e.request.header.get('x-forwarded-for')
+    if (headerIp) {
+      clientIp = headerIp.split(',')[0].trim()
+    } else if (e.request.remoteAddr) {
+      clientIp = e.request.remoteAddr
+    }
+  } catch (_) {}
+
+  const agoraIso = new Date().toISOString()
+  const cpfFormatado = cpfLimpo.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4')
+
+  holeriteRecord.set('status', 'assinado')
+  holeriteRecord.set('assinado_em', agoraIso)
+  holeriteRecord.set('ip_assinatura', clientIp)
+  holeriteRecord.set(
+    'assinatura_nome',
+    nomeDigitado || (colabRecord ? colabRecord.getString('nome_completo') : 'Colaborador'),
+  )
+  holeriteRecord.set('assinatura_cpf', cpfFormatado)
+
+  // Se veio imagem da assinatura base64, salvar arquivo
+  if (imagemBase64 && imagemBase64.includes('base64,')) {
+    try {
+      const parts = imagemBase64.split('base64,')
+      const base64Data = parts[1] || ''
+      const file = $filesystem.fileFromBytes(
+        $security.base64Decode(base64Data),
+        `assinatura_${holeriteRecord.id}.png`,
+      )
+      holeriteRecord.set('assinatura_imagem', file)
+    } catch (errImg) {
+      console.log('Aviso: falha ao decodificar imagem da assinatura do holerite:', errImg)
+    }
+  }
+
+  $app.save(holeriteRecord)
+
+  // Registrar auditoria com usuario_id obrigatório
+  try {
+    const auditCol = $app.findCollectionByNameOrId('auditoria')
+    const audit = new Record(auditCol)
+    let systemUserId = holeriteRecord.getString('usuario_id') || ''
+    if (!systemUserId) {
+      try {
+        const uRecs = $app.findRecordsByFilter('users', 'perfil = "Administrador"', '', 1, 0)
+        if (uRecs.length > 0) systemUserId = uRecs[0].id
+      } catch (_) {}
+    }
+
+    audit.set('usuario_id', systemUserId)
+    audit.set('entidade', 'holerites')
+    audit.set('registro_id', holeriteRecord.id)
+    audit.set('campo', 'ASSINATURA ELETRÔNICA DE HOLERITE')
+    audit.set('valor_anterior', 'aguardando_assinatura')
+    audit.set(
+      'valor_novo',
+      JSON.stringify({
+        cpf: cpfFormatado,
+        nome: holeriteRecord.getString('assinatura_nome'),
+        em: agoraIso,
+        ip: clientIp,
+        competencia: holeriteRecord.getString('competencia'),
+      }),
+    )
+    audit.set(
+      'justificativa',
+      `Holerite assinado eletronicamente pelo colaborador (CPF: ${cpfFormatado}) via IP ${clientIp} em ${agoraIso}.`,
+    )
+    $app.save(audit)
+  } catch (errAudit) {
+    console.log('Falha na auditoria da assinatura de holerite:', errAudit)
+  }
+
+  return e.json(200, {
+    success: true,
+    message: 'Holerite assinado com sucesso!',
+    holerite_id: holeriteRecord.id,
+    assinado_em: agoraIso,
+    ip_assinatura: clientIp,
+  })
+})
