@@ -1266,106 +1266,155 @@ export function FolhaPontoGrade() {
       </div>
 
       {/* Cards de Resumo e Banco de Horas Separado */}
-      <div className="grid grid-cols-2 md:grid-cols-6 gap-3 folha-ponto-cards-resumo print:hidden">
-        <Card className="border-slate-200 bg-white">
-          <CardContent className="p-3">
-            <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
-              Total Trabalhado
-            </div>
-            <div className="text-lg font-bold text-slate-900 font-mono mt-0.5">
-              {minutosParaHora(totalTrabalhadoMinutos)}
-            </div>
-            <div className="text-[10px] text-slate-400 mt-0.5">Soma de todas as batidas</div>
-          </CardContent>
-        </Card>
+      {(() => {
+        // Cálculo reativo em tempo real das Horas Extras Realizadas (créditos diários positivos sexagesimais)
+        let extrasNormalMinutos = 0
+        let extrasFeriadoMinutos = 0
+        for (const item of lancamentosAtualizados) {
+          const credito =
+            item.credito_minutos && item.credito_minutos > 0
+              ? item.credito_minutos
+              : item.saldo_dia_minutos && item.saldo_dia_minutos > 0
+                ? item.saldo_dia_minutos
+                : 0
+          if (credito > 0) {
+            if (item.banco_tipo === 'feriado') {
+              extrasFeriadoMinutos += credito
+            } else {
+              extrasNormalMinutos += credito
+            }
+          }
+        }
 
-        <Card className="border-slate-200 bg-white">
-          <CardContent className="p-3">
-            <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
-              Saldo Normal (Créd/Déb)
-            </div>
-            <div
-              className={`text-lg font-bold font-mono mt-0.5 ${
-                saldoNormalMinutos > 0
-                  ? 'text-emerald-600'
-                  : saldoNormalMinutos < 0
-                    ? 'text-red-600'
-                    : 'text-slate-700'
-              }`}
-            >
-              {minutosParaHora(saldoNormalMinutos, true)}
-            </div>
-            <div className="text-[10px] text-slate-400 mt-0.5">Banco de horas regular</div>
-          </CardContent>
-        </Card>
+        return (
+          <div className="grid grid-cols-2 md:grid-cols-7 gap-3 folha-ponto-cards-resumo print:hidden">
+            <Card className="border-slate-200 bg-white">
+              <CardContent className="p-3">
+                <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
+                  Total Trabalhado
+                </div>
+                <div className="text-lg font-bold text-slate-900 font-mono mt-0.5">
+                  {minutosParaHora(totalTrabalhadoMinutos)}
+                </div>
+                <div className="text-[10px] text-slate-400 mt-0.5">Soma de todas as batidas</div>
+              </CardContent>
+            </Card>
 
-        <Card className="border-slate-200 bg-white">
-          <CardContent className="p-3">
-            <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
-              {isLojaShopping ? 'Saldo Feriados (100%)' : 'Saldo Domingo / Feriado'}
-            </div>
-            <div
-              className={`text-lg font-bold font-mono mt-0.5 ${
-                saldoFeriadoMinutos > 0
-                  ? 'text-indigo-600'
-                  : saldoFeriadoMinutos < 0
-                    ? 'text-red-600'
-                    : 'text-slate-700'
-              }`}
-            >
-              {minutosParaHora(saldoFeriadoMinutos, true)}
-            </div>
-            <div className="text-[10px] text-indigo-500 font-medium mt-0.5">
-              {isLojaShopping ? 'Feriados (100%)' : 'Banco diferenciado 100%'}
-            </div>
-          </CardContent>
-        </Card>
+            <Card className="border-slate-200 bg-white">
+              <CardContent className="p-3">
+                <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
+                  Saldo Normal (Créd/Déb)
+                </div>
+                <div
+                  className={`text-lg font-bold font-mono mt-0.5 ${
+                    saldoNormalMinutos > 0
+                      ? 'text-emerald-600'
+                      : saldoNormalMinutos < 0
+                        ? 'text-red-600'
+                        : 'text-slate-700'
+                  }`}
+                >
+                  {minutosParaHora(saldoNormalMinutos, true)}
+                </div>
+                <div className="text-[10px] text-slate-400 mt-0.5">Banco de horas regular</div>
+              </CardContent>
+            </Card>
 
-        <Card className="border-slate-200 bg-white">
-          <CardContent className="p-3">
-            <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
-              Horas a Compensar (Faltas)
-            </div>
-            <div className="text-lg font-bold font-mono mt-0.5 text-amber-700">
-              {minutosParaHora(saldoHorasCompensarMinutos)}
-            </div>
-            <div className="text-[10px] text-amber-600 mt-0.5">Crédito de horas p/ o CNPJ</div>
-          </CardContent>
-        </Card>
+            <Card className="border-slate-200 bg-white">
+              <CardContent className="p-3">
+                <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
+                  {isLojaShopping ? 'Saldo Feriados (100%)' : 'Saldo Domingo / Feriado'}
+                </div>
+                <div
+                  className={`text-lg font-bold font-mono mt-0.5 ${
+                    saldoFeriadoMinutos > 0
+                      ? 'text-indigo-600'
+                      : saldoFeriadoMinutos < 0
+                        ? 'text-red-600'
+                        : 'text-slate-700'
+                  }`}
+                >
+                  {minutosParaHora(saldoFeriadoMinutos, true)}
+                </div>
+                <div className="text-[10px] text-indigo-500 font-medium mt-0.5">
+                  {isLojaShopping ? 'Feriados (100%)' : 'Banco diferenciado 100%'}
+                </div>
+              </CardContent>
+            </Card>
 
-        <Card className="border-slate-200 bg-white">
-          <CardContent className="p-3">
-            <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
-              Regime & Intervalo
-            </div>
-            <div className="text-xs font-semibold text-slate-800 mt-1">
-              {folha.tipo_jornada === '8h' ? '1h almoço (até 2x30m)' : '30min lanche'}
-            </div>
-            <div className="text-[10px] text-slate-400 mt-0.5">
-              {loja?.local_tipo === 'Loja de Shopping'
-                ? 'Shopping (7h20/dia na prática)'
-                : 'Rua (sábado reduzido)'}
-            </div>
-          </CardContent>
-        </Card>
+            {/* Novo card: Horas Extras Realizadas (Créditos positivos em tempo real) */}
+            <Card className="border-slate-200 bg-white">
+              <CardContent className="p-3">
+                <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
+                  Horas Extras Realizadas
+                </div>
+                <div className="mt-1 space-y-0.5 text-xs font-mono text-slate-800">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-normal text-slate-600">Extra normal:</span>
+                    <span className="font-bold text-emerald-700">
+                      {minutosParaHora(extrasNormalMinutos)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-normal text-slate-600">
+                      Dom/feriado 100%:
+                    </span>
+                    <span className="font-bold text-indigo-700">
+                      {minutosParaHora(extrasFeriadoMinutos)}
+                    </span>
+                  </div>
+                </div>
+                <div className="text-[10px] text-slate-400 mt-1">Créditos além da jornada</div>
+              </CardContent>
+            </Card>
 
-        <Card className="border-slate-200 bg-white col-span-2 md:col-span-1">
-          <CardContent className="p-3">
-            <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
-              Escala da Loja
-            </div>
-            <div className="text-xs font-semibold text-slate-800 mt-1 break-words">
-              {horarioLoja?.escala_tipo || 'Padrão'} ({loja?.codigo})
-            </div>
-            <div
-              className="text-[10px] text-slate-500 mt-0.5 break-words whitespace-normal leading-normal"
-              title={horarioLoja?.descricao_jornada}
-            >
-              {horarioLoja?.descricao_jornada || 'Horário padrão'}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+            <Card className="border-slate-200 bg-white">
+              <CardContent className="p-3">
+                <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
+                  Horas a Compensar (Faltas)
+                </div>
+                <div className="text-lg font-bold font-mono mt-0.5 text-amber-700">
+                  {minutosParaHora(saldoHorasCompensarMinutos)}
+                </div>
+                <div className="text-[10px] text-amber-600 mt-0.5">Crédito de horas p/ o CNPJ</div>
+              </CardContent>
+            </Card>
+
+            <Card className="border-slate-200 bg-white">
+              <CardContent className="p-3">
+                <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
+                  Regime & Intervalo
+                </div>
+                <div className="text-xs font-semibold text-slate-800 mt-1">
+                  {folha.tipo_jornada === '8h' ? '1h almoço (até 2x30m)' : '30min lanche'}
+                </div>
+                <div className="text-[10px] text-slate-400 mt-0.5">
+                  {loja?.local_tipo === 'Loja de Shopping'
+                    ? 'Shopping (7h20/dia na prática)'
+                    : 'Rua (sábado reduzido)'}
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border-slate-200 bg-white col-span-2 md:col-span-1">
+              <CardContent className="p-3">
+                <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
+                  Escala da Loja
+                </div>
+                <div className="text-xs font-semibold text-slate-800 mt-1 break-words">
+                  {horarioLoja?.escala_tipo || 'Padrão'} ({loja?.codigo})
+                </div>
+                <div
+                  className="text-[10px] text-slate-500 mt-0.5 break-words whitespace-normal leading-normal"
+                  title={horarioLoja?.descricao_jornada}
+                >
+                  {horarioLoja?.descricao_jornada || 'Horário padrão'}
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        )
+      })()}
 
       {/* Grade Diária de Lançamentos */}
       <Card className="border-slate-200 bg-white shadow-sm overflow-hidden">
