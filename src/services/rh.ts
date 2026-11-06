@@ -519,6 +519,14 @@ export interface ListColaboradoresFilter {
   busca?: string
 }
 
+export async function listPreCadastrosPendentes(): Promise<Colaborador[]> {
+  return pb.collection('colaboradores').getFullList<Colaborador>({
+    sort: '-created',
+    filter: `situacao = 'Pré-cadastro pendente de aprovação'`,
+    expand: 'cargo_id,loja_atuante_id,loja_registro_id',
+  })
+}
+
 export async function listColaboradores(filter?: ListColaboradoresFilter): Promise<Colaborador[]> {
   const parts: string[] = []
   // Filtro específico por Loja de Registro
@@ -2448,18 +2456,26 @@ export async function submeterPreCadastro(payload: PreCadastroPayload): Promise<
     throw new Error('CPF inválido. Informe um CPF completo e válido com 11 dígitos.')
   }
 
-  // 1. Checagem preventiva de CPF duplicado na base inteira (somente para CPF completo com 11 dígitos)
+  if (!payload.loja_id) {
+    throw new Error('Loja pretendida é obrigatória. Selecione a unidade onde deseja trabalhar.')
+  }
+
+  // 1. Checagem preventiva de CPF na base inteira (somente para CPF completo com 11 dígitos)
   const todosColabs = await pb.collection('colaboradores').getFullList<Colaborador>({
     fields: 'id,nome_completo,cpf,situacao',
+    sort: '-created',
   })
   const colabExistente = todosColabs.find((c) => {
     const cDigitos = limparCpf(c.cpf)
     return cDigitos.length === 11 && cDigitos === cpfDigitos
   })
 
-  if (colabExistente) {
+  const ehPendente =
+    colabExistente && colabExistente.situacao === 'Pré-cadastro pendente de aprovação'
+
+  if (colabExistente && !ehPendente) {
     throw new Error(
-      `O CPF informado já está cadastrado no sistema (${colabExistente.nome_completo} — Situação: ${colabExistente.situacao}). Por favor, entre em contato com o setor de RH.`,
+      `O CPF informado já possui cadastro no sistema (${colabExistente.nome_completo} — Situação: ${colabExistente.situacao}). Por favor, entre em contato diretamente com o setor de RH.`,
     )
   }
 
@@ -2532,18 +2548,74 @@ export async function submeterPreCadastro(payload: PreCadastroPayload): Promise<
     )
   }
 
-  const criado = await pb.collection('colaboradores').create<Colaborador>(novoColaboradorData)
+  let registroResultado: Colaborador
+
+  if (ehPendente && colabExistente) {
+    // Atualizar o pré-cadastro existente em vez de duplicar
+    const colabAnt = await pb
+      .collection('colaboradores')
+      .getOne<Colaborador>(colabExistente.id)
+      .catch(() => null)
+
+    const atualizado = await pb
+      .collection('colaboradores')
+      .update<Colaborador>(colabExistente.id, novoColaboradorData)
+
+    registroResultado = atualizado
+
+    await registrarAuditoriaRH(
+      'EDITAR',
+      'colaboradores',
+      colabExistente.id,
+      {
+        motivo:
+          'Reenvio do formulário público de admissão (mesmo CPF pendente - dados atualizados)',
+        anterior: colabAnt,
+        novo: atualizado,
+      },
+      'Admissão Pública (Candidato)',
+    )
+  } else {
+    // Criar novo pré-cadastro
+    registroResultado = await pb
+      .collection('colaboradores')
+      .create<Colaborador>(novoColaboradorData)
+
+    await registrarAuditoriaRH(
+      'CRIAR',
+      'colaboradores',
+      registroResultado.id,
+      {
+        motivo: 'Envio inicial do formulário público de admissão',
+        novo: registroResultado,
+      },
+      'Admissão Pública (Candidato)',
+    )
+  }
 
   // Se gravado diretamente e tivermos loja_id, garantir vinculo preventivo em usuarios_lojas se aplicável
-  if (criado?.id && payload.loja_id) {
+  if (registroResultado?.id && payload.loja_id) {
     try {
-      await pb.collection('usuarios_lojas').create({
-        usuario: criado.id,
-        loja_id: payload.loja_id,
-        perfil: 'Colaborador',
-        loja_principal: true,
-        ativo: true,
-      })
+      // Verificar se vínculo já existe
+      const vinculoExistente = await pb
+        .collection('usuarios_lojas')
+        .getFirstListItem(`usuario = '${registroResultado.id}'`)
+        .catch(() => null)
+
+      if (vinculoExistente) {
+        await pb.collection('usuarios_lojas').update(vinculoExistente.id, {
+          loja_id: payload.loja_id,
+          ativo: true,
+        })
+      } else {
+        await pb.collection('usuarios_lojas').create({
+          usuario: registroResultado.id,
+          loja_id: payload.loja_id,
+          perfil: 'Colaborador',
+          loja_principal: true,
+          ativo: true,
+        })
+      }
     } catch {
       /* intentionally ignored - caso a regra de tabela não permita ao usuário anônimo gravar direto */
     }
@@ -2551,9 +2623,16 @@ export async function submeterPreCadastro(payload: PreCadastroPayload): Promise<
 
   // 4. Criar notificação para o RH
   try {
+    const tituloNotif = ehPendente
+      ? 'Pré-cadastro de Colaborador Atualizado'
+      : 'Novo Pré-cadastro de Colaborador'
+    const descNotif = ehPendente
+      ? `${nomeCompletoFormatado} reenviou seus dados de admissão com novas informações.`
+      : `${nomeCompletoFormatado} completou o formulário de admissão para a loja.`
+
     await pb.collection('notificacoes').create({
-      titulo: 'Novo Pré-cadastro de Colaborador',
-      descricao: `${nomeCompletoFormatado} completou o formulário de admissão para a loja.`,
+      titulo: tituloNotif,
+      descricao: descNotif,
       perfil_alvo: 'RH',
       lida: false,
       link: '/rh/colaboradores?aba=pendentes',
@@ -2562,7 +2641,7 @@ export async function submeterPreCadastro(payload: PreCadastroPayload): Promise<
     console.warn('Aviso: Não foi possível registrar a notificação automática:', errNotif)
   }
 
-  return criado
+  return registroResultado
 }
 
 /**

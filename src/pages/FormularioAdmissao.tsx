@@ -130,11 +130,7 @@ export const FormularioAdmissao: React.FC = () => {
           if (lj) {
             setLojaPreSelecionada(lj)
             setFormData((prev) => ({ ...prev, loja_id: lj.id }))
-          } else if (lojasRes.length > 0) {
-            setFormData((prev) => ({ ...prev, loja_id: lojasRes[0].id }))
           }
-        } else if (lojasRes.length > 0) {
-          setFormData((prev) => ({ ...prev, loja_id: lojasRes[0].id }))
         }
       } catch (err) {
         console.error('Erro ao inicializar formulário de admissão:', err)
@@ -257,7 +253,10 @@ export const FormularioAdmissao: React.FC = () => {
         novosErros.cidade = 'Informe a cidade.'
       }
     } else if (etapa === 4) {
-      // Etapa 4: Vaga Pretendida e Loja (loja vem automaticamente do token do convite)
+      // Etapa 4: Vaga Pretendida e Loja
+      if (!formData.loja_id) {
+        novosErros.loja_id = 'Selecione a unidade do Grupo MeC onde deseja trabalhar.'
+      }
       if (!formData.cargo_id && !formData.cargo_pretendido_nome?.trim()) {
         novosErros.cargo_id = 'Selecione ou digite o cargo pretendido.'
       }
@@ -974,21 +973,51 @@ export const FormularioAdmissao: React.FC = () => {
                     </p>
                   </div>
 
-                  {/* Unidade / Loja do Convite (Somente-leitura, sem seletor) */}
-                  <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3.5 space-y-1">
-                    <span className="text-xs font-semibold text-slate-600 block">
-                      Unidade / Loja
-                    </span>
-                    <p className="text-sm font-semibold text-slate-900">
-                      Você está sendo admitido na{' '}
-                      {lojaPreSelecionada?.nome ||
-                        todasLojas.find((l) => l.id === formData.loja_id)?.nome ||
-                        'Loja do Convite'}
-                    </p>
-                    {lojaPreSelecionada?.codigo && (
-                      <p className="text-xs text-slate-500">Código: {lojaPreSelecionada.codigo}</p>
-                    )}
-                  </div>
+                  {/* Unidade / Loja: vinculada ao convite ou selecionável no link genérico */}
+                  {lojaPreSelecionada ? (
+                    <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3.5 space-y-1">
+                      <span className="text-xs font-semibold text-slate-600 block">
+                        Unidade / Loja de Trabalho *
+                      </span>
+                      <p className="text-sm font-semibold text-slate-900">
+                        {lojaPreSelecionada.codigo ? `${lojaPreSelecionada.codigo} - ` : ''}
+                        {lojaPreSelecionada.nome}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Unidade vinculada automaticamente pelo convite de admissão.
+                      </p>
+                    </div>
+                  ) : (
+                    <div>
+                      <Label className="text-xs font-semibold text-slate-700">
+                        Unidade / Loja de Trabalho *
+                      </Label>
+                      <Select
+                        value={formData.loja_id}
+                        onValueChange={(val) => {
+                          setFormData({ ...formData, loja_id: val })
+                          if (erros.loja_id) setErros({ ...erros, loja_id: '' })
+                        }}
+                      >
+                        <SelectTrigger
+                          className={`text-sm mt-1 h-10 ${erros.loja_id ? 'border-red-500 ring-1 ring-red-500' : ''}`}
+                        >
+                          <SelectValue placeholder="Selecione a loja onde deseja trabalhar" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {todasLojas.map((l) => (
+                            <SelectItem key={l.id} value={l.id}>
+                              {l.codigo ? `${l.codigo} - ` : ''}
+                              {l.nome}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      {erros.loja_id && (
+                        <p className="text-[11px] text-red-600 mt-1">{erros.loja_id}</p>
+                      )}
+                    </div>
+                  )}
 
                   <div>
                     <Label className="text-xs font-semibold text-slate-700">

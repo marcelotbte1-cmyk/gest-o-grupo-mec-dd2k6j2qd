@@ -66,8 +66,9 @@ routerAdd('GET', '/backend/v1/admissao/info', (e) => {
 routerAdd('POST', '/backend/v1/admissao/submeter', (e) => {
   const data = e.requestInfo().body || {}
 
-  // Resolver a loja SEMPRE pelo token recebido no body e IGNORAR qualquer loja_id enviado pelo cliente
+  // Resolver a loja: primeiro pelo token recebido no body, depois pelo loja_id explícito
   const tokenRaw = (data.token || data.token_admissao || '').toString().trim()
+  const lojaIdRaw = (data.loja_id || data.loja_atuante_id || '').toString().trim()
   let lojaFinalRecord = null
 
   if (tokenRaw) {
@@ -119,10 +120,17 @@ routerAdd('POST', '/backend/v1/admissao/submeter', (e) => {
     }
   }
 
-  // Se não encontrou pelo token mas só há fallback extremo (ex: loja única ou fallback seguro)
+  // Se não foi identificado pelo token mas foi enviado loja_id válido (ex: link genérico /admissao)
+  if (!lojaFinalRecord && lojaIdRaw) {
+    try {
+      lojaFinalRecord = $app.findRecordById('lojas', lojaIdRaw)
+    } catch (_) {}
+  }
+
+  // Nunca gravar pré-cadastro sem loja
   if (!lojaFinalRecord) {
     return e.json(400, {
-      error: 'Link de admissão inválido ou loja não identificada pelo convite.',
+      error: 'Loja pretendida não identificada. Selecione a unidade onde deseja trabalhar.',
     })
   }
 
@@ -170,19 +178,33 @@ routerAdd('POST', '/backend/v1/admissao/submeter', (e) => {
     return e.json(400, { error: 'CPF informado é inválido.' })
   }
 
-  // Requisito 4: Reconciliação por CPF normalizado (somente dígitos) — banco pode ter CPF formatado ou sem formato
-  // Buscar colaboradores existentes e checar se já existe algum com esse CPF
+  // Reconciliação por CPF normalizado:
+  // Se já existir registro com situação 'Pré-cadastro pendente de aprovação', atualizar o registro existente em vez de duplicar.
+  // Se o CPF existir em cadastro Ativo, Inativo ou outro, avisar que já possui cadastro.
+  let colabPendenteExistente = null
   try {
-    const todosColabs = $app.findRecordsByFilter('colaboradores', '1 = 1', '', 500, 0)
+    const todosColabs = $app.findRecordsByFilter('colaboradores', '1 = 1', '-created', 1000, 0)
     for (let i = 0; i < todosColabs.length; i++) {
       const c = todosColabs[i]
       const cDigits = (c.getString('cpf') || '').replace(/\D/g, '')
       if (cDigits === cpfDigits) {
-        return e.json(409, {
-          error: 'Este CPF já está cadastrado no sistema. Não é possível enviar novo pré-cadastro.',
-          jaExiste: true,
-          colaboradorNome: c.getString('nome_completo'),
-        })
+        const sit = c.getString('situacao')
+        if (sit === 'Pré-cadastro pendente de aprovação') {
+          if (!colabPendenteExistente) {
+            colabPendenteExistente = c
+          }
+        } else {
+          return e.json(400, {
+            error:
+              'O CPF informado já possui cadastro no sistema (' +
+              c.getString('nome_completo') +
+              ' — Situação: ' +
+              sit +
+              '). Por favor, entre em contato diretamente com o setor de RH.',
+            jaExiste: true,
+            colaboradorNome: c.getString('nome_completo'),
+          })
+        }
       }
     }
   } catch (err) {
@@ -239,9 +261,9 @@ routerAdd('POST', '/backend/v1/admissao/submeter', (e) => {
     else estadoCivilFinal = 'Outro'
   }
 
-  // Criar registro na coleção 'colaboradores' com situação 'Pré-cadastro pendente de aprovação'
+  // Criar ou atualizar registro na coleção 'colaboradores' com situação 'Pré-cadastro pendente de aprovação'
   const colabCol = $app.findCollectionByNameOrId('colaboradores')
-  const record = new Record(colabCol)
+  const record = colabPendenteExistente || new Record(colabCol)
 
   record.set('nome_completo', nomeFormatado)
   record.set('situacao', 'Pré-cadastro pendente de aprovação')
@@ -267,35 +289,79 @@ routerAdd('POST', '/backend/v1/admissao/submeter', (e) => {
   if (cepLimpo) record.set('cep', cepLimpo)
   if (cidadeFormatada) record.set('cidade', cidadeFormatada)
   if (cargoId) record.set('cargo_id', cargoId)
-  // Usar a loja do token para loja_atuante_id e loja_registro_id
+  // Usar a loja identificada para loja_atuante_id e loja_registro_id
   record.set('loja_atuante_id', lojaFinalId)
   record.set('loja_registro_id', lojaFinalId)
 
   $app.save(record)
 
-  // Criar vínculo em usuarios_lojas logo após criar o colaborador,
-  // ANTES de qualquer checagem de permissão/acesso
+  // Auditoria obrigatória com usuario_id (relation users)
+  try {
+    const auditoriaCol = $app.findCollectionByNameOrId('auditoria')
+    let userAdmin = null
+    try {
+      userAdmin = $app.findFirstRecordByFilter('users', '1 = 1')
+    } catch (_) {}
+
+    if (userAdmin && auditoriaCol) {
+      const audRec = new Record(auditoriaCol)
+      audRec.set('usuario_id', userAdmin.id)
+      audRec.set('entidade', 'colaboradores')
+      audRec.set('registro_id', record.id)
+      audRec.set('campo', colabPendenteExistente ? 'EDITAR COLABORADORES' : 'CRIAR COLABORADORES')
+      audRec.set(
+        'justificativa',
+        colabPendenteExistente
+          ? 'Reenvio de pré-cadastro público de admissão (mesmo CPF pendente - dados atualizados)'
+          : 'Envio de pré-cadastro público de admissão',
+      )
+      $app.save(audRec)
+    }
+  } catch (errAud) {
+    console.log('Aviso ao registrar auditoria em admissao_publica:', errAud)
+  }
+
+  // Criar ou atualizar vínculo em usuarios_lojas logo após salvar o colaborador
   try {
     const usuariosLojasCol = $app.findCollectionByNameOrId('usuarios_lojas')
-    const vinculo = new Record(usuariosLojasCol)
-    vinculo.set('usuario', record.id)
+    let vinculo = null
+    try {
+      vinculo = $app.findFirstRecordByFilter('usuarios_lojas', `usuario = {:usrId}`, {
+        usrId: record.id,
+      })
+    } catch (_) {}
+
+    if (!vinculo) {
+      vinculo = new Record(usuariosLojasCol)
+      vinculo.set('usuario', record.id)
+    }
     vinculo.set('loja_id', lojaFinalId)
     vinculo.set('perfil', 'Colaborador')
     vinculo.set('loja_principal', true)
     vinculo.set('ativo', true)
     $app.save(vinculo)
   } catch (errVinculo) {
-    console.log('Aviso ao criar vínculo em usuarios_lojas para admissão pública:', errVinculo)
+    console.log(
+      'Aviso ao criar/atualizar vínculo em usuarios_lojas para admissão pública:',
+      errVinculo,
+    )
   }
 
-  // Requisito 6: Criar notificação no sistema para o RH
+  // Notificação no sistema para o RH
   try {
     const notifCol = $app.findCollectionByNameOrId('notificacoes')
     const notif = new Record(notifCol)
-    notif.set('titulo', 'Novo Pré-Cadastro de Admissão')
+    notif.set(
+      'titulo',
+      colabPendenteExistente
+        ? 'Pré-Cadastro de Admissão Atualizado'
+        : 'Novo Pré-Cadastro de Admissão',
+    )
     notif.set(
       'descricao',
-      `O candidato ${nomeFormatado} concluiu o formulário de admissão pelo link público. Aguarda conferência e aprovação do RH.`,
+      colabPendenteExistente
+        ? `O candidato ${nomeFormatado} reenviou seus dados de admissão com novas informações. Aguarda conferência do RH.`
+        : `O candidato ${nomeFormatado} concluiu o formulário de admissão pelo link público. Aguarda conferência e aprovação do RH.`,
     )
     notif.set('perfil_alvo', 'Administrador,RH,Gerente')
     notif.set('lida', false)
@@ -305,9 +371,11 @@ routerAdd('POST', '/backend/v1/admissao/submeter', (e) => {
     console.log('Erro ao salvar notificacao de pre-cadastro:', errNotif)
   }
 
-  return e.json(201, {
+  return e.json(colabPendenteExistente ? 200 : 201, {
     success: true,
-    message: 'Pré-cadastro realizado com sucesso!',
+    message: colabPendenteExistente
+      ? 'Pré-cadastro existente atualizado com sucesso!'
+      : 'Pré-cadastro realizado com sucesso!',
     id: record.id,
     nome: nomeFormatado,
     situacao: 'Pré-cadastro pendente de aprovação',

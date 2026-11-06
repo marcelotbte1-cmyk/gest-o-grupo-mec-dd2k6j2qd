@@ -58,6 +58,7 @@ import {
   createContrato,
   listCargos,
   listColaboradores,
+  listPreCadastrosPendentes,
   listSituacoesColaborador,
   listAllContratosAtivos,
   derivarStatusColaborador,
@@ -100,6 +101,7 @@ export const ColaboradoresLista: React.FC = () => {
   const navigate = useNavigate()
 
   const [colaboradores, setColaboradores] = useState<Colaborador[]>([])
+  const [preCadastrosPendentes, setPreCadastrosPendentes] = useState<Colaborador[]>([])
   const [cargos, setCargos] = useState<Cargo[]>([])
   const [situacoesDisponiveis, setSituacoesDisponiveis] = useState<ItemAuxiliarRH[]>([])
   const [lojas, setLojas] = useState<Loja[]>([])
@@ -286,15 +288,26 @@ export const ColaboradoresLista: React.FC = () => {
     }
   }, [lojaSelecionadaLink])
 
-  // Lista filtrada de pré-cadastros pendentes
-  const preCadastrosPendentes = useMemo(() => {
-    return colaboradores.filter((c) => c.situacao === 'Pré-cadastro pendente de aprovação')
-  }, [colaboradores])
-
   // Colaboradores que não são pré-cadastros pendentes (quadro regular)
   const colaboradoresQuadro = useMemo(() => {
     return colaboradores.filter((c) => c.situacao !== 'Pré-cadastro pendente de aprovação')
   }, [colaboradores])
+
+  // Conjunto de CPFs que aparecem mais de uma vez entre os pré-cadastros pendentes
+  const cpfsDuplicadosPendentes = useMemo(() => {
+    const contagem = new Map<string, number>()
+    for (const p of preCadastrosPendentes) {
+      const cpfL = limparCpf(p.cpf)
+      if (cpfL.length >= 11) {
+        contagem.set(cpfL, (contagem.get(cpfL) || 0) + 1)
+      }
+    }
+    const duplicados = new Set<string>()
+    for (const [cpfL, qtd] of contagem.entries()) {
+      if (qtd > 1) duplicados.add(cpfL)
+    }
+    return duplicados
+  }, [preCadastrosPendentes])
 
   // Form State Novo Colaborador
   const initialFormData: Partial<Colaborador> = {
@@ -399,6 +412,7 @@ export const ColaboradoresLista: React.FC = () => {
 
       const [
         colabs,
+        listaPendentes,
         listaCargos,
         listaLojas,
         listaSits,
@@ -414,6 +428,7 @@ export const ColaboradoresLista: React.FC = () => {
           cargoId: filtroCargo,
           busca: filtroBusca,
         }),
+        listPreCadastrosPendentes(),
         listCargos(false), // todos os cargos para histórico/filtro
         pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
         listSituacoesColaborador(false),
@@ -463,6 +478,7 @@ export const ColaboradoresLista: React.FC = () => {
       }
 
       setColaboradores(colabsFinais)
+      setPreCadastrosPendentes(listaPendentes)
       setCargos(listaCargos)
       setLojas(listaLojas)
       setSituacoesDisponiveis(listaSits)
@@ -1067,7 +1083,12 @@ export const ColaboradoresLista: React.FC = () => {
                           </button>
                         </td>
                         <td className="p-3 font-mono text-[11px] text-slate-600">
-                          {formatarCpf(p.cpf)}
+                          <div>{formatarCpf(p.cpf)}</div>
+                          {cpfsDuplicadosPendentes.has(limparCpf(p.cpf)) && (
+                            <div className="text-[10px] text-amber-700 font-sans font-medium mt-0.5">
+                              CPF com múltiplos envios pendentes
+                            </div>
+                          )}
                         </td>
                         <td className="p-3 text-slate-600">
                           {p.celular ? formatarTelefone(p.celular) : p.email || '-'}
