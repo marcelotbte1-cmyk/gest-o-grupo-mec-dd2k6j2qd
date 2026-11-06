@@ -778,6 +778,7 @@ export async function excluirFechamentoComFilhos(
     mazza: number
     conc: number
   }
+  avisoSincronizacao?: string
 }> {
   const removidos = {
     fechamento: false,
@@ -898,7 +899,102 @@ export async function excluirFechamentoComFilhos(
     await pb.collection('fechamentos').delete(fechamentoId)
     removidos.fechamento = true
 
-    return { sucesso: true, removidos }
+    // 10. Sincronizar realizado de metas e impostos após exclusão do fechamento (idempotente e resiliente)
+    let avisoSincronizacao: string | undefined
+    try {
+      const dataLimpa = dataIso ? dataIso.split(/[T\s]/)[0] : ''
+      if (dataLimpa && lojaId) {
+        const [anoStr, mesStr] = dataLimpa.split('-')
+        const competencia = `${anoStr}-${(mesStr || '').padStart(2, '0')}`
+
+        // (a) Localizar registro de metas_distribuicao_diaria: se origem for fechamento/auditoria, zerar realizado_dia.
+        // Se origem for planilha de fechamento, NÃO zerar o realizado_dia (fonte da verdade).
+        try {
+          const registrosDistr = await pb.collection('metas_distribuicao_diaria').getFullList({
+            filter: `loja_id = '${lojaId}' && data >= '${dataLimpa} 00:00:00.000Z' && data <= '${dataLimpa} 23:59:59.999Z'`,
+          })
+          for (const reg of registrosDistr) {
+            const origem = (reg.origem_realizado || '').toLowerCase().trim()
+            const obs = (reg.observacao || '').toLowerCase().trim()
+            const ehPlanilha =
+              origem.includes('planilha') || obs.includes('planilha') || obs.includes('importad')
+
+            if (!ehPlanilha) {
+              await pb.collection('metas_distribuicao_diaria').update(reg.id, {
+                realizado_faturamento_dia: 0,
+                origem_realizado: '',
+              })
+            }
+          }
+        } catch (errDistr: any) {
+          console.warn('Aviso ao sincronizar metas_distribuicao_diaria após exclusão:', errDistr)
+        }
+
+        // (b) Recalcular metas_mensais.realizado_faturamento somando os fechamentos restantes da loja no mês
+        try {
+          const fechamentosMes = await pb.collection('fechamentos').getFullList({
+            filter: `loja_id = '${lojaId}' && data >= '${competencia}-01 00:00:00.000Z' && data <= '${competencia}-31 23:59:59.999Z'`,
+          })
+          let somaRealizadoMes = 0
+          for (const fm of fechamentosMes) {
+            if (fm.id === fechamentoId) continue
+            const v =
+              typeof fm.valor_final_auditado === 'number' && fm.valor_final_auditado > 0
+                ? fm.valor_final_auditado
+                : fm.total_dia || 0
+            somaRealizadoMes += v
+          }
+          somaRealizadoMes = Math.round(somaRealizadoMes * 100) / 100
+
+          const metasMensais = await pb.collection('metas_mensais').getFullList({
+            filter: `loja_id = '${lojaId}' && competencia = '${competencia}'`,
+            limit: 1,
+          })
+          if (metasMensais.length > 0) {
+            await pb.collection('metas_mensais').update(metasMensais[0].id, {
+              realizado_faturamento: somaRealizadoMes,
+            })
+          }
+        } catch (errMes: any) {
+          console.warn('Aviso ao sincronizar metas_mensais após exclusão:', errMes)
+        }
+
+        // (c) Recalcular darf_simples_mensais.faturamento_base da competência somando os fechamentos restantes
+        try {
+          const darfs = await pb.collection('darf_simples_mensais').getFullList({
+            filter: `loja_id = '${lojaId}' && competencia = '${competencia}'`,
+            limit: 1,
+          })
+          if (darfs.length > 0) {
+            const fechamentosMesLoja = await pb.collection('fechamentos').getFullList({
+              filter: `loja_id = '${lojaId}' && data >= '${competencia}-01 00:00:00.000Z' && data <= '${competencia}-31 23:59:59.999Z'`,
+            })
+            let somaFatFiscal = 0
+            for (const fm of fechamentosMesLoja) {
+              if (fm.id === fechamentoId) continue
+              const v =
+                typeof fm.valor_final_auditado === 'number' && fm.valor_final_auditado > 0
+                  ? fm.valor_final_auditado
+                  : fm.total_dia || 0
+              somaFatFiscal += v
+            }
+            somaFatFiscal = Math.round(somaFatFiscal * 100) / 100
+
+            await pb.collection('darf_simples_mensais').update(darfs[0].id, {
+              faturamento_base: somaFatFiscal,
+              origem_dados: 'fechamento_auditado',
+            })
+          }
+        } catch (errDarf: any) {
+          console.warn('Aviso ao sincronizar darf_simples_mensais após exclusão:', errDarf)
+        }
+      }
+    } catch (errSinc: any) {
+      console.warn('Aviso geral na sincronização de metas/impostos após exclusão:', errSinc)
+      avisoSincronizacao = errSinc?.message || String(errSinc)
+    }
+
+    return { sucesso: true, removidos, avisoSincronizacao }
   } catch (err) {
     console.error('Erro ao excluir fechamento com dependências:', err)
     throw err

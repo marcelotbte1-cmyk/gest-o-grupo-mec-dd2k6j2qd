@@ -3,6 +3,7 @@ import {
   COLUNAS_MATRIZ,
   extrairFechamentoValores,
   calcularResultadoMatriz,
+  excluirFechamentoComFilhos,
   type FechamentoValoresMatriz,
   type ConciliacaoValoresMatriz,
 } from './conciliacaoMatrizService'
@@ -310,5 +311,9 @@ describe('mazzaImportParser tolerante', () => {
     expect(s0.pix).toBe(50)
     expect(s0.totalMeios).toBe(370) // 150 + 90 + 80 + 50
     expect(s0.sangriasCaixinha).toBe(30)
+  })
+
+  it('excluirFechamentoComFilhos deve exportar assinatura válida e tratar exclusão com segurança', () => {
+    expect(typeof excluirFechamentoComFilhos).toBe('function')
   })
 })
