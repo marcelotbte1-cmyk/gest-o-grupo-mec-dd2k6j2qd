@@ -1306,7 +1306,15 @@ export async function gerarDistribuicaoDiaria(
     }
 
     // Se houver realizado no fechamento e não houver realizado manual prevalecendo
-    if (fReal) {
+    const ehManual = jaExiste?.origem_realizado === 'manual'
+    if (ehManual && jaExiste) {
+      // Preservar valores editados/limpos manualmente
+      payload.realizado_faturamento_dia = jaExiste.realizado_faturamento_dia
+      payload.realizado_tickets_dia = jaExiste.realizado_tickets_dia
+      payload.realizado_tm_dia = jaExiste.realizado_tm_dia
+      payload.origem_realizado = 'manual'
+      payload.auditado = jaExiste.auditado
+    } else if (fReal) {
       // Prioridade absoluta para o valor auditado
       const valorDia =
         fReal.auditado && (fReal.valor_final_auditado || 0) > 0
@@ -1338,11 +1346,160 @@ export async function gerarDistribuicaoDiaria(
 }
 
 /**
- * Atualizar um dia específico da distribuição diária manualmente
+ * Opções para atualização de dia na distribuição diária com auditoria obrigatória
+ */
+export interface AtualizarDiaDistribuicaoOpcoes {
+  usuarioId?: string
+  justificativa?: string
+  limpeza?: boolean
+}
+
+/**
+ * Atualizar um dia específico da distribuição diária manualmente com trilha de auditoria
  */
 export async function atualizarDiaDistribuicao(
   id: string,
   dados: Partial<MetaDistribuicaoDiaria>,
+  opcoes?: AtualizarDiaDistribuicaoOpcoes,
 ): Promise<MetaDistribuicaoDiaria> {
-  return await pb.collection('metas_distribuicao_diaria').update<MetaDistribuicaoDiaria>(id, dados)
+  let anterior: MetaDistribuicaoDiaria | null = null
+  try {
+    anterior = await pb.collection('metas_distribuicao_diaria').getOne<MetaDistribuicaoDiaria>(id)
+  } catch (errAnt) {
+    console.warn('Aviso ao consultar valor anterior de metas_distribuicao_diaria:', errAnt)
+  }
+
+  const atualizado = await pb
+    .collection('metas_distribuicao_diaria')
+    .update<MetaDistribuicaoDiaria>(id, dados)
+
+  if (opcoes?.usuarioId) {
+    try {
+      const justificativaPadrao = opcoes.limpeza
+        ? `Limpeza manual do realizado do dia ${atualizado.dia_mes || ''} (${atualizado.data ? atualizado.data.substring(0, 10) : ''})`
+        : `Edição manual do dia ${atualizado.dia_mes || ''} (${atualizado.data ? atualizado.data.substring(0, 10) : ''})`
+
+      await pb.collection('auditoria').create({
+        usuario_id: opcoes.usuarioId,
+        entidade: 'metas_distribuicao_diaria',
+        registro_id: id,
+        campo: opcoes.limpeza ? 'limpeza_realizado_dia' : 'edicao_manual_dia',
+        valor_anterior: anterior ? JSON.stringify(anterior) : '',
+        valor_novo: JSON.stringify(atualizado),
+        justificativa: opcoes.justificativa || justificativaPadrao,
+      })
+    } catch (eAudit) {
+      console.warn('Aviso ao registrar auditoria de atualização do dia:', eAudit)
+    }
+  }
+
+  return atualizado
+}
+
+/**
+ * Reprocessar o realizado de uma competência para uma loja somando os realizados diários
+ * da distribuição diária (metas_distribuicao_diaria -> metas_mensais).
+ */
+export async function reprocessarRealizadoCompetenciaLoja(
+  lojaId: string,
+  competencia: string, // YYYY-MM
+  usuarioId: string,
+): Promise<{
+  sucesso: boolean
+  competencia: string
+  totalDiasProcessados: number
+  somaRealizadoFaturamento: number
+  somaRealizadoTickets: number
+  realizadoTmCalculado: number
+  metaMensalId?: string
+}> {
+  if (!lojaId || !competencia) {
+    throw new Error('lojaId e competencia são obrigatórios para reprocessar realizado.')
+  }
+  if (!usuarioId) {
+    throw new Error('usuario_id é obrigatório para registrar a auditoria do reprocesso.')
+  }
+
+  // 1. Obter todos os dias da distribuição diária da loja e competência
+  const dias = await pb
+    .collection('metas_distribuicao_diaria')
+    .getFullList<MetaDistribuicaoDiaria>({
+      filter: `loja_id = '${lojaId}' && competencia = '${competencia}'`,
+      sort: 'data',
+    })
+
+  let somaFat = 0
+  let somaTickets = 0
+
+  for (const d of dias) {
+    somaFat += Number(d.realizado_faturamento_dia) || 0
+    somaTickets += Number(d.realizado_tickets_dia) || 0
+  }
+
+  somaFat = Math.round(somaFat * 100) / 100
+  somaTickets = Math.round(somaTickets)
+  const tmCalculado = somaTickets > 0 ? Math.round((somaFat / somaTickets) * 100) / 100 : 0
+
+  // 2. Localizar registro correspondente em metas_mensais
+  const metasMensais = await pb.collection('metas_mensais').getFullList<MetaMensal>({
+    filter: `loja_id = '${lojaId}' && competencia = '${competencia}'`,
+    limit: 1,
+  })
+
+  let metaMensalAtualizada: MetaMensal | null = null
+  let anteriorJson = ''
+
+  if (metasMensais.length > 0) {
+    const metaExistente = metasMensais[0]
+    anteriorJson = JSON.stringify(metaExistente)
+
+    metaMensalAtualizada = await pb
+      .collection('metas_mensais')
+      .update<MetaMensal>(metaExistente.id, {
+        realizado_faturamento: somaFat,
+        realizado_tickets: somaTickets,
+        realizado_tm: tmCalculado,
+      })
+  } else {
+    // Se não existir, cria o registro mensal com os realizados calculados
+    metaMensalAtualizada = await pb.collection('metas_mensais').create<MetaMensal>({
+      loja_id: lojaId,
+      competencia,
+      realizado_faturamento: somaFat,
+      realizado_tickets: somaTickets,
+      realizado_tm: tmCalculado,
+    })
+  }
+
+  // 3. Registrar auditoria com usuario_id obrigatório
+  try {
+    await pb.collection('auditoria').create({
+      usuario_id: usuarioId,
+      entidade: 'metas_mensais',
+      registro_id: metaMensalAtualizada.id,
+      campo: 'reprocessar_realizado_competencia',
+      valor_anterior: anteriorJson,
+      valor_novo: JSON.stringify({
+        competencia,
+        loja_id: lojaId,
+        totalDias: dias.length,
+        realizado_faturamento: somaFat,
+        realizado_tickets: somaTickets,
+        realizado_tm: tmCalculado,
+      }),
+      justificativa: `Reprocesso manual do realizado de ${competencia} somando ${dias.length} dias da distribuição diária (Fat: R$ ${somaFat.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}, Tickets: ${somaTickets}, TM: R$ ${tmCalculado.toLocaleString('pt-BR', { minimumFractionDigits: 2 })})`,
+    })
+  } catch (eAudit) {
+    console.warn('Aviso ao registrar auditoria do reprocesso de realizado:', eAudit)
+  }
+
+  return {
+    sucesso: true,
+    competencia,
+    totalDiasProcessados: dias.length,
+    somaRealizadoFaturamento: somaFat,
+    somaRealizadoTickets: somaTickets,
+    realizadoTmCalculado: tmCalculado,
+    metaMensalId: metaMensalAtualizada?.id,
+  }
 }

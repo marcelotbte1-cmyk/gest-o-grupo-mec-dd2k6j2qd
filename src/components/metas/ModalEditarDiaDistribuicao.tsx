@@ -11,9 +11,10 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/hooks/use-toast'
-import { Edit2, RefreshCw, Save } from 'lucide-react'
+import { Edit2, RefreshCw, Save, Trash2 } from 'lucide-react'
 import type { MetaDistribuicaoDiaria, Loja, MetaModeloOperacao } from '@/types'
 import { atualizarDiaDistribuicao } from '@/services/metas'
+import { useAuth } from '@/contexts/AuthContext'
 
 interface ModalEditarDiaDistribuicaoProps {
   open: boolean
@@ -33,6 +34,16 @@ export const ModalEditarDiaDistribuicao: React.FC<ModalEditarDiaDistribuicaoProp
   onSucesso,
 }) => {
   const { toast } = useToast()
+  const { user, perfil, isAdmin } = useAuth()
+
+  // Permissões: Administrador, Financeiro e Auxiliar Financeiro podem editar/limpar realizado manualmente
+  const perfilNome = (user?.perfil || perfil || '').toLowerCase().trim()
+  const podeEditarRealizado =
+    isAdmin ||
+    perfilNome === 'administrador' ||
+    perfilNome.includes('admin') ||
+    perfilNome.includes('financeiro') ||
+    perfilNome.includes('auxiliar financeiro')
 
   // Classificação do perfil da loja
   const codLojaLimpo = (loja.codigo || '').toUpperCase()
@@ -79,6 +90,17 @@ export const ModalEditarDiaDistribuicao: React.FC<ModalEditarDiaDistribuicaoProp
   const [observacao, setObservacao] = useState<string>('')
 
   const [salvando, setSalvando] = useState(false)
+  const [limpando, setLimpando] = useState(false)
+
+  // Recalcular TM realizada derivada automaticamente quando faturamento ou tickets mudam
+  const recalcularTmRealizada = (novoFat: number, novosTickets: number) => {
+    if (novosTickets > 0 && novoFat > 0) {
+      const tmDerivada = Math.round((novoFat / novosTickets) * 100) / 100
+      setRealTm(tmDerivada)
+    } else {
+      setRealTm(0)
+    }
+  }
 
   React.useEffect(() => {
     if (diaItem) {
@@ -106,9 +128,19 @@ export const ModalEditarDiaDistribuicao: React.FC<ModalEditarDiaDistribuicaoProp
       setMetaTm(diaItem.meta_tm_dia || 0)
       setMetaTickets(diaItem.meta_tickets_dia || 0)
 
-      setRealFat(diaItem.realizado_faturamento_dia || 0)
-      setRealTickets(diaItem.realizado_tickets_dia || 0)
-      setRealTm(diaItem.realizado_tm_dia || 0)
+      const fatInicial = diaItem.realizado_faturamento_dia || 0
+      const tksInicial = diaItem.realizado_tickets_dia || 0
+      setRealFat(fatInicial)
+      setRealTickets(tksInicial)
+
+      if (diaItem.realizado_tm_dia !== undefined && diaItem.realizado_tm_dia > 0) {
+        setRealTm(diaItem.realizado_tm_dia)
+      } else if (tksInicial > 0 && fatInicial > 0) {
+        setRealTm(Math.round((fatInicial / tksInicial) * 100) / 100)
+      } else {
+        setRealTm(0)
+      }
+
       setObservacao(diaItem.observacao || '')
     }
   }, [diaItem, open, ehUnderDown, ehHavaianas, ehPingoDoce, ehCacauShow])
@@ -119,13 +151,17 @@ export const ModalEditarDiaDistribuicao: React.FC<ModalEditarDiaDistribuicaoProp
     try {
       setSalvando(true)
 
+      const tmFinal =
+        realTickets > 0 && realFat > 0 ? Math.round((realFat / realTickets) * 100) / 100 : 0
+
       const payload: Partial<MetaDistribuicaoDiaria> = {
         meta_faturamento_dia: metaFat,
         meta_tm_dia: metaTm,
         meta_tickets_dia: metaTickets,
         realizado_faturamento_dia: realFat,
         realizado_tickets_dia: realTickets,
-        realizado_tm_dia: realTm,
+        realizado_tm_dia: tmFinal,
+        origem_realizado: 'manual',
         observacao,
       }
 
@@ -148,11 +184,14 @@ export const ModalEditarDiaDistribuicao: React.FC<ModalEditarDiaDistribuicaoProp
         payload.meta_faturamento_dia = meta1 > 0 ? meta1 : peCalculado > 0 ? peCalculado : metaFat
       }
 
-      await atualizarDiaDistribuicao(diaItem.id, payload)
+      await atualizarDiaDistribuicao(diaItem.id, payload, {
+        usuarioId: user?.id,
+        justificativa: `Edição manual do dia ${diaItem.dia_mes} em ${loja.codigo} (${dataFormatada}): Realizado Fat R$ ${realFat.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}, Tickets ${realTickets}, TM R$ ${tmFinal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
+      })
 
       toast({
         title: 'Dia atualizado com sucesso!',
-        description: `Metas e realizado do dia ${diaItem.dia_mes} foram gravados conforme o perfil.`,
+        description: `Metas e realizado do dia ${diaItem.dia_mes} foram gravados com trilha de auditoria.`,
       })
 
       onSucesso()
@@ -165,6 +204,55 @@ export const ModalEditarDiaDistribuicao: React.FC<ModalEditarDiaDistribuicaoProp
       })
     } finally {
       setSalvando(false)
+    }
+  }
+
+  const handleLimparRealizado = async () => {
+    if (!diaItem?.id) return
+
+    if (
+      !window.confirm(
+        `Tem certeza que deseja zerar o realizado do dia ${diaItem.dia_mes} (${dataFormatada})? Esta ação zera faturamento, tickets e TM do dia e grava auditoria.`,
+      )
+    ) {
+      return
+    }
+
+    try {
+      setLimpando(true)
+
+      const payload: Partial<MetaDistribuicaoDiaria> = {
+        realizado_faturamento_dia: 0,
+        realizado_tickets_dia: 0,
+        realizado_tm_dia: 0,
+        origem_realizado: 'manual',
+      }
+
+      await atualizarDiaDistribuicao(diaItem.id, payload, {
+        usuarioId: user?.id,
+        limpeza: true,
+        justificativa: `Limpeza manual do realizado do dia ${diaItem.dia_mes} em ${loja.codigo} (${dataFormatada}) zerando faturamento, tickets e TM`,
+      })
+
+      setRealFat(0)
+      setRealTickets(0)
+      setRealTm(0)
+
+      toast({
+        title: 'Realizado do dia limpo com sucesso!',
+        description: `Os valores de realizado do dia ${diaItem.dia_mes} foram zerados e auditados.`,
+      })
+
+      onSucesso()
+      onOpenChange(false)
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao limpar realizado do dia',
+        description: err.message,
+        variant: 'destructive',
+      })
+    } finally {
+      setLimpando(false)
     }
   }
 
@@ -336,37 +424,73 @@ export const ModalEditarDiaDistribuicao: React.FC<ModalEditarDiaDistribuicaoProp
           </div>
 
           <div className="border-t border-slate-100 pt-3 space-y-2">
-            <span className="text-xs font-bold text-slate-800 block">Realizado do Dia</span>
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-800 block">Realizado do Dia</span>
+              {podeEditarRealizado && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleLimparRealizado}
+                  disabled={salvando || limpando}
+                  className="h-6 text-[11px] px-2 text-rose-600 hover:text-rose-700 hover:bg-rose-50 border-rose-200"
+                  title="Zera faturamento, tickets e ticket médio deste dia com registro em auditoria"
+                >
+                  <Trash2 className="w-3 h-3 mr-1 text-rose-500" />
+                  {limpando ? 'Limpando...' : 'Limpar realizado do dia'}
+                </Button>
+              )}
+            </div>
+
             <div className="grid grid-cols-3 gap-2">
               <div className="space-y-1">
                 <Label className="text-[11px] text-slate-600">Faturamento (R$)</Label>
                 <Input
                   type="number"
                   step="0.01"
+                  disabled={!podeEditarRealizado}
                   value={realFat || ''}
-                  onChange={(e) => setRealFat(parseFloat(e.target.value) || 0)}
-                  className="text-xs h-8 font-semibold text-emerald-800"
+                  onChange={(e) => {
+                    const novoFat = parseFloat(e.target.value) || 0
+                    setRealFat(novoFat)
+                    recalcularTmRealizada(novoFat, realTickets)
+                  }}
+                  className="text-xs h-8 font-semibold text-emerald-800 disabled:opacity-60"
+                  placeholder="0,00"
                 />
               </div>
               <div className="space-y-1">
                 <Label className="text-[11px] text-slate-600">Tickets</Label>
                 <Input
                   type="number"
+                  disabled={!podeEditarRealizado}
                   value={realTickets || ''}
-                  onChange={(e) => setRealTickets(parseInt(e.target.value, 10) || 0)}
-                  className="text-xs h-8"
+                  onChange={(e) => {
+                    const novosTickets = parseInt(e.target.value, 10) || 0
+                    setRealTickets(novosTickets)
+                    recalcularTmRealizada(realFat, novosTickets)
+                  }}
+                  className="text-xs h-8 disabled:opacity-60"
+                  placeholder="0"
                 />
               </div>
               <div className="space-y-1">
-                <Label className="text-[11px] text-slate-600">TM (R$)</Label>
+                <Label className="text-[11px] text-slate-600">TM (R$) [Derivada]</Label>
                 <Input
                   type="number"
                   step="0.01"
+                  readOnly
+                  disabled
                   value={realTm || ''}
-                  onChange={(e) => setRealTm(parseFloat(e.target.value) || 0)}
-                  className="text-xs h-8"
+                  className="text-xs h-8 bg-slate-50 text-slate-700 cursor-not-allowed font-medium"
+                  placeholder="0,00"
+                  title="Ticket Médio derivado automaticamente de Faturamento ÷ Tickets"
                 />
               </div>
+            </div>
+            <div className="text-[10px] text-slate-500">
+              TM Realizada é derivada automaticamente (Faturamento ÷ Tickets) ao preencher os
+              campos.
             </div>
           </div>
 
@@ -393,7 +517,7 @@ export const ModalEditarDiaDistribuicao: React.FC<ModalEditarDiaDistribuicaoProp
           <Button
             size="sm"
             onClick={handleSalvar}
-            disabled={salvando}
+            disabled={salvando || limpando}
             className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs"
           >
             {salvando ? (

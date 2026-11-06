@@ -1061,9 +1061,21 @@ export async function salvarDistribuicaoDiariaConfirmada(
         observacao: diaItem.motivoFechado || (diaItem.aberto ? '' : 'Dia sem movimento/fechado'),
       }
 
-      // Se houver realizado real apurado ou pré-existente, preserva
+      // Se houver realizado real apurado ou pré-existente, preserva (prioridade máxima para edição manual)
       const existente = mapaExistentes.get(diaItem.dataStr)
-      if (diaItem.realizadoFaturamentoDia !== undefined && diaItem.realizadoFaturamentoDia > 0) {
+      const ehManual = existente?.origem_realizado === 'manual'
+
+      if (ehManual && existente) {
+        // Preserva valores editados/limpos manualmente na distribuição diária
+        payload.realizado_faturamento_dia = existente.realizado_faturamento_dia
+        payload.realizado_tickets_dia = existente.realizado_tickets_dia
+        payload.realizado_tm_dia = existente.realizado_tm_dia
+        payload.origem_realizado = 'manual'
+        payload.auditado = existente.auditado
+      } else if (
+        diaItem.realizadoFaturamentoDia !== undefined &&
+        diaItem.realizadoFaturamentoDia > 0
+      ) {
         payload.realizado_faturamento_dia = diaItem.realizadoFaturamentoDia
         payload.realizado_tickets_dia = diaItem.realizadoTicketsDia || 0
         payload.realizado_tm_dia = diaItem.realizadoTmDia || 0

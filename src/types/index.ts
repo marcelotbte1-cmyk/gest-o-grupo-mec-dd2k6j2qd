@@ -1470,7 +1470,7 @@ export interface MetaDistribuicaoDiaria {
   realizado_tickets_dia?: number
   realizado_tm_dia?: number
 
-  origem_realizado?: 'auditado' | 'bruto'
+  origem_realizado?: 'auditado' | 'bruto' | 'manual'
   auditado?: boolean
 
   observacao?: string

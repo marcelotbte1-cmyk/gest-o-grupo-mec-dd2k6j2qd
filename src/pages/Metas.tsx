@@ -15,7 +15,9 @@ import {
   obterOuCriarConfigLoja,
   listarMetasMensaisLoja,
   listarDistribuicaoDiaria,
+  reprocessarRealizadoCompetenciaLoja,
 } from '@/services/metas'
+import { useToast } from '@/hooks/use-toast'
 import {
   Target,
   FileSpreadsheet,
@@ -66,13 +68,16 @@ const MESES = [
 export const Metas: React.FC = () => {
   const { user, perfil, isAdmin, canAccessAllStores, lojasAutorizadas } = useAuth()
 
-  // Permissões: Admin e Financeiro têm acesso pleno de edição e importação (restringir conforme regra de negócio)
-  const perfilNome = (user?.perfil || perfil || '').toLowerCase()
+  const { toast } = useToast()
+
+  // Permissões: Admin, Financeiro e Auxiliar Financeiro têm acesso pleno de edição e importação
+  const perfilNome = (user?.perfil || perfil || '').toLowerCase().trim()
   const podeEditarMetas =
     isAdmin ||
     perfilNome.includes('financeiro') ||
     perfilNome.includes('admin') ||
-    perfilNome === 'administrador'
+    perfilNome === 'administrador' ||
+    perfilNome.includes('auxiliar financeiro')
 
   // Estado geral
   const [lojas, setLojas] = useState<Loja[]>([])
@@ -126,6 +131,7 @@ export const Metas: React.FC = () => {
   const [mesDistribuicao, setMesDistribuicao] = useState<number>(new Date().getMonth() + 1)
   const [distribuicaoDiaria, setDistribuicaoDiaria] = useState<MetaDistribuicaoDiaria[]>([])
   const [loadingDistribuicao, setLoadingDistribuicao] = useState(false)
+  const [reprocessandoRealizado, setReprocessandoRealizado] = useState(false)
 
   // Modais
   const [modalImportacaoOpen, setModalImportacaoOpen] = useState(false)
@@ -331,6 +337,49 @@ export const Metas: React.FC = () => {
       console.error('Erro ao carregar distribuição diária:', err)
     } finally {
       setLoadingDistribuicao(false)
+    }
+  }
+
+  // Ação para reprocessar o realizado da competência atual com base na soma dos dias da distribuição
+  const handleReprocessarRealizadoCompetencia = async () => {
+    if (!lojaAtiva || !lojaSelecionadaId || modoTodasLojas) return
+
+    const comp = `${anoSelecionado}-${String(mesDistribuicao).padStart(2, '0')}`
+    const nomeMes = MESES.find((m) => m.num === mesDistribuicao)?.nome || comp
+
+    if (
+      !window.confirm(
+        `Deseja reprocessar o realizado da competência ${nomeMes}/${anoSelecionado} para ${lojaAtiva.codigo}?\n\nEsta ação recalcula o realizado mensal somando os valores de faturamento e tickets de cada dia da distribuição diária e grava trilha de auditoria.`,
+      )
+    ) {
+      return
+    }
+
+    try {
+      setReprocessandoRealizado(true)
+      const resultado = await reprocessarRealizadoCompetenciaLoja(
+        lojaSelecionadaId,
+        comp,
+        user?.id || '',
+      )
+
+      toast({
+        title: 'Realizado da competência reprocessado!',
+        description: `Somados ${resultado.totalDiasProcessados} dias da distribuição: Fat R$ ${resultado.somaRealizadoFaturamento.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}, Tickets ${resultado.somaRealizadoTickets}, TM R$ ${resultado.realizadoTmCalculado.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}.`,
+      })
+
+      // Atualiza os dados da tela
+      await carregarDadosLoja()
+      await carregarDistribuicao()
+    } catch (err: any) {
+      console.error('Erro ao reprocessar realizado da competência:', err)
+      toast({
+        title: 'Erro ao reprocessar realizado',
+        description: err.message || 'Falha ao reprocessar realizado da competência.',
+        variant: 'destructive',
+      })
+    } finally {
+      setReprocessandoRealizado(false)
     }
   }
 
@@ -1867,6 +1916,24 @@ export const Metas: React.FC = () => {
                       >
                         <CalendarDays className="w-3.5 h-3.5" />
                         Gerar distribuição diária
+                      </Button>
+
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={handleReprocessarRealizadoCompetencia}
+                        disabled={reprocessandoRealizado || distribuicaoDiaria.length === 0}
+                        className="text-xs h-8 gap-1.5 border-emerald-300 text-emerald-800 hover:bg-emerald-50"
+                        title="Recalcula o realizado mensal somando os valores de faturamento e tickets de cada dia da distribuição diária"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 text-emerald-600 ${
+                            reprocessandoRealizado ? 'animate-spin' : ''
+                          }`}
+                        />
+                        {reprocessandoRealizado
+                          ? 'Reprocessando...'
+                          : 'Reprocessar realizado da competência'}
                       </Button>
                     </div>
                   )}
