@@ -1029,6 +1029,75 @@ export async function gerarDistribuicaoDiaria(
     console.warn('Erro ao consultar ponto_campanhas para distribuição:', err)
   }
 
+  // Carregar dados diários de 2025 quando houver pesosDiariosEspecificos para obter realizado_tickets_dia de 2025
+  let tickets2025PorDataEquiv = new Map<string, number>()
+  let fatorCrescimento2025 = 1
+  if (pesosDiariosEspecificos) {
+    try {
+      const competencia2025 = `2025-${String(mes).padStart(2, '0')}`
+      const dias2025Raw = await pb.collection('metas_distribuicao_diaria').getFullList<{
+        data: string
+        realizado_tickets_dia?: number
+      }>({
+        filter: `loja_id = '${lojaId}' && competencia = '${competencia2025}'`,
+        sort: 'data',
+      })
+      for (const r of dias2025Raw) {
+        const dStr = (r.data || '').substring(0, 10)
+        const tks = Number(r.realizado_tickets_dia) || 0
+        const atual = tickets2025PorDataEquiv.get(dStr)
+        if (atual === undefined || tks > atual) {
+          tickets2025PorDataEquiv.set(dStr, tks)
+        }
+      }
+
+      // Mapa posicional de equivalentes 2025 para associar o tickets2025 de cada data
+      const totalDias2025 = new Date(2025, mes, 0).getDate()
+      const ocorrenciaDe = (anoRef: number, mesRef: number, totalD: number) => {
+        const contador: Record<number, number> = {}
+        const mapa = new Map<string, { diaSemana: number; ocorrencia: number }>()
+        for (let d = 1; d <= totalD; d++) {
+          const wd = new Date(anoRef, mesRef - 1, d, 12).getDay()
+          contador[wd] = (contador[wd] || 0) + 1
+          const dt = `${anoRef}-${String(mesRef).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+          mapa.set(dt, { diaSemana: wd, ocorrencia: contador[wd] })
+        }
+        return mapa
+      }
+      const mapaAtual = ocorrenciaDe(ano, mes, totalDiasMes)
+      const mapa2025 = ocorrenciaDe(2025, mes, totalDias2025)
+      const inverso2025 = new Map<string, string>()
+      for (const [dt2025, inf2025] of mapa2025.entries()) {
+        inverso2025.set(`${inf2025.diaSemana}:${inf2025.ocorrencia}`, dt2025)
+      }
+
+      // Soma dos pesos específicos para calcular o fator
+      const somaPesos2025 = Object.values(pesosDiariosEspecificos).reduce(
+        (s, v) => s + (Number(v) || 0),
+        0,
+      )
+      if (somaPesos2025 > 0 && metaFaturamentoMensal > 0) {
+        fatorCrescimento2025 = metaFaturamentoMensal / somaPesos2025
+      }
+
+      // Preencher mapa dataAtual -> tickets2025
+      const mapEquiv = new Map<string, number>()
+      for (let dia = 1; dia <= totalDiasMes; dia++) {
+        const dtAtual = `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`
+        const inf = mapaAtual.get(dtAtual)
+        if (inf) {
+          const dtEquiv2025 = inverso2025.get(`${inf.diaSemana}:${inf.ocorrencia}`)
+          if (dtEquiv2025) {
+            mapEquiv.set(dtAtual, tickets2025PorDataEquiv.get(dtEquiv2025) || 0)
+          }
+        }
+      }
+      tickets2025PorDataEquiv = mapEquiv
+    } catch (err) {
+      console.warn('Erro ao mapear tickets de 2025 para distribuição diária:', err)
+    }
+  }
+
   // 1. Montar os dias do mês e somar o peso total do mês respeitando regras de abertura
   interface DiaInfo {
     dia: number
@@ -1038,6 +1107,7 @@ export async function gerarDistribuicaoDiaria(
     pesoBruto: number
     aberto: boolean
     motivoFechado?: string
+    tickets2025Equiv?: number
   }
 
   const dias: DiaInfo[] = []
@@ -1093,6 +1163,7 @@ export async function gerarDistribuicaoDiaria(
       pesoBruto,
       aberto,
       motivoFechado,
+      tickets2025Equiv: tickets2025PorDataEquiv.get(dataStr) || 0,
     })
   }
 
@@ -1140,17 +1211,44 @@ export async function gerarDistribuicaoDiaria(
     const meta3Dia = opcoesPerfil?.meta3Mensal
       ? Math.round(opcoesPerfil.meta3Mensal * proporcao * 100) / 100
       : 0
-    const metaTmDia = metaTmMensal || 0
-    const metaTicketsDia =
-      metaTmDia > 0
-        ? Math.round(metaFatDia / metaTmDia)
-        : metaTicketsMensal
-          ? Math.round(metaTicketsMensal * proporcao)
-          : 0
+    // Cálculo de Tickets e TM diários:
+    // Se existir peso específico do dia (proposto por 2025):
+    // - meta_tickets_dia = realizado_tickets_dia 2025 do dia equivalente × FATOR (arredondado para inteiro)
+    // - Se não tiver realizado_tickets_dia preenchido em 2025: ratear meta_ticketsMensal pelo MESMO peso
+    // - meta_tm_dia = meta_faturamento_dia ÷ meta_tickets_dia (tickets zero -> TM zero)
+    // Comportamento sem peso específico: mantém regra existente
+    let metaTicketsDia = 0
+    let metaTmDia = 0
+
+    if (pesosDiariosEspecificos) {
+      if (!d.aberto || d.pesoBruto <= 0) {
+        metaTicketsDia = 0
+        metaTmDia = 0
+      } else {
+        const tks2025 = d.tickets2025Equiv || 0
+        if (tks2025 > 0) {
+          metaTicketsDia = Math.round(tks2025 * fatorCrescimento2025)
+        } else if (metaTicketsMensal && metaTicketsMensal > 0) {
+          metaTicketsDia = Math.round(metaTicketsMensal * proporcao)
+        } else if (metaTmMensal && metaTmMensal > 0) {
+          metaTicketsDia = Math.round(metaFatDia / metaTmMensal)
+        }
+        metaTmDia = metaTicketsDia > 0 ? Math.round((metaFatDia / metaTicketsDia) * 100) / 100 : 0
+      }
+    } else {
+      metaTmDia = metaTmMensal || 0
+      metaTicketsDia =
+        metaTmDia > 0
+          ? Math.round(metaFatDia / metaTmDia)
+          : metaTicketsMensal
+            ? Math.round(metaTicketsMensal * proporcao)
+            : 0
+    }
 
     // Ajuste de arredondamento no último dia com venda: o somatório do faturamento
-    // fecha exatamente na meta mensal (diferença de centavos dos arredondamentos).
+    // e dos tickets fecha exatamente na meta mensal.
     let ajusteArredondamento = 0
+    let ajusteTickets = 0
     if (ultimoDiaComVenda && d.dia === ultimoDiaComVenda.dia) {
       const jaDistribuidoFat = resultados.reduce(
         (s, r) => s + (Number(r.meta_faturamento_dia) || 0),
@@ -1158,6 +1256,14 @@ export async function gerarDistribuicaoDiaria(
       )
       ajusteArredondamento =
         Math.round(((metaFaturamentoMensal || 0) - jaDistribuidoFat) * 100) / 100
+
+      if (metaTicketsMensal && metaTicketsMensal > 0) {
+        const jaDistribuidoTickets = resultados.reduce(
+          (s, r) => s + (Number(r.meta_tickets_dia) || 0),
+          0,
+        )
+        ajusteTickets = metaTicketsMensal - (jaDistribuidoTickets + metaTicketsDia)
+      }
     }
 
     const fReal = fechamentosPorData.get(d.dataStr)
@@ -1182,10 +1288,21 @@ export async function gerarDistribuicaoDiaria(
       observacao: d.motivoFechado || jaExiste?.observacao,
     }
 
-    if (ajusteArredondamento !== 0 && d.dia === ultimoDiaComVenda?.dia) {
-      // Ajuste concentrado no faturamento do último dia com venda (centavos de arredondamento)
-      payload.meta_faturamento_dia =
-        Math.round(((payload.meta_faturamento_dia || 0) + ajusteArredondamento) * 100) / 100
+    if (d.dia === ultimoDiaComVenda?.dia) {
+      if (ajusteArredondamento !== 0) {
+        // Ajuste concentrado no faturamento do último dia com venda (centavos de arredondamento)
+        payload.meta_faturamento_dia =
+          Math.round(((payload.meta_faturamento_dia || 0) + ajusteArredondamento) * 100) / 100
+      }
+      if (ajusteTickets !== 0) {
+        payload.meta_tickets_dia = Math.max(0, (payload.meta_tickets_dia || 0) + ajusteTickets)
+      }
+      if (pesosDiariosEspecificos && (payload.meta_tickets_dia || 0) > 0) {
+        payload.meta_tm_dia =
+          Math.round(
+            ((payload.meta_faturamento_dia || 0) / (payload.meta_tickets_dia || 1)) * 100,
+          ) / 100
+      }
     }
 
     // Se houver realizado no fechamento e não houver realizado manual prevalecendo

@@ -28,6 +28,12 @@ export interface DiaPesoProposto {
   /** Indica que o dia é fechado segundo as regras de operação (peso zero) */
   fechado: boolean
   motivoFechado?: string
+  /** Realizado de tickets de 2025 do dia equivalente */
+  tickets2025?: number
+  /** Tickets propostos = tickets2025 × fator (arredondado para inteiro) ou rateio da meta de tickets */
+  ticketsPropostos?: number
+  /** TM proposta = meta_faturamento_proposta ÷ ticketsPropostos */
+  tmProposta?: number
 }
 
 export interface ResultadoProposta2025 {
@@ -37,6 +43,10 @@ export interface ResultadoProposta2025 {
   total2025: number
   /** Meta mensal vigente da loja (da competência vigente) */
   metaMensal: number
+  /** Meta de tickets mensal vigente da loja (da competência vigente) */
+  metaTicketsMensal?: number
+  /** Meta de TM mensal vigente da loja */
+  metaTmMensal?: number
   /** FATOR = meta mensal vigente ÷ soma das vendas 2025 do mês (1.0 = sem crescimento) */
   fator: number
   /** true quando não houve dado diário de 2025 e os pesos atuais foram mantidos (fallback mensal) */
@@ -125,18 +135,24 @@ export async function proporPesosComBase2025(
   const dias2025Raw = await pb.collection('metas_distribuicao_diaria').getFullList<{
     data: string
     realizado_faturamento_dia?: number
+    realizado_tickets_dia?: number
   }>({
     filter: `loja_id = '${lojaId}' && competencia = '${competencia2025}'`,
     sort: 'data',
   })
 
   const vendas2025PorData = new Map<string, number>()
+  const tickets2025PorData = new Map<string, number>()
   for (const r of dias2025Raw) {
     const data = (r.data || '').substring(0, 10)
     const val = Number(r.realizado_faturamento_dia) || 0
+    const tks = Number(r.realizado_tickets_dia) || 0
     // Se houver mais de um registro para a mesma data, mantém o de maior valor informado
     const atual = vendas2025PorData.get(data)
-    if (atual === undefined || val > atual) vendas2025PorData.set(data, val)
+    if (atual === undefined || val > atual) {
+      vendas2025PorData.set(data, val)
+      tickets2025PorData.set(data, tks)
+    }
   }
 
   // 2. Fallback: realizado mensal de metas_mensais de 2025
@@ -157,21 +173,21 @@ export async function proporPesosComBase2025(
 
   // 3. Meta mensal vigente (competência vigente)
   let metaMensal = 0
+  let metaTicketsMensal = 0
+  let metaTmMensal = 0
   try {
     const metasAtuais = await pb.collection('metas_mensais').getFullList<MetaMensal>({
       filter: `loja_id = '${lojaId}' && competencia = '${competencia}'`,
     })
     if (metasAtuais.length > 0) {
-      metaMensal = Number(metasAtuais[0].meta_mec) > 0 ? Number(metasAtuais[0].meta_mec) : 0
-      const candidatos = [
-        metasAtuais[0].meta_1,
-        metasAtuais[0].meta_cacau,
-        metasAtuais[0].meta_2,
-        metasAtuais[0].meta_3,
-      ]
+      const reg = metasAtuais[0]
+      metaMensal = Number(reg.meta_mec) > 0 ? Number(reg.meta_mec) : 0
+      const candidatos = [reg.meta_1, reg.meta_cacau, reg.meta_2, reg.meta_3]
       for (const c of candidatos) {
         if (!metaMensal && Number(c) > 0) metaMensal = Number(c)
       }
+      metaTicketsMensal = Number(reg.meta_tickets) || 0
+      metaTmMensal = Number(reg.meta_tm) || 0
     }
   } catch (err) {
     console.warn('Erro ao buscar meta mensal vigente para proposta de pesos:', err)
@@ -275,11 +291,65 @@ export async function proporPesosComBase2025(
   const base2025 = total2025Diario > 0 ? total2025Diario : totalMensal2025Fallback
   const fator = base2025 > 0 && metaMensal > 0 ? metaMensal / base2025 : 1
 
+  // 8. Calcular Tickets e TM propostos para cada dia com ajuste no último dia com venda
+  const somaPesosTotais = dias.reduce((s, d) => s + (d.fechado ? 0 : d.peso), 0)
+  const ultimoDiaComVenda = [...dias].reverse().find((d) => !d.fechado && d.peso > 0)
+
+  // Derivar tickets mensais caso não preenchido
+  let metaTicketsFinal = metaTicketsMensal
+  if (!metaTicketsFinal && metaTmMensal > 0 && metaMensal > 0) {
+    metaTicketsFinal = Math.round(metaMensal / metaTmMensal)
+  }
+
+  let somaTicketsPropostosExcetoUltimo = 0
+  for (const d of dias) {
+    if (d.fechado || d.peso <= 0) {
+      d.tickets2025 = 0
+      d.ticketsPropostos = 0
+      d.tmProposta = 0
+      continue
+    }
+
+    const tks2025 = d.dataEquivalente2025 ? tickets2025PorData.get(d.dataEquivalente2025) || 0 : 0
+    d.tickets2025 = tks2025
+
+    let tksProp = 0
+    if (tks2025 > 0) {
+      tksProp = Math.round(tks2025 * fator)
+    } else if (metaTicketsFinal > 0 && somaPesosTotais > 0) {
+      tksProp = Math.round(metaTicketsFinal * (d.peso / somaPesosTotais))
+    }
+
+    if (d !== ultimoDiaComVenda) {
+      d.ticketsPropostos = tksProp
+      somaTicketsPropostosExcetoUltimo += tksProp
+      const metaFatDia = d.peso * fator
+      d.tmProposta = tksProp > 0 ? Math.round((metaFatDia / tksProp) * 100) / 100 : 0
+    }
+  }
+
+  // Ajuste no último dia com venda para fechar com a meta mensal de tickets
+  if (ultimoDiaComVenda) {
+    let tksUltimo = 0
+    const tks2025Ultimo = ultimoDiaComVenda.tickets2025 || 0
+    if (metaTicketsFinal > 0) {
+      tksUltimo = Math.max(0, metaTicketsFinal - somaTicketsPropostosExcetoUltimo)
+    } else if (tks2025Ultimo > 0) {
+      tksUltimo = Math.round(tks2025Ultimo * fator)
+    }
+    ultimoDiaComVenda.ticketsPropostos = tksUltimo
+    const metaFatDiaUltimo = ultimoDiaComVenda.peso * fator
+    ultimoDiaComVenda.tmProposta =
+      tksUltimo > 0 ? Math.round((metaFatDiaUltimo / tksUltimo) * 100) / 100 : 0
+  }
+
   return {
     lojaId,
     competencia,
     total2025: total2025Diario || totalMensal2025Fallback,
     metaMensal,
+    metaTicketsMensal: metaTicketsFinal,
+    metaTmMensal,
     fator,
     semDadoDiario2025,
     dias,

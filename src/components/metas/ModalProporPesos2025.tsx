@@ -171,6 +171,11 @@ export const ModalProporPesos2025: React.FC<ModalProporPesos2025Props> = ({
     proposta && somaPesos > 0
       ? proposta.dias.reduce((s, d) => s + (somaPesos > 0 ? (d.peso / somaPesos) * 100 : 0), 0)
       : 0
+  const somaTickets2025 = proposta ? proposta.dias.reduce((s, d) => s + (d.tickets2025 || 0), 0) : 0
+  const somaTicketsPropostos = proposta
+    ? proposta.dias.reduce((s, d) => s + (d.ticketsPropostos || 0), 0)
+    : 0
+  const tmGlobalProposta = somaTicketsPropostos > 0 ? somaMetasPropostas / somaTicketsPropostos : 0
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -209,9 +214,18 @@ export const ModalProporPesos2025: React.FC<ModalProporPesos2025Props> = ({
                 <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />
                 Fator de crescimento: {formatarFatorCrescimento(proposta.fator)}
               </span>
-              <span>
-                Venda 2025 do mês: <strong>{fmtValor(proposta.total2025)}</strong> • Meta mensal
-                vigente: <strong>{fmtValor(proposta.metaMensal)}</strong>
+              <span className="flex flex-wrap items-center gap-1.5">
+                <span>
+                  Venda 2025: <strong>{fmtValor(proposta.total2025)}</strong>
+                </span>
+                <span>
+                  • Meta mensal: <strong>{fmtValor(proposta.metaMensal)}</strong>
+                </span>
+                {Boolean(proposta.metaTicketsMensal) && (
+                  <span>
+                    • Meta tickets: <strong>{proposta.metaTicketsMensal}</strong>
+                  </span>
+                )}
               </span>
             </div>
 
@@ -229,6 +243,11 @@ export const ModalProporPesos2025: React.FC<ModalProporPesos2025Props> = ({
                     <th className="px-2 py-1.5 text-right font-semibold uppercase">
                       Meta diária proposta
                     </th>
+                    <th className="px-2 py-1.5 text-right font-semibold uppercase">Tickets 2025</th>
+                    <th className="px-2 py-1.5 text-right font-semibold uppercase">
+                      Tickets propostos
+                    </th>
+                    <th className="px-2 py-1.5 text-right font-semibold uppercase">TM proposta</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -240,6 +259,20 @@ export const ModalProporPesos2025: React.FC<ModalProporPesos2025Props> = ({
                         : d.origemPeso === 'media_anteriores'
                           ? 'text-indigo-700'
                           : 'text-slate-800'
+
+                    const tks2025 = d.tickets2025 || 0
+                    const tksProp = d.ticketsPropostos || 0
+                    const corTickets =
+                      d.fechado || tksProp <= 0
+                        ? 'text-slate-400'
+                        : tks2025 > 0
+                          ? tksProp > tks2025
+                            ? 'text-emerald-700'
+                            : tksProp < tks2025
+                              ? 'text-rose-700'
+                              : 'text-slate-700'
+                          : 'text-slate-700'
+
                     return (
                       <tr key={d.data} className="border-t border-slate-100">
                         <td className="px-2 py-1 font-mono text-slate-700">{fmtData(d.data)}</td>
@@ -280,6 +313,17 @@ export const ModalProporPesos2025: React.FC<ModalProporPesos2025Props> = ({
                             </span>
                           )}
                         </td>
+                        <td className="px-2 py-1 text-right font-mono text-slate-600">
+                          {d.fechado ? '—' : tks2025 > 0 ? tks2025 : '—'}
+                        </td>
+                        <td className={`px-2 py-1 text-right font-mono font-medium ${corTickets}`}>
+                          {d.fechado ? '—' : tksProp > 0 ? tksProp : '0'}
+                        </td>
+                        <td className="px-2 py-1 text-right font-mono text-slate-800">
+                          {d.fechado || !d.tmProposta || d.tmProposta <= 0
+                            ? '—'
+                            : fmtValor(d.tmProposta)}
+                        </td>
                       </tr>
                     )
                   })}
@@ -295,6 +339,15 @@ export const ModalProporPesos2025: React.FC<ModalProporPesos2025Props> = ({
                     </td>
                     <td className="px-2 py-1.5 text-right font-mono">
                       {fmtValor(somaMetasPropostas)}
+                    </td>
+                    <td className="px-2 py-1.5 text-right font-mono">
+                      {somaTickets2025 > 0 ? somaTickets2025 : '—'}
+                    </td>
+                    <td className="px-2 py-1.5 text-right font-mono">
+                      {somaTicketsPropostos > 0 ? somaTicketsPropostos : '—'}
+                    </td>
+                    <td className="px-2 py-1.5 text-right font-mono">
+                      {tmGlobalProposta > 0 ? fmtValor(tmGlobalProposta) : '—'}
                     </td>
                   </tr>
                 </tfoot>
