@@ -11,12 +11,13 @@ import { GENERATED_BUILD_TIME, GENERATED_APP_VERSION } from './buildTime.generat
 // 1) Se __BUILD_TIME__ for injetado pelo bundler define, usa-o
 // 2) Caso contrário, usa GENERATED_BUILD_TIME gravado em prebuild (scripts/generate-version.mjs)
 // 3) Fallback em caso extremo: data do momento do carregamento
-export const BUILD_TIME =
+export const APP_BUILD_TIME =
   typeof __BUILD_TIME__ !== 'undefined' && __BUILD_TIME__
     ? __BUILD_TIME__
     : typeof GENERATED_BUILD_TIME !== 'undefined' && GENERATED_BUILD_TIME
       ? GENERATED_BUILD_TIME
       : new Date().toISOString()
+export const BUILD_TIME = APP_BUILD_TIME
 
 // Versão da aplicação obtida do buildTime.generated / package.json para nunca mais dessincronizar
 export const APP_RAW_VERSION =

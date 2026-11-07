@@ -163,12 +163,19 @@ export const Metas: React.FC = () => {
       perfilNomeNormalizado,
     )
 
-  // Visibilidade do relatório resumido em PDF: Administrador, Financeiro e Auxiliar financeiro
+  // Visibilidade do relatório resumido em PDF: Administrador, Financeiro, Auxiliar financeiro, RH e Gerente/Loja
   const podeExportarPdfMetas =
     isAdmin ||
-    ['Administrador', 'Financeiro', 'Auxiliar financeiro', 'Auxiliar Financeiro'].includes(
-      perfilNomeNormalizado,
-    )
+    canAccessAllStores ||
+    [
+      'Administrador',
+      'Financeiro',
+      'Auxiliar financeiro',
+      'Auxiliar Financeiro',
+      'RH',
+      'Gerente',
+      'Gerente de Loja',
+    ].includes(perfilNomeNormalizado)
 
   // Carregar lojas e modelos ao iniciar
   useEffect(() => {
