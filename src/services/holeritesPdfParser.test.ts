@@ -179,4 +179,32 @@ describe('holeritesPdfParser - Funções de Parsing e Heurísticas', () => {
     expect(res.loja?.id).toBe('loja2')
     expect(res.empresa?.id).toBe('emp1')
   })
+
+  it('colaborador com loja_atuante Canais ou Retaguarda preserva a loja como destino válido', () => {
+    const colabCanais = {
+      id: 'colab_canais_1',
+      nome_completo: 'Operador Canais Corporativo',
+      situacao: 'Ativo',
+      loja_atuante_id: LOJA_ID_CANAIS_VIRTUAL,
+      cpf: '111.222.333-44',
+    } as Colaborador
+
+    const colabRetaguarda = {
+      id: 'colab_retaguarda_1',
+      nome_completo: 'Analista Central Retaguarda',
+      situacao: 'Ativo',
+      loja_atuante_id: LOJA_ID_RETAGUARDA_VIRTUAL,
+      cpf: '555.666.777-88',
+    } as Colaborador
+
+    const colaboradores = [colabCanais, colabRetaguarda]
+
+    const casadoCanais = casarColaboradorPorNome('Operador Canais Corporativo', colaboradores)
+    expect(casadoCanais?.id).toBe('colab_canais_1')
+    expect(casadoCanais?.loja_atuante_id).toBe(LOJA_ID_CANAIS_VIRTUAL)
+
+    const casadoRetaguarda = casarColaboradorPorNome('Analista Central Retaguarda', colaboradores)
+    expect(casadoRetaguarda?.id).toBe('colab_retaguarda_1')
+    expect(casadoRetaguarda?.loja_atuante_id).toBe(LOJA_ID_RETAGUARDA_VIRTUAL)
+  })
 })

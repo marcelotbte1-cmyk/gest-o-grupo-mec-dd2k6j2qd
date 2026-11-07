@@ -462,10 +462,33 @@ export function HoleritesPage() {
                 gruposMap.get(lojaId)!.itens.push(h)
               }
 
+              const getOrdemLoja = (id: string, codigo: string, nome: string): number => {
+                if (id === 'sem_loja') return 9999
+                const upperCodigo = (codigo || '').toUpperCase()
+                const upperNome = (nome || '').toUpperCase()
+                // L01 a L11 -> extrair número
+                const matchL = upperCodigo.match(/^L0?(\d+)/) || upperNome.match(/^L0?(\d+)/)
+                if (matchL) {
+                  return parseInt(matchL[1], 10)
+                }
+                // CANAIS logo após L11 (ou ordem 100)
+                if (id === 'lasdb60j4uujslt' || upperNome.includes('CANAIS')) {
+                  return 100
+                }
+                // RETAGUARDA após Canais (ou ordem 200)
+                if (id === 'bu6xg2jtq1br3x6' || upperNome.includes('RETAGUARDA')) {
+                  return 200
+                }
+                return 500
+              }
+
               const gruposOrdenados = Array.from(gruposMap.entries()).sort(
                 ([idA, gA], [idB, gB]) => {
-                  if (idA === 'sem_loja') return 1
-                  if (idB === 'sem_loja') return -1
+                  const ordemA = getOrdemLoja(idA, gA.codigo, gA.lojaNome)
+                  const ordemB = getOrdemLoja(idB, gB.codigo, gB.lojaNome)
+                  if (ordemA !== ordemB) {
+                    return ordemA - ordemB
+                  }
                   return (
                     gA.codigo.localeCompare(gB.codigo) || gA.lojaNome.localeCompare(gB.lojaNome)
                   )

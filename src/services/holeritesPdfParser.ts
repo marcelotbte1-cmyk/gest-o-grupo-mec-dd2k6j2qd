@@ -42,7 +42,7 @@ export interface BlocoHoleriteConsolidado {
 }
 
 /**
- * IDs fixos de lojas virtuais conhecidas que NUNCA devem ser atribuídas como loja atuante
+ * IDs fixos de lojas virtuais conhecidas (locais de arquivamento válidos para colaboradores centralizados em holerites)
  */
 export const LOJA_ID_CANAIS_VIRTUAL = 'lasdb60j4uujslt'
 export const LOJA_ID_RETAGUARDA_VIRTUAL = 'bu6xg2jtq1br3x6'
@@ -623,16 +623,13 @@ export async function fatiarPdfConsolidado({
     const { empresa: empresaAchada } = casarLojaPorEmpresa(g.razaoSocial, g.cnpj, empresas, lojas)
 
     // Regras de negócio estritas solicitadas pelo usuário:
-    // (3) Loja gravada no holerite = loja_atuante_id do colaborador casado (NUNCA Canais lasdb60j4uujslt nem Retaguarda bu6xg2jtq1br3x6)
-    // (4) NÃO casados: campo colaborador em branco para atribuição manual, SEM sugestão automática de loja
+    // (1) Tanto Retaguarda (bu6xg2jtq1br3x6) quanto Canais (lasdb60j4uujslt) são locais de arquivamento válidos (como se fossem lojas) para colaboradores centralizados.
+    // (2) Loja gravada no holerite = loja_atuante_id (ou loja_registro_id) do colaborador ativo casado.
+    // (3) NÃO casados: campo colaborador e loja em branco para atribuição manual, SEM sugestão automática de loja.
     let lojaFinalId: string | null = null
     if (colabCasado) {
       const lAtuante = colabCasado.loja_atuante_id || colabCasado.loja_registro_id || null
-      if (
-        lAtuante &&
-        lAtuante !== LOJA_ID_CANAIS_VIRTUAL &&
-        lAtuante !== LOJA_ID_RETAGUARDA_VIRTUAL
-      ) {
+      if (lAtuante) {
         lojaFinalId = lAtuante
       }
     }
