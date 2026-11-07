@@ -2,15 +2,40 @@ import { describe, it, expect } from 'vitest'
 import {
   normalizarTexto,
   limparCnpj,
+  limparCpf,
+  limparNomeExtraido,
+  distanciaLevenshtein,
+  similaridadeTexto,
   normalizarRazaoSocial,
   extrairCompetenciaDeTexto,
   extrairMetadadosPaginaHolerite,
   casarColaboradorPorNome,
   casarLojaPorEmpresa,
+  LOJA_ID_CANAIS_VIRTUAL,
+  LOJA_ID_RETAGUARDA_VIRTUAL,
 } from './holeritesPdfParser'
 import type { Colaborador, Loja } from '@/types'
 
 describe('holeritesPdfParser - Funções de Parsing e Heurísticas', () => {
+  it('limparNomeExtraido remove rótulos colados Código e Nome do Funcionário', () => {
+    expect(limparNomeExtraido('Código MARIA LAURA LOBO DA SILVA Nome do Funcionári')).toBe(
+      'MARIA LAURA LOBO DA SILVA',
+    )
+    expect(limparNomeExtraido('CC: 170 MARIA LAURA LOBO DA SILVA')).toBe(
+      'MARIA LAURA LOBO DA SILVA',
+    )
+    expect(limparNomeExtraido('Nome do Funcionário: ANA CAROLINA DA SILVA Cargo Atendente')).toBe(
+      'ANA CAROLINA DA SILVA',
+    )
+  })
+
+  it('similaridadeTexto e Levenshtein medem proximidade de nomes com precisão', () => {
+    expect(similaridadeTexto('Maria Laura Lobo da Silva', 'Maria Laura Lobo da Silva')).toBe(1)
+    expect(
+      similaridadeTexto('Maria Laura Lobo Silva', 'Maria Laura Lobo da Silva'),
+    ).toBeGreaterThan(0.85)
+    expect(distanciaLevenshtein('Cesar', 'César')).toBe(1)
+  })
   it('normalizarTexto remove acentos, múltiplos espaços e caixa alta', () => {
     expect(normalizarTexto('  ANA   CAROLINA DA SÍLVA  ')).toBe('ana carolina da silva')
     expect(normalizarTexto('Flávia Talita dos Santos Costa')).toBe('flavia talita dos santos costa')
@@ -93,6 +118,44 @@ describe('holeritesPdfParser - Funções de Parsing e Heurísticas', () => {
     // Inativo não deve casar
     const casadoInativo = casarColaboradorPorNome('Antigo Funcionario Inativo', colaboradores)
     expect(casadoInativo).toBeNull()
+  })
+
+  it('casarColaboradorPorNome casa com rótulos de cabeçalhos colados', () => {
+    const colaboradores = [
+      {
+        id: 'c_ml',
+        nome_completo: 'Maria Laura Lobo da Silva',
+        situacao: 'Ativo',
+        loja_atuante_id: 'ntw4a5iaer4dvcg',
+        cpf: '123.456.789-00',
+      } as Colaborador,
+    ]
+
+    // Formato que falhava na rodada anterior
+    const casadoSujo = casarColaboradorPorNome(
+      'Código MARIA LAURA LOBO DA SILVA Nome do Funcionári',
+      colaboradores,
+    )
+    expect(casadoSujo?.id).toBe('c_ml')
+
+    // Formato com CC
+    const casadoCc = casarColaboradorPorNome('CC: 170 MARIA LAURA LOBO DA SILVA', colaboradores)
+    expect(casadoCc?.id).toBe('c_ml')
+  })
+
+  it('casarColaboradorPorNome prioriza casamento por CPF', () => {
+    const colaboradores = [
+      {
+        id: 'c_cpf',
+        nome_completo: 'Maria L. L. Silva',
+        situacao: 'Ativo',
+        loja_atuante_id: 'ntw4a5iaer4dvcg',
+        cpf: '555.444.333-22',
+      } as Colaborador,
+    ]
+
+    const casado = casarColaboradorPorNome('Nome Desconhecido', colaboradores, '555.444.333-22')
+    expect(casado?.id).toBe('c_cpf')
   })
 
   it('casarLojaPorEmpresa encontra por CNPJ e Razão Social', () => {

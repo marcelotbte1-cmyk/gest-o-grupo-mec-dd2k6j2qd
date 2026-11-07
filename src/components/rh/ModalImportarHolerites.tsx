@@ -215,42 +215,35 @@ export function ModalImportarHolerites({
     return blocosConsolidados.filter((b) => !b.colaboradorIdEscolhido || !b.lojaIdEscolhida)
   }, [blocosConsolidados])
 
-  // Salvar todos os blocos do PDF consolidado de uma vez
+  // Salvar blocos do PDF consolidado (os casados/atribuídos são gravados com a loja atuante, os demais com colaborador em branco para atribuição manual sem loja sugerida)
   const handleSalvarConsolidados = async () => {
     if (blocosConsolidados.length === 0) return
 
-    // Validar se há blocos pendentes de colaborador/loja
-    if (blocosManuais.length > 0) {
-      toast({
-        title: 'Existem holerites pendentes',
-        description: `Atribua o colaborador e a loja para todos os ${blocosManuais.length} holerite(s) antes de importar.`,
-        variant: 'destructive',
-      })
-      return
-    }
-
     setSalvando(true)
     let sucessos = 0
+    let naoCasadosSalvos = 0
     const erros: string[] = []
     const contagemPorLoja = new Map<string, number>()
 
     try {
       for (const bloco of blocosConsolidados) {
-        if (!bloco.colaboradorIdEscolhido || !bloco.lojaIdEscolhida) continue
-
         try {
           await salvarHolerite({
-            lojaId: bloco.lojaIdEscolhida,
+            lojaId: bloco.lojaIdEscolhida || null,
             competencia: bloco.competencia || competencia,
-            colaboradorId: bloco.colaboradorIdEscolhido,
+            colaboradorId: bloco.colaboradorIdEscolhido || null,
             arquivo: bloco.arquivoPdf,
             usuarioId,
           })
           sucessos++
-          contagemPorLoja.set(
-            bloco.lojaIdEscolhida,
-            (contagemPorLoja.get(bloco.lojaIdEscolhida) || 0) + 1,
-          )
+          if (bloco.lojaIdEscolhida) {
+            contagemPorLoja.set(
+              bloco.lojaIdEscolhida,
+              (contagemPorLoja.get(bloco.lojaIdEscolhida) || 0) + 1,
+            )
+          } else {
+            naoCasadosSalvos++
+          }
         } catch (err: any) {
           erros.push(`${bloco.nomeFuncionario}: ${err.message || 'falha'}`)
         }
@@ -263,16 +256,23 @@ export function ModalImportarHolerites({
         return { lojaNome: lNome, qtd }
       })
 
+      if (naoCasadosSalvos > 0) {
+        resumoPorLojaArray.push({
+          lojaNome: 'Pendente de atribuição (sem loja)',
+          qtd: naoCasadosSalvos,
+        })
+      }
+
       setResumoImportacao({
         totalCriados: sucessos,
         porLoja: resumoPorLojaArray,
-        manuaisRestantes: 0,
+        manuaisRestantes: naoCasadosSalvos,
       })
 
       if (sucessos > 0) {
         toast({
           title: 'Importação concluída com sucesso',
-          description: `${sucessos} holerites criados e organizados por loja atuante.`,
+          description: `${sucessos} holerites criados e organizados por loja atuante${naoCasadosSalvos > 0 ? ` (${naoCasadosSalvos} para atribuir manualmente)` : ''}.`,
         })
         onImportadoSucesso()
       }
@@ -505,43 +505,68 @@ export function ModalImportarHolerites({
                     </div>
                   </div>
 
-                  {/* Seção 1: Atribuir Manualmente (em destaque se houver) */}
-                  {blocosManuais.length > 0 && (
-                    <div className="border border-amber-200 bg-amber-50/40 rounded-lg p-3 space-y-2">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-900">
-                        <AlertCircle className="w-4 h-4 text-amber-600" />
-                        <span>Holerites para Atribuir Manualmente ({blocosManuais.length})</span>
-                      </div>
-                      <p className="text-[11px] text-amber-800">
-                        O colaborador não foi encontrado pelo nome no cadastro ativo. A loja da
-                        empresa do cabeçalho foi pré-selecionada como sugestão. Selecione o
-                        colaborador e confirme a loja.
-                      </p>
+                  {/* Tabela de correlação detalhada de cada bloco extraído */}
+                  <div className="border border-slate-200 rounded-lg overflow-hidden bg-white">
+                    <div className="bg-slate-50 px-3 py-2 border-b flex items-center justify-between text-xs text-slate-700 font-medium">
+                      <span>Correlação dos Blocos do Holerite com o Cadastro Ativo</span>
+                      <span className="text-slate-500 font-normal">
+                        Total de {blocosConsolidados.length} bloco(s) lido(s)
+                      </span>
+                    </div>
 
-                      <div className="border rounded divide-y max-h-56 overflow-y-auto bg-white">
-                        {blocosManuais.map((bloco) => (
+                    <div className="max-h-72 overflow-y-auto divide-y text-xs">
+                      {blocosConsolidados.map((bloco, idx) => {
+                        const colabCasado = todosColaboradoresAtivos.find(
+                          (c) => c.id === bloco.colaboradorIdEscolhido,
+                        )
+                        const lojaObj = lojas.find((l) => l.id === bloco.lojaIdEscolhida)
+                        const estaCasado = Boolean(bloco.colaboradorIdEscolhido)
+
+                        return (
                           <div
                             key={bloco.idTemp}
-                            className="p-2.5 flex flex-col md:flex-row md:items-center justify-between gap-2 text-xs"
+                            className={`p-2.5 flex flex-col md:flex-row md:items-center justify-between gap-2 ${
+                              estaCasado ? 'hover:bg-slate-50' : 'bg-amber-50/50'
+                            }`}
                           >
                             <div className="min-w-0 flex-1">
-                              <p className="font-semibold text-slate-900 truncate">
-                                {bloco.nomeFuncionario}
-                              </p>
-                              <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono text-[11px] text-slate-400">
+                                  #{idx + 1}
+                                </span>
+                                <span className="font-semibold text-slate-900 truncate">
+                                  {bloco.nomeFuncionario}
+                                </span>
+                                {estaCasado ? (
+                                  <span className="text-[11px] text-emerald-700 font-medium flex items-center gap-1 shrink-0">
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                    Casado: {colabCasado?.nome_completo}
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] text-amber-800 font-medium flex items-center gap-1 shrink-0">
+                                    <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
+                                    Colaborador não encontrado
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 mt-1">
                                 {bloco.codigoFuncionario && (
                                   <span>CC: {bloco.codigoFuncionario}</span>
                                 )}
+                                {bloco.cpf && <span>CPF: {bloco.cpf}</span>}
                                 {bloco.cargo && <span>Cargo: {bloco.cargo}</span>}
                                 {bloco.razaoSocial && (
                                   <span className="truncate max-w-xs" title={bloco.razaoSocial}>
                                     Empresa: {bloco.razaoSocial}
                                   </span>
                                 )}
-                                <span className="font-mono text-slate-700">
-                                  Mês: {bloco.competencia}
+                                <span className="font-medium text-slate-700">
+                                  Loja Atuante:{' '}
+                                  {lojaObj?.codigo
+                                    ? `${lojaObj.codigo} (${lojaObj.nome})`
+                                    : lojaObj?.nome || 'Sem loja (atribuição manual)'}
                                 </span>
-                                <span>({bloco.paginasIndices.length} vias/pág)</span>
                               </div>
                             </div>
 
@@ -569,14 +594,14 @@ export function ModalImportarHolerites({
                               </div>
 
                               {/* Seletor de Loja */}
-                              <div className="w-44">
+                              <div className="w-40">
                                 <Select
                                   value={bloco.lojaIdEscolhida || ''}
                                   onValueChange={(val) => handleAlterarLojaBloco(bloco.idTemp, val)}
                                   disabled={salvando}
                                 >
                                   <SelectTrigger className="h-8 text-xs">
-                                    <SelectValue placeholder="Loja..." />
+                                    <SelectValue placeholder="Loja atuante..." />
                                   </SelectTrigger>
                                   <SelectContent className="max-h-56">
                                     {lojas.map((l) => (
@@ -601,10 +626,10 @@ export function ModalImportarHolerites({
                               </Button>
                             </div>
                           </div>
-                        ))}
-                      </div>
+                        )
+                      })}
                     </div>
-                  )}
+                  </div>
 
                   {/* Seção 2: Holerites Casados Automaticamente */}
                   <div className="space-y-2">
@@ -853,18 +878,13 @@ export function ModalImportarHolerites({
             <Button
               type="button"
               onClick={handleSalvarConsolidados}
-              disabled={
-                salvando ||
-                processandoPdf ||
-                blocosConsolidados.length === 0 ||
-                blocosManuais.length > 0
-              }
+              disabled={salvando || processandoPdf || blocosConsolidados.length === 0}
               className="text-xs bg-slate-900 hover:bg-slate-800 text-white"
             >
               {salvando && <Loader2 className="w-3.5 h-3.5 mr-2 animate-spin" />}
               Importar{' '}
               {blocosConsolidados.length > 0
-                ? `Todos (${blocosCasados.length}/${blocosConsolidados.length})`
+                ? `Todos (${blocosConsolidados.length} holerites)`
                 : ''}
             </Button>
           ) : (

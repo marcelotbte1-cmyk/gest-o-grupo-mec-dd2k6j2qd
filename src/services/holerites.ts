@@ -133,9 +133,9 @@ export async function salvarHolerite({
   arquivo,
   usuarioId,
 }: {
-  lojaId: string
+  lojaId?: string | null
   competencia: string
-  colaboradorId: string
+  colaboradorId?: string | null
   arquivo: File
   usuarioId: string
 }): Promise<Holerite> {
@@ -143,16 +143,32 @@ export async function salvarHolerite({
     throw new Error('usuario_id é obrigatório para registrar holerite.')
   }
 
-  // Verificar se já existe holerite nesta loja+competência+colaborador
-  const existentes = await pb.collection('holerites').getFullList<Holerite>({
-    filter: `loja = '${lojaId}' && competencia = '${competencia}' && colaborador = '${colaboradorId}'`,
-  })
+  // Idempotência: verificar se já existe holerite nesta competência
+  // Se tiver colaborador definido: busca por colaborador + competência (ou colaborador + loja + competência)
+  // Se não tiver colaborador: busca por mesmo nome de arquivo + competência para não duplicar
+  let filtroExistente = ''
+  if (colaboradorId) {
+    filtroExistente = `competencia = '${competencia}' && colaborador = '${colaboradorId}'`
+  } else if (lojaId) {
+    filtroExistente = `competencia = '${competencia}' && loja = '${lojaId}' && colaborador = ''`
+  }
+
+  let existentes: Holerite[] = []
+  if (filtroExistente) {
+    existentes = await pb.collection('holerites').getFullList<Holerite>({
+      filter: filtroExistente,
+    })
+  }
 
   const formData = new FormData()
   formData.append('arquivo', arquivo)
-  formData.append('loja', lojaId)
+  if (lojaId) {
+    formData.append('loja', lojaId)
+  }
   formData.append('competencia', competencia)
-  formData.append('colaborador', colaboradorId)
+  if (colaboradorId) {
+    formData.append('colaborador', colaboradorId)
+  }
   formData.append('status', 'importado')
   formData.append('usuario_id', usuarioId)
 

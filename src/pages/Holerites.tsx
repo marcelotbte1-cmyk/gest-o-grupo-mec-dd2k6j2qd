@@ -63,8 +63,10 @@ export function HoleritesPage() {
   const [competencia, setCompetencia] = useState<string>(mesAtualStr)
   const [statusFiltro, setStatusFiltro] = useState<string>('todos')
   const [buscaTexto, setBuscaTexto] = useState<string>('')
+  const [modoVisualizacao, setModoVisualizacao] = useState<'lista' | 'por_loja'>('por_loja')
 
   const [holerites, setHolerites] = useState<Holerite[]>([])
+  const [lojasExpandidas, setLojasExpandidas] = useState<Record<string, boolean>>({})
   const [carregando, setCarregando] = useState<boolean>(true)
   const [selecionados, setSelecionados] = useState<string[]>([])
   const [enviandoLote, setEnviandoLote] = useState<boolean>(false)
@@ -357,7 +359,7 @@ export function HoleritesPage() {
         </CardContent>
       </Card>
 
-      {/* Resumo linear sem badges */}
+      {/* Resumo linear sem badges e alternador de visualização */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-600 border-b pb-2">
         <div className="flex items-center gap-4">
           <span>
@@ -378,240 +380,542 @@ export function HoleritesPage() {
           </span>
         </div>
 
-        {selecionados.length > 0 && (
-          <div className="flex items-center gap-2">
-            <span className="text-slate-800 font-medium">{selecionados.length} selecionado(s)</span>
-            <Button
-              size="sm"
-              onClick={() => handleDispararEnvio(selecionados)}
-              disabled={enviandoLote}
-              className="text-xs h-7 bg-slate-900 hover:bg-slate-800 text-white"
+        <div className="flex items-center gap-2">
+          {/* Alternador de visualização: agrupado por loja vs lista corrida */}
+          <div className="flex items-center border rounded-md p-0.5 bg-slate-50 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setModoVisualizacao('por_loja')}
+              className={`px-2.5 py-1 rounded transition-colors ${
+                modoVisualizacao === 'por_loja'
+                  ? 'bg-white shadow-xs font-semibold text-slate-900'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
             >
-              <Send className="w-3 h-3 mr-1" />
-              Enviar selecionados
-            </Button>
+              Agrupado por Loja Atuante
+            </button>
+            <button
+              type="button"
+              onClick={() => setModoVisualizacao('lista')}
+              className={`px-2.5 py-1 rounded transition-colors ${
+                modoVisualizacao === 'lista'
+                  ? 'bg-white shadow-xs font-semibold text-slate-900'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Lista Corrida
+            </button>
           </div>
-        )}
+
+          {selecionados.length > 0 && (
+            <div className="flex items-center gap-2">
+              <span className="text-slate-800 font-medium">
+                {selecionados.length} selecionado(s)
+              </span>
+              <Button
+                size="sm"
+                onClick={() => handleDispararEnvio(selecionados)}
+                disabled={enviandoLote}
+                className="text-xs h-7 bg-slate-900 hover:bg-slate-800 text-white"
+              >
+                <Send className="w-3 h-3 mr-1" />
+                Enviar selecionados
+              </Button>
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Listagem linear sem badges */}
-      <Card className="border-slate-200">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs text-slate-700">
-            <thead className="bg-slate-50 border-b text-[11px] uppercase tracking-wider text-slate-600 font-medium">
-              <tr>
-                <th className="p-2.5 w-10 text-center">
-                  <input
-                    type="checkbox"
-                    checked={
-                      selecionados.length > 0 &&
-                      selecionados.length ===
-                        holeritesFiltrados.filter((h) => h.status !== 'assinado').length
-                    }
-                    onChange={handleToggleSelecionarTodos}
-                    className="rounded border-slate-300"
-                    title="Selecionar todos os não assinados"
-                  />
-                </th>
-                <th className="p-2.5">Colaborador</th>
-                <th className="p-2.5">Loja</th>
-                <th className="p-2.5">Competência</th>
-                <th className="p-2.5">Status</th>
-                <th className="p-2.5">Enviado em</th>
-                <th className="p-2.5">Assinado em</th>
-                <th className="p-2.5">IP da Assinatura</th>
-                <th className="p-2.5 text-right">Ações</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {carregando ? (
-                <tr>
-                  <td colSpan={9} className="p-6 text-center text-slate-400">
-                    Carregando holerites...
-                  </td>
-                </tr>
-              ) : holeritesFiltrados.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="p-8 text-center text-slate-500">
-                    Nenhum holerite encontrado para os filtros selecionados.
-                  </td>
-                </tr>
-              ) : (
-                holeritesFiltrados.map((h) => {
-                  const arquivoUrl = getUrlArquivoHolerite(h)
-                  const assinaturaUrl = getUrlAssinaturaHolerite(h)
-                  const isAssinado = h.status === 'assinado'
-                  const isAguardando = h.status === 'aguardando_assinatura'
-                  const isImportado = h.status === 'importado'
+      {/* Visão Agrupada por Loja Atuante */}
+      {modoVisualizacao === 'por_loja' ? (
+        <div className="space-y-3">
+          {carregando ? (
+            <Card className="border-slate-200 p-8 text-center text-xs text-slate-400">
+              Carregando holerites por loja atuante...
+            </Card>
+          ) : holeritesFiltrados.length === 0 ? (
+            <Card className="border-slate-200 p-8 text-center text-xs text-slate-500">
+              Nenhum holerite encontrado para os filtros selecionados.
+            </Card>
+          ) : (
+            (() => {
+              // Agrupar por loja atuante
+              const gruposMap = new Map<
+                string,
+                { lojaNome: string; codigo: string; itens: Holerite[] }
+              >()
 
+              for (const h of holeritesFiltrados) {
+                const lojaId = h.loja || 'sem_loja'
+                const lojaObj = h.expand?.loja || lojas.find((l) => l.id === lojaId)
+                const codigo = lojaObj?.codigo || (lojaId === 'sem_loja' ? 'SEM LOJA' : '')
+                const lojaNome =
+                  lojaId === 'sem_loja'
+                    ? 'Pendente de Atribuição de Loja'
+                    : lojaObj?.codigo
+                      ? `${lojaObj.codigo} — ${lojaObj.nome}`
+                      : lojaObj?.nome || 'Loja Desconhecida'
+
+                if (!gruposMap.has(lojaId)) {
+                  gruposMap.set(lojaId, { lojaNome, codigo, itens: [] })
+                }
+                gruposMap.get(lojaId)!.itens.push(h)
+              }
+
+              const gruposOrdenados = Array.from(gruposMap.entries()).sort(
+                ([idA, gA], [idB, gB]) => {
+                  if (idA === 'sem_loja') return 1
+                  if (idB === 'sem_loja') return -1
                   return (
-                    <tr key={h.id} className="hover:bg-slate-50/80 transition-colors">
-                      {/* Checkbox */}
-                      <td className="p-2.5 text-center">
-                        {!isAssinado ? (
-                          <input
-                            type="checkbox"
-                            checked={selecionados.includes(h.id)}
-                            onChange={() => handleToggleItem(h.id)}
-                            className="rounded border-slate-300"
-                          />
-                        ) : (
-                          <span title="Holerite assinado e arquivado" className="inline-block">
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600 mx-auto" />
-                          </span>
-                        )}
-                      </td>
-
-                      {/* Colaborador */}
-                      <td className="p-2.5">
-                        <div className="font-medium text-slate-900">
-                          {h.expand?.colaborador?.nome_completo || 'Colaborador não identificado'}
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          CPF: {h.expand?.colaborador?.cpf || h.assinatura_cpf || 'Não informado'}
-                        </div>
-                      </td>
-
-                      {/* Loja */}
-                      <td className="p-2.5 text-slate-700">
-                        {h.expand?.loja?.codigo || h.expand?.loja?.nome || 'Loja'}
-                      </td>
-
-                      {/* Competência */}
-                      <td className="p-2.5 font-mono text-slate-800">{h.competencia}</td>
-
-                      {/* Status - Texto linear sem badges */}
-                      <td className="p-2.5">
-                        {isAssinado && (
-                          <span className="text-emerald-700 font-medium">Assinado</span>
-                        )}
-                        {isAguardando && (
-                          <span className="text-amber-700 font-medium">Aguardando assinatura</span>
-                        )}
-                        {isImportado && (
-                          <span className="text-slate-600 font-medium">Importado</span>
-                        )}
-                      </td>
-
-                      {/* Enviado em */}
-                      <td className="p-2.5 text-slate-600 font-mono text-[11px]">
-                        {h.enviado_em ? new Date(h.enviado_em).toLocaleDateString('pt-BR') : '—'}
-                      </td>
-
-                      {/* Assinado em */}
-                      <td className="p-2.5 text-slate-600 font-mono text-[11px]">
-                        {h.assinado_em ? new Date(h.assinado_em).toLocaleString('pt-BR') : '—'}
-                      </td>
-
-                      {/* IP de assinatura */}
-                      <td className="p-2.5 text-slate-600 font-mono text-[11px]">
-                        {h.ip_assinatura || '—'}
-                      </td>
-
-                      {/* Ações */}
-                      <td className="p-2.5 text-right space-x-1 whitespace-nowrap">
-                        {/* Baixar PDF */}
-                        {arquivoUrl && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() =>
-                              baixarHoleriteComAssinatura({
-                                holerite: h,
-                                colaborador: h.expand?.colaborador,
-                                arquivoUrl,
-                                assinaturaUrl,
-                              })
-                            }
-                            className="h-7 w-7 p-0 text-slate-600 hover:text-slate-900"
-                            title={`Baixar ${formatarNomeDownloadHolerite(h, h.expand?.colaborador)}`}
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                          </Button>
-                        )}
-
-                        {/* Visualizar imagem da assinatura se existir */}
-                        {assinaturaUrl && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            asChild
-                            className="h-7 w-7 p-0 text-emerald-700 hover:text-emerald-900"
-                            title="Ver rubrica/assinatura capturada"
-                          >
-                            <a href={assinaturaUrl} target="_blank" rel="noopener noreferrer">
-                              <ShieldCheck className="w-3.5 h-3.5" />
-                            </a>
-                          </Button>
-                        )}
-
-                        {/* Copiar link público de assinatura */}
-                        {h.token_assinatura && !isAssinado && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => copiarLinkAssinatura(h.token_assinatura)}
-                            className="h-7 px-1.5 text-[11px] text-slate-600 hover:text-slate-900"
-                            title="Copiar link de assinatura para enviar pelo celular"
-                          >
-                            <ExternalLink className="w-3 h-3 mr-1" />
-                            Link
-                          </Button>
-                        )}
-
-                        {/* Ação assinar na tela */}
-                        {!isAssinado && (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                              setHoleriteParaAssinar(h)
-                              setModalAssinarAberto(true)
-                            }}
-                            className="h-7 px-2 text-[11px] text-slate-700 hover:text-slate-900"
-                            title="Assinar eletronicamente agora"
-                          >
-                            <PenLine className="w-3 h-3 mr-1" />
-                            Assinar
-                          </Button>
-                        )}
-
-                        {/* Enviar / Reenviar para assinatura */}
-                        {!isAssinado && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleDispararEnvio([h.id])}
-                            disabled={enviandoLote}
-                            className="h-7 px-2 text-[11px] text-slate-700 hover:text-slate-900"
-                            title={isAguardando ? 'Reenviar link' : 'Enviar para assinatura'}
-                          >
-                            <Send className="w-3 h-3 mr-1" />
-                            {isAguardando ? 'Reenviar' : 'Enviar'}
-                          </Button>
-                        )}
-
-                        {/* Excluir (apenas se não assinado) */}
-                        {!isAssinado && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleExcluir(h)}
-                            className="h-7 w-7 p-0 text-slate-400 hover:text-red-600"
-                            title="Excluir holerite"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </Button>
-                        )}
-                      </td>
-                    </tr>
+                    gA.codigo.localeCompare(gB.codigo) || gA.lojaNome.localeCompare(gB.lojaNome)
                   )
-                })
-              )}
-            </tbody>
-          </table>
+                },
+              )
+
+              return gruposOrdenados.map(([lojaId, grupo]) => {
+                const isAberta = lojasExpandidas[lojaId] !== false // padrão aberta
+                const totalGrupo = grupo.itens.length
+                const importadosGrupo = grupo.itens.filter((h) => h.status === 'importado').length
+                const aguardandoGrupo = grupo.itens.filter(
+                  (h) => h.status === 'aguardando_assinatura',
+                ).length
+                const assinadosGrupo = grupo.itens.filter((h) => h.status === 'assinado').length
+                const elegiveisGrupo = grupo.itens
+                  .filter((h) => h.status !== 'assinado')
+                  .map((h) => h.id)
+                const todosElegiveisSelecionados =
+                  elegiveisGrupo.length > 0 &&
+                  elegiveisGrupo.every((id) => selecionados.includes(id))
+
+                const toggleGrupoSelecao = () => {
+                  if (todosElegiveisSelecionados) {
+                    setSelecionados((prev) => prev.filter((id) => !elegiveisGrupo.includes(id)))
+                  } else {
+                    setSelecionados((prev) => Array.from(new Set([...prev, ...elegiveisGrupo])))
+                  }
+                }
+
+                return (
+                  <Card key={lojaId} className="border-slate-200 overflow-hidden">
+                    <div className="bg-slate-50/80 px-3 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLojasExpandidas((prev) => ({ ...prev, [lojaId]: !isAberta }))
+                          }
+                          className="font-semibold text-slate-900 hover:text-slate-700 flex items-center gap-1.5"
+                        >
+                          <span>{isAberta ? '▼' : '►'}</span>
+                          <span>{grupo.lojaNome}</span>
+                        </button>
+                        <span className="text-slate-500 font-mono text-[11px]">
+                          ({totalGrupo} {totalGrupo === 1 ? 'colaborador' : 'colaboradores'})
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-3 text-[11px] text-slate-600">
+                        <span>
+                          Importados: <strong className="text-slate-800">{importadosGrupo}</strong>
+                        </span>
+                        <span>•</span>
+                        <span>
+                          Aguardando: <strong className="text-slate-800">{aguardandoGrupo}</strong>
+                        </span>
+                        <span>•</span>
+                        <span>
+                          Assinados: <strong className="text-slate-800">{assinadosGrupo}</strong>
+                        </span>
+
+                        {elegiveisGrupo.length > 0 && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={toggleGrupoSelecao}
+                            className="h-6 text-[11px] px-2 text-slate-700 hover:text-slate-900 border"
+                          >
+                            {todosElegiveisSelecionados ? 'Desmarcar loja' : 'Selecionar loja'}
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+
+                    {isAberta && (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs text-slate-700">
+                          <thead className="bg-white border-b text-[10px] uppercase tracking-wider text-slate-500 font-medium">
+                            <tr>
+                              <th className="p-2 w-10 text-center">Sel</th>
+                              <th className="p-2">Colaborador</th>
+                              <th className="p-2">CPF</th>
+                              <th className="p-2">Competência</th>
+                              <th className="p-2">Status</th>
+                              <th className="p-2">Enviado em</th>
+                              <th className="p-2">Assinado em</th>
+                              <th className="p-2 text-right">Ações</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 bg-white">
+                            {grupo.itens.map((h) => {
+                              const arquivoUrl = getUrlArquivoHolerite(h)
+                              const assinaturaUrl = getUrlAssinaturaHolerite(h)
+                              const isAssinado = h.status === 'assinado'
+                              const isAguardando = h.status === 'aguardando_assinatura'
+                              const isImportado = h.status === 'importado'
+
+                              return (
+                                <tr key={h.id} className="hover:bg-slate-50/80 transition-colors">
+                                  <td className="p-2 text-center">
+                                    {!isAssinado ? (
+                                      <input
+                                        type="checkbox"
+                                        checked={selecionados.includes(h.id)}
+                                        onChange={() => handleToggleItem(h.id)}
+                                        className="rounded border-slate-300"
+                                      />
+                                    ) : (
+                                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 mx-auto" />
+                                    )}
+                                  </td>
+                                  <td className="p-2 font-medium text-slate-900">
+                                    {h.expand?.colaborador?.nome_completo ||
+                                      'Colaborador não identificado (atribuição manual)'}
+                                  </td>
+                                  <td className="p-2 font-mono text-slate-600 text-[11px]">
+                                    {h.expand?.colaborador?.cpf || h.assinatura_cpf || '—'}
+                                  </td>
+                                  <td className="p-2 font-mono text-slate-800">{h.competencia}</td>
+                                  <td className="p-2">
+                                    {isAssinado && (
+                                      <span className="text-emerald-700 font-medium">Assinado</span>
+                                    )}
+                                    {isAguardando && (
+                                      <span className="text-amber-700 font-medium">
+                                        Aguardando assinatura
+                                      </span>
+                                    )}
+                                    {isImportado && (
+                                      <span className="text-slate-600 font-medium">Importado</span>
+                                    )}
+                                  </td>
+                                  <td className="p-2 font-mono text-[11px] text-slate-500">
+                                    {h.enviado_em
+                                      ? new Date(h.enviado_em).toLocaleDateString('pt-BR')
+                                      : '—'}
+                                  </td>
+                                  <td className="p-2 font-mono text-[11px] text-slate-500">
+                                    {h.assinado_em
+                                      ? new Date(h.assinado_em).toLocaleString('pt-BR')
+                                      : '—'}
+                                  </td>
+                                  <td className="p-2 text-right space-x-1 whitespace-nowrap">
+                                    {arquivoUrl && (
+                                      <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() =>
+                                          baixarHoleriteComAssinatura({
+                                            holerite: h,
+                                            colaborador: h.expand?.colaborador,
+                                            arquivoUrl,
+                                            assinaturaUrl,
+                                          })
+                                        }
+                                        className="h-7 w-7 p-0 text-slate-600 hover:text-slate-900"
+                                        title={`Baixar ${formatarNomeDownloadHolerite(h, h.expand?.colaborador)}`}
+                                      >
+                                        <Download className="w-3.5 h-3.5" />
+                                      </Button>
+                                    )}
+
+                                    {h.token_assinatura && !isAssinado && (
+                                      <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => copiarLinkAssinatura(h.token_assinatura)}
+                                        className="h-7 px-1.5 text-[11px] text-slate-600 hover:text-slate-900"
+                                        title="Copiar link"
+                                      >
+                                        <ExternalLink className="w-3 h-3 mr-1" />
+                                        Link
+                                      </Button>
+                                    )}
+
+                                    {!isAssinado && (
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() => {
+                                          setHoleriteParaAssinar(h)
+                                          setModalAssinarAberto(true)
+                                        }}
+                                        className="h-7 px-2 text-[11px] text-slate-700 hover:text-slate-900"
+                                      >
+                                        <PenLine className="w-3 h-3 mr-1" />
+                                        Assinar
+                                      </Button>
+                                    )}
+
+                                    {!isAssinado && (
+                                      <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => handleDispararEnvio([h.id])}
+                                        disabled={enviandoLote}
+                                        className="h-7 px-2 text-[11px] text-slate-700 hover:text-slate-900"
+                                      >
+                                        <Send className="w-3 h-3 mr-1" />
+                                        {isAguardando ? 'Reenviar' : 'Enviar'}
+                                      </Button>
+                                    )}
+
+                                    {!isAssinado && (
+                                      <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => handleExcluir(h)}
+                                        className="h-7 w-7 p-0 text-slate-400 hover:text-red-600"
+                                        title="Excluir holerite"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </Button>
+                                    )}
+                                  </td>
+                                </tr>
+                              )
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </Card>
+                )
+              })
+            })()
+          )}
         </div>
-      </Card>
+      ) : (
+        /* Listagem linear sem badges */
+        <Card className="border-slate-200">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs text-slate-700">
+              <thead className="bg-slate-50 border-b text-[11px] uppercase tracking-wider text-slate-600 font-medium">
+                <tr>
+                  <th className="p-2.5 w-10 text-center">
+                    <input
+                      type="checkbox"
+                      checked={
+                        selecionados.length > 0 &&
+                        selecionados.length ===
+                          holeritesFiltrados.filter((h) => h.status !== 'assinado').length
+                      }
+                      onChange={handleToggleSelecionarTodos}
+                      className="rounded border-slate-300"
+                      title="Selecionar todos os não assinados"
+                    />
+                  </th>
+                  <th className="p-2.5">Colaborador</th>
+                  <th className="p-2.5">Loja</th>
+                  <th className="p-2.5">Competência</th>
+                  <th className="p-2.5">Status</th>
+                  <th className="p-2.5">Enviado em</th>
+                  <th className="p-2.5">Assinado em</th>
+                  <th className="p-2.5">IP da Assinatura</th>
+                  <th className="p-2.5 text-right">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {carregando ? (
+                  <tr>
+                    <td colSpan={9} className="p-6 text-center text-slate-400">
+                      Carregando holerites...
+                    </td>
+                  </tr>
+                ) : holeritesFiltrados.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="p-8 text-center text-slate-500">
+                      Nenhum holerite encontrado para os filtros selecionados.
+                    </td>
+                  </tr>
+                ) : (
+                  holeritesFiltrados.map((h) => {
+                    const arquivoUrl = getUrlArquivoHolerite(h)
+                    const assinaturaUrl = getUrlAssinaturaHolerite(h)
+                    const isAssinado = h.status === 'assinado'
+                    const isAguardando = h.status === 'aguardando_assinatura'
+                    const isImportado = h.status === 'importado'
+
+                    return (
+                      <tr key={h.id} className="hover:bg-slate-50/80 transition-colors">
+                        {/* Checkbox */}
+                        <td className="p-2.5 text-center">
+                          {!isAssinado ? (
+                            <input
+                              type="checkbox"
+                              checked={selecionados.includes(h.id)}
+                              onChange={() => handleToggleItem(h.id)}
+                              className="rounded border-slate-300"
+                            />
+                          ) : (
+                            <span title="Holerite assinado e arquivado" className="inline-block">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 mx-auto" />
+                            </span>
+                          )}
+                        </td>
+
+                        {/* Colaborador */}
+                        <td className="p-2.5">
+                          <div className="font-medium text-slate-900">
+                            {h.expand?.colaborador?.nome_completo || 'Colaborador não identificado'}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            CPF: {h.expand?.colaborador?.cpf || h.assinatura_cpf || 'Não informado'}
+                          </div>
+                        </td>
+
+                        {/* Loja */}
+                        <td className="p-2.5 text-slate-700">
+                          {h.expand?.loja?.codigo || h.expand?.loja?.nome || 'Loja'}
+                        </td>
+
+                        {/* Competência */}
+                        <td className="p-2.5 font-mono text-slate-800">{h.competencia}</td>
+
+                        {/* Status - Texto linear sem badges */}
+                        <td className="p-2.5">
+                          {isAssinado && (
+                            <span className="text-emerald-700 font-medium">Assinado</span>
+                          )}
+                          {isAguardando && (
+                            <span className="text-amber-700 font-medium">
+                              Aguardando assinatura
+                            </span>
+                          )}
+                          {isImportado && (
+                            <span className="text-slate-600 font-medium">Importado</span>
+                          )}
+                        </td>
+
+                        {/* Enviado em */}
+                        <td className="p-2.5 text-slate-600 font-mono text-[11px]">
+                          {h.enviado_em ? new Date(h.enviado_em).toLocaleDateString('pt-BR') : '—'}
+                        </td>
+
+                        {/* Assinado em */}
+                        <td className="p-2.5 text-slate-600 font-mono text-[11px]">
+                          {h.assinado_em ? new Date(h.assinado_em).toLocaleString('pt-BR') : '—'}
+                        </td>
+
+                        {/* IP de assinatura */}
+                        <td className="p-2.5 text-slate-600 font-mono text-[11px]">
+                          {h.ip_assinatura || '—'}
+                        </td>
+
+                        {/* Ações */}
+                        <td className="p-2.5 text-right space-x-1 whitespace-nowrap">
+                          {/* Baixar PDF */}
+                          {arquivoUrl && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() =>
+                                baixarHoleriteComAssinatura({
+                                  holerite: h,
+                                  colaborador: h.expand?.colaborador,
+                                  arquivoUrl,
+                                  assinaturaUrl,
+                                })
+                              }
+                              className="h-7 w-7 p-0 text-slate-600 hover:text-slate-900"
+                              title={`Baixar ${formatarNomeDownloadHolerite(h, h.expand?.colaborador)}`}
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                            </Button>
+                          )}
+
+                          {/* Visualizar imagem da assinatura se existir */}
+                          {assinaturaUrl && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              asChild
+                              className="h-7 w-7 p-0 text-emerald-700 hover:text-emerald-900"
+                              title="Ver rubrica/assinatura capturada"
+                            >
+                              <a href={assinaturaUrl} target="_blank" rel="noopener noreferrer">
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                              </a>
+                            </Button>
+                          )}
+
+                          {/* Copiar link público de assinatura */}
+                          {h.token_assinatura && !isAssinado && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => copiarLinkAssinatura(h.token_assinatura)}
+                              className="h-7 px-1.5 text-[11px] text-slate-600 hover:text-slate-900"
+                              title="Copiar link de assinatura para enviar pelo celular"
+                            >
+                              <ExternalLink className="w-3 h-3 mr-1" />
+                              Link
+                            </Button>
+                          )}
+
+                          {/* Ação assinar na tela */}
+                          {!isAssinado && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                setHoleriteParaAssinar(h)
+                                setModalAssinarAberto(true)
+                              }}
+                              className="h-7 px-2 text-[11px] text-slate-700 hover:text-slate-900"
+                              title="Assinar eletronicamente agora"
+                            >
+                              <PenLine className="w-3 h-3 mr-1" />
+                              Assinar
+                            </Button>
+                          )}
+
+                          {/* Enviar / Reenviar para assinatura */}
+                          {!isAssinado && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleDispararEnvio([h.id])}
+                              disabled={enviandoLote}
+                              className="h-7 px-2 text-[11px] text-slate-700 hover:text-slate-900"
+                              title={isAguardando ? 'Reenviar link' : 'Enviar para assinatura'}
+                            >
+                              <Send className="w-3 h-3 mr-1" />
+                              {isAguardando ? 'Reenviar' : 'Enviar'}
+                            </Button>
+                          )}
+
+                          {/* Excluir (apenas se não assinado) */}
+                          {!isAssinado && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleExcluir(h)}
+                              className="h-7 w-7 p-0 text-slate-400 hover:text-red-600"
+                              title="Excluir holerite"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
 
       {/* Modal de Importação em Lote */}
       <ModalImportarHolerites

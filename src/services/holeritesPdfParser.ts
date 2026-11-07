@@ -13,6 +13,7 @@ export interface PaginaHoleriteExtraida {
   texto: string
   codigoFuncionario?: string
   nomeFuncionario?: string
+  cpf?: string
   cargo?: string
   razaoSocial?: string
   cnpj?: string
@@ -25,6 +26,7 @@ export interface BlocoHoleriteConsolidado {
   idTemp: string
   nomeFuncionario: string
   codigoFuncionario?: string
+  cpf?: string
   cargo?: string
   razaoSocial?: string
   cnpj?: string
@@ -33,10 +35,92 @@ export interface BlocoHoleriteConsolidado {
   arquivoPdf: File
   colaboradorSugerido: Colaborador | null
   colaboradorIdEscolhido: string | null
-  lojaSugeridaId: string | null // Loja atuante do colaborador casado OU loja da empresa do cabeçalho
+  lojaSugeridaId: string | null // Loja atuante do colaborador casado
   lojaIdEscolhida: string | null
   empresaSugeridaId?: string | null
   nomeArquivoGerado: string
+}
+
+/**
+ * IDs fixos de lojas virtuais conhecidas que NUNCA devem ser atribuídas como loja atuante
+ */
+export const LOJA_ID_CANAIS_VIRTUAL = 'lasdb60j4uujslt'
+export const LOJA_ID_RETAGUARDA_VIRTUAL = 'bu6xg2jtq1br3x6'
+
+/**
+ * Limpa termos de cabeçalho colados ao nome do colaborador
+ * Exemplo: "Código MARIA LAURA LOBO DA SILVA Nome do Funcionári" -> "MARIA LAURA LOBO DA SILVA"
+ */
+export function limparNomeExtraido(nomeBruto: string | null | undefined): string {
+  if (!nomeBruto) return ''
+  let limpo = nomeBruto
+
+  // Rótulos de cabeçalhos que vêm antes do nome
+  limpo = limpo.replace(
+    /^(?:c[oó]digo|cod\.?|cc:?|matr[ií]cula|nome\s+do\s+funcion[aá]rio|funcion[aá]rio|empregado|colaborador)[:.\s\d-]*/i,
+    '',
+  )
+
+  // Rótulos de cabeçalhos ou dados que vêm depois do nome
+  limpo = limpo.replace(
+    /\b(?:nome\s+do\s+funcion[aá]ri\w*|nome\s+do\s+empregad\w*|cbo|cargo|fun[cç][aã]o|admiss[aã]o|departamento|setor|folha|mensal|banco|agencia|cc|salario|sal[aá]rio)\b.*/i,
+    '',
+  )
+
+  // Remover números isolados ou pontuação solta (ex: CC: 170)
+  limpo = limpo.replace(/\b\d{1,8}\b/g, '')
+  limpo = limpo.replace(/[^\p{L}\s.'-]/gu, ' ')
+  limpo = limpo.replace(/\s+/g, ' ').trim()
+
+  return limpo
+}
+
+/**
+ * Calcula a distância de Levenshtein entre duas strings
+ */
+export function distanciaLevenshtein(a: string, b: string): number {
+  if (a === b) return 0
+  if (a.length === 0) return b.length
+  if (b.length === 0) return a.length
+
+  const matrix: number[][] = []
+  for (let i = 0; i <= b.length; i++) {
+    matrix[i] = [i]
+  }
+  for (let j = 0; j <= a.length; j++) {
+    matrix[0][j] = j
+  }
+
+  for (let i = 1; i <= b.length; i++) {
+    for (let j = 1; j <= a.length; j++) {
+      if (b.charAt(i - 1) === a.charAt(j - 1)) {
+        matrix[i][j] = matrix[i - 1][j - 1]
+      } else {
+        matrix[i][j] = Math.min(
+          matrix[i - 1][j - 1] + 1, // substituição
+          matrix[i][j - 1] + 1, // inserção
+          matrix[i - 1][j] + 1, // remoção
+        )
+      }
+    }
+  }
+
+  return matrix[b.length][a.length]
+}
+
+/**
+ * Calcula similaridade entre duas strings (0 a 1)
+ */
+export function similaridadeTexto(a: string, b: string): number {
+  const normA = normalizarTexto(a)
+  const normB = normalizarTexto(b)
+  if (!normA || !normB) return 0
+  if (normA === normB) return 1
+
+  const maxLen = Math.max(normA.length, normB.length)
+  if (maxLen === 0) return 1
+  const dist = distanciaLevenshtein(normA, normB)
+  return (maxLen - dist) / maxLen
 }
 
 /**
@@ -166,53 +250,79 @@ export function extrairMetadadosPaginaHolerite(
     resultado.competencia = comp
   }
 
+  // CPF do funcionário caso conste no corpo da página
+  // Padrão: "CPF: 123.456.789-00" ou "CPF: 12345678900"
+  const cpfMatch = textoPagina.match(/\bCPF[:\s]*([0-9]{3}\.?[0-9]{3}\.?[0-9]{3}-?[0-9]{2})\b/i)
+  if (cpfMatch) {
+    resultado.cpf = cpfMatch[1].replace(/\D/g, '')
+  }
+
   // Código do funcionário: "CC:" ou "Cód:" ou "Código:" seguido de números
-  // Exemplo: "CC: 00123" ou "CC: 123" ou "Cód. Func.: 04"
+  // Exemplo: "CC: 00123" ou "CC: 123" ou "Cód. Func.: 04" ou "Código 170"
   const ccMatch = textoPagina.match(/(?:CC|C[oó]d(?:igo)?|Matr[ií]cula)[:.\s]*([0-9]{1,8})\b/i)
   if (ccMatch) {
     resultado.codigoFuncionario = ccMatch[1].trim()
   }
 
-  // Nome do funcionário:
-  // Em holerites padrão Alterdata/Folha/TOTVS/Contmatic, após "CC: 00012 Nome" ou linha "Nome do Funcionário: XXXXX"
-  // Exemplo 1: "CC: 00042 ANA CAROLINA DA SILVA"
-  const linhaCcNomeMatch = textoPagina.match(
-    /(?:CC|C[oó]d(?:igo)?|Matr[ií]cula)[:.\s]*[0-9]{1,8}\s*[-–—]?\s*([A-ZÀ-Ú][A-ZÀ-Ú\s.]{4,60})/i,
+  // Extração do Nome do Funcionário com limpeza de rótulos de cabeçalhos colados
+  // No PDF consolidado Alterdata/Folha contábil comum, aparecem padrões como:
+  // "Código Nome do Funcionário CBO Cargo Admissão"
+  // "000170 MARIA LAURA LOBO DA SILVA 5211-10 ATENDENTE 01/10/2023"
+  // ou "Código MARIA LAURA LOBO DA SILVA Nome do Funcionári"
+  // ou "CC: 170 MARIA LAURA LOBO DA SILVA"
+  // ou "Nome do Funcionário: MARIA LAURA LOBO DA SILVA"
+  let nomeExtraido: string | null = null
+
+  // Padrão A: "Nome do Funcionário[: ] <NOME>"
+  const matchNomeRotulo = textoPagina.match(
+    /(?:Nome(?:\s+do)?\s+(?:Funcion[aá]rio|Colaborador|Empregado))[:\s]+([A-ZÀ-Úa-zà-ú\s.'-]{4,60})/i,
   )
-  if (linhaCcNomeMatch) {
-    const nomeLimpo = linhaCcNomeMatch[1]
-      .replace(
-        /\b(CARGO|FUNCAO|FUNÇÃO|ADMISSAO|ADMISSÃO|CBO|DEPARTAMENTO|SETOR|FOLHA|MENSAL)\b.*/i,
-        '',
-      )
-      .replace(/\s+/g, ' ')
-      .trim()
-    if (nomeLimpo.length >= 4 && !nomeLimpo.includes(':')) {
-      resultado.nomeFuncionario = nomeLimpo
+  if (matchNomeRotulo) {
+    nomeExtraido = limparNomeExtraido(matchNomeRotulo[1])
+  }
+
+  // Padrão B: "CC: NNN <NOME>" ou "Código NNN <NOME>" ou "<NNN> <NOME>"
+  if (!nomeExtraido) {
+    const linhaCcNomeMatch = textoPagina.match(
+      /(?:CC|C[oó]d(?:igo)?|Matr[ií]cula)[:.\s]*[0-9]{1,8}\s*[-–—]?\s*([A-ZÀ-Úa-zà-ú\s.'-]{4,60})/i,
+    )
+    if (linhaCcNomeMatch) {
+      nomeExtraido = limparNomeExtraido(linhaCcNomeMatch[1])
     }
   }
 
-  // Exemplo 2: Linha que contém "Nome:" ou "Funcionário:"
-  if (!resultado.nomeFuncionario) {
-    const nomeMatch = textoPagina.match(
-      /(?:Nome(?:\s+do\s+Funcion[aá]rio)?|Empregado|Colaborador)[:\s]+([A-ZÀ-Ú][A-ZÀ-Ú\s.]{4,60})/i,
+  // Padrão C: "Código <NOME> Nome do Funcionário" (rótulos de tabela invertidos/mesclados pelo layout do PDF)
+  if (!nomeExtraido) {
+    const matchRotuloInvertido = textoPagina.match(
+      /(?:C[oó]digo|CC[:.\s]*\d*)\s+([A-ZÀ-Ú\s]{5,50}?)\s+(?:Nome(?:\s+do\s+Funcion[aá]rio)?|CBO|Cargo|Fun[cç][aã]o|Admiss[aã]o)/i,
     )
-    if (nomeMatch) {
-      const nomeLimpo = nomeMatch[1]
-        .replace(/\b(CARGO|FUNCAO|FUNÇÃO|ADMISSAO|ADMISSÃO|CBO|DEPARTAMENTO|SETOR)\b.*/i, '')
-        .replace(/\s+/g, ' ')
-        .trim()
-      if (nomeLimpo.length >= 4) {
-        resultado.nomeFuncionario = nomeLimpo
-      }
+    if (matchRotuloInvertido) {
+      nomeExtraido = limparNomeExtraido(matchRotuloInvertido[1])
     }
+  }
+
+  // Padrão D: Linha genérica com "Colaborador:" ou "Empregado:"
+  if (!nomeExtraido) {
+    const matchEmpregado = textoPagina.match(
+      /(?:Empregado|Colaborador)[:\s]+([A-ZÀ-Úa-zà-ú\s.'-]{4,60})/i,
+    )
+    if (matchEmpregado) {
+      nomeExtraido = limparNomeExtraido(matchEmpregado[1])
+    }
+  }
+
+  if (nomeExtraido && nomeExtraido.length >= 4) {
+    resultado.nomeFuncionario = nomeExtraido
   }
 
   // Cargo: "Cargo: Atendente" ou "Função: Vendedor"
   const cargoMatch = textoPagina.match(/(?:Cargo|Fun[cç][aã]o)[:\s]+([A-Za-zÀ-Úà-ú\s/-]{3,40})/i)
   if (cargoMatch) {
     resultado.cargo = cargoMatch[1]
-      .replace(/\b(CBO|ADMISSAO|ADMISSÃO|DATA|SALARIO|SALÁRIO|DEPARTAMENTO)\b.*/i, '')
+      .replace(
+        /\b(CBO|ADMISSAO|ADMISSÃO|DATA|SALARIO|SALÁRIO|DEPARTAMENTO|SETOR|BANCO|AGENCIA)\b.*/i,
+        '',
+      )
       .replace(/\s+/g, ' ')
       .trim()
   }
@@ -228,35 +338,96 @@ export function extrairMetadadosPaginaHolerite(
 }
 
 /**
- * Encontra o colaborador ativo pelo nome completo com casamento normalizado
+ * Normaliza CPF para apenas 11 dígitos numéricos
+ */
+export function limparCpf(cpf: string | null | undefined): string {
+  if (!cpf) return ''
+  return cpf.replace(/\D/g, '')
+}
+
+/**
+ * Encontra o colaborador ativo por CPF ou pelo nome completo com casamento tolerante
+ * - Prioridade 1: CPF limpo de 11 dígitos se presente
+ * - Prioridade 2: Nome exato normalizado (com e sem acento/caixa)
+ * - Prioridade 3: Nome limpo com prefixo/sufixo idêntico
+ * - Prioridade 4: Primeiro nome + Último sobrenome idênticos (quando nomes têm pelo menos 2 partes)
+ * - Prioridade 5: Similaridade de Levenshtein >= 0.85
  */
 export function casarColaboradorPorNome(
-  nome: string | null | undefined,
+  nomeOuTexto: string | null | undefined,
   colaboradores: Colaborador[],
+  cpf?: string | null | undefined,
 ): Colaborador | null {
-  if (!nome) return null
-  const nomeNorm = normalizarTexto(nome)
-  if (!nomeNorm || nomeNorm.length < 4) return null
+  const cpfLimpo = limparCpf(cpf)
+  // 1. Casamento por CPF (prioridade máxima se vier no holerite)
+  if (cpfLimpo.length === 11) {
+    const achadoPorCpf = colaboradores.find(
+      (c) => c.situacao !== 'Inativo' && limparCpf(c.cpf) === cpfLimpo,
+    )
+    if (achadoPorCpf) {
+      return achadoPorCpf
+    }
+  }
 
-  // 1. Casamento exato normalizado
-  for (const c of colaboradores) {
-    if (c.situacao === 'Inativo') continue
+  if (!nomeOuTexto) return null
+  const nomeLimpo = limparNomeExtraido(nomeOuTexto)
+  const nomeNorm = normalizarTexto(nomeLimpo || nomeOuTexto)
+  if (!nomeNorm || nomeNorm.length < 3) return null
+
+  const ativos = colaboradores.filter((c) => c.situacao !== 'Inativo')
+
+  // 2. Casamento exato normalizado
+  for (const c of ativos) {
     const cNomeNorm = normalizarTexto(c.nome_completo)
     if (cNomeNorm === nomeNorm) {
       return c
     }
   }
 
-  // 2. Casamento se um contém o outro com tolerância para sobrenomes intermediários omitidos
-  // Ex: "Maria da Silva Souza" vs "Maria da Silva Souza Santos"
-  for (const c of colaboradores) {
-    if (c.situacao === 'Inativo') continue
+  // 3. Casamento onde um começa com o outro (ex: nomes abreviados no final)
+  for (const c of ativos) {
     const cNomeNorm = normalizarTexto(c.nome_completo)
-    if (cNomeNorm.length >= 8 && nomeNorm.length >= 8) {
+    if (cNomeNorm.length >= 6 && nomeNorm.length >= 6) {
       if (cNomeNorm.startsWith(nomeNorm) || nomeNorm.startsWith(cNomeNorm)) {
         return c
       }
     }
+  }
+
+  // 4. Primeiro nome + Último sobrenome idênticos
+  const partesBusca = nomeNorm.split(' ').filter((p) => p.length > 2)
+  if (partesBusca.length >= 2) {
+    const primeiro = partesBusca[0]
+    const ultimo = partesBusca[partesBusca.length - 1]
+
+    const candidatosPrimeiroEUltimo = ativos.filter((c) => {
+      const cPartes = normalizarTexto(c.nome_completo)
+        .split(' ')
+        .filter((p) => p.length > 2)
+      if (cPartes.length < 2) return false
+      return cPartes[0] === primeiro && cPartes[cPartes.length - 1] === ultimo
+    })
+
+    if (candidatosPrimeiroEUltimo.length === 1) {
+      return candidatosPrimeiroEUltimo[0]
+    }
+  }
+
+  // 5. Maior similaridade acima de 0.82
+  let melhorScore = 0
+  let melhorColaborador: Colaborador | null = null
+
+  for (const c of ativos) {
+    const cNomeNorm = normalizarTexto(c.nome_completo)
+    const score = similaridadeTexto(nomeNorm, cNomeNorm)
+    if (score > melhorScore) {
+      melhorScore = score
+      melhorColaborador = c
+    }
+  }
+
+  if (melhorScore >= 0.82 && melhorColaborador) {
+    return melhorColaborador
   }
 
   return null
@@ -356,14 +527,10 @@ export async function fatiarPdfConsolidado({
   }
 
   // Agrupar páginas por funcionário
-  // Heurística de agrupamento:
-  // Uma página inicia um novo funcionário quando:
-  // - O nome do funcionário mudou OU
-  // - O código do funcionário (CC:) mudou OU
-  // - A página atual é via 1 e a anterior já tinha via 2 ou já tínhamos 2 vias acumuladas
   interface GrupoPaginas {
     nome: string
     codigo?: string
+    cpf?: string
     cargo?: string
     razaoSocial?: string
     cnpj?: string
@@ -378,6 +545,7 @@ export async function fatiarPdfConsolidado({
     const p = paginas[idx]
     const pNome = p.nomeFuncionario || ''
     const pCodigo = p.codigoFuncionario || ''
+    const pCpf = p.cpf || ''
 
     // Critério de novo grupo:
     let ehNovoGrupo = false
@@ -388,9 +556,10 @@ export async function fatiarPdfConsolidado({
         pNome && grupoAtual.nome && normalizarTexto(pNome) !== normalizarTexto(grupoAtual.nome),
       )
       const codigoDiferente = Boolean(pCodigo && grupoAtual.codigo && pCodigo !== grupoAtual.codigo)
+      const cpfDiferente = Boolean(pCpf && grupoAtual.cpf && pCpf !== grupoAtual.cpf)
       const jaTemDuasVias = grupoAtual.paginasIndices.length >= 2
 
-      if (nomeDiferente || codigoDiferente || (jaTemDuasVias && pNome)) {
+      if (nomeDiferente || codigoDiferente || cpfDiferente || (jaTemDuasVias && pNome)) {
         ehNovoGrupo = true
       }
     }
@@ -399,6 +568,7 @@ export async function fatiarPdfConsolidado({
       grupoAtual = {
         nome: pNome || `Funcionario_Pagina_${idx + 1}`,
         codigo: pCodigo,
+        cpf: pCpf,
         cargo: p.cargo,
         razaoSocial: p.razaoSocial,
         cnpj: p.cnpj,
@@ -408,6 +578,7 @@ export async function fatiarPdfConsolidado({
       grupos.push(grupoAtual)
     } else if (grupoAtual) {
       grupoAtual.paginasIndices.push(idx)
+      if (!grupoAtual.cpf && p.cpf) grupoAtual.cpf = p.cpf
       if (!grupoAtual.cargo && p.cargo) grupoAtual.cargo = p.cargo
       if (!grupoAtual.razaoSocial && p.razaoSocial) grupoAtual.razaoSocial = p.razaoSocial
       if (!grupoAtual.cnpj && p.cnpj) grupoAtual.cnpj = p.cnpj
@@ -437,41 +608,40 @@ export async function fatiarPdfConsolidado({
 
     // Nome seguro para o arquivo
     const compFinal = g.competencia || competenciaFallback
-    const nomeNormalizado = g.nome.replace(/[^a-zA-Z0-9À-ú]/g, '_').replace(/_+/g, '_')
+    const nomeLimpoParaArquivo = limparNomeExtraido(g.nome) || g.nome
+    const nomeNormalizado = nomeLimpoParaArquivo
+      .replace(/[^a-zA-Z0-9À-ú]/g, '_')
+      .replace(/_+/g, '_')
     const nomeArquivo = `Holerite_${nomeNormalizado}_${compFinal}.pdf`
 
     const subFile = new File([pdfBytes], nomeArquivo, { type: 'application/pdf' })
 
-    // Casamento com Colaboradores
-    const colabCasado = casarColaboradorPorNome(g.nome, colaboradores)
+    // Casamento com Colaboradores ativos tolerante a rótulos e por CPF/nome
+    const colabCasado = casarColaboradorPorNome(g.nome, colaboradores, g.cpf)
 
-    // Casamento com Lojas/Empresas (apoio)
-    const { loja: lojaEmpresa, empresa: empresaAchada } = casarLojaPorEmpresa(
-      g.razaoSocial,
-      g.cnpj,
-      empresas,
-      lojas,
-    )
+    // Casamento com Empresas (apenas apoio)
+    const { empresa: empresaAchada } = casarLojaPorEmpresa(g.razaoSocial, g.cnpj, empresas, lojas)
 
-    // Regra da especificação:
-    // "a LOJA gravada no holerite deve ser SEMPRE a LOJA ATUANTE do colaborador casado (loja_atuante_id),
-    // nunca a loja derivada da empresa do papel...
-    // quando o holerite não casar com nenhum colaborador, ficar na lista Atribuir manualmente
-    // com a loja da empresa do cabeçalho como SUGESTÃO pré-selecionada"
+    // Regras de negócio estritas solicitadas pelo usuário:
+    // (3) Loja gravada no holerite = loja_atuante_id do colaborador casado (NUNCA Canais lasdb60j4uujslt nem Retaguarda bu6xg2jtq1br3x6)
+    // (4) NÃO casados: campo colaborador em branco para atribuição manual, SEM sugestão automática de loja
     let lojaFinalId: string | null = null
     if (colabCasado) {
-      lojaFinalId =
-        colabCasado.loja_atuante_id ||
-        colabCasado.loja_registro_id ||
-        (lojaEmpresa ? lojaEmpresa.id : null)
-    } else {
-      lojaFinalId = lojaEmpresa ? lojaEmpresa.id : null
+      const lAtuante = colabCasado.loja_atuante_id || colabCasado.loja_registro_id || null
+      if (
+        lAtuante &&
+        lAtuante !== LOJA_ID_CANAIS_VIRTUAL &&
+        lAtuante !== LOJA_ID_RETAGUARDA_VIRTUAL
+      ) {
+        lojaFinalId = lAtuante
+      }
     }
 
     blocosResultados.push({
       idTemp: `bloco_${i + 1}_${Date.now()}`,
-      nomeFuncionario: g.nome,
+      nomeFuncionario: limparNomeExtraido(g.nome) || g.nome,
       codigoFuncionario: g.codigo,
+      cpf: g.cpf,
       cargo: g.cargo,
       razaoSocial: g.razaoSocial,
       cnpj: g.cnpj,
