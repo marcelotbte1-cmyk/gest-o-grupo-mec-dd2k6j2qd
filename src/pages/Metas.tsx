@@ -49,6 +49,8 @@ import { ModalEditarDiaDistribuicao } from '@/components/metas/ModalEditarDiaDis
 import { ModalCampanhasLoja } from '@/components/metas/ModalCampanhasLoja'
 import { ModalImportarFechamentosRetroativos } from '@/components/metas/ModalImportarFechamentosRetroativos'
 import { GradeConsolidadaGrupo, LojaMetasAgrupadas } from '@/components/metas/GradeConsolidadaGrupo'
+import { FileDown, Loader2 } from 'lucide-react'
+import { baixarRelatorioMetasPdf } from '@/services/metasPdfService'
 
 const MESES = [
   { num: 1, nome: 'Janeiro' },
@@ -133,6 +135,11 @@ export const Metas: React.FC = () => {
   const [loadingDistribuicao, setLoadingDistribuicao] = useState(false)
   const [reprocessandoRealizado, setReprocessandoRealizado] = useState(false)
 
+  // Relatório Resumido em PDF (L01 a L11)
+  const competenciaAtualPadrao = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`
+  const [competenciaPdf, setCompetenciaPdf] = useState<string>(competenciaAtualPadrao)
+  const [exportandoPdf, setExportandoPdf] = useState(false)
+
   // Modais
   const [modalImportacaoOpen, setModalImportacaoOpen] = useState(false)
   const [modalImportarFechamentosOpen, setModalImportarFechamentosOpen] = useState(false)
@@ -153,6 +160,13 @@ export const Metas: React.FC = () => {
     isAdmin ||
     canAccessAllStores ||
     ['Administrador', 'Financeiro', 'Auxiliar financeiro', 'Auxiliar Financeiro', 'RH'].includes(
+      perfilNomeNormalizado,
+    )
+
+  // Visibilidade do relatório resumido em PDF: Administrador, Financeiro e Auxiliar financeiro
+  const podeExportarPdfMetas =
+    isAdmin ||
+    ['Administrador', 'Financeiro', 'Auxiliar financeiro', 'Auxiliar Financeiro'].includes(
       perfilNomeNormalizado,
     )
 
@@ -851,6 +865,51 @@ export const Metas: React.FC = () => {
                   : 'Configurar'}
               </Button>
             </>
+          )}
+
+          {podeExportarPdfMetas && (
+            <div className="flex items-center gap-1.5 pl-1 border-l border-slate-200">
+              <input
+                type="month"
+                value={competenciaPdf}
+                onChange={(e) => setCompetenciaPdf(e.target.value)}
+                className="text-xs h-9 px-2 bg-white border border-slate-200 rounded-lg text-slate-800 font-medium cursor-pointer focus:outline-none focus:ring-1 focus:ring-slate-300"
+                title="Selecione a competência para o relatório resumido em PDF"
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={exportandoPdf || !competenciaPdf}
+                onClick={async () => {
+                  if (!competenciaPdf) return
+                  setExportandoPdf(true)
+                  try {
+                    await baixarRelatorioMetasPdf(competenciaPdf)
+                    toast({
+                      title: 'PDF gerado com sucesso',
+                      description: `Relatório resumido da competência ${competenciaPdf} exportado.`,
+                    })
+                  } catch (err: any) {
+                    toast({
+                      title: 'Erro ao gerar PDF',
+                      description: err?.message || 'Falha ao processar o relatório de metas.',
+                      variant: 'destructive',
+                    })
+                  } finally {
+                    setExportandoPdf(false)
+                  }
+                }}
+                className="text-xs h-9 gap-1.5 border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-medium"
+                title="Exportar relatório resumido das metas (L01 a L11) em PDF"
+              >
+                {exportandoPdf ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-600" />
+                ) : (
+                  <FileDown className="w-3.5 h-3.5 text-slate-600" />
+                )}
+                Exportar PDF
+              </Button>
+            </div>
           )}
         </div>
       </div>
