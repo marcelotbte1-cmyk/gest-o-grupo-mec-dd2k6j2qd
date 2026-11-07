@@ -907,7 +907,7 @@ export const Metas: React.FC = () => {
                   }
                 }}
                 className="text-xs h-9 gap-1.5 border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-medium"
-                title="Exportar relatório resumido das metas (L01 a L11) em PDF"
+                title="Exportar relatório resumido das metas (L01 a L11 + Canais) em PDF"
               >
                 {exportandoPdf ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-600" />

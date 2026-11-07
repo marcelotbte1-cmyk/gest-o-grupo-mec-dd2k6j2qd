@@ -17,11 +17,14 @@ import type { Loja, MetaMensal } from '@/types'
  * L10 HAVAIANAS PATIO PINDA
  * L11 PINDO DOCE TAUBATE CENTRO
  */
+export const LOJA_CANAIS_ID = 'lasdb60j4uujslt'
+
 export interface LojaMetaPdfDef {
-  codigoRotulo: string // 'L1', 'L2', ...
+  codigoRotulo: string // 'L1', 'L2', ..., 'CANAIS'
   numero: number
   nomeExibicao: string // Rótulo verbatim informado pelo usuário
-  tipoMarca: 'cacau' | 'havaianas' | 'outra'
+  tipoMarca: 'cacau' | 'havaianas' | 'outra' | 'canais'
+  lojaIdFixo?: string
 }
 
 export const LOJAS_PDF_DEFINICAO: LojaMetaPdfDef[] = [
@@ -91,6 +94,13 @@ export const LOJAS_PDF_DEFINICAO: LojaMetaPdfDef[] = [
     nomeExibicao: 'PINDO DOCE TAUBATE CENTRO',
     tipoMarca: 'outra',
   },
+  {
+    codigoRotulo: 'L12',
+    numero: 12,
+    nomeExibicao: 'CANAIS — Vendas Corporativas',
+    tipoMarca: 'canais',
+    lojaIdFixo: LOJA_CANAIS_ID,
+  },
 ]
 
 export interface LinhaRelatorioMetasPdf {
@@ -128,11 +138,19 @@ export function formatarValorMoedaPtBr(valor: number | null | undefined): string
  * Identifica a qual item L1..L11 a loja pertence.
  */
 export function associarLojaAoNumero(loja: Loja): number | null {
+  // Verificação direta da loja Canais (id fixo ou código/nome)
+  if (
+    loja.id === LOJA_CANAIS_ID ||
+    (loja.codigo || '').toUpperCase().trim() === 'CANAIS' ||
+    (loja.nome || '').toUpperCase().trim().includes('CANAIS')
+  ) {
+    return 12
+  }
+
   const codLimpo = (loja.codigo || '').toUpperCase().trim()
   const nomeLimpo = (loja.nome || '').toUpperCase().trim()
 
-  // Evitar Canais e Retaguarda
-  if (codLimpo.includes('CANAIS') || nomeLimpo.includes('CANAIS')) return null
+  // Evitar Retaguarda / Matriz
   if (codLimpo.includes('RET') || nomeLimpo.includes('RETAGUARDA') || nomeLimpo.includes('MATRIZ'))
     return null
 
@@ -187,7 +205,13 @@ export function calcularMetasLinha(
   let m2: number | null = null
   let m3: number | null = null
 
-  if (def.tipoMarca === 'cacau') {
+  if (def.tipoMarca === 'canais') {
+    // Loja CANAIS (Vendas Corporativas): NÃO é loja Cacau
+    // Usar diretamente meta_1, meta_2, meta_3 (ignorar meta_mec)
+    m1 = v1 > 0 ? v1 : null
+    m2 = v2 > 0 ? v2 : null
+    m3 = v3 > 0 ? v3 : null
+  } else if (def.tipoMarca === 'cacau') {
     // Regra explícita: nas lojas da Cacau, a menor entre meta_mec e meta_cacau é M1 e a maior é M2
     const valoresValidos = [vMec, vCacau].filter((v) => v > 0)
 
@@ -251,7 +275,7 @@ export async function carregarDadosRelatorioMetasPdf(
     }),
   ])
 
-  // Mapear cada id de loja ao seu número L1..L11
+  // Mapear cada id de loja ao seu número L1..L11 + 12 (Canais)
   const mapaLojaIdParaNumero = new Map<string, number>()
   for (const l of lojas) {
     const num = associarLojaAoNumero(l)
@@ -259,17 +283,23 @@ export async function carregarDadosRelatorioMetasPdf(
       mapaLojaIdParaNumero.set(l.id, num)
     }
   }
+  // Garantia direta para o id fixo da loja Canais mesmo se não veio na listagem ou com outro código
+  if (!mapaLojaIdParaNumero.has(LOJA_CANAIS_ID)) {
+    mapaLojaIdParaNumero.set(LOJA_CANAIS_ID, 12)
+  }
 
-  // Mapear número L1..L11 ao registro de meta mensal correspondente
+  // Mapear número L1..L11 e 12 (Canais) ao registro de meta mensal correspondente
   const mapaNumeroParaMeta = new Map<number, MetaMensal>()
   for (const m of metas) {
     const num = mapaLojaIdParaNumero.get(m.loja_id)
     if (num !== null && num !== undefined) {
       mapaNumeroParaMeta.set(num, m)
+    } else if (m.loja_id === LOJA_CANAIS_ID) {
+      mapaNumeroParaMeta.set(12, m)
     }
   }
 
-  // Construir linhas L01 a L11 estritamente ordenadas
+  // Construir linhas L01 a L11 + CANAIS estritamente ordenadas
   const linhas: LinhaRelatorioMetasPdf[] = LOJAS_PDF_DEFINICAO.map((def) => {
     const meta = mapaNumeroParaMeta.get(def.numero)
     const { m1, m2, m3, temRegistro } = calcularMetasLinha(def, meta)
@@ -329,7 +359,7 @@ export async function gerarPdfMetasBytes(dados: RelatorioMetasPdfDados): Promise
 
   const pdfDoc = await PDFDocument.create()
 
-  // Formato A4 retrato (595.28 x 841.89 pt) é ideal para esta tabela de 12 linhas
+  // Formato A4 retrato (595.28 x 841.89 pt) é ideal para esta tabela de 13 linhas (L1..L11 + CANAIS + TOTAL)
   const larguraPagina = 595.28
   const alturaPagina = 841.89
   const page = pdfDoc.addPage([larguraPagina, alturaPagina])
@@ -339,13 +369,12 @@ export async function gerarPdfMetasBytes(dados: RelatorioMetasPdfDados): Promise
 
   const margemEsq = 40
   const margemDir = 40
-  const larguraTabela = larguraPagina - margemEsq - margemDir // 515.28 pt
 
   // Largura das colunas:
-  // LOJA (50 pt) | NOME DA LOJA (225.28 pt) | M1 (80 pt) | M2 (80 pt) | M3 (80 pt)
+  // LOJA (52 pt) | NOME DA LOJA (223.28 pt) | M1 (80 pt) | M2 (80 pt) | M3 (80 pt)
   const colunas = [
-    { id: 'loja', titulo: 'LOJA', largura: 50, alinhamento: 'left' as const },
-    { id: 'nome', titulo: 'NOME DA LOJA', largura: 225.28, alinhamento: 'left' as const },
+    { id: 'loja', titulo: 'LOJA', largura: 52, alinhamento: 'left' as const },
+    { id: 'nome', titulo: 'NOME DA LOJA', largura: 223.28, alinhamento: 'left' as const },
     { id: 'm1', titulo: 'M1', largura: 80, alinhamento: 'right' as const },
     { id: 'm2', titulo: 'M2', largura: 80, alinhamento: 'right' as const },
     { id: 'm3', titulo: 'M3', largura: 80, alinhamento: 'right' as const },
@@ -385,7 +414,7 @@ export async function gerarPdfMetasBytes(dados: RelatorioMetasPdfDados): Promise
   yAtual -= 16
   const dataEmissao = new Date().toLocaleDateString('pt-BR')
   const textoSubtitulo = sanitizarParaWinAnsi(
-    `Grupo MeC - Total da Meta do Mes por Loja (L01 a L11) - Emissao: ${dataEmissao}`,
+    `Grupo MeC - Total da Meta do Mes por Loja (L01 a L11 + Canais) - Emissao: ${dataEmissao}`,
   )
   page.drawText(textoSubtitulo, {
     x: margemEsq,
@@ -439,7 +468,7 @@ export async function gerarPdfMetasBytes(dados: RelatorioMetasPdfDados): Promise
 
   yAtual -= alturaCabecalho
 
-  // Desenhar linhas das lojas L1 a L11
+  // Desenhar linhas das lojas L1 a L11 + CANAIS
   for (const linha of dados.linhas) {
     xOffset = margemEsq
 
@@ -535,7 +564,7 @@ export async function gerarPdfMetasBytes(dados: RelatorioMetasPdfDados): Promise
 
   // Nota de rodapé linear sem badges
   const textoRodape = sanitizarParaWinAnsi(
-    `* Regra de composicao: Lojas Cacau Show (M1 = Menor Meta, M2 = Maior Meta); Lojas Havaianas e outras (M1/M2/M3). Lojas sem meta na competencia aparecem com tracos (-).`,
+    `* Regra de composicao: Lojas Cacau Show (M1 = Menor Meta, M2 = Maior Meta); Havaianas, Outras e Canais (M1/M2/M3). Lojas sem meta na competencia aparecem com tracos (-).`,
   )
   page.drawText(textoRodape, {
     x: margemEsq,
