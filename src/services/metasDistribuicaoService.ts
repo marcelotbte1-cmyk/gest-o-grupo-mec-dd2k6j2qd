@@ -937,6 +937,55 @@ export function calcularDistribuicaoFuturaPura(params: {
     })
   }
 
+  // PASSO 3: Regra geral do dia residual do alinhamento (fechar meta cravado)
+  // No modo sem proposta explícita (ou quando houver resíduo em somaMetaFatCalc),
+  // ajusta no dia residual do fim do mês (ou no último dia aberto) para que a SOMA
+  // das metas diárias bata CRAVADO com a meta mensal estipulada da competência.
+  const diasAbertos = diasCalculados.filter((d) => d.aberto)
+  if (diasAbertos.length > 0) {
+    const difFaturamento = Math.round((metas.metaFaturamentoMensal - somaMetaFatCalc) * 100) / 100
+    if (difFaturamento !== 0) {
+      // Priorizar dia residual no fim do mês (ehDiaExtra ou dia > diasHistoricoEncontrados)
+      const diasResiduaisAbertos = diasAbertos.filter((d) => {
+        const diaMontado = diasMontados[d.dia - 1]
+        return (
+          diaMontado?.ehDiaExtra || (diasHistoricoEncontrados && d.dia > diasHistoricoEncontrados)
+        )
+      })
+      const diaFecho =
+        diasResiduaisAbertos.length > 0
+          ? diasResiduaisAbertos[diasResiduaisAbertos.length - 1]
+          : diasAbertos[diasAbertos.length - 1]
+
+      if (diaFecho) {
+        const valorOriginal = diaFecho.metaFaturamentoDia
+        const novoValor = Math.round((valorOriginal + difFaturamento) * 100) / 100
+        diaFecho.metaFaturamentoDia = novoValor
+        somaMetaFatCalc = Math.round((somaMetaFatCalc + difFaturamento) * 100) / 100
+
+        // Ajustar também meta1/metaMec se coincidir com meta de faturamento
+        if (diaFecho.meta1Dia === valorOriginal) {
+          diaFecho.meta1Dia = novoValor
+          somaMeta1Calc = Math.round((somaMeta1Calc + difFaturamento) * 100) / 100
+        }
+        if (metas.metaMecMensal && diaFecho.metaMecDia === valorOriginal) {
+          diaFecho.metaMecDia = novoValor
+          somaMetaMecCalc = Math.round((somaMetaMecCalc + difFaturamento) * 100) / 100
+        }
+
+        // Salvaguarda: se a diferença for negativa ou destoar fortemente da média histórica do dia
+        const destoa =
+          novoValor < 0 || (valorOriginal > 0 && Math.abs(difFaturamento) / valorOriginal > 0.5)
+
+        if (novoValor < 0 || destoa) {
+          const alertaFecho = `dia de fecho: diferença ${difFaturamento >= 0 ? '+' : ''}${difFaturamento.toFixed(2)} destoa da média ${valorOriginal.toFixed(2)}`
+          diaFecho.aviso = diaFecho.aviso ? `${diaFecho.aviso} | ${alertaFecho}` : alertaFecho
+          avisos.push(`Dia ${diaFecho.dia}: ${alertaFecho}`)
+        }
+      }
+    }
+  }
+
   return {
     competenciaFutura,
     competenciaHistorica,
