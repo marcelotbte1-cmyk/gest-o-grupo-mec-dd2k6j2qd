@@ -463,7 +463,6 @@ describe('metasDistribuicaoService — Cálculo de distribuição diária por pe
       totalVendasHistorico: 40000,
       diasHistoricoEncontrados: 30,
       horariosFuncionamento: {
-        loja_id: 'krnegjs5pl95f3u',
         abre_dom_fer: '13:00',
         fecha_dom_fer: '20:00',
       },
