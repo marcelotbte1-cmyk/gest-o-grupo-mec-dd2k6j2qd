@@ -11,13 +11,13 @@ import {
   atualizarManutencaoCorretiva,
   resolverManutencaoCorretiva,
   excluirManutencaoCorretiva,
-  importarPreventivaXlsx,
+  importarManutencaoXlsx,
   classificarPrazoPreventiva,
   calcularProximaData,
   obterMesConclusao,
   formatarDataIso,
   parseDataLocal,
-  ResultadoImportacaoPreventiva,
+  ResultadoImportacaoGeral,
 } from '@/services/manutencaoService'
 import type {
   ManutencaoPreventiva,
@@ -117,7 +117,7 @@ export default function ManutencaoPage() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [modalImportacao, setModalImportacao] = useState(false)
   const [importando, setImportando] = useState(false)
-  const [resultadoImport, setResultadoImport] = useState<ResultadoImportacaoPreventiva | null>(null)
+  const [resultadoImport, setResultadoImport] = useState<ResultadoImportacaoGeral | null>(null)
 
   // ========================================================
   // ESTADO: CORRETIVA
@@ -332,12 +332,13 @@ export default function ManutencaoPage() {
         lojaSelecionadaId !== 'todas'
           ? lojaSelecionadaId
           : lojaAtiva?.id || (lojasAutorizadas[0]?.id ?? '')
-      const resultado = await importarPreventivaXlsx(buffer, lojaPadrao)
+      const resultado = await importarManutencaoXlsx(buffer, lojaPadrao)
       setResultadoImport(resultado)
       setModalImportacao(true)
       carregarPreventiva()
+      carregarCorretiva()
       toast.success(
-        `Importação concluída: ${resultado.criados} criadas, ${resultado.atualizados} atualizadas.`,
+        `Importação concluída: ${resultado.criados} criados, ${resultado.atualizados} atualizados.`,
       )
     } catch (err: any) {
       toast.error('Erro na importação XLSX: ' + (err.message || ''))
@@ -643,32 +644,30 @@ export default function ManutencaoPage() {
 
         {/* Ações da Aba Ativa */}
         <div className="flex items-center gap-2 pb-2">
-          {abaAtiva === 'preventiva' ? (
-            <>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".xlsx, .xls"
-                className="hidden"
-                onChange={handleUploadXlsx}
-              />
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8 text-xs gap-1.5"
-                disabled={importando}
-                onClick={() => fileInputRef.current?.click()}
-                title="Importar planilha XLSX com a estrutura da aba Preventiva"
-              >
-                <UploadCloud className="w-3.5 h-3.5" />
-                <span>{importando ? 'Importando...' : 'Importar XLSX'}</span>
-              </Button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xlsx, .xls"
+            className="hidden"
+            onChange={handleUploadXlsx}
+          />
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 text-xs gap-1.5"
+            disabled={importando}
+            onClick={() => fileInputRef.current?.click()}
+            title="Importar planilha XLSX (abas Preventiva e Corretiva)"
+          >
+            <UploadCloud className="w-3.5 h-3.5" />
+            <span>{importando ? 'Importando...' : 'Importar XLSX'}</span>
+          </Button>
 
-              <Button size="sm" className="h-8 text-xs gap-1.5" onClick={abrirModalNovaPreventiva}>
-                <Plus className="w-3.5 h-3.5" />
-                <span>Nova Atividade</span>
-              </Button>
-            </>
+          {abaAtiva === 'preventiva' ? (
+            <Button size="sm" className="h-8 text-xs gap-1.5" onClick={abrirModalNovaPreventiva}>
+              <Plus className="w-3.5 h-3.5" />
+              <span>Nova Atividade</span>
+            </Button>
           ) : (
             <Button size="sm" className="h-8 text-xs gap-1.5" onClick={abrirModalNovaCorretiva}>
               <Plus className="w-3.5 h-3.5" />
@@ -1772,17 +1771,17 @@ export default function ManutencaoPage() {
       {/* MODAL: RESULTADO IMPORTAÇÃO XLSX */}
       {/* ======================================================== */}
       <Dialog open={modalImportacao} onOpenChange={setModalImportacao}>
-        <DialogContent className="sm:max-w-[500px]">
+        <DialogContent className="sm:max-w-[540px]">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
               <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
-              <span>Resultado da Carga XLSX (Preventiva)</span>
+              <span>Resultado da Carga XLSX</span>
             </DialogTitle>
           </DialogHeader>
 
           {resultadoImport && (
             <div className="space-y-3 py-2 text-xs">
-              <div className="grid grid-cols-2 gap-2 text-center">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
                 <div className="p-2.5 rounded bg-muted/40 border">
                   <div className="text-muted-foreground text-[11px]">Total Lido</div>
                   <div className="text-base font-bold text-foreground">
@@ -1806,6 +1805,27 @@ export default function ManutencaoPage() {
                   <div className="text-base font-bold text-amber-700">
                     {resultadoImport.ignorados}
                   </div>
+                </div>
+              </div>
+
+              {/* Detalhamento por aba */}
+              <div className="p-2.5 rounded bg-muted/30 border space-y-1 text-[11px]">
+                <div className="flex justify-between items-center text-muted-foreground">
+                  <span className="font-semibold text-foreground">Aba Preventiva:</span>
+                  <span>
+                    {resultadoImport.preventiva.totalLido} lidos (
+                    {resultadoImport.preventiva.criados} criados,{' '}
+                    {resultadoImport.preventiva.atualizados} atualizados,{' '}
+                    {resultadoImport.preventiva.ignorados} ignorados)
+                  </span>
+                </div>
+                <div className="flex justify-between items-center text-muted-foreground">
+                  <span className="font-semibold text-foreground">Aba Corretiva:</span>
+                  <span>
+                    {resultadoImport.corretiva.totalLido} lidos ({resultadoImport.corretiva.criados}{' '}
+                    criados, {resultadoImport.corretiva.atualizados} atualizados,{' '}
+                    {resultadoImport.corretiva.ignorados} ignorados)
+                  </span>
                 </div>
               </div>
 

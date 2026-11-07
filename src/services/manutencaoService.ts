@@ -91,6 +91,29 @@ export function normalizarPeriodicidade(valor?: string): PeriodicidadeManutencao
 }
 
 /**
+ * Normaliza prioridade de corretiva vinda de planilha
+ */
+export function normalizarPrioridadeCorretiva(valor?: string): PrioridadeManutencaoCorretiva {
+  if (!valor) return 'Média'
+  const v = valor.trim().toLowerCase()
+  if (v.includes('alt') || v.includes('urg') || v.includes('crit')) return 'Alta'
+  if (v.includes('baix')) return 'Baixa'
+  return 'Média'
+}
+
+/**
+ * Normaliza situação de corretiva vinda de planilha
+ */
+export function normalizarSituacaoCorretiva(valor?: string): SituacaoManutencaoCorretiva {
+  if (!valor) return 'Pendente'
+  const v = valor.trim().toLowerCase()
+  if (v.includes('resolv') || v.includes('conclu') || v.includes('feito') || v.includes('ok')) {
+    return 'Resolvido'
+  }
+  return 'Pendente'
+}
+
+/**
  * Calcula a próxima data a ser feita a partir de uma data base/realização + periodicidade
  */
 export function calcularProximaData(
@@ -146,6 +169,87 @@ export function classificarPrazoPreventiva(
   if (diffDias < 0) return 'vencida'
   if (diffDias <= 30) return 'a_vencer'
   return 'em_dia'
+}
+
+// ==========================================
+// UTILITÁRIOS: THROTTLE, RETRY COM BACKOFF E FORMATAÇÃO DE ERRO
+// ==========================================
+
+export function esperarMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/**
+ * Identifica se um erro é 429 Too Many Requests do PocketBase
+ */
+export function isErro429(err: any): boolean {
+  if (!err) return false
+  const status = err.status || err.response?.status || err.statusCode
+  if (status === 429) return true
+  const msg = String(err.message || '').toLowerCase()
+  const dataMsg = String(err.data?.message || '').toLowerCase()
+  return msg.includes('too many requests') || dataMsg.includes('too many requests')
+}
+
+/**
+ * Extrai mensagem em português amigável do erro
+ */
+export function formatarMensagemErroAmigavel(err: any): string {
+  if (!err) return 'Erro desconhecido'
+  if (isErro429(err)) {
+    return 'Limite de requisições excedido temporariamente (aguardando liberação do servidor)'
+  }
+  const status = err.status || err.response?.status
+  if (status === 400) {
+    if (err.data?.data) {
+      const campos = Object.entries(err.data.data)
+        .map(([k, v]: [string, any]) => `${k}: ${v?.message || JSON.stringify(v)}`)
+        .join('; ')
+      if (campos) return `Dados inválidos (${campos})`
+    }
+    return err.data?.message || err.message || 'Dados inválidos ao salvar'
+  }
+  if (status === 403) return 'Sem permissão para gravar este registro'
+  if (status === 404) return 'Registro não encontrado'
+  return err.message || 'Falha ao processar operação'
+}
+
+/**
+ * Executa uma operação assíncrona com throttle (delay prévio) e retry com backoff exponencial se receber 429.
+ * Delays padrão de retry: 1000ms, 2000ms, 4000ms
+ */
+export async function executarComThrottleERetry<T>(
+  operacao: () => Promise<T>,
+  opcoes?: {
+    delayThrottleMs?: number // ~200ms garante <= 5 req/s
+    maxTentativas?: number // default: 4 (1 inicial + 3 retries)
+    backoffBaseMs?: number // default: 1000ms
+  },
+): Promise<T> {
+  const delayThrottle = opcoes?.delayThrottleMs ?? 200
+  const maxTentativas = opcoes?.maxTentativas ?? 4
+  const backoffBase = opcoes?.backoffBaseMs ?? 1000
+
+  if (delayThrottle > 0) {
+    await esperarMs(delayThrottle)
+  }
+
+  let tentativa = 1
+  while (true) {
+    try {
+      return await operacao()
+    } catch (err: any) {
+      const eh429 = isErro429(err)
+      if (eh429 && tentativa < maxTentativas) {
+        // Retry com backoff: 1s, 2s, 4s...
+        const espera = backoffBase * Math.pow(2, tentativa - 1)
+        await esperarMs(espera)
+        tentativa++
+        continue
+      }
+      throw err
+    }
+  }
 }
 
 // ==========================================
@@ -208,11 +312,7 @@ export async function atualizarManutencaoPreventiva(
 }
 
 /**
- * Registra a execução de uma atividade preventiva:
- * - Guarda a execução no histórico
- * - Atualiza data_realizacao = dataRealizada
- * - Calcula data_a_ser_feita = dataRealizada + periodicidade
- * - Atualiza mes_conclusao
+ * Registra a execução de uma atividade preventiva
  */
 export async function registrarExecucaoPreventiva(
   item: ManutencaoPreventiva,
@@ -333,7 +433,7 @@ export async function excluirManutencaoCorretiva(id: string): Promise<boolean> {
 }
 
 // ==========================================
-// IMPORTAÇÃO XLSX PREVENTIVA (IDEMPOTENTE)
+// IMPORTAÇÃO XLSX (PREVENTIVA + CORRETIVA)
 // ==========================================
 
 export interface LinhaImportacaoPreventiva {
@@ -348,6 +448,24 @@ export interface LinhaImportacaoPreventiva {
 }
 
 export interface ResultadoImportacaoPreventiva {
+  totalLido: number
+  criados: number
+  atualizados: number
+  ignorados: number
+  erros: string[]
+}
+
+export interface ResultadoImportacaoCorretiva {
+  totalLido: number
+  criados: number
+  atualizados: number
+  ignorados: number
+  erros: string[]
+}
+
+export interface ResultadoImportacaoGeral {
+  preventiva: ResultadoImportacaoPreventiva
+  corretiva: ResultadoImportacaoCorretiva
   totalLido: number
   criados: number
   atualizados: number
@@ -425,8 +543,76 @@ export function encontrarLojaPorTexto(texto: string, lojas: Loja[]): Loja | unde
 }
 
 /**
- * Importa planilha XLSX lendo a aba Preventiva (ou primeira aba se não houver aba chamada Preventiva)
- * Idempotente: atualiza se chave_dedup (loja_id + numero + atividade normalizada) já existir.
+ * Verifica se dois registros preventivos são idênticos para evitar atualização desnecessária
+ */
+function dadosPreventivaIdenticos(
+  existente: ManutencaoPreventiva,
+  novo: {
+    numero?: number
+    atividade: string
+    periodicidade: PeriodicidadeManutencao
+    data_realizacao?: string
+    data_a_ser_feita?: string
+    mes_conclusao?: string
+    observacao?: string
+  },
+): boolean {
+  if ((existente.numero ?? undefined) !== (novo.numero ?? undefined)) return false
+  if ((existente.atividade || '').trim().toLowerCase() !== novo.atividade.trim().toLowerCase()) {
+    return false
+  }
+  if ((existente.periodicidade || 'Mensal') !== novo.periodicidade) return false
+  if (
+    (existente.data_realizacao || '').slice(0, 10) !== (novo.data_realizacao || '').slice(0, 10)
+  ) {
+    return false
+  }
+  if (
+    (existente.data_a_ser_feita || '').slice(0, 10) !== (novo.data_a_ser_feita || '').slice(0, 10)
+  ) {
+    return false
+  }
+  if ((existente.mes_conclusao || '').trim() !== (novo.mes_conclusao || '').trim()) return false
+  if ((existente.observacao || '').trim() !== (novo.observacao || '').trim()) return false
+  return true
+}
+
+/**
+ * Verifica se dois registros corretivos são idênticos para evitar atualização desnecessária
+ */
+function dadosCorretivaIdenticos(
+  existente: ManutencaoCorretiva,
+  novo: {
+    data: string
+    atividade_servico: string
+    situacao: SituacaoManutencaoCorretiva
+    prioridade: PrioridadeManutencaoCorretiva
+    responsavel?: string
+    local?: string
+    semana_data?: string
+    comprar?: string
+    observacao?: string
+  },
+): boolean {
+  if ((existente.data || '').slice(0, 10) !== novo.data.slice(0, 10)) return false
+  if (
+    (existente.atividade_servico || '').trim().toLowerCase() !==
+    novo.atividade_servico.trim().toLowerCase()
+  ) {
+    return false
+  }
+  if ((existente.situacao || 'Pendente') !== novo.situacao) return false
+  if ((existente.prioridade || 'Média') !== novo.prioridade) return false
+  if ((existente.responsavel || '').trim() !== (novo.responsavel || '').trim()) return false
+  if ((existente.local || '').trim() !== (novo.local || '').trim()) return false
+  if ((existente.semana_data || '').trim() !== (novo.semana_data || '').trim()) return false
+  if ((existente.comprar || '').trim() !== (novo.comprar || '').trim()) return false
+  if ((existente.observacao || '').trim() !== (novo.observacao || '').trim()) return false
+  return true
+}
+
+/**
+ * Importa a aba PREVENTIVA de uma planilha XLSX
  */
 export async function importarPreventivaXlsx(
   buffer: ArrayBuffer,
@@ -435,21 +621,35 @@ export async function importarPreventivaXlsx(
   const XLSX = await import('xlsx')
   const wb = XLSX.read(buffer, { type: 'array', cellDates: true })
 
-  // Localizar aba 'PREVENTIVA' ou usar a primeira
+  // Localizar aba 'PREVENTIVA' ou usar a primeira (se não for corretiva)
   const nomeAba =
-    wb.SheetNames.find((n) => n.trim().toUpperCase().includes('PREVENTIV')) || wb.SheetNames[0]
+    wb.SheetNames.find((n) => n.trim().toUpperCase().includes('PREVENTIV')) ||
+    wb.SheetNames.find((n) => !n.trim().toUpperCase().includes('CORRETIV')) ||
+    wb.SheetNames[0]
+
   const ws = wb.Sheets[nomeAba]
   if (!ws) {
-    throw new Error('Aba PREVENTIVA não encontrada no arquivo XLSX.')
+    return {
+      totalLido: 0,
+      criados: 0,
+      atualizados: 0,
+      ignorados: 0,
+      erros: ['Aba de manutenção preventiva não encontrada no arquivo.'],
+    }
   }
 
-  // Converter para linhas cruas (array de arrays)
   const rows = XLSX.utils.sheet_to_json<any[]>(ws, { header: 1, defval: '' })
   if (!rows || rows.length < 2) {
-    return { totalLido: 0, criados: 0, atualizados: 0, ignorados: 0, erros: ['Planilha vazia'] }
+    return {
+      totalLido: 0,
+      criados: 0,
+      atualizados: 0,
+      ignorados: 0,
+      erros: ['Aba preventiva vazia'],
+    }
   }
 
-  // Identificar linha de cabeçalho
+  // Identificar cabeçalho
   let headerIndex = -1
   let colLoja = -1
   let colNr = -1
@@ -482,7 +682,7 @@ export async function importarPreventivaXlsx(
       colAtividade = idxAtiv
       colLoja = rowStr.findIndex((c) => c.includes('loja') || c.includes('unidade'))
       colNr = rowStr.findIndex(
-        (c) => c === 'nr' || c === 'nº' || c === 'no' || c.includes('número'),
+        (c) => c === 'nr' || c === 'nº' || c === 'no' || c.includes('número') || c === 'item',
       )
       colPrazo = rowStr.findIndex((c) => c.includes('prazo') || c.includes('periodic'))
       colDataReal = rowStr.findIndex(
@@ -501,8 +701,6 @@ export async function importarPreventivaXlsx(
   }
 
   if (headerIndex === -1 || colAtividade === -1) {
-    // Fallback por posições canônicas da planilha de modelo:
-    // Loja (0), Nr (1), Atividades (2), Prazo (3), Data Realização (4), Data a ser feita (5), Mês conclusão (6), Observação (7)
     headerIndex = 0
     colLoja = 0
     colNr = 1
@@ -514,10 +712,10 @@ export async function importarPreventivaXlsx(
     colObs = 7
   }
 
-  // Buscar todas as lojas para mapeamento
+  // Buscar lojas
   const lojas = await pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' })
 
-  // Buscar registros existentes para checagem de idempotência
+  // Buscar registros existentes
   const existentes = await pb
     .collection('manutencao_preventiva')
     .getFullList<ManutencaoPreventiva>()
@@ -539,7 +737,7 @@ export async function importarPreventivaXlsx(
     if (!Array.isArray(row)) continue
 
     const atividadeRaw = colAtividade >= 0 ? String(row[colAtividade] || '').trim() : ''
-    if (!atividadeRaw) continue // linha vazia
+    if (!atividadeRaw) continue
 
     totalLido++
 
@@ -553,7 +751,6 @@ export async function importarPreventivaXlsx(
       lojaAlvo = lojas.find((l) => l.id === lojaPadraoId)
     }
     if (!lojaAlvo) {
-      // Fallback para primeira loja encontrada
       lojaAlvo = lojas[0]
     }
 
@@ -590,43 +787,330 @@ export async function importarPreventivaXlsx(
           : ''
 
     const observacao = colObs >= 0 && row[colObs] ? String(row[colObs]).trim() : ''
+    const atividadeFormatada = capitalizarTitulo(atividadeRaw)
 
     const chaveDedup = `${lojaAlvo.id}_${numero || ''}_${atividadeRaw.toLowerCase()}`
     const existente = existentesMap.get(chaveDedup)
 
+    const payload = {
+      numero,
+      atividade: atividadeFormatada,
+      periodicidade,
+      data_realizacao: dataRealizacao,
+      data_a_ser_feita: dataASerFeita,
+      mes_conclusao: mesConclusao,
+      observacao,
+    }
+
+    // Idempotência: se for estritamente idêntico, ignora sem bater no backend
+    if (existente && dadosPreventivaIdenticos(existente, payload)) {
+      ignorados++
+      continue
+    }
+
     try {
-      if (existente) {
-        // Atualiza campos
-        await pb.collection('manutencao_preventiva').update(existente.id, {
-          numero: numero || existente.numero,
-          atividade: capitalizarTitulo(atividadeRaw),
-          periodicidade,
-          data_realizacao: dataRealizacao || existente.data_realizacao,
-          data_a_ser_feita: dataASerFeita || existente.data_a_ser_feita,
-          mes_conclusao: mesConclusao || existente.mes_conclusao,
-          observacao: observacao || existente.observacao,
-        })
-        atualizados++
-      } else {
-        // Cria novo
-        const criado = await pb.collection('manutencao_preventiva').create({
-          loja_id: lojaAlvo.id,
-          numero,
-          atividade: capitalizarTitulo(atividadeRaw),
-          periodicidade,
-          data_realizacao: dataRealizacao,
-          data_a_ser_feita: dataASerFeita,
-          mes_conclusao: mesConclusao,
-          observacao,
-          chave_dedup: chaveDedup,
-        })
-        existentesMap.set(chaveDedup, criado as any)
-        criados++
-      }
+      await executarComThrottleERetry(async () => {
+        if (existente) {
+          const atualizado = await pb
+            .collection('manutencao_preventiva')
+            .update<ManutencaoPreventiva>(existente.id, {
+              numero: numero || existente.numero,
+              atividade: atividadeFormatada,
+              periodicidade,
+              data_realizacao: dataRealizacao || existente.data_realizacao,
+              data_a_ser_feita: dataASerFeita || existente.data_a_ser_feita,
+              mes_conclusao: mesConclusao || existente.mes_conclusao,
+              observacao: observacao || existente.observacao,
+            })
+          existentesMap.set(chaveDedup, atualizado)
+          atualizados++
+        } else {
+          const criado = await pb.collection('manutencao_preventiva').create<ManutencaoPreventiva>({
+            loja_id: lojaAlvo.id,
+            numero,
+            atividade: atividadeFormatada,
+            periodicidade,
+            data_realizacao: dataRealizacao,
+            data_a_ser_feita: dataASerFeita,
+            mes_conclusao: mesConclusao,
+            observacao,
+            chave_dedup: chaveDedup,
+          })
+          existentesMap.set(chaveDedup, criado)
+          criados++
+        }
+      })
     } catch (err: any) {
-      erros.push(`Linha ${r + 1} (${atividadeRaw}): ${err.message || 'Erro ao persistir'}`)
+      const motivo = formatarMensagemErroAmigavel(err)
+      erros.push(`Linha ${r + 1} (${atividadeRaw}): ${motivo}`)
     }
   }
 
   return { totalLido, criados, atualizados, ignorados, erros }
+}
+
+/**
+ * Importa a aba CORRETIVA de uma planilha XLSX
+ */
+export async function importarCorretivaXlsx(
+  buffer: ArrayBuffer,
+  lojaPadraoId?: string,
+): Promise<ResultadoImportacaoCorretiva> {
+  const XLSX = await import('xlsx')
+  const wb = XLSX.read(buffer, { type: 'array', cellDates: true })
+
+  // Localizar aba 'CORRETIVA'
+  const nomeAba = wb.SheetNames.find((n) => {
+    const u = n.trim().toUpperCase()
+    return u.includes('CORRETIV') || u.includes('CORREÇÃO') || u.includes('CHAMADO')
+  })
+
+  if (!nomeAba) {
+    return {
+      totalLido: 0,
+      criados: 0,
+      atualizados: 0,
+      ignorados: 0,
+      erros: [], // Sem erro se o arquivo simplesmente não tiver aba corretiva
+    }
+  }
+
+  const ws = wb.Sheets[nomeAba]
+  if (!ws) {
+    return { totalLido: 0, criados: 0, atualizados: 0, ignorados: 0, erros: [] }
+  }
+
+  const rows = XLSX.utils.sheet_to_json<any[]>(ws, { header: 1, defval: '' })
+  if (!rows || rows.length < 2) {
+    return { totalLido: 0, criados: 0, atualizados: 0, ignorados: 0, erros: [] }
+  }
+
+  // Identificar cabeçalho da corretiva
+  let headerIndex = -1
+  let colLoja = -1
+  let colData = -1
+  let colAtividade = -1
+  let colPrioridade = -1
+  let colSituacao = -1
+  let colResponsavel = -1
+  let colLocal = -1
+  let colSemana = -1
+  let colComprar = -1
+  let colObs = -1
+
+  for (let r = 0; r < Math.min(10, rows.length); r++) {
+    const row = rows[r]
+    if (!Array.isArray(row)) continue
+
+    const rowStr = row.map((c) =>
+      String(c || '')
+        .toLowerCase()
+        .trim(),
+    )
+    const idxAtiv = rowStr.findIndex(
+      (c) =>
+        c.includes('atividad') ||
+        c.includes('serviço') ||
+        c.includes('servico') ||
+        c.includes('problema') ||
+        c.includes('descriç') ||
+        c.includes('descricao'),
+    )
+
+    if (idxAtiv !== -1) {
+      headerIndex = r
+      colAtividade = idxAtiv
+      colLoja = rowStr.findIndex((c) => c.includes('loja') || c.includes('unidade'))
+      colData = rowStr.findIndex((c) => c.includes('data') && !c.includes('resolu'))
+      colPrioridade = rowStr.findIndex((c) => c.includes('prioridad') || c.includes('urgên'))
+      colSituacao = rowStr.findIndex(
+        (c) => c.includes('situa') || c.includes('status') || c.includes('resolv'),
+      )
+      colResponsavel = rowStr.findIndex((c) => c.includes('respons') || c.includes('técnico'))
+      colLocal = rowStr.findIndex((c) => c.includes('local') || c.includes('setor'))
+      colSemana = rowStr.findIndex((c) => c.includes('semana'))
+      colComprar = rowStr.findIndex(
+        (c) =>
+          c.includes('compra') || c.includes('peça') || c.includes('peca') || c.includes('insumo'),
+      )
+      colObs = rowStr.findIndex((c) => c.includes('obs') || c.includes('observa'))
+      break
+    }
+  }
+
+  if (headerIndex === -1 || colAtividade === -1) {
+    // Fallback: Data (0), Loja (1), Atividade (2), Prioridade (3), Situação (4), Responsável (5), Local (6), Comprar (7), Obs (8)
+    headerIndex = 0
+    colData = 0
+    colLoja = 1
+    colAtividade = 2
+    colPrioridade = 3
+    colSituacao = 4
+    colResponsavel = 5
+    colLocal = 6
+    colComprar = 7
+    colObs = 8
+  }
+
+  // Buscar lojas
+  const lojas = await pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' })
+
+  // Buscar registros existentes de corretiva
+  const existentes = await pb.collection('manutencao_corretiva').getFullList<ManutencaoCorretiva>()
+  const existentesMap = new Map<string, ManutencaoCorretiva>()
+  for (const ex of existentes) {
+    const dataStr = (ex.data || '').slice(0, 10)
+    const ativStr = (ex.atividade_servico || '').trim().toLowerCase()
+    const chave = `${ex.loja_id}_${dataStr}_${ativStr}`
+    existentesMap.set(chave, ex)
+    // Chave ampla sem data se a mesma atividade na mesma loja
+    const chaveAmpla = `${ex.loja_id}__${ativStr}`
+    if (!existentesMap.has(chaveAmpla)) {
+      existentesMap.set(chaveAmpla, ex)
+    }
+  }
+
+  let totalLido = 0
+  let criados = 0
+  let atualizados = 0
+  let ignorados = 0
+  const erros: string[] = []
+
+  for (let r = headerIndex + 1; r < rows.length; r++) {
+    const row = rows[r]
+    if (!Array.isArray(row)) continue
+
+    const atividadeRaw = colAtividade >= 0 ? String(row[colAtividade] || '').trim() : ''
+    if (!atividadeRaw) continue
+
+    totalLido++
+
+    // Loja
+    let lojaAlvo: Loja | undefined
+    if (colLoja >= 0 && row[colLoja]) {
+      const textoLoja = String(row[colLoja]).trim()
+      lojaAlvo = encontrarLojaPorTexto(textoLoja, lojas)
+    }
+    if (!lojaAlvo && lojaPadraoId) {
+      lojaAlvo = lojas.find((l) => l.id === lojaPadraoId)
+    }
+    if (!lojaAlvo) {
+      lojaAlvo = lojas[0]
+    }
+
+    if (!lojaAlvo) {
+      erros.push(`Linha ${r + 1}: Nenhuma loja correspondente encontrada para '${row[colLoja]}'`)
+      ignorados++
+      continue
+    }
+
+    // Data
+    const dataVal = colData >= 0 ? formatarDataExcel(row[colData]) : undefined
+    const dataCorretiva = dataVal || formatarDataIso(new Date())
+
+    // Prioridade
+    const prioridadeRaw = colPrioridade >= 0 ? String(row[colPrioridade] || '') : ''
+    const prioridade = normalizarPrioridadeCorretiva(prioridadeRaw)
+
+    // Situação
+    const situacaoRaw = colSituacao >= 0 ? String(row[colSituacao] || '') : ''
+    const situacao = normalizarSituacaoCorretiva(situacaoRaw)
+
+    const responsavel =
+      colResponsavel >= 0 && row[colResponsavel] ? String(row[colResponsavel]).trim() : ''
+    const local = colLocal >= 0 && row[colLocal] ? String(row[colLocal]).trim() : ''
+    const semanaData = colSemana >= 0 && row[colSemana] ? String(row[colSemana]).trim() : ''
+    const comprar = colComprar >= 0 && row[colComprar] ? String(row[colComprar]).trim() : ''
+    const observacao = colObs >= 0 && row[colObs] ? String(row[colObs]).trim() : ''
+    const atividadeFormatada = capitalizarTitulo(atividadeRaw)
+
+    const chave = `${lojaAlvo.id}_${dataCorretiva}_${atividadeRaw.toLowerCase()}`
+    const chaveAmpla = `${lojaAlvo.id}__${atividadeRaw.toLowerCase()}`
+    const existente = existentesMap.get(chave) || existentesMap.get(chaveAmpla)
+
+    const payload = {
+      data: dataCorretiva,
+      atividade_servico: atividadeFormatada,
+      situacao,
+      prioridade,
+      responsavel,
+      local,
+      semana_data: semanaData,
+      comprar,
+      observacao,
+    }
+
+    // Idempotência: se for estritamente idêntico, ignora
+    if (existente && dadosCorretivaIdenticos(existente, payload)) {
+      ignorados++
+      continue
+    }
+
+    try {
+      await executarComThrottleERetry(async () => {
+        if (existente) {
+          const atualizado = await pb
+            .collection('manutencao_corretiva')
+            .update<ManutencaoCorretiva>(existente.id, {
+              data: dataCorretiva || existente.data,
+              atividade_servico: atividadeFormatada,
+              situacao,
+              prioridade,
+              responsavel: responsavel || existente.responsavel,
+              local: local || existente.local,
+              semana_data: semanaData || existente.semana_data,
+              comprar: comprar || existente.comprar,
+              observacao: observacao || existente.observacao,
+            })
+          existentesMap.set(chave, atualizado)
+          atualizados++
+        } else {
+          const criado = await pb.collection('manutencao_corretiva').create<ManutencaoCorretiva>({
+            loja_id: lojaAlvo.id,
+            data: dataCorretiva,
+            atividade_servico: atividadeFormatada,
+            situacao,
+            prioridade,
+            responsavel,
+            local,
+            semana_data: semanaData,
+            comprar,
+            observacao,
+          })
+          existentesMap.set(chave, criado)
+          criados++
+        }
+      })
+    } catch (err: any) {
+      const motivo = formatarMensagemErroAmigavel(err)
+      erros.push(`Linha ${r + 1} (${atividadeRaw}): ${motivo}`)
+    }
+  }
+
+  return { totalLido, criados, atualizados, ignorados, erros }
+}
+
+/**
+ * Importa planilha XLSX completa de manutenção:
+ * Lê tanto a aba PREVENTIVA quanto a aba CORRETIVA se existirem no mesmo arquivo.
+ */
+export async function importarManutencaoXlsx(
+  buffer: ArrayBuffer,
+  lojaPadraoId?: string,
+): Promise<ResultadoImportacaoGeral> {
+  const resPrev = await importarPreventivaXlsx(buffer, lojaPadraoId)
+  const resCorr = await importarCorretivaXlsx(buffer, lojaPadraoId)
+
+  return {
+    preventiva: resPrev,
+    corretiva: resCorr,
+    totalLido: resPrev.totalLido + resCorr.totalLido,
+    criados: resPrev.criados + resCorr.criados,
+    atualizados: resPrev.atualizados + resCorr.atualizados,
+    ignorados: resPrev.ignorados + resCorr.ignorados,
+    erros: [
+      ...resPrev.erros.map((e) => `[Preventiva] ${e}`),
+      ...resCorr.erros.map((e) => `[Corretiva] ${e}`),
+    ],
+  }
 }
