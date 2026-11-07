@@ -141,7 +141,22 @@ export interface OpcoesMetasLoja {
  * - RUA: L2, L7, L8, L9, L11
  * - SHOPPING: L1, L3, L4, L5, L6, L10
  */
+export const LOJAS_VIRTUAIS_IDS = ['lasdb60j4uujslt', 'bu6xg2jtq1br3x6']
+
+export function ehLojaVirtual(loja: { id?: string; codigo?: string; nome?: string }): boolean {
+  if (loja.id && LOJAS_VIRTUAIS_IDS.includes(loja.id)) return true
+  const cod = (loja.codigo || '').toUpperCase()
+  const nome = (loja.nome || '').toUpperCase()
+  return (
+    cod.includes('CANAIS') ||
+    cod.includes('RETAGUARDA') ||
+    nome.includes('CANAIS') ||
+    nome.includes('RETAGUARDA')
+  )
+}
+
 export function determinarTipoLocalLoja(loja: {
+  id?: string
   codigo?: string
   nome?: string
   local_tipo?: string
@@ -152,6 +167,18 @@ export function determinarTipoLocalLoja(loja: {
   const cod = (loja.codigo || '').toUpperCase()
   const nome = (loja.nome || '').toUpperCase()
 
+  // Shopping stores: L01, L03, L04, L05, L06, L10
+  const ehShopping =
+    ['L01', 'L1', 'L03', 'L3', 'L04', 'L4', 'L05', 'L5', 'L06', 'L6', 'L10'].some(
+      (c) =>
+        cod === c || cod.startsWith(`${c} `) || cod.startsWith(`${c}-`) || cod.includes(` ${c} `),
+    ) ||
+    nome.includes('SHOPPING') ||
+    nome.includes('PATIO') ||
+    nome.includes('PÁTIO')
+
+  if (ehShopping) return 'shopping'
+
   const ehRua =
     ['L02', 'L2', 'L07', 'L7', 'L08', 'L8', 'L09', 'L9', 'L11'].some(
       (c) => cod === c || cod.startsWith(`${c} `) || cod.includes(` ${c}`) || cod.includes(c),
@@ -160,6 +187,72 @@ export function determinarTipoLocalLoja(loja: {
     nome.includes('CENTRO')
 
   return ehRua ? 'rua' : 'shopping'
+}
+
+/**
+ * Avalia se o dia específico está aberto ou fechado para a loja, considerando:
+ * - Local tipo: Loja de Shopping vs Loja de Rua
+ * - Horários de funcionamento cadastrados em ponto_loja_horarios
+ * - Feriados nacionais / estaduais
+ * - Campanhas de abertura extraordinária (ponto_campanhas)
+ */
+export function verificarDiaAbertoOperacao(params: {
+  tipoLocal: 'rua' | 'shopping'
+  diaSemanaNum: number // 0=Dom ... 6=Sáb
+  feriado?: string | null
+  temCampanha?: boolean
+  horarios?: {
+    abre_dom_fer?: string
+    fecha_dom_fer?: string
+    abre_seg_sab?: string
+    fecha_seg_sab?: string
+    abre_sab?: string
+    fecha_sab?: string
+  } | null
+}): { aberto: boolean; motivoFechado?: string } {
+  const { tipoLocal, diaSemanaNum, feriado, temCampanha = false, horarios } = params
+  const ehDomingo = diaSemanaNum === 0
+  const ehFeriado = Boolean(feriado)
+  const ehDomOuFer = ehDomingo || ehFeriado
+
+  if (tipoLocal === 'rua') {
+    // LOJAS DE RUA: FECHADAS aos domingos e feriados, exceto se houver campanha cadastrada
+    if (ehDomOuFer) {
+      if (!temCampanha) {
+        return {
+          aberto: false,
+          motivoFechado: ehDomingo
+            ? 'Domingo (Loja de Rua fechada)'
+            : `Feriado: ${feriado || 'Feriado'}`,
+        }
+      }
+    }
+    return { aberto: true }
+  }
+
+  // LOJAS DE SHOPPING:
+  // Abrem domingos e feriados (13h-20h padrão) e seg-sáb (10h-22h padrão).
+  // Só ficam fechadas em domingos/feriados se houver horário cadastrado expressamente sem horário de dom/fer.
+  if (ehDomOuFer) {
+    if (horarios) {
+      // Se horário existe e não tem abre_dom_fer cadastrado e não tem campanha
+      const temHorarioDomFer = Boolean(
+        (horarios.abre_dom_fer && horarios.abre_dom_fer.trim() !== '') ||
+        (horarios.fecha_dom_fer && horarios.fecha_dom_fer.trim() !== ''),
+      )
+      if (!temHorarioDomFer && !temCampanha) {
+        return {
+          aberto: false,
+          motivoFechado: ehDomingo
+            ? 'Domingo (Shopping sem horário cadastrado)'
+            : `Feriado: ${feriado || 'Feriado'} (Shopping sem horário)`,
+        }
+      }
+    }
+    return { aberto: true }
+  }
+
+  return { aberto: true }
 }
 
 /**
@@ -411,6 +504,14 @@ export function calcularDistribuicaoFuturaPura(params: {
   totalVendasHistorico: number
   diasHistoricoEncontrados: number
   campanhasDatas?: string[] // 'YYYY-MM-DD'
+  horariosFuncionamento?: {
+    abre_dom_fer?: string
+    fecha_dom_fer?: string
+    abre_seg_sab?: string
+    fecha_seg_sab?: string
+    abre_sab?: string
+    fecha_sab?: string
+  } | null
   fechamentosExistentesPorData?: Map<
     string,
     {
@@ -443,6 +544,7 @@ export function calcularDistribuicaoFuturaPura(params: {
     totalVendasHistorico,
     diasHistoricoEncontrados,
     campanhasDatas = [],
+    horariosFuncionamento = null,
     fechamentosExistentesPorData = new Map(),
     pesosPropostosPorData,
     fatorPesosPropostos,
@@ -492,21 +594,15 @@ export function calcularDistribuicaoFuturaPura(params: {
     const feriado = obterFeriado(dataStr)
     const temCampanha = campanhasSet.has(dataStr)
 
-    let aberto = true
-    let motivoFechado: string | undefined
-
-    if (tipoLocal === 'rua') {
-      // LOJAS DE RUA: FECHADAS aos domingos e feriados, exceto se houver campanha cadastrada
-      if (diaSemanaNum === 0 || feriado) {
-        if (!temCampanha) {
-          aberto = false
-          motivoFechado =
-            diaSemanaNum === 0
-              ? 'Domingo (Loja de Rua fechada)'
-              : `Feriado: ${feriado || 'Feriado'}`
-        }
-      }
-    }
+    const statusAbertura = verificarDiaAbertoOperacao({
+      tipoLocal,
+      diaSemanaNum,
+      feriado,
+      temCampanha,
+      horarios: horariosFuncionamento,
+    })
+    const aberto = statusAbertura.aberto
+    const motivoFechado = statusAbertura.motivoFechado
 
     if (aberto) {
       diasAbertosCont++
@@ -900,6 +996,11 @@ export async function prepararPreviaDistribuicaoHistorica(
 ): Promise<ResumoCalculoDistribuicao> {
   // 1. Carregar loja
   const loja = await pb.collection('lojas').getOne<Loja>(lojaId)
+  if (ehLojaVirtual(loja)) {
+    throw new Error(
+      `A loja ${loja.codigo || loja.nome} é virtual (Canais/Retaguarda) e não gera distribuição diária.`,
+    )
+  }
   const layout = identificarLayoutLoja(loja.codigo || '')
 
   // 2. Se meta mensal não foi passada, buscar de metas_mensais (APENAS LEITURA)
@@ -965,6 +1066,19 @@ export async function prepararPreviaDistribuicaoHistorica(
     console.warn('Erro ao consultar ponto_campanhas:', err)
   }
 
+  // 5b. Buscar horários cadastrados da loja em ponto_loja_horarios
+  let horariosFuncionamento: any = null
+  try {
+    const listHorarios = await pb.collection('ponto_loja_horarios').getFullList({
+      filter: `loja_id = '${lojaId}'`,
+    })
+    if (listHorarios.length > 0) {
+      horariosFuncionamento = listHorarios[0]
+    }
+  } catch (err) {
+    console.warn('Erro ao consultar ponto_loja_horarios:', err)
+  }
+
   // 6. Buscar fechamentos reais já existentes no mês futuro para pré-carregar realizados
   const [anoFut, mesFut] = competenciaFutura.split('-').map((v) => parseInt(v, 10))
   const totalDiasMesFut = new Date(anoFut, mesFut, 0).getDate()
@@ -993,6 +1107,7 @@ export async function prepararPreviaDistribuicaoHistorica(
     totalVendasHistorico: resultadoPesos.totalVendasHistorico,
     diasHistoricoEncontrados: historicoDistribuicao.length,
     campanhasDatas,
+    horariosFuncionamento,
     fechamentosExistentesPorData: fechamentosMap,
     ...(pesosPropostos
       ? {

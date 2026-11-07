@@ -996,20 +996,38 @@ export async function gerarDistribuicaoDiaria(
 
   // Carregar dados da loja para identificar se é Rua ou Shopping
   let tipoLocal: 'rua' | 'shopping' = 'shopping'
+  let lojaObj: any = null
   try {
-    const lojaObj = await pb.collection('lojas').getOne<Loja>(lojaId)
-    const cod = (lojaObj.codigo || '').toUpperCase()
-    const nome = (lojaObj.nome || '').toUpperCase()
-    // LOJAS DE RUA: L2, L7, L8, L9, L11
-    // LOJAS DE SHOPPING: L1, L3, L4, L5, L6, L10
-    const ehRua =
-      ['L02', 'L2', 'L07', 'L7', 'L08', 'L8', 'L09', 'L9', 'L11'].some(
-        (c) => cod.startsWith(c) || cod.includes(c),
-      ) ||
-      nome.includes('RUA') ||
-      nome.includes('CENTRO')
-    if (ehRua) {
-      tipoLocal = 'rua'
+    lojaObj = await pb.collection('lojas').getOne<Loja>(lojaId)
+    if (lojaObj.local_tipo === 'Loja de Rua') tipoLocal = 'rua'
+    else if (lojaObj.local_tipo === 'Loja de Shopping') tipoLocal = 'shopping'
+    else {
+      const cod = (lojaObj.codigo || '').toUpperCase()
+      const nome = (lojaObj.nome || '').toUpperCase()
+      const ehShopping =
+        ['L01', 'L1', 'L03', 'L3', 'L04', 'L4', 'L05', 'L5', 'L06', 'L6', 'L10'].some(
+          (c) =>
+            cod === c ||
+            cod.startsWith(`${c} `) ||
+            cod.startsWith(`${c}-`) ||
+            cod.includes(` ${c} `),
+        ) ||
+        nome.includes('SHOPPING') ||
+        nome.includes('PATIO') ||
+        nome.includes('PÁTIO')
+      if (ehShopping) {
+        tipoLocal = 'shopping'
+      } else {
+        const ehRua =
+          ['L02', 'L2', 'L07', 'L7', 'L08', 'L8', 'L09', 'L9', 'L11'].some(
+            (c) => cod.startsWith(c) || cod.includes(c),
+          ) ||
+          nome.includes('RUA') ||
+          nome.includes('CENTRO')
+        if (ehRua) {
+          tipoLocal = 'rua'
+        }
+      }
     }
   } catch (err) {
     console.warn('Não foi possível carregar detalhes da loja para distribuição:', err)
@@ -1027,6 +1045,17 @@ export async function gerarDistribuicaoDiaria(
     }))
   } catch (err) {
     console.warn('Erro ao consultar ponto_campanhas para distribuição:', err)
+  }
+
+  // Buscar horários cadastrados da loja em ponto_loja_horarios
+  let horariosLojaPonto: any = null
+  try {
+    const listH = await pb.collection('ponto_loja_horarios').getFullList({
+      filter: `loja_id = '${lojaId}'`,
+    })
+    if (listH.length > 0) horariosLojaPonto = listH[0]
+  } catch (err) {
+    console.warn('Erro ao consultar ponto_loja_horarios em gerarDistribuicaoDiaria:', err)
   }
 
   // Carregar dados diários de 2025 quando houver pesosDiariosEspecificos para obter realizado_tickets_dia de 2025
@@ -1125,15 +1154,32 @@ export async function gerarDistribuicaoDiaria(
     let aberto = true
     let motivoFechado: string | undefined
 
+    const ehDomingo = diaSemanaNum === 0
+    const ehFeriado = Boolean(feriado)
+    const ehDomOuFer = ehDomingo || ehFeriado
+
     if (tipoLocal === 'rua') {
       // LOJAS DE RUA: FECHADAS aos domingos e feriados, exceto campanhas
-      if (diaSemanaNum === 0 || feriado) {
+      if (ehDomOuFer) {
         if (!temCampanha) {
           aberto = false
-          motivoFechado =
-            diaSemanaNum === 0
-              ? 'Domingo (Loja de Rua fechada)'
-              : `Feriado: ${feriado || 'Feriado'}`
+          motivoFechado = ehDomingo
+            ? 'Domingo (Loja de Rua fechada)'
+            : `Feriado: ${feriado || 'Feriado'}`
+        }
+      }
+    } else {
+      // LOJAS DE SHOPPING: abrem domingos e feriados (13h-20h padrão)
+      if (ehDomOuFer && horariosLojaPonto) {
+        const temHorarioDomFer = Boolean(
+          (horariosLojaPonto.abre_dom_fer && horariosLojaPonto.abre_dom_fer.trim() !== '') ||
+          (horariosLojaPonto.fecha_dom_fer && horariosLojaPonto.fecha_dom_fer.trim() !== ''),
+        )
+        if (!temHorarioDomFer && !temCampanha) {
+          aberto = false
+          motivoFechado = ehDomingo
+            ? 'Domingo (Shopping sem horário cadastrado)'
+            : `Feriado: ${feriado || 'Feriado'} (Shopping sem horário)`
         }
       }
     }

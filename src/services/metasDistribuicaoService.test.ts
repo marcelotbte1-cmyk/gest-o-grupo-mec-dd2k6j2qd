@@ -379,4 +379,113 @@ describe('metasDistribuicaoService — Cálculo de distribuição diária por pe
     // O ratio entre Meta 3 e Meta 1 em qualquer dia deve ser exatamente 1.20
     expect(diaAberto.meta3Dia / diaAberto.meta1Dia).toBeCloseTo(1.2, 2)
   })
+
+  it('deve manter domingos e feriados ABERTOS para Loja de Shopping com horário cadastrado', () => {
+    const pesosSemanaMock = {
+      0: {
+        diaSemanaNum: 0,
+        diaSemanaNome: 'Domingo',
+        qtdOcorrencias: 4,
+        totalVendas: 4000,
+        pesoHistoricoBruto: 0.1,
+        semHistorico: false,
+      },
+      1: {
+        diaSemanaNum: 1,
+        diaSemanaNome: 'Segunda',
+        qtdOcorrencias: 4,
+        totalVendas: 4000,
+        pesoHistoricoBruto: 0.1,
+        semHistorico: false,
+      },
+      2: {
+        diaSemanaNum: 2,
+        diaSemanaNome: 'Terça',
+        qtdOcorrencias: 4,
+        totalVendas: 4000,
+        pesoHistoricoBruto: 0.1,
+        semHistorico: false,
+      },
+      3: {
+        diaSemanaNum: 3,
+        diaSemanaNome: 'Quarta',
+        qtdOcorrencias: 4,
+        totalVendas: 4000,
+        pesoHistoricoBruto: 0.1,
+        semHistorico: false,
+      },
+      4: {
+        diaSemanaNum: 4,
+        diaSemanaNome: 'Quinta',
+        qtdOcorrencias: 4,
+        totalVendas: 4000,
+        pesoHistoricoBruto: 0.1,
+        semHistorico: false,
+      },
+      5: {
+        diaSemanaNum: 5,
+        diaSemanaNome: 'Sexta',
+        qtdOcorrencias: 4,
+        totalVendas: 8000,
+        pesoHistoricoBruto: 0.2,
+        semHistorico: false,
+      },
+      6: {
+        diaSemanaNum: 6,
+        diaSemanaNome: 'Sábado',
+        qtdOcorrencias: 4,
+        totalVendas: 12000,
+        pesoHistoricoBruto: 0.3,
+        semHistorico: false,
+      },
+    }
+
+    // 2025-11 da L03 (Under Down): dia 30/11/2025 é Domingo
+    const calc = calcularDistribuicaoFuturaPura({
+      competenciaFutura: '2025-11',
+      competenciaHistorica: '2024-11',
+      loja: {
+        id: 'krnegjs5pl95f3u',
+        codigo: 'L03',
+        nome: 'Under Down',
+        local_tipo: 'Loja de Shopping',
+      },
+      layout: 'LAYOUT_B',
+      metas: {
+        metaFaturamentoMensal: 100000,
+        meta1Mensal: 100000,
+        metaPeMensal: 95000,
+        meta2Mensal: 110000,
+        meta3Mensal: 120000,
+      },
+      pesosPorDiaSemana: pesosSemanaMock,
+      temBaseHistorica: true,
+      totalVendasHistorico: 40000,
+      diasHistoricoEncontrados: 30,
+      horariosFuncionamento: {
+        loja_id: 'krnegjs5pl95f3u',
+        abre_dom_fer: '13:00',
+        fecha_dom_fer: '20:00',
+      },
+    })
+
+    expect(calc.tipoLocal).toBe('shopping')
+    const dia30 = calc.dias.find((d) => d.dia === 30)
+    expect(dia30).toBeDefined()
+    expect(dia30?.diaSemanaNome).toBe('Domingo')
+    expect(dia30?.aberto).toBe(true)
+    expect(dia30?.motivoFechado).toBeUndefined()
+    expect(dia30?.pesoFinalPct).toBeGreaterThan(0)
+    expect(dia30?.metaFaturamentoDia).toBeGreaterThan(0)
+
+    // Todos os domingos de novembro de 2025 (dias 2, 9, 16, 23, 30) e feriados (dia 2 Feriado Finados, dia 15 Proclamação da República, dia 20 Zumbi) devem estar abertos
+    const domingosEFeriados = calc.dias.filter(
+      (d) => d.diaSemanaNum === 0 || d.aviso?.includes('Feriado'),
+    )
+    for (const d of domingosEFeriados) {
+      expect(d.aberto).toBe(true)
+      expect(d.pesoFinalPct).toBeGreaterThan(0)
+      expect(d.metaFaturamentoDia).toBeGreaterThan(0)
+    }
+  })
 })

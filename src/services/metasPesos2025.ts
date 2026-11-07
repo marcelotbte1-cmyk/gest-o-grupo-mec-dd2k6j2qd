@@ -67,14 +67,37 @@ async function calcularAberturaDias(
   const mapa = new Map<string, { aberto: boolean; motivo?: string }>()
   let tipoLocal: 'rua' | 'shopping' = 'shopping'
   try {
-    const lojaObj = await pb.collection('lojas').getOne<{ codigo?: string; nome?: string }>(lojaId)
-    const cod = (lojaObj.codigo || '').toUpperCase()
-    const nome = (lojaObj.nome || '').toUpperCase()
-    const ehRua =
-      LOJAS_RUA.some((c) => cod.startsWith(c) || cod.includes(c)) ||
-      nome.includes('RUA') ||
-      nome.includes('CENTRO')
-    if (ehRua) tipoLocal = 'rua'
+    const lojaObj = await pb.collection('lojas').getOne<{
+      codigo?: string
+      nome?: string
+      local_tipo?: string
+    }>(lojaId)
+    if (lojaObj.local_tipo === 'Loja de Rua') tipoLocal = 'rua'
+    else if (lojaObj.local_tipo === 'Loja de Shopping') tipoLocal = 'shopping'
+    else {
+      const cod = (lojaObj.codigo || '').toUpperCase()
+      const nome = (lojaObj.nome || '').toUpperCase()
+      const ehShopping =
+        ['L01', 'L1', 'L03', 'L3', 'L04', 'L4', 'L05', 'L5', 'L06', 'L6', 'L10'].some(
+          (c) =>
+            cod === c ||
+            cod.startsWith(`${c} `) ||
+            cod.startsWith(`${c}-`) ||
+            cod.includes(` ${c} `),
+        ) ||
+        nome.includes('SHOPPING') ||
+        nome.includes('PATIO') ||
+        nome.includes('PÁTIO')
+      if (ehShopping) {
+        tipoLocal = 'shopping'
+      } else {
+        const ehRua =
+          LOJAS_RUA.some((c) => cod.startsWith(c) || cod.includes(c)) ||
+          nome.includes('RUA') ||
+          nome.includes('CENTRO')
+        if (ehRua) tipoLocal = 'rua'
+      }
+    }
   } catch (err) {
     console.warn('Não foi possível carregar detalhes da loja para proposta de pesos:', err)
   }
@@ -91,6 +114,16 @@ async function calcularAberturaDias(
     console.warn('Erro ao consultar ponto_campanhas para proposta de pesos:', err)
   }
 
+  let horariosLoja: any = null
+  try {
+    const listH = await pb.collection('ponto_loja_horarios').getFullList({
+      filter: `loja_id = '${lojaId}'`,
+    })
+    if (listH.length > 0) horariosLoja = listH[0]
+  } catch (err) {
+    console.warn('Erro ao consultar ponto_loja_horarios para proposta de pesos:', err)
+  }
+
   const { obterFeriado } = await import('@/lib/pontoCalculos')
   const totalDias = new Date(ano, mes, 0).getDate()
   for (let dia = 1; dia <= totalDias; dia++) {
@@ -98,12 +131,34 @@ async function calcularAberturaDias(
     const dataStr = `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`
     const feriado = obterFeriado(dataStr)
     const temCampanha = campanhas.includes(dataStr)
+    const diaSemanaNum = dt.getDay()
+    const ehDomOuFer = diaSemanaNum === 0 || Boolean(feriado)
+
     let aberto = true
     let motivo: string | undefined
-    if (tipoLocal === 'rua' && (dt.getDay() === 0 || feriado) && !temCampanha) {
-      aberto = false
-      motivo = dt.getDay() === 0 ? 'Domingo (Loja de Rua fechada)' : `Feriado: ${feriado}`
+
+    if (tipoLocal === 'rua') {
+      if (ehDomOuFer && !temCampanha) {
+        aberto = false
+        motivo = diaSemanaNum === 0 ? 'Domingo (Loja de Rua fechada)' : `Feriado: ${feriado}`
+      }
+    } else {
+      // Shopping
+      if (ehDomOuFer && horariosLoja) {
+        const temHorarioDomFer = Boolean(
+          (horariosLoja.abre_dom_fer && horariosLoja.abre_dom_fer.trim() !== '') ||
+          (horariosLoja.fecha_dom_fer && horariosLoja.fecha_dom_fer.trim() !== ''),
+        )
+        if (!temHorarioDomFer && !temCampanha) {
+          aberto = false
+          motivo =
+            diaSemanaNum === 0
+              ? 'Domingo (Shopping sem horário cadastrado)'
+              : `Feriado: ${feriado} (Shopping sem horário)`
+        }
+      }
     }
+
     mapa.set(dataStr, { aberto, motivo })
   }
   return mapa
