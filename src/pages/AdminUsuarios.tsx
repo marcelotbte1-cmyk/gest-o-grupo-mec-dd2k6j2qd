@@ -66,10 +66,15 @@ import {
   PERFIS_LISTA,
   getPerfisCustomizados,
   salvarPerfisCustomizados,
+  getPerfisBaseExcluidos,
+  salvarPerfisBaseExcluidos,
+  getPerfisBaseEdicoes,
+  salvarPerfisBaseEdicoes,
   getMatrizPermissoes,
   salvarMatrizPermissoes,
   normalizarPerfil,
 } from '@/lib/permissoes'
+import { registrarAuditoriaAdmin } from '@/services/usuarios'
 
 function criarSubmodulosZerados(): Record<SubmoduloPermissao, AcoesPermissao> {
   const result = {} as Record<SubmoduloPermissao, AcoesPermissao>
@@ -103,6 +108,10 @@ export const AdminUsuarios: React.FC = () => {
 
   // Perfis customizados e todos os perfis
   const [perfisCustomizados, setPerfisCustomizados] = useState<PerfilInfo[]>([])
+  const [perfisBaseExcluidos, setPerfisBaseExcluidos] = useState<string[]>([])
+  const [perfisBaseEdicoes, setPerfisBaseEdicoes] = useState<Record<string, Partial<PerfilInfo>>>(
+    {},
+  )
 
   // Matriz de permissões em edição
   const [matriz, setMatriz] = useState<MatrizPermissoes>({})
@@ -162,14 +171,19 @@ export const AdminUsuarios: React.FC = () => {
   const carregarDados = async () => {
     setLoading(true)
     try {
-      const [customPerfis, matrizCarregada, listaUsuarios, listaLojas] = await Promise.all([
-        getPerfisCustomizados(),
-        getMatrizPermissoes(),
-        pb.collection('users').getFullList<UserItem>({ sort: 'name' }),
-        pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
-      ])
+      const [customPerfis, excluidosBase, edicoesBase, matrizCarregada, listaUsuarios, listaLojas] =
+        await Promise.all([
+          getPerfisCustomizados(),
+          getPerfisBaseExcluidos(),
+          getPerfisBaseEdicoes(),
+          getMatrizPermissoes(),
+          pb.collection('users').getFullList<UserItem>({ sort: 'name' }),
+          pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
+        ])
 
       setPerfisCustomizados(customPerfis)
+      setPerfisBaseExcluidos(excluidosBase)
+      setPerfisBaseEdicoes(edicoesBase)
       setLojas(listaLojas)
       setMatriz(JSON.parse(JSON.stringify(matrizCarregada)))
       setMatrizOriginal(JSON.parse(JSON.stringify(matrizCarregada)))
@@ -214,12 +228,27 @@ export const AdminUsuarios: React.FC = () => {
     carregarDados()
   }, [])
 
-  // Lista unificada de perfis (Base + Customizados)
+  // Lista unificada de perfis (Base + Customizados), respeitando exclusões e edições de perfis base
   const todosPerfis = useMemo<PerfilInfo[]>(() => {
     const customKeys = new Set(perfisCustomizados.map((c) => c.key))
-    const baseFiltrados = PERFIS_LISTA.filter((b) => !customKeys.has(b.key))
+    const excluidosSet = new Set(perfisBaseExcluidos)
+
+    const baseFiltrados = PERFIS_LISTA.filter(
+      (b) => !customKeys.has(b.key) && !excluidosSet.has(b.key),
+    ).map((b) => {
+      const ed = perfisBaseEdicoes[b.key]
+      if (ed) {
+        return {
+          ...b,
+          nome: ed.nome || b.nome,
+          descricao: ed.descricao || b.descricao,
+        }
+      }
+      return b
+    })
+
     return [...baseFiltrados, ...perfisCustomizados]
-  }, [perfisCustomizados])
+  }, [perfisCustomizados, perfisBaseExcluidos, perfisBaseEdicoes])
 
   // Checar se há alterações pendentes na matriz
   const temAlteracoesMatriz = useMemo(() => {
@@ -307,6 +336,16 @@ export const AdminUsuarios: React.FC = () => {
     try {
       await atualizarMatrizPermissoes(matriz)
       setMatrizOriginal(JSON.parse(JSON.stringify(matriz)))
+
+      await registrarAuditoriaAdmin({
+        entidade: 'permissoes',
+        registroId: perfilAtivoAba || 'matriz_global',
+        campo: 'SALVAR_MATRIZ_PERMISSOES',
+        valorAnterior: 'Matriz anterior',
+        valorNovo: `Matriz atualizada (aba ativa: ${perfilAtivoAba})`,
+        justificativa: `Administrador salvou alterações na matriz granular de permissões para os perfis cadastrados.`,
+      })
+
       toast({
         title: 'Permissões atualizadas com sucesso!',
         description: 'A matriz de permissões granulares foi gravada e já está ativa no sistema.',
@@ -399,10 +438,10 @@ export const AdminUsuarios: React.FC = () => {
 
   // Abrir modal de edição de perfil
   const handleAbrirEditarPerfil = (p: PerfilInfo) => {
-    if (p.isBase) {
+    if (p.isAdmin || p.key === 'Administrador') {
       toast({
-        title: 'Perfil padrão do sistema',
-        description: 'Os perfis base do sistema não podem ser renomeados.',
+        title: 'Perfil Administrador',
+        description: 'O perfil Administrador é fixo e intocável no sistema.',
         variant: 'destructive',
       })
       return
@@ -413,7 +452,7 @@ export const AdminUsuarios: React.FC = () => {
     setModalEditarPerfilAberto(true)
   }
 
-  // Salvar renomeação de perfil
+  // Salvar edição de perfil (descrição operacional / nome para customizados)
   const handleSalvarEditarPerfil = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!perfilEmEdicao) return
@@ -423,8 +462,13 @@ export const AdminUsuarios: React.FC = () => {
       return
     }
 
-    // Se o nome mudou, verificar colisão
-    if (nomeLimpo.toLowerCase() !== perfilEmEdicao.nome.toLowerCase()) {
+    const isBase = Boolean(perfilEmEdicao.isBase)
+    const oldKey = perfilEmEdicao.key
+    const newKey = isBase ? oldKey : nomeLimpo
+    const descNovaLimpa = novaDescPerfil.trim()
+
+    // Se for perfil customizado e o nome mudou, verificar colisão
+    if (!isBase && nomeLimpo.toLowerCase() !== perfilEmEdicao.nome.toLowerCase()) {
       const existe = todosPerfis.some(
         (p) =>
           p.key.toLowerCase() !== perfilEmEdicao.key.toLowerCase() &&
@@ -441,51 +485,93 @@ export const AdminUsuarios: React.FC = () => {
       }
     }
 
-    const oldKey = perfilEmEdicao.key
-    const newKey = nomeLimpo
-
-    const novaListaCustom = perfisCustomizados.map((p) => {
-      if (p.key === oldKey) {
-        return {
-          ...p,
-          key: newKey,
-          nome: nomeLimpo,
-          descricao: novaDescPerfil.trim() || p.descricao,
-        }
-      }
-      return p
-    })
-
-    // Atualizar matriz de permissões renomeando a chave
-    const novaMatriz = { ...matriz }
-    if (oldKey !== newKey) {
-      novaMatriz[newKey] = novaMatriz[oldKey] || criarSubmodulosZerados()
-      delete novaMatriz[oldKey]
-    }
-
     try {
-      await salvarPerfisCustomizados(novaListaCustom)
-      await salvarMatrizPermissoes(novaMatriz)
-      setPerfisCustomizados(novaListaCustom)
-      setMatriz(novaMatriz)
-      setMatrizOriginal(JSON.parse(JSON.stringify(novaMatriz)))
-      if (perfilAtivoAba === oldKey) {
-        setPerfilAtivoAba(newKey)
+      if (isBase) {
+        // Perfil base do sistema: preserva a chave interna fixa e atualiza descrição/nome operacional
+        const novasEdicoes = {
+          ...perfisBaseEdicoes,
+          [oldKey]: {
+            ...perfisBaseEdicoes[oldKey],
+            descricao: descNovaLimpa || perfilEmEdicao.descricao,
+          },
+        }
+
+        await salvarPerfisBaseEdicoes(novasEdicoes)
+        setPerfisBaseEdicoes(novasEdicoes)
+
+        // Registrar auditoria com usuario_id obrigatório
+        await registrarAuditoriaAdmin({
+          entidade: 'perfis',
+          registroId: oldKey,
+          campo: 'EDITAR_PERFIL_BASE',
+          valorAnterior: `Descrição: "${perfilEmEdicao.descricao}"`,
+          valorNovo: `Descrição: "${descNovaLimpa || perfilEmEdicao.descricao}"`,
+          justificativa: `Edição de perfil base do sistema (${oldKey}) pelo Administrador. Permissões e descrição operacional ajustadas sem alterar os vínculos dos usuários.`,
+        })
+
+        toast({
+          title: 'Perfil base atualizado!',
+          description: `A descrição operacional do perfil "${perfilEmEdicao.nome}" foi salva com sucesso.`,
+        })
+      } else {
+        // Perfil customizado
+        const novaListaCustom = perfisCustomizados.map((p) => {
+          if (p.key === oldKey) {
+            return {
+              ...p,
+              key: newKey,
+              nome: nomeLimpo,
+              descricao: descNovaLimpa || p.descricao,
+            }
+          }
+          return p
+        })
+
+        // Atualizar matriz de permissões se o perfil foi renomeado
+        const novaMatriz = { ...matriz }
+        if (oldKey !== newKey) {
+          novaMatriz[newKey] = novaMatriz[oldKey] || criarSubmodulosZerados()
+          delete novaMatriz[oldKey]
+        }
+
+        await salvarPerfisCustomizados(novaListaCustom)
+        if (oldKey !== newKey) {
+          await salvarMatrizPermissoes(novaMatriz)
+          setMatriz(novaMatriz)
+          setMatrizOriginal(JSON.parse(JSON.stringify(novaMatriz)))
+          if (perfilAtivoAba === oldKey) {
+            setPerfilAtivoAba(newKey)
+          }
+
+          // Atualizar usuários que possuíam o perfil customizado antigo
+          const usuariosAfetados = usuarios.filter((u) => u.perfil === oldKey)
+          for (const u of usuariosAfetados) {
+            await pb.collection('users').update(u.id, { perfil: newKey })
+          }
+          if (usuariosAfetados.length > 0) {
+            setUsuarios((prev) =>
+              prev.map((u) => (u.perfil === oldKey ? { ...u, perfil: newKey } : u)),
+            )
+          }
+        }
+
+        setPerfisCustomizados(novaListaCustom)
+
+        await registrarAuditoriaAdmin({
+          entidade: 'perfis',
+          registroId: newKey,
+          campo: 'EDITAR_PERFIL_CUSTOMIZADO',
+          valorAnterior: `Nome: "${perfilEmEdicao.nome}" | Descrição: "${perfilEmEdicao.descricao}"`,
+          valorNovo: `Nome: "${nomeLimpo}" | Descrição: "${descNovaLimpa || perfilEmEdicao.descricao}"`,
+          justificativa: `Edição de perfil personalizado (${oldKey} -> ${newKey}) pelo Administrador.`,
+        })
+
+        toast({
+          title: 'Perfil atualizado!',
+          description: `O perfil foi atualizado para "${nomeLimpo}".`,
+        })
       }
 
-      // Atualizar usuários que possuíam o perfil antigo
-      const usuariosAfetados = usuarios.filter((u) => u.perfil === oldKey)
-      for (const u of usuariosAfetados) {
-        await pb.collection('users').update(u.id, { perfil: newKey })
-      }
-      if (usuariosAfetados.length > 0) {
-        setUsuarios((prev) => prev.map((u) => (u.perfil === oldKey ? { ...u, perfil: newKey } : u)))
-      }
-
-      toast({
-        title: 'Perfil atualizado!',
-        description: `O perfil foi renomeado para "${nomeLimpo}".`,
-      })
       setModalEditarPerfilAberto(false)
       setPerfilEmEdicao(null)
     } catch (err: any) {
@@ -499,43 +585,95 @@ export const AdminUsuarios: React.FC = () => {
 
   // Abrir confirmação de exclusão
   const handleAbrirExcluirPerfil = (p: PerfilInfo) => {
-    if (p.isBase) {
+    if (p.isAdmin || p.key === 'Administrador') {
       toast({
-        title: 'Não permitido',
-        description: 'Perfis base do sistema não podem ser excluídos.',
+        title: 'Ação bloqueada',
+        description: 'O perfil Administrador é fixo e nunca pode ser excluído.',
         variant: 'destructive',
       })
       return
     }
+
+    // Salvaguarda obrigatória: perfil com usuários vinculados (>0) NÃO pode ser excluído
+    const qtdVinculados = usuarios.filter(
+      (u) => u.perfil === p.key || u.perfil === p.nome || normalizarPerfil(u.perfil) === p.key,
+    ).length
+
+    if (qtdVinculados > 0) {
+      toast({
+        title: 'Não é possível excluir este perfil',
+        description: `Existem ${qtdVinculados} usuário(s) vinculado(s) ao perfil "${p.nome}". Realoque os usuários para outro perfil antes de excluir.`,
+        variant: 'destructive',
+      })
+      return
+    }
+
     setPerfilParaExcluir(p)
     setModalExcluirPerfilAberto(true)
   }
 
-  // Confirmar exclusão de perfil
+  // Confirmar exclusão de perfil (somente quando 0 usuários vinculados)
   const handleConfirmarExcluirPerfil = async () => {
     if (!perfilParaExcluir) return
-    const key = perfilParaExcluir.key
+    const p = perfilParaExcluir
+    const key = p.key
 
-    const novaListaCustom = perfisCustomizados.filter((p) => p.key !== key)
-    const novaMatriz = { ...matriz }
-    delete novaMatriz[key]
+    // Revalidação de segurança no ato de excluir
+    const qtdVinculados = usuarios.filter(
+      (u) => u.perfil === p.key || u.perfil === p.nome || normalizarPerfil(u.perfil) === p.key,
+    ).length
+
+    if (qtdVinculados > 0) {
+      toast({
+        title: 'Exclusão bloqueada',
+        description: `Existem ${qtdVinculados} usuário(s) vinculado(s) ao perfil "${p.nome}". Realoque os usuários antes de excluir.`,
+        variant: 'destructive',
+      })
+      setModalExcluirPerfilAberto(false)
+      setPerfilParaExcluir(null)
+      return
+    }
 
     try {
-      await salvarPerfisCustomizados(novaListaCustom)
-      await salvarMatrizPermissoes(novaMatriz)
-      setPerfisCustomizados(novaListaCustom)
-      setMatriz(novaMatriz)
-      setMatrizOriginal(JSON.parse(JSON.stringify(novaMatriz)))
+      const novaMatriz = { ...matriz }
+      delete novaMatriz[key]
 
-      // Se algum usuário tinha esse perfil, reatribuir para 'Gerente de Loja'
-      const usuariosComPerfil = usuarios.filter((u) => u.perfil === key)
-      for (const u of usuariosComPerfil) {
-        await pb.collection('users').update(u.id, { perfil: 'Gerente de Loja' })
-      }
-      if (usuariosComPerfil.length > 0) {
-        setUsuarios((prev) =>
-          prev.map((u) => (u.perfil === key ? { ...u, perfil: 'Gerente de Loja' } : u)),
-        )
+      if (p.isBase) {
+        // Exclusão de perfil base do sistema
+        const novosExcluidos = Array.from(new Set([...perfisBaseExcluidos, key]))
+        await salvarPerfisBaseExcluidos(novosExcluidos)
+        await salvarMatrizPermissoes(novaMatriz)
+
+        setPerfisBaseExcluidos(novosExcluidos)
+        setMatriz(novaMatriz)
+        setMatrizOriginal(JSON.parse(JSON.stringify(novaMatriz)))
+
+        await registrarAuditoriaAdmin({
+          entidade: 'perfis',
+          registroId: key,
+          campo: 'EXCLUIR_PERFIL_BASE',
+          valorAnterior: `Perfil base: "${p.nome}" (${p.descricao})`,
+          valorNovo: '— (perfil excluído do quadro e da matriz)',
+          justificativa: `Exclusão do perfil base "${p.nome}" pelo Administrador (salvaguarda validada: 0 usuários vinculados).`,
+        })
+      } else {
+        // Exclusão de perfil customizado
+        const novaListaCustom = perfisCustomizados.filter((item) => item.key !== key)
+        await salvarPerfisCustomizados(novaListaCustom)
+        await salvarMatrizPermissoes(novaMatriz)
+
+        setPerfisCustomizados(novaListaCustom)
+        setMatriz(novaMatriz)
+        setMatrizOriginal(JSON.parse(JSON.stringify(novaMatriz)))
+
+        await registrarAuditoriaAdmin({
+          entidade: 'perfis',
+          registroId: key,
+          campo: 'EXCLUIR_PERFIL_CUSTOMIZADO',
+          valorAnterior: `Perfil customizado: "${p.nome}" (${p.descricao})`,
+          valorNovo: '— (perfil excluído do quadro e da matriz)',
+          justificativa: `Exclusão do perfil personalizado "${p.nome}" pelo Administrador (salvaguarda validada: 0 usuários vinculados).`,
+        })
       }
 
       if (perfilAtivoAba === key) {
@@ -544,7 +682,7 @@ export const AdminUsuarios: React.FC = () => {
 
       toast({
         title: 'Perfil excluído!',
-        description: `O perfil "${perfilParaExcluir.nome}" foi removido com sucesso.`,
+        description: `O perfil "${p.nome}" foi removido com sucesso.`,
       })
       setModalExcluirPerfilAberto(false)
       setPerfilParaExcluir(null)
@@ -1340,7 +1478,7 @@ export const AdminUsuarios: React.FC = () => {
                           {qtdUsuarios}
                         </td>
                         <td className="p-3 text-right space-x-1">
-                          {p.isBase ? (
+                          {p.isAdmin || p.key === 'Administrador' ? (
                             <span className="text-[11px] text-slate-400 italic">Padrão fixo</span>
                           ) : (
                             <>
@@ -1349,7 +1487,7 @@ export const AdminUsuarios: React.FC = () => {
                                 variant="ghost"
                                 onClick={() => handleAbrirEditarPerfil(p)}
                                 className="h-7 w-7 p-0 text-slate-600 hover:text-amber-700 hover:bg-amber-50"
-                                title="Renomear perfil"
+                                title={p.isBase ? 'Editar descrição operacional' : 'Editar perfil'}
                               >
                                 <Edit2 className="w-3.5 h-3.5" />
                               </Button>
@@ -1630,11 +1768,14 @@ export const AdminUsuarios: React.FC = () => {
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
               <Edit2 className="w-4 h-4 text-amber-600" />
-              Editar Perfil Personalizado
+              {perfilEmEdicao?.isBase
+                ? 'Editar Perfil Base do Sistema'
+                : 'Editar Perfil Personalizado'}
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500">
-              Altere o nome e a descrição do perfil. Todos os usuários vinculados serão atualizados
-              automaticamente.
+              {perfilEmEdicao?.isBase
+                ? 'Edite a descrição operacional deste perfil base. As permissões de acesso são ajustadas diretamente na matriz de permissões ao lado e valem para os usuários vinculados.'
+                : 'Altere o nome e a descrição operacional do perfil personalizado. Usuários vinculados terão o perfil atualizado automaticamente.'}
             </DialogDescription>
           </DialogHeader>
 
@@ -1645,8 +1786,15 @@ export const AdminUsuarios: React.FC = () => {
                 value={novoNomePerfil}
                 onChange={(e) => setNovoNomePerfil(e.target.value)}
                 required
+                disabled={Boolean(perfilEmEdicao?.isBase)}
                 className="text-xs"
               />
+              {perfilEmEdicao?.isBase && (
+                <p className="text-[11px] text-slate-400">
+                  O identificador base do sistema é preservado para compatibilidade das regras do
+                  sistema.
+                </p>
+              )}
             </div>
 
             <div className="space-y-1.5">
@@ -1655,6 +1803,7 @@ export const AdminUsuarios: React.FC = () => {
                 value={novaDescPerfil}
                 onChange={(e) => setNovaDescPerfil(e.target.value)}
                 className="text-xs"
+                placeholder="Ex: Responsável financeiro e fechamento de despesas..."
               />
             </div>
 
@@ -1686,13 +1835,14 @@ export const AdminUsuarios: React.FC = () => {
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-red-700 flex items-center gap-2">
               <AlertTriangle className="w-5 h-5 text-red-600" />
-              Excluir Perfil Personalizado
+              {perfilParaExcluir?.isBase
+                ? 'Excluir Perfil Base do Sistema'
+                : 'Excluir Perfil Personalizado'}
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-600">
               Tem certeza de que deseja excluir o perfil{' '}
-              <strong>&quot;{perfilParaExcluir?.nome}&quot;</strong>? Usuários atribuídos a ele
-              serão automaticamente reatribuídos para o perfil padrão{' '}
-              <strong>Gerente de Loja</strong>.
+              <strong>&quot;{perfilParaExcluir?.nome}&quot;</strong>? O perfil será removido do
+              quadro e da matriz de permissões.
             </DialogDescription>
           </DialogHeader>
 

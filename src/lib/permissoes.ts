@@ -567,9 +567,15 @@ const STORAGE_KEY = 'grupomec_permissoes_granulares_v1'
 const PARAM_CHAVE = 'permissoes_granulares_config'
 const PARAM_PERFIS_CUSTOM = 'perfis_customizados'
 const STORAGE_PERFIS_KEY = 'grupomec_perfis_customizados_v1'
+const PARAM_PERFIS_EXCLUIDOS = 'perfis_base_excluidos'
+const STORAGE_PERFIS_EXCLUIDOS_KEY = 'grupomec_perfis_base_excluidos_v1'
+const PARAM_PERFIS_BASE_EDICOES = 'perfis_base_edicoes'
+const STORAGE_PERFIS_BASE_EDICOES_KEY = 'grupomec_perfis_base_edicoes_v1'
 
-// Cache em memória para resolução síncrona rápida de perfis customizados
+// Cache em memória para resolução síncrona rápida de perfis customizados e modificações de base
 let _perfisCustomizadosCache: PerfilInfo[] = []
+let _perfisBaseExcluidosCache: string[] = []
+let _perfisBaseEdicoesCache: Record<string, Partial<PerfilInfo>> = {}
 
 export function setPerfisCustomizadosCache(perfis: PerfilInfo[]) {
   _perfisCustomizadosCache = perfis
@@ -577,6 +583,170 @@ export function setPerfisCustomizadosCache(perfis: PerfilInfo[]) {
 
 export function getPerfisCustomizadosCache(): PerfilInfo[] {
   return _perfisCustomizadosCache
+}
+
+export function getPerfisBaseExcluidosCache(): string[] {
+  return _perfisBaseExcluidosCache
+}
+
+export function setPerfisBaseExcluidosCache(chaves: string[]) {
+  _perfisBaseExcluidosCache = chaves
+}
+
+export function getPerfisBaseEdicoesCache(): Record<string, Partial<PerfilInfo>> {
+  return _perfisBaseEdicoesCache
+}
+
+export function setPerfisBaseEdicoesCache(edicoes: Record<string, Partial<PerfilInfo>>) {
+  _perfisBaseEdicoesCache = edicoes
+}
+
+/**
+ * Carrega chaves de perfis base excluídos
+ */
+export async function getPerfisBaseExcluidos(): Promise<string[]> {
+  try {
+    const registro = await pb
+      .collection('parametros_rh')
+      .getFirstListItem(`chave = '${PARAM_PERFIS_EXCLUIDOS}'`)
+    if (registro?.valor) {
+      const parsed = JSON.parse(registro.valor)
+      if (Array.isArray(parsed)) {
+        _perfisBaseExcluidosCache = parsed
+        localStorage.setItem(STORAGE_PERFIS_EXCLUIDOS_KEY, JSON.stringify(parsed))
+        return parsed
+      }
+    }
+  } catch {
+    // registro ainda não existe no banco
+  }
+
+  try {
+    const local = localStorage.getItem(STORAGE_PERFIS_EXCLUIDOS_KEY)
+    if (local) {
+      const parsed = JSON.parse(local)
+      if (Array.isArray(parsed)) {
+        _perfisBaseExcluidosCache = parsed
+        return parsed
+      }
+    }
+  } catch {
+    /* intentionally ignored */
+  }
+
+  return []
+}
+
+/**
+ * Salva a lista de chaves de perfis base excluídos
+ */
+export async function salvarPerfisBaseExcluidos(chaves: string[]): Promise<void> {
+  // Administrador NUNCA pode ser excluído
+  const sanitizado = Array.from(new Set(chaves.filter((c) => c !== 'Administrador')))
+  _perfisBaseExcluidosCache = sanitizado
+  const valorJson = JSON.stringify(sanitizado)
+  localStorage.setItem(STORAGE_PERFIS_EXCLUIDOS_KEY, valorJson)
+
+  try {
+    const registroExistente = await pb
+      .collection('parametros_rh')
+      .getFirstListItem(`chave = '${PARAM_PERFIS_EXCLUIDOS}'`)
+      .catch(() => null)
+
+    if (registroExistente?.id) {
+      await pb.collection('parametros_rh').update(registroExistente.id, {
+        valor: valorJson,
+        descricao: 'Lista de Perfis Base Excluídos do Sistema',
+      })
+    } else {
+      await pb.collection('parametros_rh').create({
+        chave: PARAM_PERFIS_EXCLUIDOS,
+        valor: valorJson,
+        descricao: 'Lista de Perfis Base Excluídos do Sistema',
+      })
+    }
+  } catch (err) {
+    console.warn(
+      'Não foi possível persistir perfis base excluídos no banco; salvo localmente.',
+      err,
+    )
+  }
+}
+
+/**
+ * Carrega alterações/edições de descrição e nome em perfis base
+ */
+export async function getPerfisBaseEdicoes(): Promise<Record<string, Partial<PerfilInfo>>> {
+  try {
+    const registro = await pb
+      .collection('parametros_rh')
+      .getFirstListItem(`chave = '${PARAM_PERFIS_BASE_EDICOES}'`)
+    if (registro?.valor) {
+      const parsed = JSON.parse(registro.valor)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        _perfisBaseEdicoesCache = parsed
+        localStorage.setItem(STORAGE_PERFIS_BASE_EDICOES_KEY, JSON.stringify(parsed))
+        return parsed
+      }
+    }
+  } catch {
+    // registro ainda não existe no banco
+  }
+
+  try {
+    const local = localStorage.getItem(STORAGE_PERFIS_BASE_EDICOES_KEY)
+    if (local) {
+      const parsed = JSON.parse(local)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        _perfisBaseEdicoesCache = parsed
+        return parsed
+      }
+    }
+  } catch {
+    /* intentionally ignored */
+  }
+
+  return {}
+}
+
+/**
+ * Salva edições aplicadas a perfis base (ex: descrição operacional modificada)
+ */
+export async function salvarPerfisBaseEdicoes(
+  edicoes: Record<string, Partial<PerfilInfo>>,
+): Promise<void> {
+  // Administrador nunca aceita sobreposição de privilégios ou nome
+  const sanitizado = { ...edicoes }
+  delete sanitizado.Administrador
+
+  _perfisBaseEdicoesCache = sanitizado
+  const valorJson = JSON.stringify(sanitizado)
+  localStorage.setItem(STORAGE_PERFIS_BASE_EDICOES_KEY, valorJson)
+
+  try {
+    const registroExistente = await pb
+      .collection('parametros_rh')
+      .getFirstListItem(`chave = '${PARAM_PERFIS_BASE_EDICOES}'`)
+      .catch(() => null)
+
+    if (registroExistente?.id) {
+      await pb.collection('parametros_rh').update(registroExistente.id, {
+        valor: valorJson,
+        descricao: 'Edições de Perfis Base do Sistema (Descrição / Nome)',
+      })
+    } else {
+      await pb.collection('parametros_rh').create({
+        chave: PARAM_PERFIS_BASE_EDICOES,
+        valor: valorJson,
+        descricao: 'Edições de Perfis Base do Sistema (Descrição / Nome)',
+      })
+    }
+  } catch (err) {
+    console.warn(
+      'Não foi possível persistir edições de perfis base no banco; salvo localmente.',
+      err,
+    )
+  }
 }
 
 /**
@@ -647,23 +817,58 @@ export async function salvarPerfisCustomizados(perfis: PerfilInfo[]): Promise<vo
 }
 
 /**
- * Obtém todos os perfis mesclados (base + customizados)
+ * Obtém todos os perfis mesclados (base + customizados), respeitando exclusões e edições de perfis base
  */
 export async function getTodosPerfis(): Promise<PerfilInfo[]> {
-  const custom = await getPerfisCustomizados()
+  const [custom, excluidos, edicoes] = await Promise.all([
+    getPerfisCustomizados(),
+    getPerfisBaseExcluidos(),
+    getPerfisBaseEdicoes(),
+  ])
+  const excluidosSet = new Set(excluidos)
   const customKeys = new Set(custom.map((c) => c.key))
-  const baseFiltrados = PERFIS_LISTA.filter((p) => !customKeys.has(p.key))
-  return [...baseFiltrados, ...custom]
+
+  const baseProcessados = PERFIS_LISTA.filter(
+    (p) => !customKeys.has(p.key) && !excluidosSet.has(p.key),
+  ).map((p) => {
+    const ed = edicoes[p.key]
+    if (ed) {
+      return {
+        ...p,
+        nome: ed.nome || p.nome,
+        descricao: ed.descricao || p.descricao,
+      }
+    }
+    return p
+  })
+
+  return [...baseProcessados, ...custom]
 }
 
 /**
- * Retorna todos os perfis síncronos (usando base + cache de customizados)
+ * Retorna todos os perfis síncronos (usando base + cache de customizados, edições e excluídos)
  */
 export function getTodosPerfisSync(): PerfilInfo[] {
   const custom = _perfisCustomizadosCache
+  const excluidosSet = new Set(_perfisBaseExcluidosCache)
+  const edicoes = _perfisBaseEdicoesCache
   const customKeys = new Set(custom.map((c) => c.key))
-  const baseFiltrados = PERFIS_LISTA.filter((p) => !customKeys.has(p.key))
-  return [...baseFiltrados, ...custom]
+
+  const baseProcessados = PERFIS_LISTA.filter(
+    (p) => !customKeys.has(p.key) && !excluidosSet.has(p.key),
+  ).map((p) => {
+    const ed = edicoes[p.key]
+    if (ed) {
+      return {
+        ...p,
+        nome: ed.nome || p.nome,
+        descricao: ed.descricao || p.descricao,
+      }
+    }
+    return p
+  })
+
+  return [...baseProcessados, ...custom]
 }
 
 /**
