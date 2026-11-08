@@ -146,9 +146,18 @@ export interface MensagemWhatsAppMetasResultado {
   texto: string
   metaMec: number
   metaCacau: number
-  metaTotal: number
+  /**
+   * Mantido para compatibilidade onde invocado, mas não entra mais na mensagem.
+   * Representa a soma se houver, ou 0.
+   */
+  metaTotal?: number
   realizado: number
-  atingimentoPct: number
+  /**
+   * Mantido para compatibilidade retroativa (opcional).
+   */
+  atingimentoPct?: number
+  atingimentoMecPct: number | null
+  atingimentoCacauPct: number | null
 }
 
 function formatarMoedaBRL(val: number): string {
@@ -157,15 +166,26 @@ function formatarMoedaBRL(val: number): string {
 
 /**
  * Monta o texto completo da mensagem de WhatsApp das Metas.
- * Formato exigido:
- * *Resumo de Metas — <CÓDIGO> (<NOME>)*
- * Competência: <MÊS>/<ANO>
  *
- * • *Total da Meta MeC:* R$ X
- * • *Total da Meta Cacau:* R$ Y
- * • *Meta Total:* R$ Z
- * • *Realizado:* R$ R
- * • *Atingimento:* P%
+ * REGRAS DO NEGÓCIO (Grupo MeC):
+ * 1. NÃO EXISTE 'Meta Total' — Meta MeC e Meta Cacau são metas DIFERENTES, INDEPENDENTES e INDIVIDUAIS.
+ * 2. As linhas de meta e atingimento são independentes por meta:
+ *    - '• *Total da Meta MeC:* R$ X'
+ *    - '• *Atingimento Meta MeC:* X%' (Realizado ÷ Meta MeC)
+ *    - '• *Total da Meta Cacau:* R$ Y'
+ *    - '• *Atingimento Meta Cacau:* Y%' (Realizado ÷ Meta Cacau)
+ * 3. Quando uma das metas for R$ 0,00 ou não existir para a loja, OMITIR a linha inteira dela
+ *    (tanto a meta quanto o atingimento) em vez de exibir R$ 0,00.
+ * 4. Dividir por zero nunca deve exibir % (omitir quando meta <= 0).
+ * 5. Se NENHUMA das duas metas tiver valor positivo (> 0), exibe apenas o Realizado (e omite atingimentos).
+ *
+ * Formato padrão para loja MeC (ex.: L01):
+ * *Resumo de Metas — L01 (Cacau Show Taubaté Shopping)*
+ * Competência: Novembro/2026
+ *
+ * • *Total da Meta MeC:* R$ 420.000,00
+ * • *Realizado:* R$ 150.000,00
+ * • *Atingimento Meta MeC:* 35.7%
  *
  * _Acompanhamento gerado pelo Gestão Grupo MeC_
  */
@@ -205,28 +225,46 @@ export function formatarMensagemWhatsAppMetas(
     somaCacau = Number(metaMensal.meta_cacau || metaMensal.meta_2 || 0)
   }
 
-  const metaTotal = somaMec + somaCacau
-  const atingimentoPct = metaTotal > 0 ? (somaRealizado / metaTotal) * 100 : 0
+  const atingimentoMecPct = somaMec > 0 ? (somaRealizado / somaMec) * 100 : null
+  const atingimentoCacauPct = somaCacau > 0 ? (somaRealizado / somaCacau) * 100 : null
 
-  const linhas = [
+  // Monta as linhas da mensagem
+  const linhas: string[] = [
     `*Resumo de Metas — ${lojaCodigo || ''} (${lojaNome || ''})*`,
     `Competência: ${mesNome}/${ano}`,
     ``,
-    `• *Total da Meta MeC:* ${formatarMoedaBRL(somaMec)}`,
-    `• *Total da Meta Cacau:* ${formatarMoedaBRL(somaCacau)}`,
-    `• *Meta Total:* ${formatarMoedaBRL(metaTotal)}`,
-    `• *Realizado:* ${formatarMoedaBRL(somaRealizado)}`,
-    `• *Atingimento:* ${atingimentoPct.toFixed(1)}%`,
-    ``,
-    `_Acompanhamento gerado pelo Gestão Grupo MeC_`,
   ]
+
+  // Linhas de metas: exibe apenas se meta > 0
+  if (somaMec > 0) {
+    linhas.push(`• *Total da Meta MeC:* ${formatarMoedaBRL(somaMec)}`)
+  }
+  if (somaCacau > 0) {
+    linhas.push(`• *Total da Meta Cacau:* ${formatarMoedaBRL(somaCacau)}`)
+  }
+
+  // Linha de Realizado
+  linhas.push(`• *Realizado:* ${formatarMoedaBRL(somaRealizado)}`)
+
+  // Atingimento individual por meta (apenas para metas > 0)
+  if (somaMec > 0 && atingimentoMecPct !== null) {
+    linhas.push(`• *Atingimento Meta MeC:* ${atingimentoMecPct.toFixed(1)}%`)
+  }
+  if (somaCacau > 0 && atingimentoCacauPct !== null) {
+    linhas.push(`• *Atingimento Meta Cacau:* ${atingimentoCacauPct.toFixed(1)}%`)
+  }
+
+  linhas.push(``)
+  linhas.push(`_Acompanhamento gerado pelo Gestão Grupo MeC_`)
 
   return {
     texto: linhas.join('\n'),
     metaMec: somaMec,
     metaCacau: somaCacau,
-    metaTotal,
+    metaTotal: somaMec + somaCacau,
     realizado: somaRealizado,
-    atingimentoPct,
+    atingimentoPct: atingimentoMecPct ?? atingimentoCacauPct ?? 0,
+    atingimentoMecPct,
+    atingimentoCacauPct,
   }
 }

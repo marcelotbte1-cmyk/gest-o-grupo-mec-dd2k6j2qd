@@ -1050,7 +1050,7 @@ export const Metas: React.FC = () => {
                         MESES.find((m) => m.num === mesDistribuicao)?.nome ||
                         `Mês ${mesDistribuicao}`
 
-                      // Monta mensagem completa de metas com Total MeC, Total Cacau, Meta Total, Realizado e %
+                      // Monta mensagem completa de metas com Total MeC, Total Cacau, Realizado e Atingimentos individuais (sem Meta Total)
                       const resumoMsg = formatarMensagemWhatsAppMetas({
                         lojaCodigo: lojaAtiva.codigo,
                         lojaNome: lojaAtiva.nome,

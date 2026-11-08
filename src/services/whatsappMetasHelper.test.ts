@@ -68,7 +68,73 @@ describe('whatsappMetasHelper', () => {
     expect(validacao.numerosInvalidos).toEqual([])
   })
 
-  it('formata mensagem completa de WhatsApp com Meta MeC, Meta Cacau, Meta Total, Realizado e Atingimento', async () => {
+  it('formata mensagem de loja só-MeC (ex: L01) com Meta MeC, Realizado e Atingimento Meta MeC — SEM Meta Total e sem bloco Cacau', async () => {
+    const { formatarMensagemWhatsAppMetas } = await import('./whatsappMetasHelper')
+    const res = formatarMensagemWhatsAppMetas({
+      lojaCodigo: 'Loja 01',
+      lojaNome: 'Cacau Show Taubaté Shopping',
+      mesNome: 'Novembro',
+      ano: 2026,
+      distribuicaoDiaria: [
+        {
+          meta_mec_dia: 200000,
+          realizado_faturamento_dia: 75000,
+        },
+        {
+          meta_mec_dia: 220000,
+          realizado_faturamento_dia: 75000,
+        },
+      ],
+    })
+
+    expect(res.metaMec).toBe(420000)
+    expect(res.metaCacau).toBe(0)
+    expect(res.realizado).toBe(150000)
+    expect(res.atingimentoMecPct).toBeCloseTo((150000 / 420000) * 100, 2)
+    expect(res.atingimentoCacauPct).toBeNull()
+
+    expect(res.texto).toContain('*Resumo de Metas — Loja 01 (Cacau Show Taubaté Shopping)*')
+    expect(res.texto).toContain('Competência: Novembro/2026')
+    expect(res.texto).toContain('• *Total da Meta MeC:* R$')
+    expect(res.texto).toContain('• *Realizado:* R$')
+    expect(res.texto).toContain('• *Atingimento Meta MeC:* 35.7%')
+    // NÃO DEVE CONTER Meta Total nem o bloco Cacau
+    expect(res.texto).not.toContain('Meta Total')
+    expect(res.texto).not.toContain('Meta Cacau')
+    expect(res.texto).not.toContain('Atingimento Meta Cacau')
+    expect(res.texto).toContain('_Acompanhamento gerado pelo Gestão Grupo MeC_')
+  })
+
+  it('formata mensagem de loja só-Cacau com apenas bloco Cacau e Realizado — SEM Meta Total e sem bloco MeC', async () => {
+    const { formatarMensagemWhatsAppMetas } = await import('./whatsappMetasHelper')
+    const res = formatarMensagemWhatsAppMetas({
+      lojaCodigo: 'Loja 02',
+      lojaNome: 'Cacau Show Centro I',
+      mesNome: 'Novembro',
+      ano: 2026,
+      distribuicaoDiaria: [
+        {
+          meta_cacau_dia: 300000,
+          realizado_faturamento_dia: 90000,
+        },
+      ],
+    })
+
+    expect(res.metaMec).toBe(0)
+    expect(res.metaCacau).toBe(300000)
+    expect(res.realizado).toBe(90000)
+    expect(res.atingimentoCacauPct).toBe(30)
+    expect(res.atingimentoMecPct).toBeNull()
+
+    expect(res.texto).toContain('• *Total da Meta Cacau:* R$')
+    expect(res.texto).toContain('• *Realizado:* R$')
+    expect(res.texto).toContain('• *Atingimento Meta Cacau:* 30.0%')
+    expect(res.texto).not.toContain('Meta Total')
+    expect(res.texto).not.toContain('Meta MeC')
+    expect(res.texto).not.toContain('Atingimento Meta MeC')
+  })
+
+  it('calcula atingimentos individuais independentes quando ambas as metas existirem — SEM somatório Meta Total', async () => {
     const { formatarMensagemWhatsAppMetas } = await import('./whatsappMetasHelper')
     const res = formatarMensagemWhatsAppMetas({
       lojaCodigo: 'Loja 01',
@@ -78,34 +144,27 @@ describe('whatsappMetasHelper', () => {
       distribuicaoDiaria: [
         {
           meta_mec_dia: 10000,
-          meta_cacau_dia: 12000,
+          meta_cacau_dia: 20000,
           realizado_faturamento_dia: 5000,
-        },
-        {
-          meta_mec_dia: 15000,
-          meta_cacau_dia: 18000,
-          realizado_faturamento_dia: 7000,
         },
       ],
     })
 
-    expect(res.metaMec).toBe(25000)
-    expect(res.metaCacau).toBe(30000)
-    expect(res.metaTotal).toBe(55000)
-    expect(res.realizado).toBe(12000)
-    expect(res.atingimentoPct).toBeCloseTo((12000 / 55000) * 100, 2)
+    expect(res.metaMec).toBe(10000)
+    expect(res.metaCacau).toBe(20000)
+    expect(res.realizado).toBe(5000)
+    expect(res.atingimentoMecPct).toBe(50)
+    expect(res.atingimentoCacauPct).toBe(25)
 
-    expect(res.texto).toContain('*Resumo de Metas — Loja 01 (Cacau Show Taubaté Shopping)*')
-    expect(res.texto).toContain('Competência: Novembro/2026')
-    expect(res.texto).toContain('• *Total da Meta MeC:* R$')
-    expect(res.texto).toContain('• *Total da Meta Cacau:* R$')
-    expect(res.texto).toContain('• *Meta Total:* R$')
-    expect(res.texto).toContain('• *Realizado:* R$')
-    expect(res.texto).toContain('• *Atingimento:* 21.8%')
-    expect(res.texto).toContain('_Acompanhamento gerado pelo Gestão Grupo MeC_')
+    expect(res.texto).toContain('• *Total da Meta MeC:*')
+    expect(res.texto).toContain('• *Total da Meta Cacau:*')
+    expect(res.texto).toContain('• *Realizado:*')
+    expect(res.texto).toContain('• *Atingimento Meta MeC:* 50.0%')
+    expect(res.texto).toContain('• *Atingimento Meta Cacau:* 25.0%')
+    expect(res.texto).not.toContain('Meta Total')
   })
 
-  it('usa fallback de metaMensal quando a distribuição diária estiver vazia ou zerada', async () => {
+  it('usa fallback de metaMensal e omite bloco com meta zero/inexistente', async () => {
     const { formatarMensagemWhatsAppMetas } = await import('./whatsappMetasHelper')
     const res = formatarMensagemWhatsAppMetas({
       lojaCodigo: 'Loja 01',
@@ -115,21 +174,26 @@ describe('whatsappMetasHelper', () => {
       distribuicaoDiaria: [],
       metaMensal: {
         meta_mec: 420000,
-        meta_cacau: 473500,
+        meta_cacau: 0,
       },
     })
 
     expect(res.metaMec).toBe(420000)
-    expect(res.metaCacau).toBe(473500)
-    expect(res.metaTotal).toBe(893500)
+    expect(res.metaCacau).toBe(0)
     expect(res.realizado).toBe(0)
-    expect(res.atingimentoPct).toBe(0)
+    expect(res.atingimentoMecPct).toBe(0)
+    expect(res.atingimentoCacauPct).toBeNull()
+
     expect(res.texto).toContain('• *Total da Meta MeC:*')
-    expect(res.texto).toContain('• *Total da Meta Cacau:*')
-    expect(res.texto).toContain('• *Meta Total:*')
+    expect(res.texto).toContain('• *Realizado:* R$ 0,00')
+    expect(res.texto).toContain('• *Atingimento Meta MeC:* 0.0%')
+    // Omitiu completamente Cacau e Meta Total
+    expect(res.texto).not.toContain('Meta Total')
+    expect(res.texto).not.toContain('Meta Cacau')
+    expect(res.texto).not.toContain('R$ 0,00')
   })
 
-  it('exibe R$ 0,00 quando uma das metas não existir para a loja', async () => {
+  it('não divide por zero e não exibe % de atingimento quando a meta for 0', async () => {
     const { formatarMensagemWhatsAppMetas } = await import('./whatsappMetasHelper')
     const res = formatarMensagemWhatsAppMetas({
       lojaCodigo: 'Loja 04',
@@ -138,18 +202,23 @@ describe('whatsappMetasHelper', () => {
       ano: 2026,
       distribuicaoDiaria: [
         {
-          meta_1_dia: 30000,
           realizado_faturamento_dia: 10000,
         },
       ],
       metaMensal: null,
     })
 
-    expect(res.metaMec).toBe(30000)
+    expect(res.metaMec).toBe(0)
     expect(res.metaCacau).toBe(0)
-    expect(res.metaTotal).toBe(30000)
     expect(res.realizado).toBe(10000)
-    expect(res.texto).toContain('• *Total da Meta MeC:*')
-    expect(res.texto).toContain('• *Total da Meta Cacau:* R$ 0,00')
+    expect(res.atingimentoMecPct).toBeNull()
+    expect(res.atingimentoCacauPct).toBeNull()
+
+    expect(res.texto).toContain('• *Realizado:*')
+    // Ambas as metas zeradas: omite linhas de meta e linhas de atingimento
+    expect(res.texto).not.toContain('Meta Total')
+    expect(res.texto).not.toContain('Total da Meta MeC')
+    expect(res.texto).not.toContain('Total da Meta Cacau')
+    expect(res.texto).not.toContain('Atingimento')
   })
 })
