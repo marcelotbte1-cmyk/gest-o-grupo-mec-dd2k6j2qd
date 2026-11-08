@@ -297,6 +297,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               isAdmin ||
               perfil === 'Financeiro' ||
               perfil === 'Responsável pelas Compras' ||
+              perfil === 'Compras/Logística' ||
               perfil === 'Compras'),
         },
         {
@@ -307,7 +308,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         },
       ].filter((item) => item.visible !== false)
 
-  // Submódulo Manutenção (e Compras/Logística para admin/financeiro)
+  // Submódulo Manutenção (e Compras/Logística para admin/financeiro/compras/logística)
   const navComprasLogisticaMnt = isPerfilLojaOuGerente
     ? [
         {
@@ -327,19 +328,28 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             isAdmin ||
             perfil === 'Financeiro' ||
             perfil === 'Responsável pelas Compras' ||
+            perfil === 'Compras/Logística' ||
             perfil === 'Compras',
         },
         {
           label: 'Logística',
           path: '/logistica',
           icon: Package,
-          visible: can('logistica', 'visualizar') || isAdmin || perfil === 'Financeiro',
+          visible:
+            can('logistica', 'visualizar') ||
+            isAdmin ||
+            perfil === 'Financeiro' ||
+            perfil === 'Compras/Logística',
         },
         {
           label: 'Manutenção',
           path: '/manutencao',
           icon: Wrench,
-          visible: can('manutencao', 'visualizar') || isAdmin || perfil === 'Financeiro',
+          visible:
+            can('manutencao', 'visualizar') ||
+            isAdmin ||
+            perfil === 'Financeiro' ||
+            perfil === 'Compras/Logística',
         },
       ].filter((item) => item.visible !== false)
 

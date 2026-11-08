@@ -63,7 +63,6 @@ import {
   type PerfilInfo,
   SUBMODULOS_CONFIG,
   PERFIS_LISTA,
-  MATRIZ_PERMISSOES,
   getPerfisCustomizados,
   salvarPerfisCustomizados,
   getMatrizPermissoes,
@@ -85,6 +84,7 @@ interface UserItem {
   email: string
   perfil: string
   ativo: boolean
+  trocar_senha_proximo_login?: boolean
   created: string
 }
 
@@ -128,6 +128,7 @@ export const AdminUsuarios: React.FC = () => {
   const [editEmail, setEditEmail] = useState('')
   const [editPerfil, setEditPerfil] = useState('')
   const [editAtivo, setEditAtivo] = useState(true)
+  const [editLojasUsuarioIds, setEditLojasUsuarioIds] = useState<string[]>([])
   const [salvandoUsuario, setSalvandoUsuario] = useState(false)
 
   // Modal de Criação de Novo Usuário (com login/senha)
@@ -167,6 +168,12 @@ export const AdminUsuarios: React.FC = () => {
       setMatriz(JSON.parse(JSON.stringify(matrizCarregada)))
       setMatrizOriginal(JSON.parse(JSON.stringify(matrizCarregada)))
       setUsuarios(listaUsuarios)
+      podarSenhasTrocadas(
+        listaUsuarios.map((u) => ({
+          id: u.id,
+          trocar: u.trocar_senha_proximo_login === true,
+        })),
+      )
 
       // Carrega vínculos de loja de todos os usuários (coleção usuarios_lojas)
       try {
@@ -584,6 +591,13 @@ export const AdminUsuarios: React.FC = () => {
         confirmarSenha: confirmarNovaSenha,
       })
 
+      registrarSenhaInicial(usuarioParaRedefinirSenha.id, novaSenhaProvisoria)
+      setUsuarios((prev) =>
+        prev.map((u) =>
+          u.id === usuarioParaRedefinirSenha.id ? { ...u, trocar_senha_proximo_login: true } : u,
+        ),
+      )
+
       toast({
         title: 'Senha redefinida',
         description: 'Senha redefinida — envie a nova senha ao usuário por fora do sistema.',
@@ -725,6 +739,7 @@ export const AdminUsuarios: React.FC = () => {
         lojaIds: novoLojasUsuarioIds,
       })
 
+      registrarSenhaInicial(criado.id, novaSenhaUsuario)
       setVinculosPorUsuario((prev) => ({ ...prev, [criado.id]: [...novoLojasUsuarioIds] }))
 
       setUsuarios((prev) => [criado as unknown as UserItem, ...prev])
@@ -806,11 +821,8 @@ export const AdminUsuarios: React.FC = () => {
           email: u.email,
           perfil: u.perfil,
           ativo: u.ativo,
-          trocar_senha_proximo_login: (u as any).trocar_senha_proximo_login === true,
-          senhaInicial: obterSenhaInicialVisivel(
-            u.id,
-            (u as any).trocar_senha_proximo_login === true,
-          ),
+          trocar_senha_proximo_login: u.trocar_senha_proximo_login === true,
+          senhaInicial: obterSenhaInicialVisivel(u.id, u.trocar_senha_proximo_login === true),
         })),
         lojas.map((l) => ({ id: l.id, codigo: l.codigo, nome: l.nome })),
         vinculos,
