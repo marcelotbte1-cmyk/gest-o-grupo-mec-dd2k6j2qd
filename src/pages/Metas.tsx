@@ -1154,8 +1154,8 @@ export const Metas: React.FC = () => {
                     className="text-xs h-9 gap-1.5 border-emerald-300 bg-white hover:bg-emerald-50 text-emerald-800 font-medium disabled:opacity-50"
                     title={
                       lojaAtiva?.whatsapp_envio_metas
-                        ? `Enviar resumo por WhatsApp para ${lojaAtiva.whatsapp_envio_metas}`
-                        : 'Abrir WhatsApp com mensagem pronta de resumo (meta/realizado/%)'
+                        ? `Enviar metas por WhatsApp para ${lojaAtiva.whatsapp_envio_metas}`
+                        : 'Abrir WhatsApp com mensagem pronta das metas diárias'
                     }
                   >
                     <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
