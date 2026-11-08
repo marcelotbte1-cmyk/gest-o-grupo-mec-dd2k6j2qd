@@ -20,7 +20,19 @@ import {
   Search,
   KeyRound,
 } from 'lucide-react'
-import { redefinirSenhaUsuario } from '@/services/usuarios'
+import {
+  redefinirSenhaUsuario,
+  criarUsuarioAdmin,
+  atualizarUsuarioAdmin,
+  listarLojasDoUsuario,
+} from '@/services/usuarios'
+import {
+  registrarSenhaInicial,
+  obterSenhaInicialVisivel,
+  podarSenhasTrocadas,
+} from '@/services/senhasIniciais'
+import { gerarPdfUsuariosEPermissoes, baixarPdf } from '@/pages/adminUsuariosPdf'
+import { Download } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -51,6 +63,7 @@ import {
   type PerfilInfo,
   SUBMODULOS_CONFIG,
   PERFIS_LISTA,
+  MATRIZ_PERMISSOES,
   getPerfisCustomizados,
   salvarPerfisCustomizados,
   getMatrizPermissoes,
@@ -124,8 +137,12 @@ export const AdminUsuarios: React.FC = () => {
   const [novoPerfilUsuario, setNovoPerfilUsuario] = useState('Funcionário')
   const [novaSenhaUsuario, setNovaSenhaUsuario] = useState('')
   const [novaSenhaConfirmaUsuario, setNovaSenhaConfirmaUsuario] = useState('')
-  const [novoLojaUsuarioId, setNovoLojaUsuarioId] = useState('')
+  const [novoLojasUsuarioIds, setNovoLojasUsuarioIds] = useState<string[]>([])
   const [criandoUsuario, setCriandoUsuario] = useState(false)
+
+  // Lojas vinculadas por usuário (coleção usuarios_lojas) — exibidas na lista e no PDF
+  const [vinculosPorUsuario, setVinculosPorUsuario] = useState<Record<string, string[]>>({})
+  const [gerandoPdf, setGerandoPdf] = useState(false)
 
   // Modal de Redefinir Senha (somente Administrador)
   const [modalRedefinirSenhaAberto, setModalRedefinirSenhaAberto] = useState(false)
@@ -150,6 +167,24 @@ export const AdminUsuarios: React.FC = () => {
       setMatriz(JSON.parse(JSON.stringify(matrizCarregada)))
       setMatrizOriginal(JSON.parse(JSON.stringify(matrizCarregada)))
       setUsuarios(listaUsuarios)
+
+      // Carrega vínculos de loja de todos os usuários (coleção usuarios_lojas)
+      try {
+        const vinculos = await pb.collection('usuarios_lojas').getFullList<{
+          id: string
+          usuario_id: string
+          loja_id: string
+          ativo: boolean
+        }>({ filter: 'ativo = true' })
+        const mapa: Record<string, string[]> = {}
+        for (const v of vinculos) {
+          if (!mapa[v.usuario_id]) mapa[v.usuario_id] = []
+          mapa[v.usuario_id].push(v.loja_id)
+        }
+        setVinculosPorUsuario(mapa)
+      } catch (vincErr) {
+        console.warn('Não foi possível carregar vínculos de loja dos usuários:', vincErr)
+      }
     } catch (err: any) {
       console.error('Erro ao carregar dados de usuários e perfis:', err)
       toast({
@@ -571,12 +606,20 @@ export const AdminUsuarios: React.FC = () => {
   }
 
   // --- EDIÇÃO DE USUÁRIOS ---
-  const handleAbrirEditarUsuario = (u: UserItem) => {
+  const handleAbrirEditarUsuario = async (u: UserItem) => {
     setUsuarioEmEdicao(u)
     setEditNome(u.name || '')
     setEditEmail(u.email || '')
     setEditPerfil(u.perfil || 'Gerente de Loja')
     setEditAtivo(u.ativo !== false)
+    // Carrega lojas já vinculadas do usuário
+    try {
+      const ids = await listarLojasDoUsuario(u.id)
+      setEditLojasUsuarioIds(ids)
+    } catch (err) {
+      console.warn('Não foi possível carregar lojas vinculadas do usuário:', err)
+      setEditLojasUsuarioIds([])
+    }
     setModalEditarUsuarioAberto(true)
   }
 
@@ -596,29 +639,26 @@ export const AdminUsuarios: React.FC = () => {
 
     setSalvandoUsuario(true)
     try {
-      const payload: Record<string, any> = {
-        name: editNome.trim(),
+      const atualizado = await atualizarUsuarioAdmin({
+        usuarioId: usuarioEmEdicao.id,
+        nome: editNome.trim(),
         email: editEmail.trim(),
         perfil: editPerfil,
         ativo: editAtivo,
-      }
+        lojaIds: editLojasUsuarioIds,
+        dadosAnteriores: {
+          nome: usuarioEmEdicao.name,
+          email: usuarioEmEdicao.email,
+          perfil: usuarioEmEdicao.perfil,
+          ativo: usuarioEmEdicao.ativo,
+        },
+      })
 
-      const atualizado = await pb.collection('users').update<UserItem>(usuarioEmEdicao.id, payload)
-
-      // Também sincronizar em usuarios_lojas se existir
-      try {
-        const vínculos = await pb.collection('usuarios_lojas').getFullList({
-          filter: `usuario_id = '${usuarioEmEdicao.id}'`,
-        })
-        for (const v of vínculos) {
-          await pb.collection('usuarios_lojas').update(v.id, {
-            perfil: editPerfil,
-            ativo: editAtivo,
-          })
-        }
-      } catch (ulErr) {
-        console.warn('Vínculo usuarios_lojas não sincronizado:', ulErr)
-      }
+      // Atualiza vínculos exibidos na lista e no PDF
+      setVinculosPorUsuario((prev) => ({
+        ...prev,
+        [usuarioEmEdicao.id]: [...editLojasUsuarioIds],
+      }))
 
       setUsuarios((prev) =>
         prev.map((u) => (u.id === usuarioEmEdicao.id ? { ...u, ...atualizado } : u)),
@@ -675,38 +715,26 @@ export const AdminUsuarios: React.FC = () => {
 
     setCriandoUsuario(true)
     try {
-      const emailLimpo = novoEmailUsuario.trim().toLowerCase()
-      const criado = await pb.collection('users').create<UserItem>({
-        name: novoNomeUsuario.trim(),
-        email: emailLimpo,
-        password: novaSenhaUsuario,
-        passwordConfirm: novaSenhaConfirmaUsuario,
+      const criado = await criarUsuarioAdmin({
+        nome: novoNomeUsuario.trim(),
+        email: novoEmailUsuario.trim(),
         perfil: novoPerfilUsuario,
-        ativo: true,
+        senha: novaSenhaUsuario,
+        confirmarSenha: novaSenhaConfirmaUsuario,
+        trocarSenhaProximoLogin: true,
+        lojaIds: novoLojasUsuarioIds,
       })
 
-      // Se selecionou uma loja, vincula em usuarios_lojas
-      if (novoLojaUsuarioId && novoLojaUsuarioId !== 'nenhuma') {
-        await pb
-          .collection('usuarios_lojas')
-          .create({
-            usuario_id: criado.id,
-            loja_id: novoLojaUsuarioId,
-            perfil: novoPerfilUsuario,
-            loja_principal: true,
-            ativo: true,
-          })
-          .catch((err) => console.warn('Erro ao vincular loja ao novo usuário:', err))
-      }
+      setVinculosPorUsuario((prev) => ({ ...prev, [criado.id]: [...novoLojasUsuarioIds] }))
 
-      setUsuarios((prev) => [criado, ...prev])
+      setUsuarios((prev) => [criado as unknown as UserItem, ...prev])
       setModalNovoUsuarioAberto(false)
       setNovoNomeUsuario('')
       setNovoEmailUsuario('')
       setNovaSenhaUsuario('')
       setNovaSenhaConfirmaUsuario('')
       setNovoPerfilUsuario('Funcionário')
-      setNovoLojaUsuarioId('')
+      setNovoLojasUsuarioIds([])
 
       toast({
         title: 'Usuário criado com sucesso',
@@ -754,6 +782,60 @@ export const AdminUsuarios: React.FC = () => {
     }
   }
 
+  // Relatório PDF de usuários e matriz de acessos
+  const handleExportarPdf = async () => {
+    setGerandoPdf(true)
+    try {
+      // Garante vínculos carregados de todos os usuários
+      const vinculos: Record<string, string[]> = { ...vinculosPorUsuario }
+      for (const u of usuarios) {
+        if (!vinculos[u.id]) {
+          try {
+            vinculos[u.id] = await listarLojasDoUsuario(u.id)
+          } catch {
+            vinculos[u.id] = []
+          }
+        }
+      }
+      setVinculosPorUsuario(vinculos)
+
+      const bytes = await gerarPdfUsuariosEPermissoes(
+        usuarios.map((u) => ({
+          id: u.id,
+          name: u.name,
+          email: u.email,
+          perfil: u.perfil,
+          ativo: u.ativo,
+          trocar_senha_proximo_login: (u as any).trocar_senha_proximo_login === true,
+          senhaInicial: obterSenhaInicialVisivel(
+            u.id,
+            (u as any).trocar_senha_proximo_login === true,
+          ),
+        })),
+        lojas.map((l) => ({ id: l.id, codigo: l.codigo, nome: l.nome })),
+        vinculos,
+        matriz,
+        todosPerfis,
+        currentUser?.name || currentUser?.email || 'Administrador',
+      )
+      baixarPdf(bytes, `usuarios-permissoes-${new Date().toISOString().slice(0, 10)}.pdf`)
+
+      toast({
+        title: 'PDF gerado com sucesso',
+        description: 'Relatório de usuários e matriz de acessos baixado.',
+      })
+    } catch (err: any) {
+      console.error('Erro ao gerar PDF de usuários:', err)
+      toast({
+        title: 'Erro ao gerar PDF',
+        description: err?.message || 'Não foi possível gerar o relatório.',
+        variant: 'destructive',
+      })
+    } finally {
+      setGerandoPdf(false)
+    }
+  }
+
   // Filtragem de usuários
   const usuariosFiltrados = useMemo(() => {
     return usuarios.filter((u) => {
@@ -787,6 +869,16 @@ export const AdminUsuarios: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={handleExportarPdf}
+            disabled={gerandoPdf || usuarios.length === 0}
+            className="text-xs flex items-center gap-1.5 border-slate-300 text-slate-700 hover:bg-slate-50"
+          >
+            <Download className="w-4 h-4" />
+            {gerandoPdf ? 'Gerando PDF...' : 'Exportar PDF'}
+          </Button>
           <Button
             size="sm"
             onClick={() => setModalNovoPerfilAberto(true)}
@@ -1244,6 +1336,7 @@ export const AdminUsuarios: React.FC = () => {
                     <th className="p-3">Nome</th>
                     <th className="p-3">E-mail</th>
                     <th className="p-3">Perfil Atribuído</th>
+                    <th className="p-3">Lojas com Acesso</th>
                     <th className="p-3">Data de Cadastro</th>
                     <th className="p-3 text-center">Status</th>
                     <th className="p-3 text-right">Ações</th>
@@ -1273,6 +1366,16 @@ export const AdminUsuarios: React.FC = () => {
                           >
                             {u.perfil || 'Não definido'}
                           </Badge>
+                        </td>
+                        <td className="p-3 text-slate-600 text-[11px]">
+                          {(vinculosPorUsuario[u.id] || []).length === 0
+                            ? '—'
+                            : (vinculosPorUsuario[u.id] || [])
+                                .map((idLoja) => {
+                                  const l = lojas.find((x) => x.id === idLoja)
+                                  return l ? l.codigo : idLoja
+                                })
+                                .join(', ')}
                         </td>
                         <td className="p-3 text-slate-500 text-[11px]">
                           {u.created ? new Date(u.created).toLocaleDateString('pt-BR') : '-'}
@@ -1556,20 +1659,39 @@ export const AdminUsuarios: React.FC = () => {
               </div>
 
               <div className="space-y-1">
-                <Label className="text-xs font-semibold text-slate-700">Loja Vinculada</Label>
-                <Select value={novoLojaUsuarioId} onValueChange={setNovoLojaUsuarioId}>
-                  <SelectTrigger className="text-xs h-8">
-                    <SelectValue placeholder="Selecione a loja..." />
-                  </SelectTrigger>
-                  <SelectContent className="max-h-48">
-                    <SelectItem value="nenhuma">Sem loja vinculada</SelectItem>
-                    {lojas.map((l) => (
-                      <SelectItem key={l.id} value={l.id} className="text-xs">
-                        {l.codigo} - {l.nome}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <Label className="text-xs font-semibold text-slate-700">
+                  Lojas com Acesso (múltipla escolha)
+                </Label>
+                <div className="border border-slate-200 rounded-md max-h-32 overflow-y-auto p-2 space-y-1 bg-white">
+                  {lojas.length === 0 && (
+                    <p className="text-[11px] text-slate-400">Nenhuma loja cadastrada.</p>
+                  )}
+                  {lojas.map((l) => {
+                    const marcada = novoLojasUsuarioIds.includes(l.id)
+                    return (
+                      <label
+                        key={l.id}
+                        className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer hover:bg-slate-50 rounded px-1 py-0.5"
+                      >
+                        <Checkbox
+                          checked={marcada}
+                          onCheckedChange={(checked) => {
+                            setNovoLojasUsuarioIds((prev) =>
+                              checked ? [...prev, l.id] : prev.filter((id) => id !== l.id),
+                            )
+                          }}
+                        />
+                        <span>
+                          {l.codigo} - {l.nome}
+                        </span>
+                      </label>
+                    )
+                  })}
+                </div>
+                <p className="text-[10px] text-slate-400">
+                  {novoLojasUsuarioIds.length} loja(s) selecionada(s) — a primeira vira loja
+                  principal.
+                </p>
               </div>
             </div>
 
@@ -1766,6 +1888,41 @@ export const AdminUsuarios: React.FC = () => {
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold text-slate-700">
+                Lojas com Acesso (múltipla escolha)
+              </Label>
+              <div className="border border-slate-200 rounded-md max-h-32 overflow-y-auto p-2 space-y-1 bg-white">
+                {lojas.length === 0 && (
+                  <p className="text-[11px] text-slate-400">Nenhuma loja cadastrada.</p>
+                )}
+                {lojas.map((l) => {
+                  const marcada = editLojasUsuarioIds.includes(l.id)
+                  return (
+                    <label
+                      key={l.id}
+                      className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer hover:bg-slate-50 rounded px-1 py-0.5"
+                    >
+                      <Checkbox
+                        checked={marcada}
+                        onCheckedChange={(checked) => {
+                          setEditLojasUsuarioIds((prev) =>
+                            checked ? [...prev, l.id] : prev.filter((id) => id !== l.id),
+                          )
+                        }}
+                      />
+                      <span>
+                        {l.codigo} - {l.nome}
+                      </span>
+                    </label>
+                  )
+                })}
+              </div>
+              <p className="text-[10px] text-slate-400">
+                {editLojasUsuarioIds.length} loja(s) selecionada(s).
+              </p>
             </div>
 
             <div className="flex items-center gap-2 pt-1">

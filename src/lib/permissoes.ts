@@ -22,6 +22,7 @@
  * - Auxiliar Financeiro (ou 'Auxiliar financeiro')
  * - Gerente de Loja (ou 'Gerente')
  * - RH
+ * - Compras/Logística
  */
 
 import pb from '@/lib/pocketbase/client'
@@ -289,6 +290,13 @@ export const PERFIS_LISTA: PerfilInfo[] = [
     isAdmin: false,
     isBase: true,
   },
+  {
+    key: 'Compras/Logística',
+    nome: 'Compras/Logística',
+    descricao: 'Gestão de compras corporativas, logística, transferências e manutenção das lojas',
+    isAdmin: false,
+    isBase: true,
+  },
 ]
 
 export const PERMISSOES_PADRAO: MatrizPermissoes = {
@@ -524,6 +532,35 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     importacoes: { visualizar: false, criar: false, editar: false, excluir: false },
     recebiveis: { visualizar: false, criar: false, editar: false, excluir: false },
   },
+  'Compras/Logística': {
+    colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
+    contratos: { visualizar: false, criar: false, editar: false, excluir: false },
+    contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
+    despesas: { visualizar: false, criar: false, editar: false, excluir: false },
+    cartao_empresa: { visualizar: true, criar: false, editar: false, excluir: false },
+    compras: { visualizar: true, criar: true, editar: true, excluir: false },
+    logistica: { visualizar: true, criar: true, editar: true, excluir: false },
+    manutencao: { visualizar: true, criar: true, editar: true, excluir: false },
+    ferias: { visualizar: false, criar: false, editar: false, excluir: false },
+    folgas: { visualizar: false, criar: false, editar: false, excluir: false },
+    documentos: { visualizar: false, criar: false, editar: false, excluir: false },
+    ponto: { visualizar: false, criar: false, editar: false, excluir: false },
+    holerites: { visualizar: false, criar: false, editar: false, excluir: false },
+    fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
+    metas: { visualizar: false, criar: false, editar: false, excluir: false },
+    impostos: { visualizar: false, criar: false, editar: false, excluir: false },
+    cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
+    politica_salarial: { visualizar: false, criar: false, editar: false, excluir: false },
+    resumo_contabilidade: { visualizar: false, criar: false, editar: false, excluir: false },
+    relatorio_gestao: { visualizar: false, criar: false, editar: false, excluir: false },
+    mapa_ferias: { visualizar: false, criar: false, editar: false, excluir: false },
+    administracao_rh: { visualizar: false, criar: false, editar: false, excluir: false },
+    ocorrencias: { visualizar: false, criar: false, editar: false, excluir: false },
+    conciliacao_pdv: { visualizar: false, criar: false, editar: false, excluir: false },
+    conciliacao_diaria: { visualizar: false, criar: false, editar: false, excluir: false },
+    importacoes: { visualizar: false, criar: false, editar: false, excluir: false },
+    recebiveis: { visualizar: false, criar: false, editar: false, excluir: false },
+  },
 }
 
 const STORAGE_KEY = 'grupomec_permissoes_granulares_v1'
@@ -640,6 +677,7 @@ export function normalizarPerfil(perfil?: PerfilUsuario | string | null): string
   if (p === 'administrador' || p === 'admin') return 'Administrador'
   if (p === 'financeiro') return 'Financeiro'
   if (p.includes('auxiliar')) return 'Auxiliar Financeiro'
+  if (p === 'compras/logística' || p === 'compras/logistica') return 'Compras/Logística'
   if (p.includes('compras') || p.includes('comprador')) return 'Responsável pelas Compras'
   if (p === 'rh') return 'RH'
   if (p.includes('gerente')) return 'Gerente de Loja'
