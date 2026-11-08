@@ -115,22 +115,32 @@ export function validarCampoWhatsAppCadastros(campo: string | undefined | null):
   }
 }
 
+export interface ItemDistribuicaoDiariaWhatsApp {
+  data?: string
+  dia_mes?: number
+  meta_mec_dia?: number
+  meta_cacau_dia?: number
+  meta_1_dia?: number
+  meta_2_dia?: number
+  meta_3_dia?: number
+  meta_pe_dia?: number
+  meta_faturamento_dia?: number
+  realizado_faturamento_dia?: number
+}
+
 export interface DadosMensagemWhatsAppMetas {
   lojaCodigo: string
   lojaNome: string
   mesNome: string
   ano: number
   /**
+   * Número do mês (1 a 12). Opcional, deduzido a partir de mesNome ou da competência dos dados se omitido.
+   */
+  mesNum?: number
+  /**
    * Itens da distribuição diária do mês atual
    */
-  distribuicaoDiaria?: Array<{
-    meta_mec_dia?: number
-    meta_cacau_dia?: number
-    meta_1_dia?: number
-    meta_2_dia?: number
-    meta_faturamento_dia?: number
-    realizado_faturamento_dia?: number
-  }>
+  distribuicaoDiaria?: ItemDistribuicaoDiariaWhatsApp[]
   /**
    * Metas cadastradas no registro mensal como fallback caso a distribuição diária esteja zerada
    */
@@ -147,7 +157,7 @@ export interface MensagemWhatsAppMetasResultado {
   metaMec: number
   metaCacau: number
   /**
-   * Mantido para compatibilidade onde invocado, mas não entra mais na mensagem.
+   * Mantido para compatibilidade onde invocado, mas não entra mais no resumo.
    * Representa a soma se houver, ou 0.
    */
   metaTotal?: number
@@ -164,44 +174,151 @@ function formatarMoedaBRL(val: number): string {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0)
 }
 
+const MESES_MAPA: Record<string, number> = {
+  janeiro: 1,
+  fevereiro: 2,
+  março: 3,
+  marco: 3,
+  abril: 4,
+  maio: 5,
+  junho: 6,
+  julho: 7,
+  agosto: 8,
+  setembro: 9,
+  outubro: 10,
+  novembro: 11,
+  dezembro: 12,
+}
+
 /**
- * Monta o texto completo da mensagem de WhatsApp das Metas.
+ * Retorna a meta de referência do dia para a linha da tabela diária.
+ * Respeita a regra de perfis de loja do Grupo MeC:
+ * - Cacau Show (L01, L02, etc.): MeC (meta_mec_dia > 0) ou Cacau (meta_cacau_dia > 0).
+ *   Se ambas existirem no dia, usa a meta ativa MeC (ou Cacau se MeC for 0).
+ * - Pingo Doce / Havaianas / Under Down: meta_1_dia, meta_faturamento_dia ou meta_pe_dia.
+ */
+export function extrairMetaDiaRef(
+  d: ItemDistribuicaoDiariaWhatsApp,
+  lojaCodigo = '',
+  lojaNome = '',
+): number {
+  const codUpper = (lojaCodigo || '').toUpperCase()
+  const nomeUpper = (lojaNome || '').toUpperCase()
+
+  const ehPingoDoce =
+    ['LOJA 06', 'LOJA 6', 'L06', 'L6', 'LOJA 11', 'L11'].some((c) => codUpper.includes(c)) ||
+    nomeUpper.includes('PINGO DOCE')
+
+  const ehUnderDown =
+    ['LOJA 03', 'LOJA 3', 'L03', 'L3'].some((c) => codUpper.includes(c)) ||
+    nomeUpper.includes('UNDER DOWN') ||
+    codUpper.includes('CANAIS') ||
+    nomeUpper.includes('CANAIS')
+
+  const ehHavaianas =
+    ['LOJA 04', 'LOJA 4', 'L04', 'L4', 'LOJA 09', 'LOJA 9', 'L09', 'L9', 'LOJA 10', 'L10'].some(
+      (c) => codUpper.includes(c),
+    ) || nomeUpper.includes('HAVAIANAS')
+
+  const ehCacauShow = !ehPingoDoce && !ehUnderDown && !ehHavaianas
+
+  if (ehCacauShow) {
+    const metaDiaMec = d.meta_mec_dia ?? d.meta_1_dia ?? d.meta_faturamento_dia ?? 0
+    const metaDiaCacau = d.meta_cacau_dia ?? d.meta_2_dia ?? 0
+    if (metaDiaMec > 0) return metaDiaMec
+    if (metaDiaCacau > 0) return metaDiaCacau
+    return 0
+  }
+
+  if (ehPingoDoce) {
+    const m1 = d.meta_1_dia ?? d.meta_faturamento_dia ?? 0
+    const m2 = d.meta_2_dia ?? 0
+    return m1 > 0 ? m1 : m2
+  }
+
+  // Under Down ou Havaianas
+  const m1 = d.meta_1_dia ?? d.meta_faturamento_dia ?? 0
+  const mPe = d.meta_pe_dia ?? d.meta_mec_dia ?? 0
+  const m2 = d.meta_2_dia ?? 0
+  const m3 = d.meta_3_dia ?? 0
+  if (m1 > 0) return m1
+  if (mPe > 0) return mPe
+  if (m2 > 0) return m2
+  return m3
+}
+
+/**
+ * Monta o texto completo da mensagem de WhatsApp das Metas, contendo:
+ * 1. Cabeçalho de resumo da loja e competência
+ * 2. Bloco de metas ativas (Total MeC, Total Cacau, Realizado, Atingimentos individuais)
+ * 3. Tabela compacta da distribuição diária (uma linha por dia do mês) no formato:
+ *    *01/11 — Meta R$ 12.500,00 — Real R$ 13.100,00 — 104,8%*
+ *    (quando a meta do dia for zerada ou inexistente: exibir '—' no lugar da %)
+ * 4. Linha de total ao fim da tabela:
+ *    *Total — Meta R$ X — Real R$ Y — Z%* (mesmos valores do resumo)
  *
  * REGRAS DO NEGÓCIO (Grupo MeC):
- * 1. NÃO EXISTE 'Meta Total' — Meta MeC e Meta Cacau são metas DIFERENTES, INDEPENDENTES e INDIVIDUAIS.
- * 2. As linhas de meta e atingimento são independentes por meta:
- *    - '• *Total da Meta MeC:* R$ X'
- *    - '• *Atingimento Meta MeC:* X%' (Realizado ÷ Meta MeC)
- *    - '• *Total da Meta Cacau:* R$ Y'
- *    - '• *Atingimento Meta Cacau:* Y%' (Realizado ÷ Meta Cacau)
- * 3. Quando uma das metas for R$ 0,00 ou não existir para a loja, OMITIR a linha inteira dela
- *    (tanto a meta quanto o atingimento) em vez de exibir R$ 0,00.
- * 4. Dividir por zero nunca deve exibir % (omitir quando meta <= 0).
- * 5. Se NENHUMA das duas metas tiver valor positivo (> 0), exibe apenas o Realizado (e omite atingimentos).
- *
- * Formato padrão para loja MeC (ex.: L01):
- * *Resumo de Metas — L01 (Cacau Show Taubaté Shopping)*
- * Competência: Novembro/2026
- *
- * • *Total da Meta MeC:* R$ 420.000,00
- * • *Realizado:* R$ 150.000,00
- * • *Atingimento Meta MeC:* 35.7%
- *
- * _Acompanhamento gerado pelo Gestão Grupo MeC_
+ * 1. NÃO EXISTE 'Meta Total' no resumo — Meta MeC e Meta Cacau são independentes.
+ * 2. A mensagem NÃO contém frases soltas sem tabela (link wa.me carrega todo o texto).
+ * 3. A mensagem pode ficar longa (28–31 dias) — NÃO truncar.
  */
 export function formatarMensagemWhatsAppMetas(
   dados: DadosMensagemWhatsAppMetas,
 ): MensagemWhatsAppMetasResultado {
-  const { lojaCodigo, lojaNome, mesNome, ano, distribuicaoDiaria = [], metaMensal } = dados
+  const {
+    lojaCodigo,
+    lojaNome,
+    mesNome,
+    ano,
+    mesNum: mesNumParam,
+    distribuicaoDiaria = [],
+    metaMensal,
+  } = dados
+
+  // Determina o número do mês (1 a 12)
+  let mesNum = mesNumParam
+  if (!mesNum) {
+    const limpo = (mesNome || '').toLowerCase().trim()
+    mesNum = MESES_MAPA[limpo] || 1
+    // Tenta deduzir a partir dos itens se não achou pelo nome
+    if (!mesNum && distribuicaoDiaria.length > 0) {
+      for (const d of distribuicaoDiaria) {
+        if (d.data && d.data.length >= 7) {
+          const m = parseInt(d.data.substring(5, 7), 10)
+          if (m >= 1 && m <= 12) {
+            mesNum = m
+            break
+          }
+        }
+      }
+    }
+  }
+  const mesFormatado = String(mesNum).padStart(2, '0')
+
+  // Quantidade de dias no mês da competência
+  const totalDiasMes = new Date(ano, mesNum, 0).getDate()
+
+  // Mapeia os itens da distribuição diária por dia do mês (1..totalDiasMes)
+  const mapaPorDia = new Map<number, ItemDistribuicaoDiariaWhatsApp>()
+  for (const d of distribuicaoDiaria) {
+    let dia = d.dia_mes
+    if (!dia && d.data) {
+      const parteDia = d.data.substring(8, 10)
+      dia = parseInt(parteDia, 10)
+    }
+    if (dia && dia >= 1 && dia <= 31) {
+      mapaPorDia.set(dia, d)
+    }
+  }
 
   // Soma a distribuição diária da competência
   let somaMec = 0
   let somaCacau = 0
   let somaRealizado = 0
+  let somaMetaTabela = 0
 
   for (const d of distribuicaoDiaria) {
     somaRealizado += Number(d.realizado_faturamento_dia || 0)
-    // Se existir meta_mec_dia, soma em MeC; fallback para meta_1_dia ou meta_faturamento_dia quando apropriado
     if (d.meta_mec_dia !== undefined && d.meta_mec_dia !== null) {
       somaMec += Number(d.meta_mec_dia || 0)
     } else if (d.meta_1_dia !== undefined && d.meta_1_dia !== null) {
@@ -228,6 +345,11 @@ export function formatarMensagemWhatsAppMetas(
   const atingimentoMecPct = somaMec > 0 ? (somaRealizado / somaMec) * 100 : null
   const atingimentoCacauPct = somaCacau > 0 ? (somaRealizado / somaCacau) * 100 : null
 
+  // Meta de referência para o total da tabela (usada também para a linha Total da tabela)
+  // Para Cacau Show (L01/L02): se houver meta MeC positiva usa MeC; senão se houver Cacau usa Cacau.
+  // Para outras lojas: somaMec (que guarda meta_1/meta_faturamento) ou somaCacau.
+  const metaTotalRef = somaMec > 0 ? somaMec : somaCacau > 0 ? somaCacau : 0
+
   // Monta as linhas da mensagem
   const linhas: string[] = [
     `*Resumo de Metas — ${lojaCodigo || ''} (${lojaNome || ''})*`,
@@ -235,7 +357,7 @@ export function formatarMensagemWhatsAppMetas(
     ``,
   ]
 
-  // Linhas de metas: exibe apenas se meta > 0
+  // Linhas de metas do resumo: exibe apenas se meta > 0
   if (somaMec > 0) {
     linhas.push(`• *Total da Meta MeC:* ${formatarMoedaBRL(somaMec)}`)
   }
@@ -253,6 +375,48 @@ export function formatarMensagemWhatsAppMetas(
   if (somaCacau > 0 && atingimentoCacauPct !== null) {
     linhas.push(`• *Atingimento Meta Cacau:* ${atingimentoCacauPct.toFixed(1)}%`)
   }
+
+  linhas.push(``)
+  linhas.push(`*Distribuição Diária:*`)
+
+  // TABELA DIÁRIA COMPACTA: uma linha por dia do mês (1..totalDiasMes)
+  for (let dia = 1; dia <= totalDiasMes; dia++) {
+    const diaFormatado = `${String(dia).padStart(2, '0')}/${mesFormatado}`
+    const item = mapaPorDia.get(dia)
+
+    let metaDia = 0
+    let realDia = 0
+
+    if (item) {
+      metaDia = extrairMetaDiaRef(item, lojaCodigo, lojaNome)
+      realDia = Number(item.realizado_faturamento_dia || 0)
+    }
+
+    somaMetaTabela += metaDia
+
+    let pctTexto = '—'
+    if (metaDia > 0) {
+      const pct = (realDia / metaDia) * 100
+      pctTexto = `${pct.toFixed(1)}%`
+    }
+
+    linhas.push(
+      `*${diaFormatado} — Meta ${formatarMoedaBRL(metaDia)} — Real ${formatarMoedaBRL(realDia)} — ${pctTexto}*`,
+    )
+  }
+
+  // Linha de totais ao fim da tabela: '*Total — Meta R$ X — Real R$ Y — Z%*'
+  // Usa o valor da meta de referência (somaMetaTabela ou metaTotalRef) e o realizado somado
+  const metaTotalFinal = somaMetaTabela > 0 ? somaMetaTabela : metaTotalRef
+  let pctTotalTexto = '—'
+  if (metaTotalFinal > 0) {
+    const pctTotal = (somaRealizado / metaTotalFinal) * 100
+    pctTotalTexto = `${pctTotal.toFixed(1)}%`
+  }
+
+  linhas.push(
+    `*Total — Meta ${formatarMoedaBRL(metaTotalFinal)} — Real ${formatarMoedaBRL(somaRealizado)} — ${pctTotalTexto}*`,
+  )
 
   linhas.push(``)
   linhas.push(`_Acompanhamento gerado pelo Gestão Grupo MeC_`)
