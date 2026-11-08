@@ -870,18 +870,52 @@ export function calcularDistribuicaoFuturaPura(params: {
         ? Math.round(metas.meta3Mensal * proporcao * 100) / 100
         : 0
 
-    const metaTmDia = proposto ? proposto.metaTmDia : metas.metaTmMensal || 0
-    const metaTicketsDia = proposto
-      ? d.aberto
-        ? proposto.metaTicketsDia
-        : 0
-      : d.aberto
-        ? metaTmDia > 0
-          ? Math.round(metaFatDia / metaTmDia)
-          : metas.metaTicketsMensal
-            ? Math.round(metas.metaTicketsMensal * proporcao)
-            : 0
-        : 0
+    // Meta TM e Meta Tickets do dia:
+    // Se houver cálculo proposto (por histórico 2025/ano anterior):
+    // - Usa proposto.metaTmDia e proposto.metaTicketsDia
+    // Caso contrário, se houver histórico do mesmo dia do ano anterior (fechamentos ou históricoDias):
+    let metaTmDia = proposto ? proposto.metaTmDia : 0
+    let metaTicketsDia = proposto ? (d.aberto ? proposto.metaTicketsDia : 0) : 0
+
+    if (!proposto && d.aberto) {
+      // Tentar histórico do dia do ano anterior
+      const dataHistEquiv = `${anoHist}-${String(mesHist).padStart(2, '0')}-${String(d.dia).padStart(2, '0')}`
+      const fHist = fechamentosExistentesPorData.get(dataHistEquiv)
+      const distHistItem = historicoDias.find((h) => {
+        const diaNum = h.dia_mes || (h.data ? parseInt(h.data.substring(8, 10), 10) : 0)
+        return diaNum === d.dia
+      })
+
+      const tksHist = fHist?.quantidade_tickets || distHistItem?.realizado_tickets_dia || 0
+      let tmHist = fHist?.ticket_medio || distHistItem?.realizado_tm_dia || 0
+      const fatHist = fHist?.total_dia || distHistItem?.realizado_faturamento_dia || 0
+      if ((!tmHist || tmHist <= 0) && tksHist > 0 && fatHist > 0) {
+        tmHist = Math.round((fatHist / tksHist) * 100) / 100
+      }
+
+      const totalRealizadoHist = totalVendasHistorico > 0 ? totalVendasHistorico : 0
+      const indiceAnoAnterior =
+        totalRealizadoHist > 0 && metas.metaFaturamentoMensal > 0
+          ? metas.metaFaturamentoMensal / totalRealizadoHist
+          : 1
+
+      if (tksHist > 0 || tmHist > 0) {
+        const tksCalc = tksHist > 0 ? Math.round(tksHist * indiceAnoAnterior) : 0
+        if (tksCalc > 0 && metaFatDia > 0) {
+          metaTicketsDia = tksCalc
+          metaTmDia = Math.round((metaFatDia / tksCalc) * 100) / 100
+        } else if (tmHist > 0) {
+          metaTmDia = Math.round(tmHist * indiceAnoAnterior * 100) / 100
+          metaTicketsDia = metaTmDia > 0 && metaFatDia > 0 ? Math.round(metaFatDia / metaTmDia) : 0
+        }
+      } else if (metas.metaTmMensal && metas.metaTmMensal > 0) {
+        metaTmDia = metas.metaTmMensal
+        metaTicketsDia = Math.round(metaFatDia / metaTmDia)
+      } else if (metas.metaTicketsMensal && metas.metaTicketsMensal > 0) {
+        metaTicketsDia = Math.round(metas.metaTicketsMensal * proporcao)
+        metaTmDia = metaTicketsDia > 0 ? Math.round((metaFatDia / metaTicketsDia) * 100) / 100 : 0
+      }
+    }
 
     // Fechamento real já existente para a data
     const fReal = fechamentosExistentesPorData.get(d.dataStr)
