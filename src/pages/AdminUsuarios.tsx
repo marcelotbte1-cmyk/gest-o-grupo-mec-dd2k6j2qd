@@ -780,7 +780,7 @@ export const AdminUsuarios: React.FC = () => {
 
     setExcluindoUsuario(true)
     try {
-      await excluirUsuarioAdmin(
+      const resultado = await excluirUsuarioAdmin(
         usuarioParaExcluir.id,
         usuarioParaExcluir.name,
         usuarioParaExcluir.email,
@@ -796,16 +796,22 @@ export const AdminUsuarios: React.FC = () => {
 
       toast({
         title: 'Usuário excluído',
-        description: `O usuário ${usuarioParaExcluir.name || usuarioParaExcluir.email} foi removido definitivamente do sistema e registrado em auditoria.`,
+        description:
+          resultado?.message ||
+          `O usuário ${usuarioParaExcluir.name || usuarioParaExcluir.email} foi removido definitivamente do sistema e registrado em auditoria.`,
       })
 
       setModalExcluirUsuarioAberto(false)
       setUsuarioParaExcluir(null)
     } catch (err: any) {
       console.error('Erro ao excluir usuário:', err)
+      const msgErro =
+        err?.status === 403 || err?.status === 400
+          ? 'Permissão negada ou restrição do sistema para excluir este usuário.'
+          : err?.message || 'Falha ao remover usuário do sistema.'
       toast({
         title: 'Erro ao excluir usuário',
-        description: err?.message || 'Falha ao remover usuário do sistema.',
+        description: msgErro,
         variant: 'destructive',
       })
     } finally {
