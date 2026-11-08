@@ -354,3 +354,73 @@ export async function redefinirSenhaUsuario(
     throw new Error(msg)
   }
 }
+
+export interface ExcluirUsuarioResultado {
+  success: boolean
+  message: string
+}
+
+/**
+ * Exclui definitivamente um usuário do PocketBase e seus vínculos de loja,
+ * registrando a ação na coleção `auditoria` com usuario_id obrigatório.
+ */
+export async function excluirUsuarioAdmin(
+  usuarioId: string,
+  usuarioNome?: string,
+  usuarioEmail?: string,
+  usuarioPerfil?: string,
+): Promise<ExcluirUsuarioResultado> {
+  if (!usuarioId) {
+    throw new Error('Identificador do usuário não informado para exclusão.')
+  }
+
+  const currentUser = pb.authStore.model
+  const currentUserId = currentUser?.id
+  const currentUserName = currentUser?.name || currentUser?.email || 'Administrador'
+
+  if (currentUserId && currentUserId === usuarioId) {
+    throw new Error('Você não pode excluir o seu próprio usuário logado.')
+  }
+
+  // 1. Remove vínculos em usuarios_lojas
+  try {
+    const vinculos = await pb.collection('usuarios_lojas').getFullList({
+      filter: `usuario_id = '${usuarioId}'`,
+    })
+    for (const v of vinculos) {
+      await pb
+        .collection('usuarios_lojas')
+        .delete(v.id)
+        .catch((err) => {
+          console.warn(`Aviso ao excluir vínculo ${v.id}:`, err)
+        })
+    }
+  } catch (err) {
+    console.warn('Aviso ao consultar vínculos de loja para exclusão:', err)
+  }
+
+  // 2. Remove da coleção de usuários
+  await pb.collection('users').delete(usuarioId)
+
+  // 3. Registra auditoria com usuario_id obrigatório do admin logado
+  if (currentUserId) {
+    try {
+      await pb.collection('auditoria').create({
+        usuario_id: currentUserId,
+        entidade: 'users',
+        registro_id: usuarioId,
+        campo: 'EXCLUIR_USUARIO',
+        valor_anterior: `${usuarioNome || 'Sem nome'} (${usuarioEmail || 'sem email'}) - Perfil: ${usuarioPerfil || 'sem perfil'}`,
+        valor_novo: 'USUÁRIO EXCLUÍDO DEFINITIVAMENTE',
+        justificativa: `Exclusão definitiva de usuário realizada pelo Administrador ${currentUserName}.`,
+      })
+    } catch (auditErr) {
+      console.warn('Aviso: falha ao gravar auditoria de exclusão de usuário:', auditErr)
+    }
+  }
+
+  return {
+    success: true,
+    message: `Usuário ${usuarioNome || usuarioEmail || usuarioId} excluído com sucesso.`,
+  }
+}

@@ -25,6 +25,7 @@ import {
   criarUsuarioAdmin,
   atualizarUsuarioAdmin,
   listarLojasDoUsuario,
+  excluirUsuarioAdmin,
 } from '@/services/usuarios'
 import {
   registrarSenhaInicial,
@@ -151,6 +152,11 @@ export const AdminUsuarios: React.FC = () => {
   const [novaSenhaProvisoria, setNovaSenhaProvisoria] = useState('')
   const [confirmarNovaSenha, setConfirmarNovaSenha] = useState('')
   const [redefinindoSenha, setRedefinindoSenha] = useState(false)
+
+  // Modal de Excluir Usuário (com aviso de exclusão definitiva e desativação recomendada)
+  const [modalExcluirUsuarioAberto, setModalExcluirUsuarioAberto] = useState(false)
+  const [usuarioParaExcluir, setUsuarioParaExcluir] = useState<UserItem | null>(null)
+  const [excluindoUsuario, setExcluindoUsuario] = useState(false)
 
   // Carregar dados iniciais
   const carregarDados = async () => {
@@ -616,6 +622,90 @@ export const AdminUsuarios: React.FC = () => {
       })
     } finally {
       setRedefinindoSenha(false)
+    }
+  }
+
+  // --- EXCLUSÃO DE USUÁRIO ---
+  const handleAbrirExcluirUsuario = (u: UserItem) => {
+    if (currentUser?.id && currentUser.id === u.id) {
+      toast({
+        title: 'Ação não permitida',
+        description: 'Você não pode excluir o seu próprio usuário logado.',
+        variant: 'destructive',
+      })
+      return
+    }
+    setUsuarioParaExcluir(u)
+    setModalExcluirUsuarioAberto(true)
+  }
+
+  const handleConfirmarExclusaoUsuario = async () => {
+    if (!usuarioParaExcluir) return
+
+    setExcluindoUsuario(true)
+    try {
+      await excluirUsuarioAdmin(
+        usuarioParaExcluir.id,
+        usuarioParaExcluir.name,
+        usuarioParaExcluir.email,
+        usuarioParaExcluir.perfil,
+      )
+
+      setUsuarios((prev) => prev.filter((u) => u.id !== usuarioParaExcluir.id))
+      setVinculosPorUsuario((prev) => {
+        const next = { ...prev }
+        delete next[usuarioParaExcluir.id]
+        return next
+      })
+
+      toast({
+        title: 'Usuário excluído',
+        description: `O usuário ${usuarioParaExcluir.name || usuarioParaExcluir.email} foi removido definitivamente do sistema e registrado em auditoria.`,
+      })
+
+      setModalExcluirUsuarioAberto(false)
+      setUsuarioParaExcluir(null)
+    } catch (err: any) {
+      console.error('Erro ao excluir usuário:', err)
+      toast({
+        title: 'Erro ao excluir usuário',
+        description: err?.message || 'Falha ao remover usuário do sistema.',
+        variant: 'destructive',
+      })
+    } finally {
+      setExcluindoUsuario(false)
+    }
+  }
+
+  const handleDesativarAoInvesDeExcluir = async () => {
+    if (!usuarioParaExcluir) return
+    try {
+      await atualizarUsuarioAdmin({
+        usuarioId: usuarioParaExcluir.id,
+        nome: usuarioParaExcluir.name,
+        email: usuarioParaExcluir.email,
+        perfil: usuarioParaExcluir.perfil,
+        ativo: false,
+        lojaIds: vinculosPorUsuario[usuarioParaExcluir.id] || [],
+      })
+
+      setUsuarios((prev) =>
+        prev.map((u) => (u.id === usuarioParaExcluir.id ? { ...u, ativo: false } : u)),
+      )
+
+      toast({
+        title: 'Usuário desativado',
+        description: `O usuário ${usuarioParaExcluir.name || usuarioParaExcluir.email} foi desativado (acesso bloqueado, histórico preservado).`,
+      })
+
+      setModalExcluirUsuarioAberto(false)
+      setUsuarioParaExcluir(null)
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao desativar usuário',
+        description: err?.message || 'Não foi possível desativar o usuário.',
+        variant: 'destructive',
+      })
     }
   }
 
@@ -1445,6 +1535,18 @@ export const AdminUsuarios: React.FC = () => {
                               <Edit2 className="w-3 h-3 mr-1 text-amber-600" />
                               Editar
                             </Button>
+                            {currentUser?.perfil === 'Administrador' && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleAbrirExcluirUsuario(u)}
+                                className="text-xs h-7 px-2.5 border-rose-200 text-rose-700 hover:bg-rose-50 hover:text-rose-900"
+                                title="Excluir usuário definitivamente"
+                              >
+                                <Trash2 className="w-3 h-3 mr-1 text-rose-600" />
+                                Excluir
+                              </Button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1848,6 +1950,87 @@ export const AdminUsuarios: React.FC = () => {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL: CONFIRMAR EXCLUSÃO DE USUÁRIO */}
+      <Dialog open={modalExcluirUsuarioAberto} onOpenChange={setModalExcluirUsuarioAberto}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-rose-900 flex items-center gap-2">
+              <Trash2 className="w-4 h-4 text-rose-600" />
+              Excluir Usuário Definitivamente
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Atenção: esta ação remove permanentemente o login e todos os vínculos de loja deste
+              usuário.
+            </DialogDescription>
+          </DialogHeader>
+
+          {usuarioParaExcluir && (
+            <div className="py-2 text-xs text-slate-700 space-y-2 border-y border-slate-100">
+              <div className="p-2.5 bg-rose-50/70 border border-rose-200 rounded text-rose-900 space-y-1">
+                <div className="font-semibold flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                  Aviso de exclusão definitiva
+                </div>
+                <p className="text-[11px] leading-relaxed text-rose-800">
+                  A exclusão remove a conta de forma irreversível. Se este colaborador não faz mais
+                  parte da equipe, a alternativa recomendada é <strong>Desativar</strong> o usuário,
+                  preservando o histórico de auditoria e relatórios.
+                </p>
+              </div>
+
+              <div className="space-y-1 pt-1">
+                <div>
+                  <span className="font-semibold text-slate-900">Usuário: </span>
+                  {usuarioParaExcluir.name || 'Sem nome'}
+                </div>
+                <div>
+                  <span className="font-semibold text-slate-900">E-mail: </span>
+                  <span className="font-mono text-slate-800">{usuarioParaExcluir.email}</span>
+                </div>
+                <div>
+                  <span className="font-semibold text-slate-900">Perfil: </span>
+                  {usuarioParaExcluir.perfil || 'Não definido'}
+                </div>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="pt-2 flex-col sm:flex-row gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setModalExcluirUsuarioAberto(false)}
+              className="text-xs h-8"
+              disabled={excluindoUsuario}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={handleDesativarAoInvesDeExcluir}
+              className="text-xs h-8 text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200"
+              disabled={excluindoUsuario}
+              title="Apenas desativa o usuário preservando histórico (recomendado)"
+            >
+              Desativar (Recomendado)
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={excluindoUsuario}
+              onClick={handleConfirmarExclusaoUsuario}
+              className="bg-rose-600 hover:bg-rose-700 text-white text-xs h-8 shadow-sm flex items-center gap-1.5"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              {excluindoUsuario ? 'Excluindo...' : 'Excluir Definitivamente'}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
