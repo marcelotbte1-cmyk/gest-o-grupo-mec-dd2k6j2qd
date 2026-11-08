@@ -185,8 +185,11 @@ export async function carregarGradeCompletaImpostosLoja(
   empresaCnpj?: string,
   empresaRazao?: string,
 ): Promise<ResumoImpostosLoja> {
-  // 1. Busca DARFs da loja
-  const darfs = await listarDarfPorLoja(lojaId)
+  // 1. Busca DARFs da loja e despesas lançadas do grupo 'Impostos'
+  const [darfs, mapaDespesasImpostos] = await Promise.all([
+    listarDarfPorLoja(lojaId),
+    buscarDespesasGrupoImpostosPorLoja(lojaId),
+  ])
 
   // 2. Busca config fiscal para conhecer a fonte_faturamento configurada
   const configFiscal = await obterConfigFiscalLoja(lojaId, empresaId, 2026)
@@ -255,7 +258,8 @@ export async function carregarGradeCompletaImpostosLoja(
     }
   }
   // 5. Montar lista de competências única e ordenada
-  // Inclui competências do DARF e todas as competências que tenham metas_mensais cadastradas
+  // Inclui competências do DARF e todas as competências que tenham metas_mensais cadastradas,
+  // além de competências onde haja despesas do grupo Impostos na competência seguinte (defasagem C+1 -> C)
   const compSet = new Set<string>()
   darfs.forEach((d) => compSet.add(d.competencia))
   metasMensais.forEach((m) => {
@@ -264,6 +268,10 @@ export async function carregarGradeCompletaImpostosLoja(
   if (fonteConfig === 'fechamentos') {
     mapaFechamentosMes.forEach((_, comp) => compSet.add(comp))
   }
+  mapaDespesasImpostos.forEach((_, compDespesa) => {
+    const compAlvo = obterCompetenciaAnterior(compDespesa)
+    if (compAlvo) compSet.add(compAlvo)
+  })
 
   const compsOrdenadas = Array.from(compSet).sort()
 
@@ -303,6 +311,7 @@ export async function carregarGradeCompletaImpostosLoja(
     valorCsll?: number
     valorIcmsDif?: number
     origemDados?: string
+    origemImpostosLinear?: string
     observacoes?: string
     percentualImpostos: number
     mesFechado: boolean
@@ -401,8 +410,44 @@ export async function carregarGradeCompletaImpostosLoja(
       mesesSemDadosFonteCount++
     }
 
-    // Imposto total calculado ou gravado no DARF
-    let impostos = darf?.valor_impostos || 0
+    // DEFASAGEM C+1 -> C DE DESPESAS DO GRUPO 'IMPOSTOS' E PREVALÊNCIA DA PLANILHA:
+    // A coluna DARF da competência C recebe as despesas de impostos lançadas na competência C+1
+    // (ex: despesa lançada em 2026-10 alimenta a coluna de 2026-09).
+    const compSeguinte = obterCompetenciaProxima(comp)
+    const despesasCompSeguinte = mapaDespesasImpostos.get(compSeguinte)
+
+    let impostos = 0
+    let origemImpostosLinear: string | undefined
+    let origemDadosFinal = darf?.origem_dados
+
+    // Regra de prevalência:
+    // 1) Se existir DARF manual, respeita o ajuste manual salvo
+    // 2) Se houver DARF importado da planilha (origem_dados = 'planilha_simples'), prevalece a planilha
+    // 3) Senão, usa a soma das despesas do grupo Impostos com defasagem C+1 -> C
+    // 4) Se não houver despesa nem planilha, usa valor gravado no DARF (se houver)
+    if (darf && darf.origem_dados === 'manual' && typeof darf.valor_impostos === 'number') {
+      impostos = darf.valor_impostos
+      origemImpostosLinear = 'manual'
+    } else if (
+      darf &&
+      darf.origem_dados === 'planilha_simples' &&
+      typeof darf.valor_impostos === 'number' &&
+      darf.valor_impostos > 0
+    ) {
+      impostos = darf.valor_impostos
+      origemImpostosLinear = 'planilha_simples'
+    } else if (despesasCompSeguinte && despesasCompSeguinte.total > 0) {
+      impostos = despesasCompSeguinte.total
+      origemImpostosLinear = 'Despesas — grupo Impostos'
+      origemDadosFinal = 'despesas_grupo_impostos'
+    } else if (darf && typeof darf.valor_impostos === 'number' && darf.valor_impostos > 0) {
+      impostos = darf.valor_impostos
+      origemImpostosLinear =
+        darf.origem_dados === 'planilha_simples'
+          ? 'planilha_simples'
+          : darf.origem_dados || 'manual'
+    }
+
     const valorPis = darf?.valor_pis || 0
     const valorCofins = darf?.valor_cofins || 0
     const valorCpp = darf?.valor_cpp || 0
@@ -476,7 +521,8 @@ export async function carregarGradeCompletaImpostosLoja(
       valorIrpj,
       valorCsll,
       valorIcmsDif,
-      origemDados: darf?.origem_dados,
+      origemDados: origemDadosFinal,
+      origemImpostosLinear,
       observacoes: darf?.observacoes,
       percentualImpostos: 0, // calculado abaixo com defasagem
       mesFechado: impostos > 0,
@@ -684,6 +730,64 @@ export function obterCompetenciaAnterior(competencia: string): string {
     ano -= 1
   }
   return `${ano}-${String(mes).padStart(2, '0')}`
+}
+
+/**
+ * Calcula a competência imediatamente seguinte (ex: '2026-09' -> '2026-10', '2026-12' -> '2027-01').
+ */
+export function obterCompetenciaProxima(competencia: string): string {
+  if (!competencia || !/^\d{4}-\d{2}$/.test(competencia)) return ''
+  const [anoStr, mesStr] = competencia.split('-')
+  let ano = parseInt(anoStr, 10)
+  let mes = parseInt(mesStr, 10) + 1
+  if (mes > 12) {
+    mes = 1
+    ano += 1
+  }
+  return `${ano}-${String(mes).padStart(2, '0')}`
+}
+
+export interface DespesaImpostoItem {
+  id: string
+  loja_id: string
+  competencia: string
+  valor: number
+  tipo?: string
+  grupo_id?: string
+  observacao?: string
+}
+
+/**
+ * Busca e agrega lançamentos de despesas do grupo 'Impostos' (grupo_id = 'ogbwvjdfea9zzvn')
+ * por competência e loja. Retorna um Map onde a chave é a competência da despesa (ex: '2026-10')
+ * e o valor é a soma dos valores dos lançamentos.
+ */
+export async function buscarDespesasGrupoImpostosPorLoja(
+  lojaId: string,
+): Promise<Map<string, { total: number; count: number }>> {
+  const mapa = new Map<string, { total: number; count: number }>()
+  try {
+    const filter = `loja_id = '${lojaId}' && grupo_id = '${GRUPO_DESPESAS_IMPOSTOS_ID}' && (tipo = 'despesa' || tipo = '' || tipo = null)`
+    const lancamentos = await pb
+      .collection('despesas_lancamentos')
+      .getFullList<DespesaImpostoItem>({
+        filter,
+        sort: 'competencia',
+      })
+
+    for (const l of lancamentos) {
+      const comp = l.competencia || ''
+      if (!comp) continue
+      const valor = typeof l.valor === 'number' ? l.valor : 0
+      const atual = mapa.get(comp) || { total: 0, count: 0 }
+      atual.total = Math.round((atual.total + valor) * 100) / 100
+      atual.count += 1
+      mapa.set(comp, atual)
+    }
+  } catch (err) {
+    console.warn('Erro ao carregar despesas do grupo Impostos para a loja:', err)
+  }
+  return mapa
 }
 
 /**

@@ -59,6 +59,7 @@ export interface LinhaPeriodicidadeAgrupada {
   fonteFaturamentoUsada: 'metas' | 'fechamentos' | 'planilha'
   origemFaturamentoBase?: string
   impostos: number
+  origemImpostosLinear?: string
   percentualImpostos: number // alíquota pontual do período (% impostos ÷ faturamento fiscal)
   mediaMovel12Meses: number // média móvel calculada sobre a base mensal original
   rbt12Acumulado: number // ancorado no último mês do agrupamento (baseado na fonte_faturamento)
@@ -450,6 +451,7 @@ export const Impostos: React.FC = () => {
         fonteFaturamentoUsada: l.fonteFaturamentoUsada,
         origemFaturamentoBase: l.origemFaturamentoBase,
         impostos: l.impostos,
+        origemImpostosLinear: l.origemImpostosLinear,
         percentualImpostos: l.percentualImpostos,
         mediaMovel12Meses: l.mediaMovel12Meses,
         rbt12Acumulado: l.rbt12Acumulado,
@@ -535,6 +537,7 @@ export const Impostos: React.FC = () => {
         fonteFaturamentoUsada: fonteUsada,
         origemFaturamentoBase: ultimoMes?.origemFaturamentoBase,
         impostos: impTotal,
+        origemImpostosLinear: ultimoMes?.origemImpostosLinear,
         percentualImpostos: pctPontual,
         mediaMovel12Meses: mediaMovel,
         rbt12Acumulado: rbt12,
@@ -1112,13 +1115,24 @@ export const Impostos: React.FC = () => {
                           <span className="font-bold text-slate-800">
                             {l.impostos > 0 ? formatBRL(l.impostos) : '—'}
                           </span>
-                          {ehL1LucroPresumido && l.impostos > 0 && (
+                          {ehL1LucroPresumido && l.impostos > 0 ? (
                             <span
-                              className="text-[10px] font-normal text-indigo-900"
+                              className="text-[10px] font-normal text-indigo-900 font-sans"
                               title="Soma de ICMS Dif. + PIS + COFINS + IRPJ + CSLL"
                             >
                               Soma Dif. Alíquota
                             </span>
+                          ) : (
+                            l.impostos > 0 &&
+                            (compMensalOriginal?.origemImpostosLinear ||
+                              l.origemImpostosLinear) && (
+                              <span
+                                className="text-[10px] font-normal text-slate-500 font-sans"
+                                title={`Origem da apuração fiscal: ${compMensalOriginal?.origemImpostosLinear || l.origemImpostosLinear}`}
+                              >
+                                {compMensalOriginal?.origemImpostosLinear || l.origemImpostosLinear}
+                              </span>
+                            )
                           )}
                         </div>
                       </td>

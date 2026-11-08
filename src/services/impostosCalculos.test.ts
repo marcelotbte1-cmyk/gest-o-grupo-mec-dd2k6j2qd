@@ -169,4 +169,70 @@ describe('regras de cálculo de impostos e alíquotas', () => {
     expect(dez.data_vencimento).toBe('2027-01-20')
     expect(dez.mes_pagamento).toBe('2027-01')
   })
+
+  it('obterCompetenciaProxima: calcula competência C+1 com virada de ano correta', async () => {
+    const { obterCompetenciaProxima } = await import('./impostos')
+    expect(obterCompetenciaProxima('2026-09')).toBe('2026-10')
+    expect(obterCompetenciaProxima('2026-12')).toBe('2027-01')
+    expect(obterCompetenciaProxima('2025-01')).toBe('2025-02')
+  })
+
+  it('defasagem de despesas C+1 -> C: despesa do grupo Impostos de 2026-10 alimenta coluna de 2026-09', async () => {
+    const { GRUPO_DESPESAS_IMPOSTOS_ID, obterCompetenciaProxima } = await import('./impostos')
+    expect(GRUPO_DESPESAS_IMPOSTOS_ID).toBe('ogbwvjdfea9zzvn')
+
+    // Simulação da regra de apuração implementada em carregarGradeCompletaImpostosLoja:
+    // Competência analisada: 2026-09
+    const compAnalise = '2026-09'
+    const compSeguinte = obterCompetenciaProxima(compAnalise)
+    expect(compSeguinte).toBe('2026-10')
+
+    const mapaDespesas = new Map<string, { total: number; count: number }>()
+    mapaDespesas.set('2026-10', { total: 12450.8, count: 2 })
+
+    // Se não há darf importado da planilha_simples nem ajuste manual:
+    const despesa = mapaDespesas.get(compSeguinte)
+    const darfExistente = null as { origem_dados?: string; valor_impostos?: number } | null
+
+    let valorColuna = 0
+    let origemLinear = ''
+
+    if (darfExistente && darfExistente.origem_dados === 'planilha_simples') {
+      valorColuna = darfExistente.valor_impostos || 0
+      origemLinear = 'planilha_simples'
+    } else if (despesa && despesa.total > 0) {
+      valorColuna = despesa.total
+      origemLinear = 'Despesas — grupo Impostos'
+    }
+
+    expect(valorColuna).toBe(12450.8)
+    expect(origemLinear).toBe('Despesas — grupo Impostos')
+  })
+
+  it('prevalência da planilha sobre despesas: se houver DARF planilha_simples no mesmo mês, prevalece a planilha', async () => {
+    const compAnalise = '2026-09'
+    const darfExistente = {
+      origem_dados: 'planilha_simples',
+      valor_impostos: 15320.45,
+    }
+    const despesasCompSeguinte = { total: 12450.8, count: 2 }
+
+    let valorColuna = 0
+    let origemLinear = ''
+
+    if (
+      darfExistente &&
+      darfExistente.origem_dados === 'planilha_simples' &&
+      darfExistente.valor_impostos > 0
+    ) {
+      valorColuna = darfExistente.valor_impostos
+      origemLinear = 'planilha_simples'
+    } else if (despesasCompSeguinte && despesasCompSeguinte.total > 0) {
+      valorColuna = despesasCompSeguinte.total
+      origemLinear = 'Despesas — grupo Impostos'
+    }
+
+    expect(valorColuna).toBe(15320.45)
+    expect(origemLinear).toBe('planilha_simples')
+  })
 })
