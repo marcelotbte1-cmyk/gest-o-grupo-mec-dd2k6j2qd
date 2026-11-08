@@ -61,8 +61,19 @@ import {
 import { baixarRelatorioMetasPdf } from '@/services/metasPdfService'
 import { exportarMetasLojaXlsx, exportarTodasLojasZip } from '@/services/metasExportLojaService'
 import { dispararEnvioMetasEmailLoja } from '@/services/metasEnvioService'
-import { extrairNumerosWhatsApp } from '@/services/whatsappMetasHelper'
+import {
+  extrairNumerosWhatsApp,
+  formatarMensagemWhatsAppMetas,
+  NumeroWhatsAppValidado,
+} from '@/services/whatsappMetasHelper'
 import { PainelAcompanhamentoEnviosMetas } from '@/components/metas/PainelAcompanhamentoEnviosMetas'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from '@/components/ui/dialog'
 
 const MESES = [
   { num: 1, nome: 'Janeiro' },
@@ -164,6 +175,12 @@ export const Metas: React.FC = () => {
   const [modalEditarDiaOpen, setModalEditarDiaOpen] = useState(false)
   const [diaParaEditar, setDiaParaEditar] = useState<MetaDistribuicaoDiaria | null>(null)
   const [modalCampanhasOpen, setModalCampanhasOpen] = useState(false)
+
+  // Dialog para conversas de WhatsApp bloqueadas pelo navegador (pop-up blocker)
+  const [modalWhatsappBloqueadoOpen, setModalWhatsappBloqueadoOpen] = useState(false)
+  const [conversasBloqueadasWhatsapp, setConversasBloqueadasWhatsapp] = useState<
+    Array<{ numero: NumeroWhatsAppValidado; url: string }>
+  >([])
 
   // Admin/Financeiro/RH/Auxiliar financeiro podem propor pesos para todas as lojas
   // (mesma regra de visão multi-loja das migrações 0192/0196). Usuários de loja
@@ -1033,45 +1050,43 @@ export const Metas: React.FC = () => {
                         MESES.find((m) => m.num === mesDistribuicao)?.nome ||
                         `Mês ${mesDistribuicao}`
 
-                      // Calcula totais do mês da distribuição
-                      let somaRealizado = 0
-                      let metaRef = 0
-                      for (const d of distribuicaoDiaria) {
-                        somaRealizado += d.realizado_faturamento_dia || 0
-                        metaRef += d.meta_mec_dia || d.meta_1_dia || d.meta_faturamento_dia || 0
-                      }
+                      // Monta mensagem completa de metas com Total MeC, Total Cacau, Meta Total, Realizado e %
+                      const resumoMsg = formatarMensagemWhatsAppMetas({
+                        lojaCodigo: lojaAtiva.codigo,
+                        lojaNome: lojaAtiva.nome,
+                        mesNome,
+                        ano: anoSelecionado,
+                        distribuicaoDiaria,
+                        metaMensal: metaMensalCompetenciaAtual,
+                      })
 
-                      // Se metaRef for 0 na distribuição, tenta pegar da meta mensal
-                      if (metaRef === 0 && metaMensalCompetenciaAtual) {
-                        metaRef =
-                          metaMensalCompetenciaAtual.meta_mec ||
-                          metaMensalCompetenciaAtual.meta_1 ||
-                          metaMensalCompetenciaAtual.meta_cacau ||
-                          0
-                      }
-
-                      const ating = metaRef > 0 ? (somaRealizado / metaRef) * 100 : 0
-
-                      const msg = [
-                        `*Resumo de Metas — ${lojaAtiva.codigo} (${lojaAtiva.nome})*`,
-                        `Competência: ${mesNome}/${anoSelecionado}`,
-                        ``,
-                        `• *Meta do Mês:* ${formatBRL(metaRef)}`,
-                        `• *Realizado:* ${formatBRL(somaRealizado)}`,
-                        `• *Atingimento:* ${ating.toFixed(1)}%`,
-                        ``,
-                        `_Acompanhamento gerado pelo Gestão Grupo MeC_`,
-                      ].join('\n')
-
-                      const encoded = encodeURIComponent(msg)
+                      const encoded = encodeURIComponent(resumoMsg.texto)
 
                       // Se o campo estiver vazio, abre wa.me genérico sem número pré-definido
                       if (!rawCampo) {
-                        window.open(`https://wa.me/?text=${encoded}`, '_blank')
+                        try {
+                          const w = window.open(`https://wa.me/?text=${encoded}`, '_blank')
+                          if (!w) {
+                            setConversasBloqueadasWhatsapp([
+                              {
+                                numero: {
+                                  rawDigits: 'destinatário manual',
+                                  waPhone: '',
+                                  valido: true,
+                                },
+                                url: `https://wa.me/?text=${encoded}`,
+                              },
+                            ])
+                            setModalWhatsappBloqueadoOpen(true)
+                            return
+                          }
+                        } catch (err) {
+                          console.warn('Erro ao abrir WhatsApp sem número:', err)
+                        }
                         toast({
                           title: 'WhatsApp aberto',
                           description:
-                            'Mensagem pronta carregada (nenhum número cadastrado na loja).',
+                            'Mensagem completa pronta carregada (nenhum número cadastrado na loja).',
                         })
                         return
                       }
@@ -1090,17 +1105,38 @@ export const Metas: React.FC = () => {
                         return
                       }
 
-                      // Para cada número válido, abre uma conversa sequencialmente com atraso de 300ms
-                      validos.forEach((n, idx) => {
+                      // DISPARO SÍNCRONO NO MESMO CLIQUE (sem setTimeout) para evitar bloqueio de pop-up
+                      // Se algum window.open retornar null/undefined/fechado ou lançar exceção,
+                      // o número é guardado para exibição imediata no Dialog com botões manuais.
+                      const bloqueados: Array<{ numero: NumeroWhatsAppValidado; url: string }> = []
+                      let abertosComSucesso = 0
+
+                      for (const n of validos) {
                         const url = `https://wa.me/${n.waPhone}?text=${encoded}`
-                        if (idx === 0) {
-                          window.open(url, '_blank')
-                        } else {
-                          setTimeout(() => {
-                            window.open(url, '_blank')
-                          }, idx * 300)
+                        try {
+                          const w = window.open(url, '_blank')
+                          if (!w || w.closed || typeof w.closed === 'undefined') {
+                            bloqueados.push({ numero: n, url })
+                          } else {
+                            abertosComSucesso++
+                          }
+                        } catch (err) {
+                          console.warn('Bloqueio detectado ao abrir WhatsApp:', err)
+                          bloqueados.push({ numero: n, url })
                         }
-                      })
+                      }
+
+                      if (bloqueados.length > 0) {
+                        setConversasBloqueadasWhatsapp(bloqueados)
+                        setModalWhatsappBloqueadoOpen(true)
+                        if (abertosComSucesso > 0) {
+                          toast({
+                            title: `${abertosComSucesso} conversa(s) aberta(s)`,
+                            description: `${bloqueados.length} conversa(s) bloqueada(s) pelo navegador. Clique nos botões para abrir.`,
+                          })
+                        }
+                        return
+                      }
 
                       if (validos.length === 1) {
                         toast({
@@ -2987,6 +3023,68 @@ export const Metas: React.FC = () => {
           }
         }}
       />
+
+      {/* DIALOG: CONVERSAS DE WHATSAPP BLOQUEADAS PELO NAVEGADOR (POP-UP BLOCKER) */}
+      <Dialog open={modalWhatsappBloqueadoOpen} onOpenChange={setModalWhatsappBloqueadoOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-semibold text-slate-900">
+              <MessageCircle className="w-5 h-5 text-emerald-600" />
+              Abrir Conversas de WhatsApp
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600">
+              O navegador bloqueou a abertura automática de pop-ups adicionais. Clique em cada botão
+              abaixo para abrir a respectiva conversa com a mensagem completa já preenchida.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-2.5 py-2">
+            {conversasBloqueadasWhatsapp.map((item, idx) => {
+              const label = item.numero.waPhone
+                ? `Abrir conversa ${item.numero.rawDigits}`
+                : `Abrir conversa (${item.numero.rawDigits})`
+              return (
+                <div
+                  key={idx}
+                  className="flex items-center justify-between p-2.5 border rounded-md bg-slate-50 hover:bg-slate-100 transition-colors"
+                >
+                  <div className="flex flex-col">
+                    <span className="text-xs font-semibold text-slate-800">
+                      {item.numero.rawDigits}
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      {item.numero.waPhone ? `+${item.numero.waPhone}` : 'Sem número'}
+                    </span>
+                  </div>
+                  <Button
+                    size="sm"
+                    className="gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8"
+                    onClick={() => {
+                      window.open(item.url, '_blank')
+                    }}
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    {label}
+                  </Button>
+                </div>
+              )
+            })}
+          </div>
+
+          <div className="flex justify-end pt-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setModalWhatsappBloqueadoOpen(false)
+                setConversasBloqueadasWhatsapp([])
+              }}
+            >
+              Fechar
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
