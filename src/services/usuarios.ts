@@ -210,6 +210,7 @@ export async function sincronizarLojasUsuario(
     id: string
     loja_id: string
     perfil: string
+    loja_principal: boolean
     ativo: boolean
   }>({ filter: `usuario_id = '${usuarioId}'` })
 

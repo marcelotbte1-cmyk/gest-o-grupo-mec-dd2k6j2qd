@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-08T15:40:04.364Z",
+  "generatedAt": "2026-11-08T16:07:29.202Z",
   "collections": [
     {
       "name": "users",
@@ -282,7 +282,8 @@
             "Administrador",
             "RH",
             "Loja",
-            "Gerente de Loja"
+            "Gerente de Loja",
+            "Compras/Logística"
           ]
         },
         {
