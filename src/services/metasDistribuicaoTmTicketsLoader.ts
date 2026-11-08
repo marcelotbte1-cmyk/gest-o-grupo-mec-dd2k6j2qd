@@ -1,4 +1,4 @@
-import { pb } from '@/lib/pocketbase/client'
+import pb from '@/lib/pocketbase/client'
 import type { Fechamento, MetaDistribuicaoDiaria, MetaMensal } from '@/types'
 import {
   calcularIndiceCrescimentoAnoAnterior,
@@ -139,7 +139,7 @@ export async function carregarHistoricoTmTicketsAnoAnterior(params: {
       })
       if (metasMensaisFut.length > 0) {
         const m = metasMensaisFut[0]
-        metaFatFinal = m.meta_1 || m.meta_mec || m.meta_faturamento || 0
+        metaFatFinal = m.meta_1 || m.meta_mec || m.meta_cacau || 0
       }
     } catch (err) {
       console.warn('Aviso ao carregar meta_mensal futura:', err)
