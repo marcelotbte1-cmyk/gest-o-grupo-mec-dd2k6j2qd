@@ -44,6 +44,7 @@ import {
 } from '@/components/ui/dialog'
 import { useToast } from '@/hooks/use-toast'
 import { toast as sonnerToast } from 'sonner'
+import { validarCampoWhatsAppCadastros } from '@/services/whatsappMetasHelper'
 import {
   listarTodosHorariosLojas,
   salvarHorarioLoja,
@@ -1492,13 +1493,32 @@ export const AdminCadastros: React.FC = () => {
             onSubmit={async (e) => {
               e.preventDefault()
               if (!lojaEditando || !lojaEditando.id) return
+
+              const whatsappLimpo = (lojaEditando.whatsapp_envio_metas || '').trim()
+
+              // Validação informativa e não-bloqueante de números com menos de 10 dígitos ou inválidos
+              if (whatsappLimpo) {
+                const validacao = validarCampoWhatsAppCadastros(whatsappLimpo)
+                if (validacao.numerosCurtos.length > 0) {
+                  toast({
+                    title: 'Atenção ao WhatsApp cadastrado',
+                    description: `O número "${validacao.numerosCurtos.join(', ')}" tem menos de 10 dígitos (falta DDD?). O cadastro foi salvo, mas revise se necessário.`,
+                  })
+                } else if (validacao.numerosInvalidos.length > 0) {
+                  toast({
+                    title: 'Atenção ao WhatsApp cadastrado',
+                    description: `Número inconsistente identificado (${validacao.numerosInvalidos.join(', ')}). O cadastro foi salvo.`,
+                  })
+                }
+              }
+
               setSalvandoLoja(true)
               try {
                 const dadosAtualizar = {
                   nome: lojaEditando.nome,
                   gerente: lojaEditando.gerente,
                   email_envio_metas: (lojaEditando.email_envio_metas || '').trim(),
-                  whatsapp_envio_metas: (lojaEditando.whatsapp_envio_metas || '').trim(),
+                  whatsapp_envio_metas: whatsappLimpo,
                 }
                 const resAtualizada = await pb
                   .collection('lojas')
@@ -1593,7 +1613,7 @@ export const AdminCadastros: React.FC = () => {
                   WhatsApp para envio de metas
                 </Label>
                 <Input
-                  placeholder="ex: 12999998888 ou 5512999998888"
+                  placeholder="Números separados por vírgula, com DDD (ex. 12988880330, 12999887766)"
                   value={lojaEditando?.whatsapp_envio_metas || ''}
                   onChange={(e) =>
                     setLojaEditando((prev) =>
@@ -1603,8 +1623,8 @@ export const AdminCadastros: React.FC = () => {
                   className="text-xs font-mono"
                 />
                 <p className="text-[11px] text-slate-500">
-                  Número de WhatsApp da loja para envio do resumo mensal via botão manual (apenas
-                  dígitos com DDD).
+                  Números separados por vírgula, com DDD (ex. 12988880330, 12999887766). Aceita
+                  gerente e supervisor.
                 </p>
               </div>
             </div>

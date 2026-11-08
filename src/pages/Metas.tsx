@@ -61,6 +61,7 @@ import {
 import { baixarRelatorioMetasPdf } from '@/services/metasPdfService'
 import { exportarMetasLojaXlsx, exportarTodasLojasZip } from '@/services/metasExportLojaService'
 import { dispararEnvioMetasEmailLoja } from '@/services/metasEnvioService'
+import { extrairNumerosWhatsApp } from '@/services/whatsappMetasHelper'
 import { PainelAcompanhamentoEnviosMetas } from '@/components/metas/PainelAcompanhamentoEnviosMetas'
 
 const MESES = [
@@ -1027,8 +1028,7 @@ export const Metas: React.FC = () => {
                     disabled={!lojaAtiva || modoTodasLojas || !lojaSelecionadaId}
                     onClick={() => {
                       if (!lojaAtiva) return
-                      const numDigits = (lojaAtiva.whatsapp_envio_metas || '').replace(/\D/g, '')
-                      const comp = `${anoSelecionado}-${String(mesDistribuicao).padStart(2, '0')}`
+                      const rawCampo = (lojaAtiva.whatsapp_envio_metas || '').trim()
                       const mesNome =
                         MESES.find((m) => m.num === mesDistribuicao)?.nome ||
                         `Mês ${mesDistribuicao}`
@@ -1064,14 +1064,55 @@ export const Metas: React.FC = () => {
                       ].join('\n')
 
                       const encoded = encodeURIComponent(msg)
-                      const phoneParam = numDigits
-                        ? `${numDigits.startsWith('55') ? numDigits : `55${numDigits}`}`
-                        : ''
-                      const url = phoneParam
-                        ? `https://wa.me/${phoneParam}?text=${encoded}`
-                        : `https://wa.me/?text=${encoded}`
 
-                      window.open(url, '_blank')
+                      // Se o campo estiver vazio, abre wa.me genérico sem número pré-definido
+                      if (!rawCampo) {
+                        window.open(`https://wa.me/?text=${encoded}`, '_blank')
+                        toast({
+                          title: 'WhatsApp aberto',
+                          description:
+                            'Mensagem pronta carregada (nenhum número cadastrado na loja).',
+                        })
+                        return
+                      }
+
+                      // Extrai e valida individualmente cada número do campo (suporta múltiplos separados por vírgula)
+                      const analisados = extrairNumerosWhatsApp(rawCampo)
+                      const validos = analisados.filter((n) => n.valido)
+
+                      if (validos.length === 0) {
+                        toast({
+                          title: 'WhatsApp inválido no cadastro da loja',
+                          description:
+                            'Nenhum número válido encontrado. Verifique o cadastro em Cadastros Gerais > Lojas (informe DDD + número).',
+                          variant: 'destructive',
+                        })
+                        return
+                      }
+
+                      // Para cada número válido, abre uma conversa sequencialmente com atraso de 300ms
+                      validos.forEach((n, idx) => {
+                        const url = `https://wa.me/${n.waPhone}?text=${encoded}`
+                        if (idx === 0) {
+                          window.open(url, '_blank')
+                        } else {
+                          setTimeout(() => {
+                            window.open(url, '_blank')
+                          }, idx * 300)
+                        }
+                      })
+
+                      if (validos.length === 1) {
+                        toast({
+                          title: 'WhatsApp aberto',
+                          description: `Conversa aberta para ${validos[0].rawDigits}.`,
+                        })
+                      } else {
+                        toast({
+                          title: `${validos.length} conversas abertas no WhatsApp`,
+                          description: `Conversas abertas para: ${validos.map((v) => v.rawDigits).join(', ')}.`,
+                        })
+                      }
                     }}
                     className="text-xs h-9 gap-1.5 border-emerald-300 bg-white hover:bg-emerald-50 text-emerald-800 font-medium disabled:opacity-50"
                     title={
