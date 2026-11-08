@@ -29,34 +29,58 @@ import pb from '@/lib/pocketbase/client'
 import { toast } from '@/hooks/use-toast'
 import type { PerfilUsuario } from '@/types'
 
+export type GrupoModuloNavegacao = 'Operação' | 'Gestão' | 'Dashboards' | 'Administração'
+
+export const GRUPOS_NAVEGACAO_ORDEM: GrupoModuloNavegacao[] = [
+  'Operação',
+  'Gestão',
+  'Dashboards',
+  'Administração',
+]
+
 export type SubmoduloPermissao =
-  | 'colaboradores'
-  | 'contratos'
+  // Operação
+  | 'inicio'
+  | 'fechamentos'
+  | 'historico_fechamentos'
+  | 'conciliacao_diaria'
+  | 'caixinha'
+  | 'envelopes'
+  | 'fornecedor'
+  | 'ocorrencias'
+  // Gestão
+  | 'metas'
+  | 'impostos'
   | 'contratos_locacao'
   | 'despesas'
   | 'cartao_empresa'
   | 'compras'
   | 'logistica'
   | 'manutencao'
-  | 'ferias'
-  | 'folgas'
+  | 'conciliacao_pdv'
+  | 'importacoes'
+  | 'recebiveis'
+  | 'colaboradores'
+  | 'contratos'
   | 'documentos'
   | 'ponto'
   | 'holerites'
-  | 'fechamentos'
-  | 'metas'
-  | 'impostos'
-  | 'cadastros_gerais'
   | 'politica_salarial'
   | 'resumo_contabilidade'
   | 'relatorio_gestao'
+  | 'folgas'
+  | 'ferias'
   | 'mapa_ferias'
   | 'administracao_rh'
-  | 'ocorrencias'
-  | 'conciliacao_pdv'
-  | 'conciliacao_diaria'
-  | 'importacoes'
-  | 'recebiveis'
+  // Dashboards
+  | 'dashboard_loja'
+  | 'dashboard_financeiro'
+  | 'dashboard_executivo'
+  // Administração
+  | 'cadastros_gerais'
+  | 'usuarios_permissoes'
+  | 'aparencia'
+  | 'auditoria'
 
 export interface AcoesPermissao {
   visualizar: boolean
@@ -84,150 +108,296 @@ export interface PerfilInfo {
   isBase?: boolean
 }
 
-export const SUBMODULOS_CONFIG: {
+export interface ItemSubmoduloConfig {
   id: SubmoduloPermissao
   nome: string
   descricao: string
-}[] = [
+  grupo: GrupoModuloNavegacao
+  ordem: number
+}
+
+export const SUBMODULOS_CONFIG: ItemSubmoduloConfig[] = [
+  // ==========================================
+  // OPERAÇÃO (Ordem idêntica ao menu lateral)
+  // ==========================================
   {
-    id: 'colaboradores',
-    nome: 'Colaboradores',
-    descricao: 'Cadastro mestre de colaboradores, dados pessoais e prontuário',
-  },
-  {
-    id: 'contratos',
-    nome: 'Contratos de Trabalho',
-    descricao: 'Contratos de experiência, prorrogações e rescisões de colaboradores',
-  },
-  {
-    id: 'contratos_locacao',
-    nome: 'Contratos de Locação',
-    descricao: 'Gestão de contratos imobiliários das lojas, reajustes e alertas de renovatória',
-  },
-  {
-    id: 'despesas',
-    nome: 'Despesas e Fornecedores',
-    descricao: 'Grupos, descrições, fornecedores e lançamentos mensais de despesas por loja',
-  },
-  {
-    id: 'cartao_empresa',
-    nome: 'Cartão da Empresa',
-    descricao:
-      'Comprovação de compras com cartão corporativo, fechamento mensal por competência e rateio DRE',
-  },
-  {
-    id: 'compras',
-    nome: 'Compras',
-    descricao: 'Gestão e lançamentos de pedidos e solicitações de compras por loja',
-  },
-  {
-    id: 'logistica',
-    nome: 'Logística',
-    descricao: 'Gestão e controle de remessas, transferências e entregas entre lojas e matriz',
-  },
-  {
-    id: 'manutencao',
-    nome: 'Manutenção',
-    descricao: 'Controle de manutenções preventivas e corretivas com cálculo de prazos por loja',
-  },
-  {
-    id: 'ferias',
-    nome: 'Férias',
-    descricao: 'Períodos aquisitivos, concessões e mapa de férias',
-  },
-  {
-    id: 'folgas',
-    nome: 'Folgas',
-    descricao: 'Controle de saldo, concessões e créditos de folgas',
-  },
-  {
-    id: 'documentos',
-    nome: 'Documentos',
-    descricao: 'Upload e gestão de documentos do colaborador e modelos RH',
-  },
-  {
-    id: 'ponto',
-    nome: 'Folha de Ponto',
-    descricao: 'Lançamentos, conferência e fechamento de folha de ponto',
-  },
-  {
-    id: 'holerites',
-    nome: 'Holerites',
-    descricao: 'Importação de demonstrativos de pagamento, envio para assinatura e arquivamento',
+    id: 'inicio',
+    nome: 'Início',
+    descricao: 'Visão geral da loja ativa, atalhos rápidos e comunicados operacionais',
+    grupo: 'Operação',
+    ordem: 1,
   },
   {
     id: 'fechamentos',
-    nome: 'Fechamentos',
-    descricao: 'Fechamentos de caixa diários, turnos e conferências',
+    nome: 'Fechamento Diário',
+    descricao: 'Fechamento de caixa diário por turno, conferência de valores e desvios',
+    grupo: 'Operação',
+    ordem: 2,
   },
   {
-    id: 'metas',
-    nome: 'Planejamento de Metas',
-    descricao: 'Metas mensais, histórico ano anterior, distribuição diária e acompanhamento',
+    id: 'historico_fechamentos',
+    nome: 'Histórico de Fechamentos',
+    descricao: 'Consulta, filtros por período e reabertura de fechamentos anteriores',
+    grupo: 'Operação',
+    ordem: 3,
   },
   {
-    id: 'impostos',
-    nome: 'Impostos',
-    descricao: 'Controle do Simples Nacional, DARF, RBT12 e teto por CNPJ',
+    id: 'conciliacao_diaria',
+    nome: 'Auditoria Cacau Show',
+    descricao: 'Cruzamento diário de Dinheiro (Envelope/Extrato) e Cartão (Liquidação/Extrato)',
+    grupo: 'Operação',
+    ordem: 4,
   },
   {
-    id: 'cadastros_gerais',
-    nome: 'Cadastros Gerais',
-    descricao: 'Lojas, CNPJs/Empresas, PDVs, Meios de Pagamento e Regras',
+    id: 'caixinha',
+    nome: 'Caixinha',
+    descricao: 'Entradas de sangria para caixinha, despesas miúdas de loja e saldo conferido',
+    grupo: 'Operação',
+    ordem: 5,
   },
   {
-    id: 'politica_salarial',
-    nome: 'Política Salarial',
-    descricao:
-      'Configuração de parâmetros de remuneração por loja e perfil, benefícios e sindicatos',
+    id: 'envelopes',
+    nome: 'Envelopes / Depósitos',
+    descricao: 'Controle de envelopes lacrados com excedente em dinheiro enviados ao escritório',
+    grupo: 'Operação',
+    ordem: 6,
   },
   {
-    id: 'resumo_contabilidade',
-    nome: 'Resumo para Contabilidade',
-    descricao: 'Apuração e fechamento contábil mensal de rubricas e encargos por colaborador',
-  },
-  {
-    id: 'relatorio_gestao',
-    nome: 'Relatório de Gestão de Colaboradores',
-    descricao:
-      'Quadro consolidado de colaboradores, vínculos, contratos de experiência e auditoria',
-  },
-  {
-    id: 'mapa_ferias',
-    nome: 'Mapa de Férias',
-    descricao: 'Calendário visual e escala mensal de períodos de férias da equipe',
-  },
-  {
-    id: 'administracao_rh',
-    nome: 'Administração RH',
-    descricao: 'Gestão de tabelas auxiliares de RH, cargos, situações e tipos de movimentação',
+    id: 'fornecedor',
+    nome: 'Fornecedor',
+    descricao: 'Módulo de entregas e conferência rápida de mercadorias no PDV',
+    grupo: 'Operação',
+    ordem: 7,
   },
   {
     id: 'ocorrencias',
     nome: 'Ocorrências',
     descricao:
       'Registro e acompanhamento de sobras, faltas, sangrias e inconsistências operacionais',
+    grupo: 'Operação',
+    ordem: 8,
+  },
+
+  // ==========================================
+  // GESTÃO (Ordem idêntica ao menu lateral)
+  // ==========================================
+  {
+    id: 'metas',
+    nome: 'Metas',
+    descricao: 'Planejamento de metas mensais, histórico do ano anterior e distribuição diária',
+    grupo: 'Gestão',
+    ordem: 9,
+  },
+  {
+    id: 'impostos',
+    nome: 'Impostos',
+    descricao: 'Controle do Simples Nacional, DARF defasado, faturamento base e RBT12 por CNPJ',
+    grupo: 'Gestão',
+    ordem: 10,
+  },
+  {
+    id: 'contratos_locacao',
+    nome: 'Contratos',
+    descricao: 'Gestão de contratos imobiliários das lojas, reajustes e alertas de renovatória',
+    grupo: 'Gestão',
+    ordem: 11,
+  },
+  {
+    id: 'despesas',
+    nome: 'Despesas e Fornecedores',
+    descricao: 'Lançamentos mensais de despesas, boletos, CMV, grupos e DRE por loja',
+    grupo: 'Gestão',
+    ordem: 12,
+  },
+  {
+    id: 'cartao_empresa',
+    nome: 'Cartão da Empresa',
+    descricao: 'Comprovação de compras corporativas, fechamento por fatura e rateio DRE',
+    grupo: 'Gestão',
+    ordem: 13,
+  },
+  {
+    id: 'compras',
+    nome: 'Compras',
+    descricao: 'Gestão e lançamentos de pedidos e solicitações de compras por loja',
+    grupo: 'Gestão',
+    ordem: 14,
+  },
+  {
+    id: 'logistica',
+    nome: 'Logística',
+    descricao: 'Gestão e controle de remessas, transferências e entregas entre lojas e matriz',
+    grupo: 'Gestão',
+    ordem: 15,
+  },
+  {
+    id: 'manutencao',
+    nome: 'Manutenção',
+    descricao: 'Controle de chamados de manutenção preventiva e corretiva com prazos',
+    grupo: 'Gestão',
+    ordem: 16,
   },
   {
     id: 'conciliacao_pdv',
     nome: 'Conciliação PDV',
-    descricao: 'Conferência e batimento de vendas entre sistemas de frente de caixa e financeiro',
-  },
-  {
-    id: 'conciliacao_diaria',
-    nome: 'Conciliação Diária',
-    descricao: 'Cruzamento loja × dia de Dinheiro (Envelope/Extrato) e Cartão (Liquidação/Extrato)',
+    descricao: 'Conferência e batimento de vendas entre sistemas de frente de caixa e adquirentes',
+    grupo: 'Gestão',
+    ordem: 17,
   },
   {
     id: 'importacoes',
     nome: 'Importações',
-    descricao:
-      'Importação em lote de planilhas de fechamento, contratos de locação e dados contábeis',
+    descricao: 'Importação em lote de planilhas de fechamento, contratos e dados contábeis',
+    grupo: 'Gestão',
+    ordem: 18,
   },
   {
     id: 'recebiveis',
     nome: 'Recebíveis',
     descricao: 'Controle de transações de cartões/adquirentes e previsão de liquidações',
+    grupo: 'Gestão',
+    ordem: 19,
+  },
+  {
+    id: 'colaboradores',
+    nome: 'Colaboradores',
+    descricao: 'Cadastro mestre de colaboradores, dados pessoais e prontuário',
+    grupo: 'Gestão',
+    ordem: 20,
+  },
+  {
+    id: 'contratos',
+    nome: 'Contratos de Trabalho',
+    descricao: 'Contratos de experiência, prorrogações e rescisões de colaboradores',
+    grupo: 'Gestão',
+    ordem: 21,
+  },
+  {
+    id: 'documentos',
+    nome: 'Documentos',
+    descricao: 'Upload e gestão de documentos do colaborador e modelos RH',
+    grupo: 'Gestão',
+    ordem: 22,
+  },
+  {
+    id: 'ponto',
+    nome: 'Folha de Ponto',
+    descricao: 'Lançamentos, conferência e fechamento de folha de ponto',
+    grupo: 'Gestão',
+    ordem: 23,
+  },
+  {
+    id: 'holerites',
+    nome: 'Holerites',
+    descricao: 'Importação de demonstrativos de pagamento, envio para assinatura e arquivamento',
+    grupo: 'Gestão',
+    ordem: 24,
+  },
+  {
+    id: 'politica_salarial',
+    nome: 'Política Salarial',
+    descricao: 'Parâmetros de remuneração por loja e perfil, benefícios e sindicatos',
+    grupo: 'Gestão',
+    ordem: 25,
+  },
+  {
+    id: 'resumo_contabilidade',
+    nome: 'Resumo para Contabilidade',
+    descricao: 'Apuração e fechamento contábil mensal de rubricas e encargos por colaborador',
+    grupo: 'Gestão',
+    ordem: 26,
+  },
+  {
+    id: 'relatorio_gestao',
+    nome: 'Relatório de Gestão',
+    descricao: 'Quadro consolidado de colaboradores, vínculos, experiência e auditoria',
+    grupo: 'Gestão',
+    ordem: 27,
+  },
+  {
+    id: 'folgas',
+    nome: 'Folgas',
+    descricao: 'Controle de saldo, concessões e créditos de folgas',
+    grupo: 'Gestão',
+    ordem: 28,
+  },
+  {
+    id: 'ferias',
+    nome: 'Férias',
+    descricao: 'Períodos aquisitivos, concessões e mapa de férias',
+    grupo: 'Gestão',
+    ordem: 29,
+  },
+  {
+    id: 'mapa_ferias',
+    nome: 'Mapa de Férias',
+    descricao: 'Calendário visual e escala mensal de períodos de férias da equipe',
+    grupo: 'Gestão',
+    ordem: 30,
+  },
+  {
+    id: 'administracao_rh',
+    nome: 'Administração RH',
+    descricao: 'Gestão de tabelas auxiliares de RH, cargos, situações e tipos de movimentação',
+    grupo: 'Gestão',
+    ordem: 31,
+  },
+
+  // ==========================================
+  // DASHBOARDS (Ordem idêntica ao menu superior)
+  // ==========================================
+  {
+    id: 'dashboard_loja',
+    nome: 'Dashboard da Loja',
+    descricao: 'Indicadores operacionais e financeiros da loja ativa',
+    grupo: 'Dashboards',
+    ordem: 32,
+  },
+  {
+    id: 'dashboard_financeiro',
+    nome: 'Dashboard Financeiro',
+    descricao: 'Visão consolidada financeira do Grupo MeC entre lojas',
+    grupo: 'Dashboards',
+    ordem: 33,
+  },
+  {
+    id: 'dashboard_executivo',
+    nome: 'Dashboard Executivo',
+    descricao: 'Painel executivo de resultados, DRE gerencial e métricas macro',
+    grupo: 'Dashboards',
+    ordem: 34,
+  },
+
+  // ==========================================
+  // ADMINISTRAÇÃO (Ordem idêntica ao menu superior)
+  // ==========================================
+  {
+    id: 'cadastros_gerais',
+    nome: 'Cadastros e Regras',
+    descricao: 'Lojas, CNPJs/Empresas, PDVs, Meios de Pagamento e Regras Fiscais',
+    grupo: 'Administração',
+    ordem: 35,
+  },
+  {
+    id: 'usuarios_permissoes',
+    nome: 'Usuários e Permissões',
+    descricao: 'Controle de acessos, perfis base e customizados, e matriz granular',
+    grupo: 'Administração',
+    ordem: 36,
+  },
+  {
+    id: 'aparencia',
+    nome: 'Aparência',
+    descricao: 'Personalização visual do sistema, temas e cores do cabeçalho',
+    grupo: 'Administração',
+    ordem: 37,
+  },
+  {
+    id: 'auditoria',
+    nome: 'Trilha de Auditoria',
+    descricao: 'Histórico completo de alterações estruturais e ações de usuários no sistema',
+    grupo: 'Administração',
+    ordem: 38,
   },
 ]
 
@@ -299,268 +469,205 @@ export const PERFIS_LISTA: PerfilInfo[] = [
   },
 ]
 
+function construirPermissaoPadraoParaPerfil(
+  subsPadrao: Partial<Record<SubmoduloPermissao, Partial<AcoesPermissao>>>,
+): Record<SubmoduloPermissao, AcoesPermissao> {
+  const result = {} as Record<SubmoduloPermissao, AcoesPermissao>
+  for (const item of SUBMODULOS_CONFIG) {
+    const definido = subsPadrao[item.id]
+    result[item.id] = {
+      visualizar: Boolean(definido?.visualizar),
+      criar: Boolean(definido?.criar),
+      editar: Boolean(definido?.editar),
+      excluir: Boolean(definido?.excluir),
+    }
+  }
+  return result
+}
+
+const TOTAL_TOTAL: AcoesPermissao = { visualizar: true, criar: true, editar: true, excluir: true }
+const TOTAL_SEM_EXCLUIR: AcoesPermissao = {
+  visualizar: true,
+  criar: true,
+  editar: true,
+  excluir: false,
+}
+const VISUALIZAR_APENAS: AcoesPermissao = {
+  visualizar: true,
+  criar: false,
+  editar: false,
+  excluir: false,
+}
+
 export const PERMISSOES_PADRAO: MatrizPermissoes = {
-  Administrador: {
-    colaboradores: { visualizar: true, criar: true, editar: true, excluir: true },
-    contratos: { visualizar: true, criar: true, editar: true, excluir: true },
-    contratos_locacao: { visualizar: true, criar: true, editar: true, excluir: true },
-    despesas: { visualizar: true, criar: true, editar: true, excluir: true },
-    cartao_empresa: { visualizar: true, criar: true, editar: true, excluir: true },
-    compras: { visualizar: true, criar: true, editar: true, excluir: true },
-    logistica: { visualizar: true, criar: true, editar: true, excluir: true },
-    manutencao: { visualizar: true, criar: true, editar: true, excluir: true },
-    ferias: { visualizar: true, criar: true, editar: true, excluir: true },
-    folgas: { visualizar: true, criar: true, editar: true, excluir: true },
-    documentos: { visualizar: true, criar: true, editar: true, excluir: true },
-    ponto: { visualizar: true, criar: true, editar: true, excluir: true },
-    holerites: { visualizar: true, criar: true, editar: true, excluir: true },
-    fechamentos: { visualizar: true, criar: true, editar: true, excluir: true },
-    metas: { visualizar: true, criar: true, editar: true, excluir: true },
-    impostos: { visualizar: true, criar: true, editar: true, excluir: true },
-    cadastros_gerais: { visualizar: true, criar: true, editar: true, excluir: true },
-    politica_salarial: { visualizar: true, criar: true, editar: true, excluir: true },
-    resumo_contabilidade: { visualizar: true, criar: true, editar: true, excluir: true },
-    relatorio_gestao: { visualizar: true, criar: true, editar: true, excluir: true },
-    mapa_ferias: { visualizar: true, criar: true, editar: true, excluir: true },
-    administracao_rh: { visualizar: true, criar: true, editar: true, excluir: true },
-    ocorrencias: { visualizar: true, criar: true, editar: true, excluir: true },
-    conciliacao_pdv: { visualizar: true, criar: true, editar: true, excluir: true },
-    conciliacao_diaria: { visualizar: true, criar: true, editar: true, excluir: true },
-    importacoes: { visualizar: true, criar: true, editar: true, excluir: true },
-    recebiveis: { visualizar: true, criar: true, editar: true, excluir: true },
-  },
-  Financeiro: {
-    colaboradores: { visualizar: true, criar: true, editar: true, excluir: true },
-    contratos: { visualizar: true, criar: true, editar: true, excluir: false },
-    contratos_locacao: { visualizar: true, criar: true, editar: true, excluir: true },
-    despesas: { visualizar: true, criar: true, editar: true, excluir: true },
-    cartao_empresa: { visualizar: true, criar: true, editar: true, excluir: true },
-    compras: { visualizar: true, criar: true, editar: true, excluir: true },
-    logistica: { visualizar: true, criar: true, editar: true, excluir: true },
-    manutencao: { visualizar: true, criar: true, editar: true, excluir: true },
-    ferias: { visualizar: true, criar: true, editar: true, excluir: false },
-    folgas: { visualizar: true, criar: true, editar: true, excluir: false },
-    documentos: { visualizar: true, criar: true, editar: true, excluir: false },
-    ponto: { visualizar: true, criar: true, editar: true, excluir: false },
-    holerites: { visualizar: true, criar: true, editar: true, excluir: false },
-    fechamentos: { visualizar: true, criar: true, editar: true, excluir: true },
-    metas: { visualizar: true, criar: true, editar: true, excluir: true },
-    impostos: { visualizar: true, criar: true, editar: true, excluir: true },
-    cadastros_gerais: { visualizar: true, criar: true, editar: true, excluir: true },
-    politica_salarial: { visualizar: true, criar: true, editar: true, excluir: false },
-    resumo_contabilidade: { visualizar: true, criar: true, editar: true, excluir: true },
-    relatorio_gestao: { visualizar: true, criar: true, editar: true, excluir: false },
-    mapa_ferias: { visualizar: true, criar: true, editar: true, excluir: false },
-    administracao_rh: { visualizar: true, criar: true, editar: true, excluir: false },
-    ocorrencias: { visualizar: true, criar: true, editar: true, excluir: true },
-    conciliacao_pdv: { visualizar: true, criar: true, editar: true, excluir: true },
-    conciliacao_diaria: { visualizar: true, criar: true, editar: true, excluir: true },
-    importacoes: { visualizar: true, criar: true, editar: true, excluir: true },
-    recebiveis: { visualizar: true, criar: true, editar: true, excluir: true },
-  },
-  'Auxiliar Financeiro': {
-    colaboradores: { visualizar: true, criar: false, editar: false, excluir: false },
-    contratos: { visualizar: true, criar: false, editar: false, excluir: false },
+  Administrador: (() => {
+    const acc = {} as Record<SubmoduloPermissao, AcoesPermissao>
+    for (const item of SUBMODULOS_CONFIG) {
+      acc[item.id] = { ...TOTAL_TOTAL }
+    }
+    return acc
+  })(),
+  Financeiro: construirPermissaoPadraoParaPerfil({
+    inicio: TOTAL_TOTAL,
+    fechamentos: TOTAL_TOTAL,
+    historico_fechamentos: TOTAL_TOTAL,
+    conciliacao_diaria: TOTAL_TOTAL,
+    caixinha: TOTAL_TOTAL,
+    envelopes: TOTAL_TOTAL,
+    fornecedor: TOTAL_TOTAL,
+    ocorrencias: TOTAL_TOTAL,
+    metas: TOTAL_TOTAL,
+    impostos: TOTAL_TOTAL,
+    contratos_locacao: TOTAL_TOTAL,
+    despesas: TOTAL_TOTAL,
+    cartao_empresa: TOTAL_TOTAL,
+    compras: TOTAL_TOTAL,
+    logistica: TOTAL_TOTAL,
+    manutencao: TOTAL_TOTAL,
+    conciliacao_pdv: TOTAL_TOTAL,
+    importacoes: TOTAL_TOTAL,
+    recebiveis: TOTAL_TOTAL,
+    colaboradores: TOTAL_TOTAL,
+    contratos: TOTAL_SEM_EXCLUIR,
+    documentos: TOTAL_SEM_EXCLUIR,
+    ponto: TOTAL_SEM_EXCLUIR,
+    holerites: TOTAL_SEM_EXCLUIR,
+    politica_salarial: TOTAL_SEM_EXCLUIR,
+    resumo_contabilidade: TOTAL_TOTAL,
+    relatorio_gestao: TOTAL_SEM_EXCLUIR,
+    folgas: TOTAL_SEM_EXCLUIR,
+    ferias: TOTAL_SEM_EXCLUIR,
+    mapa_ferias: TOTAL_SEM_EXCLUIR,
+    administracao_rh: TOTAL_SEM_EXCLUIR,
+    dashboard_loja: VISUALIZAR_APENAS,
+    dashboard_financeiro: VISUALIZAR_APENAS,
+    dashboard_executivo: VISUALIZAR_APENAS,
+    cadastros_gerais: TOTAL_TOTAL,
+    usuarios_permissoes: VISUALIZAR_APENAS,
+    aparencia: VISUALIZAR_APENAS,
+    auditoria: VISUALIZAR_APENAS,
+  }),
+  'Auxiliar Financeiro': construirPermissaoPadraoParaPerfil({
+    inicio: VISUALIZAR_APENAS,
+    fechamentos: TOTAL_SEM_EXCLUIR,
+    historico_fechamentos: VISUALIZAR_APENAS,
+    conciliacao_diaria: TOTAL_SEM_EXCLUIR,
+    caixinha: TOTAL_SEM_EXCLUIR,
+    envelopes: TOTAL_SEM_EXCLUIR,
+    fornecedor: VISUALIZAR_APENAS,
+    ocorrencias: TOTAL_SEM_EXCLUIR,
+    metas: VISUALIZAR_APENAS,
+    impostos: VISUALIZAR_APENAS,
     contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
     despesas: { visualizar: true, criar: true, editar: false, excluir: false },
     cartao_empresa: { visualizar: true, criar: true, editar: false, excluir: false },
-    compras: { visualizar: true, criar: true, editar: true, excluir: false },
-    logistica: { visualizar: true, criar: true, editar: true, excluir: false },
-    manutencao: { visualizar: true, criar: true, editar: true, excluir: false },
-    ferias: { visualizar: true, criar: false, editar: false, excluir: false },
-    folgas: { visualizar: true, criar: false, editar: false, excluir: false },
-    documentos: { visualizar: true, criar: true, editar: false, excluir: false },
-    ponto: { visualizar: true, criar: false, editar: false, excluir: false },
-    holerites: { visualizar: false, criar: false, editar: false, excluir: false },
-    fechamentos: { visualizar: true, criar: true, editar: true, excluir: false },
-    metas: { visualizar: true, criar: false, editar: false, excluir: false },
-    impostos: { visualizar: true, criar: false, editar: false, excluir: false },
-    cadastros_gerais: { visualizar: true, criar: false, editar: false, excluir: false },
-    politica_salarial: { visualizar: true, criar: false, editar: false, excluir: false },
-    resumo_contabilidade: { visualizar: false, criar: false, editar: false, excluir: false },
-    relatorio_gestao: { visualizar: true, criar: false, editar: false, excluir: false },
-    mapa_ferias: { visualizar: true, criar: false, editar: false, excluir: false },
-    administracao_rh: { visualizar: false, criar: false, editar: false, excluir: false },
-    ocorrencias: { visualizar: true, criar: true, editar: false, excluir: false },
-    conciliacao_pdv: { visualizar: true, criar: false, editar: false, excluir: false },
-    conciliacao_diaria: { visualizar: true, criar: true, editar: true, excluir: false },
+    compras: TOTAL_SEM_EXCLUIR,
+    logistica: TOTAL_SEM_EXCLUIR,
+    manutencao: TOTAL_SEM_EXCLUIR,
+    conciliacao_pdv: VISUALIZAR_APENAS,
     importacoes: { visualizar: true, criar: true, editar: false, excluir: false },
-    recebiveis: { visualizar: true, criar: false, editar: false, excluir: false },
-  },
-  'Gerente de Loja': {
-    colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
-    contratos: { visualizar: false, criar: false, editar: false, excluir: false },
+    recebiveis: VISUALIZAR_APENAS,
+    colaboradores: VISUALIZAR_APENAS,
+    contratos: VISUALIZAR_APENAS,
+    documentos: { visualizar: true, criar: true, editar: false, excluir: false },
+    ponto: VISUALIZAR_APENAS,
+    holerites: { visualizar: false, criar: false, editar: false, excluir: false },
+    politica_salarial: VISUALIZAR_APENAS,
+    resumo_contabilidade: { visualizar: false, criar: false, editar: false, excluir: false },
+    relatorio_gestao: VISUALIZAR_APENAS,
+    folgas: VISUALIZAR_APENAS,
+    ferias: VISUALIZAR_APENAS,
+    mapa_ferias: VISUALIZAR_APENAS,
+    administracao_rh: { visualizar: false, criar: false, editar: false, excluir: false },
+    dashboard_loja: VISUALIZAR_APENAS,
+    dashboard_financeiro: VISUALIZAR_APENAS,
+    dashboard_executivo: { visualizar: false, criar: false, editar: false, excluir: false },
+    cadastros_gerais: VISUALIZAR_APENAS,
+  }),
+  'Gerente de Loja': construirPermissaoPadraoParaPerfil({
+    inicio: VISUALIZAR_APENAS,
+    fechamentos: TOTAL_SEM_EXCLUIR,
+    historico_fechamentos: VISUALIZAR_APENAS,
+    conciliacao_diaria: { visualizar: false, criar: false, editar: false, excluir: false },
+    caixinha: TOTAL_SEM_EXCLUIR,
+    envelopes: TOTAL_SEM_EXCLUIR,
+    fornecedor: TOTAL_SEM_EXCLUIR,
+    ocorrencias: { visualizar: false, criar: false, editar: false, excluir: false },
+    metas: VISUALIZAR_APENAS,
+    impostos: { visualizar: false, criar: false, editar: false, excluir: false },
     contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
     despesas: { visualizar: false, criar: false, editar: false, excluir: false },
     cartao_empresa: { visualizar: false, criar: false, editar: false, excluir: false },
     compras: { visualizar: false, criar: false, editar: false, excluir: false },
     logistica: { visualizar: false, criar: false, editar: false, excluir: false },
-    manutencao: { visualizar: true, criar: true, editar: true, excluir: false },
-    ferias: { visualizar: false, criar: false, editar: false, excluir: false },
-    folgas: { visualizar: false, criar: false, editar: false, excluir: false },
+    manutencao: TOTAL_SEM_EXCLUIR,
+    conciliacao_pdv: { visualizar: false, criar: false, editar: false, excluir: false },
+    importacoes: { visualizar: false, criar: false, editar: false, excluir: false },
+    recebiveis: { visualizar: false, criar: false, editar: false, excluir: false },
+    colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
+    contratos: { visualizar: false, criar: false, editar: false, excluir: false },
     documentos: { visualizar: false, criar: false, editar: false, excluir: false },
-    ponto: { visualizar: true, criar: true, editar: true, excluir: false },
+    ponto: TOTAL_SEM_EXCLUIR,
     holerites: { visualizar: false, criar: false, editar: false, excluir: false },
-    fechamentos: { visualizar: true, criar: true, editar: true, excluir: false },
-    metas: { visualizar: true, criar: false, editar: false, excluir: false },
-    impostos: { visualizar: false, criar: false, editar: false, excluir: false },
-    cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
     politica_salarial: { visualizar: false, criar: false, editar: false, excluir: false },
     resumo_contabilidade: { visualizar: false, criar: false, editar: false, excluir: false },
     relatorio_gestao: { visualizar: false, criar: false, editar: false, excluir: false },
+    folgas: { visualizar: false, criar: false, editar: false, excluir: false },
+    ferias: { visualizar: false, criar: false, editar: false, excluir: false },
     mapa_ferias: { visualizar: false, criar: false, editar: false, excluir: false },
     administracao_rh: { visualizar: false, criar: false, editar: false, excluir: false },
-    ocorrencias: { visualizar: false, criar: false, editar: false, excluir: false },
-    conciliacao_pdv: { visualizar: false, criar: false, editar: false, excluir: false },
-    conciliacao_diaria: { visualizar: false, criar: false, editar: false, excluir: false },
-    importacoes: { visualizar: false, criar: false, editar: false, excluir: false },
-    recebiveis: { visualizar: false, criar: false, editar: false, excluir: false },
-  },
-  Funcionário: {
-    colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
-    contratos: { visualizar: false, criar: false, editar: false, excluir: false },
-    contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
-    despesas: { visualizar: false, criar: false, editar: false, excluir: false },
-    cartao_empresa: { visualizar: false, criar: false, editar: false, excluir: false },
-    compras: { visualizar: false, criar: false, editar: false, excluir: false },
-    logistica: { visualizar: false, criar: false, editar: false, excluir: false },
-    manutencao: { visualizar: false, criar: false, editar: false, excluir: false },
-    ferias: { visualizar: false, criar: false, editar: false, excluir: false },
-    folgas: { visualizar: false, criar: false, editar: false, excluir: false },
-    documentos: { visualizar: false, criar: false, editar: false, excluir: false },
+    dashboard_loja: VISUALIZAR_APENAS,
+  }),
+  Funcionário: construirPermissaoPadraoParaPerfil({
+    inicio: VISUALIZAR_APENAS,
     ponto: { visualizar: true, criar: false, editar: true, excluir: false },
-    holerites: { visualizar: false, criar: false, editar: false, excluir: false },
-    fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
-    metas: { visualizar: false, criar: false, editar: false, excluir: false },
-    impostos: { visualizar: false, criar: false, editar: false, excluir: false },
-    cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
-    politica_salarial: { visualizar: false, criar: false, editar: false, excluir: false },
-    resumo_contabilidade: { visualizar: false, criar: false, editar: false, excluir: false },
-    relatorio_gestao: { visualizar: false, criar: false, editar: false, excluir: false },
-    mapa_ferias: { visualizar: false, criar: false, editar: false, excluir: false },
-    administracao_rh: { visualizar: false, criar: false, editar: false, excluir: false },
-    ocorrencias: { visualizar: false, criar: false, editar: false, excluir: false },
-    conciliacao_pdv: { visualizar: false, criar: false, editar: false, excluir: false },
-    conciliacao_diaria: { visualizar: false, criar: false, editar: false, excluir: false },
-    importacoes: { visualizar: false, criar: false, editar: false, excluir: false },
-    recebiveis: { visualizar: false, criar: false, editar: false, excluir: false },
-  },
-  RH: {
-    colaboradores: { visualizar: true, criar: true, editar: true, excluir: true },
-    contratos: { visualizar: true, criar: true, editar: true, excluir: true },
-    contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
-    despesas: { visualizar: false, criar: false, editar: false, excluir: false },
-    cartao_empresa: { visualizar: false, criar: false, editar: false, excluir: false },
-    compras: { visualizar: false, criar: false, editar: false, excluir: false },
-    logistica: { visualizar: false, criar: false, editar: false, excluir: false },
-    manutencao: { visualizar: false, criar: false, editar: false, excluir: false },
-    ferias: { visualizar: true, criar: true, editar: true, excluir: true },
-    folgas: { visualizar: true, criar: true, editar: true, excluir: true },
-    documentos: { visualizar: true, criar: true, editar: true, excluir: true },
-    ponto: { visualizar: true, criar: true, editar: true, excluir: true },
-    holerites: { visualizar: true, criar: true, editar: true, excluir: true },
-    fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
-    metas: { visualizar: false, criar: false, editar: false, excluir: false },
-    impostos: { visualizar: false, criar: false, editar: false, excluir: false },
-    cadastros_gerais: { visualizar: true, criar: false, editar: false, excluir: false },
-    politica_salarial: { visualizar: true, criar: true, editar: true, excluir: false },
-    resumo_contabilidade: { visualizar: false, criar: false, editar: false, excluir: false },
-    relatorio_gestao: { visualizar: true, criar: true, editar: true, excluir: false },
-    mapa_ferias: { visualizar: true, criar: true, editar: true, excluir: true },
-    administracao_rh: { visualizar: true, criar: true, editar: true, excluir: false },
-    ocorrencias: { visualizar: true, criar: true, editar: false, excluir: false },
-    conciliacao_pdv: { visualizar: true, criar: false, editar: false, excluir: false },
-    conciliacao_diaria: { visualizar: false, criar: false, editar: false, excluir: false },
-    importacoes: { visualizar: true, criar: false, editar: false, excluir: false },
-    recebiveis: { visualizar: true, criar: false, editar: false, excluir: false },
-  },
-  Loja: {
-    colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
-    contratos: { visualizar: false, criar: false, editar: false, excluir: false },
-    contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
-    despesas: { visualizar: false, criar: false, editar: false, excluir: false },
-    cartao_empresa: { visualizar: false, criar: false, editar: false, excluir: false },
-    compras: { visualizar: false, criar: false, editar: false, excluir: false },
-    logistica: { visualizar: false, criar: false, editar: false, excluir: false },
-    manutencao: { visualizar: true, criar: true, editar: true, excluir: false },
-    ferias: { visualizar: false, criar: false, editar: false, excluir: false },
-    folgas: { visualizar: false, criar: false, editar: false, excluir: false },
-    documentos: { visualizar: false, criar: false, editar: false, excluir: false },
-    ponto: { visualizar: true, criar: true, editar: true, excluir: false },
-    holerites: { visualizar: false, criar: false, editar: false, excluir: false },
-    fechamentos: { visualizar: true, criar: true, editar: true, excluir: false },
-    metas: { visualizar: true, criar: false, editar: false, excluir: false },
-    impostos: { visualizar: false, criar: false, editar: false, excluir: false },
-    cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
-    politica_salarial: { visualizar: false, criar: false, editar: false, excluir: false },
-    resumo_contabilidade: { visualizar: false, criar: false, editar: false, excluir: false },
-    relatorio_gestao: { visualizar: false, criar: false, editar: false, excluir: false },
-    mapa_ferias: { visualizar: false, criar: false, editar: false, excluir: false },
-    administracao_rh: { visualizar: false, criar: false, editar: false, excluir: false },
-    ocorrencias: { visualizar: false, criar: false, editar: false, excluir: false },
-    conciliacao_pdv: { visualizar: false, criar: false, editar: false, excluir: false },
-    conciliacao_diaria: { visualizar: false, criar: false, editar: false, excluir: false },
-    importacoes: { visualizar: false, criar: false, editar: false, excluir: false },
-    recebiveis: { visualizar: false, criar: false, editar: false, excluir: false },
-  },
-  'Responsável pelas Compras': {
-    colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
-    contratos: { visualizar: false, criar: false, editar: false, excluir: false },
-    contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
-    despesas: { visualizar: false, criar: false, editar: false, excluir: false },
-    cartao_empresa: { visualizar: true, criar: true, editar: true, excluir: false },
-    compras: { visualizar: true, criar: true, editar: true, excluir: false },
-    logistica: { visualizar: true, criar: true, editar: true, excluir: false },
-    manutencao: { visualizar: true, criar: true, editar: true, excluir: false },
-    ferias: { visualizar: false, criar: false, editar: false, excluir: false },
-    folgas: { visualizar: false, criar: false, editar: false, excluir: false },
-    documentos: { visualizar: false, criar: false, editar: false, excluir: false },
-    ponto: { visualizar: false, criar: false, editar: false, excluir: false },
-    holerites: { visualizar: false, criar: false, editar: false, excluir: false },
-    fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
-    metas: { visualizar: false, criar: false, editar: false, excluir: false },
-    impostos: { visualizar: false, criar: false, editar: false, excluir: false },
-    cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
-    politica_salarial: { visualizar: false, criar: false, editar: false, excluir: false },
-    resumo_contabilidade: { visualizar: false, criar: false, editar: false, excluir: false },
-    relatorio_gestao: { visualizar: false, criar: false, editar: false, excluir: false },
-    mapa_ferias: { visualizar: false, criar: false, editar: false, excluir: false },
-    administracao_rh: { visualizar: false, criar: false, editar: false, excluir: false },
-    ocorrencias: { visualizar: false, criar: false, editar: false, excluir: false },
-    conciliacao_pdv: { visualizar: false, criar: false, editar: false, excluir: false },
-    conciliacao_diaria: { visualizar: false, criar: false, editar: false, excluir: false },
-    importacoes: { visualizar: false, criar: false, editar: false, excluir: false },
-    recebiveis: { visualizar: false, criar: false, editar: false, excluir: false },
-  },
-  'Compras/Logística': {
-    colaboradores: { visualizar: false, criar: false, editar: false, excluir: false },
-    contratos: { visualizar: false, criar: false, editar: false, excluir: false },
-    contratos_locacao: { visualizar: false, criar: false, editar: false, excluir: false },
-    despesas: { visualizar: false, criar: false, editar: false, excluir: false },
-    cartao_empresa: { visualizar: true, criar: false, editar: false, excluir: false },
-    compras: { visualizar: true, criar: true, editar: true, excluir: false },
-    logistica: { visualizar: true, criar: true, editar: true, excluir: false },
-    manutencao: { visualizar: true, criar: true, editar: true, excluir: false },
-    ferias: { visualizar: false, criar: false, editar: false, excluir: false },
-    folgas: { visualizar: false, criar: false, editar: false, excluir: false },
-    documentos: { visualizar: false, criar: false, editar: false, excluir: false },
-    ponto: { visualizar: false, criar: false, editar: false, excluir: false },
-    holerites: { visualizar: false, criar: false, editar: false, excluir: false },
-    fechamentos: { visualizar: false, criar: false, editar: false, excluir: false },
-    metas: { visualizar: false, criar: false, editar: false, excluir: false },
-    impostos: { visualizar: false, criar: false, editar: false, excluir: false },
-    cadastros_gerais: { visualizar: false, criar: false, editar: false, excluir: false },
-    politica_salarial: { visualizar: false, criar: false, editar: false, excluir: false },
-    resumo_contabilidade: { visualizar: false, criar: false, editar: false, excluir: false },
-    relatorio_gestao: { visualizar: false, criar: false, editar: false, excluir: false },
-    mapa_ferias: { visualizar: false, criar: false, editar: false, excluir: false },
-    administracao_rh: { visualizar: false, criar: false, editar: false, excluir: false },
-    ocorrencias: { visualizar: false, criar: false, editar: false, excluir: false },
-    conciliacao_pdv: { visualizar: false, criar: false, editar: false, excluir: false },
-    conciliacao_diaria: { visualizar: false, criar: false, editar: false, excluir: false },
-    importacoes: { visualizar: false, criar: false, editar: false, excluir: false },
-    recebiveis: { visualizar: false, criar: false, editar: false, excluir: false },
-  },
+  }),
+  RH: construirPermissaoPadraoParaPerfil({
+    inicio: VISUALIZAR_APENAS,
+    colaboradores: TOTAL_TOTAL,
+    contratos: TOTAL_TOTAL,
+    documentos: TOTAL_TOTAL,
+    ponto: TOTAL_TOTAL,
+    holerites: TOTAL_TOTAL,
+    politica_salarial: TOTAL_SEM_EXCLUIR,
+    relatorio_gestao: TOTAL_SEM_EXCLUIR,
+    folgas: TOTAL_TOTAL,
+    ferias: TOTAL_TOTAL,
+    mapa_ferias: TOTAL_TOTAL,
+    administracao_rh: TOTAL_SEM_EXCLUIR,
+    ocorrencias: TOTAL_SEM_EXCLUIR,
+    conciliacao_pdv: VISUALIZAR_APENAS,
+    importacoes: VISUALIZAR_APENAS,
+    recebiveis: VISUALIZAR_APENAS,
+    cadastros_gerais: VISUALIZAR_APENAS,
+    dashboard_loja: VISUALIZAR_APENAS,
+  }),
+  Loja: construirPermissaoPadraoParaPerfil({
+    inicio: VISUALIZAR_APENAS,
+    fechamentos: TOTAL_SEM_EXCLUIR,
+    historico_fechamentos: VISUALIZAR_APENAS,
+    caixinha: TOTAL_SEM_EXCLUIR,
+    envelopes: TOTAL_SEM_EXCLUIR,
+    fornecedor: TOTAL_SEM_EXCLUIR,
+    metas: VISUALIZAR_APENAS,
+    ponto: TOTAL_SEM_EXCLUIR,
+    manutencao: TOTAL_SEM_EXCLUIR,
+    dashboard_loja: VISUALIZAR_APENAS,
+  }),
+  'Responsável pelas Compras': construirPermissaoPadraoParaPerfil({
+    inicio: VISUALIZAR_APENAS,
+    cartao_empresa: TOTAL_SEM_EXCLUIR,
+    compras: TOTAL_SEM_EXCLUIR,
+    logistica: TOTAL_SEM_EXCLUIR,
+    manutencao: TOTAL_SEM_EXCLUIR,
+  }),
+  'Compras/Logística': construirPermissaoPadraoParaPerfil({
+    inicio: VISUALIZAR_APENAS,
+    cartao_empresa: VISUALIZAR_APENAS,
+    compras: TOTAL_SEM_EXCLUIR,
+    logistica: TOTAL_SEM_EXCLUIR,
+    manutencao: TOTAL_SEM_EXCLUIR,
+  }),
 }
 
 const STORAGE_KEY = 'grupomec_permissoes_granulares_v1'

@@ -62,6 +62,7 @@ import {
   type AcoesPermissao,
   type MatrizPermissoes,
   type PerfilInfo,
+  GRUPOS_NAVEGACAO_ORDEM,
   SUBMODULOS_CONFIG,
   PERFIS_LISTA,
   getPerfisCustomizados,
@@ -1290,93 +1291,118 @@ export const AdminUsuarios: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {SUBMODULOS_CONFIG.map((sub) => {
-                        const perm = matriz[perfilAtivoAba]?.[sub.id] || {
-                          visualizar: false,
-                          criar: false,
-                          editar: false,
-                          excluir: false,
-                        }
-
-                        const todosMarcados =
-                          perm.visualizar && perm.criar && perm.editar && perm.excluir
+                      {GRUPOS_NAVEGACAO_ORDEM.map((grupoNome) => {
+                        const submodulosDoGrupo = SUBMODULOS_CONFIG.filter(
+                          (s) => s.grupo === grupoNome,
+                        )
+                        if (submodulosDoGrupo.length === 0) return null
 
                         return (
-                          <tr key={sub.id} className="hover:bg-slate-50 transition-colors">
-                            <td className="p-3">
-                              <div className="font-semibold text-slate-900">{sub.nome}</div>
-                              <div className="text-[11px] text-slate-500 font-normal">
-                                {sub.descricao}
-                              </div>
-                            </td>
-
-                            {/* Visualizar */}
-                            <td className="p-3 text-center">
-                              <div className="flex justify-center">
-                                <Checkbox
-                                  checked={perm.visualizar}
-                                  onCheckedChange={() =>
-                                    handleTogglePermissao(perfilAtivoAba, sub.id, 'visualizar')
-                                  }
-                                  className="data-[state=checked]:bg-emerald-600 data-[state=checked]:border-emerald-600"
-                                />
-                              </div>
-                            </td>
-
-                            {/* Criar */}
-                            <td className="p-3 text-center">
-                              <div className="flex justify-center">
-                                <Checkbox
-                                  checked={perm.criar}
-                                  onCheckedChange={() =>
-                                    handleTogglePermissao(perfilAtivoAba, sub.id, 'criar')
-                                  }
-                                  className="data-[state=checked]:bg-emerald-600 data-[state=checked]:border-emerald-600"
-                                />
-                              </div>
-                            </td>
-
-                            {/* Editar */}
-                            <td className="p-3 text-center">
-                              <div className="flex justify-center">
-                                <Checkbox
-                                  checked={perm.editar}
-                                  onCheckedChange={() =>
-                                    handleTogglePermissao(perfilAtivoAba, sub.id, 'editar')
-                                  }
-                                  className="data-[state=checked]:bg-emerald-600 data-[state=checked]:border-emerald-600"
-                                />
-                              </div>
-                            </td>
-
-                            {/* Excluir */}
-                            <td className="p-3 text-center">
-                              <div className="flex justify-center">
-                                <Checkbox
-                                  checked={perm.excluir}
-                                  onCheckedChange={() =>
-                                    handleTogglePermissao(perfilAtivoAba, sub.id, 'excluir')
-                                  }
-                                  className="data-[state=checked]:bg-red-600 data-[state=checked]:border-red-600"
-                                />
-                              </div>
-                            </td>
-
-                            {/* Ações Rápidas por linha */}
-                            <td className="p-3 text-right">
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                onClick={() =>
-                                  handleToggleLinha(perfilAtivoAba, sub.id, !todosMarcados)
-                                }
-                                className="text-[10px] h-6 px-2 text-slate-500 hover:text-slate-900"
+                          <React.Fragment key={grupoNome}>
+                            {/* Separador de Categoria / Seção na ordem da navegação lateral */}
+                            <tr className="bg-slate-100/90 border-t border-b border-slate-200">
+                              <td
+                                colSpan={6}
+                                className="px-3 py-1.5 text-[11px] font-bold text-slate-700 uppercase tracking-wider"
                               >
-                                {todosMarcados ? 'Zerar' : 'Tudo'}
-                              </Button>
-                            </td>
-                          </tr>
+                                {grupoNome}
+                              </td>
+                            </tr>
+
+                            {submodulosDoGrupo.map((sub) => {
+                              const perm = matriz[perfilAtivoAba]?.[sub.id] || {
+                                visualizar: false,
+                                criar: false,
+                                editar: false,
+                                excluir: false,
+                              }
+
+                              const todosMarcados =
+                                perm.visualizar && perm.criar && perm.editar && perm.excluir
+
+                              return (
+                                <tr key={sub.id} className="hover:bg-slate-50 transition-colors">
+                                  <td className="p-3 pl-5">
+                                    <div className="font-semibold text-slate-900">{sub.nome}</div>
+                                    <div className="text-[11px] text-slate-500 font-normal">
+                                      {sub.descricao}
+                                    </div>
+                                  </td>
+
+                                  {/* Visualizar */}
+                                  <td className="p-3 text-center">
+                                    <div className="flex justify-center">
+                                      <Checkbox
+                                        checked={perm.visualizar}
+                                        onCheckedChange={() =>
+                                          handleTogglePermissao(
+                                            perfilAtivoAba,
+                                            sub.id,
+                                            'visualizar',
+                                          )
+                                        }
+                                        className="data-[state=checked]:bg-emerald-600 data-[state=checked]:border-emerald-600"
+                                      />
+                                    </div>
+                                  </td>
+
+                                  {/* Criar */}
+                                  <td className="p-3 text-center">
+                                    <div className="flex justify-center">
+                                      <Checkbox
+                                        checked={perm.criar}
+                                        onCheckedChange={() =>
+                                          handleTogglePermissao(perfilAtivoAba, sub.id, 'criar')
+                                        }
+                                        className="data-[state=checked]:bg-emerald-600 data-[state=checked]:border-emerald-600"
+                                      />
+                                    </div>
+                                  </td>
+
+                                  {/* Editar */}
+                                  <td className="p-3 text-center">
+                                    <div className="flex justify-center">
+                                      <Checkbox
+                                        checked={perm.editar}
+                                        onCheckedChange={() =>
+                                          handleTogglePermissao(perfilAtivoAba, sub.id, 'editar')
+                                        }
+                                        className="data-[state=checked]:bg-emerald-600 data-[state=checked]:border-emerald-600"
+                                      />
+                                    </div>
+                                  </td>
+
+                                  {/* Excluir */}
+                                  <td className="p-3 text-center">
+                                    <div className="flex justify-center">
+                                      <Checkbox
+                                        checked={perm.excluir}
+                                        onCheckedChange={() =>
+                                          handleTogglePermissao(perfilAtivoAba, sub.id, 'excluir')
+                                        }
+                                        className="data-[state=checked]:bg-red-600 data-[state=checked]:border-red-600"
+                                      />
+                                    </div>
+                                  </td>
+
+                                  {/* Ações Rápidas por linha */}
+                                  <td className="p-3 text-right">
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() =>
+                                        handleToggleLinha(perfilAtivoAba, sub.id, !todosMarcados)
+                                      }
+                                      className="text-[10px] h-6 px-2 text-slate-500 hover:text-slate-900"
+                                    >
+                                      {todosMarcados ? 'Zerar' : 'Tudo'}
+                                    </Button>
+                                  </td>
+                                </tr>
+                              )
+                            })}
+                          </React.Fragment>
                         )
                       })}
                     </tbody>

@@ -35,6 +35,8 @@ export interface MetaFiscalRegistro {
   observacoes?: string
 }
 
+export const GRUPO_DESPESAS_IMPOSTOS_ID = 'ogbwvjdfea9zzvn'
+
 export interface LinhaGradeImpostosView {
   id?: string // ID do registro darf_simples_mensais se existir
   competencia: string
@@ -59,6 +61,7 @@ export interface LinhaGradeImpostosView {
   darfMesAnteriorComp?: string // Competência anterior cujo faturamento base serve de denominador da defasagem
   darfMesAnteriorFat?: number
   origemDados?: string
+  origemImpostosLinear?: string // 'Despesas — grupo Impostos' | 'Planilha — Simples' | 'manual'
   observacoes?: string
   percentualImpostos: number // DERIVADO COM DEFASAGEM: DARF do mês ÷ faturamento fiscal do mês anterior * 100
   mediaMovel12Meses: number // DERIVADA: soma impostos / soma faturamento da janela de meses fechados (ponderada)
