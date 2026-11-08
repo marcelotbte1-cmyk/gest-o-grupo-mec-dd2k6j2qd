@@ -235,4 +235,129 @@ describe('regras de cálculo de impostos e alíquotas', () => {
     expect(valorColuna).toBe(15320.45)
     expect(origemLinear).toBe('planilha_simples')
   })
+
+  it('ehDespesaSimplesNacional: inclui apenas Simples Nacional e exclui Outros (Impostos), ISS, DARF avulso e GARE', async () => {
+    const { ehDespesaSimplesNacional } = await import('./impostos')
+
+    // Caso L02 - competência 2026-09 (dados reais do banco):
+    // 1) Fornecedor SIMPLES (6647,33) -> DEVE ENTRAR
+    expect(
+      ehDespesaSimplesNacional({
+        fornecedor_nome: 'SIMPLES',
+        descricao_padronizada: 'SIMPLES',
+        observacao: 'Importado de DESPESAS - L2 (competência 2026-09)',
+      }),
+    ).toBe(true)
+
+    // 2) Outros (Impostos) (23,43) -> NÃO DEVE ENTRAR (é a diferença que inflava para 6670,76)
+    expect(
+      ehDespesaSimplesNacional({
+        fornecedor_nome: 'Outros (Impostos)',
+        descricao_padronizada: 'Outros (Impostos)',
+        observacao: 'Importado de DESPESAS - L2 (competência 2026-09)',
+      }),
+    ).toBe(false)
+
+    // 3) ISS -> NÃO DEVE ENTRAR
+    expect(
+      ehDespesaSimplesNacional({
+        fornecedor_nome: 'Iss',
+        descricao_padronizada: 'Iss',
+        observacao: 'Importado de DESPESAS - L3 (competência 2026-09)',
+      }),
+    ).toBe(false)
+
+    // 4) GARE / Gare Dif Icms -> NÃO DEVE ENTRAR
+    expect(
+      ehDespesaSimplesNacional({
+        fornecedor_nome: 'Gare Dif Icms',
+        descricao_padronizada: 'Gare Dif Icms',
+        observacao: 'Importado de DESPESAS - L3 (competência 2026-09)',
+      }),
+    ).toBe(false)
+
+    // 5) Irrpj (DARF) -> NÃO DEVE ENTRAR
+    expect(
+      ehDespesaSimplesNacional({
+        fornecedor_nome: 'Irrpj (DARF)',
+        descricao_padronizada: 'Irrpj (DARF)',
+        observacao: 'Importado de DESPESAS - L4 (competência 2026-09)',
+      }),
+    ).toBe(false)
+
+    // 6) DARF avulso sem Simples -> NÃO DEVE ENTRAR
+    expect(
+      ehDespesaSimplesNacional({
+        fornecedor_nome: 'Receita Federal',
+        descricao_padronizada: 'DARF',
+        observacao: 'DARF avulso',
+      }),
+    ).toBe(false)
+
+    // 7) Darf( SIMPLES ) da L03 -> DEVE ENTRAR (é o DAS da loja 03)
+    expect(
+      ehDespesaSimplesNacional({
+        fornecedor_nome: 'Darf( SIMPLES )',
+        descricao_padronizada: 'DARF',
+        observacao: 'Importado de DESPESAS - L3 (competência 2026-09)',
+      }),
+    ).toBe(true)
+
+    // 8) Descrição "Simples Nacional" criada pela coordenação financeira na comp 2026-10 -> DEVE ENTRAR
+    expect(
+      ehDespesaSimplesNacional({
+        fornecedor_nome: '',
+        descricao_padronizada: 'Simples Nacional',
+        observacao: '',
+      }),
+    ).toBe(true)
+
+    // 9) Observação contendo 'Simples Nacional' ou 'Simples' -> DEVE ENTRAR
+    expect(
+      ehDespesaSimplesNacional({
+        fornecedor_nome: 'Receita Federal',
+        descricao_padronizada: 'DARF',
+        observacao: 'Simples Nacional 10/2026',
+      }),
+    ).toBe(true)
+  })
+
+  it('validação L02 agosto: simulação com despesas reais de 2026-09 resulta em 6.647,33 (não 6.670,76)', async () => {
+    const { ehDespesaSimplesNacional } = await import('./impostos')
+
+    // Lançamentos reais do grupo Impostos para L02 na competência 2026-09:
+    const lancamentosL02Comp202609 = [
+      {
+        id: '4w9xlotyxou5e88',
+        fornecedor_nome: 'SIMPLES',
+        descricao_padronizada: 'SIMPLES',
+        observacao: 'Importado de DESPESAS - L2 (competência 2026-09)',
+        valor: 6647.33,
+      },
+      {
+        id: '8gzx7z4koa4nzk4',
+        fornecedor_nome: 'Outros (Impostos)',
+        descricao_padronizada: 'Outros (Impostos)',
+        observacao: 'Importado de DESPESAS - L2 (competência 2026-09)',
+        valor: 23.43,
+      },
+    ]
+
+    // Agregação com a regra de filtro
+    let totalSimples = 0
+    let totalBrutoSemFiltro = 0
+
+    for (const l of lancamentosL02Comp202609) {
+      totalBrutoSemFiltro += l.valor
+      if (ehDespesaSimplesNacional(l)) {
+        totalSimples += l.valor
+      }
+    }
+
+    // Antes da correção dava 6.670,76
+    expect(totalBrutoSemFiltro.toFixed(2)).toBe('6670.76')
+
+    // Com a correção: exatamente 6.647,33
+    expect(totalSimples.toFixed(2)).toBe('6647.33')
+  })
 })

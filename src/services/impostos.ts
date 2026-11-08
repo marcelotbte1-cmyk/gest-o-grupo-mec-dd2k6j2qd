@@ -754,13 +754,126 @@ export interface DespesaImpostoItem {
   valor: number
   tipo?: string
   grupo_id?: string
+  fornecedor_id?: string
+  fornecedor_nome?: string
+  descricao_id?: string
   observacao?: string
+  expand?: {
+    fornecedor_id?: {
+      id?: string
+      nome?: string
+      razao_social?: string
+    }
+    descricao_id?: {
+      id?: string
+      descricao_padronizada?: string
+    }
+  }
+}
+
+/**
+ * Normaliza uma string removendo acentos e espaços extras para comparação insensível.
+ */
+function normalizarTextoComparacao(txt?: string): string {
+  if (!txt) return ''
+  return txt
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+}
+
+/**
+ * Determina se uma despesa do grupo Impostos deve compor a coluna "Simples Federal".
+ * REGRA FISCAL E DE NEGÓCIO:
+ * - A coluna Simples Federal deve somar APENAS as despesas do Simples Nacional do grupo Impostos.
+ * - Identificação por:
+ *   * Fornecedor contendo 'SIMPLES' (ex: 'SIMPLES', 'Darf( SIMPLES )' quando for o simples nacional)
+ *   * Descrição padronizada contendo 'Simples Nacional' ou 'SIMPLES'
+ *   * Observação contendo 'Simples' ou 'Simples Nacional'
+ * - EXCLUSÕES EXPLÍCITAS (NUNCA entram na coluna Simples Federal):
+ *   * 'Outros (Impostos)'
+ *   * 'ISS'
+ *   * 'DARF' avulso / 'Irrpj (DARF)' / 'IRPJ (DARF)'
+ *   * 'GARE' / 'Gare Dif Icms' / ICMS Difal avulso
+ *   * Outros tributos isolados que não sejam o Simples Nacional unificado
+ */
+export function ehDespesaSimplesNacional(item: {
+  fornecedor_nome?: string
+  observacao?: string
+  descricao_padronizada?: string
+  expand?: {
+    fornecedor_id?: { nome?: string; razao_social?: string }
+    descricao_id?: { descricao_padronizada?: string }
+  }
+}): boolean {
+  const forn = normalizarTextoComparacao(
+    item.expand?.fornecedor_id?.nome ||
+      item.expand?.fornecedor_id?.razao_social ||
+      item.fornecedor_nome ||
+      '',
+  )
+  const desc = normalizarTextoComparacao(
+    item.expand?.descricao_id?.descricao_padronizada || item.descricao_padronizada || '',
+  )
+  const obs = normalizarTextoComparacao(item.observacao || '')
+
+  // 1. Exclusões explícitas: Outros (Impostos), ISS, GARE, IRPJ/DARF avulsos
+  // Cuidado: 'darf( simples )' contém 'darf' e 'simples'. Se tiver 'simples', avaliamos adiante.
+  const contemSimples =
+    forn.includes('simples') || desc.includes('simples') || obs.includes('simples')
+
+  // Se não contém nenhuma menção a Simples em lugar algum, não é Simples Nacional
+  if (!contemSimples) {
+    return false
+  }
+
+  // Se for explicitamente 'outros (impostos)' ou 'outros impostos'
+  if (
+    desc.includes('outros') ||
+    forn.includes('outros') ||
+    desc.includes('outros (impostos)') ||
+    forn.includes('outros (impostos)')
+  ) {
+    return false
+  }
+
+  // Se for ISS isolado
+  if (desc === 'iss' || forn === 'iss' || desc.startsWith('iss ') || forn.startsWith('iss ')) {
+    return false
+  }
+
+  // Se for GARE isolada
+  if (desc.includes('gare') || forn.includes('gare')) {
+    return false
+  }
+
+  // Se for DARF avulso de IRPJ / CSLL sem menção ao Simples
+  if (
+    (desc.includes('irrpj') ||
+      desc.includes('irpj') ||
+      forn.includes('irrpj') ||
+      forn.includes('irpj')) &&
+    !contemSimples
+  ) {
+    return false
+  }
+
+  // Se a descrição é DARF pura e a observação/fornecedor não confirmam Simples
+  if ((desc === 'darf' || forn === 'darf') && !contemSimples) {
+    return false
+  }
+
+  // Se chegou aqui com contemSimples=true e sem as exclusões, é Simples Nacional
+  return true
 }
 
 /**
  * Busca e agrega lançamentos de despesas do grupo 'Impostos' (grupo_id = 'ogbwvjdfea9zzvn')
  * por competência e loja. Retorna um Map onde a chave é a competência da despesa (ex: '2026-10')
- * e o valor é a soma dos valores dos lançamentos.
+ * e o valor é a soma dos valores dos lançamentos DO SIMPLES NACIONAL.
+ *
+ * Filtra APENAS despesas de Simples Nacional (excluindo 'Outros (Impostos)', ISS, DARF avulso, GARE).
  */
 export async function buscarDespesasGrupoImpostosPorLoja(
   lojaId: string,
@@ -773,11 +886,26 @@ export async function buscarDespesasGrupoImpostosPorLoja(
       .getFullList<DespesaImpostoItem>({
         filter,
         sort: 'competencia',
+        expand: 'descricao_id,fornecedor_id',
       })
 
     for (const l of lancamentos) {
       const comp = l.competencia || ''
       if (!comp) continue
+
+      // Filtra apenas despesas pertinentes ao Simples Nacional
+      const descPadrao = l.expand?.descricao_id?.descricao_padronizada || ''
+      const ehSimples = ehDespesaSimplesNacional({
+        fornecedor_nome: l.fornecedor_nome,
+        observacao: l.observacao,
+        descricao_padronizada: descPadrao,
+        expand: l.expand,
+      })
+
+      if (!ehSimples) {
+        continue
+      }
+
       const valor = typeof l.valor === 'number' ? l.valor : 0
       const atual = mapa.get(comp) || { total: 0, count: 0 }
       atual.total = Math.round((atual.total + valor) * 100) / 100
