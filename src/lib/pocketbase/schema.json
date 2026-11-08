@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-08T17:28:20.367Z",
+  "generatedAt": "2026-11-08T17:56:36.722Z",
   "collections": [
     {
       "name": "users",
@@ -5574,6 +5574,12 @@
         },
         {
           "name": "valor_csll",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "valor_icms_dif",
           "type": "number",
           "required": false,
           "system": false

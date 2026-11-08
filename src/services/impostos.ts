@@ -17,6 +17,7 @@ export interface DarfSimplesRegistro {
   valor_cpp?: number
   valor_irpj?: number
   valor_csll?: number
+  valor_icms_dif?: number
   aliquota_efetiva: number
   origem_dados?: 'planilha_simples' | 'boletos_despesas' | 'manual' | string
   observacoes?: string
@@ -41,7 +42,9 @@ export interface LinhaGradeImpostosView {
   mes: number
   dataVencimento: string
   mesPagamento: string
-  faturamento: number // Faturamento fiscal do DARF (darf_simples_mensais.faturamento_base)
+  faturamento: number // Faturamento fiscal do mês próprio (puxa realizado_faturamento de metas ou darf_simples_mensais)
+  origemFaturamentoBase?: 'Metas — realizado' | 'manual' | 'planilha' | 'fechamento' | 'aberto'
+  faturamentoBaseManual?: boolean
   faturamentoFonteSelecionada: number | null // Faturamento da fonte_faturamento configurada (ou null se sem dados)
   temDadosFonteSelecionada: boolean // false quando a fonte_faturamento escolhida não tem dado no mês
   fonteFaturamentoUsada: 'metas' | 'fechamentos' | 'planilha'
@@ -52,12 +55,15 @@ export interface LinhaGradeImpostosView {
   valorCpp?: number
   valorIrpj?: number
   valorCsll?: number
+  valorIcmsDif?: number
+  darfMesAnteriorComp?: string // Competência anterior cujo faturamento base serve de denominador da defasagem
+  darfMesAnteriorFat?: number
   origemDados?: string
   observacoes?: string
-  percentualImpostos: number // DERIVADO: impostos / faturamento_fiscal * 100
-  mediaMovel12Meses: number // DERIVADA: soma impostos / soma faturamento_fiscal da janela de meses fechados (ponderada)
+  percentualImpostos: number // DERIVADO COM DEFASAGEM: DARF do mês ÷ faturamento fiscal do mês anterior * 100
+  mediaMovel12Meses: number // DERIVADA: soma impostos / soma faturamento da janela de meses fechados (ponderada)
   rbt12Acumulado: number // DERIVADO: soma faturamento da fonte_faturamento configurada nos últimos 12 meses
-  mesFechado: boolean // Indica se o mês tem impostos e faturamento fiscal do DARF preenchidos
+  mesFechado: boolean // Indica se o mês tem impostos e faturamento fiscal preenchidos
 }
 
 export interface ResumoImpostosLoja {
@@ -246,16 +252,13 @@ export async function carregarGradeCompletaImpostosLoja(
     }
   }
   // 5. Montar lista de competências única e ordenada
-  // Base principal: todas as competências de DARF registradas
+  // Inclui competências do DARF e todas as competências que tenham metas_mensais cadastradas
   const compSet = new Set<string>()
   darfs.forEach((d) => compSet.add(d.competencia))
-
-  // Se a fonte for metas ou fechamentos, incluir também as competências que eles possuam
-  if (fonteConfig === 'metas') {
-    metasMensais.forEach((m) => {
-      if (m.competencia && m.realizado_faturamento > 0) compSet.add(m.competencia)
-    })
-  } else if (fonteConfig === 'fechamentos') {
+  metasMensais.forEach((m) => {
+    if (m.competencia) compSet.add(m.competencia)
+  })
+  if (fonteConfig === 'fechamentos') {
     mapaFechamentosMes.forEach((_, comp) => compSet.add(comp))
   }
 
@@ -266,6 +269,15 @@ export async function carregarGradeCompletaImpostosLoja(
 
   let mesesSemDadosFonteCount = 0
 
+  // Identificação de Loja 01 (Lucro Presumido / Regra L01)
+  const codLojaNormalizado = (lojaCodigo || '').toLowerCase().replace(/\s+/g, '')
+  const nomeLojaNormalizado = (lojaNome || '').toLowerCase()
+  const ehL01 =
+    codLojaNormalizado === 'loja01' ||
+    codLojaNormalizado === 'l1' ||
+    codLojaNormalizado === 'l01' ||
+    (nomeLojaNormalizado.includes('taubaté shopping') && nomeLojaNormalizado.includes('cacau'))
+
   const linhasTemp: Array<{
     id?: string
     competencia: string
@@ -273,7 +285,9 @@ export async function carregarGradeCompletaImpostosLoja(
     mes: number
     dataVencimento: string
     mesPagamento: string
-    faturamento: number // faturamento fiscal de darf_simples_mensais
+    faturamento: number // faturamento fiscal do mês próprio
+    origemFaturamentoBase: 'Metas — realizado' | 'manual' | 'planilha' | 'fechamento' | 'aberto'
+    faturamentoBaseManual: boolean
     faturamentoFonteSelecionada: number | null
     temDadosFonteSelecionada: boolean
     fonteFaturamentoUsada: 'metas' | 'fechamentos' | 'planilha'
@@ -284,11 +298,15 @@ export async function carregarGradeCompletaImpostosLoja(
     valorCpp?: number
     valorIrpj?: number
     valorCsll?: number
+    valorIcmsDif?: number
     origemDados?: string
     observacoes?: string
     percentualImpostos: number
     mesFechado: boolean
   }> = []
+
+  // Mapa rápido de faturamento base apurado por competência para aplicar na defasagem
+  const mapaFaturamentoBaseApurado = new Map<string, number>()
 
   for (const comp of compsOrdenadas) {
     const parts = comp.split('-')
@@ -296,17 +314,54 @@ export async function carregarGradeCompletaImpostosLoja(
     const mes = parseInt(parts[1], 10)
 
     const darf = mapaDarfs.get(comp)
-    // Regra (a): O denominador da alíquota e do cabeçalho é SEMPRE o faturamento fiscal da MESMA competência do DARF
-    const faturamentoFiscal = darf?.faturamento_base || 0
+    const metaRealizado = mapaRealizadoMetas.get(comp)
 
-    // Regra (b): fonte_faturamento afeta APENAS RBT12, teto e projeção.
-    // Se a fonte não tiver dados no mês, sinalizar sem fallback silencioso.
+    // REGRA DE FATURAMENTO BASE:
+    // O Faturamento Base de cada loja/mês puxa AUTOMATICAMENTE o realizado_faturamento
+    // de metas_mensais da competência, de TODAS as lojas, sem digitação manual.
+    // Se o DARF já foi editado/salvo manualmente com faturamento diferente e origem manual, respeita o ajuste manual.
+    let faturamentoFiscal = 0
+    let origemFaturamentoBase:
+      | 'Metas — realizado'
+      | 'manual'
+      | 'planilha'
+      | 'fechamento'
+      | 'aberto' = 'aberto'
+    let faturamentoBaseManual = false
+
+    if (metaRealizado !== undefined && metaRealizado > 0) {
+      // Se houver DARF manual com faturamento diferente, permite ajuste manual
+      if (
+        darf &&
+        darf.origem_dados === 'manual' &&
+        darf.faturamento_base > 0 &&
+        Math.abs(darf.faturamento_base - metaRealizado) > 0.01
+      ) {
+        faturamentoFiscal = darf.faturamento_base
+        origemFaturamentoBase = 'manual'
+        faturamentoBaseManual = true
+      } else {
+        faturamentoFiscal = metaRealizado
+        origemFaturamentoBase = 'Metas — realizado'
+      }
+    } else if (darf && typeof darf.faturamento_base === 'number' && darf.faturamento_base > 0) {
+      faturamentoFiscal = darf.faturamento_base
+      origemFaturamentoBase = darf.origem_dados === 'manual' ? 'manual' : 'planilha'
+      faturamentoBaseManual = darf.origem_dados === 'manual'
+    } else {
+      faturamentoFiscal = 0
+      origemFaturamentoBase = 'aberto'
+    }
+
+    mapaFaturamentoBaseApurado.set(comp, faturamentoFiscal)
+
+    // fonte_faturamento afeta RBT12, teto e projeção
     let faturamentoFonteSelecionada: number | null = null
     let temDadosFonteSelecionada = true
 
     if (fonteConfig === 'planilha') {
-      if (darf && typeof darf.faturamento_base === 'number' && darf.faturamento_base > 0) {
-        faturamentoFonteSelecionada = darf.faturamento_base
+      if (faturamentoFiscal > 0) {
+        faturamentoFonteSelecionada = faturamentoFiscal
       } else {
         temDadosFonteSelecionada = false
         faturamentoFonteSelecionada = null
@@ -350,17 +405,20 @@ export async function carregarGradeCompletaImpostosLoja(
     const valorCpp = darf?.valor_cpp || 0
     const valorIrpj = darf?.valor_irpj || 0
     const valorCsll = darf?.valor_csll || 0
+    const valorIcmsDif = darf?.valor_icms_dif || 0
 
-    const somaTributosIndividuais = valorPis + valorCofins + valorCpp + valorIrpj + valorCsll
-    if (somaTributosIndividuais > 0 && impostos === 0) {
-      impostos = somaTributosIndividuais
+    // EXCEÇÃO L01: coluna Simples Federal = SOMA das diferenças de alíquota ICMS+PIS+COFINS+IRPJ+CSLL (não o DAS)
+    if (ehL01) {
+      const somaL01 = valorIcmsDif + valorPis + valorCofins + valorIrpj + valorCsll
+      if (somaL01 > 0) {
+        impostos = Math.round(somaL01 * 100) / 100
+      }
+    } else {
+      const somaTributosIndividuais = valorPis + valorCofins + valorCpp + valorIrpj + valorCsll
+      if (somaTributosIndividuais > 0 && impostos === 0) {
+        impostos = somaTributosIndividuais
+      }
     }
-
-    // Um mês é considerado efetivamente fechado quando possui impostos > 0 e faturamento fiscal > 0
-    const mesFechado = faturamentoFiscal > 0 && impostos > 0
-
-    // DERIVAÇÃO ESTRITA: % Impostos ÷ Faturamento Fiscal do DARF (NUNCA digitado)
-    const percentualImpostos = mesFechado ? (impostos / faturamentoFiscal) * 100 : 0
 
     // Vencimento dia 20 do mês seguinte
     let mesProx = mes + 1
@@ -374,7 +432,9 @@ export async function carregarGradeCompletaImpostosLoja(
     const mesPagamento = darf?.mes_pagamento || `${anoProx}-${String(mesProx).padStart(2, '0')}`
 
     let origemFaturamentoLinear: string | undefined
-    if (fonteConfig === 'fechamentos') {
+    if (origemFaturamentoBase === 'Metas — realizado') {
+      origemFaturamentoLinear = 'metas'
+    } else if (fonteConfig === 'fechamentos') {
       const stats = mapaFechamentosAuditadosMes.get(comp)
       if (stats && stats.dias > 0) {
         origemFaturamentoLinear =
@@ -400,6 +460,8 @@ export async function carregarGradeCompletaImpostosLoja(
       dataVencimento,
       mesPagamento,
       faturamento: faturamentoFiscal,
+      origemFaturamentoBase,
+      faturamentoBaseManual,
       faturamentoFonteSelecionada,
       temDadosFonteSelecionada,
       fonteFaturamentoUsada: fonteConfig,
@@ -410,21 +472,44 @@ export async function carregarGradeCompletaImpostosLoja(
       valorCpp,
       valorIrpj,
       valorCsll,
+      valorIcmsDif,
       origemDados: darf?.origem_dados,
       observacoes: darf?.observacoes,
-      percentualImpostos,
-      mesFechado,
+      percentualImpostos: 0, // calculado abaixo com defasagem
+      mesFechado: impostos > 0,
     })
   }
 
-  // 6. Janela móvel 12 meses:
+  // 6. Janela móvel 12 meses e CÁLCULO DE DEFASAGEM DO % DE IMPOSTOS:
+  // - DEFASAGEM REGRA: faturamento fiscal puxa o realizado do mês PRÓPRIO,
+  //   mas o DARF lança na coluna do mês ANTERIOR (outubro -> coluna de setembro)
+  //   e o % = DARF do mês ÷ faturamento fiscal do mês anterior.
+  // - Denominador do %: faturamento fiscal da competência imediatamente anterior (comp - 1 mês).
   // - RBT12: faturamento acumulado dos últimos 12 meses até a competência baseado na FONTE CONFIGURADA
-  //   (usando faturamentoFonteSelecionada; se null, soma 0)
-  // - Média móvel 12 meses: PONDERADA (soma impostos ÷ soma faturamento fiscal) APENAS dos meses fechados na janela
+  // - Média móvel 12 meses: PONDERADA (soma impostos ÷ soma faturamento fiscal base)
   const linhas: LinhaGradeImpostosView[] = []
 
   for (let i = 0; i < linhasTemp.length; i++) {
     const item = linhasTemp[i]
+
+    // Competência anterior para defasagem:
+    const compAnterior = obterCompetenciaAnterior(item.competencia)
+    // Busca faturamento base do mês anterior: primeiro no array temp anterior, depois no mapa
+    let fatMesAnterior = 0
+    if (i > 0 && linhasTemp[i - 1].competencia === compAnterior) {
+      fatMesAnterior = linhasTemp[i - 1].faturamento
+    } else {
+      fatMesAnterior = mapaFaturamentoBaseApurado.get(compAnterior) || 0
+    }
+
+    // Cálculo do percentual com defasagem: DARF do mês ÷ faturamento fiscal do mês anterior
+    // Se não houver mês anterior com faturamento > 0 (ex: primeiro mês da série), fallback para faturamento do mês próprio
+    const baseDefasada = fatMesAnterior > 0 ? fatMesAnterior : item.faturamento
+    let percentualDefasado = 0
+    if (item.impostos > 0 && baseDefasada > 0) {
+      percentualDefasado = (item.impostos / baseDefasada) * 100
+    }
+    const percentualImpostosFinal = Math.round(percentualDefasado * 100) / 100
 
     // Janela dos últimos 12 meses (incluindo o mês atual)
     const inicioJanela = Math.max(0, i - 11)
@@ -436,26 +521,31 @@ export async function carregarGradeCompletaImpostosLoja(
       0,
     )
 
-    // Média móvel ponderada: soma impostos / soma faturamento fiscal nos meses fechados da janela
-    const mesesFechadosJanela = janela.filter(
-      (j) => j.mesFechado && j.faturamento > 0 && j.impostos > 0,
-    )
+    // Média móvel ponderada: soma impostos / soma faturamento nos meses fechados da janela
+    const mesesFechadosJanela = janela.filter((j) => j.mesFechado && j.impostos > 0)
     let mediaMovel12Meses = 0
     if (mesesFechadosJanela.length > 0) {
       const somaImpJanela = mesesFechadosJanela.reduce((acc, curr) => acc + curr.impostos, 0)
-      const somaFatJanela = mesesFechadosJanela.reduce((acc, curr) => acc + curr.faturamento, 0)
+      const somaFatJanela = mesesFechadosJanela.reduce((acc, curr) => {
+        // Usa o denominador correspondente
+        const prevComp = obterCompetenciaAnterior(curr.competencia)
+        const prevFat = mapaFaturamentoBaseApurado.get(prevComp) || 0
+        return acc + (prevFat > 0 ? prevFat : curr.faturamento)
+      }, 0)
       mediaMovel12Meses = somaFatJanela > 0 ? (somaImpJanela / somaFatJanela) * 100 : 0
     } else {
-      mediaMovel12Meses = item.percentualImpostos
+      mediaMovel12Meses = percentualImpostosFinal
     }
 
     linhas.push({
       ...item,
-      mediaMovel12Meses,
+      darfMesAnteriorComp: compAnterior,
+      darfMesAnteriorFat: fatMesAnterior,
+      percentualImpostos: percentualImpostosFinal,
       rbt12Acumulado,
+      mediaMovel12Meses: Math.round(mediaMovel12Meses * 100) / 100,
     })
   }
-
   // RBT12 atual (últimos 12 meses da série mais recente)
   const ultimos12 = linhas.slice(-12)
   const rbt12Atual = ultimos12.reduce(
@@ -572,14 +662,33 @@ export interface SalvarDarfManualInput {
   valor_cpp?: number
   valor_irpj?: number
   valor_csll?: number
+  valor_icms_dif?: number
   observacoes?: string
+  faturamento_base_manual?: boolean
+  eh_loja_01?: boolean
+}
+
+/**
+ * Calcula a competência imediatamente anterior (ex: '2026-10' -> '2026-09', '2026-01' -> '2025-12').
+ */
+export function obterCompetenciaAnterior(competencia: string): string {
+  if (!competencia || !/^\d{4}-\d{2}$/.test(competencia)) return ''
+  const [anoStr, mesStr] = competencia.split('-')
+  let ano = parseInt(anoStr, 10)
+  let mes = parseInt(mesStr, 10) - 1
+  if (mes < 1) {
+    mes = 12
+    ano -= 1
+  }
+  return `${ano}-${String(mes).padStart(2, '0')}`
 }
 
 /**
  * Calcula os impostos e alíquota para lançamento manual:
- * - Se os 5 tributos forem preenchidos (soma > 0), valor_impostos = soma deles.
+ * - Exceção L01: Simples Federal = SOMA de ICMS dif + PIS + COFINS + IRPJ + CSLL (não o DAS).
+ * - Demais lojas: se as parcelas detalhadas forem preenchidas (soma > 0), valor_impostos = soma delas.
  * - Caso contrário, usa valor_impostos informado diretamente.
- * - alíquota_efetiva = (valor_impostos ÷ faturamento_base) * 100
+ * - alíquota_efetiva: usa o faturamento informado (ou faturamento base do mês anterior na defasagem).
  */
 export function calcularImpostosManual(input: {
   faturamento_base: number
@@ -589,6 +698,9 @@ export function calcularImpostosManual(input: {
   valor_cpp?: number
   valor_irpj?: number
   valor_csll?: number
+  valor_icms_dif?: number
+  eh_loja_01?: boolean
+  faturamento_mes_anterior?: number
 }): {
   valor_impostos: number
   aliquota_efetiva: number
@@ -599,28 +711,54 @@ export function calcularImpostosManual(input: {
   const cpp = Math.max(0, input.valor_cpp || 0)
   const irpj = Math.max(0, input.valor_irpj || 0)
   const csll = Math.max(0, input.valor_csll || 0)
-
-  const somaParcelas = pis + cofins + cpp + irpj + csll
-  const preencheuParcelas =
-    (input.valor_pis !== undefined && input.valor_pis > 0) ||
-    (input.valor_cofins !== undefined && input.valor_cofins > 0) ||
-    (input.valor_cpp !== undefined && input.valor_cpp > 0) ||
-    (input.valor_irpj !== undefined && input.valor_irpj > 0) ||
-    (input.valor_csll !== undefined && input.valor_csll > 0)
+  const icmsDif = Math.max(0, input.valor_icms_dif || 0)
 
   let valorFinalImpostos = 0
   let usouSomaParcelas = false
 
-  if (preencheuParcelas && somaParcelas > 0) {
-    valorFinalImpostos = Math.round(somaParcelas * 100) / 100
-    usouSomaParcelas = true
+  if (input.eh_loja_01) {
+    // Exceção L01: coluna Simples Federal = SOMA das diferenças de alíquota ICMS + PIS + COFINS + IRPJ + CSLL (não o DAS)
+    const somaL01 = icmsDif + pis + cofins + irpj + csll
+    const preencheuL01 =
+      (input.valor_icms_dif !== undefined && input.valor_icms_dif > 0) ||
+      (input.valor_pis !== undefined && input.valor_pis > 0) ||
+      (input.valor_cofins !== undefined && input.valor_cofins > 0) ||
+      (input.valor_irpj !== undefined && input.valor_irpj > 0) ||
+      (input.valor_csll !== undefined && input.valor_csll > 0)
+
+    if (preencheuL01 || somaL01 > 0) {
+      valorFinalImpostos = Math.round(somaL01 * 100) / 100
+      usouSomaParcelas = true
+    } else {
+      valorFinalImpostos = Math.max(0, input.valor_impostos || 0)
+      valorFinalImpostos = Math.round(valorFinalImpostos * 100) / 100
+    }
   } else {
-    valorFinalImpostos = Math.max(0, input.valor_impostos || 0)
-    valorFinalImpostos = Math.round(valorFinalImpostos * 100) / 100
+    const somaParcelas = pis + cofins + cpp + irpj + csll
+    const preencheuParcelas =
+      (input.valor_pis !== undefined && input.valor_pis > 0) ||
+      (input.valor_cofins !== undefined && input.valor_cofins > 0) ||
+      (input.valor_cpp !== undefined && input.valor_cpp > 0) ||
+      (input.valor_irpj !== undefined && input.valor_irpj > 0) ||
+      (input.valor_csll !== undefined && input.valor_csll > 0)
+
+    if (preencheuParcelas && somaParcelas > 0) {
+      valorFinalImpostos = Math.round(somaParcelas * 100) / 100
+      usouSomaParcelas = true
+    } else {
+      valorFinalImpostos = Math.max(0, input.valor_impostos || 0)
+      valorFinalImpostos = Math.round(valorFinalImpostos * 100) / 100
+    }
   }
 
-  const faturamento = Math.max(0, input.faturamento_base || 0)
-  const aliquota = faturamento > 0 ? (valorFinalImpostos / faturamento) * 100 : 0
+  // Denominador para alíquota: se informado faturamento_mes_anterior > 0, usa ele (defasagem).
+  // Caso contrário, usa faturamento_base informado.
+  const baseCalculo =
+    input.faturamento_mes_anterior !== undefined && input.faturamento_mes_anterior > 0
+      ? input.faturamento_mes_anterior
+      : Math.max(0, input.faturamento_base || 0)
+
+  const aliquota = baseCalculo > 0 ? (valorFinalImpostos / baseCalculo) * 100 : 0
   const aliquotaArredondada = Math.round(aliquota * 10000) / 10000
 
   return {
@@ -732,6 +870,8 @@ export async function salvarDarfManual(input: SalvarDarfManualInput): Promise<Da
     valor_cpp: input.valor_cpp !== undefined ? Math.round(input.valor_cpp * 100) / 100 : 0,
     valor_irpj: input.valor_irpj !== undefined ? Math.round(input.valor_irpj * 100) / 100 : 0,
     valor_csll: input.valor_csll !== undefined ? Math.round(input.valor_csll * 100) / 100 : 0,
+    valor_icms_dif:
+      input.valor_icms_dif !== undefined ? Math.round(input.valor_icms_dif * 100) / 100 : 0,
     origem_dados: 'manual',
     observacoes: observacoesFinal,
   }
