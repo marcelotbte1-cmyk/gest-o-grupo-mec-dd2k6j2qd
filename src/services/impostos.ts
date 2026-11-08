@@ -828,6 +828,8 @@ export async function salvarDarfManual(input: SalvarDarfManualInput): Promise<Da
     valor_cpp: input.valor_cpp,
     valor_irpj: input.valor_irpj,
     valor_csll: input.valor_csll,
+    valor_icms_dif: input.valor_icms_dif,
+    eh_loja_01: input.eh_loja_01,
   })
 
   const defaults = sugerirVencimentoDarf(input.competencia)

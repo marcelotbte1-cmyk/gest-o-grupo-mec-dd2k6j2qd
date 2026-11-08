@@ -57,11 +57,15 @@ export interface LinhaPeriodicidadeAgrupada {
   faturamentoFonteSelecionada: number | null
   temDadosFonteSelecionada: boolean
   fonteFaturamentoUsada: 'metas' | 'fechamentos' | 'planilha'
+  origemFaturamentoBase?: string
   impostos: number
   percentualImpostos: number // alíquota pontual do período (% impostos ÷ faturamento fiscal)
   mediaMovel12Meses: number // média móvel calculada sobre a base mensal original
   rbt12Acumulado: number // ancorado no último mês do agrupamento (baseado na fonte_faturamento)
   mesesFechadosCount: number
+  darfMesAnteriorComp?: string
+  darfMesAnteriorFat?: number
+  valorIcmsDif?: number
 }
 
 export const Impostos: React.FC = () => {
@@ -444,11 +448,15 @@ export const Impostos: React.FC = () => {
         faturamentoFonteSelecionada: l.faturamentoFonteSelecionada,
         temDadosFonteSelecionada: l.temDadosFonteSelecionada,
         fonteFaturamentoUsada: l.fonteFaturamentoUsada,
+        origemFaturamentoBase: l.origemFaturamentoBase,
         impostos: l.impostos,
         percentualImpostos: l.percentualImpostos,
         mediaMovel12Meses: l.mediaMovel12Meses,
         rbt12Acumulado: l.rbt12Acumulado,
         mesesFechadosCount: l.mesFechado ? 1 : 0,
+        darfMesAnteriorComp: l.darfMesAnteriorComp,
+        darfMesAnteriorFat: l.darfMesAnteriorFat,
+        valorIcmsDif: l.valorIcmsDif,
       }))
     }
 
@@ -525,11 +533,15 @@ export const Impostos: React.FC = () => {
         faturamentoFonteSelecionada: ultimoMes?.faturamentoFonteSelecionada ?? null,
         temDadosFonteSelecionada: todosTemDados,
         fonteFaturamentoUsada: fonteUsada,
+        origemFaturamentoBase: ultimoMes?.origemFaturamentoBase,
         impostos: impTotal,
         percentualImpostos: pctPontual,
         mediaMovel12Meses: mediaMovel,
         rbt12Acumulado: rbt12,
         mesesFechadosCount: mesesFechados.length,
+        darfMesAnteriorComp: ultimoMes?.darfMesAnteriorComp,
+        darfMesAnteriorFat: ultimoMes?.darfMesAnteriorFat,
+        valorIcmsDif: ultimoMes?.valorIcmsDif,
       })
     }
 
@@ -943,11 +955,14 @@ export const Impostos: React.FC = () => {
                 <th className="p-2.5 text-center border-r border-slate-200 w-28">Fonte RBT12</th>
                 <th className="p-2.5 text-right border-r border-slate-200 text-rose-900 font-bold">
                   {ehL1LucroPresumido
-                    ? 'Tributos (PIS/COFINS/IR/CSLL)'
+                    ? 'Simples Federal L01 (ICMS dif + PIS + COFINS + IRPJ + CSLL)'
                     : 'Impostos / Simples Federal'}
                 </th>
                 <th className="p-2.5 text-center border-r border-slate-200 font-bold bg-amber-50/50">
-                  % Impostos ÷ Faturamento (Alíquota Pontual)
+                  <span>% Alíquota Efetiva</span>
+                  <span className="block text-[10px] font-normal text-amber-900">
+                    (DARF ÷ Fat. Mês Anterior)
+                  </span>
                 </th>
                 <th className="p-2.5 text-center border-r border-slate-200">
                   Média Móvel 12 Meses (Estrutural)
@@ -1041,9 +1056,21 @@ export const Impostos: React.FC = () => {
                         {l.mesPagamento || '—'}
                       </td>
 
-                      {/* Faturamento Fiscal */}
-                      <td className="p-2.5 text-right border-r border-slate-200 font-bold text-slate-900 font-mono">
-                        {l.faturamento > 0 ? formatBRL(l.faturamento) : '—'}
+                      {/* Faturamento Fiscal com Indicação Linear de Origem */}
+                      <td className="p-2.5 text-right border-r border-slate-200 font-mono">
+                        <div className="flex flex-col items-end">
+                          <span className="font-bold text-slate-900">
+                            {l.faturamento > 0 ? formatBRL(l.faturamento) : '—'}
+                          </span>
+                          {/* Indicação linear de origem (ex: 'Metas — realizado') */}
+                          {l.faturamento > 0 && (
+                            <span className="text-[10px] font-normal text-emerald-800">
+                              {compMensalOriginal?.origemFaturamentoBase ||
+                                l.origemFaturamentoBase ||
+                                'Metas — realizado'}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       {/* Status da Fonte RBT12 em TEXTO LINEAR simples */}
@@ -1079,14 +1106,46 @@ export const Impostos: React.FC = () => {
                         )}
                       </td>
 
-                      {/* Impostos */}
-                      <td className="p-2.5 text-right border-r border-slate-200 font-bold text-slate-800 font-mono">
-                        {l.impostos > 0 ? formatBRL(l.impostos) : '—'}
+                      {/* Impostos / Simples Federal (com soma de diferenças de alíquota para L01) */}
+                      <td className="p-2.5 text-right border-r border-slate-200 font-mono">
+                        <div className="flex flex-col items-end">
+                          <span className="font-bold text-slate-800">
+                            {l.impostos > 0 ? formatBRL(l.impostos) : '—'}
+                          </span>
+                          {ehL1LucroPresumido && l.impostos > 0 && (
+                            <span
+                              className="text-[10px] font-normal text-indigo-900"
+                              title="Soma de ICMS Dif. + PIS + COFINS + IRPJ + CSLL"
+                            >
+                              Soma Dif. Alíquota
+                            </span>
+                          )}
+                        </div>
                       </td>
 
-                      {/* % Impostos / Faturamento Pontual do período */}
+                      {/* % Alíquota Efetiva com Menção Linear à Competência Base Anterior (Defasagem) */}
                       <td className="p-2.5 text-center border-r border-slate-200 font-bold bg-amber-50/40 text-amber-950 font-mono">
-                        {l.percentualImpostos > 0 ? formatPct(l.percentualImpostos) : '—'}
+                        <div className="flex flex-col items-center">
+                          <span>
+                            {l.percentualImpostos > 0 ? formatPct(l.percentualImpostos) : '—'}
+                          </span>
+                          {l.percentualImpostos > 0 && (
+                            <span
+                              className="text-[10px] font-normal text-amber-900 font-sans"
+                              title={
+                                compMensalOriginal?.darfMesAnteriorFat
+                                  ? `Base: ${formatBRL(compMensalOriginal.darfMesAnteriorFat)} (${compMensalOriginal.darfMesAnteriorComp})`
+                                  : undefined
+                              }
+                            >
+                              {compMensalOriginal?.darfMesAnteriorComp
+                                ? `base ${compMensalOriginal.darfMesAnteriorComp}`
+                                : l.darfMesAnteriorComp
+                                  ? `base ${l.darfMesAnteriorComp}`
+                                  : 'defasagem -1m'}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       {/* Média Móvel 12 Meses (estrutural) */}
@@ -1267,6 +1326,18 @@ export const Impostos: React.FC = () => {
           linhaExistente={linhaEmEdicao}
           competenciaPredefinida={competenciaNova}
           ehLucroPresumido={ehL1LucroPresumido}
+          faturamentoMesAnteriorPadrao={
+            linhaEmEdicao?.darfMesAnteriorFat ||
+            (() => {
+              if (!competenciaNova && !linhaEmEdicao) return 0
+              const c = linhaEmEdicao?.competencia || competenciaNova
+              const compAnt = c
+                ? `${parseInt(c.split('-')[0], 10)}-${String(parseInt(c.split('-')[1], 10) - 1).padStart(2, '0')}`
+                : ''
+              const lAnt = resumo?.linhas.find((r) => r.competencia === compAnt)
+              return lAnt?.faturamento || 0
+            })()
+          }
           onSalvoComSucesso={() => {
             carregarDadosLoja()
           }}

@@ -13,6 +13,7 @@ import {
   calcularImpostosManual,
   sugerirVencimentoDarf,
   salvarDarfManual,
+  obterCompetenciaAnterior,
   type LinhaGradeImpostosView,
 } from '@/services/impostos'
 import { obterTotalDespesasPorCnpjCompetencia } from '@/services/despesas'
@@ -28,6 +29,7 @@ export interface ModalLancamentoDarfProps {
   linhaExistente?: LinhaGradeImpostosView | null
   competenciaPredefinida?: string
   ehLucroPresumido?: boolean
+  faturamentoMesAnteriorPadrao?: number
   onSalvoComSucesso: () => void
 }
 
@@ -41,21 +43,35 @@ export const ModalLancamentoDarf: React.FC<ModalLancamentoDarfProps> = ({
   linhaExistente,
   competenciaPredefinida,
   ehLucroPresumido = false,
+  faturamentoMesAnteriorPadrao,
   onSalvoComSucesso,
 }) => {
   const { toast } = useToast()
+
+  const codLojaNorm = (lojaCodigo || '').toLowerCase().replace(/\s+/g, '')
+  const nomeLojaNorm = (lojaNome || '').toLowerCase()
+  const ehL01 =
+    ehLucroPresumido ||
+    codLojaNorm === 'loja01' ||
+    codLojaNorm === 'l1' ||
+    codLojaNorm === 'l01' ||
+    (nomeLojaNorm.includes('taubaté shopping') && nomeLojaNorm.includes('cacau'))
 
   // Formulário
   const [competencia, setCompetencia] = useState<string>('')
   const [dataVencimento, setDataVencimento] = useState<string>('')
   const [mesPagamento, setMesPagamento] = useState<string>('')
   const [faturamentoBase, setFaturamentoBase] = useState<string>('')
+  const [origemFaturamento, setOrigemFaturamento] = useState<string>('Metas — realizado')
+  const [faturamentoMesAnterior, setFaturamentoMesAnterior] = useState<number>(0)
+  const [compAnteriorNome, setCompAnteriorNome] = useState<string>('')
   const [valorImpostosTotal, setValorImpostosTotal] = useState<string>('')
   const [valorPis, setValorPis] = useState<string>('')
   const [valorCofins, setValorCofins] = useState<string>('')
   const [valorCpp, setValorCpp] = useState<string>('')
   const [valorIrpj, setValorIrpj] = useState<string>('')
   const [valorCsll, setValorCsll] = useState<string>('')
+  const [valorIcmsDif, setValorIcmsDif] = useState<string>('')
   const [observacoes, setObservacoes] = useState<string>('')
   const [salvando, setSalvando] = useState(false)
   const [totalDespesasCnpj, setTotalDespesasCnpj] = useState<number | null>(null)
@@ -101,12 +117,18 @@ export const ModalLancamentoDarf: React.FC<ModalLancamentoDarfProps> = ({
       setDataVencimento(linhaExistente.dataVencimento || '')
       setMesPagamento(linhaExistente.mesPagamento || '')
       setFaturamentoBase(linhaExistente.faturamento > 0 ? String(linhaExistente.faturamento) : '')
+      setOrigemFaturamento(linhaExistente.origemFaturamentoBase || 'Metas — realizado')
+      setFaturamentoMesAnterior(linhaExistente.darfMesAnteriorFat || 0)
+      setCompAnteriorNome(
+        linhaExistente.darfMesAnteriorComp || obterCompetenciaAnterior(linhaExistente.competencia),
+      )
       setValorImpostosTotal(linhaExistente.impostos > 0 ? String(linhaExistente.impostos) : '')
       setValorPis(linhaExistente.valorPis ? String(linhaExistente.valorPis) : '')
       setValorCofins(linhaExistente.valorCofins ? String(linhaExistente.valorCofins) : '')
       setValorCpp(linhaExistente.valorCpp ? String(linhaExistente.valorCpp) : '')
       setValorIrpj(linhaExistente.valorIrpj ? String(linhaExistente.valorIrpj) : '')
       setValorCsll(linhaExistente.valorCsll ? String(linhaExistente.valorCsll) : '')
+      setValorIcmsDif(linhaExistente.valorIcmsDif ? String(linhaExistente.valorIcmsDif) : '')
       setObservacoes(linhaExistente.observacoes || '')
     } else {
       const compInicial =
@@ -123,15 +145,19 @@ export const ModalLancamentoDarf: React.FC<ModalLancamentoDarfProps> = ({
       setDataVencimento(sug.data_vencimento)
       setMesPagamento(sug.mes_pagamento)
       setFaturamentoBase('')
+      setOrigemFaturamento('Metas — realizado')
+      setFaturamentoMesAnterior(faturamentoMesAnteriorPadrao || 0)
+      setCompAnteriorNome(obterCompetenciaAnterior(compInicial))
       setValorImpostosTotal('')
       setValorPis('')
       setValorCofins('')
       setValorCpp('')
       setValorIrpj('')
       setValorCsll('')
+      setValorIcmsDif('')
       setObservacoes('')
     }
-  }, [open, linhaExistente, competenciaPredefinida])
+  }, [open, linhaExistente, competenciaPredefinida, faturamentoMesAnteriorPadrao])
 
   // Quando o usuário muda a competência e não está editando uma linha com vencimento fixado,
   // ou quando está cadastrando um novo mês, atualiza a sugestão do dia 20 do mês seguinte
@@ -139,9 +165,9 @@ export const ModalLancamentoDarf: React.FC<ModalLancamentoDarfProps> = ({
     setCompetencia(novaComp)
     if (novaComp && /^\d{4}-\d{2}$/.test(novaComp)) {
       const sug = sugerirVencimentoDarf(novaComp)
-      // Se não houver linha existente ou o vencimento coincidia com o padrão da competência anterior, sugere
       setDataVencimento(sug.data_vencimento)
       setMesPagamento(sug.mes_pagamento)
+      setCompAnteriorNome(obterCompetenciaAnterior(novaComp))
     }
   }
 
@@ -154,21 +180,34 @@ export const ModalLancamentoDarf: React.FC<ModalLancamentoDarfProps> = ({
     const cpp = parseFloat(valorCpp.replace(',', '.')) || 0
     const irpj = parseFloat(valorIrpj.replace(',', '.')) || 0
     const csll = parseFloat(valorCsll.replace(',', '.')) || 0
+    const icmsDif = parseFloat(valorIcmsDif.replace(',', '.')) || 0
 
-    return { fat, imp, pis, cofins, cpp, irpj, csll }
-  }, [faturamentoBase, valorImpostosTotal, valorPis, valorCofins, valorCpp, valorIrpj, valorCsll])
+    return { fat, imp, pis, cofins, cpp, irpj, csll, icmsDif }
+  }, [
+    faturamentoBase,
+    valorImpostosTotal,
+    valorPis,
+    valorCofins,
+    valorCpp,
+    valorIrpj,
+    valorCsll,
+    valorIcmsDif,
+  ])
 
   const calculoDerivado = useMemo(() => {
     return calcularImpostosManual({
       faturamento_base: valoresNumericos.fat,
+      faturamento_mes_anterior: faturamentoMesAnterior > 0 ? faturamentoMesAnterior : undefined,
       valor_impostos: valoresNumericos.imp,
       valor_pis: valoresNumericos.pis,
       valor_cofins: valoresNumericos.cofins,
       valor_cpp: valoresNumericos.cpp,
       valor_irpj: valoresNumericos.irpj,
       valor_csll: valoresNumericos.csll,
+      valor_icms_dif: valoresNumericos.icmsDif,
+      eh_loja_01: ehL01,
     })
-  }, [valoresNumericos])
+  }, [valoresNumericos, faturamentoMesAnterior, ehL01])
 
   // Verifica se o registro atual veio da planilha
   const ehRegistroOriginalPlanilha = useMemo(() => {
@@ -225,6 +264,8 @@ export const ModalLancamentoDarf: React.FC<ModalLancamentoDarfProps> = ({
         valor_cpp: valoresNumericos.cpp,
         valor_irpj: valoresNumericos.irpj,
         valor_csll: valoresNumericos.csll,
+        valor_icms_dif: valoresNumericos.icmsDif,
+        eh_loja_01: ehL01,
         observacoes,
       })
 
@@ -322,17 +363,24 @@ export const ModalLancamentoDarf: React.FC<ModalLancamentoDarfProps> = ({
           {/* Seção 2: Faturamento Base */}
           <div className="space-y-1">
             <label className="font-semibold text-slate-800 flex items-center justify-between">
-              <span>Faturamento Fiscal Base da Competência (R$) *</span>
-              <span className="text-[11px] font-normal text-slate-500">
-                Base de incidência do tributo
+              <span className="flex items-center gap-1.5">
+                <span>Faturamento Fiscal Base da Competência (R$) *</span>
+                {/* Indicador Linear de Origem (sem badges) */}
+                <span className="text-[11px] font-normal text-emerald-800">
+                  • Origem: {origemFaturamento}
+                </span>
               </span>
+              <span className="text-[11px] font-normal text-slate-500">Ajustável manualmente</span>
             </label>
             <Input
               type="number"
               step="0.01"
               placeholder="0,00"
               value={faturamentoBase}
-              onChange={(e) => setFaturamentoBase(e.target.value)}
+              onChange={(e) => {
+                setFaturamentoBase(e.target.value)
+                setOrigemFaturamento('manual')
+              }}
               required
               className="text-xs h-9 font-mono"
             />
@@ -362,20 +410,43 @@ export const ModalLancamentoDarf: React.FC<ModalLancamentoDarfProps> = ({
             </p>
           </div>
 
-          {/* Seção 3: Valor de Impostos (Total direto OU 5 parcelas tributárias) */}
+          {/* Seção 3: Valor de Impostos (Total direto OU parcelas tributárias) */}
           <div className="space-y-2 border border-slate-200 rounded-lg p-3 bg-white">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-slate-100 pb-2">
               <span className="font-semibold text-slate-800">
-                {ehLucroPresumido
-                  ? 'Composição dos Tributos (PIS, COFINS, CPP, IRPJ, CSLL)'
+                {ehL01
+                  ? 'Exceção L01: Soma das Diferenças de Alíquota (ICMS Dif. + PIS + COFINS + IRPJ + CSLL)'
                   : 'Valor dos Impostos (Total direto OU Parcelas detalhadas)'}
               </span>
               <span className="text-[10px] text-slate-500">
-                Se preencher as 5 parcelas, o total e a alíquota são somados automaticamente
+                {ehL01
+                  ? 'Simples Federal de L01 é a soma direta dessas diferenças de alíquota (não o DAS)'
+                  : 'Se preencher as 5 parcelas, o total e a alíquota são somados automaticamente'}
               </span>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1">
+            <div
+              className={`grid gap-2 pt-1 ${
+                ehL01 ? 'grid-cols-2 sm:grid-cols-5' : 'grid-cols-2 sm:grid-cols-5'
+              }`}
+            >
+              {/* Campo exclusivo para L01: ICMS Dif. Alíquota */}
+              {ehL01 && (
+                <div>
+                  <label className="text-[11px] font-semibold text-indigo-900 block mb-0.5">
+                    ICMS Dif. Alíquota (R$)
+                  </label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    placeholder="0,00"
+                    value={valorIcmsDif}
+                    onChange={(e) => setValorIcmsDif(e.target.value)}
+                    className="text-xs h-8 font-mono bg-indigo-50/40 border-indigo-200 font-medium text-indigo-950"
+                  />
+                </div>
+              )}
+
               <div>
                 <label className="text-[11px] font-medium text-slate-600 block mb-0.5">
                   PIS (R$)
@@ -404,19 +475,22 @@ export const ModalLancamentoDarf: React.FC<ModalLancamentoDarfProps> = ({
                 />
               </div>
 
-              <div>
-                <label className="text-[11px] font-medium text-slate-600 block mb-0.5">
-                  CPP (R$)
-                </label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  placeholder="0,00"
-                  value={valorCpp}
-                  onChange={(e) => setValorCpp(e.target.value)}
-                  className="text-xs h-8 font-mono"
-                />
-              </div>
+              {/* CPP só aparece se não for L01 */}
+              {!ehL01 && (
+                <div>
+                  <label className="text-[11px] font-medium text-slate-600 block mb-0.5">
+                    CPP (R$)
+                  </label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    placeholder="0,00"
+                    value={valorCpp}
+                    onChange={(e) => setValorCpp(e.target.value)}
+                    className="text-xs h-8 font-mono"
+                  />
+                </div>
+              )}
 
               <div>
                 <label className="text-[11px] font-medium text-slate-600 block mb-0.5">
@@ -452,7 +526,9 @@ export const ModalLancamentoDarf: React.FC<ModalLancamentoDarfProps> = ({
               <div className="w-full sm:w-1/2">
                 <label className="font-semibold text-slate-700 block mb-0.5">
                   {calculoDerivado.usouSomaParcelas
-                    ? 'Total Impostos (Soma das 5 parcelas)'
+                    ? ehL01
+                      ? 'Total Impostos L01 (Soma ICMS dif + PIS + COFINS + IRPJ + CSLL)'
+                      : 'Total Impostos (Soma das parcelas)'
                     : 'Total de Impostos / DARF (R$)'}
                 </label>
                 <Input
@@ -472,19 +548,35 @@ export const ModalLancamentoDarf: React.FC<ModalLancamentoDarfProps> = ({
                 />
               </div>
 
-              {/* CARD DE PRÉ-VISUALIZAÇÃO DA ALÍQUOTA DERIVADA */}
+              {/* CARD DE PRÉ-VISUALIZAÇÃO DA ALÍQUOTA DERIVADA COM DEFASAGEM */}
               <div className="w-full sm:w-1/2 p-2 bg-amber-50/50 border border-amber-200/70 rounded-md">
-                <span className="text-[10px] text-amber-800 uppercase font-semibold block">
-                  Alíquota Efetiva Calculada
-                </span>
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] text-amber-800 uppercase font-semibold block">
+                    Alíquota Efetiva Calculada
+                  </span>
+                  <span className="text-[10px] text-amber-900 font-medium">
+                    {faturamentoMesAnterior > 0
+                      ? `Defasagem: Base ${compAnteriorNome || 'Mês Anterior'}`
+                      : 'Base Mês Próprio'}
+                  </span>
+                </div>
                 <div className="flex items-baseline justify-between mt-0.5">
                   <strong className="text-sm font-bold text-amber-950 font-mono">
                     {calculoDerivado.aliquota_efetiva.toFixed(2).replace('.', ',')}%
                   </strong>
-                  <span className="text-[10px] text-amber-700">
-                    {formatBRL(calculoDerivado.valor_impostos)} ÷ {formatBRL(valoresNumericos.fat)}
+                  <span className="text-[10px] text-amber-800">
+                    {formatBRL(calculoDerivado.valor_impostos)} ÷{' '}
+                    {formatBRL(
+                      faturamentoMesAnterior > 0 ? faturamentoMesAnterior : valoresNumericos.fat,
+                    )}
                   </span>
                 </div>
+                {faturamentoMesAnterior > 0 && (
+                  <span className="text-[10px] text-slate-500 block mt-0.5">
+                    DARF de {competencia || 'competência'} ÷ Faturamento Fiscal de{' '}
+                    {compAnteriorNome}
+                  </span>
+                )}
               </div>
             </div>
           </div>

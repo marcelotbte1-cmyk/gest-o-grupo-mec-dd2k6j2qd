@@ -119,6 +119,43 @@ describe('regras de cálculo de impostos e alíquotas', () => {
     expect(res.aliquota_efetiva).toBe(6.4)
   })
 
+  it('calcularImpostosManual: exceção L01 soma valor_icms_dif + PIS + COFINS + IRPJ + CSLL (não o DAS)', async () => {
+    const { calcularImpostosManual } = await import('./impostos')
+    const res = calcularImpostosManual({
+      faturamento_base: 150000,
+      valor_icms_dif: 2100.5,
+      valor_pis: 975,
+      valor_cofins: 4500,
+      valor_irpj: 1800,
+      valor_csll: 1200,
+      eh_loja_01: true,
+    })
+
+    // Soma L01 = 2100.50 + 975 + 4500 + 1800 + 1200 = 10575.50
+    expect(res.valor_impostos).toBe(10575.5)
+    expect(res.usouSomaParcelas).toBe(true)
+    // Alíquota = 10575.50 / 150000 * 100 = 7.050333... -> 7.05%
+    expect(res.aliquota_efetiva).toBe(7.05)
+  })
+
+  it('calcularImpostosManual: defasagem cruza DARF do mês com faturamento fiscal do mês anterior', async () => {
+    const { calcularImpostosManual, obterCompetenciaAnterior } = await import('./impostos')
+
+    expect(obterCompetenciaAnterior('2026-07')).toBe('2026-06')
+    expect(obterCompetenciaAnterior('2026-01')).toBe('2025-12')
+
+    // DARF de R$ 6.000 pago no mês, mas faturamento do mês anterior era R$ 100.000 (enquanto mês atual era R$ 120.000)
+    const res = calcularImpostosManual({
+      faturamento_base: 120000,
+      faturamento_mes_anterior: 100000,
+      valor_impostos: 6000,
+    })
+
+    expect(res.valor_impostos).toBe(6000)
+    // Alíquota efetiva com defasagem = 6000 / 100000 * 100 = 6%
+    expect(res.aliquota_efetiva).toBe(6.0)
+  })
+
   it('sugerirVencimentoDarf: sugere dia 20 do mês seguinte à competência', async () => {
     const { sugerirVencimentoDarf } = await import('./impostos')
 
