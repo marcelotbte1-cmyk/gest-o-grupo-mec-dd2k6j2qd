@@ -596,9 +596,8 @@ export const AdminUsuarios: React.FC = () => {
     }
 
     // Salvaguarda obrigatória: perfil com usuários vinculados (>0) NÃO pode ser excluído
-    const qtdVinculados = usuarios.filter(
-      (u) => u.perfil === p.key || u.perfil === p.nome || normalizarPerfil(u.perfil) === p.key,
-    ).length
+    // Correspondência estrita de perfil: u.perfil === p.key || u.perfil === p.nome (sem normalizarPerfil para evitar falsos positivos)
+    const qtdVinculados = usuarios.filter((u) => u.perfil === p.key || u.perfil === p.nome).length
 
     if (qtdVinculados > 0) {
       toast({
@@ -619,10 +618,8 @@ export const AdminUsuarios: React.FC = () => {
     const p = perfilParaExcluir
     const key = p.key
 
-    // Revalidação de segurança no ato de excluir
-    const qtdVinculados = usuarios.filter(
-      (u) => u.perfil === p.key || u.perfil === p.nome || normalizarPerfil(u.perfil) === p.key,
-    ).length
+    // Revalidação de segurança no ato de excluir (correspondência estrita, sem normalizarPerfil)
+    const qtdVinculados = usuarios.filter((u) => u.perfil === p.key || u.perfil === p.nome).length
 
     if (qtdVinculados > 0) {
       toast({
@@ -1475,10 +1472,7 @@ export const AdminUsuarios: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {todosPerfis.map((p) => {
                     const qtdUsuarios = usuarios.filter(
-                      (u) =>
-                        u.perfil === p.key ||
-                        u.perfil === p.nome ||
-                        normalizarPerfil(u.perfil) === p.key,
+                      (u) => u.perfil === p.key || u.perfil === p.nome,
                     ).length
 
                     return (
