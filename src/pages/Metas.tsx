@@ -1239,13 +1239,21 @@ export const Metas: React.FC = () => {
 
       {/* MODO TODAS AS LOJAS: GRADE CONSOLIDADA DO GRUPO */}
       {modoTodasLojas ? (
-        <GradeConsolidadaGrupo
-          lojasMetas={lojasConsolidadas}
-          anoSelecionado={anoSelecionado}
-          mesDistribuicao={mesDistribuicao}
-          abaAtiva={abaAtiva}
-          loading={loadingConsolidado}
-        />
+        abaAtiva === 'acompanhamento_envios' ? (
+          <PainelAcompanhamentoEnviosMetas
+            competencia={`${anoSelecionado}-${String(mesDistribuicao).padStart(2, '0')}`}
+            lojas={lojas}
+            podeDisparar={podeEditarMetas}
+          />
+        ) : (
+          <GradeConsolidadaGrupo
+            lojasMetas={lojasConsolidadas}
+            anoSelecionado={anoSelecionado}
+            mesDistribuicao={mesDistribuicao}
+            abaAtiva={abaAtiva}
+            loading={loadingConsolidado}
+          />
+        )
       ) : (
         <>
           {/* ABA 1: GRADE HISTÓRICA DE METAS */}

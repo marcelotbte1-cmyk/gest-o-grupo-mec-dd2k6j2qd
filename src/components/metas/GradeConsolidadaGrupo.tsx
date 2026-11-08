@@ -13,7 +13,7 @@ interface GradeConsolidadaGrupoProps {
   lojasMetas: LojaMetasAgrupadas[]
   anoSelecionado: number
   mesDistribuicao: number
-  abaAtiva: 'grade_mensal' | 'distribuicao_diaria'
+  abaAtiva: 'grade_mensal' | 'distribuicao_diaria' | 'acompanhamento_envios'
   loading?: boolean
 }
 
