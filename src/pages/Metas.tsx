@@ -49,8 +49,9 @@ import { ModalEditarDiaDistribuicao } from '@/components/metas/ModalEditarDiaDis
 import { ModalCampanhasLoja } from '@/components/metas/ModalCampanhasLoja'
 import { ModalImportarFechamentosRetroativos } from '@/components/metas/ModalImportarFechamentosRetroativos'
 import { GradeConsolidadaGrupo, LojaMetasAgrupadas } from '@/components/metas/GradeConsolidadaGrupo'
-import { FileDown, Loader2 } from 'lucide-react'
+import { FileDown, FileSpreadsheet as FileSpreadsheetIcon, Archive, Loader2 } from 'lucide-react'
 import { baixarRelatorioMetasPdf } from '@/services/metasPdfService'
+import { exportarMetasLojaXlsx, exportarTodasLojasZip } from '@/services/metasExportLojaService'
 
 const MESES = [
   { num: 1, nome: 'Janeiro' },
@@ -135,10 +136,12 @@ export const Metas: React.FC = () => {
   const [loadingDistribuicao, setLoadingDistribuicao] = useState(false)
   const [reprocessandoRealizado, setReprocessandoRealizado] = useState(false)
 
-  // Relatório Resumido em PDF (L01 a L11)
+  // Relatório Resumido em PDF (L01 a L11) e Exportação XLSX/ZIP
   const competenciaAtualPadrao = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`
   const [competenciaPdf, setCompetenciaPdf] = useState<string>(competenciaAtualPadrao)
   const [exportandoPdf, setExportandoPdf] = useState(false)
+  const [exportandoXlsxLoja, setExportandoXlsxLoja] = useState(false)
+  const [exportandoZipTodas, setExportandoZipTodas] = useState(false)
 
   // Modais
   const [modalImportacaoOpen, setModalImportacaoOpen] = useState(false)
@@ -916,6 +919,99 @@ export const Metas: React.FC = () => {
                 )}
                 Exportar PDF
               </Button>
+
+              {/* Exportadores da aba Distribuição Diária: Loja (XLSX) e Todas (ZIP) */}
+              {abaAtiva === 'distribuicao_diaria' && (
+                <>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={
+                      exportandoXlsxLoja || !lojaAtiva || modoTodasLojas || !lojaSelecionadaId
+                    }
+                    onClick={async () => {
+                      if (!lojaAtiva) return
+                      const comp = `${anoSelecionado}-${String(mesDistribuicao).padStart(2, '0')}`
+                      setExportandoXlsxLoja(true)
+                      try {
+                        await exportarMetasLojaXlsx(lojaAtiva, comp, distribuicaoDiaria)
+                        toast({
+                          title: 'XLSX exportado com sucesso',
+                          description: `Distribuição diária de ${lojaAtiva.codigo} (${comp}) exportada.`,
+                        })
+                      } catch (err: any) {
+                        toast({
+                          title: 'Erro ao exportar XLSX',
+                          description: err?.message || 'Falha ao gerar planilha de metas da loja.',
+                          variant: 'destructive',
+                        })
+                      } finally {
+                        setExportandoXlsxLoja(false)
+                      }
+                    }}
+                    className="text-xs h-9 gap-1.5 border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-medium disabled:opacity-50"
+                    title={
+                      modoTodasLojas || !lojaAtiva
+                        ? 'Selecione uma loja individual para exportar o XLSX diário'
+                        : `Exportar distribuição diária de ${lojaAtiva?.codigo} em XLSX`
+                    }
+                  >
+                    {exportandoXlsxLoja ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
+                    ) : (
+                      <FileSpreadsheetIcon className="w-3.5 h-3.5 text-emerald-600" />
+                    )}
+                    Exportar loja (XLSX)
+                  </Button>
+
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={exportandoZipTodas || lojas.length === 0}
+                    onClick={async () => {
+                      if (lojas.length === 0) return
+                      const comp = `${anoSelecionado}-${String(mesDistribuicao).padStart(2, '0')}`
+                      setExportandoZipTodas(true)
+                      try {
+                        // Se já temos os dados consolidados em memória da mesma competência, aproveitamos
+                        const mapaDist: Map<string, MetaDistribuicaoDiaria[]> | undefined =
+                          lojasConsolidadas.length > 0
+                            ? new Map(
+                                lojasConsolidadas.map((item) => [
+                                  item.loja.id,
+                                  item.distribuicaoDiaria,
+                                ]),
+                              )
+                            : undefined
+
+                        const res = await exportarTodasLojasZip(lojas, comp, mapaDist)
+                        toast({
+                          title: 'ZIP exportado com sucesso',
+                          description: `Arquivo ${res.nomeZip} gerado contendo ${res.totalLojas} planilhas.`,
+                        })
+                      } catch (err: any) {
+                        toast({
+                          title: 'Erro ao exportar ZIP',
+                          description:
+                            err?.message || 'Falha ao gerar arquivo compactado das lojas.',
+                          variant: 'destructive',
+                        })
+                      } finally {
+                        setExportandoZipTodas(false)
+                      }
+                    }}
+                    className="text-xs h-9 gap-1.5 border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-medium disabled:opacity-50"
+                    title="Exportar ZIP contendo a planilha XLSX de cada loja acessível"
+                  >
+                    {exportandoZipTodas ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600" />
+                    ) : (
+                      <Archive className="w-3.5 h-3.5 text-indigo-600" />
+                    )}
+                    Exportar todas (ZIP)
+                  </Button>
+                </>
+              )}
             </div>
           )}
         </div>
