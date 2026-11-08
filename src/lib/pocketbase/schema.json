@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-08T20:09:55.478Z",
+  "generatedAt": "2026-11-08T20:26:36.038Z",
   "collections": [
     {
       "name": "users",
@@ -235,6 +235,18 @@
         {
           "name": "apelidos",
           "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "email_envio_metas",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "whatsapp_envio_metas",
+          "type": "text",
           "required": false,
           "system": false
         }
@@ -7815,6 +7827,90 @@
         "CREATE INDEX idx_holerites_status ON holerites (status)",
         "CREATE INDEX idx_holerites_token ON holerites (token_assinatura)"
       ]
+    },
+    {
+      "name": "metas_envios_logs",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "competencia",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "loja_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "loja_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "loja_codigo",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "destinatarios",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["enviado", "sem_email", "erro"]
+        },
+        {
+          "name": "mensagem",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "disparado_por",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "disparado_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": []
     }
   ]
 }

@@ -91,6 +91,11 @@ export const AdminCadastros: React.FC = () => {
   const [modalCampanhaAberto, setModalCampanhaAberto] = useState(false)
   const [campanhaEditando, setCampanhaEditando] = useState<Partial<PontoCampanha> | null>(null)
 
+  // Modal de Edição de Loja (inclui E-mail e WhatsApp para envio de metas)
+  const [modalLojaAberto, setModalLojaAberto] = useState(false)
+  const [lojaEditando, setLojaEditando] = useState<Partial<Loja> | null>(null)
+  const [salvandoLoja, setSalvandoLoja] = useState(false)
+
   const carregarTudo = async () => {
     try {
       setLoading(true)
@@ -334,8 +339,9 @@ export const AdminCadastros: React.FC = () => {
                     <th className="p-3">Segmento</th>
                     <th className="p-3">Tipo / Cidade</th>
                     <th className="p-3">Gerente</th>
-                    <th className="p-3 text-center">GIS</th>
-                    <th className="p-3 text-center">Módulos</th>
+                    <th className="p-3">E-mail Metas</th>
+                    <th className="p-3">WhatsApp Metas</th>
+                    <th className="p-3 text-center">Ações</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -348,29 +354,38 @@ export const AdminCadastros: React.FC = () => {
                         {l.local_tipo} ({l.cidade})
                       </td>
                       <td className="p-3 text-slate-700">{l.gerente}</td>
-                      <td className="p-3 text-center font-mono">
-                        {l.percentual_gis ? `${l.percentual_gis * 100}%` : '-'}
+                      <td
+                        className="p-3 text-slate-600 text-[11px] max-w-[200px] truncate"
+                        title={l.email_envio_metas || 'Sem e-mail cadastrado'}
+                      >
+                        {l.email_envio_metas ? (
+                          <span className="text-slate-700 font-mono text-[11px]">
+                            {l.email_envio_metas}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 italic">Sem e-mail</span>
+                        )}
                       </td>
-                      <td className="p-3 text-center space-x-1">
-                        {l.modulo_telemetria && (
-                          <Badge
-                            variant="outline"
-                            className="text-[10px] text-amber-700 border-amber-300"
-                          >
-                            Temperatura
-                          </Badge>
+                      <td className="p-3 text-slate-600 text-[11px]">
+                        {l.whatsapp_envio_metas ? (
+                          <span className="text-slate-700 font-mono">{l.whatsapp_envio_metas}</span>
+                        ) : (
+                          <span className="text-slate-400 italic">Sem WhatsApp</span>
                         )}
-                        {l.modulo_fornecedor && (
-                          <Badge
-                            variant="outline"
-                            className="text-[10px] text-pink-700 border-pink-300"
-                          >
-                            Fornecedor
-                          </Badge>
-                        )}
-                        {!l.modulo_telemetria && !l.modulo_fornecedor && (
-                          <span className="text-slate-400 text-[10px]">Padrão</span>
-                        )}
+                      </td>
+                      <td className="p-3 text-center">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setLojaEditando({ ...l })
+                            setModalLojaAberto(true)
+                          }}
+                          className="h-7 px-2 text-xs text-slate-700 hover:text-slate-900 hover:bg-slate-100"
+                        >
+                          <Edit2 className="w-3.5 h-3.5 mr-1" />
+                          Editar
+                        </Button>
                       </td>
                     </tr>
                   ))}
@@ -1464,6 +1479,153 @@ export const AdminCadastros: React.FC = () => {
                 className="bg-amber-600 hover:bg-amber-700 text-white text-xs"
               >
                 Salvar Campanha
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal de Edição de Loja (E-mails e WhatsApp para envio de metas) */}
+      <Dialog open={modalLojaAberto} onOpenChange={setModalLojaAberto}>
+        <DialogContent className="max-w-md">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault()
+              if (!lojaEditando || !lojaEditando.id) return
+              setSalvandoLoja(true)
+              try {
+                const dadosAtualizar = {
+                  nome: lojaEditando.nome,
+                  gerente: lojaEditando.gerente,
+                  email_envio_metas: (lojaEditando.email_envio_metas || '').trim(),
+                  whatsapp_envio_metas: (lojaEditando.whatsapp_envio_metas || '').trim(),
+                }
+                const resAtualizada = await pb
+                  .collection('lojas')
+                  .update<Loja>(lojaEditando.id, dadosAtualizar)
+
+                setLojas((atuais) =>
+                  atuais.map((l) => (l.id === resAtualizada.id ? { ...l, ...resAtualizada } : l)),
+                )
+
+                toast({
+                  title: 'Loja atualizada com sucesso',
+                  description: `Configurações de ${resAtualizada.codigo} salvas.`,
+                })
+                setModalLojaAberto(false)
+              } catch (err: any) {
+                toast({
+                  title: 'Erro ao atualizar loja',
+                  description: err?.message || 'Falha ao salvar dados da loja.',
+                  variant: 'destructive',
+                })
+              } finally {
+                setSalvandoLoja(false)
+              }
+            }}
+            className="space-y-4"
+          >
+            <DialogHeader>
+              <DialogTitle className="text-sm font-bold text-slate-900">
+                Editar Loja: {lojaEditando?.codigo} — {lojaEditando?.nome}
+              </DialogTitle>
+              <DialogDescription className="text-xs text-slate-500">
+                Configure os canais de recebimento de metas diárias (E-mail e WhatsApp) e
+                responsáveis.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-3">
+              <div>
+                <Label className="text-xs font-semibold text-slate-700">Código</Label>
+                <Input
+                  disabled
+                  value={lojaEditando?.codigo || ''}
+                  className="text-xs bg-slate-50 text-slate-500"
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-semibold text-slate-700">Nome Fantasia</Label>
+                <Input
+                  value={lojaEditando?.nome || ''}
+                  onChange={(e) =>
+                    setLojaEditando((prev) => (prev ? { ...prev, nome: e.target.value } : null))
+                  }
+                  className="text-xs"
+                  required
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-semibold text-slate-700">Gerente</Label>
+                <Input
+                  value={lojaEditando?.gerente || ''}
+                  onChange={(e) =>
+                    setLojaEditando((prev) => (prev ? { ...prev, gerente: e.target.value } : null))
+                  }
+                  className="text-xs"
+                />
+              </div>
+
+              <div className="space-y-1 pt-1 border-t border-slate-100">
+                <Label className="text-xs font-bold text-slate-800">
+                  E-mail para envio de metas
+                </Label>
+                <Input
+                  placeholder="ex: loja01@grupomec.com, gerente.loja01@gmail.com"
+                  value={lojaEditando?.email_envio_metas || ''}
+                  onChange={(e) =>
+                    setLojaEditando((prev) =>
+                      prev ? { ...prev, email_envio_metas: e.target.value } : null,
+                    )
+                  }
+                  className="text-xs font-mono"
+                />
+                <p className="text-[11px] text-slate-500">
+                  Aceita múltiplos e-mails separados por vírgula. O job mensal dispara a planilha
+                  diária para estes endereços.
+                </p>
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-xs font-bold text-slate-800">
+                  WhatsApp para envio de metas
+                </Label>
+                <Input
+                  placeholder="ex: 12999998888 ou 5512999998888"
+                  value={lojaEditando?.whatsapp_envio_metas || ''}
+                  onChange={(e) =>
+                    setLojaEditando((prev) =>
+                      prev ? { ...prev, whatsapp_envio_metas: e.target.value } : null,
+                    )
+                  }
+                  className="text-xs font-mono"
+                />
+                <p className="text-[11px] text-slate-500">
+                  Número de WhatsApp da loja para envio do resumo mensal via botão manual (apenas
+                  dígitos com DDD).
+                </p>
+              </div>
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalLojaAberto(false)}
+                className="text-xs"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={salvandoLoja}
+                className="bg-amber-600 hover:bg-amber-700 text-white text-xs"
+              >
+                {salvandoLoja ? 'Salvando...' : 'Salvar Loja'}
               </Button>
             </DialogFooter>
           </form>

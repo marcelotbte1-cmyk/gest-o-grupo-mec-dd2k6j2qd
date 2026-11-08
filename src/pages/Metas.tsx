@@ -49,9 +49,19 @@ import { ModalEditarDiaDistribuicao } from '@/components/metas/ModalEditarDiaDis
 import { ModalCampanhasLoja } from '@/components/metas/ModalCampanhasLoja'
 import { ModalImportarFechamentosRetroativos } from '@/components/metas/ModalImportarFechamentosRetroativos'
 import { GradeConsolidadaGrupo, LojaMetasAgrupadas } from '@/components/metas/GradeConsolidadaGrupo'
-import { FileDown, FileSpreadsheet as FileSpreadsheetIcon, Archive, Loader2 } from 'lucide-react'
+import {
+  FileDown,
+  FileSpreadsheet as FileSpreadsheetIcon,
+  Archive,
+  Loader2,
+  MessageCircle,
+  Mail,
+  Send,
+} from 'lucide-react'
 import { baixarRelatorioMetasPdf } from '@/services/metasPdfService'
 import { exportarMetasLojaXlsx, exportarTodasLojasZip } from '@/services/metasExportLojaService'
+import { dispararEnvioMetasEmailLoja } from '@/services/metasEnvioService'
+import { PainelAcompanhamentoEnviosMetas } from '@/components/metas/PainelAcompanhamentoEnviosMetas'
 
 const MESES = [
   { num: 1, nome: 'Janeiro' },
@@ -109,11 +119,9 @@ export const Metas: React.FC = () => {
     'dataFim',
     `${new Date().getFullYear()}-12-31`,
   )
-  const [abaAtiva, setAbaAtiva] = useFiltroPersistente<'grade_mensal' | 'distribuicao_diaria'>(
-    'metas',
-    'aba',
-    'grade_mensal',
-  )
+  const [abaAtiva, setAbaAtiva] = useFiltroPersistente<
+    'grade_mensal' | 'distribuicao_diaria' | 'acompanhamento_envios'
+  >('metas', 'aba', 'grade_mensal')
 
   // Configuração do modelo da loja
   const [modelos, setModelos] = useState<MetaModeloOperacao[]>([])
@@ -142,6 +150,7 @@ export const Metas: React.FC = () => {
   const [exportandoPdf, setExportandoPdf] = useState(false)
   const [exportandoXlsxLoja, setExportandoXlsxLoja] = useState(false)
   const [exportandoZipTodas, setExportandoZipTodas] = useState(false)
+  const [enviandoEmailLoja, setEnviandoEmailLoja] = useState(false)
 
   // Modais
   const [modalImportacaoOpen, setModalImportacaoOpen] = useState(false)
@@ -1010,6 +1019,140 @@ export const Metas: React.FC = () => {
                     )}
                     Exportar todas (ZIP)
                   </Button>
+
+                  {/* Botão Enviar por WhatsApp (manual via wa.me) */}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!lojaAtiva || modoTodasLojas || !lojaSelecionadaId}
+                    onClick={() => {
+                      if (!lojaAtiva) return
+                      const numDigits = (lojaAtiva.whatsapp_envio_metas || '').replace(/\D/g, '')
+                      const comp = `${anoSelecionado}-${String(mesDistribuicao).padStart(2, '0')}`
+                      const mesNome =
+                        MESES.find((m) => m.num === mesDistribuicao)?.nome ||
+                        `Mês ${mesDistribuicao}`
+
+                      // Calcula totais do mês da distribuição
+                      let somaRealizado = 0
+                      let metaRef = 0
+                      for (const d of distribuicaoDiaria) {
+                        somaRealizado += d.realizado_faturamento_dia || 0
+                        metaRef += d.meta_mec_dia || d.meta_1_dia || d.meta_faturamento_dia || 0
+                      }
+
+                      // Se metaRef for 0 na distribuição, tenta pegar da meta mensal
+                      if (metaRef === 0 && metaMensalCompetenciaAtual) {
+                        metaRef =
+                          metaMensalCompetenciaAtual.meta_mec ||
+                          metaMensalCompetenciaAtual.meta_1 ||
+                          metaMensalCompetenciaAtual.meta_cacau ||
+                          0
+                      }
+
+                      const ating = metaRef > 0 ? (somaRealizado / metaRef) * 100 : 0
+
+                      const msg = [
+                        `*Resumo de Metas — ${lojaAtiva.codigo} (${lojaAtiva.nome})*`,
+                        `Competência: ${mesNome}/${anoSelecionado}`,
+                        ``,
+                        `• *Meta do Mês:* ${formatBRL(metaRef)}`,
+                        `• *Realizado:* ${formatBRL(somaRealizado)}`,
+                        `• *Atingimento:* ${ating.toFixed(1)}%`,
+                        ``,
+                        `_Acompanhamento gerado pelo Gestão Grupo MeC_`,
+                      ].join('\n')
+
+                      const encoded = encodeURIComponent(msg)
+                      const phoneParam = numDigits
+                        ? `${numDigits.startsWith('55') ? numDigits : `55${numDigits}`}`
+                        : ''
+                      const url = phoneParam
+                        ? `https://wa.me/${phoneParam}?text=${encoded}`
+                        : `https://wa.me/?text=${encoded}`
+
+                      window.open(url, '_blank')
+                    }}
+                    className="text-xs h-9 gap-1.5 border-emerald-300 bg-white hover:bg-emerald-50 text-emerald-800 font-medium disabled:opacity-50"
+                    title={
+                      lojaAtiva?.whatsapp_envio_metas
+                        ? `Enviar resumo por WhatsApp para ${lojaAtiva.whatsapp_envio_metas}`
+                        : 'Abrir WhatsApp com mensagem pronta de resumo (meta/realizado/%)'
+                    }
+                  >
+                    <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
+                    Enviar por WhatsApp
+                  </Button>
+
+                  {/* Botão Enviar por E-mail (disparo manual imediato para a loja selecionada) */}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={
+                      enviandoEmailLoja || !lojaAtiva || modoTodasLojas || !lojaSelecionadaId
+                    }
+                    onClick={async () => {
+                      if (!lojaAtiva) return
+                      const comp = `${anoSelecionado}-${String(mesDistribuicao).padStart(2, '0')}`
+                      if (!lojaAtiva.email_envio_metas?.trim()) {
+                        toast({
+                          title: 'Loja sem e-mail cadastrado',
+                          description:
+                            'Cadastre ao menos um e-mail em Cadastros Gerais > Lojas para enviar as metas.',
+                          variant: 'destructive',
+                        })
+                        return
+                      }
+
+                      setEnviandoEmailLoja(true)
+                      try {
+                        const res = await dispararEnvioMetasEmailLoja(
+                          lojaAtiva,
+                          comp,
+                          distribuicaoDiaria,
+                        )
+                        if (res.status === 'enviado') {
+                          toast({
+                            title: 'E-mail enviado com sucesso',
+                            description: `XLSX de metas enviado para: ${res.destinatarios}`,
+                          })
+                        } else if (res.status === 'sem_email') {
+                          toast({
+                            title: 'Sem e-mail cadastrado',
+                            description: res.mensagem,
+                            variant: 'destructive',
+                          })
+                        } else {
+                          toast({
+                            title: 'Falha no envio',
+                            description: res.mensagem,
+                            variant: 'destructive',
+                          })
+                        }
+                      } catch (err: any) {
+                        toast({
+                          title: 'Erro ao disparar envio',
+                          description: err?.message || 'Falha ao processar envio de e-mail.',
+                          variant: 'destructive',
+                        })
+                      } finally {
+                        setEnviandoEmailLoja(false)
+                      }
+                    }}
+                    className="text-xs h-9 gap-1.5 border-indigo-300 bg-white hover:bg-indigo-50 text-indigo-800 font-medium disabled:opacity-50"
+                    title={
+                      lojaAtiva?.email_envio_metas
+                        ? `Enviar XLSX por e-mail para: ${lojaAtiva.email_envio_metas}`
+                        : 'Cadastre o e-mail no cadastro da loja para enviar'
+                    }
+                  >
+                    {enviandoEmailLoja ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600" />
+                    ) : (
+                      <Mail className="w-3.5 h-3.5 text-indigo-600" />
+                    )}
+                    Enviar por E-mail
+                  </Button>
                 </>
               )}
             </div>
@@ -1059,6 +1202,27 @@ export const Metas: React.FC = () => {
         >
           <CalendarDays className="w-3.5 h-3.5" />
           Distribuição Diária de Metas
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setAbaAtiva('acompanhamento_envios')}
+          style={
+            abaAtiva === 'acompanhamento_envios'
+              ? {
+                  backgroundColor: 'var(--cor-cabecalho-fundo, #0f172a)',
+                  color: 'var(--cor-cabecalho-texto, #ffffff)',
+                }
+              : undefined
+          }
+          className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 ${
+            abaAtiva === 'acompanhamento_envios'
+              ? 'shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+          }`}
+        >
+          <Mail className="w-3.5 h-3.5" />
+          Acompanhamento de Envios
         </button>
 
         <div className="ml-auto flex items-center gap-3 text-xs text-slate-500">
@@ -2658,6 +2822,15 @@ export const Metas: React.FC = () => {
                 )}
               </div>
             </div>
+          )}
+
+          {/* ABA 3: ACOMPANHAMENTO DE ENVIOS MENSAIS */}
+          {abaAtiva === 'acompanhamento_envios' && (
+            <PainelAcompanhamentoEnviosMetas
+              competencia={`${anoSelecionado}-${String(mesDistribuicao).padStart(2, '0')}`}
+              lojas={lojas}
+              podeDisparar={podeEditarMetas}
+            />
           )}
         </>
       )}
