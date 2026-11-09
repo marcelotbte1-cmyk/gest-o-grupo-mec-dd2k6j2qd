@@ -51,7 +51,7 @@ import { ModalImportarFechamentosRetroativos } from '@/components/metas/ModalImp
 import { GradeConsolidadaGrupo, LojaMetasAgrupadas } from '@/components/metas/GradeConsolidadaGrupo'
 import {
   carregarHistoricoTmTicketsAnoAnterior,
-  enriquecerDistribuicaoComTmTicketsAutomaticos,
+  regenerarEPersistirTmTicketsDistribuicao,
 } from '@/services/metasDistribuicaoTmTicketsLoader'
 import {
   FileDown,
@@ -400,10 +400,11 @@ export const Metas: React.FC = () => {
         metaMensalFaturamento: metaMensalFat,
       })
 
-      const dadosEnriquecidos = enriquecerDistribuicaoComTmTicketsAutomaticos(
-        dados,
-        historicoAnoAnterior,
-      )
+      const dadosEnriquecidos = await regenerarEPersistirTmTicketsDistribuicao({
+        distribuicao: dados,
+        historico: historicoAnoAnterior,
+        usuarioId: user?.id,
+      })
 
       setDistribuicaoDiaria(dadosEnriquecidos)
     } catch (err) {

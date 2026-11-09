@@ -1262,7 +1262,10 @@ export async function gerarDistribuicaoDiaria(
     // - meta_tickets_dia = realizado_tickets_dia 2025 do dia equivalente × FATOR (arredondado para inteiro)
     // - Se não tiver realizado_tickets_dia preenchido em 2025: ratear meta_ticketsMensal pelo MESMO peso
     // - meta_tm_dia = meta_faturamento_dia ÷ meta_tickets_dia (tickets zero -> TM zero)
-    // Comportamento sem peso específico: mantém regra existente
+    // Cálculo de Tickets e TM diários:
+    // NUNCA usar meta_tm da competência futura como fallback/divisor.
+    // TM diário é derivado do histórico do ano anterior enriquecido pelo índice,
+    // ou se houver proposta específica de tickets de 2025.
     let metaTicketsDia = 0
     let metaTmDia = 0
 
@@ -1276,19 +1279,19 @@ export async function gerarDistribuicaoDiaria(
           metaTicketsDia = Math.round(tks2025 * fatorCrescimento2025)
         } else if (metaTicketsMensal && metaTicketsMensal > 0) {
           metaTicketsDia = Math.round(metaTicketsMensal * proporcao)
-        } else if (metaTmMensal && metaTmMensal > 0) {
-          metaTicketsDia = Math.round(metaFatDia / metaTmMensal)
         }
         metaTmDia = metaTicketsDia > 0 ? Math.round((metaFatDia / metaTicketsDia) * 100) / 100 : 0
       }
     } else {
-      metaTmDia = metaTmMensal || 0
-      metaTicketsDia =
-        metaTmDia > 0
-          ? Math.round(metaFatDia / metaTmDia)
-          : metaTicketsMensal
-            ? Math.round(metaTicketsMensal * proporcao)
-            : 0
+      // Sem peso específico: se metaTicketsMensal estiver definida, ratear por proporção.
+      // NUNCA usar metaTmMensal da competência futura para dividir metaFatDia.
+      if (metaTicketsMensal && metaTicketsMensal > 0) {
+        metaTicketsDia = Math.round(metaTicketsMensal * proporcao)
+        metaTmDia = metaTicketsDia > 0 ? Math.round((metaFatDia / metaTicketsDia) * 100) / 100 : 0
+      } else {
+        metaTicketsDia = 0
+        metaTmDia = 0
+      }
     }
 
     // Ajuste de arredondamento no último dia com venda: o somatório do faturamento

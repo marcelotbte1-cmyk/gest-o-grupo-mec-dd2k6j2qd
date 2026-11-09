@@ -27,34 +27,34 @@ describe('metasDistribuicaoTmTicketsService', () => {
   })
 
   describe('calcularMetaDiaTmTickets', () => {
-    it('aplica índice de 1,10 sobre TM e tickets com coerência matemática TM × tickets ≈ faturamento', () => {
-      // Histórico 2025: TM = 50,00, Tickets = 20 (Faturamento histórico = 1.000)
-      // Índice = 1,10 (+10%)
-      // Meta de faturamento do dia = 1.100,00
+    it('aplica índice sobre TM histórico mensal e deriva tickets pelo faturamento do dia', () => {
+      // Exemplo real da L01 nov/2026:
+      // TM histórico nov/2025 = 42,15. Realizado nov/2025 = 374.008,61. Meta nov/2026 = 415.000.
+      // Índice = 415000 / 374008.61 = 1,10959...
+      // TM meta do mês = 42.15 * 1.10959 = ~46.77
+      // Dia com meta R$ 12.981: tickets = 12981 / 46.77 = ~277 tickets (casa das centenas, nunca 1-2!)
+      const indice = 415000 / 374008.61
       const res = calcularMetaDiaTmTickets({
         dia: 1,
-        tmHistorico: 50.0,
-        ticketsHistorico: 20,
-        indice: 1.1,
-        metaFaturamentoDia: 1100.0,
+        tmHistoricoMensal: 42.15,
+        indice,
+        metaFaturamentoDia: 12981,
         anoHistorico: 2025,
       })
 
       expect(res.temHistorico).toBe(true)
       expect(res.origem).toBe('automatico_ano_anterior')
-      // Tickets = 20 * 1.1 = 22
-      expect(res.metaTicketsDia).toBe(22)
-      // TM = 1100 / 22 = 50.00 (ou próximo de 50 * 1.1)
-      expect(res.metaTmDia).toBe(50.0)
-      // Coerência matemática
-      expect(Math.round(res.metaTmDia * res.metaTicketsDia)).toBe(1100)
+      expect(res.metaTmDia).toBeCloseTo(46.77, 1)
+      expect(res.metaTicketsDia).toBeGreaterThanOrEqual(270)
+      expect(res.metaTicketsDia).toBeLessThanOrEqual(285)
+      // Coerência matemática: TM * tickets ≈ faturamento
+      expect(Math.abs(res.metaTmDia * res.metaTicketsDia - 12981)).toBeLessThan(50)
     })
 
     it('retorna campos vazios/zerados com texto de apoio quando dia não tem histórico', () => {
       const res = calcularMetaDiaTmTickets({
         dia: 15,
-        tmHistorico: 0,
-        ticketsHistorico: 0,
+        tmHistoricoMensal: 0,
         indice: 1.1,
         metaFaturamentoDia: 2500,
         anoHistorico: 2025,
@@ -65,38 +65,6 @@ describe('metasDistribuicaoTmTicketsService', () => {
       expect(res.metaTmDia).toBe(0)
       expect(res.metaTicketsDia).toBe(0)
       expect(res.textoApoio).toBe('sem histórico 2025')
-    })
-
-    it('calcula quando apenas TM histórico existe', () => {
-      const res = calcularMetaDiaTmTickets({
-        dia: 5,
-        tmHistorico: 60.0,
-        ticketsHistorico: 0,
-        indice: 1.1,
-        metaFaturamentoDia: 1320.0,
-      })
-
-      expect(res.temHistorico).toBe(true)
-      // TM com índice = 66,00
-      expect(res.metaTmDia).toBe(66.0)
-      // Tickets derivados de 1320 / 66 = 20
-      expect(res.metaTicketsDia).toBe(20)
-    })
-
-    it('calcula quando apenas Tickets histórico existe', () => {
-      const res = calcularMetaDiaTmTickets({
-        dia: 8,
-        tmHistorico: 0,
-        ticketsHistorico: 25,
-        indice: 1.2,
-        metaFaturamentoDia: 1500.0,
-      })
-
-      expect(res.temHistorico).toBe(true)
-      // Tickets com índice = 25 * 1.2 = 30
-      expect(res.metaTicketsDia).toBe(30)
-      // TM derivado de 1500 / 30 = 50.00
-      expect(res.metaTmDia).toBe(50.0)
     })
   })
 
@@ -128,9 +96,9 @@ describe('metasDistribuicaoTmTicketsService', () => {
       expect(res[0].meta_tm_dia).toBe(80.0)
       expect(res[0].meta_tickets_dia).toBe(12)
 
-      // Dia 2 preencheu automático
-      expect(res[1].meta_tickets_dia).toBe(22)
-      expect(res[1].meta_tm_dia).toBe(50.0)
+      // Dia 2 preencheu automático: TM = 50 * 1.1 = 55, tickets = 1100 / 55 = 20
+      expect(res[1].meta_tickets_dia).toBe(20)
+      expect(res[1].meta_tm_dia).toBe(55.0)
     })
 
     it('marca textoApoioTmTickets quando sem histórico', () => {

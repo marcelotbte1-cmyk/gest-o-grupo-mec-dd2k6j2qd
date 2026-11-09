@@ -750,11 +750,7 @@ export function calcularDistribuicaoFuturaPura(params: {
       // gravada os define; caso contrário, rateio pela meta de tickets mensal.
       const tks2025PorData = extrairTickets2025PorData(historicoDias)
       const metaTicketsMensalEfetiva =
-        metas.metaTicketsMensal && metas.metaTicketsMensal > 0
-          ? metas.metaTicketsMensal
-          : metas.metaTmMensal && metas.metaTmMensal > 0
-            ? Math.round(metas.metaFaturamentoMensal / metas.metaTmMensal)
-            : 0
+        metas.metaTicketsMensal && metas.metaTicketsMensal > 0 ? metas.metaTicketsMensal : 0
 
       const diaSemanal: { metaTicketsDia: number; metaTmDia: number }[] = []
       for (const d of diasMontados) {
@@ -908,9 +904,6 @@ export function calcularDistribuicaoFuturaPura(params: {
           metaTmDia = Math.round(tmHist * indiceAnoAnterior * 100) / 100
           metaTicketsDia = metaTmDia > 0 && metaFatDia > 0 ? Math.round(metaFatDia / metaTmDia) : 0
         }
-      } else if (metas.metaTmMensal && metas.metaTmMensal > 0) {
-        metaTmDia = metas.metaTmMensal
-        metaTicketsDia = Math.round(metaFatDia / metaTmDia)
       } else if (metas.metaTicketsMensal && metas.metaTicketsMensal > 0) {
         metaTicketsDia = Math.round(metas.metaTicketsMensal * proporcao)
         metaTmDia = metaTicketsDia > 0 ? Math.round((metaFatDia / metaTicketsDia) * 100) / 100 : 0
