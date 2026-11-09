@@ -96,7 +96,15 @@ import {
 import { calcularStatusContrato, type StatusExperienciaCalculado } from '@/lib/contratos'
 
 export const ColaboradoresLista: React.FC = () => {
-  const { lojaAtiva, hasAccessRH, canViewSensibleRHData, can, isAdmin } = useAuth()
+  const {
+    lojaAtiva,
+    canAccessAllStores,
+    lojasAutorizadas,
+    hasAccessRH,
+    canViewSensibleRHData,
+    can,
+    isAdmin,
+  } = useAuth()
   const { toast } = useToast()
   const navigate = useNavigate()
 
@@ -124,12 +132,20 @@ export const ColaboradoresLista: React.FC = () => {
     return null
   }, [])
 
-  const [filtroLojaRegistro, setFiltroLojaRegistro] = useState<string>(
-    filtrosIniciaisSalvos?.lojaRegistro || 'all',
-  )
-  const [filtroLojaAtuante, setFiltroLojaAtuante] = useState<string>(
-    filtrosIniciaisSalvos?.lojaAtuante || 'all',
-  )
+  const [filtroLojaRegistro, setFiltroLojaRegistro] = useState<string>(() => {
+    const salvo = filtrosIniciaisSalvos?.lojaRegistro
+    if (!canAccessAllStores && (!salvo || salvo === 'all')) {
+      return lojaAtiva?.id || 'all'
+    }
+    return salvo || (canAccessAllStores ? 'all' : lojaAtiva?.id || 'all')
+  })
+  const [filtroLojaAtuante, setFiltroLojaAtuante] = useState<string>(() => {
+    const salvo = filtrosIniciaisSalvos?.lojaAtuante
+    if (!canAccessAllStores && (!salvo || salvo === 'all')) {
+      return lojaAtiva?.id || 'all'
+    }
+    return salvo || (canAccessAllStores ? 'all' : lojaAtiva?.id || 'all')
+  })
   const [filtroSituacao, setFiltroSituacao] = useState<string>(
     filtrosIniciaisSalvos?.situacao || 'all',
   )
@@ -169,9 +185,18 @@ export const ColaboradoresLista: React.FC = () => {
   const [idsFeriasHoje, setIdsFeriasHoje] = useState<Set<string>>(new Set())
   const [idsFolgaHoje, setIdsFolgaHoje] = useState<Set<string>>(new Set())
 
+  // Se usuário não tiver acesso a todas as lojas e o filtro for 'all', forçar lojaAtiva
+  useEffect(() => {
+    if (!canAccessAllStores && lojaAtiva) {
+      if (filtroLojaRegistro === 'all') setFiltroLojaRegistro(lojaAtiva.id)
+      if (filtroLojaAtuante === 'all') setFiltroLojaAtuante(lojaAtiva.id)
+    }
+  }, [canAccessAllStores, lojaAtiva, filtroLojaRegistro, filtroLojaAtuante])
+
   const handleLimparFiltros = () => {
-    setFiltroLojaRegistro('all')
-    setFiltroLojaAtuante('all')
+    const padraoLoja = canAccessAllStores ? 'all' : lojaAtiva?.id || 'all'
+    setFiltroLojaRegistro(padraoLoja)
+    setFiltroLojaAtuante(padraoLoja)
     setFiltroSituacao('all')
     setFiltroCargo('all')
     setFiltroVinculo('all')
@@ -1182,8 +1207,8 @@ export const ColaboradoresLista: React.FC = () => {
                       <SelectValue placeholder="Todas as Lojas" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="all">Todas</SelectItem>
-                      {lojas.map((l) => (
+                      {canAccessAllStores && <SelectItem value="all">Todas</SelectItem>}
+                      {(canAccessAllStores ? lojas : lojasAutorizadas).map((l) => (
                         <SelectItem key={l.id} value={l.id}>
                           {l.codigo?.toUpperCase() === 'RET' ? 'Retaguarda' : l.codigo} - {l.nome}
                         </SelectItem>
@@ -1199,8 +1224,8 @@ export const ColaboradoresLista: React.FC = () => {
                       <SelectValue placeholder="Todas as Lojas" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="all">Todas</SelectItem>
-                      {lojas.map((l) => (
+                      {canAccessAllStores && <SelectItem value="all">Todas</SelectItem>}
+                      {(canAccessAllStores ? lojas : lojasAutorizadas).map((l) => (
                         <SelectItem key={l.id} value={l.id}>
                           {l.codigo?.toUpperCase() === 'RET' ? 'Retaguarda' : l.codigo} - {l.nome}
                         </SelectItem>

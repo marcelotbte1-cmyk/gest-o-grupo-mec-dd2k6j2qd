@@ -28,11 +28,15 @@ import {
 import { useToast } from '@/hooks/use-toast'
 import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
 import {
-  LinhaCaixinhaItem,
+  LinhaCaixinhaItem as LinhaCaixinhaItemBase,
   ResultadoParseCaixinha,
   parseCaixinhaWorkbook,
   salvarLoteCaixinha,
 } from '@/services/caixinhaImportParser'
+
+export interface LinhaCaixinhaItem extends LinhaCaixinhaItemBase {
+  lojaCodigo?: string
+}
 
 // Lista fixa oficial de pré-descrições cadastradas da Caixinha (valores exatos)
 export const DESCRICOES_CAIXINHA_PADRAO = [
@@ -76,15 +80,21 @@ export const DESCRICOES_CAIXINHA_PADRAO = [
 ]
 
 export const Caixinha: React.FC = () => {
-  const { user, lojasAutorizadas, lojaAtiva, setLojaAtiva, isAdmin } = useAuth()
+  const { user, lojasAutorizadas, lojaAtiva, setLojaAtiva, canAccessAllStores, isAdmin } = useAuth()
   const { toast } = useToast()
 
   // Seleção de Loja
   const [lojaSelecionadaId, setLojaSelecionadaId] = useFiltroPersistente<string>(
     'caixinha',
     'loja',
-    lojaAtiva?.id || '',
+    canAccessAllStores ? 'all' : lojaAtiva?.id || '',
   )
+
+  useEffect(() => {
+    if (!canAccessAllStores && lojaAtiva && lojaSelecionadaId === 'all') {
+      setLojaSelecionadaId(lojaAtiva.id)
+    }
+  }, [canAccessAllStores, lojaAtiva, lojaSelecionadaId, setLojaSelecionadaId])
 
   // Lista de Movimentos da Loja Selecionada
   const [movimentos, setMovimentos] = useState<LinhaCaixinhaItem[]>([])
@@ -156,12 +166,24 @@ export const Caixinha: React.FC = () => {
     if (!lojaSelecionadaId) return
     try {
       setLoading(true)
+
+      const isTodas = lojaSelecionadaId === 'all'
+      let filterPb: string | undefined = undefined
+
+      if (!isTodas) {
+        filterPb = `loja_id = '${lojaSelecionadaId}'`
+      } else if (!canAccessAllStores && lojasAutorizadas.length > 0) {
+        filterPb = lojasAutorizadas.map((l) => `loja_id = '${l.id}'`).join(' || ')
+      }
+
       const records = await pb.collection('caixinha_movimentos').getFullList({
-        filter: `loja_id = '${lojaSelecionadaId}'`,
+        filter: filterPb,
+        expand: 'loja_id',
         sort: 'data,created',
       })
 
-      // Mapeia e recalcula saldo corrente linha a linha
+      // Se for loja única, recalcula saldo corrente acumulado linha a linha
+      // Se for "all", recalcula saldo acumulado consolidado no tempo
       let saldoAcumulado = 0
       const itensMapeados: LinhaCaixinhaItem[] = records.map((r: any) => {
         const credito =
@@ -170,6 +192,10 @@ export const Caixinha: React.FC = () => {
         const dataIso = r.data ? r.data.split(/[T\s]/)[0] : ''
 
         saldoAcumulado = Math.round((saldoAcumulado + credito - debito) * 100) / 100
+
+        const lojaExpand = r.expand?.loja_id
+        const codigoLoja =
+          lojaExpand?.codigo || lojasAutorizadas.find((l) => l.id === r.loja_id)?.codigo || ''
 
         return {
           id: r.id,
@@ -183,6 +209,7 @@ export const Caixinha: React.FC = () => {
           tipo: r.tipo,
           fechamentoId: r.fechamento_id,
           chaveDedup: r.chave_dedup,
+          lojaCodigo: codigoLoja,
         }
       })
 
@@ -242,8 +269,9 @@ export const Caixinha: React.FC = () => {
   // Handler de Novo Lançamento Manual
   const handleSalvarManual = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!lojaSelecionadaId) {
-      toast({ title: 'Selecione uma loja', variant: 'destructive' })
+    const lojaDestinoId = lojaSelecionadaId === 'all' ? lojaAtiva?.id : lojaSelecionadaId
+    if (!lojaDestinoId) {
+      toast({ title: 'Selecione uma loja específica para lançar', variant: 'destructive' })
       return
     }
     const valorNum = parseFloat(novoValor.replace(',', '.'))
@@ -266,10 +294,10 @@ export const Caixinha: React.FC = () => {
       const debito = novoTipo === 'debito' ? valorNum : 0
       const dataPb = `${novaData} 00:00:00.000Z`
       const descLimpa = novaDescricao.trim().toLowerCase().replace(/\s+/g, '_').substring(0, 40)
-      const chaveDedup = `cx_man_${lojaSelecionadaId}_${novaData}_${descLimpa}_${Date.now()}`
+      const chaveDedup = `cx_man_${lojaDestinoId}_${novaData}_${descLimpa}_${Date.now()}`
 
       await pb.collection('caixinha_movimentos').create({
-        loja_id: lojaSelecionadaId,
+        loja_id: lojaDestinoId,
         tipo: novoTipo === 'credito' ? 'Entrada' : 'Saída',
         mes_ref: novoMesRef.trim(),
         data: dataPb,
@@ -357,12 +385,19 @@ export const Caixinha: React.FC = () => {
 
   // Handler de Confirmação da Importação
   const handleConfirmarImportacao = async () => {
-    if (!parseResultado || !lojaSelecionadaId) return
+    const lojaDestinoId = lojaSelecionadaId === 'all' ? lojaAtiva?.id : lojaSelecionadaId
+    if (!parseResultado || !lojaDestinoId) {
+      toast({
+        title: 'Selecione uma loja específica para importar a planilha',
+        variant: 'destructive',
+      })
+      return
+    }
 
     try {
       setSalvandoImportacao(true)
       const res = await salvarLoteCaixinha({
-        lojaId: lojaSelecionadaId,
+        lojaId: lojaDestinoId,
         linhas: parseResultado.linhas,
         usuarioId: user?.id,
       })
@@ -408,12 +443,16 @@ export const Caixinha: React.FC = () => {
             value={lojaSelecionadaId}
             aria-label="Selecionar Loja"
             onChange={(e) => {
-              setLojaSelecionadaId(e.target.value)
-              const lj = lojasAutorizadas.find((l) => l.id === e.target.value)
-              if (lj) setLojaAtiva(lj)
+              const val = e.target.value
+              setLojaSelecionadaId(val)
+              if (val !== 'all') {
+                const lj = lojasAutorizadas.find((l) => l.id === val)
+                if (lj) setLojaAtiva(lj)
+              }
             }}
             className="h-8 px-2.5 rounded border border-slate-300 bg-white text-xs font-semibold text-slate-800"
           >
+            {canAccessAllStores && <option value="all">Todas as Lojas</option>}
             {lojasAutorizadas.map((l) => (
               <option key={l.id} value={l.id}>
                 {l.codigo} — {l.nome}
@@ -455,7 +494,7 @@ export const Caixinha: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
         <Card className="p-3 border-slate-200 shadow-sm bg-white">
           <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-            Saldo Atual da Loja
+            {lojaSelecionadaId === 'all' ? 'Saldo Consolidado (Todas)' : 'Saldo Atual da Loja'}
           </span>
           <div
             className={`text-xl font-bold font-mono ${
@@ -465,7 +504,9 @@ export const Caixinha: React.FC = () => {
             {formatBRL(totais.saldoFinal)}
           </div>
           <span className="text-[10px] text-slate-500 font-normal">
-            {lojaAtual?.codigo} — Crumb acumulado
+            {lojaSelecionadaId === 'all'
+              ? 'Todas as lojas autorizadas'
+              : `${lojaAtual?.codigo} — Crumb acumulado`}
           </span>
         </Card>
 
@@ -545,6 +586,9 @@ export const Caixinha: React.FC = () => {
           <table className="w-full text-xs text-left border-collapse">
             <thead className="bg-slate-100 text-slate-700 uppercase tracking-wider text-[10px] sticky top-0 z-10 border-b border-slate-200">
               <tr>
+                {lojaSelecionadaId === 'all' && (
+                  <th className="p-2.5 border-r border-slate-200 text-center w-20">LOJA</th>
+                )}
                 <th className="p-2.5 border-r border-slate-200 text-center w-24">MÊS REF</th>
                 <th className="p-2.5 border-r border-slate-200 text-center w-24">DATA</th>
                 <th className="p-2.5 border-r border-slate-200">DESCRIÇÃO</th>
@@ -562,15 +606,21 @@ export const Caixinha: React.FC = () => {
             <tbody className="divide-y divide-slate-100 font-mono">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="p-8 text-center text-slate-400">
-                    Carregando livro de caixinha da {lojaAtual?.codigo}...
+                  <td
+                    colSpan={lojaSelecionadaId === 'all' ? 9 : 8}
+                    className="p-8 text-center text-slate-400"
+                  >
+                    Carregando livro de caixinha...
                   </td>
                 </tr>
               ) : movimentosExibidos.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-8 text-center text-slate-400">
-                    Nenhum lançamento no caixinha desta loja. Importe a planilha XLSX ou adicione um
-                    novo lançamento.
+                  <td
+                    colSpan={lojaSelecionadaId === 'all' ? 9 : 8}
+                    className="p-8 text-center text-slate-400"
+                  >
+                    Nenhum lançamento no caixinha. Importe a planilha XLSX ou adicione um novo
+                    lançamento.
                   </td>
                 </tr>
               ) : (
@@ -586,6 +636,13 @@ export const Caixinha: React.FC = () => {
                         isSaldoInicial ? 'bg-amber-50/70 font-semibold' : ''
                       }`}
                     >
+                      {/* LOJA (quando Todas as lojas selecionado) */}
+                      {lojaSelecionadaId === 'all' && (
+                        <td className="p-2 border-r border-slate-200 text-center font-sans font-semibold text-slate-700">
+                          {m.lojaCodigo || '—'}
+                        </td>
+                      )}
+
                       {/* MÊS REF */}
                       <td className="p-2 border-r border-slate-200 text-center text-slate-700 font-sans">
                         {m.mesRef || '—'}

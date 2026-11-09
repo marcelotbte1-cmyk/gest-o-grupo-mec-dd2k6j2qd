@@ -22,7 +22,20 @@ import { formatarDataBR } from '@/lib/formatters'
 
 export const Ocorrencias: React.FC = () => {
   const [searchParams] = useSearchParams()
-  const { lojaAtiva, canAccessAllStores, user, can, isAdmin } = useAuth()
+  const { lojaAtiva, setLojaAtiva, lojasAutorizadas, canAccessAllStores, user, can, isAdmin } =
+    useAuth()
+  const [lojaSelecionadaId, setLojaSelecionadaId] = useFiltroPersistente<string>(
+    'ocorrencias',
+    'loja',
+    canAccessAllStores ? 'all' : lojaAtiva?.id || '',
+  )
+
+  useEffect(() => {
+    if (!canAccessAllStores && lojaAtiva && lojaSelecionadaId === 'all') {
+      setLojaSelecionadaId(lojaAtiva.id)
+    }
+  }, [canAccessAllStores, lojaAtiva, lojaSelecionadaId, setLojaSelecionadaId])
+
   const [ocorrencias, setOcorrencias] = useState<Ocorrencia[]>([])
   const [loading, setLoading] = useState(true)
   const [statusFiltro, setStatusFiltro] = useFiltroPersistente<string>(
@@ -74,9 +87,18 @@ export const Ocorrencias: React.FC = () => {
     try {
       setLoading(true)
       const filters: string[] = []
-      if (!canAccessAllStores && lojaAtiva) {
-        filters.push(`loja_id = '${lojaAtiva.id}'`)
+      const isTodas = lojaSelecionadaId === 'all'
+
+      if (!isTodas) {
+        const idAlvo = lojaSelecionadaId || lojaAtiva?.id
+        if (idAlvo) {
+          filters.push(`loja_id = '${idAlvo}'`)
+        }
+      } else if (!canAccessAllStores && lojasAutorizadas.length > 0) {
+        const cond = lojasAutorizadas.map((l) => `loja_id = '${l.id}'`).join(' || ')
+        filters.push(`(${cond})`)
       }
+
       if (statusFiltro !== 'todos') {
         filters.push(`status = '${statusFiltro}'`)
       }
@@ -96,7 +118,7 @@ export const Ocorrencias: React.FC = () => {
 
   useEffect(() => {
     carregarOcorrencias()
-  }, [lojaAtiva, statusFiltro])
+  }, [lojaSelecionadaId, lojaAtiva, statusFiltro])
 
   const handleSalvarManual = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -255,19 +277,45 @@ export const Ocorrencias: React.FC = () => {
 
       {/* Filtros */}
       <Card className="border-slate-200 shadow-sm p-4">
-        <div className="flex items-center justify-between text-xs">
-          <div className="flex items-center gap-2">
-            <span className="font-medium text-slate-600">Filtrar por Status:</span>
-            <select
-              value={statusFiltro}
-              onChange={(e) => setStatusFiltro(e.target.value)}
-              className="h-8 px-2 rounded border border-slate-200 bg-white"
-            >
-              <option value="todos">Todas as Ocorrências</option>
-              <option value="Aberta">Abertas</option>
-              <option value="Em análise">Em análise</option>
-              <option value="Resolvida">Resolvidas</option>
-            </select>
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="flex items-center gap-2">
+              <span className="font-medium text-slate-600">Loja:</span>
+              <select
+                value={lojaSelecionadaId}
+                aria-label="Selecionar Loja"
+                onChange={(e) => {
+                  const val = e.target.value
+                  setLojaSelecionadaId(val)
+                  if (val !== 'all') {
+                    const lj = lojasAutorizadas.find((l) => l.id === val)
+                    if (lj) setLojaAtiva(lj)
+                  }
+                }}
+                className="h-8 px-2 rounded border border-slate-200 bg-white text-xs font-semibold text-slate-800"
+              >
+                {canAccessAllStores && <option value="all">Todas as Lojas</option>}
+                {lojasAutorizadas.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.codigo} — {l.nome}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="font-medium text-slate-600">Status:</span>
+              <select
+                value={statusFiltro}
+                onChange={(e) => setStatusFiltro(e.target.value)}
+                className="h-8 px-2 rounded border border-slate-200 bg-white"
+              >
+                <option value="todos">Todas as Ocorrências</option>
+                <option value="Aberta">Abertas</option>
+                <option value="Em análise">Em análise</option>
+                <option value="Resolvida">Resolvidas</option>
+              </select>
+            </div>
           </div>
           <span className="text-slate-400 font-medium">Total listado: {ocorrencias.length}</span>
         </div>

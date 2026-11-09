@@ -41,7 +41,7 @@ import { calcularStatusContrato } from '@/lib/contratos'
 import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
 
 export function RelatorioGestaoColaboradores() {
-  const { can, isAdmin } = useAuth()
+  const { lojaAtiva, canAccessAllStores, lojasAutorizadas, can, isAdmin } = useAuth()
   const { toast } = useToast()
 
   const [loading, setLoading] = useState(true)
@@ -64,15 +64,30 @@ export function RelatorioGestaoColaboradores() {
     'all',
   )
   const [filtroLojaAtuante, setFiltroLojaAtuante] = useFiltroPersistente<string>(
-    'rh_relatorio_gestao',
-    'lojaAtuante',
-    'all',
+    'relatorio_gestao_colaboradores',
+    'loja_atuante',
+    canAccessAllStores ? 'all' : lojaAtiva?.id || 'all',
   )
   const [filtroLojaRegistro, setFiltroLojaRegistro] = useFiltroPersistente<string>(
-    'rh_relatorio_gestao',
-    'lojaRegistro',
-    'all',
+    'relatorio_gestao_colaboradores',
+    'loja_registro',
+    canAccessAllStores ? 'all' : lojaAtiva?.id || 'all',
   )
+
+  useEffect(() => {
+    if (!canAccessAllStores && lojaAtiva) {
+      if (filtroLojaAtuante === 'all') setFiltroLojaAtuante(lojaAtiva.id)
+      if (filtroLojaRegistro === 'all') setFiltroLojaRegistro(lojaAtiva.id)
+    }
+  }, [
+    canAccessAllStores,
+    lojaAtiva,
+    filtroLojaAtuante,
+    filtroLojaRegistro,
+    setFiltroLojaAtuante,
+    setFiltroLojaRegistro,
+  ])
+
   const [filtroCargo, setFiltroCargo] = useFiltroPersistente<string>(
     'rh_relatorio_gestao',
     'cargo',
@@ -480,8 +495,8 @@ export function RelatorioGestaoColaboradores() {
                   <SelectValue placeholder="Todas as lojas" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">Todas as lojas</SelectItem>
-                  {lojas.map((l) => (
+                  {canAccessAllStores && <SelectItem value="all">Todas as lojas</SelectItem>}
+                  {(canAccessAllStores ? lojas : lojasAutorizadas).map((l) => (
                     <SelectItem key={l.id} value={l.id}>
                       {l.codigo} - {l.nome}
                     </SelectItem>
@@ -497,8 +512,8 @@ export function RelatorioGestaoColaboradores() {
                   <SelectValue placeholder="Todas as lojas" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">Todas as lojas</SelectItem>
-                  {lojas.map((l) => (
+                  {canAccessAllStores && <SelectItem value="all">Todas as lojas</SelectItem>}
+                  {(canAccessAllStores ? lojas : lojasAutorizadas).map((l) => (
                     <SelectItem key={l.id} value={l.id}>
                       {l.codigo} - {l.nome}
                     </SelectItem>

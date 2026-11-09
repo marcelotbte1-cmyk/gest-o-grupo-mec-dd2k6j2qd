@@ -15,14 +15,26 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog'
 import { useToast } from '@/hooks/use-toast'
+import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
 import { formatarDataBR, paraDataInput } from '@/lib/formatters'
 
 export const Envelopes: React.FC = () => {
-  const { user, lojaAtiva, canAccessAllStores, isAdmin } = useAuth()
+  const { lojaAtiva, setLojaAtiva, lojasAutorizadas, canAccessAllStores, user, isAdmin } = useAuth()
+  const [lojaSelecionadaId, setLojaSelecionadaId] = useFiltroPersistente<string>(
+    'envelopes',
+    'loja',
+    canAccessAllStores ? 'all' : lojaAtiva?.id || '',
+  )
+
+  useEffect(() => {
+    if (!canAccessAllStores && lojaAtiva && lojaSelecionadaId === 'all') {
+      setLojaSelecionadaId(lojaAtiva.id)
+    }
+  }, [canAccessAllStores, lojaAtiva, lojaSelecionadaId, setLojaSelecionadaId])
+
   const [envelopes, setEnvelopes] = useState<Envelope[]>([])
   const [loading, setLoading] = useState(true)
   const [modalOpen, setModalOpen] = useState(false)
-
   // Form novo envelope
   const [dataEnvelope, setDataEnvelope] = useState(() => paraDataInput(new Date()))
   const [valor, setValor] = useState<number>(0)
@@ -70,11 +82,20 @@ export const Envelopes: React.FC = () => {
   const isFluxoMarcelo = lojaAtiva && ['Loja 03', 'Loja 06', 'Loja 11'].includes(lojaAtiva.codigo)
 
   const carregarEnvelopes = async () => {
-    if (!lojaAtiva) return
     try {
       setLoading(true)
+      const isTodas = lojaSelecionadaId === 'all'
+      let filterPb: string | undefined = undefined
+
+      if (!isTodas) {
+        const idAlvo = lojaSelecionadaId || lojaAtiva?.id
+        if (idAlvo) filterPb = `loja_id = '${idAlvo}'`
+      } else if (!canAccessAllStores && lojasAutorizadas.length > 0) {
+        filterPb = lojasAutorizadas.map((l) => `loja_id = '${l.id}'`).join(' || ')
+      }
+
       const res = await pb.collection('envelopes').getFullList<Envelope>({
-        filter: canAccessAllStores ? undefined : `loja_id = '${lojaAtiva.id}'`,
+        filter: filterPb,
         expand: 'loja_id',
         sort: '-data',
       })
@@ -88,7 +109,7 @@ export const Envelopes: React.FC = () => {
 
   useEffect(() => {
     carregarEnvelopes()
-  }, [lojaAtiva])
+  }, [lojaSelecionadaId, lojaAtiva])
 
   // Busca sugestão de excedente de dinheiro do fechamento/auditoria da data selecionada
   useEffect(() => {
@@ -150,10 +171,14 @@ export const Envelopes: React.FC = () => {
 
   const handleSalvarEnvelope = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!lojaAtiva || !valor) {
+    const lojaDestino =
+      (lojaSelecionadaId !== 'all' && lojasAutorizadas.find((l) => l.id === lojaSelecionadaId)) ||
+      lojaAtiva
+
+    if (!lojaDestino || !valor) {
       toast({
         title: 'Valor obrigatório',
-        description: 'Informe o valor do recolhimento do envelope.',
+        description: 'Informe o valor do recolhimento do envelope e selecione uma loja.',
         variant: 'destructive',
       })
       return
@@ -162,7 +187,7 @@ export const Envelopes: React.FC = () => {
     try {
       setSaving(true)
       await pb.collection('envelopes').create({
-        loja_id: lojaAtiva.id,
+        loja_id: lojaDestino.id,
         data: `${dataEnvelope} 00:00:00.000Z`,
         valor,
         protocolo,
@@ -409,19 +434,46 @@ export const Envelopes: React.FC = () => {
             Controle de Envelopes e Depósitos
           </h1>
           <p className="text-xs text-slate-500">
-            {lojaAtiva?.codigo} • {lojaAtiva?.nome} —{' '}
-            {isFluxoMarcelo
-              ? 'Fluxo: Entrega semanal com protocolo ao Marcelo (E03, E06, E11)'
-              : 'Fluxo: Depósito bancário semanal Itaú (E01, E02, E04, E05, E07-E10)'}
+            {lojaSelecionadaId === 'all'
+              ? 'Todas as Lojas autorizadas — Visão Consolidada'
+              : `${lojaAtiva?.codigo} • ${lojaAtiva?.nome} — ${
+                  isFluxoMarcelo
+                    ? 'Fluxo: Entrega semanal com protocolo ao Marcelo (E03, E06, E11)'
+                    : 'Fluxo: Depósito bancário semanal Itaú (E01, E02, E04, E05, E07-E10)'
+                }`}
           </p>
         </div>
 
-        <Button
-          onClick={() => setModalOpen(true)}
-          className="bg-blue-600 hover:bg-blue-700 text-white text-xs h-9 shadow-sm"
-        >
-          <Plus className="w-4 h-4 mr-1.5" /> Gerar Envelope
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Seletor de Loja */}
+          <select
+            value={lojaSelecionadaId}
+            aria-label="Selecionar Loja"
+            onChange={(e) => {
+              const val = e.target.value
+              setLojaSelecionadaId(val)
+              if (val !== 'all') {
+                const lj = lojasAutorizadas.find((l) => l.id === val)
+                if (lj) setLojaAtiva(lj)
+              }
+            }}
+            className="h-9 px-2.5 rounded border border-slate-300 bg-white text-xs font-semibold text-slate-800"
+          >
+            {canAccessAllStores && <option value="all">Todas as Lojas</option>}
+            {lojasAutorizadas.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.codigo} — {l.nome}
+              </option>
+            ))}
+          </select>
+
+          <Button
+            onClick={() => setModalOpen(true)}
+            className="bg-blue-600 hover:bg-blue-700 text-white text-xs h-9 shadow-sm"
+          >
+            <Plus className="w-4 h-4 mr-1.5" /> Gerar Envelope
+          </Button>
+        </div>
       </div>
 
       {/* Regra de Negócio E01-E11 */}

@@ -64,7 +64,7 @@ import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
 
 export const FeriasPeriodos: React.FC = () => {
   const { toast } = useToast()
-  const { can, isAdmin } = useAuth()
+  const { lojaAtiva, canAccessAllStores, lojasAutorizadas, can, isAdmin } = useAuth()
 
   const [periodos, setPeriodos] = useState<FeriasPeriodo[]>([])
   const [eventos, setEventos] = useState<FeriasEvento[]>([])
@@ -77,8 +77,14 @@ export const FeriasPeriodos: React.FC = () => {
   const [filtroLoja, setFiltroLoja] = useFiltroPersistente<string>(
     'rh_ferias_periodos',
     'loja',
-    'all',
+    canAccessAllStores ? 'all' : lojaAtiva?.id || 'all',
   )
+
+  useEffect(() => {
+    if (!canAccessAllStores && lojaAtiva && filtroLoja === 'all') {
+      setFiltroLoja(lojaAtiva.id)
+    }
+  }, [canAccessAllStores, lojaAtiva, filtroLoja, setFiltroLoja])
   const [filtroSituacao, setFiltroSituacao] = useFiltroPersistente<string>(
     'rh_ferias_periodos',
     'situacao',
@@ -447,8 +453,8 @@ export const FeriasPeriodos: React.FC = () => {
                   <SelectValue placeholder="Todas as Lojas" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">Todas as Lojas</SelectItem>
-                  {lojas.map((l) => (
+                  {canAccessAllStores && <SelectItem value="all">Todas as Lojas</SelectItem>}
+                  {(canAccessAllStores ? lojas : lojasAutorizadas).map((l) => (
                     <SelectItem key={l.id} value={l.id}>
                       {l.codigo} - {l.nome}
                     </SelectItem>

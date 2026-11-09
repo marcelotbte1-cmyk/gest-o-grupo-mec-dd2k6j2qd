@@ -49,7 +49,7 @@ import { paraDataInput } from '@/lib/formatters'
 import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
 
 export const FolgasControle: React.FC = () => {
-  const { user, lojaAtiva } = useAuth()
+  const { user, lojaAtiva, canAccessAllStores, lojasAutorizadas } = useAuth()
   const { toast } = useToast()
 
   const [movimentos, setMovimentos] = useState<FolgaMovimento[]>([])
@@ -61,8 +61,14 @@ export const FolgasControle: React.FC = () => {
   const [filtroLoja, setFiltroLoja] = useFiltroPersistente<string>(
     'rh_folgas_controle',
     'loja',
-    'all',
+    canAccessAllStores ? 'all' : lojaAtiva?.id || 'all',
   )
+
+  useEffect(() => {
+    if (!canAccessAllStores && lojaAtiva && filtroLoja === 'all') {
+      setFiltroLoja(lojaAtiva.id)
+    }
+  }, [canAccessAllStores, lojaAtiva, filtroLoja, setFiltroLoja])
   const [filtroTipo, setFiltroTipo] = useFiltroPersistente<string>(
     'rh_folgas_controle',
     'tipo',
@@ -308,8 +314,8 @@ export const FolgasControle: React.FC = () => {
                   <SelectValue placeholder="Todas as Lojas" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">Todas as Lojas</SelectItem>
-                  {lojas.map((l) => (
+                  {canAccessAllStores && <SelectItem value="all">Todas as Lojas</SelectItem>}
+                  {(canAccessAllStores ? lojas : lojasAutorizadas).map((l) => (
                     <SelectItem key={l.id} value={l.id}>
                       {l.codigo} - {l.nome}
                     </SelectItem>
