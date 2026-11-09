@@ -87,6 +87,12 @@ export interface ResumoImpostosLoja {
   totalImpostosPeriodo: number
   aliquotaMediaPeriodo: number
   mesesSemDadosFonteCount: number
+  detalhesPorLoja?: Array<{
+    lojaId: string
+    lojaCodigo: string
+    lojaNome: string
+    resumo: ResumoImpostosLoja
+  }>
 }
 
 /**
@@ -629,6 +635,214 @@ export async function carregarGradeCompletaImpostosLoja(
     totalImpostosPeriodo,
     aliquotaMediaPeriodo,
     mesesSemDadosFonteCount,
+  }
+}
+
+/**
+ * Consolida uma lista de Resumos de Impostos por Loja em um Resumo Consolidado global.
+ * Garante que os totais por competência sejam a SOMA exata das lojas individuais,
+ * sem distorções nem recalculos que desalinhem da planilha (fonte da verdade).
+ */
+export function consolidarResumosImpostos(
+  resumosIndividuais: ResumoImpostosLoja[],
+  metaFiscalConsolidada?: number,
+  tetoConsolidado?: number,
+): ResumoImpostosLoja {
+  if (!resumosIndividuais || resumosIndividuais.length === 0) {
+    return {
+      lojaId: 'all',
+      lojaCodigo: 'TODAS',
+      lojaNome: 'Todas as Lojas (Consolidado)',
+      metaFiscal2026: 0,
+      tetoRbt12: 4800000,
+      fonteFaturamento: 'fechamentos',
+      rbt12Atual: 0,
+      percentualTetoUtilizado: 0,
+      linhas: [],
+      totalFaturamentoPeriodo: 0,
+      totalImpostosPeriodo: 0,
+      aliquotaMediaPeriodo: 0,
+      mesesSemDadosFonteCount: 0,
+      detalhesPorLoja: [],
+    }
+  }
+
+  // 1. Coleta todas as competências presentes em qualquer loja, ordenadas cronologicamente
+  const compSet = new Set<string>()
+  resumosIndividuais.forEach((r) => {
+    r.linhas.forEach((l) => compSet.add(l.competencia))
+  })
+  const compsOrdenadas = Array.from(compSet).sort()
+
+  // 2. Para cada competência, consolida somando os valores das lojas
+  const linhasConsolidadas: LinhaGradeImpostosView[] = []
+
+  for (let i = 0; i < compsOrdenadas.length; i++) {
+    const comp = compsOrdenadas[i]
+    const [anoStr, mesStr] = comp.split('-')
+    const ano = parseInt(anoStr, 10)
+    const mes = parseInt(mesStr, 10)
+
+    let somaFaturamento = 0
+    let somaImpostos = 0
+    let somaPis = 0
+    let somaCofins = 0
+    let somaCpp = 0
+    let somaIrpj = 0
+    let somaCsll = 0
+    let somaIcmsDif = 0
+    let somaRbt12 = 0
+    let somaFatMesAnterior = 0
+    let somaFatFonte = 0
+    let temAlgumDadoFonte = false
+    let algumMesFechado = false
+    let dataVencimento = ''
+    let mesPagamento = ''
+
+    resumosIndividuais.forEach((r) => {
+      const linha = r.linhas.find((l) => l.competencia === comp)
+      if (linha) {
+        somaFaturamento += linha.faturamento || 0
+        somaImpostos += linha.impostos || 0
+        somaPis += linha.valorPis || 0
+        somaCofins += linha.valorCofins || 0
+        somaCpp += linha.valorCpp || 0
+        somaIrpj += linha.valorIrpj || 0
+        somaCsll += linha.valorCsll || 0
+        somaIcmsDif += linha.valorIcmsDif || 0
+        somaRbt12 += linha.rbt12Acumulado || 0
+        somaFatMesAnterior += linha.darfMesAnteriorFat || 0
+
+        if (
+          linha.faturamentoFonteSelecionada !== null &&
+          linha.faturamentoFonteSelecionada !== undefined
+        ) {
+          somaFatFonte += linha.faturamentoFonteSelecionada
+          temAlgumDadoFonte = true
+        }
+
+        if (linha.mesFechado) {
+          algumMesFechado = true
+        }
+
+        if (!dataVencimento && linha.dataVencimento) {
+          dataVencimento = linha.dataVencimento
+        }
+        if (!mesPagamento && linha.mesPagamento) {
+          mesPagamento = linha.mesPagamento
+        }
+      }
+    })
+
+    if (!dataVencimento) {
+      let mesProx = mes + 1
+      let anoProx = ano
+      if (mesProx > 12) {
+        mesProx = 1
+        anoProx++
+      }
+      dataVencimento = `${anoProx}-${String(mesProx).padStart(2, '0')}-20`
+      mesPagamento = `${anoProx}-${String(mesProx).padStart(2, '0')}`
+    }
+
+    // Alíquota consolidada com defasagem:
+    // soma impostos ÷ soma faturamento base do mês anterior (ou mês próprio se fatMesAnterior = 0)
+    const baseDefasada = somaFatMesAnterior > 0 ? somaFatMesAnterior : somaFaturamento
+    const percentualImpostos =
+      somaImpostos > 0 && baseDefasada > 0
+        ? Math.round((somaImpostos / baseDefasada) * 10000) / 100
+        : 0
+
+    const compAnterior = obterCompetenciaAnterior(comp)
+
+    linhasConsolidadas.push({
+      competencia: comp,
+      ano,
+      mes,
+      dataVencimento,
+      mesPagamento,
+      faturamento: Math.round(somaFaturamento * 100) / 100,
+      origemFaturamentoBase: 'Metas — realizado',
+      faturamentoFonteSelecionada: temAlgumDadoFonte ? Math.round(somaFatFonte * 100) / 100 : null,
+      temDadosFonteSelecionada: temAlgumDadoFonte,
+      fonteFaturamentoUsada: 'fechamentos',
+      origemFaturamentoLinear: 'consolidado todas as lojas',
+      impostos: Math.round(somaImpostos * 100) / 100,
+      valorPis: Math.round(somaPis * 100) / 100,
+      valorCofins: Math.round(somaCofins * 100) / 100,
+      valorCpp: Math.round(somaCpp * 100) / 100,
+      valorIrpj: Math.round(somaIrpj * 100) / 100,
+      valorCsll: Math.round(somaCsll * 100) / 100,
+      valorIcmsDif: Math.round(somaIcmsDif * 100) / 100,
+      darfMesAnteriorComp: compAnterior,
+      darfMesAnteriorFat: Math.round(somaFatMesAnterior * 100) / 100,
+      origemDados: 'consolidado_todas_lojas',
+      origemImpostosLinear: 'Consolidado (Soma das Lojas)',
+      percentualImpostos,
+      mediaMovel12Meses: 0, // calculado no loop abaixo
+      rbt12Acumulado: Math.round(somaRbt12 * 100) / 100,
+      mesFechado: algumMesFechado,
+    })
+  }
+
+  // 3. Média móvel ponderada consolidada dos últimos 12 meses
+  for (let i = 0; i < linhasConsolidadas.length; i++) {
+    const inicioJanela = Math.max(0, i - 11)
+    const janela = linhasConsolidadas.slice(inicioJanela, i + 1)
+    const mesesFechadosJanela = janela.filter((j) => j.mesFechado && j.impostos > 0)
+
+    let mediaMovel12Meses = 0
+    if (mesesFechadosJanela.length > 0) {
+      const somaImpJanela = mesesFechadosJanela.reduce((acc, curr) => acc + curr.impostos, 0)
+      const somaFatJanela = mesesFechadosJanela.reduce((acc, curr) => {
+        const prevFat = curr.darfMesAnteriorFat || 0
+        return acc + (prevFat > 0 ? prevFat : curr.faturamento)
+      }, 0)
+      mediaMovel12Meses = somaFatJanela > 0 ? (somaImpJanela / somaFatJanela) * 100 : 0
+    } else {
+      mediaMovel12Meses = linhasConsolidadas[i].percentualImpostos
+    }
+    linhasConsolidadas[i].mediaMovel12Meses = Math.round(mediaMovel12Meses * 100) / 100
+  }
+
+  // 4. Totais gerais agregados
+  const mesesFechados = linhasConsolidadas.filter((l) => l.mesFechado)
+  const totalFaturamentoPeriodo = mesesFechados.reduce((acc, curr) => acc + curr.faturamento, 0)
+  const totalImpostosPeriodo = mesesFechados.reduce((acc, curr) => acc + curr.impostos, 0)
+  const aliquotaMediaPeriodo =
+    totalFaturamentoPeriodo > 0 ? (totalImpostosPeriodo / totalFaturamentoPeriodo) * 100 : 0
+
+  const rbt12Atual = resumosIndividuais.reduce((acc, curr) => acc + (curr.rbt12Atual || 0), 0)
+  const tetoRbt12 =
+    tetoConsolidado !== undefined && tetoConsolidado > 0
+      ? tetoConsolidado
+      : resumosIndividuais.reduce((acc, curr) => acc + (curr.tetoRbt12 || 4800000), 0)
+  const metaFiscal2026 =
+    metaFiscalConsolidada !== undefined
+      ? metaFiscalConsolidada
+      : resumosIndividuais.reduce((acc, curr) => acc + (curr.metaFiscal2026 || 0), 0)
+  const percentualTetoUtilizado = tetoRbt12 > 0 ? (rbt12Atual / tetoRbt12) * 100 : 0
+
+  return {
+    lojaId: 'all',
+    lojaCodigo: 'TODAS',
+    lojaNome: 'Todas as Lojas (Consolidado)',
+    metaFiscal2026,
+    tetoRbt12,
+    fonteFaturamento: 'fechamentos',
+    rbt12Atual: Math.round(rbt12Atual * 100) / 100,
+    percentualTetoUtilizado,
+    linhas: linhasConsolidadas,
+    totalFaturamentoPeriodo: Math.round(totalFaturamentoPeriodo * 100) / 100,
+    totalImpostosPeriodo: Math.round(totalImpostosPeriodo * 100) / 100,
+    aliquotaMediaPeriodo,
+    mesesSemDadosFonteCount: 0,
+    detalhesPorLoja: resumosIndividuais.map((r) => ({
+      lojaId: r.lojaId,
+      lojaCodigo: r.lojaCodigo,
+      lojaNome: r.lojaNome,
+      resumo: r,
+    })),
   }
 }
 

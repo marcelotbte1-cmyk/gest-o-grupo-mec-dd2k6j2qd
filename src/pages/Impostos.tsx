@@ -5,6 +5,7 @@ import pb from '@/lib/pocketbase/client'
 import type { Loja, Empresa } from '@/types'
 import {
   carregarGradeCompletaImpostosLoja,
+  consolidarResumosImpostos,
   salvarConfigFiscalLoja,
   type ResumoImpostosLoja,
   type LinhaGradeImpostosView,
@@ -70,16 +71,27 @@ export interface LinhaPeriodicidadeAgrupada {
 }
 
 export const Impostos: React.FC = () => {
-  const { lojaAtiva, canAccessAllStores, isAdmin } = useAuth()
+  const { lojaAtiva, canAccessAllStores, lojasAutorizadas, isAdmin } = useAuth()
   const { toast } = useToast()
 
   const [lojas, setLojas] = useState<Loja[]>([])
   const [empresas, setEmpresas] = useState<Empresa[]>([])
   const [lojaSelecionadaId, setLojaSelecionadaId] = useFiltroPersistente<string>(
-    'impostos',
-    'loja',
-    '',
+    'impostos_loja',
+    'loja_selecionada',
+    canAccessAllStores ? 'all' : lojaAtiva?.id || '',
   )
+
+  // Proteção: usuário sem canAccessAllStores não pode permanecer com 'all' selecionado
+  useEffect(() => {
+    if (!canAccessAllStores && lojaSelecionadaId === 'all') {
+      if (lojaAtiva?.id) {
+        setLojaSelecionadaId(lojaAtiva.id)
+      } else if (lojasAutorizadas && lojasAutorizadas.length > 0) {
+        setLojaSelecionadaId(lojasAutorizadas[0].id)
+      }
+    }
+  }, [canAccessAllStores, lojaAtiva, lojasAutorizadas, lojaSelecionadaId, setLojaSelecionadaId])
   const [loading, setLoading] = useState<boolean>(true)
   const [resumo, setResumo] = useState<ResumoImpostosLoja | null>(null)
 
@@ -128,17 +140,22 @@ export const Impostos: React.FC = () => {
         setLojas(lList)
         setEmpresas(eList)
 
-        if (lojaAtiva?.id) {
-          setLojaSelecionadaId(lojaAtiva.id)
-        } else if (lList.length > 0) {
-          setLojaSelecionadaId(lList[0].id)
+        // Se ainda não houver seleção válida:
+        if (!lojaSelecionadaId) {
+          if (canAccessAllStores) {
+            setLojaSelecionadaId('all')
+          } else if (lojaAtiva?.id) {
+            setLojaSelecionadaId(lojaAtiva.id)
+          } else if (lList.length > 0) {
+            setLojaSelecionadaId(lList[0].id)
+          }
         }
       } catch (err) {
         console.error('Erro ao carregar lojas e empresas:', err)
       }
     }
     carregarCadastros()
-  }, [lojaAtiva])
+  }, [lojaAtiva, canAccessAllStores])
 
   // Inicializa o filtro livre com o ano padrão 2026 (2026-01 a 2026-12)
   useEffect(() => {
@@ -148,10 +165,15 @@ export const Impostos: React.FC = () => {
     }
   }, [anoFiltro, filtroPeriodoInicio, filtroPeriodoFim])
 
-  // 2. Carrega dados da loja selecionada
+  const isTodasLojas = useMemo(() => {
+    return canAccessAllStores && lojaSelecionadaId === 'all'
+  }, [canAccessAllStores, lojaSelecionadaId])
+
+  // 2. Carrega dados da loja selecionada ou modo consolidado
   const lojaAtual = useMemo(() => {
-    return lojas.find((l) => l.id === lojaSelecionadaId) || lojas[0]
-  }, [lojas, lojaSelecionadaId])
+    if (isTodasLojas) return null
+    return lojas.find((l) => l.id === lojaSelecionadaId) || lojas[0] || null
+  }, [lojas, lojaSelecionadaId, isTodasLojas])
 
   const empresaAtual = useMemo(() => {
     if (!lojaAtual?.empresa_id) return null
@@ -160,7 +182,7 @@ export const Impostos: React.FC = () => {
 
   // L1 é Lucro Presumido, não Simples Nacional
   const ehL1LucroPresumido = useMemo(() => {
-    if (!lojaAtual) return false
+    if (isTodasLojas || !lojaAtual) return false
     const cod = (lojaAtual.codigo || '').toLowerCase().replace(/\s+/g, '')
     const nome = (lojaAtual.nome || '').toLowerCase()
     return (
@@ -169,24 +191,50 @@ export const Impostos: React.FC = () => {
       cod === 'l01' ||
       (nome.includes('taubaté shopping') && nome.includes('cacau'))
     )
-  }, [lojaAtual])
+  }, [lojaAtual, isTodasLojas])
 
   const carregarDadosLoja = async () => {
-    if (!lojaAtual) return
+    if (lojas.length === 0) return
     setLoading(true)
     try {
-      const res = await carregarGradeCompletaImpostosLoja(
-        lojaAtual.id,
-        lojaAtual.codigo,
-        lojaAtual.nome,
-        empresaAtual?.id,
-        empresaAtual?.cnpj,
-        empresaAtual?.razao_social,
-      )
-      setResumo(res)
-      setTetoConfig(String(res.tetoRbt12 || 4800000))
-      setMetaFiscalConfig(String(res.metaFiscal2026 || 0))
-      setFonteConfig(res.fonteFaturamento || 'planilha')
+      if (isTodasLojas) {
+        // Carrega todas as lojas acessíveis em paralelo e consolida
+        const lojasAlvo = canAccessAllStores
+          ? lojas
+          : lojasAutorizadas.length > 0
+            ? lojasAutorizadas
+            : lojas
+        const promessas = lojasAlvo.map((l) => {
+          const emp = l.empresa_id ? empresas.find((e) => e.id === l.empresa_id) : undefined
+          return carregarGradeCompletaImpostosLoja(
+            l.id,
+            l.codigo,
+            l.nome,
+            emp?.id,
+            emp?.cnpj,
+            emp?.razao_social,
+          )
+        })
+        const resumosLojas = await Promise.all(promessas)
+        const consolidado = consolidarResumosImpostos(resumosLojas)
+        setResumo(consolidado)
+        setTetoConfig(String(consolidado.tetoRbt12 || 4800000))
+        setMetaFiscalConfig(String(consolidado.metaFiscal2026 || 0))
+        setFonteConfig(consolidado.fonteFaturamento || 'fechamentos')
+      } else if (lojaAtual) {
+        const res = await carregarGradeCompletaImpostosLoja(
+          lojaAtual.id,
+          lojaAtual.codigo,
+          lojaAtual.nome,
+          empresaAtual?.id,
+          empresaAtual?.cnpj,
+          empresaAtual?.razao_social,
+        )
+        setResumo(res)
+        setTetoConfig(String(res.tetoRbt12 || 4800000))
+        setMetaFiscalConfig(String(res.metaFiscal2026 || 0))
+        setFonteConfig(res.fonteFaturamento || 'planilha')
+      }
     } catch (err: any) {
       toast({
         title: 'Erro ao carregar impostos',
@@ -199,10 +247,10 @@ export const Impostos: React.FC = () => {
   }
 
   useEffect(() => {
-    if (lojaAtual) {
+    if (lojas.length > 0) {
       carregarDadosLoja()
     }
-  }, [lojaAtual, empresaAtual])
+  }, [lojaSelecionadaId, isTodasLojas, lojas, empresas])
 
   const formatBRL = (val: number) => {
     return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0)
@@ -632,12 +680,17 @@ export const Impostos: React.FC = () => {
         {/* Seleção de Loja, Filtros de Período e Ações */}
         <div className="flex flex-wrap items-center gap-2">
           {/* Seletor de Loja */}
-          <div className="w-52">
+          <div className="w-56">
             <Select value={lojaSelecionadaId} onValueChange={setLojaSelecionadaId}>
               <SelectTrigger className="text-xs h-9 bg-white font-medium">
                 <SelectValue placeholder="Selecione a Loja" />
               </SelectTrigger>
               <SelectContent>
+                {canAccessAllStores && (
+                  <SelectItem value="all" className="text-xs font-semibold text-amber-800">
+                    Todas as Lojas (Consolidado)
+                  </SelectItem>
+                )}
                 {lojas.map((l) => (
                   <SelectItem key={l.id} value={l.id} className="text-xs">
                     {l.codigo} — {l.nome}
@@ -738,8 +791,8 @@ export const Impostos: React.FC = () => {
             </Select>
           </div>
 
-          {/* BOTÃO LANÇAR MÊS (Restrito a Administrador e Financeiro) */}
-          {podeLancarOuEditar && (
+          {/* BOTÃO LANÇAR MÊS (Restrito a Administrador e Financeiro e requer loja específica) */}
+          {podeLancarOuEditar && !isTodasLojas && (
             <Button
               size="sm"
               onClick={() => handleAbrirNovoLancamento()}
@@ -762,7 +815,7 @@ export const Impostos: React.FC = () => {
             Atualizar
           </Button>
 
-          {isAdmin && !ehL1LucroPresumido && (
+          {isAdmin && !ehL1LucroPresumido && !isTodasLojas && (
             <Button
               variant="outline"
               size="sm"
@@ -916,19 +969,31 @@ export const Impostos: React.FC = () => {
           <div>
             <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
               <FileSpreadsheet className="w-4 h-4 text-amber-600" />
-              {ehL1LucroPresumido
-                ? `Grade de Tributos — Lucro Presumido (PIS/COFINS/IR/CSLL) [Visão ${periodicidade.toUpperCase()}]`
-                : `Grade Tributária — Simples Nacional [Visão ${periodicidade.toUpperCase()}]`}
+              {isTodasLojas
+                ? `Grade Tributária Consolidada — Todas as Lojas [Visão ${periodicidade.toUpperCase()}]`
+                : ehL1LucroPresumido
+                  ? `Grade de Tributos — Lucro Presumido (PIS/COFINS/IR/CSLL) [Visão ${periodicidade.toUpperCase()}]`
+                  : `Grade Tributária — Simples Nacional [Visão ${periodicidade.toUpperCase()}]`}
             </h2>
             <div className="text-[11px] text-slate-500 mt-0.5">
-              Loja: <strong>{lojaAtual?.codigo}</strong> — {lojaAtual?.nome}{' '}
-              {ehL1LucroPresumido && (
-                <span className="ml-1 text-indigo-700 font-semibold bg-indigo-50 px-1.5 py-0.5 rounded text-[10px]">
-                  Optante Lucro Presumido
+              {isTodasLojas ? (
+                <span>
+                  Visão consolidada:{' '}
+                  <strong>{resumo?.detalhesPorLoja?.length || lojas.length} lojas</strong> (soma
+                  exata das apurações fiscais por competência)
                 </span>
-              )}{' '}
-              | CNPJ: <strong>{empresaAtual?.cnpj || 'Não vinculado'}</strong> (
-              {empresaAtual?.razao_social || '—'})
+              ) : (
+                <>
+                  Loja: <strong>{lojaAtual?.codigo}</strong> — {lojaAtual?.nome}{' '}
+                  {ehL1LucroPresumido && (
+                    <span className="ml-1 text-indigo-700 font-semibold bg-indigo-50 px-1.5 py-0.5 rounded text-[10px]">
+                      Optante Lucro Presumido
+                    </span>
+                  )}{' '}
+                  | CNPJ: <strong>{empresaAtual?.cnpj || 'Não vinculado'}</strong> (
+                  {empresaAtual?.razao_social || '—'})
+                </>
+              )}
             </div>
           </div>
 
@@ -973,7 +1038,7 @@ export const Impostos: React.FC = () => {
                 <th className="p-2.5 text-right border-r border-slate-200 font-medium">
                   {ehL1LucroPresumido ? 'Faturamento 12M' : 'RBT12 Acumulado (R$)'}
                 </th>
-                {podeLancarOuEditar && periodicidade === 'mensal' && (
+                {podeLancarOuEditar && periodicidade === 'mensal' && !isTodasLojas && (
                   <th className="p-2.5 text-center w-20 font-medium">Ações</th>
                 )}
               </tr>
@@ -982,7 +1047,7 @@ export const Impostos: React.FC = () => {
               {linhasGradeAgrupadas.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={podeLancarOuEditar ? 9 : 8}
+                    colSpan={podeLancarOuEditar && !isTodasLojas ? 9 : 8}
                     className="p-8 text-center text-slate-400"
                   >
                     Nenhum registro de imposto ou faturamento encontrado no período filtrado.
@@ -1007,7 +1072,7 @@ export const Impostos: React.FC = () => {
                     <tr
                       key={l.chave}
                       onDoubleClick={() => {
-                        if (periodicidade === 'mensal' && podeLancarOuEditar) {
+                        if (periodicidade === 'mensal' && podeLancarOuEditar && !isTodasLojas) {
                           if (compMensalOriginal) {
                             handleAbrirEdicaoLinha(compMensalOriginal)
                           } else {
@@ -1021,7 +1086,7 @@ export const Impostos: React.FC = () => {
                           : 'hover:bg-slate-50/70'
                       }`}
                       title={
-                        periodicidade === 'mensal' && podeLancarOuEditar
+                        periodicidade === 'mensal' && podeLancarOuEditar && !isTodasLojas
                           ? 'Dê duplo clique para editar este mês'
                           : undefined
                       }
@@ -1173,7 +1238,7 @@ export const Impostos: React.FC = () => {
                       </td>
 
                       {/* Ações: Botão Editar / Lançar mês */}
-                      {podeLancarOuEditar && periodicidade === 'mensal' && (
+                      {podeLancarOuEditar && periodicidade === 'mensal' && !isTodasLojas && (
                         <td className="p-1.5 text-center">
                           <Button
                             variant="ghost"
@@ -1225,7 +1290,7 @@ export const Impostos: React.FC = () => {
                   <td className="p-2.5 text-right border-r border-slate-200 font-mono text-slate-900">
                     {formatBRL(rbt12Ancorado)}
                   </td>
-                  {podeLancarOuEditar && periodicidade === 'mensal' && (
+                  {podeLancarOuEditar && periodicidade === 'mensal' && !isTodasLojas && (
                     <td className="p-2.5 text-center text-[10px] text-slate-400">—</td>
                   )}
                 </tr>
@@ -1234,6 +1299,115 @@ export const Impostos: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {/* VISÃO DISCRIMINADA POR LOJA NO MODO CONSOLIDADO */}
+      {isTodasLojas && resumo?.detalhesPorLoja && resumo.detalhesPorLoja.length > 0 && (
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="p-3.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-amber-600" />
+              <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                Resumo Consolidado por Loja (Período Filtrado)
+              </h3>
+            </div>
+            <span className="text-[11px] text-slate-500">
+              {resumo.detalhesPorLoja.length} lojas apuradas
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left border-collapse">
+              <thead className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
+                <tr>
+                  <th className="p-2.5 border-r border-slate-200">Código</th>
+                  <th className="p-2.5 border-r border-slate-200">Loja</th>
+                  <th className="p-2.5 text-right border-r border-slate-200">
+                    Fat. Fiscal Período (R$)
+                  </th>
+                  <th className="p-2.5 text-right border-r border-slate-200">
+                    Impostos Período (R$)
+                  </th>
+                  <th className="p-2.5 text-center border-r border-slate-200">% Alíquota Média</th>
+                  <th className="p-2.5 text-right border-r border-slate-200">RBT12 Atual (R$)</th>
+                  <th className="p-2.5 text-center">Ação</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {resumo.detalhesPorLoja.map((item) => {
+                  // Filtra as linhas da loja individual pelo mesmo período filtrado atual
+                  const linhasLojaFiltradas = item.resumo.linhas.filter((l) => {
+                    if (filtroPeriodoInicio && l.competencia < filtroPeriodoInicio) return false
+                    if (filtroPeriodoFim && l.competencia > filtroPeriodoFim) return false
+                    return true
+                  })
+                  const fechadosLoja = linhasLojaFiltradas.filter((l) => l.mesFechado)
+                  const fatLojaPeriodo = fechadosLoja.reduce(
+                    (acc, curr) => acc + curr.faturamento,
+                    0,
+                  )
+                  const impLojaPeriodo = fechadosLoja.reduce((acc, curr) => acc + curr.impostos, 0)
+                  const aliqLojaPeriodo =
+                    fatLojaPeriodo > 0 ? (impLojaPeriodo / fatLojaPeriodo) * 100 : 0
+
+                  return (
+                    <tr key={item.lojaId} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="p-2.5 font-bold text-slate-800 border-r border-slate-200">
+                        {item.lojaCodigo}
+                      </td>
+                      <td className="p-2.5 font-medium text-slate-900 border-r border-slate-200">
+                        {item.lojaNome}
+                      </td>
+                      <td className="p-2.5 text-right border-r border-slate-200 font-mono font-bold text-slate-800">
+                        {formatBRL(fatLojaPeriodo)}
+                      </td>
+                      <td className="p-2.5 text-right border-r border-slate-200 font-mono font-bold text-rose-900">
+                        {formatBRL(impLojaPeriodo)}
+                      </td>
+                      <td className="p-2.5 text-center border-r border-slate-200 font-mono font-semibold text-amber-950">
+                        {formatPct(aliqLojaPeriodo)}
+                      </td>
+                      <td className="p-2.5 text-right border-r border-slate-200 font-mono text-slate-700">
+                        {formatBRL(item.resumo.rbt12Atual)}
+                      </td>
+                      <td className="p-1.5 text-center">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setLojaSelecionadaId(item.lojaId)}
+                          className="h-7 px-2 text-[11px] text-amber-700 hover:text-amber-900 hover:bg-amber-50"
+                          title={`Ver grade detalhada de ${item.lojaCodigo}`}
+                        >
+                          Ver Loja
+                        </Button>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+              <tfoot className="bg-slate-50 font-bold text-slate-900 border-t-2 border-slate-200">
+                <tr>
+                  <td colSpan={2} className="p-2.5 border-r border-slate-200">
+                    SOMA CONSOLIDADA ({resumo.detalhesPorLoja.length} LOJAS)
+                  </td>
+                  <td className="p-2.5 text-right border-r border-slate-200 font-mono">
+                    {formatBRL(totalFaturamentoPeriodoFiltrado)}
+                  </td>
+                  <td className="p-2.5 text-right border-r border-slate-200 font-mono text-rose-900">
+                    {formatBRL(totalImpostosPeriodoFiltrado)}
+                  </td>
+                  <td className="p-2.5 text-center border-r border-slate-200 font-mono bg-amber-100/50">
+                    {formatPct(aliquotaMediaPeriodoFiltrada)}
+                  </td>
+                  <td className="p-2.5 text-right border-r border-slate-200 font-mono">
+                    {formatBRL(rbt12Ancorado)}
+                  </td>
+                  <td className="p-2.5 text-center text-slate-400">—</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* MODAL CONFIGURAÇÃO FISCAL DO CNPJ */}
       <Dialog open={modalConfigOpen} onOpenChange={setModalConfigOpen}>

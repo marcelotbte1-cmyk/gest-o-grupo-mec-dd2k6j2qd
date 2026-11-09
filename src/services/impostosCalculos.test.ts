@@ -360,4 +360,126 @@ describe('regras de cálculo de impostos e alíquotas', () => {
     // Com a correção: exatamente 6.647,33
     expect(totalSimples.toFixed(2)).toBe('6647.33')
   })
+
+  it('consolidarResumosImpostos: soma exatamente faturamento e impostos de todas as lojas por competência sem distorções', async () => {
+    const { consolidarResumosImpostos } = await import('./impostos')
+
+    const loja1: any = {
+      lojaId: 'l01',
+      lojaCodigo: 'L01',
+      lojaNome: 'Loja 01 Shopping',
+      metaFiscal2026: 100000,
+      tetoRbt12: 4800000,
+      fonteFaturamento: 'fechamentos',
+      rbt12Atual: 1200000,
+      percentualTetoUtilizado: 25,
+      totalFaturamentoPeriodo: 200000,
+      totalImpostosPeriodo: 12000,
+      aliquotaMediaPeriodo: 6,
+      mesesSemDadosFonteCount: 0,
+      linhas: [
+        {
+          competencia: '2026-01',
+          ano: 2026,
+          mes: 1,
+          faturamento: 100000,
+          impostos: 6000,
+          darfMesAnteriorFat: 90000,
+          darfMesAnteriorComp: '2025-12',
+          percentualImpostos: 6.67,
+          rbt12Acumulado: 600000,
+          mediaMovel12Meses: 6.67,
+          mesFechado: true,
+        },
+        {
+          competencia: '2026-02',
+          ano: 2026,
+          mes: 2,
+          faturamento: 100000,
+          impostos: 6000,
+          darfMesAnteriorFat: 100000,
+          darfMesAnteriorComp: '2026-01',
+          percentualImpostos: 6.0,
+          rbt12Acumulado: 600000,
+          mediaMovel12Meses: 6.32,
+          mesFechado: true,
+        },
+      ],
+    }
+
+    const loja2: any = {
+      lojaId: 'l02',
+      lojaCodigo: 'L02',
+      lojaNome: 'Loja 02 Centro I',
+      metaFiscal2026: 80000,
+      tetoRbt12: 4800000,
+      fonteFaturamento: 'fechamentos',
+      rbt12Atual: 900000,
+      percentualTetoUtilizado: 18.75,
+      totalFaturamentoPeriodo: 150000,
+      totalImpostosPeriodo: 10500,
+      aliquotaMediaPeriodo: 7,
+      mesesSemDadosFonteCount: 0,
+      linhas: [
+        {
+          competencia: '2026-01',
+          ano: 2026,
+          mes: 1,
+          faturamento: 70000,
+          impostos: 4900,
+          darfMesAnteriorFat: 65000,
+          darfMesAnteriorComp: '2025-12',
+          percentualImpostos: 7.54,
+          rbt12Acumulado: 450000,
+          mediaMovel12Meses: 7.54,
+          mesFechado: true,
+        },
+        {
+          competencia: '2026-02',
+          ano: 2026,
+          mes: 2,
+          faturamento: 80000,
+          impostos: 5600,
+          darfMesAnteriorFat: 70000,
+          darfMesAnteriorComp: '2026-01',
+          percentualImpostos: 8.0,
+          rbt12Acumulado: 450000,
+          mediaMovel12Meses: 7.78,
+          mesFechado: true,
+        },
+      ],
+    }
+
+    const consolidado = consolidarResumosImpostos([loja1, loja2])
+
+    expect(consolidado.lojaId).toBe('all')
+    expect(consolidado.lojaCodigo).toBe('TODAS')
+    expect(consolidado.totalFaturamentoPeriodo).toBe(350000)
+    expect(consolidado.totalImpostosPeriodo).toBe(22500)
+    // Alíquota média consolidada: 22.500 / 350.000 = 6,42857%
+    expect(consolidado.aliquotaMediaPeriodo.toFixed(2)).toBe('6.43')
+
+    // Competência 2026-01: Fat = 100k + 70k = 170k, Imp = 6k + 4.9k = 10.9k
+    const c01 = consolidado.linhas.find((l) => l.competencia === '2026-01')
+    expect(c01).toBeDefined()
+    expect(c01?.faturamento).toBe(170000)
+    expect(c01?.impostos).toBe(10900)
+    // Base defasada anterior: 90k + 65k = 155k -> 10.900 / 155.000 = 7.032% -> 7.03%
+    expect(c01?.darfMesAnteriorFat).toBe(155000)
+    expect(c01?.percentualImpostos).toBe(7.03)
+
+    // Competência 2026-02: Fat = 100k + 80k = 180k, Imp = 6k + 5.6k = 11.6k
+    const c02 = consolidado.linhas.find((l) => l.competencia === '2026-02')
+    expect(c02).toBeDefined()
+    expect(c02?.faturamento).toBe(180000)
+    expect(c02?.impostos).toBe(11600)
+    // Base defasada anterior: 100k + 70k = 170k -> 11.600 / 170.000 = 6.823% -> 6.82%
+    expect(c02?.darfMesAnteriorFat).toBe(170000)
+    expect(c02?.percentualImpostos).toBe(6.82)
+
+    // Detalhes por loja preservados
+    expect(consolidado.detalhesPorLoja?.length).toBe(2)
+    expect(consolidado.detalhesPorLoja?.[0].lojaCodigo).toBe('L01')
+    expect(consolidado.detalhesPorLoja?.[1].lojaCodigo).toBe('L02')
+  })
 })
