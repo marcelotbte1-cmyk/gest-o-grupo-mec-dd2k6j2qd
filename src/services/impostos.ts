@@ -191,10 +191,20 @@ export async function carregarGradeCompletaImpostosLoja(
   empresaCnpj?: string,
   empresaRazao?: string,
 ): Promise<ResumoImpostosLoja> {
+  // Identificação de Loja 01 (Lucro Presumido / Regra L01)
+  const codLojaNormalizado = (lojaCodigo || '').toLowerCase().replace(/\s+/g, '')
+  const nomeLojaNormalizado = (lojaNome || '').toLowerCase()
+  const ehL01 =
+    lojaId === 'dy6oazr7q797mcx' ||
+    codLojaNormalizado === 'loja01' ||
+    codLojaNormalizado === 'l1' ||
+    codLojaNormalizado === 'l01' ||
+    (nomeLojaNormalizado.includes('taubaté shopping') && nomeLojaNormalizado.includes('cacau'))
+
   // 1. Busca DARFs da loja e despesas lançadas do grupo 'Impostos'
   const [darfs, mapaDespesasImpostos] = await Promise.all([
     listarDarfPorLoja(lojaId),
-    buscarDespesasGrupoImpostosPorLoja(lojaId),
+    buscarDespesasGrupoImpostosPorLoja(lojaId, ehL01),
   ])
 
   // 2. Busca config fiscal para conhecer a fonte_faturamento configurada
@@ -285,15 +295,6 @@ export async function carregarGradeCompletaImpostosLoja(
   darfs.forEach((d) => mapaDarfs.set(d.competencia, d))
 
   let mesesSemDadosFonteCount = 0
-
-  // Identificação de Loja 01 (Lucro Presumido / Regra L01)
-  const codLojaNormalizado = (lojaCodigo || '').toLowerCase().replace(/\s+/g, '')
-  const nomeLojaNormalizado = (lojaNome || '').toLowerCase()
-  const ehL01 =
-    codLojaNormalizado === 'loja01' ||
-    codLojaNormalizado === 'l1' ||
-    codLojaNormalizado === 'l01' ||
-    (nomeLojaNormalizado.includes('taubaté shopping') && nomeLojaNormalizado.includes('cacau'))
 
   const linhasTemp: Array<{
     id?: string
@@ -1003,15 +1004,18 @@ function normalizarTextoComparacao(txt?: string): string {
  *   * 'GARE' / 'Gare Dif Icms' / ICMS Difal avulso
  *   * Outros tributos isolados que não sejam o Simples Nacional unificado
  */
-export function ehDespesaSimplesNacional(item: {
-  fornecedor_nome?: string
-  observacao?: string
-  descricao_padronizada?: string
-  expand?: {
-    fornecedor_id?: { nome?: string; razao_social?: string }
-    descricao_id?: { descricao_padronizada?: string }
-  }
-}): boolean {
+export function ehDespesaSimplesNacional(
+  item: {
+    fornecedor_nome?: string
+    observacao?: string
+    descricao_padronizada?: string
+    expand?: {
+      fornecedor_id?: { nome?: string; razao_social?: string }
+      descricao_id?: { descricao_padronizada?: string }
+    }
+  },
+  ehLoja01?: boolean,
+): boolean {
   const forn = normalizarTextoComparacao(
     item.expand?.fornecedor_id?.nome ||
       item.expand?.fornecedor_id?.razao_social ||
@@ -1023,17 +1027,8 @@ export function ehDespesaSimplesNacional(item: {
   )
   const obs = normalizarTextoComparacao(item.observacao || '')
 
-  // 1. Exclusões explícitas: Outros (Impostos), ISS, GARE, IRPJ/DARF avulsos
-  // Cuidado: 'darf( simples )' contém 'darf' e 'simples'. Se tiver 'simples', avaliamos adiante.
-  const contemSimples =
-    forn.includes('simples') || desc.includes('simples') || obs.includes('simples')
-
-  // Se não contém nenhuma menção a Simples em lugar algum, não é Simples Nacional
-  if (!contemSimples) {
-    return false
-  }
-
-  // Se for explicitamente 'outros (impostos)' ou 'outros impostos'
+  // 1. Exclusões explícitas para TODAS as lojas (inclusive L01):
+  // - 'Outros (Impostos)' ou 'Outros Impostos'
   if (
     desc.includes('outros') ||
     forn.includes('outros') ||
@@ -1043,13 +1038,55 @@ export function ehDespesaSimplesNacional(item: {
     return false
   }
 
-  // Se for ISS isolado
+  // - ISS isolado
   if (desc === 'iss' || forn === 'iss' || desc.startsWith('iss ') || forn.startsWith('iss ')) {
     return false
   }
 
-  // Se for GARE isolada
+  // - GARE isolada
   if (desc.includes('gare') || forn.includes('gare')) {
+    return false
+  }
+
+  // 2. EXCEÇÃO L01 (Lucro Presumido / Regra L01):
+  // Na L01, os tributos federais e ICMS Diferencial são recolhidos de forma discriminada
+  // (PIS, COFINS, IRPJ/IRRPJ, CSLL e Diferença de Alíquota do ICMS / Difal).
+  // Eles NÃO contêm a palavra 'simples', mas compõem a coluna Simples Federal (soma).
+  if (ehLoja01) {
+    const ehPis =
+      forn === 'pis' || desc === 'pis' || forn.startsWith('pis ') || desc.startsWith('pis ')
+    const ehCofins =
+      forn === 'cofins' ||
+      desc === 'cofins' ||
+      forn.startsWith('cofins ') ||
+      desc.startsWith('cofins ')
+    const ehIrpj =
+      forn.includes('irpj') ||
+      forn.includes('irrpj') ||
+      desc.includes('irpj') ||
+      desc.includes('irrpj')
+    const ehCsll =
+      forn === 'csll' || desc === 'csll' || forn.startsWith('csll ') || desc.startsWith('csll ')
+    const ehIcmsDifal =
+      forn.includes('difal') ||
+      desc.includes('difal') ||
+      forn.includes('diferenca de aliquota do icms') ||
+      desc.includes('diferenca de aliquota do icms') ||
+      forn.includes('diferenca de aliquota') ||
+      desc.includes('diferenca de aliquota')
+
+    const contemSimplesL01 =
+      forn.includes('simples') || desc.includes('simples') || obs.includes('simples')
+
+    return ehPis || ehCofins || ehIrpj || ehCsll || ehIcmsDifal || contemSimplesL01
+  }
+
+  // 3. Regra padrão para DEMAIS LOJAS (Simples Nacional tradicional):
+  // Exige menção a 'simples' em fornecedor, descrição ou observação
+  const contemSimples =
+    forn.includes('simples') || desc.includes('simples') || obs.includes('simples')
+
+  if (!contemSimples) {
     return false
   }
 
@@ -1079,9 +1116,12 @@ export function ehDespesaSimplesNacional(item: {
  * e o valor é a soma dos valores dos lançamentos DO SIMPLES NACIONAL.
  *
  * Filtra APENAS despesas de Simples Nacional (excluindo 'Outros (Impostos)', ISS, DARF avulso, GARE).
+ * Para a Loja 01 (L01), aplica a exceção onde tributos individuais (PIS, COFINS, IRPJ/IRRPJ, CSLL e Difal)
+ * somam na coluna Simples Federal mesmo sem conter a palavra 'simples'.
  */
 export async function buscarDespesasGrupoImpostosPorLoja(
   lojaId: string,
+  ehLoja01?: boolean,
 ): Promise<Map<string, { total: number; count: number }>> {
   const mapa = new Map<string, { total: number; count: number }>()
   try {
@@ -1100,12 +1140,15 @@ export async function buscarDespesasGrupoImpostosPorLoja(
 
       // Filtra apenas despesas pertinentes ao Simples Nacional
       const descPadrao = l.expand?.descricao_id?.descricao_padronizada || ''
-      const ehSimples = ehDespesaSimplesNacional({
-        fornecedor_nome: l.fornecedor_nome,
-        observacao: l.observacao,
-        descricao_padronizada: descPadrao,
-        expand: l.expand,
-      })
+      const ehSimples = ehDespesaSimplesNacional(
+        {
+          fornecedor_nome: l.fornecedor_nome,
+          observacao: l.observacao,
+          descricao_padronizada: descPadrao,
+          expand: l.expand,
+        },
+        ehLoja01,
+      )
 
       if (!ehSimples) {
         continue

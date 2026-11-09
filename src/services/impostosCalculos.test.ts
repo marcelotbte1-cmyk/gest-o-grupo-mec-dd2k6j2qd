@@ -369,6 +369,191 @@ describe('regras de cálculo de impostos e alíquotas', () => {
     expect(totalSimples.toFixed(2)).toBe('6647.33')
   })
 
+  it('ehDespesaSimplesNacional com exceção L01: tributos individuais (PIS, COFINS, Difal, etc.) entram na coluna Simples Federal sem exigir a palavra "simples"', async () => {
+    const { ehDespesaSimplesNacional } = await import('./impostos')
+
+    // Cenário L01 com ehLoja01 = true
+    // 1) COFINS -> DEVE ENTRAR na L01
+    expect(
+      ehDespesaSimplesNacional(
+        {
+          fornecedor_nome: 'COFINS',
+          descricao_padronizada: 'COFINS',
+          observacao: 'Importado de DESPESAS - L1 (competência 2026-09)',
+        },
+        true,
+      ),
+    ).toBe(true)
+
+    // 2) PIS -> DEVE ENTRAR na L01
+    expect(
+      ehDespesaSimplesNacional(
+        {
+          fornecedor_nome: 'PIS',
+          descricao_padronizada: 'PIS',
+          observacao: 'Importado de DESPESAS - L1 (competência 2026-09)',
+        },
+        true,
+      ),
+    ).toBe(true)
+
+    // 3) Diferença de Alíquota do Icms (Difal) -> DEVE ENTRAR na L01
+    expect(
+      ehDespesaSimplesNacional(
+        {
+          fornecedor_nome: 'Diferença de Alíquota do Icms (Difal)',
+          descricao_padronizada: 'Diferença de Alíquota do Icms',
+          observacao: 'Importado de DESPESAS - L1 (competência 2026-09)',
+        },
+        true,
+      ),
+    ).toBe(true)
+
+    // 4) CSLL -> DEVE ENTRAR na L01
+    expect(
+      ehDespesaSimplesNacional(
+        {
+          fornecedor_nome: 'CSLL',
+          descricao_padronizada: 'CSLL',
+          observacao: 'Importado de DESPESAS - L1 (competência 2026-09)',
+        },
+        true,
+      ),
+    ).toBe(true)
+
+    // 5) IRPJ / IRRPJ -> DEVE ENTRAR na L01
+    expect(
+      ehDespesaSimplesNacional(
+        {
+          fornecedor_nome: 'Irrpj (DARF)',
+          descricao_padronizada: 'IRPJ (DARF)',
+          observacao: 'Importado de DESPESAS - L1 (competência 2026-09)',
+        },
+        true,
+      ),
+    ).toBe(true)
+
+    // 6) Outros (Impostos) na L01 -> CONTINUA FORA (exclusão explícita permanente)
+    expect(
+      ehDespesaSimplesNacional(
+        {
+          fornecedor_nome: 'Outros (Impostos)',
+          descricao_padronizada: 'Outros (Impostos)',
+          observacao: 'Importado de DESPESAS - L1 (competência 2026-09)',
+        },
+        true,
+      ),
+    ).toBe(false)
+
+    // 7) ISS na L01 -> CONTINUA FORA
+    expect(
+      ehDespesaSimplesNacional(
+        {
+          fornecedor_nome: 'Iss',
+          descricao_padronizada: 'Iss',
+          observacao: 'Importado de DESPESAS - L1 (competência 2026-09)',
+        },
+        true,
+      ),
+    ).toBe(false)
+
+    // 8) GARE na L01 -> CONTINUA FORA
+    expect(
+      ehDespesaSimplesNacional(
+        {
+          fornecedor_nome: 'GARE',
+          descricao_padronizada: 'GARE',
+          observacao: 'Importado de DESPESAS - L1 (competência 2026-09)',
+        },
+        true,
+      ),
+    ).toBe(false)
+
+    // 9) Loja NÃO-L01 (ehLoja01 = false ou undefined) sem a palavra 'simples' continua FORA
+    expect(
+      ehDespesaSimplesNacional(
+        {
+          fornecedor_nome: 'COFINS',
+          descricao_padronizada: 'COFINS',
+          observacao: 'Importado de DESPESAS - L2 (competência 2026-09)',
+        },
+        false,
+      ),
+    ).toBe(false)
+
+    expect(
+      ehDespesaSimplesNacional({
+        fornecedor_nome: 'PIS',
+        descricao_padronizada: 'PIS',
+        observacao: 'Importado de DESPESAS - L3 (competência 2026-09)',
+      }),
+    ).toBe(false)
+
+    expect(
+      ehDespesaSimplesNacional({
+        fornecedor_nome: 'Diferença de Alíquota do Icms (Difal)',
+        descricao_padronizada: 'Diferença de Alíquota do Icms',
+        observacao: 'Importado de DESPESAS - L2 (competência 2026-09)',
+      }),
+    ).toBe(false)
+  })
+
+  it('validação L01 setembro: lançamentos COFINS (8943,56) + PIS (1937,77) + Difal (6866,63) somam 17.747,96 e Outros (42,16) fica fora', async () => {
+    const { ehDespesaSimplesNacional } = await import('./impostos')
+
+    // Lançamentos da L01 na competência 2026-09 (alimentam Simples Federal da competência 2026-08 via defasagem C+1 -> C):
+    const lancamentosL01Comp202609 = [
+      {
+        id: '1',
+        fornecedor_nome: 'COFINS',
+        descricao_padronizada: 'COFINS',
+        observacao: 'Importado de DESPESAS - L1 (competência 2026-09)',
+        valor: 8943.56,
+      },
+      {
+        id: '2',
+        fornecedor_nome: 'PIS',
+        descricao_padronizada: 'PIS',
+        observacao: 'Importado de DESPESAS - L1 (competência 2026-09)',
+        valor: 1937.77,
+      },
+      {
+        id: '3',
+        fornecedor_nome: 'Diferença de Alíquota do Icms (Difal)',
+        descricao_padronizada: 'Diferença de Alíquota do Icms',
+        observacao: 'Importado de DESPESAS - L1 (competência 2026-09)',
+        valor: 6866.63,
+      },
+      {
+        id: '4',
+        fornecedor_nome: 'Outros (Impostos)',
+        descricao_padronizada: 'Outros (Impostos)',
+        observacao: 'Importado de DESPESAS - L1 (competência 2026-09)',
+        valor: 42.16,
+      },
+    ]
+
+    let totalSimplesL01 = 0
+    let totalNaoL01 = 0
+
+    for (const l of lancamentosL01Comp202609) {
+      if (ehDespesaSimplesNacional(l, true)) {
+        totalSimplesL01 += l.valor
+      }
+      if (ehDespesaSimplesNacional(l, false)) {
+        totalNaoL01 += l.valor
+      }
+    }
+
+    // Para a L01: exatamente 17.747,96 (COFINS 8.943,56 + PIS 1.937,77 + Difal 6.866,63)
+    // Outros (Impostos) 42,16 permanece rigorosamente FORA
+    expect(totalSimplesL01).toBeCloseTo(17747.96, 2)
+    expect(totalSimplesL01.toFixed(2)).toBe('17747.96')
+
+    // Para loja não-L01: sem a palavra 'simples', nenhum lançamento entra (total = 0)
+    expect(totalNaoL01).toBe(0)
+  })
+
   it('consolidarResumosImpostos: soma exatamente faturamento e impostos de todas as lojas por competência sem distorções', async () => {
     const { consolidarResumosImpostos } = await import('./impostos')
 
