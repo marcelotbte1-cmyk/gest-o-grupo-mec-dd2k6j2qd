@@ -270,6 +270,16 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
     const wb = XLSX.utils.book_new()
     const ws = XLSX.utils.json_to_sheet(dados)
 
+    // Formatar coluna 'Valor (R$)' com formato monetário nativo
+    const colValorIndex = 7 // Coluna H (índice 7)
+    for (let r = 1; r <= dados.length; r++) {
+      const cellRef = XLSX.utils.encode_cell({ r, c: colValorIndex })
+      const cell = ws[cellRef]
+      if (cell && typeof cell.v === 'number') {
+        cell.z = 'R$ #,##0.00'
+      }
+    }
+
     ws['!cols'] = [
       { wch: 14 }, // Data Pagamento
       { wch: 14 }, // Classificação

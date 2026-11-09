@@ -234,22 +234,55 @@ describe('metasExportLojaService', () => {
     // Linha do dia 01
     expect(jsonAoa[5][0]).toBe('01/11/2026')
     expect(jsonAoa[5][1]).toBe('Domingo')
-    expect(jsonAoa[5][2]).toBe('3.5%')
-    expect(jsonAoa[5][3]).toMatch(/R\$\s?10\.000,00/) // Meta MeC
-    expect(jsonAoa[5][4]).toMatch(/R\$\s?12\.000,00/) // Meta Cacau
-    expect(jsonAoa[5][5]).toMatch(/R\$\s?11\.000,00/) // Realizado Fat.
-    expect(jsonAoa[5][6]).toBe('110,0%') // % Ating.
-    expect(jsonAoa[5][7]).toMatch(/R\$\s?50,00/) // Meta TM
-    expect(jsonAoa[5][8]).toMatch(/R\$\s?55,00/) // TM Real.
-    expect(jsonAoa[5][9]).toBe('200') // Meta Tickets
-    expect(jsonAoa[5][10]).toBe('200') // Tickets Real.
+    // Valores numéricos puros no sheet
+    expect(jsonAoa[5][2]).toBeCloseTo(0.035, 4) // Peso % (3.5% = 0.035)
+    expect(jsonAoa[5][3]).toBe(10000) // Meta MeC número puro
+    expect(jsonAoa[5][4]).toBe(12000) // Meta Cacau número puro
+    expect(jsonAoa[5][5]).toBe(11000) // Realizado Fat. número puro
+    expect(jsonAoa[5][6]).toBeCloseTo(1.1, 4) // % Ating. (110% = 1.1)
+    expect(jsonAoa[5][7]).toBe(50) // Meta TM número puro
+    expect(jsonAoa[5][8]).toBe(55) // TM Real. número puro
+    expect(jsonAoa[5][9]).toBe(200) // Meta Tickets número puro
+    expect(jsonAoa[5][10]).toBe(200) // Tickets Real. número puro
+
+    // Células nativas do Excel com formato z aplicado
+    // Linha 5 (index 5) -> Linha 6 do Excel
+    const celulaPeso = sheet['C6']
+    expect(celulaPeso.t).toBe('n')
+    expect(celulaPeso.v).toBeCloseTo(0.035, 4)
+    expect(celulaPeso.z).toBe('0.0%')
+
+    const celulaMetaMec = sheet['D6']
+    expect(celulaMetaMec.t).toBe('n')
+    expect(celulaMetaMec.v).toBe(10000)
+    expect(celulaMetaMec.z).toBe('R$ #,##0.00')
+
+    const celulaRealizado = sheet['F6']
+    expect(celulaRealizado.t).toBe('n')
+    expect(celulaRealizado.v).toBe(11000)
+    expect(celulaRealizado.z).toBe('R$ #,##0.00')
+
+    const celulaAting = sheet['G6']
+    expect(celulaAting.t).toBe('n')
+    expect(celulaAting.v).toBeCloseTo(1.1, 4)
+    expect(celulaAting.z).toBe('0.0%')
+
+    const celulaMetaTm = sheet['H6']
+    expect(celulaMetaTm.t).toBe('n')
+    expect(celulaMetaTm.v).toBe(50)
+    expect(celulaMetaTm.z).toBe('R$ #,##0.00')
+
+    const celulaTickets = sheet['J6']
+    expect(celulaTickets.t).toBe('n')
+    expect(celulaTickets.v).toBe(200)
+    expect(celulaTickets.z).toBe('#,##0')
 
     // Última linha: TOTAL DO MÊS
     const ultimaLinha = jsonAoa[jsonAoa.length - 1]
     expect(ultimaLinha[0]).toBe('TOTAL DO MÊS')
-    expect(ultimaLinha[3]).toMatch(/R\$\s?10\.000,00/) // Total Meta MeC
-    expect(ultimaLinha[4]).toMatch(/R\$\s?12\.000,00/) // Total Meta Cacau
-    expect(ultimaLinha[5]).toMatch(/R\$\s?11\.000,00/) // Total Realizado Fat.
+    expect(ultimaLinha[3]).toBe(10000) // Total Meta MeC número puro
+    expect(ultimaLinha[4]).toBe(12000) // Total Meta Cacau número puro
+    expect(ultimaLinha[5]).toBe(11000) // Total Realizado Fat. número puro
   })
 
   it('gerarMetasLojaXlsxBytes para loja Havaianas com M1, M2 e M3', () => {
@@ -298,6 +331,28 @@ describe('metasExportLojaService', () => {
       'Tickets Real.',
       'Observações',
     ])
+
+    // Dia 1: números puros
+    expect(jsonAoa[5][3]).toBe(5000) // M1
+    expect(jsonAoa[5][4]).toBe(6000) // M2
+    expect(jsonAoa[5][5]).toBe(7000) // M3
+    expect(jsonAoa[5][6]).toBe(5500) // Realizado
+    expect(jsonAoa[5][7]).toBeCloseTo(1.1, 4) // % Ating. (5500/5000 = 1.1)
+    expect(jsonAoa[5][8]).toBe(80) // Meta TM
+    expect(jsonAoa[5][9]).toBe(82) // TM Real
+    expect(jsonAoa[5][10]).toBe(62) // Meta Tickets
+    expect(jsonAoa[5][11]).toBe(67) // Tickets Real
+
+    // Formatação z nas células da linha 6 (M1 em D6, M2 em E6, M3 em F6, Realizado em G6)
+    expect(sheet['D6'].z).toBe('R$ #,##0.00')
+    expect(sheet['E6'].z).toBe('R$ #,##0.00')
+    expect(sheet['F6'].z).toBe('R$ #,##0.00')
+    expect(sheet['G6'].z).toBe('R$ #,##0.00')
+    expect(sheet['H6'].z).toBe('0.0%')
+    expect(sheet['I6'].z).toBe('R$ #,##0.00')
+    expect(sheet['J6'].z).toBe('R$ #,##0.00')
+    expect(sheet['K6'].z).toBe('#,##0')
+    expect(sheet['L6'].z).toBe('#,##0')
   })
 
   it('gerarMetasLojaXlsxBytes para Pingo Doce com Meta 1 e Meta 2', () => {
@@ -344,6 +399,63 @@ describe('metasExportLojaService', () => {
       'Tickets Real.',
       'Observações',
     ])
+
+    // Dia 1: números puros
+    expect(jsonAoa[5][3]).toBe(4000) // Meta 1
+    expect(jsonAoa[5][4]).toBe(5000) // Meta 2
+    expect(jsonAoa[5][5]).toBe(4500) // Realizado
+    expect(jsonAoa[5][6]).toBeCloseTo(1.125, 4) // % Ating. (4500/4000 = 1.125)
+    expect(jsonAoa[5][7]).toBe(30) // Meta TM
+    expect(jsonAoa[5][8]).toBe(31) // TM Real
+    expect(jsonAoa[5][9]).toBe(133) // Meta Tickets
+    expect(jsonAoa[5][10]).toBe(145) // Tickets Real
+
+    // Formatação z nas células da linha 6 (Meta 1 em D6, Meta 2 em E6, Realizado em F6)
+    expect(sheet['D6'].z).toBe('R$ #,##0.00')
+    expect(sheet['E6'].z).toBe('R$ #,##0.00')
+    expect(sheet['F6'].z).toBe('R$ #,##0.00')
+    expect(sheet['G6'].z).toBe('0.0%')
+    expect(sheet['H6'].z).toBe('R$ #,##0.00')
+    expect(sheet['I6'].z).toBe('R$ #,##0.00')
+    expect(sheet['J6'].z).toBe('#,##0')
+    expect(sheet['K6'].z).toBe('#,##0')
+  })
+
+  it('gerarMetasLojaXlsxBytes com dias sem valores deixa células vazias (null / undefined), sem strings "-"', () => {
+    const distribuicao: MetaDistribuicaoDiaria[] = [
+      {
+        id: 'd1',
+        loja_id: lojaCacau.id,
+        competencia: '2026-11',
+        data: '2026-11-01',
+        dia_mes: 1,
+        dia_semana: 'Domingo',
+        peso_dia: 0,
+        meta_mec_dia: 0,
+        meta_cacau_dia: 0,
+        realizado_faturamento_dia: 0,
+        meta_tm_dia: 0,
+        realizado_tm_dia: 0,
+        meta_tickets_dia: 0,
+        realizado_tickets_dia: 0,
+      } as unknown as MetaDistribuicaoDiaria,
+    ]
+
+    const bytes = gerarMetasLojaXlsxBytes({
+      loja: lojaCacau,
+      competencia: '2026-11',
+      distribuicao,
+    })
+
+    const workbook = XLSX.read(bytes, { type: 'array' })
+    const sheet = workbook.Sheets['Distribuição Diária']
+
+    // Linha 6 (index 5) — dia 1 sem valores
+    // Coluna C (Peso): não deve existir ou ser null/vazio, NUNCA string "-"
+    expect(sheet['C6']).toBeUndefined()
+    expect(sheet['D6']).toBeUndefined() // Meta MeC vazia
+    expect(sheet['E6']).toBeUndefined() // Realizado vazia
+    expect(sheet['F6']).toBeUndefined() // % Ating vazia
   })
 
   it('exportarTodasLojasZip deve rejeitar se a lista de lojas for vazia', async () => {

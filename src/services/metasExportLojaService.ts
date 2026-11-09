@@ -474,55 +474,136 @@ export function gerarMetasLojaXlsxBytes(params: DadosExportacaoLojaXlsx): Uint8A
     cabecalhoColunas,
   ]
 
-  // Linhas diárias com valores formatados
+  // Linhas diárias com valores numéricos reais ou vazios (null)
   for (const l of linhas) {
     const reg = l.registroOriginal || (l as unknown as MetaDistribuicaoDiaria)
 
     const valoresMetas = colunasMetas.map((c) => {
       const val = c.getValor(reg)
-      return val > 0 ? formatarMoedaPtBr(val) : '-'
+      return val > 0 ? val : null
     })
 
     matrizAoa.push([
       l.dia,
-      l.diaSemana || '-',
-      l.pesoDia > 0 ? `${l.pesoDia}%` : '-',
+      l.diaSemana || '',
+      l.pesoDia > 0 ? l.pesoDia / 100 : null,
       ...valoresMetas,
-      l.realizado > 0 ? formatarMoedaPtBr(l.realizado) : '-',
-      l.atingimento > 0 ? formatarPorcentagemPtBr(l.atingimento) : '-',
-      l.metaTm > 0 ? formatarMoedaPtBr(l.metaTm) : '-',
-      l.realizadoTm > 0 ? formatarMoedaPtBr(l.realizadoTm) : '-',
-      l.metaTickets > 0 ? formatarNumeroInteiro(l.metaTickets) : '-',
-      l.realizadoTickets > 0 ? formatarNumeroInteiro(l.realizadoTickets) : '-',
-      l.observacao || '-',
+      l.realizado > 0 ? l.realizado : null,
+      l.atingimento > 0 ? l.atingimento / 100 : null,
+      l.metaTm > 0 ? l.metaTm : null,
+      l.realizadoTm > 0 ? l.realizadoTm : null,
+      l.metaTickets > 0 ? Math.round(l.metaTickets) : null,
+      l.realizadoTickets > 0 ? Math.round(l.realizadoTickets) : null,
+      l.observacao || '',
     ])
   }
 
   // Linha de total do mês
   const valoresTotaisMetas = colunasMetas.map((c) => {
     const soma = totaisColunasMetas.get(c.id) || 0
-    return soma > 0 ? formatarMoedaPtBr(soma) : '-'
+    return soma > 0 ? soma : null
   })
+
+  const mediaMetaTm = qtdDiasComMetaTm > 0 ? somaMetaTm / qtdDiasComMetaTm : null
+  const tmRealTotal =
+    totalRealizadoTickets > 0 && totalRealizado > 0
+      ? totalRealizado / totalRealizadoTickets
+      : qtdDiasComTmReal > 0
+        ? somaRealizadoTm / qtdDiasComTmReal
+        : null
 
   matrizAoa.push([
     'TOTAL DO MÊS',
-    '-',
-    '-',
+    '',
+    null,
     ...valoresTotaisMetas,
-    totalRealizado > 0 ? formatarMoedaPtBr(totalRealizado) : '-',
-    totalAtingimento > 0 ? formatarPorcentagemPtBr(totalAtingimento) : '-',
-    qtdDiasComMetaTm > 0 ? formatarMoedaPtBr(somaMetaTm / qtdDiasComMetaTm) : '-',
-    totalRealizadoTickets > 0 && totalRealizado > 0
-      ? formatarMoedaPtBr(totalRealizado / totalRealizadoTickets)
-      : qtdDiasComTmReal > 0
-        ? formatarMoedaPtBr(somaRealizadoTm / qtdDiasComTmReal)
-        : '-',
-    totalMetaTickets > 0 ? formatarNumeroInteiro(totalMetaTickets) : '-',
-    totalRealizadoTickets > 0 ? formatarNumeroInteiro(totalRealizadoTickets) : '-',
-    '-',
+    totalRealizado > 0 ? totalRealizado : null,
+    totalAtingimento > 0 ? totalAtingimento / 100 : null,
+    mediaMetaTm,
+    tmRealTotal,
+    totalMetaTickets > 0 ? Math.round(totalMetaTickets) : null,
+    totalRealizadoTickets > 0 ? Math.round(totalRealizadoTickets) : null,
+    '',
   ])
 
   const ws = XLSX.utils.aoa_to_sheet(matrizAoa)
+
+  // Aplica formatos numéricos nativos do Excel (z) nas células numéricas:
+  // - Formato monetário: 'R$ #,##0.00'
+  // - Formato percentual: '0.0%' (valor decimal, ex.: 0.12 = 12.0%)
+  // - Formato inteiro: '#,##0'
+  const FORMATO_MOEDA = 'R$ #,##0.00'
+  const FORMATO_PORCENTO = '0.0%'
+  const FORMATO_INTEIRO = '#,##0'
+
+  // Linha do cabeçalho é a linha 4 (0-based)
+  // Dados começam na linha 5 até 5 + linhas.length - 1
+  // Linha total é 5 + linhas.length
+  const qtdColunasMetas = colunasMetas.length
+  const colPeso = 2
+  const colMetasInicio = 3
+  const colRealizado = colMetasInicio + qtdColunasMetas
+  const colAtingimento = colRealizado + 1
+  const colMetaTm = colAtingimento + 1
+  const colTmReal = colMetaTm + 1
+  const colMetaTickets = colTmReal + 1
+  const colTicketsReal = colMetaTickets + 1
+
+  const linhaInicioDados = 5
+  const linhaFimTotal = 5 + linhas.length
+
+  for (let r = linhaInicioDados; r <= linhaFimTotal; r++) {
+    // Coluna Peso %
+    const celulaPeso = ws[XLSX.utils.encode_cell({ r, c: colPeso })]
+    if (celulaPeso && typeof celulaPeso.v === 'number') {
+      celulaPeso.z = FORMATO_PORCENTO
+    }
+
+    // Colunas de Metas
+    for (let m = 0; m < qtdColunasMetas; m++) {
+      const c = colMetasInicio + m
+      const celulaMeta = ws[XLSX.utils.encode_cell({ r, c })]
+      if (celulaMeta && typeof celulaMeta.v === 'number') {
+        celulaMeta.z = FORMATO_MOEDA
+      }
+    }
+
+    // Realizado Fat.
+    const celulaReal = ws[XLSX.utils.encode_cell({ r, c: colRealizado })]
+    if (celulaReal && typeof celulaReal.v === 'number') {
+      celulaReal.z = FORMATO_MOEDA
+    }
+
+    // % Ating.
+    const celulaAting = ws[XLSX.utils.encode_cell({ r, c: colAtingimento })]
+    if (celulaAting && typeof celulaAting.v === 'number') {
+      celulaAting.z = FORMATO_PORCENTO
+    }
+
+    // Meta TM
+    const celulaMetaTm = ws[XLSX.utils.encode_cell({ r, c: colMetaTm })]
+    if (celulaMetaTm && typeof celulaMetaTm.v === 'number') {
+      celulaMetaTm.z = FORMATO_MOEDA
+    }
+
+    // TM Real.
+    const celulaTmReal = ws[XLSX.utils.encode_cell({ r, c: colTmReal })]
+    if (celulaTmReal && typeof celulaTmReal.v === 'number') {
+      celulaTmReal.z = FORMATO_MOEDA
+    }
+
+    // Meta Tickets
+    const celulaMetaTickets = ws[XLSX.utils.encode_cell({ r, c: colMetaTickets })]
+    if (celulaMetaTickets && typeof celulaMetaTickets.v === 'number') {
+      celulaMetaTickets.z = FORMATO_INTEIRO
+    }
+
+    // Tickets Real.
+    const celulaTicketsReal = ws[XLSX.utils.encode_cell({ r, c: colTicketsReal })]
+    if (celulaTicketsReal && typeof celulaTicketsReal.v === 'number') {
+      celulaTicketsReal.z = FORMATO_INTEIRO
+    }
+  }
 
   // Configuração das larguras de coluna
   const colsWidths: { wch: number }[] = [
