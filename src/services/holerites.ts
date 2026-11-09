@@ -404,3 +404,96 @@ export async function excluirHolerite(id: string, usuarioId: string): Promise<vo
     console.warn('Falha na auditoria de exclusão de holerite:', errAudit)
   }
 }
+
+/**
+ * Desfaz a assinatura de um holerite, limpando os dados de assinatura
+ * e retornando o status para 'aguardando_assinatura', mantendo o
+ * token_assinatura e token_expira para que o mesmo link permaneça válido.
+ * Registra a ação na auditoria com usuario_id.
+ */
+export async function desfazerAssinaturaHolerite(
+  id: string,
+  usuarioId: string,
+  nomeUsuario?: string,
+): Promise<Holerite> {
+  if (!id) {
+    throw new Error('ID do holerite é obrigatório.')
+  }
+  if (!usuarioId) {
+    throw new Error('ID do usuário é obrigatório para registrar a auditoria.')
+  }
+
+  // Tentar primeiro via endpoint backend dedicado
+  try {
+    const res = await pb.send<{
+      success: boolean
+      message: string
+      holerite_id: string
+      status: string
+    }>(`/backend/v1/holerites/reverter-assinatura/${id}`, {
+      method: 'POST',
+    })
+    if (res?.success) {
+      // Buscar registro atualizado
+      return await pb.collection('holerites').getOne<Holerite>(id, {
+        expand: 'colaborador,colaborador.cargo_id,loja',
+      })
+    }
+  } catch (errHook: any) {
+    console.warn(
+      'Aviso: chamada ao endpoint de reverter assinatura falhou, aplicando fallback via records API:',
+      errHook,
+    )
+  }
+
+  // Fallback direto via records API
+  const holeriteAtual = await pb.collection('holerites').getOne<Holerite>(id, {
+    expand: 'colaborador',
+  })
+
+  if (holeriteAtual.status !== 'assinado') {
+    throw new Error(
+      `O holerite não está com status assinado (status atual: ${holeriteAtual.status}).`,
+    )
+  }
+
+  const assinadoEmAnt = holeriteAtual.assinado_em
+  const cpfAnt = holeriteAtual.assinatura_cpf
+  const nomeAnt = holeriteAtual.assinatura_nome
+  const ipAnt = holeriteAtual.ip_assinatura
+  const tokenAtual = holeriteAtual.token_assinatura
+  const tokenExpiraAtual = holeriteAtual.token_expira
+
+  const atualizado = await pb.collection('holerites').update<Holerite>(
+    id,
+    {
+      status: 'aguardando_assinatura',
+      assinado_em: null,
+      assinatura_cpf: '',
+      assinatura_nome: '',
+      ip_assinatura: '',
+      assinatura_imagem: null,
+      token_assinatura: tokenAtual,
+      token_expira: tokenExpiraAtual,
+    },
+    {
+      expand: 'colaborador,colaborador.cargo_id,loja',
+    },
+  )
+
+  try {
+    await pb.collection('auditoria').create({
+      usuario_id: usuarioId,
+      entidade: 'holerites',
+      registro_id: id,
+      campo: 'REVERSÃO DE ASSINATURA DE HOLERITE',
+      valor_anterior: 'assinado',
+      valor_novo: 'aguardando_assinatura',
+      justificativa: `Assinatura do holerite revertida por ${nomeUsuario || 'usuário RH/Admin'}. Dados anteriores: CPF ${cpfAnt || '—'}, Nome: ${nomeAnt || '—'}, IP: ${ipAnt || '—'}, Assinado em: ${assinadoEmAnt || '—'}. Link de assinatura mantido ativo.`,
+    })
+  } catch (errAudit) {
+    console.warn('Falha ao registrar auditoria de reversão de holerite:', errAudit)
+  }
+
+  return atualizado
+}

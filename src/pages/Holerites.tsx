@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Search,
   PenLine,
+  Undo2,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -34,6 +35,7 @@ import {
   listarHolerites,
   enviarHoleritesParaAssinatura,
   excluirHolerite,
+  desfazerAssinaturaHolerite,
   getUrlArquivoHolerite,
   getUrlAssinaturaHolerite,
 } from '@/services/holerites'
@@ -70,6 +72,12 @@ export function HoleritesPage() {
   const [carregando, setCarregando] = useState<boolean>(true)
   const [selecionados, setSelecionados] = useState<string[]>([])
   const [enviandoLote, setEnviandoLote] = useState<boolean>(false)
+  const [revertendoId, setRevertendoId] = useState<string | null>(null)
+
+  // Verificar se usuário é RH ou Administrador
+  const podeDesfazerAssinatura = useMemo(() => {
+    return user?.perfil === 'Administrador' || user?.perfil === 'RH'
+  }, [user?.perfil])
 
   // Modais
   const [modalImportarAberto, setModalImportarAberto] = useState<boolean>(false)
@@ -230,6 +238,42 @@ export function HoleritesPage() {
         description: err.message || 'Falha ao excluir.',
         variant: 'destructive',
       })
+    }
+  }
+
+  const handleDesfazerAssinatura = async (holerite: Holerite) => {
+    if (holerite.status !== 'assinado') return
+    if (!user?.id) {
+      toast({
+        title: 'Usuário não autenticado',
+        description: 'Faça login novamente para realizar esta ação.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    const nomeColab = holerite.expand?.colaborador?.nome_completo || 'colaborador'
+    const confirmou = window.confirm(
+      `Deseja realmente desfazer a assinatura do holerite de ${nomeColab} (competência ${holerite.competencia})?\n\nOs dados de assinatura serão limpos, o status voltará para "Aguardando assinatura" e o link de assinatura permanecerá o mesmo para novo preenchimento.`,
+    )
+    if (!confirmou) return
+
+    setRevertendoId(holerite.id)
+    try {
+      await desfazerAssinaturaHolerite(holerite.id, user.id, user.name)
+      toast({
+        title: 'Assinatura desfeita',
+        description: `O holerite de ${nomeColab} voltou para aguardando assinatura. O link original continua ativo.`,
+      })
+      await carregarHolerites()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao desfazer assinatura',
+        description: err.message || 'Falha na reversão da assinatura.',
+        variant: 'destructive',
+      })
+    } finally {
+      setRevertendoId(null)
     }
   }
 
@@ -651,6 +695,23 @@ export function HoleritesPage() {
                                       </Button>
                                     )}
 
+                                    {/* Desfazer assinatura (RH/Admin para holerites assinados) */}
+                                    {isAssinado && podeDesfazerAssinatura && (
+                                      <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => handleDesfazerAssinatura(h)}
+                                        disabled={revertendoId === h.id}
+                                        className="h-7 px-2 text-[11px] text-amber-700 hover:text-amber-900 hover:bg-amber-50"
+                                        title="Desfazer assinatura e permitir novo preenchimento mantendo o link"
+                                      >
+                                        <Undo2
+                                          className={`w-3 h-3 mr-1 ${revertendoId === h.id ? 'animate-spin' : ''}`}
+                                        />
+                                        Desfazer assinatura
+                                      </Button>
+                                    )}
+
                                     {h.token_assinatura && !isAssinado && (
                                       <Button
                                         variant="ghost"
@@ -868,6 +929,23 @@ export function HoleritesPage() {
                               <a href={assinaturaUrl} target="_blank" rel="noopener noreferrer">
                                 <ShieldCheck className="w-3.5 h-3.5" />
                               </a>
+                            </Button>
+                          )}
+
+                          {/* Desfazer assinatura (RH/Admin para holerites assinados) */}
+                          {isAssinado && podeDesfazerAssinatura && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleDesfazerAssinatura(h)}
+                              disabled={revertendoId === h.id}
+                              className="h-7 px-2 text-[11px] text-amber-700 hover:text-amber-900 hover:bg-amber-50"
+                              title="Desfazer assinatura e permitir novo preenchimento mantendo o link"
+                            >
+                              <Undo2
+                                className={`w-3 h-3 mr-1 ${revertendoId === h.id ? 'animate-spin' : ''}`}
+                              />
+                              Desfazer assinatura
                             </Button>
                           )}
 

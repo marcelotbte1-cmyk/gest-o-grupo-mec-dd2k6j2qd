@@ -290,3 +290,91 @@ routerAdd('POST', '/backend/v1/holerites/assinatura/{token}', (e) => {
     ip_assinatura: clientIp,
   })
 })
+
+// Rota autenticada (ou restrita a RH/Admin) para desfazer assinatura de holerite
+// Evitar conflito de padrão de rotas com /backend/v1/holerites/assinatura/{token}:
+// Usamos /backend/v1/holerites/reverter-assinatura/{id} onde ambos têm segmento fixo na posição 4
+routerAdd('POST', '/backend/v1/holerites/reverter-assinatura/{id}', (e) => {
+  const holeriteId = (e.request.pathValue('id') || '').trim()
+  if (!holeriteId) {
+    return e.json(400, { error: 'ID do holerite não fornecido.' })
+  }
+
+  // Verificar autenticação
+  const authRecord = e.auth
+  if (!authRecord) {
+    return e.json(401, { error: 'Acesso restrito: usuário não autenticado.' })
+  }
+
+  const perfil = authRecord.getString('perfil')
+  if (perfil !== 'Administrador' && perfil !== 'RH') {
+    return e.json(403, {
+      error:
+        'Apenas usuários com perfil Administrador ou RH podem desfazer a assinatura de holerites.',
+    })
+  }
+
+  let holeriteRecord = null
+  try {
+    holeriteRecord = $app.findRecordById('holerites', holeriteId)
+  } catch (err) {
+    return e.json(404, { error: 'Holerite não encontrado: ' + err.message })
+  }
+
+  const statusAnterior = holeriteRecord.getString('status')
+  if (statusAnterior !== 'assinado') {
+    return e.json(400, {
+      error: `Este holerite não está com status assinado (status atual: ${statusAnterior}).`,
+    })
+  }
+
+  const assinadoEmAnt = holeriteRecord.getString('assinado_em')
+  const cpfAnt = holeriteRecord.getString('assinatura_cpf')
+  const nomeAnt = holeriteRecord.getString('assinatura_nome')
+  const ipAnt = holeriteRecord.getString('ip_assinatura')
+  const tokenAtual = holeriteRecord.getString('token_assinatura')
+  const tokenExpiraAtual = holeriteRecord.getString('token_expira')
+  const competencia = holeriteRecord.getString('competencia')
+
+  // Limpar campos de assinatura e voltar status para aguardando_assinatura
+  // Mantendo estritamente token_assinatura e token_expira para o mesmo link continuar funcionando
+  holeriteRecord.set('status', 'aguardando_assinatura')
+  holeriteRecord.set('assinado_em', null)
+  holeriteRecord.set('assinatura_cpf', '')
+  holeriteRecord.set('assinatura_nome', '')
+  holeriteRecord.set('ip_assinatura', '')
+  holeriteRecord.set('assinatura_imagem', null)
+  // Preservar token e expiração
+  holeriteRecord.set('token_assinatura', tokenAtual)
+  holeriteRecord.set('token_expira', tokenExpiraAtual)
+
+  $app.save(holeriteRecord)
+
+  // Auditoria obrigatória com usuario_id
+  try {
+    const auditCol = $app.findCollectionByNameOrId('auditoria')
+    const audit = new Record(auditCol)
+    audit.set('usuario_id', authRecord.id)
+    audit.set('entidade', 'holerites')
+    audit.set('registro_id', holeriteRecord.id)
+    audit.set('campo', 'REVERSÃO DE ASSINATURA DE HOLERITE')
+    audit.set('valor_anterior', 'assinado')
+    audit.set('valor_novo', 'aguardando_assinatura')
+    audit.set(
+      'justificativa',
+      `Assinatura de holerite revertida por ${authRecord.getString('name') || 'usuário'} (Perfil: ${perfil}). Dados anteriores: CPF ${cpfAnt}, Nome: ${nomeAnt}, IP: ${ipAnt}, Assinado em: ${assinadoEmAnt}. Competência: ${competencia}. Link de assinatura mantido ativo.`,
+    )
+    $app.save(audit)
+  } catch (errAudit) {
+    console.log('Falha ao registrar auditoria de reversão de holerite:', errAudit)
+  }
+
+  return e.json(200, {
+    success: true,
+    message:
+      'Assinatura do holerite revertida com sucesso. O status retornou para aguardando assinatura.',
+    holerite_id: holeriteRecord.id,
+    status: 'aguardando_assinatura',
+    token_assinatura: tokenAtual,
+  })
+})
