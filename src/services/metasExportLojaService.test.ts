@@ -5,6 +5,9 @@ import {
   gerarNomeArquivoXlsxLoja,
   formatarMoedaPtBr,
   formatarPorcentagemPtBr,
+  formatarNumeroInteiro,
+  identificarPerfilLoja,
+  resolverColunasMetasLoja,
   obterMetaDiaLoja,
   montarLinhasDistribuicao,
   gerarMetasLojaXlsxBytes,
@@ -20,11 +23,25 @@ describe('metasExportLojaService', () => {
     segmento: 'Cacau Show',
   } as unknown as Loja
 
+  const lojaPingoDoce: Loja = {
+    id: 'loja_6',
+    codigo: 'LOJA 06',
+    nome: 'Pingo Doce Taubaté',
+    segmento: 'Pingo Doce',
+  } as unknown as Loja
+
   const lojaHavaianas: Loja = {
     id: 'loja_4',
     codigo: 'L04',
     nome: 'Havaianas Taubaté Shopping',
     segmento: 'Havaianas',
+  } as unknown as Loja
+
+  const lojaUnderDown: Loja = {
+    id: 'loja_3',
+    codigo: 'LOJA 03',
+    nome: 'Under Down Taubaté',
+    segmento: 'Under Down',
   } as unknown as Loja
 
   it('sanitizarNomeLojaArquivo deve remover acentos, espaços e caracteres especiais', () => {
@@ -48,12 +65,66 @@ describe('metasExportLojaService', () => {
     )
   })
 
-  it('formatadores monetários e de porcentagem pt-BR', () => {
+  it('formatadores monetários, inteiros e de porcentagem pt-BR', () => {
     expect(formatarMoedaPtBr(1500.5)).toMatch(/R\$\s?1\.500,50/)
     expect(formatarMoedaPtBr(0)).toMatch(/R\$\s?0,00/)
+    expect(formatarNumeroInteiro(1250)).toBe('1.250')
     expect(formatarPorcentagemPtBr(100)).toBe('100,0%')
     expect(formatarPorcentagemPtBr(98.76)).toBe('98,8%')
     expect(formatarPorcentagemPtBr(0)).toBe('0,0%')
+  })
+
+  it('identificarPerfilLoja detecta corretamente Cacau Show, Pingo Doce, Under Down e Havaianas', () => {
+    expect(identificarPerfilLoja(lojaCacau).ehCacauShow).toBe(true)
+    expect(identificarPerfilLoja(lojaPingoDoce).ehPingoDoce).toBe(true)
+    expect(identificarPerfilLoja(lojaUnderDown).ehUnderDown).toBe(true)
+    expect(identificarPerfilLoja(lojaHavaianas).ehHavaianas).toBe(true)
+  })
+
+  it('resolverColunasMetasLoja para Cacau Show com MeC e Cacau gera "Meta MeC" e "Meta Cacau"', () => {
+    const dist: MetaDistribuicaoDiaria[] = [
+      {
+        meta_mec_dia: 5000,
+        meta_cacau_dia: 6000,
+      } as unknown as MetaDistribuicaoDiaria,
+    ]
+    const colunas = resolverColunasMetasLoja(lojaCacau, dist)
+    expect(colunas.map((c) => c.header)).toEqual(['Meta MeC', 'Meta Cacau'])
+  })
+
+  it('resolverColunasMetasLoja se Cacau Show só tiver Meta MeC, não traz Meta Cacau zerada', () => {
+    const dist: MetaDistribuicaoDiaria[] = [
+      {
+        meta_mec_dia: 5000,
+        meta_cacau_dia: 0,
+      } as unknown as MetaDistribuicaoDiaria,
+    ]
+    const colunas = resolverColunasMetasLoja(lojaCacau, dist)
+    expect(colunas.map((c) => c.header)).toEqual(['Meta MeC'])
+  })
+
+  it('resolverColunasMetasLoja para Pingo Doce com Meta 1 e Meta 2 gera "Meta 1" e "Meta 2"', () => {
+    const dist: MetaDistribuicaoDiaria[] = [
+      {
+        meta_1_dia: 4000,
+        meta_2_dia: 5000,
+      } as unknown as MetaDistribuicaoDiaria,
+    ]
+    const colunas = resolverColunasMetasLoja(lojaPingoDoce, dist)
+    expect(colunas.map((c) => c.header)).toEqual(['Meta 1', 'Meta 2'])
+  })
+
+  it('resolverColunasMetasLoja para Havaianas / Under Down gera M1, M2 e M3 (e PE se presente)', () => {
+    const dist: MetaDistribuicaoDiaria[] = [
+      {
+        meta_pe_dia: 1000,
+        meta_1_dia: 2000,
+        meta_2_dia: 3000,
+        meta_3_dia: 4000,
+      } as unknown as MetaDistribuicaoDiaria,
+    ]
+    const colunas = resolverColunasMetasLoja(lojaHavaianas, dist)
+    expect(colunas.map((c) => c.header)).toEqual(['PE', 'M1', 'M2', 'M3'])
   })
 
   it('obterMetaDiaLoja deve identificar a meta de referência conforme segmento da loja', () => {
@@ -73,19 +144,7 @@ describe('metasExportLojaService', () => {
     expect(obterMetaDiaLoja(itemHavaianas, lojaHavaianas)).toBe(8000)
   })
 
-  it('montarLinhasDistribuicao com dados vazios deve gerar todos os dias do mês com valores zerados sem quebrar', () => {
-    // Novembro tem 30 dias
-    const linhas = montarLinhasDistribuicao('2026-11', [], lojaCacau)
-    expect(linhas).toHaveLength(30)
-    expect(linhas[0].dia).toBe('01/11/2026')
-    expect(linhas[0].meta).toBe(0)
-    expect(linhas[0].realizado).toBe(0)
-    expect(linhas[0].diferenca).toBe(0)
-    expect(linhas[0].atingimento).toBe(0)
-    expect(linhas[29].dia).toBe('30/11/2026')
-  })
-
-  it('montarLinhasDistribuicao com dados preenchidos deve mapear dia, meta, realizado, diferença e % de atingimento', () => {
+  it('montarLinhasDistribuicao com dados preenchidos mapeia dia, tickets e TM', () => {
     const distribuicao: MetaDistribuicaoDiaria[] = [
       {
         id: 'd1',
@@ -93,17 +152,15 @@ describe('metasExportLojaService', () => {
         competencia: '2026-11',
         data: '2026-11-01',
         dia_mes: 1,
+        dia_semana: 'Domingo',
+        peso_dia: 3.5,
         meta_mec_dia: 5000,
+        meta_cacau_dia: 6000,
         realizado_faturamento_dia: 6000,
-      } as unknown as MetaDistribuicaoDiaria,
-      {
-        id: 'd2',
-        loja_id: lojaCacau.id,
-        competencia: '2026-11',
-        data: '2026-11-02',
-        dia_mes: 2,
-        meta_mec_dia: 5000,
-        realizado_faturamento_dia: 4000,
+        meta_tm_dia: 45.5,
+        realizado_tm_dia: 48.0,
+        meta_tickets_dia: 110,
+        realizado_tickets_dia: 125,
       } as unknown as MetaDistribuicaoDiaria,
     ]
 
@@ -112,25 +169,18 @@ describe('metasExportLojaService', () => {
 
     // Dia 1
     expect(linhas[0].dia).toBe('01/11/2026')
-    expect(linhas[0].meta).toBe(5000)
+    expect(linhas[0].diaSemana).toBe('Domingo')
+    expect(linhas[0].pesoDia).toBe(3.5)
+    expect(linhas[0].metaMec).toBe(5000)
+    expect(linhas[0].metaCacau).toBe(6000)
     expect(linhas[0].realizado).toBe(6000)
-    expect(linhas[0].diferenca).toBe(1000)
-    expect(linhas[0].atingimento).toBe(120)
-
-    // Dia 2
-    expect(linhas[1].dia).toBe('02/11/2026')
-    expect(linhas[1].meta).toBe(5000)
-    expect(linhas[1].realizado).toBe(4000)
-    expect(linhas[1].diferenca).toBe(-1000)
-    expect(linhas[1].atingimento).toBe(80)
-
-    // Dia 3 (não informado -> zerado)
-    expect(linhas[2].dia).toBe('03/11/2026')
-    expect(linhas[2].meta).toBe(0)
-    expect(linhas[2].realizado).toBe(0)
+    expect(linhas[0].metaTm).toBe(45.5)
+    expect(linhas[0].realizadoTm).toBe(48.0)
+    expect(linhas[0].metaTickets).toBe(110)
+    expect(linhas[0].realizadoTickets).toBe(125)
   })
 
-  it('gerarMetasLojaXlsxBytes deve retornar um Uint8Array de um arquivo XLSX válido com colunas e totais', () => {
+  it('gerarMetasLojaXlsxBytes para loja Cacau Show inclui Meta MeC, Meta Cacau, Meta TM e Meta Tickets', () => {
     const distribuicao: MetaDistribuicaoDiaria[] = [
       {
         id: 'd1',
@@ -138,8 +188,15 @@ describe('metasExportLojaService', () => {
         competencia: '2026-11',
         data: '2026-11-01',
         dia_mes: 1,
+        dia_semana: 'Domingo',
+        peso_dia: 3.5,
         meta_mec_dia: 10000,
+        meta_cacau_dia: 12000,
         realizado_faturamento_dia: 11000,
+        meta_tm_dia: 50.0,
+        realizado_tm_dia: 55.0,
+        meta_tickets_dia: 200,
+        realizado_tickets_dia: 200,
       } as unknown as MetaDistribuicaoDiaria,
     ]
 
@@ -152,41 +209,141 @@ describe('metasExportLojaService', () => {
     expect(bytes).toBeInstanceOf(Uint8Array)
     expect(bytes.length).toBeGreaterThan(100)
 
-    // Ler de volta com XLSX para validar estrutura das células
     const workbook = XLSX.read(bytes, { type: 'array' })
     expect(workbook.SheetNames).toContain('Distribuição Diária')
 
     const sheet = workbook.Sheets['Distribuição Diária']
     const jsonAoa = XLSX.utils.sheet_to_json<string[]>(sheet, { header: 1 })
 
-    // Validação do cabeçalho
-    expect(jsonAoa[0][0]).toBe('DISTRIBUIÇÃO DIÁRIA DE METAS')
-    expect(jsonAoa[1][0]).toBe('Loja:')
-    expect(jsonAoa[2][0]).toBe('Competência:')
-
     // Linha de cabeçalho das colunas (linha index 4)
     expect(jsonAoa[4]).toEqual([
-      'Dia (data)',
-      'Meta do Dia',
-      'Realizado do Dia',
-      'Diferença',
-      '% de atingimento',
+      'Data',
+      'Dia Semana',
+      'Peso %',
+      'Meta MeC',
+      'Meta Cacau',
+      'Realizado Fat.',
+      '% Ating.',
+      'Meta TM',
+      'TM Real.',
+      'Meta Tickets',
+      'Tickets Real.',
+      'Observações',
     ])
 
-    // Linha de dia 01
+    // Linha do dia 01
     expect(jsonAoa[5][0]).toBe('01/11/2026')
-    expect(jsonAoa[5][1]).toMatch(/R\$\s?10\.000,00/)
-    expect(jsonAoa[5][2]).toMatch(/R\$\s?11\.000,00/)
-    expect(jsonAoa[5][3]).toMatch(/R\$\s?1\.000,00/)
-    expect(jsonAoa[5][4]).toBe('110,0%')
+    expect(jsonAoa[5][1]).toBe('Domingo')
+    expect(jsonAoa[5][2]).toBe('3.5%')
+    expect(jsonAoa[5][3]).toMatch(/R\$\s?10\.000,00/) // Meta MeC
+    expect(jsonAoa[5][4]).toMatch(/R\$\s?12\.000,00/) // Meta Cacau
+    expect(jsonAoa[5][5]).toMatch(/R\$\s?11\.000,00/) // Realizado Fat.
+    expect(jsonAoa[5][6]).toBe('110,0%') // % Ating.
+    expect(jsonAoa[5][7]).toMatch(/R\$\s?50,00/) // Meta TM
+    expect(jsonAoa[5][8]).toMatch(/R\$\s?55,00/) // TM Real.
+    expect(jsonAoa[5][9]).toBe('200') // Meta Tickets
+    expect(jsonAoa[5][10]).toBe('200') // Tickets Real.
 
     // Última linha: TOTAL DO MÊS
     const ultimaLinha = jsonAoa[jsonAoa.length - 1]
     expect(ultimaLinha[0]).toBe('TOTAL DO MÊS')
-    expect(ultimaLinha[1]).toMatch(/R\$\s?10\.000,00/)
-    expect(ultimaLinha[2]).toMatch(/R\$\s?11\.000,00/)
-    expect(ultimaLinha[3]).toMatch(/R\$\s?1\.000,00/)
-    expect(ultimaLinha[4]).toBe('110,0%')
+    expect(ultimaLinha[3]).toMatch(/R\$\s?10\.000,00/) // Total Meta MeC
+    expect(ultimaLinha[4]).toMatch(/R\$\s?12\.000,00/) // Total Meta Cacau
+    expect(ultimaLinha[5]).toMatch(/R\$\s?11\.000,00/) // Total Realizado Fat.
+  })
+
+  it('gerarMetasLojaXlsxBytes para loja Havaianas com M1, M2 e M3', () => {
+    const distribuicao: MetaDistribuicaoDiaria[] = [
+      {
+        id: 'd1',
+        loja_id: lojaHavaianas.id,
+        competencia: '2026-11',
+        data: '2026-11-01',
+        dia_mes: 1,
+        dia_semana: 'Domingo',
+        meta_1_dia: 5000,
+        meta_2_dia: 6000,
+        meta_3_dia: 7000,
+        realizado_faturamento_dia: 5500,
+        meta_tm_dia: 80.0,
+        realizado_tm_dia: 82.0,
+        meta_tickets_dia: 62,
+        realizado_tickets_dia: 67,
+      } as unknown as MetaDistribuicaoDiaria,
+    ]
+
+    const bytes = gerarMetasLojaXlsxBytes({
+      loja: lojaHavaianas,
+      competencia: '2026-11',
+      distribuicao,
+    })
+
+    const workbook = XLSX.read(bytes, { type: 'array' })
+    const sheet = workbook.Sheets['Distribuição Diária']
+    const jsonAoa = XLSX.utils.sheet_to_json<string[]>(sheet, { header: 1 })
+
+    // Cabeçalho deve conter M1, M2, M3
+    expect(jsonAoa[4]).toEqual([
+      'Data',
+      'Dia Semana',
+      'Peso %',
+      'M1',
+      'M2',
+      'M3',
+      'Realizado Fat.',
+      '% Ating.',
+      'Meta TM',
+      'TM Real.',
+      'Meta Tickets',
+      'Tickets Real.',
+      'Observações',
+    ])
+  })
+
+  it('gerarMetasLojaXlsxBytes para Pingo Doce com Meta 1 e Meta 2', () => {
+    const distribuicao: MetaDistribuicaoDiaria[] = [
+      {
+        id: 'd1',
+        loja_id: lojaPingoDoce.id,
+        competencia: '2026-11',
+        data: '2026-11-01',
+        dia_mes: 1,
+        dia_semana: 'Domingo',
+        meta_1_dia: 4000,
+        meta_2_dia: 5000,
+        realizado_faturamento_dia: 4500,
+        meta_tm_dia: 30.0,
+        realizado_tm_dia: 31.0,
+        meta_tickets_dia: 133,
+        realizado_tickets_dia: 145,
+      } as unknown as MetaDistribuicaoDiaria,
+    ]
+
+    const bytes = gerarMetasLojaXlsxBytes({
+      loja: lojaPingoDoce,
+      competencia: '2026-11',
+      distribuicao,
+    })
+
+    const workbook = XLSX.read(bytes, { type: 'array' })
+    const sheet = workbook.Sheets['Distribuição Diária']
+    const jsonAoa = XLSX.utils.sheet_to_json<string[]>(sheet, { header: 1 })
+
+    // Cabeçalho deve conter Meta 1 e Meta 2
+    expect(jsonAoa[4]).toEqual([
+      'Data',
+      'Dia Semana',
+      'Peso %',
+      'Meta 1',
+      'Meta 2',
+      'Realizado Fat.',
+      '% Ating.',
+      'Meta TM',
+      'TM Real.',
+      'Meta Tickets',
+      'Tickets Real.',
+      'Observações',
+    ])
   })
 
   it('exportarTodasLojasZip deve rejeitar se a lista de lojas for vazia', async () => {

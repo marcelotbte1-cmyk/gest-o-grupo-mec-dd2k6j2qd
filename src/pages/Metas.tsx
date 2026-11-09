@@ -984,7 +984,13 @@ export const Metas: React.FC = () => {
                       const comp = `${anoSelecionado}-${String(mesDistribuicao).padStart(2, '0')}`
                       setExportandoXlsxLoja(true)
                       try {
-                        await exportarMetasLojaXlsx(lojaAtiva, comp, distribuicaoDiaria)
+                        await exportarMetasLojaXlsx(lojaAtiva, comp, distribuicaoDiaria, {
+                          modeloCodigo,
+                          ehCacauShow,
+                          ehPingoDoce,
+                          ehUnderDown,
+                          ehHavaianas,
+                        })
                         toast({
                           title: 'XLSX exportado com sucesso',
                           description: `Distribuição diária de ${lojaAtiva.codigo} (${comp}) exportada.`,
