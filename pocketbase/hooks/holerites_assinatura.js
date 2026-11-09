@@ -75,6 +75,41 @@ routerAdd('GET', '/backend/v1/holerites/assinatura/{token}', (e) => {
   const arquivo = holeriteRecord.getString('arquivo')
   const assinaturaImagem = holeriteRecord.getString('assinatura_imagem')
 
+  // Determinar base URL do backend PocketBase a partir do host da requisição recebida
+  let baseUrl = ''
+  try {
+    const proto =
+      e.request.header.get('X-Forwarded-Proto') ||
+      e.request.header.get('x-forwarded-proto') ||
+      'https'
+    const host =
+      e.request.header.get('X-Forwarded-Host') ||
+      e.request.header.get('x-forwarded-host') ||
+      e.request.host ||
+      e.request.header.get('Host') ||
+      e.request.header.get('host') ||
+      ''
+    if (host) {
+      baseUrl = `${proto}://${host}`
+    }
+  } catch (_) {}
+
+  const relArquivoUrl = arquivo ? `/api/files/holerites/${holeriteRecord.id}/${arquivo}` : null
+  const relAssinaturaUrl = assinaturaImagem
+    ? `/api/files/holerites/${holeriteRecord.id}/${assinaturaImagem}`
+    : null
+
+  const absArquivoUrl = relArquivoUrl
+    ? baseUrl
+      ? `${baseUrl}${relArquivoUrl}`
+      : relArquivoUrl
+    : null
+  const absAssinaturaUrl = relAssinaturaUrl
+    ? baseUrl
+      ? `${baseUrl}${relAssinaturaUrl}`
+      : relAssinaturaUrl
+    : null
+
   return e.json(200, {
     holerite: {
       id: holeriteRecord.id,
@@ -89,10 +124,8 @@ routerAdd('GET', '/backend/v1/holerites/assinatura/{token}', (e) => {
       assinatura_cpf: holeriteRecord.getString('assinatura_cpf'),
       arquivo: arquivo,
       assinatura_imagem: assinaturaImagem,
-      arquivo_url: arquivo ? `/api/files/holerites/${holeriteRecord.id}/${arquivo}` : null,
-      assinatura_imagem_url: assinaturaImagem
-        ? `/api/files/holerites/${holeriteRecord.id}/${assinaturaImagem}`
-        : null,
+      arquivo_url: absArquivoUrl,
+      assinatura_imagem_url: absAssinaturaUrl,
       expand: {
         colaborador: colaborador,
         loja: loja,

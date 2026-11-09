@@ -14,12 +14,34 @@ import {
   Loader2,
   Clock,
 } from 'lucide-react'
+import pb from '@/lib/pocketbase/client'
 import {
   type Holerite,
   obterHoleritePorToken,
   assinarHoleritePorToken,
   limparCpf,
+  getUrlArquivoHolerite,
 } from '@/services/holerites'
+import {
+  formatarNomeDownloadHolerite,
+  baixarArquivoSimples,
+  baixarHoleriteComAssinatura,
+} from '@/services/holeriteDownloadService'
+
+/**
+ * Resolve qualquer URL (relativa ou absoluta) contra a base do PocketBase
+ */
+function resolverUrlPocketBase(url?: string | null): string | null {
+  if (!url) return null
+  const trimmed = url.trim()
+  if (!trimmed) return null
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed
+  }
+  const base = (pb.baseUrl || '').replace(/\/+$/, '')
+  const caminho = trimmed.startsWith('/') ? trimmed : `/${trimmed}`
+  return `${base}${caminho}`
+}
 
 export function AssinaturaHoleritePublica() {
   const { token } = useParams<{ token: string }>()
@@ -30,6 +52,7 @@ export function AssinaturaHoleritePublica() {
   const [holerite, setHolerite] = useState<
     (Holerite & { arquivo_url?: string | null; assinatura_imagem_url?: string | null }) | null
   >(null)
+  const [baixandoPdf, setBaixandoPdf] = useState(false)
 
   const [cpf, setCpf] = useState('')
   const [nome, setNome] = useState('')
@@ -57,7 +80,18 @@ export function AssinaturaHoleritePublica() {
       setErro(null)
       try {
         const res = await obterHoleritePorToken(token)
-        setHolerite(res.holerite)
+        const h = res.holerite
+        if (h) {
+          // Garantir URLs resolvidas contra a base URL do cliente PocketBase
+          const resolvedArquivo = getUrlArquivoHolerite(h) || resolverUrlPocketBase(h.arquivo_url)
+          const resolvedAssinatura =
+            resolverUrlPocketBase(h.assinatura_imagem_url) ||
+            (h.assinatura_imagem && h.id ? pb.files.getUrl(h, h.assinatura_imagem) : null)
+
+          h.arquivo_url = resolvedArquivo
+          h.assinatura_imagem_url = resolvedAssinatura
+        }
+        setHolerite(h)
         setExpirado(res.expirado)
         if (res.holerite?.expand?.colaborador?.nome_completo) {
           setNome(res.holerite.expand.colaborador.nome_completo)
@@ -195,6 +229,19 @@ export function AssinaturaHoleritePublica() {
         imagemBase64,
       })
 
+      // Atualizar objeto local de holerite com o novo status
+      if (holerite) {
+        setHolerite({
+          ...holerite,
+          status: 'assinado',
+          assinado_em: res.assinado_em,
+          ip_assinatura: res.ip_assinatura,
+          assinatura_nome: nome.trim(),
+          assinatura_cpf: cpfLimpo.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4'),
+          assinatura_imagem_url: imagemBase64 || holerite.assinatura_imagem_url,
+        })
+      }
+
       setSucesso(true)
       setDadosSucesso({
         assinado_em: res.assinado_em,
@@ -287,14 +334,77 @@ export function AssinaturaHoleritePublica() {
                 </div>
               </div>
 
-              {holerite.arquivo_url && (
-                <Button variant="outline" className="w-full text-xs h-9" asChild>
-                  <a href={holerite.arquivo_url} target="_blank" rel="noopener noreferrer" download>
-                    <Download className="w-3.5 h-3.5 mr-2" />
-                    Baixar Holerite (PDF)
-                  </a>
-                </Button>
+              {/* Imagem da assinatura capturada (rubrica) */}
+              {holerite.assinatura_imagem_url && (
+                <div className="p-3 bg-slate-50 rounded-md border space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-slate-700">
+                    <span className="font-medium text-slate-900">Rubrica registrada:</span>
+                    <span className="text-emerald-700 font-medium flex items-center gap-1">
+                      <ShieldCheck className="w-3 h-3" /> Autenticada
+                    </span>
+                  </div>
+                  <div className="bg-white border rounded p-2 flex items-center justify-center max-h-24">
+                    <img
+                      src={holerite.assinatura_imagem_url}
+                      alt="Rubrica do colaborador"
+                      className="max-h-20 max-w-full object-contain"
+                    />
+                  </div>
+                </div>
               )}
+
+              {/* Botões de Ação na tela de sucesso: Ver PDF e Baixar PDF */}
+              <div className="space-y-2 pt-1">
+                {holerite.arquivo_url && (
+                  <Button type="button" variant="outline" className="w-full text-xs h-9" asChild>
+                    <a href={holerite.arquivo_url} target="_blank" rel="noopener noreferrer">
+                      <FileText className="w-3.5 h-3.5 mr-2" />
+                      Ver PDF do Holerite
+                    </a>
+                  </Button>
+                )}
+
+                {holerite.arquivo_url && (
+                  <Button
+                    type="button"
+                    className="w-full text-xs h-9 bg-slate-900 hover:bg-slate-800 text-white"
+                    disabled={baixandoPdf}
+                    onClick={async () => {
+                      if (!holerite.arquivo_url) return
+                      setBaixandoPdf(true)
+                      try {
+                        await baixarHoleriteComAssinatura({
+                          holerite,
+                          colaborador: holerite.expand?.colaborador,
+                          arquivoUrl: holerite.arquivo_url,
+                          assinaturaUrl: holerite.assinatura_imagem_url,
+                        })
+                      } catch (err) {
+                        console.warn('Falha no download avançado com carimbo, usando direto:', err)
+                        const nomeDoc = formatarNomeDownloadHolerite(
+                          holerite,
+                          holerite.expand?.colaborador,
+                        )
+                        await baixarArquivoSimples(holerite.arquivo_url, nomeDoc)
+                      } finally {
+                        setBaixandoPdf(false)
+                      }
+                    }}
+                  >
+                    {baixandoPdf ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 mr-2 animate-spin" />
+                        Preparando PDF...
+                      </>
+                    ) : (
+                      <>
+                        <Download className="w-3.5 h-3.5 mr-2" />
+                        Baixar Holerite (PDF)
+                      </>
+                    )}
+                  </Button>
+                )}
+              </div>
             </CardContent>
           </Card>
         )}
@@ -326,23 +436,43 @@ export function AssinaturaHoleritePublica() {
                     </div>
                   </div>
                   {holerite.arquivo_url && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      asChild
-                      className="h-8 text-xs shrink-0"
-                    >
-                      <a
-                        href={holerite.arquivo_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        download
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        asChild
+                        className="h-8 text-xs"
                       >
-                        <Download className="w-3.5 h-3.5 mr-1" />
-                        Ver PDF
-                      </a>
-                    </Button>
+                        <a href={holerite.arquivo_url} target="_blank" rel="noopener noreferrer">
+                          <FileText className="w-3.5 h-3.5 mr-1" />
+                          Ver PDF
+                        </a>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 text-xs px-2 text-slate-600 hover:text-slate-900"
+                        title="Baixar arquivo PDF"
+                        disabled={baixandoPdf}
+                        onClick={async () => {
+                          if (!holerite.arquivo_url) return
+                          setBaixandoPdf(true)
+                          try {
+                            const nomeDoc = formatarNomeDownloadHolerite(
+                              holerite,
+                              holerite.expand?.colaborador,
+                            )
+                            await baixarArquivoSimples(holerite.arquivo_url, nomeDoc)
+                          } finally {
+                            setBaixandoPdf(false)
+                          }
+                        }}
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </Button>
+                    </div>
                   )}
                 </div>
 

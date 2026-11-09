@@ -10,8 +10,9 @@ export function formatarNomeDownloadHolerite(
   holerite: Holerite,
   colaborador?: Colaborador | null,
 ): string {
-  const nomeLimpo = colaborador?.nome_completo
-    ? colaborador.nome_completo
+  const nomeBruto = colaborador?.nome_completo || holerite.assinatura_nome
+  const nomeLimpo = nomeBruto
+    ? nomeBruto
         .trim()
         .replace(/[^a-zA-Z0-9À-ú]/g, '_')
         .replace(/_+/g, '_')
@@ -23,6 +24,8 @@ export function formatarNomeDownloadHolerite(
   }
   return `Holerite-${nomeLimpo}-${comp}-Pendente.pdf`
 }
+
+export { baixarArquivoSimples }
 
 /**
  * Faz download do holerite:
