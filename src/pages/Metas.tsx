@@ -50,6 +50,10 @@ import { ModalCampanhasLoja } from '@/components/metas/ModalCampanhasLoja'
 import { ModalImportarFechamentosRetroativos } from '@/components/metas/ModalImportarFechamentosRetroativos'
 import { GradeConsolidadaGrupo, LojaMetasAgrupadas } from '@/components/metas/GradeConsolidadaGrupo'
 import {
+  carregarHistoricoTmTicketsAnoAnterior,
+  enriquecerDistribuicaoComTmTicketsAutomaticos,
+} from '@/services/metasDistribuicaoTmTicketsLoader'
+import {
   FileDown,
   FileSpreadsheet as FileSpreadsheetIcon,
   Archive,
@@ -383,7 +387,25 @@ export const Metas: React.FC = () => {
       setLoadingDistribuicao(true)
       const comp = `${anoSelecionado}-${String(mesDistribuicao).padStart(2, '0')}`
       const dados = await listarDistribuicaoDiaria(lojaSelecionadaId, comp)
-      setDistribuicaoDiaria(dados)
+
+      // Identificar meta mensal de faturamento para cálculo do índice ano a ano
+      const metaMes = mapaMetasAtual.get(mesDistribuicao)
+      const metaMensalFat =
+        metaMes?.meta_1 || metaMes?.meta_mec || metaMes?.meta_cacau || metaMes?.meta_2 || 0
+
+      // Carregar histórico do ano anterior e enriquecer com TM e Tickets automáticos
+      const historicoAnoAnterior = await carregarHistoricoTmTicketsAnoAnterior({
+        lojaId: lojaSelecionadaId,
+        competenciaFutura: comp,
+        metaMensalFaturamento: metaMensalFat,
+      })
+
+      const dadosEnriquecidos = enriquecerDistribuicaoComTmTicketsAutomaticos(
+        dados,
+        historicoAnoAnterior,
+      )
+
+      setDistribuicaoDiaria(dadosEnriquecidos)
     } catch (err) {
       console.error('Erro ao carregar distribuição diária:', err)
     } finally {
@@ -2699,13 +2721,25 @@ export const Metas: React.FC = () => {
                               </td>
 
                               <td className="p-2 text-right border-r border-slate-200 text-slate-600">
-                                {formatBRL(item.meta_tm_dia)}
+                                {item.meta_tm_dia && item.meta_tm_dia > 0 ? (
+                                  formatBRL(item.meta_tm_dia)
+                                ) : (
+                                  <span className="text-[11px] text-slate-400 font-normal">
+                                    {(item as any).textoApoioTmTickets || 'sem histórico 2025'}
+                                  </span>
+                                )}
                               </td>
                               <td className="p-2 text-right border-r border-slate-200 text-slate-700">
                                 {formatBRL(item.realizado_tm_dia)}
                               </td>
                               <td className="p-2 text-right border-r border-slate-200 text-slate-600">
-                                {formatNumero(item.meta_tickets_dia)}
+                                {item.meta_tickets_dia && item.meta_tickets_dia > 0 ? (
+                                  formatNumero(item.meta_tickets_dia)
+                                ) : (
+                                  <span className="text-[11px] text-slate-400 font-normal">
+                                    {(item as any).textoApoioTmTickets || 'sem histórico 2025'}
+                                  </span>
+                                )}
                               </td>
                               <td className="p-2 text-right border-r border-slate-200 text-slate-700">
                                 {formatNumero(item.realizado_tickets_dia)}

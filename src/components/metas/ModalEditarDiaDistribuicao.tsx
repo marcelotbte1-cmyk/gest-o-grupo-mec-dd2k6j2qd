@@ -403,26 +403,49 @@ export const ModalEditarDiaDistribuicao: React.FC<ModalEditarDiaDistribuicaoProp
 
           <div className="grid grid-cols-2 gap-3 pt-1 border-t border-slate-100">
             <div className="space-y-1">
-              <Label className="text-xs text-slate-600">Meta TM (R$)</Label>
+              <div className="flex items-center justify-between">
+                <Label className="text-xs text-slate-600">Meta TM (R$)</Label>
+                {(!metaTm || metaTm === 0) && (
+                  <span className="text-[10px] text-slate-400 font-normal">
+                    {(diaItem as any)?.textoApoioTmTickets || 'sem histórico 2025'}
+                  </span>
+                )}
+              </div>
               <Input
                 type="number"
                 step="0.01"
                 value={metaTm || ''}
                 onChange={(e) => setMetaTm(parseFloat(e.target.value) || 0)}
                 className="text-xs h-8"
+                placeholder={
+                  !metaTm || metaTm === 0
+                    ? (diaItem as any)?.textoApoioTmTickets || 'sem histórico 2025'
+                    : '0,00'
+                }
               />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs text-slate-600">Meta Tickets (Qtd)</Label>
+              <div className="flex items-center justify-between">
+                <Label className="text-xs text-slate-600">Meta Tickets (Qtd)</Label>
+                {(!metaTickets || metaTickets === 0) && (
+                  <span className="text-[10px] text-slate-400 font-normal">
+                    {(diaItem as any)?.textoApoioTmTickets || 'sem histórico 2025'}
+                  </span>
+                )}
+              </div>
               <Input
                 type="number"
                 value={metaTickets || ''}
                 onChange={(e) => setMetaTickets(parseInt(e.target.value, 10) || 0)}
                 className="text-xs h-8"
+                placeholder={
+                  !metaTickets || metaTickets === 0
+                    ? (diaItem as any)?.textoApoioTmTickets || 'sem histórico 2025'
+                    : '0'
+                }
               />
             </div>
           </div>
-
           <div className="border-t border-slate-100 pt-3 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-800 block">Realizado do Dia</span>
