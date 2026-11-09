@@ -1029,7 +1029,7 @@ export const Impostos: React.FC = () => {
                 <th className="p-2.5 text-center border-r border-slate-200 font-bold bg-amber-50/50">
                   <span>% Alíquota Efetiva</span>
                   <span className="block text-[10px] font-normal text-amber-900">
-                    (DARF ÷ Fat. Mês Anterior)
+                    (DARF ÷ Fat. Competência)
                   </span>
                 </th>
                 <th className="p-2.5 text-center border-r border-slate-200">
@@ -1202,7 +1202,7 @@ export const Impostos: React.FC = () => {
                         </div>
                       </td>
 
-                      {/* % Alíquota Efetiva com Menção Linear à Competência Base Anterior (Defasagem) */}
+                      {/* % Alíquota Efetiva (DARF da competência ÷ Faturamento Fiscal da própria competência) */}
                       <td className="p-2.5 text-center border-r border-slate-200 font-bold bg-amber-50/40 text-amber-950 font-mono">
                         <div className="flex flex-col items-center">
                           <span>
@@ -1211,17 +1211,9 @@ export const Impostos: React.FC = () => {
                           {l.percentualImpostos > 0 && (
                             <span
                               className="text-[10px] font-normal text-amber-900 font-sans"
-                              title={
-                                compMensalOriginal?.darfMesAnteriorFat
-                                  ? `Base: ${formatBRL(compMensalOriginal.darfMesAnteriorFat)} (${compMensalOriginal.darfMesAnteriorComp})`
-                                  : undefined
-                              }
+                              title={`Base faturamento da própria competência: ${formatBRL(l.faturamento)}`}
                             >
-                              {compMensalOriginal?.darfMesAnteriorComp
-                                ? `base ${compMensalOriginal.darfMesAnteriorComp}`
-                                : l.darfMesAnteriorComp
-                                  ? `base ${l.darfMesAnteriorComp}`
-                                  : 'defasagem -1m'}
+                              base própria
                             </span>
                           )}
                         </div>

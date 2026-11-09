@@ -138,22 +138,30 @@ describe('regras de cálculo de impostos e alíquotas', () => {
     expect(res.aliquota_efetiva).toBe(7.05)
   })
 
-  it('calcularImpostosManual: defasagem cruza DARF do mês com faturamento fiscal do mês anterior', async () => {
+  it('calcularImpostosManual: alíquota cruza DARF da competência com faturamento da própria competência (regra L02 jan: 4777,02 / 89996,64 = 5,31%)', async () => {
     const { calcularImpostosManual, obterCompetenciaAnterior } = await import('./impostos')
 
     expect(obterCompetenciaAnterior('2026-07')).toBe('2026-06')
     expect(obterCompetenciaAnterior('2026-01')).toBe('2025-12')
 
-    // DARF de R$ 6.000 pago no mês, mas faturamento do mês anterior era R$ 100.000 (enquanto mês atual era R$ 120.000)
-    const res = calcularImpostosManual({
-      faturamento_base: 120000,
+    // Caso real L02 jan/2026: DARF 4.777,02 sobre faturamento 89.996,64 de jan (faturamento dez anterior era 418.235,33)
+    const resL02Jan = calcularImpostosManual({
+      faturamento_base: 89996.64,
+      faturamento_mes_anterior: 418235.33,
+      valor_impostos: 4777.02,
+    })
+
+    expect(resL02Jan.valor_impostos).toBe(4777.02)
+    // Alíquota da própria competência: 4777.02 / 89996.64 * 100 = 5.308% -> 5.31% (não 1.14% que dividia por dez)
+    expect(resL02Jan.aliquota_efetiva.toFixed(2)).toBe('5.31')
+
+    // Fallback caso faturamento_base seja 0 e faturamento_mes_anterior esteja preenchido:
+    const resFallback = calcularImpostosManual({
+      faturamento_base: 0,
       faturamento_mes_anterior: 100000,
       valor_impostos: 6000,
     })
-
-    expect(res.valor_impostos).toBe(6000)
-    // Alíquota efetiva com defasagem = 6000 / 100000 * 100 = 6%
-    expect(res.aliquota_efetiva).toBe(6.0)
+    expect(resFallback.aliquota_efetiva).toBe(6.0)
   })
 
   it('sugerirVencimentoDarf: sugere dia 20 do mês seguinte à competência', async () => {
@@ -464,18 +472,21 @@ describe('regras de cálculo de impostos e alíquotas', () => {
     expect(c01).toBeDefined()
     expect(c01?.faturamento).toBe(170000)
     expect(c01?.impostos).toBe(10900)
-    // Base defasada anterior: 90k + 65k = 155k -> 10.900 / 155.000 = 7.032% -> 7.03%
+    // Alíquota da própria competência: 10.900 / 170.000 = 6,4117% -> 6.41%
     expect(c01?.darfMesAnteriorFat).toBe(155000)
-    expect(c01?.percentualImpostos).toBe(7.03)
+    expect(c01?.percentualImpostos).toBe(6.41)
 
     // Competência 2026-02: Fat = 100k + 80k = 180k, Imp = 6k + 5.6k = 11.6k
     const c02 = consolidado.linhas.find((l) => l.competencia === '2026-02')
     expect(c02).toBeDefined()
     expect(c02?.faturamento).toBe(180000)
     expect(c02?.impostos).toBe(11600)
-    // Base defasada anterior: 100k + 70k = 170k -> 11.600 / 170.000 = 6.823% -> 6.82%
+    // Alíquota da própria competência: 11.600 / 180.000 = 6,4444% -> 6.44%
     expect(c02?.darfMesAnteriorFat).toBe(170000)
-    expect(c02?.percentualImpostos).toBe(6.82)
+    expect(c02?.percentualImpostos).toBe(6.44)
+
+    // Média móvel da janela dos 2 meses (10.900 + 11.600) / (170.000 + 180.000) = 22.500 / 350.000 = 6,43%
+    expect(c02?.mediaMovel12Meses).toBe(6.43)
 
     // Detalhes por loja preservados
     expect(consolidado.detalhesPorLoja?.length).toBe(2)

@@ -548,16 +548,14 @@ export const ModalLancamentoDarf: React.FC<ModalLancamentoDarfProps> = ({
                 />
               </div>
 
-              {/* CARD DE PRÉ-VISUALIZAÇÃO DA ALÍQUOTA DERIVADA COM DEFASAGEM */}
+              {/* CARD DE PRÉ-VISUALIZAÇÃO DA ALÍQUOTA DERIVADA */}
               <div className="w-full sm:w-1/2 p-2 bg-amber-50/50 border border-amber-200/70 rounded-md">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] text-amber-800 uppercase font-semibold block">
                     Alíquota Efetiva Calculada
                   </span>
                   <span className="text-[10px] text-amber-900 font-medium">
-                    {faturamentoMesAnterior > 0
-                      ? `Defasagem: Base ${compAnteriorNome || 'Mês Anterior'}`
-                      : 'Base Mês Próprio'}
+                    Base Competência Própria
                   </span>
                 </div>
                 <div className="flex items-baseline justify-between mt-0.5">
@@ -565,18 +563,13 @@ export const ModalLancamentoDarf: React.FC<ModalLancamentoDarfProps> = ({
                     {calculoDerivado.aliquota_efetiva.toFixed(2).replace('.', ',')}%
                   </strong>
                   <span className="text-[10px] text-amber-800">
-                    {formatBRL(calculoDerivado.valor_impostos)} ÷{' '}
-                    {formatBRL(
-                      faturamentoMesAnterior > 0 ? faturamentoMesAnterior : valoresNumericos.fat,
-                    )}
+                    {formatBRL(calculoDerivado.valor_impostos)} ÷ {formatBRL(valoresNumericos.fat)}
                   </span>
                 </div>
-                {faturamentoMesAnterior > 0 && (
-                  <span className="text-[10px] text-slate-500 block mt-0.5">
-                    DARF de {competencia || 'competência'} ÷ Faturamento Fiscal de{' '}
-                    {compAnteriorNome}
-                  </span>
-                )}
+                <span className="text-[10px] text-slate-500 block mt-0.5">
+                  DARF de {competencia || 'competência'} ÷ Faturamento Fiscal de{' '}
+                  {competencia || 'competência'}
+                </span>
               </div>
             </div>
           </div>

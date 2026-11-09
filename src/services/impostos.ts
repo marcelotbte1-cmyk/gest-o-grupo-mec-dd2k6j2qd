@@ -58,7 +58,7 @@ export interface LinhaGradeImpostosView {
   valorIrpj?: number
   valorCsll?: number
   valorIcmsDif?: number
-  darfMesAnteriorComp?: string // Competência anterior cujo faturamento base serve de denominador da defasagem
+  darfMesAnteriorComp?: string // Competência anterior (informativo)
   darfMesAnteriorFat?: number
   origemDados?: string
   origemImpostosLinear?: string // 'Despesas — grupo Impostos' | 'Planilha — Simples' | 'manual'
@@ -535,21 +535,20 @@ export async function carregarGradeCompletaImpostosLoja(
     })
   }
 
-  // 6. Janela móvel 12 meses e CÁLCULO DE DEFASAGEM DO % DE IMPOSTOS:
-  // - DEFASAGEM REGRA: faturamento fiscal puxa o realizado do mês PRÓPRIO,
-  //   mas o DARF lança na coluna do mês ANTERIOR (outubro -> coluna de setembro)
-  //   e o % = DARF do mês ÷ faturamento fiscal do mês anterior.
-  // - Denominador do %: faturamento fiscal da competência imediatamente anterior (comp - 1 mês).
+  // 6. Janela móvel 12 meses e CÁLCULO DA ALÍQUOTA EFETIVA (% DE IMPOSTOS):
+  // - REGRA PERMANENTE: o DARF da competência refere-se ao faturamento da PRÓPRIA competência
+  //   (% = DARF da competência ÷ faturamento fiscal da MESMA competência).
+  // - A defasagem ocorre apenas na DATA DE PAGAMENTO (DARF de jan pago em fev),
+  //   NUNCA no denominador da alíquota.
   // - RBT12: faturamento acumulado dos últimos 12 meses até a competência baseado na FONTE CONFIGURADA
-  // - Média móvel 12 meses: PONDERADA (soma impostos ÷ soma faturamento fiscal base)
+  // - Média móvel 12 meses: PONDERADA (soma impostos ÷ soma faturamento fiscal da mesma competência)
   const linhas: LinhaGradeImpostosView[] = []
 
   for (let i = 0; i < linhasTemp.length; i++) {
     const item = linhasTemp[i]
 
-    // Competência anterior para defasagem:
+    // Competência anterior informativa:
     const compAnterior = obterCompetenciaAnterior(item.competencia)
-    // Busca faturamento base do mês anterior: primeiro no array temp anterior, depois no mapa
     let fatMesAnterior = 0
     if (i > 0 && linhasTemp[i - 1].competencia === compAnterior) {
       fatMesAnterior = linhasTemp[i - 1].faturamento
@@ -557,14 +556,13 @@ export async function carregarGradeCompletaImpostosLoja(
       fatMesAnterior = mapaFaturamentoBaseApurado.get(compAnterior) || 0
     }
 
-    // Cálculo do percentual com defasagem: DARF do mês ÷ faturamento fiscal do mês anterior
-    // Se não houver mês anterior com faturamento > 0 (ex: primeiro mês da série), fallback para faturamento do mês próprio
-    const baseDefasada = fatMesAnterior > 0 ? fatMesAnterior : item.faturamento
-    let percentualDefasado = 0
-    if (item.impostos > 0 && baseDefasada > 0) {
-      percentualDefasado = (item.impostos / baseDefasada) * 100
+    // Cálculo da alíquota efetiva: DARF da competência ÷ faturamento fiscal da própria competência
+    const baseCompetenciaPropria = item.faturamento
+    let percentualAliquota = 0
+    if (item.impostos > 0 && baseCompetenciaPropria > 0) {
+      percentualAliquota = (item.impostos / baseCompetenciaPropria) * 100
     }
-    const percentualImpostosFinal = Math.round(percentualDefasado * 100) / 100
+    const percentualImpostosFinal = Math.round(percentualAliquota * 100) / 100
 
     // Janela dos últimos 12 meses (incluindo o mês atual)
     const inicioJanela = Math.max(0, i - 11)
@@ -576,17 +574,12 @@ export async function carregarGradeCompletaImpostosLoja(
       0,
     )
 
-    // Média móvel ponderada: soma impostos / soma faturamento nos meses fechados da janela
+    // Média móvel ponderada: soma impostos / soma faturamento da própria competência nos meses fechados da janela
     const mesesFechadosJanela = janela.filter((j) => j.mesFechado && j.impostos > 0)
     let mediaMovel12Meses = 0
     if (mesesFechadosJanela.length > 0) {
       const somaImpJanela = mesesFechadosJanela.reduce((acc, curr) => acc + curr.impostos, 0)
-      const somaFatJanela = mesesFechadosJanela.reduce((acc, curr) => {
-        // Usa o denominador correspondente
-        const prevComp = obterCompetenciaAnterior(curr.competencia)
-        const prevFat = mapaFaturamentoBaseApurado.get(prevComp) || 0
-        return acc + (prevFat > 0 ? prevFat : curr.faturamento)
-      }, 0)
+      const somaFatJanela = mesesFechadosJanela.reduce((acc, curr) => acc + curr.faturamento, 0)
       mediaMovel12Meses = somaFatJanela > 0 ? (somaImpJanela / somaFatJanela) * 100 : 0
     } else {
       mediaMovel12Meses = percentualImpostosFinal
@@ -745,12 +738,11 @@ export function consolidarResumosImpostos(
       mesPagamento = `${anoProx}-${String(mesProx).padStart(2, '0')}`
     }
 
-    // Alíquota consolidada com defasagem:
-    // soma impostos ÷ soma faturamento base do mês anterior (ou mês próprio se fatMesAnterior = 0)
-    const baseDefasada = somaFatMesAnterior > 0 ? somaFatMesAnterior : somaFaturamento
+    // Alíquota consolidada:
+    // soma impostos ÷ soma faturamento da MESMA competência
     const percentualImpostos =
-      somaImpostos > 0 && baseDefasada > 0
-        ? Math.round((somaImpostos / baseDefasada) * 10000) / 100
+      somaImpostos > 0 && somaFaturamento > 0
+        ? Math.round((somaImpostos / somaFaturamento) * 10000) / 100
         : 0
 
     const compAnterior = obterCompetenciaAnterior(comp)
@@ -795,8 +787,7 @@ export function consolidarResumosImpostos(
     if (mesesFechadosJanela.length > 0) {
       const somaImpJanela = mesesFechadosJanela.reduce((acc, curr) => acc + curr.impostos, 0)
       const somaFatJanela = mesesFechadosJanela.reduce((acc, curr) => {
-        const prevFat = curr.darfMesAnteriorFat || 0
-        return acc + (prevFat > 0 ? prevFat : curr.faturamento)
+        return acc + curr.faturamento
       }, 0)
       mediaMovel12Meses = somaFatJanela > 0 ? (somaImpJanela / somaFatJanela) * 100 : 0
     } else {
@@ -1200,12 +1191,12 @@ export function calcularImpostosManual(input: {
     }
   }
 
-  // Denominador para alíquota: se informado faturamento_mes_anterior > 0, usa ele (defasagem).
-  // Caso contrário, usa faturamento_base informado.
+  // Denominador para alíquota: usa o faturamento_base da própria competência.
+  // Caso não informado faturamento_base mas informado faturamento_mes_anterior como fallback legado, utiliza-o.
   const baseCalculo =
-    input.faturamento_mes_anterior !== undefined && input.faturamento_mes_anterior > 0
-      ? input.faturamento_mes_anterior
-      : Math.max(0, input.faturamento_base || 0)
+    input.faturamento_base !== undefined && input.faturamento_base > 0
+      ? input.faturamento_base
+      : Math.max(0, input.faturamento_mes_anterior || 0)
 
   const aliquota = baseCalculo > 0 ? (valorFinalImpostos / baseCalculo) * 100 : 0
   const aliquotaArredondada = Math.round(aliquota * 10000) / 10000
