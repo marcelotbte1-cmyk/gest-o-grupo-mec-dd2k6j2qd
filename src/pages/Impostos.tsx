@@ -426,28 +426,39 @@ export const Impostos: React.FC = () => {
     return base
   }, [resumo, anoFiltro, filtroPeriodoInicio, filtroPeriodoFim])
 
-  // Meses efetivamente fechados dentro do período filtrado
+  // Meses efetivamente fechados dentro do período filtrado (com DARF / impostos > 0)
   const mesesFechadosFiltrados = useMemo(() => {
-    return linhasFiltradasPeriodo.filter((l) => l.mesFechado)
+    return linhasFiltradasPeriodo.filter((l) => l.mesFechado && l.impostos > 0)
+  }, [linhasFiltradasPeriodo])
+
+  // Meses com faturamento no período filtrado
+  const mesesComFaturamentoFiltrados = useMemo(() => {
+    return linhasFiltradasPeriodo.filter((l) => (l.faturamento || 0) > 0)
   }, [linhasFiltradasPeriodo])
 
   // Agregações do cabeçalho SINCRONIZADAS COM O FILTRO ATIVO:
-  // Faturamento total e Impostos totais do período
+  // (1) Acumulado de Faturamento Fiscal soma TODOS os meses com realizado na janela exibida
+  //     (mesmo critério de /metas)
   const totalFaturamentoPeriodoFiltrado = useMemo(() => {
-    return mesesFechadosFiltrados.reduce((acc, curr) => acc + curr.faturamento, 0)
-  }, [mesesFechadosFiltrados])
+    return linhasFiltradasPeriodo.reduce((acc, curr) => acc + (curr.faturamento || 0), 0)
+  }, [linhasFiltradasPeriodo])
 
+  // (2) Acumulado de Impostos soma apenas meses fechados (com DARF lançado)
   const totalImpostosPeriodoFiltrado = useMemo(() => {
     return mesesFechadosFiltrados.reduce((acc, curr) => acc + curr.impostos, 0)
   }, [mesesFechadosFiltrados])
 
-  // Alíquota média ponderada dos meses fechados (soma impostos / soma faturamento)
+  // (3) % Efetiva acumulada: soma impostos (meses fechados) ÷ soma faturamento da MESMA competência desses meses fechados
   const aliquotaMediaPeriodoFiltrada = useMemo(() => {
-    if (totalFaturamentoPeriodoFiltrado > 0) {
-      return (totalImpostosPeriodoFiltrado / totalFaturamentoPeriodoFiltrado) * 100
+    const fatMesesFechados = mesesFechadosFiltrados.reduce(
+      (acc, curr) => acc + (curr.faturamento || 0),
+      0,
+    )
+    if (fatMesesFechados > 0) {
+      return (totalImpostosPeriodoFiltrado / fatMesesFechados) * 100
     }
     return 0
-  }, [totalFaturamentoPeriodoFiltrado, totalImpostosPeriodoFiltrado])
+  }, [mesesFechadosFiltrados, totalImpostosPeriodoFiltrado])
 
   // RBT12 Ancorado no ÚLTIMO mês com dados dentro do período filtrado
   const ultimoMesComDados = useMemo(() => {
@@ -562,10 +573,14 @@ export const Impostos: React.FC = () => {
 
     for (const [, grupo] of mapaGrupos) {
       const meses = grupo.meses
-      const mesesFechados = meses.filter((m) => m.mesFechado)
-      const fatTotal = mesesFechados.reduce((acc, curr) => acc + curr.faturamento, 0)
+      const mesesFechados = meses.filter((m) => m.mesFechado && m.impostos > 0)
+      // Acumulado de Faturamento Fiscal soma todos os meses com faturamento do grupo
+      const fatTotal = meses.reduce((acc, curr) => acc + (curr.faturamento || 0), 0)
+      // Acumulado de Impostos soma apenas meses fechados (com DARF)
       const impTotal = mesesFechados.reduce((acc, curr) => acc + curr.impostos, 0)
-      const pctPontual = fatTotal > 0 ? (impTotal / fatTotal) * 100 : 0
+      // % Efetiva acumulada do grupo: soma impostos (meses fechados) ÷ soma faturamento da mesma competência desses meses fechados
+      const fatMesesFechados = mesesFechados.reduce((acc, curr) => acc + (curr.faturamento || 0), 0)
+      const pctPontual = fatMesesFechados > 0 ? (impTotal / fatMesesFechados) * 100 : 0
 
       // Último mês do grupo (para RBT12 e Média Móvel ancorados)
       const ultimoMes = meses[meses.length - 1]
@@ -835,7 +850,8 @@ export const Impostos: React.FC = () => {
           {/* Card 1: Faturamento Fiscal do Período Filtrado */}
           <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
             <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-              Faturamento Fiscal no Período ({mesesFechadosFiltrados.length} meses fechados)
+              Faturamento Fiscal no Período ({mesesComFaturamentoFiltrados.length} meses com
+              realizado)
             </span>
             <strong className="text-base font-bold text-slate-900 block mt-0.5 font-mono">
               {formatBRL(totalFaturamentoPeriodoFiltrado)}
@@ -843,7 +859,7 @@ export const Impostos: React.FC = () => {
             <span className="text-[10px] text-slate-500 block mt-1">
               Origem da alíquota:{' '}
               <span className="font-semibold text-slate-700">
-                Base DARF Fiscal ({mesesFechadosFiltrados.length} comp.)
+                Base DARF Fiscal ({mesesFechadosFiltrados.length} comp. com DARF)
               </span>
             </span>
           </div>
@@ -1262,7 +1278,8 @@ export const Impostos: React.FC = () => {
                     className="p-2.5 border-r border-slate-200 sticky left-0 bg-slate-50 z-10"
                     colSpan={2}
                   >
-                    TOTAL DO PERÍODO FILTRADO ({mesesFechadosFiltrados.length} meses fechados)
+                    TOTAL DO PERÍODO FILTRADO ({mesesComFaturamentoFiltrados.length} meses com
+                    realizado / {mesesFechadosFiltrados.length} com DARF)
                   </td>
                   <td className="p-2.5 text-right border-r border-slate-200 font-mono">
                     {formatBRL(totalFaturamentoPeriodoFiltrado)}
@@ -1332,14 +1349,23 @@ export const Impostos: React.FC = () => {
                     if (filtroPeriodoFim && l.competencia > filtroPeriodoFim) return false
                     return true
                   })
-                  const fechadosLoja = linhasLojaFiltradas.filter((l) => l.mesFechado)
-                  const fatLojaPeriodo = fechadosLoja.reduce(
-                    (acc, curr) => acc + curr.faturamento,
+                  const fechadosLoja = linhasLojaFiltradas.filter(
+                    (l) => l.mesFechado && l.impostos > 0,
+                  )
+                  // Acumulado de Faturamento Fiscal da loja: soma todos os meses com faturamento
+                  const fatLojaPeriodo = linhasLojaFiltradas.reduce(
+                    (acc, curr) => acc + (curr.faturamento || 0),
                     0,
                   )
+                  // Impostos: soma apenas meses fechados (com DARF)
                   const impLojaPeriodo = fechadosLoja.reduce((acc, curr) => acc + curr.impostos, 0)
+                  // % efetiva acumulada: soma impostos (meses fechados) ÷ soma faturamento da mesma competência desses meses fechados
+                  const fatMesesFechadosLoja = fechadosLoja.reduce(
+                    (acc, curr) => acc + (curr.faturamento || 0),
+                    0,
+                  )
                   const aliqLojaPeriodo =
-                    fatLojaPeriodo > 0 ? (impLojaPeriodo / fatLojaPeriodo) * 100 : 0
+                    fatMesesFechadosLoja > 0 ? (impLojaPeriodo / fatMesesFechadosLoja) * 100 : 0
 
                   return (
                     <tr key={item.lojaId} className="hover:bg-slate-50/70 transition-colors">

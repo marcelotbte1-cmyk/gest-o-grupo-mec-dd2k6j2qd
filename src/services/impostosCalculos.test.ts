@@ -678,4 +678,121 @@ describe('regras de cálculo de impostos e alíquotas', () => {
     expect(consolidado.detalhesPorLoja?.[0].lojaCodigo).toBe('L01')
     expect(consolidado.detalhesPorLoja?.[1].lojaCodigo).toBe('L02')
   })
+
+  it('acumulado de faturamento fiscal soma TODOS os meses com faturamento, enquanto impostos soma apenas meses com DARF', async () => {
+    const { consolidarResumosImpostos } = await import('./impostos')
+
+    // Cenário L01 real: faturamento existe em jan-out (10 meses), mas DARFs lançados só até jul (7 meses)
+    // Meses com realizado jan..jul (DARF > 0) + ago..out (faturamento > 0, DARF = 0)
+    const linhasL01Simuladas: any[] = [
+      {
+        competencia: '2026-01',
+        ano: 2026,
+        mes: 1,
+        faturamento: 280000,
+        impostos: 18000,
+        mesFechado: true,
+      },
+      {
+        competencia: '2026-02',
+        ano: 2026,
+        mes: 2,
+        faturamento: 310000,
+        impostos: 20000,
+        mesFechado: true,
+      },
+      {
+        competencia: '2026-03',
+        ano: 2026,
+        mes: 3,
+        faturamento: 450000,
+        impostos: 30000,
+        mesFechado: true,
+      },
+      {
+        competencia: '2026-04',
+        ano: 2026,
+        mes: 4,
+        faturamento: 420000,
+        impostos: 28000,
+        mesFechado: true,
+      },
+      {
+        competencia: '2026-05',
+        ano: 2026,
+        mes: 5,
+        faturamento: 390000,
+        impostos: 25000,
+        mesFechado: true,
+      },
+      {
+        competencia: '2026-06',
+        ano: 2026,
+        mes: 6,
+        faturamento: 400000,
+        impostos: 26000,
+        mesFechado: true,
+      },
+      {
+        competencia: '2026-07',
+        ano: 2026,
+        mes: 7,
+        faturamento: 380000,
+        impostos: 24000,
+        mesFechado: true,
+      },
+      // ago, set, out: meses com realizado mas sem DARF
+      {
+        competencia: '2026-08',
+        ano: 2026,
+        mes: 8,
+        faturamento: 370000,
+        impostos: 0,
+        mesFechado: false,
+      },
+      {
+        competencia: '2026-09',
+        ano: 2026,
+        mes: 9,
+        faturamento: 380000,
+        impostos: 0,
+        mesFechado: false,
+      },
+      {
+        competencia: '2026-10',
+        ano: 2026,
+        mes: 10,
+        faturamento: 410292,
+        impostos: 0,
+        mesFechado: false,
+      },
+    ]
+
+    const lojaL01: any = {
+      lojaId: 'dy6oazr7q797mcx',
+      lojaCodigo: 'L01',
+      lojaNome: 'Loja 01 Shopping',
+      metaFiscal2026: 4500000,
+      tetoRbt12: 4800000,
+      fonteFaturamento: 'fechamentos',
+      rbt12Atual: 3790292,
+      percentualTetoUtilizado: 78.96,
+      linhas: linhasL01Simuladas,
+    }
+
+    const consolidado = consolidarResumosImpostos([lojaL01])
+
+    // (1) Faturamento fiscal acumulado DEVE SOMAR todos os 10 meses (jan-out)
+    // 280k+310k+450k+420k+390k+400k+380k + 370k+380k+410.292 = 3.790.292,00
+    expect(consolidado.totalFaturamentoPeriodo).toBe(3790292)
+
+    // (2) Impostos DEVE SOMAR apenas meses com DARF (jan-jul: 18k+20k+30k+28k+25k+26k+24k = 171k)
+    expect(consolidado.totalImpostosPeriodo).toBe(171000)
+
+    // (3) % Efetiva acumulada: soma impostos (meses fechados) ÷ soma faturamento da MESMA competência desses meses fechados
+    // Fat jan-jul = 2.630.000. Aliq = 171.000 / 2.630.000 * 100 = 6,5019...%
+    const fatMesesFechados = 280000 + 310000 + 450000 + 420000 + 390000 + 400000 + 380000
+    expect(fatMesesFechados).toBe(2630000)
+    expect(consolidado.aliquotaMediaPeriodo.toFixed(2)).toBe('6.50')
+  })
 })

@@ -603,13 +603,17 @@ export async function carregarGradeCompletaImpostosLoja(
   )
   const percentualTetoUtilizado = tetoRbt12 > 0 ? (rbt12Atual / tetoRbt12) * 100 : 0
 
-  // Cálculo agregado SOMENTE sobre os meses efetivamente fechados (preenchidos)
-  // Total faturamento fiscal e total impostos
-  const mesesFechados = linhas.filter((l) => l.mesFechado)
-  const totalFaturamentoPeriodo = mesesFechados.reduce((acc, curr) => acc + curr.faturamento, 0)
+  // Regra do Acumulado de Faturamento Fiscal vs Impostos:
+  // (1) ACUMULADO DE FATURAMENTO FISCAL soma TODOS os meses com realizado/faturamento na janela exibida,
+  //     independente de ter DARF/imposto lançado (mesmo critério do acumulado de /metas).
+  // (2) ACUMULADO DE IMPOSTOS soma apenas meses fechados (com DARF/imposto > 0).
+  // (3) % EFETIVA ACUMULADA (% alíquota média): soma impostos (meses fechados) ÷ soma faturamento da MESMA competência desses meses fechados.
+  const totalFaturamentoPeriodo = linhas.reduce((acc, curr) => acc + (curr.faturamento || 0), 0)
+  const mesesFechados = linhas.filter((l) => l.mesFechado && l.impostos > 0)
   const totalImpostosPeriodo = mesesFechados.reduce((acc, curr) => acc + curr.impostos, 0)
+  const fatMesesFechados = mesesFechados.reduce((acc, curr) => acc + (curr.faturamento || 0), 0)
   const aliquotaMediaPeriodo =
-    totalFaturamentoPeriodo > 0 ? (totalImpostosPeriodo / totalFaturamentoPeriodo) * 100 : 0
+    fatMesesFechados > 0 ? (totalImpostosPeriodo / fatMesesFechados) * 100 : 0
 
   return {
     lojaId,
@@ -798,11 +802,18 @@ export function consolidarResumosImpostos(
   }
 
   // 4. Totais gerais agregados
-  const mesesFechados = linhasConsolidadas.filter((l) => l.mesFechado)
-  const totalFaturamentoPeriodo = mesesFechados.reduce((acc, curr) => acc + curr.faturamento, 0)
+  // Acumulado de Faturamento Fiscal soma TODOS os meses com faturamento, igual /metas.
+  // Impostos soma apenas meses fechados.
+  // Alíquota média ponderada: soma impostos (meses fechados) ÷ soma faturamento da própria competência desses meses fechados.
+  const totalFaturamentoPeriodo = linhasConsolidadas.reduce(
+    (acc, curr) => acc + (curr.faturamento || 0),
+    0,
+  )
+  const mesesFechados = linhasConsolidadas.filter((l) => l.mesFechado && l.impostos > 0)
   const totalImpostosPeriodo = mesesFechados.reduce((acc, curr) => acc + curr.impostos, 0)
+  const fatMesesFechados = mesesFechados.reduce((acc, curr) => acc + (curr.faturamento || 0), 0)
   const aliquotaMediaPeriodo =
-    totalFaturamentoPeriodo > 0 ? (totalImpostosPeriodo / totalFaturamentoPeriodo) * 100 : 0
+    fatMesesFechados > 0 ? (totalImpostosPeriodo / fatMesesFechados) * 100 : 0
 
   const rbt12Atual = resumosIndividuais.reduce((acc, curr) => acc + (curr.rbt12Atual || 0), 0)
   const tetoRbt12 =
