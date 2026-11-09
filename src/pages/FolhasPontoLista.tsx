@@ -1478,32 +1478,68 @@ export function FolhasPontoLista() {
                           )}
                         </td>
 
-                        {/* Assinaturas (Item 3c) - Texto linear simples */}
+                        {/* Assinaturas (Item 3c) - Texto linear simples com rubricas */}
                         <td className="py-3 px-3 text-center text-[11px]">
-                          <div className="space-y-0.5">
-                            <div>
-                              Func:{' '}
-                              <strong
-                                className={
-                                  folha.assinatura_funcionario_cpf
-                                    ? 'text-emerald-700'
-                                    : 'text-amber-700'
-                                }
-                              >
-                                {folha.assinatura_funcionario_cpf ? 'Assinado' : 'Pendente'}
-                              </strong>
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                              <span>
+                                Func:{' '}
+                                <strong
+                                  className={
+                                    folha.assinatura_funcionario_cpf
+                                      ? 'text-emerald-700'
+                                      : 'text-amber-700'
+                                  }
+                                >
+                                  {folha.assinatura_funcionario_cpf ? 'Assinado' : 'Pendente'}
+                                </strong>
+                              </span>
+                              {(folha.assinatura_funcionario_imagem_url ||
+                                (folha.assinatura_funcionario_imagem && folha.id)) && (
+                                <a
+                                  href={
+                                    folha.assinatura_funcionario_imagem_url ||
+                                    pb.files.getUrl(folha, folha.assinatura_funcionario_imagem)
+                                  }
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  onClick={(e) => e.stopPropagation()}
+                                  title="Ver rubrica do funcionário"
+                                  className="inline-flex items-center text-[10px] text-indigo-600 hover:text-indigo-800 underline"
+                                >
+                                  [Rubrica]
+                                </a>
+                              )}
                             </div>
-                            <div>
-                              Ger:{' '}
-                              <strong
-                                className={
-                                  folha.assinatura_gerente_cpf
-                                    ? 'text-emerald-700'
-                                    : 'text-amber-700'
-                                }
-                              >
-                                {folha.assinatura_gerente_cpf ? 'Assinado' : 'Pendente'}
-                              </strong>
+                            <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                              <span>
+                                Ger:{' '}
+                                <strong
+                                  className={
+                                    folha.assinatura_gerente_cpf
+                                      ? 'text-emerald-700'
+                                      : 'text-amber-700'
+                                  }
+                                >
+                                  {folha.assinatura_gerente_cpf ? 'Assinado' : 'Pendente'}
+                                </strong>
+                              </span>
+                              {(folha.assinatura_gerente_imagem_url ||
+                                (folha.assinatura_gerente_imagem && folha.id)) && (
+                                <a
+                                  href={
+                                    folha.assinatura_gerente_imagem_url ||
+                                    pb.files.getUrl(folha, folha.assinatura_gerente_imagem)
+                                  }
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  onClick={(e) => e.stopPropagation()}
+                                  title="Ver rubrica do gerente"
+                                  className="inline-flex items-center text-[10px] text-indigo-600 hover:text-indigo-800 underline"
+                                >
+                                  [Rubrica]
+                                </a>
+                              )}
                             </div>
                           </div>
                         </td>
@@ -1892,6 +1928,33 @@ export function FolhasPontoLista() {
                           Link não gerado ainda para esta folha.
                         </div>
                       )}
+
+                      {f.assinatura_funcionario_cpf &&
+                        (f.assinatura_funcionario_imagem_url ||
+                          (f.assinatura_funcionario_imagem && f.id)) && (
+                          <div className="pt-1 flex items-center gap-2">
+                            <span className="text-[10px] text-slate-500 font-medium">Rubrica:</span>
+                            <img
+                              src={
+                                f.assinatura_funcionario_imagem_url ||
+                                pb.files.getUrl(f, f.assinatura_funcionario_imagem)
+                              }
+                              alt="Rubrica do Funcionário"
+                              className="max-h-8 max-w-[120px] object-contain bg-white rounded border border-slate-200 p-0.5"
+                            />
+                            <a
+                              href={
+                                f.assinatura_funcionario_imagem_url ||
+                                pb.files.getUrl(f, f.assinatura_funcionario_imagem)
+                              }
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-[10px] text-indigo-600 hover:underline"
+                            >
+                              Ver em nova aba
+                            </a>
+                          </div>
+                        )}
                     </div>
 
                     {/* Bloco Gerente */}
@@ -1941,6 +2004,33 @@ export function FolhasPontoLista() {
                           Link não gerado ainda para esta folha.
                         </div>
                       )}
+
+                      {f.assinatura_gerente_cpf &&
+                        (f.assinatura_gerente_imagem_url ||
+                          (f.assinatura_gerente_imagem && f.id)) && (
+                          <div className="pt-1 flex items-center gap-2">
+                            <span className="text-[10px] text-slate-500 font-medium">Rubrica:</span>
+                            <img
+                              src={
+                                f.assinatura_gerente_imagem_url ||
+                                pb.files.getUrl(f, f.assinatura_gerente_imagem)
+                              }
+                              alt="Rubrica do Gerente"
+                              className="max-h-8 max-w-[120px] object-contain bg-white rounded border border-slate-200 p-0.5"
+                            />
+                            <a
+                              href={
+                                f.assinatura_gerente_imagem_url ||
+                                pb.files.getUrl(f, f.assinatura_gerente_imagem)
+                              }
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-[10px] text-indigo-600 hover:underline"
+                            >
+                              Ver em nova aba
+                            </a>
+                          </div>
+                        )}
                     </div>
                   </div>
                 )

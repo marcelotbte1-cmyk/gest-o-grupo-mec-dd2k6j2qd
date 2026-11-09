@@ -2047,6 +2047,22 @@ export function FolhaPontoGrade() {
                     <div className="text-[8.5px] text-emerald-800 font-semibold pt-0.5">
                       Portaria MTP nº 671/2021
                     </div>
+                    {(folha.assinatura_funcionario_imagem_url ||
+                      (folha.assinatura_funcionario_imagem && folha.id)) && (
+                      <div className="pt-1.5 flex flex-col items-center">
+                        <span className="text-[8.5px] text-slate-500 uppercase font-semibold">
+                          Rubrica
+                        </span>
+                        <img
+                          src={
+                            folha.assinatura_funcionario_imagem_url ||
+                            pb.files.getUrl(folha, folha.assinatura_funcionario_imagem)
+                          }
+                          alt="Rubrica do Funcionário"
+                          className="max-h-12 max-w-[140px] object-contain my-0.5"
+                        />
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-1.5">
@@ -2147,6 +2163,22 @@ export function FolhaPontoGrade() {
                     <div className="text-[8.5px] text-emerald-800 font-semibold pt-0.5">
                       Portaria MTP nº 671/2021
                     </div>
+                    {(folha.assinatura_gerente_imagem_url ||
+                      (folha.assinatura_gerente_imagem && folha.id)) && (
+                      <div className="pt-1.5 flex flex-col items-center">
+                        <span className="text-[8.5px] text-slate-500 uppercase font-semibold">
+                          Rubrica
+                        </span>
+                        <img
+                          src={
+                            folha.assinatura_gerente_imagem_url ||
+                            pb.files.getUrl(folha, folha.assinatura_gerente_imagem)
+                          }
+                          alt="Rubrica do Gerente"
+                          className="max-h-12 max-w-[140px] object-contain my-0.5"
+                        />
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-1.5">

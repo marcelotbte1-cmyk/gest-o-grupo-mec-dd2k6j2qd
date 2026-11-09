@@ -1485,6 +1485,7 @@ export async function registrarAssinaturaEletronica(dados: {
   nomeDigitado?: string
   usuarioId?: string
   tokenUtilizado?: string
+  imagemBase64?: string
 }): Promise<PontoFolha> {
   // Se veio por token público, chama o endpoint público do backend
   if (dados.tokenUtilizado) {
@@ -1499,6 +1500,7 @@ export async function registrarAssinaturaEletronica(dados: {
         body: {
           cpfDigitado: dados.cpfDigitado,
           nomeDigitado: dados.nomeDigitado,
+          imagem_base64: dados.imagemBase64,
         },
       })
       return resp.folha

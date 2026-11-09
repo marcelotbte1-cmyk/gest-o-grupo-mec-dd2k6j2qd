@@ -1029,6 +1029,8 @@ export interface PontoFolha {
   assinatura_funcionario_ip?: string
   assinatura_funcionario_token?: string
   assinatura_funcionario_token_expira?: string
+  assinatura_funcionario_imagem?: string
+  assinatura_funcionario_imagem_url?: string | null
 
   assinatura_gerente_cpf?: string
   assinatura_gerente_nome?: string
@@ -1037,6 +1039,8 @@ export interface PontoFolha {
   assinatura_gerente_token?: string
   assinatura_gerente_token_expira?: string
   assinatura_gerente_usuario_id?: string
+  assinatura_gerente_imagem?: string
+  assinatura_gerente_imagem_url?: string | null
 
   enviado_para_assinatura_em?: string
 

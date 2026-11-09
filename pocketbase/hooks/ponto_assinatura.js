@@ -124,7 +124,41 @@ routerAdd('GET', '/backend/v1/ponto/assinatura/{token}', (e) => {
     } catch (_) {}
   }
 
-  // 4. Montar objeto da folha apenas com os campos necessários ao espelho
+  // 4. Montar URLs absolutas das rubricas / imagens de assinatura
+  let baseUrl = ''
+  try {
+    const proto =
+      e.request.header.get('X-Forwarded-Proto') ||
+      e.request.header.get('x-forwarded-proto') ||
+      'https'
+    const host =
+      e.request.header.get('X-Forwarded-Host') ||
+      e.request.header.get('x-forwarded-host') ||
+      e.request.host ||
+      e.request.header.get('Host') ||
+      e.request.header.get('host') ||
+      ''
+    if (host) {
+      baseUrl = `${proto}://${host}`
+    }
+  } catch (_) {}
+
+  const funcImgFile = folhaRecord.getString('assinatura_funcionario_imagem')
+  const gerImgFile = folhaRecord.getString('assinatura_gerente_imagem')
+
+  const relFuncImgUrl = funcImgFile
+    ? `/api/files/ponto_folhas/${folhaRecord.id}/${funcImgFile}`
+    : null
+  const relGerImgUrl = gerImgFile ? `/api/files/ponto_folhas/${folhaRecord.id}/${gerImgFile}` : null
+
+  const absFuncImgUrl = relFuncImgUrl
+    ? baseUrl
+      ? `${baseUrl}${relFuncImgUrl}`
+      : relFuncImgUrl
+    : null
+  const absGerImgUrl = relGerImgUrl ? (baseUrl ? `${baseUrl}${relGerImgUrl}` : relGerImgUrl) : null
+
+  // 5. Montar objeto da folha apenas com os campos necessários ao espelho
   const dadosFechamentoRaw = folhaRecord.get('dados_fechamento')
   let dadosFechamento = null
   if (dadosFechamentoRaw) {
@@ -165,9 +199,13 @@ routerAdd('GET', '/backend/v1/ponto/assinatura/{token}', (e) => {
     assinatura_funcionario_cpf: folhaRecord.getString('assinatura_funcionario_cpf'),
     assinatura_funcionario_nome: folhaRecord.getString('assinatura_funcionario_nome'),
     assinatura_funcionario_em: folhaRecord.getString('assinatura_funcionario_em'),
+    assinatura_funcionario_imagem: funcImgFile,
+    assinatura_funcionario_imagem_url: absFuncImgUrl,
     assinatura_gerente_cpf: folhaRecord.getString('assinatura_gerente_cpf'),
     assinatura_gerente_nome: folhaRecord.getString('assinatura_gerente_nome'),
     assinatura_gerente_em: folhaRecord.getString('assinatura_gerente_em'),
+    assinatura_gerente_imagem: gerImgFile,
+    assinatura_gerente_imagem_url: absGerImgUrl,
     expand: {
       colaborador_id: colaborador,
       loja_atuante_id: loja,
@@ -176,7 +214,7 @@ routerAdd('GET', '/backend/v1/ponto/assinatura/{token}', (e) => {
     },
   }
 
-  // 5. Buscar os lançamentos diários da folha
+  // 6. Buscar os lançamentos diários da folha
   let lancamentos = []
   try {
     const lancRecords = $app.findRecordsByFilter(
@@ -240,9 +278,18 @@ routerAdd('POST', '/backend/v1/ponto/assinatura/{token}', (e) => {
     return e.json(400, { error: 'Token de assinatura não fornecido.' })
   }
 
-  const body = e.requestInfo().body || {}
+  let body = {}
+  try {
+    body = e.requestInfo().body || {}
+  } catch (_) {
+    try {
+      body = e.request.json()
+    } catch (_) {}
+  }
+
   const cpfDigitado = (body.cpfDigitado || body.cpf || '').toString().trim()
   const nomeDigitado = (body.nomeDigitado || body.nome || '').toString().trim()
+  const imagemBase64 = (body.imagem_base64 || body.imagemBase64 || '').toString().trim()
 
   const cpfLimpo = cpfDigitado.replace(/\D/g, '')
   if (cpfLimpo.length !== 11) {
@@ -344,7 +391,28 @@ routerAdd('POST', '/backend/v1/ponto/assinatura/{token}', (e) => {
     }
   } catch (_) {}
 
-  // 4. Gravar os dados de assinatura na folha
+  // 4. Salvar imagem base64 se fornecida
+  let arquivoSalvoNome = ''
+  if (imagemBase64 && imagemBase64.includes('base64,')) {
+    try {
+      const parts = imagemBase64.split('base64,')
+      const base64Data = parts[1] || ''
+      const file = $filesystem.fileFromBytes(
+        $security.base64Decode(base64Data),
+        `rubrica_${papel}_${folhaRecord.id}.png`,
+      )
+      if (papel === 'funcionario') {
+        folhaRecord.set('assinatura_funcionario_imagem', file)
+      } else {
+        folhaRecord.set('assinatura_gerente_imagem', file)
+      }
+      arquivoSalvoNome = `rubrica_${papel}_${folhaRecord.id}.png`
+    } catch (errImg) {
+      console.log(`Aviso: falha ao decodificar rubrica base64 de ${papel}:`, errImg)
+    }
+  }
+
+  // 5. Gravar os dados de assinatura na folha
   if (papel === 'funcionario') {
     folhaRecord.set('assinatura_funcionario_cpf', cpfFormatado)
     folhaRecord.set(
@@ -363,7 +431,7 @@ routerAdd('POST', '/backend/v1/ponto/assinatura/{token}', (e) => {
     folhaRecord.set('assinatura_gerente_ip', clientIp)
   }
 
-  // 5. Verificar se ambas assinaturas estão presentes -> migrar para 'Fechada'
+  // 6. Verificar se ambas assinaturas estão presentes -> migrar para 'Fechada'
   const temAssinaturaFuncionario =
     papel === 'funcionario' ? true : Boolean(folhaRecord.getString('assinatura_funcionario_cpf'))
   const temAssinaturaGerente =
@@ -376,7 +444,7 @@ routerAdd('POST', '/backend/v1/ponto/assinatura/{token}', (e) => {
 
   $app.save(folhaRecord)
 
-  // 6. Gravar log na collection auditoria
+  // 7. Gravar log na collection auditoria
   try {
     const auditCol = $app.findCollectionByNameOrId('auditoria')
     const audit = new Record(auditCol)
@@ -407,19 +475,58 @@ routerAdd('POST', '/backend/v1/ponto/assinatura/{token}', (e) => {
         em: agoraIso,
         ip: clientIp,
         via_token: true,
+        tem_rubrica: Boolean(
+          papel === 'funcionario'
+            ? folhaRecord.getString('assinatura_funcionario_imagem')
+            : folhaRecord.getString('assinatura_gerente_imagem'),
+        ),
         status_resultante: folhaRecord.getString('status'),
       }),
     )
     audit.set(
       'justificativa',
-      `Assinatura eletrônica conforme Portaria MTP 671/2021 realizada via token por ${papel} (CPF: ${cpfFormatado}) em ${agoraIso}.`,
+      `Assinatura eletrônica com rubrica manuscrita conforme Portaria MTP 671/2021 realizada via token por ${papel} (CPF: ${cpfFormatado}) em ${agoraIso}.`,
     )
     $app.save(audit)
   } catch (errAudit) {
     console.log('Falha na auditoria da assinatura por token:', errAudit)
   }
 
-  // 7. Retornar folha atualizada com expand
+  // 8. Determinar base URL para links de arquivos retornados
+  let baseUrl = ''
+  try {
+    const proto =
+      e.request.header.get('X-Forwarded-Proto') ||
+      e.request.header.get('x-forwarded-proto') ||
+      'https'
+    const host =
+      e.request.header.get('X-Forwarded-Host') ||
+      e.request.header.get('x-forwarded-host') ||
+      e.request.host ||
+      e.request.header.get('Host') ||
+      e.request.header.get('host') ||
+      ''
+    if (host) {
+      baseUrl = `${proto}://${host}`
+    }
+  } catch (_) {}
+
+  const funcImgFile = folhaRecord.getString('assinatura_funcionario_imagem')
+  const gerImgFile = folhaRecord.getString('assinatura_gerente_imagem')
+
+  const relFuncImgUrl = funcImgFile
+    ? `/api/files/ponto_folhas/${folhaRecord.id}/${funcImgFile}`
+    : null
+  const relGerImgUrl = gerImgFile ? `/api/files/ponto_folhas/${folhaRecord.id}/${gerImgFile}` : null
+
+  const absFuncImgUrl = relFuncImgUrl
+    ? baseUrl
+      ? `${baseUrl}${relFuncImgUrl}`
+      : relFuncImgUrl
+    : null
+  const absGerImgUrl = relGerImgUrl ? (baseUrl ? `${baseUrl}${relGerImgUrl}` : relGerImgUrl) : null
+
+  // 9. Retornar folha atualizada com expand
   let cargoNome = ''
   if (colabRecord) {
     const cargoId = colabRecord.getString('cargo_id')
@@ -497,9 +604,13 @@ routerAdd('POST', '/backend/v1/ponto/assinatura/{token}', (e) => {
       assinatura_funcionario_cpf: folhaRecord.getString('assinatura_funcionario_cpf'),
       assinatura_funcionario_nome: folhaRecord.getString('assinatura_funcionario_nome'),
       assinatura_funcionario_em: folhaRecord.getString('assinatura_funcionario_em'),
+      assinatura_funcionario_imagem: funcImgFile,
+      assinatura_funcionario_imagem_url: absFuncImgUrl,
       assinatura_gerente_cpf: folhaRecord.getString('assinatura_gerente_cpf'),
       assinatura_gerente_nome: folhaRecord.getString('assinatura_gerente_nome'),
       assinatura_gerente_em: folhaRecord.getString('assinatura_gerente_em'),
+      assinatura_gerente_imagem: gerImgFile,
+      assinatura_gerente_imagem_url: absGerImgUrl,
       expand: {
         colaborador_id: colaboradorExpand,
         loja_atuante_id: lojaExpand,

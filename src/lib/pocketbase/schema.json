@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-09T14:17:52.084Z",
+  "generatedAt": "2026-11-09T14:39:26.589Z",
   "collections": [
     {
       "name": "users",
@@ -4068,6 +4068,18 @@
         {
           "name": "total_horas_justificadas_minutos",
           "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "assinatura_funcionario_imagem",
+          "type": "file",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "assinatura_gerente_imagem",
+          "type": "file",
           "required": false,
           "system": false
         }
