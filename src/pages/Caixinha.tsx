@@ -13,6 +13,8 @@ import {
   RefreshCw,
   Trash2,
   Filter,
+  Store,
+  Pencil,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -33,54 +35,20 @@ import {
   parseCaixinhaWorkbook,
   salvarLoteCaixinha,
 } from '@/services/caixinhaImportParser'
+import {
+  listarFornecedoresCaixinha,
+  registrarAuditoriaCaixinha,
+  type FornecedorCaixinha,
+} from '@/services/caixinhaFornecedores'
+import { ModalFornecedoresCaixinha } from '@/components/caixinha/ModalFornecedoresCaixinha'
 
 export interface LinhaCaixinhaItem extends LinhaCaixinhaItemBase {
   lojaCodigo?: string
 }
 
-// Lista fixa oficial de pré-descrições cadastradas da Caixinha (valores exatos)
-export const DESCRICOES_CAIXINHA_PADRAO = [
-  'Água não vendável',
-  'Água vendável',
-  'Alimentação Funcionário',
-  'Aquamix',
-  'Bonificação Eventual',
-  'Brindes',
-  'Cartório',
-  'Combustível',
-  'Compras São Paulo',
-  'Coquetel',
-  'Correio',
-  'Costureira',
-  'Devolução Clientes',
-  'Dobra Funcionários',
-  'Entrada',
-  'Moedas',
-  'Estacionamento',
-  'Exame Médico Funcionários',
-  'Frutas Fondue',
-  'Gráfica',
-  'Lavanderia',
-  'Manutenção Loja',
-  'Material de Escritório',
-  'Material de Informática',
-  'Material de Limpeza',
-  'Material Descartável',
-  'Transporte',
-  'MKT',
-  'Pagamento de Fixo',
-  'Pagamento de Temporário',
-  'Pedágio',
-  'Produtos Cafeteria',
-  'Uber/99 entregas',
-  'Uniformes',
-  'Vale Transporte',
-  'Viagem SP',
-  'VR Domingo / Feriado',
-]
-
 export const Caixinha: React.FC = () => {
-  const { user, lojasAutorizadas, lojaAtiva, setLojaAtiva, canAccessAllStores, isAdmin } = useAuth()
+  const { user, lojasAutorizadas, lojaAtiva, setLojaAtiva, canAccessAllStores, isAdmin, perfil } =
+    useAuth()
   const { toast } = useToast()
 
   // Seleção de Loja
@@ -114,6 +82,35 @@ export const Caixinha: React.FC = () => {
   const [itemParaExcluir, setItemParaExcluir] = useState<LinhaCaixinhaItem | null>(null)
   const [excluindo, setExcluindo] = useState(false)
 
+  // Cadastro global de Fornecedores da Caixinha (pré-descrições) + modal de CRUD
+  const [fornecedoresCaixinha, setFornecedoresCaixinha] = useState<FornecedorCaixinha[]>([])
+  const [fornecedoresCarregando, setFornecedoresCarregando] = useState(true)
+  const [modalFornecedoresAberto, setModalFornecedoresAberto] = useState(false)
+
+  // Edição de lançamento existente (mesmo formulário do novo, pré-preenchido)
+  const [itemEditandoLancamento, setItemEditandoLancamento] = useState<LinhaCaixinhaItem | null>(
+    null,
+  )
+
+  // Admin/Financeiro editam o cadastro de fornecedores (mesma regra dos demais cadastros)
+  const podeEditarFornecedores =
+    isAdmin || ['Financeiro', 'Auxiliar financeiro', 'Auxiliar Financeiro'].includes(perfil)
+
+  const carregarFornecedores = async () => {
+    try {
+      setFornecedoresCarregando(true)
+      setFornecedoresCaixinha(await listarFornecedoresCaixinha())
+    } catch (err: any) {
+      console.error('Erro ao carregar fornecedores da caixinha:', err)
+    } finally {
+      setFornecedoresCarregando(false)
+    }
+  }
+
+  useEffect(() => {
+    carregarFornecedores()
+  }, [])
+
   // Form Novo Lançamento Manual
   const [novoMesRef, setNovoMesRef] = useState(() => {
     const d = new Date()
@@ -128,9 +125,19 @@ export const Caixinha: React.FC = () => {
   const [novoRecibo, setNovoRecibo] = useState('')
   const [salvandoManual, setSalvandoManual] = useState(false)
 
-  // Lista unificada de descrições recorrentes (lista fixa oficial + histórico real de lançamentos)
+  // Descrições ativas vindas do cadastro global (coleção caixinha_fornecedores)
+  const descricoesCadastradas = useMemo(
+    () =>
+      fornecedoresCaixinha
+        .filter((f) => f.ativo)
+        .map((f) => f.descricao.trim())
+        .filter((d) => d.length > 0),
+    [fornecedoresCaixinha],
+  )
+
+  // Lista unificada de descrições recorrentes (cadastro global ativo + histórico real de lançamentos)
   const sugestoesDescricao = useMemo(() => {
-    const conjunto = new Set<string>(DESCRICOES_CAIXINHA_PADRAO)
+    const conjunto = new Set<string>(descricoesCadastradas)
     movimentos.forEach((m) => {
       const d = m.descricao?.trim()
       if (d && d.length > 2) {
@@ -138,7 +145,7 @@ export const Caixinha: React.FC = () => {
       }
     })
     return Array.from(conjunto).sort((a, b) => a.localeCompare(b, 'pt-BR'))
-  }, [movimentos])
+  }, [descricoesCadastradas, movimentos])
 
   // Estado de Importação de Arquivo XLSX
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -266,14 +273,9 @@ export const Caixinha: React.FC = () => {
     return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0)
   }
 
-  // Handler de Novo Lançamento Manual
+  // Handler de Novo Lançamento Manual (ou Edição de lançamento existente)
   const handleSalvarManual = async (e: React.FormEvent) => {
     e.preventDefault()
-    const lojaDestinoId = lojaSelecionadaId === 'all' ? lojaAtiva?.id : lojaSelecionadaId
-    if (!lojaDestinoId) {
-      toast({ title: 'Selecione uma loja específica para lançar', variant: 'destructive' })
-      return
-    }
     const valorNum = parseFloat(novoValor.replace(',', '.'))
     if (isNaN(valorNum) || valorNum <= 0) {
       toast({
@@ -293,29 +295,69 @@ export const Caixinha: React.FC = () => {
       const credito = novoTipo === 'credito' ? valorNum : 0
       const debito = novoTipo === 'debito' ? valorNum : 0
       const dataPb = `${novaData} 00:00:00.000Z`
-      const descLimpa = novaDescricao.trim().toLowerCase().replace(/\s+/g, '_').substring(0, 40)
-      const chaveDedup = `cx_man_${lojaDestinoId}_${novaData}_${descLimpa}_${Date.now()}`
 
-      await pb.collection('caixinha_movimentos').create({
-        loja_id: lojaDestinoId,
-        tipo: novoTipo === 'credito' ? 'Entrada' : 'Saída',
-        mes_ref: novoMesRef.trim(),
-        data: dataPb,
-        descricao: novaDescricao.trim(),
-        credito,
-        debito,
-        valor: valorNum,
-        numero_recibo_debito: novoTipo === 'debito' ? novoRecibo.trim() : '',
-        usuario_id: user?.id,
-        chave_dedup: chaveDedup,
-      })
+      if (itemEditandoLancamento?.id) {
+        // EDIÇÃO: mantém loja, chave_dedup, fechamento_id e usuário originais
+        await pb.collection('caixinha_movimentos').update(itemEditandoLancamento.id, {
+          tipo: novoTipo === 'credito' ? 'Entrada' : 'Saída',
+          mes_ref: novoMesRef.trim(),
+          data: dataPb,
+          descricao: novaDescricao.trim(),
+          credito,
+          debito,
+          valor: valorNum,
+          numero_recibo_debito: novoTipo === 'debito' ? novoRecibo.trim() : '',
+        })
+        await registrarAuditoriaCaixinha({
+          usuarioId: user?.id,
+          entidade: 'caixinha_movimentos',
+          registroId: itemEditandoLancamento.id,
+          campo: 'lancamento',
+          valorAnterior: `${itemEditandoLancamento.data} | ${itemEditandoLancamento.descricao} | ${
+            itemEditandoLancamento.credito > 0
+              ? `+ ${formatBRL(itemEditandoLancamento.credito)}`
+              : `- ${formatBRL(itemEditandoLancamento.debito)}`
+          }`,
+          valorNovo: `${novaData} | ${novaDescricao.trim()} | ${
+            novoTipo === 'credito' ? `+ ${formatBRL(valorNum)}` : `- ${formatBRL(valorNum)}`
+          }`,
+          justificativa: 'Edição de lançamento do livro de caixinha',
+        })
+        toast({
+          title: 'Lançamento atualizado!',
+          description: 'Registro alterado e saldo recalculado linha a linha.',
+        })
+      } else {
+        const lojaDestinoId = lojaSelecionadaId === 'all' ? lojaAtiva?.id : lojaSelecionadaId
+        if (!lojaDestinoId) {
+          toast({ title: 'Selecione uma loja específica para lançar', variant: 'destructive' })
+          return
+        }
+        const descLimpa = novaDescricao.trim().toLowerCase().replace(/\s+/g, '_').substring(0, 40)
+        const chaveDedup = `cx_man_${lojaDestinoId}_${novaData}_${descLimpa}_${Date.now()}`
 
-      toast({
-        title: 'Lançamento salvo com sucesso!',
-        description: `${novoTipo === 'credito' ? 'Crédito' : 'Débito'} de ${formatBRL(valorNum)} incluído no livro de caixinha.`,
-      })
+        await pb.collection('caixinha_movimentos').create({
+          loja_id: lojaDestinoId,
+          tipo: novoTipo === 'credito' ? 'Entrada' : 'Saída',
+          mes_ref: novoMesRef.trim(),
+          data: dataPb,
+          descricao: novaDescricao.trim(),
+          credito,
+          debito,
+          valor: valorNum,
+          numero_recibo_debito: novoTipo === 'debito' ? novoRecibo.trim() : '',
+          usuario_id: user?.id,
+          chave_dedup: chaveDedup,
+        })
+
+        toast({
+          title: 'Lançamento salvo com sucesso!',
+          description: `${novoTipo === 'credito' ? 'Crédito' : 'Débito'} de ${formatBRL(valorNum)} incluído no livro de caixinha.`,
+        })
+      }
 
       setModalNovoAberto(false)
+      setItemEditandoLancamento(null)
       setNovaDescricao('')
       setNovoValor('')
       setNovoRecibo('')
@@ -329,6 +371,27 @@ export const Caixinha: React.FC = () => {
     } finally {
       setSalvandoManual(false)
     }
+  }
+
+  // Abre o formulário pré-preenchido para editar um lançamento existente
+  const abrirEdicaoLancamento = (m: LinhaCaixinhaItem) => {
+    setItemEditandoLancamento(m)
+    setNovoMesRef(m.mesRef || '')
+    setNovaData(m.data || new Date().toISOString().split('T')[0])
+    setNovaDescricao(m.descricao || '')
+    setNovoTipo(m.credito > 0 ? 'credito' : 'debito')
+    setNovoValor(String(m.credito > 0 ? m.credito : (m.debito ?? 0)))
+    setNovoRecibo(m.numeroReciboDebito || '')
+    setModalNovoAberto(true)
+  }
+
+  // Abre o formulário em branco para novo lançamento
+  const abrirNovoLancamento = () => {
+    setItemEditandoLancamento(null)
+    setNovaDescricao('')
+    setNovoValor('')
+    setNovoRecibo('')
+    setModalNovoAberto(true)
   }
 
   // Handler de Exclusão de Lançamento Manual
@@ -461,6 +524,16 @@ export const Caixinha: React.FC = () => {
           </select>
 
           <Button
+            variant="outline"
+            onClick={() => setModalFornecedoresAberto(true)}
+            size="sm"
+            className="h-8 text-xs text-slate-700 hover:bg-slate-100 font-semibold"
+          >
+            <Store className="w-3.5 h-3.5 mr-1.5" />
+            Fornecedores da Caixinha
+          </Button>
+
+          <Button
             onClick={() => setModalImportarAberto(true)}
             size="sm"
             className="h-8 text-xs bg-slate-800 hover:bg-slate-900 text-white font-semibold"
@@ -470,7 +543,7 @@ export const Caixinha: React.FC = () => {
           </Button>
 
           <Button
-            onClick={() => setModalNovoAberto(true)}
+            onClick={abrirNovoLancamento}
             size="sm"
             className="h-8 text-xs bg-amber-600 hover:bg-amber-700 text-white font-semibold"
           >
@@ -685,17 +758,27 @@ export const Caixinha: React.FC = () => {
                       {/* AÇÕES */}
                       <td className="p-1.5 text-center">
                         {m.id && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setItemParaExcluir(m)
-                              setModalExcluirAberto(true)
-                            }}
-                            className="p-1 text-slate-400 hover:text-rose-600 transition-colors"
-                            title="Excluir lançamento"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          <span className="inline-flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => abrirEdicaoLancamento(m)}
+                              className="p-1 text-slate-400 hover:text-slate-700 transition-colors"
+                              title="Editar lançamento"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setItemParaExcluir(m)
+                                setModalExcluirAberto(true)
+                              }}
+                              className="p-1 text-slate-400 hover:text-rose-600 transition-colors"
+                              title="Excluir lançamento"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </span>
                         )}
                       </td>
                     </tr>
@@ -712,12 +795,19 @@ export const Caixinha: React.FC = () => {
         <DialogContent className="max-w-md text-xs">
           <DialogHeader>
             <DialogTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Plus className="w-4 h-4 text-amber-600" />
-              Novo Lançamento no Caixinha — {lojaAtual?.codigo}
+              {itemEditandoLancamento ? (
+                <Pencil className="w-4 h-4 text-amber-600" />
+              ) : (
+                <Plus className="w-4 h-4 text-amber-600" />
+              )}
+              {itemEditandoLancamento
+                ? `Editar Lançamento no Caixinha — ${itemEditandoLancamento.lojaCodigo || lojaAtual?.codigo}`
+                : `Novo Lançamento no Caixinha — ${lojaAtual?.codigo}`}
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500">
-              Lançamento manual de entrada (crédito) ou saída rápida (débito) com recálculo imediato
-              do saldo.
+              {itemEditandoLancamento
+                ? 'Altere mes ref, data, descrição, tipo, valor e nº recibo. O saldo é recalculado ao salvar.'
+                : 'Lançamento manual de entrada (crédito) ou saída rápida (débito) com recálculo imediato do saldo.'}
             </DialogDescription>
           </DialogHeader>
 
@@ -885,7 +975,11 @@ export const Caixinha: React.FC = () => {
                 disabled={salvandoManual}
                 className="bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold"
               >
-                {salvandoManual ? 'Salvando...' : 'Registrar Lançamento'}
+                {salvandoManual
+                  ? 'Salvando...'
+                  : itemEditandoLancamento
+                    ? 'Salvar Alterações'
+                    : 'Registrar Lançamento'}
               </Button>
             </DialogFooter>
           </form>
@@ -1111,6 +1205,17 @@ export const Caixinha: React.FC = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* MODAL 4: FORNECEDORES DA CAIXINHA (CADASTRO GLOBAL DE PRÉ-DESCRIÇÕES) */}
+      <ModalFornecedoresCaixinha
+        aberto={modalFornecedoresAberto}
+        onOpenChange={setModalFornecedoresAberto}
+        fornecedores={fornecedoresCaixinha}
+        carregando={fornecedoresCarregando}
+        podeEditar={podeEditarFornecedores}
+        usuarioId={user?.id}
+        onAtualizado={carregarFornecedores}
+      />
     </div>
   )
 }

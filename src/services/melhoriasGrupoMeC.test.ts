@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { PESOS_DIAS_SEMANA_DEFAULT_UNIFORME, CHAVE_CONFIG_PESOS_DIAS_SEMANA } from './metas'
-import { DESCRICOES_CAIXINHA_PADRAO } from '@/pages/Caixinha'
+import { DESCRICOES_CAIXINHA_PADRAO } from './caixinhaFornecedores'
 
 describe('Melhorias Grupo MeC', () => {
   it('(3) deve conter exatamente os 36 itens especificados nas pré-descrições de caixinha', () => {
