@@ -175,8 +175,8 @@ describe('Validação Prática E2E (L6 8h e L1 6h, Alertas Vermelhos, Bloqueio 7
     expect(inconsistencias.some((i) => i.tipo === 'extra_excessiva')).toBe(true)
   })
 
-  it('4. Validação Vermelha: Intervalo menor que 1h em jornada 8h e menor que 30min em jornada 6h', () => {
-    // Caso 8h com intervalo de apenas 30min
+  it('4. Validação Vermelha: Intervalo menor que 1h em jornada 8h (>= 6h trabalhadas); jornada 6h e turnos < 6h aceitam 15min', () => {
+    // Caso 8h com intervalo de apenas 30min (trabalho >= 6h): continua acusando
     const lanc8h: PontoLancamentoDiario = {
       id: 'd1',
       folha_id: 'f1',
@@ -193,7 +193,7 @@ describe('Validação Prática E2E (L6 8h e L1 6h, Alertas Vermelhos, Bloqueio 7
     const incs8h = res8h.lancamentosAtualizados[0].inconsistencias || []
     expect(incs8h.some((i) => i.tipo === 'intervalo_curto')).toBe(true)
 
-    // Caso 6h com intervalo de apenas 15min
+    // Caso 6h com intervalo de apenas 15min: mínimo é 15min, NÃO deve acusar
     const lanc6h: PontoLancamentoDiario = {
       id: 'd2',
       folha_id: 'f2',
@@ -203,12 +203,31 @@ describe('Validação Prática E2E (L6 8h e L1 6h, Alertas Vermelhos, Bloqueio 7
       eh_folga: false,
       entrada: '10:00',
       intervalo1_saida: '13:00',
-      intervalo1_retorno: '13:15', // 15min apenas
+      intervalo1_retorno: '13:15', // 15min apenas (mínimo cumprido)
       saida: '16:15',
     }
     const res6h = recalcularEValidarGrade([lanc6h], '6h', true)
     const incs6h = res6h.lancamentosAtualizados[0].inconsistencias || []
-    expect(incs6h.some((i) => i.tipo === 'intervalo_curto')).toBe(true)
+    expect(incs6h.some((i) => i.tipo === 'intervalo_curto')).toBe(false)
+
+    // Caso jornada 6h com apenas 10min de intervalo: deve acusar (mínimo 15min)
+    const lanc6h10min: PontoLancamentoDiario = {
+      id: 'd3',
+      folha_id: 'f2',
+      data: '2026-10-01',
+      dia_semana: 'QUI',
+      dia_ordem: 1,
+      eh_folga: false,
+      entrada: '10:00',
+      intervalo1_saida: '13:00',
+      intervalo1_retorno: '13:10', // apenas 10min
+      saida: '16:15',
+    }
+    const res6h10 = recalcularEValidarGrade([lanc6h10min], '6h', true)
+    const incs6h10 = res6h10.lancamentosAtualizados[0].inconsistencias || []
+    expect(incs6h10.some((i) => i.tipo === 'intervalo_curto')).toBe(true)
+    const msg = incs6h10.find((i) => i.tipo === 'intervalo_curto')?.mensagem || ''
+    expect(msg).toContain('15min')
   })
 
   it('5. Validação Vermelha: Descanso interjornada < 11h entre a saída de um dia e a entrada do dia seguinte', () => {

@@ -558,23 +558,19 @@ export function recalcularEValidarGrade(
 
       // Validação Vermelha de Intervalo:
       // REGRA DO PROJETO:
-      // 1) Trabalho menor que 6h no dia exige intervalo mínimo de 30min,
-      //    independente da carga horária do funcionário (8h ou 6h).
-      // 2) Trabalho de 6h ou mais:
-      //    - se tipo_jornada === '8h': exige no mínimo 1h (60min)
-      //    - se tipo_jornada === '6h': exige no mínimo 30min
-      let minIntervaloExigido = 30
-      if (trabalhadoMinutos >= 6 * 60) {
-        minIntervaloExigido = tipoJornada === '8h' ? 60 : 30
-      } else {
-        // Turno menor que 6h no dia: exige no mínimo 30min independente se o funcionário é 8h ou 6h
-        minIntervaloExigido = 30
+      // 1) Trabalho menor que 6h no dia: mínimo exigido de 15min
+      //    (independente da carga horária do funcionário, 8h ou 6h).
+      // 2) Jornada tipo '6h': mínimo exigido de 15min (funcionário pode tirar só o lanche de 15min).
+      // 3) Jornada tipo '8h' com trabalho de 6h ou mais: mínimo exigido de 1h (60min).
+      let minIntervaloExigido = 15
+      if (tipoJornada === '8h' && trabalhadoMinutos >= 6 * 60) {
+        minIntervaloExigido = 60
       }
 
       if (intervaloTotalMinutos < minIntervaloExigido) {
         inconsistencias.push({
           tipo: 'intervalo_curto',
-          mensagem: `Intervalo de ${minutosParaHora(intervaloTotalMinutos)} menor que o mínimo de ${minIntervaloExigido}min (${trabalhadoMinutos < 6 * 60 ? 'turno < 6h exige 30min de intervalo' : tipoJornada === '8h' ? 'jornada 8h exige 1h de intervalo' : 'jornada 6h exige 30min de intervalo'}).`,
+          mensagem: `Intervalo de ${minutosParaHora(intervaloTotalMinutos)} menor que o mínimo de ${minIntervaloExigido}min (${minIntervaloExigido === 60 ? 'jornada 8h exige 1h de intervalo' : 'mínimo obrigatório de 15min de intervalo'}).`,
           severidade: 'vermelho',
         })
       }
