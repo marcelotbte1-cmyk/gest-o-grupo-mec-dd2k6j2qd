@@ -7,6 +7,8 @@ import {
   normalizarEntradaDataBr,
   validarDataBr,
   converterDataBrParaIso,
+  formatarDataIsoParaBr,
+  extrairParteDataIso,
 } from '@/lib/datasBr'
 import {
   CartaoEmpresaCompetencia,
@@ -263,7 +265,7 @@ export default function CartaoEmpresa() {
       : `${anoComp}-${mesComp}-01`
 
     setFormLancData(dataInicial)
-    setFormLancDataBr(dataInicial.split('-').reverse().join('/'))
+    setFormLancDataBr(formatarDataIsoParaBr(dataInicial))
     setFormLancDataErro('')
     setFormLancFornecedorId('')
     setFormLancFornecedorNome('')
@@ -292,8 +294,8 @@ export default function CartaoEmpresa() {
       return
     }
     setLancamentoEdicao(lanc)
-    setFormLancData(lanc.data)
-    setFormLancDataBr(lanc.data.split('-').reverse().join('/'))
+    setFormLancData(extrairParteDataIso(lanc.data))
+    setFormLancDataBr(formatarDataIsoParaBr(lanc.data))
     setFormLancDataErro('')
     setFormLancFornecedorId(lanc.fornecedor_id || '')
     setFormLancFornecedorNome(lanc.fornecedor_nome || '')
@@ -788,7 +790,13 @@ export default function CartaoEmpresa() {
         const forn = (lanc.fornecedor_nome || '').toLowerCase()
         const desc = (lanc.descricao || '').toLowerCase()
         const nf = (lanc.nf_numero || '').toLowerCase()
-        if (!forn.includes(termo) && !desc.includes(termo) && !nf.includes(termo)) {
+        const dataBr = formatarDataIsoParaBr(lanc.data).toLowerCase()
+        if (
+          !forn.includes(termo) &&
+          !desc.includes(termo) &&
+          !nf.includes(termo) &&
+          !dataBr.includes(termo)
+        ) {
           return false
         }
       }
@@ -1070,7 +1078,7 @@ export default function CartaoEmpresa() {
                     <tr key={lanc.id} className="hover:bg-slate-50/80 transition-colors">
                       {/* Data */}
                       <td className="py-2.5 px-3 whitespace-nowrap font-medium text-slate-900">
-                        {lanc.data.split('-').reverse().join('/')}
+                        {formatarDataIsoParaBr(lanc.data)}
                       </td>
 
                       {/* Fornecedor */}

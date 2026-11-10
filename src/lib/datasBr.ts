@@ -75,6 +75,31 @@ export function validarDataBr(valor: string): boolean {
 }
 
 /**
+ * Formata uma data vinda do banco (ISO "aaaa-mm-dd" com ou sem hora — ex:
+ * "2026-11-10T00:00:00.000Z" ou "2026-11-10 00:00:00.000Z") para o texto
+ * visível dd/mm/aaaa. Extrai somente os 10 primeiros caracteres (aaaa-mm-dd),
+ * ignorando o separador de hora (T ou espaço). Retorna '—' se vier vazio.
+ */
+export function formatarDataIsoParaBr(valor: string | null | undefined): string {
+  const bruto = String(valor ?? '').trim()
+  if (!bruto) return '—'
+  const iso = bruto.slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!iso) return '—'
+  return `${iso[3]}/${iso[2]}/${iso[1]}`
+}
+
+/**
+ * Extrai somente a parte de data (aaaa-mm-dd) de um valor ISO que pode vir
+ * com hora (separador T ou espaço). Retorna '' se não reconhecer.
+ */
+export function extrairParteDataIso(valor: string | null | undefined): string {
+  const bruto = String(valor ?? '').trim()
+  if (!bruto) return ''
+  const iso = bruto.slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  return iso ? `${iso[1]}-${iso[2]}-${iso[3]}` : ''
+}
+
+/**
  * Converte uma data validada dd/mm/aaaa para o formato ISO "aaaa-mm-dd" gravado no banco.
  * Ex: "15/01/2026" -> "2026-01-15"
  */

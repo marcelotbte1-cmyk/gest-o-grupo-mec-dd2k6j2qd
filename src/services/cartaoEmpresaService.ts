@@ -1,5 +1,6 @@
 import pb from '@/lib/pocketbase/client'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
+import { extrairParteDataIso } from '@/lib/datasBr'
 import { salvarLancamentoDespesa } from '@/services/despesas'
 import type { DespesaFornecedor, DespesaGrupo, Loja } from '@/types'
 
@@ -1047,7 +1048,7 @@ export async function fecharCompetenciaCartao(params: {
           tipo: tipoFinal,
           classificacao: classifFinal,
           loja_id: lojaId,
-          data: lanc.data,
+          data: extrairParteDataIso(lanc.data),
           competencia: lanc.competencia,
           grupo_id: tipoFinal === 'despesa' ? lanc.grupo_id || undefined : undefined,
           descricao_id: tipoFinal === 'despesa' ? lanc.descricao_id || undefined : undefined,
