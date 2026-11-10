@@ -708,6 +708,62 @@ export async function zerarFornecedoresSemLancamento(opts?: {
 }
 
 /**
+ * Compara nomes de fornecedor ignorando maiúsculas/minúsculas e acentos
+ * (ex: 'PADARIA REIS' === 'Padaria Reis' === 'padaria reis')
+ */
+export function mesmoNomeFornecedor(a: string, b: string): boolean {
+  const normalizar = (s: string) =>
+    s
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+  return normalizar(a) === normalizar(b)
+}
+
+/**
+ * Garante que um fornecedor digitado livremente em um lançamento exista no cadastro
+ * cartao_empresa_fornecedores (mesma validação/dedup do cadastro manual e da importação):
+ * - Se já existir (comparação case-insensitive e sem acentos), apenas retorna o registro existente
+ * - Se não existir, cria automaticamente com origem 'lancamento' e o vincula
+ */
+export async function obterOuCriarFornecedorPorNome(
+  nome: string,
+): Promise<CartaoEmpresaFornecedor | null> {
+  const nomeLimpo = (nome || '').trim()
+  if (!nomeLimpo) return null
+
+  const nomePadronizado = capitalizarTitulo(nomeLimpo)
+
+  try {
+    const existentes = await listarFornecedoresCartao()
+    const existente = existentes.find((f) => mesmoNomeFornecedor(f.nome, nomePadronizado))
+    if (existente) {
+      return existente
+    }
+
+    return await pb.collection('cartao_empresa_fornecedores').create<CartaoEmpresaFornecedor>({
+      nome: nomePadronizado,
+      ativo: true,
+      origem: 'lancamento',
+      observacoes: 'Cadastro automático ao lançar compra com fornecedor digitado',
+    })
+  } catch (err: any) {
+    // Corrida: outro usuário criou o mesmo fornecedor entre a busca e o insert
+    if (err?.status === 400 || String(err).includes('UNIQUE')) {
+      try {
+        const existentes = await listarFornecedoresCartao()
+        return existentes.find((f) => mesmoNomeFornecedor(f.nome, nomePadronizado)) || null
+      } catch {
+        return null
+      }
+    }
+    console.warn('Erro ao auto-cadastrar fornecedor do cartão:', err)
+    return null
+  }
+}
+
+/**
  * Cria ou reativa um fornecedor próprio do Cartão da Empresa manualmente
  */
 export async function criarFornecedorCartao(dados: {

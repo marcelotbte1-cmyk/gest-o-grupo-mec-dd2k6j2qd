@@ -3,6 +3,12 @@ import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
 import {
+  aplicarMascaraDataBr,
+  normalizarEntradaDataBr,
+  validarDataBr,
+  converterDataBrParaIso,
+} from '@/lib/datasBr'
+import {
   CartaoEmpresaCompetencia,
   CartaoEmpresaLancamento,
   CartaoEmpresaFornecedor,
@@ -10,6 +16,7 @@ import {
   listarLancamentosCartao,
   listarFornecedoresCartao,
   criarFornecedorCartao,
+  obterOuCriarFornecedorPorNome,
   importarFornecedoresCartaoXlsx,
   obterOuCriarCompetenciaCartao,
   criarLancamentoCartao,
@@ -140,6 +147,9 @@ export default function CartaoEmpresa() {
   const [formLancDescricao, setFormLancDescricao] = useState<string>('')
   const [formLancLojasMarcadas, setFormLancLojasMarcadas] = useState<Record<string, boolean>>({})
   const [salvandoLancamento, setSalvandoLancamento] = useState<boolean>(false)
+  // Data digitada no formato visível dd/mm/aaaa (converte para ISO apenas ao salvar)
+  const [formLancDataBr, setFormLancDataBr] = useState<string>('')
+  const [formLancDataErro, setFormLancDataErro] = useState<string>('')
 
   // Modal de Auditoria e Enquadramento (Financeiro)
   const [modalAuditoriaAberto, setModalAuditoriaAberto] = useState<boolean>(false)
@@ -253,6 +263,8 @@ export default function CartaoEmpresa() {
       : `${anoComp}-${mesComp}-01`
 
     setFormLancData(dataInicial)
+    setFormLancDataBr(dataInicial.split('-').reverse().join('/'))
+    setFormLancDataErro('')
     setFormLancFornecedorId('')
     setFormLancFornecedorNome('')
     setFormLancValor('')
@@ -281,6 +293,8 @@ export default function CartaoEmpresa() {
     }
     setLancamentoEdicao(lanc)
     setFormLancData(lanc.data)
+    setFormLancDataBr(lanc.data.split('-').reverse().join('/'))
+    setFormLancDataErro('')
     setFormLancFornecedorId(lanc.fornecedor_id || '')
     setFormLancFornecedorNome(lanc.fornecedor_nome || '')
     setFormLancValor(String(lanc.valor || ''))
@@ -312,6 +326,22 @@ export default function CartaoEmpresa() {
   // Salvar Lançamento (Criar ou Atualizar)
   const salvarLancamento = async (e: React.FormEvent) => {
     e.preventDefault()
+    // Valida a data digitada no formato brasileiro dd/mm/aaaa (rejeita 31/02, campos incompletos etc.)
+    if (!validarDataBr(formLancDataBr)) {
+      setFormLancDataErro(
+        formLancDataBr.trim() ? 'Data inválida — confira dia, mês e ano (formato dd/mm/aaaa).' : '',
+      )
+      if (formLancDataBr.trim()) {
+        toast({
+          title: 'Data inválida',
+          description: `A data "${formLancDataBr.trim()}" não é uma data real. Informe no formato dd/mm/aaaa (ex: 15/01/2026).`,
+          variant: 'destructive',
+        })
+        return
+      }
+    } else {
+      setFormLancDataErro('')
+    }
     if (!formLancData) {
       toast({
         title: 'Campo obrigatório',
@@ -333,6 +363,16 @@ export default function CartaoEmpresa() {
       toast({
         title: 'Fornecedor obrigatório',
         description: 'Selecione ou informe o fornecedor.',
+        variant: 'destructive',
+      })
+      return
+    }
+    // Converte a data visível dd/mm/aaaa para ISO aaaa-mm-dd (formato gravado no banco)
+    const dataIso = converterDataBrParaIso(formLancDataBr)
+    if (!dataIso) {
+      toast({
+        title: 'Data inválida',
+        description: 'Informe uma data real no formato dd/mm/aaaa.',
         variant: 'destructive',
       })
       return
@@ -365,7 +405,7 @@ export default function CartaoEmpresa() {
       if (lancamentoEdicao) {
         await atualizarLancamentoCartao({
           id: lancamentoEdicao.id,
-          data: formLancData,
+          data: dataIso,
           fornecedor_id: formLancFornecedorId || null,
           fornecedor_nome: nomePadronizado,
           valor: valorNum,
@@ -383,10 +423,20 @@ export default function CartaoEmpresa() {
           description: 'Gasto no cartão atualizado com sucesso.',
         })
       } else {
+        // Fornecedor digitado livremente (sem seleção do select) vira cadastro automático:
+        // cria (ou reutiliza) o registro em cartao_empresa_fornecedores e vincula ao lançamento
+        let fornecedorIdFinal = formLancFornecedorId
+        if (!fornecedorIdFinal && nomePadronizado) {
+          const fornecedorAuto = await obterOuCriarFornecedorPorNome(nomePadronizado)
+          if (fornecedorAuto) {
+            fornecedorIdFinal = fornecedorAuto.id
+            await carregarFornecedoresCartao()
+          }
+        }
         await criarLancamentoCartao({
           competencia: competenciaSelecionada,
-          data: formLancData,
-          fornecedor_id: formLancFornecedorId || null,
+          data: dataIso,
+          fornecedor_id: fornecedorIdFinal || null,
           fornecedor_nome: nomePadronizado,
           valor: valorNum,
           quilometragem,
@@ -1193,12 +1243,44 @@ export default function CartaoEmpresa() {
               <div>
                 <Label className="text-xs font-semibold text-slate-700">Data da Compra *</Label>
                 <Input
-                  type="date"
-                  value={formLancData}
-                  onChange={(e) => setFormLancData(e.target.value)}
+                  type="text"
+                  inputMode="numeric"
+                  value={formLancDataBr}
+                  onChange={(e) => {
+                    setFormLancDataBr(aplicarMascaraDataBr(e.target.value))
+                    setFormLancDataErro('')
+                  }}
+                  onBlur={() => {
+                    if (formLancDataBr.trim()) {
+                      const normalizado = normalizarEntradaDataBr(formLancDataBr)
+                      setFormLancDataBr(normalizado)
+                      setFormLancDataErro(
+                        normalizado && !validarDataBr(normalizado)
+                          ? 'Data inválida — informe uma data real no formato dd/mm/aaaa.'
+                          : '',
+                      )
+                    }
+                  }}
+                  onPaste={(e) => {
+                    const textoColado = e.clipboardData.getData('text')
+                    if (textoColado) {
+                      e.preventDefault()
+                      setFormLancDataBr(normalizarEntradaDataBr(textoColado))
+                      setFormLancDataErro('')
+                    }
+                  }}
+                  placeholder="dd/mm/aaaa"
+                  maxLength={10}
                   required
                   className="h-8 text-xs mt-1"
                 />
+                {formLancDataErro ? (
+                  <span className="text-[11px] text-red-600 block mt-0.5">{formLancDataErro}</span>
+                ) : (
+                  <span className="text-[11px] text-slate-500 block mt-0.5">
+                    Formato dia/mês/ano (ex: 15/01/2026)
+                  </span>
+                )}
               </div>
 
               {/* Fornecedor Próprio do Cartão da Empresa */}
@@ -1247,6 +1329,7 @@ export default function CartaoEmpresa() {
                 <Input
                   value={formLancFornecedorNome}
                   onChange={(e) => setFormLancFornecedorNome(e.target.value)}
+                  onFocus={() => setFormLancFornecedorId('')}
                   onBlur={(e) =>
                     setFormLancFornecedorNome(capitalizarTitulo(e.target.value.trim()))
                   }
