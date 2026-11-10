@@ -1,4 +1,5 @@
 import pb from '@/lib/pocketbase/client'
+import { capitalizarTitulo } from '@/lib/capitalizacao'
 import type {
   ClassificacaoDespesa,
   DespesaGrupo,
@@ -318,6 +319,107 @@ export async function atualizarDespesaFornecedor(
   dados: Partial<DespesaFornecedor>,
 ): Promise<DespesaFornecedor> {
   return await pb.collection('despesas_fornecedores').update<DespesaFornecedor>(id, dados)
+}
+
+/**
+ * Normaliza um nome de fornecedor para comparação dedup: minúsculas, sem acentos,
+ * espaços colapsados (ex: 'PADARIA REIS' === 'Padaria Reis' === 'padaria  reis')
+ */
+function chaveNormalizadaFornecedor(nome: string): string {
+  return (nome || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+}
+
+/**
+ * AUTO-CADASTRO de fornecedor digitado livremente em lançamento (padrão do cartão da
+ * empresa): procura em despesas_fornecedores por nome normalizado (case-insensitive,
+ * sem acentos); se não existir, cria com Title Case (conectivos minúsculos), marca da
+ * loja e loja da lançamento; se já existir mas sem vínculo com a loja/marca, adiciona.
+ * Lança erro em falha de rede/validação (o chamador decide continuar ou abortar).
+ */
+export async function obterOuCriarFornecedorDespesaPorNome(
+  nome: string,
+  loja: Loja | null | undefined,
+): Promise<DespesaFornecedor | null> {
+  const nomeLimpo = (nome || '').trim()
+  if (!nomeLimpo || !loja) return null
+
+  const nomePadronizado = capitalizarTitulo(nomeLimpo)
+  const marcaLoja = identificarMarcaLoja(loja)
+  const siglaLoja = normalizarCodigoLojaParaSigla(loja.codigo)
+  const chaveBusca = chaveNormalizadaFornecedor(nomePadronizado)
+
+  try {
+    const existentes = await comRetry(
+      () => pb.collection('despesas_fornecedores').getFullList<DespesaFornecedor>(),
+      2,
+      300,
+      'despesas_fornecedores (auto-cadastro)',
+    )
+    const existente = existentes.find(
+      (f) => chaveNormalizadaFornecedor(f.nome_padronizado) === chaveBusca,
+    )
+    if (existente) {
+      // Enriquecer vínculos se o cadastro antigo não cobrir a loja/marca atual
+      const marcasNorm = normalizarArrayStrings(existente.marcas)
+      const lojasNorm = normalizarArrayStrings(existente.lojas_codigos)
+      const precisaMarca =
+        marcasNorm.length === 0 ||
+        !marcasNorm.some((m) => {
+          const nm = m.trim().toLowerCase()
+          return nm === 'todas' || nm.includes(marcaLoja.toLowerCase().split(' ')[0])
+        })
+      const precisaLoja =
+        lojasNorm.length === 0 ||
+        !lojasNorm.some((c) => normalizarCodigoLojaParaSigla(c) === siglaLoja)
+
+      if (precisaMarca || precisaLoja) {
+        const novasMarcas = precisaMarca ? [...marcasNorm, marcaLoja] : marcasNorm
+        const novasLojas = precisaLoja ? [...lojasNorm, siglaLoja] : lojasNorm
+        try {
+          return await pb
+            .collection('despesas_fornecedores')
+            .update<DespesaFornecedor>(existente.id, {
+              marcas: Array.from(new Set(novasMarcas)),
+              lojas_codigos: Array.from(new Set(novasLojas)),
+            })
+        } catch (eUpd) {
+          console.warn('Aviso ao enriquecer vínculos do fornecedor existente:', eUpd)
+          return existente
+        }
+      }
+      return existente
+    }
+
+    return await pb.collection('despesas_fornecedores').create<DespesaFornecedor>({
+      nome_padronizado: nomePadronizado,
+      marcas: [marcaLoja],
+      lojas_codigos: siglaLoja ? [siglaLoja] : [],
+      ativo: true,
+      observacoes: 'Cadastro automático ao lançar CMV com fornecedor digitado',
+    })
+  } catch (err: any) {
+    // Corrida: outro usuário criou o mesmo fornecedor entre a busca e o insert
+    if (err?.status === 400 || String(err).includes('UNIQUE')) {
+      try {
+        const existentes = await pb
+          .collection('despesas_fornecedores')
+          .getFullList<DespesaFornecedor>()
+        return (
+          existentes.find((f) => chaveNormalizadaFornecedor(f.nome_padronizado) === chaveBusca) ||
+          null
+        )
+      } catch {
+        return null
+      }
+    }
+    console.warn('Erro ao auto-cadastrar fornecedor de despesas:', err)
+    return null
+  }
 }
 
 export async function excluirDespesaFornecedor(id: string): Promise<boolean> {

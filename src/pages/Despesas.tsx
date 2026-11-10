@@ -65,11 +65,13 @@ import {
   identificarMarcaLoja,
   filtrarItensParaLoja,
   normalizarArrayStrings,
+  normalizarCodigoLojaParaSigla,
   gerarParcelasAutomaticas,
   listarParcelasDespesas,
   marcarParcelaComoPaga,
   marcarParcelasComoPagasEmBloco,
   obterTotaisEmAbertoPorFornecedor,
+  obterOuCriarFornecedorDespesaPorNome,
 } from '@/services/despesas'
 import { AgendaProximosPagamentos } from '@/components/despesas/AgendaProximosPagamentos'
 import { SecaoParcelamentoLancamento } from '@/components/despesas/SecaoParcelamentoLancamento'
@@ -1120,11 +1122,11 @@ export const Despesas: React.FC = () => {
     )
   }, [fornecedores, lojaFornLancObj])
 
-  // Lojas sem fornecedores pré-cadastrados (ex: grupo Havaianas) permitem digitação livre do nome
+  // Digitação livre SOMENTE quando a loja não tem NENHUM fornecedor pré-cadastrado válido
+  // (regra antiga de força Havaianas removida: com cadastro válido, o select aparece)
   const permiteDigitacaoLivreFornecedor = useMemo(() => {
     if (!lojaFornLancObj) return false
-    const marca = identificarMarcaLoja(lojaFornLancObj)
-    return marca === 'Havaianas' || fornecedoresValidosParaLoja.length === 0
+    return fornecedoresValidosParaLoja.length === 0
   }, [lojaFornLancObj, fornecedoresValidosParaLoja])
 
   // Ordenação da listagem detalhada de lançamentos
@@ -1826,7 +1828,7 @@ export const Despesas: React.FC = () => {
       setFormFornLancData(lanc.data || lanc.created?.slice(0, 10) || `${competenciaSelecionada}-01`)
       setFormFornLancClassificacao(classif)
       setFormFornLancFornecedorId(lanc.fornecedor_id || '')
-      setFormFornLancNomeLivre(lanc.fornecedor_nome || '')
+      setFormFornLancNomeLivre(lanc.fornecedor_id ? '' : lanc.fornecedor_nome || '')
       setFormFornLancValor(lanc.valor ? String(lanc.valor) : '')
       setFormFornLancObservacao(lanc.observacao || '')
       setFormFornLancMotivoAuditoria('')
@@ -2053,13 +2055,33 @@ export const Despesas: React.FC = () => {
 
     setSalvandoLancFornecedor(true)
     try {
-      const fornObj = fornecedores.find((f) => f.id === formFornLancFornecedorId)
+      let fornObj = fornecedores.find((f) => f.id === formFornLancFornecedorId)
       const dataCompetencia = formFornLancData.slice(0, 7)
       const [anoData, mesData] = dataCompetencia.split('-').map(Number)
 
-      const nomeFinalFornecedor =
-        fornObj?.nome_padronizado ||
-        (permiteDigitacaoLivreFornecedor ? formFornLancNomeLivre.trim() : undefined)
+      // AUTO-CADASTRO do nome digitado livremente (padrão do cartão da empresa):
+      // grava em despesas_fornecedores com dedup, Title Case, marca e loja, e vincula o id
+      if (!fornObj && formFornLancNomeLivre.trim()) {
+        const ljForn = lojas.find((l) => l.id === formFornLancLojaId) || null
+        const criado = await obterOuCriarFornecedorDespesaPorNome(
+          formFornLancNomeLivre.trim(),
+          ljForn,
+        )
+        if (criado) {
+          fornObj = criado
+          setFornecedores((prev) =>
+            prev.some((f) => f.id === criado.id)
+              ? prev.map((f) => (f.id === criado.id ? criado : f))
+              : [...prev, criado].sort((a, b) =>
+                  (a.nome_padronizado || '').localeCompare(b.nome_padronizado || '', 'pt-BR', {
+                    sensitivity: 'base',
+                  }),
+                ),
+          )
+        }
+      }
+
+      const nomeFinalFornecedor = fornObj?.nome_padronizado || undefined
 
       const salvo = await salvarLancamentoDespesa({
         id: lancFornecedorEdicao?.id,
@@ -2070,7 +2092,7 @@ export const Despesas: React.FC = () => {
         competencia: dataCompetencia,
         grupo_id: undefined,
         descricao_id: undefined,
-        fornecedor_id: formFornLancFornecedorId || undefined,
+        fornecedor_id: fornObj?.id || undefined,
         fornecedor_nome: nomeFinalFornecedor,
         valor: valorNum,
         observacao: formFornLancObservacao,
@@ -2127,16 +2149,17 @@ export const Despesas: React.FC = () => {
         })
 
         // Atualiza totais em aberto por fornecedor localmente
-        if (formFornLancFornecedorId) {
+        const idFornEfetivo = fornObj?.id || ''
+        if (idFornEfetivo) {
           setTotaisFornecedorAberto((prev) => {
             const novoMapa = new Map(prev)
             const pendentesNovas = parcelasRetornoForn.filter((p) => p.status === 'Pendente')
             const somaNovas = pendentesNovas.reduce((acc, p) => acc + (p.valor || 0), 0)
-            const atual = novoMapa.get(formFornLancFornecedorId) || {
+            const atual = novoMapa.get(idFornEfetivo) || {
               totalEmAberto: 0,
               qtdParcelas: 0,
             }
-            novoMapa.set(formFornLancFornecedorId, {
+            novoMapa.set(idFornEfetivo, {
               totalEmAberto: lancFornecedorEdicao ? somaNovas : atual.totalEmAberto + somaNovas,
               qtdParcelas: lancFornecedorEdicao
                 ? pendentesNovas.length
@@ -2177,6 +2200,8 @@ export const Despesas: React.FC = () => {
         description: `Lançamento de CMV gravado para ${formFornLancData.split('-').reverse().join('/')} (${fornObj?.nome_padronizado || 'Fornecedor'}).`,
       })
 
+      // Limpa o campo de digitação livre após salvar com sucesso
+      setFormFornLancNomeLivre('')
       setModalLancFornecedorOpen(false)
     } catch (err: any) {
       toast({
@@ -2204,10 +2229,10 @@ export const Despesas: React.FC = () => {
     try {
       const lj = lojas.find((l) => l.id === formFornLancLojaId)
       const marcaLoja = lj ? identificarMarcaLoja(lj) : 'Todas'
-      const siglaLj = lj?.codigo || ''
+      const siglaLj = lj ? normalizarCodigoLojaParaSigla(lj.codigo) : ''
 
       const criado = await criarDespesaFornecedor({
-        nome_padronizado: inlineFornNome.trim(),
+        nome_padronizado: capitalizarTitulo(inlineFornNome.trim()),
         cnpj: inlineFornCnpj.trim(),
         contato: inlineFornContato.trim(),
         marcas: [marcaLoja],
@@ -4408,7 +4433,7 @@ export const Despesas: React.FC = () => {
               <div className="flex items-center justify-between">
                 <Label className="text-[11px] font-semibold text-slate-700">
                   {permiteDigitacaoLivreFornecedor
-                    ? `Fornecedor (${identificarMarcaLoja(lojaFornLancObj)}) *`
+                    ? `Fornecedor - digitar novo (${identificarMarcaLoja(lojaFornLancObj)}) *`
                     : `Fornecedor Pré-cadastrado (${identificarMarcaLoja(lojaFornLancObj)}) *`}
                 </Label>
                 {!permiteDigitacaoLivreFornecedor && (
@@ -4421,6 +4446,13 @@ export const Despesas: React.FC = () => {
                   </button>
                 )}
               </div>
+              {!permiteDigitacaoLivreFornecedor && fornecedoresValidosParaLoja.length > 0 && (
+                <datalist id="datalist-fornecedores-loja">
+                  {fornecedoresValidosParaLoja.map((f) => (
+                    <option key={f.id} value={f.nome_padronizado} />
+                  ))}
+                </datalist>
+              )}
 
               {permiteDigitacaoLivreFornecedor ? (
                 <div className="space-y-1.5 mt-1">
@@ -4436,27 +4468,47 @@ export const Despesas: React.FC = () => {
                     required
                   />
                   <span className="text-[10px] text-slate-500 block">
-                    Para lojas sem lista fixa na planilha (ex.: Havaianas), digite o nome
-                    livremente.
+                    Loja sem fornecedores cadastrados: o nome digitado é cadastrado automaticamente
+                    ao salvar.
                   </span>
                 </div>
               ) : (
-                <Select
-                  value={formFornLancFornecedorId}
-                  onValueChange={setFormFornLancFornecedorId}
-                  disabled={!formFornLancLojaId}
-                >
-                  <SelectTrigger className="h-8 text-xs mt-1">
-                    <SelectValue placeholder="Selecione o fornecedor" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {fornecedoresValidosParaLoja.map((f) => (
-                      <SelectItem key={f.id} value={f.id} className="text-xs">
-                        {f.nome_padronizado} {f.cnpj ? `(${f.cnpj})` : ''}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <div className="space-y-1.5 mt-1">
+                  <Select
+                    value={formFornLancFornecedorId}
+                    onValueChange={(v) => {
+                      setFormFornLancFornecedorId(v)
+                      setFormFornLancNomeLivre('')
+                    }}
+                    disabled={!formFornLancLojaId}
+                  >
+                    <SelectTrigger className="h-8 text-xs">
+                      <SelectValue placeholder="Selecione o fornecedor" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {fornecedoresValidosParaLoja.map((f) => (
+                        <SelectItem key={f.id} value={f.id} className="text-xs">
+                          {f.nome_padronizado} {f.cnpj ? `(${f.cnpj})` : ''}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Input
+                    type="text"
+                    placeholder="Ou digite um novo nome para cadastrar na hora..."
+                    value={formFornLancNomeLivre}
+                    onChange={(e) => {
+                      setFormFornLancNomeLivre(e.target.value)
+                      setFormFornLancFornecedorId('')
+                    }}
+                    list="datalist-fornecedores-loja"
+                    className="h-8 text-xs font-medium"
+                  />
+                  <span className="text-[10px] text-slate-500 block">
+                    Digite para buscar entre os cadastrados (sugestões abaixo do campo) — um nome
+                    novo é cadastrado automaticamente ao salvar.
+                  </span>
+                </div>
               )}
             </div>
 
