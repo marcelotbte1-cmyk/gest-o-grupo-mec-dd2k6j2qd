@@ -78,7 +78,7 @@ export interface CartaoEmpresaLancamento {
 export interface CriarLancamentoCartaoInput {
   competencia: string // "YYYY-MM"
   data: string // "YYYY-MM-DD"
-  fornecedor_id?: string | null
+  fornecedor_cartao_id?: string | null
   fornecedor_nome: string
   valor: number
   quilometragem?: number | null
@@ -94,7 +94,7 @@ export interface CriarLancamentoCartaoInput {
 export interface AtualizarLancamentoCartaoInput {
   id: string
   data?: string
-  fornecedor_id?: string | null
+  fornecedor_cartao_id?: string | null
   fornecedor_nome?: string
   valor?: number
   quilometragem?: number | null
@@ -223,9 +223,8 @@ export async function criarLancamentoCartao(
     formData.append('ano', String(ano))
     formData.append('mes', String(mes))
     formData.append('data', input.data)
-    if (input.fornecedor_id) {
-      formData.append('fornecedor_cartao_id', input.fornecedor_id)
-      formData.append('fornecedor_id', input.fornecedor_id)
+    if (input.fornecedor_cartao_id) {
+      formData.append('fornecedor_cartao_id', input.fornecedor_cartao_id)
     }
     formData.append('fornecedor_nome', input.fornecedor_nome)
     formData.append('valor', String(input.valor))
@@ -253,8 +252,7 @@ export async function criarLancamentoCartao(
         ano,
         mes,
         data: input.data,
-        fornecedor_id: input.fornecedor_id || null,
-        fornecedor_cartao_id: input.fornecedor_id || null,
+        fornecedor_cartao_id: input.fornecedor_cartao_id || null,
         fornecedor_nome: input.fornecedor_nome,
         valor: input.valor,
         quilometragem: input.quilometragem ?? null,
@@ -314,9 +312,8 @@ export async function atualizarLancamentoCartao(
   if (input.nf_anexo instanceof File) {
     const formData = new FormData()
     if (input.data) formData.append('data', input.data)
-    if (input.fornecedor_id !== undefined) {
-      formData.append('fornecedor_id', input.fornecedor_id || '')
-      formData.append('fornecedor_cartao_id', input.fornecedor_id || '')
+    if (input.fornecedor_cartao_id !== undefined) {
+      formData.append('fornecedor_cartao_id', input.fornecedor_cartao_id || '')
     }
     if (input.fornecedor_nome) formData.append('fornecedor_nome', input.fornecedor_nome)
     if (input.valor !== undefined) formData.append('valor', String(input.valor))
@@ -340,9 +337,8 @@ export async function atualizarLancamentoCartao(
   } else {
     const payload: Record<string, any> = {}
     if (input.data) payload.data = input.data
-    if (input.fornecedor_id !== undefined) {
-      payload.fornecedor_id = input.fornecedor_id || null
-      payload.fornecedor_cartao_id = input.fornecedor_id || null
+    if (input.fornecedor_cartao_id !== undefined) {
+      payload.fornecedor_cartao_id = input.fornecedor_cartao_id || null
     }
     if (input.fornecedor_nome) payload.fornecedor_nome = input.fornecedor_nome
     if (input.valor !== undefined) payload.valor = input.valor
@@ -1182,7 +1178,7 @@ export async function fecharCompetenciaCartao(params: {
           competencia: lanc.competencia,
           grupo_id: tipoFinal === 'despesa' ? lanc.grupo_id || undefined : undefined,
           descricao_id: tipoFinal === 'despesa' ? lanc.descricao_id || undefined : undefined,
-          fornecedor_id: lanc.fornecedor_id || undefined,
+          fornecedor_id: lanc.fornecedor_cartao_id || lanc.fornecedor_id || undefined,
           fornecedor_nome: lanc.fornecedor_nome,
           valor: valorLoja,
           observacao: obsRateio,

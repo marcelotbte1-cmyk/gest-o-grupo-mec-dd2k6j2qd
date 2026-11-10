@@ -87,6 +87,45 @@ import {
 } from 'lucide-react'
 import { toast } from '@/hooks/use-toast'
 
+type OrdenacaoCampoCartao = 'data' | 'fornecedor' | 'valor'
+interface OrdenacaoCartaoGrade {
+  campo: OrdenacaoCampoCartao
+  direcao: 'asc' | 'desc'
+}
+
+// Cabeçalho de coluna com ordenação clicável (texto linear, indicador discreto de seta)
+function CabecalhoOrdenavelCartao({
+  campo,
+  label,
+  ordenacao,
+  onOrdenar,
+  className,
+}: {
+  campo: OrdenacaoCampoCartao
+  label: string
+  ordenacao: OrdenacaoCartaoGrade | null
+  onOrdenar: (campo: OrdenacaoCampoCartao) => void
+  className?: string
+}) {
+  const ativo = ordenacao?.campo === campo
+  const direcao = ativo ? ordenacao!.direcao : null
+  return (
+    <th className={className}>
+      <button
+        type="button"
+        onClick={() => onOrdenar(campo)}
+        className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-slate-900 transition-colors"
+        title="Clique para ordenar (alterna crescente/descendente)"
+      >
+        {label}
+        <span className="text-[9px] font-normal not-italic text-slate-400" aria-hidden="true">
+          {ativo ? (direcao === 'asc' ? '▲' : '▼') : '↕'}
+        </span>
+      </button>
+    </th>
+  )
+}
+
 // Gera opções de competência para o seletor (últimos 24 meses)
 function gerarCompetenciasRecentes(): string[] {
   const comps: string[] = []
@@ -134,6 +173,9 @@ export default function CartaoEmpresa() {
   // Filtros de busca na lista
   const [filtroTexto, setFiltroTexto] = useState<string>('')
   const [filtroStatus, setFiltroStatus] = useState<string>('todos')
+
+  // Ordenação clicável do cabeçalho da grade (apenas visual, não muda o banco)
+  const [ordenacaoGrade, setOrdenacaoGrade] = useState<OrdenacaoCartaoGrade | null>(null)
 
   // Modais de Criação / Edição de Lançamento
   const [modalLancamentoAberto, setModalLancamentoAberto] = useState<boolean>(false)
@@ -353,7 +395,9 @@ export default function CartaoEmpresa() {
     setFormLancData(extrairParteDataIso(lanc.data))
     setFormLancDataBr(formatarDataIsoParaBr(lanc.data))
     setFormLancDataErro('')
-    setFormLancFornecedorId(lanc.fornecedor_id || '')
+    // Pré-preenche o select com o fornecedor do CARTÃO (cartao_empresa_fornecedores),
+    // nunca com fornecedor_id (relation de despesas_fornecedores)
+    setFormLancFornecedorId(lanc.fornecedor_cartao_id || '')
     setFormLancFornecedorNome(lanc.fornecedor_nome || '')
     setFormLancValor(String(lanc.valor || ''))
     setFormLancKm(
@@ -464,7 +508,7 @@ export default function CartaoEmpresa() {
         await atualizarLancamentoCartao({
           id: lancamentoEdicao.id,
           data: dataIso,
-          fornecedor_id: formLancFornecedorId || null,
+          fornecedor_cartao_id: formLancFornecedorId || null,
           fornecedor_nome: nomePadronizado,
           valor: valorNum,
           quilometragem,
@@ -494,7 +538,7 @@ export default function CartaoEmpresa() {
         await criarLancamentoCartao({
           competencia: competenciaSelecionada,
           data: dataIso,
-          fornecedor_id: fornecedorIdFinal || null,
+          fornecedor_cartao_id: fornecedorIdFinal || null,
           fornecedor_nome: nomePadronizado,
           valor: valorNum,
           quilometragem,
@@ -860,6 +904,44 @@ export default function CartaoEmpresa() {
     })
   }, [lancamentos, filtroStatus, filtroTexto])
 
+  // Aplica a ordenação escolhida no cabeçalho sobre a lista já filtrada.
+  // Sem ordenação clicada, mantém a padrão por data (mais recente primeiro).
+  const lancamentosOrdenados = useMemo(() => {
+    const lista = [...lancamentosFiltrados]
+    if (!ordenacaoGrade) {
+      lista.sort((a, b) => (a.data < b.data ? 1 : a.data > b.data ? -1 : 0))
+      return lista
+    }
+    const { campo, direcao } = ordenacaoGrade
+    const fator = direcao === 'asc' ? 1 : -1
+    lista.sort((a, b) => {
+      if (campo === 'data') {
+        return a.data < b.data ? -fator : a.data > b.data ? fator : 0
+      }
+      if (campo === 'valor') {
+        return ((a.valor || 0) - (b.valor || 0)) * fator
+      }
+      const nomeA = (a.fornecedor_nome || '').toLocaleLowerCase('pt-BR')
+      const nomeB = (b.fornecedor_nome || '').toLocaleLowerCase('pt-BR')
+      return nomeA.localeCompare(nomeB, 'pt-BR') * fator
+    })
+    return lista
+  }, [lancamentosFiltrados, ordenacaoGrade])
+
+  // Alterna a direção da ordenação ao clicar no cabeçalho (asc na 1ª vez, desc depois)
+  const alternarOrdenacao = (campo: OrdenacaoCampoCartao) => {
+    setOrdenacaoGrade((atual) => {
+      if (!atual || atual.campo !== campo) {
+        const inicial = campo === 'data' ? 'desc' : 'asc'
+        return { campo, direcao: inicial }
+      }
+      if (atual.direcao === 'asc') {
+        return { campo, direcao: 'desc' }
+      }
+      return { campo, direcao: 'asc' }
+    })
+  }
+
   // Cálculos consolidados da competência
   const totalCompetencia = useMemo(() => {
     return lancamentos.reduce((acc, cur) => acc + (cur.valor || 0), 0)
@@ -1098,12 +1180,30 @@ export default function CartaoEmpresa() {
           <table className="w-full text-left text-xs border-collapse">
             <thead className="bg-slate-50 border-b text-slate-700 font-semibold uppercase tracking-wider text-[11px]">
               <tr>
-                <th className="py-2.5 px-3">Data</th>
-                <th className="py-2.5 px-3">Fornecedor</th>
+                <CabecalhoOrdenavelCartao
+                  campo="data"
+                  label="Data"
+                  ordenacao={ordenacaoGrade}
+                  onOrdenar={alternarOrdenacao}
+                  className="py-2.5 px-3"
+                />
+                <CabecalhoOrdenavelCartao
+                  campo="fornecedor"
+                  label="Fornecedor"
+                  ordenacao={ordenacaoGrade}
+                  onOrdenar={alternarOrdenacao}
+                  className="py-2.5 px-3"
+                />
                 <th className="py-2.5 px-3">Descrição Livre</th>
                 <th className="py-2.5 px-3">NF / Anexo</th>
                 <th className="py-2.5 px-3">Km</th>
-                <th className="py-2.5 px-3 text-right">Valor Total</th>
+                <CabecalhoOrdenavelCartao
+                  campo="valor"
+                  label="Valor Total"
+                  ordenacao={ordenacaoGrade}
+                  onOrdenar={alternarOrdenacao}
+                  className="py-2.5 px-3 text-right"
+                />
                 <th className="py-2.5 px-3">Destinação Lojas</th>
                 <th className="py-2.5 px-3">Enquadramento</th>
                 <th className="py-2.5 px-3">Status</th>
@@ -1124,7 +1224,7 @@ export default function CartaoEmpresa() {
                   </td>
                 </tr>
               ) : (
-                lancamentosFiltrados.map((lanc) => {
+                lancamentosOrdenados.map((lanc) => {
                   const temAnexo = Boolean(lanc.nf_anexo)
                   const urlAnexo = temAnexo ? pb.files.getUrl(lanc, lanc.nf_anexo!) : null
                   const qtdLojas = (lanc.lojas_ids || []).length
