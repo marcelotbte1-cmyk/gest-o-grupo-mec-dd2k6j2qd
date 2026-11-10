@@ -492,9 +492,11 @@ async function recalcularTotaisCompetencia(competencia: string): Promise<void> {
  */
 export async function listarFornecedoresCartao(): Promise<CartaoEmpresaFornecedor[]> {
   try {
-    return await pb.collection('cartao_empresa_fornecedores').getFullList<CartaoEmpresaFornecedor>({
-      sort: 'nome',
-    })
+    const todos = await pb
+      .collection('cartao_empresa_fornecedores')
+      .getFullList<CartaoEmpresaFornecedor>({ sort: 'nome' })
+    // A busca/select do lançamento deve mostrar apenas cadastros ativos
+    return todos.filter((f) => f.ativo !== false)
   } catch (err) {
     console.error('Erro ao listar fornecedores do cartão:', err)
     return []
@@ -761,6 +763,134 @@ export async function obterOuCriarFornecedorPorNome(
     }
     console.warn('Erro ao auto-cadastrar fornecedor do cartão:', err)
     return null
+  }
+}
+
+/**
+ * SINCRONIZAÇÃO RETROATIVA de fornecedores digitados em lançamentos:
+ * - Percorre TODOS os lançamentos de cartao_empresa_lancamentos com fornecedor_nome
+ *   preenchido e fornecedor_cartao_id vazio.
+ * - Para cada nome distinto (normalizado sem acentos, case-insensitive via mesmoNomeFornecedor):
+ *   cria o cadastro em cartao_empresa_fornecedores com origem 'lancamento' se não existir.
+ * - Depois preenche fornecedor_cartao_id em TODOS os lançamentos daquele nome (mantendo o texto).
+ * - Idempotente: se não houver nada a fazer, é no-op.
+ * - Registra em auditoria (usuario_id obrigatório) quando houver alteração.
+ */
+export async function sincronizarFornecedoresDosLancamentos(opts?: {
+  usuario_id?: string
+  usuario_nome?: string
+}): Promise<{ cadastrosCriados: number; lancamentosVinculados: number }> {
+  let cadastrosCriados = 0
+  let lancamentosVinculados = 0
+
+  try {
+    // 1. Busca lançamentos pendentes de vínculo (nome preenchido, vínculo vazio)
+    const pendentes = await pb
+      .collection('cartao_empresa_lancamentos')
+      .getFullList<CartaoEmpresaLancamento>({
+        filter: `fornecedor_cartao_id = '' && fornecedor_nome != ''`,
+      })
+    if (pendentes.length === 0) {
+      return { cadastrosCriados: 0, lancamentosVinculados: 0 }
+    }
+
+    // 2. Cadastros existentes, indexados por nome normalizado (sem acentos, case-insensitive)
+    const fornecedores = await listarFornecedoresCartao()
+    const mapaPorNome = new Map<string, CartaoEmpresaFornecedor>()
+    const chaveNormalizada = (s: string) =>
+      s
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+    for (const f of fornecedores) {
+      mapaPorNome.set(chaveNormalizada(f.nome), f)
+    }
+
+    // 3. Para cada nome distinto pendente: garante o cadastro e guarda o id
+    const idPorChave = new Map<string, string>()
+    const nomesPendentes = new Map<string, string>() // chave normalizada -> nome padronizado
+
+    for (const lanc of pendentes) {
+      const chave = chaveNormalizada(lanc.fornecedor_nome)
+      if (!chave || idPorChave.has(chave)) continue
+      nomesPendentes.set(chave, lanc.fornecedor_nome)
+
+      const existente = mapaPorNome.get(chave)
+      if (existente) {
+        idPorChave.set(chave, existente.id)
+        continue
+      }
+
+      try {
+        const criado = await pb
+          .collection('cartao_empresa_fornecedores')
+          .create<CartaoEmpresaFornecedor>({
+            nome: capitalizarTitulo(lanc.fornecedor_nome),
+            ativo: true,
+            origem: 'lancamento',
+            observacoes: 'Cadastro automático por sincronização de fornecedores dos lançamentos',
+          })
+        mapaPorNome.set(chave, criado)
+        idPorChave.set(chave, criado.id)
+        cadastrosCriados++
+      } catch (err: any) {
+        // Corrida: outro usuário criou entre a busca e o insert
+        if (err?.status === 400 || String(err).includes('UNIQUE')) {
+          const refetch = await listarFornecedoresCartao()
+          const achado = refetch.find((f) => chaveNormalizada(f.nome) === chave)
+          if (achado) {
+            mapaPorNome.set(chave, achado)
+            idPorChave.set(chave, achado.id)
+          }
+        } else {
+          console.warn(`Erro ao criar fornecedor '${lanc.fornecedor_nome}' na sincronização:`, err)
+        }
+      }
+    }
+
+    // 4. Preenche fornecedor_cartao_id em todos os lançamentos daquele nome (mantém o texto)
+    const atualizados = new Set<string>()
+    for (const lanc of pendentes) {
+      const chave = chaveNormalizada(lanc.fornecedor_nome)
+      const fornId = idPorChave.get(chave)
+      if (!fornId || atualizados.has(lanc.id)) continue
+      try {
+        await pb.collection('cartao_empresa_lancamentos').update(lanc.id, {
+          fornecedor_cartao_id: fornId,
+        })
+        atualizados.add(lanc.id)
+        lancamentosVinculados++
+      } catch (err) {
+        console.warn(`Erro ao vincular fornecedor ao lançamento ${lanc.id}:`, err)
+      }
+    }
+
+    // 5. Auditoria (best-effort), apenas quando houve alteração
+    if (cadastrosCriados > 0 || lancamentosVinculados > 0) {
+      try {
+        const userAuditId =
+          opts?.usuario_id || pb.authStore.record?.id || pb.authStore.model?.id || ''
+        if (userAuditId) {
+          await pb.collection('auditoria').create({
+            usuario_id: userAuditId,
+            entidade: 'cartao_empresa_fornecedores',
+            registro_id: 'sincronizacao_lancamentos',
+            campo: 'lista',
+            valor_anterior: '0',
+            valor_novo: `${cadastrosCriados} cadastro(s), ${lancamentosVinculados} vínculo(s)`,
+            justificativa: `Sincronização retroativa de fornecedores dos lançamentos do Cartão da Empresa: ${cadastrosCriados} cadastro(s) criado(s) e ${lancamentosVinculados} lançamento(s) vinculado(s) por ${opts?.usuario_nome || 'usuário'}`,
+          })
+        }
+      } catch {
+        /* auditoria é best-effort */
+      }
+    }
+
+    return { cadastrosCriados, lancamentosVinculados }
+  } catch (err) {
+    console.warn('Erro na sincronização de fornecedores dos lançamentos:', err)
+    return { cadastrosCriados, lancamentosVinculados }
   }
 }
 

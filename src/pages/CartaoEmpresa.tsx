@@ -27,6 +27,7 @@ import {
   enquadrarLancamentoCartao,
   fecharCompetenciaCartao,
   excluirFornecedorCartao,
+  sincronizarFornecedoresDosLancamentos,
   isFornecedorCombustivel,
   obterResumoZeramentoFornecedores,
   zerarFornecedoresSemLancamento,
@@ -188,6 +189,13 @@ export default function CartaoEmpresa() {
     preservarQtd: number
   } | null>(null)
 
+  // Sincronização retroativa de fornecedores digitados em lançamentos
+  const [sincronizandoFornecedores, setSincronizandoFornecedores] = useState<boolean>(false)
+  const [resumoSincronizacao, setResumoSincronizacao] = useState<{
+    cadastrosCriados: number
+    lancamentosVinculados: number
+  } | null>(null)
+
   // Modal de Confirmação de Fechamento da Competência
   const [modalConfirmarFechamento, setModalConfirmarFechamento] = useState<boolean>(false)
   const [fechandoCompetencia, setFechandoCompetencia] = useState<boolean>(false)
@@ -224,6 +232,54 @@ export default function CartaoEmpresa() {
       }
     }
     carregarAuxiliares()
+  }, [])
+
+  // Sincronização retroativa: cria cadastros para fornecedores digitados em lançamentos antigos
+  // e preenche fornecedor_cartao_id nos lançamentos. Idempotente (no-op se nada a fazer).
+  const rodarSincronizacaoFornecedores = async (silencioso: boolean) => {
+    if (sincronizandoFornecedores) return
+    setSincronizandoFornecedores(true)
+    try {
+      const resumo = await sincronizarFornecedoresDosLancamentos({
+        usuario_id: user?.id,
+        usuario_nome: user?.name,
+      })
+      if (resumo.cadastrosCriados > 0 || resumo.lancamentosVinculados > 0) {
+        setResumoSincronizacao(resumo)
+        await carregarFornecedoresCartao()
+        await carregarDadosCompetencia(competenciaSelecionada)
+        if (!silencioso) {
+          toast({
+            title: 'Sincronização concluída',
+            description: `${resumo.cadastrosCriados} cadastro(s) criado(s) e ${resumo.lancamentosVinculados} lançamento(s) vinculado(s).`,
+          })
+        }
+      } else if (!silencioso) {
+        setResumoSincronizacao(null)
+        toast({
+          title: 'Nada a sincronizar',
+          description:
+            'Todos os fornecedores digitados em lançamentos já estão cadastrados e vinculados.',
+        })
+      }
+    } catch (err) {
+      console.error('Erro na sincronização de fornecedores dos lançamentos:', err)
+      if (!silencioso) {
+        toast({
+          title: 'Erro na sincronização',
+          description: 'Falha ao sincronizar fornecedores dos lançamentos.',
+          variant: 'destructive',
+        })
+      }
+    } finally {
+      setSincronizandoFornecedores(false)
+    }
+  }
+
+  // Roda uma vez automaticamente ao carregar a página (silencioso, idempotente)
+  useEffect(() => {
+    rodarSincronizacaoFornecedores(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // Carrega a competência atual e seus lançamentos
@@ -1892,20 +1948,47 @@ export default function CartaoEmpresa() {
                 <span className="font-semibold text-slate-700 text-xs">
                   Fornecedores Cadastrados ({fornecedoresCartao.length})
                 </span>
-                {/* Botão Zerar lista visível somente para perfis Administrador e Financeiro */}
-                {isFinanceiro && fornecedoresCartao.length > 0 && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={abrirModalZerarFornecedores}
-                    className="h-7 text-[11px] border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 gap-1"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                    Zerar lista
-                  </Button>
-                )}
+                <div className="flex items-center gap-1.5">
+                  {/* Sincronização retroativa: cria cadastros para fornecedores digitados
+                      em lançamentos antigos e vincula os lançamentos (Admin/Financeiro) */}
+                  {isFinanceiro && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={sincronizandoFornecedores}
+                      onClick={() => rodarSincronizacaoFornecedores(false)}
+                      className="h-7 text-[11px] border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-800 gap-1"
+                      title="Cadastra fornecedores digitados em lançamentos e vincula os lançamentos antigos"
+                    >
+                      <Users className="w-3 h-3" />
+                      {sincronizandoFornecedores
+                        ? 'Sincronizando...'
+                        : 'Sincronizar fornecedores dos lançamentos'}
+                    </Button>
+                  )}
+                  {/* Botão Zerar lista visível somente para perfis Administrador e Financeiro */}
+                  {isFinanceiro && fornecedoresCartao.length > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={abrirModalZerarFornecedores}
+                      className="h-7 text-[11px] border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 gap-1"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Zerar lista
+                    </Button>
+                  )}
+                </div>
               </div>
+              {resumoSincronizacao && (
+                <div className="mb-1.5 bg-slate-50 border rounded p-2 text-[11px] text-slate-700">
+                  Última sincronização: {resumoSincronizacao.cadastrosCriados} cadastro(s) criado(s)
+                  e {resumoSincronizacao.lancamentosVinculados} lançamento(s) vinculado(s) a
+                  fornecedores do cadastro.
+                </div>
+              )}
               <div className="border rounded-md max-h-56 overflow-y-auto divide-y divide-slate-100 bg-white">
                 {fornecedoresCartao.length === 0 ? (
                   <div className="p-4 text-center text-slate-500 text-xs">
