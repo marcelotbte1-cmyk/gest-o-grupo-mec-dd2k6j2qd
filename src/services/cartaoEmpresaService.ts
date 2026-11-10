@@ -2,6 +2,7 @@ import pb from '@/lib/pocketbase/client'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
 import { extrairParteDataIso } from '@/lib/datasBr'
 import { salvarLancamentoDespesa } from '@/services/despesas'
+import { executarFilaExclusoes } from '@/lib/filaExclusao'
 import type { DespesaFornecedor, DespesaGrupo, Loja } from '@/types'
 
 export type StatusCompetenciaCartao = 'Aberta' | 'Em auditoria' | 'Fechada'
@@ -642,24 +643,23 @@ export async function zerarFornecedoresSemLancamento(opts?: {
   forcar?: boolean
   usuario_id?: string
   usuario_nome?: string
+  onProgresso?: (concluidos: number, total: number, falhas: number) => void
 }): Promise<{
   totalExcluidos: number
   totalPreservados: number
+  totalFalhas: number
 }> {
   if (opts?.forcar) {
     const fornecedores = await listarFornecedoresCartao()
-    let excluidos = 0
-    for (const f of fornecedores) {
-      try {
-        await pb.collection('cartao_empresa_fornecedores').delete(f.id)
-        excluidos++
-      } catch (err: any) {
-        if (err?.status === 404) {
-          excluidos++
-        } else {
-          console.warn(`Erro ao excluir fornecedor ${f.id} (${f.nome}):`, err)
-        }
-      }
+    const resultados = await executarFilaExclusoes(
+      fornecedores,
+      (f) => pb.collection('cartao_empresa_fornecedores').delete(f.id),
+      { onProgresso: opts.onProgresso },
+    )
+    const excluidos = resultados.filter((r) => r.sucesso).length
+    const falhas = resultados.filter((r) => !r.sucesso)
+    for (const f of falhas) {
+      console.warn(`Erro ao excluir fornecedor ${f.item.id} (${f.item.nome}):`, f.erro)
     }
 
     try {
@@ -679,30 +679,24 @@ export async function zerarFornecedoresSemLancamento(opts?: {
       /* auditoria é best-effort */
     }
 
-    return { totalExcluidos: excluidos, totalPreservados: 0 }
+    return { totalExcluidos: excluidos, totalPreservados: 0, totalFalhas: falhas.length }
   }
 
   const { fornecedoresParaExcluir, fornecedoresPreservados } =
     await obterResumoZeramentoFornecedores()
 
-  let excluidos = 0
-  for (const f of fornecedoresParaExcluir) {
-    try {
-      await pb.collection('cartao_empresa_fornecedores').delete(f.id)
-      excluidos++
-    } catch (err: any) {
-      if (err?.status === 404) {
-        // Já não existe (idempotência)
-        excluidos++
-      } else {
-        console.warn(`Erro ao excluir fornecedor ${f.id} (${f.nome}):`, err)
-      }
-    }
+  const resultados = await executarFilaExclusoes(fornecedoresParaExcluir, (f) =>
+    pb.collection('cartao_empresa_fornecedores').delete(f.id),
+  )
+  const excluidos = resultados.filter((r) => r.sucesso).length
+  for (const f of resultados.filter((r) => !r.sucesso)) {
+    console.warn(`Erro ao excluir fornecedor ${f.item.id} (${f.item.nome}):`, f.erro)
   }
 
   return {
     totalExcluidos: excluidos,
     totalPreservados: fornecedoresPreservados.length,
+    totalFalhas: resultados.length - excluidos,
   }
 }
 

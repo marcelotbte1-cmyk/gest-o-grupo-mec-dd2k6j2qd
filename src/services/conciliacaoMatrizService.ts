@@ -1,4 +1,5 @@
 import pb from '@/lib/pocketbase/client'
+import { comRetry429 } from '@/lib/filaExclusao'
 
 export interface FechamentoValoresMatriz {
   cancelamentoPadrao?: number // Number(cancSalvo?.valor) || Number(f.total_cancelamentos) || 0
@@ -797,7 +798,16 @@ export async function excluirFechamentoComFilhos(
         filter: `fechamento_id = '${fechamentoId}'`,
       })
       for (const it of itens) {
-        await pb.collection('fechamento_itens').delete(it.id)
+        await pb
+          .collection('fechamento_itens')
+          .delete(it.id)
+          .catch(async (err: any) => {
+            if (err?.status === 429) {
+              await comRetry429(() => pb.collection('fechamento_itens').delete(it.id))
+            } else {
+              throw err
+            }
+          })
         removidos.itens++
       }
     } catch {

@@ -127,6 +127,7 @@ export async function listCargos(apenasAtivos = true): Promise<Cargo[]> {
 }
 
 import { capitalizarCargo } from '@/lib/capitalizacao'
+import { executarFilaExclusoes } from '@/lib/filaExclusao'
 
 export async function createCargo(nome: string): Promise<Cargo> {
   const nomeFormatado = capitalizarCargo(nome.trim())
@@ -1141,46 +1142,38 @@ export async function hardDeleteColaborador(id: string): Promise<boolean> {
         .catch(() => []),
     ])
 
-    for (const d of docs) {
-      await pb
-        .collection('documentos_colaborador')
-        .delete(d.id)
-        .catch(() => {})
-    }
-    for (const m of movs) {
-      await pb
-        .collection('colaborador_movimentacoes')
-        .delete(m.id)
-        .catch(() => {})
-    }
-    for (const f of folgas) {
-      await pb
-        .collection('folgas_movimentos')
-        .delete(f.id)
-        .catch(() => {})
-    }
+    await executarFilaExclusoes(docs, (d) => pb.collection('documentos_colaborador').delete(d.id), {
+      concurrency: 3,
+      delayMs: 150,
+    })
+    await executarFilaExclusoes(
+      movs,
+      (m) => pb.collection('colaborador_movimentacoes').delete(m.id),
+      { concurrency: 3, delayMs: 150 },
+    )
+    await executarFilaExclusoes(folgas, (f) => pb.collection('folgas_movimentos').delete(f.id), {
+      concurrency: 3,
+      delayMs: 150,
+    })
     for (const fp of ferias) {
       const eventos = await pb
         .collection('ferias_eventos')
         .getFullList({ filter: `periodo_id = '${fp.id}'` })
         .catch(() => [])
-      for (const ev of eventos) {
-        await pb
-          .collection('ferias_eventos')
-          .delete(ev.id)
-          .catch(() => {})
-      }
+      await executarFilaExclusoes(eventos, (ev) => pb.collection('ferias_eventos').delete(ev.id), {
+        concurrency: 3,
+        delayMs: 150,
+      })
       await pb
         .collection('ferias_periodos')
         .delete(fp.id)
         .catch(() => {})
     }
-    for (const c of contratos) {
-      await pb
-        .collection('contratos_trabalho')
-        .delete(c.id)
-        .catch(() => {})
-    }
+    await executarFilaExclusoes(
+      contratos,
+      (c) => pb.collection('contratos_trabalho').delete(c.id),
+      { concurrency: 3, delayMs: 150 },
+    )
 
     // 2. Hard delete do registro principal de colaboradores (SEM registrar na coleção de auditoria)
     await pb.collection('colaboradores').delete(id)

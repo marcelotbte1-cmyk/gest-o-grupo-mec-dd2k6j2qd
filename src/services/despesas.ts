@@ -22,6 +22,7 @@ import type {
   StatusDespesaParcela,
   TipoDespesaLancamento,
 } from '@/types'
+import { comRetry429, executarFilaExclusoes } from '@/lib/filaExclusao'
 
 // Cache em memória dos IDs de grupos com excluir_dre=true
 let cacheGruposExcluidosDre: { ids: string[]; timestamp: number } | null = null
@@ -2271,7 +2272,13 @@ export async function salvarMargemLojaOperacao(input: {
         await pb
           .collection('dre_margens_cmv')
           .delete(existentes[i].id)
-          .catch(() => {})
+          .catch(async (err: any) => {
+            if (err?.status === 429) {
+              await comRetry429(() => pb.collection('dre_margens_cmv').delete(existentes[i].id))
+            } else {
+              // Ignora: limpeza de duplicatas é best-effort
+            }
+          })
       }
     }
 
@@ -2376,13 +2383,10 @@ export async function salvarMargemOperacaoGrupo(input: {
     }
   }
 
-  // Remove duplicatas em segundo plano/segurança
-  for (const dupId of duplicatasParaRemover) {
-    await pb
-      .collection('dre_margens_cmv')
-      .delete(dupId)
-      .catch(() => {})
-  }
+  // Remove duplicatas em segundo plano/segurança (fila com retry para 429)
+  await executarFilaExclusoes(duplicatasParaRemover, (dupId) =>
+    pb.collection('dre_margens_cmv').delete(dupId),
+  )
 
   const resultados: DreMargemCmv[] = []
 

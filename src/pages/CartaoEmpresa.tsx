@@ -65,6 +65,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Calendar as CalendarPicker } from '@/components/ui/calendar'
+import { ptBR } from 'date-fns/locale'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
   CreditCard,
@@ -84,6 +87,7 @@ import {
   Search,
   Upload,
   Users,
+  CalendarIcon,
 } from 'lucide-react'
 import { toast } from '@/hooks/use-toast'
 
@@ -195,6 +199,14 @@ export default function CartaoEmpresa() {
   // Data digitada no formato visível dd/mm/aaaa (converte para ISO apenas ao salvar)
   const [formLancDataBr, setFormLancDataBr] = useState<string>('')
   const [formLancDataErro, setFormLancDataErro] = useState<string>('')
+  // Popover do calendário do campo Data da Compra
+  const [calendarioAberto, setCalendarioAberto] = useState<boolean>(false)
+  const dataCalendario = useMemo(() => {
+    if (!formLancData) return undefined
+    const [ano, mes, dia] = formLancData.split('-').map(Number)
+    if (!ano || !mes || !dia) return undefined
+    return new Date(ano, mes - 1, dia)
+  }, [formLancData])
 
   // Modal de Auditoria e Enquadramento (Financeiro)
   const [modalAuditoriaAberto, setModalAuditoriaAberto] = useState<boolean>(false)
@@ -230,6 +242,11 @@ export default function CartaoEmpresa() {
     excluirQtd: number
     preservarQtd: number
   } | null>(null)
+  // Progresso da fila de exclusão em lote do zeramento (anti-429)
+  const [progressoZerarAberto, setProgressoZerarAberto] = useState<boolean>(false)
+  const [progressoZerarFeitos, setProgressoZerarFeitos] = useState<number>(0)
+  const [progressoZerarFalhas, setProgressoZerarFalhas] = useState<number>(0)
+  const [progressoZerarTotal, setProgressoZerarTotal] = useState<number>(0)
 
   // Sincronização retroativa de fornecedores digitados em lançamentos
   const [sincronizandoFornecedores, setSincronizandoFornecedores] = useState<boolean>(false)
@@ -735,17 +752,30 @@ export default function CartaoEmpresa() {
   // Admin/Financeiro pode "Zerar tudo" (forcar), inclusive com lançamentos vinculados
   const confirmarZerarFornecedores = async (forcar: boolean) => {
     setZerandoForn(true)
+    setProgressoZerarAberto(true)
+    setProgressoZerarFeitos(0)
+    setProgressoZerarFalhas(0)
+    setProgressoZerarTotal(0)
     try {
       const resultado = await zerarFornecedoresSemLancamento({
         forcar,
         usuario_id: user?.id,
         usuario_nome: user?.name,
+        onProgresso: (feitos, total, falhas) => {
+          setProgressoZerarTotal(total)
+          setProgressoZerarFeitos(feitos)
+          setProgressoZerarFalhas(falhas)
+        },
       })
+      const textoFalhas =
+        resultado.totalFalhas > 0
+          ? ` ATENÇÃO: ${resultado.totalFalhas} item(ns) não puderam ser excluídos após novas tentativas — aguarde alguns instantes e repita o zeramento para concluir.`
+          : ''
       toast({
         title: 'Lista de fornecedores zerada',
         description: forcar
-          ? `${resultado.totalExcluidos} fornecedor(es) excluído(s) no zeramento total (inclusive com lançamentos vinculados).`
-          : `${resultado.totalExcluidos} fornecedor(es) excluído(s). ${resultado.totalPreservados} fornecedor(es) com lançamentos vinculados foram preservados.`,
+          ? `${resultado.totalExcluidos} fornecedor(es) excluído(s) no zeramento total (inclusive com lançamentos vinculados).${textoFalhas}`
+          : `${resultado.totalExcluidos} fornecedor(es) excluído(s). ${resultado.totalPreservados} fornecedor(es) com lançamentos vinculados foram preservados.${textoFalhas}`,
       })
       setModalZerarFornAberto(false)
       setResumoZerar(null)
@@ -1406,38 +1436,71 @@ export default function CartaoEmpresa() {
               {/* Data */}
               <div>
                 <Label className="text-xs font-semibold text-slate-700">Data da Compra *</Label>
-                <Input
-                  type="text"
-                  inputMode="numeric"
-                  value={formLancDataBr}
-                  onChange={(e) => {
-                    setFormLancDataBr(aplicarMascaraDataBr(e.target.value))
-                    setFormLancDataErro('')
-                  }}
-                  onBlur={() => {
-                    if (formLancDataBr.trim()) {
-                      const normalizado = normalizarEntradaDataBr(formLancDataBr)
-                      setFormLancDataBr(normalizado)
-                      setFormLancDataErro(
-                        normalizado && !validarDataBr(normalizado)
-                          ? 'Data inválida — informe uma data real no formato dd/mm/aaaa.'
-                          : '',
-                      )
-                    }
-                  }}
-                  onPaste={(e) => {
-                    const textoColado = e.clipboardData.getData('text')
-                    if (textoColado) {
-                      e.preventDefault()
-                      setFormLancDataBr(normalizarEntradaDataBr(textoColado))
+                <div className="flex gap-1.5 mt-1">
+                  <Input
+                    type="text"
+                    inputMode="numeric"
+                    value={formLancDataBr}
+                    onChange={(e) => {
+                      setFormLancDataBr(aplicarMascaraDataBr(e.target.value))
                       setFormLancDataErro('')
-                    }
-                  }}
-                  placeholder="dd/mm/aaaa"
-                  maxLength={10}
-                  required
-                  className="h-8 text-xs mt-1"
-                />
+                    }}
+                    onBlur={() => {
+                      if (formLancDataBr.trim()) {
+                        const normalizado = normalizarEntradaDataBr(formLancDataBr)
+                        setFormLancDataBr(normalizado)
+                        setFormLancDataErro(
+                          normalizado && !validarDataBr(normalizado)
+                            ? 'Data inválida — informe uma data real no formato dd/mm/aaaa.'
+                            : '',
+                        )
+                      }
+                    }}
+                    onPaste={(e) => {
+                      const textoColado = e.clipboardData.getData('text')
+                      if (textoColado) {
+                        e.preventDefault()
+                        setFormLancDataBr(normalizarEntradaDataBr(textoColado))
+                        setFormLancDataErro('')
+                      }
+                    }}
+                    placeholder="dd/mm/aaaa"
+                    maxLength={10}
+                    required
+                    className="h-8 text-xs flex-1"
+                  />
+                  <Popover open={calendarioAberto} onOpenChange={setCalendarioAberto}>
+                    <PopoverTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-8 w-9 p-0 shrink-0"
+                        title="Abrir calendário"
+                      >
+                        <CalendarIcon className="w-4 h-4" />
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-auto p-0" align="start">
+                      <CalendarPicker
+                        mode="single"
+                        selected={dataCalendario}
+                        defaultMonth={dataCalendario || undefined}
+                        locale={ptBR}
+                        onSelect={(dia) => {
+                          if (dia) {
+                            const iso = `${dia.getFullYear()}-${String(dia.getMonth() + 1).padStart(2, '0')}-${String(dia.getDate()).padStart(2, '0')}`
+                            setFormLancData(iso)
+                            setFormLancDataBr(formatarDataIsoParaBr(iso))
+                            setFormLancDataErro('')
+                          }
+                          setCalendarioAberto(false)
+                        }}
+                        initialFocus
+                      />
+                    </PopoverContent>
+                  </Popover>
+                </div>
                 {formLancDataErro ? (
                   <span className="text-[11px] text-red-600 block mt-0.5">{formLancDataErro}</span>
                 ) : (
@@ -2229,6 +2292,67 @@ export default function CartaoEmpresa() {
                 {zerandoForn ? 'Excluindo...' : 'Zerar tudo (inclusive com lançamentos)'}
               </AlertDialogAction>
             )}
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* AlertDialog de progresso do zeramento (fila de exclusões em lote) */}
+      <AlertDialog
+        open={progressoZerarAberto}
+        onOpenChange={(aberto) => {
+          if (!aberto && !zerandoForn) setProgressoZerarAberto(false)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-base font-bold text-slate-900">
+              {zerandoForn ? 'Excluindo fornecedores...' : 'Zeramento concluído'}
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-slate-600 space-y-2">
+              {zerandoForn ? (
+                <div className="space-y-2">
+                  <span>
+                    Excluindo em fila com pausa entre lotes para evitar bloqueio do servidor (429).
+                    Não feche esta janela.
+                  </span>
+                  <div className="w-full bg-slate-100 rounded h-2 overflow-hidden">
+                    <div
+                      className="bg-red-600 h-2 transition-all"
+                      style={{
+                        width:
+                          progressoZerarTotal > 0
+                            ? `${Math.round((progressoZerarFeitos / progressoZerarTotal) * 100)}%`
+                            : '0%',
+                      }}
+                    />
+                  </div>
+                  <span>
+                    {progressoZerarFeitos} de {progressoZerarTotal} excluídos
+                    {progressoZerarFalhas > 0
+                      ? ` — ${progressoZerarFalhas} falha(s) até agora (serão tentados novamente)`
+                      : ''}
+                  </span>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <span>
+                    Zeramento concluído: {progressoZerarFeitos} excluído(s)
+                    {progressoZerarFalhas > 0
+                      ? `, ${progressoZerarFalhas} falha(s) remanescente(s) — algumas exclusões podem não ter sido concluídas por bloqueio temporário do servidor. Aguarde alguns instantes e repita o zeramento para concluir os itens restantes.`
+                      : '.'}
+                  </span>
+                  <span className="block">
+                    Fornecedores restantes na lista:{' '}
+                    <strong className="text-slate-900">{fornecedoresCartao.length}</strong>
+                  </span>
+                </div>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="text-xs">
+              {zerandoForn ? 'Aguarde...' : 'Fechar'}
+            </AlertDialogCancel>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
