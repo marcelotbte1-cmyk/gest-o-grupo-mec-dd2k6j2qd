@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-10T12:43:39.152Z",
+  "generatedAt": "2026-11-10T13:13:38.792Z",
   "collections": [
     {
       "name": "users",
@@ -7249,6 +7249,12 @@
           "required": false,
           "system": false,
           "collectionRef": "cartao_empresa_fornecedores"
+        },
+        {
+          "name": "quilometragem",
+          "type": "number",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
