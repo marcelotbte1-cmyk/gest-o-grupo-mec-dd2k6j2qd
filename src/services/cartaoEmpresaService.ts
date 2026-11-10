@@ -45,6 +45,7 @@ export interface CartaoEmpresaLancamento {
   fornecedor_cartao_id?: string | null
   fornecedor_nome: string
   valor: number
+  quilometragem?: number | null
   nf_numero?: string
   nf_anexo?: string
   descricao?: string
@@ -79,6 +80,7 @@ export interface CriarLancamentoCartaoInput {
   fornecedor_id?: string | null
   fornecedor_nome: string
   valor: number
+  quilometragem?: number | null
   nf_numero?: string
   nf_anexo?: File | null
   descricao?: string
@@ -94,6 +96,7 @@ export interface AtualizarLancamentoCartaoInput {
   fornecedor_id?: string | null
   fornecedor_nome?: string
   valor?: number
+  quilometragem?: number | null
   nf_numero?: string
   nf_anexo?: File | null
   descricao?: string
@@ -225,6 +228,9 @@ export async function criarLancamentoCartao(
     }
     formData.append('fornecedor_nome', input.fornecedor_nome)
     formData.append('valor', String(input.valor))
+    if (input.quilometragem !== undefined && input.quilometragem !== null) {
+      formData.append('quilometragem', String(input.quilometragem))
+    }
     if (input.nf_numero) formData.append('nf_numero', input.nf_numero)
     formData.append('nf_anexo', input.nf_anexo)
     if (input.descricao) formData.append('descricao', input.descricao)
@@ -250,6 +256,7 @@ export async function criarLancamentoCartao(
         fornecedor_cartao_id: input.fornecedor_id || null,
         fornecedor_nome: input.fornecedor_nome,
         valor: input.valor,
+        quilometragem: input.quilometragem ?? null,
         nf_numero: input.nf_numero || '',
         descricao: input.descricao || '',
         lojas_ids: input.lojas_ids || [],
@@ -312,6 +319,12 @@ export async function atualizarLancamentoCartao(
     }
     if (input.fornecedor_nome) formData.append('fornecedor_nome', input.fornecedor_nome)
     if (input.valor !== undefined) formData.append('valor', String(input.valor))
+    if (input.quilometragem !== undefined) {
+      formData.append(
+        'quilometragem',
+        input.quilometragem === null ? '' : String(input.quilometragem),
+      )
+    }
     if (input.nf_numero !== undefined) formData.append('nf_numero', input.nf_numero)
     formData.append('nf_anexo', input.nf_anexo)
     if (input.descricao !== undefined) formData.append('descricao', input.descricao)
@@ -332,6 +345,7 @@ export async function atualizarLancamentoCartao(
     }
     if (input.fornecedor_nome) payload.fornecedor_nome = input.fornecedor_nome
     if (input.valor !== undefined) payload.valor = input.valor
+    if (input.quilometragem !== undefined) payload.quilometragem = input.quilometragem
     if (input.nf_numero !== undefined) payload.nf_numero = input.nf_numero
     if (input.descricao !== undefined) payload.descricao = input.descricao
     if (input.lojas_ids) payload.lojas_ids = input.lojas_ids
@@ -523,13 +537,16 @@ export async function verificarFornecedorPossuiLancamentos(
 /**
  * Exclui um fornecedor próprio do Cartão da Empresa.
  * REGRA DE PROTEÇÃO: Bloqueia exclusão se houver lançamento vinculado em cartao_empresa_lancamentos.
+ * Exceção (Admin/Financeiro): opts.forcar = true permite excluir MESMO com lançamentos vinculados —
+ * os lançamentos permanecem apenas com o nome em texto (sem vínculo), e a ação é registrada em auditoria.
  */
 export async function excluirFornecedorCartao(
   id: string,
   nome?: string,
-): Promise<{ sucesso: boolean; mensagem?: string }> {
+  opts?: { forcar?: boolean; usuario_id?: string; usuario_nome?: string },
+): Promise<{ sucesso: boolean; lancamentosVinculados?: number }> {
   const { possui, totalLancamentos } = await verificarFornecedorPossuiLancamentos(id, nome)
-  if (possui) {
+  if (possui && !opts?.forcar) {
     throw new Error(
       'Este fornecedor possui lançamentos no Cartão da Empresa e não pode ser excluído.',
     )
@@ -537,11 +554,32 @@ export async function excluirFornecedorCartao(
 
   try {
     await pb.collection('cartao_empresa_fornecedores').delete(id)
-    return { sucesso: true }
+
+    if (possui && opts?.forcar) {
+      try {
+        const userAuditId =
+          opts.usuario_id || pb.authStore.record?.id || pb.authStore.model?.id || ''
+        if (userAuditId) {
+          await pb.collection('auditoria').create({
+            usuario_id: userAuditId,
+            entidade: 'cartao_empresa_fornecedores',
+            registro_id: id,
+            campo: 'nome',
+            valor_anterior: nome || '',
+            valor_novo: '',
+            justificativa: `Exclusão de fornecedor do Cartão da Empresa '${nome || id}' com ${totalLancamentos} lançamento(s) vinculado(s) — os lançamentos continuam apenas com o nome em texto, sem vínculo`,
+          })
+        }
+      } catch {
+        /* auditoria é best-effort */
+      }
+    }
+
+    return { sucesso: true, lancamentosVinculados: totalLancamentos }
   } catch (err: any) {
     // Se o registro já não existe mais, trata como idempotente
     if (err?.status === 404) {
-      return { sucesso: true }
+      return { sucesso: true, lancamentosVinculados: totalLancamentos }
     }
     throw err
   }
@@ -598,11 +636,53 @@ export async function obterResumoZeramentoFornecedores(): Promise<{
 /**
  * Zera a lista de fornecedores excluindo TODOS os fornecedores sem lançamentos vinculados.
  * Idempotente: trata registros concorrentes ou já removidos suavemente.
+ * Exceção (Admin/Financeiro): opts.forcar = true exclui TUDO, inclusive fornecedores com
+ * lançamentos vinculados (registrado em auditoria).
  */
-export async function zerarFornecedoresSemLancamento(): Promise<{
+export async function zerarFornecedoresSemLancamento(opts?: {
+  forcar?: boolean
+  usuario_id?: string
+  usuario_nome?: string
+}): Promise<{
   totalExcluidos: number
   totalPreservados: number
 }> {
+  if (opts?.forcar) {
+    const fornecedores = await listarFornecedoresCartao()
+    let excluidos = 0
+    for (const f of fornecedores) {
+      try {
+        await pb.collection('cartao_empresa_fornecedores').delete(f.id)
+        excluidos++
+      } catch (err: any) {
+        if (err?.status === 404) {
+          excluidos++
+        } else {
+          console.warn(`Erro ao excluir fornecedor ${f.id} (${f.nome}):`, err)
+        }
+      }
+    }
+
+    try {
+      const userAuditId = opts.usuario_id || pb.authStore.record?.id || pb.authStore.model?.id || ''
+      if (userAuditId) {
+        await pb.collection('auditoria').create({
+          usuario_id: userAuditId,
+          entidade: 'cartao_empresa_fornecedores',
+          registro_id: 'zeramento_total',
+          campo: 'lista',
+          valor_anterior: `${fornecedores.length} fornecedor(es)`,
+          valor_novo: '0',
+          justificativa: `Zeramento total da lista de fornecedores do Cartão da Empresa (${excluidos} excluído(s), inclusive com lançamentos vinculados) por ${opts.usuario_nome || 'usuário'}`,
+        })
+      }
+    } catch {
+      /* auditoria é best-effort */
+    }
+
+    return { totalExcluidos: excluidos, totalPreservados: 0 }
+  }
+
   const { fornecedoresParaExcluir, fornecedoresPreservados } =
     await obterResumoZeramentoFornecedores()
 
@@ -677,9 +757,12 @@ export async function criarFornecedorCartao(dados: {
  * - Idempotência estrita: reimportar não duplica fornecedores existentes
  * - Nenhuma linha de gasto vira lançamento (apenas extração de fornecedores da Coluna B)
  */
-export async function importarFornecedoresCartaoXlsx(
-  fileBuffer: ArrayBuffer,
-): Promise<{ totalLidos: number; novosCriados: number; jaExistentes: number }> {
+export async function importarFornecedoresCartaoXlsx(fileBuffer: ArrayBuffer): Promise<{
+  totalLidos: number
+  novosCriados: number
+  jaExistentes: number
+  ignoradosNumericos: number
+}> {
   const XLSX = await import('xlsx')
   const workbook = XLSX.read(fileBuffer, { type: 'array' })
 
@@ -695,6 +778,7 @@ export async function importarFornecedoresCartaoXlsx(
   }
 
   const nomesCandidatosUnicos = new Set<string>()
+  let ignoradosNumericos = 0
 
   // Itera sobre as abas ou a primeira aba da planilha
   for (const sheetName of workbook.SheetNames) {
@@ -714,6 +798,14 @@ export async function importarFornecedoresCartaoXlsx(
 
       const textoBruto = String(valorColunaB).trim()
       if (!textoBruto) continue
+
+      // Ignora linhas cujo valor da coluna B é puramente NUMÉRICO (valores de gasto/totais):
+      // remove separadores de moeda pt-BR (pontos de milhar e vírgula decimal) e símbolos;
+      // se sobrar apenas dígitos, não é nome de fornecedor — pula.
+      if (ehValorNumericoPlanilha(textoBruto)) {
+        ignoradosNumericos++
+        continue
+      }
 
       // Ignora termos de cabeçalho conhecidos
       const lower = textoBruto.toLowerCase()
@@ -778,7 +870,50 @@ export async function importarFornecedoresCartaoXlsx(
     totalLidos: nomesCandidatosUnicos.size,
     novosCriados,
     jaExistentes,
+    ignoradosNumericos,
   }
+}
+
+/**
+ * Detecta fornecedor de COMBUSTÍVEL pelo nome (abastecimentos com controle de kilometragem).
+ * Heurística por palavras-chave comuns em postos e serviços automotivos.
+ */
+const PALAVRAS_COMBUSTIVEL = [
+  'posto',
+  'combustivel',
+  'combustível',
+  'gasolina',
+  'etanol',
+  'diesel',
+  'arla',
+  'petrobras',
+  'ipitanga',
+  'shell',
+  'lubrificante',
+  'auto center',
+  'autocenter',
+  'troca de óleo',
+  'troca de oleo',
+]
+
+export function isFornecedorCombustivel(nome?: string | null): boolean {
+  const n = (nome || '').toLowerCase()
+  if (!n) return false
+  return PALAVRAS_COMBUSTIVEL.some((p) => n.includes(p))
+}
+
+/**
+ * Detecta se o texto da célula é um valor numérico de gasto/total (não um nome):
+ * remove espaços, símbolos de moeda (R$, US$) e separadores pt-BR
+ * (ponto de milhar e vírgula decimal); se sobrar apenas dígitos, é numérico.
+ * Ex: '12345,67' -> numérico; '1.234,56' -> numérico; 'Posto 24h' -> nome.
+ */
+export function ehValorNumericoPlanilha(texto: string): boolean {
+  const limpo = String(texto)
+    .replace(/[\s\u00A0]/g, '')
+    .replace(/^(r\$|us\$|\$|€)/i, '')
+    .replace(/[.,]/g, '')
+  return limpo.length > 0 && /^\d+$/.test(limpo)
 }
 
 export async function fecharCompetenciaCartao(params: {

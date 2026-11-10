@@ -18,6 +18,7 @@ import {
   enquadrarLancamentoCartao,
   fecharCompetenciaCartao,
   excluirFornecedorCartao,
+  isFornecedorCombustivel,
   obterResumoZeramentoFornecedores,
   zerarFornecedoresSemLancamento,
   TipoEnquadramentoCartao,
@@ -133,6 +134,7 @@ export default function CartaoEmpresa() {
   const [formLancFornecedorId, setFormLancFornecedorId] = useState<string>('')
   const [formLancFornecedorNome, setFormLancFornecedorNome] = useState<string>('')
   const [formLancValor, setFormLancValor] = useState<string>('')
+  const [formLancKm, setFormLancKm] = useState<string>('')
   const [formLancNfNumero, setFormLancNfNumero] = useState<string>('')
   const [formLancNfArquivo, setFormLancNfArquivo] = useState<File | null>(null)
   const [formLancDescricao, setFormLancDescricao] = useState<string>('')
@@ -254,6 +256,7 @@ export default function CartaoEmpresa() {
     setFormLancFornecedorId('')
     setFormLancFornecedorNome('')
     setFormLancValor('')
+    setFormLancKm('')
     setFormLancNfNumero('')
     setFormLancNfArquivo(null)
     setFormLancDescricao('')
@@ -281,6 +284,11 @@ export default function CartaoEmpresa() {
     setFormLancFornecedorId(lanc.fornecedor_id || '')
     setFormLancFornecedorNome(lanc.fornecedor_nome || '')
     setFormLancValor(String(lanc.valor || ''))
+    setFormLancKm(
+      lanc.quilometragem !== undefined && lanc.quilometragem !== null
+        ? String(lanc.quilometragem)
+        : '',
+    )
     setFormLancNfNumero(lanc.nf_numero || '')
     setFormLancNfArquivo(null)
     setFormLancDescricao(lanc.descricao || '')
@@ -346,6 +354,12 @@ export default function CartaoEmpresa() {
       .map((id) => lojas.find((l) => l.id === id)?.codigo || '')
       .filter(Boolean)
 
+    // Title Case padronizado apenas no submit (nunca no onChange, para não engolir
+    // espaços/hífens/barras enquanto o usuário digita)
+    const nomePadronizado = capitalizarTitulo(formLancFornecedorNome.trim())
+    const kmNum = formLancKm.trim() !== '' ? parseFloat(formLancKm.replace(',', '.')) : null
+    const quilometragem = kmNum !== null && !isNaN(kmNum) && kmNum > 0 ? kmNum : null
+
     setSalvandoLancamento(true)
     try {
       if (lancamentoEdicao) {
@@ -353,8 +367,9 @@ export default function CartaoEmpresa() {
           id: lancamentoEdicao.id,
           data: formLancData,
           fornecedor_id: formLancFornecedorId || null,
-          fornecedor_nome: formLancFornecedorNome,
+          fornecedor_nome: nomePadronizado,
           valor: valorNum,
+          quilometragem,
           nf_numero: formLancNfNumero,
           nf_anexo: formLancNfArquivo,
           descricao: formLancDescricao,
@@ -372,8 +387,9 @@ export default function CartaoEmpresa() {
           competencia: competenciaSelecionada,
           data: formLancData,
           fornecedor_id: formLancFornecedorId || null,
-          fornecedor_nome: formLancFornecedorNome,
+          fornecedor_nome: nomePadronizado,
           valor: valorNum,
+          quilometragem,
           nf_numero: formLancNfNumero,
           nf_anexo: formLancNfArquivo,
           descricao: formLancDescricao,
@@ -508,10 +524,19 @@ export default function CartaoEmpresa() {
     if (!fornParaExcluir) return
     setExcluindoForn(true)
     try {
-      await excluirFornecedorCartao(fornParaExcluir.id, fornParaExcluir.nome)
+      // Admin/Financeiro: exclusão forçada mesmo com lançamentos vinculados
+      // (os lançamentos permanecem apenas com o nome em texto, sem vínculo)
+      const res = await excluirFornecedorCartao(fornParaExcluir.id, fornParaExcluir.nome, {
+        forcar: isFinanceiro,
+        usuario_id: user?.id,
+        usuario_nome: user?.name,
+      })
       toast({
         title: 'Fornecedor excluído',
-        description: `Fornecedor '${fornParaExcluir.nome}' removido com sucesso.`,
+        description:
+          res.lancamentosVinculados && res.lancamentosVinculados > 0
+            ? `Fornecedor '${fornParaExcluir.nome}' removido. ${res.lancamentosVinculados} lançamento(s) continuam com o nome em texto, sem vínculo.`
+            : `Fornecedor '${fornParaExcluir.nome}' removido com sucesso.`,
       })
       setModalExcluirFornAberto(false)
       setFornParaExcluir(null)
@@ -554,14 +579,21 @@ export default function CartaoEmpresa() {
     }
   }
 
-  // Executar o zeramento de todos os fornecedores sem lançamentos vinculados
-  const confirmarZerarFornecedores = async () => {
+  // Executar o zeramento: padrão preserva fornecedores com lançamentos;
+  // Admin/Financeiro pode "Zerar tudo" (forcar), inclusive com lançamentos vinculados
+  const confirmarZerarFornecedores = async (forcar: boolean) => {
     setZerandoForn(true)
     try {
-      const resultado = await zerarFornecedoresSemLancamento()
+      const resultado = await zerarFornecedoresSemLancamento({
+        forcar,
+        usuario_id: user?.id,
+        usuario_nome: user?.name,
+      })
       toast({
         title: 'Lista de fornecedores zerada',
-        description: `${resultado.totalExcluidos} fornecedor(es) excluído(s). ${resultado.totalPreservados} fornecedor(es) com lançamentos vinculados foram preservados.`,
+        description: forcar
+          ? `${resultado.totalExcluidos} fornecedor(es) excluído(s) no zeramento total (inclusive com lançamentos vinculados).`
+          : `${resultado.totalExcluidos} fornecedor(es) excluído(s). ${resultado.totalPreservados} fornecedor(es) com lançamentos vinculados foram preservados.`,
       })
       setModalZerarFornAberto(false)
       setResumoZerar(null)
@@ -627,7 +659,11 @@ export default function CartaoEmpresa() {
       const resultado = await importarFornecedoresCartaoXlsx(buffer)
       toast({
         title: 'Importação de Fornecedores Concluída',
-        description: `${resultado.novosCriados} novo(s) fornecedor(es) cadastrado(s) da Coluna B (${resultado.jaExistentes} já existiam).`,
+        description:
+          `${resultado.novosCriados} novo(s) fornecedor(es) cadastrado(s) da Coluna B (${resultado.jaExistentes} já existiam). ` +
+          (resultado.ignoradosNumericos > 0
+            ? `${resultado.ignoradosNumericos} linha(s) com valores numéricos foram ignoradas.`
+            : ''),
       })
       await carregarFornecedoresCartao()
     } catch (err: any) {
@@ -723,6 +759,28 @@ export default function CartaoEmpresa() {
     if (!auditGrupoId) return descricoes
     return descricoes.filter((d) => d.grupo_id === auditGrupoId)
   }, [descricoes, auditGrupoId])
+
+  // Consumo mensal de combustível: total gasto, total de km e consumo R$/km
+  // dos lançamentos de fornecedor de combustível com km preenchida na competência.
+  // Lançamentos sem km ficam fora da conta e entram no aviso (semKm).
+  const resumoCombustivel = useMemo(() => {
+    const abastecimentos = lancamentos.filter(
+      (l) => isFornecedorCombustivel(l.fornecedor_nome) && (l.valor || 0) > 0,
+    )
+    const comKm = abastecimentos.filter(
+      (l) => l.quilometragem !== undefined && l.quilometragem !== null && l.quilometragem > 0,
+    )
+    const totalGasto = comKm.reduce((acc, cur) => acc + (cur.valor || 0), 0)
+    const totalKm = comKm.reduce((acc, cur) => acc + (cur.quilometragem || 0), 0)
+    const consumoPorKm = totalKm > 0 ? totalGasto / totalKm : null
+    return {
+      qtdComKm: comKm.length,
+      totalGasto,
+      totalKm,
+      consumoPorKm,
+      semKm: abastecimentos.length - comKm.length,
+    }
+  }, [lancamentos])
 
   return (
     <div className="p-4 md:p-6 space-y-6 max-w-7xl mx-auto">
@@ -835,15 +893,54 @@ export default function CartaoEmpresa() {
         </div>
 
         <div>
-          <span className="font-semibold text-slate-500 block">Integração DRE</span>
-          <span className="text-sm font-bold text-slate-900 mt-0.5 block">
-            {competenciaEstaFechada ? 'Rateado nas lojas' : 'Pendente de fechamento'}
-          </span>
+          <span className="font-semibold text-slate-500 block">Consumo de Combustível</span>
+          {resumoCombustivel.qtdComKm > 0 ? (
+            <span className="text-sm font-bold text-slate-900 mt-0.5 block">
+              {formatarMoeda(resumoCombustivel.consumoPorKm ?? 0)}/km
+            </span>
+          ) : (
+            <span className="text-sm font-bold text-slate-400 mt-0.5 block">—</span>
+          )}
           <span className="text-[11px] text-slate-500 block mt-0.5">
-            Divisão igual pelas lojas marcadas
+            {resumoCombustivel.qtdComKm > 0
+              ? `${formatarMoeda(resumoCombustivel.totalGasto)} em ${resumoCombustivel.totalKm.toLocaleString('pt-BR', { maximumFractionDigits: 0 })} km`
+              : 'Nenhum abastecimento com km informada'}
           </span>
+          {resumoCombustivel.semKm > 0 && (
+            <span className="text-[11px] text-amber-700 block mt-0.5">
+              {resumoCombustivel.semKm} lançamento(s) de combustível sem km informada
+            </span>
+          )}
         </div>
       </div>
+      {/* Linha extra de resumo detalhado quando há combustível com km */}
+      {resumoCombustivel.qtdComKm > 0 && (
+        <div className="bg-white border rounded-lg p-4 text-xs text-slate-700 flex flex-col md:flex-row md:items-center gap-4">
+          <span>
+            Total gasto em combustível:{' '}
+            <strong className="text-slate-900">
+              {formatarMoeda(resumoCombustivel.totalGasto)}
+            </strong>
+          </span>
+          <span>
+            Total de quilometragem:{' '}
+            <strong className="text-slate-900">
+              {resumoCombustivel.totalKm.toLocaleString('pt-BR', { maximumFractionDigits: 0 })} km
+            </strong>
+          </span>
+          <span>
+            Consumo médio (R$ por km):{' '}
+            <strong className="text-slate-900">
+              {formatarMoeda(resumoCombustivel.consumoPorKm ?? 0)}/km
+            </strong>
+          </span>
+          {resumoCombustivel.semKm > 0 && (
+            <span className="text-amber-700">
+              {resumoCombustivel.semKm} abastecimento(s) sem km ficaram fora da conta
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Filtros e Busca */}
       <div className="flex flex-col md:flex-row items-center justify-between gap-3 text-xs">
@@ -891,6 +988,7 @@ export default function CartaoEmpresa() {
                 <th className="py-2.5 px-3">Fornecedor</th>
                 <th className="py-2.5 px-3">Descrição Livre</th>
                 <th className="py-2.5 px-3">NF / Anexo</th>
+                <th className="py-2.5 px-3">Km</th>
                 <th className="py-2.5 px-3 text-right">Valor Total</th>
                 <th className="py-2.5 px-3">Destinação Lojas</th>
                 <th className="py-2.5 px-3">Enquadramento</th>
@@ -901,13 +999,13 @@ export default function CartaoEmpresa() {
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {carregando ? (
                 <tr>
-                  <td colSpan={9} className="py-8 text-center text-slate-500">
+                  <td colSpan={10} className="py-8 text-center text-slate-500">
                     Carregando lançamentos da competência...
                   </td>
                 </tr>
               ) : lancamentosFiltrados.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-8 text-center text-slate-500">
+                  <td colSpan={10} className="py-8 text-center text-slate-500">
                     Nenhum lançamento registrado nesta competência.
                   </td>
                 </tr>
@@ -951,6 +1049,13 @@ export default function CartaoEmpresa() {
                             </a>
                           )}
                         </div>
+                      </td>
+
+                      {/* Kilometragem (abastecimentos) */}
+                      <td className="py-2.5 px-3 whitespace-nowrap text-slate-700">
+                        {lanc.quilometragem !== undefined && lanc.quilometragem !== null
+                          ? `${lanc.quilometragem.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} km`
+                          : '—'}
                       </td>
 
                       {/* Valor Total */}
@@ -1137,10 +1242,14 @@ export default function CartaoEmpresa() {
                     </SelectContent>
                   </Select>
                 </div>
-                {/* Campo de nome livre caso queira digitar diretamente */}
+                {/* Campo de nome livre: digitação livre; Title Case padronizado
+                    apenas ao sair do campo (onBlur) e no submit */}
                 <Input
                   value={formLancFornecedorNome}
-                  onChange={(e) => setFormLancFornecedorNome(capitalizarTitulo(e.target.value))}
+                  onChange={(e) => setFormLancFornecedorNome(e.target.value)}
+                  onBlur={(e) =>
+                    setFormLancFornecedorNome(capitalizarTitulo(e.target.value.trim()))
+                  }
                   placeholder="Ou digite o nome do fornecedor..."
                   className="h-8 text-xs mt-1.5"
                 />
@@ -1161,6 +1270,25 @@ export default function CartaoEmpresa() {
                   required
                   className="h-8 text-xs mt-1"
                 />
+              </div>
+
+              {/* Kilometragem (abastecimentos de combustível) */}
+              <div>
+                <Label className="text-xs font-semibold text-slate-700">
+                  Kilometragem (km, opcional)
+                </Label>
+                <Input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  value={formLancKm}
+                  onChange={(e) => setFormLancKm(e.target.value)}
+                  placeholder="Ex: 350"
+                  className="h-8 text-xs mt-1"
+                />
+                <span className="text-[11px] text-slate-500 block mt-0.5">
+                  Para abastecimentos: alimenta o consumo mensal (R$ por km).
+                </span>
               </div>
 
               {/* Número da NF */}
@@ -1644,9 +1772,11 @@ export default function CartaoEmpresa() {
               >
                 <div className="md:col-span-2">
                   <Label className="text-xs text-slate-700">Nome do Fornecedor *</Label>
+                  {/* Digitação livre; Title Case padronizado apenas no onBlur/submit */}
                   <Input
                     value={novoFornNome}
-                    onChange={(e) => setNovoFornNome(capitalizarTitulo(e.target.value))}
+                    onChange={(e) => setNovoFornNome(e.target.value)}
+                    onBlur={(e) => setNovoFornNome(capitalizarTitulo(e.target.value.trim()))}
                     placeholder="Ex: Kalunga Comércio, Posto Shell..."
                     required
                     className="h-8 text-xs mt-1"
@@ -1807,7 +1937,7 @@ export default function CartaoEmpresa() {
               Cancelar
             </AlertDialogCancel>
             <AlertDialogAction
-              onClick={confirmarZerarFornecedores}
+              onClick={() => confirmarZerarFornecedores(false)}
               disabled={
                 zerandoForn || carregandoResumoZerar || (resumoZerar?.excluirQtd ?? 0) === 0
               }
@@ -1815,6 +1945,16 @@ export default function CartaoEmpresa() {
             >
               {zerandoForn ? 'Excluindo...' : 'Confirmar e Zerar'}
             </AlertDialogAction>
+            {/* Admin/Financeiro: zerar TUDO, inclusive fornecedores com lançamentos vinculados */}
+            {isFinanceiro && (resumoZerar?.preservarQtd ?? 0) > 0 && (
+              <AlertDialogAction
+                onClick={() => confirmarZerarFornecedores(true)}
+                disabled={zerandoForn || carregandoResumoZerar || (resumoZerar?.total ?? 0) === 0}
+                className="bg-slate-900 text-white hover:bg-slate-800 text-xs"
+              >
+                {zerandoForn ? 'Excluindo...' : 'Zerar tudo (inclusive com lançamentos)'}
+              </AlertDialogAction>
+            )}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
