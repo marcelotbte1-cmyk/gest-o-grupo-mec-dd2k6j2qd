@@ -1,6 +1,25 @@
 // Endpoint público para consulta e submissão de Pré-Cadastro / Admissão pelo candidato
 // Rota GET /backend/v1/admissao/info: retorna lojas e cargos para preenchimento dos selects, e dados da loja do token
 // Rota POST /backend/v1/admissao/submeter: validação de CPF único, capitalização, criação de colaborador com situação 'Pré-cadastro pendente de aprovação' e notificação para o RH
+//
+// CORS: rotas custom /backend/v1/* NÃO recebem os cabeçalhos CORS automáticos do PocketBase
+// (que só cobrem /api/*). O frontend público roda em origem diferente (*.goskip.app), então o
+// navegador faz preflight OPTIONS e bloqueia o fetch sem Access-Control-Allow-*. Aqui tratamos
+// OPTIONS manualmente e anexamos os cabeçalhos em TODA resposta das rotas de admissão.
+
+function preflightAdmissao(e) {
+  const origem = e.request.header.get('Origin') || ''
+  const origemPermitida = origem || '*'
+  e.response.header().set('Access-Control-Allow-Origin', origemPermitida)
+  e.response.header().set('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
+  e.response.header().set('Access-Control-Allow-Headers', 'Content-Type,Authorization,Accept')
+  e.response.header().set('Access-Control-Max-Age', '86400')
+  return e.noContent(204)
+}
+
+routerAdd('OPTIONS', '/backend/v1/admissao/catalogo', preflightAdmissao)
+routerAdd('OPTIONS', '/backend/v1/admissao/info', preflightAdmissao)
+routerAdd('OPTIONS', '/backend/v1/admissao/submeter', preflightAdmissao)
 
 function resolverLojaPorToken(token) {
   if (!token) return null
@@ -53,7 +72,17 @@ function resolverLojaPorToken(token) {
   return null
 }
 
-function obterCatalogoAdmissao(e) {
+const obterCatalogoAdmissao = (e) => {
+  // Helper local de resposta com CORS (declarado dentro do callback: o JSVM do
+  // PocketBase não permite referenciar declarações top-level dentro de callbacks)
+  const responderAdmissao = (ev, status, corpo) => {
+    ev.response.header().set('Access-Control-Allow-Origin', '*')
+    ev.response.header().set('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
+    ev.response.header().set('Access-Control-Allow-Headers', 'Content-Type,Authorization,Accept')
+    ev.response.header().set('Access-Control-Max-Age', '86400')
+    return ev.json(status, corpo)
+  }
+
   const token = (e.requestInfo().query.token || '').toString().trim()
 
   let lojaSelecionada = null
@@ -101,7 +130,7 @@ function obterCatalogoAdmissao(e) {
     console.log('Erro ao carregar cargos em admissaoCatalogo:', errCargos)
   }
 
-  return e.json(200, {
+  return responderAdmissao(e, 200, {
     success: true,
     lojaSelecionada: lojaSelecionada,
     lojas: lojas,
@@ -116,6 +145,16 @@ routerAdd('GET', '/backend/v1/admissao/catalogo', obterCatalogoAdmissao)
 routerAdd('GET', '/backend/v1/admissao/info', obterCatalogoAdmissao)
 
 routerAdd('POST', '/backend/v1/admissao/submeter', (e) => {
+  // Helper local de resposta com CORS (declarado dentro do callback: o JSVM do
+  // PocketBase não permite referenciar declarações top-level dentro de callbacks)
+  const responderAdmissao = (_ev, status, corpo) => {
+    _ev.response.header().set('Access-Control-Allow-Origin', '*')
+    _ev.response.header().set('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
+    _ev.response.header().set('Access-Control-Allow-Headers', 'Content-Type,Authorization,Accept')
+    _ev.response.header().set('Access-Control-Max-Age', '86400')
+    return _ev.json(status, corpo)
+  }
+
   const data = e.requestInfo().body || {}
 
   // Resolver a loja: primeiro pelo token recebido no body, depois pelo loja_id explícito
@@ -181,7 +220,7 @@ routerAdd('POST', '/backend/v1/admissao/submeter', (e) => {
 
   // Nunca gravar pré-cadastro sem loja
   if (!lojaFinalRecord) {
-    return e.json(400, {
+    return responderAdmissao(e, 400, {
       error: 'Loja pretendida não identificada. Selecione a unidade onde deseja trabalhar.',
     })
   }
@@ -194,21 +233,21 @@ routerAdd('POST', '/backend/v1/admissao/submeter', (e) => {
   const cargoId = (data.cargo_id || '').toString().trim()
 
   if (!nomeCompletoRaw) {
-    return e.json(400, { error: 'Nome completo é obrigatório.' })
+    return responderAdmissao(e, 400, { error: 'Nome completo é obrigatório.' })
   }
   if (!cpfRaw) {
-    return e.json(400, { error: 'CPF é obrigatório.' })
+    return responderAdmissao(e, 400, { error: 'CPF é obrigatório.' })
   }
 
   // Normalização do CPF: apenas dígitos
   const cpfDigits = cpfRaw.replace(/\D/g, '')
   if (cpfDigits.length !== 11) {
-    return e.json(400, { error: 'CPF inválido. Deve conter 11 dígitos numéricos.' })
+    return responderAdmissao(e, 400, { error: 'CPF inválido. Deve conter 11 dígitos numéricos.' })
   }
 
   // Validação algorítmica de CPF (dígitos verificadores)
   if (/^(\d)\1{10}$/.test(cpfDigits)) {
-    return e.json(400, { error: 'CPF inválido.' })
+    return responderAdmissao(e, 400, { error: 'CPF inválido.' })
   }
   let soma = 0
   for (let i = 0; i < 9; i++) {
@@ -217,7 +256,7 @@ routerAdd('POST', '/backend/v1/admissao/submeter', (e) => {
   let resto = (soma * 10) % 11
   if (resto === 10 || resto === 11) resto = 0
   if (resto !== parseInt(cpfDigits.charAt(9), 10)) {
-    return e.json(400, { error: 'CPF informado é inválido.' })
+    return responderAdmissao(e, 400, { error: 'CPF informado é inválido.' })
   }
 
   soma = 0
@@ -227,7 +266,7 @@ routerAdd('POST', '/backend/v1/admissao/submeter', (e) => {
   resto = (soma * 10) % 11
   if (resto === 10 || resto === 11) resto = 0
   if (resto !== parseInt(cpfDigits.charAt(10), 10)) {
-    return e.json(400, { error: 'CPF informado é inválido.' })
+    return responderAdmissao(e, 400, { error: 'CPF informado é inválido.' })
   }
 
   // Reconciliação por CPF normalizado:
@@ -246,7 +285,7 @@ routerAdd('POST', '/backend/v1/admissao/submeter', (e) => {
             colabPendenteExistente = c
           }
         } else {
-          return e.json(400, {
+          return responderAdmissao(e, 400, {
             error:
               'O CPF informado já possui cadastro no sistema (' +
               c.getString('nome_completo') +
@@ -423,7 +462,7 @@ routerAdd('POST', '/backend/v1/admissao/submeter', (e) => {
     console.log('Erro ao salvar notificacao de pre-cadastro:', errNotif)
   }
 
-  return e.json(colabPendenteExistente ? 200 : 201, {
+  return responderAdmissao(e, colabPendenteExistente ? 200 : 201, {
     success: true,
     message: colabPendenteExistente
       ? 'Pré-cadastro existente atualizado com sucesso!'

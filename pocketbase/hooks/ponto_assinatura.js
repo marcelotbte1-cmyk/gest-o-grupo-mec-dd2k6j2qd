@@ -1,12 +1,37 @@
 // Endpoints públicos para visualização e assinatura de folha de ponto por token (Portaria MTP 671/2021)
 // Rota GET /backend/v1/ponto/assinatura/{token}: obtém espelho de folha e lançamentos diários sem expor dados de outras folhas
 // Rota POST /backend/v1/ponto/assinatura/{token}: registra assinatura eletrônica validando token e CPF contra o cadastro oficial
+//
+// CORS: rotas custom /backend/v1/* não recebem os cabeçalhos CORS automáticos do PocketBase
+// (que cobrem apenas /api/*). O formulário público roda em origem distinta (*.goskip.app), então
+// o navegador faz preflight OPTIONS e bloqueia o fetch sem Access-Control-Allow-*.
+
+const preflightPonto = (e) => {
+  const origem = e.request.header.get('Origin') || '*'
+  e.response.header().set('Access-Control-Allow-Origin', origem)
+  e.response.header().set('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
+  e.response.header().set('Access-Control-Allow-Headers', 'Content-Type,Authorization,Accept')
+  e.response.header().set('Access-Control-Max-Age', '86400')
+  return e.noContent(204)
+}
+
+routerAdd('OPTIONS', '/backend/v1/ponto/assinatura/{token}', preflightPonto)
 
 routerAdd('GET', '/backend/v1/ponto/assinatura/{token}', (e) => {
+  // Helper local de resposta com CORS (o JSVM do PocketBase não permite
+  // referenciar declarações top-level dentro de callbacks)
+  const responderPonto = (ev, status, corpo) => {
+    ev.response.header().set('Access-Control-Allow-Origin', '*')
+    ev.response.header().set('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
+    ev.response.header().set('Access-Control-Allow-Headers', 'Content-Type,Authorization,Accept')
+    ev.response.header().set('Access-Control-Max-Age', '86400')
+    return ev.json(status, corpo)
+  }
+
   const token = (e.request.pathValue('token') || '').trim()
 
   if (!token) {
-    return e.json(400, { error: 'Token de assinatura não fornecido.' })
+    return responderPonto(e, 400, { error: 'Token de assinatura não fornecido.' })
   }
 
   // 1. Procurar folha pelo token (funcionario ou gerente)
@@ -46,7 +71,7 @@ routerAdd('GET', '/backend/v1/ponto/assinatura/{token}', (e) => {
   }
 
   if (!folhaRecord) {
-    return e.json(404, { error: 'Link de assinatura inválido ou não encontrado.' })
+    return responderPonto(e, 404, { error: 'Link de assinatura inválido ou não encontrado.' })
   }
 
   // 2. Verificar expiração
@@ -263,7 +288,7 @@ routerAdd('GET', '/backend/v1/ponto/assinatura/{token}', (e) => {
     }
   } catch (_) {}
 
-  return e.json(200, {
+  return responderPonto(e, 200, {
     folha: folhaPayload,
     lancamentos: lancamentos,
     papel: papel,
@@ -272,10 +297,20 @@ routerAdd('GET', '/backend/v1/ponto/assinatura/{token}', (e) => {
 })
 
 routerAdd('POST', '/backend/v1/ponto/assinatura/{token}', (e) => {
+  // Helper local de resposta com CORS (o JSVM do PocketBase não permite
+  // referenciar declarações top-level dentro de callbacks)
+  const responderPonto = (ev, status, corpo) => {
+    ev.response.header().set('Access-Control-Allow-Origin', '*')
+    ev.response.header().set('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
+    ev.response.header().set('Access-Control-Allow-Headers', 'Content-Type,Authorization,Accept')
+    ev.response.header().set('Access-Control-Max-Age', '86400')
+    return ev.json(status, corpo)
+  }
+
   const token = (e.request.pathValue('token') || '').trim()
 
   if (!token) {
-    return e.json(400, { error: 'Token de assinatura não fornecido.' })
+    return responderPonto(e, 400, { error: 'Token de assinatura não fornecido.' })
   }
 
   let body = {}
@@ -293,7 +328,7 @@ routerAdd('POST', '/backend/v1/ponto/assinatura/{token}', (e) => {
 
   const cpfLimpo = cpfDigitado.replace(/\D/g, '')
   if (cpfLimpo.length !== 11) {
-    return e.json(400, { error: 'CPF deve conter 11 dígitos numéricos.' })
+    return responderPonto(e, 400, { error: 'CPF deve conter 11 dígitos numéricos.' })
   }
 
   // 1. Localizar a folha pelo token
@@ -333,7 +368,7 @@ routerAdd('POST', '/backend/v1/ponto/assinatura/{token}', (e) => {
   }
 
   if (!folhaRecord) {
-    return e.json(404, { error: 'Link de assinatura inválido ou não encontrado.' })
+    return responderPonto(e, 404, { error: 'Link de assinatura inválido ou não encontrado.' })
   }
 
   // 2. Validar expiração
@@ -345,7 +380,7 @@ routerAdd('POST', '/backend/v1/ponto/assinatura/{token}', (e) => {
   if (expiraStr) {
     const expiraDate = new Date(expiraStr)
     if (expiraDate < new Date()) {
-      return e.json(410, {
+      return responderPonto(e, 410, {
         error: 'Este link seguro de assinatura expirou. Solicite um novo link ao RH.',
       })
     }
@@ -373,7 +408,7 @@ routerAdd('POST', '/backend/v1/ponto/assinatura/{token}', (e) => {
   if (papel === 'funcionario') {
     const cpfCadastrado = colabRecord ? (colabRecord.getString('cpf') || '').replace(/\D/g, '') : ''
     if (cpfCadastrado && cpfCadastrado !== cpfLimpo) {
-      return e.json(400, {
+      return responderPonto(e, 400, {
         error: 'O CPF digitado não coincide com o CPF do colaborador cadastrado.',
       })
     }
@@ -572,7 +607,7 @@ routerAdd('POST', '/backend/v1/ponto/assinatura/{token}', (e) => {
     }
   }
 
-  return e.json(200, {
+  return responderPonto(e, 200, {
     success: true,
     message: 'Assinatura eletrônica registrada com sucesso!',
     folha: {

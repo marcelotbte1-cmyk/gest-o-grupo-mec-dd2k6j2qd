@@ -1,11 +1,36 @@
 // Endpoints públicos para visualização e assinatura de holerites por token
 // GET /backend/v1/holerites/assinatura/{token}: obtém metadados do holerite para conferência
 // POST /backend/v1/holerites/assinatura/{token}: registra assinatura capturando IP, CPF, nome e imagem
+//
+// CORS: rotas custom /backend/v1/* não recebem os cabeçalhos CORS automáticos do PocketBase
+// (que cobrem apenas /api/*). O formulário público roda em origem distinta (*.goskip.app), então
+// o navegador faz preflight OPTIONS e bloqueia o fetch sem Access-Control-Allow-*.
+
+const preflightHolerite = (e) => {
+  const origem = e.request.header.get('Origin') || '*'
+  e.response.header().set('Access-Control-Allow-Origin', origem)
+  e.response.header().set('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
+  e.response.header().set('Access-Control-Allow-Headers', 'Content-Type,Authorization,Accept')
+  e.response.header().set('Access-Control-Max-Age', '86400')
+  return e.noContent(204)
+}
+
+routerAdd('OPTIONS', '/backend/v1/holerites/assinatura/{token}', preflightHolerite)
 
 routerAdd('GET', '/backend/v1/holerites/assinatura/{token}', (e) => {
+  // Helper local de resposta com CORS (o JSVM do PocketBase não permite
+  // referenciar declarações top-level dentro de callbacks)
+  const responderHolerite = (ev, status, corpo) => {
+    ev.response.header().set('Access-Control-Allow-Origin', '*')
+    ev.response.header().set('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
+    ev.response.header().set('Access-Control-Allow-Headers', 'Content-Type,Authorization,Accept')
+    ev.response.header().set('Access-Control-Max-Age', '86400')
+    return ev.json(status, corpo)
+  }
+
   const token = (e.request.pathValue('token') || '').trim()
   if (!token) {
-    return e.json(400, { error: 'Token de assinatura não fornecido.' })
+    return responderHolerite(e, 400, { error: 'Token de assinatura não fornecido.' })
   }
 
   let holeriteRecord = null
@@ -17,11 +42,13 @@ routerAdd('GET', '/backend/v1/holerites/assinatura/{token}', (e) => {
       holeriteRecord = records[0]
     }
   } catch (err) {
-    return e.json(500, { error: 'Erro ao buscar holerite: ' + err.message })
+    return responderHolerite(e, 500, { error: 'Erro ao buscar holerite: ' + err.message })
   }
 
   if (!holeriteRecord) {
-    return e.json(404, { error: 'Link de assinatura de holerite inválido ou não encontrado.' })
+    return responderHolerite(e, 404, {
+      error: 'Link de assinatura de holerite inválido ou não encontrado.',
+    })
   }
 
   const expiraStr = holeriteRecord.getString('token_expira')
@@ -110,7 +137,7 @@ routerAdd('GET', '/backend/v1/holerites/assinatura/{token}', (e) => {
       : relAssinaturaUrl
     : null
 
-  return e.json(200, {
+  return responderHolerite(e, 200, {
     holerite: {
       id: holeriteRecord.id,
       loja: lojaId,
@@ -136,9 +163,19 @@ routerAdd('GET', '/backend/v1/holerites/assinatura/{token}', (e) => {
 })
 
 routerAdd('POST', '/backend/v1/holerites/assinatura/{token}', (e) => {
+  // Helper local de resposta com CORS (o JSVM do PocketBase não permite
+  // referenciar declarações top-level dentro de callbacks)
+  const responderHolerite = (ev, status, corpo) => {
+    ev.response.header().set('Access-Control-Allow-Origin', '*')
+    ev.response.header().set('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
+    ev.response.header().set('Access-Control-Allow-Headers', 'Content-Type,Authorization,Accept')
+    ev.response.header().set('Access-Control-Max-Age', '86400')
+    return ev.json(status, corpo)
+  }
+
   const token = (e.request.pathValue('token') || '').trim()
   if (!token) {
-    return e.json(400, { error: 'Token de assinatura não fornecido.' })
+    return responderHolerite(e, 400, { error: 'Token de assinatura não fornecido.' })
   }
 
   let holeriteRecord = null
@@ -150,22 +187,24 @@ routerAdd('POST', '/backend/v1/holerites/assinatura/{token}', (e) => {
       holeriteRecord = records[0]
     }
   } catch (err) {
-    return e.json(500, { error: 'Erro ao buscar holerite: ' + err.message })
+    return responderHolerite(e, 500, { error: 'Erro ao buscar holerite: ' + err.message })
   }
 
   if (!holeriteRecord) {
-    return e.json(404, { error: 'Link de assinatura inválido ou não encontrado.' })
+    return responderHolerite(e, 404, { error: 'Link de assinatura inválido ou não encontrado.' })
   }
 
   if (holeriteRecord.getString('status') === 'assinado') {
-    return e.json(400, {
+    return responderHolerite(e, 400, {
       error: 'Este holerite já foi assinado anteriormente e está arquivado (imutável).',
     })
   }
 
   const expiraStr = holeriteRecord.getString('token_expira')
   if (expiraStr && new Date(expiraStr) < new Date()) {
-    return e.json(400, { error: 'Este link de assinatura expirou. Solicite um novo envio ao RH.' })
+    return responderHolerite(e, 400, {
+      error: 'Este link de assinatura expirou. Solicite um novo envio ao RH.',
+    })
   }
 
   // Parse body
@@ -184,7 +223,7 @@ routerAdd('POST', '/backend/v1/holerites/assinatura/{token}', (e) => {
 
   const cpfLimpo = cpfDigitado.replace(/\D/g, '')
   if (!cpfLimpo || cpfLimpo.length !== 11) {
-    return e.json(400, { error: 'CPF inválido. Deve conter 11 dígitos numéricos.' })
+    return responderHolerite(e, 400, { error: 'CPF inválido. Deve conter 11 dígitos numéricos.' })
   }
 
   // Validar CPF contra colaborador vinculado
@@ -199,7 +238,7 @@ routerAdd('POST', '/backend/v1/holerites/assinatura/{token}', (e) => {
   if (colabRecord) {
     const cpfColab = (colabRecord.getString('cpf') || '').replace(/\D/g, '')
     if (cpfColab && cpfColab !== cpfLimpo) {
-      return e.json(400, {
+      return responderHolerite(e, 400, {
         error: 'O CPF digitado não confere com o CPF do colaborador deste holerite.',
       })
     }
@@ -282,7 +321,7 @@ routerAdd('POST', '/backend/v1/holerites/assinatura/{token}', (e) => {
     console.log('Falha na auditoria da assinatura de holerite:', errAudit)
   }
 
-  return e.json(200, {
+  return responderHolerite(e, 200, {
     success: true,
     message: 'Holerite assinado com sucesso!',
     holerite_id: holeriteRecord.id,
