@@ -7,6 +7,7 @@ import {
   normalizarSituacaoCorretiva,
   obterMesConclusao,
   formatarMesConclusaoMmAa,
+  extrairCompetenciaMmAa,
   formatarDataIso,
   parseDataLocal,
   formatarDataExcel,
@@ -103,6 +104,14 @@ describe('manutencaoService - Cálculos e Normalizações', () => {
       mmAa: '04/27',
       textoResidual: '',
     })
+  })
+
+  it('extrai competência estrita MM/AA a partir de datas YYYY-MM-DD ou ISO', () => {
+    expect(extrairCompetenciaMmAa('2026-11-15')).toBe('11/26')
+    expect(extrairCompetenciaMmAa('2025-01-01')).toBe('01/25')
+    expect(extrairCompetenciaMmAa('2027-12-31T12:00:00Z')).toBe('12/27')
+    expect(extrairCompetenciaMmAa('')).toBe('')
+    expect(extrairCompetenciaMmAa(undefined)).toBe('')
   })
 
   it('formata datas vindas do Excel (serial number ou string)', () => {

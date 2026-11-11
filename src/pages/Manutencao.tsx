@@ -14,8 +14,7 @@ import {
   importarManutencaoXlsx,
   classificarPrazoPreventiva,
   calcularProximaData,
-  obterMesConclusao,
-  formatarMesConclusaoMmAa,
+  extrairCompetenciaMmAa,
   formatarDataIso,
   parseDataLocal,
   ResultadoImportacaoGeral,
@@ -97,6 +96,10 @@ export default function ManutencaoPage() {
   const [filtroPrazoPreventiva, setFiltroPrazoPreventiva] = useState<
     'todas' | 'vencidas' | 'a_vencer' | 'em_dia'
   >('todas')
+  const [competenciaPreventiva, setCompetenciaPreventiva] = useState<string>(() => {
+    const d = new Date()
+    return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}`
+  })
 
   // Modais Preventiva
   const [modalNovaPreventiva, setModalNovaPreventiva] = useState(false)
@@ -134,6 +137,10 @@ export default function ManutencaoPage() {
   const [buscaCorretiva, setBuscaCorretiva] = useState('')
   const [filtroSituacaoCorretiva, setFiltroSituacaoCorretiva] = useState<string>('todas')
   const [filtroPrioridadeCorretiva, setFiltroPrioridadeCorretiva] = useState<string>('todas')
+  const [competenciaCorretiva, setCompetenciaCorretiva] = useState<string>(() => {
+    const d = new Date()
+    return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}`
+  })
 
   // Modais Corretiva
   const [modalNovaCorretiva, setModalNovaCorretiva] = useState(false)
@@ -161,9 +168,9 @@ export default function ManutencaoPage() {
     | 'loja'
     | 'atividade'
     | 'periodicidade'
+    | 'competencia'
     | 'data_realizacao'
     | 'data_a_ser_feita'
-    | 'mes_conclusao'
     | 'observacao'
   const [ordPreventiva, setOrdPreventiva] = useState<EstadoOrdenacao<ColunaPreventiva> | null>({
     campo: 'data_a_ser_feita',
@@ -171,6 +178,7 @@ export default function ManutencaoPage() {
   })
 
   type ColunaCorretiva =
+    | 'competencia'
     | 'data'
     | 'loja'
     | 'atividade_servico'
@@ -499,6 +507,27 @@ export default function ManutencaoPage() {
   // ========================================================
   const hojeStr = useMemo(() => formatarDataIso(new Date()), [])
 
+  // Lista de competências disponíveis em Preventiva
+  const competenciasPreventivaDisponiveis = useMemo(() => {
+    const setComp = new Set<string>()
+    itensPreventiva.forEach((i) => {
+      const comp = extrairCompetenciaMmAa(i.data_a_ser_feita)
+      if (comp) setComp.add(comp)
+    })
+    const d = new Date()
+    const compAtual = `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}`
+    setComp.add(compAtual)
+
+    return Array.from(setComp).sort((a, b) => {
+      const [mA, aA] = a.split('/').map(Number)
+      const [mB, aB] = b.split('/').map(Number)
+      const anoA = 2000 + (aA || 0)
+      const anoB = 2000 + (aB || 0)
+      if (anoA !== anoB) return anoB - anoA
+      return (mB || 0) - (mA || 0)
+    })
+  }, [itensPreventiva])
+
   const itensPreventivaFiltrados = useMemo(() => {
     const filtrados = itensPreventiva.filter((item) => {
       if (buscaPreventiva) {
@@ -507,6 +536,11 @@ export default function ManutencaoPage() {
         const obsMatch = (item.observacao || '').toLowerCase().includes(termo)
         const nrMatch = item.numero ? String(item.numero).includes(termo) : false
         if (!ativMatch && !obsMatch && !nrMatch) return false
+      }
+
+      if (competenciaPreventiva && competenciaPreventiva !== 'todas') {
+        const compItem = extrairCompetenciaMmAa(item.data_a_ser_feita)
+        if (compItem !== competenciaPreventiva) return false
       }
 
       const status = classificarPrazoPreventiva(item.data_a_ser_feita, hojeStr)
@@ -527,21 +561,26 @@ export default function ManutencaoPage() {
           return item.atividade || ''
         case 'periodicidade':
           return item.periodicidade || ''
+        case 'competencia':
+          return extrairCompetenciaMmAa(item.data_a_ser_feita)
         case 'data_realizacao':
           return item.data_realizacao || ''
         case 'data_a_ser_feita':
           return item.data_a_ser_feita || ''
-        case 'mes_conclusao': {
-          const { mmAa } = formatarMesConclusaoMmAa(item.mes_conclusao, item.data_a_ser_feita)
-          return mmAa || ''
-        }
         case 'observacao':
           return item.observacao || ''
         default:
           return ''
       }
     })
-  }, [itensPreventiva, buscaPreventiva, filtroPrazoPreventiva, hojeStr, ordPreventiva])
+  }, [
+    itensPreventiva,
+    buscaPreventiva,
+    competenciaPreventiva,
+    filtroPrazoPreventiva,
+    hojeStr,
+    ordPreventiva,
+  ])
 
   const contagemPreventiva = useMemo(() => {
     let vencidas = 0
@@ -556,6 +595,27 @@ export default function ManutencaoPage() {
     return { vencidas, aVencer, emDia, total: itensPreventiva.length }
   }, [itensPreventiva, hojeStr])
 
+  // Lista de competências disponíveis em Corretiva
+  const competenciasCorretivaDisponiveis = useMemo(() => {
+    const setComp = new Set<string>()
+    itensCorretiva.forEach((i) => {
+      const comp = extrairCompetenciaMmAa(i.data)
+      if (comp) setComp.add(comp)
+    })
+    const d = new Date()
+    const compAtual = `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}`
+    setComp.add(compAtual)
+
+    return Array.from(setComp).sort((a, b) => {
+      const [mA, aA] = a.split('/').map(Number)
+      const [mB, aB] = b.split('/').map(Number)
+      const anoA = 2000 + (aA || 0)
+      const anoB = 2000 + (aB || 0)
+      if (anoA !== anoB) return anoB - anoA
+      return (mB || 0) - (mA || 0)
+    })
+  }, [itensCorretiva])
+
   const itensCorretivaFiltrados = useMemo(() => {
     const filtrados = itensCorretiva.filter((item) => {
       if (buscaCorretiva) {
@@ -565,11 +625,23 @@ export default function ManutencaoPage() {
         const obsMatch = (item.observacao || '').toLowerCase().includes(termo)
         if (!ativMatch && !localMatch && !obsMatch) return false
       }
+      if (competenciaCorretiva && competenciaCorretiva !== 'todas') {
+        const compItem = extrairCompetenciaMmAa(item.data)
+        if (compItem !== competenciaCorretiva) return false
+      }
+      if (filtroSituacaoCorretiva !== 'todas' && item.situacao !== filtroSituacaoCorretiva) {
+        return false
+      }
+      if (filtroPrioridadeCorretiva !== 'todas' && item.prioridade !== filtroPrioridadeCorretiva) {
+        return false
+      }
       return true
     })
 
     return ordenarLista(filtrados, ordCorretiva, (item, campo) => {
       switch (campo) {
+        case 'competencia':
+          return extrairCompetenciaMmAa(item.data)
         case 'data':
           return item.data || ''
         case 'loja':
@@ -588,7 +660,14 @@ export default function ManutencaoPage() {
           return ''
       }
     })
-  }, [itensCorretiva, buscaCorretiva, ordCorretiva])
+  }, [
+    itensCorretiva,
+    buscaCorretiva,
+    competenciaCorretiva,
+    filtroSituacaoCorretiva,
+    filtroPrioridadeCorretiva,
+    ordCorretiva,
+  ])
 
   const contagemCorretiva = useMemo(() => {
     let pendentes = 0
@@ -838,22 +917,44 @@ export default function ManutencaoPage() {
               />
             </div>
 
-            <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-              <span className="text-xs text-muted-foreground">Filtro de prazo:</span>
-              <Select
-                value={filtroPrazoPreventiva}
-                onValueChange={(v: any) => setFiltroPrazoPreventiva(v)}
-              >
-                <SelectTrigger className="w-[160px] h-8 text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="todas">Todas as atividades</SelectItem>
-                  <SelectItem value="vencidas">Somente vencidas</SelectItem>
-                  <SelectItem value="a_vencer">A vencer (30 dias)</SelectItem>
-                  <SelectItem value="em_dia">Em dia (&gt; 30 dias)</SelectItem>
-                </SelectContent>
-              </Select>
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs text-muted-foreground">Competência:</span>
+                <Select
+                  value={competenciaPreventiva}
+                  onValueChange={(v) => setCompetenciaPreventiva(v)}
+                >
+                  <SelectTrigger className="w-[130px] h-8 text-xs">
+                    <SelectValue placeholder="Competência" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="todas">Todas</SelectItem>
+                    {competenciasPreventivaDisponiveis.map((comp) => (
+                      <SelectItem key={comp} value={comp}>
+                        {comp}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs text-muted-foreground">Prazo:</span>
+                <Select
+                  value={filtroPrazoPreventiva}
+                  onValueChange={(v: any) => setFiltroPrazoPreventiva(v)}
+                >
+                  <SelectTrigger className="w-[155px] h-8 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="todas">Todos os prazos</SelectItem>
+                    <SelectItem value="vencidas">Somente vencidas</SelectItem>
+                    <SelectItem value="a_vencer">A vencer (30 dias)</SelectItem>
+                    <SelectItem value="em_dia">Em dia (&gt; 30 dias)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
           </div>
 
@@ -900,6 +1001,15 @@ export default function ManutencaoPage() {
                       className="py-2.5 px-3 text-[11px] w-28"
                     />
                     <CabecalhoOrdenavel
+                      campo="competencia"
+                      label="COMPETÊNCIA"
+                      ordenacao={ordPreventiva}
+                      onOrdenar={(c) =>
+                        setOrdPreventiva((prev) => alternarOrdenacao(prev, c, 'desc'))
+                      }
+                      className="py-2.5 px-3 text-[11px] w-28"
+                    />
+                    <CabecalhoOrdenavel
                       campo="data_realizacao"
                       label="DATA REALIZAÇÃO"
                       ordenacao={ordPreventiva}
@@ -916,15 +1026,6 @@ export default function ManutencaoPage() {
                         setOrdPreventiva((prev) => alternarOrdenacao(prev, c, 'asc'))
                       }
                       className="py-2.5 px-3 text-[11px] w-32"
-                    />
-                    <CabecalhoOrdenavel
-                      campo="mes_conclusao"
-                      label="MÊS CONCLUSÃO"
-                      ordenacao={ordPreventiva}
-                      onOrdenar={(c) =>
-                        setOrdPreventiva((prev) => alternarOrdenacao(prev, c, 'asc'))
-                      }
-                      className="py-2.5 px-3 text-[11px] w-28"
                     />
                     <CabecalhoOrdenavel
                       campo="observacao"
@@ -994,6 +1095,9 @@ export default function ManutencaoPage() {
                           <td className="py-2.5 px-3 whitespace-nowrap text-muted-foreground">
                             {item.periodicidade}
                           </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap font-medium text-foreground">
+                            {extrairCompetenciaMmAa(item.data_a_ser_feita) || '-'}
+                          </td>
                           <td className="py-2.5 px-3 whitespace-nowrap">
                             {formatarDataBRLocal(item.data_realizacao)}
                           </td>
@@ -1020,46 +1124,46 @@ export default function ManutencaoPage() {
                               </span>
                             )}
                           </td>
-                          {(() => {
-                            const { mmAa, textoResidual } = formatarMesConclusaoMmAa(
-                              item.mes_conclusao,
-                              item.data_a_ser_feita,
-                            )
-                            const obsCombinada = [item.observacao, textoResidual]
-                              .filter(Boolean)
-                              .filter((v, i, arr) => arr.indexOf(v) === i)
-                              .join(' — ')
-
-                            return (
-                              <>
-                                <td className="py-2.5 px-3 whitespace-nowrap font-medium text-foreground">
-                                  {mmAa || '-'}
-                                </td>
-                                <td
-                                  className="py-2.5 px-3 text-muted-foreground max-w-md break-words"
-                                  title={obsCombinada || undefined}
-                                >
-                                  {obsCombinada || '-'}
-                                </td>
-                              </>
-                            )
-                          })()}
+                          <td
+                            className="py-2.5 px-3 text-muted-foreground max-w-md break-words"
+                            title={item.observacao || undefined}
+                          >
+                            {item.observacao || '-'}
+                          </td>
                           <td className="py-2.5 px-3 text-right whitespace-nowrap">
                             <div className="flex items-center justify-end gap-1">
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-7 text-[11px] px-2 gap-1 text-emerald-700 border-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
-                                onClick={() => {
-                                  setItemExecucaoPreventiva(item)
-                                  setDataExecucao(formatarDataIso(new Date()))
-                                  setObsExecucao('')
-                                }}
-                                title="Registrar execução e avançar próxima data"
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>Realizado</span>
-                              </Button>
+                              {/* Botão A Realizar (vermelho) / Realizado (verde) */}
+                              {isVencida || isAVencer ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 text-[11px] px-2 gap-1 text-rose-600 border-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                                  onClick={() => {
+                                    setItemExecucaoPreventiva(item)
+                                    setDataExecucao(formatarDataIso(new Date()))
+                                    setObsExecucao('')
+                                  }}
+                                  title="Registrar execução e avançar próxima data"
+                                >
+                                  <Clock className="w-3.5 h-3.5 text-rose-600" />
+                                  <span>A Realizar</span>
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 text-[11px] px-2 gap-1 text-emerald-700 border-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
+                                  onClick={() => {
+                                    setItemExecucaoPreventiva(item)
+                                    setDataExecucao(formatarDataIso(new Date()))
+                                    setObsExecucao('')
+                                  }}
+                                  title="Registrar execução e avançar próxima data"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>Realizado</span>
+                                </Button>
+                              )}
 
                               {item.historico_execucoes && item.historico_execucoes.length > 0 && (
                                 <Button
@@ -1130,25 +1234,25 @@ export default function ManutencaoPage() {
             <div
               className={`p-3 rounded-lg border text-left cursor-pointer transition-colors ${
                 filtroSituacaoCorretiva === 'Pendente'
-                  ? 'bg-amber-50 border-amber-400 dark:bg-amber-950/20'
+                  ? 'bg-rose-50 border-rose-400 dark:bg-rose-950/20'
                   : 'bg-card'
               }`}
               onClick={() => setFiltroSituacaoCorretiva('Pendente')}
             >
-              <div className="text-[11px] text-amber-700 font-semibold uppercase tracking-wide flex items-center justify-between">
-                <span>Pendentes</span>
+              <div className="text-[11px] text-rose-700 font-semibold uppercase tracking-wide flex items-center justify-between">
+                <span>A Realizar (Pendentes)</span>
                 <Clock className="w-3.5 h-3.5" />
               </div>
-              <div className="text-xl font-bold mt-0.5 text-amber-700">
+              <div className="text-xl font-bold mt-0.5 text-rose-700">
                 {contagemCorretiva.pendentes}
               </div>
-              <div className="text-[11px] text-amber-600/80 mt-0.5">aguardando atendimento</div>
+              <div className="text-[11px] text-rose-600/80 mt-0.5">aguardando realização</div>
             </div>
 
             <div
               className={`p-3 rounded-lg border text-left cursor-pointer transition-colors ${
                 filtroPrioridadeCorretiva === 'Alta'
-                  ? 'bg-rose-50 border-rose-400 dark:bg-rose-950/20'
+                  ? 'bg-amber-50 border-amber-400 dark:bg-amber-950/20'
                   : 'bg-card'
               }`}
               onClick={() => {
@@ -1156,14 +1260,14 @@ export default function ManutencaoPage() {
                 setFiltroSituacaoCorretiva('Pendente')
               }}
             >
-              <div className="text-[11px] text-rose-700 font-semibold uppercase tracking-wide flex items-center justify-between">
+              <div className="text-[11px] text-amber-700 font-semibold uppercase tracking-wide flex items-center justify-between">
                 <span>Alta Prioridade</span>
                 <AlertTriangle className="w-3.5 h-3.5" />
               </div>
-              <div className="text-xl font-bold mt-0.5 text-rose-700">
+              <div className="text-xl font-bold mt-0.5 text-amber-700">
                 {contagemCorretiva.altas}
               </div>
-              <div className="text-[11px] text-rose-600/80 mt-0.5">pendentes críticas</div>
+              <div className="text-[11px] text-amber-600/80 mt-0.5">pendentes críticas</div>
             </div>
 
             <div
@@ -1175,7 +1279,7 @@ export default function ManutencaoPage() {
               onClick={() => setFiltroSituacaoCorretiva('Resolvido')}
             >
               <div className="text-[11px] text-emerald-700 font-semibold uppercase tracking-wide flex items-center justify-between">
-                <span>Resolvidos</span>
+                <span>Realizados (Resolvidos)</span>
                 <CheckCircle2 className="w-3.5 h-3.5" />
               </div>
               <div className="text-xl font-bold mt-0.5 text-emerald-700">
@@ -1198,33 +1302,57 @@ export default function ManutencaoPage() {
             </div>
 
             <div className="flex items-center gap-2 w-full sm:w-auto justify-end flex-wrap">
-              <span className="text-xs text-muted-foreground">Situação:</span>
-              <Select value={filtroSituacaoCorretiva} onValueChange={setFiltroSituacaoCorretiva}>
-                <SelectTrigger className="w-[120px] h-8 text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="todas">Todas</SelectItem>
-                  <SelectItem value="Pendente">Pendente</SelectItem>
-                  <SelectItem value="Resolvido">Resolvido</SelectItem>
-                </SelectContent>
-              </Select>
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs text-muted-foreground">Competência:</span>
+                <Select
+                  value={competenciaCorretiva}
+                  onValueChange={(v) => setCompetenciaCorretiva(v)}
+                >
+                  <SelectTrigger className="w-[130px] h-8 text-xs">
+                    <SelectValue placeholder="Competência" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="todas">Todas</SelectItem>
+                    {competenciasCorretivaDisponiveis.map((comp) => (
+                      <SelectItem key={comp} value={comp}>
+                        {comp}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
 
-              <span className="text-xs text-muted-foreground ml-2">Prioridade:</span>
-              <Select
-                value={filtroPrioridadeCorretiva}
-                onValueChange={setFiltroPrioridadeCorretiva}
-              >
-                <SelectTrigger className="w-[120px] h-8 text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="todas">Todas</SelectItem>
-                  <SelectItem value="Alta">Alta</SelectItem>
-                  <SelectItem value="Média">Média</SelectItem>
-                  <SelectItem value="Baixa">Baixa</SelectItem>
-                </SelectContent>
-              </Select>
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs text-muted-foreground">Situação:</span>
+                <Select value={filtroSituacaoCorretiva} onValueChange={setFiltroSituacaoCorretiva}>
+                  <SelectTrigger className="w-[145px] h-8 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="todas">Todas as situações</SelectItem>
+                    <SelectItem value="Pendente">A Realizar (Pendente)</SelectItem>
+                    <SelectItem value="Resolvido">Realizado (Resolvido)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs text-muted-foreground">Prioridade:</span>
+                <Select
+                  value={filtroPrioridadeCorretiva}
+                  onValueChange={setFiltroPrioridadeCorretiva}
+                >
+                  <SelectTrigger className="w-[120px] h-8 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="todas">Todas</SelectItem>
+                    <SelectItem value="Alta">Alta</SelectItem>
+                    <SelectItem value="Média">Média</SelectItem>
+                    <SelectItem value="Baixa">Baixa</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
           </div>
 
@@ -1234,6 +1362,15 @@ export default function ManutencaoPage() {
               <table className="w-full text-xs text-left">
                 <thead className="bg-muted/70 text-muted-foreground font-semibold border-b">
                   <tr>
+                    <CabecalhoOrdenavel
+                      campo="competencia"
+                      label="COMPETÊNCIA"
+                      ordenacao={ordCorretiva}
+                      onOrdenar={(c) =>
+                        setOrdCorretiva((prev) => alternarOrdenacao(prev, c, 'desc'))
+                      }
+                      className="py-2.5 px-3 text-[11px] w-28"
+                    />
                     <CabecalhoOrdenavel
                       campo="data"
                       label="DATA"
@@ -1277,7 +1414,7 @@ export default function ManutencaoPage() {
                       onOrdenar={(c) =>
                         setOrdCorretiva((prev) => alternarOrdenacao(prev, c, 'asc'))
                       }
-                      className="py-2.5 px-3 text-[11px] w-24"
+                      className="py-2.5 px-3 text-[11px] w-28"
                     />
                     <CabecalhoOrdenavel
                       campo="local"
@@ -1305,14 +1442,14 @@ export default function ManutencaoPage() {
                 <tbody className="divide-y">
                   {carregandoCorretiva ? (
                     <tr>
-                      <td colSpan={10} className="text-center py-8 text-muted-foreground">
+                      <td colSpan={9} className="text-center py-8 text-muted-foreground">
                         Carregando manutenções corretivas...
                       </td>
                     </tr>
                   ) : itensCorretivaFiltrados.length === 0 ? (
                     <tr>
-                      <td colSpan={10} className="text-center py-8 text-muted-foreground">
-                        Nenhuma manutenção corretiva encontrada.
+                      <td colSpan={9} className="text-center py-8 text-muted-foreground">
+                        Nenhuma manutenção corretiva encontrada para os filtros selecionados.
                       </td>
                     </tr>
                   ) : (
@@ -1327,6 +1464,9 @@ export default function ManutencaoPage() {
                             isPendente && isAlta ? 'bg-rose-50/50 dark:bg-rose-950/10' : ''
                           }`}
                         >
+                          <td className="py-2.5 px-3 whitespace-nowrap font-medium text-foreground">
+                            {extrairCompetenciaMmAa(item.data) || '-'}
+                          </td>
                           <td className="py-2.5 px-3 whitespace-nowrap font-mono text-muted-foreground">
                             {formatarDataBRLocal(item.data)}
                           </td>
@@ -1352,12 +1492,10 @@ export default function ManutencaoPage() {
                           <td className="py-2.5 px-3 whitespace-nowrap">
                             <span
                               className={`text-[11px] font-semibold ${
-                                item.situacao === 'Resolvido'
-                                  ? 'text-emerald-700'
-                                  : 'text-amber-700'
+                                item.situacao === 'Resolvido' ? 'text-emerald-700' : 'text-rose-700'
                               }`}
                             >
-                              {item.situacao}
+                              {item.situacao === 'Resolvido' ? 'Realizado' : 'A Realizar'}
                             </span>
                             {item.data_resolucao && (
                               <span className="block text-[10px] text-muted-foreground">
@@ -1376,20 +1514,40 @@ export default function ManutencaoPage() {
                           </td>
                           <td className="py-2.5 px-3 text-right whitespace-nowrap">
                             <div className="flex items-center justify-end gap-1">
-                              {item.situacao === 'Pendente' && (
+                              {/* Botão A Realizar / Realizado para Corretiva */}
+                              {item.situacao === 'Pendente' ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 text-[11px] px-2 gap-1 text-rose-600 border-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                                  onClick={() => {
+                                    setItemResolverCorretiva(item)
+                                    setDataResolucao(formatarDataIso(new Date()))
+                                    setObsResolucao(item.observacao || '')
+                                  }}
+                                  title="Registrar realização e marcar como resolvido"
+                                >
+                                  <Clock className="w-3.5 h-3.5 text-rose-600" />
+                                  <span>A Realizar</span>
+                                </Button>
+                              ) : (
                                 <Button
                                   size="sm"
                                   variant="outline"
                                   className="h-7 text-[11px] px-2 gap-1 text-emerald-700 border-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
                                   onClick={() => {
                                     setItemResolverCorretiva(item)
-                                    setDataResolucao(formatarDataIso(new Date()))
+                                    setDataResolucao(
+                                      item.data_resolucao
+                                        ? item.data_resolucao.slice(0, 10)
+                                        : formatarDataIso(new Date()),
+                                    )
                                     setObsResolucao(item.observacao || '')
                                   }}
-                                  title="Marcar como resolvido"
+                                  title="Serviço realizado (clique para atualizar realização)"
                                 >
                                   <CheckCircle2 className="w-3.5 h-3.5" />
-                                  <span>Resolver</span>
+                                  <span>Realizado</span>
                                 </Button>
                               )}
 
@@ -1525,29 +1683,17 @@ export default function ManutencaoPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <Label className="text-xs">Data a Ser Feita (Próxima)</Label>
-                <Input
-                  type="date"
-                  value={formPrevDataASerFeita}
-                  onChange={(e) => setFormPrevDataASerFeita(e.target.value)}
-                  className="h-8 text-xs mt-1"
-                />
-                <span className="text-[10px] text-muted-foreground">
-                  Calculada automaticamente pela periodicidade
-                </span>
-              </div>
-
-              <div>
-                <Label className="text-xs">Mês de Conclusão</Label>
-                <Input
-                  disabled
-                  value={obterMesConclusao(formPrevDataASerFeita)}
-                  className="h-8 text-xs mt-1 bg-muted/50"
-                  placeholder="Automático"
-                />
-              </div>
+            <div>
+              <Label className="text-xs">Data a Ser Feita (Próxima)</Label>
+              <Input
+                type="date"
+                value={formPrevDataASerFeita}
+                onChange={(e) => setFormPrevDataASerFeita(e.target.value)}
+                className="h-8 text-xs mt-1"
+              />
+              <span className="text-[10px] text-muted-foreground">
+                Calculada automaticamente pela periodicidade
+              </span>
             </div>
 
             <div>
@@ -1636,11 +1782,6 @@ export default function ManutencaoPage() {
                   {formatarDataBRLocal(
                     calcularProximaData(dataExecucao, itemExecucaoPreventiva.periodicidade),
                   )}
-                  {' ('}
-                  {obterMesConclusao(
-                    calcularProximaData(dataExecucao, itemExecucaoPreventiva.periodicidade),
-                  )}
-                  {')'}
                 </div>
               )}
             </div>
@@ -1874,7 +2015,7 @@ export default function ManutencaoPage() {
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
               <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-              <span>Resolver Manutenção Corretiva</span>
+              <span>Registrar Realização / Resolução Corretiva</span>
             </DialogTitle>
           </DialogHeader>
 
@@ -1922,7 +2063,7 @@ export default function ManutencaoPage() {
               Cancelar
             </Button>
             <Button size="sm" className="text-xs" onClick={confirmarResolucaoCorretiva}>
-              Confirmar Resolução
+              Registrar Realização
             </Button>
           </DialogFooter>
         </DialogContent>

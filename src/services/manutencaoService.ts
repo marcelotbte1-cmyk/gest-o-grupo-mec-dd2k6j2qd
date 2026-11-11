@@ -74,6 +74,18 @@ export function obterMesConclusao(dataStr?: string): string {
 }
 
 /**
+ * Deriva a competência no formato MM/AA a partir de uma data YYYY-MM-DD ou ISO
+ */
+export function extrairCompetenciaMmAa(dataStr?: string): string {
+  if (!dataStr) return ''
+  const dt = parseDataLocal(dataStr)
+  if (!dt) return ''
+  const mm = String(dt.getMonth() + 1).padStart(2, '0')
+  const aa = String(dt.getFullYear()).slice(-2)
+  return `${mm}/${aa}`
+}
+
+/**
  * Converte qualquer representação de mês (ou data) para o formato estrito MM/AA (ex: '11/26').
  * Caso o valor original não seja conversível para MM/AA, retorna vazio ou o fallback baseado na data.
  */
