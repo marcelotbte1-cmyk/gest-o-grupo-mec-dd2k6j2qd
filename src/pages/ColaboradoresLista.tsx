@@ -45,6 +45,12 @@ import {
 import { useAuth } from '@/contexts/AuthContext'
 import { useToast } from '@/hooks/use-toast'
 import pb from '@/lib/pocketbase/client'
+import {
+  CabecalhoOrdenavel,
+  alternarOrdenacao,
+  ordenarLista,
+  EstadoOrdenacao,
+} from '@/components/CabecalhoOrdenavel'
 import type {
   Cargo,
   Colaborador,
@@ -572,6 +578,21 @@ export const ColaboradoresLista: React.FC = () => {
     )
   }, [colaboradoresQuadro, contratosMap, idsFeriasHoje, idsFolgaHoje])
 
+  type ColunaColaborador =
+    | 'nome'
+    | 'cargo'
+    | 'cargo_confianca'
+    | 'loja_atuante'
+    | 'loja_registro'
+    | 'admissao'
+    | 'vinculo'
+    | 'dias_restantes'
+    | 'situacao'
+  const [ordColaborador, setOrdColaborador] = useState<EstadoOrdenacao<ColunaColaborador> | null>({
+    campo: 'nome',
+    direcao: 'asc',
+  })
+
   // Filtragem local por Tipo de Vínculo (Experiência ou Efetivo) e Cadastros Incompletos
   const colaboradoresFiltrados = useMemo(() => {
     let lista = colaboradoresQuadro
@@ -595,8 +616,35 @@ export const ColaboradoresLista: React.FC = () => {
       })
     }
 
-    return lista
-  }, [colaboradoresQuadro, contratosMap, filtroVinculo, filtroApenasIncompletos])
+    return ordenarLista(lista, ordColaborador, (c, campo) => {
+      const ct = contratosMap.get(c.id)
+      const st = calcularStatusContrato(ct, c)
+      const stUnif = derivarStatusColaborador(c, ct)
+
+      switch (campo) {
+        case 'nome':
+          return c.nome_completo || ''
+        case 'cargo':
+          return c.expand?.cargo_id?.nome || ''
+        case 'cargo_confianca':
+          return c.cargo_confianca ? 'Sim' : 'Não'
+        case 'loja_atuante':
+          return c.expand?.loja_atuante_id?.codigo || ''
+        case 'loja_registro':
+          return c.expand?.loja_registro_id?.codigo || ''
+        case 'admissao':
+          return c.data_admissao || ''
+        case 'vinculo':
+          return st.tipoVinculo || ''
+        case 'dias_restantes':
+          return st.diasRestantes ?? -9999
+        case 'situacao':
+          return stUnif.situacao || c.situacao || ''
+        default:
+          return ''
+      }
+    })
+  }, [colaboradoresQuadro, contratosMap, filtroVinculo, filtroApenasIncompletos, ordColaborador])
 
   // URL gerada para o link de admissão com origin atual
   const linkAdmissaoCompleto = useMemo(() => {
@@ -1328,15 +1376,88 @@ export const ColaboradoresLista: React.FC = () => {
               <table className="w-full text-xs text-left">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
                   <tr>
-                    <th className="p-3">Nome Completo</th>
-                    <th className="p-3">Cargo</th>
-                    <th className="p-3">Cargo de Confiança</th>
-                    <th className="p-3">Loja Atuante</th>
-                    <th className="p-3">Loja de Registro</th>
-                    <th className="p-3">Admissão</th>
-                    <th className="p-3">Tipo de Vínculo</th>
-                    <th className="p-3">Dias Restantes</th>
-                    <th className="p-3 text-center">Situação</th>
+                    <CabecalhoOrdenavel
+                      campo="nome"
+                      label="Nome Completo"
+                      ordenacao={ordColaborador}
+                      onOrdenar={(cp) =>
+                        setOrdColaborador((prev) => alternarOrdenacao(prev, cp, 'asc'))
+                      }
+                      className="p-3"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="cargo"
+                      label="Cargo"
+                      ordenacao={ordColaborador}
+                      onOrdenar={(cp) =>
+                        setOrdColaborador((prev) => alternarOrdenacao(prev, cp, 'asc'))
+                      }
+                      className="p-3"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="cargo_confianca"
+                      label="Cargo de Confiança"
+                      ordenacao={ordColaborador}
+                      onOrdenar={(cp) =>
+                        setOrdColaborador((prev) => alternarOrdenacao(prev, cp, 'asc'))
+                      }
+                      className="p-3"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="loja_atuante"
+                      label="Loja Atuante"
+                      ordenacao={ordColaborador}
+                      onOrdenar={(cp) =>
+                        setOrdColaborador((prev) => alternarOrdenacao(prev, cp, 'asc'))
+                      }
+                      className="p-3"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="loja_registro"
+                      label="Loja de Registro"
+                      ordenacao={ordColaborador}
+                      onOrdenar={(cp) =>
+                        setOrdColaborador((prev) => alternarOrdenacao(prev, cp, 'asc'))
+                      }
+                      className="p-3"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="admissao"
+                      label="Admissão"
+                      ordenacao={ordColaborador}
+                      onOrdenar={(cp) =>
+                        setOrdColaborador((prev) => alternarOrdenacao(prev, cp, 'desc'))
+                      }
+                      className="p-3"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="vinculo"
+                      label="Tipo de Vínculo"
+                      ordenacao={ordColaborador}
+                      onOrdenar={(cp) =>
+                        setOrdColaborador((prev) => alternarOrdenacao(prev, cp, 'asc'))
+                      }
+                      className="p-3"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="dias_restantes"
+                      label="Dias Restantes"
+                      ordenacao={ordColaborador}
+                      onOrdenar={(cp) =>
+                        setOrdColaborador((prev) => alternarOrdenacao(prev, cp, 'asc'))
+                      }
+                      className="p-3"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="situacao"
+                      label="Situação"
+                      ordenacao={ordColaborador}
+                      onOrdenar={(cp) =>
+                        setOrdColaborador((prev) => alternarOrdenacao(prev, cp, 'asc'))
+                      }
+                      alinhamento="center"
+                      className="p-3 text-center"
+                    />
                     <th className="p-3 text-right">Ação</th>
                   </tr>
                 </thead>

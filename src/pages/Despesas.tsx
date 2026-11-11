@@ -98,6 +98,11 @@ import { normalizarTexto } from '@/lib/fechamentoParser'
 import { FiltroCompetenciasMultiplas } from '@/components/despesas/FiltroCompetenciasMultiplas'
 import type { ClassificacaoDespesa, PeriodicidadeFiltroDespesa } from '@/types'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
+import {
+  CabecalhoOrdenavel,
+  alternarOrdenacao,
+  EstadoOrdenacao,
+} from '@/components/CabecalhoOrdenavel'
 
 export const Despesas: React.FC = () => {
   const { user, perfil } = useAuth()
@@ -3195,150 +3200,115 @@ export const Despesas: React.FC = () => {
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 select-none">
-                    <th
-                      className="p-2.5 font-semibold cursor-pointer hover:bg-slate-200/70 transition-colors"
-                      onClick={() => alternarOrdenacaoLancamentos('data')}
-                      title="Ordenar por data"
-                    >
-                      <div className="flex items-center gap-1">
-                        <span>Data (Dia)</span>
-                        <span className="text-[10px] text-slate-500">
-                          {ordenacaoLancamentos.key === 'data'
-                            ? ordenacaoLancamentos.dir === 'asc'
-                              ? '▲'
-                              : '▼'
-                            : '↕'}
-                        </span>
-                      </div>
-                    </th>
-                    <th
-                      className="p-2.5 font-semibold cursor-pointer hover:bg-slate-200/70 transition-colors"
-                      onClick={() => alternarOrdenacaoLancamentos('classificacao')}
-                      title="Ordenar por classificação"
-                    >
-                      <div className="flex items-center gap-1">
-                        <span>Classificação</span>
-                        <span className="text-[10px] text-slate-500">
-                          {ordenacaoLancamentos.key === 'classificacao'
-                            ? ordenacaoLancamentos.dir === 'asc'
-                              ? '▲'
-                              : '▼'
-                            : '↕'}
-                        </span>
-                      </div>
-                    </th>
-                    <th
-                      className="p-2.5 font-semibold cursor-pointer hover:bg-slate-200/70 transition-colors"
-                      onClick={() => alternarOrdenacaoLancamentos('fluxo')}
-                      title="Ordenar por fluxo"
-                    >
-                      <div className="flex items-center gap-1">
-                        <span>Fluxo</span>
-                        <span className="text-[10px] text-slate-500">
-                          {ordenacaoLancamentos.key === 'fluxo'
-                            ? ordenacaoLancamentos.dir === 'asc'
-                              ? '▲'
-                              : '▼'
-                            : '↕'}
-                        </span>
-                      </div>
-                    </th>
-                    <th
-                      className="p-2.5 font-semibold cursor-pointer hover:bg-slate-200/70 transition-colors"
-                      onClick={() => alternarOrdenacaoLancamentos('loja')}
-                      title="Ordenar por loja"
-                    >
-                      <div className="flex items-center gap-1">
-                        <span>Loja</span>
-                        <span className="text-[10px] text-slate-500">
-                          {ordenacaoLancamentos.key === 'loja'
-                            ? ordenacaoLancamentos.dir === 'asc'
-                              ? '▲'
-                              : '▼'
-                            : '↕'}
-                        </span>
-                      </div>
-                    </th>
-                    <th
-                      className="p-2.5 font-semibold cursor-pointer hover:bg-slate-200/70 transition-colors"
-                      onClick={() => alternarOrdenacaoLancamentos('grupo_fornecedor')}
-                      title="Ordenar por grupo/fornecedor"
-                    >
-                      <div className="flex items-center gap-1">
-                        <span>Grupo / Fornecedor</span>
-                        <span className="text-[10px] text-slate-500">
-                          {ordenacaoLancamentos.key === 'grupo_fornecedor'
-                            ? ordenacaoLancamentos.dir === 'asc'
-                              ? '▲'
-                              : '▼'
-                            : '↕'}
-                        </span>
-                      </div>
-                    </th>
-                    <th
-                      className="p-2.5 font-semibold cursor-pointer hover:bg-slate-200/70 transition-colors"
-                      onClick={() => alternarOrdenacaoLancamentos('descricao')}
-                      title="Ordenar por descrição"
-                    >
-                      <div className="flex items-center gap-1">
-                        <span>Descrição / Detalhe</span>
-                        <span className="text-[10px] text-slate-500">
-                          {ordenacaoLancamentos.key === 'descricao'
-                            ? ordenacaoLancamentos.dir === 'asc'
-                              ? '▲'
-                              : '▼'
-                            : '↕'}
-                        </span>
-                      </div>
-                    </th>
-                    <th
-                      className="p-2.5 font-semibold text-right cursor-pointer hover:bg-slate-200/70 transition-colors"
-                      onClick={() => alternarOrdenacaoLancamentos('valor')}
-                      title="Ordenar por valor"
-                    >
-                      <div className="flex items-center justify-end gap-1">
-                        <span>Valor (R$)</span>
-                        <span className="text-[10px] text-slate-500">
-                          {ordenacaoLancamentos.key === 'valor'
-                            ? ordenacaoLancamentos.dir === 'asc'
-                              ? '▲'
-                              : '▼'
-                            : '↕'}
-                        </span>
-                      </div>
-                    </th>
-                    <th
-                      className="p-2.5 font-semibold cursor-pointer hover:bg-slate-200/70 transition-colors"
-                      onClick={() => alternarOrdenacaoLancamentos('parcelamento')}
-                      title="Ordenar por parcelamento"
-                    >
-                      <div className="flex items-center gap-1">
-                        <span>Parcelamento</span>
-                        <span className="text-[10px] text-slate-500">
-                          {ordenacaoLancamentos.key === 'parcelamento'
-                            ? ordenacaoLancamentos.dir === 'asc'
-                              ? '▲'
-                              : '▼'
-                            : '↕'}
-                        </span>
-                      </div>
-                    </th>
-                    <th
-                      className="p-2.5 font-semibold cursor-pointer hover:bg-slate-200/70 transition-colors"
-                      onClick={() => alternarOrdenacaoLancamentos('situacao')}
-                      title="Ordenar por situação"
-                    >
-                      <div className="flex items-center gap-1">
-                        <span>Situação</span>
-                        <span className="text-[10px] text-slate-500">
-                          {ordenacaoLancamentos.key === 'situacao'
-                            ? ordenacaoLancamentos.dir === 'asc'
-                              ? '▲'
-                              : '▼'
-                            : '↕'}
-                        </span>
-                      </div>
-                    </th>
+                    <CabecalhoOrdenavel
+                      campo="data"
+                      label="Data (Dia)"
+                      ordenacao={{
+                        campo: ordenacaoLancamentos.key,
+                        direcao: ordenacaoLancamentos.dir,
+                      }}
+                      onOrdenar={(c) =>
+                        alternarOrdenacaoLancamentos(c as ColunaOrdenacaoLancamentos)
+                      }
+                      className="p-2.5 font-semibold"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="classificacao"
+                      label="Classificação"
+                      ordenacao={{
+                        campo: ordenacaoLancamentos.key,
+                        direcao: ordenacaoLancamentos.dir,
+                      }}
+                      onOrdenar={(c) =>
+                        alternarOrdenacaoLancamentos(c as ColunaOrdenacaoLancamentos)
+                      }
+                      className="p-2.5 font-semibold"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="fluxo"
+                      label="Fluxo"
+                      ordenacao={{
+                        campo: ordenacaoLancamentos.key,
+                        direcao: ordenacaoLancamentos.dir,
+                      }}
+                      onOrdenar={(c) =>
+                        alternarOrdenacaoLancamentos(c as ColunaOrdenacaoLancamentos)
+                      }
+                      className="p-2.5 font-semibold"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="loja"
+                      label="Loja"
+                      ordenacao={{
+                        campo: ordenacaoLancamentos.key,
+                        direcao: ordenacaoLancamentos.dir,
+                      }}
+                      onOrdenar={(c) =>
+                        alternarOrdenacaoLancamentos(c as ColunaOrdenacaoLancamentos)
+                      }
+                      className="p-2.5 font-semibold"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="grupo_fornecedor"
+                      label="Grupo / Fornecedor"
+                      ordenacao={{
+                        campo: ordenacaoLancamentos.key,
+                        direcao: ordenacaoLancamentos.dir,
+                      }}
+                      onOrdenar={(c) =>
+                        alternarOrdenacaoLancamentos(c as ColunaOrdenacaoLancamentos)
+                      }
+                      className="p-2.5 font-semibold"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="descricao"
+                      label="Descrição / Detalhe"
+                      ordenacao={{
+                        campo: ordenacaoLancamentos.key,
+                        direcao: ordenacaoLancamentos.dir,
+                      }}
+                      onOrdenar={(c) =>
+                        alternarOrdenacaoLancamentos(c as ColunaOrdenacaoLancamentos)
+                      }
+                      className="p-2.5 font-semibold"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="valor"
+                      label="Valor (R$)"
+                      ordenacao={{
+                        campo: ordenacaoLancamentos.key,
+                        direcao: ordenacaoLancamentos.dir,
+                      }}
+                      onOrdenar={(c) =>
+                        alternarOrdenacaoLancamentos(c as ColunaOrdenacaoLancamentos)
+                      }
+                      alinhamento="right"
+                      className="p-2.5 font-semibold text-right"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="parcelamento"
+                      label="Parcelamento"
+                      ordenacao={{
+                        campo: ordenacaoLancamentos.key,
+                        direcao: ordenacaoLancamentos.dir,
+                      }}
+                      onOrdenar={(c) =>
+                        alternarOrdenacaoLancamentos(c as ColunaOrdenacaoLancamentos)
+                      }
+                      className="p-2.5 font-semibold"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="situacao"
+                      label="Situação"
+                      ordenacao={{
+                        campo: ordenacaoLancamentos.key,
+                        direcao: ordenacaoLancamentos.dir,
+                      }}
+                      onOrdenar={(c) =>
+                        alternarOrdenacaoLancamentos(c as ColunaOrdenacaoLancamentos)
+                      }
+                      className="p-2.5 font-semibold"
+                    />
                     <th className="p-2.5 font-semibold">Auditoria</th>
                     {podeGerenciar && <th className="p-2.5 font-semibold text-center">Ações</th>}
                   </tr>

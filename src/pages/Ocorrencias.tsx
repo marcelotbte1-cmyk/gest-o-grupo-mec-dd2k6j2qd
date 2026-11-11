@@ -1,7 +1,13 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useState, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
+import {
+  CabecalhoOrdenavel,
+  alternarOrdenacao,
+  ordenarLista,
+  EstadoOrdenacao,
+} from '@/components/CabecalhoOrdenavel'
 import type { Ocorrencia } from '@/types'
 import { AlertTriangle, Plus, CheckCircle2, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -38,6 +44,35 @@ export const Ocorrencias: React.FC = () => {
 
   const [ocorrencias, setOcorrencias] = useState<Ocorrencia[]>([])
   const [loading, setLoading] = useState(true)
+
+  type ColunaOcorrencia = 'data' | 'loja' | 'tipo' | 'descricao' | 'valor' | 'prioridade' | 'status'
+  const [ordOcorrencia, setOrdOcorrencia] = useState<EstadoOrdenacao<ColunaOcorrencia> | null>({
+    campo: 'data',
+    direcao: 'desc',
+  })
+
+  const ocorrenciasOrdenadas = useMemo(() => {
+    return ordenarLista(ocorrencias, ordOcorrencia, (item, campo) => {
+      switch (campo) {
+        case 'data':
+          return item.created || ''
+        case 'loja':
+          return item.expand?.loja_id?.codigo || lojaAtiva?.codigo || ''
+        case 'tipo':
+          return item.tipo || ''
+        case 'descricao':
+          return item.descricao || ''
+        case 'valor':
+          return item.valor ?? -1
+        case 'prioridade':
+          return item.prioridade || ''
+        case 'status':
+          return item.status || ''
+        default:
+          return ''
+      }
+    })
+  }, [ocorrencias, ordOcorrencia, lojaAtiva])
   const [statusFiltro, setStatusFiltro] = useFiltroPersistente<string>(
     'ocorrencias',
     'status',
@@ -327,13 +362,58 @@ export const Ocorrencias: React.FC = () => {
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider text-[10px]">
               <tr>
-                <th className="p-3">Data</th>
-                <th className="p-3">Loja</th>
-                <th className="p-3">Tipo / Categoria</th>
-                <th className="p-3">Descrição</th>
-                <th className="p-3 text-right">Valor</th>
-                <th className="p-3 text-center">Prioridade</th>
-                <th className="p-3 text-center">Status</th>
+                <CabecalhoOrdenavel
+                  campo="data"
+                  label="Data"
+                  ordenacao={ordOcorrencia}
+                  onOrdenar={(c) => setOrdOcorrencia((prev) => alternarOrdenacao(prev, c, 'desc'))}
+                  className="p-3"
+                />
+                <CabecalhoOrdenavel
+                  campo="loja"
+                  label="Loja"
+                  ordenacao={ordOcorrencia}
+                  onOrdenar={(c) => setOrdOcorrencia((prev) => alternarOrdenacao(prev, c, 'asc'))}
+                  className="p-3"
+                />
+                <CabecalhoOrdenavel
+                  campo="tipo"
+                  label="Tipo / Categoria"
+                  ordenacao={ordOcorrencia}
+                  onOrdenar={(c) => setOrdOcorrencia((prev) => alternarOrdenacao(prev, c, 'asc'))}
+                  className="p-3"
+                />
+                <CabecalhoOrdenavel
+                  campo="descricao"
+                  label="Descrição"
+                  ordenacao={ordOcorrencia}
+                  onOrdenar={(c) => setOrdOcorrencia((prev) => alternarOrdenacao(prev, c, 'asc'))}
+                  className="p-3"
+                />
+                <CabecalhoOrdenavel
+                  campo="valor"
+                  label="Valor"
+                  ordenacao={ordOcorrencia}
+                  onOrdenar={(c) => setOrdOcorrencia((prev) => alternarOrdenacao(prev, c, 'desc'))}
+                  alinhamento="right"
+                  className="p-3 text-right"
+                />
+                <CabecalhoOrdenavel
+                  campo="prioridade"
+                  label="Prioridade"
+                  ordenacao={ordOcorrencia}
+                  onOrdenar={(c) => setOrdOcorrencia((prev) => alternarOrdenacao(prev, c, 'asc'))}
+                  alinhamento="center"
+                  className="p-3 text-center"
+                />
+                <CabecalhoOrdenavel
+                  campo="status"
+                  label="Status"
+                  ordenacao={ordOcorrencia}
+                  onOrdenar={(c) => setOrdOcorrencia((prev) => alternarOrdenacao(prev, c, 'asc'))}
+                  alinhamento="center"
+                  className="p-3 text-center"
+                />
                 <th className="p-3 text-center">Ações</th>
               </tr>
             </thead>
@@ -344,14 +424,14 @@ export const Ocorrencias: React.FC = () => {
                     Carregando fila de ocorrências...
                   </td>
                 </tr>
-              ) : ocorrencias.length === 0 ? (
+              ) : ocorrenciasOrdenadas.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="p-8 text-center text-slate-400">
                     Nenhuma ocorrência encontrada para este filtro.
                   </td>
                 </tr>
               ) : (
-                ocorrencias.map((oc) => {
+                ocorrenciasOrdenadas.map((oc) => {
                   const podeExcluir = podeExcluirOcorrencia(oc)
 
                   return (

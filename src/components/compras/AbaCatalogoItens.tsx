@@ -4,6 +4,12 @@ import {
   alternarAtivoItemCatalogo,
   excluirItensCatalogoEmLote,
 } from '@/services/compras'
+import {
+  CabecalhoOrdenavel,
+  alternarOrdenacao,
+  ordenarLista,
+  EstadoOrdenacao,
+} from '@/components/CabecalhoOrdenavel'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -65,9 +71,15 @@ export const AbaCatalogoItens: React.FC<AbaCatalogoItensProps> = ({
     return Array.from(setCats).sort((a, b) => a.localeCompare(b, 'pt-BR'))
   }, [catalogo])
 
+  type ColunaCatalogo = 'categoria' | 'item' | 'unidade' | 'lojas' | 'status'
+  const [ordCatalogo, setOrdCatalogo] = useState<EstadoOrdenacao<ColunaCatalogo> | null>({
+    campo: 'categoria',
+    direcao: 'asc',
+  })
+
   // Filtros aplicados
   const itensFiltrados = useMemo(() => {
-    return catalogo.filter((it) => {
+    const filtrados = catalogo.filter((it) => {
       if (categoriaFiltro !== 'todas' && it.categoria !== categoriaFiltro) return false
       if (statusFiltro === 'ativos' && !it.ativo) return false
       if (statusFiltro === 'inativos' && it.ativo) return false
@@ -86,7 +98,24 @@ export const AbaCatalogoItens: React.FC<AbaCatalogoItensProps> = ({
       }
       return true
     })
-  }, [catalogo, categoriaFiltro, statusFiltro, lojaFiltro, busca])
+
+    return ordenarLista(filtrados, ordCatalogo, (it, campo) => {
+      switch (campo) {
+        case 'categoria':
+          return it.categoria || ''
+        case 'item':
+          return it.item || ''
+        case 'unidade':
+          return it.unidade || ''
+        case 'lojas':
+          return Array.isArray(it.lojas_codigos) ? it.lojas_codigos.join(', ') : ''
+        case 'status':
+          return it.ativo ? 'Ativo' : 'Inativo'
+        default:
+          return ''
+      }
+    })
+  }, [catalogo, categoriaFiltro, statusFiltro, lojaFiltro, busca, ordCatalogo])
 
   const handleAlternarAtivo = async (item: ComprasCatalogoItem) => {
     if (!podeEditar) return
@@ -220,11 +249,42 @@ export const AbaCatalogoItens: React.FC<AbaCatalogoItensProps> = ({
           <table className="w-full text-left text-xs divide-y divide-slate-100">
             <thead className="bg-slate-100/60 text-[11px] font-bold text-slate-700 uppercase">
               <tr>
-                <th className="px-3 py-2">CATEGORIA</th>
-                <th className="px-3 py-2">ITEM / MATERIAL</th>
-                <th className="px-3 py-2">UNIDADE</th>
-                <th className="px-3 py-2">LOJAS</th>
-                <th className="px-3 py-2 text-center">STATUS</th>
+                <CabecalhoOrdenavel
+                  campo="categoria"
+                  label="CATEGORIA"
+                  ordenacao={ordCatalogo}
+                  onOrdenar={(c) => setOrdCatalogo((prev) => alternarOrdenacao(prev, c, 'asc'))}
+                  className="px-3 py-2"
+                />
+                <CabecalhoOrdenavel
+                  campo="item"
+                  label="ITEM / MATERIAL"
+                  ordenacao={ordCatalogo}
+                  onOrdenar={(c) => setOrdCatalogo((prev) => alternarOrdenacao(prev, c, 'asc'))}
+                  className="px-3 py-2"
+                />
+                <CabecalhoOrdenavel
+                  campo="unidade"
+                  label="UNIDADE"
+                  ordenacao={ordCatalogo}
+                  onOrdenar={(c) => setOrdCatalogo((prev) => alternarOrdenacao(prev, c, 'asc'))}
+                  className="px-3 py-2"
+                />
+                <CabecalhoOrdenavel
+                  campo="lojas"
+                  label="LOJAS"
+                  ordenacao={ordCatalogo}
+                  onOrdenar={(c) => setOrdCatalogo((prev) => alternarOrdenacao(prev, c, 'asc'))}
+                  className="px-3 py-2"
+                />
+                <CabecalhoOrdenavel
+                  campo="status"
+                  label="STATUS"
+                  ordenacao={ordCatalogo}
+                  onOrdenar={(c) => setOrdCatalogo((prev) => alternarOrdenacao(prev, c, 'asc'))}
+                  alinhamento="center"
+                  className="px-3 py-2 text-center"
+                />
                 {podeEditar && <th className="px-3 py-2 text-center">AÇÕES</th>}
               </tr>
             </thead>

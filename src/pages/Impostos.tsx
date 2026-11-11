@@ -2,6 +2,12 @@ import React, { useState, useEffect, useMemo } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
 import pb from '@/lib/pocketbase/client'
+import {
+  CabecalhoOrdenavel,
+  alternarOrdenacao,
+  ordenarLista,
+  EstadoOrdenacao,
+} from '@/components/CabecalhoOrdenavel'
 import type { Loja, Empresa } from '@/types'
 import {
   carregarGradeCompletaImpostosLoja,
@@ -493,6 +499,16 @@ export const Impostos: React.FC = () => {
     return ultimoMesComDados.mediaMovel12Meses || 0
   }, [ultimoMesComDados])
 
+  type ColunaImposto =
+    | 'periodo'
+    | 'mes_pagto'
+    | 'faturamento'
+    | 'impostos'
+    | 'aliquota'
+    | 'media_movel'
+    | 'rbt12'
+  const [ordImposto, setOrdImposto] = useState<EstadoOrdenacao<ColunaImposto> | null>(null)
+
   // Agrupamento das linhas da grade conforme a PERIODICIDADE selecionada:
   // Mensal / Trimestral / Semestral / Anual
   const linhasGradeAgrupadas = useMemo<LinhaPeriodicidadeAgrupada[]>(() => {
@@ -611,8 +627,29 @@ export const Impostos: React.FC = () => {
       })
     }
 
-    return resultado
-  }, [linhasFiltradasPeriodo, periodicidade])
+    if (!ordImposto) return resultado
+
+    return ordenarLista(resultado, ordImposto, (l, campo) => {
+      switch (campo) {
+        case 'periodo':
+          return l.chave || ''
+        case 'mes_pagto':
+          return l.mesPagamento || ''
+        case 'faturamento':
+          return l.faturamento || 0
+        case 'impostos':
+          return l.impostos || 0
+        case 'aliquota':
+          return l.percentualImpostos || 0
+        case 'media_movel':
+          return l.mediaMovel12Meses || 0
+        case 'rbt12':
+          return l.rbt12Acumulado || 0
+        default:
+          return ''
+      }
+    })
+  }, [linhasFiltradasPeriodo, periodicidade, ordImposto])
 
   // Ações de Lançamento / Edição Manual
   const handleAbrirNovoLancamento = (compSugerida?: string) => {
@@ -1029,31 +1066,66 @@ export const Impostos: React.FC = () => {
           <table className="w-full text-xs text-left border-collapse">
             <thead className="bg-slate-100/80 text-slate-700 font-semibold border-b border-slate-200">
               <tr>
-                <th className="p-2.5 border-r border-slate-200 sticky left-0 bg-slate-100 z-10 w-44">
-                  {periodicidade === 'mensal' ? 'Competência' : 'Período Agrupado'}
-                </th>
-                <th className="p-2.5 text-center border-r border-slate-200 w-24">Mês Pagto</th>
-                <th className="p-2.5 text-right border-r border-slate-200 font-bold">
-                  Faturamento Fiscal (R$)
-                </th>
+                <CabecalhoOrdenavel
+                  campo="periodo"
+                  label={periodicidade === 'mensal' ? 'Competência' : 'Período Agrupado'}
+                  ordenacao={ordImposto}
+                  onOrdenar={(c) => setOrdImposto((prev) => alternarOrdenacao(prev, c, 'asc'))}
+                  className="p-2.5 border-r border-slate-200 sticky left-0 bg-slate-100 z-10 w-44"
+                />
+                <CabecalhoOrdenavel
+                  campo="mes_pagto"
+                  label="Mês Pagto"
+                  ordenacao={ordImposto}
+                  onOrdenar={(c) => setOrdImposto((prev) => alternarOrdenacao(prev, c, 'asc'))}
+                  alinhamento="center"
+                  className="p-2.5 text-center border-r border-slate-200 w-24"
+                />
+                <CabecalhoOrdenavel
+                  campo="faturamento"
+                  label="Faturamento Fiscal (R$)"
+                  ordenacao={ordImposto}
+                  onOrdenar={(c) => setOrdImposto((prev) => alternarOrdenacao(prev, c, 'desc'))}
+                  alinhamento="right"
+                  className="p-2.5 text-right border-r border-slate-200 font-bold"
+                />
                 <th className="p-2.5 text-center border-r border-slate-200 w-28">Fonte RBT12</th>
-                <th className="p-2.5 text-right border-r border-slate-200 text-rose-900 font-bold">
-                  {ehL1LucroPresumido
-                    ? 'Simples Federal L01 (ICMS dif + PIS + COFINS + IRPJ + CSLL)'
-                    : 'Impostos / Simples Federal'}
-                </th>
-                <th className="p-2.5 text-center border-r border-slate-200 font-bold bg-amber-50/50">
-                  <span>% Alíquota Efetiva</span>
-                  <span className="block text-[10px] font-normal text-amber-900">
-                    (DARF ÷ Fat. Competência)
-                  </span>
-                </th>
-                <th className="p-2.5 text-center border-r border-slate-200">
-                  Média Móvel 12 Meses (Estrutural)
-                </th>
-                <th className="p-2.5 text-right border-r border-slate-200 font-medium">
-                  {ehL1LucroPresumido ? 'Faturamento 12M' : 'RBT12 Acumulado (R$)'}
-                </th>
+                <CabecalhoOrdenavel
+                  campo="impostos"
+                  label={
+                    ehL1LucroPresumido
+                      ? 'Simples Federal L01 (ICMS dif + PIS + COFINS + IRPJ + CSLL)'
+                      : 'Impostos / Simples Federal'
+                  }
+                  ordenacao={ordImposto}
+                  onOrdenar={(c) => setOrdImposto((prev) => alternarOrdenacao(prev, c, 'desc'))}
+                  alinhamento="right"
+                  className="p-2.5 text-right border-r border-slate-200 text-rose-900 font-bold"
+                />
+                <CabecalhoOrdenavel
+                  campo="aliquota"
+                  label="% Alíquota Efetiva"
+                  ordenacao={ordImposto}
+                  onOrdenar={(c) => setOrdImposto((prev) => alternarOrdenacao(prev, c, 'desc'))}
+                  alinhamento="center"
+                  className="p-2.5 text-center border-r border-slate-200 font-bold bg-amber-50/50"
+                />
+                <CabecalhoOrdenavel
+                  campo="media_movel"
+                  label="Média Móvel 12 Meses (Estrutural)"
+                  ordenacao={ordImposto}
+                  onOrdenar={(c) => setOrdImposto((prev) => alternarOrdenacao(prev, c, 'desc'))}
+                  alinhamento="center"
+                  className="p-2.5 text-center border-r border-slate-200"
+                />
+                <CabecalhoOrdenavel
+                  campo="rbt12"
+                  label={ehL1LucroPresumido ? 'Faturamento 12M' : 'RBT12 Acumulado (R$)'}
+                  ordenacao={ordImposto}
+                  onOrdenar={(c) => setOrdImposto((prev) => alternarOrdenacao(prev, c, 'desc'))}
+                  alinhamento="right"
+                  className="p-2.5 text-right border-r border-slate-200 font-medium"
+                />
                 {podeLancarOuEditar && periodicidade === 'mensal' && !isTodasLojas && (
                   <th className="p-2.5 text-center w-20 font-medium">Ações</th>
                 )}

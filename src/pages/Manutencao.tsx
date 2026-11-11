@@ -15,10 +15,17 @@ import {
   classificarPrazoPreventiva,
   calcularProximaData,
   obterMesConclusao,
+  formatarMesConclusaoMmAa,
   formatarDataIso,
   parseDataLocal,
   ResultadoImportacaoGeral,
 } from '@/services/manutencaoService'
+import {
+  CabecalhoOrdenavel,
+  alternarOrdenacao,
+  ordenarLista,
+  EstadoOrdenacao,
+} from '@/components/CabecalhoOrdenavel'
 import type {
   ManutencaoPreventiva,
   ManutencaoCorretiva,
@@ -144,11 +151,37 @@ export default function ManutencaoPage() {
   const [formCorrSituacao, setFormCorrSituacao] = useState<SituacaoManutencaoCorretiva>('Pendente')
   const [formCorrPrioridade, setFormCorrPrioridade] =
     useState<PrioridadeManutencaoCorretiva>('Média')
-  const [formCorrResponsavel, setFormCorrResponsavel] = useState('')
-  const [formCorrLocal, setFormCorrLocal] = useState('')
+  const [formCorrLocal, setFormCorrLocal] = useState('Taubaté Centro')
   const [formCorrSemanaData, setFormCorrSemanaData] = useState('')
-  const [formCorrComprar, setFormCorrComprar] = useState('')
   const [formCorrObservacao, setFormCorrObservacao] = useState('')
+
+  // Ordenação visual das grades
+  type ColunaPreventiva =
+    | 'numero'
+    | 'loja'
+    | 'atividade'
+    | 'periodicidade'
+    | 'data_realizacao'
+    | 'data_a_ser_feita'
+    | 'mes_conclusao'
+    | 'observacao'
+  const [ordPreventiva, setOrdPreventiva] = useState<EstadoOrdenacao<ColunaPreventiva> | null>({
+    campo: 'data_a_ser_feita',
+    direcao: 'asc',
+  })
+
+  type ColunaCorretiva =
+    | 'data'
+    | 'loja'
+    | 'atividade_servico'
+    | 'prioridade'
+    | 'situacao'
+    | 'local'
+    | 'observacao'
+  const [ordCorretiva, setOrdCorretiva] = useState<EstadoOrdenacao<ColunaCorretiva> | null>({
+    campo: 'data',
+    direcao: 'desc',
+  })
 
   // ========================================================
   // CARREGAMENTO DE DADOS
@@ -362,10 +395,8 @@ export default function ManutencaoPage() {
     setFormCorrAtividade('')
     setFormCorrSituacao('Pendente')
     setFormCorrPrioridade('Média')
-    setFormCorrResponsavel('')
-    setFormCorrLocal('')
+    setFormCorrLocal('Taubaté Centro')
     setFormCorrSemanaData('')
-    setFormCorrComprar('')
     setFormCorrObservacao('')
     setModalNovaCorretiva(true)
   }
@@ -377,10 +408,8 @@ export default function ManutencaoPage() {
     setFormCorrAtividade(item.atividade_servico)
     setFormCorrSituacao(item.situacao)
     setFormCorrPrioridade(item.prioridade)
-    setFormCorrResponsavel(item.responsavel || '')
-    setFormCorrLocal(item.local || '')
+    setFormCorrLocal(item.local || 'Taubaté Centro')
     setFormCorrSemanaData(item.semana_data || '')
-    setFormCorrComprar(item.comprar || '')
     setFormCorrObservacao(item.observacao || '')
     setModalNovaCorretiva(true)
   }
@@ -403,10 +432,8 @@ export default function ManutencaoPage() {
           atividade_servico: formCorrAtividade,
           situacao: formCorrSituacao,
           prioridade: formCorrPrioridade,
-          responsavel: formCorrResponsavel,
           local: formCorrLocal,
           semana_data: formCorrSemanaData,
-          comprar: formCorrComprar,
           observacao: formCorrObservacao,
         })
         toast.success('Manutenção corretiva atualizada')
@@ -417,10 +444,8 @@ export default function ManutencaoPage() {
           atividade_servico: formCorrAtividade,
           situacao: formCorrSituacao,
           prioridade: formCorrPrioridade,
-          responsavel: formCorrResponsavel,
           local: formCorrLocal,
           semana_data: formCorrSemanaData,
-          comprar: formCorrComprar,
           observacao: formCorrObservacao,
         })
         toast.success('Manutenção corretiva registrada')
@@ -475,7 +500,7 @@ export default function ManutencaoPage() {
   const hojeStr = useMemo(() => formatarDataIso(new Date()), [])
 
   const itensPreventivaFiltrados = useMemo(() => {
-    return itensPreventiva.filter((item) => {
+    const filtrados = itensPreventiva.filter((item) => {
       if (buscaPreventiva) {
         const termo = buscaPreventiva.toLowerCase()
         const ativMatch = item.atividade.toLowerCase().includes(termo)
@@ -491,7 +516,32 @@ export default function ManutencaoPage() {
 
       return true
     })
-  }, [itensPreventiva, buscaPreventiva, filtroPrazoPreventiva, hojeStr])
+
+    return ordenarLista(filtrados, ordPreventiva, (item, campo) => {
+      switch (campo) {
+        case 'numero':
+          return item.numero ?? 0
+        case 'loja':
+          return item.expand?.loja_id?.codigo || ''
+        case 'atividade':
+          return item.atividade || ''
+        case 'periodicidade':
+          return item.periodicidade || ''
+        case 'data_realizacao':
+          return item.data_realizacao || ''
+        case 'data_a_ser_feita':
+          return item.data_a_ser_feita || ''
+        case 'mes_conclusao': {
+          const { mmAa } = formatarMesConclusaoMmAa(item.mes_conclusao, item.data_a_ser_feita)
+          return mmAa || ''
+        }
+        case 'observacao':
+          return item.observacao || ''
+        default:
+          return ''
+      }
+    })
+  }, [itensPreventiva, buscaPreventiva, filtroPrazoPreventiva, hojeStr, ordPreventiva])
 
   const contagemPreventiva = useMemo(() => {
     let vencidas = 0
@@ -507,18 +557,38 @@ export default function ManutencaoPage() {
   }, [itensPreventiva, hojeStr])
 
   const itensCorretivaFiltrados = useMemo(() => {
-    return itensCorretiva.filter((item) => {
+    const filtrados = itensCorretiva.filter((item) => {
       if (buscaCorretiva) {
         const termo = buscaCorretiva.toLowerCase()
         const ativMatch = item.atividade_servico.toLowerCase().includes(termo)
-        const respMatch = (item.responsavel || '').toLowerCase().includes(termo)
         const localMatch = (item.local || '').toLowerCase().includes(termo)
         const obsMatch = (item.observacao || '').toLowerCase().includes(termo)
-        if (!ativMatch && !respMatch && !localMatch && !obsMatch) return false
+        if (!ativMatch && !localMatch && !obsMatch) return false
       }
       return true
     })
-  }, [itensCorretiva, buscaCorretiva])
+
+    return ordenarLista(filtrados, ordCorretiva, (item, campo) => {
+      switch (campo) {
+        case 'data':
+          return item.data || ''
+        case 'loja':
+          return item.expand?.loja_id?.codigo || ''
+        case 'atividade_servico':
+          return item.atividade_servico || ''
+        case 'prioridade':
+          return item.prioridade || ''
+        case 'situacao':
+          return item.situacao || ''
+        case 'local':
+          return item.local || ''
+        case 'observacao':
+          return item.observacao || ''
+        default:
+          return ''
+      }
+    })
+  }, [itensCorretiva, buscaCorretiva, ordCorretiva])
 
   const contagemCorretiva = useMemo(() => {
     let pendentes = 0
@@ -793,22 +863,78 @@ export default function ManutencaoPage() {
               <table className="w-full text-xs text-left">
                 <thead className="bg-muted/70 text-muted-foreground font-semibold border-b">
                   <tr>
-                    <th className="py-2.5 px-3 uppercase tracking-wider text-[11px] w-12">NR</th>
-                    <th className="py-2.5 px-3 uppercase tracking-wider text-[11px] w-28">LOJA</th>
-                    <th className="py-2.5 px-3 uppercase tracking-wider text-[11px]">
-                      ATIVIDADE DE MANUTENÇÃO
-                    </th>
-                    <th className="py-2.5 px-3 uppercase tracking-wider text-[11px] w-28">PRAZO</th>
-                    <th className="py-2.5 px-3 uppercase tracking-wider text-[11px] w-28">
-                      DATA REALIZAÇÃO
-                    </th>
-                    <th className="py-2.5 px-3 uppercase tracking-wider text-[11px] w-32">
-                      DATA A SER FEITA
-                    </th>
-                    <th className="py-2.5 px-3 uppercase tracking-wider text-[11px] w-28">
-                      MÊS CONCLUSÃO
-                    </th>
-                    <th className="py-2.5 px-3 uppercase tracking-wider text-[11px]">OBSERVAÇÃO</th>
+                    <CabecalhoOrdenavel
+                      campo="numero"
+                      label="NR"
+                      ordenacao={ordPreventiva}
+                      onOrdenar={(c) =>
+                        setOrdPreventiva((prev) => alternarOrdenacao(prev, c, 'asc'))
+                      }
+                      className="py-2.5 px-3 text-[11px] w-12"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="loja"
+                      label="LOJA"
+                      ordenacao={ordPreventiva}
+                      onOrdenar={(c) =>
+                        setOrdPreventiva((prev) => alternarOrdenacao(prev, c, 'asc'))
+                      }
+                      className="py-2.5 px-3 text-[11px] w-28"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="atividade"
+                      label="ATIVIDADE DE MANUTENÇÃO"
+                      ordenacao={ordPreventiva}
+                      onOrdenar={(c) =>
+                        setOrdPreventiva((prev) => alternarOrdenacao(prev, c, 'asc'))
+                      }
+                      className="py-2.5 px-3 text-[11px]"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="periodicidade"
+                      label="PRAZO"
+                      ordenacao={ordPreventiva}
+                      onOrdenar={(c) =>
+                        setOrdPreventiva((prev) => alternarOrdenacao(prev, c, 'asc'))
+                      }
+                      className="py-2.5 px-3 text-[11px] w-28"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="data_realizacao"
+                      label="DATA REALIZAÇÃO"
+                      ordenacao={ordPreventiva}
+                      onOrdenar={(c) =>
+                        setOrdPreventiva((prev) => alternarOrdenacao(prev, c, 'desc'))
+                      }
+                      className="py-2.5 px-3 text-[11px] w-28"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="data_a_ser_feita"
+                      label="DATA A SER FEITA"
+                      ordenacao={ordPreventiva}
+                      onOrdenar={(c) =>
+                        setOrdPreventiva((prev) => alternarOrdenacao(prev, c, 'asc'))
+                      }
+                      className="py-2.5 px-3 text-[11px] w-32"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="mes_conclusao"
+                      label="MÊS CONCLUSÃO"
+                      ordenacao={ordPreventiva}
+                      onOrdenar={(c) =>
+                        setOrdPreventiva((prev) => alternarOrdenacao(prev, c, 'asc'))
+                      }
+                      className="py-2.5 px-3 text-[11px] w-28"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="observacao"
+                      label="OBSERVAÇÃO"
+                      ordenacao={ordPreventiva}
+                      onOrdenar={(c) =>
+                        setOrdPreventiva((prev) => alternarOrdenacao(prev, c, 'asc'))
+                      }
+                      className="py-2.5 px-3 text-[11px]"
+                    />
                     <th className="py-2.5 px-3 uppercase tracking-wider text-[11px] text-right w-44">
                       AÇÕES
                     </th>
@@ -894,15 +1020,30 @@ export default function ManutencaoPage() {
                               </span>
                             )}
                           </td>
-                          <td className="py-2.5 px-3 whitespace-nowrap text-muted-foreground">
-                            {item.mes_conclusao || obterMesConclusao(item.data_a_ser_feita) || '-'}
-                          </td>
-                          <td
-                            className="py-2.5 px-3 text-muted-foreground truncate max-w-xs"
-                            title={item.observacao}
-                          >
-                            {item.observacao || '-'}
-                          </td>
+                          {(() => {
+                            const { mmAa, textoResidual } = formatarMesConclusaoMmAa(
+                              item.mes_conclusao,
+                              item.data_a_ser_feita,
+                            )
+                            const obsCombinada = [item.observacao, textoResidual]
+                              .filter(Boolean)
+                              .filter((v, i, arr) => arr.indexOf(v) === i)
+                              .join(' — ')
+
+                            return (
+                              <>
+                                <td className="py-2.5 px-3 whitespace-nowrap font-medium text-foreground">
+                                  {mmAa || '-'}
+                                </td>
+                                <td
+                                  className="py-2.5 px-3 text-muted-foreground max-w-md break-words"
+                                  title={obsCombinada || undefined}
+                                >
+                                  {obsCombinada || '-'}
+                                </td>
+                              </>
+                            )
+                          })()}
                           <td className="py-2.5 px-3 text-right whitespace-nowrap">
                             <div className="flex items-center justify-end gap-1">
                               <Button
@@ -1093,25 +1234,69 @@ export default function ManutencaoPage() {
               <table className="w-full text-xs text-left">
                 <thead className="bg-muted/70 text-muted-foreground font-semibold border-b">
                   <tr>
-                    <th className="py-2.5 px-3 uppercase tracking-wider text-[11px] w-24">DATA</th>
-                    <th className="py-2.5 px-3 uppercase tracking-wider text-[11px] w-28">LOJA</th>
-                    <th className="py-2.5 px-3 uppercase tracking-wider text-[11px]">
-                      ATIVIDADE / SERVIÇO
-                    </th>
-                    <th className="py-2.5 px-3 uppercase tracking-wider text-[11px] w-24">
-                      PRIORIDADE
-                    </th>
-                    <th className="py-2.5 px-3 uppercase tracking-wider text-[11px] w-24">
-                      SITUAÇÃO
-                    </th>
-                    <th className="py-2.5 px-3 uppercase tracking-wider text-[11px] w-32">
-                      RESPONSÁVEL
-                    </th>
-                    <th className="py-2.5 px-3 uppercase tracking-wider text-[11px] w-28">LOCAL</th>
-                    <th className="py-2.5 px-3 uppercase tracking-wider text-[11px] w-28">
-                      COMPRAR
-                    </th>
-                    <th className="py-2.5 px-3 uppercase tracking-wider text-[11px]">OBSERVAÇÃO</th>
+                    <CabecalhoOrdenavel
+                      campo="data"
+                      label="DATA"
+                      ordenacao={ordCorretiva}
+                      onOrdenar={(c) =>
+                        setOrdCorretiva((prev) => alternarOrdenacao(prev, c, 'desc'))
+                      }
+                      className="py-2.5 px-3 text-[11px] w-24"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="loja"
+                      label="LOJA"
+                      ordenacao={ordCorretiva}
+                      onOrdenar={(c) =>
+                        setOrdCorretiva((prev) => alternarOrdenacao(prev, c, 'asc'))
+                      }
+                      className="py-2.5 px-3 text-[11px] w-28"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="atividade_servico"
+                      label="ATIVIDADE / SERVIÇO"
+                      ordenacao={ordCorretiva}
+                      onOrdenar={(c) =>
+                        setOrdCorretiva((prev) => alternarOrdenacao(prev, c, 'asc'))
+                      }
+                      className="py-2.5 px-3 text-[11px]"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="prioridade"
+                      label="PRIORIDADE"
+                      ordenacao={ordCorretiva}
+                      onOrdenar={(c) =>
+                        setOrdCorretiva((prev) => alternarOrdenacao(prev, c, 'asc'))
+                      }
+                      className="py-2.5 px-3 text-[11px] w-24"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="situacao"
+                      label="SITUAÇÃO"
+                      ordenacao={ordCorretiva}
+                      onOrdenar={(c) =>
+                        setOrdCorretiva((prev) => alternarOrdenacao(prev, c, 'asc'))
+                      }
+                      className="py-2.5 px-3 text-[11px] w-24"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="local"
+                      label="LOCAL"
+                      ordenacao={ordCorretiva}
+                      onOrdenar={(c) =>
+                        setOrdCorretiva((prev) => alternarOrdenacao(prev, c, 'asc'))
+                      }
+                      className="py-2.5 px-3 text-[11px] w-36"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="observacao"
+                      label="OBSERVAÇÃO"
+                      ordenacao={ordCorretiva}
+                      onOrdenar={(c) =>
+                        setOrdCorretiva((prev) => alternarOrdenacao(prev, c, 'asc'))
+                      }
+                      className="py-2.5 px-3 text-[11px]"
+                    />
                     <th className="py-2.5 px-3 uppercase tracking-wider text-[11px] text-right w-36">
                       AÇÕES
                     </th>
@@ -1181,16 +1366,10 @@ export default function ManutencaoPage() {
                             )}
                           </td>
                           <td className="py-2.5 px-3 whitespace-nowrap text-muted-foreground">
-                            {item.responsavel || '-'}
-                          </td>
-                          <td className="py-2.5 px-3 whitespace-nowrap text-muted-foreground">
                             {item.local || '-'}
                           </td>
-                          <td className="py-2.5 px-3 whitespace-nowrap text-muted-foreground">
-                            {item.comprar || '-'}
-                          </td>
                           <td
-                            className="py-2.5 px-3 text-muted-foreground truncate max-w-xs"
+                            className="py-2.5 px-3 text-muted-foreground break-words min-w-[200px]"
                             title={item.observacao}
                           >
                             {item.observacao || '-'}
@@ -1633,43 +1812,25 @@ export default function ManutencaoPage() {
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <Label className="text-xs">Responsável</Label>
-                <Input
-                  placeholder="Ex: Técnico Pedro, Eletricista..."
-                  value={formCorrResponsavel}
-                  onChange={(e) => setFormCorrResponsavel(e.target.value)}
-                  className="h-8 text-xs mt-1"
-                />
-              </div>
-
-              <div>
                 <Label className="text-xs">Local</Label>
-                <Input
-                  placeholder="Ex: Salão de vendas, Estoque, Cozinha..."
-                  value={formCorrLocal}
-                  onChange={(e) => setFormCorrLocal(e.target.value)}
-                  className="h-8 text-xs mt-1"
-                />
+                <Select value={formCorrLocal} onValueChange={setFormCorrLocal}>
+                  <SelectTrigger className="h-8 text-xs mt-1">
+                    <SelectValue placeholder="Selecione o local" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Taubaté Centro">Taubaté Centro</SelectItem>
+                    <SelectItem value="Taubaté Shopping">Taubaté Shopping</SelectItem>
+                    <SelectItem value="Shopping Patio Pinda">Shopping Patio Pinda</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
-            </div>
 
-            <div className="grid grid-cols-2 gap-3">
               <div>
                 <Label className="text-xs">Semana / Data Prevista</Label>
                 <Input
                   placeholder="Ex: Semana 3 / 22/04..."
                   value={formCorrSemanaData}
                   onChange={(e) => setFormCorrSemanaData(e.target.value)}
-                  className="h-8 text-xs mt-1"
-                />
-              </div>
-
-              <div>
-                <Label className="text-xs">Comprar (Peças / Insumos)</Label>
-                <Input
-                  placeholder="Ex: 2 lâmpadas LED tubular, disjuntor 32A..."
-                  value={formCorrComprar}
-                  onChange={(e) => setFormCorrComprar(e.target.value)}
                   className="h-8 text-xs mt-1"
                 />
               </div>

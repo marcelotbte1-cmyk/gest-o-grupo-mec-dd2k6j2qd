@@ -1,7 +1,13 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useState, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
+import {
+  CabecalhoOrdenavel,
+  alternarOrdenacao,
+  ordenarLista,
+  EstadoOrdenacao,
+} from '@/components/CabecalhoOrdenavel'
 import type { Fechamento } from '@/types'
 import {
   Receipt,
@@ -94,6 +100,61 @@ export const FechamentosLista: React.FC = () => {
   // Operação selecionada: Cacau Show ativa, demais em implantação
   const [operacaoSelecionada, setOperacaoSelecionada] = useState<string>('cacau_show')
   const [abaAtiva, setAbaAtiva] = useState<'historico' | 'sobras_faltas'>('historico')
+
+  type ColunaFechamento =
+    | 'data'
+    | 'loja'
+    | 'responsavel'
+    | 'total_loja'
+    | 'mazza'
+    | 'faturamento'
+    | 'dinheiro'
+    | 'envelope'
+    | 'sangria'
+    | 'conciliacao'
+  const [ordFechamento, setOrdFechamento] = useState<EstadoOrdenacao<ColunaFechamento> | null>({
+    campo: 'data',
+    direcao: 'desc',
+  })
+
+  const fechamentosOrdenados = useMemo(() => {
+    return ordenarLista(fechamentos, ordFechamento, (f, campo) => {
+      const dataStr = f.data ? f.data.split('T')[0] : ''
+      const totalLoja = f.total_loja ?? (f.total_dia || 0) - (f.total_mazza || 0)
+      const totalMazza = f.total_mazza || 0
+      const ehAuditado = !!(f.auditado && (f.valor_final_auditado || 0) > 0)
+      const faturamentoOficial = ehAuditado
+        ? f.valor_final_auditado!
+        : f.total_dia || totalLoja + totalMazza
+      const fundo = f.fundo_contado || f.fundo_esperado || 0
+      const dinheiroLiquido = Math.max(0, (f.total_dinheiro || 0) - fundo)
+
+      switch (campo) {
+        case 'data':
+          return dataStr
+        case 'loja':
+          return f.expand?.loja_id?.codigo || ''
+        case 'responsavel':
+          return f.responsavel_nome || ''
+        case 'total_loja':
+          return totalLoja
+        case 'mazza':
+          return totalMazza
+        case 'faturamento':
+          return faturamentoOficial
+        case 'dinheiro':
+          return dinheiroLiquido
+        case 'envelope':
+          return f.total_envelope || 0
+        case 'sangria':
+          return f.total_sangria_caixinha || 0
+        case 'conciliacao':
+          return f.status_conciliacao_texto || f.status || ''
+        default:
+          return ''
+      }
+    })
+  }, [fechamentos, ordFechamento])
 
   const carregarFechamentos = async () => {
     try {
@@ -461,16 +522,96 @@ export const FechamentosLista: React.FC = () => {
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider text-[10px]">
                 <tr>
-                  <th className="p-2.5">Data</th>
-                  <th className="p-2.5">Loja</th>
-                  <th className="p-2.5">Responsável</th>
-                  <th className="p-2.5 text-right">Total Loja</th>
-                  <th className="p-2.5 text-right">Mazza (Revenda)</th>
-                  <th className="p-2.5 text-right font-bold">Faturamento Total</th>
-                  <th className="p-2.5 text-right">Dinheiro</th>
-                  <th className="p-2.5 text-right">Envelope</th>
-                  <th className="p-2.5 text-right">Sangria Caixinha</th>
-                  <th className="p-2.5">Situação Conciliação (Linear)</th>
+                  <CabecalhoOrdenavel
+                    campo="data"
+                    label="Data"
+                    ordenacao={ordFechamento}
+                    onOrdenar={(c) =>
+                      setOrdFechamento((prev) => alternarOrdenacao(prev, c, 'desc'))
+                    }
+                    className="p-2.5"
+                  />
+                  <CabecalhoOrdenavel
+                    campo="loja"
+                    label="Loja"
+                    ordenacao={ordFechamento}
+                    onOrdenar={(c) => setOrdFechamento((prev) => alternarOrdenacao(prev, c, 'asc'))}
+                    className="p-2.5"
+                  />
+                  <CabecalhoOrdenavel
+                    campo="responsavel"
+                    label="Responsável"
+                    ordenacao={ordFechamento}
+                    onOrdenar={(c) => setOrdFechamento((prev) => alternarOrdenacao(prev, c, 'asc'))}
+                    className="p-2.5"
+                  />
+                  <CabecalhoOrdenavel
+                    campo="total_loja"
+                    label="Total Loja"
+                    ordenacao={ordFechamento}
+                    onOrdenar={(c) =>
+                      setOrdFechamento((prev) => alternarOrdenacao(prev, c, 'desc'))
+                    }
+                    alinhamento="right"
+                    className="p-2.5 text-right"
+                  />
+                  <CabecalhoOrdenavel
+                    campo="mazza"
+                    label="Mazza (Revenda)"
+                    ordenacao={ordFechamento}
+                    onOrdenar={(c) =>
+                      setOrdFechamento((prev) => alternarOrdenacao(prev, c, 'desc'))
+                    }
+                    alinhamento="right"
+                    className="p-2.5 text-right"
+                  />
+                  <CabecalhoOrdenavel
+                    campo="faturamento"
+                    label="Faturamento Total"
+                    ordenacao={ordFechamento}
+                    onOrdenar={(c) =>
+                      setOrdFechamento((prev) => alternarOrdenacao(prev, c, 'desc'))
+                    }
+                    alinhamento="right"
+                    className="p-2.5 text-right font-bold"
+                  />
+                  <CabecalhoOrdenavel
+                    campo="dinheiro"
+                    label="Dinheiro"
+                    ordenacao={ordFechamento}
+                    onOrdenar={(c) =>
+                      setOrdFechamento((prev) => alternarOrdenacao(prev, c, 'desc'))
+                    }
+                    alinhamento="right"
+                    className="p-2.5 text-right"
+                  />
+                  <CabecalhoOrdenavel
+                    campo="envelope"
+                    label="Envelope"
+                    ordenacao={ordFechamento}
+                    onOrdenar={(c) =>
+                      setOrdFechamento((prev) => alternarOrdenacao(prev, c, 'desc'))
+                    }
+                    alinhamento="right"
+                    className="p-2.5 text-right"
+                  />
+                  <CabecalhoOrdenavel
+                    campo="sangria"
+                    label="Sangria Caixinha"
+                    ordenacao={ordFechamento}
+                    onOrdenar={(c) =>
+                      setOrdFechamento((prev) => alternarOrdenacao(prev, c, 'desc'))
+                    }
+                    alinhamento="right"
+                    className="p-2.5 text-right"
+                  />
+                  <CabecalhoOrdenavel
+                    campo="conciliacao"
+                    label="Situação Conciliação (Linear)"
+                    ordenacao={ordFechamento}
+                    onOrdenar={(c) => setOrdFechamento((prev) => alternarOrdenacao(prev, c, 'asc'))}
+                    className="p-2.5"
+                  />
                   <th className="p-2.5 text-center">Ações</th>
                 </tr>
               </thead>
@@ -481,14 +622,14 @@ export const FechamentosLista: React.FC = () => {
                       Carregando fechamentos...
                     </td>
                   </tr>
-                ) : fechamentos.length === 0 ? (
+                ) : fechamentosOrdenados.length === 0 ? (
                   <tr>
                     <td colSpan={11} className="p-8 text-center text-slate-400">
                       Nenhum fechamento encontrado para os filtros selecionados.
                     </td>
                   </tr>
                 ) : (
-                  fechamentos.map((f) => {
+                  fechamentosOrdenados.map((f) => {
                     const dataStr = f.data ? f.data.split('T')[0] : ''
                     const totalLoja = f.total_loja ?? f.total_dia - (f.total_mazza || 0)
                     const totalMazza = f.total_mazza || 0

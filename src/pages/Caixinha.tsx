@@ -2,6 +2,12 @@ import React, { useEffect, useState, useMemo, useRef } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
 import {
+  CabecalhoOrdenavel,
+  alternarOrdenacao,
+  ordenarLista,
+  EstadoOrdenacao,
+} from '@/components/CabecalhoOrdenavel'
+import {
   Wallet,
   Plus,
   ArrowDownRight,
@@ -246,11 +252,45 @@ export const Caixinha: React.FC = () => {
     return Array.from(s).sort()
   }, [movimentos])
 
+  type ColunaCaixinha =
+    | 'loja'
+    | 'mesRef'
+    | 'data'
+    | 'descricao'
+    | 'credito'
+    | 'debito'
+    | 'recibo'
+    | 'saldo'
+  const [ordCaixinha, setOrdCaixinha] = useState<EstadoOrdenacao<ColunaCaixinha> | null>(null)
+
   // Movimentos filtrados
   const movimentosExibidos = useMemo(() => {
-    if (filtroMesRef === 'todos') return movimentos
-    return movimentos.filter((m) => m.mesRef === filtroMesRef)
-  }, [movimentos, filtroMesRef])
+    const base =
+      filtroMesRef === 'todos' ? movimentos : movimentos.filter((m) => m.mesRef === filtroMesRef)
+    if (!ordCaixinha) return base
+    return ordenarLista(base, ordCaixinha, (item, campo) => {
+      switch (campo) {
+        case 'loja':
+          return item.lojaCodigo || ''
+        case 'mesRef':
+          return item.mesRef || ''
+        case 'data':
+          return item.data || ''
+        case 'descricao':
+          return item.descricao || ''
+        case 'credito':
+          return item.credito || 0
+        case 'debito':
+          return item.debito || 0
+        case 'recibo':
+          return item.numeroReciboDebito || ''
+        case 'saldo':
+          return item.saldoCorrente || 0
+        default:
+          return ''
+      }
+    })
+  }, [movimentos, filtroMesRef, ordCaixinha])
 
   // Totais consolidados
   const totais = useMemo(() => {
@@ -660,19 +700,70 @@ export const Caixinha: React.FC = () => {
             <thead className="bg-slate-100 text-slate-700 uppercase tracking-wider text-[10px] sticky top-0 z-10 border-b border-slate-200">
               <tr>
                 {lojaSelecionadaId === 'all' && (
-                  <th className="p-2.5 border-r border-slate-200 text-center w-20">LOJA</th>
+                  <CabecalhoOrdenavel
+                    campo="loja"
+                    label="LOJA"
+                    ordenacao={ordCaixinha}
+                    onOrdenar={(c) => setOrdCaixinha((prev) => alternarOrdenacao(prev, c, 'asc'))}
+                    alinhamento="center"
+                    className="p-2.5 border-r border-slate-200 text-center w-20"
+                  />
                 )}
-                <th className="p-2.5 border-r border-slate-200 text-center w-24">MÊS REF</th>
-                <th className="p-2.5 border-r border-slate-200 text-center w-24">DATA</th>
-                <th className="p-2.5 border-r border-slate-200">DESCRIÇÃO</th>
-                <th className="p-2.5 border-r border-slate-200 text-right w-28">CREDITO</th>
-                <th className="p-2.5 border-r border-slate-200 text-right w-28">DEBITO</th>
-                <th className="p-2.5 border-r border-slate-200 text-center w-32">
-                  Nº RECIBO DEBITO
-                </th>
-                <th className="p-2.5 border-r border-slate-200 text-right w-32 bg-slate-200/70 font-bold">
-                  SALDO
-                </th>
+                <CabecalhoOrdenavel
+                  campo="mesRef"
+                  label="MÊS REF"
+                  ordenacao={ordCaixinha}
+                  onOrdenar={(c) => setOrdCaixinha((prev) => alternarOrdenacao(prev, c, 'asc'))}
+                  alinhamento="center"
+                  className="p-2.5 border-r border-slate-200 text-center w-24"
+                />
+                <CabecalhoOrdenavel
+                  campo="data"
+                  label="DATA"
+                  ordenacao={ordCaixinha}
+                  onOrdenar={(c) => setOrdCaixinha((prev) => alternarOrdenacao(prev, c, 'desc'))}
+                  alinhamento="center"
+                  className="p-2.5 border-r border-slate-200 text-center w-24"
+                />
+                <CabecalhoOrdenavel
+                  campo="descricao"
+                  label="DESCRIÇÃO"
+                  ordenacao={ordCaixinha}
+                  onOrdenar={(c) => setOrdCaixinha((prev) => alternarOrdenacao(prev, c, 'asc'))}
+                  className="p-2.5 border-r border-slate-200"
+                />
+                <CabecalhoOrdenavel
+                  campo="credito"
+                  label="CRÉDITO"
+                  ordenacao={ordCaixinha}
+                  onOrdenar={(c) => setOrdCaixinha((prev) => alternarOrdenacao(prev, c, 'desc'))}
+                  alinhamento="right"
+                  className="p-2.5 border-r border-slate-200 text-right w-28"
+                />
+                <CabecalhoOrdenavel
+                  campo="debito"
+                  label="DÉBITO"
+                  ordenacao={ordCaixinha}
+                  onOrdenar={(c) => setOrdCaixinha((prev) => alternarOrdenacao(prev, c, 'desc'))}
+                  alinhamento="right"
+                  className="p-2.5 border-r border-slate-200 text-right w-28"
+                />
+                <CabecalhoOrdenavel
+                  campo="recibo"
+                  label="Nº RECIBO DÉBITO"
+                  ordenacao={ordCaixinha}
+                  onOrdenar={(c) => setOrdCaixinha((prev) => alternarOrdenacao(prev, c, 'asc'))}
+                  alinhamento="center"
+                  className="p-2.5 border-r border-slate-200 text-center w-32"
+                />
+                <CabecalhoOrdenavel
+                  campo="saldo"
+                  label="SALDO"
+                  ordenacao={ordCaixinha}
+                  onOrdenar={(c) => setOrdCaixinha((prev) => alternarOrdenacao(prev, c, 'desc'))}
+                  alinhamento="right"
+                  className="p-2.5 border-r border-slate-200 text-right w-32 bg-slate-200/70 font-bold"
+                />
                 <th className="p-2.5 text-center w-16">AÇÕES</th>
               </tr>
             </thead>
