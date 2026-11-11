@@ -74,6 +74,61 @@ export function obterMesConclusao(dataStr?: string): string {
 }
 
 /**
+ * Converte qualquer representação de mês (ou data) para o formato estrito MM/AA (ex: '11/26').
+ * Caso o valor original não seja conversível para MM/AA, retorna vazio ou o fallback baseado na data.
+ */
+export function formatarMesConclusaoMmAa(
+  mesOriginal?: string,
+  dataASerFeita?: string,
+): { mmAa: string; textoResidual: string } {
+  // 1. Tenta identificar se mesOriginal já está em MM/AA ou MM/AAAA
+  if (mesOriginal) {
+    const limpo = mesOriginal.trim()
+    const matchMmAa = limpo.match(/^(\d{1,2})\/(\d{2,4})$/)
+    if (matchMmAa) {
+      const mm = matchMmAa[1].padStart(2, '0')
+      let aa = matchMmAa[2]
+      if (aa.length === 4) aa = aa.slice(2)
+      return { mmAa: `${mm}/${aa}`, textoResidual: '' }
+    }
+
+    // 2. Se mesOriginal for uma data em string ISO ou Date.toString()
+    // Ex: "Fri Dec 12 2025 ..." ou "2025-12-12"
+    const parsedDate = new Date(limpo)
+    if (!isNaN(parsedDate.getTime()) && limpo.length > 7) {
+      const mm = String(parsedDate.getMonth() + 1).padStart(2, '0')
+      const aa = String(parsedDate.getFullYear()).slice(-2)
+      return { mmAa: `${mm}/${aa}`, textoResidual: limpo }
+    }
+
+    // 3. Se for nome de mês por extenso (ex: "Setembro", "Dezembro")
+    const idxNome = NOMES_MESES.findIndex((m) => m.toLowerCase() === limpo.toLowerCase())
+    if (idxNome >= 0 && dataASerFeita) {
+      const dt = parseDataLocal(dataASerFeita)
+      const mm = String(idxNome + 1).padStart(2, '0')
+      const aa = dt
+        ? String(dt.getFullYear()).slice(-2)
+        : String(new Date().getFullYear()).slice(-2)
+      return { mmAa: `${mm}/${aa}`, textoResidual: '' }
+    }
+  }
+
+  // 4. Fallback pela data a ser feita
+  if (dataASerFeita) {
+    const dt = parseDataLocal(dataASerFeita)
+    if (dt) {
+      const mm = String(dt.getMonth() + 1).padStart(2, '0')
+      const aa = String(dt.getFullYear()).slice(-2)
+      const residual =
+        mesOriginal && mesOriginal.trim() !== NOMES_MESES[dt.getMonth()] ? mesOriginal.trim() : ''
+      return { mmAa: `${mm}/${aa}`, textoResidual: residual }
+    }
+  }
+
+  return { mmAa: '', textoResidual: mesOriginal ? mesOriginal.trim() : '' }
+}
+
+/**
  * Normaliza string de periodicidade vinda de planilha ou input
  */
 export function normalizarPeriodicidade(valor?: string): PeriodicidadeManutencao {
@@ -277,7 +332,7 @@ export async function criarManutencaoPreventiva(
     dataASerFeita = calcularProximaData(dataRealizacao, periodicidade, dados.periodicidade_dias)
   }
 
-  const mesConclusao = dados.mes_conclusao || obterMesConclusao(dataASerFeita)
+  const { mmAa: mesConclusao } = formatarMesConclusaoMmAa(dados.mes_conclusao, dataASerFeita)
 
   const payload = {
     ...dados,
@@ -302,8 +357,9 @@ export async function atualizarManutencaoPreventiva(
   if (dados.atividade) {
     payload.atividade = capitalizarTitulo(dados.atividade)
   }
-  if (dados.data_a_ser_feita && !dados.mes_conclusao) {
-    payload.mes_conclusao = obterMesConclusao(dados.data_a_ser_feita)
+  if (dados.data_a_ser_feita || dados.mes_conclusao) {
+    const { mmAa } = formatarMesConclusaoMmAa(dados.mes_conclusao, dados.data_a_ser_feita)
+    if (mmAa) payload.mes_conclusao = mmAa
   }
   const record = await pb
     .collection('manutencao_preventiva')
@@ -325,7 +381,7 @@ export async function registrarExecucaoPreventiva(
     item.periodicidade,
     item.periodicidade_dias,
   )
-  const novoMes = obterMesConclusao(novaProximaData)
+  const { mmAa: novoMes } = formatarMesConclusaoMmAa('', novaProximaData)
 
   const novaExecucao: ExecucaoManutencaoHistorico = {
     data_realizacao: dataRealizada,
@@ -779,14 +835,16 @@ export async function importarPreventivaXlsx(
       dataASerFeita = calcularProximaData(dataRealizacao, periodicidade)
     }
 
-    const mesConclusao =
-      colMes >= 0 && row[colMes]
-        ? String(row[colMes]).trim()
-        : dataASerFeita
-          ? obterMesConclusao(dataASerFeita)
-          : ''
+    const mesOriginalPlanilha = colMes >= 0 && row[colMes] ? String(row[colMes]).trim() : ''
+    const { mmAa: mesConclusao, textoResidual } = formatarMesConclusaoMmAa(
+      mesOriginalPlanilha,
+      dataASerFeita,
+    )
 
-    const observacao = colObs >= 0 && row[colObs] ? String(row[colObs]).trim() : ''
+    let observacao = colObs >= 0 && row[colObs] ? String(row[colObs]).trim() : ''
+    if (textoResidual && !observacao.includes(textoResidual)) {
+      observacao = observacao ? `${observacao} | ${textoResidual}` : textoResidual
+    }
     const atividadeFormatada = capitalizarTitulo(atividadeRaw)
 
     const chaveDedup = `${lojaAlvo.id}_${numero || ''}_${atividadeRaw.toLowerCase()}`

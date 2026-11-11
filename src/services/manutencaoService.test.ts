@@ -6,6 +6,7 @@ import {
   normalizarPrioridadeCorretiva,
   normalizarSituacaoCorretiva,
   obterMesConclusao,
+  formatarMesConclusaoMmAa,
   formatarDataIso,
   parseDataLocal,
   formatarDataExcel,
@@ -76,6 +77,32 @@ describe('manutencaoService - Cálculos e Normalizações', () => {
     expect(obterMesConclusao('2025-01-15')).toBe('Janeiro')
     expect(obterMesConclusao('2025-06-20')).toBe('Junho')
     expect(obterMesConclusao('2025-12-31')).toBe('Dezembro')
+  })
+
+  it('formata mês de conclusão estritamente em MM/AA isolando texto residual', () => {
+    // Casos puros MM/AA ou MM/AAAA
+    expect(formatarMesConclusaoMmAa('11/26')).toEqual({ mmAa: '11/26', textoResidual: '' })
+    expect(formatarMesConclusaoMmAa('05/2027')).toEqual({ mmAa: '05/27', textoResidual: '' })
+
+    // Nome por extenso + data
+    expect(formatarMesConclusaoMmAa('Setembro', '2026-09-15')).toEqual({
+      mmAa: '09/26',
+      textoResidual: '',
+    })
+
+    // Data por extenso salva anteriormente (ex: Date string do JS)
+    const resLongo = formatarMesConclusaoMmAa(
+      'Fri Dec 12 2025 00:00:00 GMT-0300 (Horário Padrão de Brasília)',
+      '2026-12-20',
+    )
+    expect(resLongo.mmAa).toBe('12/25')
+    expect(resLongo.textoResidual).toContain('Fri Dec 12 2025')
+
+    // Somente data a ser feita
+    expect(formatarMesConclusaoMmAa('', '2027-04-27')).toEqual({
+      mmAa: '04/27',
+      textoResidual: '',
+    })
   })
 
   it('formata datas vindas do Excel (serial number ou string)', () => {
