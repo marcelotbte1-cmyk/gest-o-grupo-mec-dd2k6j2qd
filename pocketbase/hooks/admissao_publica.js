@@ -2,36 +2,77 @@
 // Rota GET /backend/v1/admissao/info: retorna lojas e cargos para preenchimento dos selects, e dados da loja do token
 // Rota POST /backend/v1/admissao/submeter: validação de CPF único, capitalização, criação de colaborador com situação 'Pré-cadastro pendente de aprovação' e notificação para o RH
 
-routerAdd('GET', '/backend/v1/admissao/info', (e) => {
-  const token = e.requestInfo().query.token || ''
+function resolverLojaPorToken(token) {
+  if (!token) return null
+  const tokenLimpo = token.toString().trim()
+  if (!tokenLimpo) return null
+
+  // 1. Buscar loja por token_admissao
+  try {
+    const lj = $app.findFirstRecordByFilter('lojas', `token_admissao = {:token}`, {
+      token: tokenLimpo,
+    })
+    if (lj) return lj
+  } catch (_) {}
+
+  // 2. Buscar por id direto
+  try {
+    const lj = $app.findRecordById('lojas', tokenLimpo)
+    if (lj) return lj
+  } catch (_) {}
+
+  // 3. Buscar por configuracoes_loja (chave = 'token_admissao' && valor = token)
+  try {
+    const cfg = $app.findFirstRecordByFilter(
+      'configuracoes_loja',
+      `chave = 'token_admissao' && valor = {:token}`,
+      { token: tokenLimpo },
+    )
+    if (cfg) {
+      const cfgLojaId = cfg.getString('loja_id')
+      if (cfgLojaId) {
+        const lj = $app.findRecordById('lojas', cfgLojaId)
+        if (lj) return lj
+      }
+    }
+  } catch (_) {}
+
+  // 4. Fallback: comparar código normalizado
+  try {
+    const todasLojas = $app.findRecordsByFilter('lojas', '1 = 1', 'codigo', 100, 0)
+    for (let idx = 0; idx < todasLojas.length; idx++) {
+      const lj = todasLojas[idx]
+      const codLimpo = (lj.getString('codigo') || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+      const tokenGerado = codLimpo ? `${codLimpo}-${lj.id.substring(0, 4)}` : lj.id
+      if (tokenGerado.toLowerCase() === tokenLimpo.toLowerCase() || lj.id === tokenLimpo) {
+        return lj
+      }
+    }
+  } catch (_) {}
+
+  return null
+}
+
+function obterCatalogoAdmissao(e) {
+  const token = (e.requestInfo().query.token || '').toString().trim()
 
   let lojaSelecionada = null
   if (token) {
-    try {
-      const lojasEncontradas = $app.findRecordsByFilter(
-        'lojas',
-        `token_admissao = '${token}' || id = '${token}'`,
-        '',
-        1,
-        0,
-      )
-      if (lojasEncontradas.length > 0) {
-        const l = lojasEncontradas[0]
-        lojaSelecionada = {
-          id: l.id,
-          codigo: l.getString('codigo'),
-          nome: l.getString('nome'),
-          segmento: l.getString('segmento'),
-          cidade: l.getString('cidade'),
-        }
+    const l = resolverLojaPorToken(token)
+    if (l) {
+      lojaSelecionada = {
+        id: l.id,
+        codigo: l.getString('codigo'),
+        nome: l.getString('nome'),
+        cidade: l.getString('cidade'),
       }
-    } catch (_) {}
+    }
   }
 
-  // Lista pública de lojas (apenas campos necessários)
+  // Lista pública de lojas: estritamente campos não sensíveis (id, codigo, nome, cidade)
   let lojas = []
   try {
-    const records = $app.findRecordsByFilter('lojas', '1 = 1', 'codigo', 100, 0)
+    const records = $app.findRecordsByFilter('lojas', '1 = 1', 'codigo', 200, 0)
     for (let i = 0; i < records.length; i++) {
       const r = records[i]
       lojas.push({
@@ -41,12 +82,14 @@ routerAdd('GET', '/backend/v1/admissao/info', (e) => {
         cidade: r.getString('cidade'),
       })
     }
-  } catch (_) {}
+  } catch (errLojas) {
+    console.log('Erro ao carregar lojas em admissaoCatalogo:', errLojas)
+  }
 
-  // Lista pública de cargos ativos
+  // Lista pública de cargos ativos (id, nome)
   let cargos = []
   try {
-    const cRecords = $app.findRecordsByFilter('cargos', 'ativo = true', 'nome', 100, 0)
+    const cRecords = $app.findRecordsByFilter('cargos', 'ativo = true', 'nome', 200, 0)
     for (let i = 0; i < cRecords.length; i++) {
       const cr = cRecords[i]
       cargos.push({
@@ -54,14 +97,23 @@ routerAdd('GET', '/backend/v1/admissao/info', (e) => {
         nome: cr.getString('nome'),
       })
     }
-  } catch (_) {}
+  } catch (errCargos) {
+    console.log('Erro ao carregar cargos em admissaoCatalogo:', errCargos)
+  }
 
   return e.json(200, {
+    success: true,
     lojaSelecionada: lojaSelecionada,
     lojas: lojas,
     cargos: cargos,
   })
-})
+}
+
+// Rota oficial solicitada na tarefa
+routerAdd('GET', '/backend/v1/admissao/catalogo', obterCatalogoAdmissao)
+
+// Alias mantido para compatibilidade com chamadas existentes
+routerAdd('GET', '/backend/v1/admissao/info', obterCatalogoAdmissao)
 
 routerAdd('POST', '/backend/v1/admissao/submeter', (e) => {
   const data = e.requestInfo().body || {}

@@ -62,6 +62,7 @@ export const FormularioAdmissao: React.FC = () => {
 
   // Estados de inicialização
   const [loadingLoja, setLoadingLoja] = useState<boolean>(true)
+  const [erroCarregamentoLojas, setErroCarregamentoLojas] = useState<string>('')
   const [lojaPreSelecionada, setLojaPreSelecionada] = useState<Loja | null>(null)
   const [todasLojas, setTodasLojas] = useState<Loja[]>([])
   const [cargosDisponiveis, setCargosDisponiveis] = useState<Cargo[]>([])
@@ -107,33 +108,100 @@ export const FormularioAdmissao: React.FC = () => {
   const [colaboradorCriadoId, setColaboradorCriadoId] = useState<string>('')
 
   // Carregar dados iniciais (loja por token, catálogo de lojas e cargos)
+  // Utiliza a rota pública /backend/v1/admissao/catalogo para permitir carregamento sem login
   useEffect(() => {
     async function inicializar() {
       try {
         setLoadingLoja(true)
-        const [lojasRes, cargosRes] = await Promise.all([
-          pb
-            .collection('lojas')
-            .getFullList<Loja>({ sort: 'codigo' })
-            .catch(() => [] as Loja[]),
-          pb
-            .collection('cargos')
-            .getFullList<Cargo>({ filter: 'ativo = true', sort: 'nome' })
-            .catch(() => [] as Cargo[]),
-        ])
+        setErroCarregamentoLojas('')
 
-        setTodasLojas(lojasRes)
-        setCargosDisponiveis(cargosRes)
+        let catalogoCarregado = false
 
-        if (tokenFinal) {
-          const lj = await getLojaPorTokenAdmissao(tokenFinal)
-          if (lj) {
-            setLojaPreSelecionada(lj)
-            setFormData((prev) => ({ ...prev, loja_id: lj.id }))
+        // 1. Tentar rota pública de catálogo no backend (sem autenticação)
+        try {
+          const url = tokenFinal
+            ? `/backend/v1/admissao/catalogo?token=${encodeURIComponent(tokenFinal)}`
+            : '/backend/v1/admissao/catalogo'
+
+          const res = await pb.send<{
+            success?: boolean
+            lojaSelecionada?: Loja | null
+            lojas?: Loja[]
+            cargos?: Cargo[]
+          }>(url, { method: 'GET' })
+
+          if (res && (Array.isArray(res.lojas) || Array.isArray(res.cargos))) {
+            const lojasOrdenadas = (res.lojas || [])
+              .slice()
+              .sort((a, b) =>
+                (a.codigo || '').localeCompare(b.codigo || '', 'pt-BR', { numeric: true }),
+              )
+            const cargosOrdenados = (res.cargos || [])
+              .slice()
+              .sort((a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR'))
+
+            setTodasLojas(lojasOrdenadas)
+            setCargosDisponiveis(cargosOrdenados)
+
+            if (res.lojaSelecionada) {
+              setLojaPreSelecionada(res.lojaSelecionada)
+              setFormData((prev) => ({ ...prev, loja_id: res.lojaSelecionada?.id || prev.loja_id }))
+            }
+
+            if (lojasOrdenadas.length > 0) {
+              catalogoCarregado = true
+            }
           }
+        } catch (errPublico) {
+          console.warn(
+            'Tentativa via /backend/v1/admissao/catalogo falhou, tentando fallback:',
+            errPublico,
+          )
+        }
+
+        // 2. Fallback caso a rota pública falhe (ou usuário autenticado no app)
+        if (!catalogoCarregado) {
+          try {
+            const [lojasRes, cargosRes] = await Promise.all([
+              pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
+              pb.collection('cargos').getFullList<Cargo>({ filter: 'ativo = true', sort: 'nome' }),
+            ])
+
+            setTodasLojas(lojasRes)
+            setCargosDisponiveis(cargosRes)
+
+            if (lojasRes.length > 0) {
+              catalogoCarregado = true
+            }
+          } catch (errDireto) {
+            console.error('Erro ao buscar lojas e cargos diretamente do PocketBase:', errDireto)
+          }
+        }
+
+        // 3. Se houver token e a loja ainda não foi resolvida
+        if (tokenFinal && !lojaPreSelecionada) {
+          try {
+            const lj = await getLojaPorTokenAdmissao(tokenFinal)
+            if (lj) {
+              setLojaPreSelecionada(lj)
+              setFormData((prev) => ({ ...prev, loja_id: lj.id }))
+            }
+          } catch (errToken) {
+            console.warn('Aviso ao resolver loja por token:', errToken)
+          }
+        }
+
+        // 4. Se não conseguiu carregar nenhuma loja, alertar o usuário com mensagem clara
+        if (!catalogoCarregado && !lojaPreSelecionada) {
+          setErroCarregamentoLojas(
+            'Não foi possível carregar a lista de lojas — tente recarregar a página.',
+          )
         }
       } catch (err) {
         console.error('Erro ao inicializar formulário de admissão:', err)
+        setErroCarregamentoLojas(
+          'Não foi possível carregar a lista de lojas — tente recarregar a página.',
+        )
       } finally {
         setLoadingLoja(false)
       }
@@ -992,27 +1060,45 @@ export const FormularioAdmissao: React.FC = () => {
                       <Label className="text-xs font-semibold text-slate-700">
                         Unidade / Loja de Trabalho *
                       </Label>
-                      <Select
-                        value={formData.loja_id}
-                        onValueChange={(val) => {
-                          setFormData({ ...formData, loja_id: val })
-                          if (erros.loja_id) setErros({ ...erros, loja_id: '' })
-                        }}
-                      >
-                        <SelectTrigger
-                          className={`text-sm mt-1 h-10 ${erros.loja_id ? 'border-red-500 ring-1 ring-red-500' : ''}`}
+                      {erroCarregamentoLojas ? (
+                        <div className="mt-1 p-3 rounded-md bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2">
+                          <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                          <div>
+                            <p className="font-semibold">{erroCarregamentoLojas}</p>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => window.location.reload()}
+                              className="mt-2 text-xs h-7 border-red-300 text-red-800 hover:bg-red-100"
+                            >
+                              Recarregar página
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <Select
+                          value={formData.loja_id}
+                          onValueChange={(val) => {
+                            setFormData({ ...formData, loja_id: val })
+                            if (erros.loja_id) setErros({ ...erros, loja_id: '' })
+                          }}
                         >
-                          <SelectValue placeholder="Selecione a loja onde deseja trabalhar" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {todasLojas.map((l) => (
-                            <SelectItem key={l.id} value={l.id}>
-                              {l.codigo ? `${l.codigo} - ` : ''}
-                              {l.nome}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                          <SelectTrigger
+                            className={`text-sm mt-1 h-10 ${erros.loja_id ? 'border-red-500 ring-1 ring-red-500' : ''}`}
+                          >
+                            <SelectValue placeholder="Selecione a loja onde deseja trabalhar" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {todasLojas.map((l) => (
+                              <SelectItem key={l.id} value={l.id}>
+                                {l.codigo ? `${l.codigo} - ` : ''}
+                                {l.nome}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
                       {erros.loja_id && (
                         <p className="text-[11px] text-red-600 mt-1">{erros.loja_id}</p>
                       )}

@@ -2354,7 +2354,31 @@ export async function getLojaPorTokenAdmissao(token: string): Promise<Loja | nul
   const tokenLimpo = token.trim()
   if (!tokenLimpo) return null
 
-  // 1. Tentar por token_admissao no schema lojas se existir
+  // 1. Tentar endpoint público do backend (pb_hooks /backend/v1/admissao/catalogo),
+  // que resolve o token mesmo sem autenticação do usuário
+  try {
+    const res = await pb.send<{
+      lojaSelecionada?: Loja | null
+      lojas?: Loja[]
+    }>(`/backend/v1/admissao/catalogo?token=${encodeURIComponent(tokenLimpo)}`, {
+      method: 'GET',
+    })
+    if (res?.lojaSelecionada) {
+      return res.lojaSelecionada
+    }
+    if (res?.lojas && Array.isArray(res.lojas)) {
+      const encontrada = res.lojas.find((l) => {
+        const codLimpo = (l.codigo || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+        const tokenGerado = codLimpo ? `${codLimpo}-${l.id.substring(0, 4)}` : l.id
+        return tokenGerado.toLowerCase() === tokenLimpo.toLowerCase() || l.id === tokenLimpo
+      })
+      if (encontrada) return encontrada
+    }
+  } catch (_) {
+    /* fallback para consultas diretas caso o endpoint falhe */
+  }
+
+  // 2. Tentar por token_admissao no schema lojas se usuário tiver permissão
   try {
     const loja = await pb
       .collection('lojas')
@@ -2364,7 +2388,7 @@ export async function getLojaPorTokenAdmissao(token: string): Promise<Loja | nul
     /* intentionally ignored */
   }
 
-  // 2. Tentar por id direto
+  // 3. Tentar por id direto
   try {
     const loja = await pb.collection('lojas').getOne<Loja>(tokenLimpo)
     if (loja) return loja
@@ -2372,7 +2396,7 @@ export async function getLojaPorTokenAdmissao(token: string): Promise<Loja | nul
     /* intentionally ignored */
   }
 
-  // 3. Tentar por configuracoes_loja
+  // 4. Tentar por configuracoes_loja
   try {
     const config = await pb
       .collection('configuracoes_loja')
@@ -2384,7 +2408,7 @@ export async function getLojaPorTokenAdmissao(token: string): Promise<Loja | nul
     /* intentionally ignored */
   }
 
-  // 4. Fallback: comparar pelo código normalizado
+  // 5. Fallback: comparar pelo código normalizado
   try {
     const todas = await pb.collection('lojas').getFullList<Loja>()
     const encontrada = todas.find((l) => {
