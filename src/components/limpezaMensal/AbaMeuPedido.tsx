@@ -1,0 +1,289 @@
+import React, { useMemo, useState } from 'react'
+import { Save, Send, Search } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { useToast } from '@/hooks/use-toast'
+import {
+  LOJAS_LIMPEZA,
+  LimpezaCatalogoItem,
+  LimpezaPedido,
+  obterOuCriarPedidoMensal,
+  salvarRascunhoPedidoLimpeza,
+  enviarPedidoLimpeza,
+} from '@/services/limpezaMensal'
+import { lojasDeItem } from './util'
+
+interface AbaMeuPedidoProps {
+  catalogo: LimpezaCatalogoItem[]
+  pedido: LimpezaPedido | null
+  quantidades: Record<string, number>
+  onQuantidadeChange: (catalogoItemId: string, qtd: number) => void
+  carregando: boolean
+  lojaAtual: { id: string; codigo: string; nome: string } | null
+  competencia: string
+  onRecarregar: () => void
+  onPedidoCriado: (pedido: LimpezaPedido) => void
+}
+
+export const AbaMeuPedido: React.FC<AbaMeuPedidoProps> = ({
+  catalogo,
+  pedido,
+  quantidades,
+  onQuantidadeChange,
+  carregando,
+  lojaAtual,
+  competencia,
+  onRecarregar,
+  onPedidoCriado,
+}) => {
+  const { toast } = useToast()
+  const [busca, setBusca] = useState('')
+  const [categoriaFiltro, setCategoriaFiltro] = useState<string>('todas')
+  const [salvando, setSalvando] = useState(false)
+  const [enviando, setEnviando] = useState(false)
+
+  const pedidoBloqueado = pedido ? pedido.status !== 'Aberto' : false
+
+  const itensFiltrados = useMemo(() => {
+    return catalogo
+      .filter((it) => {
+        if (!it.ativo) return false
+        if (categoriaFiltro !== 'todas' && it.categoria !== categoriaFiltro) return false
+        if (busca) {
+          const t = busca.toLowerCase()
+          const matchItem = it.item.toLowerCase().includes(t)
+          const matchForn = (it.fornecedor || '').toLowerCase().includes(t)
+          if (!matchItem && !matchForn) return false
+        }
+        return true
+      })
+      .sort((a, b) => {
+        if (a.categoria !== b.categoria) return a.categoria.localeCompare(b.categoria, 'pt-BR')
+        return a.item.localeCompare(b.item, 'pt-BR')
+      })
+  }, [catalogo, busca, categoriaFiltro])
+
+  const totalItensPedidos = useMemo(
+    () => Object.values(quantidades).filter((q) => q > 0).length,
+    [quantidades],
+  )
+
+  const garantirPedido = async (): Promise<LimpezaPedido | null> => {
+    if (pedido) return pedido
+    if (!lojaAtual) {
+      toast({
+        title: 'Loja não identificada',
+        description: 'Não foi possível identificar a loja do usuário.',
+        variant: 'destructive',
+      })
+      return null
+    }
+    try {
+      const criado = await obterOuCriarPedidoMensal(lojaAtual.id, competencia)
+      onPedidoCriado(criado)
+      return criado
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao criar pedido do mês',
+        description: err.message || 'Falha ao criar o pedido.',
+        variant: 'destructive',
+      })
+      return null
+    }
+  }
+
+  const handleSalvar = async () => {
+    const ped = await garantirPedido()
+    if (!ped) return
+    try {
+      setSalvando(true)
+      await salvarRascunhoPedidoLimpeza(ped.id, quantidades)
+      toast({ title: 'Rascunho salvo', description: 'As quantidades do mês foram salvas.' })
+      onRecarregar()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao salvar rascunho',
+        description: err.message || 'Falha ao salvar o rascunho.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvando(false)
+    }
+  }
+
+  const handleEnviar = async () => {
+    const ped = await garantirPedido()
+    if (!ped) return
+    if (totalItensPedidos === 0) {
+      toast({
+        title: 'Pedido vazio',
+        description: 'Informe pelo menos um item com quantidade antes de enviar.',
+        variant: 'destructive',
+      })
+      return
+    }
+    try {
+      setEnviando(true)
+      await salvarRascunhoPedidoLimpeza(ped.id, quantidades)
+      await enviarPedidoLimpeza(ped.id)
+      toast({
+        title: 'Pedido enviado',
+        description: 'O pedido do mês foi enviado para conferência.',
+      })
+      onRecarregar()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao enviar pedido',
+        description: err.message || 'Falha ao enviar o pedido.',
+        variant: 'destructive',
+      })
+    } finally {
+      setEnviando(false)
+    }
+  }
+
+  const lojasDoItem = (it: LimpezaCatalogoItem) => {
+    const lojas = lojasDeItem(it)
+    return lojas.length === 0 || lojas.includes(lojaAtual?.codigo || '')
+  }
+
+  const itensVisiveis = useMemo(() => {
+    // Loja só vê itens marcados para ela (ou itens sem restrição)
+    return itensFiltrados.filter((it) => lojasDoItem(it))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [itensFiltrados, lojaAtual?.codigo])
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
+          <div className="relative flex-1 min-w-[180px]">
+            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <Input
+              type="text"
+              placeholder="Buscar item ou fornecedor..."
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+              className="h-8 pl-8 text-xs"
+            />
+          </div>
+          <select
+            value={categoriaFiltro}
+            onChange={(e) => setCategoriaFiltro(e.target.value)}
+            aria-label="Filtrar por categoria"
+            className="h-8 px-2 text-xs border border-slate-200 rounded bg-white text-slate-700 font-medium"
+          >
+            <option value="todas">Todas as Categorias</option>
+            <option value="Limpeza">Limpeza</option>
+            <option value="Descartável">Descartável</option>
+          </select>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleSalvar}
+            disabled={salvando || enviando || pedidoBloqueado || carregando}
+            className="h-8 text-xs font-medium"
+          >
+            <Save className="w-3.5 h-3.5 mr-1" />
+            {salvando ? 'Salvando...' : 'Salvar Rascunho'}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={handleEnviar}
+            disabled={salvando || enviando || pedidoBloqueado || carregando}
+            className="h-8 text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white"
+          >
+            <Send className="w-3.5 h-3.5 mr-1" />
+            {enviando ? 'Enviando...' : 'Enviar Pedido'}
+          </Button>
+        </div>
+      </div>
+
+      {pedido && pedido.status !== 'Aberto' && (
+        <div className="p-2.5 rounded bg-blue-50 border border-blue-200 text-xs text-blue-800">
+          Este pedido já foi <strong>{pedido.status.toLowerCase()}</strong> e não pode mais ser
+          editado pela loja.
+        </div>
+      )}
+
+      <div className="border border-slate-200 rounded bg-white overflow-hidden shadow-2xs">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs divide-y divide-slate-200">
+            <thead className="bg-slate-100 text-[11px] font-bold text-slate-800 uppercase tracking-wider">
+              <tr>
+                <th className="px-3 py-2">Item / Material</th>
+                <th className="px-3 py-2">Fornecedor</th>
+                <th className="px-3 py-2">Categoria</th>
+                <th className="px-2 py-2 text-center w-16">UN</th>
+                <th className="px-2 py-2 text-center w-28">Qtd do Mês</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-slate-800">
+              {carregando ? (
+                <tr>
+                  <td colSpan={5} className="px-3 py-8 text-center text-slate-400">
+                    Carregando itens...
+                  </td>
+                </tr>
+              ) : itensVisiveis.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-3 py-8 text-center text-slate-400">
+                    Nenhum item disponível para {lojaAtual?.codigo || 'sua loja'}. Peça ao
+                    administrador para importar o catálogo.
+                  </td>
+                </tr>
+              ) : (
+                itensVisiveis.map((it) => {
+                  const qtd = quantidades[it.id] || 0
+                  return (
+                    <tr key={it.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="px-3 py-1.5 font-medium text-slate-900">{it.item}</td>
+                      <td className="px-3 py-1.5 text-slate-600">{it.fornecedor || '—'}</td>
+                      <td className="px-3 py-1.5">
+                        <span
+                          className={`text-[11px] font-semibold ${
+                            it.categoria === 'Limpeza' ? 'text-sky-700' : 'text-amber-700'
+                          }`}
+                        >
+                          {it.categoria}
+                        </span>
+                      </td>
+                      <td className="px-2 py-1.5 text-center text-slate-500">
+                        {it.unidade || 'UN'}
+                      </td>
+                      <td className="px-2 py-1.5 text-center">
+                        <input
+                          type="number"
+                          min={0}
+                          disabled={pedidoBloqueado}
+                          value={qtd === 0 ? '' : qtd}
+                          placeholder="0"
+                          onChange={(e) =>
+                            onQuantidadeChange(it.id, Math.max(0, Number(e.target.value) || 0))
+                          }
+                          className="w-20 h-7 px-2 text-xs text-right border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-emerald-500 disabled:bg-slate-50 disabled:text-slate-400"
+                        />
+                      </td>
+                    </tr>
+                  )
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <p className="text-[11px] text-slate-500">
+        {totalItensPedidos} item(ns) com quantidade • Loja {lojaAtual?.codigo || '—'} • Competência{' '}
+        {competencia}
+      </p>
+    </div>
+  )
+}
+
+export default AbaMeuPedido
