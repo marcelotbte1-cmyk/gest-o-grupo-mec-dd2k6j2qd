@@ -7,7 +7,7 @@
 // navegador faz preflight OPTIONS e bloqueia o fetch sem Access-Control-Allow-*. Aqui tratamos
 // OPTIONS manualmente e anexamos os cabeçalhos em TODA resposta das rotas de admissão.
 
-function preflightAdmissao(e) {
+const preflightAdmissaoInline = (e) => {
   const origem = e.request.header.get('Origin') || ''
   const origemPermitida = origem || '*'
   e.response.header().set('Access-Control-Allow-Origin', origemPermitida)
@@ -17,60 +17,9 @@ function preflightAdmissao(e) {
   return e.noContent(204)
 }
 
-routerAdd('OPTIONS', '/backend/v1/admissao/catalogo', preflightAdmissao)
-routerAdd('OPTIONS', '/backend/v1/admissao/info', preflightAdmissao)
-routerAdd('OPTIONS', '/backend/v1/admissao/submeter', preflightAdmissao)
-
-function resolverLojaPorToken(token) {
-  if (!token) return null
-  const tokenLimpo = token.toString().trim()
-  if (!tokenLimpo) return null
-
-  // 1. Buscar loja por token_admissao
-  try {
-    const lj = $app.findFirstRecordByFilter('lojas', `token_admissao = {:token}`, {
-      token: tokenLimpo,
-    })
-    if (lj) return lj
-  } catch (_) {}
-
-  // 2. Buscar por id direto
-  try {
-    const lj = $app.findRecordById('lojas', tokenLimpo)
-    if (lj) return lj
-  } catch (_) {}
-
-  // 3. Buscar por configuracoes_loja (chave = 'token_admissao' && valor = token)
-  try {
-    const cfg = $app.findFirstRecordByFilter(
-      'configuracoes_loja',
-      `chave = 'token_admissao' && valor = {:token}`,
-      { token: tokenLimpo },
-    )
-    if (cfg) {
-      const cfgLojaId = cfg.getString('loja_id')
-      if (cfgLojaId) {
-        const lj = $app.findRecordById('lojas', cfgLojaId)
-        if (lj) return lj
-      }
-    }
-  } catch (_) {}
-
-  // 4. Fallback: comparar código normalizado
-  try {
-    const todasLojas = $app.findRecordsByFilter('lojas', '1 = 1', 'codigo', 100, 0)
-    for (let idx = 0; idx < todasLojas.length; idx++) {
-      const lj = todasLojas[idx]
-      const codLimpo = (lj.getString('codigo') || '').toLowerCase().replace(/[^a-z0-9]/g, '')
-      const tokenGerado = codLimpo ? `${codLimpo}-${lj.id.substring(0, 4)}` : lj.id
-      if (tokenGerado.toLowerCase() === tokenLimpo.toLowerCase() || lj.id === tokenLimpo) {
-        return lj
-      }
-    }
-  } catch (_) {}
-
-  return null
-}
+routerAdd('OPTIONS', '/backend/v1/admissao/catalogo', preflightAdmissaoInline)
+routerAdd('OPTIONS', '/backend/v1/admissao/info', preflightAdmissaoInline)
+routerAdd('OPTIONS', '/backend/v1/admissao/submeter', preflightAdmissaoInline)
 
 const obterCatalogoAdmissao = (e) => {
   // Helper local de resposta com CORS (declarado dentro do callback: o JSVM do
@@ -84,6 +33,57 @@ const obterCatalogoAdmissao = (e) => {
   }
 
   const token = (e.requestInfo().query.token || '').toString().trim()
+
+  const resolverLojaPorToken = (token) => {
+    if (!token) return null
+    const tokenLimpo = token.toString().trim()
+    if (!tokenLimpo) return null
+
+    // 1. Buscar loja por token_admissao
+    try {
+      const lj = $app.findFirstRecordByFilter('lojas', `token_admissao = {:token}`, {
+        token: tokenLimpo,
+      })
+      if (lj) return lj
+    } catch (_) {}
+
+    // 2. Buscar por id direto
+    try {
+      const lj = $app.findRecordById('lojas', tokenLimpo)
+      if (lj) return lj
+    } catch (_) {}
+
+    // 3. Buscar por configuracoes_loja (chave = 'token_admissao' && valor = token)
+    try {
+      const cfg = $app.findFirstRecordByFilter(
+        'configuracoes_loja',
+        `chave = 'token_admissao' && valor = {:token}`,
+        { token: tokenLimpo },
+      )
+      if (cfg) {
+        const cfgLojaId = cfg.getString('loja_id')
+        if (cfgLojaId) {
+          const lj = $app.findRecordById('lojas', cfgLojaId)
+          if (lj) return lj
+        }
+      }
+    } catch (_) {}
+
+    // 4. Fallback: comparar código normalizado
+    try {
+      const todasLojas = $app.findRecordsByFilter('lojas', '1 = 1', 'codigo', 100, 0)
+      for (let idx = 0; idx < todasLojas.length; idx++) {
+        const lj = todasLojas[idx]
+        const codLimpo = (lj.getString('codigo') || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+        const tokenGerado = codLimpo ? `${codLimpo}-${lj.id.substring(0, 4)}` : lj.id
+        if (tokenGerado.toLowerCase() === tokenLimpo.toLowerCase() || lj.id === tokenLimpo) {
+          return lj
+        }
+      }
+    } catch (_) {}
+
+    return null
+  }
 
   let lojaSelecionada = null
   if (token) {
