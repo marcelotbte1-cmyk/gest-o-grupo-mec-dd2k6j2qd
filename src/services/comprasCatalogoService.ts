@@ -133,14 +133,21 @@ export async function excluirItensCatalogoEmLote(
   ids: string[],
   onProgresso?: (progresso: { processados: number; total: number }) => void,
 ): Promise<{ sucessos: number; falhas: number }> {
-  return await executarFilaExclusoes({
+  const resultados = await executarFilaExclusoes(
     ids,
-    operacaoExcluir: async (id) => {
+    async (id) => {
       await pb.collection('compras_catalogo_itens').delete(id)
     },
-    intervaloMs: 80,
-    onProgresso,
-  })
+    {
+      delayMs: 80,
+      onProgresso: (concluidos, total) => {
+        onProgresso?.({ processados: concluidos, total })
+      },
+    },
+  )
+  const sucessos = resultados.filter((r) => r.sucesso).length
+  const falhas = resultados.filter((r) => !r.sucesso).length
+  return { sucessos, falhas }
 }
 
 // ==========================================

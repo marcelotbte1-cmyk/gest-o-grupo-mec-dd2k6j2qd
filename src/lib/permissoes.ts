@@ -1200,6 +1200,7 @@ export function rotaPermitidaLojaGerente(pathname: string): boolean {
   if (p.startsWith('/rh/folhas-ponto/')) return true
   if (p === '/rh/holerites') return true
   if (p === '/manutencao') return true
+  if (p === '/compras-semanais') return true
 
   // Módulos restritos para perfil estrito de loja/gerente
   if (p === '/cartao-empresa') return false

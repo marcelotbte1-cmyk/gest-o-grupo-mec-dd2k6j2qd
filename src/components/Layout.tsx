@@ -310,20 +310,26 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       ].filter((item) => item.visible !== false)
 
   // Verificação de acesso para o novo módulo Compras Semanais (exclusivo L01, L06 e L11 para loja, ou admin/financeiro/compras)
-  const codigoLojaAtivaNorm = (lojaAtiva?.codigo || '')
+  const codigoLojaAtivaNorm = (lojaAtiva?.codigo || user?.loja_codigo || '')
     .trim()
     .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '')
-  const lojaTemAcessoComprasSemanais = ['L01', 'L06', 'L11', '1', '6', '11'].includes(
-    codigoLojaAtivaNorm,
-  )
+    .replace(/\D/g, '')
+  const codigoLojaPadronizado = codigoLojaAtivaNorm
+    ? `L${codigoLojaAtivaNorm.padStart(2, '0')}`
+    : ''
+  const lojaTemAcessoComprasSemanais = ['L01', 'L06', 'L11'].includes(codigoLojaPadronizado)
+  const perfilComprasLower = (perfil || '').toLowerCase()
   const podeAcessarComprasSemanais =
     isAdmin ||
     canAccessAllStores ||
-    perfil === 'Financeiro' ||
-    perfil === 'Responsável pelas Compras' ||
-    perfil === 'Compras/Logística' ||
-    perfil === 'Compras' ||
+    perfilComprasLower === 'admin' ||
+    perfilComprasLower === 'administrador' ||
+    perfilComprasLower === 'financeiro' ||
+    perfilComprasLower === 'responsável pelas compras' ||
+    perfilComprasLower === 'compras/logística' ||
+    perfilComprasLower === 'compras' ||
+    perfilComprasLower === 'diretoria' ||
+    perfilComprasLower === 'auditoria' ||
     (isPerfilLojaOuGerente && lojaTemAcessoComprasSemanais)
 
   // Submódulo Manutenção (e Compras/Logística para admin/financeiro/compras/logística)

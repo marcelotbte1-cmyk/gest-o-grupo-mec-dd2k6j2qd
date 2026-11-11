@@ -22,6 +22,7 @@ import Contratos from '@/pages/Contratos'
 import Despesas from '@/pages/Despesas'
 import CartaoEmpresa from '@/pages/CartaoEmpresa'
 import Compras from '@/pages/Compras'
+import ComprasSemanais from '@/pages/ComprasSemanais'
 import Logistica from '@/pages/Logistica'
 import Manutencao from '@/pages/Manutencao'
 import AuditoriaFechamentoCacau from '@/pages/AuditoriaFechamentoCacau'
@@ -96,8 +97,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   }
 
   // Isolamento estrito por rota para usuários de loja e gerentes:
-  // Apenas: 1. Início, 2. Fechamento Diário, 3. Histórico de Fechamento, 4. Caixinha, 5. Metas, 6. Folha de Ponto
-  // Qualquer rota fora dessas 6 redireciona defensivamente para "/" (Início).
+  // Redireciona defensivamente para "/" (Início) se a rota não for permitida.
   if (!isAdmin && ehPerfilLojaOuGerente(perfil || user?.perfil)) {
     if (!rotaPermitidaLojaGerente(location.pathname)) {
       toast({
@@ -106,6 +106,23 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
         variant: 'destructive',
       })
       return <Navigate to="/" replace />
+    }
+
+    // Regra específica da rota /compras-semanais para usuários de loja/gerente:
+    // Apenas lojas L01, L06 e L11 têm permissão. L02 e demais são bloqueadas mesmo se tentarem acessar diretamente pela URL.
+    if (location.pathname === '/compras-semanais') {
+      const codigoLojaUsuario = (user?.loja_codigo || '').trim().toUpperCase().replace(/\D/g, '')
+      const codigoNorm = codigoLojaUsuario ? `L${codigoLojaUsuario.padStart(2, '0')}` : ''
+      const lojasPermitidas = ['L01', 'L06', 'L11']
+      if (!lojasPermitidas.includes(codigoNorm)) {
+        toast({
+          title: 'Acesso Restrito',
+          description:
+            'O módulo de compras semanais está disponível apenas para as lojas L01, L06 e L11.',
+          variant: 'destructive',
+        })
+        return <Navigate to="/" replace />
+      }
     }
   }
 
@@ -303,6 +320,14 @@ export function App() {
                   element={
                     <ProtectedRoute submodulo="compras" acao="visualizar">
                       <Compras />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/compras-semanais"
+                  element={
+                    <ProtectedRoute>
+                      <ComprasSemanais />
                     </ProtectedRoute>
                   }
                 />

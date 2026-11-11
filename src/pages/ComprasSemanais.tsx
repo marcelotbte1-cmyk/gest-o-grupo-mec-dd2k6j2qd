@@ -4,6 +4,8 @@ import { pb } from '@/lib/pocketbase/client'
 import {
   LOJAS_COMPRAS_PERMITIDAS,
   calcularSegundaFeiraSemana,
+  ehLojaComprasPermitida,
+  normalizarCodigoLojaCompras,
   listarItensCatalogo,
   obterOuCriarPedidoSemana,
   listarItensDoPedido,
@@ -27,18 +29,20 @@ export const ComprasSemanais: React.FC = () => {
 
   // Perfis com acesso amplo
   const perfil = user?.perfil || ''
+  const perfilLower = perfil.toLowerCase()
   const ehAdminOuFinanceiro =
-    perfil === 'admin' ||
-    perfil === 'financeiro' ||
-    perfil === 'compras' ||
-    perfil === 'diretoria' ||
-    perfil === 'auditoria'
+    perfilLower === 'admin' ||
+    perfilLower === 'administrador' ||
+    perfilLower === 'financeiro' ||
+    perfilLower === 'compras' ||
+    perfilLower === 'responsável pelas compras' ||
+    perfilLower === 'compras/logística' ||
+    perfilLower === 'diretoria' ||
+    perfilLower === 'auditoria'
 
   // Identificação da loja do usuário logado
-  const codigoLojaUsuario = (user?.loja_codigo || '').toUpperCase()
-  const ehLojaPermitida = LOJAS_COMPRAS_PERMITIDAS.includes(
-    codigoLojaUsuario as (typeof LOJAS_COMPRAS_PERMITIDAS)[number],
-  )
+  const codigoLojaUsuario = normalizarCodigoLojaCompras(user?.loja_codigo || '')
+  const ehLojaPermitida = ehLojaComprasPermitida(codigoLojaUsuario)
 
   // Usuário de loja sem acesso (ex: L02) é bloqueado
   const temAcesso = ehAdminOuFinanceiro || ehLojaPermitida
@@ -53,6 +57,13 @@ export const ComprasSemanais: React.FC = () => {
     if (ehLojaPermitida) return codigoLojaUsuario
     return 'L01'
   })
+
+  // Sincroniza lojaSelecionada caso o usuário seja de loja permitida
+  useEffect(() => {
+    if (ehLojaPermitida && codigoLojaUsuario && lojaSelecionada !== codigoLojaUsuario) {
+      setLojaSelecionada(codigoLojaUsuario)
+    }
+  }, [ehLojaPermitida, codigoLojaUsuario, lojaSelecionada])
 
   // Lista de lojas cadastradas no sistema
   const [lojasBanco, setLojasBanco] = useState<Array<{ id: string; codigo: string; nome: string }>>(
@@ -114,11 +125,12 @@ export const ComprasSemanais: React.FC = () => {
 
   // Mapa de loja id por código
   const lojaAtualInfo = useMemo(() => {
+    const alvo = normalizarCodigoLojaCompras(lojaSelecionada)
     return (
-      lojasBanco.find((l) => l.codigo === lojaSelecionada) || {
+      lojasBanco.find((l) => normalizarCodigoLojaCompras(l.codigo) === alvo) || {
         id: '',
-        codigo: lojaSelecionada,
-        nome: `Loja ${lojaSelecionada}`,
+        codigo: alvo,
+        nome: `Loja ${alvo}`,
       }
     )
   }, [lojasBanco, lojaSelecionada])
@@ -202,7 +214,7 @@ export const ComprasSemanais: React.FC = () => {
     try {
       setCarregandoHistorico(true)
       const peds = await listarTodosPedidosHistorico(
-        ehAdminOuFinanceiro ? undefined : lojaAtualInfo.id,
+        ehAdminOuFinanceiro ? undefined : { lojaId: lojaAtualInfo.id },
       )
       setPedidosHistorico(peds)
 
@@ -389,13 +401,12 @@ export const ComprasSemanais: React.FC = () => {
           lojaNome={lojaAtualInfo.nome}
           pedido={pedidoAtual}
           itensPedido={itensPedidoAtual}
-          catalogo={catalogo.filter(
-            (c) =>
-              c.ativo !== false &&
-              (!Array.isArray(c.lojas_codigos) ||
-                c.lojas_codigos.length === 0 ||
-                c.lojas_codigos.includes(lojaAtualInfo.codigo)),
-          )}
+          catalogo={catalogo.filter((c) => {
+            if (c.ativo === false) return false
+            if (!Array.isArray(c.lojas_codigos) || c.lojas_codigos.length === 0) return true
+            const permitidasNorm = c.lojas_codigos.map((x) => normalizarCodigoLojaCompras(x))
+            return permitidasNorm.includes(normalizarCodigoLojaCompras(lojaAtualInfo.codigo))
+          })}
           carregando={carregandoPedidoAtual || carregandoCatalogo}
           podeReabrir={ehAdminOuFinanceiro}
           onRecarregar={() => {
