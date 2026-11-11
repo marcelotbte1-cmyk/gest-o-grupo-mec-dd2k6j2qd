@@ -10,6 +10,79 @@ import { pb } from '@/lib/pocketbase/client'
 export const LOJAS_COMPRAS_PERMITIDAS = ['L01', 'L06', 'L11'] as const
 export type LojaComprasCodigo = (typeof LOJAS_COMPRAS_PERMITIDAS)[number]
 
+// Categorias fixas oficiais do catálogo de compras semanais
+export const CATEGORIAS_COMPRAS_FIXAS = [
+  'Bebidas',
+  'Doces',
+  'Descartável',
+  'Mercado em Geral',
+] as const
+export type CategoriaComprasFixa = (typeof CATEGORIAS_COMPRAS_FIXAS)[number]
+
+/**
+ * Normaliza qualquer categoria informada para uma das 4 categorias fixas:
+ * 'Bebidas', 'Doces', 'Descartável', 'Mercado em Geral'.
+ * Qualquer termo desconhecido é mapeado para 'Mercado em Geral'.
+ */
+export function normalizarCategoriaCompras(cat?: string): CategoriaComprasFixa {
+  if (!cat) return 'Mercado em Geral'
+  const limpo = cat
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+
+  if (
+    limpo.includes('bebid') ||
+    limpo.includes('suco') ||
+    limpo.includes('refrig') ||
+    limpo.includes('agua') ||
+    limpo.includes('cha') ||
+    limpo.includes('cafe')
+  ) {
+    return 'Bebidas'
+  }
+  if (
+    limpo.includes('doce') ||
+    limpo.includes('chocolat') ||
+    limpo.includes('sobremes') ||
+    limpo.includes('biscoit') ||
+    limpo.includes('bolach')
+  ) {
+    return 'Doces'
+  }
+  if (
+    limpo.includes('descart') ||
+    limpo.includes('copo') ||
+    limpo.includes('guardanap') ||
+    limpo.includes('papel') ||
+    limpo.includes('sacola') ||
+    limpo.includes('embalag')
+  ) {
+    return 'Descartável'
+  }
+  if (
+    limpo.includes('mercado') ||
+    limpo.includes('limpez') ||
+    limpo.includes('alimento') ||
+    limpo.includes('geral') ||
+    limpo.includes('diversos')
+  ) {
+    return 'Mercado em Geral'
+  }
+
+  // Compara exato ignorando acentos
+  for (const fixa of CATEGORIAS_COMPRAS_FIXAS) {
+    const fixaLimpa = fixa
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+    if (limpo === fixaLimpa) return fixa
+  }
+
+  return 'Mercado em Geral'
+}
+
 export interface ComprasCatalogoItem {
   id: string
   item: string

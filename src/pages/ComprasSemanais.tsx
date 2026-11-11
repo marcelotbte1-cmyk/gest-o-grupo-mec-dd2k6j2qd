@@ -421,9 +421,11 @@ export const ComprasSemanais: React.FC = () => {
           pedidos={pedidosSemana}
           itensPorPedido={itensPorPedidoSemana}
           competencia={competencia}
-          carregando={carregandoSemana}
+          catalogo={catalogo}
+          carregando={carregandoSemana || carregandoCatalogo}
           onRecarregar={() => {
             recarregarSemana()
+            recarregarCatalogo()
           }}
         />
       )}

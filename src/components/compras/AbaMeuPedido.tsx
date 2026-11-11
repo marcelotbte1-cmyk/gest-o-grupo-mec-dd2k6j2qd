@@ -78,15 +78,26 @@ export const AbaMeuPedido: React.FC<AbaMeuPedidoProps> = ({
     })
   }, [catalogo, categoriaFiltro, busca])
 
-  // Agrupamento por categoria
+  // Agrupamento por categoria em ordem ALFABÉTICA estrita e itens em ordem ALFABÉTICA estrita
   const gruposPorCategoria = useMemo(() => {
     const mapa = new Map<string, ComprasCatalogoItem[]>()
     for (const it of itensFiltrados) {
-      const cat = it.categoria || 'Geral'
+      const cat = it.categoria || 'Mercado em Geral'
       if (!mapa.has(cat)) mapa.set(cat, [])
       mapa.get(cat)!.push(it)
     }
-    return Array.from(mapa.entries()).sort(([a], [b]) => a.localeCompare(b, 'pt-BR'))
+
+    const categoriasOrdenadas = Array.from(mapa.keys()).sort((a, b) =>
+      a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }),
+    )
+
+    return categoriasOrdenadas.map((cat) => {
+      const its = mapa.get(cat) || []
+      const itsOrdenados = [...its].sort((a, b) =>
+        a.item.localeCompare(b.item, 'pt-BR', { sensitivity: 'base' }),
+      )
+      return [cat, itsOrdenados] as [string, ComprasCatalogoItem[]]
+    })
   }, [itensFiltrados])
 
   // Totalizadores do rascunho

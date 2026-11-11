@@ -3,8 +3,11 @@ import { capitalizarTitulo } from '@/lib/capitalizacao'
 import { executarFilaExclusoes } from '@/lib/filaExclusao'
 import { pb } from '@/lib/pocketbase/client'
 import {
+  CATEGORIAS_COMPRAS_FIXAS,
+  CategoriaComprasFixa,
   ComprasCatalogoItem,
   LOJAS_COMPRAS_PERMITIDAS,
+  normalizarCategoriaCompras,
   normalizarChaveDedup,
   normalizarCodigoLojaCompras,
   registrarAuditoriaCompras,
@@ -58,7 +61,7 @@ export async function salvarItemCatalogo(dados: {
   ordem?: number
 }): Promise<ComprasCatalogoItem> {
   const itemFormatado = capitalizarTitulo((dados.item || '').trim())
-  const categoriaFormatada = capitalizarTitulo((dados.categoria || '').trim() || 'Geral')
+  const categoriaFormatada = normalizarCategoriaCompras(dados.categoria)
   const unidadeFormatada = (dados.unidade || 'UN').trim().toUpperCase()
 
   const lojasCodigos =
@@ -178,124 +181,293 @@ export function processarPlanilhaCatalogoXlsx(buffer: ArrayBuffer): LinhaPlanilh
     const ws = wb.Sheets[sheetName]
     if (!ws) continue
 
-    const rows = XLSX.utils.sheet_to_json<Record<string, any>>(ws, { defval: '' })
-    if (!rows || rows.length === 0) continue
+    // Lê a planilha como matriz bidimensional (célula a célula)
+    const matriz: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' })
+    if (!matriz || matriz.length === 0) continue
 
-    const sheetNomeNorm = sheetName.toUpperCase()
+    // Identificação das lojas representadas pela aba
+    // IMPORTANTE: reconhecer aba conjunta 'L6_L11', 'L6/L11', 'L06_L11', etc.
+    const sheetNomeNorm = sheetName
+      .toUpperCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, '_')
+
     const lojaDaAba: string[] = []
+
+    // Detecção da aba conjunta L6/L11 ou L06/L11
     if (
-      sheetNomeNorm.includes('L01') ||
-      sheetNomeNorm.includes('LOJA 01') ||
-      sheetNomeNorm.includes('LOJA 1')
+      sheetNomeNorm.includes('L6_L11') ||
+      sheetNomeNorm.includes('L06_L11') ||
+      sheetNomeNorm.includes('L6/L11') ||
+      sheetNomeNorm.includes('L06/L11') ||
+      sheetNomeNorm.includes('L6E11') ||
+      sheetNomeNorm.includes('L06E11') ||
+      (sheetNomeNorm.includes('L6') && sheetNomeNorm.includes('L11')) ||
+      (sheetNomeNorm.includes('L06') && sheetNomeNorm.includes('L11'))
     ) {
-      lojaDaAba.push('L01')
+      lojaDaAba.push('L06', 'L11')
+    } else {
+      if (
+        sheetNomeNorm.includes('L01') ||
+        sheetNomeNorm.includes('LOJA_01') ||
+        sheetNomeNorm.includes('LOJA_1') ||
+        sheetNomeNorm.startsWith('L1_') ||
+        sheetNomeNorm === 'L1' ||
+        sheetNomeNorm === 'L01'
+      ) {
+        lojaDaAba.push('L01')
+      }
+      if (
+        sheetNomeNorm.includes('L06') ||
+        sheetNomeNorm.includes('LOJA_06') ||
+        sheetNomeNorm.includes('LOJA_6') ||
+        sheetNomeNorm.startsWith('L6_') ||
+        sheetNomeNorm === 'L6' ||
+        sheetNomeNorm === 'L06'
+      ) {
+        lojaDaAba.push('L06')
+      }
+      if (
+        sheetNomeNorm.includes('L11') ||
+        sheetNomeNorm.includes('LOJA_11') ||
+        sheetNomeNorm === 'L11'
+      ) {
+        lojaDaAba.push('L11')
+      }
     }
-    if (
-      sheetNomeNorm.includes('L06') ||
-      sheetNomeNorm.includes('LOJA 06') ||
-      sheetNomeNorm.includes('LOJA 6')
-    ) {
-      lojaDaAba.push('L06')
+
+    let categoriaCorrente: CategoriaComprasFixa = 'Mercado em Geral'
+    let colItemIdx = -1
+    let colCatIdx = -1
+    let colUnidadeIdx = -1
+    let colL01Idx = -1
+    let colL06Idx = -1
+    let colL11Idx = -1
+    let colLojasIdx = -1
+
+    // Função auxiliar para testar se uma string é indicativa de cabeçalho
+    const ehCabecalhoColuna = (k: string) => {
+      return (
+        k === 'item' ||
+        k === 'produto' ||
+        k === 'descricao' ||
+        k === 'material' ||
+        k === 'nome' ||
+        k === 'categoria' ||
+        k === 'grupo' ||
+        k === 'secao' ||
+        k === 'unidade' ||
+        k === 'un' ||
+        k === 'und' ||
+        k === 'l01' ||
+        k === 'l06' ||
+        k === 'l11' ||
+        k === 'lojas'
+      )
     }
-    if (sheetNomeNorm.includes('L11') || sheetNomeNorm.includes('LOJA 11')) {
-      lojaDaAba.push('L11')
+
+    // Função auxiliar para testar se um texto corresponde a uma categoria oficial
+    const ehNomeDeCategoriaConhecida = (texto: string) => {
+      const t = texto
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+      return (
+        t === 'bebidas' ||
+        t === 'bebid' ||
+        t === 'doces' ||
+        t === 'doce' ||
+        t === 'descartavel' ||
+        t === 'descartaveis' ||
+        t === 'descartaveis e embalagens' ||
+        t === 'embalagens' ||
+        t === 'mercado em geral' ||
+        t === 'mercado' ||
+        t === 'limpeza' ||
+        t === 'mercearia' ||
+        t === 'alimentos'
+      )
     }
 
-    let categoriaCorrente = 'Geral'
+    for (let rIdx = 0; rIdx < matriz.length; rIdx++) {
+      const linha = matriz[rIdx]
+      if (!Array.isArray(linha)) continue
 
-    for (let rIdx = 0; rIdx < rows.length; rIdx++) {
-      const row = rows[rIdx]
-      const entries = Object.entries(row)
-
-      let itemRaw = ''
-      let catRaw = ''
-      let unidadeRaw = 'UN'
-      const lojasMarcadas: string[] = [...lojaDaAba]
-
-      for (const [colKey, rawVal] of entries) {
-        const k = colKey
-          .trim()
-          .toLowerCase()
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '')
-        const v = typeof rawVal === 'string' ? rawVal.trim() : String(rawVal || '').trim()
-
-        if (!v) continue
-
-        if (
-          k === 'item' ||
-          k === 'produto' ||
-          k === 'descricao' ||
-          k === 'nome' ||
-          k === 'material' ||
-          k.includes('item') ||
-          k.includes('descricao')
-        ) {
-          itemRaw = v
-        } else if (k === 'categoria' || k === 'grupo' || k === 'secao' || k.includes('categoria')) {
-          catRaw = v
-        } else if (k === 'unidade' || k === 'un' || k === 'und' || k === 'medida') {
-          unidadeRaw = v.toUpperCase()
-        } else if (k === 'lojas' || k === 'loja' || k === 'lojas_codigos') {
-          if (v.toLowerCase().includes('todas')) {
-            lojasMarcadas.push('L01', 'L06', 'L11')
-          } else {
-            const matches = v.match(/L\d{2}|L\d{1}|\b01\b|\b06\b|\b11\b/gi) || []
-            matches.forEach((m) => lojasMarcadas.push(normalizarCodigoLojaCompras(m)))
-          }
-        } else if (k === 'l01' || k === 'loja 01' || k === 'loja 1') {
-          if (
-            v === '1' ||
-            v.toLowerCase() === 'x' ||
-            v.toLowerCase() === 'sim' ||
-            v.toLowerCase() === 's' ||
-            v.toLowerCase() === 'true'
-          ) {
-            lojasMarcadas.push('L01')
-          }
-        } else if (k === 'l06' || k === 'loja 06' || k === 'loja 6') {
-          if (
-            v === '1' ||
-            v.toLowerCase() === 'x' ||
-            v.toLowerCase() === 'sim' ||
-            v.toLowerCase() === 's' ||
-            v.toLowerCase() === 'true'
-          ) {
-            lojasMarcadas.push('L06')
-          }
-        } else if (k === 'l11' || k === 'loja 11') {
-          if (
-            v === '1' ||
-            v.toLowerCase() === 'x' ||
-            v.toLowerCase() === 'sim' ||
-            v.toLowerCase() === 's' ||
-            v.toLowerCase() === 'true'
-          ) {
-            lojasMarcadas.push('L11')
-          }
+      // Extrai células preenchidas não-vazias com seus índices
+      const celulasPreenchidas: Array<{ col: number; val: string }> = []
+      for (let cIdx = 0; cIdx < linha.length; cIdx++) {
+        const val = linha[cIdx]
+        const str = (typeof val === 'string' ? val : String(val ?? '')).trim()
+        if (str.length > 0) {
+          celulasPreenchidas.push({ col: cIdx, val: str })
         }
       }
 
-      if (!itemRaw) {
-        const firstVal = Object.values(row).find(
-          (v) => typeof v === 'string' && (v as string).trim().length > 0,
-        )
-        if (firstVal) {
-          const fStr = String(firstVal).trim()
-          if (fStr.toUpperCase() === fStr && fStr.length < 30) {
-            categoriaCorrente = capitalizarTitulo(fStr)
-            continue
+      if (celulasPreenchidas.length === 0) continue
+
+      // 1. Verifica se a linha é um cabeçalho de colunas (ex: "ITEM", "UNIDADE", "L01", "L06", "L11")
+      const temPalavrasDeCabecalho = celulasPreenchidas.some((c) => {
+        const norm = c.val
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+        return ehCabecalhoColuna(norm)
+      })
+
+      if (temPalavrasDeCabecalho && celulasPreenchidas.length >= 2) {
+        // Redefine mapeamento de colunas baseado nesta linha de cabeçalho
+        for (const c of celulasPreenchidas) {
+          const k = c.val
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+
+          if (
+            k === 'item' ||
+            k === 'produto' ||
+            k === 'descricao' ||
+            k === 'material' ||
+            k === 'nome' ||
+            k.includes('item') ||
+            k.includes('descricao')
+          ) {
+            colItemIdx = c.col
+          } else if (
+            k === 'categoria' ||
+            k === 'grupo' ||
+            k === 'secao' ||
+            k.includes('categoria')
+          ) {
+            colCatIdx = c.col
+          } else if (k === 'unidade' || k === 'un' || k === 'und' || k === 'medida') {
+            colUnidadeIdx = c.col
+          } else if (k === 'l01' || k === 'loja 01' || k === 'loja 1') {
+            colL01Idx = c.col
+          } else if (k === 'l06' || k === 'loja 06' || k === 'loja 6') {
+            colL06Idx = c.col
+          } else if (k === 'l11' || k === 'loja 11') {
+            colL11Idx = c.col
+          } else if (k === 'lojas' || k === 'loja' || k === 'lojas_codigos') {
+            colLojasIdx = c.col
           }
-          itemRaw = fStr
+        }
+        continue
+      }
+
+      // 2. Linha de CATEGORIA / SEÇÃO:
+      // Ocorre quando há apenas 1 célula preenchida na linha inteira,
+      // OU quando a primeira célula bate com o nome de uma das categorias fixas/conhecidas.
+      // IMPORTANTE: NÃO descartar item em maiúsculas (ex: "NUTELLA 500G" tem tamanho e gramatura, ou colunas de loja ao lado).
+      // Se houver apenas 1 célula preenchida:
+      if (celulasPreenchidas.length === 1) {
+        const textoUnico = celulasPreenchidas[0].val
+        // Se bater com categoria conhecida ou parecer título de seção sem dígitos de embalagem/gramatura:
+        if (
+          ehNomeDeCategoriaConhecida(textoUnico) ||
+          (!/\b\d+(\s*)?(g|kg|ml|l|un|pct|cx|cm)\b/i.test(textoUnico) && textoUnico.length < 35)
+        ) {
+          categoriaCorrente = normalizarCategoriaCompras(textoUnico)
+          continue
+        }
+      }
+
+      // Se houver coluna de categoria explícita na linha
+      if (colCatIdx >= 0 && linha[colCatIdx]) {
+        const catStr = String(linha[colCatIdx]).trim()
+        if (catStr) {
+          categoriaCorrente = normalizarCategoriaCompras(catStr)
+        }
+      }
+
+      // 3. Extração do nome do Item:
+      let itemRaw = ''
+      if (colItemIdx >= 0 && linha[colItemIdx]) {
+        itemRaw = String(linha[colItemIdx]).trim()
+      } else {
+        // Se não identificou coluna de item explícita, usa a primeira célula com texto significativo
+        // que não seja número puro
+        const candidata = celulasPreenchidas.find((c) => {
+          if (c.col === colCatIdx || c.col === colUnidadeIdx) return false
+          // Ignora marcadores de loja tipo 'X', '1', 'Sim'
+          const vLower = c.val.toLowerCase()
+          if (
+            vLower === 'x' ||
+            vLower === 's' ||
+            vLower === 'sim' ||
+            vLower === 'true' ||
+            vLower === '1'
+          ) {
+            return false
+          }
+          return !/^\d+$/.test(c.val)
+        })
+        if (candidata) {
+          itemRaw = candidata.val
         }
       }
 
       if (!itemRaw) continue
 
-      if (catRaw) {
-        categoriaCorrente = capitalizarTitulo(catRaw)
+      // Se por acaso o item for exatamente o nome de uma categoria pura sem mais nada, atualiza a categoria
+      if (ehNomeDeCategoriaConhecida(itemRaw) && celulasPreenchidas.length === 1) {
+        categoriaCorrente = normalizarCategoriaCompras(itemRaw)
+        continue
       }
 
+      // 4. Extração de Unidade:
+      let unidadeRaw = 'UN'
+      if (colUnidadeIdx >= 0 && linha[colUnidadeIdx]) {
+        unidadeRaw = String(linha[colUnidadeIdx]).trim().toUpperCase()
+      } else {
+        // Tenta achar célula que pareça unidade
+        const cUnd = celulasPreenchidas.find((c) => {
+          const v = c.val.toUpperCase()
+          return [
+            'UN',
+            'UND',
+            'CX',
+            'PCT',
+            'PACOTE',
+            'KG',
+            'L',
+            'LT',
+            'LATA',
+            'GARRAFA',
+            'ROLO',
+            'FARDO',
+          ].includes(v)
+        })
+        if (cUnd) {
+          unidadeRaw = cUnd.val.toUpperCase()
+        }
+      }
+
+      // 5. Extração de Lojas:
+      const lojasMarcadas: string[] = [...lojaDaAba]
+
+      const ehMarcado = (val: any) => {
+        if (!val && val !== 0) return false
+        const s = String(val).trim().toLowerCase()
+        return s === 'x' || s === 'sim' || s === 's' || s === '1' || s === 'true'
+      }
+
+      if (colL01Idx >= 0 && ehMarcado(linha[colL01Idx])) lojasMarcadas.push('L01')
+      if (colL06Idx >= 0 && ehMarcado(linha[colL06Idx])) lojasMarcadas.push('L06')
+      if (colL11Idx >= 0 && ehMarcado(linha[colL11Idx])) lojasMarcadas.push('L11')
+
+      if (colLojasIdx >= 0 && linha[colLojasIdx]) {
+        const vLojas = String(linha[colLojasIdx])
+        if (vLojas.toLowerCase().includes('todas')) {
+          lojasMarcadas.push('L01', 'L06', 'L11')
+        } else {
+          const matches = vLojas.match(/L\d{2}|L\d{1}|\b01\b|\b06\b|\b11\b/gi) || []
+          matches.forEach((m) => lojasMarcadas.push(normalizarCodigoLojaCompras(m)))
+        }
+      }
+
+      // Se a aba for genérica (sem loja identificada) e nenhuma loja foi marcada em coluna, default para todas
       const lojasFinais =
         lojasMarcadas.length > 0
           ? Array.from(
@@ -309,7 +481,7 @@ export function processarPlanilhaCatalogoXlsx(buffer: ArrayBuffer): LinhaPlanilh
 
       linhas.push({
         item: capitalizarTitulo(itemRaw),
-        categoria: capitalizarTitulo(categoriaCorrente || 'Geral'),
+        categoria: categoriaCorrente,
         unidade: unidadeRaw || 'UN',
         lojas_codigos: lojasFinais.length > 0 ? lojasFinais : ['L01', 'L06', 'L11'],
         ordem: rIdx,
@@ -354,7 +526,7 @@ export async function importarCatalogoXlsx(
       }
 
       const itemTitulo = capitalizarTitulo(linha.item)
-      const catTitulo = capitalizarTitulo(linha.categoria || 'Geral')
+      const catTitulo = normalizarCategoriaCompras(linha.categoria)
       const lojasNorm = Array.from(new Set(linha.lojas_codigos.map(normalizarCodigoLojaCompras)))
 
       const existente = mapaExistentes.get(chave)

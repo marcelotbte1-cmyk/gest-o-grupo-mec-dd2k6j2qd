@@ -13,16 +13,19 @@ import { Plus, Pencil, Tag } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
 import {
+  CATEGORIAS_COMPRAS_FIXAS,
+  CategoriaComprasFixa,
   ComprasCatalogoItem,
   salvarItemCatalogo,
   LOJAS_COMPRAS_PERMITIDAS,
+  normalizarCategoriaCompras,
 } from '@/services/compras'
 
 interface ModalItemCatalogoProps {
   aberto: boolean
   onOpenChange: (aberto: boolean) => void
   itemParaEditar?: ComprasCatalogoItem | null
-  categoriasExistentes: string[]
+  categoriasExistentes?: string[]
   onSucesso: () => void
 }
 
@@ -30,13 +33,12 @@ export const ModalItemCatalogo: React.FC<ModalItemCatalogoProps> = ({
   aberto,
   onOpenChange,
   itemParaEditar,
-  categoriasExistentes,
   onSucesso,
 }) => {
   const { toast } = useToast()
 
   const [item, setItem] = useState('')
-  const [categoria, setCategoria] = useState('')
+  const [categoria, setCategoria] = useState<CategoriaComprasFixa>('Mercado em Geral')
   const [unidade, setUnidade] = useState('UN')
   const [lojasCodigos, setLojasCodigos] = useState<string[]>(['L01', 'L06', 'L11'])
   const [ordem, setOrdem] = useState<number>(0)
@@ -47,7 +49,7 @@ export const ModalItemCatalogo: React.FC<ModalItemCatalogoProps> = ({
     if (aberto) {
       if (itemParaEditar) {
         setItem(itemParaEditar.item)
-        setCategoria(itemParaEditar.categoria)
+        setCategoria(normalizarCategoriaCompras(itemParaEditar.categoria))
         setUnidade(itemParaEditar.unidade || 'UN')
         setLojasCodigos(
           Array.isArray(itemParaEditar.lojas_codigos) && itemParaEditar.lojas_codigos.length > 0
@@ -58,14 +60,14 @@ export const ModalItemCatalogo: React.FC<ModalItemCatalogoProps> = ({
         setAtivo(itemParaEditar.ativo !== false)
       } else {
         setItem('')
-        setCategoria(categoriasExistentes[0] || 'Geral')
+        setCategoria('Bebidas')
         setUnidade('UN')
         setLojasCodigos(['L01', 'L06', 'L11'])
         setOrdem(0)
         setAtivo(true)
       }
     }
-  }, [aberto, itemParaEditar, categoriasExistentes])
+  }, [aberto, itemParaEditar])
 
   const toggleLoja = (cod: string) => {
     setLojasCodigos((prev) => (prev.includes(cod) ? prev.filter((c) => c !== cod) : [...prev, cod]))
@@ -162,21 +164,18 @@ export const ModalItemCatalogo: React.FC<ModalItemCatalogoProps> = ({
               <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                 Categoria *
               </label>
-              <Input
-                type="text"
-                list="lista-categorias-compras"
-                placeholder="Ex: Descartáveis"
+              <select
                 value={categoria}
-                onChange={(e) => setCategoria(e.target.value)}
-                onBlur={() => setCategoria(capitalizarTitulo(categoria))}
-                className="h-8 text-xs"
+                onChange={(e) => setCategoria(e.target.value as CategoriaComprasFixa)}
+                className="w-full h-8 px-2 text-xs border border-slate-200 rounded bg-white text-slate-800 font-medium focus:outline-none focus:ring-1 focus:ring-slate-400"
                 required
-              />
-              <datalist id="lista-categorias-compras">
-                {categoriasExistentes.map((c) => (
-                  <option key={c} value={c} />
+              >
+                {CATEGORIAS_COMPRAS_FIXAS.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
                 ))}
-              </datalist>
+              </select>
             </div>
 
             <div>

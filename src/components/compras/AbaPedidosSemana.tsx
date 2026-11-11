@@ -1,13 +1,28 @@
 import React, { useMemo, useState } from 'react'
+import * as XLSX from 'xlsx'
 import {
+  ComprasCatalogoItem,
   ComprasPedido,
   ComprasPedidoItem,
   concluirPedidoSemana,
   reabrirPedidoSemana,
+  atualizarSituacaoItemPedido,
+  LOJAS_COMPRAS_PERMITIDAS,
 } from '@/services/compras'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { CheckCircle2, XCircle, Clock, Check, RotateCcw, Search, Filter } from 'lucide-react'
+import {
+  CheckCircle2,
+  XCircle,
+  Clock,
+  Check,
+  RotateCcw,
+  Search,
+  Filter,
+  Download,
+  Printer,
+  AlertCircle,
+} from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
 import { ModalConferirItem } from './ModalConferirItem'
 
@@ -15,42 +30,222 @@ interface AbaPedidosSemanaProps {
   pedidos: ComprasPedido[]
   itensPorPedido: Record<string, ComprasPedidoItem[]>
   competencia: string
+  catalogo?: ComprasCatalogoItem[]
   carregando: boolean
   onRecarregar: () => void
+}
+
+/**
+ * Formata intervalo da semana: DD/MM/AA a DD/MM/AA
+ * baseando-se na segunda-feira de competência (YYYY-MM-DD) e no domingo (+6 dias).
+ */
+function formatarIntervaloSemana(segundaYmd: string): string {
+  if (!segundaYmd) return ''
+  const [ano, mes, dia] = segundaYmd.split('-').map(Number)
+  const dataInicio = new Date(ano, mes - 1, dia)
+  const dataFim = new Date(ano, mes - 1, dia)
+  dataFim.setDate(dataFim.getDate() + 6)
+
+  const f = (d: Date) => {
+    const dd = String(d.getDate()).padStart(2, '0')
+    const mm = String(d.getMonth() + 1).padStart(2, '0')
+    const aa = String(d.getFullYear()).slice(-2)
+    return `${dd}/${mm}/${aa}`
+  }
+
+  return `${f(dataInicio)} a ${f(dataFim)}`
 }
 
 export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
   pedidos,
   itensPorPedido,
   competencia,
+  catalogo = [],
   carregando,
   onRecarregar,
 }) => {
   const { toast } = useToast()
-  const [lojaFiltro, setLojaFiltro] = useState<string>('todas')
   const [busca, setBusca] = useState('')
+  const [categoriaFiltro, setCategoriaFiltro] = useState<string>('todas')
+  const [lojaFiltro, setLojaFiltro] = useState<string>('todas')
+
   const [itemSelecionadoParaConferir, setItemSelecionadoParaConferir] =
     useState<ComprasPedidoItem | null>(null)
   const [modalConferirAberto, setModalConferirAberto] = useState(false)
-  const [concluindoId, setConcluindoId] = useState<string | null>(null)
-  const [reabrindoId, setReabrindoId] = useState<string | null>(null)
+  const [processandoItemIds, setProcessandoItemIds] = useState<Record<string, boolean>>({})
 
-  // Pedidos filtrados por loja
-  const pedidosFiltrados = useMemo(() => {
-    return pedidos.filter((p) => {
-      const codLoja = p.expand?.loja_id?.codigo || ''
-      if (lojaFiltro !== 'todas' && codLoja !== lojaFiltro) return false
+  const [concluindoLoja, setConcluindoLoja] = useState<string | null>(null)
+  const [reabrindoLoja, setReabrindoLoja] = useState<string | null>(null)
+
+  // Mapeamento de pedido por código de loja ('L01', 'L06', 'L11')
+  const pedidoPorLoja = useMemo(() => {
+    const mapa: Record<string, ComprasPedido> = {}
+    for (const p of pedidos) {
+      const cod = p.expand?.loja_id?.codigo || ''
+      if (cod) mapa[cod] = p
+    }
+    return mapa
+  }, [pedidos])
+
+  // Mapeamento de itens por [codigoLoja][catalogoItemId] => ComprasPedidoItem
+  const itensPorLojaECatalogo = useMemo(() => {
+    const mapa: Record<string, Record<string, ComprasPedidoItem>> = {
+      L01: {},
+      L06: {},
+      L11: {},
+    }
+
+    for (const p of pedidos) {
+      const cod = p.expand?.loja_id?.codigo || ''
+      if (!mapa[cod]) mapa[cod] = {}
+      const itens = itensPorPedido[p.id] || []
+      for (const it of itens) {
+        mapa[cod][it.catalogo_item_id] = it
+      }
+    }
+
+    return mapa
+  }, [pedidos, itensPorPedido])
+
+  // Lojas visíveis de acordo com o filtro
+  const lojasVisiveis = useMemo(() => {
+    if (lojaFiltro === 'todas') return ['L01', 'L06', 'L11']
+    return [lojaFiltro]
+  }, [lojaFiltro])
+
+  // Intervalo da semana formatado
+  const intervaloSemana = useMemo(() => {
+    return formatarIntervaloSemana(competencia)
+  }, [competencia])
+
+  const tituloTabela = `Compra Semanal Mercado — semana ${intervaloSemana}`
+
+  // Categorias disponíveis no catálogo
+  const categorias = useMemo(() => {
+    const setCats = new Set<string>()
+    catalogo.forEach((c) => {
+      if (c.categoria) setCats.add(c.categoria)
+    })
+    return Array.from(setCats).sort((a, b) => a.localeCompare(b, 'pt-BR'))
+  }, [catalogo])
+
+  // Estrutura agrupada de linhas para a tabela consolidada
+  // Itens em ordem alfabética dentro das categorias em ordem alfabética
+  const secoesConsolidadas = useMemo(() => {
+    const mapa = new Map<string, ComprasCatalogoItem[]>()
+
+    // Filtra itens do catálogo que correspondam aos filtros de busca e categoria
+    const itensFiltrados = catalogo.filter((c) => {
+      if (categoriaFiltro !== 'todas' && c.categoria !== categoriaFiltro) return false
+      if (busca) {
+        const termo = busca.toLowerCase()
+        const matchItem = c.item.toLowerCase().includes(termo)
+        const matchCat = c.categoria.toLowerCase().includes(termo)
+        if (!matchItem && !matchCat) return false
+      }
       return true
     })
-  }, [pedidos, lojaFiltro])
 
-  const handleConcluir = async (pedidoId: string) => {
+    for (const it of itensFiltrados) {
+      const cat = it.categoria || 'Mercado em Geral'
+      if (!mapa.has(cat)) mapa.set(cat, [])
+      mapa.get(cat)!.push(it)
+    }
+
+    const categoriasOrdenadas = Array.from(mapa.keys()).sort((a, b) =>
+      a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }),
+    )
+
+    return categoriasOrdenadas.map((cat) => {
+      const its = mapa.get(cat) || []
+      const itsOrdenados = [...its].sort((a, b) =>
+        a.item.localeCompare(b.item, 'pt-BR', { sensitivity: 'base' }),
+      )
+      return {
+        categoria: cat,
+        itens: itsOrdenados,
+      }
+    })
+  }, [catalogo, categoriaFiltro, busca])
+
+  // Totalizadores globais da semana
+  const resumoGlobal = useMemo(() => {
+    let totalItensSolicitados = 0
+    let totalItensEntregues = 0
+    let totalItensFaltantes = 0
+    let totalItensPendentes = 0
+
+    for (const p of pedidos) {
+      const itens = itensPorPedido[p.id] || []
+      for (const it of itens) {
+        if (it.quantidade_solicitada > 0) {
+          totalItensSolicitados++
+          if (it.situacao === 'Entregue') totalItensEntregues++
+          else if (it.situacao === 'Faltante') totalItensFaltantes++
+          else totalItensPendentes++
+        }
+      }
+    }
+
+    return {
+      totalItensSolicitados,
+      totalItensEntregues,
+      totalItensFaltantes,
+      totalItensPendentes,
+    }
+  }, [pedidos, itensPorPedido])
+
+  // Toggle direto de checkbox Comprado/Entregue
+  const handleToggleEntregue = async (itemPedido: ComprasPedidoItem) => {
+    if (processandoItemIds[itemPedido.id]) return
+
+    const estaEntregue = itemPedido.situacao === 'Entregue'
+    const novaSituacao = estaEntregue ? 'Pendente' : 'Entregue'
+    const novaQtd = estaEntregue ? 0 : itemPedido.quantidade_solicitada
+
     try {
-      setConcluindoId(pedidoId)
-      await concluirPedidoSemana(pedidoId)
+      setProcessandoItemIds((prev) => ({ ...prev, [itemPedido.id]: true }))
+      await atualizarSituacaoItemPedido({
+        itemId: itemPedido.id,
+        situacao: novaSituacao,
+        quantidadeEntregue: novaQtd,
+        dataEntrega:
+          novaSituacao === 'Entregue' ? new Date().toISOString().slice(0, 10) : undefined,
+      })
+
       toast({
-        title: 'Pedido concluído',
-        description: 'O status do pedido semanal foi marcado como Concluído.',
+        title:
+          novaSituacao === 'Entregue' ? 'Item marcado como Entregue' : 'Item voltou para Pendente',
+        description: `O item agora está com status ${novaSituacao}.`,
+      })
+      onRecarregar()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao atualizar situação',
+        description: err.message || 'Falha ao atualizar o item.',
+        variant: 'destructive',
+      })
+    } finally {
+      setProcessandoItemIds((prev) => ({ ...prev, [itemPedido.id]: false }))
+    }
+  }
+
+  // Abertura do modal para registrar faltante ou observação detalhada
+  const handleAbrirFaltante = (itemPedido: ComprasPedidoItem) => {
+    setItemSelecionadoParaConferir(itemPedido)
+    setModalConferirAberto(true)
+  }
+
+  // Concluir / Reabrir Pedido por loja
+  const handleConcluirLoja = async (lojaCod: string) => {
+    const ped = pedidoPorLoja[lojaCod]
+    if (!ped) return
+    try {
+      setConcluindoLoja(lojaCod)
+      await concluirPedidoSemana(ped.id)
+      toast({
+        title: `Pedido de ${lojaCod} concluído`,
+        description: `O pedido da semana foi marcado como Concluído e arquivado no histórico.`,
       })
       onRecarregar()
     } catch (err: any) {
@@ -60,17 +255,19 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
         variant: 'destructive',
       })
     } finally {
-      setConcluindoId(null)
+      setConcluindoLoja(null)
     }
   }
 
-  const handleReabrir = async (pedidoId: string) => {
+  const handleReabrirLoja = async (lojaCod: string) => {
+    const ped = pedidoPorLoja[lojaCod]
+    if (!ped) return
     try {
-      setReabrindoId(pedidoId)
-      await reabrirPedidoSemana(pedidoId)
+      setReabrindoLoja(lojaCod)
+      await reabrirPedidoSemana(ped.id)
       toast({
-        title: 'Pedido reaberto',
-        description: 'O status voltou para Aberto para ajustes.',
+        title: `Pedido de ${lojaCod} reaberto`,
+        description: `O status voltou para Aberto para edição.`,
       })
       onRecarregar()
     } catch (err: any) {
@@ -80,25 +277,119 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
         variant: 'destructive',
       })
     } finally {
-      setReabrindoId(null)
+      setReabrindoLoja(null)
     }
   }
 
-  const abrirModalConferir = (item: ComprasPedidoItem) => {
-    setItemSelecionadoParaConferir(item)
-    setModalConferirAberto(true)
+  // Exportação XLSX fiel ao layout consolidado
+  const handleExportarXlsx = () => {
+    const dadosAoa: any[][] = []
+
+    // Título consolidado na linha 1
+    dadosAoa.push([tituloTabela])
+    dadosAoa.push([]) // Linha em branco
+
+    // Cabeçalho de colunas
+    const cabecalho = ['CATEGORIA', 'ITEM / MATERIAL', 'UNIDADE']
+    for (const lj of ['L01', 'L06', 'L11']) {
+      cabecalho.push(`QTD ${lj}`)
+      cabecalho.push(`SITUAÇÃO ${lj}`)
+    }
+    dadosAoa.push(cabecalho)
+
+    // Linhas agrupadas por categoria
+    for (const sec of secoesConsolidadas) {
+      // Linha de seção da categoria
+      dadosAoa.push([`>>> ${sec.categoria.toUpperCase()} <<<`])
+
+      for (const it of sec.itens) {
+        const linha: any[] = [sec.categoria, it.item, it.unidade || 'UN']
+
+        for (const lj of ['L01', 'L06', 'L11']) {
+          const itemPed = itensPorLojaECatalogo[lj]?.[it.id]
+          if (itemPed && itemPed.quantidade_solicitada > 0) {
+            linha.push(itemPed.quantidade_solicitada)
+            linha.push(itemPed.situacao || 'Pendente')
+          } else {
+            linha.push('') // Célula em branco quando não pediu
+            linha.push('')
+          }
+        }
+
+        dadosAoa.push(linha)
+      }
+    }
+
+    const ws = XLSX.utils.aoa_to_sheet(dadosAoa)
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Compra Semanal')
+
+    const nomeArquivo = `Compra_Semanal_Mercado_${competencia}.xlsx`
+    XLSX.writeFile(wb, nomeArquivo)
+
+    toast({
+      title: 'Planilha exportada',
+      description: `Arquivo ${nomeArquivo} gerado com sucesso.`,
+    })
+  }
+
+  // Ação de impressão da tabela limpa
+  const handleImprimir = () => {
+    window.print()
   }
 
   return (
     <div className="space-y-4">
-      {/* Filtros da visão consolidada */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-2 flex-1 min-w-[240px]">
-          <div className="relative flex-1">
+      {/* Estilos específicos de impressão para tabela limpa no mercado */}
+      <style
+        dangerouslySetInnerHTML={{
+          __html: `
+        @media print {
+          body * {
+            visibility: hidden;
+          }
+          #secao-tabela-consolidada-compras, #secao-tabela-consolidada-compras * {
+            visibility: visible;
+          }
+          #secao-tabela-consolidada-compras {
+            position: absolute;
+            left: 0;
+            top: 0;
+            width: 100%;
+            margin: 0;
+            padding: 10px;
+          }
+          .nao-imprimir {
+            display: none !important;
+          }
+          table {
+            border-collapse: collapse !important;
+            width: 100% !important;
+          }
+          th, td {
+            border: 1px solid #cbd5e1 !important;
+            padding: 4px 6px !important;
+            font-size: 10px !important;
+          }
+          .linha-categoria-print {
+            background-color: #f1f5f9 !important;
+            font-weight: bold !important;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
+        }
+      `,
+        }}
+      />
+
+      {/* Barra de Filtros e Ações (não imprime) */}
+      <div className="nao-imprimir flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[280px]">
+          <div className="relative flex-1 min-w-[200px]">
             <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <Input
               type="text"
-              placeholder="Buscar item ou observação nos pedidos..."
+              placeholder="Buscar item ou categoria..."
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
               className="h-8 pl-8 text-xs"
@@ -108,209 +399,340 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             <Filter className="w-3.5 h-3.5 text-slate-400" />
             <select
+              value={categoriaFiltro}
+              onChange={(e) => setCategoriaFiltro(e.target.value)}
+              aria-label="Filtrar por Categoria"
+              className="h-8 px-2 text-xs border border-slate-200 rounded bg-white text-slate-700 font-medium"
+            >
+              <option value="todas">Todas as Categorias</option>
+              {categorias.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+
+            <select
               value={lojaFiltro}
               onChange={(e) => setLojaFiltro(e.target.value)}
               aria-label="Filtrar por Loja"
-              className="h-8 px-2 text-xs border border-slate-200 rounded bg-white text-slate-700"
+              className="h-8 px-2 text-xs border border-slate-200 rounded bg-white text-slate-700 font-medium"
             >
               <option value="todas">Todas as Lojas (L01, L06, L11)</option>
-              <option value="L01">L01 — Loja 01</option>
-              <option value="L06">L06 — Loja 06</option>
-              <option value="L11">L11 — Loja 11</option>
+              <option value="L01">Apenas L01</option>
+              <option value="L06">Apenas L06</option>
+              <option value="L11">Apenas L11</option>
             </select>
           </div>
         </div>
 
-        <p className="text-slate-500 text-xs shrink-0">
-          Competência de entrega: <strong className="text-slate-800">{competencia}</strong>
-        </p>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleExportarXlsx}
+            className="h-8 text-xs font-medium"
+            title="Exportar tabela estilo Excel em XLSX"
+          >
+            <Download className="w-3.5 h-3.5 mr-1 text-emerald-700" />
+            Exportar XLSX
+          </Button>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleImprimir}
+            className="h-8 text-xs font-medium"
+            title="Imprimir relação limpa para levar ao mercado"
+          >
+            <Printer className="w-3.5 h-3.5 mr-1 text-slate-700" />
+            Imprimir
+          </Button>
+        </div>
       </div>
 
-      {/* Lista de Pedidos Consolidados */}
-      <div className="space-y-4">
-        {carregando ? (
-          <div className="p-8 text-center text-xs text-slate-400 border border-slate-200 rounded bg-white">
-            Carregando pedidos consolidados da semana...
-          </div>
-        ) : pedidosFiltrados.length === 0 ? (
-          <div className="p-8 text-center text-xs text-slate-400 border border-slate-200 rounded bg-white">
-            Nenhum pedido encontrado para a semana {competencia} com o filtro selecionado.
-          </div>
-        ) : (
-          pedidosFiltrados.map((ped) => {
-            const itens = itensPorPedido[ped.id] || []
-            const itensFiltrados = itens.filter((it) => {
-              if (!busca) return true
-              const termo = busca.toLowerCase()
-              const nome = it.expand?.catalogo_item_id?.item?.toLowerCase() || ''
-              const cat = it.expand?.catalogo_item_id?.categoria?.toLowerCase() || ''
-              const obs = it.observacao?.toLowerCase() || ''
-              return nome.includes(termo) || cat.includes(termo) || obs.includes(termo)
-            })
+      {/* Painel de Status e Conclusão de Pedidos por Loja (não imprime) */}
+      <div className="nao-imprimir grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
+        {LOJAS_COMPRAS_PERMITIDAS.map((lj) => {
+          const ped = pedidoPorLoja[lj]
+          const status = ped ? ped.status : 'Não Iniciado'
+          const itens = ped ? itensPorPedido[ped.id] || [] : []
+          const qtdSolicitados = itens.filter((i) => i.quantidade_solicitada > 0).length
+          const qtdEntregues = itens.filter((i) => i.situacao === 'Entregue').length
 
-            const totalSolicitados = itens.length
-            const entregues = itens.filter((it) => it.situacao === 'Entregue').length
-            const faltantes = itens.filter((it) => it.situacao === 'Faltante').length
-            const pendentes = itens.filter((it) => it.situacao === 'Pendente').length
-
-            const codLoja = ped.expand?.loja_id?.codigo || 'Loja'
-            const nomeLoja = ped.expand?.loja_id?.nome || 'Loja'
-
-            return (
-              <div
-                key={ped.id}
-                className="border border-slate-200 rounded bg-white overflow-hidden shadow-xs"
-              >
-                {/* Cabeçalho do Pedido da Loja */}
-                <div className="bg-slate-50 border-b border-slate-200 p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-                  <div className="space-y-0.5">
-                    <p className="font-bold text-slate-900 text-sm">
-                      {codLoja} — {nomeLoja}
-                    </p>
-                    <p className="text-slate-500 text-[11px]">
-                      Status:{' '}
-                      <span
-                        className={`font-semibold ${
-                          ped.status === 'Concluído'
-                            ? 'text-emerald-700'
-                            : ped.status === 'Enviado'
-                              ? 'text-blue-700'
-                              : 'text-amber-700'
-                        }`}
-                      >
-                        {ped.status}
-                      </span>{' '}
-                      • Resumo: {totalSolicitados} itens solicitados ({entregues} entregues,{' '}
-                      {faltantes} faltantes, {pendentes} pendentes)
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    {ped.status !== 'Concluído' ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={concluindoId === ped.id}
-                        onClick={() => handleConcluir(ped.id)}
-                        className="h-8 text-xs bg-emerald-700 hover:bg-emerald-800 text-white font-semibold"
-                      >
-                        <Check className="w-3.5 h-3.5 mr-1" />
-                        {concluindoId === ped.id ? 'Concluindo...' : 'Concluir Pedido'}
-                      </Button>
-                    ) : (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={reabrindoId === ped.id}
-                        onClick={() => handleReabrir(ped.id)}
-                        className="h-8 text-xs text-amber-700 border-amber-300 hover:bg-amber-50 font-medium"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5 mr-1" />
-                        {reabrindoId === ped.id ? 'Reabrindo...' : 'Reabrir Pedido'}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Grade de Itens do Pedido */}
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs divide-y divide-slate-100">
-                    <thead className="bg-slate-100/60 text-[11px] font-bold text-slate-700 uppercase">
-                      <tr>
-                        <th className="px-3 py-2">CATEGORIA</th>
-                        <th className="px-3 py-2">ITEM / MATERIAL</th>
-                        <th className="px-3 py-2 text-right">SOLICITADO</th>
-                        <th className="px-3 py-2">SITUAÇÃO</th>
-                        <th className="px-3 py-2 text-right">ENTREGUE</th>
-                        <th className="px-3 py-2">DATA ENTREGA</th>
-                        <th className="px-3 py-2">OBSERVAÇÃO</th>
-                        <th className="px-3 py-2 text-center">AÇÕES</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-slate-700">
-                      {itensFiltrados.length === 0 ? (
-                        <tr>
-                          <td colSpan={8} className="px-3 py-6 text-center text-slate-400">
-                            {itens.length === 0
-                              ? 'Nenhum item solicitado neste pedido.'
-                              : 'Nenhum item corresponde ao termo pesquisado.'}
-                          </td>
-                        </tr>
-                      ) : (
-                        itensFiltrados.map((it) => {
-                          const catItem = it.expand?.catalogo_item_id
-                          const nomeItem = catItem?.item || 'Item'
-                          const categoria = catItem?.categoria || 'Geral'
-                          const unidade = catItem?.unidade || 'UN'
-
-                          return (
-                            <tr key={it.id} className="hover:bg-slate-50/50">
-                              <td className="px-3 py-2 text-slate-500">{categoria}</td>
-                              <td className="px-3 py-2 font-medium text-slate-900">{nomeItem}</td>
-                              <td className="px-3 py-2 text-right font-semibold">
-                                {it.quantidade_solicitada} {unidade}
-                              </td>
-                              <td className="px-3 py-2">
-                                <span
-                                  className={`inline-flex items-center gap-1 font-semibold ${
-                                    it.situacao === 'Entregue'
-                                      ? 'text-emerald-700'
-                                      : it.situacao === 'Faltante'
-                                        ? 'text-rose-700'
-                                        : 'text-amber-700'
-                                  }`}
-                                >
-                                  {it.situacao === 'Entregue' && (
-                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                                  )}
-                                  {it.situacao === 'Faltante' && (
-                                    <XCircle className="w-3.5 h-3.5 text-rose-600" />
-                                  )}
-                                  {it.situacao === 'Pendente' && (
-                                    <Clock className="w-3.5 h-3.5 text-amber-600" />
-                                  )}
-                                  {it.situacao}
-                                </span>
-                              </td>
-                              <td className="px-3 py-2 text-right">
-                                {it.situacao === 'Entregue'
-                                  ? `${it.quantidade_entregue ?? it.quantidade_solicitada} ${unidade}`
-                                  : '—'}
-                              </td>
-                              <td className="px-3 py-2 text-slate-500">
-                                {it.data_entrega
-                                  ? it.data_entrega.slice(0, 10).split('-').reverse().join('/')
-                                  : '—'}
-                              </td>
-                              <td className="px-3 py-2 text-slate-500 max-w-xs truncate">
-                                {it.observacao || '—'}
-                              </td>
-                              <td className="px-3 py-2 text-center">
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={() => abrirModalConferir(it)}
-                                  className="h-7 text-[11px] px-2"
-                                >
-                                  Conferir
-                                </Button>
-                              </td>
-                            </tr>
-                          )
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+          return (
+            <div
+              key={lj}
+              className="p-2.5 border border-slate-200 rounded bg-white flex items-center justify-between gap-2 shadow-2xs"
+            >
+              <div>
+                <p className="font-bold text-slate-900">
+                  {lj} — {lj === 'L01' ? 'Loja 01' : lj === 'L06' ? 'Loja 06' : 'Loja 11'}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Status:{' '}
+                  <span
+                    className={`font-semibold ${
+                      status === 'Concluído'
+                        ? 'text-emerald-700'
+                        : status === 'Enviado'
+                          ? 'text-blue-700'
+                          : 'text-amber-700'
+                    }`}
+                  >
+                    {status}
+                  </span>{' '}
+                  • {qtdEntregues}/{qtdSolicitados} entregues
+                </p>
               </div>
-            )
-          })
-        )}
+
+              {ped && (
+                <div>
+                  {ped.status !== 'Concluído' ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={concluindoLoja === lj}
+                      onClick={() => handleConcluirLoja(lj)}
+                      className="h-7 text-[11px] bg-emerald-700 hover:bg-emerald-800 text-white font-semibold"
+                    >
+                      <Check className="w-3 h-3 mr-1" />
+                      {concluindoLoja === lj ? 'Concluindo...' : 'Concluir'}
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={reabrindoLoja === lj}
+                      onClick={() => handleReabrirLoja(lj)}
+                      className="h-7 text-[11px] text-amber-700 border-amber-300 hover:bg-amber-50"
+                    >
+                      <RotateCcw className="w-3 h-3 mr-1" />
+                      Reabrir
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+          )
+        })}
       </div>
 
-      {/* Modal de conferência de entrega do item */}
+      {/* TABELA ÚNICA ESTILO PLANILHA EXCEL */}
+      <div id="secao-tabela-consolidada-compras" className="space-y-3">
+        {/* Título Oficial Exigido */}
+        <div className="border border-slate-200 rounded bg-slate-50 p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wide">
+              {tituloTabela}
+            </h2>
+            <p className="text-slate-500 text-[11px]">
+              Visão consolidada estilo planilha com quantidades solicitadas por loja e conferência
+              de entrega.
+            </p>
+          </div>
+
+          <div className="nao-imprimir text-slate-600 text-[11px] font-medium flex items-center gap-3">
+            <span>
+              Total Solicitados: <strong>{resumoGlobal.totalItensSolicitados}</strong>
+            </span>
+            <span className="text-emerald-700">
+              Entregues: <strong>{resumoGlobal.totalItensEntregues}</strong>
+            </span>
+            <span className="text-rose-700">
+              Faltantes: <strong>{resumoGlobal.totalItensFaltantes}</strong>
+            </span>
+            <span className="text-amber-700">
+              Pendentes: <strong>{resumoGlobal.totalItensPendentes}</strong>
+            </span>
+          </div>
+        </div>
+
+        {/* Grade Estilo Planilha */}
+        <div className="border border-slate-200 rounded bg-white overflow-hidden shadow-2xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs divide-y divide-slate-200 border-collapse">
+              <thead className="bg-slate-100 text-[11px] font-bold text-slate-800 uppercase tracking-wider">
+                <tr>
+                  <th className="px-3 py-2 border-r border-slate-200">ITEM / MATERIAL</th>
+                  <th className="px-2 py-2 text-center border-r border-slate-200 w-16">UNID</th>
+                  {lojasVisiveis.map((lj) => (
+                    <th
+                      key={lj}
+                      colSpan={2}
+                      className="px-3 py-2 text-center border-r border-slate-200 bg-slate-100/90"
+                    >
+                      {lj} — {lj === 'L01' ? 'Loja 01' : lj === 'L06' ? 'Loja 06' : 'Loja 11'}
+                    </th>
+                  ))}
+                  <th className="px-3 py-2 text-center w-28 nao-imprimir">STATUS GERAL</th>
+                </tr>
+                <tr className="bg-slate-50 text-[10px] text-slate-600 uppercase border-t border-slate-200">
+                  <th className="px-3 py-1 border-r border-slate-200">Descrição</th>
+                  <th className="px-2 py-1 text-center border-r border-slate-200">UN</th>
+                  {lojasVisiveis.map((lj) => (
+                    <React.Fragment key={`${lj}-sub`}>
+                      <th className="px-2 py-1 text-right border-r border-slate-200 w-16">Qtd</th>
+                      <th className="px-2 py-1 text-center border-r border-slate-200 w-28">
+                        Entrega
+                      </th>
+                    </React.Fragment>
+                  ))}
+                  <th className="px-3 py-1 text-center nao-imprimir">Conferência</th>
+                </tr>
+              </thead>
+
+              <tbody className="divide-y divide-slate-100 text-slate-800 text-xs">
+                {carregando ? (
+                  <tr>
+                    <td
+                      colSpan={2 + lojasVisiveis.length * 2 + 1}
+                      className="px-3 py-8 text-center text-slate-400"
+                    >
+                      Carregando tabela consolidada da semana...
+                    </td>
+                  </tr>
+                ) : secoesConsolidadas.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={2 + lojasVisiveis.length * 2 + 1}
+                      className="px-3 py-8 text-center text-slate-400"
+                    >
+                      Nenhum item do catálogo encontrado com os filtros selecionados.
+                    </td>
+                  </tr>
+                ) : (
+                  secoesConsolidadas.map((sec) => (
+                    <React.Fragment key={sec.categoria}>
+                      {/* Linha de Seção da Categoria */}
+                      <tr className="linha-categoria-print bg-slate-100/80 font-bold text-slate-800 text-[11px]">
+                        <td
+                          colSpan={2 + lojasVisiveis.length * 2 + 1}
+                          className="px-3 py-1.5 uppercase tracking-wide border-t border-b border-slate-200"
+                        >
+                          {sec.categoria} ({sec.itens.length}{' '}
+                          {sec.itens.length === 1 ? 'item' : 'itens'})
+                        </td>
+                      </tr>
+
+                      {/* Itens da Categoria */}
+                      {sec.itens.map((it) => {
+                        // Verifica se alguma loja pediu este item
+                        const algumPediu = lojasVisiveis.some((lj) => {
+                          const itemPed = itensPorLojaECatalogo[lj]?.[it.id]
+                          return itemPed && itemPed.quantidade_solicitada > 0
+                        })
+
+                        return (
+                          <tr
+                            key={it.id}
+                            className={`hover:bg-slate-50/70 transition-colors ${
+                              !algumPediu ? 'text-slate-400 opacity-60' : ''
+                            }`}
+                          >
+                            <td className="px-3 py-1.5 font-medium border-r border-slate-100 text-slate-900">
+                              {it.item}
+                            </td>
+                            <td className="px-2 py-1.5 text-center text-slate-500 border-r border-slate-100">
+                              {it.unidade || 'UN'}
+                            </td>
+
+                            {lojasVisiveis.map((lj) => {
+                              const itemPed = itensPorLojaECatalogo[lj]?.[it.id]
+                              const temQtd = itemPed && itemPed.quantidade_solicitada > 0
+                              const estaEntregue = itemPed?.situacao === 'Entregue'
+                              const estaFaltante = itemPed?.situacao === 'Faltante'
+
+                              return (
+                                <React.Fragment key={`${it.id}-${lj}`}>
+                                  {/* Coluna Quantidade Solicitada (ou CÉLULA EM BRANCO quando a loja não pediu) */}
+                                  <td className="px-2 py-1.5 text-right font-semibold border-r border-slate-100">
+                                    {temQtd ? (
+                                      <span className="text-slate-900">
+                                        {itemPed.quantidade_solicitada}
+                                      </span>
+                                    ) : (
+                                      <span className="text-transparent select-none">—</span>
+                                    )}
+                                  </td>
+
+                                  {/* Coluna Status / Checkbox Comprado/Entregue */}
+                                  <td className="px-2 py-1.5 text-center border-r border-slate-100">
+                                    {temQtd ? (
+                                      <div className="flex items-center justify-center gap-1.5">
+                                        <label
+                                          className="inline-flex items-center gap-1 cursor-pointer select-none"
+                                          title={
+                                            estaEntregue
+                                              ? 'Comprado e Entregue (clique para desmarcar)'
+                                              : 'Marcar como Comprado/Entregue'
+                                          }
+                                        >
+                                          <input
+                                            type="checkbox"
+                                            checked={estaEntregue}
+                                            onChange={() => handleToggleEntregue(itemPed)}
+                                            className="w-3.5 h-3.5 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500 cursor-pointer"
+                                          />
+                                          <span
+                                            className={`text-[11px] font-medium ${
+                                              estaEntregue
+                                                ? 'text-emerald-700 font-semibold'
+                                                : estaFaltante
+                                                  ? 'text-rose-700 font-semibold'
+                                                  : 'text-slate-600'
+                                            }`}
+                                          >
+                                            {estaEntregue
+                                              ? 'Entregue'
+                                              : estaFaltante
+                                                ? 'Faltante'
+                                                : 'Pendente'}
+                                          </span>
+                                        </label>
+
+                                        {/* Botão de Faltante / Observação */}
+                                        <button
+                                          type="button"
+                                          onClick={() => handleAbrirFaltante(itemPed)}
+                                          className="nao-imprimir text-slate-400 hover:text-rose-600 p-0.5 rounded transition-colors"
+                                          title="Registrar falta ou observação de entrega"
+                                        >
+                                          <AlertCircle className="w-3 h-3" />
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <span className="text-slate-300">—</span>
+                                    )}
+                                  </td>
+                                </React.Fragment>
+                              )
+                            })}
+
+                            {/* Coluna de Status Geral */}
+                            <td className="px-3 py-1.5 text-center text-[11px] nao-imprimir text-slate-500">
+                              {algumPediu ? (
+                                <span className="text-slate-700">Em andamento</span>
+                              ) : (
+                                <span className="text-slate-400">Não pedido</span>
+                              )}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </React.Fragment>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* Modal de conferência de entrega / faltante */}
       <ModalConferirItem
         aberto={modalConferirAberto}
         onOpenChange={setModalConferirAberto}
