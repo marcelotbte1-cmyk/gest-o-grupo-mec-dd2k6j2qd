@@ -18,6 +18,10 @@ import {
   formatarTituloFolha,
   recalcularEValidarGrade,
 } from '@/lib/pontoCalculos'
+import {
+  validarIntervalosCLTGrade,
+  montarMensagemBloqueioIntervalos,
+} from '@/lib/pontoIntervaloCLT'
 
 /**
  * Carrega a lista de folhas de ponto de uma loja e competência
@@ -654,6 +658,14 @@ export async function salvarGradePonto(
     )
   }
 
+  // VALIDAÇÃO CLT DE INTERVALO INTRAJORNADA (bloqueia salvamento com mensagem exata)
+  const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentos)
+  if (bloqueiosIntervalo.length > 0) {
+    throw new Error(
+      `BLOQUEIO CLT — INTERVALO INTRAJORNADA INSUFICIENTE: ${montarMensagemBloqueioIntervalos(bloqueiosIntervalo)}`,
+    )
+  }
+
   // Persistir cada lançamento no PocketBase (incluindo tipo_dia, atestados e horas_compensar)
   const persistidos: PontoLancamentoDiario[] = []
   for (const item of resultado.lancamentosAtualizados) {
@@ -847,6 +859,15 @@ export async function fecharFolhaPonto(dados: {
   const folha = await pb.collection('ponto_folhas').getOne<PontoFolha>(dados.folhaId, {
     expand: 'colaborador_id,loja_atuante_id',
   })
+
+  // VALIDAÇÃO CLT DE INTERVALO INTRAJORNADA (bloqueia o fechamento com mensagem exata)
+  const lancamentosFolha = await listarLancamentosFolha(dados.folhaId)
+  const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentosFolha)
+  if (bloqueiosIntervalo.length > 0) {
+    throw new Error(
+      `BLOQUEIO CLT — INTERVALO INTRAJORNADA INSUFICIENTE: ${montarMensagemBloqueioIntervalos(bloqueiosIntervalo)}`,
+    )
+  }
 
   const agoraIso = new Date().toISOString()
   const payloadDadosFechamento: DadosFechamentoPonto = {
@@ -1095,6 +1116,17 @@ export async function editarFolhaPontoAdmin(dados: {
   justificativa: string
 }): Promise<PontoFolha> {
   const folhaAnterior = await pb.collection('ponto_folhas').getOne<PontoFolha>(dados.folhaId)
+
+  // VALIDAÇÃO CLT DE INTERVALO INTRAJORNADA (edição administrativa não pode gravar dia com intervalo abaixo do mínimo)
+  if (dados.camposModificados && 'status' in dados.camposModificados) {
+    const lancamentosFolha = await listarLancamentosFolha(dados.folhaId)
+    const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentosFolha)
+    if (bloqueiosIntervalo.length > 0) {
+      throw new Error(
+        `BLOQUEIO CLT — INTERVALO INTRAJORNADA INSUFICIENTE: ${montarMensagemBloqueioIntervalos(bloqueiosIntervalo)}`,
+      )
+    }
+  }
 
   const folhaAtualizada = await pb
     .collection('ponto_folhas')

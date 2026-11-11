@@ -137,7 +137,7 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     const alertas6h = res6h.lancamentosAtualizados[0].inconsistencias || []
     expect(alertas6h.some((a) => a.tipo === 'intervalo_curto')).toBe(true)
     const msg6h = alertas6h.find((a) => a.tipo === 'intervalo_curto')?.mensagem || ''
-    expect(msg6h).toContain('15min')
+    expect(msg6h).toBe('Jornada acima de 4 horas: obrigatório pelo menos 15 minutos de intervalo')
 
     // Funcionário 8h em turno menor que 6h com apenas 10min de intervalo
     const lancamentoMenor6hFunc8h10min: PontoLancamentoDiario = {
@@ -176,10 +176,10 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     const alertas8h = res8h.lancamentosAtualizados[0].inconsistencias || []
     expect(alertas8h.some((a) => a.tipo === 'intervalo_curto')).toBe(true)
     const msg8h = alertas8h.find((a) => a.tipo === 'intervalo_curto')?.mensagem || ''
-    expect(msg8h).toContain('60min')
+    expect(msg8h).toBe('Jornada acima de 6 horas: obrigatório no mínimo 1 hora de intervalo')
   })
 
-  it('deve acusar intervalo_curto para funcionário 6h que trabalhou 3h30 sem nenhum intervalo', () => {
+  it('jornada de até 4 horas (3h30) sem intervalo NÃO gera validação (regra CLT: até 4h não há intervalo obrigatório)', () => {
     const lancamentoMenor6hSemIntervalo: PontoLancamentoDiario = {
       id: '1',
       folha_id: 'f1',
@@ -192,7 +192,7 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     }
     const res6h = recalcularEValidarGrade([lancamentoMenor6hSemIntervalo], '6h', false)
     const alertas6h = res6h.lancamentosAtualizados[0].inconsistencias || []
-    expect(alertas6h.some((a) => a.tipo === 'intervalo_curto')).toBe(true)
+    expect(alertas6h.some((a) => a.tipo === 'intervalo_curto')).toBe(false)
   })
 
   it('deve computar saldos de horas normalmente com intervalo de 15min (impacto natural no saldo)', () => {

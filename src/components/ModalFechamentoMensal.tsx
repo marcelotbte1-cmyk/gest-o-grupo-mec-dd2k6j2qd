@@ -25,8 +25,13 @@ import {
 } from 'lucide-react'
 import type { PontoFolha, DecisaoSaldoRH } from '@/types'
 import { minutosParaHora } from '@/lib/pontoCalculos'
+import {
+  validarIntervalosCLTGrade,
+  montarMensagemBloqueioIntervalos,
+} from '@/lib/pontoIntervaloCLT'
 import { formatarDataDDMMAA } from '@/lib/formatters'
 import { fecharFolhaPonto } from '@/services/ponto'
+import { listarLancamentosFolha } from '@/services/ponto'
 import { toast } from 'sonner'
 
 interface ModalFechamentoMensalProps {
@@ -213,6 +218,25 @@ export function ModalFechamentoMensal({
         )
         return
       }
+    }
+
+    // VALIDAÇÃO CLT DE INTERVALO INTRAJORNADA (bloqueia o fechamento com a mensagem exata por dia)
+    try {
+      const lancamentosFolha = await listarLancamentosFolha(folha.id)
+      const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentosFolha)
+      if (bloqueiosIntervalo.length > 0) {
+        toast.error(
+          `BLOQUEIO CLT — INTERVALO INTRAJORNADA INSUFICIENTE: ${montarMensagemBloqueioIntervalos(bloqueiosIntervalo)}`,
+          { duration: 10000 },
+        )
+        return
+      }
+    } catch (errValid) {
+      toast.error(
+        (errValid as Error)?.message ||
+          'Falha ao carregar lançamentos para validação de intervalo CLT.',
+      )
+      return
     }
 
     setSalvando(true)

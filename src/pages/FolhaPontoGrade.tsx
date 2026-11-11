@@ -72,6 +72,10 @@ import {
 } from '@/lib/pontoCalculos'
 import { formatarDataDDMMAA, formatarDataBR } from '@/lib/formatters'
 import { excluirFolhaPontoComAuditoria, editarFolhaPontoAdmin } from '@/services/ponto'
+import {
+  validarIntervalosCLTGrade,
+  montarMensagemBloqueioIntervalos,
+} from '@/lib/pontoIntervaloCLT'
 
 export function FolhaPontoGrade() {
   const { id } = useParams<{ id: string }>()
@@ -347,6 +351,13 @@ export function FolhaPontoGrade() {
     }
 
     if (!folha || folha.status !== 'Em preenchimento' || !podeEditar || temBloqueio7Dias) {
+      return
+    }
+
+    // Autosave NÃO deve tentar gravar dias com intervalo CLT insuficiente (evita loop de erro):
+    // a validação definitiva roda no handleSalvar e em salvarGradePonto.
+    if (validarIntervalosCLTGrade(lancamentos).length > 0) {
+      setStatusAutosave('ocioso')
       return
     }
 
@@ -772,6 +783,16 @@ export function FolhaPontoGrade() {
       toast.error(
         'BLOQUEIO ABSOLUTO: 7º dia consecutivo sem folga identificado! A CLT proíbe 7 dias seguidos de trabalho. Não é permitido salvar.',
         { duration: 8000 },
+      )
+      return
+    }
+
+    // VALIDAÇÃO CLT DE INTERVALO INTRAJORNADA (compartilhada; mensagem exata por dia)
+    const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentosAtualizados)
+    if (bloqueiosIntervalo.length > 0) {
+      toast.error(
+        `BLOQUEIO CLT — INTERVALO INTRAJORNADA INSUFICIENTE: ${montarMensagemBloqueioIntervalos(bloqueiosIntervalo)}`,
+        { duration: 10000 },
       )
       return
     }
