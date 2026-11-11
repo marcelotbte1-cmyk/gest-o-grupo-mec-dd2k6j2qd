@@ -1,0 +1,475 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { useAuth } from '@/contexts/AuthContext'
+import pb from '@/lib/pocketbase/client'
+import {
+  LOJAS_LIMPEZA,
+  normalizarCodigoLojaLimpeza,
+  competenciaMensalAtual,
+  navegarCompetenciaMensal,
+  rotuloCompetenciaMensal,
+  listarItensCatalogoLimpeza,
+  obterOuCriarPedidoMensal,
+  listarItensDoPedidoLimpeza,
+  listarPedidosPorCompetenciaLimpeza,
+  listarHistoricoPedidosLimpeza,
+  LimpezaCatalogoItem,
+  LimpezaPedido,
+  LimpezaPedidoItem,
+} from '@/services/limpezaMensal'
+import { AbaMeuPedido } from '@/components/limpezaMensal/AbaMeuPedido'
+import { AbaPedidoMes } from '@/components/limpezaMensal/AbaPedidoMes'
+import { AbaCatalogoItens } from '@/components/limpezaMensal/AbaCatalogoItens'
+import { AbaHistoricoPedidos } from '@/components/limpezaMensal/AbaHistoricoPedidos'
+import { ChevronLeft, ChevronRight, Lock, SprayCan } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+
+type AbaLimpeza = 'meu_pedido' | 'pedido_mes' | 'catalogo' | 'historico'
+
+export const LimpezaMensal: React.FC = () => {
+  const { user } = useAuth()
+
+  // Perfis com acesso amplo (mesma lista do Mercado Semanal)
+  const perfil = user?.perfil || ''
+  const perfilLower = perfil.toLowerCase()
+  const ehAdminOuFinanceiro =
+    perfilLower === 'admin' ||
+    perfilLower === 'administrador' ||
+    perfilLower === 'financeiro' ||
+    perfilLower === 'compras' ||
+    perfilLower === 'responsável pelas compras' ||
+    perfilLower === 'compras/logística' ||
+    perfilLower === 'diretoria' ||
+    perfilLower === 'auditoria'
+
+  // Identificação da loja do usuário logado — módulo vale para TODAS as 11 lojas
+  const codigoLojaUsuario = normalizarCodigoLojaLimpeza(user?.loja_codigo || '')
+  const ehLojaPermitida = codigoLojaUsuario !== '' && LOJAS_LIMPEZA.includes(codigoLojaUsuario)
+
+  // Usuário de loja sem acesso é bloqueado
+  const temAcesso = ehAdminOuFinanceiro || ehLojaPermitida
+
+  // Competência selecionada (âncora 'AAAA-MM')
+  const [competencia, setCompetencia] = useState<string>(() => competenciaMensalAtual())
+
+  // Loja ativa para a aba Meu Pedido
+  const [lojaSelecionada, setLojaSelecionada] = useState<string>(() => {
+    if (ehLojaPermitida) return codigoLojaUsuario
+    return 'L01'
+  })
+
+  // Sincroniza lojaSelecionada caso o usuário seja de loja permitida
+  useEffect(() => {
+    if (ehLojaPermitida && codigoLojaUsuario && lojaSelecionada !== codigoLojaUsuario) {
+      setLojaSelecionada(codigoLojaUsuario)
+    }
+  }, [ehLojaPermitida, codigoLojaUsuario, lojaSelecionada])
+
+  // Lista de lojas cadastradas no sistema
+  const [lojasBanco, setLojasBanco] = useState<Array<{ id: string; codigo: string; nome: string }>>(
+    [],
+  )
+
+  // Aba ativa: lojas caem direto em "meu_pedido"; admin/financeiro em pedido_mes
+  const [abaAtiva, setAbaAtiva] = useState<AbaLimpeza>(() => {
+    if (!ehAdminOuFinanceiro && ehLojaPermitida) return 'meu_pedido'
+    return 'pedido_mes'
+  })
+
+  // Estados de dados
+  const [catalogo, setCatalogo] = useState<LimpezaCatalogoItem[]>([])
+  const [carregandoCatalogo, setCarregandoCatalogo] = useState(false)
+
+  // Dados do pedido atual da loja (Aba Meu Pedido)
+  const [pedidoAtual, setPedidoAtual] = useState<LimpezaPedido | null>(null)
+  const [quantidades, setQuantidades] = useState<Record<string, number>>({})
+  const [carregandoPedidoAtual, setCarregandoPedidoAtual] = useState(false)
+
+  // Dados consolidados do mês (Aba Pedido do Mês)
+  const [pedidosMes, setPedidosMes] = useState<LimpezaPedido[]>([])
+  const [itensPorPedidoMes, setItensPorPedidoMes] = useState<Record<string, LimpezaPedidoItem[]>>(
+    {},
+  )
+  const [carregandoMes, setCarregandoMes] = useState(false)
+
+  // Dados do Histórico
+  const [pedidosHistorico, setPedidosHistorico] = useState<LimpezaPedido[]>([])
+  const [itensHistorico, setItensHistorico] = useState<Record<string, LimpezaPedidoItem[]>>({})
+  const [carregandoHistorico, setCarregandoHistorico] = useState(false)
+
+  // Carrega lista de lojas do PocketBase
+  useEffect(() => {
+    let montado = true
+    const carregarLojas = async () => {
+      try {
+        const registros = await pb.collection('lojas').getFullList({
+          sort: 'codigo',
+        })
+        if (montado) {
+          const mapeadas = registros.map((r: any) => ({
+            id: r.id,
+            codigo: (r.codigo || '').toUpperCase(),
+            nome: r.nome || r.codigo,
+          }))
+          setLojasBanco(mapeadas)
+        }
+      } catch (err) {
+        console.error('Erro ao carregar lojas em LimpezaMensal:', err)
+      }
+    }
+    carregarLojas()
+    return () => {
+      montado = false
+    }
+  }, [])
+
+  // Mapa de loja atual por código
+  const lojaAtualInfo = useMemo(() => {
+    const alvo = normalizarCodigoLojaLimpeza(lojaSelecionada)
+    return (
+      lojasBanco.find((l) => normalizarCodigoLojaLimpeza(l.codigo) === alvo) || {
+        id: '',
+        codigo: alvo,
+        nome: `Loja ${alvo}`,
+      }
+    )
+  }, [lojasBanco, lojaSelecionada])
+
+  // Carregar catálogo de itens
+  const recarregarCatalogo = useCallback(async () => {
+    try {
+      setCarregandoCatalogo(true)
+      const itens = await listarItensCatalogoLimpeza()
+      setCatalogo(itens)
+    } catch (err) {
+      console.error('Erro ao carregar catálogo de limpeza:', err)
+    } finally {
+      setCarregandoCatalogo(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (temAcesso) {
+      recarregarCatalogo()
+    }
+  }, [temAcesso, recarregarCatalogo])
+
+  // Carregar pedido da loja na competência + quantidades já salvas
+  const recarregarPedidoAtual = useCallback(async () => {
+    if (!lojaAtualInfo.id || !competencia) return
+    try {
+      setCarregandoPedidoAtual(true)
+      const ped = await obterOuCriarPedidoMensal(lojaAtualInfo.id, competencia)
+      setPedidoAtual(ped)
+
+      if (ped) {
+        const itens = await listarItensDoPedidoLimpeza(ped.id)
+        const qtds: Record<string, number> = {}
+        for (const it of itens) {
+          if (it.catalogo_item_id && it.quantidade_solicitada > 0) {
+            qtds[it.catalogo_item_id] = it.quantidade_solicitada
+          }
+        }
+        setQuantidades(qtds)
+      } else {
+        setQuantidades({})
+      }
+    } catch (err) {
+      console.error('Erro ao carregar pedido mensal da loja:', err)
+    } finally {
+      setCarregandoPedidoAtual(false)
+    }
+  }, [lojaAtualInfo.id, competencia])
+
+  useEffect(() => {
+    if (temAcesso && (abaAtiva === 'meu_pedido' || ehLojaPermitida)) {
+      recarregarPedidoAtual()
+    }
+  }, [temAcesso, abaAtiva, ehLojaPermitida, recarregarPedidoAtual])
+
+  // Carregar consolidação do mês (Aba Pedido do Mês)
+  const recarregarMes = useCallback(async () => {
+    if (!competencia) return
+    try {
+      setCarregandoMes(true)
+      const pedidos = await listarPedidosPorCompetenciaLimpeza(competencia)
+      setPedidosMes(pedidos)
+
+      const itensMapa: Record<string, LimpezaPedidoItem[]> = {}
+      for (const ped of pedidos) {
+        const itens = await listarItensDoPedidoLimpeza(ped.id)
+        itensMapa[ped.id] = itens
+      }
+      setItensPorPedidoMes(itensMapa)
+    } catch (err) {
+      console.error('Erro ao carregar pedidos do mês:', err)
+    } finally {
+      setCarregandoMes(false)
+    }
+  }, [competencia])
+
+  useEffect(() => {
+    if (temAcesso && abaAtiva === 'pedido_mes') {
+      recarregarMes()
+    }
+  }, [temAcesso, abaAtiva, recarregarMes])
+
+  // Carregar histórico
+  const recarregarHistorico = useCallback(async () => {
+    try {
+      setCarregandoHistorico(true)
+      const peds = await listarHistoricoPedidosLimpeza(
+        ehAdminOuFinanceiro ? undefined : { lojaId: lojaAtualInfo.id },
+      )
+      setPedidosHistorico(peds)
+
+      const mapa: Record<string, LimpezaPedidoItem[]> = {}
+      for (const p of peds) {
+        const itens = await listarItensDoPedidoLimpeza(p.id)
+        mapa[p.id] = itens
+      }
+      setItensHistorico(mapa)
+    } catch (err) {
+      console.error('Erro ao carregar histórico de pedidos mensais:', err)
+    } finally {
+      setCarregandoHistorico(false)
+    }
+  }, [ehAdminOuFinanceiro, lojaAtualInfo.id])
+
+  useEffect(() => {
+    if (temAcesso && abaAtiva === 'historico') {
+      recarregarHistorico()
+    }
+  }, [temAcesso, abaAtiva, recarregarHistorico])
+
+  // Navegação de competência (mês anterior / próximo mês)
+  const navegarMes = (direcao: number) => {
+    setCompetencia(navegarCompetenciaMensal(competencia, direcao))
+  }
+
+  // Se o usuário não tem acesso, bloqueia linearmente sem tela em branco
+  if (!temAcesso) {
+    return (
+      <div className="p-6 max-w-xl mx-auto space-y-3">
+        <div className="border border-slate-200 rounded p-5 bg-white text-xs space-y-2">
+          <div className="flex items-center gap-2 text-slate-800 font-bold text-sm">
+            <Lock className="w-4 h-4 text-slate-600" />
+            Módulo Restrito — Limpeza e Descartável Mensal
+          </div>
+          <p className="text-slate-600">
+            O módulo de pedido mensal de Limpeza e Descartável está disponível para as lojas{' '}
+            <strong>L01</strong> a <strong>L11</strong>, além dos perfis de Administrador,
+            Financeiro e Compras.
+          </p>
+          <p className="text-slate-500 text-[11px]">
+            Sua conta atual ({codigoLojaUsuario || 'Sem loja'} — {perfil}) não possui permissão para
+            visualizar ou gerar pedidos mensais.
+          </p>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Cabeçalho da Página */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+        <div>
+          <h1 className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <SprayCan className="w-4 h-4 text-slate-800" />
+            Limpeza e Descartável Mensal
+          </h1>
+          <p className="text-xs text-slate-500">
+            Gestão do pedido mensal de materiais de limpeza e descartáveis por loja, com fornecedor
+            e ciclo de entrega.
+          </p>
+        </div>
+
+        {/* Seletor de Competência do Mês */}
+        <div className="flex items-center gap-2 text-xs">
+          <span className="text-slate-500 font-medium">Mês de Pedido:</span>
+          <div className="flex items-center border border-slate-200 rounded bg-white">
+            <button
+              type="button"
+              onClick={() => navegarMes(-1)}
+              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-50 border-r border-slate-200 transition-colors"
+              title="Mês anterior"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+            <span className="px-2.5 py-1 font-semibold text-slate-800 text-xs">
+              {rotuloCompetenciaMensal(competencia)}
+            </span>
+            <button
+              type="button"
+              onClick={() => navegarMes(1)}
+              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-50 border-l border-slate-200 transition-colors"
+              title="Próximo mês"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setCompetencia(competenciaMensalAtual())}
+            className="h-7 text-[11px] px-2"
+          >
+            Mês Atual
+          </Button>
+        </div>
+      </div>
+
+      {/* Navegação entre Abas */}
+      <div className="flex items-center justify-between border-b border-slate-200">
+        <div className="flex items-center gap-1">
+          {/* Aba 1: Meu Pedido */}
+          <button
+            type="button"
+            onClick={() => setAbaAtiva('meu_pedido')}
+            className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors ${
+              abaAtiva === 'meu_pedido'
+                ? 'border-slate-900 text-slate-900'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            Meu Pedido
+          </button>
+
+          {/* Aba 2: Pedido do Mês (Admin/Financeiro/Compras) */}
+          {ehAdminOuFinanceiro && (
+            <button
+              type="button"
+              onClick={() => setAbaAtiva('pedido_mes')}
+              className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors ${
+                abaAtiva === 'pedido_mes'
+                  ? 'border-slate-900 text-slate-900'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              Pedido do Mês
+            </button>
+          )}
+
+          {/* Aba 3: Catálogo de Itens */}
+          <button
+            type="button"
+            onClick={() => setAbaAtiva('catalogo')}
+            className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors ${
+              abaAtiva === 'catalogo'
+                ? 'border-slate-900 text-slate-900'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            Catálogo de Itens
+          </button>
+
+          {/* Aba Histórico de Pedidos */}
+          <button
+            type="button"
+            onClick={() => setAbaAtiva('historico')}
+            className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors ${
+              abaAtiva === 'historico'
+                ? 'border-slate-900 text-slate-900'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            Histórico
+          </button>
+        </div>
+
+        {/* Seletor de Loja para Admin/Financeiro na Aba Meu Pedido */}
+        {abaAtiva === 'meu_pedido' && ehAdminOuFinanceiro && (
+          <div className="flex items-center gap-1.5 pb-1 text-xs">
+            <span className="text-slate-500">Visualizar como:</span>
+            <select
+              value={lojaSelecionada}
+              onChange={(e) => setLojaSelecionada(e.target.value)}
+              className="h-7 text-xs border border-slate-200 rounded px-2 bg-white text-slate-800 font-medium"
+            >
+              {LOJAS_LIMPEZA.map((codigo) => (
+                <option key={codigo} value={codigo}>
+                  {codigo}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+      </div>
+
+      {/* Conteúdo da Aba Ativa */}
+      {abaAtiva === 'meu_pedido' && (
+        <AbaMeuPedido
+          catalogo={
+            catalogo.filter((c) => {
+              if (c.ativo === false) return false
+              if (!Array.isArray(c.lojas_codigos) || c.lojas_codigos.length === 0) return true
+              const permitidasNorm = c.lojas_codigos.map((x) => normalizarCodigoLojaLimpeza(x))
+              return permitidasNorm.includes(normalizarCodigoLojaLimpeza(lojaAtualInfo.codigo))
+            }) as LimpezaCatalogoItem[]
+          }
+          pedido={pedidoAtual}
+          quantidades={quantidades}
+          onQuantidadeChange={(catalogoItemId, qtd) =>
+            setQuantidades((prev) => {
+              const prox = { ...prev }
+              if (qtd <= 0) {
+                delete prox[catalogoItemId]
+              } else {
+                prox[catalogoItemId] = qtd
+              }
+              return prox
+            })
+          }
+          carregando={carregandoPedidoAtual || carregandoCatalogo}
+          lojaAtual={lojaAtualInfo}
+          competencia={competencia}
+          onRecarregar={() => {
+            recarregarPedidoAtual()
+            recarregarCatalogo()
+          }}
+          onPedidoCriado={(ped) => setPedidoAtual(ped)}
+        />
+      )}
+
+      {abaAtiva === 'pedido_mes' && ehAdminOuFinanceiro && (
+        <AbaPedidoMes
+          pedidos={pedidosMes}
+          itensPorPedido={itensPorPedidoMes}
+          catalogo={catalogo}
+          competencia={competencia}
+          carregando={carregandoMes || carregandoCatalogo}
+          onRecarregar={() => {
+            recarregarMes()
+            recarregarCatalogo()
+          }}
+        />
+      )}
+
+      {abaAtiva === 'catalogo' && (
+        <AbaCatalogoItens
+          itens={catalogo}
+          carregando={carregandoCatalogo}
+          onRecarregar={() => {
+            recarregarCatalogo()
+          }}
+          auditoria={{
+            usuario_id: user?.id || '',
+            usuario_nome: (user as any)?.name || (user as any)?.email || 'Usuário',
+          }}
+        />
+      )}
+
+      {abaAtiva === 'historico' && (
+        <AbaHistoricoPedidos
+          pedidos={pedidosHistorico}
+          itensPorPedido={itensHistorico}
+          carregando={carregandoHistorico}
+        />
+      )}
+    </div>
+  )
+}
+
+export default LimpezaMensal

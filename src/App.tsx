@@ -23,6 +23,7 @@ import Despesas from '@/pages/Despesas'
 import CartaoEmpresa from '@/pages/CartaoEmpresa'
 import Compras from '@/pages/Compras'
 import ComprasSemanais from '@/pages/ComprasSemanais'
+import LimpezaMensal from '@/pages/LimpezaMensal'
 import Logistica from '@/pages/Logistica'
 import Manutencao from '@/pages/Manutencao'
 import AuditoriaFechamentoCacau from '@/pages/AuditoriaFechamentoCacau'
@@ -108,9 +109,9 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
       return <Navigate to="/" replace />
     }
 
-    // Regra específica da rota /compras-semanais para usuários de loja/gerente:
+    // Regra específica da rota /mercado-semanal para usuários de loja/gerente:
     // Apenas lojas L01, L06 e L11 têm permissão. L02 e demais são bloqueadas mesmo se tentarem acessar diretamente pela URL.
-    if (location.pathname === '/compras-semanais') {
+    if (location.pathname === '/mercado-semanal') {
       const codigoLojaUsuario = (user?.loja_codigo || '').trim().toUpperCase().replace(/\D/g, '')
       const codigoNorm = codigoLojaUsuario ? `L${codigoLojaUsuario.padStart(2, '0')}` : ''
       const lojasPermitidas = ['L01', 'L06', 'L11']
@@ -118,7 +119,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
         toast({
           title: 'Acesso Restrito',
           description:
-            'O módulo de compras semanais está disponível apenas para as lojas L01, L06 e L11.',
+            'O módulo Mercado Semanal está disponível apenas para as lojas L01, L06 e L11.',
           variant: 'destructive',
         })
         return <Navigate to="/" replace />
@@ -324,10 +325,24 @@ export function App() {
                   }
                 />
                 <Route
-                  path="/compras-semanais"
+                  path="/mercado-semanal"
                   element={
                     <ProtectedRoute>
                       <ComprasSemanais />
+                    </ProtectedRoute>
+                  }
+                />
+                {/* Redirecionamento: rota antiga /compras-semanais → /mercado-semanal */}
+                <Route
+                  path="/compras-semanais"
+                  element={<Navigate to="/mercado-semanal" replace />}
+                />
+                {/* Limpeza e Descartável Mensal — pedido mensal com fornecedor, vale para as 11 lojas */}
+                <Route
+                  path="/limpeza-mensal"
+                  element={
+                    <ProtectedRoute>
+                      <LimpezaMensal />
                     </ProtectedRoute>
                   }
                 />

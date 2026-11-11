@@ -252,16 +252,16 @@ export const ComprasSemanais: React.FC = () => {
         <div className="border border-slate-200 rounded p-5 bg-white text-xs space-y-2">
           <div className="flex items-center gap-2 text-slate-800 font-bold text-sm">
             <Lock className="w-4 h-4 text-slate-600" />
-            Módulo Restrito — Compras Semanais
+            Módulo Restrito — Mercado Semanal
           </div>
           <p className="text-slate-600">
-            O módulo de compras semanais está disponível exclusivamente para as lojas{' '}
+            O módulo Mercado Semanal está disponível exclusivamente para as lojas{' '}
             <strong>L01</strong>, <strong>L06</strong> e <strong>L11</strong>, além dos perfis de
             Administrador, Financeiro e Compras.
           </p>
           <p className="text-slate-500 text-[11px]">
             Sua conta atual ({codigoLojaUsuario || 'Sem loja'} — {perfil}) não possui permissão para
-            visualizar ou gerar pedidos de compras semanais.
+            visualizar ou gerar pedidos do Mercado Semanal.
           </p>
         </div>
       </div>
@@ -275,7 +275,7 @@ export const ComprasSemanais: React.FC = () => {
         <div>
           <h1 className="text-base font-bold text-slate-900 flex items-center gap-2">
             <ShoppingBag className="w-4 h-4 text-slate-800" />
-            Compras Semanais
+            Mercado Semanal
           </h1>
           <p className="text-xs text-slate-500">
             Gestão de pedidos semanais de materiais e insumos (Lojas L01, L06 e L11).

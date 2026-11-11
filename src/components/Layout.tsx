@@ -45,6 +45,7 @@ import {
   ExternalLink,
   ShoppingCart,
   Package,
+  SprayCan,
   Wrench,
   Boxes,
   ShoppingBag,
@@ -332,14 +333,32 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     perfilComprasLower === 'auditoria' ||
     (isPerfilLojaOuGerente && lojaTemAcessoComprasSemanais)
 
+  // Acesso ao módulo Limpeza e Descartável Mensal: todas as 11 lojas (ou admin/financeiro/compras)
+  const temAcessoLimpezaMensal =
+    isAdmin ||
+    canAccessAllStores ||
+    perfilComprasLower === 'financeiro' ||
+    perfilComprasLower === 'responsável pelas compras' ||
+    perfilComprasLower === 'compras/logística' ||
+    perfilComprasLower === 'compras' ||
+    perfilComprasLower === 'diretoria' ||
+    perfilComprasLower === 'auditoria' ||
+    (isPerfilLojaOuGerente && !!codigoLojaPadronizado)
+
   // Submódulo Manutenção (e Compras/Logística para admin/financeiro/compras/logística)
   const navComprasLogisticaMnt = isPerfilLojaOuGerente
     ? [
         {
-          label: 'Compras Semanais',
-          path: '/compras-semanais',
-          icon: ShoppingBag,
-          visible: podeAcessarComprasSemanais,
+          label: 'Mercado Semanal',
+          path: '/mercado-semanal',
+          icon: ShoppingCart,
+          show: can('compras', 'visualizar'),
+        },
+        {
+          label: 'Limpeza e Descartável Mensal',
+          path: '/limpeza-mensal',
+          icon: SprayCan,
+          show: can('compras', 'visualizar') || temAcessoLimpezaMensal,
         },
         {
           label: 'Manutenção',
@@ -350,10 +369,16 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       ].filter((item) => item.visible !== false)
     : [
         {
-          label: 'Compras Semanais',
-          path: '/compras-semanais',
+          label: 'Mercado Semanal',
+          path: '/mercado-semanal',
           icon: ShoppingBag,
           visible: podeAcessarComprasSemanais,
+        },
+        {
+          label: 'Limpeza e Descartável Mensal',
+          path: '/limpeza-mensal',
+          icon: SprayCan,
+          visible: temAcessoLimpezaMensal,
         },
         {
           label: 'Compras',

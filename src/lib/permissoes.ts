@@ -1201,6 +1201,8 @@ export function rotaPermitidaLojaGerente(pathname: string): boolean {
   if (p === '/rh/holerites') return true
   if (p === '/manutencao') return true
   if (p === '/compras-semanais') return true
+  if (p === '/mercado-semanal') return true
+  if (p === '/limpeza-mensal') return true
 
   // Módulos restritos para perfil estrito de loja/gerente
   if (p === '/cartao-empresa') return false
