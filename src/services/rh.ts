@@ -2355,14 +2355,31 @@ export async function getLojaPorTokenAdmissao(token: string): Promise<Loja | nul
   if (!tokenLimpo) return null
 
   // 1. Tentar endpoint público do backend (pb_hooks /backend/v1/admissao/catalogo),
-  // que resolve o token mesmo sem autenticação do usuário
+  // que resolve o token mesmo sem autenticação do usuário.
+  // Resolve com URL absoluta (${baseUrl}/backend/v1/...) para funcionar no preview (*.goskip.app).
   try {
-    const res = await pb.send<{
-      lojaSelecionada?: Loja | null
-      lojas?: Loja[]
-    }>(`/backend/v1/admissao/catalogo?token=${encodeURIComponent(tokenLimpo)}`, {
-      method: 'GET',
-    })
+    const baseUrl = (pb.baseUrl || '').replace(/\/+$/, '')
+    const url = `${baseUrl}/backend/v1/admissao/catalogo?token=${encodeURIComponent(tokenLimpo)}`
+    let res: { lojaSelecionada?: Loja | null; lojas?: Loja[] } | null = null
+
+    try {
+      const fetchResp = await fetch(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      })
+      if (fetchResp.ok) {
+        res = await fetchResp.json()
+      }
+    } catch (_) {
+      // Fallback para pb.send com URL absoluta
+      res = await pb
+        .send<{
+          lojaSelecionada?: Loja | null
+          lojas?: Loja[]
+        }>(url, { method: 'GET' })
+        .catch(() => null)
+    }
+
     if (res?.lojaSelecionada) {
       return res.lojaSelecionada
     }
@@ -2542,22 +2559,57 @@ export async function submeterPreCadastro(payload: PreCadastroPayload): Promise<
   }
 
   // 3.1. Se houver endpoint backend dedicado (pb_hooks /backend/v1/admissao/submeter), tentar submeter por ele
-  // garantindo resolução segura da loja via token no backend e criação de vínculo em usuarios_lojas
+  // garantindo resolução segura da loja via token no backend e criação de vínculo em usuarios_lojas.
+  // Resolve com URL absoluta (${baseUrl}/backend/v1/...) para funcionar no preview (*.goskip.app).
   try {
-    const res = await pb.send('/backend/v1/admissao/submeter', {
-      method: 'POST',
-      body: {
-        token: payload.token || undefined,
-        ...novoColaboradorData,
-      },
-    })
+    const baseUrl = (pb.baseUrl || '').replace(/\/+$/, '')
+    const urlSubmeter = `${baseUrl}/backend/v1/admissao/submeter`
+    const bodyEnvio = {
+      token: payload.token || undefined,
+      ...novoColaboradorData,
+    }
+
+    let res: any = null
+    try {
+      const resp = await fetch(urlSubmeter, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(bodyEnvio),
+      })
+      const data = await resp.json().catch(() => ({}))
+      if (!resp.ok) {
+        const msg = data?.error || data?.message || `Erro ${resp.status} no servidor de admissão.`
+        throw new Error(msg)
+      }
+      res = data
+    } catch (errFetch: any) {
+      if (errFetch?.message && !errFetch.message.includes('fetch')) {
+        throw errFetch
+      }
+      // Tentar pb.send com URL absoluta
+      res = await pb.send(urlSubmeter, {
+        method: 'POST',
+        body: bodyEnvio,
+      })
+    }
+
     if (res && (res.colaborador || res.id)) {
       return (res.colaborador || res) as Colaborador
     }
   } catch (errBackend: any) {
     // Se o backend retornou mensagem de erro de validação (ex: CPF já cadastrado, loja não encontrada), propaga o erro
-    if (errBackend?.status && errBackend.status !== 404 && errBackend.data?.message) {
-      throw new Error(errBackend.data.message)
+    if (errBackend?.message && !errBackend.message.includes('fetch')) {
+      throw errBackend
+    }
+    if (
+      errBackend?.status &&
+      errBackend.status !== 404 &&
+      (errBackend.data?.message || errBackend.data?.error)
+    ) {
+      throw new Error(errBackend.data.error || errBackend.data.message)
     }
     console.warn(
       'Endpoint /backend/v1/admissao/submeter indisponível, usando fallback de gravação direta:',

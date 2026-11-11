@@ -3,6 +3,7 @@ import { useParams, useSearchParams, Link } from 'react-router-dom'
 import pb from '@/lib/pocketbase/client'
 import { Loja, Cargo } from '@/types'
 import { getLojaPorTokenAdmissao, submeterPreCadastro, PreCadastroPayload } from '@/services/rh'
+import { obterCatalogoAdmissao, submeterPreCadastroPublico } from '@/services/admissaoPublica'
 import {
   validarCpf,
   formatarCpf,
@@ -118,17 +119,9 @@ export const FormularioAdmissao: React.FC = () => {
         let catalogoCarregado = false
 
         // 1. Tentar rota pública de catálogo no backend (sem autenticação)
+        // Usa obterCatalogoAdmissao que constrói a URL absoluta com pb.baseUrl (evita rotas relativas no host estático *.goskip.app)
         try {
-          const url = tokenFinal
-            ? `/backend/v1/admissao/catalogo?token=${encodeURIComponent(tokenFinal)}`
-            : '/backend/v1/admissao/catalogo'
-
-          const res = await pb.send<{
-            success?: boolean
-            lojaSelecionada?: Loja | null
-            lojas?: Loja[]
-            cargos?: Cargo[]
-          }>(url, { method: 'GET' })
+          const res = await obterCatalogoAdmissao(tokenFinal)
 
           if (res && (Array.isArray(res.lojas) || Array.isArray(res.cargos))) {
             const lojasOrdenadas = (res.lojas || [])
@@ -359,22 +352,53 @@ export const FormularioAdmissao: React.FC = () => {
 
     setEnviando(true)
     try {
-      const criado = await submeterPreCadastro({
-        token: tokenFinal || undefined,
-        ...formData,
-        nome_completo: capitalizarNome(formData.nome_completo.trim()),
-        nome_mae: formData.nome_mae ? capitalizarNome(formData.nome_mae.trim()) : '',
-        endereco: formData.endereco ? capitalizarNome(formData.endereco.trim()) : '',
-        bairro: formData.bairro ? capitalizarNome(formData.bairro.trim()) : '',
-        cidade: formData.cidade ? capitalizarNome(formData.cidade.trim()) : '',
-        cargo_pretendido_nome: formData.cargo_pretendido_nome
-          ? capitalizarCargo(formData.cargo_pretendido_nome.trim())
-          : '',
-        contato_emergencia: formData.contato_emergencia.trim(),
-        telefone_emergencia: formData.telefone_emergencia.trim(),
-      } as any)
+      // Tentar submissão pública direta via endpoint com baseUrl absoluta
+      let criadoId = ''
+      try {
+        const resSubmissao = await submeterPreCadastroPublico({
+          token: tokenFinal || undefined,
+          ...formData,
+          nome_completo: capitalizarNome(formData.nome_completo.trim()),
+          nome_mae: formData.nome_mae ? capitalizarNome(formData.nome_mae.trim()) : '',
+          endereco: formData.endereco ? capitalizarNome(formData.endereco.trim()) : '',
+          bairro: formData.bairro ? capitalizarNome(formData.bairro.trim()) : '',
+          cidade: formData.cidade ? capitalizarNome(formData.cidade.trim()) : '',
+          cargo_pretendido_nome: formData.cargo_pretendido_nome
+            ? capitalizarCargo(formData.cargo_pretendido_nome.trim())
+            : '',
+          contato_emergencia: formData.contato_emergencia.trim(),
+          telefone_emergencia: formData.telefone_emergencia.trim(),
+        } as any)
+        criadoId = resSubmissao.id || (resSubmissao.colaborador?.id as string) || ''
+      } catch (errPublico: any) {
+        // Se for erro de validação (ex: CPF duplicado), propaga direto sem fallback
+        if (
+          errPublico?.message &&
+          (errPublico.message.includes('já possui cadastro') ||
+            errPublico.message.includes('CPF inválido') ||
+            errPublico.message.includes('obrigatória'))
+        ) {
+          throw errPublico
+        }
+        // Fallback para submeterPreCadastro de rh.ts (que também usa baseUrl absoluta)
+        const criadoFallback = await submeterPreCadastro({
+          token: tokenFinal || undefined,
+          ...formData,
+          nome_completo: capitalizarNome(formData.nome_completo.trim()),
+          nome_mae: formData.nome_mae ? capitalizarNome(formData.nome_mae.trim()) : '',
+          endereco: formData.endereco ? capitalizarNome(formData.endereco.trim()) : '',
+          bairro: formData.bairro ? capitalizarNome(formData.bairro.trim()) : '',
+          cidade: formData.cidade ? capitalizarNome(formData.cidade.trim()) : '',
+          cargo_pretendido_nome: formData.cargo_pretendido_nome
+            ? capitalizarCargo(formData.cargo_pretendido_nome.trim())
+            : '',
+          contato_emergencia: formData.contato_emergencia.trim(),
+          telefone_emergencia: formData.telefone_emergencia.trim(),
+        } as any)
+        criadoId = criadoFallback.id
+      }
 
-      setColaboradorCriadoId(criado.id)
+      setColaboradorCriadoId(criadoId)
       setSucesso(true)
       window.scrollTo({ top: 0, behavior: 'smooth' })
     } catch (err: any) {
