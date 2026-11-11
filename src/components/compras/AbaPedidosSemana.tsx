@@ -25,6 +25,7 @@ import {
 } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
 import { ModalConferirItem } from './ModalConferirItem'
+import { ModalConfirmacao } from '@/components/limpezaMensal/ModalConfirmacao'
 
 interface AbaPedidosSemanaProps {
   pedidos: ComprasPedido[]
@@ -76,6 +77,7 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
 
   const [concluindoLoja, setConcluindoLoja] = useState<string | null>(null)
   const [reabrindoLoja, setReabrindoLoja] = useState<string | null>(null)
+  const [confirmacaoLoja, setConfirmacaoLoja] = useState<string | null>(null)
 
   // Mapeamento de pedido por código de loja ('L01', 'L06', 'L11')
   const pedidoPorLoja = useMemo(() => {
@@ -495,7 +497,7 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
                       type="button"
                       size="sm"
                       disabled={concluindoLoja === lj}
-                      onClick={() => handleConcluirLoja(lj)}
+                      onClick={() => setConfirmacaoLoja(lj)}
                       className="h-7 text-[11px] bg-emerald-700 hover:bg-emerald-800 text-white font-semibold"
                     >
                       <Check className="w-3 h-3 mr-1" />
@@ -739,6 +741,22 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
         item={itemSelecionadoParaConferir}
         onSucesso={() => {
           onRecarregar()
+        }}
+      />
+
+      {/* Confirmação antes de concluir o pedido da loja (arquiva no Histórico) */}
+      <ModalConfirmacao
+        aberto={!!confirmacaoLoja}
+        onOpenChange={(aberto) => {
+          if (!aberto) setConfirmacaoLoja(null)
+        }}
+        titulo={`Concluir pedido de ${confirmacaoLoja || ''}`}
+        descricao="O pedido será marcado como Concluído e arquivado no Histórico. Ao concluir, as lojas ficam liberadas para enviar o pedido da próxima semana. Deseja continuar?"
+        rotuloConfirmar="Concluir Pedido"
+        onConfirmar={() => {
+          const lj = confirmacaoLoja
+          setConfirmacaoLoja(null)
+          if (lj) handleConcluirLoja(lj)
         }}
       />
     </div>

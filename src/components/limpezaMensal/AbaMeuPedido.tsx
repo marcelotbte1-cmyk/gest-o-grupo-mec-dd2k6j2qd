@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { Save, Send, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -10,6 +10,8 @@ import {
   obterOuCriarPedidoMensal,
   salvarRascunhoPedidoLimpeza,
   enviarPedidoLimpeza,
+  verificarBloqueioEnvioMensal,
+  MSG_BLOQUEIO_PEDIDO_ANTERIOR,
 } from '@/services/limpezaMensal'
 import { lojasDeItem } from './util'
 
@@ -41,8 +43,25 @@ export const AbaMeuPedido: React.FC<AbaMeuPedidoProps> = ({
   const [categoriaFiltro, setCategoriaFiltro] = useState<string>('todas')
   const [salvando, setSalvando] = useState(false)
   const [enviando, setEnviando] = useState(false)
+  const [mensagemBloqueio, setMensagemBloqueio] = useState('')
 
   const pedidoBloqueado = pedido ? pedido.status !== 'Aberto' : false
+
+  // Ciclo fechado: verifica se o pedido do MÊS ANTERIOR já foi concluído pelo gestor.
+  // Rascunho sempre liberado; o bloqueio vale somente para o botão Enviar.
+  useEffect(() => {
+    let ativo = true
+    const verificar = async () => {
+      if (lojaAtual?.id && competencia) {
+        const msg = await verificarBloqueioEnvioMensal(lojaAtual.id, competencia)
+        if (ativo) setMensagemBloqueio(msg || '')
+      }
+    }
+    verificar()
+    return () => {
+      ativo = false
+    }
+  }, [pedido, competencia, lojaAtual?.id])
 
   const itensFiltrados = useMemo(() => {
     return catalogo
@@ -122,6 +141,17 @@ export const AbaMeuPedido: React.FC<AbaMeuPedidoProps> = ({
       })
       return
     }
+    // Revalidação do ciclo fechado no momento do envio
+    const msgBloqueio = await verificarBloqueioEnvioMensal(lojaAtual?.id || '', competencia)
+    if (msgBloqueio) {
+      setMensagemBloqueio(msgBloqueio)
+      toast({
+        title: 'Envio bloqueado',
+        description: MSG_BLOQUEIO_PEDIDO_ANTERIOR,
+        variant: 'destructive',
+      })
+      return
+    }
     try {
       setEnviando(true)
       await salvarRascunhoPedidoLimpeza(ped.id, quantidades)
@@ -195,7 +225,7 @@ export const AbaMeuPedido: React.FC<AbaMeuPedidoProps> = ({
             type="button"
             size="sm"
             onClick={handleEnviar}
-            disabled={salvando || enviando || pedidoBloqueado || carregando}
+            disabled={salvando || enviando || pedidoBloqueado || carregando || !!mensagemBloqueio}
             className="h-8 text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white"
           >
             <Send className="w-3.5 h-3.5 mr-1" />
@@ -203,6 +233,13 @@ export const AbaMeuPedido: React.FC<AbaMeuPedidoProps> = ({
           </Button>
         </div>
       </div>
+
+      {/* Mensagem de bloqueio do ciclo anterior (texto linear, sob a barra de ações) */}
+      {mensagemBloqueio && (
+        <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-3 py-2">
+          {mensagemBloqueio}
+        </p>
+      )}
 
       {pedido && pedido.status !== 'Aberto' && (
         <div className="p-2.5 rounded bg-blue-50 border border-blue-200 text-xs text-blue-800">

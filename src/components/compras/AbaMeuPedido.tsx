@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   ComprasCatalogoItem,
   ComprasPedido,
@@ -6,6 +6,8 @@ import {
   salvarRascunhoPedido,
   enviarPedidoSemana,
   reabrirPedidoSemana,
+  verificarBloqueioEnvioSemanal,
+  MSG_BLOQUEIO_PEDIDO_ANTERIOR,
 } from '@/services/compras'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -15,6 +17,7 @@ import { useToast } from '@/hooks/use-toast'
 interface AbaMeuPedidoProps {
   lojaCodigo: string
   lojaNome: string
+  competencia: string
   pedido: ComprasPedido | null
   itensPedido: ComprasPedidoItem[]
   catalogo: ComprasCatalogoItem[]
@@ -26,6 +29,7 @@ interface AbaMeuPedidoProps {
 export const AbaMeuPedido: React.FC<AbaMeuPedidoProps> = ({
   lojaCodigo,
   lojaNome,
+  competencia,
   pedido,
   itensPedido,
   catalogo,
@@ -40,6 +44,23 @@ export const AbaMeuPedido: React.FC<AbaMeuPedidoProps> = ({
   const [salvandoRascunho, setSalvandoRascunho] = useState(false)
   const [enviando, setEnviando] = useState(false)
   const [reabrindo, setReabrindo] = useState(false)
+  const [mensagemBloqueio, setMensagemBloqueio] = useState('')
+
+  // Ciclo fechado: verifica se o pedido da SEMANA ANTERIOR já foi concluído pelo gestor.
+  // Rascunho sempre liberado; o bloqueio vale somente para o botão Enviar.
+  useEffect(() => {
+    let ativo = true
+    const verificar = async () => {
+      if (lojaCodigo && competencia) {
+        const msg = await verificarBloqueioEnvioSemanal(lojaCodigo, competencia)
+        if (ativo) setMensagemBloqueio(msg || '')
+      }
+    }
+    verificar()
+    return () => {
+      ativo = false
+    }
+  }, [pedido, competencia, lojaCodigo])
 
   // Sincroniza quantidades a partir dos itens do pedido existente
   React.useEffect(() => {
@@ -155,6 +176,18 @@ export const AbaMeuPedido: React.FC<AbaMeuPedidoProps> = ({
       return
     }
 
+    // Revalidação do ciclo fechado no momento do envio
+    const msgBloqueio = await verificarBloqueioEnvioSemanal(lojaCodigo, competencia)
+    if (msgBloqueio) {
+      setMensagemBloqueio(msgBloqueio)
+      toast({
+        title: 'Envio bloqueado',
+        description: MSG_BLOQUEIO_PEDIDO_ANTERIOR,
+        variant: 'destructive',
+      })
+      return
+    }
+
     try {
       setEnviando(true)
       // Salva rascunho primeiro para garantir consistência
@@ -228,6 +261,13 @@ export const AbaMeuPedido: React.FC<AbaMeuPedidoProps> = ({
           </p>
         </div>
 
+        {/* Mensagem de bloqueio do ciclo anterior (texto linear, sob a barra de status) */}
+        {mensagemBloqueio && (
+          <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-3 py-2">
+            {mensagemBloqueio}
+          </p>
+        )}
+
         <div className="flex items-center gap-4 text-slate-700">
           <div>
             <span className="text-slate-400 text-[11px] block">Itens Solicitados</span>
@@ -256,7 +296,13 @@ export const AbaMeuPedido: React.FC<AbaMeuPedidoProps> = ({
                 <Button
                   type="button"
                   size="sm"
-                  disabled={salvandoRascunho || enviando || carregando || totais.itensComQtd === 0}
+                  disabled={
+                    salvandoRascunho ||
+                    enviando ||
+                    carregando ||
+                    totais.itensComQtd === 0 ||
+                    !!mensagemBloqueio
+                  }
                   onClick={handleEnviarPedido}
                   className="h-8 text-xs bg-slate-900 hover:bg-slate-800 text-white font-semibold"
                 >

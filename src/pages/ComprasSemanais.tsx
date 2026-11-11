@@ -399,6 +399,7 @@ export const ComprasSemanais: React.FC = () => {
         <AbaMeuPedido
           lojaCodigo={lojaAtualInfo.codigo}
           lojaNome={lojaAtualInfo.nome}
+          competencia={competencia}
           pedido={pedidoAtual}
           itensPedido={itensPedidoAtual}
           catalogo={catalogo.filter((c) => {
