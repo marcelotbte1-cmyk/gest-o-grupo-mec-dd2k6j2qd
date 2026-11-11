@@ -1010,7 +1010,10 @@ export async function listContratosByColaborador(
 ): Promise<ContratoTrabalho[]> {
   const parts = [`colaborador_id = '${colaboradorId}'`]
   if (!incluirExcluidos) {
-    parts.push(`excluido_em = '' || excluido_em = null`)
+    // Sem os parênteses, o OU vaza do escopo do colaborador: o filtro vira
+    // "colaborador_id = X && excluido_em = '' OU excluido_em = null", devolvendo
+    // contratos de QUALQUER colaborador (causa do bug de rescisão no contrato errado).
+    parts.push(`(excluido_em = '' || excluido_em = null)`)
   }
   return pb.collection('contratos_trabalho').getFullList<ContratoTrabalho>({
     filter: parts.join(' && '),
