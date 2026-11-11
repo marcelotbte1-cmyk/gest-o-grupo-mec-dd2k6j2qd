@@ -212,6 +212,45 @@ function ehNomeDeCategoriaConhecida(texto: string): boolean {
   return NOMES_CATEGORIA_CONHECIDAS.has(normalizarTextoBasico(texto))
 }
 
+/** Prefixos de categoria do MAIOR para o menor (evita 'mercado' engolir 'mercado em geral'). */
+const PREFIXOS_CATEGORIA_CABECALHO = Array.from(NOMES_CATEGORIA_CONHECIDAS).sort(
+  (a, b) => b.length - a.length,
+)
+
+/** Resto do cabeçalho formado só por identificações de loja: 'l6/l11', 'l6 e l11', 'l1'. */
+const REGEX_IDENTIFICACAO_LOJAS = /^l\s*0?\d{1,2}(\s*[/,\-e]\s*l\s*0?\d{1,2})*$/
+
+/**
+ * Cabeçalho de categoria com a identificação das lojas GRUDADA no texto
+ * (ex.: 'BEBIDA L6/L11', 'MERCADO EM GERAL L6/L11'). Devolve o nome puro da
+ * categoria (prefixo conhecido) e as lojas citadas, ou null.
+ */
+function extrairCabecalhoCategoriaComLojas(
+  texto: string,
+): { categoria: string; lojas: string[] } | null {
+  const norm = normalizarTextoBasico(texto)
+  for (const prefixo of PREFIXOS_CATEGORIA_CABECALHO) {
+    if (!norm.startsWith(prefixo + ' ')) continue
+    const resto = norm.slice(prefixo.length + 1).trim()
+    if (!REGEX_IDENTIFICACAO_LOJAS.test(resto)) continue
+    const codigos = (resto.match(/l\s*0?\d{1,2}/g) || []).map(
+      (t) => 'L' + t.replace(/\D/g, '').padStart(2, '0'),
+    )
+    return { categoria: prefixo, lojas: Array.from(new Set(codigos)) }
+  }
+  return null
+}
+
+/** Cabeçalho de categoria: nome puro conhecido OU nome seguido da identificação de loja. */
+function ehCabecalhoDeCategoria(texto: string): boolean {
+  return ehNomeDeCategoriaConhecida(texto) || extrairCabecalhoCategoriaComLojas(texto) !== null
+}
+
+/** Nome de item com menos de 2 letras (ex.: '-2922.2.1,') é registro corrupto, nunca item. */
+function ehItemCorrupto(texto: unknown): boolean {
+  return (String(texto ?? '').match(/[a-zA-ZÀ-ÿ]/g) || []).length < 2
+}
+
 /** Converte um cabeçalho de categoria da planilha para uma das categorias fixas. */
 function categoriaDeCabecalho(texto: string): CategoriaComprasFixa {
   return normalizarCategoriaCompras(texto)
@@ -304,7 +343,8 @@ function localizarBlocos(
     if (colunasConsumidas.has(c)) continue
     const val = celulaStr(linha, c)
     if (!val) continue
-    if (!ehNomeDeCategoriaConhecida(val)) continue
+    const cabecalhoComLojas = extrairCabecalhoCategoriaComLojas(val)
+    if (!cabecalhoComLojas && !ehNomeDeCategoriaConhecida(val)) continue
 
     // Cabeçalho de categoria em c. Procura colunas L6/L11/L1/QTDE à direita,
     // até a próxima célula que seja outra categoria (início de outro bloco).
@@ -317,7 +357,7 @@ function localizarBlocos(
         c2++
         continue
       }
-      if (ehNomeDeCategoriaConhecida(val2)) break
+      if (ehCabecalhoDeCategoria(val2)) break
 
       const norm = normalizarTextoBasico(val2)
       if (/^l\s*0?6$/.test(norm)) {
@@ -339,7 +379,7 @@ function localizarBlocos(
       c2++
     }
 
-    if (colunasLojas.length === 0) {
+    if (colunasLojas.length === 0 && !cabecalhoComLojas) {
       if (permitirFallback && lojasAba.length > 0) {
         // Seção vertical (categoria sozinha): herda as lojas da aba
         blocos.push({ cabecalho: val, colCabecalho: c, colunasLojas: [c], lojas: [...lojasAba] })
@@ -350,7 +390,13 @@ function localizarBlocos(
 
     colunasConsumidas.add(c)
     for (const cl of colunasLojas) colunasConsumidas.add(cl)
-    blocos.push({ cabecalho: val, colCabecalho: c, colunasLojas, lojas })
+    const lojasEmbutidas = cabecalhoComLojas?.lojas ?? []
+    blocos.push({
+      cabecalho: cabecalhoComLojas ? cabecalhoComLojas.categoria : val,
+      colCabecalho: c,
+      colunasLojas,
+      lojas: lojasEmbutidas.length > 0 ? lojasEmbutidas : lojas,
+    })
     c = c2 - 1
   }
 
@@ -409,8 +455,9 @@ function processarAbaCatalogoMatriz(
 
         const nomeItem = celulaStr(linhaItem, bloco.colCabecalho)
         if (!nomeItem) continue // separador em branco / linha só com quantidade
-        if (ehNomeDeCategoriaConhecida(nomeItem)) break // troca de seção
+        if (ehCabecalhoDeCategoria(nomeItem)) break // troca de seção
         if (ehLixoPontos(nomeItem)) continue // lixo de pontos/espaços
+        if (ehItemCorrupto(nomeItem)) continue // sem 2 letras: corrupto
 
         // Quantidade é pedido da semana, não catálogo — item entra mesmo sem ela
         void bloco.colunasLojas.some((c) => quantidadePreenchida(linhaItem[c]))
@@ -494,7 +541,7 @@ export async function limparItensLixoCatalogo(
       item: string
     }>()
     const idsLixo = existentes
-      .filter((ex) => ehNomeDeCategoriaConhecida(ex.item))
+      .filter((ex) => ehCabecalhoDeCategoria(ex.item) || ehItemCorrupto(ex.item))
       .map((ex) => ex.id)
 
     if (idsLixo.length === 0) return 0

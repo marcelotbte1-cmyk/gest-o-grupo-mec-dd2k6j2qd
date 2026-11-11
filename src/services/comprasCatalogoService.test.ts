@@ -30,17 +30,17 @@ describe('Parser de Catálogo XLSX de Compras Semanais', () => {
         nome: 'Mercado L6 e L11', // espaço duplo intencional: 'Mercado  L6  e  L11'
         dados: [
           [
-            'BEBIDAS',
+            'BEBIDA L6/L11',
             '',
             'L6',
             'L11',
             '',
-            'DOCES',
+            'DOCES L6/L11',
             '',
             'L6',
             'L11',
             '',
-            'MERCADO EM GERAL',
+            'MERCADO EM GERAL L6/L11',
             '',
             'L6',
             'L11',
@@ -182,6 +182,37 @@ describe('Parser de Catálogo XLSX de Compras Semanais', () => {
     expect(pacoca).toBeDefined()
     expect(pacoca?.lojas_codigos).toEqual(expect.arrayContaining(['L06', 'L11']))
     expect(linhas.some((l) => l.item === '.')).toBe(false)
+  })
+
+  it('cabeçalho com loja grudada ("BEBIDA L6/L11") sem colunas L6/L11 ao lado: lojas vêm do texto', () => {
+    const buf = workbookBuffer([
+      {
+        nome: 'Mercado L6 e L11',
+        dados: [
+          ['BEBIDA L6/L11', 'DOCES L6/L11', 'MERCADO L6/L11'],
+          ['SUCO DE LARANJA 1L', 'NUTELLA 500G', 'ARROZ 5KG'],
+          ['-2922.2.1,', 'DESCARTÁVEIS', ''],
+          ['1', '', ''],
+        ],
+      },
+    ])
+
+    const linhas = processarPlanilhaCatalogoXlsx(buf)
+
+    const suco = linhas.find((l) => l.item.toLowerCase().includes('suco'))
+    expect(suco?.categoria).toBe('Bebidas')
+    expect(suco?.lojas_codigos).toEqual(['L06', 'L11'])
+
+    const nutella = linhas.find((l) => l.item.toLowerCase().includes('nutella'))
+    expect(nutella?.categoria).toBe('Doces')
+
+    const arroz = linhas.find((l) => l.item.toLowerCase().includes('arroz'))
+    expect(arroz?.categoria).toBe('Mercado em Geral')
+
+    // Corrupto (sem 2 letras) e nomes de seção nunca viram item
+    expect(linhas.some((l) => l.item.includes('2922'))).toBe(false)
+    expect(linhas.some((l) => /descart/i.test(l.item))).toBe(false)
+    expect(linhas.some((l) => l.item === '1')).toBe(false)
   })
 
   it('abas sem loja reconhecida são ignoradas; aba com colunas L01/L06/L11 com X ainda funciona', () => {
