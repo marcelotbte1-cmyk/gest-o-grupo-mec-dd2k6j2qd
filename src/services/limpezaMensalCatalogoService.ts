@@ -245,7 +245,7 @@ export async function importarCatalogoLimpezaXlsx(
       })
       atualizados++
     } else {
-      const criado = await pb.collection('limpeza_catalogo_itens').create({
+      const criado = await pb.collection('limpeza_catalogo_itens').create<LimpezaCatalogoItem>({
         item: it.item,
         categoria: it.categoria,
         fornecedor,
@@ -255,7 +255,7 @@ export async function importarCatalogoLimpezaXlsx(
         ativo: true,
         ordem: it.ordem,
       })
-      mapaExistentes.set(normalizarChaveItem(it.item), criado as LimpezaCatalogoItem)
+      mapaExistentes.set(normalizarChaveItem(it.item), criado)
       criados++
     }
   }
