@@ -1,7 +1,7 @@
 import * as XLSX from 'xlsx'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
 import { executarFilaExclusoes } from '@/lib/filaExclusao'
-import { pb } from '@/lib/pocketbase/client'
+import pb from '@/lib/pocketbase/client'
 
 // ==========================================
 // TIPOS E CONSTANTES

@@ -1,17 +1,19 @@
 import * as XLSX from 'xlsx'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
 import { executarFilaExclusoes } from '@/lib/filaExclusao'
-import { pb } from '@/lib/pocketbase/client'
+import pb from '@/lib/pocketbase/client'
 import {
-  CATEGORIAS_COMPRAS_FIXAS,
   CategoriaComprasFixa,
   ComprasCatalogoItem,
-  LOJAS_COMPRAS_PERMITIDAS,
   normalizarCategoriaCompras,
   normalizarChaveDedup,
   normalizarCodigoLojaCompras,
   registrarAuditoriaCompras,
 } from './comprasTipos'
+
+// ==========================================
+// CRUD DO CATÁLOGO
+// ==========================================
 
 export async function listarItensCatalogo(filtros?: {
   somenteAtivos?: boolean
@@ -154,8 +156,82 @@ export async function excluirItensCatalogoEmLote(
 }
 
 // ==========================================
-// IMPORTAÇÃO XLSX DO CATÁLOGO DE ITENS
+// IMPORTAÇÃO XLSX DO CATÁLOGO — LAYOUT REAL
 // ==========================================
+//
+// Planilha "Compras mercado. L6_L11.xlsx" (arquivo real de importação):
+//
+// Aba 'Mercado L6 e L11' (nome pode conter espaço duplo — normalizar espaços):
+//   blocos LADO A LADO no cabeçalho, cada bloco = [cabeçalho da categoria][L6][L11];
+//   itens na vertical na 1ª coluna do bloco; quantidades nas colunas L6/L11 são
+//   PEDIDO da semana, não catálogo — item entra mesmo sem quantidade;
+//   linhas em branco dentro do bloco são apenas separadores.
+//   Cabeçalhos: BEBIDA → Bebidas, DOCES → Doces, MERCADO EM GERAL → Mercado em Geral.
+//   A aba NÃO tem Descartáveis.
+//
+// Aba 'Mercado L1' → loja L01: pares [categoria | QTDE] lado a lado
+//   (Bebidas, Mercado em Geral), podendo haver um TERCEIRO par duplicado
+//   (mesmos itens) — eliminado por dedup; célula com nome de categoria conhecida
+//   no meio de um bloco (ex. 'DESCARTÁVEIS') = TROCA DE SEÇÃO, nunca item;
+//   linha com quantidade e nome em branco = ignorar; células só com
+//   pontos/espaços = ignorar.
+
+/** Normaliza texto para comparação: trim, minúsculas, sem acentos, espaços simples. */
+function normalizarTextoBasico(str: unknown): string {
+  return String(str ?? '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+}
+
+/** Nomes de categoria/seção que NUNCA podem virar item do catálogo (chaves normalizadas). */
+const NOMES_CATEGORIA_CONHECIDAS = new Set([
+  'bebida',
+  'bebidas',
+  'doce',
+  'doces',
+  'descartavel',
+  'descartaveis',
+  'descartavel e embalagens',
+  'descartaveis e embalagens',
+  'embalagens',
+  'geladeira',
+  'mercado',
+  'mercado em geral',
+  'geral',
+  'limpeza',
+  'limpeza e higiene',
+  'mercearia',
+  'alimentos',
+])
+
+/** Reconhece nomes de categoria/seção que NUNCA devem virar item do catálogo. */
+function ehNomeDeCategoriaConhecida(texto: string): boolean {
+  return NOMES_CATEGORIA_CONHECIDAS.has(normalizarTextoBasico(texto))
+}
+
+/** Converte um cabeçalho de categoria da planilha para uma das categorias fixas. */
+function categoriaDeCabecalho(texto: string): CategoriaComprasFixa {
+  return normalizarCategoriaCompras(texto)
+}
+
+/** Detecta a(s) loja(s) representada(s) pela aba, pelo nome dela (espaços normalizados). */
+function lojasDaAba(sheetName: string): string[] {
+  const nomeNorm = normalizarTextoBasico(sheetName)
+
+  const temL6 = /(^|[^0-9])l\s*0?6([^0-9]|$)/.test(nomeNorm)
+  const temL11 = /(^|[^0-9])l\s*11([^0-9]|$)/.test(nomeNorm)
+  const temL1 = /(^|[^0-9])l\s*0?1([^0-9]|$)/.test(nomeNorm)
+
+  // Aba conjunta L6/L11
+  if (temL6 && temL11) return ['L06', 'L11']
+  if (temL11) return ['L11']
+  if (temL6) return ['L06']
+  if (temL1) return ['L01']
+  return []
+}
 
 export interface LinhaPlanilhaItemImport {
   categoria: string
@@ -163,6 +239,14 @@ export interface LinhaPlanilhaItemImport {
   unidade: string
   lojas_codigos: string[]
   ordem?: number
+  /** Nome da aba de origem (para a contagem arquivo × banco por aba) */
+  aba?: string
+}
+
+export interface ContagemAbaImportacao {
+  aba: string
+  itensArquivo: number
+  itensNoBanco: number
 }
 
 export interface ResultadoImportacaoCatalogo {
@@ -170,9 +254,185 @@ export interface ResultadoImportacaoCatalogo {
   inseridos: number
   atualizados: number
   ignoradasVazias: number
+  lixoRemovidos: number
   erros: string[]
+  contagensPorAba: ContagemAbaImportacao[]
 }
 
+/** Conteúdo de uma célula como string limpa ('' quando vazia). */
+function celulaStr(linha: any[], col: number): string {
+  const val = linha?.[col]
+  if (val === null || val === undefined) return ''
+  const s = typeof val === 'string' ? val : String(val)
+  return s.replace(/\s+/g, ' ').trim()
+}
+
+/** Célula só com pontos/espaços/símbolos (ex. "...", ". . .") não é item nem quantidade. */
+function ehLixoPontos(texto: string): boolean {
+  return texto.length > 0 && !/[a-z0-9]/i.test(texto.replace(/[.,]/g, ''))
+}
+
+/** Quantidade preenchida (pedido da semana) — usada apenas para descartar lixo. */
+function quantidadePreenchida(val: any): boolean {
+  if (val === null || val === undefined || val === '') return false
+  if (typeof val === 'number') return true
+  const s = String(val).trim()
+  return s.length > 0 && !ehLixoPontos(s)
+}
+
+interface BlocoCabecalho {
+  cabecalho: string
+  colCabecalho: number
+  colunasLojas: number[]
+  lojas: string[]
+}
+
+/**
+ * Localiza, em UMA linha, os blocos [categoria][L6][L11] (ou [categoria | QTDE]) lado a lado.
+ * Com permitirFallback, categoria sem colunas de loja na mesma linha também abre bloco
+ * (seções verticais, uma categoria por linha), herdando as lojas da aba.
+ */
+function localizarBlocos(
+  linha: any[],
+  lojasAba: string[],
+  permitirFallback: boolean,
+): BlocoCabecalho[] {
+  const blocos: BlocoCabecalho[] = []
+  const colunasConsumidas = new Set<number>()
+
+  for (let c = 0; c < linha.length; c++) {
+    if (colunasConsumidas.has(c)) continue
+    const val = celulaStr(linha, c)
+    if (!val) continue
+    if (!ehNomeDeCategoriaConhecida(val)) continue
+
+    // Cabeçalho de categoria em c. Procura colunas L6/L11/L1/QTDE à direita,
+    // até a próxima célula que seja outra categoria (início de outro bloco).
+    const colunasLojas: number[] = []
+    const lojas: string[] = []
+    let c2 = c + 1
+    while (c2 < linha.length) {
+      const val2 = celulaStr(linha, c2)
+      if (!val2) {
+        c2++
+        continue
+      }
+      if (ehNomeDeCategoriaConhecida(val2)) break
+
+      const norm = normalizarTextoBasico(val2)
+      if (/^l\s*0?6$/.test(norm)) {
+        colunasLojas.push(c2)
+        lojas.push('L06')
+      } else if (/^l\s*11$/.test(norm)) {
+        colunasLojas.push(c2)
+        lojas.push('L11')
+      } else if (/^l\s*0?1$/.test(norm)) {
+        colunasLojas.push(c2)
+        lojas.push('L01')
+      } else if (/^(qtde|qtd|quantidade)$/.test(norm)) {
+        colunasLojas.push(c2)
+        // Par [categoria | QTDE] (aba L1): a loja vem do nome da aba
+        lojas.push(...lojasAba)
+      } else {
+        break
+      }
+      c2++
+    }
+
+    if (colunasLojas.length === 0) {
+      if (permitirFallback && lojasAba.length > 0) {
+        // Seção vertical (categoria sozinha): herda as lojas da aba
+        blocos.push({ cabecalho: val, colCabecalho: c, colunasLojas: [c], lojas: [...lojasAba] })
+        colunasConsumidas.add(c)
+      }
+      continue
+    }
+
+    colunasConsumidas.add(c)
+    for (const cl of colunasLojas) colunasConsumidas.add(cl)
+    blocos.push({ cabecalho: val, colCabecalho: c, colunasLojas, lojas })
+    c = c2 - 1
+  }
+
+  return blocos
+}
+
+/**
+ * Processa UMA aba (matriz bidimensional) anexando as linhas de itens detectadas.
+ * O cabeçalho localiza os blocos; cada bloco é varrido na vertical até troca de
+ * seção (célula com nome de categoria) ou fim da planilha. Linhas em branco no
+ * meio do bloco são separadores; quantidade sem nome de item é ignorada.
+ */
+function processarAbaCatalogoMatriz(
+  matriz: any[][],
+  lojasAba: string[],
+  nomeAba: string,
+  linhas: LinhaPlanilhaItemImport[],
+): void {
+  if (lojasAba.length === 0) return
+
+  // Localiza a(s) linha(s) de cabeçalho; fallback para seções verticais
+  const linhasCabecalho: Array<{ r: number; blocos: BlocoCabecalho[] }> = []
+  for (let r = 0; r < matriz.length; r++) {
+    const linha = matriz[r]
+    if (!Array.isArray(linha)) continue
+    const blocos = localizarBlocos(linha, lojasAba, false)
+    if (blocos.length > 0) linhasCabecalho.push({ r, blocos })
+  }
+
+  const usarFallback = linhasCabecalho.length === 0
+  if (usarFallback) {
+    for (let r = 0; r < matriz.length; r++) {
+      const linha = matriz[r]
+      if (!Array.isArray(linha)) continue
+      const blocos = localizarBlocos(linha, lojasAba, true)
+      if (blocos.length > 0) linhasCabecalho.push({ r, blocos })
+    }
+  }
+
+  if (linhasCabecalho.length === 0) return
+
+  // Ordena por linha e varre cada bloco até o limite do próximo cabeçalho
+  linhasCabecalho.sort((a, b) => a.r - b.r)
+
+  for (let h = 0; h < linhasCabecalho.length; h++) {
+    const { r, blocos } = linhasCabecalho[h]
+    const limite = h + 1 < linhasCabecalho.length ? linhasCabecalho[h + 1].r : matriz.length
+
+    for (const bloco of blocos) {
+      const cat = categoriaDeCabecalho(bloco.cabecalho)
+      const lojasBloco = Array.from(new Set(bloco.lojas.map(normalizarCodigoLojaCompras)))
+
+      for (let rr = r + 1; rr < limite; rr++) {
+        const linhaItem = matriz[rr]
+        if (!Array.isArray(linhaItem)) continue
+
+        const nomeItem = celulaStr(linhaItem, bloco.colCabecalho)
+        if (!nomeItem) continue // separador em branco / linha só com quantidade
+        if (ehNomeDeCategoriaConhecida(nomeItem)) break // troca de seção
+        if (ehLixoPontos(nomeItem)) continue // lixo de pontos/espaços
+
+        // Quantidade é pedido da semana, não catálogo — item entra mesmo sem ela
+        void bloco.colunasLojas.some((c) => quantidadePreenchida(linhaItem[c]))
+
+        linhas.push({
+          item: capitalizarTitulo(nomeItem),
+          categoria: cat,
+          unidade: 'UN',
+          lojas_codigos: lojasBloco,
+          ordem: rr,
+          aba: nomeAba,
+        })
+      }
+    }
+  }
+}
+
+/**
+ * Lê a planilha do catálogo (layout real de blocos lado a lado) e devolve a lista
+ * de itens deduplicada por nome normalizado (união de lojas; a primeira categoria
+ * vista prevalece — elimina o par duplicado da aba L1).
+ */
 export function processarPlanilhaCatalogoXlsx(buffer: ArrayBuffer): LinhaPlanilhaItemImport[] {
   const wb = XLSX.read(buffer, { type: 'array' })
   const linhas: LinhaPlanilhaItemImport[] = []
@@ -181,317 +441,85 @@ export function processarPlanilhaCatalogoXlsx(buffer: ArrayBuffer): LinhaPlanilh
     const ws = wb.Sheets[sheetName]
     if (!ws) continue
 
-    // Lê a planilha como matriz bidimensional (célula a célula)
     const matriz: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' })
     if (!matriz || matriz.length === 0) continue
 
-    // Identificação das lojas representadas pela aba
-    // IMPORTANTE: reconhecer aba conjunta 'L6_L11', 'L6/L11', 'L06_L11', etc.
-    const sheetNomeNorm = sheetName
-      .toUpperCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/\s+/g, '_')
+    processarAbaCatalogoMatriz(matriz, lojasDaAba(sheetName), sheetName, linhas)
+  }
 
-    const lojaDaAba: string[] = []
-
-    // Detecção da aba conjunta L6/L11 ou L06/L11
-    if (
-      sheetNomeNorm.includes('L6_L11') ||
-      sheetNomeNorm.includes('L06_L11') ||
-      sheetNomeNorm.includes('L6/L11') ||
-      sheetNomeNorm.includes('L06/L11') ||
-      sheetNomeNorm.includes('L6E11') ||
-      sheetNomeNorm.includes('L06E11') ||
-      (sheetNomeNorm.includes('L6') && sheetNomeNorm.includes('L11')) ||
-      (sheetNomeNorm.includes('L06') && sheetNomeNorm.includes('L11'))
-    ) {
-      lojaDaAba.push('L06', 'L11')
+  // Dedup por nome normalizado: união de lojas (nunca cadastra duas vezes)
+  const mapa = new Map<string, LinhaPlanilhaItemImport>()
+  for (const l of linhas) {
+    const chave = normalizarChaveDedup(l.item)
+    if (!chave) continue
+    const existente = mapa.get(chave)
+    if (existente) {
+      existente.lojas_codigos = Array.from(
+        new Set([...existente.lojas_codigos, ...l.lojas_codigos]),
+      )
     } else {
-      if (
-        sheetNomeNorm.includes('L01') ||
-        sheetNomeNorm.includes('LOJA_01') ||
-        sheetNomeNorm.includes('LOJA_1') ||
-        sheetNomeNorm.startsWith('L1_') ||
-        sheetNomeNorm === 'L1' ||
-        sheetNomeNorm === 'L01'
-      ) {
-        lojaDaAba.push('L01')
-      }
-      if (
-        sheetNomeNorm.includes('L06') ||
-        sheetNomeNorm.includes('LOJA_06') ||
-        sheetNomeNorm.includes('LOJA_6') ||
-        sheetNomeNorm.startsWith('L6_') ||
-        sheetNomeNorm === 'L6' ||
-        sheetNomeNorm === 'L06'
-      ) {
-        lojaDaAba.push('L06')
-      }
-      if (
-        sheetNomeNorm.includes('L11') ||
-        sheetNomeNorm.includes('LOJA_11') ||
-        sheetNomeNorm === 'L11'
-      ) {
-        lojaDaAba.push('L11')
-      }
-    }
-
-    let categoriaCorrente: CategoriaComprasFixa = 'Mercado em Geral'
-    let colItemIdx = -1
-    let colCatIdx = -1
-    let colUnidadeIdx = -1
-    let colL01Idx = -1
-    let colL06Idx = -1
-    let colL11Idx = -1
-    let colLojasIdx = -1
-
-    // Função auxiliar para testar se uma string é indicativa de cabeçalho
-    const ehCabecalhoColuna = (k: string) => {
-      return (
-        k === 'item' ||
-        k === 'produto' ||
-        k === 'descricao' ||
-        k === 'material' ||
-        k === 'nome' ||
-        k === 'categoria' ||
-        k === 'grupo' ||
-        k === 'secao' ||
-        k === 'unidade' ||
-        k === 'un' ||
-        k === 'und' ||
-        k === 'l01' ||
-        k === 'l06' ||
-        k === 'l11' ||
-        k === 'lojas'
-      )
-    }
-
-    // Função auxiliar para testar se um texto corresponde a uma categoria oficial
-    const ehNomeDeCategoriaConhecida = (texto: string) => {
-      const t = texto
-        .trim()
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-      return (
-        t === 'bebidas' ||
-        t === 'bebid' ||
-        t === 'doces' ||
-        t === 'doce' ||
-        t === 'descartavel' ||
-        t === 'descartaveis' ||
-        t === 'descartaveis e embalagens' ||
-        t === 'embalagens' ||
-        t === 'mercado em geral' ||
-        t === 'mercado' ||
-        t === 'limpeza' ||
-        t === 'mercearia' ||
-        t === 'alimentos'
-      )
-    }
-
-    for (let rIdx = 0; rIdx < matriz.length; rIdx++) {
-      const linha = matriz[rIdx]
-      if (!Array.isArray(linha)) continue
-
-      // Extrai células preenchidas não-vazias com seus índices
-      const celulasPreenchidas: Array<{ col: number; val: string }> = []
-      for (let cIdx = 0; cIdx < linha.length; cIdx++) {
-        const val = linha[cIdx]
-        const str = (typeof val === 'string' ? val : String(val ?? '')).trim()
-        if (str.length > 0) {
-          celulasPreenchidas.push({ col: cIdx, val: str })
-        }
-      }
-
-      if (celulasPreenchidas.length === 0) continue
-
-      // 1. Verifica se a linha é um cabeçalho de colunas (ex: "ITEM", "UNIDADE", "L01", "L06", "L11")
-      const temPalavrasDeCabecalho = celulasPreenchidas.some((c) => {
-        const norm = c.val
-          .toLowerCase()
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '')
-        return ehCabecalhoColuna(norm)
-      })
-
-      if (temPalavrasDeCabecalho && celulasPreenchidas.length >= 2) {
-        // Redefine mapeamento de colunas baseado nesta linha de cabeçalho
-        for (const c of celulasPreenchidas) {
-          const k = c.val
-            .toLowerCase()
-            .normalize('NFD')
-            .replace(/[\u0300-\u036f]/g, '')
-
-          if (
-            k === 'item' ||
-            k === 'produto' ||
-            k === 'descricao' ||
-            k === 'material' ||
-            k === 'nome' ||
-            k.includes('item') ||
-            k.includes('descricao')
-          ) {
-            colItemIdx = c.col
-          } else if (
-            k === 'categoria' ||
-            k === 'grupo' ||
-            k === 'secao' ||
-            k.includes('categoria')
-          ) {
-            colCatIdx = c.col
-          } else if (k === 'unidade' || k === 'un' || k === 'und' || k === 'medida') {
-            colUnidadeIdx = c.col
-          } else if (k === 'l01' || k === 'loja 01' || k === 'loja 1') {
-            colL01Idx = c.col
-          } else if (k === 'l06' || k === 'loja 06' || k === 'loja 6') {
-            colL06Idx = c.col
-          } else if (k === 'l11' || k === 'loja 11') {
-            colL11Idx = c.col
-          } else if (k === 'lojas' || k === 'loja' || k === 'lojas_codigos') {
-            colLojasIdx = c.col
-          }
-        }
-        continue
-      }
-
-      // 2. Linha de CATEGORIA / SEÇÃO:
-      // Ocorre quando há apenas 1 célula preenchida na linha inteira,
-      // OU quando a primeira célula bate com o nome de uma das categorias fixas/conhecidas.
-      // IMPORTANTE: NÃO descartar item em maiúsculas (ex: "NUTELLA 500G" tem tamanho e gramatura, ou colunas de loja ao lado).
-      // Se houver apenas 1 célula preenchida:
-      if (celulasPreenchidas.length === 1) {
-        const textoUnico = celulasPreenchidas[0].val
-        // Se bater com categoria conhecida ou parecer título de seção sem dígitos de embalagem/gramatura:
-        if (
-          ehNomeDeCategoriaConhecida(textoUnico) ||
-          (!/\b\d+(\s*)?(g|kg|ml|l|un|pct|cx|cm)\b/i.test(textoUnico) && textoUnico.length < 35)
-        ) {
-          categoriaCorrente = normalizarCategoriaCompras(textoUnico)
-          continue
-        }
-      }
-
-      // Se houver coluna de categoria explícita na linha
-      if (colCatIdx >= 0 && linha[colCatIdx]) {
-        const catStr = String(linha[colCatIdx]).trim()
-        if (catStr) {
-          categoriaCorrente = normalizarCategoriaCompras(catStr)
-        }
-      }
-
-      // 3. Extração do nome do Item:
-      let itemRaw = ''
-      if (colItemIdx >= 0 && linha[colItemIdx]) {
-        itemRaw = String(linha[colItemIdx]).trim()
-      } else {
-        // Se não identificou coluna de item explícita, usa a primeira célula com texto significativo
-        // que não seja número puro
-        const candidata = celulasPreenchidas.find((c) => {
-          if (c.col === colCatIdx || c.col === colUnidadeIdx) return false
-          // Ignora marcadores de loja tipo 'X', '1', 'Sim'
-          const vLower = c.val.toLowerCase()
-          if (
-            vLower === 'x' ||
-            vLower === 's' ||
-            vLower === 'sim' ||
-            vLower === 'true' ||
-            vLower === '1'
-          ) {
-            return false
-          }
-          return !/^\d+$/.test(c.val)
-        })
-        if (candidata) {
-          itemRaw = candidata.val
-        }
-      }
-
-      if (!itemRaw) continue
-
-      // Se por acaso o item for exatamente o nome de uma categoria pura sem mais nada, atualiza a categoria
-      if (ehNomeDeCategoriaConhecida(itemRaw) && celulasPreenchidas.length === 1) {
-        categoriaCorrente = normalizarCategoriaCompras(itemRaw)
-        continue
-      }
-
-      // 4. Extração de Unidade:
-      let unidadeRaw = 'UN'
-      if (colUnidadeIdx >= 0 && linha[colUnidadeIdx]) {
-        unidadeRaw = String(linha[colUnidadeIdx]).trim().toUpperCase()
-      } else {
-        // Tenta achar célula que pareça unidade
-        const cUnd = celulasPreenchidas.find((c) => {
-          const v = c.val.toUpperCase()
-          return [
-            'UN',
-            'UND',
-            'CX',
-            'PCT',
-            'PACOTE',
-            'KG',
-            'L',
-            'LT',
-            'LATA',
-            'GARRAFA',
-            'ROLO',
-            'FARDO',
-          ].includes(v)
-        })
-        if (cUnd) {
-          unidadeRaw = cUnd.val.toUpperCase()
-        }
-      }
-
-      // 5. Extração de Lojas:
-      const lojasMarcadas: string[] = [...lojaDaAba]
-
-      const ehMarcado = (val: any) => {
-        if (!val && val !== 0) return false
-        const s = String(val).trim().toLowerCase()
-        return s === 'x' || s === 'sim' || s === 's' || s === '1' || s === 'true'
-      }
-
-      if (colL01Idx >= 0 && ehMarcado(linha[colL01Idx])) lojasMarcadas.push('L01')
-      if (colL06Idx >= 0 && ehMarcado(linha[colL06Idx])) lojasMarcadas.push('L06')
-      if (colL11Idx >= 0 && ehMarcado(linha[colL11Idx])) lojasMarcadas.push('L11')
-
-      if (colLojasIdx >= 0 && linha[colLojasIdx]) {
-        const vLojas = String(linha[colLojasIdx])
-        if (vLojas.toLowerCase().includes('todas')) {
-          lojasMarcadas.push('L01', 'L06', 'L11')
-        } else {
-          const matches = vLojas.match(/L\d{2}|L\d{1}|\b01\b|\b06\b|\b11\b/gi) || []
-          matches.forEach((m) => lojasMarcadas.push(normalizarCodigoLojaCompras(m)))
-        }
-      }
-
-      // Se a aba for genérica (sem loja identificada) e nenhuma loja foi marcada em coluna, default para todas
-      const lojasFinais =
-        lojasMarcadas.length > 0
-          ? Array.from(
-              new Set(
-                lojasMarcadas
-                  .map(normalizarCodigoLojaCompras)
-                  .filter((c) => LOJAS_COMPRAS_PERMITIDAS.includes(c as any)),
-              ),
-            )
-          : ['L01', 'L06', 'L11']
-
-      linhas.push({
-        item: capitalizarTitulo(itemRaw),
-        categoria: categoriaCorrente,
-        unidade: unidadeRaw || 'UN',
-        lojas_codigos: lojasFinais.length > 0 ? lojasFinais : ['L01', 'L06', 'L11'],
-        ordem: rIdx,
-      })
+      mapa.set(chave, { ...l, lojas_codigos: [...l.lojas_codigos] })
     }
   }
 
-  return linhas
+  return Array.from(mapa.values())
 }
 
+/** Agrupa as linhas lidas por aba de origem (contagem arquivo × banco). */
+export function contarLinhasPorAba(linhas: LinhaPlanilhaItemImport[]): ContagemAbaImportacao[] {
+  const mapa = new Map<string, number>()
+  for (const l of linhas) {
+    const aba = l.aba || '(sem aba)'
+    mapa.set(aba, (mapa.get(aba) || 0) + 1)
+  }
+  return Array.from(mapa.entries()).map(([aba, itensArquivo]) => ({
+    aba,
+    itensArquivo,
+    itensNoBanco: itensArquivo,
+  }))
+}
+
+/**
+ * Remove do catálogo os registros-lixo de importações anteriores: registros cujo
+ * item é exatamente um nome de categoria ('Bebidas', 'Doces', 'Descartáveis',
+ * 'Geladeira', 'Mercado Em Geral' e equivalentes), usando a fila de exclusão
+ * anti-429 (lotes + retry com backoff).
+ */
+export async function limparItensLixoCatalogo(
+  onProgresso?: (progresso: { processados: number; total: number }) => void,
+): Promise<number> {
+  try {
+    const existentes = await pb.collection('compras_catalogo_itens').getFullList<{
+      id: string
+      item: string
+    }>()
+    const idsLixo = existentes
+      .filter((ex) => ehNomeDeCategoriaConhecida(ex.item))
+      .map((ex) => ex.id)
+
+    if (idsLixo.length === 0) return 0
+
+    const res = await excluirItensCatalogoEmLote(idsLixo, onProgresso)
+    if (res.sucessos > 0) {
+      await registrarAuditoriaCompras({
+        acao: 'limpeza_lixo_catalogo',
+        detalhes: `Limpeza de registros-lixo do catálogo: ${res.sucessos} registro(s) de seção removido(s) (${res.falhas} falha(s))`,
+      })
+    }
+    return res.sucessos
+  } catch (err: any) {
+    console.warn('[catalogo] Falha na limpeza de itens-lixo:', err?.message || err)
+    return 0
+  }
+}
+
+/**
+ * Importa as linhas processadas para o catálogo:
+ * 1) limpa registros-lixo de importações anteriores (fila anti-429);
+ * 2) itens existentes são ATUALIZADOS (categoria, união das lojas, unidade),
+ *    nunca duplicados; novos são criados;
+ * 3) devolve contagem arquivo × banco por aba.
+ */
 export async function importarCatalogoXlsx(
   linhas: LinhaPlanilhaItemImport[],
 ): Promise<ResultadoImportacaoCatalogo> {
@@ -500,22 +528,28 @@ export async function importarCatalogoXlsx(
     inseridos: 0,
     atualizados: 0,
     ignoradasVazias: 0,
+    lixoRemovidos: 0,
     erros: [],
+    contagensPorAba: contarLinhasPorAba(linhas),
   }
 
   if (linhas.length === 0) {
     return resultado
   }
 
+  const falhasPorAba = new Map<string, number>()
+
   try {
+    // (2) Limpeza prévia dos registros-lixo das importações anteriores
+    resultado.lixoRemovidos = await limparItensLixoCatalogo()
+
     const existentes = await pb
       .collection('compras_catalogo_itens')
       .getFullList<ComprasCatalogoItem>()
     const mapaExistentes = new Map<string, ComprasCatalogoItem>()
-
     for (const ex of existentes) {
       const chave = normalizarChaveDedup(ex.item)
-      mapaExistentes.set(chave, ex)
+      if (chave) mapaExistentes.set(chave, ex)
     }
 
     for (const linha of linhas) {
@@ -527,7 +561,9 @@ export async function importarCatalogoXlsx(
 
       const itemTitulo = capitalizarTitulo(linha.item)
       const catTitulo = normalizarCategoriaCompras(linha.categoria)
-      const lojasNorm = Array.from(new Set(linha.lojas_codigos.map(normalizarCodigoLojaCompras)))
+      const lojasNorm = Array.from(
+        new Set(linha.lojas_codigos.map(normalizarCodigoLojaCompras).filter(Boolean)),
+      )
 
       const existente = mapaExistentes.get(chave)
 
@@ -544,11 +580,13 @@ export async function importarCatalogoXlsx(
             unidade: linha.unidade || existente.unidade || 'UN',
             ativo: true,
           })
+          mapaExistentes.set(chave, { ...existente, categoria: catTitulo })
           resultado.atualizados++
         } catch (errUpd: any) {
           resultado.erros.push(
             `Falha ao atualizar "${itemTitulo}": ${errUpd?.message || String(errUpd)}`,
           )
+          registrarFalhaAba(resultado, linha.aba, falhasPorAba)
         }
       } else {
         try {
@@ -566,17 +604,34 @@ export async function importarCatalogoXlsx(
           resultado.erros.push(
             `Falha ao inserir "${itemTitulo}": ${errIns?.message || String(errIns)}`,
           )
+          registrarFalhaAba(resultado, linha.aba, falhasPorAba)
         }
       }
     }
 
+    // (3) Contagem arquivo × banco por aba (itens que chegaram ao banco)
+    resultado.contagensPorAba = contarLinhasPorAba(linhas).map((c) => ({
+      ...c,
+      itensNoBanco: c.itensArquivo - (falhasPorAba.get(c.aba) || 0),
+    }))
+
     await registrarAuditoriaCompras({
       acao: 'importacao_catalogo_xlsx',
-      detalhes: `Importação de planilha XLSX finalizada: ${resultado.inseridos} criados, ${resultado.atualizados} atualizados, ${resultado.erros.length} erros`,
+      detalhes: `Importação de planilha XLSX finalizada: ${resultado.inseridos} criados, ${resultado.atualizados} atualizados, ${resultado.lixoRemovidos} lixo removido, ${resultado.erros.length} erros`,
     })
   } catch (err: any) {
     resultado.erros.push(`Erro geral na importação: ${err?.message || String(err)}`)
   }
 
   return resultado
+}
+
+function registrarFalhaAba(
+  resultado: ResultadoImportacaoCatalogo,
+  aba: string | undefined,
+  falhasPorAba: Map<string, number>,
+): void {
+  const nome = aba || '(sem aba)'
+  falhasPorAba.set(nome, (falhasPorAba.get(nome) || 0) + 1)
+  void resultado
 }

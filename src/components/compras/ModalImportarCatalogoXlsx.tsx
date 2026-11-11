@@ -93,7 +93,7 @@ export const ModalImportarCatalogoXlsx: React.FC<ModalImportarCatalogoXlsxProps>
 
       toast({
         title: 'Importação concluída',
-        description: `${res.inseridos} criados, ${res.atualizados} atualizados.`,
+        description: `${res.inseridos} criados, ${res.atualizados} atualizados, ${res.lixoRemovidos} registro(s) de seção removido(s).`,
       })
 
       onSucesso()
@@ -207,9 +207,27 @@ export const ModalImportarCatalogoXlsx: React.FC<ModalImportarCatalogoXlsxProps>
                 <Check className="w-4 h-4 text-emerald-700" />
                 Resultado da Importação:
               </p>
-              <p className="text-emerald-800">• Total de linhas lidas: {resultado.totalLidas}</p>
+              <p className="text-emerald-800">• Total de itens lidos: {resultado.totalLidas}</p>
               <p className="text-emerald-800">• Itens inseridos: {resultado.inseridos}</p>
               <p className="text-emerald-800">• Itens atualizados: {resultado.atualizados}</p>
+              {resultado.lixoRemovidos > 0 && (
+                <p className="text-emerald-800">
+                  • Registros de seção (lixo) removidos: {resultado.lixoRemovidos}
+                </p>
+              )}
+              {resultado.contagensPorAba.length > 0 && (
+                <div className="pt-1.5">
+                  <p className="font-semibold text-emerald-900">
+                    Contagem arquivo × banco por aba:
+                  </p>
+                  {resultado.contagensPorAba.map((c) => (
+                    <p key={c.aba} className="text-[11px] text-emerald-800">
+                      • {c.aba}: {c.itensNoBanco} de {c.itensArquivo} item(ns) no banco
+                      {c.itensNoBanco < c.itensArquivo ? ' (verificar avisos)' : ''}
+                    </p>
+                  ))}
+                </div>
+              )}
               {resultado.erros.length > 0 && (
                 <div className="pt-2 text-rose-700 space-y-0.5">
                   <p className="font-semibold flex items-center gap-1">

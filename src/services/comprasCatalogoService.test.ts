@@ -2,6 +2,16 @@ import { describe, it, expect } from 'vitest'
 import * as XLSX from 'xlsx'
 import { processarPlanilhaCatalogoXlsx, normalizarCategoriaCompras } from '@/services/compras'
 
+/** Gera um buffer XLSX em memória a partir de matrizes por aba. */
+function workbookBuffer(abas: Array<{ nome: string; dados: any[][] }>): ArrayBuffer {
+  const wb = XLSX.utils.book_new()
+  for (const aba of abas) {
+    const ws = XLSX.utils.aoa_to_sheet(aba.dados)
+    XLSX.utils.book_append_sheet(wb, ws, aba.nome)
+  }
+  return XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer
+}
+
 describe('Parser de Catálogo XLSX de Compras Semanais', () => {
   it('normaliza categorias desconhecidas para Mercado em Geral e preserva as 4 oficiais', () => {
     expect(normalizarCategoriaCompras('Bebidas')).toBe('Bebidas')
@@ -13,62 +23,187 @@ describe('Parser de Catálogo XLSX de Compras Semanais', () => {
     expect(normalizarCategoriaCompras('')).toBe('Mercado em Geral')
   })
 
-  it('reconhece aba conjunta L6_L11 mapeando L06 e L11, itens em caps como NUTELLA 500G e seções por categoria', () => {
-    // Cria workbook em memória simulando a planilha do usuário com aba L6_L11
-    const wb = XLSX.utils.book_new()
-    const dadosL6L11 = [
-      ['DOCES'], // Seção / Categoria
-      ['NUTELLA 500G', 'UN'],
-      ['LEITE CONDENSADO MOÇA 395G', 'UN'],
-      ['BEBIDAS'], // Nova Seção
-      ['SUCO DE LARANJA 1L', 'UN'],
-      ['DESCARTÁVEIS'], // Nova Seção
-      ['COPO 180ML', 'PCT'],
-    ]
+  it('aba Mercado L6 e L11 (nome com espaço duplo): blocos lado a lado, itens L06+L11 e categoria por bloco', () => {
+    const buf = workbookBuffer([
+      {
+        // Simula o layout real: blocos lado a lado [categoria][L6][L11]
+        nome: 'Mercado L6 e L11', // espaço duplo intencional: 'Mercado  L6  e  L11'
+        dados: [
+          [
+            'BEBIDAS',
+            '',
+            'L6',
+            'L11',
+            '',
+            'DOCES',
+            '',
+            'L6',
+            'L11',
+            '',
+            'MERCADO EM GERAL',
+            '',
+            'L6',
+            'L11',
+          ],
+          [
+            'SUCO DE LARANJA 1L',
+            '',
+            5,
+            '',
+            '',
+            'NUTELLA 500G',
+            '',
+            3,
+            2,
+            '',
+            'ARROZ 5KG',
+            '',
+            10,
+            '',
+          ],
+          [
+            '',
+            '',
+            '',
+            '',
+            '',
+            'LEITE CONDENSADO MOÇA 395G',
+            '',
+            '',
+            '',
+            '',
+            'FEIJÃO CARIOCA 1KG',
+            '',
+            '',
+            4,
+          ],
+          ['', '', 2, '', '', '', '', '', '', '', '', '', '', ''],
+          [
+            'CAFÉ TORRADO E MOÍDO 500G',
+            '',
+            '',
+            6,
+            '',
+            'BISCOITO RECHEADO 130G',
+            '',
+            8,
+            '',
+            '',
+            'ÓLEO DE SOJA 900ML',
+            '',
+            6,
+            '',
+          ],
+        ],
+      },
+    ])
 
-    const ws = XLSX.utils.aoa_to_sheet(dadosL6L11)
-    XLSX.utils.book_append_sheet(wb, ws, 'L6_L11')
-
-    const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
     const linhas = processarPlanilhaCatalogoXlsx(buf)
 
-    expect(linhas.length).toBe(4)
-
-    // Nutella 500G não pode ser descartada
+    // 6 itens distintos (a linha 3 não tem nome de item novo — só quantidade repetida do bloco?)
     const nutella = linhas.find((l) => l.item.toLowerCase().includes('nutella'))
     expect(nutella).toBeDefined()
     expect(nutella?.categoria).toBe('Doces')
     expect(nutella?.lojas_codigos).toContain('L06')
     expect(nutella?.lojas_codigos).toContain('L11')
 
-    const leite = linhas.find((l) => l.item.toLowerCase().includes('leite condensado'))
-    expect(leite).toBeDefined()
-    expect(leite?.categoria).toBe('Doces')
-    expect(leite?.lojas_codigos).toContain('L06')
-    expect(leite?.lojas_codigos).toContain('L11')
-
     const suco = linhas.find((l) => l.item.toLowerCase().includes('suco'))
     expect(suco).toBeDefined()
     expect(suco?.categoria).toBe('Bebidas')
+    expect(suco?.lojas_codigos).toEqual(expect.arrayContaining(['L06', 'L11']))
 
-    const copo = linhas.find((l) => l.item.toLowerCase().includes('copo'))
-    expect(copo).toBeDefined()
-    expect(copo?.categoria).toBe('Descartável')
+    const arroz = linhas.find((l) => l.item.toLowerCase().includes('arroz'))
+    expect(arroz).toBeDefined()
+    expect(arroz?.categoria).toBe('Mercado em Geral')
+
+    // Item que só aparece na linha posterior do bloco Bebidas
+    const cafe = linhas.find((l) => l.item.toLowerCase().includes('café'))
+    expect(cafe).toBeDefined()
+    expect(cafe?.categoria).toBe('Bebidas')
+
+    // Nenhum nome de categoria virou item
+    expect(linhas.some((l) => /bebida|doce(s)?|mercado em geral/i.test(l.item))).toBe(false)
   })
 
-  it('reconhece colunas de loja marcadas com X', () => {
-    const wb = XLSX.utils.book_new()
-    const dados = [
-      ['ITEM', 'UNIDADE', 'L01', 'L06', 'L11'],
-      ['CAFÉ EM GRÃOS 1KG', 'KG', 'X', '', 'X'],
-    ]
-    const ws = XLSX.utils.aoa_to_sheet(dados)
-    XLSX.utils.book_append_sheet(wb, ws, 'Catálogo Geral')
+  it('aba Mercado L1: pares categoria|QTDE, seção no meio do bloco, dedup do par duplicado e lixo ignorado', () => {
+    const buf = workbookBuffer([
+      {
+        nome: 'Mercado L1',
+        dados: [
+          ['Bebidas', 'QTDE', '', 'Mercado em Geral', 'QTDE', '', 'Bebidas', 'QTDE'],
+          ['SUCO DE UVA 1L', 4, '', 'MACARRÃO 500G', 2, '', 'SUCO DE UVA 1L', 4],
+          ['...', '', '', '...', '', '', 'ÁGUA MINERAL 500ML', 6],
+          ['DESCARTÁVEIS', '', '', '', '', '', '', ''],
+          ['COPO 300ML', 10, '', 'SALGADINHO 150G', 5, '', '', ''],
+        ],
+      },
+    ])
 
-    const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' })
     const linhas = processarPlanilhaCatalogoXlsx(buf)
 
-    expect(linhas.length).toBe(1)
-    expect(linhas[0].lojas_codigos).toEqual(['L01', 'L11'])
+    const suco = linhas.find((l) => l.item.toLowerCase().includes('suco de uva'))
+    expect(suco).toBeDefined()
+    expect(suco?.lojas_codigos).toEqual(['L01'])
+    expect(suco?.categoria).toBe('Bebidas')
+
+    const macarrao = linhas.find((l) => l.item.toLowerCase().includes('macarrão'))
+    expect(macarrao).toBeDefined()
+    expect(macarrao?.categoria).toBe('Mercado em Geral')
+    expect(macarrao?.lojas_codigos).toEqual(['L01'])
+
+    // Seção DESCARTÁVEIS no meio do bloco troca a seção, nunca vira item
+    expect(linhas.some((l) => l.item.toLowerCase().includes('descart'))).toBe(false)
+
+    // Célula só com pontos não é item
+    expect(linhas.some((l) => l.item === '...' || l.item === '. . .')).toBe(false)
+
+    // Terceiro par duplicado: mesmos itens, sem duplicar
+    const qtdSucos = linhas.filter((l) => l.item.toLowerCase().includes('suco de uva')).length
+    expect(qtdSucos).toBe(1)
+  })
+
+  it('linha com quantidade preenchida e nome em branco é ignorada; itens entram mesmo sem quantidade', () => {
+    const buf = workbookBuffer([
+      {
+        nome: 'Mercado L6 e L11',
+        dados: [
+          ['DOCES', '', 'L6', 'L11'],
+          [12, '', 12, ''], // quantidade sem nome de item: ignorar
+          ['PAÇOCA 200G', '', '', ''], // sem quantidade: entra no catálogo
+          ['.', '', '', ''], // lixo de pontos: ignorar
+        ],
+      },
+    ])
+
+    const linhas = processarPlanilhaCatalogoXlsx(buf)
+
+    expect(linhas.some((l) => l.item === '12')).toBe(false)
+    const pacoca = linhas.find((l) => l.item.toLowerCase().includes('paçoca'))
+    expect(pacoca).toBeDefined()
+    expect(pacoca?.lojas_codigos).toEqual(expect.arrayContaining(['L06', 'L11']))
+    expect(linhas.some((l) => l.item === '.')).toBe(false)
+  })
+
+  it('abas sem loja reconhecida são ignoradas; aba com colunas L01/L06/L11 com X ainda funciona', () => {
+    const buf = workbookBuffer([
+      {
+        nome: 'Catálogo Geral',
+        dados: [
+          ['ITEM', 'UNIDADE', 'L01', 'L06', 'L11'],
+          ['CAFÉ EM GRÃOS 1KG', 'KG', 'X', '', 'X'],
+        ],
+      },
+      {
+        nome: 'Planilha Sem Loja',
+        dados: [['ITEM'], ['ARROZ INTEGRAL 1KG']],
+      },
+    ])
+
+    const linhas = processarPlanilhaCatalogoXlsx(buf)
+
+    const cafe = linhas.find((l) => l.item.toLowerCase().includes('café'))
+    expect(cafe).toBeDefined()
+    expect(cafe?.lojas_codigos).toEqual(['L01', 'L11'])
+    expect(linhas.some((l) => l.item.toLowerCase().includes('arroz'))).toBe(false)
   })
 })
