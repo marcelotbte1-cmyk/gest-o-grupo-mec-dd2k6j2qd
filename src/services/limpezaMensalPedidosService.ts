@@ -144,6 +144,42 @@ export async function enviarPedidoLimpeza(pedidoId: string): Promise<LimpezaPedi
   return atualizado
 }
 
+export const MSG_BLOQUEIO_PEDIDO_ANTERIOR =
+  'Aguardando fechamento do pedido anterior pelo gestor de compras'
+
+export function competenciaMesAnterior(competencia: string): string {
+  const comp = competencia.slice(0, 7)
+  const [a, m] = comp.split('-').map(Number)
+  if (!a || !m) return ''
+  const data = new Date(a, m - 2, 1)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${data.getFullYear()}-${p(data.getMonth() + 1)}`
+}
+
+/**
+ * Ciclo fechado: a loja só pode ENVIAR o pedido do mês atual quando o pedido do
+ * MÊS ANTERIOR estiver Concluído pelo gestor de compras. Rascunho sempre liberado.
+ */
+export async function verificarBloqueioEnvioMensal(
+  lojaId: string,
+  competencia: string,
+): Promise<string | null> {
+  const mesAnterior = competenciaMesAnterior(competencia)
+  if (!mesAnterior || !lojaId) return null
+  try {
+    const anteriores = await pb.collection('limpeza_pedidos').getFullList<LimpezaPedido>({
+      filter: `loja_id = '${lojaId}' && competencia = '${mesAnterior}'`,
+      sort: '-created',
+    })
+    if (anteriores.length === 0) return null
+    if (anteriores[0].status !== 'Concluído') return MSG_BLOQUEIO_PEDIDO_ANTERIOR
+    return null
+  } catch (err) {
+    console.error('Erro ao verificar ciclo anterior do Limpeza e Descartável Mensal:', err)
+    return null
+  }
+}
+
 export async function reabrirPedidoLimpeza(pedidoId: string): Promise<LimpezaPedido> {
   return await pb.collection('limpeza_pedidos').update<LimpezaPedido>(pedidoId, {
     status: 'Aberto',

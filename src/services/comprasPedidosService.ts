@@ -141,6 +141,43 @@ export async function enviarPedidoSemana(pedidoId: string): Promise<ComprasPedid
   return atualizado
 }
 
+export function competenciaSemanaAnterior(competencia: string): string {
+  const ymd = competencia.slice(0, 10)
+  const [a, m, d] = ymd.split('-').map(Number)
+  if (!a || !m || !d) return ''
+  const segunda = new Date(a, m - 1, d)
+  segunda.setDate(segunda.getDate() - 7)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${segunda.getFullYear()}-${p(segunda.getMonth() + 1)}-${p(segunda.getDate())}`
+}
+
+export const MSG_BLOQUEIO_PEDIDO_ANTERIOR =
+  'Aguardando fechamento do pedido anterior pelo gestor de compras'
+
+/**
+ * Ciclo fechado: a loja só pode ENVIAR o pedido da semana atual quando o pedido
+ * da SEMANA ANTERIOR estiver Concluído pelo gestor de compras. Rascunho sempre liberado.
+ */
+export async function verificarBloqueioEnvioSemanal(
+  lojaCodigo: string,
+  competencia: string,
+): Promise<string | null> {
+  const compAnterior = competenciaSemanaAnterior(competencia)
+  if (!compAnterior || !lojaCodigo) return null
+  try {
+    const anteriores = await pb.collection('compras_pedidos').getFullList<ComprasPedido>({
+      filter: `loja_id.codigo = '${lojaCodigo}' && competencia = '${compAnterior}'`,
+      sort: '-created',
+    })
+    if (anteriores.length === 0) return null
+    if (anteriores[0].status !== 'Concluído') return MSG_BLOQUEIO_PEDIDO_ANTERIOR
+    return null
+  } catch (err) {
+    console.error('Erro ao verificar ciclo anterior do Mercado Semanal:', err)
+    return null
+  }
+}
+
 export async function reabrirPedidoSemana(pedidoId: string): Promise<ComprasPedido> {
   const pedido = await pb.collection('compras_pedidos').getOne<ComprasPedido>(pedidoId)
   const atualizado = await pb.collection('compras_pedidos').update<ComprasPedido>(pedidoId, {
