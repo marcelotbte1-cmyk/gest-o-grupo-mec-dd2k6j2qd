@@ -426,24 +426,65 @@ routerAdd('POST', '/backend/v1/ponto/assinatura/{token}', (e) => {
     }
   } catch (_) {}
 
-  // 4. Salvar imagem base64 se fornecida
+  // 4. Salvar imagem base64 se fornecida.
+  // ATENÇÃO: $security.base64Decode NÃO existe nesta versão do JSVM do PocketBase
+  // (erro "Object has no member base64Decode" engolido pelo try/catch — a rubrica
+  // era descartada). Usamos decodificador Base64 puro em JavaScript, declarado
+  // DENTRO do callback (declarações top-level de hooks/*.js não são visíveis
+  // dentro de callbacks routerAdd — dá ReferenceError em runtime).
   let arquivoSalvoNome = ''
   if (imagemBase64 && imagemBase64.includes('base64,')) {
+    // Decodificador Base64 puro JS -> array de bytes (Uint8Array, exportado como []byte pelo goja)
+    const decodificadorBase64 = (entrada) => {
+      const TABELA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+      const limpa = String(entrada)
+        .replace(/-/g, '+')
+        .replace(/_/g, '/')
+        .replace(/[^A-Za-z0-9+/=]/g, '')
+      const base64 = limpa.replace(/=+$/, '')
+      if (!base64) {
+        throw new Error('Conteúdo base64 vazio após limpeza.')
+      }
+      const bytes = []
+      let buffer = 0
+      let bitsAcumulados = 0
+      for (let i = 0; i < base64.length; i++) {
+        const idx = TABELA.indexOf(base64.charAt(i))
+        if (idx === -1) {
+          throw new Error('Caractere inválido em base64 na posição ' + i)
+        }
+        buffer = (buffer << 6) | idx
+        bitsAcumulados += 6
+        if (bitsAcumulados >= 8) {
+          bitsAcumulados -= 8
+          bytes.push((buffer >> bitsAcumulados) & 0xff)
+        }
+      }
+      return new Uint8Array(bytes)
+    }
+
     try {
       const parts = imagemBase64.split('base64,')
-      const base64Data = parts[1] || ''
-      const file = $filesystem.fileFromBytes(
-        $security.base64Decode(base64Data),
-        `rubrica_${papel}_${folhaRecord.id}.png`,
-      )
+      const base64Data = (parts[1] || '').trim()
+      if (!base64Data) {
+        throw new Error('Base64 da rubrica vazio.')
+      }
+      const bytes = decodificadorBase64(base64Data)
+      if (!bytes || bytes.length === 0) {
+        throw new Error('Decodificação resultou em zero bytes.')
+      }
+      const file = $filesystem.fileFromBytes(bytes, `rubrica_${papel}_${folhaRecord.id}.png`)
       if (papel === 'funcionario') {
         folhaRecord.set('assinatura_funcionario_imagem', file)
       } else {
         folhaRecord.set('assinatura_gerente_imagem', file)
       }
       arquivoSalvoNome = `rubrica_${papel}_${folhaRecord.id}.png`
+      console.log(
+        `Rubrica de ${papel} da folha ${folhaRecord.id} decodificada e anexada (${bytes.length} bytes).`,
+      )
     } catch (errImg) {
-      console.log(`Aviso: falha ao decodificar rubrica base64 de ${papel}:`, errImg)
+      console.error(`Falha ao decodificar rubrica base64 de ${papel}:`, errImg)
     }
   }
 

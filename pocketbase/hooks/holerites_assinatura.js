@@ -268,18 +268,59 @@ routerAdd('POST', '/backend/v1/holerites/assinatura/{token}', (e) => {
   )
   holeriteRecord.set('assinatura_cpf', cpfFormatado)
 
-  // Se veio imagem da assinatura base64, salvar arquivo
+  // Se veio imagem da assinatura base64, salvar arquivo.
+  // ATENÇÃO: $security.base64Decode NÃO existe nesta versão do JSVM do PocketBase
+  // (erro "Object has no member base64Decode" engolido pelo try/catch — a rubrica
+  // era descartada). Usamos decodificador Base64 puro em JavaScript, declarado
+  // DENTRO do callback (declarações top-level de hooks/*.js não são visíveis
+  // dentro de callbacks routerAdd — dá ReferenceError em runtime).
   if (imagemBase64 && imagemBase64.includes('base64,')) {
+    // Decodificador Base64 puro JS -> array de bytes (Uint8Array, exportado como []byte pelo goja)
+    const decodificadorBase64 = (entrada) => {
+      const TABELA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+      const limpa = String(entrada)
+        .replace(/-/g, '+')
+        .replace(/_/g, '/')
+        .replace(/[^A-Za-z0-9+/=]/g, '')
+      const base64 = limpa.replace(/=+$/, '')
+      if (!base64) {
+        throw new Error('Conteúdo base64 vazio após limpeza.')
+      }
+      const bytes = []
+      let buffer = 0
+      let bitsAcumulados = 0
+      for (let i = 0; i < base64.length; i++) {
+        const idx = TABELA.indexOf(base64.charAt(i))
+        if (idx === -1) {
+          throw new Error('Caractere inválido em base64 na posição ' + i)
+        }
+        buffer = (buffer << 6) | idx
+        bitsAcumulados += 6
+        if (bitsAcumulados >= 8) {
+          bitsAcumulados -= 8
+          bytes.push((buffer >> bitsAcumulados) & 0xff)
+        }
+      }
+      return new Uint8Array(bytes)
+    }
+
     try {
       const parts = imagemBase64.split('base64,')
-      const base64Data = parts[1] || ''
-      const file = $filesystem.fileFromBytes(
-        $security.base64Decode(base64Data),
-        `assinatura_${holeriteRecord.id}.png`,
-      )
+      const base64Data = (parts[1] || '').trim()
+      if (!base64Data) {
+        throw new Error('Base64 da assinatura vazio.')
+      }
+      const bytes = decodificadorBase64(base64Data)
+      if (!bytes || bytes.length === 0) {
+        throw new Error('Decodificação resultou em zero bytes.')
+      }
+      const file = $filesystem.fileFromBytes(bytes, `assinatura_${holeriteRecord.id}.png`)
       holeriteRecord.set('assinatura_imagem', file)
+      console.log(
+        `Rubrica do holerite ${holeriteRecord.id} decodificada e anexada (${bytes.length} bytes).`,
+      )
     } catch (errImg) {
-      console.log('Aviso: falha ao decodificar imagem da assinatura do holerite:', errImg)
+      console.error('Falha ao decodificar imagem da assinatura do holerite:', errImg)
     }
   }
 
