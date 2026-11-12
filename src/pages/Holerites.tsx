@@ -13,6 +13,7 @@ import {
   Search,
   PenLine,
   Undo2,
+  MessageCircle,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -43,6 +44,7 @@ import {
   baixarHoleriteComAssinatura,
   formatarNomeDownloadHolerite,
 } from '@/services/holeriteDownloadService'
+import { normalizarNumeroWhatsApp } from '@/services/whatsappMetasHelper'
 import { ModalImportarHolerites } from '@/components/rh/ModalImportarHolerites'
 import { ModalAssinarHolerite } from '@/components/rh/ModalAssinarHolerite'
 
@@ -285,6 +287,44 @@ export function HoleritesPage() {
       title: 'Link copiado para a área de transferência',
       description: url,
     })
+  }
+
+  // Enviar por WhatsApp: abre o WhatsApp Web do gestor (wa.me) com a mensagem
+  // contendo nome, competência e link absoluto de assinatura. Não altera o holerite.
+  const handleEnviarHoleriteWhatsApp = (holerite: Holerite) => {
+    if (selecionados.length > 1) {
+      toast({
+        title: 'Envio em lote não disponível',
+        description: 'Envie um holerite por vez — clique em Enviar por WhatsApp em cada linha.',
+      })
+      return
+    }
+
+    const token = holerite.token_assinatura
+    if (!token) return
+
+    const colab =
+      holerite.expand?.colaborador || colaboradores.find((c) => c.id === holerite.colaborador)
+    const nomeColab = colab?.nome_completo || 'Colaborador'
+    const urlAssinatura = `${window.location.origin}/assinar-holerite/${token}`
+    const mensagem = `Olá ${nomeColab}! Segue o link para assinatura eletrônica do seu holerite (competência ${holerite.competencia}) do Grupo MeC:\n\n${urlAssinatura}\n\nPor favor, confira os dados e assine eletronicamente.`
+    const encoded = encodeURIComponent(mensagem)
+
+    const numero = normalizarNumeroWhatsApp(colab?.celular || '')
+
+    if (numero.valido && numero.waPhone) {
+      window.open(
+        `https://wa.me/${numero.waPhone}?text=${encoded}`,
+        '_blank',
+        'noopener,noreferrer',
+      )
+    } else {
+      window.open(`https://wa.me/?text=${encoded}`, '_blank', 'noopener,noreferrer')
+      toast({
+        title: 'Colaborador sem celular cadastrado — selecione o contato manualmente',
+        description: 'O WhatsApp foi aberto com a mensagem pronta, sem número preenchido.',
+      })
+    }
   }
 
   // Contadores para resumo linear
@@ -725,6 +765,20 @@ export function HoleritesPage() {
                                       </Button>
                                     )}
 
+                                    {h.token_assinatura && !isAssinado && (
+                                      <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => handleEnviarHoleriteWhatsApp(h)}
+                                        disabled={enviandoLote}
+                                        className="h-7 px-2 text-[11px] text-emerald-700 hover:text-emerald-900 hover:bg-emerald-50"
+                                        title="Enviar link de assinatura por WhatsApp"
+                                      >
+                                        <MessageCircle className="w-3 h-3 mr-1" />
+                                        WhatsApp
+                                      </Button>
+                                    )}
+
                                     {!isAssinado && (
                                       <Button
                                         variant="outline"
@@ -960,6 +1014,21 @@ export function HoleritesPage() {
                             >
                               <ExternalLink className="w-3 h-3 mr-1" />
                               Link
+                            </Button>
+                          )}
+
+                          {/* Enviar por WhatsApp (wa.me com celular do cadastro) */}
+                          {h.token_assinatura && !isAssinado && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleEnviarHoleriteWhatsApp(h)}
+                              disabled={enviandoLote}
+                              className="h-7 px-2 text-[11px] text-emerald-700 hover:text-emerald-900 hover:bg-emerald-50"
+                              title="Enviar link de assinatura por WhatsApp"
+                            >
+                              <MessageCircle className="w-3 h-3 mr-1" />
+                              WhatsApp
                             </Button>
                           )}
 
