@@ -327,7 +327,7 @@ export function App() {
                 <Route
                   path="/mercado-semanal"
                   element={
-                    <ProtectedRoute>
+                    <ProtectedRoute submodulo="mercado_semanal" acao="visualizar">
                       <ComprasSemanais />
                     </ProtectedRoute>
                   }
@@ -341,7 +341,7 @@ export function App() {
                 <Route
                   path="/limpeza-mensal"
                   element={
-                    <ProtectedRoute>
+                    <ProtectedRoute submodulo="limpeza_mensal" acao="visualizar">
                       <LimpezaMensal />
                     </ProtectedRoute>
                   }

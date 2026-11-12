@@ -49,6 +49,8 @@ export type SubmoduloPermissao =
   | 'fornecedor'
   | 'ocorrencias'
   // Gestão
+  | 'mercado_semanal'
+  | 'limpeza_mensal'
   | 'metas'
   | 'impostos'
   | 'contratos_locacao'
@@ -108,15 +110,91 @@ export interface PerfilInfo {
   isBase?: boolean
 }
 
+export type PadroesPorPerfil = Partial<Record<string, AcoesPermissao>>
+
+// Atalhos de ações usados nos padrões por perfil do registro (declarados ANTES
+// do registro para não haver referência a constante não inicializada)
+const TOTAL_TOTAL: AcoesPermissao = { visualizar: true, criar: true, editar: true, excluir: true }
+const TOTAL_SEM_EXCLUIR: AcoesPermissao = {
+  visualizar: true,
+  criar: true,
+  editar: true,
+  excluir: false,
+}
+const VISUALIZAR_APENAS: AcoesPermissao = {
+  visualizar: true,
+  criar: false,
+  editar: false,
+  excluir: false,
+}
+const NADA: AcoesPermissao = { visualizar: false, criar: false, editar: false, excluir: false }
+
 export interface ItemSubmoduloConfig {
   id: SubmoduloPermissao
   nome: string
   descricao: string
   grupo: GrupoModuloNavegacao
   ordem: number
+  /**
+   * Padrões de permissão por perfil para este módulo. Perfis não listados não
+   * recebem acesso por padrão. Declarado UMA vez aqui, junto do módulo — é daqui
+   * que PERMISSOES_PADRAO e mesclarComPadrao derivam.
+   */
+  padroesPerfil?: PadroesPorPerfil
 }
 
-export const SUBMODULOS_CONFIG: ItemSubmoduloConfig[] = [
+/**
+ * ============================================================================
+ * REGISTRO CENTRAL DE MÓDULOS
+ * ============================================================================
+ * PARA CRIAR UM MÓDULO NOVO: declare UMA entrada aqui no REGISTRO_MODULOS,
+ * escolhendo um id novo (não listado em SubmoduloPermissao), nome, descrição,
+ * grupo, ordem e padrões por perfil (padroesPerfil). NADA mais é preciso para
+ * a permissão: a matriz de /admin/usuarios, o preenchimento de matrizes já
+ * salvas (getMatrizPermissoes/mesclarComPadrao) e o gate de menu/rota
+ * (Layout.tsx/App.tsx) são derivados automaticamente deste registro — o módulo
+ * já aparece como linha editável por perfil na matriz e pode ser liberado
+ * por perfil.
+ *
+ * Em seguida (parte de UI, por módulo): adicione a rota em App.tsx e o item de
+ * menu em Layout.tsx com can('<id>', 'visualizar'), e declare a regra de
+ * isolamento por loja em rotaPermitidaLojaGerente quando o módulo for de loja.
+ * ============================================================================
+ */
+const REGISTRO_MODULOS: ItemSubmoduloConfig[] = [
+  // ==========================================
+  // GESTÃO — MÓDULOS PRÓPRIOS (mercado_semanal e limpeza_mensal)
+  // ==========================================
+  {
+    id: 'mercado_semanal',
+    nome: 'Mercado Semanal',
+    descricao: 'Pedido semanal de mercado da loja ao escritório (lojas L01, L06 e L11)',
+    grupo: 'Gestão',
+    ordem: 14.5,
+    padroesPerfil: {
+      Administrador: TOTAL_TOTAL,
+      Financeiro: TOTAL_TOTAL,
+      'Auxiliar Financeiro': TOTAL_SEM_EXCLUIR,
+      'Gerente de Loja': { visualizar: true, criar: true, editar: true, excluir: false },
+      'Responsável pelas Compras': TOTAL_SEM_EXCLUIR,
+      'Compras/Logística': TOTAL_SEM_EXCLUIR,
+    },
+  },
+  {
+    id: 'limpeza_mensal',
+    nome: 'Limpeza e Descartável Mensal',
+    descricao: 'Pedido mensal de limpeza e descartáveis da loja ao escritório (todas as lojas)',
+    grupo: 'Gestão',
+    ordem: 14.6,
+    padroesPerfil: {
+      Administrador: TOTAL_TOTAL,
+      Financeiro: TOTAL_TOTAL,
+      'Auxiliar Financeiro': TOTAL_SEM_EXCLUIR,
+      'Gerente de Loja': { visualizar: true, criar: true, editar: true, excluir: false },
+      'Responsável pelas Compras': TOTAL_SEM_EXCLUIR,
+      'Compras/Logística': TOTAL_SEM_EXCLUIR,
+    },
+  },
   // ==========================================
   // OPERAÇÃO (Ordem idêntica ao menu lateral)
   // ==========================================
@@ -228,119 +306,119 @@ export const SUBMODULOS_CONFIG: ItemSubmoduloConfig[] = [
     nome: 'Logística',
     descricao: 'Gestão e controle de remessas, transferências e entregas entre lojas e matriz',
     grupo: 'Gestão',
-    ordem: 15,
+    ordem: 17,
   },
   {
     id: 'manutencao',
     nome: 'Manutenção',
     descricao: 'Controle de chamados de manutenção preventiva e corretiva com prazos',
     grupo: 'Gestão',
-    ordem: 16,
+    ordem: 18,
   },
   {
     id: 'conciliacao_pdv',
     nome: 'Conciliação PDV',
     descricao: 'Conferência e batimento de vendas entre sistemas de frente de caixa e adquirentes',
     grupo: 'Gestão',
-    ordem: 17,
+    ordem: 19,
   },
   {
     id: 'importacoes',
     nome: 'Importações',
     descricao: 'Importação em lote de planilhas de fechamento, contratos e dados contábeis',
     grupo: 'Gestão',
-    ordem: 18,
+    ordem: 20,
   },
   {
     id: 'recebiveis',
     nome: 'Recebíveis',
     descricao: 'Controle de transações de cartões/adquirentes e previsão de liquidações',
     grupo: 'Gestão',
-    ordem: 19,
+    ordem: 21,
   },
   {
     id: 'colaboradores',
     nome: 'Colaboradores',
     descricao: 'Cadastro mestre de colaboradores, dados pessoais e prontuário',
     grupo: 'Gestão',
-    ordem: 20,
+    ordem: 22,
   },
   {
     id: 'contratos',
     nome: 'Contratos de Trabalho',
     descricao: 'Contratos de experiência, prorrogações e rescisões de colaboradores',
     grupo: 'Gestão',
-    ordem: 21,
+    ordem: 23,
   },
   {
     id: 'documentos',
     nome: 'Documentos',
     descricao: 'Upload e gestão de documentos do colaborador e modelos RH',
     grupo: 'Gestão',
-    ordem: 22,
+    ordem: 24,
   },
   {
     id: 'ponto',
     nome: 'Folha de Ponto',
     descricao: 'Lançamentos, conferência e fechamento de folha de ponto',
     grupo: 'Gestão',
-    ordem: 23,
+    ordem: 25,
   },
   {
     id: 'holerites',
     nome: 'Holerites',
     descricao: 'Importação de demonstrativos de pagamento, envio para assinatura e arquivamento',
     grupo: 'Gestão',
-    ordem: 24,
+    ordem: 26,
   },
   {
     id: 'politica_salarial',
     nome: 'Política Salarial',
     descricao: 'Parâmetros de remuneração por loja e perfil, benefícios e sindicatos',
     grupo: 'Gestão',
-    ordem: 25,
+    ordem: 27,
   },
   {
     id: 'resumo_contabilidade',
     nome: 'Resumo para Contabilidade',
     descricao: 'Apuração e fechamento contábil mensal de rubricas e encargos por colaborador',
     grupo: 'Gestão',
-    ordem: 26,
+    ordem: 28,
   },
   {
     id: 'relatorio_gestao',
     nome: 'Relatório de Gestão',
     descricao: 'Quadro consolidado de colaboradores, vínculos, experiência e auditoria',
     grupo: 'Gestão',
-    ordem: 27,
+    ordem: 29,
   },
   {
     id: 'folgas',
     nome: 'Folgas',
     descricao: 'Controle de saldo, concessões e créditos de folgas',
     grupo: 'Gestão',
-    ordem: 28,
+    ordem: 30,
   },
   {
     id: 'ferias',
     nome: 'Férias',
     descricao: 'Períodos aquisitivos, concessões e mapa de férias',
     grupo: 'Gestão',
-    ordem: 29,
+    ordem: 31,
   },
   {
     id: 'mapa_ferias',
     nome: 'Mapa de Férias',
     descricao: 'Calendário visual e escala mensal de períodos de férias da equipe',
     grupo: 'Gestão',
-    ordem: 30,
+    ordem: 32,
   },
   {
     id: 'administracao_rh',
     nome: 'Administração RH',
     descricao: 'Gestão de tabelas auxiliares de RH, cargos, situações e tipos de movimentação',
     grupo: 'Gestão',
-    ordem: 31,
+    ordem: 33,
   },
 
   // ==========================================
@@ -351,21 +429,21 @@ export const SUBMODULOS_CONFIG: ItemSubmoduloConfig[] = [
     nome: 'Dashboard da Loja',
     descricao: 'Indicadores operacionais e financeiros da loja ativa',
     grupo: 'Dashboards',
-    ordem: 32,
+    ordem: 34,
   },
   {
     id: 'dashboard_financeiro',
     nome: 'Dashboard Financeiro',
     descricao: 'Visão consolidada financeira do Grupo MeC entre lojas',
     grupo: 'Dashboards',
-    ordem: 33,
+    ordem: 35,
   },
   {
     id: 'dashboard_executivo',
     nome: 'Dashboard Executivo',
     descricao: 'Painel executivo de resultados, DRE gerencial e métricas macro',
     grupo: 'Dashboards',
-    ordem: 34,
+    ordem: 36,
   },
 
   // ==========================================
@@ -376,30 +454,37 @@ export const SUBMODULOS_CONFIG: ItemSubmoduloConfig[] = [
     nome: 'Cadastros e Regras',
     descricao: 'Lojas, CNPJs/Empresas, PDVs, Meios de Pagamento e Regras Fiscais',
     grupo: 'Administração',
-    ordem: 35,
+    ordem: 37,
   },
   {
     id: 'usuarios_permissoes',
     nome: 'Usuários e Permissões',
     descricao: 'Controle de acessos, perfis base e customizados, e matriz granular',
     grupo: 'Administração',
-    ordem: 36,
+    ordem: 38,
   },
   {
     id: 'aparencia',
     nome: 'Aparência',
     descricao: 'Personalização visual do sistema, temas e cores do cabeçalho',
     grupo: 'Administração',
-    ordem: 37,
+    ordem: 39,
   },
   {
     id: 'auditoria',
     nome: 'Trilha de Auditoria',
     descricao: 'Histórico completo de alterações estruturais e ações de usuários no sistema',
     grupo: 'Administração',
-    ordem: 38,
+    ordem: 40,
   },
 ]
+
+/**
+ * Catálogo público de submódulos, derivado do registro central em ordem de exibição
+ */
+export const SUBMODULOS_CONFIG: ItemSubmoduloConfig[] = [...REGISTRO_MODULOS].sort(
+  (a, b) => a.ordem - b.ordem,
+)
 
 export const PERFIS_LISTA: PerfilInfo[] = [
   {
@@ -469,45 +554,16 @@ export const PERFIS_LISTA: PerfilInfo[] = [
   },
 ]
 
-function construirPermissaoPadraoParaPerfil(
-  subsPadrao: Partial<Record<SubmoduloPermissao, Partial<AcoesPermissao>>>,
-): Record<SubmoduloPermissao, AcoesPermissao> {
-  const result = {} as Record<SubmoduloPermissao, AcoesPermissao>
-  for (const item of SUBMODULOS_CONFIG) {
-    const definido = subsPadrao[item.id]
-    result[item.id] = {
-      visualizar: Boolean(definido?.visualizar),
-      criar: Boolean(definido?.criar),
-      editar: Boolean(definido?.editar),
-      excluir: Boolean(definido?.excluir),
-    }
-  }
-  return result
-}
-
-const TOTAL_TOTAL: AcoesPermissao = { visualizar: true, criar: true, editar: true, excluir: true }
-const TOTAL_SEM_EXCLUIR: AcoesPermissao = {
-  visualizar: true,
-  criar: true,
-  editar: true,
-  excluir: false,
-}
-const VISUALIZAR_APENAS: AcoesPermissao = {
-  visualizar: true,
-  criar: false,
-  editar: false,
-  excluir: false,
-}
-
-export const PERMISSOES_PADRAO: MatrizPermissoes = {
-  Administrador: (() => {
-    const acc = {} as Record<SubmoduloPermissao, AcoesPermissao>
-    for (const item of SUBMODULOS_CONFIG) {
-      acc[item.id] = { ...TOTAL_TOTAL }
-    }
-    return acc
-  })(),
-  Financeiro: construirPermissaoPadraoParaPerfil({
+/**
+ * Padrões por perfil que NÃO vivem no registro (comportamentos especiais de
+ * perfis). Módulos declarados no REGISTRO_MODULOS com padroesPerfil têm
+ * prioridade sobre estes valores via espalhamento abaixo.
+ */
+const PADROES_EXTRAS_POR_PERFIL: Record<
+  string,
+  Partial<Record<SubmoduloPermissao, AcoesPermissao>>
+> = {
+  Financeiro: {
     inicio: TOTAL_TOTAL,
     fechamentos: TOTAL_TOTAL,
     historico_fechamentos: TOTAL_TOTAL,
@@ -546,8 +602,8 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     usuarios_permissoes: VISUALIZAR_APENAS,
     aparencia: VISUALIZAR_APENAS,
     auditoria: VISUALIZAR_APENAS,
-  }),
-  'Auxiliar Financeiro': construirPermissaoPadraoParaPerfil({
+  },
+  'Auxiliar Financeiro': {
     inicio: VISUALIZAR_APENAS,
     fechamentos: TOTAL_SEM_EXCLUIR,
     historico_fechamentos: VISUALIZAR_APENAS,
@@ -583,8 +639,8 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     dashboard_financeiro: VISUALIZAR_APENAS,
     dashboard_executivo: { visualizar: false, criar: false, editar: false, excluir: false },
     cadastros_gerais: VISUALIZAR_APENAS,
-  }),
-  'Gerente de Loja': construirPermissaoPadraoParaPerfil({
+  },
+  'Gerente de Loja': {
     inicio: VISUALIZAR_APENAS,
     fechamentos: TOTAL_SEM_EXCLUIR,
     historico_fechamentos: VISUALIZAR_APENAS,
@@ -617,12 +673,12 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     mapa_ferias: { visualizar: false, criar: false, editar: false, excluir: false },
     administracao_rh: { visualizar: false, criar: false, editar: false, excluir: false },
     dashboard_loja: VISUALIZAR_APENAS,
-  }),
-  Funcionário: construirPermissaoPadraoParaPerfil({
+  },
+  Funcionário: {
     inicio: VISUALIZAR_APENAS,
     ponto: { visualizar: true, criar: false, editar: true, excluir: false },
-  }),
-  RH: construirPermissaoPadraoParaPerfil({
+  },
+  RH: {
     inicio: VISUALIZAR_APENAS,
     colaboradores: TOTAL_TOTAL,
     contratos: TOTAL_TOTAL,
@@ -641,8 +697,8 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     recebiveis: VISUALIZAR_APENAS,
     cadastros_gerais: VISUALIZAR_APENAS,
     dashboard_loja: VISUALIZAR_APENAS,
-  }),
-  Loja: construirPermissaoPadraoParaPerfil({
+  },
+  Loja: {
     inicio: VISUALIZAR_APENAS,
     fechamentos: TOTAL_SEM_EXCLUIR,
     historico_fechamentos: VISUALIZAR_APENAS,
@@ -653,22 +709,60 @@ export const PERMISSOES_PADRAO: MatrizPermissoes = {
     ponto: TOTAL_SEM_EXCLUIR,
     manutencao: TOTAL_SEM_EXCLUIR,
     dashboard_loja: VISUALIZAR_APENAS,
-  }),
-  'Responsável pelas Compras': construirPermissaoPadraoParaPerfil({
+  },
+  'Responsável pelas Compras': {
     inicio: VISUALIZAR_APENAS,
     cartao_empresa: TOTAL_SEM_EXCLUIR,
     compras: TOTAL_SEM_EXCLUIR,
     logistica: TOTAL_SEM_EXCLUIR,
     manutencao: TOTAL_SEM_EXCLUIR,
-  }),
-  'Compras/Logística': construirPermissaoPadraoParaPerfil({
+  },
+  'Compras/Logística': {
     inicio: VISUALIZAR_APENAS,
     cartao_empresa: VISUALIZAR_APENAS,
     compras: TOTAL_SEM_EXCLUIR,
     logistica: TOTAL_SEM_EXCLUIR,
     manutencao: TOTAL_SEM_EXCLUIR,
-  }),
+  },
 }
+
+/**
+ * Matriz padrão derivada DO REGISTRO: para cada perfil, cada submódulo recebe
+ * as ações declaradas em padroesPerfil do módulo (registro vence sobre os
+ * padrões de comportamento geral), e o que não foi declarado fica zerado.
+ * Módulo novo declarado no registro já entra aqui automaticamente.
+ */
+export const PERMISSOES_PADRAO: MatrizPermissoes = (() => {
+  const matriz = {} as MatrizPermissoes
+
+  // Perfis base na ordem de exibição
+  const chavesPerfis = PERFIS_LISTA.map((p) => p.key)
+
+  for (const chavePerfil of chavesPerfis) {
+    const linhaPerfil = {} as Record<SubmoduloPermissao, AcoesPermissao>
+    if (chavePerfil === 'Administrador') {
+      // Administrador tem SEMPRE acesso total a todos os submódulos
+      for (const item of SUBMODULOS_CONFIG) {
+        linhaPerfil[item.id] = { ...TOTAL_TOTAL }
+      }
+    } else {
+      const extras = PADROES_EXTRAS_POR_PERFIL[chavePerfil] || {}
+      for (const item of SUBMODULOS_CONFIG) {
+        linhaPerfil[item.id] = {
+          ...(extras[item.id] ||
+            item.padroesPerfil?.[chavePerfil] || {
+              visualizar: false,
+              criar: false,
+              editar: false,
+              excluir: false,
+            }),
+        }
+      }
+    }
+    matriz[chavePerfil] = linhaPerfil
+  }
+  return matriz
+})()
 
 const STORAGE_KEY = 'grupomec_permissoes_granulares_v1'
 const PARAM_CHAVE = 'permissoes_granulares_config'

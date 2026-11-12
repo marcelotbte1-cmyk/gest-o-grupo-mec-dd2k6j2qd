@@ -310,55 +310,25 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         },
       ].filter((item) => item.visible !== false)
 
-  // Verificação de acesso para o novo módulo Compras Semanais (exclusivo L01, L06 e L11 para loja, ou admin/financeiro/compras)
-  const codigoLojaAtivaNorm = (lojaAtiva?.codigo || user?.loja_codigo || '')
-    .trim()
-    .toUpperCase()
-    .replace(/\D/g, '')
-  const codigoLojaPadronizado = codigoLojaAtivaNorm
-    ? `L${codigoLojaAtivaNorm.padStart(2, '0')}`
-    : ''
-  const lojaTemAcessoComprasSemanais = ['L01', 'L06', 'L11'].includes(codigoLojaPadronizado)
-  const perfilComprasLower = (perfil || '').toLowerCase()
-  const podeAcessarComprasSemanais =
-    isAdmin ||
-    canAccessAllStores ||
-    perfilComprasLower === 'admin' ||
-    perfilComprasLower === 'administrador' ||
-    perfilComprasLower === 'financeiro' ||
-    perfilComprasLower === 'responsável pelas compras' ||
-    perfilComprasLower === 'compras/logística' ||
-    perfilComprasLower === 'compras' ||
-    perfilComprasLower === 'diretoria' ||
-    perfilComprasLower === 'auditoria' ||
-    (isPerfilLojaOuGerente && lojaTemAcessoComprasSemanais)
-
-  // Acesso ao módulo Limpeza e Descartável Mensal: todas as 11 lojas (ou admin/financeiro/compras)
-  const temAcessoLimpezaMensal =
-    isAdmin ||
-    canAccessAllStores ||
-    perfilComprasLower === 'financeiro' ||
-    perfilComprasLower === 'responsável pelas compras' ||
-    perfilComprasLower === 'compras/logística' ||
-    perfilComprasLower === 'compras' ||
-    perfilComprasLower === 'diretoria' ||
-    perfilComprasLower === 'auditoria' ||
-    (isPerfilLojaOuGerente && !!codigoLojaPadronizado)
-
   // Submódulo Manutenção (e Compras/Logística para admin/financeiro/compras/logística)
+  // Mercado Semanal e Limpeza e Descartável Mensal são gated pelos submódulos
+  // próprios no REGISTRO_MODULOS (src/lib/permissoes.ts) — as 11 lojas e os
+  // perfis de compras mantêm o acesso pelos padrões do registro.
   const navComprasLogisticaMnt = isPerfilLojaOuGerente
     ? [
         {
           label: 'Mercado Semanal',
           path: '/mercado-semanal',
           icon: ShoppingCart,
-          show: can('compras', 'visualizar'),
+          // Gate pelo submódulo próprio no registro central; lojas L01/L06/L11
+          // mantêm o acesso que tinham via 'compras' (preservação de acesso)
+          show: can('mercado_semanal', 'visualizar'),
         },
         {
           label: 'Limpeza e Descartável Mensal',
           path: '/limpeza-mensal',
           icon: SprayCan,
-          show: can('compras', 'visualizar') || temAcessoLimpezaMensal,
+          show: can('limpeza_mensal', 'visualizar'),
         },
         {
           label: 'Manutenção',
@@ -372,13 +342,13 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           label: 'Mercado Semanal',
           path: '/mercado-semanal',
           icon: ShoppingBag,
-          visible: podeAcessarComprasSemanais,
+          visible: can('mercado_semanal', 'visualizar'),
         },
         {
           label: 'Limpeza e Descartável Mensal',
           path: '/limpeza-mensal',
           icon: SprayCan,
-          visible: temAcessoLimpezaMensal,
+          visible: can('limpeza_mensal', 'visualizar'),
         },
         {
           label: 'Compras',
