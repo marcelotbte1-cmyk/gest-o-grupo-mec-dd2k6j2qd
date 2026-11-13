@@ -1468,6 +1468,11 @@ export function FolhaPontoGrade() {
         // Cálculo reativo em tempo real das Horas Extras Realizadas (créditos diários positivos sexagesimais)
         let extrasNormalMinutos = 0
         let extrasFeriadoMinutos = 0
+        const acumNormalMinutos = folha.saldo_inicial_normal_minutos || 0
+        const acumFeriadoMinutos = folha.saldo_inicial_feriado_minutos || 0
+        const somaAcumAnteriorMinutos = acumNormalMinutos + acumFeriadoMinutos
+        const temAcumNormal = acumNormalMinutos !== 0
+        const temAcumFeriado = acumFeriadoMinutos !== 0
         for (const item of lancamentosAtualizados) {
           const credito =
             item.credito_minutos && item.credito_minutos > 0
@@ -1561,6 +1566,37 @@ export function FolhaPontoGrade() {
                       {minutosParaHora(extrasFeriadoMinutos)}
                     </span>
                   </div>
+                  {temAcumNormal && temAcumFeriado ? (
+                    <>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-normal text-slate-600">
+                          Acum. anterior (normal):
+                        </span>
+                        <span className="font-bold text-slate-700">
+                          {minutosParaHora(acumNormalMinutos, true)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-normal text-slate-600">
+                          Acum. anterior (dom/fer.):
+                        </span>
+                        <span className="font-bold text-slate-700">
+                          {minutosParaHora(acumFeriadoMinutos, true)}
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    somaAcumAnteriorMinutos !== 0 && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-normal text-slate-600">
+                          Acum. anterior:
+                        </span>
+                        <span className="font-bold text-slate-700">
+                          {minutosParaHora(somaAcumAnteriorMinutos, true)}
+                        </span>
+                      </div>
+                    )
+                  )}
                 </div>
                 <div className="text-[10px] text-slate-400 mt-1">Créditos além da jornada</div>
               </CardContent>
