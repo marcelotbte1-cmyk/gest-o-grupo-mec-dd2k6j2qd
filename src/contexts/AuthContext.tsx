@@ -103,8 +103,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setPerfil(userPerfil)
 
       let lojas: Loja[] = []
+      // Perfis de ESCRITÓRIO e customizados (ex.: 'Compras/MNT' — classificação centralizada
+      // em ehPerfilLojaOuGerente) enxergam o grupo inteiro mesmo com 1 ou 0 vínculos em
+      // usuarios_lojas; perfis operacionais de loja (Gerente/Loja/Funcionário) continuam
+      // carregando apenas as lojas dos seus vínculos. É só filtro/seletor do frontend:
+      // o isolamento de dados por loja nas regras de API do backend (0.0.336/0.0.337) não muda.
       if (
         ['Administrador', 'Financeiro', 'Auxiliar financeiro'].includes(userPerfil) ||
+        !ehPerfilLojaOuGerente(userPerfil) ||
         userLojas.length === 0
       ) {
         lojas = await pb.collection('lojas').getFullList<Loja>({
