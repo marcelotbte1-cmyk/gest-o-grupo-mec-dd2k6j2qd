@@ -455,13 +455,23 @@ export function FolhaPontoGrade() {
 
     const isShopping = folha.expand?.loja_atuante_id?.local_tipo === 'Loja de Shopping'
 
-    return recalcularEValidarGrade(
+    const resultado = recalcularEValidarGrade(
       lancamentos,
       folha.tipo_jornada,
       isShopping,
       horarioLoja,
       campanhasLoja,
     )
+
+    // Os cartões de saldo devem exibir o mesmo critério do fechamento:
+    // lançamentos do mês + horas acumuladas anteriores (saldo inicial),
+    // que já soma em saldo_normal_minutos / saldo_feriado_minutos no banco.
+    return {
+      ...resultado,
+      saldoNormalMinutos: resultado.saldoNormalMinutos + (folha.saldo_inicial_normal_minutos || 0),
+      saldoFeriadoMinutos:
+        resultado.saldoFeriadoMinutos + (folha.saldo_inicial_feriado_minutos || 0),
+    }
   }, [lancamentos, folha, horarioLoja, campanhasLoja])
 
   // Mantém refs atualizadas para o timer do debounce de autosave
