@@ -19,33 +19,30 @@ import { AbaMeuPedido } from '@/components/compras/AbaMeuPedido'
 import { AbaPedidosSemana } from '@/components/compras/AbaPedidosSemana'
 import { AbaCatalogoItens } from '@/components/compras/AbaCatalogoItens'
 import { AbaHistoricoPedidos } from '@/components/compras/AbaHistoricoPedidos'
+import { ehPerfilLojaOuGerente } from '@/lib/permissoes'
 import { ShoppingBag, ChevronLeft, ChevronRight, Lock } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 
 type AbaCompras = 'meu_pedido' | 'pedidos_semana' | 'catalogo' | 'historico'
 
 export const ComprasSemanais: React.FC = () => {
-  const { user } = useAuth()
+  const { user, can } = useAuth()
 
-  // Perfis com acesso amplo
+  // Gate segue a MATRIZ DE PERMISSÕES (submódulo mercado_semanal, ação visualizar).
+  // Perfis de loja (Gerente/Loja/Funcionário) continuam limitados às lojas L01/L06/L11;
+  // Admin/Financeiro/Compras e perfis de escritório liberados pela matriz acessam com seletor.
   const perfil = user?.perfil || ''
-  const perfilLower = perfil.toLowerCase()
-  const ehAdminOuFinanceiro =
-    perfilLower === 'admin' ||
-    perfilLower === 'administrador' ||
-    perfilLower === 'financeiro' ||
-    perfilLower === 'compras' ||
-    perfilLower === 'responsável pelas compras' ||
-    perfilLower === 'compras/logística' ||
-    perfilLower === 'diretoria' ||
-    perfilLower === 'auditoria'
+  const ehPerfilOperacionalLoja = ehPerfilLojaOuGerente(perfil)
 
   // Identificação da loja do usuário logado
   const codigoLojaUsuario = normalizarCodigoLojaCompras(user?.loja_codigo || '')
   const ehLojaPermitida = ehLojaComprasPermitida(codigoLojaUsuario)
 
   // Usuário de loja sem acesso (ex: L02) é bloqueado
-  const temAcesso = ehAdminOuFinanceiro || ehLojaPermitida
+  const temAcesso =
+    can('mercado_semanal', 'visualizar') && (!ehPerfilOperacionalLoja || ehLojaPermitida)
+  // Acesso amplo (seletor de loja, abas de gestão): qualquer perfil NÃO operacional de loja
+  const ehAdminOuFinanceiro = !ehPerfilOperacionalLoja
 
   // Competência selecionada (segunda-feira da semana como âncora 'AAAA-MM-DD')
   const [competencia, setCompetencia] = useState<string>(() =>

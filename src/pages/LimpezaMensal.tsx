@@ -20,33 +20,30 @@ import { AbaMeuPedido } from '@/components/limpezaMensal/AbaMeuPedido'
 import { AbaPedidoMes } from '@/components/limpezaMensal/AbaPedidoMes'
 import { AbaCatalogoItens } from '@/components/limpezaMensal/AbaCatalogoItens'
 import { AbaHistoricoPedidos } from '@/components/limpezaMensal/AbaHistoricoPedidos'
+import { ehPerfilLojaOuGerente } from '@/lib/permissoes'
 import { ChevronLeft, ChevronRight, Lock, SprayCan } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 
 type AbaLimpeza = 'meu_pedido' | 'pedido_mes' | 'catalogo' | 'historico'
 
 export const LimpezaMensal: React.FC = () => {
-  const { user } = useAuth()
+  const { user, can } = useAuth()
 
-  // Perfis com acesso amplo (mesma lista do Mercado Semanal)
+  // Gate segue a MATRIZ DE PERMISSÕES (submódulo limpeza_mensal, ação visualizar).
+  // Perfis de loja (Gerente/Loja/Funcionário) acessam pela própria loja (todas as 11);
+  // Admin/Financeiro/Compras e perfis de escritório liberados pela matriz acessam com seletor.
   const perfil = user?.perfil || ''
-  const perfilLower = perfil.toLowerCase()
-  const ehAdminOuFinanceiro =
-    perfilLower === 'admin' ||
-    perfilLower === 'administrador' ||
-    perfilLower === 'financeiro' ||
-    perfilLower === 'compras' ||
-    perfilLower === 'responsável pelas compras' ||
-    perfilLower === 'compras/logística' ||
-    perfilLower === 'diretoria' ||
-    perfilLower === 'auditoria'
+  const ehPerfilOperacionalLoja = ehPerfilLojaOuGerente(perfil)
 
   // Identificação da loja do usuário logado — módulo vale para TODAS as 11 lojas
   const codigoLojaUsuario = normalizarCodigoLojaLimpeza(user?.loja_codigo || '')
   const ehLojaPermitida = codigoLojaUsuario !== '' && LOJAS_LIMPEZA.includes(codigoLojaUsuario)
 
-  // Usuário de loja sem acesso é bloqueado
-  const temAcesso = ehAdminOuFinanceiro || ehLojaPermitida
+  // Usuário de loja sem loja válida é bloqueado
+  const temAcesso =
+    can('limpeza_mensal', 'visualizar') && (!ehPerfilOperacionalLoja || ehLojaPermitida)
+  // Acesso amplo (seletor de loja, abas de gestão): qualquer perfil NÃO operacional de loja
+  const ehAdminOuFinanceiro = !ehPerfilOperacionalLoja
 
   // Competência selecionada (âncora 'AAAA-MM')
   const [competencia, setCompetencia] = useState<string>(() => competenciaMensalAtual())
