@@ -10,6 +10,7 @@ import {
   getPerfisCustomizados,
   salvarMatrizPermissoes,
   verificarPermissaoSync,
+  ehPerfilLojaOuGerente,
 } from '@/lib/permissoes'
 
 interface AuthContextType {
@@ -183,28 +184,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.removeItem('grupomec_loja_ativa_id')
   }
 
-  const ehPerfilRestrito =
-    ['Gerente de Loja', 'Gerente', 'Loja', 'Funcionário', 'Funcionario'].includes(perfil) ||
-    lojasAutorizadas.length <= 1
+  // Permissões por módulo: RH / Financeiro / Ambos / Administrador
+  // Administrador tem acesso total a ambos os módulos.
+  // Financeiro / Auxiliar têm acesso ao Financeiro e RH (ou RH pode ser liberado por configuração/perfil).
+  // Funcionário/Gerente comuns não têm acesso aos dados pessoais de RH nem aos menus confidenciais de RH.
+  const isAdmin = perfil === 'Administrador' || user?.email === 'marcelotbte1@gmail.com'
 
+  // Acesso a todas as lojas: Admin sempre; perfis de ESCRITÓRIO (não operacionais de loja,
+  // ex.: 'Compras/MNT' — classificação centralizada em ehPerfilLojaOuGerente) com mais de
+  // uma loja vinculada também podem filtrar todas as lojas; perfis de loja (Gerente/Loja/
+  // Funcionário) continuam restritos à loja ativa.
   const canAccessAllStores =
-    !ehPerfilRestrito &&
-    ['Administrador', 'Financeiro', 'Auxiliar financeiro', 'Auxiliar Financeiro', 'RH'].includes(
-      perfil,
-    )
+    isAdmin || (!ehPerfilLojaOuGerente(perfil) && lojasAutorizadas.length > 1)
+
   const canApprove = ['Administrador', 'Financeiro'].includes(perfil)
   const canConciliate = ['Administrador', 'Financeiro'].includes(perfil)
   const canConfigure = perfil === 'Administrador'
   const canCorrect = ['Administrador', 'Financeiro', 'Gerente', 'Auxiliar financeiro'].includes(
     perfil,
   )
-
-  // Permissões por módulo: RH / Financeiro / Ambos / Administrador
-  // Administrador tem acesso total a ambos os módulos.
-  // Financeiro / Auxiliar têm acesso ao Financeiro e RH (ou RH pode ser liberado por configuração/perfil).
-  // Funcionário/Gerente comuns não têm acesso aos dados pessoais de RH nem aos menus confidenciais de RH.
-  const isMasterOrAdmin = perfil === 'Administrador' || user?.email === 'marcelotbte1@gmail.com'
-  const isAdmin = isMasterOrAdmin
 
   // Helper can(submodulo, acao)
   const can = (submodulo: SubmoduloPermissao, acao: keyof AcoesPermissao): boolean => {
