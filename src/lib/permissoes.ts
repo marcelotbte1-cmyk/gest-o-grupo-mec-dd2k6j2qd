@@ -1080,6 +1080,15 @@ export function normalizarPerfil(perfil?: PerfilUsuario | string | null): string
   const trimmed = perfil.trim()
   const p = trimmed.toLowerCase()
 
+  // Perfil customizado com nome exato (ex.: 'Compras/MNT') vence as palavras-chave
+  // dos perfis base; senão cairia no perfil base 'Responsável pelas Compras'.
+  const customMatch = _perfisCustomizadosCache.find(
+    (c) => c.key.toLowerCase() === p || c.nome.toLowerCase() === p,
+  )
+  if (customMatch) {
+    return customMatch.key
+  }
+
   if (p === 'administrador' || p === 'admin') return 'Administrador'
   if (p === 'financeiro') return 'Financeiro'
   if (p.includes('auxiliar')) return 'Auxiliar Financeiro'
@@ -1088,14 +1097,6 @@ export function normalizarPerfil(perfil?: PerfilUsuario | string | null): string
   if (p === 'rh') return 'RH'
   if (p.includes('gerente')) return 'Gerente de Loja'
   if (p === 'funcionário' || p === 'funcionario') return 'Funcionário'
-
-  // Verificar se bate com algum perfil customizado em cache
-  const customMatch = _perfisCustomizadosCache.find(
-    (c) => c.key.toLowerCase() === p || c.nome.toLowerCase() === p,
-  )
-  if (customMatch) {
-    return customMatch.key
-  }
 
   // Se não encontrar, retorna a string trimmed preservada (caso seja perfil customizado recém-criado)
   return trimmed
@@ -1257,6 +1258,12 @@ export function verificarPermissaoSync(
  */
 export function ehPerfilLojaOuGerente(perfil?: PerfilUsuario | string | null): boolean {
   if (!perfil) return false
+  // Perfil customizado (ex.: 'Compras/MNT') é de escritório por padrão: segue a matriz
+  const brutoLower = perfil.trim().toLowerCase()
+  const customMatch = _perfisCustomizadosCache.find(
+    (c) => c.key.toLowerCase() === brutoLower || c.nome.toLowerCase() === brutoLower,
+  )
+  if (customMatch) return false
   const p = normalizarPerfil(perfil).toLowerCase()
   return p === 'gerente de loja' || p === 'loja' || p === 'funcionário' || p === 'funcionario'
 }

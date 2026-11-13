@@ -8,6 +8,7 @@ import {
   marcarTodasNotificacoesComoLidas,
 } from '@/services/rh'
 import { formatarDataBR } from '@/lib/formatters'
+import { ehPerfilLojaOuGerente } from '@/lib/permissoes'
 import {
   Building2,
   Store,
@@ -188,13 +189,11 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
   const isActive = (path: string) => location.pathname === path
 
+  // Ramo de loja: somente perfis operacionais de loja (ehPerfilLojaOuGerente) ou
+  // usuário de 1 loja SEM perfil definido. Perfis de escritório (Compras/Logística,
+  // Compras, customizados etc.) seguem exclusivamente a matriz via can(), mesmo com 1 loja.
   const isPerfilLojaOuGerente =
-    !isAdmin &&
-    (['Gerente de Loja', 'Gerente', 'Loja', 'Funcionário', 'Funcionario'].includes(perfil) ||
-      (lojasAutorizadas.length === 1 &&
-        !['Administrador', 'Financeiro', 'Auxiliar financeiro', 'Auxiliar Financeiro'].includes(
-          perfil,
-        )))
+    !isAdmin && (ehPerfilLojaOuGerente(perfil) || (!perfil && lojasAutorizadas.length === 1))
 
   const navFinanceiro = isPerfilLojaOuGerente
     ? [
@@ -295,12 +294,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           icon: CreditCard,
           visible:
             !isPerfilLojaOuGerente &&
-            (can('cartao_empresa', 'visualizar') ||
-              isAdmin ||
-              perfil === 'Financeiro' ||
-              perfil === 'Responsável pelas Compras' ||
-              perfil === 'Compras/Logística' ||
-              perfil === 'Compras'),
+            (can('cartao_empresa', 'visualizar') || isAdmin || perfil === 'Financeiro'),
         },
         {
           label: 'Importações',
@@ -354,33 +348,19 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           label: 'Compras',
           path: '/compras',
           icon: ShoppingCart,
-          visible:
-            can('compras', 'visualizar') ||
-            isAdmin ||
-            perfil === 'Financeiro' ||
-            perfil === 'Responsável pelas Compras' ||
-            perfil === 'Compras/Logística' ||
-            perfil === 'Compras',
+          visible: can('compras', 'visualizar') || isAdmin || perfil === 'Financeiro',
         },
         {
           label: 'Logística',
           path: '/logistica',
           icon: Package,
-          visible:
-            can('logistica', 'visualizar') ||
-            isAdmin ||
-            perfil === 'Financeiro' ||
-            perfil === 'Compras/Logística',
+          visible: can('logistica', 'visualizar') || isAdmin || perfil === 'Financeiro',
         },
         {
           label: 'Manutenção',
           path: '/manutencao',
           icon: Wrench,
-          visible:
-            can('manutencao', 'visualizar') ||
-            isAdmin ||
-            perfil === 'Financeiro' ||
-            perfil === 'Compras/Logística',
+          visible: can('manutencao', 'visualizar') || isAdmin || perfil === 'Financeiro',
         },
       ].filter((item) => item.visible !== false)
 
