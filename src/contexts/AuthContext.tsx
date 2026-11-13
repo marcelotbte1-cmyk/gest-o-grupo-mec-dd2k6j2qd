@@ -7,6 +7,7 @@ import {
   type MatrizPermissoes,
   PERMISSOES_PADRAO,
   getMatrizPermissoes,
+  getPerfisCustomizados,
   salvarMatrizPermissoes,
   verificarPermissaoSync,
 } from '@/lib/permissoes'
@@ -76,6 +77,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setIsLoading(true)
       const currentUser = pb.authStore.model
       setUser(currentUser)
+
+      // Cache de perfis customizados e matriz precisam estar carregados ANTES de
+      // definir o perfil e liberar a UI: ehPerfilLojaOuGerente/normalizarPerfil dependem
+      // do cache para não tratar perfis de escritório (ex.: 'Compras/MNT') como de loja.
+      await getPerfisCustomizados().catch(() => [])
+      await carregarPermissoes()
 
       // Buscar vínculos em usuarios_lojas
       const userLojas = await pb.collection('usuarios_lojas').getFullList<UsuarioLoja>({
