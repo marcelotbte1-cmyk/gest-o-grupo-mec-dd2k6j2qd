@@ -76,6 +76,20 @@ import {
   validarIntervalosCLTGrade,
   montarMensagemBloqueioIntervalos,
 } from '@/lib/pontoIntervaloCLT'
+import { calcularSaldosLancamentos } from '@/lib/pontoSaldosLancamentos'
+
+/** Imprime sem nome de arquivo no cabeçalho: zera document.title e restaura depois. */
+export function imprimirSemTituloArquivo(): void {
+  const tituloAnterior = document.title
+  if (tituloAnterior) document.title = ''
+  const restaurar = () => {
+    document.title = tituloAnterior
+    window.removeEventListener('afterprint', restaurar)
+  }
+  window.addEventListener('afterprint', restaurar)
+  window.print()
+  setTimeout(restaurar, 1000)
+}
 
 /** Converte '±HH:MM' (sinal opcional) em minutos, aceitando negativo; string vazia = 0; null se inválido. */
 function hhmmComSinalParaMinutos(valor: string): number | null {
@@ -332,8 +346,22 @@ export function FolhaPontoGrade() {
           {
             saldo_inicial_normal_minutos: novoNormal,
             saldo_inicial_feriado_minutos: novoFeriado,
-            saldo_normal_minutos: saldoNormalMinutos + novoNormal,
-            saldo_feriado_minutos: saldoFeriadoMinutos + novoFeriado,
+            // saldo do ciclo = soma dos lançamentos do mês + saldo inicial
+            // (recalculado aqui porque o memo do ciclo é declarado depois desta função)
+            ...(() => {
+              const isShopping = folha.expand?.loja_atuante_id?.local_tipo === 'Loja de Shopping'
+              const saldos = calcularSaldosLancamentos(
+                lancamentos,
+                folha.tipo_jornada,
+                isShopping,
+                horarioLoja,
+                campanhasLoja,
+              )
+              return {
+                saldo_normal_minutos: saldos.saldoNormal + novoNormal,
+                saldo_feriado_minutos: saldos.saldoFeriado + novoFeriado,
+              }
+            })(),
           },
           { expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id' },
         )
@@ -372,8 +400,9 @@ export function FolhaPontoGrade() {
       salvandoSaldoInicial,
       saldoInicialNormalInput,
       saldoInicialFeriadoInput,
-      saldoNormalMinutos,
-      saldoFeriadoMinutos,
+      lancamentos,
+      horarioLoja,
+      campanhasLoja,
       user,
     ],
   )
@@ -1110,7 +1139,7 @@ export function FolhaPontoGrade() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => window.print()}
+                onClick={() => imprimirSemTituloArquivo()}
                 className="h-8 text-xs border-indigo-400 text-indigo-700 hover:bg-indigo-50 flex items-center gap-1.5 shadow-sm font-medium"
                 title="Imprimir folha assinada"
               >
@@ -1126,7 +1155,7 @@ export function FolhaPontoGrade() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => window.print()}
+            onClick={() => imprimirSemTituloArquivo()}
             className="h-7 text-xs text-slate-700 hover:bg-slate-100 border-slate-300 flex items-center gap-1"
             title="Imprimir espelho de ponto em formato A4"
           >
@@ -2417,7 +2446,7 @@ export function FolhaPontoGrade() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => window.print()}
+            onClick={() => imprimirSemTituloArquivo()}
             className="text-xs flex items-center gap-1.5 border-slate-300"
           >
             <Printer className="w-3.5 h-3.5 text-slate-600" />

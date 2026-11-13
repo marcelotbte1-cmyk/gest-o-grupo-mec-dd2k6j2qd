@@ -766,8 +766,10 @@ export function ModelosDocumentosRH() {
       <!DOCTYPE html>
       <html>
         <head>
-          <title>${titulo}</title>
+          <title></title>
           <style>
+            /* @page com margin 0: o navegador não estampa o nome do arquivo no cabeçalho da impressão */
+            @page { margin: 0; }
             body {
               font-family: 'Times New Roman', serif;
               font-size: 12pt;
@@ -785,9 +787,6 @@ export function ModelosDocumentosRH() {
               white-space: pre-wrap;
               font-family: inherit;
               font-size: inherit;
-            }
-            @media print {
-              body { padding: 0; }
             }
           </style>
         </head>

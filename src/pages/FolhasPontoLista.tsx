@@ -2074,7 +2074,19 @@ export function FolhasPontoLista() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => window.print()}
+                  onClick={() => {
+                    // Sem nome de arquivo no cabeçalho da impressão: zera o título
+                    // da aba durante o print e restaura depois (beforeprint/afterprint).
+                    const tituloAnterior = document.title
+                    document.title = ''
+                    const restaurar = () => {
+                      document.title = tituloAnterior
+                      window.removeEventListener('afterprint', restaurar)
+                    }
+                    window.addEventListener('afterprint', restaurar)
+                    window.print()
+                    setTimeout(restaurar, 1000)
+                  }}
                   className="text-xs flex items-center gap-1.5"
                 >
                   <Printer className="w-3.5 h-3.5" />

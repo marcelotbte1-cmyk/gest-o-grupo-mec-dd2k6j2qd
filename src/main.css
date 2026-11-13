@@ -372,10 +372,15 @@ html.tema-cabecalho-personalizado [data-secao-header='true'] * {
     width: 100% !important;
   }
 
-  /* Compactação para fechamento estrito em 1 ÚNICA PÁGINA A4 (Exigência Item 5) */
+  /* Sem nome de arquivo/data no cabeçalho da impressão: @page margin 0 elimina a
+     faixa de cabeçalho/rodapé do navegador; o espaçamento vai no padding do body. */
   @page {
     size: A4 portrait;
-    margin: 4mm 4mm 4mm 4mm;
+    margin: 0;
+  }
+
+  body {
+    padding: 4mm !important;
   }
 
   .folha-ponto-container {
