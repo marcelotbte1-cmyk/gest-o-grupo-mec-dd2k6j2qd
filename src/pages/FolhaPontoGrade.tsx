@@ -77,6 +77,16 @@ import {
   montarMensagemBloqueioIntervalos,
 } from '@/lib/pontoIntervaloCLT'
 
+/** Converte '±HH:MM' (sinal opcional) em minutos, aceitando negativo; string vazia = 0; null se inválido. */
+function hhmmComSinalParaMinutos(valor: string): number | null {
+  const txt = (valor || '').trim().replace(/\s+/g, '')
+  if (txt === '') return 0
+  const m = /^([+-]?)(\d{1,4}):([0-5]\d)$/.exec(txt)
+  if (!m) return null
+  const minutos = Number.parseInt(m[2], 10) * 60 + Number.parseInt(m[3], 10)
+  return m[1] === '-' ? -minutos : minutos
+}
+
 export function FolhaPontoGrade() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
@@ -97,6 +107,22 @@ export function FolhaPontoGrade() {
   const [papelAssinaturaModal, setPapelAssinaturaModal] = useState<'funcionario' | 'gerente'>(
     'funcionario',
   )
+
+  // HORAS ACUMULADAS ANTERIORES (saldo inicial que veio de fora do sistema):
+  // inputs editáveis no padrão HH:MM com sinal (negativo permitido), salvos em
+  // saldo_inicial_normal_minutos / saldo_inicial_feriado_minutos da própria folha.
+  const [saldoInicialNormalInput, setSaldoInicialNormalInput] = useState<string>('')
+  const [saldoInicialFeriadoInput, setSaldoInicialFeriadoInput] = useState<string>('')
+  const [salvandoSaldoInicial, setSalvandoSaldoInicial] = useState<boolean>(false)
+
+  useEffect(() => {
+    if (!folha) return
+    const n = folha.saldo_inicial_normal_minutos || 0
+    const f = folha.saldo_inicial_feriado_minutos || 0
+    setSaldoInicialNormalInput(n === 0 ? '' : minutosParaHora(n))
+    setSaldoInicialFeriadoInput(f === 0 ? '' : minutosParaHora(f))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [folha?.id])
 
   // Modal de Exclusão do Administrador
   const [modalExcluirAdminAberto, setModalExcluirAdminAberto] = useState<boolean>(false)
@@ -269,6 +295,88 @@ export function FolhaPontoGrade() {
   // Permissão estrita para fechar a folha: RH / Admin (Gerente, Funcionário e Loja NÃO fecham)
   // Folha arquivada NÃO pode ser fechada novamente sem desarquivar
   const podeFechar = isRH && !ehArquivada
+
+  // Horas acumuladas anteriores: MESMA regra de permissão da edição da folha
+  // (folhas fechadas/assinadas/arquivadas ficam imutáveis, exceto pela autonomia do Admin já existente)
+  const podeEditarSaldoInicial = podeEditar
+
+  // Salva o saldo inicial (normal e/ou feriado) na folha e já recomputa o saldo do ciclo,
+  // que é (soma dos lançamentos) + saldo inicial — mesmo critério de salvarGradePonto.
+  const salvarSaldoInicial = useCallback(
+    async (campo: 'normal' | 'feriado') => {
+      if (!folha || !podeEditarSaldoInicial || salvandoSaldoInicial) return
+      const novoNormal =
+        campo === 'normal'
+          ? hhmmComSinalParaMinutos(saldoInicialNormalInput)
+          : folha.saldo_inicial_normal_minutos || 0
+      const novoFeriado =
+        campo === 'feriado'
+          ? hhmmComSinalParaMinutos(saldoInicialFeriadoInput)
+          : folha.saldo_inicial_feriado_minutos || 0
+      if (novoNormal === null || novoFeriado === null) {
+        toast.error(
+          'Horas acumuladas anteriores inválidas: use o formato HH:MM, com sinal para negativo (ex.: 10:00 ou -05:30).',
+        )
+        return
+      }
+      if (
+        novoNormal === (folha.saldo_inicial_normal_minutos || 0) &&
+        novoFeriado === (folha.saldo_inicial_feriado_minutos || 0)
+      ) {
+        return
+      }
+      setSalvandoSaldoInicial(true)
+      try {
+        const atualizada = await pb.collection('ponto_folhas').update<PontoFolha>(
+          folha.id,
+          {
+            saldo_inicial_normal_minutos: novoNormal,
+            saldo_inicial_feriado_minutos: novoFeriado,
+            saldo_normal_minutos: saldoNormalMinutos + novoNormal,
+            saldo_feriado_minutos: saldoFeriadoMinutos + novoFeriado,
+          },
+          { expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id' },
+        )
+        setFolha(atualizada)
+        toast.success('Horas acumuladas anteriores salvas e somadas ao saldo do ciclo.')
+        try {
+          if (user?.id) {
+            await pb.collection('auditoria').create({
+              usuario_id: user.id,
+              entidade: 'ponto_folhas',
+              registro_id: folha.id,
+              campo: 'SALDO_INICIAL_MANUAL (horas acumuladas anteriores)',
+              valor_anterior: JSON.stringify({
+                normal: folha.saldo_inicial_normal_minutos || 0,
+                feriado: folha.saldo_inicial_feriado_minutos || 0,
+              }),
+              valor_novo: JSON.stringify({ normal: novoNormal, feriado: novoFeriado }),
+              justificativa: `Horas acumuladas anteriores ajustadas manualmente por ${
+                user.name || user.email
+              } na grade da folha.`,
+            })
+          }
+        } catch (errAud) {
+          console.warn('Falha ao registrar auditoria do saldo inicial:', errAud)
+        }
+      } catch (e: any) {
+        console.error('Erro ao salvar horas acumuladas anteriores:', e)
+        toast.error(e?.message || 'Erro ao salvar horas acumuladas anteriores.')
+      } finally {
+        setSalvandoSaldoInicial(false)
+      }
+    },
+    [
+      folha,
+      podeEditarSaldoInicial,
+      salvandoSaldoInicial,
+      saldoInicialNormalInput,
+      saldoInicialFeriadoInput,
+      saldoNormalMinutos,
+      saldoFeriadoMinutos,
+      user,
+    ],
+  )
 
   // As 2 assinaturas concluídas (Funcionário e Gerente)
   const funcionarioAssinou = Boolean(folha?.assinatura_funcionario_cpf)
@@ -1212,6 +1320,36 @@ export function FolhaPontoGrade() {
                 </span>
               </>
             )}
+          {/* HORAS ACUMULADAS ANTERIORES — campo editável (aparece mesmo com saldo zero/ausente) */}
+          {podeEditarSaldoInicial && (
+            <>
+              <span className="text-xs text-slate-400 font-normal print:hidden">|</span>
+              <span className="text-xs font-medium text-slate-600 flex items-center gap-1.5 print:hidden">
+                Horas acumuladas anteriores (normal):
+                <Input
+                  value={saldoInicialNormalInput}
+                  onChange={(e) => setSaldoInicialNormalInput(e.target.value)}
+                  onBlur={() => salvarSaldoInicial('normal')}
+                  disabled={salvandoSaldoInicial}
+                  placeholder="HH:MM"
+                  className="h-6 w-20 text-xs font-mono px-1.5 text-center"
+                  title="Saldo acumulado antes do sistema (soma no saldo do ciclo). Formato HH:MM, com - para negativo. Ex.: 10:00 ou -05:30"
+                />
+              </span>
+              <span className="text-xs font-medium text-indigo-700 flex items-center gap-1.5 print:hidden">
+                {isLojaShopping ? 'Acum. feriado (100%):' : 'Acum. dom/feriado:'}
+                <Input
+                  value={saldoInicialFeriadoInput}
+                  onChange={(e) => setSaldoInicialFeriadoInput(e.target.value)}
+                  onBlur={() => salvarSaldoInicial('feriado')}
+                  disabled={salvandoSaldoInicial}
+                  placeholder="HH:MM"
+                  className="h-6 w-20 text-xs font-mono px-1.5 text-center"
+                  title="Saldo acumulado de domingos/feriados antes do sistema. Formato HH:MM, com - para negativo"
+                />
+              </span>
+            </>
+          )}
         </div>
 
         <div className="text-xs text-slate-600 flex items-center gap-2 flex-wrap">

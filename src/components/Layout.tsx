@@ -322,13 +322,13 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           icon: ShoppingCart,
           // Gate pelo submódulo próprio no registro central; lojas L01/L06/L11
           // mantêm o acesso que tinham via 'compras' (preservação de acesso)
-          show: can('mercado_semanal', 'visualizar'),
+          visible: can('mercado_semanal', 'visualizar'),
         },
         {
           label: 'Limpeza e Descartável Mensal',
           path: '/limpeza-mensal',
           icon: SprayCan,
-          show: can('limpeza_mensal', 'visualizar'),
+          visible: can('limpeza_mensal', 'visualizar'),
         },
         {
           label: 'Manutenção',
