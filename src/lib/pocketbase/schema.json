@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-14T01:07:49.610Z",
+  "generatedAt": "2026-11-14T01:47:48.122Z",
   "collections": [
     {
       "name": "users",
@@ -8637,6 +8637,187 @@
         "CREATE INDEX idx_limpeza_aud_user ON limpeza_auditoria (usuario_id)",
         "CREATE INDEX idx_limpeza_aud_comp ON limpeza_auditoria (competencia)",
         "CREATE INDEX idx_limpeza_aud_loja ON limpeza_auditoria (loja_id)"
+      ]
+    },
+    {
+      "name": "rh_pacotes_assinatura",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "colaborador_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "colaboradores"
+        },
+        {
+          "name": "token",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["pendente", "assinado"]
+        },
+        {
+          "name": "criado_por_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "criado_por_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "celular_envio",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "assinatura_imagem",
+          "type": "file",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "assinatura_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "assinatura_cpf",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ip_assinatura",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "assinado_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_pacotes_assin_token ON rh_pacotes_assinatura (token)",
+        "CREATE INDEX idx_pacotes_assin_colab ON rh_pacotes_assinatura (colaborador_id)"
+      ]
+    },
+    {
+      "name": "rh_pacotes_assinatura_itens",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "pacote_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "rh_pacotes_assinatura"
+        },
+        {
+          "name": "modelo_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "rh_modelos_documentos"
+        },
+        {
+          "name": "titulo",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "pdf_original",
+          "type": "file",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "pdf_assinado",
+          "type": "file",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["pendente", "assinado"]
+        },
+        {
+          "name": "assinado_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_pacotes_assin_itens_pacote ON rh_pacotes_assinatura_itens (pacote_id)"
       ]
     }
   ]
