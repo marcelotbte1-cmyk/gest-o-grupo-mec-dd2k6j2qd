@@ -1459,7 +1459,31 @@ export function derivarSituacaoFeriasPeriodo(
   const ab = Number(periodo.abono_pecuniario_dias) || 0
   const totalUtilizado = p1 + p2 + p3 + ab
 
+  // Último período com dias agendados (P1/P2/P3): define se o gozo já terminou
+  let ultimoFimAgendado: string | null = null
+  if (p1 > 0 && periodo.periodo1_fim) ultimoFimAgendado = periodo.periodo1_fim
+  if (p2 > 0 && periodo.periodo2_fim) ultimoFimAgendado = periodo.periodo2_fim
+  if (p3 > 0 && periodo.periodo3_fim) ultimoFimAgendado = periodo.periodo3_fim
+
+  const hojeComparacao = new Date()
+  hojeComparacao.setHours(0, 0, 0, 0)
+
+  // Somatório fecha o direito, mas o gozo agendado ainda é futuro: é Programado,
+  // não Usufruído — só consideramos Usufruído quando o último agendado já terminou
+  // (ou quando o consumo vem só de eventos realizados, sem datas futuras).
   if (totalUtilizado >= diasDireito) {
+    const abonoCobre = ab > 0 && ab >= diasDireito - (p1 + p2 + p3) && p1 + p2 + p3 === 0
+    if (abonoCobre) {
+      // Direito consumido somente via abono/venda de dias: realizado por natureza
+      return 'Usufruído'
+    }
+    if (ultimoFimAgendado) {
+      const fim = new Date(ultimoFimAgendado)
+      fim.setHours(0, 0, 0, 0)
+      if (fim >= hojeComparacao) {
+        return 'Programado'
+      }
+    }
     return 'Usufruído'
   }
 
