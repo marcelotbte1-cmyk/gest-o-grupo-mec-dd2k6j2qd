@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-14T00:53:03.991Z",
+  "generatedAt": "2026-11-14T01:07:49.610Z",
   "collections": [
     {
       "name": "users",
@@ -8165,6 +8165,12 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "local_compra",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -8537,6 +8543,12 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "local_compra",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [

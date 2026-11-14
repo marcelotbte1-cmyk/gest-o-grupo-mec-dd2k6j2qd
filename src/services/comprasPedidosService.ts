@@ -255,6 +255,16 @@ export async function atualizarSituacaoItemPedido(params: {
   return atualizado
 }
 
+// Salva o 'Local da Compra' de um item de pedido (editável pelo gestor na grade da semana).
+export async function salvarLocalCompraItemPedido(params: {
+  itemId: string
+  localCompra: string
+}): Promise<ComprasPedidoItem> {
+  return await pb.collection('compras_pedido_itens').update<ComprasPedidoItem>(params.itemId, {
+    local_compra: (params.localCompra || '').trim().slice(0, 120),
+  })
+}
+
 export async function concluirPedidoSemanal(pedidoId: string): Promise<ComprasPedido> {
   const user = pb.authStore.record || pb.authStore.model
   const agora = new Date().toISOString()

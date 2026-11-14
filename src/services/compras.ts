@@ -11,4 +11,5 @@ export {
   listarPedidosDaSemana as listarPedidosPorCompetencia,
   listarHistoricoPedidos as listarTodosPedidosHistorico,
   concluirPedidoSemanal as concluirPedidoSemana,
+  salvarLocalCompraItemPedido as salvarLocalCompraPedidoSemana,
 } from './comprasPedidosService'

@@ -39,6 +39,7 @@ export interface LimpezaPedidoItem {
   quantidade_entregue?: number
   data_entrega?: string
   observacao?: string
+  local_compra?: string
   created?: string
   updated?: string
   expand?: {
@@ -235,6 +236,16 @@ export async function atualizarSituacaoItemLimpeza(params: {
     .update<LimpezaPedidoItem>(params.itemId, payload, {
       expand: 'catalogo_item_id,pedido_id',
     })
+}
+
+// Salva o 'Local da Compra' de um item de pedido (editável pelo gestor na grade consolidada).
+export async function salvarLocalCompraLimpeza(params: {
+  itemId: string
+  localCompra: string
+}): Promise<LimpezaPedidoItem> {
+  return await pb.collection('limpeza_pedido_itens').update<LimpezaPedidoItem>(params.itemId, {
+    local_compra: (params.localCompra || '').trim().slice(0, 120),
+  })
 }
 
 export async function concluirPedidoLimpeza(pedidoId: string): Promise<LimpezaPedido> {

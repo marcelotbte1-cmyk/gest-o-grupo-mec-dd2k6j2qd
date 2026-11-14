@@ -142,6 +142,7 @@ export interface ComprasPedidoItem {
   quantidade_entregue?: number
   data_entrega?: string
   observacao?: string
+  local_compra?: string
   created?: string
   updated?: string
   expand?: {

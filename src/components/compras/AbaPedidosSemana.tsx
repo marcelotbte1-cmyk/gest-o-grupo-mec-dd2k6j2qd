@@ -7,8 +7,15 @@ import {
   concluirPedidoSemana,
   reabrirPedidoSemana,
   atualizarSituacaoItemPedido,
+  salvarLocalCompraItemPedido,
   LOJAS_COMPRAS_PERMITIDAS,
 } from '@/services/compras'
+import {
+  CabecalhoOrdenavel,
+  alternarOrdenacao,
+  ordenarLista,
+  type EstadoOrdenacao,
+} from '@/components/CabecalhoOrdenavel'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -78,6 +85,12 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
   const [concluindoLoja, setConcluindoLoja] = useState<string | null>(null)
   const [reabrindoLoja, setReabrindoLoja] = useState<string | null>(null)
   const [confirmacaoLoja, setConfirmacaoLoja] = useState<string | null>(null)
+
+  // Ordenação dos cabeçalhos da grade (asc/desc ao clicar)
+  const [ordenacao, setOrdenacao] = useState<EstadoOrdenacao<'item' | 'unid'> | null>(null)
+  // Valores do 'Local da Compra' por item de pedido (edição inline pelo gestor)
+  const [locaisCompra, setLocaisCompra] = useState<Record<string, string>>({})
+  const [salvandoLocal, setSalvandoLocal] = useState<string | null>(null)
 
   // Mapeamento de pedido por código de loja ('L01', 'L06', 'L11')
   const pedidoPorLoja = useMemo(() => {
@@ -169,6 +182,18 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
       }
     })
   }, [catalogo, categoriaFiltro, busca])
+
+  // Aplica a ordenação escolhida nos cabeçalhos (item/unid) dentro de cada categoria
+  const secoesOrdenadas = useMemo(() => {
+    if (!ordenacao) return secoesConsolidadas
+    const campo = ordenacao.campo
+    return secoesConsolidadas.map((sec) => ({
+      ...sec,
+      itens: ordenarLista(sec.itens, ordenacao, (item, c) =>
+        c === 'unid' ? item.unidade || 'UN' : item.item,
+      ),
+    }))
+  }, [secoesConsolidadas, ordenacao])
 
   // Totalizadores globais da semana
   const resumoGlobal = useMemo(() => {
@@ -338,6 +363,35 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
   // Ação de impressão da tabela limpa
   const handleImprimir = () => {
     window.print()
+  }
+
+  // Salva o 'Local da Compra' digitado pelo gestor no item de pedido
+  const handleSalvarLocalCompra = async (itemPedido: ComprasPedidoItem, valor: string) => {
+    const valorNovo = valor.trim()
+    const valorAtual = itemPedido.local_compra || ''
+    if (valorNovo === valorAtual.trim()) return
+    try {
+      setSalvandoLocal(itemPedido.id)
+      await salvarLocalCompraItemPedido({ itemId: itemPedido.id, localCompra: valorNovo })
+      setLocaisCompra((prev) => {
+        const copia = { ...prev }
+        delete copia[itemPedido.id]
+        return copia
+      })
+      toast({
+        title: 'Local da Compra salvo',
+        description: `Item: ${itemPedido.expand?.catalogo_item_id?.item || 'item do pedido'}.`,
+      })
+      onRecarregar()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao salvar o Local da Compra',
+        description: err.message || 'Falha ao salvar o local da compra do item.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoLocal(null)
+    }
   }
 
   return (
@@ -559,8 +613,26 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
             <table className="w-full text-left text-xs divide-y divide-slate-200 border-collapse">
               <thead className="bg-slate-100 text-[11px] font-bold text-slate-800 uppercase tracking-wider">
                 <tr>
-                  <th className="px-3 py-2 border-r border-slate-200">ITEM / MATERIAL</th>
-                  <th className="px-2 py-2 text-center border-r border-slate-200 w-16">UNID</th>
+                  <th className="px-3 py-2 border-r border-slate-200">
+                    <CabecalhoOrdenavel
+                      campo="item"
+                      label="Item / Material"
+                      ordenacao={ordenacao}
+                      onOrdenar={(campo) => setOrdenacao((prev) => alternarOrdenacao(prev, campo))}
+                    />
+                  </th>
+                  <th className="px-2 py-2 text-center border-r border-slate-200 w-16">
+                    <CabecalhoOrdenavel
+                      campo="unid"
+                      label="Unid"
+                      ordenacao={ordenacao}
+                      onOrdenar={(campo) => setOrdenacao((prev) => alternarOrdenacao(prev, campo))}
+                      alinhamento="center"
+                    />
+                  </th>
+                  <th className="px-2 py-2 text-left border-r border-slate-200 w-40 nao-imprimir">
+                    Local da Compra
+                  </th>
                   {lojasVisiveis.map((lj) => (
                     <th
                       key={lj}
@@ -575,6 +647,9 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
                 <tr className="bg-slate-50 text-[10px] text-slate-600 uppercase border-t border-slate-200">
                   <th className="px-3 py-1 border-r border-slate-200">Descrição</th>
                   <th className="px-2 py-1 text-center border-r border-slate-200">UN</th>
+                  <th className="px-2 py-1 text-left border-r border-slate-200 nao-imprimir">
+                    Mercado / Fornecedor
+                  </th>
                   {lojasVisiveis.map((lj) => (
                     <React.Fragment key={`${lj}-sub`}>
                       <th className="px-2 py-1 text-right border-r border-slate-200 w-16">Qtd</th>
@@ -591,13 +666,13 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
                 {carregando ? (
                   <tr>
                     <td
-                      colSpan={2 + lojasVisiveis.length * 2 + 1}
+                      colSpan={3 + lojasVisiveis.length * 2 + 1}
                       className="px-3 py-8 text-center text-slate-400"
                     >
                       Carregando tabela consolidada da semana...
                     </td>
                   </tr>
-                ) : secoesConsolidadas.length === 0 ? (
+                ) : secoesOrdenadas.length === 0 ? (
                   <tr>
                     <td
                       colSpan={2 + lojasVisiveis.length * 2 + 1}
@@ -607,12 +682,12 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
                     </td>
                   </tr>
                 ) : (
-                  secoesConsolidadas.map((sec) => (
+                  secoesOrdenadas.map((sec) => (
                     <React.Fragment key={sec.categoria}>
                       {/* Linha de Seção da Categoria */}
                       <tr className="linha-categoria-print bg-slate-100/80 font-bold text-slate-800 text-[11px]">
                         <td
-                          colSpan={2 + lojasVisiveis.length * 2 + 1}
+                          colSpan={3 + lojasVisiveis.length * 2 + 1}
                           className="px-3 py-1.5 uppercase tracking-wide border-t border-b border-slate-200"
                         >
                           {sec.categoria} ({sec.itens.length}{' '}
@@ -640,6 +715,49 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
                             </td>
                             <td className="px-2 py-1.5 text-center text-slate-500 border-r border-slate-100">
                               {it.unidade || 'UN'}
+                            </td>
+
+                            {/* Coluna Local da Compra (edição inline pelo gestor, não imprime) */}
+                            <td className="px-2 py-1.5 border-r border-slate-100 nao-imprimir">
+                              {(() => {
+                                const itensPedidos = lojasVisiveis
+                                  .map((lj) => itensPorLojaECatalogo[lj]?.[it.id])
+                                  .filter(Boolean) as ComprasPedidoItem[]
+                                if (itensPedidos.length === 0) {
+                                  return <span className="text-slate-300">—</span>
+                                }
+                                const itensSemLocal = itensPedidos.filter(
+                                  (ip) => (ip.local_compra || '').trim() === '',
+                                )
+                                const alvo =
+                                  itensSemLocal.length > 0 ? itensSemLocal[0] : itensPedidos[0]
+                                const valorExibido =
+                                  locaisCompra[alvo.id] !== undefined
+                                    ? locaisCompra[alvo.id]
+                                    : alvo.local_compra || ''
+                                return (
+                                  <Input
+                                    type="text"
+                                    value={valorExibido}
+                                    placeholder="Local..."
+                                    aria-label="Local da Compra"
+                                    onChange={(e) =>
+                                      setLocaisCompra((prev) => ({
+                                        ...prev,
+                                        [alvo.id]: e.target.value,
+                                      }))
+                                    }
+                                    onBlur={(e) => handleSalvarLocalCompra(alvo, e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.currentTarget.blur()
+                                      }
+                                    }}
+                                    disabled={salvandoLocal === alvo.id}
+                                    className="h-6 px-1.5 py-0 text-[11px] w-full min-w-[110px]"
+                                  />
+                                )
+                              })()}
                             </td>
 
                             {lojasVisiveis.map((lj) => {
