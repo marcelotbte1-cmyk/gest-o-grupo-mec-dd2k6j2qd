@@ -4,6 +4,7 @@
  * e a rota pública /backend/v1/rh/pacotes-assinatura/{token} (pocketbase/hooks/rh_pacotes_assinatura.js).
  */
 import pb from '@/lib/pocketbase/client'
+import { normalizarNumeroWhatsApp } from './whatsappMetasHelper'
 
 export interface PacoteAssinatura {
   id: string
@@ -141,17 +142,21 @@ export function montarLinkPacote(token: string): string {
 }
 
 /** Monta a URL do wa.me com mensagem pré-preenchida (mesmo padrão de /rh/holerites). */
+export function montarMensagemWhatsAppPacote(link: string, nomeColaborador: string): string {
+  return encodeURIComponent(
+    `${nomeColaborador}, você tem documentos pendentes de assinatura. Acesse o link para rubricar todos de uma vez: ${link}`,
+  )
+}
+
 export function montarUrlWhatsAppPacote(
   celular: string | undefined | null,
   link: string,
   nomeColaborador: string,
 ): string {
-  const mensagem = encodeURIComponent(
-    `${nomeColaborador}, você tem documentos pendentes de assinatura. Acesse o link para rubricar todos de uma vez: ${link}`,
-  )
-  const digits = (celular || '').replace(/\D/g, '')
-  if (digits.length >= 10) {
-    return `https://wa.me/${digits}?text=${mensagem}`
+  const mensagem = montarMensagemWhatsAppPacote(link, nomeColaborador)
+  const destino = normalizarNumeroWhatsApp(celular || '')
+  if (destino.valido) {
+    return `https://wa.me/${destino.waPhone}?text=${mensagem}`
   }
   return `https://wa.me/?text=${mensagem}`
 }
@@ -218,6 +223,7 @@ export async function assinarPacotePublico(
   pacote_status?: string
   assinado_em?: string
   ip_assinatura?: string
+  documentos_anexados?: number
   falhas?: Array<{ titulo: string; erro: string }>
 }> {
   const resp = await fetch(

@@ -312,7 +312,7 @@ export function AssinaturaPacotePublica() {
               </div>
 
               {/* Rubrica registrada */}
-              {(pacote.pacote.assinatura_imagem_url || true) && (
+              {Boolean(pacote.pacote.assinatura_imagem_url) && (
                 <div className="p-3 bg-slate-50 rounded-md border space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] text-slate-700">
                     <span className="font-medium text-slate-900">Rubrica registrada:</span>

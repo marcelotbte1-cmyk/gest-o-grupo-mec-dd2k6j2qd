@@ -2,7 +2,6 @@ import { useState, useCallback } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Badge } from '@/components/ui/badge'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -15,15 +14,16 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useToast } from '@/hooks/use-toast'
-import { pb } from '@/lib/pocketbase/client'
 import { normalizarNumeroWhatsApp } from '@/services/whatsappMetasHelper'
-import type { ModeloDocumentoRH } from '@/types'
 import {
   criarPacoteAssinatura,
   montarLinkPacote,
   montarMensagemWhatsAppPacote,
   type PacoteAssinatura,
 } from '@/services/pacotesAssinatura'
+import { gerarPdfDeTexto } from '@/lib/pdfTexto'
+import { preencherPlaceholdersModelo } from '@/services/rh'
+import type { Colaborador, Loja, Empresa, ModeloDocumentoRH } from '@/types'
 
 interface ColaboradorOpcao {
   id: string
@@ -35,19 +35,25 @@ interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
   modelos: ModeloDocumentoRH[]
-  colaboradores: ColaboradorOpcao[]
+  colaboradores: Colaborador[]
+  lojas: Loja[]
+  empresas: Empresa[]
   pacoteCriado: (pacote: PacoteAssinatura) => void
 }
 
 /**
  * Criação de pacote de assinatura conjunta: colaborador ativo + modelos marcados
- * por checkbox → um único link de WhatsApp (sem modal de link, só botão que copia).
+ * por checkbox. Para cada modelo marcado é gerado um PDF (pdf-lib, mesmo motor da
+ * tela de geração) a partir de conteudo_modelo com os placeholders preenchidos;
+ * em seguida cria o pacote e abre o WhatsApp com o link único.
  */
 export function ModalNovoPacoteAssinatura({
   open,
   onOpenChange,
   modelos,
   colaboradores,
+  lojas,
+  empresas,
   pacoteCriado,
 }: Props) {
   const { toast } = useToast()
@@ -55,6 +61,7 @@ export function ModalNovoPacoteAssinatura({
   const [selecionados, setSelecionados] = useState<Record<string, boolean>>({})
   const [observacao, setObservacao] = useState('')
   const [salvando, setSalvando] = useState(false)
+  const [progresso, setProgresso] = useState('')
 
   const idsSelecionados = Object.entries(selecionados)
     .filter(([, v]) => v)
@@ -74,34 +81,114 @@ export function ModalNovoPacoteAssinatura({
     setSelecionados(mapa)
   }
 
+  /**
+   * Resolve o texto base de um modelo (mesma precedência da geração individual:
+   * conteudo_modelo preenchido vence; sem texto colado e sem extração de anexo o
+   * modelo não participa do pacote).
+   */
+  const resolverTextoBase = (m: ModeloDocumentoRH): string | null => {
+    const colado = m.conteudo_modelo && m.conteudo_modelo.trim() ? m.conteudo_modelo.trim() : ''
+    return colado || null
+  }
+
   const gerarPacote = async () => {
     if (!podeSalvar) return
     setSalvando(true)
     try {
       const colab = colaboradores.find((c) => c.id === colaboradorId)
+      const lojaAtuante = lojas.find((l) => l.id === colab?.loja_atuante_id) || null
+      const lojaRegistro = lojas.find((l) => l.id === colab?.loja_registro_id) || null
+      const empresa =
+        empresas.find((ep) => ep.id === lojaRegistro?.empresa_id) ||
+        empresas.find((ep) => ep.id === lojaAtuante?.empresa_id) ||
+        null
+
+      // 1. Gera o PDF de cada modelo selecionado (placeholder preenchido, pdf-lib)
+      const itens: Array<{
+        modelo_id: string
+        titulo: string
+        pdf_original: Blob
+        nome_arquivo: string
+      }> = []
+      const pulados: string[] = []
+      for (const [indice, modeloId] of idsSelecionados.entries()) {
+        const m = modelos.find((mm) => mm.id === modeloId)
+        if (!m) continue
+        const titulo = (m.nome && m.nome.trim()) || m.categoria || 'Documento'
+        const textoBase = resolverTextoBase(m)
+        if (!textoBase) {
+          pulados.push(titulo)
+          continue
+        }
+        setProgresso(`Gerando PDF ${indice + 1} de ${idsSelecionados.length}: ${titulo}`)
+        const textoPreenchido = preencherPlaceholdersModelo(textoBase, {
+          colaborador: colab as Colaborador,
+          lojaAtuante,
+          lojaRegistro,
+          empresa,
+        })
+        const blob = await gerarPdfDeTexto(textoPreenchido, titulo)
+        itens.push({
+          modelo_id: m.id,
+          titulo,
+          pdf_original: blob,
+          nome_arquivo: `${
+            titulo
+              .replace(/[^\p{L}\p{N} _-]/gu, '')
+              .trim()
+              .replace(/\s+/g, '_') || 'documento'
+          }.pdf`,
+        })
+      }
+
+      if (!itens.length) {
+        toast({
+          title: 'Nenhum modelo com texto cadastrado',
+          description:
+            'Os modelos marcados não possuem conteúdo em texto (conteudo_modelo). Cadastre o texto do modelo ou gere o PDF individualmente.',
+          variant: 'destructive',
+        })
+        return
+      }
+
+      // 2. Cria o pacote (pacote + itens com pdf_original)
       const pacote = await criarPacoteAssinatura({
         colaboradorId,
-        modeloIds: idsSelecionados,
+        celularEnvio: colab?.celular || '',
         observacao: observacao.trim() || undefined,
+        itens,
       })
 
-      // Link único copiado direto; WhatsApp abre com fallback genérico quando sem celular.
+      // 3. Link único copiado + WhatsApp (fallback genérico quando sem celular)
+      const link = montarLinkPacote(pacote.token)
       try {
-        await navigator.clipboard.writeText(montarLinkPacote(pacote.token))
+        await navigator.clipboard.writeText(link)
       } catch {
         // sem permissão de clipboard — link segue visível no toast
       }
 
       const destino = normalizarNumeroWhatsApp(colab?.celular || '')
-      const mensagem = montarMensagemWhatsAppPacote(pacote.token, colab?.nome_completo)
-      if (destino) {
-        window.open(`https://wa.me/${destino}?text=${mensagem}`, '_blank')
+      const mensagem = montarMensagemWhatsAppPacote(link, colab?.nome_completo || 'Colaborador')
+      if (destino.valido) {
+        window.open(`https://wa.me/${destino.waPhone}?text=${mensagem}`, '_blank')
       } else {
         window.open(`https://wa.me/?text=${mensagem}`, '_blank')
         toast({
           title: 'Colaborador sem celular cadastrado',
           description:
             'O link foi copiado. Envie por outro canal — WhatsApp aberto sem destinatário.',
+        })
+      }
+
+      if (pulados.length) {
+        toast({
+          title: 'Pacote criado com avisos',
+          description: `${itens.length} documento(s) incluído(s). Sem texto cadastrado (não incluídos): ${pulados.join(', ')}.`,
+        })
+      } else {
+        toast({
+          title: 'Pacote criado',
+          description: `${itens.length} documento(s) incluído(s). Link copiado e WhatsApp aberto para envio.`,
         })
       }
 
@@ -115,6 +202,7 @@ export function ModalNovoPacoteAssinatura({
       })
     } finally {
       setSalvando(false)
+      setProgresso('')
     }
   }
 
@@ -177,12 +265,16 @@ export function ModalNovoPacoteAssinatura({
                       checked={!!selecionados[m.id]}
                       onCheckedChange={(v) => setSelecionados((prev) => ({ ...prev, [m.id]: !!v }))}
                     />
-                    <span className="flex-1">{m.nome}</span>
+                    <span className="flex-1">{m.nome || m.categoria}</span>
                     {m.categoria && <Badge variant="outline">{m.categoria}</Badge>}
                   </label>
                 ))}
               </div>
             </ScrollArea>
+            <p className="text-[11px] text-muted-foreground">
+              Só entram no pacote os modelos com conteúdo em texto cadastrado — a partir dele o PDF
+              é gerado automaticamente com os dados do colaborador.
+            </p>
           </div>
 
           <div className="space-y-1.5">
@@ -194,6 +286,8 @@ export function ModalNovoPacoteAssinatura({
               placeholder="Ex.: assinar antes de sexta-feira"
             />
           </div>
+
+          {salvando && progresso && <p className="text-[11px] text-amber-700">{progresso}</p>}
         </div>
 
         <DialogFooter>

@@ -861,11 +861,9 @@ export function ModelosDocumentosRH() {
         open={modalPacoteAberto}
         onOpenChange={setModalPacoteAberto}
         modelos={modelosFiltrados.length > 0 ? modelosFiltrados : modelos}
-        colaboradores={colaboradores.map((c) => ({
-          id: c.id,
-          nome_completo: c.nome_completo || '',
-          celular: (c as any).celular,
-        }))}
+        colaboradores={colaboradores}
+        lojas={lojas}
+        empresas={empresas}
         pacoteCriado={(pacote: PacoteAssinatura) => {
           toast({
             title: 'Pacote de assinatura criado',
