@@ -145,8 +145,7 @@ export async function enviarPedidoLimpeza(pedidoId: string): Promise<LimpezaPedi
   return atualizado
 }
 
-export const MSG_BLOQUEIO_PEDIDO_ANTERIOR =
-  'Aguardando fechamento do pedido anterior pelo gestor de compras'
+export const MSG_BLOQUEIO_PEDIDO_ANTERIOR = 'Conclua o pedido anterior antes de enviar o próximo'
 
 export function competenciaMesAnterior(competencia: string): string {
   const comp = competencia.slice(0, 7)

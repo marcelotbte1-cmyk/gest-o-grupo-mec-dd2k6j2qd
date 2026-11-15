@@ -151,8 +151,7 @@ export function competenciaSemanaAnterior(competencia: string): string {
   return `${segunda.getFullYear()}-${p(segunda.getMonth() + 1)}-${p(segunda.getDate())}`
 }
 
-export const MSG_BLOQUEIO_PEDIDO_ANTERIOR =
-  'Aguardando fechamento do pedido anterior pelo gestor de compras'
+export const MSG_BLOQUEIO_PEDIDO_ANTERIOR = 'Conclua o pedido anterior antes de enviar o próximo'
 
 /**
  * Ciclo fechado: a loja só pode ENVIAR o pedido da semana atual quando o pedido

@@ -82,15 +82,25 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
   const [modalConferirAberto, setModalConferirAberto] = useState(false)
   const [processandoItemIds, setProcessandoItemIds] = useState<Record<string, boolean>>({})
 
-  const [concluindoLoja, setConcluindoLoja] = useState<string | null>(null)
-  const [reabrindoLoja, setReabrindoLoja] = useState<string | null>(null)
-  const [confirmacaoLoja, setConfirmacaoLoja] = useState<string | null>(null)
+  // Concluir Pedido ÚNICO (igual ao Limpeza Mensal): um botão para todos os pedidos da semana
+  const [concluindo, setConcluindo] = useState(false)
+  const [reabrindo, setReabrindo] = useState(false)
+  const [confirmacaoConcluir, setConfirmacaoConcluir] = useState(false)
+  const algumPedidoAberto = useMemo(() => pedidos.some((p) => p.status !== 'Concluído'), [pedidos])
+  const pedidoConcluido = useMemo(
+    () => pedidos.length > 0 && pedidos.every((p) => p.status === 'Concluído'),
+    [pedidos],
+  )
 
   // Ordenação dos cabeçalhos da grade (asc/desc ao clicar)
-  const [ordenacao, setOrdenacao] = useState<EstadoOrdenacao<'item' | 'unid'> | null>(null)
+  const [ordenacao, setOrdenacao] = useState<EstadoOrdenacao<'item' | 'unid' | 'local'> | null>(
+    null,
+  )
   // Valores do 'Local da Compra' por item de pedido (edição inline pelo gestor)
   const [locaisCompra, setLocaisCompra] = useState<Record<string, string>>({})
   const [salvandoLocal, setSalvandoLocal] = useState<string | null>(null)
+  // Filtro por Local da Compra ('todas' | 'Mercado Local' | 'Internet')
+  const [localFiltro, setLocalFiltro] = useState<string>('todas')
 
   // Mapeamento de pedido por código de loja ('L01', 'L06', 'L11')
   const pedidoPorLoja = useMemo(() => {
@@ -183,17 +193,45 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
     })
   }, [catalogo, categoriaFiltro, busca])
 
-  // Aplica a ordenação escolhida nos cabeçalhos (item/unid) dentro de cada categoria
+  // Valor atual do Local da Compra de um item do catálogo (primeira loja que pediu, senão a primeira)
+  const localCompraDoItem = (itemCatalogoId: string): string => {
+    const itensPedidos = lojasVisiveis
+      .map((lj) => itensPorLojaECatalogo[lj]?.[itemCatalogoId])
+      .filter(Boolean) as ComprasPedidoItem[]
+    if (itensPedidos.length === 0) return ''
+    const itensSemLocal = itensPedidos.filter((ip) => (ip.local_compra || '').trim() === '')
+    const alvo = itensSemLocal.length > 0 ? itensSemLocal[0] : itensPedidos[0]
+    return (locaisCompra[alvo.id] !== undefined ? locaisCompra[alvo.id] : alvo.local_compra) || ''
+  }
+
+  // Aplica o filtro de Local da Compra e a ordenação escolhida nos cabeçalhos
   const secoesOrdenadas = useMemo(() => {
-    if (!ordenacao) return secoesConsolidadas
-    const campo = ordenacao.campo
-    return secoesConsolidadas.map((sec) => ({
-      ...sec,
-      itens: ordenarLista(sec.itens, ordenacao, (item, c) =>
-        c === 'unid' ? item.unidade || 'UN' : item.item,
-      ),
-    }))
-  }, [secoesConsolidadas, ordenacao])
+    const aplicar = (secoes: typeof secoesConsolidadas) =>
+      secoes.map((sec) => ({
+        ...sec,
+        itens: ordenarLista(sec.itens, ordenacao, (item, c) =>
+          c === 'unid'
+            ? item.unidade || 'UN'
+            : c === 'local'
+              ? localCompraDoItem(item.id)
+              : item.item,
+        ),
+      }))
+    if (localFiltro === 'todas') return aplicar(secoesConsolidadas)
+    return aplicar(
+      secoesConsolidadas.map((sec) => ({
+        ...sec,
+        itens: sec.itens.filter((it) => localCompraDoItem(it.id).trim() === localFiltro),
+      })),
+    )
+  }, [
+    secoesConsolidadas,
+    ordenacao,
+    localFiltro,
+    itensPorLojaECatalogo,
+    lojasVisiveis,
+    locaisCompra,
+  ])
 
   // Totalizadores globais da semana
   const resumoGlobal = useMemo(() => {
@@ -263,16 +301,16 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
     setModalConferirAberto(true)
   }
 
-  // Concluir / Reabrir Pedido por loja
-  const handleConcluirLoja = async (lojaCod: string) => {
-    const ped = pedidoPorLoja[lojaCod]
-    if (!ped) return
+  // Concluir / Reabrir Pedido (único, igual ao Limpeza Mensal): conclui todos os pedidos abertos da semana
+  const handleConcluir = async () => {
     try {
-      setConcluindoLoja(lojaCod)
-      await concluirPedidoSemana(ped.id)
+      setConcluindo(true)
+      for (const ped of pedidos) {
+        if (ped.status !== 'Concluído') await concluirPedidoSemana(ped.id)
+      }
       toast({
-        title: `Pedido de ${lojaCod} concluído`,
-        description: `O pedido da semana foi marcado como Concluído e arquivado no histórico.`,
+        title: 'Pedido da semana concluído',
+        description: 'Pedidos marcados como Concluído e arquivados no Histórico.',
       })
       onRecarregar()
     } catch (err: any) {
@@ -282,19 +320,19 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
         variant: 'destructive',
       })
     } finally {
-      setConcluindoLoja(null)
+      setConcluindo(false)
     }
   }
 
-  const handleReabrirLoja = async (lojaCod: string) => {
-    const ped = pedidoPorLoja[lojaCod]
-    if (!ped) return
+  const handleReabrir = async () => {
     try {
-      setReabrindoLoja(lojaCod)
-      await reabrirPedidoSemana(ped.id)
+      setReabrindo(true)
+      for (const ped of pedidos) {
+        if (ped.status === 'Concluído') await reabrirPedidoSemana(ped.id)
+      }
       toast({
-        title: `Pedido de ${lojaCod} reaberto`,
-        description: `O status voltou para Aberto para edição.`,
+        title: 'Pedido da semana reaberto',
+        description: 'Os pedidos voltaram para Aberto para edição.',
       })
       onRecarregar()
     } catch (err: any) {
@@ -304,7 +342,7 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
         variant: 'destructive',
       })
     } finally {
-      setReabrindoLoja(null)
+      setReabrindo(false)
     }
   }
 
@@ -479,10 +517,45 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
               <option value="L06">Apenas L06</option>
               <option value="L11">Apenas L11</option>
             </select>
+
+            <select
+              value={localFiltro}
+              onChange={(e) => setLocalFiltro(e.target.value)}
+              aria-label="Filtrar por Local da Compra"
+              className="h-8 px-2 text-xs border border-slate-200 rounded bg-white text-slate-700 font-medium"
+            >
+              <option value="todas">Todos os Locais da Compra</option>
+              <option value="Mercado Local">Mercado Local</option>
+              <option value="Internet">Internet</option>
+            </select>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
+          {pedidoConcluido ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={reabrindo}
+              onClick={handleReabrir}
+              className="h-8 text-xs font-medium text-amber-700 border-amber-300 hover:bg-amber-50"
+            >
+              <RotateCcw className="w-3.5 h-3.5 mr-1" />
+              {reabrindo ? 'Reabrindo...' : 'Reabrir Pedido'}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              disabled={concluindo || !algumPedidoAberto}
+              onClick={() => setConfirmacaoConcluir(true)}
+              className="h-8 text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white"
+            >
+              <Check className="w-3.5 h-3.5 mr-1" />
+              {concluindo ? 'Concluindo...' : 'Concluir Pedido'}
+            </Button>
+          )}
           <Button
             type="button"
             variant="outline"
@@ -521,7 +594,7 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
           return (
             <div
               key={lj}
-              className="p-2.5 border border-slate-200 rounded bg-white flex items-center justify-between gap-2 shadow-2xs"
+              className="p-2.5 border border-slate-200 rounded bg-white flex items-center gap-2 shadow-2xs"
             >
               <div>
                 <p className="font-bold text-slate-900">
@@ -544,34 +617,17 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
                 </p>
               </div>
 
-              {ped && (
-                <div>
-                  {ped.status !== 'Concluído' ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={concluindoLoja === lj}
-                      onClick={() => setConfirmacaoLoja(lj)}
-                      className="h-7 text-[11px] bg-emerald-700 hover:bg-emerald-800 text-white font-semibold"
-                    >
-                      <Check className="w-3 h-3 mr-1" />
-                      {concluindoLoja === lj ? 'Concluindo...' : 'Concluir'}
-                    </Button>
-                  ) : (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={reabrindoLoja === lj}
-                      onClick={() => handleReabrirLoja(lj)}
-                      className="h-7 text-[11px] text-amber-700 border-amber-300 hover:bg-amber-50"
-                    >
-                      <RotateCcw className="w-3 h-3 mr-1" />
-                      Reabrir
-                    </Button>
-                  )}
-                </div>
-              )}
+              <span
+                className={`text-[11px] font-semibold whitespace-nowrap ${
+                  status === 'Concluído'
+                    ? 'text-emerald-700'
+                    : status === 'Enviado'
+                      ? 'text-blue-700'
+                      : 'text-amber-700'
+                }`}
+              >
+                {status}
+              </span>
             </div>
           )
         })}
@@ -631,7 +687,12 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
                     />
                   </th>
                   <th className="px-2 py-2 text-left border-r border-slate-200 w-40 nao-imprimir">
-                    Local da Compra
+                    <CabecalhoOrdenavel
+                      campo="local"
+                      label="Local da Compra"
+                      ordenacao={ordenacao}
+                      onOrdenar={(campo) => setOrdenacao((prev) => alternarOrdenacao(prev, campo))}
+                    />
                   </th>
                   {lojasVisiveis.map((lj) => (
                     <th
@@ -736,26 +797,17 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
                                     ? locaisCompra[alvo.id]
                                     : alvo.local_compra || ''
                                 return (
-                                  <Input
-                                    type="text"
+                                  <select
                                     value={valorExibido}
-                                    placeholder="Local..."
                                     aria-label="Local da Compra"
-                                    onChange={(e) =>
-                                      setLocaisCompra((prev) => ({
-                                        ...prev,
-                                        [alvo.id]: e.target.value,
-                                      }))
-                                    }
-                                    onBlur={(e) => handleSalvarLocalCompra(alvo, e.target.value)}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter') {
-                                        e.currentTarget.blur()
-                                      }
-                                    }}
+                                    onChange={(e) => handleSalvarLocalCompra(alvo, e.target.value)}
                                     disabled={salvandoLocal === alvo.id}
-                                    className="h-6 px-1.5 py-0 text-[11px] w-full min-w-[110px]"
-                                  />
+                                    className="h-6 px-1.5 py-0 text-[11px] w-full min-w-[110px] border border-slate-200 rounded bg-white text-slate-700"
+                                  >
+                                    <option value="">Selecione...</option>
+                                    <option value="Mercado Local">Mercado Local</option>
+                                    <option value="Internet">Internet</option>
+                                  </select>
                                 )
                               })()}
                             </td>
@@ -862,19 +914,16 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
         }}
       />
 
-      {/* Confirmação antes de concluir o pedido da loja (arquiva no Histórico) */}
+      {/* Confirmação antes de concluir o pedido da semana (arquiva no Histórico) */}
       <ModalConfirmacao
-        aberto={!!confirmacaoLoja}
-        onOpenChange={(aberto) => {
-          if (!aberto) setConfirmacaoLoja(null)
-        }}
-        titulo={`Concluir pedido de ${confirmacaoLoja || ''}`}
-        descricao="O pedido será marcado como Concluído e arquivado no Histórico. Ao concluir, as lojas ficam liberadas para enviar o pedido da próxima semana. Deseja continuar?"
+        aberto={confirmacaoConcluir}
+        onOpenChange={setConfirmacaoConcluir}
+        titulo="Concluir Pedido da Semana"
+        descricao="Todos os pedidos da semana serão marcados como Concluído e arquivados no Histórico. Ao concluir, as lojas ficam liberadas para enviar o pedido da próxima semana. Deseja continuar?"
         rotuloConfirmar="Concluir Pedido"
         onConfirmar={() => {
-          const lj = confirmacaoLoja
-          setConfirmacaoLoja(null)
-          if (lj) handleConcluirLoja(lj)
+          setConfirmacaoConcluir(false)
+          handleConcluir()
         }}
       />
     </div>
