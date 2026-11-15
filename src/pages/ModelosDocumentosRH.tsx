@@ -25,6 +25,7 @@ import {
   Paperclip,
   Download,
   FileSignature,
+  MessageCircle,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -73,6 +74,9 @@ import { extrairTextoDeDocxComTimeout } from '@/lib/docxExtractor'
 import { Colaborador, Loja, Empresa } from '@/types'
 import { ModalNovoPacoteAssinatura } from '@/components/rh/ModalNovoPacoteAssinatura'
 import { PacoteAssinatura } from '@/services/pacotesAssinatura'
+import { criarPacoteAssinatura, montarLinkPacote } from '@/services/pacotesAssinatura'
+import { gerarPdfDeTexto } from '@/lib/pdfTexto'
+import { normalizarNumeroWhatsApp } from '@/services/whatsappMetasHelper'
 
 export function ModelosDocumentosRH() {
   const { hasAccessRH, user } = useAuth()
@@ -133,6 +137,7 @@ export function ModelosDocumentosRH() {
 
   // Pacote de assinatura conjunta
   const [modalPacoteAberto, setModalPacoteAberto] = useState(false)
+  const [enviandoWhatsIndividual, setEnviandoWhatsIndividual] = useState(false)
 
   const carregarTudo = async () => {
     try {
@@ -759,6 +764,92 @@ export function ModelosDocumentosRH() {
       return
     }
     handleImprimir()
+  }
+
+  // Enviar documento individual por WhatsApp (mesmo padrão de /rh/holerites):
+  // gera o PDF já preenchido, cria um pacote de 1 documento para obter o link
+  // público de assinatura e abre o wa.me com o celular do colaborador; sem
+  // celular, abre wa.me genérico + toast de aviso. Sem modal de link.
+  const handleEnviarDocumentoWhatsApp = async () => {
+    const colab = colaboradores.find((c) => c.id === colaboradorSelecionadoId)
+    if (!colab || !modeloSelecionado || !textoGerado) {
+      toast({
+        title: 'Selecione um colaborador',
+        description: 'É necessário selecionar o colaborador e gerar o documento antes do envio.',
+        variant: 'destructive',
+      })
+      return
+    }
+    if (camposFaltantes.length > 0) {
+      toast({
+        title: 'Envio bloqueado: dados incompletos',
+        description: `O documento possui ${camposFaltantes.length} campo(s) pendente(s) (${camposFaltantes.join(', ')}). Preencha o cadastro ou o texto para liberar o envio.`,
+        variant: 'destructive',
+      })
+      return
+    }
+
+    setEnviandoWhatsIndividual(true)
+    try {
+      const titulo = getNomeExibicaoModelo(modeloSelecionado)
+      const pdfBlob = await gerarPdfDeTexto(textoGerado, titulo)
+      const nomeBase = `${titulo} - ${colab.nome_completo}`
+        .replace(/[^a-zA-Z0-9]/g, '_')
+        .replace(/_+/g, '_')
+
+      const pacote = await criarPacoteAssinatura({
+        colaboradorId: colab.id,
+        celularEnvio: colab.celular || '',
+        observacao: `Documento individual gerado pelo RH (${titulo})`,
+        itens: [
+          {
+            modelo_id: modeloSelecionado.id,
+            titulo,
+            pdf_original: pdfBlob,
+            nome_arquivo: `${nomeBase}.pdf`,
+          },
+        ],
+      })
+
+      const linkAssinatura = montarLinkPacote(pacote.token)
+      const mensagem = `Olá ${colab.nome_completo}! Segue o link para assinatura eletrônica do documento "${titulo}" do Grupo MeC:\n\n${linkAssinatura}\n\nPor favor, confira os dados e assine eletronicamente.`
+      const encoded = encodeURIComponent(mensagem)
+
+      const numero = normalizarNumeroWhatsApp(colab.celular || '')
+      if (numero.valido && numero.waPhone) {
+        window.open(
+          `https://wa.me/${numero.waPhone}?text=${encoded}`,
+          '_blank',
+          'noopener,noreferrer',
+        )
+      } else {
+        window.open(`https://wa.me/?text=${encoded}`, '_blank', 'noopener,noreferrer')
+        toast({
+          title: 'Colaborador sem celular cadastrado — selecione o contato manualmente',
+          description: 'O WhatsApp foi aberto com a mensagem pronta, sem número preenchido.',
+        })
+      }
+
+      try {
+        await navigator.clipboard.writeText(linkAssinatura)
+      } catch {
+        // clipboard pode estar indisponível — o envio já foi feito
+      }
+
+      toast({
+        title: 'Documento enviado para assinatura',
+        description: 'Link de assinatura copiado para a área de transferência e WhatsApp aberto.',
+      })
+    } catch (err: any) {
+      console.error('Erro ao enviar documento por WhatsApp:', err)
+      toast({
+        title: 'Erro ao enviar por WhatsApp',
+        description: err?.message || 'Falha ao preparar o documento para assinatura.',
+        variant: 'destructive',
+      })
+    } finally {
+      setEnviandoWhatsIndividual(false)
+    }
   }
 
   const handleImprimir = () => {
@@ -1532,6 +1623,19 @@ export function ModelosDocumentosRH() {
               </Button>
 
               <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleEnviarDocumentoWhatsApp}
+                  disabled={!textoGerado || camposFaltantes.length > 0 || enviandoWhatsIndividual}
+                  className="text-xs h-8 border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+                  title="Gera o PDF preenchido e envia o link de assinatura pelo WhatsApp do colaborador"
+                >
+                  <MessageCircle className="w-3.5 h-3.5 mr-1" />
+                  {enviandoWhatsIndividual ? 'Preparando...' : 'Enviar por WhatsApp'}
+                </Button>
+
                 <Button
                   type="button"
                   variant="outline"
