@@ -112,7 +112,8 @@ export async function criarPacoteAssinatura(params: {
     await pb.collection('rh_pacotes_assinatura_itens').create(fd)
   }
 
-  return { ...pacote, token } as PacoteAssinatura
+  const pacoteTipado = pacote as unknown as PacoteAssinatura
+  return { ...pacoteTipado, token }
 }
 
 /** Lista pacotes recentes (com colaborador expandido). */
@@ -121,7 +122,7 @@ export async function listarPacotes(limit = 30): Promise<PacoteAssinatura[]> {
     sort: '-created',
     expand: 'colaborador_id,criado_por_id',
   })
-  return res.items as unknown as PacoteAssinatura[]
+  return res.items.map((r) => r as unknown as PacoteAssinatura)
 }
 
 /** Itens de um pacote. */
@@ -130,7 +131,7 @@ export async function listarItensPacote(pacoteId: string): Promise<ItemPacoteAss
     filter: `pacote_id="${pacoteId}"`,
     sort: 'created',
   })
-  return res as unknown as ItemPacoteAssinatura[]
+  return (res as unknown as ItemPacoteAssinatura[]) ?? []
 }
 
 /** Link único do pacote (rota pública). */
@@ -158,4 +159,76 @@ export function montarUrlWhatsAppPacote(
 /** Exclui pacote (itens caem por cascadeDelete). */
 export async function excluirPacote(pacoteId: string): Promise<void> {
   await pb.collection('rh_pacotes_assinatura').delete(pacoteId)
+}
+
+export interface ItemPacotePublico {
+  id: string
+  titulo: string
+  status: 'pendente' | 'assinado'
+  assinado_em?: string
+  pdf_original_url?: string | null
+  pdf_assinado_url?: string | null
+}
+
+export interface RespostaPacotePublico {
+  pacote: {
+    id: string
+    status: 'pendente' | 'assinado'
+    assinado_em?: string
+    ip_assinatura?: string
+    assinatura_nome?: string
+    assinatura_cpf?: string
+    assinatura_imagem_url?: string | null
+    criado_por_nome?: string
+    observacao?: string
+    colaborador?: { id: string; nome_completo: string; cpf?: string } | null
+  }
+  itens: ItemPacotePublico[]
+}
+
+export interface PayloadAssinaturaPacote {
+  cpf: string
+  nome: string
+  imagem_base64: string
+  assinados: Array<{ item_id: string; pdf_base64: string; titulo: string }>
+}
+
+/** Base absoluta do backend (rota custom /backend/v1/ não é servida pelo host estático). */
+function baseUrlBackend(): string {
+  return (pb.baseUrl || '').replace(/\/+$/, '')
+}
+
+/** GET público do pacote por token (rota custom /backend/v1/rh/pacotes-assinatura/{token}). */
+export async function obterPacotePublicoPorToken(token: string): Promise<RespostaPacotePublico> {
+  const resp = await fetch(
+    `${baseUrlBackend()}/backend/v1/rh/pacotes-assinatura/${encodeURIComponent(token)}`,
+  )
+  const json = await resp.json().catch(() => ({}))
+  if (!resp.ok) throw new Error(json?.error || 'Falha ao carregar pacote de assinatura.')
+  return json as RespostaPacotePublico
+}
+
+/** POST público da rubrica única (PDFs já carimbados no navegador, em base64). */
+export async function assinarPacotePublico(
+  token: string,
+  payload: PayloadAssinaturaPacote,
+): Promise<{
+  success: boolean
+  message?: string
+  pacote_status?: string
+  assinado_em?: string
+  ip_assinatura?: string
+  falhas?: Array<{ titulo: string; erro: string }>
+}> {
+  const resp = await fetch(
+    `${baseUrlBackend()}/backend/v1/rh/pacotes-assinatura/${encodeURIComponent(token)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  )
+  const json = await resp.json().catch(() => ({}))
+  if (!resp.ok) throw new Error(json?.error || 'Erro ao registrar assinatura do pacote.')
+  return json
 }

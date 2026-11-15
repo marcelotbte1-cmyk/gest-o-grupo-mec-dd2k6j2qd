@@ -54,6 +54,7 @@ import { RelatorioGestaoColaboradores } from '@/pages/RelatorioGestaoColaborador
 import { FormularioAdmissao } from '@/pages/FormularioAdmissao'
 import { AssinaturaFolhaPontoPublica } from '@/pages/AssinaturaFolhaPontoPublica'
 import { AssinaturaHoleritePublica } from '@/pages/AssinaturaHoleritePublica'
+import { AssinaturaPacotePublica } from '@/pages/AssinaturaPacotePublica'
 import { HoleritesPage } from '@/pages/Holerites'
 import { PoliticaSalarial } from '@/pages/PoliticaSalarial'
 import { ResumoContabilidade } from '@/pages/ResumoContabilidade'
@@ -190,6 +191,7 @@ export function App() {
                 <Route path="/assinar-ponto/:token" element={<AssinaturaFolhaPontoPublica />} />
                 <Route path="/assinar/:token" element={<AssinaturaFolhaPontoPublica />} />
                 <Route path="/assinar-holerite/:token" element={<AssinaturaHoleritePublica />} />
+                <Route path="/assinar-pacote/:token" element={<AssinaturaPacotePublica />} />
 
                 {/* Rotas Autenticadas */}
                 <Route

@@ -24,6 +24,7 @@ import {
   RotateCcw,
   Paperclip,
   Download,
+  FileSignature,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -70,6 +71,8 @@ import {
 } from '@/services/rh'
 import { extrairTextoDeDocxComTimeout } from '@/lib/docxExtractor'
 import { Colaborador, Loja, Empresa } from '@/types'
+import { ModalNovoPacoteAssinatura } from '@/components/rh/ModalNovoPacoteAssinatura'
+import { PacoteAssinatura } from '@/services/pacotesAssinatura'
 
 export function ModelosDocumentosRH() {
   const { hasAccessRH, user } = useAuth()
@@ -127,6 +130,9 @@ export function ModelosDocumentosRH() {
   // Exclusão
   const [alertaExclusaoAberto, setAlertaExclusaoAberto] = useState(false)
   const [modeloParaExcluir, setModeloParaExcluir] = useState<ModeloDocumentoRH | null>(null)
+
+  // Pacote de assinatura conjunta
+  const [modalPacoteAberto, setModalPacoteAberto] = useState(false)
 
   const carregarTudo = async () => {
     try {
@@ -836,8 +842,37 @@ export function ModelosDocumentosRH() {
               Novo Modelo
             </Button>
           )}
+          {hasAccessRH && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setModalPacoteAberto(true)}
+              className="text-xs h-9 shadow-sm border-amber-300 text-amber-700 hover:bg-amber-50"
+            >
+              <FileSignature className="w-4 h-4 mr-1.5" />
+              Assinatura Conjunta
+            </Button>
+          )}
         </div>
       </div>
+
+      {/* Modal do pacote de assinatura conjunta */}
+      <ModalNovoPacoteAssinatura
+        open={modalPacoteAberto}
+        onOpenChange={setModalPacoteAberto}
+        modelos={modelosFiltrados.length > 0 ? modelosFiltrados : modelos}
+        colaboradores={colaboradores.map((c) => ({
+          id: c.id,
+          nome_completo: c.nome_completo || '',
+          celular: (c as any).celular,
+        }))}
+        pacoteCriado={(pacote: PacoteAssinatura) => {
+          toast({
+            title: 'Pacote de assinatura criado',
+            description: 'Link copiado para a área de transferência e WhatsApp aberto para envio.',
+          })
+        }}
+      />
 
       {/* Barra de Filtros */}
       <Card className="border-slate-200 shadow-sm bg-white">
