@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-16T15:34:33.376Z",
+  "generatedAt": "2026-11-16T21:35:02.778Z",
   "collections": [
     {
       "name": "users",
@@ -4082,6 +4082,24 @@
           "type": "file",
           "required": false,
           "system": false
+        },
+        {
+          "name": "reaberta_por_rh",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "reabertura_justificativa",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "reabertura_por_nome",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -4256,7 +4274,8 @@
             "folga_compensatoria",
             "falta_injustificada",
             "falta_justificada",
-            "afastado"
+            "afastado",
+            "ferias"
           ]
         },
         {
@@ -4286,6 +4305,30 @@
         {
           "name": "horas_justificadas_minutos",
           "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "correcao_solicitada",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "correcao_obs",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "reaberto_ate",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "preenchido_em",
+          "type": "text",
           "required": false,
           "system": false
         }
@@ -8819,6 +8862,176 @@
       "indexes": [
         "CREATE INDEX idx_pacotes_assin_itens_pacote ON rh_pacotes_assinatura_itens (pacote_id)"
       ]
+    },
+    {
+      "name": "produtos_catalogo",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": null
+      },
+      "fields": [
+        {
+          "name": "loja_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "codigo",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "descricao",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "preco_custo",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "preco_venda",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ativo",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_produtos_cat_loja_codigo ON produtos_catalogo (loja_id, codigo)"
+      ]
+    },
+    {
+      "name": "perdas_registros",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": null
+      },
+      "fields": [
+        {
+          "name": "loja_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "data",
+          "type": "date",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "produto_catalogo_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "produtos_catalogo"
+        },
+        {
+          "name": "produto_descricao",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "quantidade",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "preco_custo",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "preco_venda",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_custo",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "motivo",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["rascunho", "fechado"]
+        },
+        {
+          "name": "competencia",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "criado_por_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": ["CREATE INDEX idx_perdas_reg_loja_data ON perdas_registros (loja_id, data)"]
     }
   ]
 }
