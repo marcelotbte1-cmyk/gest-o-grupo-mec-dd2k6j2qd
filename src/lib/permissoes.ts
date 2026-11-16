@@ -51,6 +51,7 @@ export type SubmoduloPermissao =
   // Gestão
   | 'mercado_semanal'
   | 'limpeza_mensal'
+  | 'perdas'
   | 'metas'
   | 'impostos'
   | 'contratos_locacao'
@@ -193,6 +194,20 @@ const REGISTRO_MODULOS: ItemSubmoduloConfig[] = [
       'Gerente de Loja': { visualizar: true, criar: true, editar: true, excluir: false },
       'Responsável pelas Compras': TOTAL_SEM_EXCLUIR,
       'Compras/Logística': TOTAL_SEM_EXCLUIR,
+    },
+  },
+  {
+    id: 'perdas',
+    nome: 'Perdas',
+    descricao:
+      'Lançamento de perdas de estoque com fechamento mensal e despesa no grupo Perdas (lojas L06 e L11)',
+    grupo: 'Gestão',
+    ordem: 14.7,
+    padroesPerfil: {
+      Administrador: TOTAL_TOTAL,
+      Financeiro: TOTAL_TOTAL,
+      'Auxiliar Financeiro': TOTAL_SEM_EXCLUIR,
+      'Gerente de Loja': { visualizar: true, criar: true, editar: true, excluir: false },
     },
   },
   // ==========================================
@@ -1304,6 +1319,7 @@ export function rotaPermitidaLojaGerente(pathname: string): boolean {
   if (p === '/compras-semanais') return true
   if (p === '/mercado-semanal') return true
   if (p === '/limpeza-mensal') return true
+  if (p === '/perdas') return true
 
   // Módulos restritos para perfil estrito de loja/gerente
   if (p === '/cartao-empresa') return false

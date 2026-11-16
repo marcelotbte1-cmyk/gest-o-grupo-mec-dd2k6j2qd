@@ -22,6 +22,7 @@ import Contratos from '@/pages/Contratos'
 import Despesas from '@/pages/Despesas'
 import CartaoEmpresa from '@/pages/CartaoEmpresa'
 import Compras from '@/pages/Compras'
+import Perdas from '@/pages/Perdas'
 import ComprasSemanais from '@/pages/ComprasSemanais'
 import LimpezaMensal from '@/pages/LimpezaMensal'
 import Logistica from '@/pages/Logistica'
@@ -345,6 +346,14 @@ export function App() {
                   element={
                     <ProtectedRoute submodulo="limpeza_mensal" acao="visualizar">
                       <LimpezaMensal />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/perdas"
+                  element={
+                    <ProtectedRoute submodulo="perdas" acao="visualizar">
+                      <Perdas />
                     </ProtectedRoute>
                   }
                 />

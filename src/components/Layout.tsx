@@ -325,6 +325,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           visible: can('limpeza_mensal', 'visualizar'),
         },
         {
+          label: 'Perdas',
+          path: '/perdas',
+          icon: PackageMinus,
+          visible: can('perdas', 'visualizar'),
+        },
+        {
           label: 'Manutenção',
           path: '/manutencao',
           icon: Wrench,
@@ -343,6 +349,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           path: '/limpeza-mensal',
           icon: SprayCan,
           visible: can('limpeza_mensal', 'visualizar'),
+        },
+        {
+          label: 'Perdas',
+          path: '/perdas',
+          icon: PackageMinus,
+          visible: can('perdas', 'visualizar'),
         },
         {
           label: 'Compras',
