@@ -202,25 +202,25 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           label: 'Fechamento Diário',
           path: '/fechamento/novo',
           icon: Receipt,
-          visible: true,
+          visible: can('fechamentos', 'visualizar'),
         },
         {
           label: 'Histórico de Fechamentos',
           path: '/fechamentos',
           icon: Receipt,
-          visible: true,
+          visible: can('historico_fechamentos', 'visualizar'),
         },
         {
           label: 'Caixinha',
           path: '/caixinha',
           icon: Wallet,
-          visible: true,
+          visible: can('caixinha', 'visualizar'),
         },
         {
           label: 'Metas',
           path: '/metas',
           icon: Target,
-          visible: true,
+          visible: can('metas', 'visualizar'),
         },
       ].filter((item) => item.visible !== false)
     : [
@@ -328,7 +328,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           label: 'Manutenção',
           path: '/manutencao',
           icon: Wrench,
-          visible: true,
+          visible: can('manutencao', 'visualizar'),
         },
       ].filter((item) => item.visible !== false)
     : [
@@ -370,15 +370,15 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           label: 'Folha de Ponto',
           path: '/rh/folhas-ponto',
           icon: Clock,
-          visible: true,
+          visible: can('ponto', 'visualizar'),
         },
         {
           label: 'Holerite',
           path: '/rh/holerites',
           icon: FileText,
-          visible: true,
+          visible: can('holerites', 'visualizar'),
         },
-      ]
+      ].filter((item) => item.visible !== false)
     : hasAccessRH
       ? [
           {
