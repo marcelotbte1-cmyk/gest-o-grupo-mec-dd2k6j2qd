@@ -74,6 +74,7 @@ import {
   getMatrizPermissoes,
   salvarMatrizPermissoes,
   normalizarPerfil,
+  ehPerfilLojaOuGerente,
 } from '@/lib/permissoes'
 import { registrarAuditoriaAdmin } from '@/services/usuarios'
 
@@ -84,6 +85,22 @@ function criarSubmodulosZerados(): Record<SubmoduloPermissao, AcoesPermissao> {
   }
   return result
 }
+
+/**
+ * Parte 2 — os 7 módulos do menu de perfil de loja/gerente cuja visibilidade
+ * depende de can(modulo,'visualizar') na matriz. Mesma lista usada pelo gate
+ * do menu lateral em Layout.tsx (fechamentos, historico_fechamentos, caixinha,
+ * metas, ponto, holerites, manutencao).
+ */
+const MODULOS_MENU_LOJA: { id: SubmoduloPermissao; nome: string }[] = [
+  { id: 'fechamentos', nome: 'Fechamento Diário' },
+  { id: 'historico_fechamentos', nome: 'Histórico de Fechamentos' },
+  { id: 'caixinha', nome: 'Caixinha' },
+  { id: 'metas', nome: 'Metas' },
+  { id: 'ponto', nome: 'Folha de Ponto' },
+  { id: 'holerites', nome: 'Holerite' },
+  { id: 'manutencao', nome: 'Manutenção' },
+]
 
 interface UserItem {
   id: string
@@ -128,6 +145,9 @@ export const AdminUsuarios: React.FC = () => {
   const [perfilEmEdicao, setPerfilEmEdicao] = useState<PerfilInfo | null>(null)
   const [novoNomePerfil, setNovoNomePerfil] = useState('')
   const [novaDescPerfil, setNovaDescPerfil] = useState('')
+  const [permissoesLojaEmEdicao, setPermissoesLojaEmEdicao] = useState<
+    Record<string, AcoesPermissao>
+  >({})
 
   const [modalExcluirPerfilAberto, setModalExcluirPerfilAberto] = useState(false)
   const [perfilParaExcluir, setPerfilParaExcluir] = useState<PerfilInfo | null>(null)
@@ -450,6 +470,24 @@ export const AdminUsuarios: React.FC = () => {
     setPerfilEmEdicao(p)
     setNovoNomePerfil(p.nome)
     setNovaDescPerfil(p.descricao)
+
+    // Parte 2: carregar as permissões atuais dos 7 módulos do menu de loja
+    if (ehPerfilLojaOuGerente(p.key)) {
+      const linhaMatriz = matriz[p.key] || {}
+      const inicialLoja: Record<string, AcoesPermissao> = {}
+      for (const m of MODULOS_MENU_LOJA) {
+        inicialLoja[m.id] = {
+          ...(linhaMatriz[m.id] || {
+            visualizar: false,
+            criar: false,
+            editar: false,
+            excluir: false,
+          }),
+        }
+      }
+      setPermissoesLojaEmEdicao(inicialLoja)
+    }
+
     setModalEditarPerfilAberto(true)
   }
 
@@ -571,6 +609,24 @@ export const AdminUsuarios: React.FC = () => {
           title: 'Perfil atualizado!',
           description: `O perfil foi atualizado para "${nomeLimpo}".`,
         })
+      }
+
+      // Parte 2: salvar junto com o restante do perfil as permissões dos 7
+      // módulos do menu de loja, no mesmo formato da matriz (AcoesPermissao).
+      if (ehPerfilLojaOuGerente(oldKey)) {
+        const novaMatriz: MatrizPermissoes = { ...matriz }
+        novaMatriz[oldKey] = {
+          ...criarSubmodulosZerados(),
+          ...(novaMatriz[oldKey] || {}),
+          ...permissoesLojaEmEdicao,
+        }
+        if (oldKey !== newKey && novaMatriz[oldKey]) {
+          novaMatriz[newKey] = novaMatriz[oldKey]
+          delete novaMatriz[oldKey]
+        }
+        await atualizarMatrizPermissoes(novaMatriz)
+        setMatriz(novaMatriz)
+        setMatrizOriginal(JSON.parse(JSON.stringify(novaMatriz)))
       }
 
       setModalEditarPerfilAberto(false)
@@ -1832,6 +1888,75 @@ export const AdminUsuarios: React.FC = () => {
                 placeholder="Ex: Responsável financeiro e fechamento de despesas..."
               />
             </div>
+
+            {/* Parte 2 — permissões dos 7 módulos do menu de loja (apenas perfis de loja/gerente) */}
+            {perfilEmEdicao && ehPerfilLojaOuGerente(perfilEmEdicao.key) && (
+              <div className="space-y-2 rounded-md border border-slate-200 bg-slate-50/70 p-3">
+                <p className="text-xs font-semibold text-slate-700">
+                  Permissões dos itens do menu da loja
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Desmarcar “Visualizar” esconde o item do menu para os usuários deste perfil.
+                </p>
+                <div className="grid grid-cols-1 gap-1.5">
+                  {MODULOS_MENU_LOJA.map((m) => {
+                    const perm = permissoesLojaEmEdicao[m.id] || {
+                      visualizar: false,
+                      criar: false,
+                      editar: false,
+                      excluir: false,
+                    }
+                    const toggle = (acao: keyof AcoesPermissao) => {
+                      setPermissoesLojaEmEdicao((prev) => ({
+                        ...prev,
+                        [m.id]: {
+                          visualizar: false,
+                          criar: false,
+                          editar: false,
+                          excluir: false,
+                          ...prev[m.id],
+                          [acao]: !perm[acao],
+                        },
+                      }))
+                    }
+                    return (
+                      <div
+                        key={m.id}
+                        className="flex items-center justify-between gap-3 rounded border border-slate-100 bg-white px-2.5 py-1.5"
+                      >
+                        <span className="text-xs font-medium text-slate-800">{m.nome}</span>
+                        <div className="flex items-center gap-3">
+                          {(
+                            [
+                              ['visualizar', 'Visualizar'],
+                              ['criar', 'Criar'],
+                              ['editar', 'Editar'],
+                              ['excluir', 'Excluir'],
+                            ] as [keyof AcoesPermissao, string][]
+                          ).map(([acao, rotulo]) => (
+                            <label
+                              key={acao}
+                              className="flex items-center gap-1 text-[11px] text-slate-600 cursor-pointer select-none"
+                            >
+                              <Checkbox
+                                checked={Boolean(perm[acao])}
+                                onCheckedChange={() => toggle(acao)}
+                                className={
+                                  acao === 'excluir'
+                                    ? 'data-[state=checked]:bg-red-600 data-[state=checked]:border-red-600'
+                                    : 'data-[state=checked]:bg-emerald-600 data-[state=checked]:border-emerald-600'
+                                }
+                              />
+                              {rotulo}
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
 
             <DialogFooter className="pt-2">
               <Button
