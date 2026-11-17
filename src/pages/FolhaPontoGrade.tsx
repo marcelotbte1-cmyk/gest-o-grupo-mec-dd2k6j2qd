@@ -581,8 +581,18 @@ export function FolhaPontoGrade() {
         const mm = String(agora.getMinutes()).padStart(2, '0')
         const ss = String(agora.getSeconds()).padStart(2, '0')
         setUltimoAutosaveEm(`${hh}:${mm}:${ss}`)
-      } catch (e) {
-        console.warn('Erro silencioso no autosave:', e)
+      } catch (e: any) {
+        // O servidor (ponto_bloqueio.js) devolve 400 'Dia trancado...' quando o
+        // prazo D+1 de algum dia alterado já venceu — mostrar o motivo na tela
+        // em vez de falhar em silêncio.
+        const msg = String(e?.message || e?.response?.message || '')
+        const travado =
+          /Dia trancado/i.test(msg) || e?.status === 400 || e?.response?.status === 400
+        if (msg) {
+          toast.error(`Autosave não concluído: ${msg}`, { duration: travado ? 8000 : 5000 })
+        } else {
+          console.warn('Erro silencioso no autosave:', e)
+        }
         setStatusAutosave('erro')
       }
     }, 1500)

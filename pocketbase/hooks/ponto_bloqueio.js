@@ -68,17 +68,22 @@ onRecordUpdate((e) => {
       dataPreenchimento = e.record.getString('preenchido_em') || ''
     } catch (_) {}
     if (!dataPreenchimento) {
-      // Dia com batidas mas sem estampa (grades antigas): usa created.
+      // Dia com batidas mas SEM estampa (grades geradas em massa antes da
+      // estampa existir): NUNCA usar created como referência de prazo — created
+      // é antigo e trancava a folha inteira. É o primeiro preenchimento legítimo
+      // que o servidor está vendo: estampa AGORA e LIBERA o save; o prazo D+1
+      // passa a valer a partir desta estampa.
+      const agoraIso = agora.toISOString()
       try {
-        dataPreenchimento = e.record.getString('created') || ''
+        e.record.set('preenchido_em', agoraIso)
       } catch (_) {}
-      if (!dataPreenchimento) {
-        try {
-          dataPreenchimento = String(e.record.created() || '')
-        } catch (_) {}
-      }
+      dataPreenchimento = agoraIso
+      console.log(
+        'ponto_bloqueio: dia com batidas sem preenchido_em — estampado agora, save liberado, id=' +
+          String(e.record.id || ''),
+      )
     } else {
-      // Garante a estampa persistida na primeira gravação com batidas.
+      // Garante a estampa persistida (preenchido_em já existia).
       try {
         e.record.set('preenchido_em', dataPreenchimento)
       } catch (_) {}
