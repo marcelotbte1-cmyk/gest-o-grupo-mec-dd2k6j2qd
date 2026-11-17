@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-17T13:35:47.097Z",
+  "generatedAt": "2026-11-17T15:17:10.128Z",
   "collections": [
     {
       "name": "users",
@@ -8871,7 +8871,7 @@
         "view": "@request.auth.id != ''",
         "create": "@request.auth.id != ''",
         "update": "@request.auth.id != ''",
-        "delete": null
+        "delete": "@request.auth.id != ''"
       },
       "fields": [
         {
@@ -8938,7 +8938,7 @@
         "view": "@request.auth.id != ''",
         "create": "@request.auth.id != ''",
         "update": "@request.auth.id != ''",
-        "delete": null
+        "delete": "@request.auth.id != ''"
       },
       "fields": [
         {
