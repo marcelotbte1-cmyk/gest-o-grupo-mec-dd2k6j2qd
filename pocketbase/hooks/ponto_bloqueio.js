@@ -106,6 +106,26 @@ onRecordUpdate((e) => {
     prazo.setDate(prazo.getDate() + 1)
     prazo.setHours(23, 59, 59, 999)
     if (agora.getTime() > prazo.getTime()) {
+      // Ciclo de correção do gerente: quando a folha do mês tem
+      // motivo_solicitacao_ajuste preenchido ("Solicitar correção"), o dia está
+      // REABERTO para o colaborador corrigir até o fim do mês da competência ou
+      // até salvar a correção (o front limpa o campo após salvar) — não recusa.
+      // Gerente de loja continua SEM editar folha de funcionário. created nunca
+      // é usado como referência; falha na verificação NÃO libera (recusa normal).
+      try {
+        const folhaId = String(e.record.getString('folha_id') || '')
+        const perfilSemReabertura =
+          perfil === 'gerente de loja' || perfil === 'gerente' || perfil === 'rh'
+        if (folhaId && !perfilSemReabertura) {
+          const folhaRec = $app.findRecordById('ponto_folhas', folhaId)
+          const motivoAjuste = String(folhaRec.getString('motivo_solicitacao_ajuste') || '').trim()
+          if (motivoAjuste) {
+            return e.next()
+          }
+        }
+      } catch (_) {
+        // Não conseguiu verificar: segue para a recusa normal (não libera).
+      }
       // ÚNICO ponto em que o hook recusa o save: regra D+1 realmente aplicável.
       return e.json(
         400,
