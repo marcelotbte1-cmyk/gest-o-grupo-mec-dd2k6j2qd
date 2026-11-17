@@ -1044,6 +1044,13 @@ export interface PontoFolha {
 
   enviado_para_assinatura_em?: string
 
+  // Ciclo de correção do gerente (migração 0224, hook ponto_bloqueio.js):
+  // motivo preenchido reabre os dias solicitados para o funcionário até o fim
+  // do mês em conferência ou até salvar a correção — o que vier primeiro.
+  motivo_solicitacao_ajuste?: string
+  solicitado_ajuste_em?: string
+  solicitado_ajuste_por?: string
+
   created?: string
   updated?: string
   expand?: {

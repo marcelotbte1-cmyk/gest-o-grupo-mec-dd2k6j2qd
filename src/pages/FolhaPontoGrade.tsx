@@ -84,6 +84,7 @@ import {
   podeEditarFolhaPonto,
   diaEditavelFuncionario,
   motivoTrancadoDia,
+  fimDoMesCompetencia,
 } from '@/services/pontoBloqueio'
 
 /** Imprime sem nome de arquivo no cabeçalho: zera document.title e restaura depois. */
@@ -321,12 +322,56 @@ export function FolhaPontoGrade() {
     const t = setInterval(() => setTickTranque((x) => x + 1), 60_000)
     return () => clearInterval(t)
   }, [])
+  // CICLO DE CORREÇÃO DO GERENTE (B2): folha com motivo_solicitacao_ajuste
+  // preenchido reabre os dias solicitados para o FUNCIONÁRIO (CPF+PIN) até o
+  // FIM DO MÊS em conferência ou até salvar a correção — o que vier primeiro.
+  const janelaCorrecaoAtiva = useMemo(() => {
+    void tickTranque
+    if (!folha || papelFolha !== 'funcionario') return false
+    if (folha.status !== 'Em preenchimento') return false
+    const motivo = String((folha as any).motivo_solicitacao_ajuste || '').trim()
+    if (!motivo) return false
+    const textoFim = fimDoMesCompetencia(
+      `${folha.competencia_ano}-${String(folha.competencia_mes).padStart(2, '0')}`,
+    )
+    if (!textoFim) return true
+    const fim = new Date(textoFim.replace(' ', 'T'))
+    if (isNaN(fim.getTime())) return true
+    return agoraRef.current.getTime() <= fim.getTime()
+  }, [folha, papelFolha, tickTranque])
+
+  // Dias solicitados: os marcados individualmente pelo gerente ou, sem marcação
+  // por dia, TODOS os dias com batidas da folha solicitada.
+  const indicesDiasSolicitados = useMemo(() => {
+    const set = new Set<number>()
+    if (!janelaCorrecaoAtiva) return set
+    lancamentos.forEach((lanc, idx) => {
+      if (lanc.correcao_solicitada) set.add(idx)
+    })
+    if (set.size === 0) {
+      lancamentos.forEach((lanc, idx) => {
+        if (
+          (lanc.entrada && lanc.entrada.trim() !== '') ||
+          (lanc.saida && lanc.saida.trim() !== '')
+        ) {
+          set.add(idx)
+        }
+      })
+    }
+    return set
+  }, [janelaCorrecaoAtiva, lancamentos])
+
+  const diaSolicitado = (index: number) => indicesDiasSolicitados.has(index)
+
   const mapaDiaTrancado = useMemo(() => {
     void tickTranque
     agoraRef.current = new Date()
     const mapa: Record<number, string> = {}
     if (papelFolha === 'funcionario' && folha) {
       lancamentos.forEach((lanc, idx) => {
+        if (indicesDiasSolicitados.has(idx)) {
+          return // reaberto pelo ciclo de correção: editável dentro da janela
+        }
         if (!diaEditavelFuncionario(lanc, folha.status, agoraRef.current)) {
           mapa[idx] = motivoTrancadoDia(lanc, folha.status)
         }
@@ -334,7 +379,7 @@ export function FolhaPontoGrade() {
     }
     return mapa
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lancamentos, folha, tickTranque])
+  }, [lancamentos, folha, tickTranque, indicesDiasSolicitados])
 
   const diaTrancado = (index: number) => Boolean(mapaDiaTrancado[index])
   const motivoDiaTrancado = (index: number) => mapaDiaTrancado[index] || ''
@@ -517,6 +562,50 @@ export function FolhaPontoGrade() {
     }
   }, [lancamentos, folha, horarioLoja, campanhasLoja])
 
+  // CICLO DE CORREÇÃO: salva diretamente os dias solicitados pelo gerente.
+  // Necessário porque o serviço salvarGradePonto pula dias trancados (D+1
+  // vencido) — estes estão reabertos pela solicitação e o hook do servidor
+  // (ponto_bloqueio.js) aceita o update enquanto o motivo estiver preenchido.
+  const salvarDiasSolicitadosCorrecao = async (): Promise<PontoLancamentoDiario[] | null> => {
+    if (!folha || papelFolha !== 'funcionario' || !janelaCorrecaoAtiva) return null
+    const atualizados: PontoLancamentoDiario[] = []
+    for (let idx = 0; idx < lancamentosAtualizados.length; idx++) {
+      if (!indicesDiasSolicitados.has(idx)) continue
+      const item = lancamentosAtualizados[idx]
+      if (!item?.id) continue
+      const tipoDiaNormalizado = item.tipo_dia || (item.eh_folga ? 'folga' : 'trabalho')
+      const atualizado = await pb
+        .collection('ponto_lancamentos_diarios')
+        .update<PontoLancamentoDiario>(item.id, {
+          tipo_dia: tipoDiaNormalizado,
+          tipo_atestado: item.tipo_atestado || '',
+          atestado_dias: item.atestado_dias || 0,
+          atestado_referencia: item.atestado_referencia || '',
+          horas_justificadas_minutos: item.horas_justificadas_minutos || 0,
+          horas_compensar_minutos: item.horas_compensar_minutos || 0,
+          eh_feriado: Boolean(item.eh_feriado),
+          nome_feriado: item.nome_feriado || '',
+          eh_folga: tipoDiaNormalizado === 'folga',
+          entrada: item.entrada || '',
+          intervalo1_saida: item.intervalo1_saida || '',
+          intervalo1_retorno: item.intervalo1_retorno || '',
+          intervalo2_saida: item.intervalo2_saida || '',
+          intervalo2_retorno: item.intervalo2_retorno || '',
+          saida: item.saida || '',
+          horas_trabalhadas_minutos: item.horas_trabalhadas_minutos || 0,
+          jornada_prevista_minutos: item.jornada_prevista_minutos || 0,
+          credito_minutos: item.credito_minutos || 0,
+          debito_minutos: item.debito_minutos || 0,
+          saldo_dia_minutos: item.saldo_dia_minutos || 0,
+          banco_tipo: item.banco_tipo || 'normal',
+          inconsistencias: item.inconsistencias || [],
+          justificativa: item.justificativa || '',
+        })
+      atualizados.push(atualizado)
+    }
+    return atualizados
+  }
+
   // Mantém refs atualizadas para o timer do debounce de autosave
   useEffect(() => {
     dadosAutosaveRef.current = {
@@ -579,7 +668,26 @@ export function FolhaPontoGrade() {
           atual.folha.status,
           atual.userId,
         )
+        try {
+          await salvarDiasSolicitadosCorrecao()
+        } catch (eDias) {
+          console.warn('Falha ao salvar dias da correção solicitada no autosave:', eDias)
+        }
         setFolha(resp.folha)
+
+        // CICLO DE CORREÇÃO: o autosave também conclui o ciclo — limpa o motivo
+        // na folha para os dias trancarem de novo (a janela encerra ao salvar).
+        if (janelaCorrecaoAtiva) {
+          try {
+            await pb.collection('ponto_folhas').update(atual.folha.id, {
+              motivo_solicitacao_ajuste: '',
+            })
+            setFolha((f) => (f ? ({ ...f, motivo_solicitacao_ajuste: '' } as PontoFolha) : f))
+          } catch (eCiclo) {
+            console.warn('Falha ao concluir o ciclo de correção no autosave:', eCiclo)
+          }
+        }
+
         setStatusAutosave('salvo')
         const agora = new Date()
         const hh = String(agora.getHours()).padStart(2, '0')
@@ -607,7 +715,7 @@ export function FolhaPontoGrade() {
         clearTimeout(debounceAutosaveTimerRef.current)
       }
     }
-  }, [lancamentos, folha?.status, podeEditar, temBloqueio7Dias])
+  }, [lancamentos, folha?.status, podeEditar, temBloqueio7Dias, janelaCorrecaoAtiva])
 
   // Alternar se o dia é feriado (ex.: Feriado Municipal ou Estadual)
   const handleToggleFeriado = (index: number) => {
@@ -1057,8 +1165,30 @@ export function FolhaPontoGrade() {
         user?.id,
       )
 
+      // CICLO DE CORREÇÃO: persiste também os dias solicitados (o serviço de
+      // salvamento pula dias trancados — estes estão reabertos pela solicitação).
+      let lancamentosMesclados = resp.lancamentos
+      const extras = await salvarDiasSolicitadosCorrecao()
+      if (extras && extras.length > 0) {
+        const mapaExtras = new Map(extras.map((e) => [e.id, e]))
+        lancamentosMesclados = resp.lancamentos.map((l) => mapaExtras.get(l.id) || l)
+      }
+
       setFolha(resp.folha)
-      setLancamentos(resp.lancamentos)
+      setLancamentos(lancamentosMesclados)
+
+      // CICLO DE CORREÇÃO: ao salvar a correção solicitada, limpa o motivo na
+      // folha — os dias trancam de novo automaticamente (destaque some).
+      if (papelFolha === 'funcionario' && janelaCorrecaoAtiva) {
+        try {
+          await pb.collection('ponto_folhas').update(folha.id, {
+            motivo_solicitacao_ajuste: '',
+          })
+          setFolha((f) => (f ? ({ ...f, motivo_solicitacao_ajuste: '' } as PontoFolha) : f))
+        } catch (eCiclo) {
+          console.warn('Falha ao concluir o ciclo de correção da folha:', eCiclo)
+        }
+      }
 
       const ultimoLanc = resp.lancamentos[resp.lancamentos.length - 1]
       const teveSaidaUltimoDia = Boolean(ultimoLanc?.saida && ultimoLanc.saida.trim() !== '')
@@ -1808,6 +1938,13 @@ export function FolhaPontoGrade() {
           <span>
             <strong>Afastado:</strong> licença / afastamento INSS (saldo zero)
           </span>
+          {janelaCorrecaoAtiva && (
+            <span className="text-amber-800">
+              <strong>Correção solicitada pelo gerente:</strong> os dias destacados estão editáveis
+              pelo colaborador até o fim do mês em conferência ou até salvar a correção — depois
+              trancam de novo automaticamente.
+            </span>
+          )}
         </div>
 
         <CardContent className="p-0">
@@ -1865,13 +2002,15 @@ export function FolhaPontoGrade() {
                           ? 'bg-red-100/80 hover:bg-red-200/70 border-l-4 border-l-red-600'
                           : temVermelho
                             ? 'bg-rose-50/70 hover:bg-rose-100/60 border-l-4 border-l-rose-500'
-                            : item.eh_folga
-                              ? 'bg-slate-50/90 text-slate-400'
-                              : ehDomingoOuFeriado
-                                ? 'bg-indigo-50/30'
-                                : index % 2 === 0
-                                  ? 'bg-white'
-                                  : 'bg-slate-50/30'
+                            : diaSolicitado(index)
+                              ? 'bg-amber-50 hover:bg-amber-100/70 border-l-4 border-l-amber-500'
+                              : item.eh_folga
+                                ? 'bg-slate-50/90 text-slate-400'
+                                : ehDomingoOuFeriado
+                                  ? 'bg-indigo-50/30'
+                                  : index % 2 === 0
+                                    ? 'bg-white'
+                                    : 'bg-slate-50/30'
                       }`}
                     >
                       {/* Data DD/MM/AA / Dia da Semana correto (Coluna Dia removida) */}
@@ -2151,6 +2290,12 @@ export function FolhaPontoGrade() {
                       {/* Indicador de DIA TRANCADO (D+1 do preenchimento) + Validações e Alertas */}
                       <td className="py-0.5 px-1 print:py-0">
                         <div className="space-y-0.5 text-xs">
+                          {diaSolicitado(index) && (
+                            <div className="flex items-start gap-1 leading-tight text-[11px] font-medium text-amber-800 bg-amber-50 px-1 py-0.5 rounded">
+                              <Unlock className="w-3 h-3 shrink-0 mt-0.5 text-amber-700" />
+                              <span>Correção solicitada pelo gerente</span>
+                            </div>
+                          )}
                           {desabilitarCampoDia(index) && (
                             <div
                               className="flex items-start gap-1 leading-tight text-[11px] font-medium text-slate-500 bg-slate-100 px-1 py-0.5 rounded"
