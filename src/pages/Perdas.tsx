@@ -1,6 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
-import Layout from '@/components/Layout'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -92,6 +91,7 @@ export default function Perdas() {
   const [quantidade, setQuantidade] = useState('1')
   const [motivo, setMotivo] = useState(MOTIVOS_PERDAS[0])
   const [salvando, setSalvando] = useState(false)
+  const [excluindoId, setExcluindoId] = useState<string | null>(null)
   const [mostrarSugestoes, setMostrarSugestoes] = useState(false)
 
   const [competenciaFech, setCompetenciaFech] = useState(competenciaAtual())
@@ -170,7 +170,7 @@ export default function Perdas() {
 
   const sugestoes = useMemo(() => {
     const termo = buscaProduto.trim().toLowerCase()
-    if (!termo) return []
+    if (!termo || termo.length < 2) return []
     return catalogo
       .filter(
         (p) =>
@@ -190,6 +190,25 @@ export default function Perdas() {
     })
     setBuscaProduto(p.descricao)
     setMostrarSugestoes(false)
+  }
+
+  const excluir = async (r: RegistroPerda) => {
+    if (!confirm(`Excluir o lançamento de perda de ${r.data} (${r.produto_descricao})?`)) return
+    setExcluindoId(r.id)
+    try {
+      await excluirRegistroPerda(r.id)
+      toast({ title: 'Lançamento excluído' })
+      setRegistros((atual) => atual.filter((x) => x.id !== r.id))
+      await carregarDados()
+    } catch (e: any) {
+      toast({
+        title: 'Erro ao excluir lançamento',
+        description: e?.message || String(e),
+        variant: 'destructive',
+      })
+    } finally {
+      setExcluindoId(null)
+    }
   }
 
   const salvar = async () => {
@@ -351,7 +370,7 @@ export default function Perdas() {
   const podeEditarRegistro = (r: RegistroPerda) => r.status !== 'fechado'
 
   return (
-    <Layout>
+    <>
       <div className="space-y-6 p-4 md:p-6">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Perdas</h1>
@@ -642,13 +661,10 @@ export default function Perdas() {
                                 <Button
                                   variant="ghost"
                                   size="sm"
-                                  onClick={async () => {
-                                    if (!confirm('Excluir este lançamento de perda?')) return
-                                    await excluirRegistroPerda(r.id)
-                                    await carregarDados()
-                                  }}
+                                  onClick={() => excluir(r)}
+                                  disabled={excluindoId === r.id}
                                 >
-                                  Excluir
+                                  {excluindoId === r.id ? 'Excluindo…' : 'Excluir'}
                                 </Button>
                               )}
                             </td>
@@ -703,6 +719,6 @@ export default function Perdas() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </Layout>
+    </>
   )
 }
