@@ -4,6 +4,7 @@ import {
   Clock,
   ArrowLeft,
   Save,
+  Undo2,
   CheckCircle,
   AlertTriangle,
   Calendar,
@@ -62,6 +63,7 @@ import {
 import { ModalFechamentoMensal } from '@/components/ModalFechamentoMensal'
 import { ModalAssinaturaEletronica } from '@/components/ModalAssinaturaEletronica'
 import { ModalResetPinColaborador } from '@/components/rh/ModalResetPinColaborador'
+import { ModalSolicitarAjusteFolha } from '@/components/rh/ModalSolicitarAjusteFolha'
 import { FileCheck2, KeyRound } from 'lucide-react'
 import pb from '@/lib/pocketbase/client'
 import {
@@ -159,6 +161,9 @@ export function FolhaPontoGrade() {
   // Modal de Reset de PIN (exclusivo para RH/Gerente/Admin com auditoria)
   const [modalResetPinAberto, setModalResetPinAberto] = useState<boolean>(false)
   const [arquivando, setArquivando] = useState<boolean>(false)
+
+  // Modal "Solicitar correção" (gerente pede ajuste ao colaborador na conferência mensal)
+  const [modalSolicitarAjusteAberto, setModalSolicitarAjusteAberto] = useState<boolean>(false)
 
   // ITEM (1) SALVAMENTO AUTOMÁTICO com debounce de ~1.5s
   const [statusAutosave, setStatusAutosave] = useState<'ocioso' | 'salvando' | 'salvo' | 'erro'>(
@@ -1192,7 +1197,21 @@ export function FolhaPontoGrade() {
                 </Button>
               )}
 
-            {/* 3. Ícone AMARELO "Fechamento mensal" (Item 10: Admin tem em qualquer fase; RH vê após conferência do gerente) */}
+            {/* 3. Botão "Solicitar correção" — gerente pede ajuste na folha do colaborador (modal de observação obrigatória) */}
+            {(isGerente || isAdmin) && !isFuncionario && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setModalSolicitarAjusteAberto(true)}
+                className="h-8 text-xs border-amber-500 text-amber-700 hover:bg-amber-50 hover:text-amber-800 flex items-center gap-1.5 shadow-sm font-medium"
+                title="Solicitar que o colaborador corrija a folha de ponto (observação obrigatória)"
+              >
+                <Undo2 className="w-3.5 h-3.5 text-amber-600" />
+                <span>Solicitar correção</span>
+              </Button>
+            )}
+
+            {/* 4. Ícone AMARELO "Fechamento mensal" (Item 10: Admin tem em qualquer fase; RH vê após conferência do gerente) */}
             {(isAdmin ||
               (podeFechar &&
                 (folha.status === 'Concluída pelo gerente' || folha.status === 'Conferida'))) && (
@@ -2774,6 +2793,16 @@ export function FolhaPontoGrade() {
           colaboradorCpf={colab.cpf}
         />
       )}
+
+      {/* Modal de Solicitação de Ajuste/Correção da Folha pelo Gerente (observação obrigatória) */}
+      <ModalSolicitarAjusteFolha
+        aberto={modalSolicitarAjusteAberto}
+        onOpenChange={setModalSolicitarAjusteAberto}
+        folhaId={folha.id}
+        colaboradorNome={colab?.nome_completo || 'Colaborador'}
+        lojaId={loja?.id}
+        lojaNome={loja?.nome}
+      />
 
       {/* Modal de Assinatura Eletrônica Simples (Item 3a) */}
       {modalAssinaturaAberto && (
