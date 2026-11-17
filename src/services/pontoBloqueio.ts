@@ -101,6 +101,16 @@ export function fimDoMesCompetencia(competencia?: string): string {
   return `${ano}-${pad(mes)}-${pad(ultimo.getDate())} 23:59:59.000Z`
 }
 
+// Dia com o ciclo de correção ATIVO (destaque 'Correção solicitada pelo gerente'):
+// marcado pelo gerente, ainda sem resolução e dentro da janela (reaberto_ate).
+export function diaEmCorrecaoAtiva(lanc: LancamentoPontoDia, agora: Date = new Date()): boolean {
+  if (!lanc?.correcao_solicitada) return false
+  if (lanc.correcao_resolvida_em) return false
+  const ate = parseDataSegura(lanc.reaberto_ate)
+  if (ate) return agora.getTime() <= fimDoDia(ate).getTime()
+  return true
+}
+
 export interface MarcacaoCorrecao {
   dias: LancamentoPontoDia[]
   observacao: string
