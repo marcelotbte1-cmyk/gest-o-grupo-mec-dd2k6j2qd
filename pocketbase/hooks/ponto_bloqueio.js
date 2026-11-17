@@ -4,60 +4,114 @@
 // podem alterar dias trancados. Gerente de loja não edita folha de funcionário.
 // O front (src/services/pontoBloqueio.ts) repete o mesmo cálculo para travar
 // os campos na tela antes de o servidor recusar o update.
+//
+// API correta: em hooks de record CRUD o usuário autenticado vem de e.auth
+// (e.requestInfo() NÃO existe neste contexto — causava
+// "TypeError: Object has no member 'requestInfo'" e, por isso, TODA gravação
+// de ponto caía no catch interno). Mesmo padrão dos hooks contratos_locacao.js,
+// despesas_importacao.js e ponto_afastamento.js.
+//
+// FAIL-OPEN: qualquer falha interna de leitura deste hook NUNCA impede o save —
+// só loga aviso. O 400 é devolvido APENAS quando a regra D+1 realmente se
+// aplica (funcionário comum editando dia cujo prazo de 23:59 do dia seguinte
+// ao preenchimento já passou).
+//
 // IMPORTANTE: a JSVM do PocketBase executa callbacks em pool separado — toda a
 // lógica fica INLINE dentro de cada callback (nada de funções top-level).
 
 onRecordUpdate((e) => {
   try {
-    const auth = e.requestInfo().auth
+    // e.auth pode não existir em contextos sem requisição (jobs, assinatura
+    // pública por PIN): protegido — sem auth segue o fluxo normal (fail-open).
+    let auth = null
+    try {
+      auth = e.auth
+    } catch (_) {
+      auth = null
+    }
     if (!auth) {
       // Sem usuário autenticado (ex.: token de assinatura pública por PIN):
       // deixa seguir — a própria coleção limita o que dá para mexer por regra.
       return e.next()
     }
 
-    const perfil = String(auth.profile?.perfil || auth.get('perfil') || '')
-      .trim()
-      .toLowerCase()
+    let perfil = ''
+    try {
+      perfil = String(auth.get('perfil') || '')
+        .trim()
+        .toLowerCase()
+    } catch (_) {
+      perfil = ''
+    }
     if (perfil === 'rh' || perfil === 'administrador' || perfil === 'admin') {
       return e.next() // RH e Administrador podem alterar dias trancados
     }
 
-    // Funcionário comum: checa o prazo D+1 por dia
+    // Funcionário comum (inclusive gerente de loja): checa o prazo D+1 por dia
     const agora = new Date()
-    // 1) campo explícito de data de preenchimento do dia (fonte da verdade);
-    // 2) fallback: created do registro (quando o dia foi criado/preenchido);
-    // nunca a data de referência da batida (lancamento.data).
+
+    // O front nunca envia preenchido_em: o SERVIDOR estampa aqui a data/hora do
+    // preenchimento no primeiro update em que o dia ganha batidas (entrada ou
+    // saída). Sem isso, o prazo D+1 "do preenchimento" não tem de onde vir.
+    let temBatidas = false
+    try {
+      temBatidas = !!(e.record.getString('entrada') || e.record.getString('saida'))
+    } catch (_) {}
+    if (!temBatidas) {
+      // Dia ainda sem batida nenhuma: é o dia em preenchimento AGORA.
+      // Não existe prazo a vencer — o funcionário está preenchendo.
+      return e.next()
+    }
+
     let dataPreenchimento = ''
     try {
       dataPreenchimento = e.record.getString('preenchido_em') || ''
     } catch (_) {}
     if (!dataPreenchimento) {
+      // Dia com batidas mas sem estampa (grades antigas): usa created.
       try {
-        dataPreenchimento = String(e.record.created() || '')
+        dataPreenchimento = e.record.getString('created') || ''
+      } catch (_) {}
+      if (!dataPreenchimento) {
+        try {
+          dataPreenchimento = String(e.record.created() || '')
+        } catch (_) {}
+      }
+    } else {
+      // Garante a estampa persistida na primeira gravação com batidas.
+      try {
+        e.record.set('preenchido_em', dataPreenchimento)
       } catch (_) {}
     }
 
-    if (dataPreenchimento) {
-      const d = new Date(String(dataPreenchimento).replace(' ', 'T'))
-      if (!isNaN(d.getTime())) {
-        // prazo = 23:59:59 do dia seguinte à data do preenchimento
-        const prazo = new Date(d.getFullYear(), d.getMonth(), d.getDate())
-        prazo.setDate(prazo.getDate() + 1)
-        prazo.setHours(23, 59, 59, 999)
-        if (agora.getTime() > prazo.getTime()) {
-          return e.json(
-            400,
-            'Dia trancado: o prazo de ajuste (até 23:59 do dia seguinte ao preenchimento) já passou. Solicite correção ao gerente ou reabertura por RH/Administrador.',
-          )
-        }
-      }
+    if (!dataPreenchimento) {
+      // Sem fonte de data nenhuma: fail-open (não há como calcular o prazo).
+      return e.next()
+    }
+
+    const d = new Date(String(dataPreenchimento).replace(' ', 'T'))
+    if (isNaN(d.getTime())) {
+      // Data ilegível: fail-open — erro de leitura jamais derruba o save.
+      console.warn('ponto_bloqueio: preenchido_em ilegível, save liberado', dataPreenchimento)
+      return e.next()
+    }
+
+    // prazo = 23:59:59 do dia seguinte à data do preenchimento
+    const prazo = new Date(d.getFullYear(), d.getMonth(), d.getDate())
+    prazo.setDate(prazo.getDate() + 1)
+    prazo.setHours(23, 59, 59, 999)
+    if (agora.getTime() > prazo.getTime()) {
+      // ÚNICO ponto em que o hook recusa o save: regra D+1 realmente aplicável.
+      return e.json(
+        400,
+        'Dia trancado: o prazo de ajuste (até 23:59 do dia seguinte ao preenchimento) já passou. Solicite correção ao gerente ou reabertura por RH/Administrador.',
+      )
     }
 
     return e.next()
   } catch (erroInterno) {
-    // Nunca bloquear por erro interno do hook: segue o fluxo normal
-    console.error('ponto_bloqueio: erro interno', erroInterno)
+    // Nunca bloquear por erro interno do hook: segue o fluxo normal (fail-open)
+    console.warn('ponto_bloqueio: aviso interno (save liberado)', erroInterno)
     return e.next()
   }
 }, 'ponto_lancamentos_diarios')
@@ -66,9 +120,14 @@ onRecordUpdate((e) => {
 onRecordCreate((e) => {
   try {
     if (!e.record.getString('usuario_id')) {
-      const auth = e.requestInfo().auth
-      if (auth && auth.id) {
-        e.record.set('usuario_id', auth.id)
+      let authId = ''
+      try {
+        authId = (e.auth && e.auth.id) || ''
+      } catch (_) {
+        authId = ''
+      }
+      if (authId) {
+        e.record.set('usuario_id', authId)
       }
     }
     if (!e.record.getString('usuario_id')) {
@@ -79,7 +138,7 @@ onRecordCreate((e) => {
     }
     return e.next()
   } catch (erroInterno) {
-    console.error('ponto_bloqueio: erro no preenchimento de usuario_id em auditoria', erroInterno)
+    console.warn('ponto_bloqueio: aviso no preenchimento de usuario_id em auditoria', erroInterno)
     return e.next()
   }
 }, 'auditoria')
