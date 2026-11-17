@@ -1124,8 +1124,14 @@ export interface PontoLancamentoDiario {
   banco_tipo?: 'normal' | 'feriado'
   inconsistencias?: PontoInconsistencia[]
   justificativa?: string
+  preenchido_em?: string
+  correcao_solicitada?: boolean
+  correcao_obs?: string
+  reaberto_ate?: string
+  reaberto_por_id?: string
   created?: string
   updated?: string
+  expand?: { [campo: string]: any }
 }
 
 export interface ColaboradorMovimentacao {

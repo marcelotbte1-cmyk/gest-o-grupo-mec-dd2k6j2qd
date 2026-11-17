@@ -22,6 +22,7 @@ import {
   validarIntervalosCLTGrade,
   montarMensagemBloqueioIntervalos,
 } from '@/lib/pontoIntervaloCLT'
+import { diaEditavelFuncionario } from '@/services/pontoBloqueio'
 
 /**
  * Carrega a lista de folhas de ponto de uma loja e competência
@@ -666,10 +667,39 @@ export async function salvarGradePonto(
     )
   }
 
+  // BLOQUEIO D+1 PELO PREENCHIMENTO (front, autoridade no backend via
+  // ponto_bloqueio.js): funcionário comum não reenvia dia trancado (prazo
+  // vencido). RH/Admin seguem enviando todos os dias.
+  const isFuncionarioComum = usuarioId
+    ? await (async () => {
+        try {
+          const u = await pb.collection('users').getOne<any>(usuarioId)
+          return String(u.perfil || '') === 'Funcionário'
+        } catch {
+          return false
+        }
+      })()
+    : false
+
   // Persistir cada lançamento no PocketBase (incluindo tipo_dia, atestados e horas_compensar)
   const persistidos: PontoLancamentoDiario[] = []
   for (const item of resultado.lancamentosAtualizados) {
     if (item.id) {
+      if (isFuncionarioComum) {
+        try {
+          const registroAtual = await pb
+            .collection('ponto_lancamentos_diarios')
+            .getOne<PontoLancamentoDiario>(item.id)
+          const agora = new Date()
+          if (!diaEditavelFuncionario(registroAtual, status || 'Em preenchimento', agora)) {
+            // Trancado: mantém os valores atuais (não envia update do dia)
+            persistidos.push(registroAtual)
+            continue
+          }
+        } catch {
+          // se falhar a leitura, segue com update (backend recusa se preciso)
+        }
+      }
       const tipoDiaNormalizado = item.tipo_dia || (item.eh_folga ? 'folga' : 'trabalho')
       const atualizado = await pb
         .collection('ponto_lancamentos_diarios')

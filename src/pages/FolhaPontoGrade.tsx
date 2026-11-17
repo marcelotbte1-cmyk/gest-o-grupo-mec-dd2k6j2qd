@@ -77,6 +77,12 @@ import {
   montarMensagemBloqueioIntervalos,
 } from '@/lib/pontoIntervaloCLT'
 import { calcularSaldosLancamentos } from '@/lib/pontoSaldosLancamentos'
+import {
+  papelPonto,
+  podeEditarFolhaPonto,
+  diaEditavelFuncionario,
+  motivoTrancadoDia,
+} from '@/services/pontoBloqueio'
 
 /** Imprime sem nome de arquivo no cabeçalho: zera document.title e restaura depois. */
 export function imprimirSemTituloArquivo(): void {
@@ -280,22 +286,54 @@ export function FolhaPontoGrade() {
   // - Permitir edição só em folhas que o próprio gerente abriu/preencheu.
   // ITEM (10) ADMIN AUTONOMIA TOTAL:
   // - Administrador pode editar e tem autonomia total em todas as fases.
-  const gerenteBloqueadoPorFuncionario = isGerente && Boolean(folha?.aberta_por_funcionario)
-
   const ehArquivada = folha?.status === 'Fechada/Arquivada' || folha?.status === 'Arquivada'
+
+  // Papel único na folha de ponto (bypass de permissões genéricas do menu):
+  // gerente NUNCA edita folha de funcionário; só Funcionário (própria folha,
+  // com tranca D+1 por dia) e RH/Admin editam.
+  const papelFolha = papelPonto(perfil, isAdmin)
+  const podeEditarFolha = podeEditarFolhaPonto(papelFolha, folha?.status || '')
 
   const podeEditar = isAdmin
     ? true
-    : ehArquivada
+    : !podeEditarFolha
       ? false
-      : isLoja
-        ? folha?.status === 'Em preenchimento'
-        : gerenteBloqueadoPorFuncionario
+      : ehArquivada
+        ? false
+        : isGerente
           ? false
           : (can('ponto', 'editar') ||
               (can('colaboradores', 'editar') && folha?.status !== 'Conferida')) &&
             folha?.status !== 'Fechada' &&
             folha?.status !== 'Aguardando assinaturas'
+
+  // BLOQUEIO D+1 PELO PREENCHIMENTO — por dia, na tela do FUNCIONÁRIO comum
+  // (a autoridade é o backend: pocketbase/hooks/ponto_bloqueio.js). RH e
+  // Administrador continuam editando dias trancados.
+  const agoraRef = useRef<Date>(new Date())
+  const [tickTranque, setTickTranque] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => setTickTranque((x) => x + 1), 60_000)
+    return () => clearInterval(t)
+  }, [])
+  const mapaDiaTrancado = useMemo(() => {
+    void tickTranque
+    agoraRef.current = new Date()
+    const mapa: Record<number, string> = {}
+    if (papelFolha === 'funcionario' && folha) {
+      lancamentos.forEach((lanc, idx) => {
+        if (!diaEditavelFuncionario(lanc, folha.status, agoraRef.current)) {
+          mapa[idx] = motivoTrancadoDia(lanc, folha.status)
+        }
+      })
+    }
+    return mapa
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lancamentos, folha, tickTranque])
+
+  const diaTrancado = (index: number) => Boolean(mapaDiaTrancado[index])
+  const motivoDiaTrancado = (index: number) => mapaDiaTrancado[index] || ''
+  const desabilitarCampoDia = (index: number) => diaTrancado(index)
 
   // Perfil RH dedicado ou Admin com poderes de gestão de ponto
   const isRH =
@@ -559,6 +597,13 @@ export function FolhaPontoGrade() {
   // Alternar se o dia é feriado (ex.: Feriado Municipal ou Estadual)
   const handleToggleFeriado = (index: number) => {
     if (!podeEditar) return
+    if (desabilitarCampoDia(index)) {
+      toast.error(
+        `Dia trancado: o prazo de ajuste (até 23:59 do dia seguinte ao preenchimento) já passou. ${motivoDiaTrancado(index)}`,
+        { duration: 6000 },
+      )
+      return
+    }
     const atual = lancamentos[index]
     const novoEhFeriado = !atual.eh_feriado
     setLancamentos((prev) => {
@@ -579,7 +624,15 @@ export function FolhaPontoGrade() {
   }
 
   // Manipulador de alteração de campo em um dia da grade
+  // (recusa alteração em dia trancado — D+1 do preenchimento — no perfil funcionário)
   const handleAlterarCampo = (index: number, campo: keyof PontoLancamentoDiario, valor: any) => {
+    if (desabilitarCampoDia(index)) {
+      toast.error(
+        `Dia trancado: o prazo de ajuste (até 23:59 do dia seguinte ao preenchimento) já passou. ${motivoDiaTrancado(index)}`,
+        { duration: 6000 },
+      )
+      return
+    }
     setLancamentos((prev) => {
       const novos = [...prev]
       novos[index] = {
@@ -605,6 +658,13 @@ export function FolhaPontoGrade() {
       | 'afastado',
   ) => {
     if (!podeEditar) return
+    if (desabilitarCampoDia(index)) {
+      toast.error(
+        `Dia trancado: o prazo de ajuste (até 23:59 do dia seguinte ao preenchimento) já passou. ${motivoDiaTrancado(index)}`,
+        { duration: 6000 },
+      )
+      return
+    }
 
     if (novoTipo === 'falta_justificada') {
       const item = lancamentos[index]
@@ -837,6 +897,15 @@ export function FolhaPontoGrade() {
   // Confirmação do diálogo de Falta Justificada por Horas (Item 2)
   const handleConfirmarAtestado = () => {
     if (indexDiaAtestado === null) return
+    if (desabilitarCampoDia(indexDiaAtestado)) {
+      toast.error(
+        `Dia trancado: o prazo de ajuste (até 23:59 do dia seguinte ao preenchimento) já passou. ${motivoDiaTrancado(indexDiaAtestado)}`,
+        { duration: 6000 },
+      )
+      setModalAtestadoAberto(false)
+      setIndexDiaAtestado(null)
+      return
+    }
 
     const minutosJustificados = Math.round(Math.max(0, formAtestado.horas_justificadas) * 60)
 
@@ -942,6 +1011,24 @@ export function FolhaPontoGrade() {
         { duration: 10000 },
       )
       return
+    }
+
+    // BLOQUEIO D+1 PELO PREENCHIMENTO (front, espelhado no backend):
+    // funcionário não salva alterações em dia cujo prazo já passou. Para o
+    // salvamento passar, todo dia alterado precisa estar dentro do prazo —
+    // dias trancados ficam fora do payload no serviço salvarGradePonto.
+    if (papelFolha === 'funcionario') {
+      const diasTrancadosAlterados = lancamentosAtualizados.filter(
+        (l, idx) => diaTrancado(idx) && l.preenchido_em && (l.entrada || l.saida),
+      )
+      if (diasTrancadosAlterados.length > 0) {
+        const lista = diasTrancadosAlterados.map((l) => formatarDataDDMMAA(l.data)).join(', ')
+        toast.error(
+          `DIA TRANCADO: ${lista} — o prazo de ajuste (até 23:59 do dia seguinte ao preenchimento) já passou. Solicite correção ao gerente ou reabertura por RH/Administrador.`,
+          { duration: 10000 },
+        )
+        return
+      }
     }
 
     setSalvando(true)
@@ -1064,9 +1151,8 @@ export function FolhaPontoGrade() {
               </Button>
             )}
 
-            {/* 2. Ícone AZUL "Conferir e Concluir" (Item 10: Admin vê em qualquer fase; gerente só em Em preenchimento) */}
-            {(isAdmin ||
-              (!isLoja && !isFuncionario && isGerente && folha.status === 'Em preenchimento')) && (
+            {/* 2. Ícone AZUL "Conferir e Concluir" (Item 10: Admin vê em qualquer fase; gerente NÃO edita folha de funcionário) */}
+            {isAdmin && (
               <Button
                 size="sm"
                 disabled={salvando || temBloqueio7Dias}
@@ -1803,7 +1889,8 @@ export function FolhaPontoGrade() {
                       <td className="py-0.5 px-0.5 text-center print:py-0">
                         <select
                           value={item.tipo_dia || (item.eh_folga ? 'folga_semanal' : 'trabalho')}
-                          disabled={!podeEditar}
+                          disabled={!podeEditar || desabilitarCampoDia(index)}
+                          title={desabilitarCampoDia(index) ? motivoDiaTrancado(index) : undefined}
                           onChange={(e) => handleAlterarTipoDia(index, e.target.value as any)}
                           className="h-6 print:h-4 w-full max-w-[108px] print:max-w-[80px] text-[10.5px] print:text-[8.5px] font-medium bg-white border border-slate-300 rounded px-0.5 text-slate-800 focus:outline-none focus:ring-1 focus:ring-slate-400"
                         >
@@ -1852,8 +1939,10 @@ export function FolhaPontoGrade() {
                             item.tipo_dia === 'falta_injustificada' ||
                             item.tipo_dia === 'afastado' ||
                             Boolean(item.eh_folga) ||
-                            !podeEditar
+                            !podeEditar ||
+                            desabilitarCampoDia(index)
                           }
+                          title={desabilitarCampoDia(index) ? motivoDiaTrancado(index) : undefined}
                           onChange={(e) => handleAlterarCampo(index, 'entrada', e.target.value)}
                           className={`h-6 print:h-4 w-full max-w-[72px] print:max-w-[48px] mx-auto text-[10.5px] print:text-[8.5px] font-mono px-0.5 py-0 text-center ${
                             temVermelho ? 'border-rose-300 bg-rose-50/50' : ''
@@ -1871,8 +1960,10 @@ export function FolhaPontoGrade() {
                             item.tipo_dia === 'falta_injustificada' ||
                             item.tipo_dia === 'afastado' ||
                             Boolean(item.eh_folga) ||
-                            !podeEditar
+                            !podeEditar ||
+                            desabilitarCampoDia(index)
                           }
+                          title={desabilitarCampoDia(index) ? motivoDiaTrancado(index) : undefined}
                           onChange={(e) =>
                             handleAlterarCampo(index, 'intervalo1_saida', e.target.value)
                           }
@@ -1890,8 +1981,10 @@ export function FolhaPontoGrade() {
                             item.tipo_dia === 'falta_injustificada' ||
                             item.tipo_dia === 'afastado' ||
                             Boolean(item.eh_folga) ||
-                            !podeEditar
+                            !podeEditar ||
+                            desabilitarCampoDia(index)
                           }
+                          title={desabilitarCampoDia(index) ? motivoDiaTrancado(index) : undefined}
                           onChange={(e) =>
                             handleAlterarCampo(index, 'intervalo1_retorno', e.target.value)
                           }
@@ -1911,7 +2004,11 @@ export function FolhaPontoGrade() {
                                 item.tipo_dia === 'falta_injustificada' ||
                                 item.tipo_dia === 'afastado' ||
                                 Boolean(item.eh_folga) ||
-                                !podeEditar
+                                !podeEditar ||
+                                desabilitarCampoDia(index)
+                              }
+                              title={
+                                desabilitarCampoDia(index) ? motivoDiaTrancado(index) : undefined
                               }
                               placeholder="--:--"
                               onChange={(e) =>
@@ -1930,7 +2027,11 @@ export function FolhaPontoGrade() {
                                 item.tipo_dia === 'falta_injustificada' ||
                                 item.tipo_dia === 'afastado' ||
                                 Boolean(item.eh_folga) ||
-                                !podeEditar
+                                !podeEditar ||
+                                desabilitarCampoDia(index)
+                              }
+                              title={
+                                desabilitarCampoDia(index) ? motivoDiaTrancado(index) : undefined
                               }
                               placeholder="--:--"
                               onChange={(e) =>
@@ -1952,8 +2053,10 @@ export function FolhaPontoGrade() {
                             item.tipo_dia === 'falta_injustificada' ||
                             item.tipo_dia === 'afastado' ||
                             Boolean(item.eh_folga) ||
-                            !podeEditar
+                            !podeEditar ||
+                            desabilitarCampoDia(index)
                           }
+                          title={desabilitarCampoDia(index) ? motivoDiaTrancado(index) : undefined}
                           onChange={(e) => handleAlterarCampo(index, 'saida', e.target.value)}
                           className={`h-6 print:h-4 w-full max-w-[72px] print:max-w-[48px] mx-auto text-[10.5px] print:text-[8.5px] font-mono px-0.5 py-0 text-center ${
                             temVermelho ? 'border-rose-300 bg-rose-50/50' : ''
@@ -2016,9 +2119,19 @@ export function FolhaPontoGrade() {
                             : 'Normal'}
                         </span>
                       </td>
-                      {/* Validações e Alertas */}
+                      {/* Indicador de DIA TRANCADO (D+1 do preenchimento) + Validações e Alertas */}
                       <td className="py-0.5 px-1 print:py-0">
                         <div className="space-y-0.5 text-xs">
+                          {desabilitarCampoDia(index) && (
+                            <div
+                              className="flex items-start gap-1 leading-tight text-[11px] font-medium text-slate-500 bg-slate-100 px-1 py-0.5 rounded"
+                              title={motivoDiaTrancado(index)}
+                            >
+                              <Lock className="w-3 h-3 shrink-0 mt-0.5 text-slate-500" />
+                              <span>Dia trancado</span>
+                            </div>
+                          )}
+
                           {alertas.length === 0 &&
                             item.tipo_dia === 'trabalho' &&
                             !item.eh_folga && (
