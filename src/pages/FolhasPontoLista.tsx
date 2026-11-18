@@ -75,6 +75,7 @@ import { dispararDownloadZip, type ZipFileInput } from '@/lib/zipWriter'
 import { gerarHtmlEspelhoPontoAssinado } from '@/lib/pontoEspelhoHtml'
 import { ModalIdentificacaoColaboradorLoja } from '@/components/rh/ModalIdentificacaoColaboradorLoja'
 import type { ColaboradorPinInfo } from '@/services/pontoPinService'
+import { definirColaboradorPinSessao } from '@/services/pontoBloqueio'
 
 export function FolhasPontoLista() {
   const navigate = useNavigate()
@@ -274,6 +275,7 @@ export function FolhasPontoLista() {
   // Processa colaborador autenticado com CPF+PIN no perfil 'Loja'
   const handleColaboradorLojaAutenticado = async (colabInfo: ColaboradorPinInfo) => {
     setColaboradorLojaAutenticado(colabInfo)
+    definirColaboradorPinSessao(colabInfo)
     setBuscandoFolhaLoja(true)
 
     // Determina a competência atual do ciclo de ponto (26 a 25)
@@ -344,12 +346,14 @@ export function FolhasPontoLista() {
             'Nenhuma folha de ponto encontrada para o seu cadastro. Solicite a geração ao Gerente ou RH.',
           )
           setColaboradorLojaAutenticado(null)
+          definirColaboradorPinSessao(null)
         }
       }
     } catch (err: any) {
       console.error('Erro ao buscar folha do colaborador da loja:', err)
       toast.error('Erro ao localizar sua folha de ponto. Tente novamente.')
       setColaboradorLojaAutenticado(null)
+      definirColaboradorPinSessao(null)
     } finally {
       setBuscandoFolhaLoja(false)
     }
@@ -752,6 +756,7 @@ export function FolhasPontoLista() {
             if (!v) {
               setModalSeletorFolhasLojaAberto(false)
               setColaboradorLojaAutenticado(null)
+              definirColaboradorPinSessao(null)
             }
           }}
         >

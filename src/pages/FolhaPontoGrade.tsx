@@ -85,6 +85,7 @@ import {
 import { calcularSaldosLancamentos } from '@/lib/pontoSaldosLancamentos'
 import {
   papelPonto,
+  lerColaboradorPinSessao,
   podeEditarFolhaPonto,
   diaEditavelFuncionario,
   diaReabertoPorRHAdmin,
@@ -313,7 +314,14 @@ export function FolhaPontoGrade() {
   // Papel único na folha de ponto (bypass de permissões genéricas do menu):
   // gerente NUNCA edita folha de funcionário; só Funcionário (própria folha,
   // com tranca D+1 por dia) e RH/Admin editam.
-  const papelFolha = papelPonto(perfil, isAdmin)
+  // Terminal 'Loja' com sessão de CPF+PIN ativa: papel de FUNCIONÁRIO somente
+  // quando a folha aberta é a própria folha do colaborador autenticado.
+  const sessaoPin = lerColaboradorPinSessao()
+  const papelFolha = papelPonto(
+    perfil,
+    isAdmin,
+    Boolean(sessaoPin && (!folha || folha.colaborador_id === sessaoPin.id)),
+  )
   const podeEditarFolha = podeEditarFolhaPonto(papelFolha, folha?.status || '')
 
   const podeEditar = isAdmin
