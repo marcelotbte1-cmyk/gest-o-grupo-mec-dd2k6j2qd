@@ -24,6 +24,7 @@ import {
   MOTIVOS_PERDAS,
   contarLinhasEstoquePorAba,
   excluirRegistroPerda,
+  exportarRelatorioPerdasXlsx,
   fecharMesPerdas,
   importarCatalogoEstoque,
   listarProdutosCatalogo,
@@ -90,6 +91,9 @@ export default function Perdas() {
   const [produtoSel, setProdutoSel] = useState<SugestaoProduto | null>(null)
   const [quantidade, setQuantidade] = useState('1')
   const [motivo, setMotivo] = useState(MOTIVOS_PERDAS[0])
+  const [observacao, setObservacao] = useState('')
+  const [mostrarSugestoesMotivo, setMostrarSugestoesMotivo] = useState(false)
+  const [exportando, setExportando] = useState(false)
   const [salvando, setSalvando] = useState(false)
   const [excluindoId, setExcluindoId] = useState<string | null>(null)
   const [mostrarSugestoes, setMostrarSugestoes] = useState(false)
@@ -103,6 +107,23 @@ export default function Perdas() {
 
   const inputArquivoRef = useRef<HTMLInputElement>(null)
   const inputBuscaRef = useRef<HTMLInputElement>(null)
+  const inputMotivoRef = useRef<HTMLInputElement>(null)
+
+  const sugestoesMotivo = useMemo(() => {
+    const termo = motivo.trim().toLowerCase()
+    if (!termo) return MOTIVOS_PERDAS
+    return MOTIVOS_PERDAS.filter((m) => m.toLowerCase().includes(termo))
+  }, [motivo])
+
+  // Motivos disponíveis no filtro: lista fixa + motivos livres já lançados na loja.
+  const motivosFiltro = useMemo(() => {
+    const conjunto = new Set<string>(MOTIVOS_PERDAS)
+    for (const r of registros) {
+      const m = capitalizarTitulo((r.motivo || '').trim())
+      if (m) conjunto.add(m)
+    }
+    return Array.from(conjunto).sort((a, b) => a.localeCompare(b, 'pt-BR'))
+  }, [registros])
 
   const lojaId = mapaLojaId[lojaCodigo] || ''
 
@@ -221,6 +242,13 @@ export default function Perdas() {
       toast({ title: 'Informe uma quantidade válida', variant: 'destructive' })
       return
     }
+    const motivoFinal = MOTIVOS_PERDAS.includes(motivo.trim())
+      ? motivo.trim()
+      : capitalizarTitulo(motivo.trim())
+    if (!motivoFinal) {
+      toast({ title: 'Informe o motivo da perda', variant: 'destructive' })
+      return
+    }
     setSalvando(true)
     try {
       await salvarRegistroPerda({
@@ -231,13 +259,15 @@ export default function Perdas() {
         quantidade: qtd,
         preco_custo: produtoSel.preco_custo,
         preco_venda: produtoSel.preco_venda,
-        motivo,
+        motivo: motivoFinal,
+        observacao: observacao.trim(),
       })
       toast({ title: 'Perda lançada' })
       setProdutoSel(null)
       setBuscaProduto('')
       setQuantidade('1')
       setMotivo(MOTIVOS_PERDAS[0])
+      setObservacao('')
       setMostrarSugestoes(false)
       await carregarDados()
     } catch (e: any) {
@@ -368,6 +398,45 @@ export default function Perdas() {
   const totalCustoFiltrado = registros.reduce((acc, r) => acc + (r.total_custo || 0), 0)
 
   const podeEditarRegistro = (r: RegistroPerda) => r.status !== 'fechado'
+
+  const mapaCodigoProduto = useMemo(() => {
+    const mapa: Record<string, string> = {}
+    for (const p of catalogo) mapa[p.id] = p.codigo || ''
+    return mapa
+  }, [catalogo])
+
+  const exportarRelatorio = async () => {
+    setExportando(true)
+    try {
+      // Rebusca com os filtros aplicados para garantir o relatório completo (não paginado)
+      const regs = await listarRegistrosPerdas(
+        lojaId,
+        filtroDe || undefined,
+        filtroAte || undefined,
+        filtroMotivo || undefined,
+      )
+      if (regs.length === 0) {
+        toast({ title: 'Nenhum lançamento no período filtrado', variant: 'destructive' })
+        return
+      }
+      exportarRelatorioPerdasXlsx(regs, {
+        lojaCodigo,
+        de: filtroDe || undefined,
+        ate: filtroAte || undefined,
+        motivo: filtroMotivo || undefined,
+        mapaCodigoProduto,
+      })
+      toast({ title: 'Relatório exportado', description: `${regs.length} lançamento(s).` })
+    } catch (e: any) {
+      toast({
+        title: 'Erro ao exportar relatório',
+        description: e?.message || String(e),
+        variant: 'destructive',
+      })
+    } finally {
+      setExportando(false)
+    }
+  }
 
   return (
     <>
@@ -505,21 +574,51 @@ export default function Perdas() {
                       onChange={(e) => setQuantidade(e.target.value)}
                     />
                   </div>
-                  <div className="space-y-1">
-                    <Label>Motivo</Label>
-                    <Select value={motivo} onValueChange={setMotivo}>
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {MOTIVOS_PERDAS.map((m) => (
-                          <SelectItem key={m} value={m}>
+                  <div className="relative space-y-1">
+                    <Label htmlFor="perdas-motivo">Motivo</Label>
+                    <Input
+                      id="perdas-motivo"
+                      ref={inputMotivoRef}
+                      value={motivo}
+                      onChange={(e) => {
+                        setMotivo(e.target.value)
+                        setMostrarSugestoesMotivo(true)
+                      }}
+                      onFocus={() => setMostrarSugestoesMotivo(true)}
+                      onBlur={() => setTimeout(() => setMostrarSugestoesMotivo(false), 150)}
+                      placeholder="Escolha da lista ou digite outro motivo"
+                      autoComplete="off"
+                    />
+                    {mostrarSugestoesMotivo && sugestoesMotivo.length > 0 && (
+                      <div className="absolute z-10 mt-1 w-full rounded-md border bg-background shadow-md">
+                        {sugestoesMotivo.map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            className="w-full px-3 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
+                            onMouseDown={(e) => {
+                              e.preventDefault()
+                              setMotivo(m)
+                              setMostrarSugestoesMotivo(false)
+                            }}
+                          >
                             {m}
-                          </SelectItem>
+                          </button>
                         ))}
-                      </SelectContent>
-                    </Select>
+                      </div>
+                    )}
                   </div>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="perdas-observacao">Observação (opcional)</Label>
+                  <Textarea
+                    id="perdas-observacao"
+                    value={observacao}
+                    onChange={(e) => setObservacao(e.target.value)}
+                    placeholder="Observação livre sobre o lançamento (máx. 500 caracteres)"
+                    maxLength={500}
+                    className="min-h-[60px]"
+                  />
                 </div>
                 {produtoSel && (
                   <p className="text-sm text-slate-600 dark:text-slate-300">
@@ -596,6 +695,15 @@ export default function Perdas() {
                       onChange={(e) => setFiltroAte(e.target.value)}
                     />
                   </div>
+                  <div className="space-y-1 md:col-span-1">
+                    <Button
+                      variant="outline"
+                      onClick={exportarRelatorio}
+                      disabled={exportando || !lojaId}
+                    >
+                      {exportando ? 'Exportando…' : 'Exportar Relatório (XLSX)'}
+                    </Button>
+                  </div>
                   <div className="space-y-1">
                     <Label>Motivo</Label>
                     <Select
@@ -607,7 +715,7 @@ export default function Perdas() {
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="todos">Todos os motivos</SelectItem>
-                        {MOTIVOS_PERDAS.map((m) => (
+                        {motivosFiltro.map((m) => (
                           <SelectItem key={m} value={m}>
                             {m}
                           </SelectItem>
@@ -627,6 +735,7 @@ export default function Perdas() {
                         <th className="py-2 pr-4 font-semibold">Custo unit.</th>
                         <th className="py-2 pr-4 font-semibold">Total custo</th>
                         <th className="py-2 pr-4 font-semibold">Motivo</th>
+                        <th className="py-2 pr-4 font-semibold">Observação</th>
                         <th className="py-2 pr-4 font-semibold">Status</th>
                         <th className="py-2" />
                       </tr>
@@ -634,13 +743,13 @@ export default function Perdas() {
                     <tbody>
                       {carregando ? (
                         <tr>
-                          <td colSpan={8} className="py-4 text-center text-slate-500">
+                          <td colSpan={9} className="py-4 text-center text-slate-500">
                             Carregando…
                           </td>
                         </tr>
                       ) : registros.length === 0 ? (
                         <tr>
-                          <td colSpan={8} className="py-4 text-center text-slate-500">
+                          <td colSpan={9} className="py-4 text-center text-slate-500">
                             Nenhum lançamento no período.
                           </td>
                         </tr>
@@ -653,6 +762,12 @@ export default function Perdas() {
                             <td className="py-2 pr-4">{formatarMoeda(r.preco_custo)}</td>
                             <td className="py-2 pr-4">{formatarMoeda(r.total_custo)}</td>
                             <td className="py-2 pr-4">{capitalizarTitulo(r.motivo)}</td>
+                            <td
+                              className="max-w-[220px] truncate py-2 pr-4 text-slate-600 dark:text-slate-400"
+                              title={r.observacao || ''}
+                            >
+                              {r.observacao || ''}
+                            </td>
                             <td className="py-2 pr-4">
                               {r.status === 'fechado' ? 'Fechado' : 'Rascunho'}
                             </td>

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-18T15:17:21.852Z",
+  "generatedAt": "2026-11-18T19:16:37.022Z",
   "collections": [
     {
       "name": "users",
@@ -9029,6 +9029,12 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "observacao",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": ["CREATE INDEX idx_perdas_reg_loja_data ON perdas_registros (loja_id, data)"]

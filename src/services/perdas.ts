@@ -30,6 +30,7 @@ export interface RegistroPerda {
   preco_venda: number
   total_custo: number
   motivo: string
+  observacao?: string
   status: string
   created?: string
 }
@@ -331,6 +332,7 @@ export async function salvarRegistroPerda(dados: {
   preco_custo: number
   preco_venda: number
   motivo: string
+  observacao?: string
 }): Promise<RegistroPerda> {
   const payload = {
     loja_id: dados.loja_id,
@@ -342,6 +344,7 @@ export async function salvarRegistroPerda(dados: {
     preco_venda: dados.preco_venda,
     total_custo: Number((dados.quantidade * dados.preco_custo).toFixed(2)),
     motivo: dados.motivo,
+    observacao: (dados.observacao || '').trim(),
     status: 'rascunho',
   }
   if (dados.id) {
@@ -352,6 +355,80 @@ export async function salvarRegistroPerda(dados: {
 
 export async function excluirRegistroPerda(id: string): Promise<void> {
   await pb.collection('perdas_registros').delete(id)
+}
+
+/** Exporta os lançamentos filtrados para XLSX (colunas do relatório + totais no rodapé). */
+export function exportarRelatorioPerdasXlsx(
+  registros: RegistroPerda[],
+  contexto: {
+    lojaCodigo: string
+    de?: string
+    ate?: string
+    motivo?: string
+    mapaCodigoProduto?: Record<string, string>
+  },
+): void {
+  const colunas = [
+    'Data',
+    'Código',
+    'Produto',
+    'Quantidade',
+    'Preço Custo',
+    'Preço Venda',
+    'Total Custo',
+    'Motivo',
+    'Observação',
+    'Status',
+  ]
+
+  const linhas = registros.map((r) => [
+    r.data || '',
+    contexto.mapaCodigoProduto?.[r.produto_catalogo_id] || '',
+    capitalizarTitulo(r.produto_descricao || ''),
+    r.quantidade || 0,
+    Number((r.preco_custo || 0).toFixed(2)),
+    Number((r.preco_venda || 0).toFixed(2)),
+    Number((r.total_custo || 0).toFixed(2)),
+    capitalizarTitulo(r.motivo || ''),
+    r.observacao || '',
+    r.status === 'fechado' ? 'Fechado' : 'Rascunho',
+  ])
+
+  const totalCusto = Number(registros.reduce((acc, r) => acc + (r.total_custo || 0), 0).toFixed(2))
+  const totalQtd = registros.reduce((acc, r) => acc + (r.quantidade || 0), 0)
+  const linhaTotais = [
+    'TOTAIS',
+    '',
+    `${registros.length} registro(s)`,
+    totalQtd,
+    '',
+    '',
+    totalCusto,
+  ]
+  const linhaContexto = [
+    `Loja ${contexto.lojaCodigo} · Período: ${contexto.de || 'início'} a ${contexto.ate || 'hoje'}${
+      contexto.motivo ? ` · Motivo: ${contexto.motivo}` : ''
+    }`,
+  ]
+
+  const ws = XLSX.utils.aoa_to_sheet([colunas, ...linhas, linhaTotais, linhaContexto])
+  ws['!cols'] = [
+    { wch: 12 },
+    { wch: 12 },
+    { wch: 38 },
+    { wch: 11 },
+    { wch: 12 },
+    { wch: 12 },
+    { wch: 12 },
+    { wch: 22 },
+    { wch: 34 },
+    { wch: 10 },
+  ]
+
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, ws, `Perdas ${contexto.lojaCodigo}`)
+  const nome = `perdas-${contexto.lojaCodigo}-${contexto.de || 'inicio'}-a-${contexto.ate || 'hoje'}.xlsx`
+  XLSX.writeFile(wb, nome)
 }
 
 /** Competência 'YYYY-MM' de uma data 'YYYY-MM-DD'. */
