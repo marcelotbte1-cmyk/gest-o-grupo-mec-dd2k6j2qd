@@ -55,7 +55,8 @@ export function minutosParaHora(minutos?: number | null, comSinal = false): stri
     if (minutos > 0) return `+${formatted}`
     return formatted
   }
-  return negativo ? `-${formatted}` : formatted
+
+    return negativo ? `-${formatted}` : formatted
 }
 
 /**
@@ -216,6 +217,7 @@ export function obterJornadaDiariaPrevistaMinutos(
   diaSemana: string,
   ehShopping: boolean,
   ehFolgaOuFeriadoSemEscala = false,
+  sabadoSemLimite4h = false,
 ): number {
   if (ehFolgaOuFeriadoSemEscala) return 0
 
@@ -229,12 +231,22 @@ export function obterJornadaDiariaPrevistaMinutos(
     return 7 * 60 + 20 // 440 min
   }
 
-  // Loja de rua 8h: sábado reduzido (4h = 240m), seg a sex 8h (480m)
+
+  // Loja de rua 8h: sábado reduzido (4h = 240m), seg a sex 8h (480m).
+  // Exceção configurável (ponto_sabado_sem_limite na loja, ex.: L08 que abre
+  // sábado até 21h): sábado com jornada cheia de 8h (480 min), sem redução.
   if (diaSemana === 'SAB') {
-    return 4 * 60 // 240 min
+    return sabadoSemLimite4h ? 8 * 60 : 4 * 60
   }
   return 8 * 60 // 480 min
 }
+
+
+/**
+ * Calcula tempo trabalhado em minutos a partir das batidas do dia
+ */
+export function calcularHorasTrabalhadasDia(lanc: Partial<PontoLancamentoDiario>): {
+=======
 
 /**
  * Calcula tempo trabalhado em minutos a partir das batidas do dia
