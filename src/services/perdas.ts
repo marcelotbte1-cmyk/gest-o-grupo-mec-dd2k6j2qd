@@ -54,7 +54,7 @@ export interface ResultadoImportacaoEstoque {
 }
 
 export const MOTIVOS_PERDAS = [
-  'Avaria / quebra',
+  'Impróprio',
   'Vencimento / validade',
   'Furto / extravio',
   'Erro de pedido',

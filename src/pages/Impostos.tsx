@@ -13,6 +13,7 @@ import {
   carregarGradeCompletaImpostosLoja,
   consolidarResumosImpostos,
   salvarConfigFiscalLoja,
+  salvarDarfManual,
   type ResumoImpostosLoja,
   type LinhaGradeImpostosView,
 } from '@/services/impostos'
@@ -134,6 +135,13 @@ export const Impostos: React.FC = () => {
     'fechamentos',
   )
   const [salvandoConfig, setSalvandoConfig] = useState(false)
+
+  // Diálogo mínimo: Faturamento Fiscal manual da competência (vence sobre metas/planilha)
+  const [modalFatManualOpen, setModalFatManualOpen] = useState(false)
+  const [compFatManual, setCompFatManual] = useState<string>('')
+  const [valorFatManual, setValorFatManual] = useState<string>('')
+  const [linhaFatManual, setLinhaFatManual] = useState<LinhaGradeImpostosView | null>(null)
+  const [salvandoFatManual, setSalvandoFatManual] = useState(false)
 
   // 1. Carrega lojas e empresas
   useEffect(() => {
@@ -682,6 +690,75 @@ export const Impostos: React.FC = () => {
     setModalLancamentoOpen(true)
   }
 
+  // Abre o diálogo mínimo de Faturamento Fiscal manual da competência
+  const handleAbrirFatManual = (
+    compMensalOriginal: LinhaGradeImpostosView | null,
+    chave: string,
+  ) => {
+    if (!podeLancarOuEditar) {
+      toast({
+        title: 'Acesso restrito',
+        description: 'Edição do faturamento fiscal restrita aos perfis Administrador e Financeiro.',
+        variant: 'destructive',
+      })
+      return
+    }
+    setCompFatManual(compMensalOriginal?.competencia || chave)
+    setLinhaFatManual(compMensalOriginal)
+    setValorFatManual(
+      compMensalOriginal && compMensalOriginal.faturamento > 0
+        ? String(compMensalOriginal.faturamento)
+        : '',
+    )
+    setModalFatManualOpen(true)
+  }
+
+  // Salva o faturamento fiscal manual via salvarDarfManual (origem 'manual', preserva valor_impostos)
+  const handleSalvarFatManual = async () => {
+    if (!lojaAtual) return
+    const fatNum = parseFloat(valorFatManual.replace(/\./g, '').replace(',', '.'))
+    if (isNaN(fatNum) || fatNum <= 0) {
+      toast({
+        title: 'Valor inválido',
+        description: 'Informe o faturamento fiscal da competência.',
+        variant: 'destructive',
+      })
+      return
+    }
+    setSalvandoFatManual(true)
+    try {
+      await salvarDarfManual({
+        loja_id: lojaAtual.id,
+        empresa_id: empresaAtual?.id,
+        competencia: compFatManual,
+        faturamento_base: fatNum,
+        valor_impostos: linhaFatManual?.impostos || 0,
+        valor_pis: linhaFatManual?.valorPis || 0,
+        valor_cofins: linhaFatManual?.valorCofins || 0,
+        valor_cpp: linhaFatManual?.valorCpp || 0,
+        valor_irpj: linhaFatManual?.valorIrpj || 0,
+        valor_csll: linhaFatManual?.valorCsll || 0,
+        valor_icms_dif: linhaFatManual?.valorIcmsDif || 0,
+        eh_loja_01: ehL1LucroPresumido,
+        observacoes: linhaFatManual?.observacoes || '',
+      })
+      toast({
+        title: 'Faturamento fiscal salvo',
+        description: `${compFatManual} gravado com origem manual e percentuais recalculados.`,
+      })
+      setModalFatManualOpen(false)
+      await carregarDadosLoja()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao salvar faturamento fiscal',
+        description: err.message || 'Falha ao gravar o valor manual.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoFatManual(false)
+    }
+  }
+
   // Salvar configurações fiscais (teto, meta fiscal e fonte)
   const handleSalvarConfig = async () => {
     if (!lojaAtual || !empresaAtual) return
@@ -1221,9 +1298,12 @@ export const Impostos: React.FC = () => {
                           {/* Indicação linear de origem (ex: 'Metas — realizado') */}
                           {l.faturamento > 0 && (
                             <span className="text-[10px] font-normal text-emerald-800">
-                              {compMensalOriginal?.origemFaturamentoBase ||
-                                l.origemFaturamentoBase ||
-                                'Metas — realizado'}
+                              {compMensalOriginal?.origemFaturamentoBase === 'manual' ||
+                              l.origemFaturamentoBase === 'manual'
+                                ? 'Manual — faturamento fiscal'
+                                : compMensalOriginal?.origemFaturamentoBase ||
+                                  l.origemFaturamentoBase ||
+                                  'Metas — realizado'}
                             </span>
                           )}
                         </div>
@@ -1317,25 +1397,36 @@ export const Impostos: React.FC = () => {
                         {l.rbt12Acumulado > 0 ? formatBRL(l.rbt12Acumulado) : '—'}
                       </td>
 
-                      {/* Ações: Botão Editar / Lançar mês */}
+                      {/* Ações: Lápis do faturamento fiscal manual + Editar / Lançar mês */}
                       {podeLancarOuEditar && periodicidade === 'mensal' && !isTodasLojas && (
                         <td className="p-1.5 text-center">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => {
-                              if (compMensalOriginal) {
-                                handleAbrirEdicaoLinha(compMensalOriginal)
-                              } else {
-                                handleAbrirNovoLancamento(l.chave)
-                              }
-                            }}
-                            className="h-7 px-2 text-[11px] text-amber-700 hover:text-amber-900 hover:bg-amber-50"
-                            title="Editar / Lançar competência"
-                          >
-                            <Pencil className="w-3 h-3 mr-1" />
-                            {ehMesVazioOuFuturo ? 'Lançar' : 'Editar'}
-                          </Button>
+                          <div className="flex items-center justify-center gap-0.5">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleAbrirFatManual(compMensalOriginal, l.chave)}
+                              className="h-7 w-7 p-0 text-slate-500 hover:text-amber-900 hover:bg-amber-50"
+                              title="Digitar faturamento fiscal manual da competência (vence sobre metas)"
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                if (compMensalOriginal) {
+                                  handleAbrirEdicaoLinha(compMensalOriginal)
+                                } else {
+                                  handleAbrirNovoLancamento(l.chave)
+                                }
+                              }}
+                              className="h-7 px-2 text-[11px] text-amber-700 hover:text-amber-900 hover:bg-amber-50"
+                              title="Editar / Lançar competência"
+                            >
+                              <Pencil className="w-3 h-3 mr-1" />
+                              {ehMesVazioOuFuturo ? 'Lançar' : 'Editar'}
+                            </Button>
+                          </div>
                         </td>
                       )}
                     </tr>
@@ -1621,6 +1712,59 @@ export const Impostos: React.FC = () => {
           }}
         />
       )}
+
+      {/* DIÁLOGO MÍNIMO — FATURAMENTO FISCAL MANUAL DA COMPETÊNCIA */}
+      <Dialog open={modalFatManualOpen} onOpenChange={setModalFatManualOpen}>
+        <DialogContent className="max-w-sm bg-white">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-slate-900">
+              Faturamento Fiscal Manual — {compFatManual}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-1 text-xs">
+            <p className="text-slate-500">
+              Valor digitado vence sobre metas e planilha nesta competência; os percentuais
+              recalculam ao salvar.
+            </p>
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700">Faturamento Fiscal (R$)</label>
+              <Input
+                autoFocus
+                type="number"
+                min="0"
+                step="0.01"
+                value={valorFatManual}
+                onChange={(e) => setValorFatManual(e.target.value)}
+                placeholder="0,00"
+                className="text-xs h-9 font-mono"
+              />
+            </div>
+            {linhaFatManual && linhaFatManual.impostos > 0 && (
+              <p className="text-[10px] text-slate-400">
+                Impostos lançados mantidos: {formatBRL(linhaFatManual.impostos)}
+              </p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setModalFatManualOpen(false)}
+              className="text-xs h-8"
+            >
+              Cancelar
+            </Button>
+            <Button
+              size="sm"
+              onClick={handleSalvarFatManual}
+              disabled={salvandoFatManual}
+              className="text-xs h-8 bg-amber-600 hover:bg-amber-700 text-white"
+            >
+              {salvandoFatManual ? 'Salvando...' : 'Salvar'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
