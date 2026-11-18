@@ -15,17 +15,12 @@ if (!fs.existsSync(publicDir)) {
   fs.mkdirSync(publicDir, { recursive: true })
 }
 
-// Se version.json fixo contiver versão mais recente definida manualmente (ex: 0.0.331), prioriza
-let fixedVersion = '0.0.336'
-try {
-  const vJsonPath = path.resolve(publicDir, 'version.json')
-  if (fs.existsSync(vJsonPath)) {
-    const vJson = JSON.parse(fs.readFileSync(vJsonPath, 'utf-8'))
-    if (vJson?.version) fixedVersion = vJson.version
-  }
-} catch {}
-
-const versionStr = fixedVersion || '0.0.336'
+// Fonte única de verdade: a versão do package.json.
+// A plataforma bumpeia a versão a cada commit, então ela nunca fica defasada.
+// Nunca usar valor fixo manual (ex: version.json antigo) — era a causa do banner
+// "Nova versão disponível" não aparecer (rótulo defasado em relação ao build servido).
+const versionStr =
+  pkg && typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
 const nowIso = new Date().toISOString()
 
 const versionData = {
@@ -52,5 +47,6 @@ fs.writeFileSync(
   'utf-8',
 )
 
-console.log(`[generate-version] public/version.json gerado com versão ${versionStr}`)
-// Force build commit trigger 0.0.388 — metas proposta pesos base 2025 dias fechados (force build commit)
+console.log(
+  `[generate-version] public/version.json e src/lib/buildTime.generated.ts gerados a partir do package.json — versão ${versionStr}`,
+)
