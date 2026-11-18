@@ -194,3 +194,145 @@ onRecordCreate((e) => {
     return e.next()
   }
 }, 'auditoria')
+
+// FÉRIAS PROGRAMADAS EM CICLO EM ANDAMENTO (onRecordCreate de ferias_periodos):
+// quando o RH agenda férias (situacao 'Programado') e a data planejada cai em
+// ciclo cuja folha já foi aberta, os lançamentos diários da folha existente são
+// atualizados com as mesmas marcações do gerador do ciclo: tipo_dia 'ferias',
+// eh_folga false, justificativa 'Férias programadas', sem contar falta nem
+// creditar/debitar saldo de horas (totais recalculados no fechamento pelo
+// cálculo do front, que trata 'ferias' no bloco B.2 de pontoCalculos.ts).
+// Gravação de SISTEMA (sem e.auth): ignora o D+1 (fail-open do hook de
+// bloqueio) e grava direto via $app.unsafe().save.
+// Só toca em folhas abertas ("Em preenchimento" ou "Aberta"); folha
+// Fechada/Arquivada não é alterada. FAIL-OPEN: erro nunca impede o agendamento.
+onRecordCreate((e) => {
+  try {
+    const periodo = e.record
+    if (String(periodo.getString('situacao') || '') !== 'Programado') {
+      return e.next()
+    }
+
+    const colabId = String(periodo.getString('colaborador_id') || '')
+    if (!colabId) {
+      return e.next()
+    }
+
+    // Datas planejadas do período: 1º evento (periodo1) e, se houver, 2º e 3º
+    const periodosDatas = []
+    for (let p = 1; p <= 3; p++) {
+      const ini = String(periodo.getString(`periodo${p}_inicio`) || '').split(/[T\s]/)[0]
+      const fim = String(periodo.getString(`periodo${p}_fim`) || '').split(/[T\s]/)[0]
+      if (ini && fim && fim >= ini) {
+        periodosDatas.push({ ini: ini, fim: fim })
+      }
+    }
+    if (periodosDatas.length === 0) {
+      return e.next()
+    }
+
+    const pontoLancCol = $app.findCollectionByNameOrId('ponto_lancamentos_diarios')
+
+    let folhasAtualizadas = 0
+    let diasMarcados = 0
+
+    for (let pi = 0; pi < periodosDatas.length; pi++) {
+      const { ini: pIni, fim: pFim } = periodosDatas[pi]
+
+      // Folhas do colaborador cujo período do ciclo (26->25) contém o período de férias
+      let folhas = []
+      try {
+        folhas = $app.findRecordsByFilter(
+          'ponto_folhas',
+          `colaborador_id = "${colabId}" && periodo_fim >= "${pIni}" && periodo_inicio <= "${pFim}" && (status = "Em preenchimento" || status = "Aberta")`,
+          '',
+          50,
+          0,
+        )
+      } catch (errFolhas) {
+        console.warn('ponto_ferias: falha ao buscar folhas abertas', errFolhas)
+        continue
+      }
+
+      for (let fi = 0; fi < folhas.length; fi++) {
+        const folha = folhas[fi]
+
+        // Limites do ciclo da folha
+        let cicloIni = String(folha.getString('periodo_inicio') || '').split(/[T\s]/)[0]
+        let cicloFim = String(folha.getString('periodo_fim') || '').split(/[T\s]/)[0]
+        if (!cicloIni || !cicloFim) {
+          // Fallback: deduz do ciclo 26->25 pela competência
+          const anoC = folha.getInt('competencia_ano') || 0
+          const mesC = folha.getInt('competencia_mes') || 0
+          if (!anoC || !mesC) continue
+          let mesAnt = mesC - 1
+          let anoAnt = anoC
+          if (mesAnt === 0) {
+            mesAnt = 12
+            anoAnt -= 1
+          }
+          cicloIni = `${anoAnt}-${String(mesAnt).padStart(2, '0')}-26`
+          cicloFim = `${anoC}-${String(mesC).padStart(2, '0')}-25`
+        }
+
+        // Interseção do período de férias com o ciclo da folha
+        const iniEff = pIni > cicloIni ? pIni : cicloIni
+        const fimEff = pFim < cicloFim ? pFim : cicloFim
+        if (iniEff > fimEff) continue
+
+        // Lançamentos de dias de trabalho do ciclo dentro do período de férias
+        let lancs = []
+        try {
+          lancs = $app.findRecordsByFilter(
+            'ponto_lancamentos_diarios',
+            `folha_id = "${folha.id}" && data >= "${iniEff}" && data <= "${fimEff}" && (tipo_dia = "trabalho" || tipo_dia = "" || tipo_dia = "folga")`,
+            'data',
+            100,
+            0,
+          )
+        } catch (errLanc) {
+          console.warn('ponto_ferias: falha ao buscar lançamentos do ciclo', errLanc)
+          continue
+        }
+
+        for (let li = 0; li < lancs.length; li++) {
+          const lanc = lancs[li]
+          lanc.set('tipo_dia', 'ferias')
+          lanc.set('eh_folga', false)
+          lanc.set('entrada', '')
+          lanc.set('intervalo1_saida', '')
+          lanc.set('intervalo1_retorno', '')
+          lanc.set('intervalo2_saida', '')
+          lanc.set('intervalo2_retorno', '')
+          lanc.set('saida', '')
+          lanc.set('horas_trabalhadas_minutos', 0)
+          lanc.set('jornada_prevista_minutos', 0)
+          lanc.set('credito_minutos', 0)
+          lanc.set('debito_minutos', 0)
+          lanc.set('saldo_dia_minutos', 0)
+          lanc.set('horas_compensar_minutos', 0)
+          lanc.set('inconsistencias', '[]')
+          lanc.set('justificativa', 'Férias programadas')
+          $app.unsafe().save(lanc)
+          diasMarcados++
+        }
+
+        if (lancs.length > 0) {
+          folhasAtualizadas++
+        }
+      }
+    }
+
+    if (folhasAtualizadas > 0) {
+      console.log(
+        `ponto_ferias: férias programadas aplicadas em folhas em andamento — colaborador=${colabId}, folhas=${folhasAtualizadas}, dias=${diasMarcados}`,
+      )
+    }
+
+    return e.next()
+  } catch (erroInterno) {
+    // Nunca bloquear o agendamento de férias por erro interno do hook (fail-open)
+    console.warn('ponto_ferias: aviso interno (agendamento segue)', erroInterno)
+    return e.next()
+  }
+}, 'ferias_periodos')

@@ -188,6 +188,70 @@ routerAdd('POST', '/backend/v1/ponto/gerar-ciclo', (e) => {
     }
   } catch (_) {}
 
+  // FÉRIAS PROGRAMADAS: coleta os dias dentro dos períodos de férias com
+  // situacao 'Programado' do colaborador (periodo1/2/3 + ferias_eventos).
+  // Esses dias são marcados como tipo_dia 'ferias', eh_folga false,
+  // justificativa 'Férias programadas' — sem contar falta nem
+  // creditar/debitar saldo de horas (o cálculo do front trata 'ferias' no
+  // bloco B.2 de pontoCalculos.ts: horas zeradas, saldo zero).
+  function coletarDatasFeriasProgramadas(colaboradorId) {
+    const mapa = {}
+    try {
+      const periodos = $app.findRecordsByFilter(
+        'ferias_periodos',
+        `colaborador_id = "${colaboradorId}" && situacao = "Programado"`,
+        '',
+        50,
+        0,
+      )
+      for (let p = 0; p < periodos.length; p++) {
+        const per = periodos[p]
+        for (let n = 1; n <= 3; n++) {
+          const ini = String(per.getString(`periodo${n}_inicio`) || '').split(/[T\s]/)[0]
+          const fim = String(per.getString(`periodo${n}_fim`) || '').split(/[T\s]/)[0]
+          if (ini && fim && fim >= ini) {
+            let cursor = new Date(ini + 'T12:00:00Z')
+            const dtFim = new Date(fim + 'T12:00:00Z')
+            while (cursor.getTime() <= dtFim.getTime()) {
+              const y = cursor.getUTCFullYear()
+              const m = String(cursor.getUTCMonth() + 1).padStart(2, '0')
+              const d = String(cursor.getUTCDate()).padStart(2, '0')
+              mapa[`${y}-${m}-${d}`] = true
+              cursor = new Date(cursor.getTime() + 24 * 60 * 60 * 1000)
+            }
+          }
+        }
+        try {
+          const eventos = $app.findRecordsByFilter(
+            'ferias_eventos',
+            `periodo_id = "${per.id}"`,
+            '',
+            50,
+            0,
+          )
+          for (let ev = 0; ev < eventos.length; ev++) {
+            const evIni = String(eventos[ev].getString('inicio_planejado') || '').split(/[T\s]/)[0]
+            const evFim = String(eventos[ev].getString('fim_planejado') || '').split(/[T\s]/)[0]
+            if (evIni && evFim && evFim >= evIni) {
+              let cursor = new Date(evIni + 'T12:00:00Z')
+              const dtFim = new Date(evFim + 'T12:00:00Z')
+              while (cursor.getTime() <= dtFim.getTime()) {
+                const y = cursor.getUTCFullYear()
+                const m = String(cursor.getUTCMonth() + 1).padStart(2, '0')
+                const d = String(cursor.getUTCDate()).padStart(2, '0')
+                mapa[`${y}-${m}-${d}`] = true
+                cursor = new Date(cursor.getTime() + 24 * 60 * 60 * 1000)
+              }
+            }
+          }
+        } catch (_) {}
+      }
+    } catch (errFerias) {
+      console.log(`[PONTO] Falha ao consultar férias programadas de ${colaboradorId}:`, errFerias)
+    }
+    return mapa
+  }
+
   // Carregar colaboradores ativos
   let filtroColabs = 'situacao = "Ativo"'
   if (lojaIdFiltro && lojaIdFiltro !== 'todas') {
@@ -347,7 +411,10 @@ routerAdd('POST', '/backend/v1/ponto/gerar-ciclo', (e) => {
 
     $app.save(novaFolha)
 
-    // 6.1 Identificar afastamento aberto para o colaborador
+    // 6.1 Férias programadas do colaborador para este ciclo
+    const datasFeriasProgramadas = coletarDatasFeriasProgramadas(colab.id)
+
+    // 6.2 Identificar afastamento aberto para o colaborador
     let afastamentoAbertoDataVig = null
     let afastamentoMotivo = ''
     try {
@@ -392,6 +459,7 @@ routerAdd('POST', '/backend/v1/ponto/gerar-ciclo', (e) => {
 
       const ehAfastado =
         Boolean(afastamentoAbertoDataVig) && item.dataIso > afastamentoAbertoDataVig
+      const ehDiaFerias = !ehAfastado && Boolean(datasFeriasProgramadas[item.dataIso])
 
       const lanc = new Record(pontoLancCol)
       lanc.set('folha_id', novaFolha.id)
@@ -402,9 +470,15 @@ routerAdd('POST', '/backend/v1/ponto/gerar-ciclo', (e) => {
       lanc.set('nome_feriado', item.nomeFeriado || '')
       lanc.set(
         'tipo_dia',
-        ehAfastado ? 'afastado' : item.diaSemana === 'DOM' ? 'folga' : 'trabalho',
+        ehAfastado
+          ? 'afastado'
+          : ehDiaFerias
+            ? 'ferias'
+            : item.diaSemana === 'DOM'
+              ? 'folga'
+              : 'trabalho',
       )
-      lanc.set('eh_folga', ehAfastado ? false : item.diaSemana === 'DOM')
+      lanc.set('eh_folga', ehAfastado || ehDiaFerias ? false : item.diaSemana === 'DOM')
       lanc.set('entrada', '')
       lanc.set('intervalo1_saida', '')
       lanc.set('intervalo1_retorno', '')
@@ -420,7 +494,13 @@ routerAdd('POST', '/backend/v1/ponto/gerar-ciclo', (e) => {
       lanc.set('inconsistencias', '[]')
       lanc.set(
         'justificativa',
-        ehAfastado ? (afastamentoMotivo ? `Afastamento: ${afastamentoMotivo}` : 'Afastamento') : '',
+        ehAfastado
+          ? afastamentoMotivo
+            ? `Afastamento: ${afastamentoMotivo}`
+            : 'Afastamento'
+          : ehDiaFerias
+            ? 'Férias programadas'
+            : '',
       )
       $app.save(lanc)
     }
@@ -512,6 +592,68 @@ cronAdd('ponto_gerar_folhas_ciclo_diario', '0 9 * * *', () => {
 
   if (!ehDiaDeDisparo) {
     return
+  }
+
+  // FÉRIAS PROGRAMADAS: coleta os dias dentro dos períodos de férias com
+  // situacao 'Programado' do colaborador (periodo1/2/3 + ferias_eventos).
+  // Mesma marcação do endpoint: tipo_dia 'ferias', eh_folga false,
+  // justificativa 'Férias programadas' — sem contar falta nem movimentar saldo.
+  function coletarDatasFeriasProgramadasCron(colaboradorId) {
+    const mapa = {}
+    try {
+      const periodos = $app.findRecordsByFilter(
+        'ferias_periodos',
+        `colaborador_id = "${colaboradorId}" && situacao = "Programado"`,
+        '',
+        50,
+        0,
+      )
+      for (let p = 0; p < periodos.length; p++) {
+        const per = periodos[p]
+        for (let n = 1; n <= 3; n++) {
+          const ini = String(per.getString(`periodo${n}_inicio`) || '').split(/[T\s]/)[0]
+          const fim = String(per.getString(`periodo${n}_fim`) || '').split(/[T\s]/)[0]
+          if (ini && fim && fim >= ini) {
+            let cursor = new Date(ini + 'T12:00:00Z')
+            const dtFim = new Date(fim + 'T12:00:00Z')
+            while (cursor.getTime() <= dtFim.getTime()) {
+              const y = cursor.getUTCFullYear()
+              const m = String(cursor.getUTCMonth() + 1).padStart(2, '0')
+              const d = String(cursor.getUTCDate()).padStart(2, '0')
+              mapa[`${y}-${m}-${d}`] = true
+              cursor = new Date(cursor.getTime() + 24 * 60 * 60 * 1000)
+            }
+          }
+        }
+        try {
+          const eventos = $app.findRecordsByFilter(
+            'ferias_eventos',
+            `periodo_id = "${per.id}"`,
+            '',
+            50,
+            0,
+          )
+          for (let ev = 0; ev < eventos.length; ev++) {
+            const evIni = String(eventos[ev].getString('inicio_planejado') || '').split(/[T\s]/)[0]
+            const evFim = String(eventos[ev].getString('fim_planejado') || '').split(/[T\s]/)[0]
+            if (evIni && evFim && evFim >= evIni) {
+              let cursor = new Date(evIni + 'T12:00:00Z')
+              const dtFim = new Date(evFim + 'T12:00:00Z')
+              while (cursor.getTime() <= dtFim.getTime()) {
+                const y = cursor.getUTCFullYear()
+                const m = String(cursor.getUTCMonth() + 1).padStart(2, '0')
+                const d = String(cursor.getUTCDate()).padStart(2, '0')
+                mapa[`${y}-${m}-${d}`] = true
+                cursor = new Date(cursor.getTime() + 24 * 60 * 60 * 1000)
+              }
+            }
+          }
+        } catch (_) {}
+      }
+    } catch (errFerias) {
+      console.log(`[CRON] Falha ao consultar férias programadas de ${colaboradorId}:`, errFerias)
+    }
+    return mapa
   }
 
   console.log(
@@ -808,6 +950,9 @@ cronAdd('ponto_gerar_folhas_ciclo_diario', '0 9 * * *', () => {
     )
     $app.save(novaFolha)
 
+    // Férias programadas do colaborador para este ciclo
+    const datasFeriasProgramadas = coletarDatasFeriasProgramadasCron(colab.id)
+
     // Verificar se há afastamento aberto para o colaborador
     let cronAfastamentoAbertoDataVig = null
     let cronAfastamentoMotivo = ''
@@ -850,6 +995,7 @@ cronAdd('ponto_gerar_folhas_ciclo_diario', '0 9 * * *', () => {
 
       const ehAfastado =
         Boolean(cronAfastamentoAbertoDataVig) && item.dataIso > cronAfastamentoAbertoDataVig
+      const ehDiaFerias = !ehAfastado && Boolean(datasFeriasProgramadas[item.dataIso])
 
       const lanc = new Record(pontoLancCol)
       lanc.set('folha_id', novaFolha.id)
@@ -860,9 +1006,15 @@ cronAdd('ponto_gerar_folhas_ciclo_diario', '0 9 * * *', () => {
       lanc.set('nome_feriado', item.nomeFeriado || '')
       lanc.set(
         'tipo_dia',
-        ehAfastado ? 'afastado' : item.diaSemana === 'DOM' ? 'folga' : 'trabalho',
+        ehAfastado
+          ? 'afastado'
+          : ehDiaFerias
+            ? 'ferias'
+            : item.diaSemana === 'DOM'
+              ? 'folga'
+              : 'trabalho',
       )
-      lanc.set('eh_folga', ehAfastado ? false : item.diaSemana === 'DOM')
+      lanc.set('eh_folga', ehAfastado || ehDiaFerias ? false : item.diaSemana === 'DOM')
       lanc.set('entrada', '')
       lanc.set('intervalo1_saida', '')
       lanc.set('intervalo1_retorno', '')
@@ -882,7 +1034,9 @@ cronAdd('ponto_gerar_folhas_ciclo_diario', '0 9 * * *', () => {
           ? cronAfastamentoMotivo
             ? `Afastamento: ${cronAfastamentoMotivo}`
             : 'Afastamento'
-          : '',
+          : ehDiaFerias
+            ? 'Férias programadas'
+            : '',
       )
       $app.save(lanc)
     }

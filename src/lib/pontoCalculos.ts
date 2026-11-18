@@ -477,6 +477,21 @@ export function recalcularEValidarGrade(
       return clone
     }
 
+    // (B.2) FÉRIAS PROGRAMADAS (tipo_dia 'ferias', migração 0224):
+    // dia de férias NÃO é falta e NÃO movimenta saldo de horas —
+    // horas zeradas, sem crédito/débito, sem banco de horas, sem inconsistências.
+    if (tipoDia === 'ferias') {
+      clone.horas_trabalhadas_minutos = 0
+      clone.horas_justificadas_minutos = 0
+      clone.jornada_prevista_minutos = 0
+      clone.credito_minutos = 0
+      clone.debito_minutos = 0
+      clone.saldo_dia_minutos = 0
+      clone.horas_compensar_minutos = 0
+      clone.inconsistencias = []
+      return clone
+    }
+
     // (C) FALTA INJUSTIFICADA
     // horas_trabalhadas = 0; desconta o dia (debito = jornada prevista; saldo_dia = -jornada prevista);
     // soma a jornada prevista ao saldo_horas_compensar_minutos (crédito de horas para o CNPJ).
