@@ -55,6 +55,8 @@ import {
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { getAppVersion } from '@/lib/version'
+import { useAtualizacaoForcadaVersao } from '@/hooks/useAtualizacaoForcadaVersao'
+import { RefreshCw } from 'lucide-react'
 import { SeletorCorCabecalho } from '@/components/SeletorCorCabecalho'
 import {
   DropdownMenu,
@@ -83,6 +85,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const location = useLocation()
   const navigate = useNavigate()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const { atualizando: atualizandoVersao, atualizarVersaoForcada } = useAtualizacaoForcadaVersao()
 
   // Notificações do Sistema (com foco em novos pré-cadastros de admissão + vencimentos do dia para Financeiro/Admin)
   const [notificacoes, setNotificacoes] = useState<any[]>([])
@@ -914,6 +917,17 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               >
                 {getAppVersion()}
               </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={atualizarVersaoForcada}
+                disabled={atualizandoVersao}
+                className="h-6 px-2 text-[11px] text-slate-500 hover:text-slate-800 hover:bg-slate-100 gap-1"
+                title="Limpa caches, busca a versão publicada e recarrega o aplicativo"
+              >
+                <RefreshCw className={`w-3 h-3 ${atualizandoVersao ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">Atualizar versão</span>
+              </Button>
               {lojaAtiva && (
                 <Badge
                   variant="secondary"
