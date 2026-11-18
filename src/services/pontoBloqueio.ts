@@ -19,7 +19,52 @@ export interface LancamentoPontoDia {
 
 export type PapelPonto = 'funcionario' | 'gerente' | 'rh' | 'admin'
 
-export function papelPonto(perfil?: string, isAdmin?: boolean): PapelPonto {
+// Terminal "Loja": sessão do colaborador autenticado por CPF+PIN (via
+// ModalIdentificacaoColaboradorLoja, armazenada em sessionStorage) —
+// enquanto existir, o mapeamento 'Loja'→'gerente' NÃO se aplica: a sessão
+// é de FUNCIONÁRIO editando somente a própria folha.
+export interface SessaoColabPin {
+  id: string
+  nome_completo: string
+}
+
+const CHAVE_SESSAO_COLAB_PIN = 'mec_sessao_colab_pin'
+
+export function definirColaboradorPinSessao(
+  info: { id: string; nome_completo: string } | null,
+): void {
+  try {
+    if (!info || !info.id) {
+      sessionStorage.removeItem(CHAVE_SESSAO_COLAB_PIN)
+    } else {
+      sessionStorage.setItem(
+        CHAVE_SESSAO_COLAB_PIN,
+        JSON.stringify({ id: info.id, nome_completo: info.nome_completo || '' }),
+      )
+    }
+  } catch {
+    // sessionStorage indisponível: segue sem sessão de PIN
+  }
+}
+
+export function lerColaboradorPinSessao(): SessaoColabPin | null {
+  try {
+    const bruto = sessionStorage.getItem(CHAVE_SESSAO_COLAB_PIN)
+    if (!bruto) return null
+    const dados = JSON.parse(bruto)
+    if (!dados || !dados.id) return null
+    return { id: String(dados.id), nome_completo: String(dados.nome_completo || '') }
+  } catch {
+    return null
+  }
+}
+
+export function papelPonto(
+  perfil?: string,
+  isAdmin?: boolean,
+  colabPinAtivo?: boolean,
+): PapelPonto {
+  if (colabPinAtivo) return 'funcionario'
   const p = (perfil || '').trim()
   if (isAdmin || p === 'Administrador') return 'admin'
   if (p === 'RH') return 'rh'
