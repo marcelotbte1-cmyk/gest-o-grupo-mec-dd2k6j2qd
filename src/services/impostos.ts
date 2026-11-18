@@ -45,7 +45,7 @@ export interface LinhaGradeImpostosView {
   dataVencimento: string
   mesPagamento: string
   faturamento: number // Faturamento fiscal do mês próprio (puxa realizado_faturamento de metas ou darf_simples_mensais)
-  origemFaturamentoBase?: 'Metas — realizado' | 'manual' | 'planilha' | 'fechamento' | 'aberto'
+  origemFaturamentoBase?: 'manual' | 'planilha' | 'fechamento' | 'aberto'
   faturamentoBaseManual?: boolean
   faturamentoFonteSelecionada: number | null // Faturamento da fonte_faturamento configurada (ou null se sem dados)
   temDadosFonteSelecionada: boolean // false quando a fonte_faturamento escolhida não tem dado no mês
@@ -304,7 +304,7 @@ export async function carregarGradeCompletaImpostosLoja(
     dataVencimento: string
     mesPagamento: string
     faturamento: number // faturamento fiscal do mês próprio
-    origemFaturamentoBase: 'Metas — realizado' | 'manual' | 'planilha' | 'fechamento' | 'aberto'
+    origemFaturamentoBase: 'manual' | 'planilha' | 'fechamento' | 'aberto'
     faturamentoBaseManual: boolean
     faturamentoFonteSelecionada: number | null
     temDadosFonteSelecionada: boolean
@@ -335,38 +335,34 @@ export async function carregarGradeCompletaImpostosLoja(
     const darf = mapaDarfs.get(comp)
     const metaRealizado = mapaRealizadoMetas.get(comp)
 
-    // REGRA DE FATURAMENTO BASE:
-    // O Faturamento Base de cada loja/mês puxa AUTOMATICAMENTE o realizado_faturamento
-    // de metas_mensais da competência, de TODAS as lojas, sem digitação manual.
-    // Se o DARF já foi editado/salvo manualmente com faturamento diferente e origem manual, respeita o ajuste manual.
+    // REGRA DE FATURAMENTO BASE (LANÇAMENTO MANUAL):
+    // O faturamento fiscal NÃO é mais puxado automaticamente do módulo de metas.
+    // - Se existir DARF com origem_dados 'manual', usa SEMPRE darf.faturamento_base
+    //   com origem 'manual' — mesmo que o valor seja igual ao realizado de metas.
+    // - DARF importado de planilha (origem 'planilha_simples') mantém o faturamento importado.
+    // - Sem DARF manual: a linha fica vazia/'aberto' — nunca busca de metas silenciosamente.
     let faturamentoFiscal = 0
-    let origemFaturamentoBase:
-      | 'Metas — realizado'
-      | 'manual'
-      | 'planilha'
-      | 'fechamento'
-      | 'aberto' = 'aberto'
+    let origemFaturamentoBase: 'manual' | 'planilha' | 'fechamento' | 'aberto' = 'aberto'
     let faturamentoBaseManual = false
 
-    if (metaRealizado !== undefined && metaRealizado > 0) {
-      // Se houver DARF manual com faturamento diferente, permite ajuste manual
-      if (
-        darf &&
-        darf.origem_dados === 'manual' &&
-        darf.faturamento_base > 0 &&
-        Math.abs(darf.faturamento_base - metaRealizado) > 0.01
-      ) {
-        faturamentoFiscal = darf.faturamento_base
-        origemFaturamentoBase = 'manual'
-        faturamentoBaseManual = true
-      } else {
-        faturamentoFiscal = metaRealizado
-        origemFaturamentoBase = 'Metas — realizado'
-      }
-    } else if (darf && typeof darf.faturamento_base === 'number' && darf.faturamento_base > 0) {
+    if (
+      darf &&
+      darf.origem_dados === 'manual' &&
+      typeof darf.faturamento_base === 'number' &&
+      darf.faturamento_base > 0
+    ) {
       faturamentoFiscal = darf.faturamento_base
-      origemFaturamentoBase = darf.origem_dados === 'manual' ? 'manual' : 'planilha'
-      faturamentoBaseManual = darf.origem_dados === 'manual'
+      origemFaturamentoBase = 'manual'
+      faturamentoBaseManual = true
+    } else if (
+      darf &&
+      darf.origem_dados !== 'manual' &&
+      typeof darf.faturamento_base === 'number' &&
+      darf.faturamento_base > 0
+    ) {
+      faturamentoFiscal = darf.faturamento_base
+      origemFaturamentoBase = 'planilha'
+      faturamentoBaseManual = false
     } else {
       faturamentoFiscal = 0
       origemFaturamentoBase = 'aberto'
@@ -487,8 +483,8 @@ export async function carregarGradeCompletaImpostosLoja(
     const mesPagamento = darf?.mes_pagamento || `${anoProx}-${String(mesProx).padStart(2, '0')}`
 
     let origemFaturamentoLinear: string | undefined
-    if (origemFaturamentoBase === 'Metas — realizado') {
-      origemFaturamentoLinear = 'metas'
+    if (origemFaturamentoBase === 'manual') {
+      origemFaturamentoLinear = 'manual'
     } else if (fonteConfig === 'fechamentos') {
       const stats = mapaFechamentosAuditadosMes.get(comp)
       if (stats && stats.dias > 0) {
@@ -694,6 +690,7 @@ export function consolidarResumosImpostos(
     let somaFatFonte = 0
     let temAlgumDadoFonte = false
     let algumMesFechado = false
+    let algumFatManual = false
     let dataVencimento = ''
     let mesPagamento = ''
 
@@ -721,6 +718,10 @@ export function consolidarResumosImpostos(
 
         if (linha.mesFechado) {
           algumMesFechado = true
+        }
+
+        if (linha.faturamentoBaseManual) {
+          algumFatManual = true
         }
 
         if (!dataVencimento && linha.dataVencimento) {
@@ -759,7 +760,8 @@ export function consolidarResumosImpostos(
       dataVencimento,
       mesPagamento,
       faturamento: Math.round(somaFaturamento * 100) / 100,
-      origemFaturamentoBase: 'Metas — realizado',
+      origemFaturamentoBase: algumFatManual ? 'manual' : 'aberto',
+      faturamentoBaseManual: algumFatManual,
       faturamentoFonteSelecionada: temAlgumDadoFonte ? Math.round(somaFatFonte * 100) / 100 : null,
       temDadosFonteSelecionada: temAlgumDadoFonte,
       fonteFaturamentoUsada: 'fechamentos',
