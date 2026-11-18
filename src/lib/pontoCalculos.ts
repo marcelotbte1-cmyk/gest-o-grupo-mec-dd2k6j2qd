@@ -56,11 +56,11 @@ export function minutosParaHora(minutos?: number | null, comSinal = false): stri
     return formatted
   }
 
-    return negativo ? `-${formatted}` : formatted
+  return negativo ? `-${formatted}` : formatted
 }
 
 /**
- * Retorna se a data é feriado (formato YYYY-MM-DD)
+ * Feriados móveis de um ano (Páscoa, Carnaval, Sexta-feira Santa, Corpus Christi)
  */
 export function obterFeriadosMoveisAno(ano: number): Record<string, string> {
   // Cálculo da Páscoa (algoritmo de Meeus/Jones/Butcher)
@@ -231,7 +231,6 @@ export function obterJornadaDiariaPrevistaMinutos(
     return 7 * 60 + 20 // 440 min
   }
 
-
   // Loja de rua 8h: sábado reduzido (4h = 240m), seg a sex 8h (480m).
   // Exceção configurável (ponto_sabado_sem_limite na loja, ex.: L08 que abre
   // sábado até 21h): sábado com jornada cheia de 8h (480 min), sem redução.
@@ -240,13 +239,6 @@ export function obterJornadaDiariaPrevistaMinutos(
   }
   return 8 * 60 // 480 min
 }
-
-
-/**
- * Calcula tempo trabalhado em minutos a partir das batidas do dia
- */
-export function calcularHorasTrabalhadasDia(lanc: Partial<PontoLancamentoDiario>): {
-=======
 
 /**
  * Calcula tempo trabalhado em minutos a partir das batidas do dia
@@ -315,6 +307,7 @@ export function recalcularEValidarGrade(
   isLojaShopping: boolean,
   horarioConfigLoja?: PontoLojaHorario | null,
   campanhasLoja: PontoCampanha[] = [],
+  sabadoSemLimite4h = false,
 ): {
   lancamentosAtualizados: PontoLancamentoDiario[]
   saldoNormalMinutos: number
@@ -370,6 +363,7 @@ export function recalcularEValidarGrade(
       clone.dia_semana,
       isLojaShopping,
       false,
+      sabadoSemLimite4h,
     )
 
     // (A) TRÊS TIPOS DE FOLGA + LEGADOS:

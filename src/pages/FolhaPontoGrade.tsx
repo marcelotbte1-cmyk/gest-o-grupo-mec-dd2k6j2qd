@@ -487,6 +487,7 @@ export function FolhaPontoGrade() {
                 isShopping,
                 horarioLoja,
                 campanhasLoja,
+                Boolean(folha.expand?.loja_atuante_id?.ponto_sabado_sem_limite),
               )
               return {
                 saldo_normal_minutos: saldos.saldoNormal + novoNormal,
@@ -537,7 +538,6 @@ export function FolhaPontoGrade() {
       user,
     ],
   )
-
   // As 2 assinaturas concluídas (Funcionário e Gerente)
   const funcionarioAssinou = Boolean(folha?.assinatura_funcionario_cpf)
   const gerenteAssinou = Boolean(folha?.assinatura_gerente_cpf)
@@ -593,6 +593,7 @@ export function FolhaPontoGrade() {
       isShopping,
       horarioLoja,
       campanhasLoja,
+      Boolean(folha.expand?.loja_atuante_id?.ponto_sabado_sem_limite),
     )
 
     // Os cartões de saldo devem exibir o mesmo critério do fechamento:

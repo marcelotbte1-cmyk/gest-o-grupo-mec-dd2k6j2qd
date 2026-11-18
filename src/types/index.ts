@@ -37,6 +37,7 @@ export interface Loja {
   empresa_id: string
   codigo: string // "Loja 01", etc.
   nome: string
+  ponto_sabado_sem_limite?: boolean
   segmento:
     | 'Franquia Cacau Show'
     | 'Franquia da Havaianas'

@@ -641,6 +641,7 @@ export async function salvarGradePonto(
   totalTrabalhadoMinutos: number
 }> {
   const isShopping = loja?.local_tipo === 'Loja de Shopping'
+  const sabadoSemLimite = Boolean(loja?.ponto_sabado_sem_limite)
   const horarioLoja = loja ? await obterHorarioLoja(loja.id) : null
   const campanhas = loja ? await listarCampanhas(loja.id) : []
 
@@ -651,6 +652,7 @@ export async function salvarGradePonto(
     isShopping,
     horarioLoja,
     campanhas,
+    sabadoSemLimite,
   )
 
   if (resultado.temBloqueio7Dias) {

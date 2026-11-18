@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-18T20:12:23.758Z",
+  "generatedAt": "2026-11-18T20:51:29.792Z",
   "collections": [
     {
       "name": "users",
@@ -247,6 +247,12 @@
         {
           "name": "whatsapp_envio_metas",
           "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ponto_sabado_sem_limite",
+          "type": "bool",
           "required": false,
           "system": false
         }
