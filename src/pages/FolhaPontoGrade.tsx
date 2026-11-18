@@ -73,7 +73,11 @@ import {
   formatarTituloFolha,
 } from '@/lib/pontoCalculos'
 import { formatarDataDDMMAA, formatarDataBR } from '@/lib/formatters'
-import { excluirFolhaPontoComAuditoria, editarFolhaPontoAdmin } from '@/services/ponto'
+import {
+  excluirFolhaPontoComAuditoria,
+  editarFolhaPontoAdmin,
+  reabrirDiaPontoRHAdmin,
+} from '@/services/ponto'
 import {
   validarIntervalosCLTGrade,
   montarMensagemBloqueioIntervalos,
@@ -83,6 +87,7 @@ import {
   papelPonto,
   podeEditarFolhaPonto,
   diaEditavelFuncionario,
+  diaReabertoPorRHAdmin,
   motivoTrancadoDia,
   fimDoMesCompetencia,
 } from '@/services/pontoBloqueio'
@@ -165,6 +170,13 @@ export function FolhaPontoGrade() {
 
   // Modal "Solicitar correção" (gerente pede ajuste ao colaborador na conferência mensal)
   const [modalSolicitarAjusteAberto, setModalSolicitarAjusteAberto] = useState<boolean>(false)
+
+  // Modal "Reabrir dia (RH/Admin)" — reabertura DIRETA de dia trancado (B3),
+  // exclusivo RH/Administrador, com justificativa OBRIGATÓRIA (auditada no backend).
+  const [modalReabrirDiaAberto, setModalReabrirDiaAberto] = useState<boolean>(false)
+  const [indexDiaReabrir, setIndexDiaReabrir] = useState<number | null>(null)
+  const [justificativaReaberturaDia, setJustificativaReaberturaDia] = useState<string>('')
+  const [reabrindoDia, setReabrindoDia] = useState<boolean>(false)
 
   // ITEM (1) SALVAMENTO AUTOMÁTICO com debounce de ~1.5s
   const [statusAutosave, setStatusAutosave] = useState<'ocioso' | 'salvando' | 'salvo' | 'erro'>(
@@ -384,6 +396,20 @@ export function FolhaPontoGrade() {
   const diaTrancado = (index: number) => Boolean(mapaDiaTrancado[index])
   const motivoDiaTrancado = (index: number) => mapaDiaTrancado[index] || ''
   const desabilitarCampoDia = (index: number) => diaTrancado(index)
+
+  // Dia trancado na visão do RH/Admin (para o botão de reabertura direta): usa a
+  // MESMA regra do funcionário, que já respeita reaberto_ate (ciclo de correção
+  // e reabertura direta) — o front NÃO recalcula prazos.
+  const diaTrancadoParaRH = useCallback(
+    (index: number) => {
+      if (!folha) return false
+      const lanc = lancamentos[index]
+      if (!lanc) return false
+      void tickTranque
+      return !diaEditavelFuncionario(lanc, folha.status, agoraRef.current)
+    },
+    [folha, lancamentos, tickTranque],
+  )
 
   // Perfil RH dedicado ou Admin com poderes de gestão de ponto
   const isRH =
@@ -2296,6 +2322,15 @@ export function FolhaPontoGrade() {
                               <span>Correção solicitada pelo gerente</span>
                             </div>
                           )}
+                          {diaReabertoPorRHAdmin(item, agoraRef.current) && (
+                            <div className="flex items-start gap-1 leading-tight text-[11px] font-medium text-purple-800 bg-purple-50 px-1 py-0.5 rounded">
+                              <Unlock className="w-3 h-3 shrink-0 mt-0.5 text-purple-700" />
+                              <span>
+                                Dia reaberto pelo RH/Admin — editável pelo colaborador até{' '}
+                                {formatarDataDDMMAA(item.reaberto_ate)}
+                              </span>
+                            </div>
+                          )}
                           {desabilitarCampoDia(index) && (
                             <div
                               className="flex items-start gap-1 leading-tight text-[11px] font-medium text-slate-500 bg-slate-100 px-1 py-0.5 rounded"
@@ -2305,6 +2340,27 @@ export function FolhaPontoGrade() {
                               <span>Dia trancado</span>
                             </div>
                           )}
+
+                          {/* Reabertura DIRETA do dia (B3): SOMENTE RH/Administrador vê o botão — gerente e funcionário NUNCA */}
+                          {isRH &&
+                            !ehArquivada &&
+                            folha?.status !== 'Fechada' &&
+                            !diaSolicitado(index) &&
+                            diaTrancadoParaRH(index) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIndexDiaReabrir(index)
+                                  setJustificativaReaberturaDia('')
+                                  setModalReabrirDiaAberto(true)
+                                }}
+                                className="text-[11px] font-medium text-purple-700 hover:underline flex items-center gap-1 print:hidden"
+                                title="Reabrir este dia para o colaborador (exclusivo RH/Admin, justificativa obrigatória)"
+                              >
+                                <Unlock className="w-3 h-3 shrink-0 text-purple-700" />
+                                <span>Reabrir dia (RH/Admin)</span>
+                              </button>
+                            )}
 
                           {alertas.length === 0 &&
                             item.tipo_dia === 'trabalho' &&
@@ -3107,6 +3163,108 @@ export function FolhaPontoGrade() {
               className="bg-red-600 hover:bg-red-700 text-white text-xs"
             >
               {excluindoAdmin ? 'Excluindo...' : 'Confirmar Exclusão'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal de REABERTURA DIRETA DE DIA (B3) — exclusivo RH/Administrador, justificativa obrigatória */}
+      <Dialog
+        open={modalReabrirDiaAberto}
+        onOpenChange={(abrir) => {
+          if (!reabrindoDia) setModalReabrirDiaAberto(abrir)
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-purple-800 flex items-center gap-1.5">
+              <Unlock className="w-4 h-4 text-purple-600" />
+              <span>Poder de RH/Administrador: Reabrir Dia</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Reabre este dia trancado para o colaborador corrigir pelo prazo de até 23:59 do dia
+              seguinte. A justificativa é obrigatória e fica registrada na auditoria.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 py-2 text-xs">
+            <div className="p-2.5 bg-purple-50 border border-purple-200 rounded text-purple-900 space-y-1">
+              <div className="font-semibold">Atenção:</div>
+              <div>
+                Dia:{' '}
+                <strong>
+                  {indexDiaReabrir !== null
+                    ? formatarDataDDMMAA(lancamentos[indexDiaReabrir]?.data)
+                    : '-'}
+                </strong>
+              </div>
+              <div>
+                Colaborador: <strong>{colab?.nome_completo}</strong>
+              </div>
+              <div>
+                Status da folha: <strong>{folha.status}</strong>
+              </div>
+            </div>
+
+            <div>
+              <Label className="text-xs font-semibold text-slate-700 mb-1 block">
+                Justificativa da Reabertura *
+              </Label>
+              <Input
+                placeholder="Informe o motivo da reabertura deste dia (auditoria)..."
+                value={justificativaReaberturaDia}
+                onChange={(e) => setJustificativaReaberturaDia(e.target.value)}
+                className="h-8 text-xs"
+                required
+              />
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setModalReabrirDiaAberto(false)}
+              className="text-xs"
+            >
+              Cancelar
+            </Button>
+            <Button
+              size="sm"
+              disabled={
+                reabrindoDia || !justificativaReaberturaDia.trim() || indexDiaReabrir === null
+              }
+              onClick={async () => {
+                if (indexDiaReabrir === null) return
+                const lanc = lancamentos[indexDiaReabrir]
+                if (!lanc?.id) {
+                  toast.error('Lançamento do dia não encontrado.')
+                  return
+                }
+                setReabrindoDia(true)
+                try {
+                  await reabrirDiaPontoRHAdmin({
+                    lancamentoId: lanc.id,
+                    usuarioId: user?.id || '',
+                    usuarioNome: user?.name || user?.email || 'RH',
+                    justificativa: justificativaReaberturaDia.trim(),
+                  })
+                  toast.success(
+                    'Dia reaberto para o colaborador até 23:59 do dia seguinte, com auditoria registrada.',
+                  )
+                  setModalReabrirDiaAberto(false)
+                  setJustificativaReaberturaDia('')
+                  setIndexDiaReabrir(null)
+                  await carregarDados()
+                } catch (err: any) {
+                  toast.error(err?.message || 'Erro ao reabrir o dia.')
+                } finally {
+                  setReabrindoDia(false)
+                }
+              }}
+              className="bg-purple-700 hover:bg-purple-800 text-white text-xs"
+            >
+              {reabrindoDia ? 'Reabrindo...' : 'Confirmar Reabertura'}
             </Button>
           </DialogFooter>
         </DialogContent>
