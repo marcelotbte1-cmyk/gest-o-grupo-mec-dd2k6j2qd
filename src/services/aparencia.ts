@@ -221,6 +221,34 @@ export async function obterConfiguracaoAparencia(): Promise<AparenciaConfig> {
 /**
  * Salva a nova configuração de tema no PocketBase
  */
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
+
+/**
+ * Sanitiza as cores antes de enviar ao PocketBase: só aceita hex #rrggbb.
+ * Campo vazio/inválido volta como valor padrão — nunca quebra o create/update.
+ */
+function sanitizarCores(dados: {
+  cor_fundo: string
+  cor_primaria: string
+  cor_sidebar_fundo: string
+  cor_sidebar_texto: string
+  cor_erro: string
+}) {
+  return {
+    cor_fundo: HEX_COLOR_RE.test(dados.cor_fundo || '') ? dados.cor_fundo : CORES_PADRAO.cor_fundo,
+    cor_primaria: HEX_COLOR_RE.test(dados.cor_primaria || '')
+      ? dados.cor_primaria
+      : CORES_PADRAO.cor_primaria,
+    cor_sidebar_fundo: HEX_COLOR_RE.test(dados.cor_sidebar_fundo || '')
+      ? dados.cor_sidebar_fundo
+      : CORES_PADRAO.cor_sidebar_fundo,
+    cor_sidebar_texto: HEX_COLOR_RE.test(dados.cor_sidebar_texto || '')
+      ? dados.cor_sidebar_texto
+      : CORES_PADRAO.cor_sidebar_texto,
+    cor_erro: HEX_COLOR_RE.test(dados.cor_erro || '') ? dados.cor_erro : CORES_PADRAO.cor_erro,
+  }
+}
+
 export async function salvarConfiguracaoAparencia(
   dados: {
     cor_fundo: string
@@ -231,15 +259,14 @@ export async function salvarConfiguracaoAparencia(
   },
   usuario?: { id?: string; name?: string; email?: string },
 ): Promise<AparenciaConfig> {
-  const payload = {
+  const payload: Record<string, string> = {
     chave: 'tema_padrao',
-    cor_fundo: dados.cor_fundo,
-    cor_primaria: dados.cor_primaria,
-    cor_sidebar_fundo: dados.cor_sidebar_fundo,
-    cor_sidebar_texto: dados.cor_sidebar_texto,
-    cor_erro: dados.cor_erro,
-    atualizado_por_id: usuario?.id || '',
+    ...sanitizarCores(dados),
     atualizado_por_nome: usuario?.name || usuario?.email || 'Administrador',
+  }
+  // atualizado_por_id é relation: só envia quando há id autenticado de verdade
+  if (usuario?.id) {
+    payload.atualizado_por_id = usuario.id
   }
 
   let finalRecord: AparenciaConfig
@@ -251,7 +278,22 @@ export async function salvarConfiguracaoAparencia(
       .collection('configuracoes_aparencia')
       .update<AparenciaConfig>(existing.id!, payload)
   } catch (err: any) {
-    finalRecord = await pb.collection('configuracoes_aparencia').create<AparenciaConfig>(payload)
+    try {
+      finalRecord = await pb.collection('configuracoes_aparencia').create<AparenciaConfig>(payload)
+    } catch (createErr: any) {
+      // 400 no create (ex.: corrida entre abas no índice único da chave):
+      // busca o registro que a outra aba criou e atualiza ele.
+      try {
+        const existing = await pb
+          .collection('configuracoes_aparencia')
+          .getFirstListItem<AparenciaConfig>('chave = "tema_padrao"')
+        finalRecord = await pb
+          .collection('configuracoes_aparencia')
+          .update<AparenciaConfig>(existing.id!, payload)
+      } catch (_) {
+        throw createErr
+      }
+    }
   }
 
   cacheTemaLocal(finalRecord)

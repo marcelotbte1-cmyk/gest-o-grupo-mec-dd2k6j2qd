@@ -184,6 +184,9 @@ export function FolhaPontoGrade() {
   )
   const [ultimoAutosaveEm, setUltimoAutosaveEm] = useState<string | null>(null)
   const lancamentosIniciaisCarregadosRef = useRef<boolean>(false)
+  // BLOQUEIO 7 DIAS: snapshot dos dias carregados do banco (referência p/ detectar
+  // quais dias o usuário realmente alterou antes de salvar)
+  const lancamentosCarregadosRef = useRef<PontoLancamentoDiario[]>([])
   const debounceAutosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Carrega os dados da folha e lançamentos
@@ -258,6 +261,7 @@ export function FolhaPontoGrade() {
 
       const l = await listarLancamentosFolha(id)
       setLancamentos(l)
+      lancamentosCarregadosRef.current = l
       lancamentosIniciaisCarregadosRef.current = false
 
       if (f.loja_atuante_id) {
@@ -395,7 +399,12 @@ export function FolhaPontoGrade() {
 
   const diaTrancado = (index: number) => Boolean(mapaDiaTrancado[index])
   const motivoDiaTrancado = (index: number) => mapaDiaTrancado[index] || ''
-  const desabilitarCampoDia = (index: number) => diaTrancado(index)
+  const desabilitarCampoDia = (index: number) =>
+    diaTrancado(index) || indicesBloqueados7Dias.includes(index)
+  const motivoBloqueio7Dias = (index: number) =>
+    indicesBloqueados7Dias.includes(index)
+      ? 'BLOQUEIO ABSOLUTO: 7º dia consecutivo sem folga — este dia não pode ser salvo até que seja inserida a folga devida.'
+      : ''
 
   // Dia trancado na visão do RH/Admin (para o botão de reabertura direta): usa a
   // MESMA regra do funcionário, que já respeita reaberto_ate (ciclo de correção
@@ -536,7 +545,6 @@ export function FolhaPontoGrade() {
     folha,
     lancamentosAtualizados: [] as PontoLancamentoDiario[],
     podeEditar,
-    temBloqueio7Dias: false,
     salvando: false,
     userId: user?.id,
   })
@@ -552,6 +560,7 @@ export function FolhaPontoGrade() {
     temBloqueio7Dias,
     errosBloqueio,
     totalAlertasVermelhos,
+    indicesBloqueados7Dias,
   } = useMemo(() => {
     if (!folha) {
       return {
@@ -564,6 +573,7 @@ export function FolhaPontoGrade() {
         temBloqueio7Dias: false,
         errosBloqueio: [],
         totalAlertasVermelhos: 0,
+        indicesBloqueados7Dias: [] as number[],
       }
     }
 
@@ -587,6 +597,15 @@ export function FolhaPontoGrade() {
         resultado.saldoFeriadoMinutos + (folha.saldo_inicial_feriado_minutos || 0),
     }
   }, [lancamentos, folha, horarioLoja, campanhasLoja])
+
+  // BLOQUEIO 7 DIAS: dias alterados pelo usuário que caem A PARTIR do 7º
+  // consecutivo — só estes impedem o salvamento; os demais dias salvam normal.
+  const indicesBloqueadosAlterados = useMemo(() => {
+    if (indicesBloqueados7Dias.length === 0) return []
+    return indicesBloqueados7Dias.filter(
+      (idx) => lancamentos[idx] !== lancamentosCarregadosRef.current[idx],
+    )
+  }, [indicesBloqueados7Dias, lancamentos])
 
   // CICLO DE CORREÇÃO: salva diretamente os dias solicitados pelo gerente.
   // Necessário porque o serviço salvarGradePonto pula dias trancados (D+1
@@ -638,11 +657,10 @@ export function FolhaPontoGrade() {
       folha,
       lancamentosAtualizados,
       podeEditar,
-      temBloqueio7Dias,
       salvando,
       userId: user?.id,
     }
-  }, [folha, lancamentosAtualizados, podeEditar, temBloqueio7Dias, salvando, user?.id])
+  }, [folha, lancamentosAtualizados, podeEditar, salvando, user?.id])
 
   // ITEM (1) DEBOUNCE AUTOSAVE (~1.5s):
   // Sempre que houver alteração nos lançamentos na fase 'Em preenchimento', salva automaticamente.
@@ -655,13 +673,21 @@ export function FolhaPontoGrade() {
       return
     }
 
-    if (!folha || folha.status !== 'Em preenchimento' || !podeEditar || temBloqueio7Dias) {
+    if (!folha || folha.status !== 'Em preenchimento' || !podeEditar) {
       return
     }
 
     // Autosave NÃO deve tentar gravar dias com intervalo CLT insuficiente (evita loop de erro):
     // a validação definitiva roda no handleSalvar e em salvarGradePonto.
     if (validarIntervalosCLTGrade(lancamentos).length > 0) {
+      setStatusAutosave('ocioso')
+      return
+    }
+
+    // BLOQUEIO 7 DIAS (PARCIAL): se o usuário alterou dia a partir do 7º consecutivo,
+    // o autosave NÃO grava (esses dias ficam trancados); o handleSalvar é quem mostra
+    // o toast e salva o restante da folha normalmente.
+    if (indicesBloqueadosAlterados.length > 0) {
       setStatusAutosave('ocioso')
       return
     }
@@ -678,7 +704,6 @@ export function FolhaPontoGrade() {
         !atual.folha ||
         atual.folha.status !== 'Em preenchimento' ||
         !atual.podeEditar ||
-        atual.temBloqueio7Dias ||
         atual.salvando
       ) {
         setStatusAutosave('ocioso')
@@ -741,7 +766,7 @@ export function FolhaPontoGrade() {
         clearTimeout(debounceAutosaveTimerRef.current)
       }
     }
-  }, [lancamentos, folha?.status, podeEditar, temBloqueio7Dias, janelaCorrecaoAtiva])
+  }, [lancamentos, folha?.status, podeEditar, janelaCorrecaoAtiva])
 
   // Alternar se o dia é feriado (ex.: Feriado Municipal ou Estadual)
   const handleToggleFeriado = (index: number) => {
@@ -1143,13 +1168,21 @@ export function FolhaPontoGrade() {
   const handleSalvar = async (statusFinal?: StatusFolhaPonto) => {
     if (!folha) return
 
-    // BLOQUEIO ABSOLUTO: 7º dia consecutivo sem folga
-    if (temBloqueio7Dias) {
+    // BLOQUEIO 7 DIAS (PARCIAL): só impede salvar se o usuário alterou algum dia
+    // A PARTIR do 7º consecutivo — dias anteriores ao 7º seguem salvando normalmente.
+    if (temBloqueio7Dias && indicesBloqueadosAlterados.length > 0) {
+      const listaBloqueio = indicesBloqueadosAlterados
+        .map((idx) =>
+          lancamentosAtualizados[idx]?.data
+            ? formatarDataDDMMAA(lancamentosAtualizados[idx].data)
+            : '',
+        )
+        .filter(Boolean)
+        .join(', ')
       toast.error(
-        'BLOQUEIO ABSOLUTO: 7º dia consecutivo sem folga identificado! A CLT proíbe 7 dias seguidos de trabalho. Não é permitido salvar.',
-        { duration: 8000 },
+        `BLOQUEIO ABSOLUTO: 7º dia consecutivo sem folga (${listaBloqueio}). A CLT proíbe 7 dias seguidos de trabalho — estes dias não podem ser salvos até a folga devida. Os demais dias da folha foram salvos normalmente.`,
+        { duration: 10000 },
       )
-      return
     }
 
     // VALIDAÇÃO CLT DE INTERVALO INTRAJORNADA (compartilhada; mensagem exata por dia)
@@ -1180,11 +1213,17 @@ export function FolhaPontoGrade() {
       }
     }
 
+    // BLOQUEIO 7 DIAS (PARCIAL): dias do 7º consecutivo em diante NÃO vão no
+    // payload — o restante da folha salva normalmente (regra parcial).
+    const lancamentosParaSalvar = indicesBloqueadosAlterados.length
+      ? lancamentosAtualizados.filter((_, idx) => !indicesBloqueados7Dias.includes(idx))
+      : lancamentosAtualizados
+
     setSalvando(true)
     try {
       const resp = await salvarGradePonto(
         folha.id,
-        lancamentosAtualizados,
+        lancamentosParaSalvar,
         folha.tipo_jornada,
         folha.expand?.loja_atuante_id || null,
         statusFinal || folha.status,
@@ -1326,7 +1365,7 @@ export function FolhaPontoGrade() {
             {isAdmin && (
               <Button
                 size="sm"
-                disabled={salvando || temBloqueio7Dias}
+                disabled={salvando}
                 onClick={() => handleSalvar('Concluída pelo gerente')}
                 className="h-8 text-xs bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-1.5 shadow-sm font-medium"
                 title="Conferir as batidas e marcar a folha como concluída para o RH"
@@ -1696,19 +1735,21 @@ export function FolhaPontoGrade() {
         </div>
       </div>
 
-      {/* ALERTA CRÍTICO: Bloqueio 7 dias consecutivos */}
+      {/* BLOQUEIO 7 DIAS (PARCIAL): dias do 7º consecutivo em diante ficam trancados,
+          mas a folha continua salvando os dias anteriores normalmente */}
       <div className="folha-ponto-alertas-topo">
         {temBloqueio7Dias && (
-          <div className="bg-red-50 border-2 border-red-500 rounded-lg p-3 text-red-900 flex items-start gap-3 shadow-md animate-pulse">
+          <div className="bg-red-50 border-2 border-red-500 rounded-lg p-3 text-red-900 flex items-start gap-3 shadow-md">
             <Ban className="w-6 h-6 text-red-600 shrink-0 mt-0.5" />
             <div className="space-y-1">
               <h4 className="font-bold text-sm text-red-800 uppercase tracking-wide">
                 Bloqueio Absoluto: 7º Dia Consecutivo Sem Folga Detectado
               </h4>
               <p className="text-xs text-red-700">
-                A Consolidação das Leis do Trabalho (CLT) proíbe rigorosamente o trabalho por 7 dias
-                seguidos sem descanso semanal remunerado (DSR). A gravação e conclusão desta folha
-                estão bloqueadas até que seja inserida a folha devida.
+                A Consolidação das Leis do Trabalho (CLT) proíbe o trabalho por 7 dias seguidos sem
+                descanso semanal remunerado (DSR). Os dias a partir do 7º consecutivo estão
+                TRANCADOS (não salvam — ao tentar salvar, o sistema avisa) até que seja inserida a
+                folga devida; os dias anteriores seguem salvando normalmente.
               </p>
               <ul className="list-disc list-inside text-[11px] font-semibold text-red-800 pt-1">
                 {errosBloqueio.map((err, i) => (
@@ -2854,7 +2895,7 @@ export function FolhaPontoGrade() {
           {podeEditar && (
             <Button
               size="sm"
-              disabled={salvando || temBloqueio7Dias}
+              disabled={salvando}
               onClick={() => handleSalvar(folha.status)}
               className="bg-amber-600 hover:bg-amber-700 text-white text-xs flex items-center gap-1.5"
             >

@@ -292,8 +292,10 @@ export function calcularHorasTrabalhadasDia(lanc: Partial<PontoLancamentoDiario>
  *   * Intervalo menor que 1h (8h) ou 30min (6h) em dias trabalhados
  *   * Descanso interjornada menor que 11h entre a saída de um dia e a entrada do seguinte
  *   * Loja de rua com batidas em domingo/feriado sem campanha cadastrada
- * - BLOQUEIO ABSOLUTO:
- *   * 7º dia consecutivo sem folga (não pode salvar sob hipótese alguma)
+ * - BLOQUEIO ABSOLUTO PARCIAL:
+ *   * a partir do 7º dia consecutivo sem folga: o dia em diante fica TRANCADO
+ *     (não salva), mas os dias ANTERIORES ao 7º consecutivo seguem salvando
+ *     normalmente — o bloqueio nunca impede o salvamento da folha inteira.
  */
 export function recalcularEValidarGrade(
   lancamentos: PontoLancamentoDiario[],
@@ -311,6 +313,7 @@ export function recalcularEValidarGrade(
   temBloqueio7Dias: boolean
   errosBloqueio: string[]
   totalAlertasVermelhos: number
+  indicesBloqueados7Dias: number[]
 } {
   const campanhasDatasSet = new Set(
     campanhasLoja.map((c) => (c.data ? c.data.split(/[T\s]/)[0] : '')),
@@ -631,10 +634,15 @@ export function recalcularEValidarGrade(
     }
   }
 
-  // 3. Terceiro passo: BLOQUEIO ABSOLUTO de 7º dia consecutivo sem folga
-  // A CLT (art. 67) e CF art. 7º proíbem trabalhar 7 dias seguidos sem DSR
+  // 3. Terceiro passo: BLOQUEIO PARCIAL — 7º dia consecutivo sem folga
+  // A CLT (art. 67) e CF art. 7º proíbem trabalhar 7 dias seguidos sem DSR.
+  // O bloqueio NÃO impede o salvamento da folha inteira: apenas os dias A
+  // PARTIR do 7º consecutivo ficam trancados (não gravam), e os dias anteriores
+  // seguem salvando normalmente. Ao tentar salvar dia do 7º em diante, o front
+  // mostra toast com o motivo (errosBloqueio).
   let diasConsecutivosSemFolga = 0
   let temBloqueio7Dias = false
+  const indicesBloqueados7Dias: number[] = []
   const errosBloqueio: string[] = []
 
   for (let i = 0; i < atualizados.length; i++) {
@@ -650,13 +658,14 @@ export function recalcularEValidarGrade(
         temBloqueio7Dias = true
         item.inconsistencias = item.inconsistencias || []
         const dataFormatadaBloqueio = item.data ? item.data.split(/[T\s]/)[0] : ''
-        const msg = `BLOQUEIO ABSOLUTO: 7º dia consecutivo sem folga atingido em ${dataFormatadaBloqueio} (${item.dia_semana}). Gravação bloqueada.`
+        const msg = `BLOQUEIO ABSOLUTO: 7º dia consecutivo sem folga atingido em ${dataFormatadaBloqueio} (${item.dia_semana}). Este dia e os seguintes não podem ser salvos.`
         item.inconsistencias.push({
           tipo: 'bloqueio_7_dias',
           mensagem: msg,
           severidade: 'bloqueio',
         })
         errosBloqueio.push(msg)
+        indicesBloqueados7Dias.push(i)
       }
     } else {
       diasConsecutivosSemFolga = 0
@@ -702,5 +711,6 @@ export function recalcularEValidarGrade(
     temBloqueio7Dias,
     errosBloqueio,
     totalAlertasVermelhos,
+    indicesBloqueados7Dias,
   }
 }
