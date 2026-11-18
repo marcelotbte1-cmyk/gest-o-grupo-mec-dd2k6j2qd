@@ -84,7 +84,23 @@ export function diaEditavelFuncionario(
     if (ate) return agora.getTime() <= fimDoDia(ate).getTime()
     return true // reaberto sem prazo definido: editável até salvar a correção
   }
+  // Reabertura DIRETA do dia por RH/Administrador (justificativa auditada):
+  // o dia volta a ser editável pelo funcionário pelo MESMO prazo D+1 da
+  // reabertura (reaberto_ate estampado no momento em que o RH/Admin reabriu).
+  const reabertoAte = parseDataSegura(lanc.reaberto_ate)
+  if (reabertoAte) {
+    return agora.getTime() <= fimDoDia(reabertoAte).getTime()
+  }
   return !diaTrancadoPorPreenchimento(lanc, agora)
+}
+
+// Dia reaberto DIRETAMENTE por RH/Administrador e ainda dentro do prazo
+// (destaque visual na grade, distinto do ciclo de correção do gerente).
+export function diaReabertoPorRHAdmin(lanc: LancamentoPontoDia, agora: Date = new Date()): boolean {
+  if (!lanc?.reaberto_ate || lanc.correcao_solicitada) return false
+  const ate = parseDataSegura(lanc.reaberto_ate)
+  if (!ate) return false
+  return agora.getTime() <= fimDoDia(ate).getTime()
 }
 
 // Último dia do mês de referência da folha (competência 'YYYY-MM-DD[THH...]' ou 'YYYY-MM')

@@ -1093,6 +1093,43 @@ export async function reabrirFolhaPonto(
 }
 
 /**
+ * REABERTURA DIRETA DE DIA TRANCADO — SOMENTE RH/ADMIN (B3), com justificativa
+ * OBRIGATÓRIA e registro na auditoria (usuario_id = quem reabriu).
+ * Estampa reaberto_ate = 23:59 do DIA SEGUINTE à reabertura: o dia volta a ser
+ * editável pelo FUNCIONÁRIO (CPF+PIN) até esse prazo (mesmo prazo D+1 da
+ * estampa do preenchimento). O backend (ponto_reabertura.js) é a autoridade:
+ * recusa a reabertura sem RH/Admin e sem justificativa, e grava a auditoria.
+ */
+export async function reabrirDiaPontoRHAdmin(dados: {
+  lancamentoId: string
+  usuarioId: string
+  usuarioNome: string
+  justificativa: string
+}): Promise<PontoLancamentoDiario> {
+  const texto = String(dados.justificativa || '').trim()
+  if (!texto) {
+    throw new Error('Justificativa obrigatória para reabrir o dia (auditoria).')
+  }
+  const prazo = new Date()
+  prazo.setDate(prazo.getDate() + 1)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const reabertoAte = `${prazo.getFullYear()}-${pad(prazo.getMonth() + 1)}-${pad(
+    prazo.getDate(),
+  )} 23:59:59.000Z`
+
+  return pb.collection('ponto_lancamentos_diarios').update<PontoLancamentoDiario>(
+    dados.lancamentoId,
+    {
+      reaberto_ate: reabertoAte,
+      // justificativa_reabertura não é campo da coleção — o hook lê do body
+      // via e.requestInfo() e usa na auditoria (ponto_reabertura.js).
+      justificativa_reabertura: texto,
+    } as any,
+    { requestKey: null },
+  )
+}
+
+/**
  * Exclusão de folha com registro de auditoria detalhado (Poderes do Administrador - Item 2)
  */
 export async function excluirFolhaPontoComAuditoria(dados: {

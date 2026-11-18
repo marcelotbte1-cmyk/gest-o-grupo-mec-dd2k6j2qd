@@ -106,6 +106,33 @@ onRecordUpdate((e) => {
     prazo.setDate(prazo.getDate() + 1)
     prazo.setHours(23, 59, 59, 999)
     if (agora.getTime() > prazo.getTime()) {
+      // Reabertura DIRETA por RH/Administrador (B3): o dia com janela própria
+      // (reaberto_ate, sem correcao_solicitada) fica editável pelo funcionário
+      // ATÉ O FIM de D+1 da reabertura — depois tranca de novo.
+      try {
+        const reabertoAteTxt = String(e.record.getString('reaberto_ate') || '')
+        if (reabertoAteTxt) {
+          const correcaoSolicitada = (() => {
+            try {
+              return e.record.getBool('correcao_solicitada')
+            } catch (_) {
+              return false
+            }
+          })()
+          if (!correcaoSolicitada) {
+            const janela = new Date(String(reabertoAteTxt).replace(' ', 'T'))
+            if (!isNaN(janela.getTime())) {
+              const fimJanela = new Date(janela.getFullYear(), janela.getMonth(), janela.getDate())
+              fimJanela.setHours(23, 59, 59, 999)
+              if (agora.getTime() <= fimJanela.getTime()) {
+                return e.next()
+              }
+            }
+          }
+        }
+      } catch (_) {
+        // Falha na verificação da janela: segue para as demais regras.
+      }
       // Ciclo de correção do gerente: quando a folha do mês tem
       // motivo_solicitacao_ajuste preenchido ("Solicitar correção"), o dia está
       // REABERTO para o colaborador corrigir até o fim do mês da competência ou
