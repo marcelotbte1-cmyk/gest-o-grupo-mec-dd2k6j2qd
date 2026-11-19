@@ -302,14 +302,14 @@ export const AbaHistoricoPedidos: React.FC<AbaHistoricoPedidosProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {itensDetalhe.length === 0 ? (
+                {(pedidoDetalhe ? itensPorPedido[pedidoDetalhe.id] || [] : []).length === 0 ? (
                   <tr>
                     <td colSpan={4} className="px-3 py-6 text-center text-slate-400">
                       Nenhum item neste pedido.
                     </td>
                   </tr>
                 ) : (
-                  itensDetalhe.map((it) => (
+                  (pedidoDetalhe ? itensPorPedido[pedidoDetalhe.id] || [] : []).map((it) => (
                     <tr key={it.id}>
                       <td className="px-3 py-1.5 font-medium">
                         {it.expand?.catalogo_item_id?.item || '—'}

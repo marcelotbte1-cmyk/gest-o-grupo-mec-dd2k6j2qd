@@ -12,6 +12,8 @@ import {
   listarItensDoPedidoLimpeza,
   listarPedidosPorCompetenciaLimpeza,
   listarHistoricoPedidosLimpeza,
+  atualizarPedidoAdminLimpeza,
+  excluirPedidoComItensLimpeza,
   LimpezaCatalogoItem,
   LimpezaPedido,
   LimpezaPedidoItem,
@@ -27,7 +29,7 @@ import { Button } from '@/components/ui/button'
 type AbaLimpeza = 'meu_pedido' | 'pedido_mes' | 'catalogo' | 'historico'
 
 export const LimpezaMensal: React.FC = () => {
-  const { user, can } = useAuth()
+  const { user, can, isAdmin } = useAuth()
 
   // Gate segue a MATRIZ DE PERMISSÕES (submódulo limpeza_mensal, ação visualizar).
   // Perfis de loja (Gerente/Loja/Funcionário) acessam pela própria loja (todas as 11);
@@ -463,6 +465,13 @@ export const LimpezaMensal: React.FC = () => {
           pedidos={pedidosHistorico}
           itensPorPedido={itensHistorico}
           carregando={carregandoHistorico}
+          isAdmin={isAdmin}
+          onEditar={(p, d) =>
+            atualizarPedidoAdminLimpeza(p.id, d.status, d.quantidades).then(() =>
+              recarregarHistorico(),
+            )
+          }
+          onExcluir={(p) => excluirPedidoComItensLimpeza(p.id).then(() => recarregarHistorico())}
         />
       )}
     </div>

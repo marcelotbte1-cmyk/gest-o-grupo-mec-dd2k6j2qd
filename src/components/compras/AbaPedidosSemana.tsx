@@ -116,10 +116,9 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
 
   // Mapeamento de itens por [codigoLoja normalizado][catalogoItemId] => ComprasPedidoItem
   const itensPorLojaECatalogo = useMemo(() => {
-    const mapa: Record<string, Record<string, ComprasPedidoItem>> = {
-      L01: {},
-      L06: {},
-      L11: {},
+    const mapa: Record<string, Record<string, ComprasPedidoItem>> = {}
+    for (const lj of LOJAS_COMPRAS_PERMITIDAS) {
+      mapa[lj] = {}
     }
 
     for (const p of pedidos) {
@@ -137,9 +136,13 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
 
   // Lojas visíveis de acordo com o filtro
   const lojasVisiveis = useMemo(() => {
-    if (lojaFiltro === 'todas') return ['L01', 'L06', 'L11']
+    if (lojaFiltro === 'todas') return [...LOJAS_COMPRAS_PERMITIDAS]
     return [lojaFiltro]
   }, [lojaFiltro])
+
+  // Rótulo da coluna: lojas reais ('Loja 01') e a pseudo-loja COZ ('Cozinha')
+  const rotuloLoja = (lj: string) =>
+    lj === 'COZ' ? 'Cozinha' : `Loja ${lj.replace('L', '').padStart(2, '0')}`
 
   // Intervalo da semana formatado
   const intervaloSemana = useMemo(() => {
@@ -359,7 +362,7 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
 
     // Cabeçalho de colunas
     const cabecalho = ['CATEGORIA', 'ITEM / MATERIAL', 'UNIDADE']
-    for (const lj of ['L01', 'L06', 'L11']) {
+    for (const lj of LOJAS_COMPRAS_PERMITIDAS) {
       cabecalho.push(`QTD ${lj}`)
       cabecalho.push(`SITUAÇÃO ${lj}`)
     }
@@ -373,7 +376,7 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
       for (const it of sec.itens) {
         const linha: any[] = [sec.categoria, it.item, it.unidade || 'UN']
 
-        for (const lj of ['L01', 'L06', 'L11']) {
+        for (const lj of LOJAS_COMPRAS_PERMITIDAS) {
           const itemPed = itensPorLojaECatalogo[lj]?.[it.id]
           if (itemPed && itemPed.quantidade_solicitada > 0) {
             linha.push(itemPed.quantidade_solicitada)
@@ -518,10 +521,12 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
               aria-label="Filtrar por Loja"
               className="h-8 px-2 text-xs border border-slate-200 rounded bg-white text-slate-700 font-medium"
             >
-              <option value="todas">Todas as Lojas (L01, L06, L11)</option>
-              <option value="L01">Apenas L01</option>
-              <option value="L06">Apenas L06</option>
-              <option value="L11">Apenas L11</option>
+              <option value="todas">Todas as Lojas (L01, L06, L11, COZ)</option>
+              {LOJAS_COMPRAS_PERMITIDAS.map((lj) => (
+                <option key={lj} value={lj}>
+                  Apenas {lj}
+                </option>
+              ))}
             </select>
 
             <select
@@ -604,7 +609,7 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
             >
               <div>
                 <p className="font-bold text-slate-900">
-                  {lj} — {lj === 'L01' ? 'Loja 01' : lj === 'L06' ? 'Loja 06' : 'Loja 11'}
+                  {lj} — {rotuloLoja(lj)}
                 </p>
                 <p className="text-[11px] text-slate-500">
                   Status:{' '}
@@ -706,7 +711,7 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
                       colSpan={2}
                       className="px-3 py-2 text-center border-r border-slate-200 bg-slate-100/90"
                     >
-                      {lj} — {lj === 'L01' ? 'Loja 01' : lj === 'L06' ? 'Loja 06' : 'Loja 11'}
+                      {lj} — {rotuloLoja(lj)}
                     </th>
                   ))}
                   <th className="px-3 py-2 text-center w-28 nao-imprimir">STATUS GERAL</th>

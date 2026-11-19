@@ -11,6 +11,8 @@ import {
   listarItensDoPedido,
   listarPedidosPorCompetencia,
   listarTodosPedidosHistorico,
+  atualizarPedidoAdminCompras,
+  excluirPedidoComItens,
   ComprasCatalogoItem,
   ComprasPedido,
   ComprasPedidoItem,
@@ -26,7 +28,7 @@ import { Button } from '@/components/ui/button'
 type AbaCompras = 'meu_pedido' | 'pedidos_semana' | 'catalogo' | 'historico'
 
 export const ComprasSemanais: React.FC = () => {
-  const { user, can } = useAuth()
+  const { user, can, isAdmin } = useAuth()
 
   // Gate segue a MATRIZ DE PERMISSÕES (submódulo mercado_semanal, ação visualizar).
   // Perfis de loja (Gerente/Loja/Funcionário) continuam limitados às lojas L01/L06/L11;
@@ -386,6 +388,7 @@ export const ComprasSemanais: React.FC = () => {
               <option value="L01">L01 — Loja 01</option>
               <option value="L06">L06 — Loja 06</option>
               <option value="L11">L11 — Loja 11</option>
+              <option value="COZ">COZ — Cozinha</option>
             </select>
           </div>
         )}
@@ -444,6 +447,13 @@ export const ComprasSemanais: React.FC = () => {
           pedidosHistorico={pedidosHistorico}
           itensHistoricoPorPedido={itensHistorico}
           carregando={carregandoHistorico}
+          isAdmin={isAdmin}
+          onEditar={(p, d) =>
+            atualizarPedidoAdminCompras(p.id, d.status, d.quantidades).then(() =>
+              recarregarHistorico(),
+            )
+          }
+          onExcluir={(p) => excluirPedidoComItens(p.id).then(() => recarregarHistorico())}
         />
       )}
     </div>
