@@ -108,11 +108,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // usuarios_lojas; perfis operacionais de loja (Gerente/Loja/Funcionário) continuam
       // carregando apenas as lojas dos seus vínculos. É só filtro/seletor do frontend:
       // o isolamento de dados por loja nas regras de API do backend (0.0.336/0.0.337) não muda.
-      if (
-        ['Administrador', 'Financeiro', 'Auxiliar financeiro'].includes(userPerfil) ||
-        !ehPerfilLojaOuGerente(userPerfil) ||
-        userLojas.length === 0
-      ) {
+      const restritoAosVinculos =
+        !['Administrador', 'Financeiro', 'Auxiliar financeiro'].includes(userPerfil) &&
+        ehPerfilLojaOuGerente(userPerfil) &&
+        userLojas.length > 0
+      if (!restritoAosVinculos) {
         lojas = await pb.collection('lojas').getFullList<Loja>({
           sort: 'codigo',
           expand: 'empresa_id',
@@ -152,6 +152,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           localStorage.setItem('grupomec_loja_ativa_id', primeiraLojaReal.id)
         }
       }
+
+      // Código da loja do usuário (usado pelas verificações de rota/módulo que leem user.loja_codigo):
+      // perfis de loja usam o vínculo principal (usuarios_lojas); escritório usa a loja ativa inicial.
+      const lojaInicial = found && !ehVirtual(found.codigo) ? found : primeiraLojaReal
+      const lojaVinculoPrincipal = restritoAosVinculos
+        ? (userLojas[0]?.expand?.loja_id as Loja | undefined)
+        : undefined
+      const codigoLojaPrincipal = (lojaVinculoPrincipal ?? lojaInicial)?.codigo || ''
+      setUser({ ...currentUser, loja_codigo: codigoLojaPrincipal || currentUser.loja_codigo || '' })
     } catch (err) {
       console.error('Erro ao carregar dados do usuário:', err)
     } finally {
