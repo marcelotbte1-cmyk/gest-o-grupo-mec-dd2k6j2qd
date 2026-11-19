@@ -329,6 +329,7 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
             margin: 0; padding: 10px;
           }
           .nao-imprimir { display: none !important; }
+          .linha-sem-qtd-print { display: none !important; }
           table { border-collapse: collapse !important; width: 100% !important; }
           th, td { border: 1px solid #cbd5e1 !important; padding: 3px 5px !important; font-size: 9px !important; }
           .linha-fornecedor-print {
@@ -552,8 +553,16 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
                               : ciclo === 'Faltante'
                                 ? 'text-rose-700 font-semibold'
                                 : 'text-amber-700'
+                          const temAlgumaQtd = itensLojas.some(
+                            (ip) => (ip.quantidade_solicitada ?? 0) > 0,
+                          )
                           return (
-                            <tr key={it.id} className="hover:bg-slate-50/70 transition-colors">
+                            <tr
+                              key={it.id}
+                              className={`hover:bg-slate-50/70 transition-colors ${
+                                temAlgumaQtd ? '' : 'linha-sem-qtd-print'
+                              }`}
+                            >
                               <td className="px-2 py-1.5 font-medium border-r border-slate-100 text-slate-900">
                                 {it.item}
                               </td>

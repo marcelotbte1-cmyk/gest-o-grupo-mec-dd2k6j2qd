@@ -459,6 +459,9 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
           .nao-imprimir {
             display: none !important;
           }
+          .linha-sem-qtd-print {
+            display: none !important;
+          }
           table {
             border-collapse: collapse !important;
             width: 100% !important;
@@ -746,160 +749,175 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
                     </td>
                   </tr>
                 ) : (
-                  secoesOrdenadas.map((sec) => (
-                    <React.Fragment key={sec.categoria}>
-                      {/* Linha de Seção da Categoria */}
-                      <tr className="linha-categoria-print bg-slate-100/80 font-bold text-slate-800 text-[11px]">
-                        <td
-                          colSpan={3 + lojasVisiveis.length * 2 + 1}
-                          className="px-3 py-1.5 uppercase tracking-wide border-t border-b border-slate-200"
+                  secoesOrdenadas.map((sec) => {
+                    // Na impressão, seções sem nenhum item com quantidade somem junto com suas linhas
+                    const secaoTemQtd = sec.itens.some((it) =>
+                      lojasVisiveis.some(
+                        (lj) =>
+                          (itensPorLojaECatalogo[lj]?.[it.id]?.quantidade_solicitada ?? 0) > 0,
+                      ),
+                    )
+                    return (
+                      <React.Fragment key={sec.categoria}>
+                        {/* Linha de Seção da Categoria */}
+                        <tr
+                          className={`linha-categoria-print bg-slate-100/80 font-bold text-slate-800 text-[11px] ${
+                            secaoTemQtd ? '' : 'linha-sem-qtd-print'
+                          }`}
                         >
-                          {sec.categoria} ({sec.itens.length}{' '}
-                          {sec.itens.length === 1 ? 'item' : 'itens'})
-                        </td>
-                      </tr>
-
-                      {/* Itens da Categoria */}
-                      {sec.itens.map((it) => {
-                        // Verifica se alguma loja pediu este item
-                        const algumPediu = lojasVisiveis.some((lj) => {
-                          const itemPed = itensPorLojaECatalogo[lj]?.[it.id]
-                          return itemPed && itemPed.quantidade_solicitada > 0
-                        })
-
-                        return (
-                          <tr
-                            key={it.id}
-                            className={`hover:bg-slate-50/70 transition-colors ${
-                              !algumPediu ? 'text-slate-400 opacity-60' : ''
-                            }`}
+                          <td
+                            colSpan={3 + lojasVisiveis.length * 2 + 1}
+                            className="px-3 py-1.5 uppercase tracking-wide border-t border-b border-slate-200"
                           >
-                            <td className="px-3 py-1.5 font-medium border-r border-slate-100 text-slate-900">
-                              {it.item}
-                            </td>
-                            <td className="px-2 py-1.5 text-center text-slate-500 border-r border-slate-100">
-                              {it.unidade || 'UN'}
-                            </td>
+                            {sec.categoria} ({sec.itens.length}{' '}
+                            {sec.itens.length === 1 ? 'item' : 'itens'})
+                          </td>
+                        </tr>
 
-                            {/* Coluna Local da Compra (edição inline pelo gestor, não imprime) */}
-                            <td className="px-2 py-1.5 border-r border-slate-100 nao-imprimir">
-                              {(() => {
-                                const itensPedidos = lojasVisiveis
-                                  .map((lj) => itensPorLojaECatalogo[lj]?.[it.id])
-                                  .filter(Boolean) as ComprasPedidoItem[]
-                                if (itensPedidos.length === 0) {
-                                  return <span className="text-slate-300">—</span>
-                                }
-                                const itensSemLocal = itensPedidos.filter(
-                                  (ip) => (ip.local_compra || '').trim() === '',
-                                )
-                                const alvo =
-                                  itensSemLocal.length > 0 ? itensSemLocal[0] : itensPedidos[0]
-                                const valorExibido =
-                                  locaisCompra[alvo.id] !== undefined
-                                    ? locaisCompra[alvo.id]
-                                    : alvo.local_compra || ''
+                        {/* Itens da Categoria */}
+                        {sec.itens.map((it) => {
+                          // Verifica se alguma loja pediu este item
+                          const algumPediu = lojasVisiveis.some((lj) => {
+                            const itemPed = itensPorLojaECatalogo[lj]?.[it.id]
+                            return itemPed && itemPed.quantidade_solicitada > 0
+                          })
+
+                          return (
+                            <tr
+                              key={it.id}
+                              className={`hover:bg-slate-50/70 transition-colors ${
+                                !algumPediu ? 'linha-sem-qtd-print text-slate-400 opacity-60' : ''
+                              }`}
+                            >
+                              <td className="px-3 py-1.5 font-medium border-r border-slate-100 text-slate-900">
+                                {it.item}
+                              </td>
+                              <td className="px-2 py-1.5 text-center text-slate-500 border-r border-slate-100">
+                                {it.unidade || 'UN'}
+                              </td>
+
+                              {/* Coluna Local da Compra (edição inline pelo gestor, não imprime) */}
+                              <td className="px-2 py-1.5 border-r border-slate-100 nao-imprimir">
+                                {(() => {
+                                  const itensPedidos = lojasVisiveis
+                                    .map((lj) => itensPorLojaECatalogo[lj]?.[it.id])
+                                    .filter(Boolean) as ComprasPedidoItem[]
+                                  if (itensPedidos.length === 0) {
+                                    return <span className="text-slate-300">—</span>
+                                  }
+                                  const itensSemLocal = itensPedidos.filter(
+                                    (ip) => (ip.local_compra || '').trim() === '',
+                                  )
+                                  const alvo =
+                                    itensSemLocal.length > 0 ? itensSemLocal[0] : itensPedidos[0]
+                                  const valorExibido =
+                                    locaisCompra[alvo.id] !== undefined
+                                      ? locaisCompra[alvo.id]
+                                      : alvo.local_compra || ''
+                                  return (
+                                    <select
+                                      value={valorExibido}
+                                      aria-label="Local da Compra"
+                                      onChange={(e) =>
+                                        handleSalvarLocalCompra(alvo, e.target.value)
+                                      }
+                                      disabled={salvandoLocal === alvo.id}
+                                      className="h-6 px-1.5 py-0 text-[11px] w-full min-w-[110px] border border-slate-200 rounded bg-white text-slate-700"
+                                    >
+                                      <option value="">Selecione...</option>
+                                      <option value="Mercado Local">Mercado Local</option>
+                                      <option value="Internet">Internet</option>
+                                    </select>
+                                  )
+                                })()}
+                              </td>
+
+                              {lojasVisiveis.map((lj) => {
+                                const itemPed = itensPorLojaECatalogo[lj]?.[it.id]
+                                const temQtd = itemPed && itemPed.quantidade_solicitada > 0
+                                const estaEntregue = itemPed?.situacao === 'Entregue'
+                                const estaFaltante = itemPed?.situacao === 'Faltante'
+
                                 return (
-                                  <select
-                                    value={valorExibido}
-                                    aria-label="Local da Compra"
-                                    onChange={(e) => handleSalvarLocalCompra(alvo, e.target.value)}
-                                    disabled={salvandoLocal === alvo.id}
-                                    className="h-6 px-1.5 py-0 text-[11px] w-full min-w-[110px] border border-slate-200 rounded bg-white text-slate-700"
-                                  >
-                                    <option value="">Selecione...</option>
-                                    <option value="Mercado Local">Mercado Local</option>
-                                    <option value="Internet">Internet</option>
-                                  </select>
-                                )
-                              })()}
-                            </td>
+                                  <React.Fragment key={`${it.id}-${lj}`}>
+                                    {/* Coluna Quantidade Solicitada (ou CÉLULA EM BRANCO quando a loja não pediu) */}
+                                    <td className="px-2 py-1.5 text-right font-semibold border-r border-slate-100">
+                                      {temQtd ? (
+                                        <span className="text-slate-900">
+                                          {itemPed.quantidade_solicitada}
+                                        </span>
+                                      ) : (
+                                        <span className="text-transparent select-none">—</span>
+                                      )}
+                                    </td>
 
-                            {lojasVisiveis.map((lj) => {
-                              const itemPed = itensPorLojaECatalogo[lj]?.[it.id]
-                              const temQtd = itemPed && itemPed.quantidade_solicitada > 0
-                              const estaEntregue = itemPed?.situacao === 'Entregue'
-                              const estaFaltante = itemPed?.situacao === 'Faltante'
-
-                              return (
-                                <React.Fragment key={`${it.id}-${lj}`}>
-                                  {/* Coluna Quantidade Solicitada (ou CÉLULA EM BRANCO quando a loja não pediu) */}
-                                  <td className="px-2 py-1.5 text-right font-semibold border-r border-slate-100">
-                                    {temQtd ? (
-                                      <span className="text-slate-900">
-                                        {itemPed.quantidade_solicitada}
-                                      </span>
-                                    ) : (
-                                      <span className="text-transparent select-none">—</span>
-                                    )}
-                                  </td>
-
-                                  {/* Coluna Status / Checkbox Comprado/Entregue */}
-                                  <td className="px-2 py-1.5 text-center border-r border-slate-100">
-                                    {temQtd ? (
-                                      <div className="flex items-center justify-center gap-1.5">
-                                        <label
-                                          className="inline-flex items-center gap-1 cursor-pointer select-none"
-                                          title={
-                                            estaEntregue
-                                              ? 'Comprado e Entregue (clique para desmarcar)'
-                                              : 'Marcar como Comprado/Entregue'
-                                          }
-                                        >
-                                          <input
-                                            type="checkbox"
-                                            checked={estaEntregue}
-                                            onChange={() => handleToggleEntregue(itemPed)}
-                                            className="w-3.5 h-3.5 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500 cursor-pointer"
-                                          />
-                                          <span
-                                            className={`text-[11px] font-medium ${
+                                    {/* Coluna Status / Checkbox Comprado/Entregue */}
+                                    <td className="px-2 py-1.5 text-center border-r border-slate-100">
+                                      {temQtd ? (
+                                        <div className="flex items-center justify-center gap-1.5">
+                                          <label
+                                            className="inline-flex items-center gap-1 cursor-pointer select-none"
+                                            title={
                                               estaEntregue
-                                                ? 'text-emerald-700 font-semibold'
-                                                : estaFaltante
-                                                  ? 'text-rose-700 font-semibold'
-                                                  : 'text-slate-600'
-                                            }`}
+                                                ? 'Comprado e Entregue (clique para desmarcar)'
+                                                : 'Marcar como Comprado/Entregue'
+                                            }
                                           >
-                                            {estaEntregue
-                                              ? 'Entregue'
-                                              : estaFaltante
-                                                ? 'Faltante'
-                                                : 'Pendente'}
-                                          </span>
-                                        </label>
+                                            <input
+                                              type="checkbox"
+                                              checked={estaEntregue}
+                                              onChange={() => handleToggleEntregue(itemPed)}
+                                              className="w-3.5 h-3.5 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500 cursor-pointer"
+                                            />
+                                            <span
+                                              className={`text-[11px] font-medium ${
+                                                estaEntregue
+                                                  ? 'text-emerald-700 font-semibold'
+                                                  : estaFaltante
+                                                    ? 'text-rose-700 font-semibold'
+                                                    : 'text-slate-600'
+                                              }`}
+                                            >
+                                              {estaEntregue
+                                                ? 'Entregue'
+                                                : estaFaltante
+                                                  ? 'Faltante'
+                                                  : 'Pendente'}
+                                            </span>
+                                          </label>
 
-                                        {/* Botão de Faltante / Observação */}
-                                        <button
-                                          type="button"
-                                          onClick={() => handleAbrirFaltante(itemPed)}
-                                          className="nao-imprimir text-slate-400 hover:text-rose-600 p-0.5 rounded transition-colors"
-                                          title="Registrar falta ou observação de entrega"
-                                        >
-                                          <AlertCircle className="w-3 h-3" />
-                                        </button>
-                                      </div>
-                                    ) : (
-                                      <span className="text-slate-300">—</span>
-                                    )}
-                                  </td>
-                                </React.Fragment>
-                              )
-                            })}
+                                          {/* Botão de Faltante / Observação */}
+                                          <button
+                                            type="button"
+                                            onClick={() => handleAbrirFaltante(itemPed)}
+                                            className="nao-imprimir text-slate-400 hover:text-rose-600 p-0.5 rounded transition-colors"
+                                            title="Registrar falta ou observação de entrega"
+                                          >
+                                            <AlertCircle className="w-3 h-3" />
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <span className="text-slate-300">—</span>
+                                      )}
+                                    </td>
+                                  </React.Fragment>
+                                )
+                              })}
 
-                            {/* Coluna de Status Geral */}
-                            <td className="px-3 py-1.5 text-center text-[11px] nao-imprimir text-slate-500">
-                              {algumPediu ? (
-                                <span className="text-slate-700">Em andamento</span>
-                              ) : (
-                                <span className="text-slate-400">Não pedido</span>
-                              )}
-                            </td>
-                          </tr>
-                        )
-                      })}
-                    </React.Fragment>
-                  ))
+                              {/* Coluna de Status Geral */}
+                              <td className="px-3 py-1.5 text-center text-[11px] nao-imprimir text-slate-500">
+                                {algumPediu ? (
+                                  <span className="text-slate-700">Em andamento</span>
+                                ) : (
+                                  <span className="text-slate-400">Não pedido</span>
+                                )}
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </React.Fragment>
+                    )
+                  })
                 )}
               </tbody>
             </table>
