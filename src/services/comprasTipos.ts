@@ -7,7 +7,7 @@ import pb from '@/lib/pocketbase/client'
 // TIPOS E CONSTANTES
 // ==========================================
 
-export const LOJAS_COMPRAS_PERMITIDAS = ['L01', 'L06', 'L11'] as const
+export const LOJAS_COMPRAS_PERMITIDAS = ['L01', 'L06', 'L11', 'COZ'] as const
 export type LojaComprasCodigo = (typeof LOJAS_COMPRAS_PERMITIDAS)[number]
 
 // Categorias fixas oficiais do catálogo de compras semanais
@@ -217,6 +217,8 @@ export function gerarOpcoesSemanas(qtdSemanas = 12): Array<{ valor: string; labe
 export function normalizarCodigoLojaCompras(codigo?: string): string {
   if (!codigo) return ''
   const limpo = codigo.trim().toUpperCase()
+  // Pseudo-loja Cozinha: 'Cozinha' => 'COZ' (não deve cair no caminho 'Loja NN')
+  if (limpo.startsWith('COZ')) return 'COZ'
   const num = limpo.replace(/\D/g, '')
   if (num) {
     return `L${num.padStart(2, '0')}`
