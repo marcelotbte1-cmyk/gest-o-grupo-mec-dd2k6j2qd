@@ -9,6 +9,7 @@ import {
   atualizarSituacaoItemPedido,
   salvarLocalCompraItemPedido,
   LOJAS_COMPRAS_PERMITIDAS,
+  normalizarCodigoLojaCompras,
 } from '@/services/compras'
 import {
   CabecalhoOrdenavel,
@@ -102,17 +103,18 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
   // Filtro por Local da Compra ('todas' | 'Mercado Local' | 'Internet')
   const [localFiltro, setLocalFiltro] = useState<string>('todas')
 
-  // Mapeamento de pedido por código de loja ('L01', 'L06', 'L11')
+  // Mapeamento de pedido por código de loja normalizado ('L01', 'L06', 'L11') —
+  // o expand.trai o codigo cru do banco ('Loja 01'), sempre normalizar antes de indexar.
   const pedidoPorLoja = useMemo(() => {
     const mapa: Record<string, ComprasPedido> = {}
     for (const p of pedidos) {
-      const cod = p.expand?.loja_id?.codigo || ''
+      const cod = normalizarCodigoLojaCompras(p.expand?.loja_id?.codigo || '')
       if (cod) mapa[cod] = p
     }
     return mapa
   }, [pedidos])
 
-  // Mapeamento de itens por [codigoLoja][catalogoItemId] => ComprasPedidoItem
+  // Mapeamento de itens por [codigoLoja normalizado][catalogoItemId] => ComprasPedidoItem
   const itensPorLojaECatalogo = useMemo(() => {
     const mapa: Record<string, Record<string, ComprasPedidoItem>> = {
       L01: {},
@@ -121,7 +123,8 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
     }
 
     for (const p of pedidos) {
-      const cod = p.expand?.loja_id?.codigo || ''
+      const cod = normalizarCodigoLojaCompras(p.expand?.loja_id?.codigo || '')
+      if (!cod) continue
       if (!mapa[cod]) mapa[cod] = {}
       const itens = itensPorPedido[p.id] || []
       for (const it of itens) {

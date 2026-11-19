@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react'
-import { ComprasPedido, ComprasPedidoItem } from '@/services/compras'
+import { ComprasPedido, ComprasPedidoItem, normalizarCodigoLojaCompras } from '@/services/compras'
 import { Input } from '@/components/ui/input'
 import { Search, Filter, CheckCircle2, XCircle, Clock } from 'lucide-react'
 
@@ -31,7 +31,8 @@ export const AbaHistoricoPedidos: React.FC<AbaHistoricoPedidosProps> = ({
   // Pedidos filtrados
   const pedidosFiltrados = useMemo(() => {
     return pedidosHistorico.filter((p) => {
-      const codLoja = p.expand?.loja_id?.codigo || ''
+      // O codigo cru do banco pode vir como 'Loja 01' — normalizar para casar com o filtro ('L01')
+      const codLoja = normalizarCodigoLojaCompras(p.expand?.loja_id?.codigo || '')
       if (lojaFiltro !== 'todas' && codLoja !== lojaFiltro) return false
       if (competenciaFiltro !== 'todas' && p.competencia !== competenciaFiltro) return false
       return true
@@ -106,7 +107,7 @@ export const AbaHistoricoPedidos: React.FC<AbaHistoricoPedidosProps> = ({
             const faltantes = itens.filter((it) => it.situacao === 'Faltante').length
             const estaExpandido = pedidoExpandidoId === ped.id
 
-            const codLoja = ped.expand?.loja_id?.codigo || 'Loja'
+            const codLoja = normalizarCodigoLojaCompras(ped.expand?.loja_id?.codigo || '') || 'Loja'
             const nomeLoja = ped.expand?.loja_id?.nome || 'Loja'
 
             return (

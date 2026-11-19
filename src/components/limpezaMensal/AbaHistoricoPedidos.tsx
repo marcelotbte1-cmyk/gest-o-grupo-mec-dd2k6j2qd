@@ -10,7 +10,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { LimpezaPedido, LimpezaPedidoItem } from '@/services/limpezaMensalPedidosService'
-import { rotuloCompetenciaMensal } from '@/services/limpezaMensalTipos'
+import { normalizarCodigoLojaLimpeza, rotuloCompetenciaMensal } from '@/services/limpezaMensalTipos'
 
 interface AbaHistoricoPedidosProps {
   pedidos: LimpezaPedido[]
@@ -48,7 +48,10 @@ export const AbaHistoricoPedidos: React.FC<AbaHistoricoPedidosProps> = ({
       if (busca) {
         const t = busca.toLowerCase()
         const nomeLoja = (p.expand?.loja_id?.nome || '').toLowerCase()
-        const codigoLoja = (p.expand?.loja_id?.codigo || '').toLowerCase()
+        // Normaliza o codigo cru do banco ('Loja 01' => 'l01') para a busca casar
+        const codigoLoja = normalizarCodigoLojaLimpeza(
+          p.expand?.loja_id?.codigo || '',
+        ).toLowerCase()
         const usuario = (p.expand?.criado_por_id?.name || '').toLowerCase()
         if (!nomeLoja.includes(t) && !codigoLoja.includes(t) && !usuario.includes(t)) return false
       }

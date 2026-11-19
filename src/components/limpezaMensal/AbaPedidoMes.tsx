@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 
 import { useToast } from '@/hooks/use-toast'
 import { LimpezaCatalogoItem, LOJAS_LIMPEZA } from '@/services/limpezaMensalCatalogoService'
+import { normalizarCodigoLojaLimpeza } from '@/services/limpezaMensalTipos'
 import {
   LimpezaPedido,
   LimpezaPedidoItem,
@@ -61,8 +62,10 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
   // Mapeamento de itens por [codigoLoja][catalogoItemId]
   const itensPorLojaECatalogo = useMemo(() => {
     const mapa: Record<string, Record<string, LimpezaPedidoItem>> = {}
+    // O codigo cru do banco pode vir como 'Loja 01' — normalizar para o padrão L01..L11
+    // antes de indexar, senão nada casa com as colunas LOJAS_LIMPEZA ('L01'..).
     for (const p of pedidos) {
-      const cod = p.expand?.loja_id?.codigo || ''
+      const cod = normalizarCodigoLojaLimpeza(p.expand?.loja_id?.codigo || '')
       if (!cod) continue
       if (!mapa[cod]) mapa[cod] = {}
       for (const it of itensPorPedido[p.id] || []) {
