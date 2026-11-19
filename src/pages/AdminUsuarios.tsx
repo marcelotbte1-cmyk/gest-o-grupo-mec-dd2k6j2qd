@@ -77,6 +77,13 @@ import {
   ehPerfilLojaOuGerente,
 } from '@/lib/permissoes'
 import { registrarAuditoriaAdmin } from '@/services/usuarios'
+import {
+  listarPerfisPersonalizados,
+  salvarLojasVinculadasPerfil,
+  renomearPerfilPersonalizado,
+  removerRegistroPerfilPersonalizado,
+  aplicarLojasPerfilAosUsuarios,
+} from '@/services/perfisPersonalizadosVinculos'
 
 function criarSubmodulosZerados(): Record<SubmoduloPermissao, AcoesPermissao> {
   const result = {} as Record<SubmoduloPermissao, AcoesPermissao>
@@ -140,6 +147,7 @@ export const AdminUsuarios: React.FC = () => {
   const [modalNovoPerfilAberto, setModalNovoPerfilAberto] = useState(false)
   const [nomeNovoPerfil, setNomeNovoPerfil] = useState('')
   const [descNovoPerfil, setDescNovoPerfil] = useState('')
+  const [lojasNovoPerfilIds, setLojasNovoPerfilIds] = useState<string[]>([])
 
   const [modalEditarPerfilAberto, setModalEditarPerfilAberto] = useState(false)
   const [perfilEmEdicao, setPerfilEmEdicao] = useState<PerfilInfo | null>(null)
@@ -147,6 +155,15 @@ export const AdminUsuarios: React.FC = () => {
   const [novaDescPerfil, setNovaDescPerfil] = useState('')
   const [permissoesLojaEmEdicao, setPermissoesLojaEmEdicao] = useState<
     Record<string, AcoesPermissao>
+  >({})
+  const [lojasPerfilEdicaoIds, setLojasPerfilEdicaoIds] = useState<string[]>([])
+  const [lojasPerfilOriginaisIds, setLojasPerfilOriginaisIds] = useState<string[]>([])
+  const [aplicandoAosUsuarios, setAplicandoAosUsuarios] = useState(false)
+  const [confirmarAplicarAberto, setConfirmarAplicarAberto] = useState(false)
+
+  // Mapa perfil_key -> lojas vinculadas (coleção perfis_personalizados)
+  const [lojasVinculadasPorPerfil, setLojasVinculadasPorPerfil] = useState<
+    Record<string, string[]>
   >({})
 
   const [modalExcluirPerfilAberto, setModalExcluirPerfilAberto] = useState(false)
@@ -205,6 +222,14 @@ export const AdminUsuarios: React.FC = () => {
       setPerfisCustomizados(customPerfis)
       setPerfisBaseExcluidos(excluidosBase)
       setPerfisBaseEdicoes(edicoesBase)
+
+      // Carrega lojas vinculadas por perfil personalizado (perfis_personalizados)
+      const registrosPerfis = await listarPerfisPersonalizados()
+      const mapaLojasPerfil: Record<string, string[]> = {}
+      for (const r of registrosPerfis) {
+        mapaLojasPerfil[r.perfil_key] = r.lojas_vinculados || []
+      }
+      setLojasVinculadasPorPerfil(mapaLojasPerfil)
       setLojas(listaLojas)
       setMatriz(JSON.parse(JSON.stringify(matrizCarregada)))
       setMatrizOriginal(JSON.parse(JSON.stringify(matrizCarregada)))
@@ -435,6 +460,12 @@ export const AdminUsuarios: React.FC = () => {
     try {
       await salvarPerfisCustomizados(novaListaCustom)
       await salvarMatrizPermissoes(novaMatriz)
+      // Lojas de vinculação do perfil (opcional) — coleção perfis_personalizados
+      await salvarLojasVinculadasPerfil(novoPerfil.key, novoPerfil.nome, lojasNovoPerfilIds)
+      setLojasVinculadasPorPerfil((prev) => ({
+        ...prev,
+        [novoPerfil.key]: [...lojasNovoPerfilIds],
+      }))
       setPerfisCustomizados(novaListaCustom)
       setMatriz(novaMatriz)
       setMatrizOriginal(JSON.parse(JSON.stringify(novaMatriz)))
@@ -442,11 +473,15 @@ export const AdminUsuarios: React.FC = () => {
 
       toast({
         title: 'Perfil criado com sucesso!',
-        description: `O perfil "${novoPerfil.nome}" foi criado com permissões zeradas. Configure suas permissões e salve.`,
+        description:
+          lojasNovoPerfilIds.length > 0
+            ? `O perfil "${novoPerfil.nome}" foi criado. Usuários deste perfil, sem loja marcada manualmente, herdarão ${lojasNovoPerfilIds.length} loja(s) vinculada(s).`
+            : `O perfil "${novoPerfil.nome}" foi criado com permissões zeradas. Configure suas permissões e salve.`,
       })
 
       setNomeNovoPerfil('')
       setDescNovoPerfil('')
+      setLojasNovoPerfilIds([])
       setModalNovoPerfilAberto(false)
     } catch (err: any) {
       toast({
@@ -470,6 +505,9 @@ export const AdminUsuarios: React.FC = () => {
     setPerfilEmEdicao(p)
     setNovoNomePerfil(p.nome)
     setNovaDescPerfil(p.descricao)
+    const lojasDoPerfil = lojasVinculadasPorPerfil[p.key] || []
+    setLojasPerfilEdicaoIds([...lojasDoPerfil])
+    setLojasPerfilOriginaisIds([...lojasDoPerfil])
 
     // Parte 2: carregar as permissões atuais dos 7 módulos do menu de loja
     if (ehPerfilLojaOuGerente(p.key)) {
@@ -587,6 +625,15 @@ export const AdminUsuarios: React.FC = () => {
           for (const u of usuariosAfetados) {
             await pb.collection('users').update(u.id, { perfil: newKey })
           }
+          // Renomeia o registro de lojas vinculadas (perfis_personalizados)
+          await renomearPerfilPersonalizado(oldKey, newKey, nomeLimpo)
+          setLojasVinculadasPorPerfil((prev) => {
+            const lojasAntigas = prev[oldKey] || []
+            const semAntigo = { ...prev }
+            delete semAntigo[oldKey]
+            semAntigo[newKey] = lojasAntigas
+            return semAntigo
+          })
           if (usuariosAfetados.length > 0) {
             setUsuarios((prev) =>
               prev.map((u) => (u.perfil === oldKey ? { ...u, perfil: newKey } : u)),
@@ -613,6 +660,10 @@ export const AdminUsuarios: React.FC = () => {
 
       // Parte 2: salvar junto com o restante do perfil as permissões dos 7
       // módulos do menu de loja, no mesmo formato da matriz (AcoesPermissao).
+      // Lojas de vinculação do perfil (opcional) — coleção perfis_personalizados
+      await salvarLojasVinculadasPerfil(newKey, nomeLimpo, lojasPerfilEdicaoIds)
+      setLojasVinculadasPorPerfil((prev) => ({ ...prev, [newKey]: [...lojasPerfilEdicaoIds] }))
+
       if (ehPerfilLojaOuGerente(oldKey)) {
         const novaMatriz: MatrizPermissoes = { ...matriz }
         novaMatriz[oldKey] = {
@@ -720,6 +771,7 @@ export const AdminUsuarios: React.FC = () => {
         setMatriz(novaMatriz)
         setMatrizOriginal(JSON.parse(JSON.stringify(novaMatriz)))
 
+        await removerRegistroPerfilPersonalizado(key)
         await registrarAuditoriaAdmin({
           entidade: 'perfis',
           registroId: key,
@@ -1028,7 +1080,26 @@ export const AdminUsuarios: React.FC = () => {
       })
 
       registrarSenhaInicial(criado.id, novaSenhaUsuario)
-      setVinculosPorUsuario((prev) => ({ ...prev, [criado.id]: [...novoLojasUsuarioIds] }))
+
+      // Herança de lojas do perfil: sem loja marcada manualmente, o usuário
+      // recebe as lojas de vinculação do perfil (primeira = principal).
+      let lojasFinais = [...novoLojasUsuarioIds]
+      if (lojasFinais.length === 0) {
+        const lojasDoPerfil = lojasVinculadasPorPerfil[novoPerfilUsuario] || []
+        if (lojasDoPerfil.length > 0) {
+          try {
+            await aplicarLojasPerfilAosUsuarios(
+              { key: novoPerfilUsuario, nome: novoPerfilUsuario } as PerfilInfo,
+              lojasDoPerfil,
+            )
+            lojasFinais = [...lojasDoPerfil]
+          } catch (errHeranca) {
+            console.warn('Falha ao herdar lojas do perfil:', errHeranca)
+          }
+        }
+      }
+
+      setVinculosPorUsuario((prev) => ({ ...prev, [criado.id]: lojasFinais }))
 
       setUsuarios((prev) => [criado as unknown as UserItem, ...prev])
       setModalNovoUsuarioAberto(false)
@@ -1038,6 +1109,7 @@ export const AdminUsuarios: React.FC = () => {
       setNovaSenhaConfirmaUsuario('')
       setNovoPerfilUsuario('Funcionário')
       setNovoLojasUsuarioIds([])
+      setLojasNovoPerfilIds([])
 
       toast({
         title: 'Usuário criado com sucesso',
@@ -1052,6 +1124,60 @@ export const AdminUsuarios: React.FC = () => {
       })
     } finally {
       setCriandoUsuario(false)
+    }
+  }
+
+  // Aplicar lojas do perfil aos usuários vinculados (botão no editar perfil,
+  // sempre com confirmação prévia via modalConfirmarAplicar)
+  const handleConfirmarAplicarAosVinculados = async () => {
+    if (!perfilEmEdicao) return
+    if (lojasPerfilEdicaoIds.length === 0) {
+      toast({
+        title: 'Nenhuma loja vinculada',
+        description: 'Marque as lojas de vinculação do perfil antes de aplicar.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    setAplicandoAosUsuarios(true)
+    try {
+      const afetados = await aplicarLojasPerfilAosUsuarios(perfilEmEdicao, lojasPerfilEdicaoIds)
+      await registrarAuditoriaAdmin({
+        entidade: 'perfis',
+        registroId: perfilEmEdicao.key,
+        campo: 'APLICAR_LOJAS_PERFIL_AOS_USUARIOS',
+        valorAnterior: lojasPerfilOriginaisIds.join(', ') || '(sem lojas)',
+        valorNovo: lojasPerfilEdicaoIds.join(', '),
+        justificativa: `Sincronização de vínculos usuarios_lojas para ${afetados} usuário(s) do perfil "${perfilEmEdicao.nome}" com as lojas de vinculação do perfil.`,
+      })
+
+      // Reflete os vínculos novos na lista/PDF
+      const usuariosDoPerfil = usuarios.filter(
+        (u) => u.perfil === perfilEmEdicao.key || u.perfil === perfilEmEdicao.nome,
+      )
+      setVinculosPorUsuario((prev) => {
+        const novo = { ...prev }
+        for (const u of usuariosDoPerfil) {
+          novo[u.id] = [...lojasPerfilEdicaoIds]
+        }
+        return novo
+      })
+
+      toast({
+        title: 'Vínculos sincronizados',
+        description: `Lojas do perfil aplicadas a ${afetados} usuário(s) vinculado(s).`,
+      })
+      setConfirmarAplicarAberto(false)
+    } catch (err: any) {
+      console.error('Erro ao aplicar lojas do perfil:', err)
+      toast({
+        title: 'Erro ao aplicar aos usuários',
+        description: err?.message || 'Não foi possível sincronizar os vínculos.',
+        variant: 'destructive',
+      })
+    } finally {
+      setAplicandoAosUsuarios(false)
     }
   }
 
@@ -1822,6 +1948,44 @@ export const AdminUsuarios: React.FC = () => {
               />
             </div>
 
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold text-slate-700">
+                Lojas de vinculação do perfil (opcional)
+              </Label>
+              <div className="border border-slate-200 rounded-md max-h-32 overflow-y-auto p-2 space-y-1 bg-white">
+                {lojas.length === 0 && (
+                  <p className="text-[11px] text-slate-400">Nenhuma loja cadastrada.</p>
+                )}
+                {lojas.map((l) => {
+                  const marcada = lojasNovoPerfilIds.includes(l.id)
+                  return (
+                    <label
+                      key={l.id}
+                      className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer hover:bg-slate-50 rounded px-1 py-0.5"
+                    >
+                      <Checkbox
+                        checked={marcada}
+                        onCheckedChange={(checked) => {
+                          setLojasNovoPerfilIds((prev) =>
+                            checked ? [...prev, l.id] : prev.filter((id) => id !== l.id),
+                          )
+                        }}
+                      />
+                      <span>
+                        {l.codigo} - {l.nome}
+                      </span>
+                    </label>
+                  )
+                })}
+              </div>
+              <p className="text-[10px] text-slate-400">
+                {lojasNovoPerfilIds.length} loja(s) vinculada(s). Usuários deste perfil, sem loja
+                marcada manualmente, herdarão estas lojas automaticamente (a primeira vira loja
+                principal). Sem lojas vinculadas, cada usuário precisa ter lojas marcadas
+                individualmente.
+              </p>
+            </div>
+
             <DialogFooter className="pt-2">
               <Button
                 type="button"
@@ -1887,6 +2051,55 @@ export const AdminUsuarios: React.FC = () => {
                 className="text-xs"
                 placeholder="Ex: Responsável financeiro e fechamento de despesas..."
               />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold text-slate-700">
+                Lojas de vinculação do perfil (opcional)
+              </Label>
+              <div className="border border-slate-200 rounded-md max-h-32 overflow-y-auto p-2 space-y-1 bg-white">
+                {lojas.length === 0 && (
+                  <p className="text-[11px] text-slate-400">Nenhuma loja cadastrada.</p>
+                )}
+                {lojas.map((l) => {
+                  const marcada = lojasPerfilEdicaoIds.includes(l.id)
+                  return (
+                    <label
+                      key={l.id}
+                      className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer hover:bg-slate-50 rounded px-1 py-0.5"
+                    >
+                      <Checkbox
+                        checked={marcada}
+                        onCheckedChange={(checked) => {
+                          setLojasPerfilEdicaoIds((prev) =>
+                            checked ? [...prev, l.id] : prev.filter((id) => id !== l.id),
+                          )
+                        }}
+                      />
+                      <span>
+                        {l.codigo} - {l.nome}
+                      </span>
+                    </label>
+                  )
+                })}
+              </div>
+              <p className="text-[10px] text-slate-400">
+                {lojasPerfilEdicaoIds.length} loja(s) vinculada(s). Usuários deste perfil, sem loja
+                marcada manualmente, herdarão estas lojas (a primeira vira loja principal).
+              </p>
+              {!perfilEmEdicao?.isBase && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={aplicandoAosUsuarios || lojasPerfilEdicaoIds.length === 0}
+                  onClick={() => setConfirmarAplicarAberto(true)}
+                  className="text-xs h-8 w-full border-indigo-300 text-indigo-700 hover:bg-indigo-50"
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  {aplicandoAosUsuarios ? 'Aplicando...' : 'Aplicar aos usuários vinculados'}
+                </Button>
+              )}
             </div>
 
             {/* Parte 2 — permissões dos 7 módulos do menu de loja (apenas perfis de loja/gerente) */}

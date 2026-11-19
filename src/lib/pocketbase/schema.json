@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-19T16:01:42.730Z",
+  "generatedAt": "2026-11-19T17:52:45.213Z",
   "collections": [
     {
       "name": "users",
@@ -9044,6 +9044,53 @@
         }
       ],
       "indexes": ["CREATE INDEX idx_perdas_reg_loja_data ON perdas_registros (loja_id, data)"]
+    },
+    {
+      "name": "perfis_personalizados",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro')",
+        "update": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro')",
+        "delete": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro')"
+      },
+      "fields": [
+        {
+          "name": "perfil_key",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "perfil_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "lojas_vinculados",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": ["CREATE UNIQUE INDEX idx_perfis_pers_key ON perfis_personalizados (perfil_key)"]
     }
   ]
 }
