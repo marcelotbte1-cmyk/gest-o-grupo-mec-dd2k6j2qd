@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react'
-import { Search, Eye } from 'lucide-react'
+import { Search, Eye, Pencil, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -9,13 +9,24 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { LimpezaPedido, LimpezaPedidoItem } from '@/services/limpezaMensalPedidosService'
+import {
+  LimpezaPedido,
+  LimpezaPedidoItem,
+  StatusPedidoLimpeza,
+} from '@/services/limpezaMensalPedidosService'
 import { normalizarCodigoLojaLimpeza, rotuloCompetenciaMensal } from '@/services/limpezaMensalTipos'
 
 interface AbaHistoricoPedidosProps {
   pedidos: LimpezaPedido[]
   itensPorPedido: Record<string, LimpezaPedidoItem[]>
   carregando: boolean
+  /** Somente o perfil Administrador recebe as ações de editar/excluir (migração 0231). */
+  isAdmin?: boolean
+  onEditar?: (
+    pedido: LimpezaPedido,
+    dados: { status: StatusPedidoLimpeza; quantidades: Record<string, number> },
+  ) => void | Promise<void>
+  onExcluir?: (pedido: LimpezaPedido) => void | Promise<void>
 }
 
 const corStatus: Record<string, string> = {
@@ -28,12 +39,22 @@ export const AbaHistoricoPedidos: React.FC<AbaHistoricoPedidosProps> = ({
   pedidos,
   itensPorPedido,
   carregando,
+  isAdmin = false,
+  onEditar,
+  onExcluir,
 }) => {
   const [busca, setBusca] = useState('')
   const [statusFiltro, setStatusFiltro] = useState<string>('todos')
   const [competenciaFiltro, setCompetenciaFiltro] = useState<string>('todas')
   const [pedidoDetalhe, setPedidoDetalhe] = useState<LimpezaPedido | null>(null)
   const [modalAberto, setModalAberto] = useState(false)
+
+  // Edição administrativa: pedido em edição, status escolhido e quantidades por item
+  const [pedidoEdicaoId, setPedidoEdicaoId] = useState<string | null>(null)
+  const [statusEdicao, setStatusEdicao] = useState<StatusPedidoLimpeza>('Aberto')
+  const [quantidadesEdicao, setQuantidadesEdicao] = useState<Record<string, number>>({})
+
+  const exibirAcoes = isAdmin && (!!onEditar || !!onExcluir)
 
   const competenciasDisponiveis = useMemo(() => {
     const set = new Set<string>()
@@ -64,7 +85,35 @@ export const AbaHistoricoPedidos: React.FC<AbaHistoricoPedidosProps> = ({
     setModalAberto(true)
   }
 
-  const itensDetalhe = pedidoDetalhe ? itensPorPedido[pedidoDetalhe.id] || [] : []
+  const iniciarEdicao = (p: LimpezaPedido) => {
+    const itens = itensPorPedido[p.id] || []
+    const qtds: Record<string, number> = {}
+    for (const it of itens) qtds[it.id] = it.quantidade_solicitada
+    setQuantidadesEdicao(qtds)
+    setStatusEdicao(p.status)
+    setPedidoEdicaoId(p.id)
+  }
+
+  const cancelarEdicao = () => {
+    setPedidoEdicaoId(null)
+    setQuantidadesEdicao({})
+  }
+
+  const salvarEdicao = async (p: LimpezaPedido) => {
+    if (!onEditar) return
+    await onEditar(p, { status: statusEdicao, quantidades: quantidadesEdicao })
+    cancelarEdicao()
+  }
+
+  const confirmarExclusao = async (p: LimpezaPedido) => {
+    if (!onExcluir) return
+    const cod = normalizarCodigoLojaLimpeza(p.expand?.loja_id?.codigo || '') || 'Loja'
+    const msg = `Excluir o pedido de ${cod} de ${rotuloCompetenciaMensal(p.competencia)} e TODOS os seus itens? Esta ação não pode ser desfeita.`
+    if (window.confirm(msg)) {
+      await onExcluir(p)
+      if (pedidoEdicaoId === p.id) cancelarEdicao()
+    }
+  }
 
   return (
     <div className="space-y-3">
@@ -135,6 +184,7 @@ export const AbaHistoricoPedidos: React.FC<AbaHistoricoPedidosProps> = ({
               ) : (
                 pedidosFiltrados.map((p) => {
                   const itens = itensPorPedido[p.id] || []
+                  const estaEditando = pedidoEdicaoId === p.id
                   return (
                     <tr key={p.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="px-3 py-1.5 font-medium text-slate-900">
@@ -154,14 +204,72 @@ export const AbaHistoricoPedidos: React.FC<AbaHistoricoPedidosProps> = ({
                         {p.enviado_em ? new Date(p.enviado_em).toLocaleDateString('pt-BR') : '—'}
                       </td>
                       <td className="px-2 py-1.5 text-center">
-                        <button
-                          type="button"
-                          onClick={() => abrirDetalhe(p)}
-                          className="p-1 rounded text-slate-400 hover:text-blue-700 hover:bg-blue-50"
-                          title="Ver detalhes do pedido"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center justify-center gap-0.5">
+                          {estaEditando ? (
+                            <>
+                              <select
+                                value={statusEdicao}
+                                onChange={(e) =>
+                                  setStatusEdicao(e.target.value as StatusPedidoLimpeza)
+                                }
+                                aria-label="Status do pedido"
+                                className="h-6 text-[11px] border border-slate-200 rounded px-1 bg-white text-slate-800 font-medium"
+                              >
+                                <option value="Aberto">Aberto</option>
+                                <option value="Enviado">Enviado</option>
+                                <option value="Concluído">Concluído</option>
+                              </select>
+                              <Button
+                                type="button"
+                                size="sm"
+                                className="h-6 text-[11px] px-1.5"
+                                onClick={() => salvarEdicao(p)}
+                              >
+                                Salvar
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-6 text-[11px] px-1.5"
+                                onClick={cancelarEdicao}
+                              >
+                                <X className="w-3 h-3" />
+                              </Button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => abrirDetalhe(p)}
+                                className="p-1 rounded text-slate-400 hover:text-blue-700 hover:bg-blue-50"
+                                title="Ver detalhes do pedido"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+                              {exibirAcoes && !!onEditar && (
+                                <button
+                                  type="button"
+                                  onClick={() => iniciarEdicao(p)}
+                                  className="p-1 rounded text-slate-400 hover:text-amber-700 hover:bg-amber-50"
+                                  title="Editar pedido (status e quantidades)"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {exibirAcoes && !!onExcluir && (
+                                <button
+                                  type="button"
+                                  onClick={() => confirmarExclusao(p)}
+                                  className="p-1 rounded text-slate-400 hover:text-rose-700 hover:bg-rose-50"
+                                  title="Excluir pedido e seus itens"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   )
