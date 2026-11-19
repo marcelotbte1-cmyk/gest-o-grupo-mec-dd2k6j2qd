@@ -286,6 +286,68 @@ export async function concluirPedidoSemanal(pedidoId: string): Promise<ComprasPe
   return atualizado
 }
 
+/**
+ * Edição administrativa direta no Histórico: altera o status do pedido e as
+ * quantidades solicitadas dos itens em cascata (regra Admin da migração 0231).
+ */
+export async function atualizarPedidoAdminCompras(
+  pedidoId: string,
+  status: StatusPedidoSemanal,
+  quantidadesPorItemId: Record<string, number>,
+): Promise<void> {
+  const pedido = await pb.collection('compras_pedidos').getOne<ComprasPedido>(pedidoId)
+
+  await pb.collection('compras_pedidos').update(pedidoId, { status })
+
+  const entradas = Object.entries(quantidadesPorItemId)
+  if (entradas.length > 0) {
+    const batch = pb.createBatch()
+    for (const [itemId, qtd] of entradas) {
+      batch.collection('compras_pedido_itens').update(itemId, {
+        quantidade_solicitada: Math.max(0, Number(qtd) || 0),
+      })
+    }
+    await batch.send()
+  }
+
+  await registrarAuditoriaCompras({
+    acao: 'pedido_editado_admin',
+    entidade: 'compras_pedidos',
+    registroId: pedidoId,
+    lojaId: pedido.loja_id,
+    competencia: pedido.competencia,
+    detalhes: 'Pedido editado pelo Administrador no Histórico (status e/ou quantidades)',
+  })
+}
+
+/**
+ * Exclusão administrativa com cascata manual: remove primeiro todos os itens
+ * vinculados ao pedido, depois o próprio pedido (regra Admin da migração 0231).
+ */
+export async function excluirPedidoComItens(pedidoId: string): Promise<void> {
+  const pedido = await pb.collection('compras_pedidos').getOne<ComprasPedido>(pedidoId)
+  const itens = await listarItensPedido(pedidoId)
+
+  if (itens.length > 0) {
+    const batch = pb.createBatch()
+    for (const it of itens) {
+      batch.collection('compras_pedido_itens').delete(it.id)
+    }
+    await batch.send()
+  }
+
+  await pb.collection('compras_pedidos').delete(pedidoId)
+
+  await registrarAuditoriaCompras({
+    acao: 'pedido_excluido_admin',
+    entidade: 'compras_pedidos',
+    registroId: pedidoId,
+    lojaId: pedido.loja_id,
+    competencia: pedido.competencia,
+    detalhes: `Pedido e ${itens.length} item(ns) excluídos pelo Administrador no Histórico`,
+  })
+}
+
 export async function listarHistoricoPedidos(filtros?: {
   lojaId?: string
   competencia?: string

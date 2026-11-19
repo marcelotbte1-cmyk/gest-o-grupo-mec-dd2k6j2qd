@@ -1,7 +1,7 @@
 import pb from '@/lib/pocketbase/client'
 
-// Lojas destino do módulo Limpeza e Descartável Mensal (não existe Cozinha — o que
-// era dela está na coluna L11 da planilha).
+// Lojas destino do módulo Limpeza e Descartável Mensal. A pseudo-loja COZ (Cozinha)
+// também lança pedidos neste módulo (o que era dela está na coluna L11 da planilha).
 export const LOJAS_LIMPEZA: string[] = [
   'L01',
   'L02',
@@ -14,17 +14,21 @@ export const LOJAS_LIMPEZA: string[] = [
   'L09',
   'L10',
   'L11',
+  'COZ',
 ]
 
 export type CategoriaLimpeza = 'Limpeza' | 'Descartável'
 export const CATEGORIAS_LIMPEZA: CategoriaLimpeza[] = ['Limpeza', 'Descartável']
 
-// Normaliza "L1", "l 06", "L11" para o padrão L01..L11. Devolve '' quando inválido.
+// Normaliza "L1", "l 06", "L11" para o padrão L01..L11; pseudo-loja 'Cozinha' => 'COZ'.
+// Devolve '' quando inválido.
 export function normalizarCodigoLojaLimpeza(bruto: string): string {
-  const apenasDigitos = String(bruto || '')
+  const limpo = String(bruto || '')
     .trim()
     .toUpperCase()
-    .replace(/[^0-9]/g, '')
+  // Pseudo-loja Cozinha: 'Cozinha' => 'COZ' (não deve cair no caminho de dígitos)
+  if (limpo.startsWith('COZ')) return 'COZ'
+  const apenasDigitos = limpo.replace(/[^0-9]/g, '')
   if (!apenasDigitos) return ''
   const n = parseInt(apenasDigitos, 10)
   if (!Number.isFinite(n) || n < 1 || n > 99) return ''
