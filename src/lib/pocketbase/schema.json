@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-19T13:20:00.001Z",
+  "generatedAt": "2026-11-19T13:33:35.678Z",
   "collections": [
     {
       "name": "users",
@@ -8149,11 +8149,11 @@
       "name": "compras_pedido_itens",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'Auxiliar financeiro' || @request.auth.perfil = 'Responsável pelas Compras' || @request.auth.perfil = 'Compras' || @request.auth.perfil = 'Compras/MNT' || @request.auth.perfil = 'Compras/Mnt' || @request.auth.loja_id = pedido_id.loja_id)",
-        "view": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'Auxiliar financeiro' || @request.auth.perfil = 'Responsável pelas Compras' || @request.auth.perfil = 'Compras' || @request.auth.perfil = 'Compras/MNT' || @request.auth.perfil = 'Compras/Mnt' || @request.auth.loja_id = pedido_id.loja_id)",
-        "create": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'Auxiliar financeiro' || @request.auth.perfil = 'Responsável pelas Compras' || @request.auth.perfil = 'Compras' || @request.auth.perfil = 'Compras/MNT' || @request.auth.perfil = 'Compras/Mnt' || @request.auth.loja_id = pedido_id.loja_id)",
-        "update": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'Auxiliar financeiro' || @request.auth.perfil = 'Responsável pelas Compras' || @request.auth.perfil = 'Compras' || @request.auth.perfil = 'Compras/MNT' || @request.auth.perfil = 'Compras/Mnt' || @request.auth.loja_id = pedido_id.loja_id)",
-        "delete": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'Compras' || @request.auth.perfil = 'Compras/MNT' || @request.auth.perfil = 'Compras/Mnt' || @request.auth.loja_id = pedido_id.loja_id)"
+        "list": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'Auxiliar financeiro' || @request.auth.perfil = 'Responsável pelas Compras' || @request.auth.perfil = 'Compras' || @request.auth.perfil = 'Compras/MNT' || @request.auth.perfil = 'Compras/Mnt' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= pedido_id.loja_id)",
+        "view": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'Auxiliar financeiro' || @request.auth.perfil = 'Responsável pelas Compras' || @request.auth.perfil = 'Compras' || @request.auth.perfil = 'Compras/MNT' || @request.auth.perfil = 'Compras/Mnt' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= pedido_id.loja_id)",
+        "create": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'Auxiliar financeiro' || @request.auth.perfil = 'Responsável pelas Compras' || @request.auth.perfil = 'Compras' || @request.auth.perfil = 'Compras/MNT' || @request.auth.perfil = 'Compras/Mnt' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= pedido_id.loja_id)",
+        "update": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'Auxiliar financeiro' || @request.auth.perfil = 'Responsável pelas Compras' || @request.auth.perfil = 'Compras' || @request.auth.perfil = 'Compras/MNT' || @request.auth.perfil = 'Compras/Mnt' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= pedido_id.loja_id)",
+        "delete": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'Auxiliar financeiro' || @request.auth.perfil = 'Responsável pelas Compras' || @request.auth.perfil = 'Compras' || @request.auth.perfil = 'Compras/MNT' || @request.auth.perfil = 'Compras/Mnt' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= pedido_id.loja_id)"
       },
       "fields": [
         {
