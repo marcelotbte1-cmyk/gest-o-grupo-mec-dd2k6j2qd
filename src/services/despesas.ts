@@ -457,6 +457,26 @@ export interface SalvarLancamentoInput {
   usuario_id?: string
   usuario_nome?: string
   motivo_auditoria?: string
+  rateio_id?: string
+}
+
+/**
+ * Lista todos os lançamentos que pertencem ao mesmo lote de rateio
+ * (mesmo rateio_id), incluindo o próprio lançamento informado.
+ */
+export async function listarLancamentosPorRateioId(rateioId: string): Promise<DespesaLancamento[]> {
+  const idLimpo = (rateioId || '').trim()
+  if (!idLimpo) return []
+  try {
+    return await pb.collection('despesas_lancamentos').getFullList<DespesaLancamento>({
+      filter: `rateio_id = '${idLimpo}'`,
+      sort: 'created',
+      expand: 'loja_id,grupo_id,descricao_id,fornecedor_id',
+    })
+  } catch (err) {
+    console.error('Erro ao listar lançamentos do rateio:', err)
+    return []
+  }
 }
 
 export async function listarLancamentosDespesas(

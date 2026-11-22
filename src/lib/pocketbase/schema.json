@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-19T17:52:45.213Z",
+  "generatedAt": "2026-11-22T20:53:40.371Z",
   "collections": [
     {
       "name": "users",
@@ -6678,6 +6678,12 @@
         {
           "name": "origem_importacao",
           "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "rateio_id",
+          "type": "text",
           "required": false,
           "system": false
         }
