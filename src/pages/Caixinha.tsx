@@ -131,6 +131,10 @@ export const Caixinha: React.FC = () => {
   const [novoRecibo, setNovoRecibo] = useState('')
   const [salvandoManual, setSalvandoManual] = useState(false)
 
+  // Origens pré-cadastradas FIXAS para lançamentos do tipo ENTRADA (seleção fechada,
+  // sem digitação livre). Saídas continuam usando os fornecedores da caixinha.
+  const ORIGENS_ENTRADA_CAIXINHA = ['Entrada do Caixa', 'Entrada de Moedas', 'Entrada de Sobra']
+
   // Descrições ativas vindas do cadastro global (coleção caixinha_fornecedores)
   const descricoesCadastradas = useMemo(
     () =>
@@ -329,6 +333,16 @@ export const Caixinha: React.FC = () => {
       toast({ title: 'Descrição obrigatória', variant: 'destructive' })
       return
     }
+    // Entrada exige uma das origens pré-cadastradas (seleção fechada, sem digitação livre)
+    if (novoTipo === 'credito' && !ORIGENS_ENTRADA_CAIXINHA.includes(novaDescricao.trim())) {
+      toast({
+        title: 'Origem de entrada inválida',
+        description:
+          'Selecione uma das origens pré-cadastradas: ' + ORIGENS_ENTRADA_CAIXINHA.join(', ') + '.',
+        variant: 'destructive',
+      })
+      return
+    }
 
     try {
       setSalvandoManual(true)
@@ -431,6 +445,7 @@ export const Caixinha: React.FC = () => {
     setNovaDescricao('')
     setNovoValor('')
     setNovoRecibo('')
+    setNovoTipo('debito') // Saída por padrão (fornecedores); Entrada troca para seleção fechada
     setModalNovoAberto(true)
   }
 
@@ -909,7 +924,11 @@ export const Caixinha: React.FC = () => {
                 <div className="grid grid-cols-2 gap-1">
                   <button
                     type="button"
-                    onClick={() => setNovoTipo('debito')}
+                    onClick={() => {
+                      setNovoTipo('debito')
+                      // Descrição de Entrada não vale para Saída — limpa se era origem fixa
+                      setNovaDescricao((d) => (ORIGENS_ENTRADA_CAIXINHA.includes(d) ? '' : d))
+                    }}
                     className={`py-1.5 text-center rounded border font-semibold ${
                       novoTipo === 'debito'
                         ? 'border-rose-600 bg-rose-50 text-rose-800'
@@ -920,7 +939,11 @@ export const Caixinha: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setNovoTipo('credito')}
+                    onClick={() => {
+                      setNovoTipo('credito')
+                      // Descrição de Saída não vale para Entrada — limpa se não for origem fixa
+                      setNovaDescricao((d) => (ORIGENS_ENTRADA_CAIXINHA.includes(d) ? d : ''))
+                    }}
                     className={`py-1.5 text-center rounded border font-semibold ${
                       novoTipo === 'credito'
                         ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
@@ -971,68 +994,100 @@ export const Caixinha: React.FC = () => {
             </div>
 
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="font-semibold text-slate-700 block">Descrição</label>
-                <span className="text-[10px] text-slate-400">Selecione ou digite livremente</span>
-              </div>
-
-              {/* Seletor rápido de sugestões recorrentes */}
-              <select
-                aria-label="Sugestões de descrição recorrente"
-                value={sugestoesDescricao.includes(novaDescricao) ? novaDescricao : ''}
-                onChange={(e) => {
-                  if (e.target.value) {
-                    setNovaDescricao(e.target.value)
-                  }
-                }}
-                className="w-full h-8 text-xs px-2 rounded border border-slate-300 bg-white text-slate-700"
-              >
-                <option value="">-- Seleção rápida de descrição recorrente --</option>
-                {sugestoesDescricao.map((sug) => (
-                  <option key={sug} value={sug}>
-                    {sug}
-                  </option>
-                ))}
-              </select>
-
-              {/* Campo com datalist para digitação livre e autocomplete */}
-              <Input
-                type="text"
-                list="caixinha-descricoes-list"
-                placeholder="Ou digite livremente (ex: VR DOMINGO/FERIADO, UBER, MATERIAL...)"
-                value={novaDescricao}
-                onChange={(e) => setNovaDescricao(e.target.value)}
-                className="h-8 text-xs"
-                required
-              />
-              <datalist id="caixinha-descricoes-list">
-                {sugestoesDescricao.map((sug) => (
-                  <option key={sug} value={sug} />
-                ))}
-              </datalist>
-
-              {/* Chips de clique rápido das descrições fixas mais frequentes */}
-              <div className="flex flex-wrap gap-1 pt-1">
-                {[
-                  'VR Domingo / Feriado',
-                  'Material de Escritório',
-                  'Material de Limpeza',
-                  'Vale Transporte',
-                  'Uber/99 entregas',
-                  'Alimentação Funcionário',
-                  'Manutenção Loja',
-                  'Água não vendável',
-                ].map((chip) => (
-                  <button
-                    key={chip}
-                    type="button"
-                    onClick={() => setNovaDescricao(chip)}
-                    className="px-1.5 py-0.5 text-[10px] rounded border border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+              {novoTipo === 'credito' ? (
+                <>
+                  <div className="flex items-center justify-between">
+                    <label className="font-semibold text-slate-700 block">Origem da Entrada</label>
+                    <span className="text-[10px] text-slate-400">Seleção fechada</span>
+                  </div>
+                  <select
+                    aria-label="Origem da entrada do caixinha"
+                    value={novaDescricao}
+                    onChange={(e) => setNovaDescricao(e.target.value)}
+                    className="w-full h-8 text-xs px-2 rounded border border-slate-300 bg-white text-slate-700"
+                    required
                   >
-                    {chip}
-                  </button>
-                ))}
-              </div>
+                    <option value="">-- Selecione a origem da entrada --</option>
+                    {ORIGENS_ENTRADA_CAIXINHA.map((origem) => (
+                      <option key={origem} value={origem}>
+                        {origem}
+                      </option>
+                    ))}
+                    {/* Origem legada (entrada antiga com outra descrição) exibida para não travar a edição */}
+                    {novaDescricao.trim() &&
+                      !ORIGENS_ENTRADA_CAIXINHA.includes(novaDescricao.trim()) && (
+                        <option value={novaDescricao}>{novaDescricao} (origem antiga)</option>
+                      )}
+                  </select>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between">
+                    <label className="font-semibold text-slate-700 block">Descrição</label>
+                    <span className="text-[10px] text-slate-400">
+                      Selecione ou digite livremente
+                    </span>
+                  </div>
+
+                  {/* Seletor rápido de sugestões recorrentes (fornecedores da caixinha) */}
+                  <select
+                    aria-label="Sugestões de descrição recorrente"
+                    value={sugestoesDescricao.includes(novaDescricao) ? novaDescricao : ''}
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        setNovaDescricao(e.target.value)
+                      }
+                    }}
+                    className="w-full h-8 text-xs px-2 rounded border border-slate-300 bg-white text-slate-700"
+                  >
+                    <option value="">-- Seleção rápida de descrição recorrente --</option>
+                    {sugestoesDescricao.map((sug) => (
+                      <option key={sug} value={sug}>
+                        {sug}
+                      </option>
+                    ))}
+                  </select>
+
+                  {/* Campo com datalist para digitação livre e autocomplete */}
+                  <Input
+                    type="text"
+                    list="caixinha-descricoes-list"
+                    placeholder="Ou digite livremente (ex: VR DOMINGO/FERIADO, UBER, MATERIAL...)"
+                    value={novaDescricao}
+                    onChange={(e) => setNovaDescricao(e.target.value)}
+                    className="h-8 text-xs"
+                    required
+                  />
+                  <datalist id="caixinha-descricoes-list">
+                    {sugestoesDescricao.map((sug) => (
+                      <option key={sug} value={sug} />
+                    ))}
+                  </datalist>
+
+                  {/* Chips de clique rápido das descrições fixas mais frequentes */}
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {[
+                      'VR Domingo / Feriado',
+                      'Material de Escritório',
+                      'Material de Limpeza',
+                      'Vale Transporte',
+                      'Uber/99 entregas',
+                      'Alimentação Funcionário',
+                      'Manutenção Loja',
+                      'Água não vendável',
+                    ].map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => setNovaDescricao(chip)}
+                        className="px-1.5 py-0.5 text-[10px] rounded border border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+                      >
+                        {chip}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
 
             {novoTipo === 'debito' && (

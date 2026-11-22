@@ -26,6 +26,7 @@ import {
   excluirLancamentoCartao,
   enquadrarLancamentoCartao,
   fecharCompetenciaCartao,
+  atualizarFornecedorCartao,
   excluirFornecedorCartao,
   sincronizarFornecedoresDosLancamentos,
   isFornecedorCombustivel,
@@ -232,6 +233,13 @@ export default function CartaoEmpresa() {
   const [fornParaExcluir, setFornParaExcluir] = useState<CartaoEmpresaFornecedor | null>(null)
   const [modalExcluirFornAberto, setModalExcluirFornAberto] = useState<boolean>(false)
   const [excluindoForn, setExcluindoForn] = useState<boolean>(false)
+
+  // Estado para edição de fornecedor do cartão (renomear/desativar, com confirmação)
+  const [fornParaEditar, setFornParaEditar] = useState<CartaoEmpresaFornecedor | null>(null)
+  const [modalEditarFornAberto, setModalEditarFornAberto] = useState<boolean>(false)
+  const [editFornNome, setEditFornNome] = useState<string>('')
+  const [editFornAtivo, setEditFornAtivo] = useState<boolean>(true)
+  const [salvandoEdicaoForn, setSalvandoEdicaoForn] = useState<boolean>(false)
 
   // Estado para zeramento da lista de fornecedores do cartão (Admin / Financeiro)
   const [modalZerarFornAberto, setModalZerarFornAberto] = useState<boolean>(false)
@@ -789,6 +797,60 @@ export default function CartaoEmpresa() {
       })
     } finally {
       setZerandoForn(false)
+    }
+  }
+
+  // Abrir modal de edição de fornecedor (renomear/desativar)
+  const abrirEdicaoFornecedor = (f: CartaoEmpresaFornecedor) => {
+    setFornParaEditar(f)
+    setEditFornNome(f.nome)
+    setEditFornAtivo(f.ativo !== false)
+    setModalEditarFornAberto(true)
+  }
+
+  // Salvar edição do fornecedor: renomeia e/ou desativa/reativa (com auditoria)
+  const confirmarEdicaoFornecedor = async () => {
+    if (!fornParaEditar) return
+    const nomeLimpo = capitalizarTitulo(editFornNome.trim())
+    if (!nomeLimpo) {
+      toast({
+        title: 'Nome obrigatório',
+        description: 'Informe o nome do fornecedor.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    setSalvandoEdicaoForn(true)
+    try {
+      await atualizarFornecedorCartao({
+        id: fornParaEditar.id,
+        nome: nomeLimpo,
+        ativo: editFornAtivo,
+        usuario_id: user?.id,
+        usuario_nome: user?.name,
+      })
+      toast({
+        title: 'Fornecedor atualizado',
+        description: `Fornecedor salvo como '${nomeLimpo}'${
+          editFornAtivo ? '' : ' (desativado — deixa de aparecer na seleção de lançamentos)'
+        }.`,
+      })
+      setModalEditarFornAberto(false)
+      setFornParaEditar(null)
+      // Recarrega a lista de fornecedores e os lançamentos da competência,
+      // para que o nome novo reflita imediatamente na grade
+      await carregarFornecedoresCartao()
+      await carregarDadosCompetencia(competenciaSelecionada)
+    } catch (err: any) {
+      console.error('Erro ao editar fornecedor:', err)
+      toast({
+        title: 'Erro ao salvar edição',
+        description: err.message || 'Falha ao atualizar o fornecedor.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoEdicaoForn(false)
     }
   }
 
@@ -2175,6 +2237,17 @@ export default function CartaoEmpresa() {
                           type="button"
                           size="sm"
                           variant="ghost"
+                          onClick={() => abrirEdicaoFornecedor(f)}
+                          className="h-6 px-2 text-[11px] text-slate-600 hover:text-slate-800 hover:bg-slate-100 gap-1"
+                          title="Editar fornecedor (renomear ou desativar)"
+                        >
+                          <Edit className="w-3 h-3" />
+                          Editar
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
                           onClick={() => abrirExclusaoFornecedor(f)}
                           className="h-6 px-2 text-[11px] text-red-600 hover:text-red-700 hover:bg-red-50 gap-1"
                           title="Excluir fornecedor da lista"
@@ -2233,6 +2306,65 @@ export default function CartaoEmpresa() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Dialog de Edição de Fornecedor do Cartão (renomear/desativar, com confirmação) */}
+      <Dialog open={modalEditarFornAberto} onOpenChange={setModalEditarFornAberto}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900">
+              Editar Fornecedor
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600">
+              Renomeie o fornecedor ou desative-o da lista de seleção. Se ele possuir lançamentos, o
+              nome novo passa a valer para eles.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 text-xs py-1">
+            <div className="space-y-1">
+              <Label className="text-xs text-slate-700">Nome do Fornecedor *</Label>
+              {/* Title Case padronizado apenas no onBlur (mesma regra do cadastro manual) */}
+              <Input
+                value={editFornNome}
+                onChange={(e) => setEditFornNome(e.target.value)}
+                onBlur={(e) => setEditFornNome(capitalizarTitulo(e.target.value.trim()))}
+                placeholder="Nome do fornecedor"
+                required
+                className="h-8 text-xs mt-1"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-xs text-slate-700 select-none">
+              <Checkbox
+                checked={editFornAtivo}
+                onCheckedChange={(v) => setEditFornAtivo(v === true)}
+              />
+              Fornecedor ativo (aparece na seleção de lançamentos)
+            </label>
+          </div>
+
+          <DialogFooter className="pt-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={salvandoEdicaoForn}
+              onClick={() => setModalEditarFornAberto(false)}
+              className="text-xs"
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={salvandoEdicaoForn || !editFornNome.trim()}
+              onClick={confirmarEdicaoFornecedor}
+              className="h-8 text-xs bg-slate-900 text-white hover:bg-slate-800"
+            >
+              {salvandoEdicaoForn ? 'Salvando...' : 'Salvar Alterações'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* AlertDialog de Confirmação de Zeramento da Lista de Fornecedores */}
       <AlertDialog open={modalZerarFornAberto} onOpenChange={setModalZerarFornAberto}>

@@ -929,6 +929,97 @@ export async function criarFornecedorCartao(dados: {
 }
 
 /**
+ * Atualiza um fornecedor próprio do Cartão da Empresa (renomear/desativar).
+ * REGRA: ao renomear, propaga o novo nome para os lançamentos ainda vinculados
+ * a este fornecedor (fornecedor_cartao_id), para que a alteração reflita
+ * imediatamente na grade de lançamentos.
+ */
+export async function atualizarFornecedorCartao(dados: {
+  id: string
+  nome: string
+  ativo?: boolean
+  usuario_id?: string
+  usuario_nome?: string
+}): Promise<CartaoEmpresaFornecedor> {
+  const nomeLimpo = capitalizarTitulo(dados.nome.trim())
+  if (!nomeLimpo) {
+    throw new Error('Nome do fornecedor é obrigatório.')
+  }
+
+  // Carrega o registro atual para comparar (auditoria + propagação do nome)
+  const anterior = await pb
+    .collection('cartao_empresa_fornecedores')
+    .getOne<CartaoEmpresaFornecedor>(dados.id)
+  const nomeAnterior = (anterior?.nome || '').trim()
+
+  // Proteção de duplicidade: outro fornecedor já usa esse nome?
+  const conflitos = await pb
+    .collection('cartao_empresa_fornecedores')
+    .getFullList<CartaoEmpresaFornecedor>({
+      filter: `nome ~ '${nomeLimpo.replace(/'/g, "\\'")}'`,
+    })
+  const duplicado = conflitos.find(
+    (c) => c.id !== dados.id && c.nome.trim().toLowerCase() === nomeLimpo.toLowerCase(),
+  )
+  if (duplicado) {
+    throw new Error(`Já existe outro fornecedor cadastrado com o nome '${duplicado.nome}'.`)
+  }
+
+  const rec = await pb
+    .collection('cartao_empresa_fornecedores')
+    .update<CartaoEmpresaFornecedor>(dados.id, {
+      nome: nomeLimpo,
+      ...(typeof dados.ativo === 'boolean' ? { ativo: dados.ativo } : {}),
+    })
+
+  const renomeou = nomeAnterior && nomeAnterior.toLowerCase() !== nomeLimpo.toLowerCase()
+
+  if (renomeou) {
+    // Propaga o novo nome aos lançamentos ainda vinculados a este fornecedor
+    try {
+      const vinculados = await pb.collection('cartao_empresa_lancamentos').getFullList({
+        filter: `fornecedor_cartao_id = '${dados.id}'`,
+      })
+      for (const l of vinculados) {
+        await pb.collection('cartao_empresa_lancamentos').update(l.id, {
+          fornecedor_nome: nomeLimpo,
+        })
+      }
+    } catch (err) {
+      console.error('Erro ao propagar novo nome aos lançamentos vinculados:', err)
+    }
+  }
+
+  // Auditoria best-effort
+  try {
+    if (renomeou || typeof dados.ativo === 'boolean') {
+      const userAuditId =
+        dados.usuario_id || pb.authStore.record?.id || pb.authStore.model?.id || ''
+      if (userAuditId) {
+        const partes: string[] = []
+        if (renomeou) partes.push(`Renomeação de '${nomeAnterior}' para '${nomeLimpo}'`)
+        if (typeof dados.ativo === 'boolean') {
+          partes.push(dados.ativo ? 'Reativação do fornecedor' : 'Desativação do fornecedor')
+        }
+        await pb.collection('auditoria').create({
+          usuario_id: userAuditId,
+          entidade: 'cartao_empresa_fornecedores',
+          registro_id: dados.id,
+          campo: renomeou ? 'nome' : 'ativo',
+          valor_anterior: renomeou ? nomeAnterior : String(anterior?.ativo ?? ''),
+          valor_novo: renomeou ? nomeLimpo : String(dados.ativo),
+          justificativa: partes.join(' — '),
+        })
+      }
+    }
+  } catch {
+    /* auditoria é best-effort */
+  }
+
+  return rec
+}
+
+/**
  * Importa fornecedores a partir de planilha XLSX lendo a COLUNA B.
  * - Aplica capitalização Title Case padronizada com conectivos de/da/do/das/dos/e/para/com em minúsculas
  * - Idempotência estrita: reimportar não duplica fornecedores existentes
