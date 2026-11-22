@@ -21,10 +21,12 @@ import {
   Filter,
   Store,
   Pencil,
+  ShieldCheck,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
+import { Label } from '@/components/ui/label'
 import {
   Dialog,
   DialogContent,
@@ -33,6 +35,23 @@ import {
   DialogFooter,
   DialogDescription,
 } from '@/components/ui/dialog'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { useToast } from '@/hooks/use-toast'
 import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
 import {
@@ -46,10 +65,26 @@ import {
   registrarAuditoriaCaixinha,
   type FornecedorCaixinha,
 } from '@/services/caixinhaFornecedores'
+import {
+  enquadrarMovimentoCaixinha,
+  encerrarAuditoriaCaixinha,
+  type MovimentoCaixinhaAuditoria,
+  type ClassificacaoEnquadramentoCaixinha,
+  type TipoEnquadramentoCaixinha,
+} from '@/services/caixinhaAuditoria'
+import { listarDespesasGrupos, listarDespesasDescricoes } from '@/services/despesas'
+import type { DespesaGrupo, DespesaDescricao, Loja } from '@/types'
 import { ModalFornecedoresCaixinha } from '@/components/caixinha/ModalFornecedoresCaixinha'
 
 export interface LinhaCaixinhaItem extends LinhaCaixinhaItemBase {
   lojaCodigo?: string
+  statusAuditoria?: string
+  classificacao?: string
+  grupoId?: string | null
+  descricaoId?: string | null
+  lojaDestinoId?: string | null
+  auditoriaFechadaEm?: string | null
+  despesasGeradasIds?: string[]
 }
 
 export const Caixinha: React.FC = () => {
@@ -93,6 +128,30 @@ export const Caixinha: React.FC = () => {
   const [fornecedoresCarregando, setFornecedoresCarregando] = useState(true)
   const [modalFornecedoresAberto, setModalFornecedoresAberto] = useState(false)
 
+  // Carrega lojas, grupos de despesa e descrições da DRE para o enquadramento
+  useEffect(() => {
+    let ativo = true
+    async function carregarAuxiliaresAuditoria() {
+      try {
+        const [lojasRes, gruposRes, descRes] = await Promise.all([
+          pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
+          listarDespesasGrupos().catch(() => [] as DespesaGrupo[]),
+          listarDespesasDescricoes().catch(() => [] as DespesaDescricao[]),
+        ])
+        if (!ativo) return
+        setLojasTodas(lojasRes)
+        setGruposDespesa(gruposRes)
+        setDescricoesDespesa(descRes)
+      } catch (err) {
+        console.error('Erro ao carregar dados auxiliares da auditoria do caixinha:', err)
+      }
+    }
+    carregarAuxiliaresAuditoria()
+    return () => {
+      ativo = false
+    }
+  }, [])
+
   // Edição de lançamento existente (mesmo formulário do novo, pré-preenchido)
   const [itemEditandoLancamento, setItemEditandoLancamento] = useState<LinhaCaixinhaItem | null>(
     null,
@@ -101,6 +160,27 @@ export const Caixinha: React.FC = () => {
   // Admin/Financeiro editam o cadastro de fornecedores (mesma regra dos demais cadastros)
   const podeEditarFornecedores =
     isAdmin || ['Financeiro', 'Auxiliar financeiro', 'Auxiliar Financeiro'].includes(perfil)
+
+  // Auditoria financeira do caixinha (mesma mecânica do cartão empresa)
+  const podeAuditar = isAdmin || ['Financeiro', 'Auxiliar Financeiro'].includes(perfil)
+  const [lojasTodas, setLojasTodas] = useState<Loja[]>([])
+  const [gruposDespesa, setGruposDespesa] = useState<DespesaGrupo[]>([])
+  const [descricoesDespesa, setDescricoesDespesa] = useState<DespesaDescricao[]>([])
+
+  // Modal de Auditoria / Enquadramento (Financeiro)
+  const [modalAuditoriaAberto, setModalAuditoriaAberto] = useState(false)
+  const [movimentoParaAuditar, setMovimentoParaAuditar] = useState<LinhaCaixinhaItem | null>(null)
+  const [auditClassificacao, setAuditClassificacao] =
+    useState<ClassificacaoEnquadramentoCaixinha>('Despesa')
+  const [auditTipo, setAuditTipo] = useState<TipoEnquadramentoCaixinha>('despesa')
+  const [auditGrupoId, setAuditGrupoId] = useState('')
+  const [auditDescricaoId, setAuditDescricaoId] = useState('')
+  const [auditLojaDestinoId, setAuditLojaDestinoId] = useState('')
+  const [salvandoAuditoria, setSalvandoAuditoria] = useState(false)
+
+  // Encerramento da auditoria (gera despesas por loja/grupo na DRE)
+  const [modalEncerrarAberto, setModalEncerrarAberto] = useState(false)
+  const [encerrando, setEncerrando] = useState(false)
 
   const carregarFornecedores = async () => {
     try {
@@ -195,7 +275,7 @@ export const Caixinha: React.FC = () => {
 
       const records = await pb.collection('caixinha_movimentos').getFullList({
         filter: filterPb,
-        expand: 'loja_id',
+        expand: 'loja_id,grupo_id,loja_destino_id',
         sort: 'data,created',
       })
 
@@ -227,6 +307,13 @@ export const Caixinha: React.FC = () => {
           fechamentoId: r.fechamento_id,
           chaveDedup: r.chave_dedup,
           lojaCodigo: codigoLoja,
+          statusAuditoria: r.status_auditoria || '',
+          classificacao: r.classificacao || '',
+          grupoId: r.grupo_id || null,
+          descricaoId: r.descricao_id || null,
+          lojaDestinoId: r.loja_destino_id || null,
+          auditoriaFechadaEm: r.auditoria_fechada_em || null,
+          despesasGeradasIds: Array.isArray(r.despesas_geradas_ids) ? r.despesas_geradas_ids : [],
         }
       })
 
@@ -315,6 +402,125 @@ export const Caixinha: React.FC = () => {
 
   const formatBRL = (val: number) => {
     return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0)
+  }
+
+  // Descrições da DRE filtradas pelo grupo escolhido no enquadramento
+  const descricoesFiltradasPorGrupo = useMemo(() => {
+    if (!auditGrupoId) return descricoesDespesa
+    return descricoesDespesa.filter((d) => {
+      const gid = typeof d.grupo_id === 'string' ? d.grupo_id : (d.grupo_id as any)?.id
+      return gid === auditGrupoId
+    })
+  }, [descricoesDespesa, auditGrupoId])
+
+  // Régua de progresso: X de Y auditados (saídas com classificação gravada)
+  const totalAuditados = useMemo(
+    () => movimentos.filter((m) => m.statusAuditoria === 'Auditado').length,
+    [movimentos],
+  )
+
+  // Abrir Modal de Auditoria/Enquadramento pelo Financeiro
+  const abrirAuditoria = (m: LinhaCaixinhaItem) => {
+    if (m.auditoriaFechadaEm) {
+      toast({
+        title: 'Auditoria encerrada',
+        description: 'Este lançamento já foi processado no encerramento e não pode mais mudar.',
+        variant: 'destructive',
+      })
+      return
+    }
+    setMovimentoParaAuditar(m)
+    const classifAtual = (m.classificacao as ClassificacaoEnquadramentoCaixinha) || 'Despesa'
+    setAuditClassificacao(classifAtual)
+    setAuditTipo(classifAtual === 'CMV' ? 'fornecedor' : 'despesa')
+    setAuditGrupoId(m.grupoId || '')
+    setAuditDescricaoId(m.descricaoId || '')
+    setAuditLojaDestinoId(m.lojaDestinoId || (m as any).loja_id || m.lojaCodigo || '')
+    setModalAuditoriaAberto(true)
+  }
+
+  // Salvar Auditoria/Enquadramento do movimento do caixinha
+  const salvarAuditoria = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!movimentoParaAuditar) return
+
+    if (auditClassificacao === 'Despesa' && !auditGrupoId) {
+      toast({
+        title: 'Grupo obrigatório',
+        description: 'Para enquadramento como Despesa, selecione o grupo de despesas.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    if (!auditLojaDestinoId) {
+      toast({
+        title: 'Loja de destino obrigatória',
+        description: 'Selecione a loja de destino deste gasto do caixinha.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    setSalvandoAuditoria(true)
+    try {
+      await enquadrarMovimentoCaixinha({
+        id: movimentoParaAuditar.id,
+        classificacao: auditClassificacao,
+        tipo_enquadramento: auditTipo,
+        grupo_id: auditClassificacao === 'Despesa' ? auditGrupoId : null,
+        descricao_id: auditClassificacao === 'Despesa' ? auditDescricaoId || null : null,
+        loja_destino_id: auditLojaDestinoId,
+        usuario_id: user?.id,
+        usuario_nome: user?.name,
+      })
+      toast({
+        title: 'Auditoria concluída',
+        description: `Lançamento enquadrado como ${auditClassificacao} com loja de destino gravada.`,
+      })
+      setModalAuditoriaAberto(false)
+      setMovimentoParaAuditar(null)
+      await carregarMovimentos()
+    } catch (err: any) {
+      console.error('Erro ao auditar movimento do caixinha:', err)
+      toast({
+        title: 'Erro ao auditar',
+        description: err.message || 'Falha ao salvar auditoria do lançamento.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoAuditoria(false)
+    }
+  }
+
+  // Encerrar auditoria: gera despesas por loja/grupo na DRE (idempotente)
+  const executarEncerramentoAuditoria = async () => {
+    setEncerrando(true)
+    try {
+      const res = await encerrarAuditoriaCaixinha({
+        movimentos: movimentos.map((m) => ({
+          ...(m as unknown as MovimentoCaixinhaAuditoria),
+          loja_id: (m as any).loja_id || lojaSelecionadaId,
+        })),
+        usuario_id: user?.id,
+        usuario_nome: user?.name,
+      })
+      toast({
+        title: 'Auditoria encerrada!',
+        description: `${res.totalProcessados} lançamento(s) processado(s) e ${res.totalDespesasCriadas} despesa(s) gerada(s) por loja/grupo na DRE.`,
+      })
+      setModalEncerrarAberto(false)
+      await carregarMovimentos()
+    } catch (err: any) {
+      console.error('Erro ao encerrar auditoria do caixinha:', err)
+      toast({
+        title: 'Falha no encerramento',
+        description: err.message || 'Erro ao encerrar a auditoria do caixinha.',
+        variant: 'destructive',
+      })
+    } finally {
+      setEncerrando(false)
+    }
   }
 
   // Handler de Novo Lançamento Manual (ou Edição de lançamento existente)
@@ -606,6 +812,23 @@ export const Caixinha: React.FC = () => {
             Novo Lançamento
           </Button>
 
+          {podeAuditar && (
+            <>
+              <span className="text-xs text-slate-600 font-semibold whitespace-nowrap">
+                {totalAuditados} de {movimentos.length} auditados
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setModalEncerrarAberto(true)}
+                className="h-8 text-xs text-slate-700 hover:bg-slate-100 font-semibold"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 mr-1.5" />
+                Encerrar auditoria
+              </Button>
+            </>
+          )}
+
           <Button
             variant="outline"
             size="sm"
@@ -779,6 +1002,7 @@ export const Caixinha: React.FC = () => {
                   alinhamento="right"
                   className="p-2.5 border-r border-slate-200 text-right w-32 bg-slate-200/70 font-bold"
                 />
+                {podeAuditar && <th className="p-2.5 text-center w-20">AUDITORIA</th>}
                 <th className="p-2.5 text-center w-16">AÇÕES</th>
               </tr>
             </thead>
@@ -786,7 +1010,7 @@ export const Caixinha: React.FC = () => {
               {loading ? (
                 <tr>
                   <td
-                    colSpan={lojaSelecionadaId === 'all' ? 9 : 8}
+                    colSpan={(lojaSelecionadaId === 'all' ? 9 : 8) + (podeAuditar ? 1 : 0)}
                     className="p-8 text-center text-slate-400"
                   >
                     Carregando livro de caixinha...
@@ -795,7 +1019,7 @@ export const Caixinha: React.FC = () => {
               ) : movimentosExibidos.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={lojaSelecionadaId === 'all' ? 9 : 8}
+                    colSpan={(lojaSelecionadaId === 'all' ? 9 : 8) + (podeAuditar ? 1 : 0)}
                     className="p-8 text-center text-slate-400"
                   >
                     Nenhum lançamento no caixinha. Importe a planilha XLSX ou adicione um novo
@@ -851,6 +1075,38 @@ export const Caixinha: React.FC = () => {
                       <td className="p-2 border-r border-slate-200 text-center text-slate-700">
                         {m.numeroReciboDebito || ''}
                       </td>
+                      {podeAuditar && (
+                        <td className="p-2 border-r border-slate-200 text-center">
+                          {m.auditoriaFechadaEm ? (
+                            <span
+                              className="text-[10px] text-slate-400 italic"
+                              title="Auditoria encerrada"
+                            >
+                              Fechado
+                            </span>
+                          ) : m.statusAuditoria === 'Auditado' ? (
+                            <button
+                              type="button"
+                              onClick={() => abrirAuditoria(m)}
+                              className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 hover:text-emerald-800"
+                              title={`Auditado${m.classificacao ? ` (${m.classificacao})` : ''}`}
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              {m.classificacao || 'Auditado'}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => abrirAuditoria(m)}
+                              className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700 hover:text-blue-900"
+                              title="Auditar e enquadrar gasto"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              Auditar
+                            </button>
+                          )}
+                        </td>
+                      )}
 
                       {/* SALDO CORRENTE RECALCULADO */}
                       <td
@@ -1351,6 +1607,214 @@ export const Caixinha: React.FC = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* MODAL 5: AUDITORIA / ENQUADRAMENTO DO GASTO (FINANCEIRO) */}
+      <Dialog open={modalAuditoriaAberto} onOpenChange={setModalAuditoriaAberto}>
+        <DialogContent className="max-w-lg text-xs">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-slate-900" />
+              Auditoria Financeira — Enquadramento do Gasto
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Defina se esta saída do caixinha entra como Despesa operacional (com grupo na DRE) ou
+              como CMV (custo de mercadoria/fornecedor), e a loja de destino do valor integral.
+            </DialogDescription>
+          </DialogHeader>
+
+          {movimentoParaAuditar && (
+            <form onSubmit={salvarAuditoria} className="space-y-3 text-slate-700">
+              {/* Resumo do lançamento */}
+              <div className="bg-slate-50 p-2.5 rounded border border-slate-200 space-y-1 font-mono">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Data:</span>
+                  <strong className="text-slate-900">
+                    {movimentoParaAuditar.data
+                      ? movimentoParaAuditar.data.split('-').reverse().join('/')
+                      : '—'}
+                  </strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Descrição:</span>
+                  <span className="text-slate-900 text-right truncate max-w-[220px]">
+                    {movimentoParaAuditar.descricao}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Valor:</span>
+                  <strong className="text-rose-700">
+                    {formatBRL(
+                      movimentoParaAuditar.debito > 0
+                        ? movimentoParaAuditar.debito
+                        : movimentoParaAuditar.credito,
+                    )}
+                  </strong>
+                </div>
+              </div>
+
+              {/* Classificação */}
+              <div className="space-y-1">
+                <Label className="font-semibold text-slate-700">Enquadramento Contábil *</Label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuditClassificacao('Despesa')
+                      setAuditTipo('despesa')
+                    }}
+                    className={`py-1.5 text-center rounded border font-semibold ${
+                      auditClassificacao === 'Despesa'
+                        ? 'border-slate-900 bg-slate-900 text-white'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    Despesa Operacional
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuditClassificacao('CMV')
+                      setAuditTipo('fornecedor')
+                      setAuditGrupoId('')
+                      setAuditDescricaoId('')
+                    }}
+                    className={`py-1.5 text-center rounded border font-semibold ${
+                      auditClassificacao === 'CMV'
+                        ? 'border-slate-900 bg-slate-900 text-white'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    CMV (Fornecedor)
+                  </button>
+                </div>
+              </div>
+
+              {/* Grupo e Descrição padronizada da DRE (se Despesa) */}
+              {auditClassificacao === 'Despesa' && (
+                <div className="space-y-2">
+                  <div className="space-y-1">
+                    <Label className="font-semibold text-slate-700">Grupo de Despesa *</Label>
+                    <Select value={auditGrupoId} onValueChange={setAuditGrupoId}>
+                      <SelectTrigger className="h-8 text-xs">
+                        <SelectValue placeholder="Selecione o grupo na DRE..." />
+                      </SelectTrigger>
+                      <SelectContent className="max-h-60">
+                        {gruposDespesa.map((g) => (
+                          <SelectItem key={g.id} value={g.id} className="text-xs">
+                            {g.nome}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label className="font-semibold text-slate-700">
+                      Classificação / Descrição Padronizada (Opcional)
+                    </Label>
+                    <Select value={auditDescricaoId} onValueChange={setAuditDescricaoId}>
+                      <SelectTrigger className="h-8 text-xs">
+                        <SelectValue placeholder="Selecione a descrição se houver..." />
+                      </SelectTrigger>
+                      <SelectContent className="max-h-60">
+                        {descricoesFiltradasPorGrupo.map((d) => (
+                          <SelectItem key={d.id} value={d.id} className="text-xs">
+                            {d.descricao_padronizada}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              )}
+
+              {/* Loja de destino do valor integral */}
+              <div className="space-y-1">
+                <Label className="font-semibold text-slate-700">Loja de Destino *</Label>
+                <Select value={auditLojaDestinoId} onValueChange={setAuditLojaDestinoId}>
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue placeholder="Selecione a loja que absorve o gasto..." />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-60">
+                    {lojasTodas.map((l) => (
+                      <SelectItem key={l.id} value={l.id} className="text-xs">
+                        {l.codigo} — {l.nome}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-[10px] text-slate-500">
+                  O valor integral é gravado na loja de destino (enquadramento item a item, sem
+                  rateio fracionado).
+                </p>
+              </div>
+
+              <DialogFooter className="pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setModalAuditoriaAberto(false)}
+                  disabled={salvandoAuditoria}
+                  className="text-xs"
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={salvandoAuditoria}
+                  className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+                >
+                  {salvandoAuditoria ? 'Gravando...' : 'Confirmar Enquadramento'}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL 6: CONFIRMAÇÃO DO ENCERRAMENTO DA AUDITORIA */}
+      <AlertDialog open={modalEncerrarAberto} onOpenChange={setModalEncerrarAberto}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-base font-bold text-slate-900">
+              Encerrar a auditoria do caixinha?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-slate-600 space-y-2">
+              <p>
+                Esta ação é <strong>explícita e definitiva</strong>. Ao encerrar:
+              </p>
+              <ul className="list-disc pl-4 space-y-1">
+                <li>
+                  Cada saída auditada gera <strong>uma despesa por loja/grupo</strong> no módulo de
+                  Despesas (alimentando a DRE), com o valor integral na loja de destino.
+                </li>
+                <li>
+                  Os lançamentos processados ficam <strong>bloqueados para novas auditorias</strong>{' '}
+                  (auditoria_fechada_em preenchido).
+                </li>
+                <li>
+                  O encerramento é <strong>idempotente</strong>: lançamentos já processados são
+                  ignorados em nova execução.
+                </li>
+              </ul>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={encerrando} className="text-xs">
+              Cancelar
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={executarEncerramentoAuditoria}
+              disabled={encerrando}
+              className="bg-emerald-700 text-white hover:bg-emerald-800 text-xs"
+            >
+              {encerrando ? 'Encerrando e gerando despesas...' : 'Confirmar e Encerrar Auditoria'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* MODAL 4: FORNECEDORES DA CAIXINHA (CADASTRO GLOBAL DE PRÉ-DESCRIÇÕES) */}
       <ModalFornecedoresCaixinha
