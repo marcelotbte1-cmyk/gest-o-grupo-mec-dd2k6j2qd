@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-22T22:16:13.729Z",
+  "generatedAt": "2026-11-22T22:58:18.884Z",
   "collections": [
     {
       "name": "users",
@@ -1312,6 +1312,72 @@
         {
           "name": "chave_dedup",
           "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "status_auditoria",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["Lancado", "Auditado"]
+        },
+        {
+          "name": "classificacao",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["Despesa", "CMV"]
+        },
+        {
+          "name": "grupo_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "despesas_grupos"
+        },
+        {
+          "name": "descricao_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "despesas_descricoes"
+        },
+        {
+          "name": "loja_destino_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "auditado_por_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "auditado_por_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "auditado_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "auditoria_fechada_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "despesas_geradas_ids",
+          "type": "json",
           "required": false,
           "system": false
         }
