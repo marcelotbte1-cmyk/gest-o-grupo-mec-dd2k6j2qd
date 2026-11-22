@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { Trash2, AlertTriangle } from 'lucide-react'
+import { Trash2, AlertTriangle, Share2 } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -12,7 +12,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/hooks/use-toast'
 import type { Loja, DespesaLancamento } from '@/types'
-import { excluirLancamentoDespesa } from '@/services/despesas'
+import { excluirLancamentoDespesa, listarLancamentosPorRateioId } from '@/services/despesas'
 
 export interface ModalConfirmarExclusaoLancamentoProps {
   open: boolean
@@ -37,16 +37,37 @@ export const ModalConfirmarExclusaoLancamento: React.FC<ModalConfirmarExclusaoLa
   const [confirmado, setConfirmado] = useState<boolean>(false)
   const [motivo, setMotivo] = useState<string>('')
   const [excluindo, setExcluindo] = useState<boolean>(false)
+  const [irmaosRateio, setIrmaosRateio] = useState<DespesaLancamento[]>([])
 
   useEffect(() => {
+    let cancelado = false
     if (open) {
       setConfirmado(false)
       setMotivo('')
       setExcluindo(false)
+      setIrmaosRateio([])
+      // Lançamento em lote de rateio: o lote inteiro é atingido pela exclusão
+      const rateioId = (lancamento?.rateio_id || '').trim()
+      if (rateioId) {
+        listarLancamentosPorRateioId(rateioId)
+          .then((lista) => {
+            if (!cancelado) setIrmaosRateio(lista)
+          })
+          .catch(() => {
+            /* falha silenciosa: a exclusão individual permanece válida */
+          })
+      }
     }
-  }, [open])
+    return () => {
+      cancelado = true
+    }
+  }, [open, lancamento])
 
   if (!lancamento) return null
+
+  const rateioIdAtual = (lancamento.rateio_id || '').trim()
+  const temRateio = rateioIdAtual.length > 0 && irmaosRateio.length > 1
+  const valorLote = irmaosRateio.reduce((acc, l) => acc + (l.valor || 0), 0)
 
   const lojaAtual = lojas.find((l) => l.id === lancamento.loja_id) || lancamento.expand?.loja_id
   const nomeLoja = lojaAtual?.codigo
@@ -79,16 +100,35 @@ export const ModalConfirmarExclusaoLancamento: React.FC<ModalConfirmarExclusaoLa
 
     setExcluindo(true)
     try {
-      await excluirLancamentoDespesa(
-        lancamento.id,
-        usuarioId,
-        usuarioNome,
-        motivo.trim() || undefined,
-      )
+      // Em lote de rateio: exclui cada irmão (cada um com suas parcelas) e por último o próprio
+      const alvoIds = temRateio ? irmaosRateio.map((l) => l.id) : [lancamento.id]
+      let excluidos = 0
+      let ultimoErro: any = null
+      for (const idAlvo of alvoIds) {
+        try {
+          await excluirLancamentoDespesa(idAlvo, usuarioId, usuarioNome, motivo.trim() || undefined)
+          excluidos += 1
+        } catch (errAlvo) {
+          console.error('Erro ao excluir lançamento do lote de rateio:', errAlvo)
+          ultimoErro = errAlvo
+        }
+      }
+
+      if (excluidos === 0) {
+        throw ultimoErro || new Error('Nenhum lançamento pôde ser excluído.')
+      }
+
+      const valorAfetado = temRateio ? valorLote : lancamento.valor || 0
+      const valorAfetadoFormatado = valorAfetado.toLocaleString('pt-BR', {
+        style: 'currency',
+        currency: 'BRL',
+      })
 
       toast({
-        title: 'Lançamento excluído',
-        description: `O lançamento de ${valorFormatado} e todas as suas parcelas foram excluídos com auditoria gravada.`,
+        title: temRateio ? 'Lote de rateio excluído' : 'Lançamento excluído',
+        description: temRateio
+          ? `${excluidos} lançamento(s) do rateio (${valorAfetadoFormatado} no total) e todas as suas parcelas foram excluídos com auditoria gravada.`
+          : `O lançamento de ${valorFormatado} e todas as suas parcelas foram excluídos com auditoria gravada.`,
       })
 
       if (onSucesso) {
@@ -159,6 +199,34 @@ export const ModalConfirmarExclusaoLancamento: React.FC<ModalConfirmarExclusaoLa
             </p>
           </div>
 
+          {/* Aviso do lote de rateio */}
+          {temRateio && (
+            <div className="flex items-start gap-2 p-2.5 bg-amber-50 border border-amber-200 rounded text-amber-900">
+              <Share2 className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="text-[11px] leading-relaxed">
+                <p className="font-semibold">
+                  Este lançamento faz parte de um rateio entre {irmaosRateio.length} lojas.
+                </p>
+                <p className="mt-0.5">
+                  Ao confirmar, <strong>o lote inteiro será excluído</strong> — todos os{' '}
+                  {irmaosRateio.length} lançamentos do rateio (
+                  {valorLote.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} no
+                  total), um por loja, cada um com suas parcelas.
+                </p>
+                <p className="mt-1">
+                  Lojas do rateio:{' '}
+                  {irmaosRateio
+                    .map((l) => {
+                      const lj = lojas.find((x) => x.id === l.loja_id) || l.expand?.loja_id
+                      return lj?.codigo || 'Loja'
+                    })
+                    .join(', ')}
+                  .
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Campo opcional de justificativa */}
           <div>
             <Label className="text-[11px] font-semibold text-slate-700">
@@ -183,7 +251,9 @@ export const ModalConfirmarExclusaoLancamento: React.FC<ModalConfirmarExclusaoLa
                 className="mt-0.5 rounded border-slate-300 text-rose-600 focus:ring-rose-500 h-4 w-4"
               />
               <span className="text-xs font-semibold leading-tight">
-                Confirmo que desejo excluir este lançamento e todas as suas parcelas de uma vez
+                {temRateio
+                  ? `Confirmo que desejo excluir os ${irmaosRateio.length} lançamentos do rateio, cada um com as suas parcelas, de uma vez`
+                  : 'Confirmo que desejo excluir este lançamento e todas as suas parcelas de uma vez'}
               </span>
             </label>
           </div>

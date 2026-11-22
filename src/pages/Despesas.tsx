@@ -62,6 +62,7 @@ import {
   listarLancamentosDespesas,
   salvarLancamentoDespesa,
   excluirLancamentoDespesa,
+  listarLancamentosPorRateioId,
   identificarMarcaLoja,
   filtrarItensParaLoja,
   normalizarArrayStrings,
@@ -83,6 +84,7 @@ import { ModalImportarDespesasEBoletos } from '@/components/despesas/ModalImport
 import { AbaPagosDespesasCmvTab } from '@/components/despesas/AbaPagosDespesasCmvTab'
 import { ModalTrocarLojaLancamento } from '@/components/despesas/ModalTrocarLojaLancamento'
 import { ModalConfirmarExclusaoLancamento } from '@/components/despesas/ModalConfirmarExclusaoLancamento'
+import { SecaoRateioLojas, type RateioLojaItem } from '@/components/despesas/SecaoRateioLojas'
 import { obterLancamentoDespesaPorId } from '@/services/despesas'
 import {
   carregarTodasParcelasUmaVez,
@@ -391,6 +393,20 @@ export const Despesas: React.FC = () => {
   const [formDespIntervaloDias, setFormDespIntervaloDias] = useState<number>(30)
   const [formDespParcelasPreview, setFormDespParcelasPreview] = useState<PreviewParcelaItem[]>([])
   const [salvandoDespesa, setSalvandoDespesa] = useState<boolean>(false)
+
+  // Rateio entre Lojas (SOMENTE no modal de Despesa/DRE): lojas marcadas + valores por loja.
+  // A loja do campo Loja é implícita (marcada e bloqueada no componente). Vazio = sem rateio.
+  const [rateioLojas, setRateioLojas] = useState<RateioLojaItem[]>([])
+  const [rateioIdEdicao, setRateioIdEdicao] = useState<string>('')
+  const [carregandoRateioEdicao, setCarregandoRateioEdicao] = useState<boolean>(false)
+
+  // Lojas elegíveis para o rateio: ativas, sem Retaguarda (RET)
+  const lojasRateioElegiveis = useMemo(() => {
+    return lojas.filter((l) => {
+      const codigo = (l.codigo || '').trim().toUpperCase()
+      return !(l as any).inativo && !codigo.includes('RET')
+    })
+  }, [lojas])
 
   // Modal 2: Lançamento de Fornecedor (CMV) - com opção de cadastrar fornecedor, parcelamento e classificação
   const [modalLancFornecedorOpen, setModalLancFornecedorOpen] = useState<boolean>(false)
@@ -1772,6 +1788,8 @@ export const Despesas: React.FC = () => {
     setFormDespPeriodicidade('mensal')
     setFormDespIntervaloDias(30)
     setFormDespParcelasPreview([])
+    setRateioLojas([])
+    setRateioIdEdicao('')
     setModalLancDespesaOpen(true)
   }
 
@@ -1848,6 +1866,24 @@ export const Despesas: React.FC = () => {
       setFormDespValor(lanc.valor ? String(lanc.valor) : '')
       setFormDespObservacao(lanc.observacao || '')
       setFormDespMotivoAuditoria('')
+      // Rateio: carrega o lote inteiro (irmãos com mesmo rateio_id) para pré-marcar as lojas
+      // com os valores já distribuídos. O lançamento editado é a loja principal do rateio.
+      const rid = (lanc.rateio_id || '').trim()
+      setRateioIdEdicao(rid)
+      setRateioLojas([])
+      if (rid) {
+        setCarregandoRateioEdicao(true)
+        listarLancamentosPorRateioId(rid)
+          .then((lote) => {
+            setRateioLojas(
+              lote
+                .filter((l) => l.id !== lanc.id)
+                .map((l) => ({ loja_id: l.loja_id, valor: l.valor || 0 })),
+            )
+          })
+          .catch(() => setRateioLojas([]))
+          .finally(() => setCarregandoRateioEdicao(false))
+      }
       setModalLancDespesaOpen(true)
     }
   }
@@ -1891,11 +1927,172 @@ export const Despesas: React.FC = () => {
       return
     }
 
+    // RATEIO: validação de soma antes de qualquer gravação
+    const lojasRateioMarcadas = rateioLojas.filter(
+      (i) => (i.valor || 0) > 0 && i.loja_id !== formDespLojaId,
+    )
+    const rateioAtivo = lojasRateioMarcadas.length > 0
+    const somaRateioMarcadas = Math.round(
+      lojasRateioMarcadas.reduce((acc, i) => acc + (i.valor || 0), 0) * 100,
+    )
+    const valorPrincipalRateio = Math.round(valorNum * 100 - somaRateioMarcadas)
+    if (rateioAtivo && valorPrincipalRateio < 0) {
+      toast({
+        title: 'Rateio inválido',
+        description: `A soma dos valores das lojas do rateio (${(somaRateioMarcadas / 100).toFixed(2)}) é maior que o Valor Total (${valorNum.toFixed(2)}). Ajuste os valores antes de salvar.`,
+        variant: 'destructive',
+      })
+      return
+    }
+    if (
+      rateioAtivo &&
+      Math.abs(somaRateioMarcadas + valorPrincipalRateio - Math.round(valorNum * 100)) > 0
+    ) {
+      toast({
+        title: 'Rateio inválido',
+        description:
+          'A soma dos valores das lojas do rateio deve ser igual ao Valor Total da despesa.',
+        variant: 'destructive',
+      })
+      return
+    }
+
     setSalvandoDespesa(true)
     try {
       const dataCompetencia = formDespData.slice(0, 7)
       const [anoData, mesData] = dataCompetencia.split('-').map(Number)
 
+      // Atualiza o estado local com um lançamento salvo do rateio (novo ou editado)
+      const processarSalvoRateio = (lancSalvo: DespesaLancamento, lojaId: string) => {
+        const lojaObj = lojas.find((l) => l.id === lojaId)
+        const grupoObj = grupos.find((g) => g.id === formDespGrupoId)
+        const descObj = descricoes.find((d) => d.id === formDespDescricaoId)
+        const salvoComExpand: DespesaLancamento = {
+          ...lancSalvo,
+          expand: {
+            loja_id: lojaObj,
+            grupo_id: grupoObj,
+            descricao_id: descObj,
+          },
+        }
+        setLancamentos((prev) => {
+          if (lancDespesaEdicao?.id && lancSalvo.id === lancDespesaEdicao.id) {
+            return prev.map((item) => (item.id === salvoComExpand.id ? salvoComExpand : item))
+          }
+          return [salvoComExpand, ...prev]
+        })
+        const parcelasRetorno = (lancSalvo as any).parcelasGeradas as DespesaParcela[] | undefined
+        if (parcelasRetorno && parcelasRetorno.length > 0) {
+          const enriquecidas = parcelasRetorno.map((p) => ({
+            ...p,
+            expand: {
+              lancamento_id: salvoComExpand,
+              loja_id: lojaObj,
+            },
+          }))
+          setParcelasAgenda((prev) => {
+            const mapaNovas = new Map(enriquecidas.map((p) => [p.id, p]))
+            const atualizadas = prev.map((item) =>
+              mapaNovas.has(item.id) ? { ...item, ...mapaNovas.get(item.id)! } : item,
+            )
+            const idsJaExistentes = new Set(prev.map((item) => item.id))
+            const verdadeiramenteNovas = enriquecidas.filter((p) => !idsJaExistentes.has(p.id))
+            return [...verdadeiramenteNovas, ...atualizadas]
+          })
+        }
+      }
+
+      // RATEIO ATIVO: gera um rateio_id (novo ou herdado da edição) e salva UM lançamento por loja
+      if (rateioAtivo) {
+        const rateioId = rateioIdEdicao || `rateio_${Date.now()}`
+        const lojaObjPrincipal = lojas.find((l) => l.id === formDespLojaId)
+        const rotuloLojaPrincipal = lojaObjPrincipal ? lojaObjPrincipal.codigo : formDespLojaId
+
+        // Edição de lote existente: exclui irmãos antigos antes de regravar (o próprio é atualizado)
+        if (lancDespesaEdicao?.id && rateioIdEdicao) {
+          const loteAnterior = await listarLancamentosPorRateioId(rateioIdEdicao)
+          for (const irmao of loteAnterior) {
+            if (irmao.id === lancDespesaEdicao.id) continue
+            await excluirLancamentoDespesa(
+              irmao.id,
+              user?.id,
+              user?.name || user?.email || 'Usuário',
+              'Regravação do lote de rateio na edição do lançamento',
+            )
+          }
+        }
+
+        // Lançamento principal = a loja do campo Loja
+        const salvo = await salvarLancamentoDespesa({
+          id: lancDespesaEdicao?.id,
+          tipo: 'despesa',
+          classificacao: formDespClassificacao,
+          loja_id: formDespLojaId,
+          data: formDespData,
+          competencia: dataCompetencia,
+          grupo_id: formDespGrupoId,
+          descricao_id: formDespDescricaoId,
+          fornecedor_id: undefined,
+          fornecedor_nome: undefined,
+          valor: valorPrincipalRateio / 100,
+          observacao: `Rateio — original lançado na Loja ${rotuloLojaPrincipal}`,
+          qtd_parcelas: formDespQtdParcelas,
+          periodicidade: formDespPeriodicidade,
+          intervalo_dias: formDespIntervaloDias,
+          parcelas_customizadas:
+            formDespParcelasPreview.length > 0 ? formDespParcelasPreview : undefined,
+          usuario_id: user?.id,
+          usuario_nome: user?.name || user?.email || 'Usuário',
+          motivo_auditoria: formDespMotivoAuditoria,
+          rateio_id: rateioId,
+        })
+        await processarSalvoRateio(salvo, formDespLojaId)
+
+        // Irmãos: um lançamento por loja marcada, mesmos dados base, valor do rateio
+        for (const item of lojasRateioMarcadas) {
+          const salvoIrmao = await salvarLancamentoDespesa({
+            tipo: 'despesa',
+            classificacao: formDespClassificacao,
+            loja_id: item.loja_id,
+            data: formDespData,
+            competencia: dataCompetencia,
+            grupo_id: formDespGrupoId,
+            descricao_id: formDespDescricaoId,
+            fornecedor_id: undefined,
+            fornecedor_nome: undefined,
+            valor: item.valor,
+            observacao: `Rateio — original lançado na Loja ${rotuloLojaPrincipal}`,
+            qtd_parcelas: formDespQtdParcelas,
+            periodicidade: formDespPeriodicidade,
+            intervalo_dias: formDespIntervaloDias,
+            parcelas_customizadas:
+              formDespParcelasPreview.length > 0 ? formDespParcelasPreview : undefined,
+            usuario_id: user?.id,
+            usuario_nome: user?.name || user?.email || 'Usuário',
+            rateio_id: rateioId,
+          })
+          await processarSalvoRateio(salvoIrmao, item.loja_id)
+        }
+
+        // Incrementa versão da grade mês × loja e garante competência visível
+        setVersaoGradeAno((v) => v + 1)
+        setCompetenciasSelecionadas((prev) => {
+          if (!prev.includes(dataCompetencia)) {
+            return [...prev, dataCompetencia].sort()
+          }
+          return prev
+        })
+
+        toast({
+          title: lancDespesaEdicao ? 'Lote de rateio atualizado' : 'Despesa lançada com rateio',
+          description: `Rateio da Loja ${rotuloLojaPrincipal} salvo em ${lojasRateioMarcadas.length + 1} lojas (competência ${dataCompetencia}).`,
+        })
+
+        setModalLancDespesaOpen(false)
+        return
+      }
+
+      // Sem rateio: comportamento igual a hoje (1 lançamento único)
       const salvo = await salvarLancamentoDespesa({
         id: lancDespesaEdicao?.id,
         tipo: 'despesa',
@@ -1976,7 +2173,7 @@ export const Despesas: React.FC = () => {
         return prev
       })
 
-      // Se for edição, recarrega agenda e caixa da grade para garantir que qualquer
+      // Se for edição (com ou sem rateio), recarrega agenda e caixa da grade para garantir que qualquer
       // movimentação de vencimentos/datas e propagação de atribuição (incl. aba Pagos) reflita de imediato nas abas
       if (lancDespesaEdicao?.id) {
         Promise.all([
@@ -4233,6 +4430,25 @@ export const Despesas: React.FC = () => {
                 }
                 formatBRL={formatBRL}
               />
+            )}
+
+            {/* RATEIO ENTRE LOJAS — SOMENTE no modal de Despesa (DRE). O modal de
+                Fornecedor (CMV) não recebe rateio e permanece intocado. */}
+            {!lancDespesaEdicao?.rateio_id || carregandoRateioEdicao ? (
+              <SecaoRateioLojas
+                lojas={lojasRateioElegiveis}
+                lojaPrincipalId={formDespLojaId}
+                valorTotal={normalizarValorPtBR(formDespValor)}
+                rateioLojas={rateioLojas}
+                setRateioLojas={setRateioLojas}
+                formatBRL={formatBRL}
+                normalizarValorPtBR={normalizarValorPtBR}
+              />
+            ) : (
+              <div className="p-2.5 bg-slate-50 border border-slate-200 rounded text-[11px] text-slate-600">
+                Este lançamento faz parte de um lote de rateio entre lojas. Ajuste os valores das
+                demais lojas acima para redistribuir — ao salvar, o lote inteiro é atualizado.
+              </div>
             )}
 
             <div>

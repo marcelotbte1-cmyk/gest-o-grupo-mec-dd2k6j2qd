@@ -371,6 +371,7 @@ export interface DespesaLancamento {
   atualizado_por_id?: string
   atualizado_por_nome?: string
   origem_importacao?: boolean
+  rateio_id?: string
   historico_auditoria?: HistoricoAuditoriaLancamento[]
   created?: string
   updated?: string
