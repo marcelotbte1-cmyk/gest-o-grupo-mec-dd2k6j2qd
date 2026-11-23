@@ -504,15 +504,65 @@ export function recalcularEValidarGrade(
     // (C) FALTA INJUSTIFICADA
     // horas_trabalhadas = 0; desconta o dia (debito = jornada prevista; saldo_dia = -jornada prevista);
     // soma a jornada prevista ao saldo_horas_compensar_minutos (crédito de horas para o CNPJ).
+    // REGRA DEFINITIVA DO USUÁRIO: a falta INJUSTIFICADA NUNCA entra no Banco de Horas.
+    // Ela fica isolada em horas_compensar_minutos ('Horas a Descontar', repassada à
+    // contabilidade para desconto em salário) e o saldo_dia NÃO compõe o Banco de Horas —
+    // por isso o saldo_dia fica em 0 e o débito integral só mora em debito_minutos/horas_compensar.
     if (tipoDia === 'falta_injustificada') {
       clone.horas_trabalhadas_minutos = 0
       clone.jornada_prevista_minutos = previstaPadrao
       clone.credito_minutos = 0
       clone.debito_minutos = previstaPadrao
-      clone.saldo_dia_minutos = -previstaPadrao
+      clone.saldo_dia_minutos = 0
       clone.horas_compensar_minutos = previstaPadrao
       clone.inconsistencias = []
       return clone
+    }
+    // (C.1) DIA NÃO PREENCHIDO NÃO GERA DÉBITO (regra definitiva do usuário):
+    // dia FUTURO, dia de HOJE em andamento (entrada batida mas sem saída) ou dia de
+    // HOJE em BRANCO (nenhuma batida): saldo_dia = 0 e inconsistência informativa
+    // 'aguardando_preenchimento' (destaque visual, severidade info — não conta como
+    // alerta vermelho nem bloqueia salvamento). O débito integral da jornada só
+    // acontece quando o dia JÁ PASSOU inteiro sem preenchimento — nesse caso vira
+    // débito em 'Horas a Descontar' (ver (D)), não entra no Banco de Horas.
+    const agoraAvaliacao = new Date()
+    const pad2 = (n: number) => String(n).padStart(2, '0')
+    const hojeIso = `${agoraAvaliacao.getFullYear()}-${pad2(agoraAvaliacao.getMonth() + 1)}-${pad2(
+      agoraAvaliacao.getDate(),
+    )}`
+    const temBatidaEntrada = Boolean(clone.entrada && clone.entrada.trim() !== '')
+    const temBatidaSaida = Boolean(clone.saida && clone.saida.trim() !== '')
+    const diaFuturo = dataApenas > hojeIso
+    const diaHoje = dataApenas === hojeIso
+
+    if (tipoDia === 'trabalho' && !ehQualquerFolga) {
+      const diaEmAndamento = diaHoje && temBatidaEntrada && !temBatidaSaida
+      // Dia em branco só é 'aguardando' se ainda NÃO passou (hoje/futuro): o dia
+      // JÁ PASSADO em branco segue para (D) e vira débito (Horas a Descontar).
+      const diaEmBranco =
+        diaHoje && !temBatidaEntrada && !temBatidaSaida && !temBatidaParcial(clone)
+
+      if (diaFuturo || diaEmAndamento || diaEmBranco) {
+        const motivo = diaFuturo
+          ? 'Dia futuro aguardando preenchimento.'
+          : diaEmAndamento
+            ? 'Dia de hoje em andamento (saída ainda não batida): saldo aguardando preenchimento.'
+            : 'Dia de hoje em branco aguardando preenchimento.'
+        clone.horas_trabalhadas_minutos = 0
+        clone.jornada_prevista_minutos = previstaPadrao
+        clone.credito_minutos = 0
+        clone.debito_minutos = 0
+        clone.saldo_dia_minutos = 0
+        clone.horas_compensar_minutos = 0
+        clone.inconsistencias = [
+          {
+            tipo: 'aguardando_preenchimento',
+            mensagem: motivo,
+            severidade: 'info',
+          },
+        ]
+        return clone
+      }
     }
 
     // (D) DIA DE TRABALHO NORMAL
@@ -522,7 +572,7 @@ export function recalcularEValidarGrade(
       calcularHorasTrabalhadasDia(clone)
     clone.horas_trabalhadas_minutos = trabalhadoMinutos
 
-    // Se houve batida parcial
+    // Batida parcial (uma batida só) em dia JÁ PASSADO: permanece alerta vermelho.
     if (incompleto) {
       inconsistencias.push({
         tipo: 'horario_incompleto',
@@ -603,10 +653,19 @@ export function recalcularEValidarGrade(
         }
       }
     } else {
-      // Dia útil sem batida e sem marcação de folga
+      // Dia útil sem batida e sem marcação de folga, JÁ PASSADO (o corrente/futuro
+      // já caiu na regra 'aguardando preenchimento'): débito integral e destaque
+      // de dia vencido sem preenchimento — o gerente/RH converte em falta
+      // injustificada, que vai para 'Horas a Descontar'.
       clone.credito_minutos = 0
       clone.debito_minutos = prevista
-      clone.saldo_dia_minutos = -prevista
+      clone.saldo_dia_minutos = 0
+      clone.horas_compensar_minutos = prevista
+      inconsistencias.push({
+        tipo: 'dia_vencido_sem_preenchimento',
+        mensagem: 'Dia passado sem preenchimento: gerar falta injustificada (Horas a Descontar).',
+        severidade: 'vermelho',
+      })
     }
 
     clone.inconsistencias = inconsistencias
@@ -679,6 +738,15 @@ export function recalcularEValidarGrade(
   }
 
   // 4. Totais e Saldos Acumulados Separados (normal x feriado x horas compensar)
+  // REGRA DEFINITIVA DO USUÁRIO (Banco de Horas assinado):
+  // - saldoNormalMinutos/saldoFeriadoMinutos = BANCO DE HORAS: soma POSITIVOS e
+  //   NEGATIVOS dos dias trabalhadOS e preenchidos + faltas JUSTIFICADAS + saídas
+  //   antecipadas. FALTA INJUSTIFICADA e dia passado sem preenchimento NUNCA
+  //   entram aqui (horas_compensar_minutos já os exclui do saldo_dia — ver C e D).
+  // - saldoHorasCompensarMinutos = HORAS A DESCONTAR: faltas injustificadas e
+  //   dias vencidos sem preenchimento, repassadas à contabilidade (desconto em
+  //   salário), separadas do Banco de Horas.
+  // - aguardandoPreenchimentoMinutos = informativo de dias ainda não preenchidos.
   let saldoNormalMinutos = 0
   let saldoFeriadoMinutos = 0
   let saldoHorasCompensarMinutos = 0

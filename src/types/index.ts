@@ -1092,8 +1092,10 @@ export interface PontoInconsistencia {
     | 'rua_dom_sem_campanha'
     | 'bloqueio_7_dias'
     | 'horario_incompleto'
+    | 'aguardando_preenchimento'
+    | 'dia_vencido_sem_preenchimento'
   mensagem: string
-  severidade: 'vermelho' | 'bloqueio'
+  severidade: 'vermelho' | 'bloqueio' | 'info'
 }
 
 export type TipoDiaPonto =

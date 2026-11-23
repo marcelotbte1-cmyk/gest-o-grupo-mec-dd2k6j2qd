@@ -1022,6 +1022,45 @@ export async function fecharFolhaPonto(dados: {
       )
       .catch(() => null)
 
+    // REGRA DO BANCO DE HORAS ASSINADO: o repasse (saldo_inicial da folha seguinte)
+    // já nasce do ciclo do RH (repassadoNormalMinutos), que por definição não inclui
+    // falta injustificada (ela vai para 'Horas a Descontar' e é descontada em
+    // salário pela contabilidade). Ao sincronizar a folha seguinte, os saldos devem
+    // ser RECALCULADOS a partir dos lançamentos reais dela + o saldo inicial novo —
+    // nunca somados por delta sobre um saldo anterior que pudesse conter falta
+    // injustificada (que não pertence ao Banco de Horas).
+    if (folhaSeguinte && folhaSeguinte.status === 'Em preenchimento') {
+      try {
+        const lancSeguinte = await pb
+          .collection('ponto_lancamentos_diarios')
+          .getFullList<PontoLancamentoDiario>({
+            filter: `folha_id = '${folhaSeguinte.id}'`,
+            sort: 'dia_ordem',
+          })
+        const recalc = recalcularEValidarGrade(
+          lancSeguinte,
+          folhaSeguinte.tipo_jornada,
+          folhaSeguinte.expand?.loja_atuante_id?.local_tipo === 'Loja de Shopping',
+        )
+        await pb.collection('ponto_folhas').update(folhaSeguinte.id, {
+          saldo_inicial_normal_minutos: dados.repassadoNormalMinutos,
+          saldo_inicial_feriado_minutos: dados.repassadoFeriadoMinutos,
+          saldo_normal_minutos: recalc.saldoNormalMinutos + dados.repassadoNormalMinutos,
+          saldo_feriado_minutos: recalc.saldoFeriadoMinutos + dados.repassadoFeriadoMinutos,
+          saldo_horas_compensar_minutos: recalc.saldoHorasCompensarMinutos,
+          total_horas_trabalhadas_minutos: recalc.totalTrabalhadoMinutos,
+          total_horas_justificadas_minutos: recalc.totalJustificadoMinutos,
+        })
+        return
+      } catch (errRecalc) {
+        console.warn(
+          'Falha ao recalcular folha seguinte com regra Banco de Horas; usando delta simples:',
+          errRecalc,
+        )
+      }
+    }
+    // IMPORTANTE: o recalc acima usa `return` — nunca cair aqui em 'Em preenchimento'.
+
     if (folhaSeguinte) {
       // Atualizar saldos iniciais e também recalcular saldo_normal e saldo_feriado da folha seguinte
       // saldo_normal = horas calculadas dos lançamentos da folha seguinte + novo saldo inicial repassado
@@ -1188,7 +1227,9 @@ export async function editarFolhaPontoAdmin(dados: {
   camposModificados: Partial<PontoFolha>
   justificativa: string
 }): Promise<PontoFolha> {
-  const folhaAnterior = await pb.collection('ponto_folhas').getOne<PontoFolha>(dados.folhaId)
+  const folhaAnterior = await pb
+    .collection('ponto_folhas')
+    .getOne<PontoFolha>(dados.folhaId, { expand: 'loja_atuante_id' })
 
   // VALIDAÇÃO CLT DE INTERVALO INTRAJORNADA (edição administrativa não pode gravar dia com intervalo abaixo do mínimo)
   if (dados.camposModificados && 'status' in dados.camposModificados) {
@@ -1201,9 +1242,50 @@ export async function editarFolhaPontoAdmin(dados: {
     }
   }
 
+  // REGRA DO BANCO DE HORAS ASSINADO + DIA NÃO PREENCHIDO NÃO GERA DÉBITO:
+  // quando a edição administrativa altera saldos da folha em 'Em preenchimento',
+  // os saldos são RECALCULADOS pelos lançamentos reais com a regra nova (dia
+  // futuro/hoje em andamento = saldo 0; falta injustificada fora do Banco de
+  // Horas), aplicando o saldo_inicial carregado — em vez de confiar nos valores
+  // enviados pelo painel, que podem conter débito fantasma de dia não preenchido.
+  let camposParaGravar: Partial<PontoFolha> | Record<string, any> = dados.camposModificados || {}
+  if (
+    (folhaAnterior.status as string) === 'Em preenchimento' &&
+    camposParaGravar &&
+    ('saldo_normal_minutos' in camposParaGravar ||
+      'saldo_horas_compensar_minutos' in camposParaGravar ||
+      'total_horas_trabalhadas_minutos' in camposParaGravar)
+  ) {
+    try {
+      const lancFolha = await pb
+        .collection('ponto_lancamentos_diarios')
+        .getFullList<PontoLancamentoDiario>({
+          filter: `folha_id = '${dados.folhaId}'`,
+          sort: 'dia_ordem',
+        })
+      const recalc = recalcularEValidarGrade(
+        lancFolha,
+        folhaAnterior.tipo_jornada,
+        folhaAnterior.expand?.loja_atuante_id?.local_tipo === 'Loja de Shopping',
+      )
+      camposParaGravar = {
+        ...camposParaGravar,
+        saldo_normal_minutos:
+          recalc.saldoNormalMinutos + (folhaAnterior.saldo_inicial_normal_minutos || 0),
+        saldo_feriado_minutos:
+          recalc.saldoFeriadoMinutos + (folhaAnterior.saldo_inicial_feriado_minutos || 0),
+        saldo_horas_compensar_minutos: recalc.saldoHorasCompensarMinutos,
+        total_horas_trabalhadas_minutos: recalc.totalTrabalhadoMinutos,
+        total_horas_justificadas_minutos: recalc.totalJustificadoMinutos,
+      }
+    } catch (errRecalc) {
+      console.warn('Falha ao recalcular saldos na edição administrativa da folha:', errRecalc)
+    }
+  }
+
   const folhaAtualizada = await pb
     .collection('ponto_folhas')
-    .update<PontoFolha>(dados.folhaId, dados.camposModificados, {
+    .update<PontoFolha>(dados.folhaId, camposParaGravar, {
       expand:
         'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id,assinatura_gerente_usuario_id',
     })

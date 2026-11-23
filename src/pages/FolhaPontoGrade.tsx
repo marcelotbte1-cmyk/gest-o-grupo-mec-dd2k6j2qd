@@ -2029,31 +2029,29 @@ export function FolhaPontoGrade() {
         )}
       </div>
 
-      {/* Cards de Resumo e Banco de Horas Separado */}
+      {/* Cards de Resumo — Banco de Horas (assinado) e Horas a Descontar */}
       {(() => {
-        // Cálculo reativo em tempo real das Horas Extras Realizadas (créditos diários positivos sexagesimais)
-        let extrasNormalMinutos = 0
-        let extrasFeriadoMinutos = 0
+        // BANCO DE HORAS ASSINADO (regra definitiva do usuário): soma POSITIVOS e
+        // NEGATIVOS de saldo_dia dos dias TRABALHADOS E PREENCHidos (inclui faltas
+        // JUSTIFICADAS e saídas antecipadas) + acumulado anterior (saldo_inicial).
+        // FALTA INJUSTIFICADA NUNCA entra (saldo_dia = 0 para ela — ver pontoCalculos).
+        let bancoNormalMinutos = 0
+        let bancoFeriadoMinutos = 0
         const acumNormalMinutos = folha.saldo_inicial_normal_minutos || 0
         const acumFeriadoMinutos = folha.saldo_inicial_feriado_minutos || 0
         const somaAcumAnteriorMinutos = acumNormalMinutos + acumFeriadoMinutos
         const temAcumNormal = acumNormalMinutos !== 0
         const temAcumFeriado = acumFeriadoMinutos !== 0
         for (const item of lancamentosAtualizados) {
-          const credito =
-            item.credito_minutos && item.credito_minutos > 0
-              ? item.credito_minutos
-              : item.saldo_dia_minutos && item.saldo_dia_minutos > 0
-                ? item.saldo_dia_minutos
-                : 0
-          if (credito > 0) {
-            if (item.banco_tipo === 'feriado') {
-              extrasFeriadoMinutos += credito
-            } else {
-              extrasNormalMinutos += credito
-            }
+          const saldoDia = item.saldo_dia_minutos || 0
+          if (saldoDia === 0) continue
+          if (item.banco_tipo === 'feriado') {
+            bancoFeriadoMinutos += saldoDia
+          } else {
+            bancoNormalMinutos += saldoDia
           }
         }
+        const bancoTotalMinutos = bancoNormalMinutos + bancoFeriadoMinutos + somaAcumAnteriorMinutos
 
         return (
           <div className="grid grid-cols-2 md:grid-cols-7 gap-3 folha-ponto-cards-resumo print:hidden">
@@ -2111,17 +2109,29 @@ export function FolhaPontoGrade() {
               </CardContent>
             </Card>
 
-            {/* Novo card: Horas Extras Realizadas (Créditos positivos em tempo real) */}
+            {/* Card: BANCO DE HORAS (saldo assinado — positivos e negativos dos dias
+                preenchidos + acumulado anterior; falta injustificada NUNCA entra) */}
             <Card className="border-slate-200 bg-white">
               <CardContent className="p-3">
                 <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
-                  Horas Extras Realizadas
+                  Banco de Horas
+                </div>
+                <div
+                  className={`text-lg font-bold font-mono mt-0.5 ${
+                    bancoTotalMinutos > 0
+                      ? 'text-emerald-600'
+                      : bancoTotalMinutos < 0
+                        ? 'text-red-600'
+                        : 'text-slate-700'
+                  }`}
+                >
+                  {minutosParaHora(bancoTotalMinutos, true)}
                 </div>
                 <div className="mt-1 space-y-0.5 text-xs font-mono text-slate-800">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-normal text-slate-600">Extra normal:</span>
-                    <span className="font-bold text-emerald-700">
-                      {minutosParaHora(extrasNormalMinutos)}
+                    <span className="text-[11px] font-normal text-slate-600">Dias normais:</span>
+                    <span className="font-bold text-slate-800">
+                      {minutosParaHora(bancoNormalMinutos, true)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
@@ -2129,7 +2139,7 @@ export function FolhaPontoGrade() {
                       Dom/feriado 100%:
                     </span>
                     <span className="font-bold text-indigo-700">
-                      {minutosParaHora(extrasFeriadoMinutos)}
+                      {minutosParaHora(bancoFeriadoMinutos, true)}
                     </span>
                   </div>
                   {temAcumNormal && temAcumFeriado ? (
@@ -2164,19 +2174,25 @@ export function FolhaPontoGrade() {
                     )
                   )}
                 </div>
-                <div className="text-[10px] text-slate-400 mt-1">Créditos além da jornada</div>
+                <div className="text-[10px] text-slate-400 mt-1">
+                  Saldo assinado — carrega p/ próxima folha
+                </div>
               </CardContent>
             </Card>
 
+            {/* Card: HORAS A DESCONTAR (faltas injustificadas e dias vencidos sem
+                preenchimento — repassadas à contabilidade p/ desconto em salário) */}
             <Card className="border-slate-200 bg-white">
               <CardContent className="p-3">
                 <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
-                  Horas a Compensar (Faltas)
+                  Horas a Descontar
                 </div>
                 <div className="text-lg font-bold font-mono mt-0.5 text-amber-700">
                   {minutosParaHora(saldoHorasCompensarMinutos)}
                 </div>
-                <div className="text-[10px] text-amber-600 mt-0.5">Crédito de horas p/ o CNPJ</div>
+                <div className="text-[10px] text-amber-600 mt-0.5">
+                  Faltas injustificadas — desconto em salário
+                </div>
               </CardContent>
             </Card>
 
@@ -2745,11 +2761,15 @@ export function FolhaPontoGrade() {
                               className={`text-xs flex items-start gap-1 leading-tight ${
                                 a.severidade === 'bloqueio'
                                   ? 'text-red-800 font-bold bg-red-100 px-1 py-0.5 rounded'
-                                  : 'text-rose-700 font-medium'
+                                  : a.severidade === 'info'
+                                    ? 'text-blue-700 font-medium'
+                                    : 'text-rose-700 font-medium'
                               }`}
                             >
                               {a.severidade === 'bloqueio' ? (
                                 <Ban className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" />
+                              ) : a.severidade === 'info' ? (
+                                <Clock className="w-3.5 h-3.5 text-blue-500 shrink-0 mt-0.5" />
                               ) : (
                                 <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
                               )}

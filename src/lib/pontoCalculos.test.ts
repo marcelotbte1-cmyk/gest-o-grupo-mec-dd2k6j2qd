@@ -354,10 +354,123 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     const atualizado = res.lancamentosAtualizados[0]
     expect(atualizado.horas_trabalhadas_minutos).toBe(0)
     expect(atualizado.debito_minutos).toBe(440)
-    expect(atualizado.saldo_dia_minutos).toBe(-440)
+    // REGRA DEFINITIVA: falta injustificada NUNCA entra no Banco de Horas
+    // (saldo_dia 0) — fica isolada em 'Horas a Descontar'.
+    expect(atualizado.saldo_dia_minutos).toBe(0)
     expect(atualizado.horas_compensar_minutos).toBe(440)
-    expect(res.saldoNormalMinutos).toBe(-440)
+    expect(res.saldoNormalMinutos).toBe(0)
     expect(res.saldoHorasCompensarMinutos).toBe(440)
+  })
+
+  it('Dia não preenchido não gera débito: futuro, hoje em andamento e hoje em branco ficam zerados com destaque', () => {
+    const hoje = new Date()
+    const pad2 = (n: number) => String(n).padStart(2, '0')
+    const hojeIso = `${hoje.getFullYear()}-${pad2(hoje.getMonth() + 1)}-${pad2(hoje.getDate())}`
+    const amanha = new Date(hoje)
+    amanha.setDate(amanha.getDate() + 1)
+    const amanhaIso = `${amanha.getFullYear()}-${pad2(amanha.getMonth() + 1)}-${pad2(amanha.getDate())}`
+    const ontem = new Date(hoje)
+    ontem.setDate(ontem.getDate() - 1)
+    const ontemIso = `${ontem.getFullYear()}-${pad2(ontem.getMonth() + 1)}-${pad2(ontem.getDate())}`
+
+    // 1) Dia FUTURO: saldo 0 + 'aguardando_preenchimento'
+    const resFuturo = recalcularEValidarGrade(
+      [
+        {
+          id: 'fut',
+          folha_id: 'f1',
+          data: amanhaIso,
+          dia_semana: 'SEG',
+          dia_ordem: 1,
+          tipo_dia: 'trabalho',
+          eh_folga: false,
+        },
+      ],
+      '8h',
+      true,
+    )
+    const diaFuturo = resFuturo.lancamentosAtualizados[0]
+    expect(diaFuturo.saldo_dia_minutos).toBe(0)
+    expect(diaFuturo.debito_minutos).toBe(0)
+    expect(
+      diaFuturo.inconsistencias?.some(
+        (a) => a.tipo === 'aguardando_preenchimento' && a.severidade === 'info',
+      ),
+    ).toBe(true)
+    expect(resFuturo.saldoNormalMinutos).toBe(0)
+    expect(resFuturo.saldoHorasCompensarMinutos).toBe(0)
+
+    // 2) HOJE em andamento (entrada batida, saída vazia): saldo 0 + destaque
+    const resAndamento = recalcularEValidarGrade(
+      [
+        {
+          id: 'and',
+          folha_id: 'f1',
+          data: hojeIso,
+          dia_semana: 'SEG',
+          dia_ordem: 2,
+          tipo_dia: 'trabalho',
+          eh_folga: false,
+          entrada: '09:36',
+        },
+      ],
+      '8h',
+      true,
+    )
+    const diaAndamento = resAndamento.lancamentosAtualizados[0]
+    expect(diaAndamento.saldo_dia_minutos).toBe(0)
+    expect(diaAndamento.debito_minutos).toBe(0)
+    expect(diaAndamento.inconsistencias?.some((a) => a.tipo === 'aguardando_preenchimento')).toBe(
+      true,
+    )
+    expect(resAndamento.saldoNormalMinutos).toBe(0)
+
+    // 3) HOJE em branco (nenhuma batida): saldo 0 + destaque
+    const resBranco = recalcularEValidarGrade(
+      [
+        {
+          id: 'brk',
+          folha_id: 'f1',
+          data: hojeIso,
+          dia_semana: 'SEG',
+          dia_ordem: 3,
+          tipo_dia: 'trabalho',
+          eh_folga: false,
+        },
+      ],
+      '8h',
+      true,
+    )
+    const diaBranco = resBranco.lancamentosAtualizados[0]
+    expect(diaBranco.saldo_dia_minutos).toBe(0)
+    expect(diaBranco.inconsistencias?.some((a) => a.tipo === 'aguardando_preenchimento')).toBe(true)
+
+    // 4) Dia JÁ PASSADO em branco: débito integral isolado em 'Horas a Descontar'
+    // (saldo_dia 0 fora do Banco de Horas + alerta vermelho)
+    const resVencido = recalcularEValidarGrade(
+      [
+        {
+          id: 'venc',
+          folha_id: 'f1',
+          data: ontemIso,
+          dia_semana: 'SEG',
+          dia_ordem: 4,
+          tipo_dia: 'trabalho',
+          eh_folga: false,
+        },
+      ],
+      '8h',
+      true,
+    )
+    const diaVencido = resVencido.lancamentosAtualizados[0]
+    expect(diaVencido.saldo_dia_minutos).toBe(0)
+    expect(diaVencido.debito_minutos).toBe(440)
+    expect(diaVencido.horas_compensar_minutos).toBe(440)
+    expect(
+      diaVencido.inconsistencias?.some((a) => a.tipo === 'dia_vencido_sem_preenchimento'),
+    ).toBe(true)
+    expect(resVencido.saldoNormalMinutos).toBe(0)
+    expect(resVencido.saldoHorasCompensarMinutos).toBe(440)
   })
 
   it('Falta Justificada (Atestado) integral ou parcial por horas: soma trabalhadas + justificadas', () => {
