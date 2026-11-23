@@ -1320,8 +1320,12 @@ export async function gerarDistribuicaoDiaria(
     // soma dos demais dias). Se der negativo (soma dos dias maior que a mensal)
     // ou descolado do rateio do próprio dia, a base está com erro — o erro NÃO é
     // propagado: descarta o ajuste e mantém o rateio pelo peso do dia.
+    // Inclui meta_pe_dia (coluna PE das lojas Havaianas/Under Down): sem a
+    // salvaguarda, o resíduo de PE pode sair negativo como ocorreu na L09.
     const residuoValido = (residuo: number, mensal: number) =>
       residuo >= -0.05 && residuo <= Math.max(2, (Number(mensal) || 0) * 0.02)
+    const residuoValidoPe = (residuo: number, mensal: number) =>
+      mensal > 0 ? residuoValido(residuo, mensal) : false
     let ajusteArredondamento = 0
     let ajusteTickets = 0
     let ajusteMec = 0
@@ -1368,7 +1372,7 @@ export async function gerarDistribuicaoDiaria(
         const jaDistribuidoPe = resultados.reduce((s, r) => s + (Number(r.meta_pe_dia) || 0), 0)
         const cand =
           Math.round((opcoesPerfil.metaPeMensal - (jaDistribuidoPe + metaPeDia)) * 100) / 100
-        if (residuoValido(cand, opcoesPerfil.metaPeMensal)) ajustePe = cand
+        if (residuoValidoPe(cand, opcoesPerfil.metaPeMensal)) ajustePe = cand
       }
       if (opcoesPerfil?.meta1Mensal && opcoesPerfil.meta1Mensal > 0) {
         const jaDistribuido1 = resultados.reduce((s, r) => s + (Number(r.meta_1_dia) || 0), 0)
