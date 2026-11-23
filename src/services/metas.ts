@@ -1314,31 +1314,45 @@ export async function gerarDistribuicaoDiaria(
       }
     }
 
-    // Ajuste de arredondamento no último dia com venda: o somatório do faturamento
-    // e dos tickets fecha exatamente na meta mensal.
+    // Ajuste de arredondamento no último dia com venda: o somatório de cada meta
+    // fecha exatamente na meta mensal (diferença de centavos dos arredondamentos).
+    // SALVAGUARDA ANTI-NEGATIVO: o resíduo é um ajuste de CENTAVOS (meta mensal −
+    // soma dos demais dias). Se der negativo (soma dos dias maior que a mensal)
+    // ou descolado do rateio do próprio dia, a base está com erro — o erro NÃO é
+    // propagado: descarta o ajuste e mantém o rateio pelo peso do dia.
+    const residuoValido = (residuo: number, mensal: number) =>
+      residuo >= -0.05 && residuo <= Math.max(2, (Number(mensal) || 0) * 0.02)
     let ajusteArredondamento = 0
     let ajusteTickets = 0
     let ajusteMec = 0
     let ajusteCacau = 0
+    let ajustePe = 0
+    let ajuste1 = 0
+    let ajuste2 = 0
+    let ajuste3 = 0
     if (ultimoDiaComVenda && d.dia === ultimoDiaComVenda.dia) {
       const jaDistribuidoFat = resultados.reduce(
         (s, r) => s + (Number(r.meta_faturamento_dia) || 0),
         0,
       )
-      ajusteArredondamento =
-        Math.round(((metaFaturamentoMensal || 0) - jaDistribuidoFat) * 100) / 100
+      const ajusteFatCand =
+        Math.round(((metaFaturamentoMensal || 0) - (jaDistribuidoFat + metaFatDia)) * 100) / 100
+      if (residuoValido(ajusteFatCand, metaFaturamentoMensal || 0)) {
+        ajusteArredondamento = ajusteFatCand
+      }
 
       if (metaMecMensal && metaMecMensal > 0) {
         const jaDistribuidoMec = resultados.reduce((s, r) => s + (Number(r.meta_mec_dia) || 0), 0)
-        ajusteMec = Math.round((metaMecMensal - (jaDistribuidoMec + metaMecDia)) * 100) / 100
+        const cand = Math.round((metaMecMensal - (jaDistribuidoMec + metaMecDia)) * 100) / 100
+        if (residuoValido(cand, metaMecMensal)) ajusteMec = cand
       }
       if (metaCacauMensal && metaCacauMensal > 0) {
         const jaDistribuidoCacau = resultados.reduce(
           (s, r) => s + (Number(r.meta_cacau_dia) || 0),
           0,
         )
-        ajusteCacau =
-          Math.round((metaCacauMensal - (jaDistribuidoCacau + metaCacauDia)) * 100) / 100
+        const cand = Math.round((metaCacauMensal - (jaDistribuidoCacau + metaCacauDia)) * 100) / 100
+        if (residuoValido(cand, metaCacauMensal)) ajusteCacau = cand
       }
 
       if (metaTicketsMensal && metaTicketsMensal > 0) {
@@ -1346,7 +1360,33 @@ export async function gerarDistribuicaoDiaria(
           (s, r) => s + (Number(r.meta_tickets_dia) || 0),
           0,
         )
-        ajusteTickets = metaTicketsMensal - (jaDistribuidoTickets + metaTicketsDia)
+        const cand = metaTicketsMensal - (jaDistribuidoTickets + metaTicketsDia)
+        if (residuoValido(cand, metaTicketsMensal)) ajusteTickets = cand
+      }
+
+      if (opcoesPerfil?.metaPeMensal && opcoesPerfil.metaPeMensal > 0) {
+        const jaDistribuidoPe = resultados.reduce((s, r) => s + (Number(r.meta_pe_dia) || 0), 0)
+        const cand =
+          Math.round((opcoesPerfil.metaPeMensal - (jaDistribuidoPe + metaPeDia)) * 100) / 100
+        if (residuoValido(cand, opcoesPerfil.metaPeMensal)) ajustePe = cand
+      }
+      if (opcoesPerfil?.meta1Mensal && opcoesPerfil.meta1Mensal > 0) {
+        const jaDistribuido1 = resultados.reduce((s, r) => s + (Number(r.meta_1_dia) || 0), 0)
+        const cand =
+          Math.round((opcoesPerfil.meta1Mensal - (jaDistribuido1 + meta1Dia)) * 100) / 100
+        if (residuoValido(cand, opcoesPerfil.meta1Mensal)) ajuste1 = cand
+      }
+      if (opcoesPerfil?.meta2Mensal && opcoesPerfil.meta2Mensal > 0) {
+        const jaDistribuido2 = resultados.reduce((s, r) => s + (Number(r.meta_2_dia) || 0), 0)
+        const cand =
+          Math.round((opcoesPerfil.meta2Mensal - (jaDistribuido2 + meta2Dia)) * 100) / 100
+        if (residuoValido(cand, opcoesPerfil.meta2Mensal)) ajuste2 = cand
+      }
+      if (opcoesPerfil?.meta3Mensal && opcoesPerfil.meta3Mensal > 0) {
+        const jaDistribuido3 = resultados.reduce((s, r) => s + (Number(r.meta_3_dia) || 0), 0)
+        const cand =
+          Math.round((opcoesPerfil.meta3Mensal - (jaDistribuido3 + meta3Dia)) * 100) / 100
+        if (residuoValido(cand, opcoesPerfil.meta3Mensal)) ajuste3 = cand
       }
     }
 
@@ -1375,19 +1415,52 @@ export async function gerarDistribuicaoDiaria(
     if (d.dia === ultimoDiaComVenda?.dia) {
       if (ajusteArredondamento !== 0) {
         // Ajuste concentrado no faturamento do último dia com venda (centavos de arredondamento)
-        payload.meta_faturamento_dia =
-          Math.round(((payload.meta_faturamento_dia || 0) + ajusteArredondamento) * 100) / 100
+        payload.meta_faturamento_dia = Math.max(
+          0,
+          Math.round(((payload.meta_faturamento_dia || 0) + ajusteArredondamento) * 100) / 100,
+        )
       }
       if (ajusteTickets !== 0) {
         payload.meta_tickets_dia = Math.max(0, (payload.meta_tickets_dia || 0) + ajusteTickets)
       }
       // Fecha o somatório de cada meta INDEPENDENTE exatamente no valor mensal
+      // NUNCA gravar meta diária negativa: se o ajuste estourasse o dia para
+      // abaixo de zero, mantém o rateio pelo peso (base refeita).
       if (ajusteMec !== 0) {
-        payload.meta_mec_dia = Math.round(((payload.meta_mec_dia || 0) + ajusteMec) * 100) / 100
+        payload.meta_mec_dia = Math.max(
+          0,
+          Math.round(((payload.meta_mec_dia || 0) + ajusteMec) * 100) / 100,
+        )
       }
       if (ajusteCacau !== 0) {
-        payload.meta_cacau_dia =
-          Math.round(((payload.meta_cacau_dia || 0) + ajusteCacau) * 100) / 100
+        payload.meta_cacau_dia = Math.max(
+          0,
+          Math.round(((payload.meta_cacau_dia || 0) + ajusteCacau) * 100) / 100,
+        )
+      }
+      if (ajustePe !== 0) {
+        payload.meta_pe_dia = Math.max(
+          0,
+          Math.round(((payload.meta_pe_dia || 0) + ajustePe) * 100) / 100,
+        )
+      }
+      if (ajuste1 !== 0) {
+        payload.meta_1_dia = Math.max(
+          0,
+          Math.round(((payload.meta_1_dia || 0) + ajuste1) * 100) / 100,
+        )
+      }
+      if (ajuste2 !== 0) {
+        payload.meta_2_dia = Math.max(
+          0,
+          Math.round(((payload.meta_2_dia || 0) + ajuste2) * 100) / 100,
+        )
+      }
+      if (ajuste3 !== 0) {
+        payload.meta_3_dia = Math.max(
+          0,
+          Math.round(((payload.meta_3_dia || 0) + ajuste3) * 100) / 100,
+        )
       }
       if (pesosDiariosEspecificos && (payload.meta_tickets_dia || 0) > 0) {
         payload.meta_tm_dia =
