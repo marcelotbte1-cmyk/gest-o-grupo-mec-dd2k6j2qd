@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-23T11:55:12.830Z",
+  "generatedAt": "2026-11-23T12:13:18.923Z",
   "collections": [
     {
       "name": "users",
@@ -3806,6 +3806,13 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "tipo",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["abertura", "fechamento"]
         }
       ],
       "indexes": [
