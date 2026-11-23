@@ -1193,18 +1193,15 @@ export async function gerarDistribuicaoDiaria(
           : `Feriado: ${feriado || 'Feriado'}`
       }
     } else {
-      // LOJAS DE SHOPPING: abrem domingos e feriados (13h-20h padrão)
-      if (ehDomOuFer && horariosLojaPonto) {
-        const temHorarioDomFer = Boolean(
-          (horariosLojaPonto.abre_dom_fer && horariosLojaPonto.abre_dom_fer.trim() !== '') ||
-          (horariosLojaPonto.fecha_dom_fer && horariosLojaPonto.fecha_dom_fer.trim() !== ''),
-        )
-        // Campanha tipo 'abertura' mantém o comportamento atual (peso do dia da semana)
-        if (!temHorarioDomFer && !temCampanha) {
+      // LOJAS DE SHOPPING: REGRA DEFINITIVA — abrem em TODO feriado e domingo.
+      // Só fecham em 25/12 (Natal) e 01/01 (Ano Novo); em qualquer outro feriado
+      // mantêm peso e metas normalmente. Fechamento em outra data só com campanha
+      // tipo 'fechamento' cadastrada explicitamente para a loja (tratado acima).
+      if (ehDomOuFer) {
+        const ehFechamentoFixo = feriado === 'Natal' || feriado === 'Ano Novo'
+        if (ehFechamentoFixo) {
           aberto = false
-          motivoFechado = ehDomingo
-            ? 'Domingo (Shopping sem horário cadastrado)'
-            : `Feriado: ${feriado || 'Feriado'} (Shopping sem horário)`
+          motivoFechado = `Feriado: ${feriado} (shopping fechado)`
         }
       }
     }

@@ -102,26 +102,22 @@ async function calcularAberturaDias(
     console.warn('Não foi possível carregar detalhes da loja para proposta de pesos:', err)
   }
 
-  let campanhas: string[] = []
+  const campanhas: string[] = []
   try {
     const camps = await pb.collection('ponto_campanhas').getFullList<{
       data?: string
+      tipo?: string
     }>({
       filter: `loja_id = '${lojaId}' && ano = ${ano}`,
     })
-    campanhas = camps.map((c) => (c.data || '').substring(0, 10))
+    for (const c of camps) {
+      // Somente campanha tipo 'abertura' abre a loja de Rua em domingo/feriado;
+      // tipo 'fechamento' NÃO abre (é exceção de fechamento, tratada em outro fluxo).
+      if (c.tipo === 'fechamento') continue
+      campanhas.push((c.data || '').substring(0, 10))
+    }
   } catch (err) {
     console.warn('Erro ao consultar ponto_campanhas para proposta de pesos:', err)
-  }
-
-  let horariosLoja: any = null
-  try {
-    const listH = await pb.collection('ponto_loja_horarios').getFullList({
-      filter: `loja_id = '${lojaId}'`,
-    })
-    if (listH.length > 0) horariosLoja = listH[0]
-  } catch (err) {
-    console.warn('Erro ao consultar ponto_loja_horarios para proposta de pesos:', err)
   }
 
   const { obterFeriado } = await import('@/lib/pontoCalculos')
@@ -143,22 +139,16 @@ async function calcularAberturaDias(
         motivo = diaSemanaNum === 0 ? 'Domingo (Loja de Rua fechada)' : `Feriado: ${feriado}`
       }
     } else {
-      // Shopping
-      if (ehDomOuFer && horariosLoja) {
-        const temHorarioDomFer = Boolean(
-          (horariosLoja.abre_dom_fer && horariosLoja.abre_dom_fer.trim() !== '') ||
-          (horariosLoja.fecha_dom_fer && horariosLoja.fecha_dom_fer.trim() !== ''),
-        )
-        if (!temHorarioDomFer && !temCampanha) {
+      // Shopping — REGRA DEFINITIVA: abre em TODO feriado e domingo;
+      // só fecha em 25/12 (Natal) e 01/01 (Ano Novo).
+      if (ehDomOuFer) {
+        const ehFechamentoFixo = feriado === 'Natal' || feriado === 'Ano Novo'
+        if (ehFechamentoFixo) {
           aberto = false
-          motivo =
-            diaSemanaNum === 0
-              ? 'Domingo (Shopping sem horário cadastrado)'
-              : `Feriado: ${feriado} (Shopping sem horário)`
+          motivo = `Feriado: ${feriado} (shopping fechado)`
         }
       }
     }
-
     mapa.set(dataStr, { aberto, motivo })
   }
   return mapa

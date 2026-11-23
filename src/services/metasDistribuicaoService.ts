@@ -196,6 +196,9 @@ export function determinarTipoLocalLoja(loja: {
  * - Feriados nacionais / estaduais
  * - Campanhas de abertura extraordinária (ponto_campanhas)
  *
+ * Regra definitiva de feriado: loja de SHOPPING abre em TODO feriado
+ * (só fecha 25/12 e 01/01, ou com campanha tipo 'fechamento' explícita);
+ * loja de RUA fecha domingo/feriado salvo campanha tipo 'abertura' no dia.
  * Exceção por data (tipo 'fechamento'): a loja NÃO abre neste dia,
  * independentemente de ser Rua ou Shopping.
  */
@@ -213,7 +216,7 @@ export function verificarDiaAbertoOperacao(params: {
     fecha_sab?: string
   } | null
 }): { aberto: boolean; motivoFechado?: string } {
-  const { tipoLocal, diaSemanaNum, feriado, temCampanha = false, horarios } = params
+  const { tipoLocal, diaSemanaNum, feriado, temCampanha = false } = params
   const ehDomingo = diaSemanaNum === 0
   const ehFeriado = Boolean(feriado)
   const ehDomOuFer = ehDomingo || ehFeriado
@@ -234,23 +237,13 @@ export function verificarDiaAbertoOperacao(params: {
   }
 
   // LOJAS DE SHOPPING:
-  // Abrem domingos e feriados (13h-20h padrão) e seg-sáb (10h-22h padrão).
-  // Só ficam fechadas em domingos/feriados se houver horário cadastrado expressamente sem horário de dom/fer.
+  // Abrem TODOS os dias da semana, inclusive domingos e feriados.
+  // Só fecham em 25/12 (Natal) e 01/01 (Ano Novo) — ou por fechamento
+  // excepcional com campanha tipo 'fechamento' (tratado fora desta função).
   if (ehDomOuFer) {
-    if (horarios) {
-      // Se horário existe e não tem abre_dom_fer cadastrado e não tem campanha
-      const temHorarioDomFer = Boolean(
-        (horarios.abre_dom_fer && horarios.abre_dom_fer.trim() !== '') ||
-        (horarios.fecha_dom_fer && horarios.fecha_dom_fer.trim() !== ''),
-      )
-      if (!temHorarioDomFer && !temCampanha) {
-        return {
-          aberto: false,
-          motivoFechado: ehDomingo
-            ? 'Domingo (Shopping sem horário cadastrado)'
-            : `Feriado: ${feriado || 'Feriado'} (Shopping sem horário)`,
-        }
-      }
+    const ehFechamentoFixo = feriado === 'Natal' || feriado === 'Ano Novo'
+    if (ehFechamentoFixo) {
+      return { aberto: false, motivoFechado: `Feriado: ${feriado} (shopping fechado)` }
     }
     return { aberto: true }
   }
