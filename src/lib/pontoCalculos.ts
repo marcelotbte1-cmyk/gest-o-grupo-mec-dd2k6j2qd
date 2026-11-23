@@ -532,15 +532,23 @@ export function recalcularEValidarGrade(
     )}`
     const temBatidaEntrada = Boolean(clone.entrada && clone.entrada.trim() !== '')
     const temBatidaSaida = Boolean(clone.saida && clone.saida.trim() !== '')
+    // Batida parcial: UMA batida somente (só entrada ou só saída) + intervalos vazios —
+    // o dia de HOJE nessa situação é 'em andamento' (a saída ainda vai ser batida),
+    // não 'em branco'.
+    const temBatidaParcial =
+      temBatidaEntrada !== temBatidaSaida &&
+      !clone.intervalo1_saida &&
+      !clone.intervalo1_retorno &&
+      !clone.intervalo2_saida &&
+      !clone.intervalo2_retorno
     const diaFuturo = dataApenas > hojeIso
     const diaHoje = dataApenas === hojeIso
 
     if (tipoDia === 'trabalho' && !ehQualquerFolga) {
-      const diaEmAndamento = diaHoje && temBatidaEntrada && !temBatidaSaida
+      const diaEmAndamento = diaHoje && (temBatidaEntrada || temBatidaParcial) && !temBatidaSaida
       // Dia em branco só é 'aguardando' se ainda NÃO passou (hoje/futuro): o dia
       // JÁ PASSADO em branco segue para (D) e vira débito (Horas a Descontar).
-      const diaEmBranco =
-        diaHoje && !temBatidaEntrada && !temBatidaSaida && !temBatidaParcial(clone)
+      const diaEmBranco = diaHoje && !temBatidaEntrada && !temBatidaSaida && !temBatidaParcial
 
       if (diaFuturo || diaEmAndamento || diaEmBranco) {
         const motivo = diaFuturo
