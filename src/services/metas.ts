@@ -1244,7 +1244,11 @@ export async function gerarDistribuicaoDiaria(
     const proporcao = somaPesosMes > 0 && d.aberto ? d.pesoBruto / somaPesosMes : 0
     const metaFatDia = d.aberto ? Math.round(metaFaturamentoMensal * proporcao * 100) / 100 : 0
     const metaMecDia = metaMecMensal ? Math.round(metaMecMensal * proporcao * 100) / 100 : 0
-    const metaCacauDia = metaCacauMensal ? Math.round(metaCacauMensal * proporcao * 100) / 100 : 0
+    // Regra permanente: Metas MeC e Cacau são INDEPENDENTES e individuais por loja.
+    // meta_cacau_dia = rateio da meta CACAU mensal pelo peso_dia, nunca cópia da MeC.
+    const metaCacauDia = metaCacauMensal
+      ? Math.round((metaCacauMensal / somaPesosMes) * d.pesoBruto * 100) / 100
+      : 0
     const metaPeDia = opcoesPerfil?.metaPeMensal
       ? Math.round(opcoesPerfil.metaPeMensal * proporcao * 100) / 100
       : 0
@@ -1298,6 +1302,8 @@ export async function gerarDistribuicaoDiaria(
     // e dos tickets fecha exatamente na meta mensal.
     let ajusteArredondamento = 0
     let ajusteTickets = 0
+    let ajusteMec = 0
+    let ajusteCacau = 0
     if (ultimoDiaComVenda && d.dia === ultimoDiaComVenda.dia) {
       const jaDistribuidoFat = resultados.reduce(
         (s, r) => s + (Number(r.meta_faturamento_dia) || 0),
@@ -1305,6 +1311,19 @@ export async function gerarDistribuicaoDiaria(
       )
       ajusteArredondamento =
         Math.round(((metaFaturamentoMensal || 0) - jaDistribuidoFat) * 100) / 100
+
+      if (metaMecMensal && metaMecMensal > 0) {
+        const jaDistribuidoMec = resultados.reduce((s, r) => s + (Number(r.meta_mec_dia) || 0), 0)
+        ajusteMec = Math.round((metaMecMensal - (jaDistribuidoMec + metaMecDia)) * 100) / 100
+      }
+      if (metaCacauMensal && metaCacauMensal > 0) {
+        const jaDistribuidoCacau = resultados.reduce(
+          (s, r) => s + (Number(r.meta_cacau_dia) || 0),
+          0,
+        )
+        ajusteCacau =
+          Math.round((metaCacauMensal - (jaDistribuidoCacau + metaCacauDia)) * 100) / 100
+      }
 
       if (metaTicketsMensal && metaTicketsMensal > 0) {
         const jaDistribuidoTickets = resultados.reduce(
@@ -1345,6 +1364,14 @@ export async function gerarDistribuicaoDiaria(
       }
       if (ajusteTickets !== 0) {
         payload.meta_tickets_dia = Math.max(0, (payload.meta_tickets_dia || 0) + ajusteTickets)
+      }
+      // Fecha o somatório de cada meta INDEPENDENTE exatamente no valor mensal
+      if (ajusteMec !== 0) {
+        payload.meta_mec_dia = Math.round(((payload.meta_mec_dia || 0) + ajusteMec) * 100) / 100
+      }
+      if (ajusteCacau !== 0) {
+        payload.meta_cacau_dia =
+          Math.round(((payload.meta_cacau_dia || 0) + ajusteCacau) * 100) / 100
       }
       if (pesosDiariosEspecificos && (payload.meta_tickets_dia || 0) > 0) {
         payload.meta_tm_dia =
