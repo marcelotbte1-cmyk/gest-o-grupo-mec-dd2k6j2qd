@@ -490,7 +490,26 @@ export const Metas: React.FC = () => {
         return
       }
 
+      // Mapeamento por perfil (mesmo critério da grade anual):
+      // Cacau Show: Meta MEC = meta_1, Meta Cacau = meta_2
+      // Pingo Doce: Meta 1 = meta_1, Meta 2 = meta_2
+      // Under Down e Havaianas: PE = meta_mec (fallback 95% da meta_1)
       const meta1Mensal = metaMensal.meta_1 || 0
+      const meta2Mensal = metaMensal.meta_2 || 0
+      const meta3Mensal = metaMensal.meta_3 || 0
+      const metaMecMensal = ehCacauShow
+        ? metaMensal.meta_1 || metaMensal.meta_mec || 0
+        : metaMensal.meta_mec || 0
+      const metaCacauMensal = ehCacauShow
+        ? metaMensal.meta_2 || metaMensal.meta_cacau || 0
+        : metaMensal.meta_cacau || 0
+      const metaPeMensal =
+        ehUnderDown || ehHavaianas
+          ? meta1Mensal > 0
+            ? Math.round(meta1Mensal * 0.95 * 100) / 100
+            : metaMensal.meta_mec || 0
+          : metaMensal.meta_mec || 0
+
       let metaFaturamentoPrincipal = 0
       let pMetaMec = 0
       let pMetaCacau = 0
@@ -504,21 +523,23 @@ export const Metas: React.FC = () => {
         | undefined = undefined
 
       if (ehCacauShow) {
-        pMetaMec = metaMec > 0 ? metaMec : metaCacau > 0 ? metaCacau : meta1Mensal
-        pMetaCacau = metaCacau
+        pMetaMec =
+          metaMecMensal > 0 ? metaMecMensal : metaCacauMensal > 0 ? metaCacauMensal : meta1Mensal
+        pMetaCacau = metaCacauMensal
         metaFaturamentoPrincipal = pMetaMec
       } else if (ehPingoDoce) {
-        metaFaturamentoPrincipal = meta1Mensal > 0 ? meta1Mensal : meta2
-        opcoesPerfil = { meta1Mensal: meta1Mensal, meta2Mensal: meta2 }
+        metaFaturamentoPrincipal = meta1Mensal > 0 ? meta1Mensal : meta2Mensal
+        opcoesPerfil = { meta1Mensal: meta1Mensal, meta2Mensal: meta2Mensal }
       } else {
         // Under Down e Havaianas: PE vive em meta_mec
-        pMetaMec = metaPe
-        metaFaturamentoPrincipal = meta1Mensal > 0 ? meta1Mensal : metaPe > 0 ? metaPe : meta2
+        pMetaMec = metaPeMensal
+        metaFaturamentoPrincipal =
+          meta1Mensal > 0 ? meta1Mensal : metaPeMensal > 0 ? metaPeMensal : meta2Mensal
         opcoesPerfil = {
-          metaPeMensal: metaPe,
+          metaPeMensal: metaPeMensal,
           meta1Mensal: meta1Mensal,
-          meta2Mensal: meta2,
-          meta3Mensal: meta3,
+          meta2Mensal: meta2Mensal,
+          meta3Mensal: meta3Mensal,
         }
       }
 
@@ -2479,6 +2500,22 @@ export const Metas: React.FC = () => {
                         {reprocessandoRealizado
                           ? 'Reprocessando...'
                           : 'Reprocessar realizado da competência'}
+                      </Button>
+
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={handleRecalcularDistribuicao}
+                        disabled={recalculandoDistribuicao}
+                        className="text-xs h-8 gap-1.5 border-indigo-300 text-indigo-800 hover:bg-indigo-50"
+                        title="Regenera a divisão diária pelo gerador (respeitando exceções de operação e dias fechados), preservando realizado manual e metas mensais. Registros existentes são atualizados, não duplicados."
+                      >
+                        <CalendarDays
+                          className={`w-3.5 h-3.5 text-indigo-600 ${
+                            recalculandoDistribuicao ? 'animate-spin' : ''
+                          }`}
+                        />
+                        {recalculandoDistribuicao ? 'Recalculando...' : 'Recalcular distribuição'}
                       </Button>
                     </div>
                   )}
