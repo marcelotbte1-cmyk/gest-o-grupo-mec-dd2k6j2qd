@@ -78,6 +78,7 @@ import {
   editarFolhaPontoAdmin,
   reabrirDiaPontoRHAdmin,
 } from '@/services/ponto'
+import { idsLancamentosAlterados, comRetry429, ehErro429 } from '@/lib/pontoAutosave'
 import {
   validarIntervalosCLTGrade,
   montarMensagemBloqueioIntervalos,
@@ -180,9 +181,15 @@ export function FolhaPontoGrade() {
   const [reabrindoDia, setReabrindoDia] = useState<boolean>(false)
 
   // ITEM (1) SALVAMENTO AUTOMÁTICO com debounce de ~1.5s
-  const [statusAutosave, setStatusAutosave] = useState<'ocioso' | 'salvando' | 'salvo' | 'erro'>(
-    'ocioso',
-  )
+  const [statusAutosave, setStatusAutosave] = useState<
+    'ocioso' | 'salvando' | 'salvo' | 'erro' | 'tentando_novamente'
+  >('ocioso')
+  const [idsPendentesAutosave, setIdsPendentesAutosave] = useState<Set<string>>(new Set())
+  const [idsSalvandoAgora, setIdsSalvandoAgora] = useState<Set<string>>(new Set())
+  const [idRetryManual, setIdRetryManual] = useState<string | null>(null)
+  // Snapshot do conteúdo confirmado no servidor (última gravação bem-sucedida
+  // ou carga inicial) — base do coalescing por registro do autosave.
+  const ultimaGravacaoConfirmadaRef = useRef<PontoLancamentoDiario[]>([])
   const [ultimoAutosaveEm, setUltimoAutosaveEm] = useState<string | null>(null)
   const lancamentosIniciaisCarregadosRef = useRef<boolean>(false)
   // BLOQUEIO 7 DIAS: snapshot dos dias carregados do banco (referência p/ detectar
@@ -263,6 +270,9 @@ export function FolhaPontoGrade() {
       const l = await listarLancamentosFolha(id)
       setLancamentos(l)
       lancamentosCarregadosRef.current = l
+      ultimaGravacaoConfirmadaRef.current = l
+      setIdsPendentesAutosave(new Set())
+      setIdsSalvandoAgora(new Set())
       lancamentosIniciaisCarregadosRef.current = false
 
       if (f.loja_atuante_id) {
@@ -404,6 +414,19 @@ export function FolhaPontoGrade() {
     return mapa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lancamentos, folha, tickTranque, indicesDiasSolicitados])
+
+  // Status de salvamento POR REGISTRO (exibido na linha da grade):
+  // 'salvando' → PATCH em voo; 'pendentes' → 429 esgotou tentativas, dados
+  // preservados no estado até o retry (automático ou manual). A edição NUNCA
+  // fica bloqueada enquanto o retry acontece.
+  const statusPorId = useMemo(() => {
+    const mapa = new Map<string, 'salvando' | 'pendentes'>()
+    for (const idr of idsSalvandoAgora) mapa.set(idr, 'salvando')
+    for (const idr of idsPendentesAutosave) mapa.set(idr, 'pendentes')
+    return mapa
+  }, [idsSalvandoAgora, idsPendentesAutosave])
+  const statusLancamento = (id: string | undefined): 'salvando' | 'pendentes' | undefined =>
+    id ? statusPorId.get(id) : undefined
 
   const diaTrancado = (index: number) => Boolean(mapaDiaTrancado[index])
   const motivoDiaTrancado = (index: number) => mapaDiaTrancado[index] || ''
@@ -705,6 +728,10 @@ export function FolhaPontoGrade() {
       clearTimeout(debounceAutosaveTimerRef.current)
     }
 
+    // COALESCING POR REGISTRO: o autosave só grava os lançamentos cujo conteúdo
+    // difere da última gravação confirmada. Digitação rápida em vários campos da
+    // mesma linha vira UM único PATCH por registro, ~2,5s após a última tecla —
+    // antes, TODO o conteúdo da folha era regravado a cada disparo (429s).
     setStatusAutosave('salvando')
 
     debounceAutosaveTimerRef.current = setTimeout(async () => {
@@ -719,21 +746,124 @@ export function FolhaPontoGrade() {
         return
       }
 
+      const idsAlterados = idsLancamentosAlterados(
+        atual.lancamentosAtualizados,
+        ultimaGravacaoConfirmadaRef.current,
+      )
+      if (idsAlterados.length === 0) {
+        setStatusAutosave('ocioso')
+        return
+      }
+
+      const idsNoLote = new Set(idsAlterados)
+      setIdsSalvandoAgora(idsNoLote)
+      setIdsPendentesAutosave((prev) => {
+        const novo = new Set(prev)
+        for (const idr of idsNoLote) novo.delete(idr)
+        return novo
+      })
+
       try {
-        const resp = await salvarGradePonto(
-          atual.folha.id,
-          atual.lancamentosAtualizados,
-          atual.folha.tipo_jornada,
-          atual.folha.expand?.loja_atuante_id || null,
-          atual.folha.status,
-          atual.userId,
-        )
+        // Envia SOMENTE os registros alterados — cada PATCH com retry automático
+        // (1s, 3s, 8s) quando o servidor recusar com 429 (rate limit).
+        const destino = new Map<string, PontoLancamentoDiario>()
+        for (const item of atual.lancamentosAtualizados) {
+          if (item.id && idsNoLote.has(item.id)) destino.set(item.id, item)
+        }
+        const persistidos: PontoLancamentoDiario[] = []
+        for (const item of destino.values()) {
+          try {
+            const gravado = await comRetry429(
+              () =>
+                pb
+                  .collection('ponto_lancamentos_diarios')
+                  .update<PontoLancamentoDiario>(item.id as string, {
+                    tipo_dia: item.tipo_dia || (item.eh_folga ? 'folga' : 'trabalho'),
+                    tipo_atestado: item.tipo_atestado || '',
+                    atestado_dias: item.atestado_dias || 0,
+                    atestado_referencia: item.atestado_referencia || '',
+                    horas_justificadas_minutos: item.horas_justificadas_minutos || 0,
+                    horas_compensar_minutos: item.horas_compensar_minutos || 0,
+                    eh_feriado: Boolean(item.eh_feriado),
+                    nome_feriado: item.nome_feriado || '',
+                    eh_folga: (item.tipo_dia || (item.eh_folga ? 'folga' : 'trabalho')) === 'folga',
+                    entrada: item.entrada || '',
+                    intervalo1_saida: item.intervalo1_saida || '',
+                    intervalo1_retorno: item.intervalo1_retorno || '',
+                    intervalo2_saida: item.intervalo2_saida || '',
+                    intervalo2_retorno: item.intervalo2_retorno || '',
+                    saida: item.saida || '',
+                    horas_trabalhadas_minutos: item.horas_trabalhadas_minutos || 0,
+                    jornada_prevista_minutos: item.jornada_prevista_minutos || 0,
+                    credito_minutos: item.credito_minutos || 0,
+                    debito_minutos: item.debito_minutos || 0,
+                    saldo_dia_minutos: item.saldo_dia_minutos || 0,
+                    banco_tipo: item.banco_tipo || 'normal',
+                    inconsistencias: item.inconsistencias || [],
+                    justificativa: item.justificativa || '',
+                  }),
+              (tentativa) => {
+                // Ainda em retry — linha mostra 'Não salvou — tentando de novo'
+                setIdsSalvandoAgora((prev) => {
+                  const novo = new Set(prev)
+                  novo.delete(item.id as string)
+                  return novo
+                })
+                setIdsPendentesAutosave((prev) => new Set(prev).add(item.id as string))
+                setStatusAutosave('tentando_novamente')
+                console.warn(
+                  `Autosave do ponto: 429 no registro ${item.id}, tentativa ${tentativa} após backoff`,
+                )
+              },
+            )
+            persistidos.push(gravado)
+            setIdsSalvandoAgora((prev) => {
+              const novo = new Set(prev)
+              novo.delete(gravado.id)
+              return novo
+            })
+            setIdsPendentesAutosave((prev) => {
+              const novo = new Set(prev)
+              novo.delete(gravado.id)
+              return novo
+            })
+          } catch (erroRegistro: any) {
+            // 429 esgotado (ou outro erro): dado fica pendente no estado e a
+            // linha sinaliza — o usuário pode tentar de novo manualmente.
+            if (ehErro429(erroRegistro)) {
+              setIdsSalvandoAgora((prev) => {
+                const novo = new Set(prev)
+                novo.delete(item.id as string)
+                return novo
+              })
+              setIdsPendentesAutosave((prev) => new Set(prev).add(item.id as string))
+              setStatusAutosave('erro')
+              continue
+            }
+            throw erroRegistro
+          }
+        }
+
+        // Atualiza o estado local com o que o servidor confirmou (sem sobrescrever
+        // edições feitas enquanto a gravação estava em voo).
+        if (persistidos.length > 0) {
+          setLancamentos((prev) =>
+            prev.map((l) => {
+              if (!idsNoLote.has(l.id as string)) return l
+              const gravado = persistidos.find((p) => p.id === l.id)
+              return gravado ? { ...l, ...gravado, preenchido_em: l.preenchido_em } : l
+            }),
+          )
+          const mapaPersistidos = new Map(persistidos.map((p) => [p.id, p]))
+          ultimaGravacaoConfirmadaRef.current = ultimaGravacaoConfirmadaRef.current.map(
+            (l) => mapaPersistidos.get(l.id) || l,
+          )
+        }
         try {
           await salvarDiasSolicitadosCorrecao()
         } catch (eDias) {
           console.warn('Falha ao salvar dias da correção solicitada no autosave:', eDias)
         }
-        setFolha(resp.folha)
 
         // CICLO DE CORREÇÃO: o autosave também conclui o ciclo — limpa o motivo
         // na folha para os dias trancarem de novo (a janela encerra ao salvar).
@@ -748,7 +878,11 @@ export function FolhaPontoGrade() {
           }
         }
 
-        setStatusAutosave('salvo')
+        setStatusAutosave(() => {
+          // Se algum registro ficou pendente, a linha mostra o erro — o status
+          // global permanece 'erro' mesmo com parte do lote gravada.
+          return idsPendentesAutosave.size > 0 ? 'erro' : 'salvo'
+        })
         const agora = new Date()
         const hh = String(agora.getHours()).padStart(2, '0')
         const mm = String(agora.getMinutes()).padStart(2, '0')
@@ -766,9 +900,14 @@ export function FolhaPontoGrade() {
         } else {
           console.warn('Erro silencioso no autosave:', e)
         }
+        setIdsPendentesAutosave((prev) => {
+          const novo = new Set(prev)
+          for (const idr of idsNoLote) novo.add(idr)
+          return novo
+        })
         setStatusAutosave('erro')
       }
-    }, 1500)
+    }, 2500)
 
     return () => {
       if (debounceAutosaveTimerRef.current) {
@@ -776,6 +915,91 @@ export function FolhaPontoGrade() {
       }
     }
   }, [lancamentos, folha?.status, podeEditar, janelaCorrecaoAtiva])
+
+  // RETRY MANUAL: regrava agora os registros que continuam pendentes (429 esgotado
+  // ou erro transitório), com o mesmo backoff do autosave. A edição segue livre —
+  // o usuário pode continuar digitando enquanto o retry roda.
+  const handleRetryAutosavePendentes = async () => {
+    const pendentes = Array.from(idsPendentesAutosave)
+    if (pendentes.length === 0) return
+    setIdRetryManual('lote')
+    setIdsSalvandoAgora((prev) => {
+      const novo = new Set(prev)
+      for (const idr of pendentes) novo.add(idr)
+      return novo
+    })
+    try {
+      const destino = new Map<string, PontoLancamentoDiario>()
+      for (const item of lancamentos) {
+        if (item.id && pendentes.includes(item.id)) destino.set(item.id, item)
+      }
+      const persistidos: PontoLancamentoDiario[] = []
+      for (const item of destino.values()) {
+        try {
+          const gravado = await comRetry429(() =>
+            pb
+              .collection('ponto_lancamentos_diarios')
+              .update<PontoLancamentoDiario>(item.id as string, {
+                tipo_dia: item.tipo_dia || (item.eh_folga ? 'folga' : 'trabalho'),
+                tipo_atestado: item.tipo_atestado || '',
+                atestado_dias: item.atestado_dias || 0,
+                atestado_referencia: item.atestado_referencia || '',
+                horas_justificadas_minutos: item.horas_justificadas_minutos || 0,
+                horas_compensar_minutos: item.horas_compensar_minutos || 0,
+                eh_feriado: Boolean(item.eh_feriado),
+                nome_feriado: item.nome_feriado || '',
+                eh_folga: (item.tipo_dia || (item.eh_folga ? 'folga' : 'trabalho')) === 'folga',
+                entrada: item.entrada || '',
+                intervalo1_saida: item.intervalo1_saida || '',
+                intervalo1_retorno: item.intervalo1_retorno || '',
+                intervalo2_saida: item.intervalo2_saida || '',
+                intervalo2_retorno: item.intervalo2_retorno || '',
+                saida: item.saida || '',
+                horas_trabalhadas_minutos: item.horas_trabalhadas_minutos || 0,
+                jornada_prevista_minutos: item.jornada_prevista_minutos || 0,
+                credito_minutos: item.credito_minutos || 0,
+                debito_minutos: item.debito_minutos || 0,
+                saldo_dia_minutos: item.saldo_dia_minutos || 0,
+                banco_tipo: item.banco_tipo || 'normal',
+                inconsistencias: item.inconsistencias || [],
+                justificativa: item.justificativa || '',
+              }),
+          )
+          persistidos.push(gravado)
+          setIdsPendentesAutosave((prevSet) => {
+            const novo = new Set(prevSet)
+            novo.delete(gravado.id)
+            return novo
+          })
+          setIdsSalvandoAgora((prevSet) => {
+            const novo = new Set(prevSet)
+            novo.delete(gravado.id)
+            return novo
+          })
+        } catch (erroRegistro) {
+          if (ehErro429(erroRegistro)) continue
+          throw erroRegistro
+        }
+      }
+      if (persistidos.length > 0) {
+        const mapaPersistidos = new Map(persistidos.map((p) => [p.id, p]))
+        ultimaGravacaoConfirmadaRef.current = ultimaGravacaoConfirmadaRef.current.map(
+          (l) => mapaPersistidos.get(l.id) || l,
+        )
+        setLancamentos((prev) =>
+          prev.map((l) => (mapaPersistidos.has(l.id) ? { ...l, ...mapaPersistidos.get(l.id) } : l)),
+        )
+      }
+      setStatusAutosave(idsPendentesAutosave.size === 0 ? 'salvo' : 'erro')
+      toast.success('Salvamento concluído após nova tentativa.')
+    } catch (e: any) {
+      console.error('Erro no retry manual do autosave:', e)
+      toast.error(e?.message || 'Não foi possível salvar agora. Tente novamente.')
+      setStatusAutosave('erro')
+    } finally {
+      setIdRetryManual(null)
+    }
+  }
 
   // Alternar se o dia é feriado (ex.: Feriado Municipal ou Estadual)
   const handleToggleFeriado = (index: number) => {
@@ -1065,6 +1289,9 @@ export function FolhaPontoGrade() {
 
       setFolha(resp.folha)
       setLancamentos(resp.lancamentos)
+      ultimaGravacaoConfirmadaRef.current = resp.lancamentos
+      setIdsPendentesAutosave(new Set())
+      setIdsSalvandoAgora(new Set())
       setModalTrocaCargaAberto(false)
       toast.success(
         `Carga horária alterada para ${novaCarga === '6h' ? '6h (36h sem, 30min lanche)' : '8h (44h sem, 1h almoço)'} com jornadas previstas e saldos recalculados!`,
@@ -1250,6 +1477,9 @@ export function FolhaPontoGrade() {
 
       setFolha(resp.folha)
       setLancamentos(lancamentosMesclados)
+      ultimaGravacaoConfirmadaRef.current = lancamentosMesclados
+      setIdsPendentesAutosave(new Set())
+      setIdsSalvandoAgora(new Set())
 
       // CICLO DE CORREÇÃO: ao salvar a correção solicitada, limpa o motivo na
       // folha — os dias trancam de novo automaticamente (destaque some).
@@ -1344,14 +1574,29 @@ export function FolhaPontoGrade() {
           <div className="flex items-center gap-2 flex-wrap">
             {/* Indicador textual linear discreto de salvamento automático */}
             {folha.status === 'Em preenchimento' && (
-              <span className="text-[11px] text-slate-500 font-normal mr-1">
+              <span className="text-[11px] text-slate-500 font-normal mr-1 flex items-center gap-2">
                 {statusAutosave === 'salvando'
                   ? 'Salvando alterações...'
-                  : statusAutosave === 'erro'
-                    ? 'Erro ao salvar automaticamente'
-                    : ultimoAutosaveEm
-                      ? `Salvo automaticamente às ${ultimoAutosaveEm}`
-                      : 'Alterações salvas automaticamente'}
+                  : statusAutosave === 'tentando_novamente'
+                    ? 'Não salvou — tentando de novo…'
+                    : statusAutosave === 'erro'
+                      ? 'Não salvou — verifique sua conexão'
+                      : ultimoAutosaveEm
+                        ? `Salvo automaticamente às ${ultimoAutosaveEm}`
+                        : 'Alterações salvas automaticamente'}
+                {idsPendentesAutosave.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleRetryAutosavePendentes}
+                    disabled={idRetryManual !== null}
+                    className="underline hover:text-slate-800 disabled:opacity-50"
+                    title="Tentar salvar novamente os registros que não foram gravados"
+                  >
+                    {idRetryManual !== null
+                      ? 'Tentando de novo…'
+                      : `Tentar de novo (${idsPendentesAutosave.size})`}
+                  </button>
+                )}
               </span>
             )}
 
@@ -2105,6 +2350,26 @@ export function FolhaPontoGrade() {
                             {item.dia_semana}
                           </span>
                         </div>
+
+                        {/* Status de salvamento do registro (autosave com retry 429) */}
+                        {statusLancamento(item.id) === 'salvando' && (
+                          <span className="text-[10px] text-blue-600 font-medium print:hidden">
+                            Salvando…
+                          </span>
+                        )}
+                        {statusLancamento(item.id) === 'pendentes' && (
+                          <button
+                            type="button"
+                            onClick={handleRetryAutosavePendentes}
+                            disabled={idRetryManual !== null}
+                            title="Não salvou no servidor — clique para tentar salvar de novo"
+                            className="text-[10px] text-red-600 font-semibold underline print:hidden disabled:opacity-60"
+                          >
+                            {idRetryManual !== null
+                              ? 'Tentando de novo…'
+                              : 'Não salvou — tentar de novo'}
+                          </button>
+                        )}
 
                         {/* Feriados Automáticos ou Manuais */}
                         <div className="truncate">
