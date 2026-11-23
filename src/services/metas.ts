@@ -10,6 +10,10 @@ import type {
 } from '@/types'
 import { obterFeriado } from '@/lib/pontoCalculos'
 import { obterPesosDiarios2025 } from './metasPesos2025'
+import {
+  ehLojaSemReferencia2025,
+  calcularPesosDiasSemanaMediaPropriaL11,
+} from './metasL11PesosMediaPropria'
 
 /**
  * Listar modelos de operação cadastrados
@@ -950,7 +954,19 @@ export async function salvarPesosDiasSemanaLoja(
  *    Valores padrão: distribuição uniforme (1.0 para cada dia operante).
  * 2. Normaliza os pesos relativos informados pelo usuário para que a soma dos dias operantes gere a proporção exata.
  */
-export async function calcularPesosDiasSemana(lojaId: string): Promise<Record<number, number>> {
+export async function calcularPesosDiasSemana(
+  lojaId: string,
+  competenciaAlvo?: string,
+): Promise<Record<number, number>> {
+  // L11 (sem referência 2025, inaugurada jun/26): SEM fallback de outra loja —
+  // pesos pela MÉDIA do realizado PRÓPRIO dos últimos 3 meses com realizado.
+  if (competenciaAlvo && ehLojaSemReferencia2025(lojaId)) {
+    const mediaPropria = await calcularPesosDiasSemanaMediaPropriaL11(competenciaAlvo)
+    if (mediaPropria.temBase) return mediaPropria.pesos
+    console.warn(
+      'L11 sem realizado próprio nos 3 meses anteriores; usando pesos configurados/padrão.',
+    )
+  }
   const pesosConfig = await obterPesosDiasSemanaLoja(lojaId)
   return pesosConfig
 }
@@ -980,7 +996,7 @@ export async function gerarDistribuicaoDiaria(
   const mes = parseInt(mesStr, 10)
   const totalDiasMes = new Date(ano, mes, 0).getDate()
 
-  const pesosSemana = await calcularPesosDiasSemana(lojaId)
+  const pesosSemana = await calcularPesosDiasSemana(lojaId, competencia)
 
   // Pesos diários específicos propostos com base no realizado de 2025 (alinhamento
   // posicional). Só valem para a competência gravada; caso contrário, comportamento atual.
