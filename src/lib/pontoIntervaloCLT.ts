@@ -1,4 +1,4 @@
-import type { PontoLancamentoDiario } from '@/types'
+import type { PontoLancamentoDiario, TipoJornadaPonto } from '@/types'
 import { calcularHorasTrabalhadasDia } from './pontoCalculos'
 
 /**
@@ -36,6 +36,7 @@ export interface ResultadoValidacaoIntervaloCLT {
  */
 export function validarIntervaloCLT(
   lanc: Partial<PontoLancamentoDiario>,
+  tipoJornada?: TipoJornadaPonto,
 ): ResultadoValidacaoIntervaloCLT {
   const { trabalhadoMinutos, intervaloTotalMinutos, incompleto } = calcularHorasTrabalhadasDia(lanc)
 
@@ -57,6 +58,32 @@ export function validarIntervaloCLT(
       bloqueado: false,
       mensagem: '',
       aviso,
+      jornadaMinutos: trabalhadoMinutos,
+      intervaloMinutos: intervaloTotalMinutos,
+    }
+  }
+
+  // EXCEÇÃO JORNADA 6h (regra definitiva do usuário):
+  // - até 1h extra (dia de até 7h): intervalo de 15 a 30 minutos é VÁLIDO
+  //   (bloqueia somente abaixo de 15 min);
+  // - acima de 1h extra (dia acima de 7h): 1 hora de almoço obrigatória.
+  // Demais regimes mantêm a regra atual (até 6h: 15 min; acima de 6h: 1h).
+  if (String(tipoJornada || '') === '6h') {
+    if (trabalhadoMinutos <= 7 * 60) {
+      const bloqueado = intervaloTotalMinutos < 15
+      return {
+        bloqueado,
+        mensagem: bloqueado ? MSG_INTERVALO_ACIMA_4H : '',
+        aviso: null,
+        jornadaMinutos: trabalhadoMinutos,
+        intervaloMinutos: intervaloTotalMinutos,
+      }
+    }
+    const bloqueado = intervaloTotalMinutos < 60
+    return {
+      bloqueado,
+      mensagem: bloqueado ? MSG_INTERVALO_ACIMA_6H : '',
+      aviso: null,
       jornadaMinutos: trabalhadoMinutos,
       intervaloMinutos: intervaloTotalMinutos,
     }
@@ -93,10 +120,11 @@ export function validarIntervaloCLT(
  */
 export function validarIntervalosCLTGrade(
   lancamentos: Partial<PontoLancamentoDiario>[],
+  tipoJornada?: TipoJornadaPonto,
 ): { data: string; diaSemana: string; mensagem: string }[] {
   const bloqueios: { data: string; diaSemana: string; mensagem: string }[] = []
   for (const lanc of lancamentos || []) {
-    const r = validarIntervaloCLT(lanc)
+    const r = validarIntervaloCLT(lanc, tipoJornada)
     if (r.bloqueado) {
       bloqueios.push({
         data: lanc.data ? String(lanc.data).split(/[T\s]/)[0] : '',
