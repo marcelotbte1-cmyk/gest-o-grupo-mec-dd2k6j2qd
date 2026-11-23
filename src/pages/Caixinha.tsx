@@ -430,6 +430,11 @@ export const Caixinha: React.FC = () => {
       return
     }
     setMovimentoParaAuditar(m)
+    if (m.tipo === 'Entrada') {
+      // ENTRADA: apenas auditada — sem classificação, grupo ou loja de destino
+      setModalAuditoriaAberto(true)
+      return
+    }
     const classifAtual = (m.classificacao as ClassificacaoEnquadramentoCaixinha) || 'Despesa'
     setAuditClassificacao(classifAtual)
     setAuditTipo(classifAtual === 'CMV' ? 'fornecedor' : 'despesa')
@@ -444,7 +449,10 @@ export const Caixinha: React.FC = () => {
     e.preventDefault()
     if (!movimentoParaAuditar) return
 
-    if (auditClassificacao === 'Despesa' && !auditGrupoId) {
+    // ENTRADA: apenas auditada (quem/quando) — sem classificação, grupo ou loja de destino
+    const isEntradaAuditoria = movimentoParaAuditar.tipo === 'Entrada'
+
+    if (!isEntradaAuditoria && auditClassificacao === 'Despesa' && !auditGrupoId) {
       toast({
         title: 'Grupo obrigatório',
         description: 'Para enquadramento como Despesa, selecione o grupo de despesas.',
@@ -453,7 +461,7 @@ export const Caixinha: React.FC = () => {
       return
     }
 
-    if (!auditLojaDestinoId) {
+    if (!isEntradaAuditoria && !auditLojaDestinoId) {
       toast({
         title: 'Loja de destino obrigatória',
         description: 'Selecione a loja de destino deste gasto do caixinha.',
@@ -466,17 +474,20 @@ export const Caixinha: React.FC = () => {
     try {
       await enquadrarMovimentoCaixinha({
         id: movimentoParaAuditar.id,
+        tipo: isEntradaAuditoria ? 'Entrada' : 'Saída',
         classificacao: auditClassificacao,
         tipo_enquadramento: auditTipo,
         grupo_id: auditClassificacao === 'Despesa' ? auditGrupoId : null,
         descricao_id: auditClassificacao === 'Despesa' ? auditDescricaoId || null : null,
-        loja_destino_id: auditLojaDestinoId,
+        loja_destino_id: isEntradaAuditoria ? null : auditLojaDestinoId,
         usuario_id: user?.id,
         usuario_nome: user?.name,
       })
       toast({
         title: 'Auditoria concluída',
-        description: `Lançamento enquadrado como ${auditClassificacao} com loja de destino gravada.`,
+        description: isEntradaAuditoria
+          ? 'Entrada marcada como auditada pelo Financeiro. Entradas não geram despesa.'
+          : `Lançamento enquadrado como ${auditClassificacao} com loja de destino gravada.`,
       })
       setModalAuditoriaAberto(false)
       setMovimentoParaAuditar(null)
@@ -1624,6 +1635,15 @@ export const Caixinha: React.FC = () => {
 
           {movimentoParaAuditar && (
             <form onSubmit={salvarAuditoria} className="space-y-3 text-slate-700">
+              {movimentoParaAuditar.tipo === 'Entrada' && (
+                <div className="p-2.5 bg-emerald-50/70 border border-emerald-200 rounded text-[11px] text-slate-700">
+                  <span className="font-semibold text-emerald-900">Entrada do caixinha:</span>{' '}
+                  lançamentos de entrada são apenas <strong>auditados</strong> pelo Financeiro
+                  (quem/quando gravados automaticamente) — não recebem grupo de despesas nem loja de
+                  destino, e nunca geram despesa na DRE ao encerrar a auditoria.
+                </div>
+              )}
+
               {/* Resumo do lançamento */}
               <div className="bg-slate-50 p-2.5 rounded border border-slate-200 space-y-1 font-mono">
                 <div className="flex justify-between">
@@ -1652,102 +1672,106 @@ export const Caixinha: React.FC = () => {
                 </div>
               </div>
 
-              {/* Classificação */}
-              <div className="space-y-1">
-                <Label className="font-semibold text-slate-700">Enquadramento Contábil *</Label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuditClassificacao('Despesa')
-                      setAuditTipo('despesa')
-                    }}
-                    className={`py-1.5 text-center rounded border font-semibold ${
-                      auditClassificacao === 'Despesa'
-                        ? 'border-slate-900 bg-slate-900 text-white'
-                        : 'border-slate-200 bg-white text-slate-600'
-                    }`}
-                  >
-                    Despesa Operacional
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuditClassificacao('CMV')
-                      setAuditTipo('fornecedor')
-                      setAuditGrupoId('')
-                      setAuditDescricaoId('')
-                    }}
-                    className={`py-1.5 text-center rounded border font-semibold ${
-                      auditClassificacao === 'CMV'
-                        ? 'border-slate-900 bg-slate-900 text-white'
-                        : 'border-slate-200 bg-white text-slate-600'
-                    }`}
-                  >
-                    CMV (Fornecedor)
-                  </button>
-                </div>
-              </div>
-
-              {/* Grupo e Descrição padronizada da DRE (se Despesa) */}
-              {auditClassificacao === 'Despesa' && (
-                <div className="space-y-2">
+              {movimentoParaAuditar.tipo !== 'Entrada' && (
+                <>
+                  {/* Classificação */}
                   <div className="space-y-1">
-                    <Label className="font-semibold text-slate-700">Grupo de Despesa *</Label>
-                    <Select value={auditGrupoId} onValueChange={setAuditGrupoId}>
+                    <Label className="font-semibold text-slate-700">Enquadramento Contábil *</Label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAuditClassificacao('Despesa')
+                          setAuditTipo('despesa')
+                        }}
+                        className={`py-1.5 text-center rounded border font-semibold ${
+                          auditClassificacao === 'Despesa'
+                            ? 'border-slate-900 bg-slate-900 text-white'
+                            : 'border-slate-200 bg-white text-slate-600'
+                        }`}
+                      >
+                        Despesa Operacional
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAuditClassificacao('CMV')
+                          setAuditTipo('fornecedor')
+                          setAuditGrupoId('')
+                          setAuditDescricaoId('')
+                        }}
+                        className={`py-1.5 text-center rounded border font-semibold ${
+                          auditClassificacao === 'CMV'
+                            ? 'border-slate-900 bg-slate-900 text-white'
+                            : 'border-slate-200 bg-white text-slate-600'
+                        }`}
+                      >
+                        CMV (Fornecedor)
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Grupo e Descrição padronizada da DRE (se Despesa) */}
+                  {auditClassificacao === 'Despesa' && (
+                    <div className="space-y-2">
+                      <div className="space-y-1">
+                        <Label className="font-semibold text-slate-700">Grupo de Despesa *</Label>
+                        <Select value={auditGrupoId} onValueChange={setAuditGrupoId}>
+                          <SelectTrigger className="h-8 text-xs">
+                            <SelectValue placeholder="Selecione o grupo na DRE..." />
+                          </SelectTrigger>
+                          <SelectContent className="max-h-60">
+                            {gruposDespesa.map((g) => (
+                              <SelectItem key={g.id} value={g.id} className="text-xs">
+                                {g.nome}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      <div className="space-y-1">
+                        <Label className="font-semibold text-slate-700">
+                          Classificação / Descrição Padronizada (Opcional)
+                        </Label>
+                        <Select value={auditDescricaoId} onValueChange={setAuditDescricaoId}>
+                          <SelectTrigger className="h-8 text-xs">
+                            <SelectValue placeholder="Selecione a descrição se houver..." />
+                          </SelectTrigger>
+                          <SelectContent className="max-h-60">
+                            {descricoesFiltradasPorGrupo.map((d) => (
+                              <SelectItem key={d.id} value={d.id} className="text-xs">
+                                {d.descricao_padronizada}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Loja de destino do valor integral */}
+                  <div className="space-y-1">
+                    <Label className="font-semibold text-slate-700">Loja de Destino *</Label>
+                    <Select value={auditLojaDestinoId} onValueChange={setAuditLojaDestinoId}>
                       <SelectTrigger className="h-8 text-xs">
-                        <SelectValue placeholder="Selecione o grupo na DRE..." />
+                        <SelectValue placeholder="Selecione a loja que absorve o gasto..." />
                       </SelectTrigger>
                       <SelectContent className="max-h-60">
-                        {gruposDespesa.map((g) => (
-                          <SelectItem key={g.id} value={g.id} className="text-xs">
-                            {g.nome}
+                        {lojasTodas.map((l) => (
+                          <SelectItem key={l.id} value={l.id} className="text-xs">
+                            {l.codigo} — {l.nome}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
+                    <p className="text-[10px] text-slate-500">
+                      O valor integral é gravado na loja de destino (enquadramento item a item, sem
+                      rateio fracionado).
+                    </p>
                   </div>
-
-                  <div className="space-y-1">
-                    <Label className="font-semibold text-slate-700">
-                      Classificação / Descrição Padronizada (Opcional)
-                    </Label>
-                    <Select value={auditDescricaoId} onValueChange={setAuditDescricaoId}>
-                      <SelectTrigger className="h-8 text-xs">
-                        <SelectValue placeholder="Selecione a descrição se houver..." />
-                      </SelectTrigger>
-                      <SelectContent className="max-h-60">
-                        {descricoesFiltradasPorGrupo.map((d) => (
-                          <SelectItem key={d.id} value={d.id} className="text-xs">
-                            {d.descricao_padronizada}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
+                </>
               )}
-
-              {/* Loja de destino do valor integral */}
-              <div className="space-y-1">
-                <Label className="font-semibold text-slate-700">Loja de Destino *</Label>
-                <Select value={auditLojaDestinoId} onValueChange={setAuditLojaDestinoId}>
-                  <SelectTrigger className="h-8 text-xs">
-                    <SelectValue placeholder="Selecione a loja que absorve o gasto..." />
-                  </SelectTrigger>
-                  <SelectContent className="max-h-60">
-                    {lojasTodas.map((l) => (
-                      <SelectItem key={l.id} value={l.id} className="text-xs">
-                        {l.codigo} — {l.nome}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <p className="text-[10px] text-slate-500">
-                  O valor integral é gravado na loja de destino (enquadramento item a item, sem
-                  rateio fracionado).
-                </p>
-              </div>
 
               <DialogFooter className="pt-2">
                 <Button
@@ -1766,7 +1790,11 @@ export const Caixinha: React.FC = () => {
                   disabled={salvandoAuditoria}
                   className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
                 >
-                  {salvandoAuditoria ? 'Gravando...' : 'Confirmar Enquadramento'}
+                  {salvandoAuditoria
+                    ? 'Gravando...'
+                    : movimentoParaAuditar.tipo === 'Entrada'
+                      ? 'Confirmar Auditoria da Entrada'
+                      : 'Confirmar Enquadramento'}
                 </Button>
               </DialogFooter>
             </form>
