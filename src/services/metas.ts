@@ -1049,8 +1049,11 @@ export async function gerarDistribuicaoDiaria(
     console.warn('Não foi possível carregar detalhes da loja para distribuição:', err)
   }
 
-  // Buscar campanhas cadastradas para a loja nesta competência/ano
-  let campanhasLoja: { data: string; nome: string }[] = []
+  // Buscar campanhas cadastradas para a loja nesta competência/ano.
+  // Cada registro carrega o tipo: 'abertura' (loja abre excepcionalmente,
+  // comportamento antigo) ou 'fechamento' (loja NÃO abre neste dia — dia
+  // fechado para QUALQUER loja, Rua ou Shopping).
+  let campanhasLoja: { data: string; nome: string; tipo: 'abertura' | 'fechamento' }[] = []
   try {
     const camps = await pb.collection('ponto_campanhas').getFullList({
       filter: `loja_id = '${lojaId}' && ano = ${ano}`,
@@ -1058,6 +1061,7 @@ export async function gerarDistribuicaoDiaria(
     campanhasLoja = camps.map((c: any) => ({
       data: (c.data || '').substring(0, 10),
       nome: c.nome_campanha || 'Campanha',
+      tipo: c.tipo === 'fechamento' ? 'fechamento' : 'abertura',
     }))
   } catch (err) {
     console.warn('Erro ao consultar ponto_campanhas para distribuição:', err)
@@ -1165,7 +1169,8 @@ export async function gerarDistribuicaoDiaria(
     const dataStr = `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`
 
     const feriado = obterFeriado(dataStr)
-    const temCampanha = campanhasLoja.some((c) => c.data === dataStr)
+    const campanhaDoDia = campanhasLoja.find((c) => c.data === dataStr)
+    const temCampanha = Boolean(campanhaDoDia)
 
     let aberto = true
     let motivoFechado: string | undefined
@@ -1174,15 +1179,18 @@ export async function gerarDistribuicaoDiaria(
     const ehFeriado = Boolean(feriado)
     const ehDomOuFer = ehDomingo || ehFeriado
 
-    if (tipoLocal === 'rua') {
-      // LOJAS DE RUA: FECHADAS aos domingos e feriados, exceto campanhas
-      if (ehDomOuFer) {
-        if (!temCampanha) {
-          aberto = false
-          motivoFechado = ehDomingo
-            ? 'Domingo (Loja de Rua fechada)'
-            : `Feriado: ${feriado || 'Feriado'}`
-        }
+    // EXCEÇÃO POR DATA — tipo 'fechamento': a loja NÃO abre neste dia,
+    // independentemente de ser Rua ou Shopping. Pesa 0 e zera todas as metas do dia.
+    if (campanhaDoDia?.tipo === 'fechamento') {
+      aberto = false
+      motivoFechado = `Fechamento excepcional: ${campanhaDoDia.nome}`
+    } else if (tipoLocal === 'rua') {
+      // LOJAS DE RUA: FECHADAS aos domingos e feriados, exceto campanhas de abertura
+      if (ehDomOuFer && !temCampanha) {
+        aberto = false
+        motivoFechado = ehDomingo
+          ? 'Domingo (Loja de Rua fechada)'
+          : `Feriado: ${feriado || 'Feriado'}`
       }
     } else {
       // LOJAS DE SHOPPING: abrem domingos e feriados (13h-20h padrão)
@@ -1191,6 +1199,7 @@ export async function gerarDistribuicaoDiaria(
           (horariosLojaPonto.abre_dom_fer && horariosLojaPonto.abre_dom_fer.trim() !== '') ||
           (horariosLojaPonto.fecha_dom_fer && horariosLojaPonto.fecha_dom_fer.trim() !== ''),
         )
+        // Campanha tipo 'abertura' mantém o comportamento atual (peso do dia da semana)
         if (!temHorarioDomFer && !temCampanha) {
           aberto = false
           motivoFechado = ehDomingo
@@ -1262,9 +1271,10 @@ export async function gerarDistribuicaoDiaria(
     const metaMecDia = metaMecMensal ? Math.round(metaMecMensal * proporcao * 100) / 100 : 0
     // Regra permanente: Metas MeC e Cacau são INDEPENDENTES e individuais por loja.
     // meta_cacau_dia = rateio da meta CACAU mensal pelo peso_dia, nunca cópia da MeC.
-    const metaCacauDia = metaCacauMensal
-      ? Math.round((metaCacauMensal / somaPesosMes) * d.pesoBruto * 100) / 100
-      : 0
+    const metaCacauDia =
+      metaCacauMensal && somaPesosMes > 0
+        ? Math.round((metaCacauMensal / somaPesosMes) * d.pesoBruto * 100) / 100
+        : 0
     const metaPeDia = opcoesPerfil?.metaPeMensal
       ? Math.round(opcoesPerfil.metaPeMensal * proporcao * 100) / 100
       : 0
@@ -1392,6 +1402,48 @@ export async function gerarDistribuicaoDiaria(
           Math.round((opcoesPerfil.meta3Mensal - (jaDistribuido3 + meta3Dia)) * 100) / 100
         if (residuoValido(cand, opcoesPerfil.meta3Mensal)) ajuste3 = cand
       }
+    }
+
+    // FECHAMENTO EXCEPCIONAL: dia fechado por exceção grava TODAS as metas do dia
+    // em zero (peso 0, sem rateio) com a observação da campanha.
+    if (!d.aberto && d.motivoFechado?.startsWith('Fechamento excepcional:')) {
+      const jaExisteZerado = existentesMap.get(d.dataStr)
+      const payloadZerado: Partial<MetaDistribuicaoDiaria> = {
+        loja_id: lojaId,
+        data: `${d.dataStr} 00:00:00.000Z`,
+        competencia,
+        dia_mes: d.dia,
+        dia_semana: d.diaSemanaNome,
+        peso_dia: 0,
+        meta_faturamento_dia: 0,
+        meta_mec_dia: 0,
+        meta_cacau_dia: 0,
+        meta_pe_dia: 0,
+        meta_1_dia: 0,
+        meta_2_dia: 0,
+        meta_3_dia: 0,
+        meta_tm_dia: 0,
+        meta_tickets_dia: 0,
+        observacao: d.motivoFechado,
+      }
+      if (jaExisteZerado?.origem_realizado === 'manual') {
+        payloadZerado.realizado_faturamento_dia = jaExisteZerado.realizado_faturamento_dia
+        payloadZerado.realizado_tickets_dia = jaExisteZerado.realizado_tickets_dia
+        payloadZerado.realizado_tm_dia = jaExisteZerado.realizado_tm_dia
+        payloadZerado.origem_realizado = 'manual'
+      }
+      if (jaExisteZerado?.id) {
+        const atualizado = await pb
+          .collection('metas_distribuicao_diaria')
+          .update<MetaDistribuicaoDiaria>(jaExisteZerado.id, payloadZerado)
+        resultados.push(atualizado)
+      } else {
+        const criado = await pb
+          .collection('metas_distribuicao_diaria')
+          .create<MetaDistribuicaoDiaria>(payloadZerado)
+        resultados.push(criado)
+      }
+      continue
     }
 
     const fReal = fechamentosPorData.get(d.dataStr)

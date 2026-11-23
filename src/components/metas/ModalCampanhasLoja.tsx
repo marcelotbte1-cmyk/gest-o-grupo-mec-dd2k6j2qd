@@ -11,9 +11,21 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/hooks/use-toast'
-import { Sparkles, Trash2, Plus, Calendar } from 'lucide-react'
-import { Loja, PontoCampanha } from '@/types'
+import { Sparkles, Trash2, Plus, Calendar, Store, DoorClosed } from 'lucide-react'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Loja, PontoCampanha, TipoCampanhaPonto } from '@/types'
 import { listarCampanhas, salvarCampanha, excluirCampanha } from '@/services/ponto'
+
+const ROTULO_TIPO: Record<TipoCampanhaPonto, string> = {
+  abertura: 'Loja abre excepcionalmente',
+  fechamento: 'Loja NÃO abre neste dia',
+}
 
 interface ModalCampanhasLojaProps {
   open: boolean
@@ -38,6 +50,7 @@ export function ModalCampanhasLoja({
   // Formulário nova campanha
   const [novaData, setNovaData] = useState<string>('')
   const [novoNome, setNovoNome] = useState<string>('')
+  const [novoTipo, setNovoTipo] = useState<TipoCampanhaPonto>('abertura')
 
   const carregarCampanhas = async () => {
     try {
@@ -61,6 +74,7 @@ export function ModalCampanhasLoja({
       carregarCampanhas()
       setNovaData('')
       setNovoNome('')
+      setNovoTipo('abertura')
     }
   }, [open, loja.id, ano])
 
@@ -83,6 +97,7 @@ export function ModalCampanhasLoja({
         ano,
         data: dataIso,
         nome_campanha: novoNome.trim(),
+        tipo: novoTipo,
       })
 
       toast({
@@ -91,6 +106,7 @@ export function ModalCampanhasLoja({
       })
       setNovaData('')
       setNovoNome('')
+      setNovoTipo('abertura')
       await carregarCampanhas()
       onSucesso?.()
     } catch (err: any) {
@@ -144,11 +160,11 @@ export function ModalCampanhasLoja({
             className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-3"
           >
             <span className="text-xs font-bold text-slate-800 uppercase tracking-wider block">
-              Nova Abertura de Campanha ({ano})
+              Nova Exceção de Campanha ({ano})
             </span>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div className="space-y-1">
-                <Label className="text-xs text-slate-600">Data de Funcionamento</Label>
+                <Label className="text-xs text-slate-600">Data</Label>
                 <Input
                   type="date"
                   value={novaData}
@@ -161,13 +177,35 @@ export function ModalCampanhasLoja({
                 <Label className="text-xs text-slate-600">Nome da Campanha</Label>
                 <Input
                   type="text"
-                  placeholder="Ex: Páscoa, Natal..."
+                  placeholder="Ex: Páscoa, Natal, Finados..."
                   value={novoNome}
                   onChange={(e) => setNovoNome(e.target.value)}
                   className="text-xs h-8"
                   required
                 />
               </div>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs text-slate-600">Tipo de exceção</Label>
+              <Select value={novoTipo} onValueChange={(v) => setNovoTipo(v as TipoCampanhaPonto)}>
+                <SelectTrigger className="text-xs h-8 bg-white">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="abertura" className="text-xs">
+                    Loja abre excepcionalmente
+                  </SelectItem>
+                  <SelectItem value="fechamento" className="text-xs">
+                    Loja NÃO abre neste dia
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+              {novoTipo === 'fechamento' && (
+                <span className="text-[10px] text-slate-500 block">
+                  O dia receberá peso 0 na distribuição diária de metas e a meta mensal será
+                  redistribuída entre os dias abertos.
+                </span>
+              )}
             </div>
             <div className="flex justify-end">
               <Button
@@ -207,9 +245,20 @@ export function ModalCampanhasLoja({
                       className="p-2.5 flex items-center justify-between text-xs hover:bg-slate-50"
                     >
                       <div className="flex items-center gap-2">
-                        <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                        {c.tipo === 'fechamento' ? (
+                          <DoorClosed className="w-3.5 h-3.5 text-rose-500" />
+                        ) : (
+                          <Store className="w-3.5 h-3.5 text-emerald-600" />
+                        )}
                         <span className="font-semibold text-slate-900">{dataFormatada}</span>
                         <span className="text-slate-600">— {c.nome_campanha}</span>
+                        <span
+                          className={`text-[10px] font-medium ${
+                            c.tipo === 'fechamento' ? 'text-rose-600' : 'text-emerald-700'
+                          }`}
+                        >
+                          ({ROTULO_TIPO[c.tipo === 'fechamento' ? 'fechamento' : 'abertura']})
+                        </span>
                       </div>
                       <Button
                         variant="ghost"

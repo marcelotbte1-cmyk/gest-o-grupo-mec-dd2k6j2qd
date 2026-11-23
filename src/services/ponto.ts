@@ -4,6 +4,7 @@ import type {
   PontoLancamentoDiario,
   PontoLojaHorario,
   PontoCampanha,
+  TipoCampanhaPonto,
   TipoJornadaPonto,
   TipoDiaPonto,
   StatusFolhaPonto,
@@ -180,12 +181,15 @@ export async function salvarCampanha(
     ano: number
     data: string
     nome_campanha: string
+    tipo?: TipoCampanhaPonto
   },
 ): Promise<PontoCampanha> {
   if (dados.id) {
     return await pb.collection('ponto_campanhas').update<PontoCampanha>(dados.id, dados)
   }
-  return await pb.collection('ponto_campanhas').create<PontoCampanha>(dados)
+  return await pb
+    .collection('ponto_campanhas')
+    .create<PontoCampanha>({ tipo: 'abertura', ...dados })
 }
 
 /**

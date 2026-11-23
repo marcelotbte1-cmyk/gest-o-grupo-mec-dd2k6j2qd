@@ -945,12 +945,15 @@ export interface PontoLojaHorario {
   }
 }
 
+export type TipoCampanhaPonto = 'abertura' | 'fechamento'
+
 export interface PontoCampanha {
   id: string
   loja_id: string
   ano: number
   data: string
   nome_campanha: string
+  tipo?: TipoCampanhaPonto
   horario_abertura?: string
   horario_fechamento?: string
   observacoes?: string
