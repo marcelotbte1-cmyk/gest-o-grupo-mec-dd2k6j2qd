@@ -16,6 +16,7 @@ import {
   listarMetasMensaisLoja,
   listarDistribuicaoDiaria,
   reprocessarRealizadoCompetenciaLoja,
+  gerarDistribuicaoDiaria,
 } from '@/services/metas'
 import { useToast } from '@/hooks/use-toast'
 import {
@@ -159,6 +160,7 @@ export const Metas: React.FC = () => {
   const [distribuicaoDiaria, setDistribuicaoDiaria] = useState<MetaDistribuicaoDiaria[]>([])
   const [loadingDistribuicao, setLoadingDistribuicao] = useState(false)
   const [reprocessandoRealizado, setReprocessandoRealizado] = useState(false)
+  const [recalculandoDistribuicao, setRecalculandoDistribuicao] = useState(false)
 
   // Relatório Resumido em PDF (L01 a L11) e Exportação XLSX/ZIP
   const competenciaAtualPadrao = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`
@@ -454,6 +456,108 @@ export const Metas: React.FC = () => {
       })
     } finally {
       setReprocessandoRealizado(false)
+    }
+  }
+
+  // Regenerar a distribuição diária da loja + competência usando o gerador
+  // (gerarDistribuicaoDiaria faz upsert por loja+competência+dia: nunca duplica
+  // registros). Idempotente — reexecutar apenas refaz o rateio.
+  const handleRecalcularDistribuicao = async () => {
+    if (!lojaAtiva || !lojaSelecionadaId || modoTodasLojas) return
+
+    const comp = `${anoSelecionado}-${String(mesDistribuicao).padStart(2, '0')}`
+    const nomeMes = MESES.find((m) => m.num === mesDistribuicao)?.nome || comp
+
+    if (
+      !window.confirm(
+        `Deseja recalcular a distribuição diária de ${lojaAtiva.codigo} para ${nomeMes}/${anoSelecionado}?\n\nOs dias serão regerados pelo gerador (respeitando exceções de operação e dias fechados), preservando realizado manual e metas mensais. Registros existentes são atualizados, não duplicados.`,
+      )
+    ) {
+      return
+    }
+
+    try {
+      setRecalculandoDistribuicao(true)
+
+      // Metas mensais da competência, mesmas usadas pelo ModalDistribuicaoDiaria
+      const metaMensal = metaMensalCompetenciaAtual
+      if (!metaMensal) {
+        toast({
+          title: 'Meta mensal não encontrada',
+          description: `Cadastre a meta mensal de ${nomeMes}/${anoSelecionado} na grade antes de recalcular a distribuição.`,
+          variant: 'destructive',
+        })
+        return
+      }
+
+      const meta1Mensal = metaMensal.meta_1 || 0
+      let metaFaturamentoPrincipal = 0
+      let pMetaMec = 0
+      let pMetaCacau = 0
+      let opcoesPerfil:
+        | {
+            metaPeMensal?: number
+            meta1Mensal?: number
+            meta2Mensal?: number
+            meta3Mensal?: number
+          }
+        | undefined = undefined
+
+      if (ehCacauShow) {
+        pMetaMec = metaMec > 0 ? metaMec : metaCacau > 0 ? metaCacau : meta1Mensal
+        pMetaCacau = metaCacau
+        metaFaturamentoPrincipal = pMetaMec
+      } else if (ehPingoDoce) {
+        metaFaturamentoPrincipal = meta1Mensal > 0 ? meta1Mensal : meta2
+        opcoesPerfil = { meta1Mensal: meta1Mensal, meta2Mensal: meta2 }
+      } else {
+        // Under Down e Havaianas: PE vive em meta_mec
+        pMetaMec = metaPe
+        metaFaturamentoPrincipal = meta1Mensal > 0 ? meta1Mensal : metaPe > 0 ? metaPe : meta2
+        opcoesPerfil = {
+          metaPeMensal: metaPe,
+          meta1Mensal: meta1Mensal,
+          meta2Mensal: meta2,
+          meta3Mensal: meta3,
+        }
+      }
+
+      if (!metaFaturamentoPrincipal || metaFaturamentoPrincipal <= 0) {
+        toast({
+          title: 'Meta mensal zerada',
+          description: `A meta de ${nomeMes}/${anoSelecionado} está sem valor para distribuir.`,
+          variant: 'destructive',
+        })
+        return
+      }
+
+      await gerarDistribuicaoDiaria(
+        lojaSelecionadaId,
+        comp,
+        metaFaturamentoPrincipal,
+        pMetaMec,
+        pMetaCacau,
+        metaMensal.meta_tm || 0,
+        metaMensal.meta_tickets || 0,
+        opcoesPerfil,
+      )
+
+      toast({
+        title: 'Distribuição recalculada!',
+        description: `Distribuição diária de ${lojaAtiva.codigo} (${nomeMes}/${anoSelecionado}) regenerada pelo gerador.`,
+      })
+
+      await carregarDistribuicao()
+      await carregarDadosLoja()
+    } catch (err: any) {
+      console.error('Erro ao recalcular distribuição:', err)
+      toast({
+        title: 'Erro ao recalcular distribuição',
+        description: err?.message || 'Falha ao regerar a distribuição diária.',
+        variant: 'destructive',
+      })
+    } finally {
+      setRecalculandoDistribuicao(false)
     }
   }
 

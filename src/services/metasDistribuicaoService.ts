@@ -195,6 +195,9 @@ export function determinarTipoLocalLoja(loja: {
  * - Horários de funcionamento cadastrados em ponto_loja_horarios
  * - Feriados nacionais / estaduais
  * - Campanhas de abertura extraordinária (ponto_campanhas)
+ *
+ * Exceção por data (tipo 'fechamento'): a loja NÃO abre neste dia,
+ * independentemente de ser Rua ou Shopping.
  */
 export function verificarDiaAbertoOperacao(params: {
   tipoLocal: 'rua' | 'shopping'
@@ -504,6 +507,10 @@ export function calcularDistribuicaoFuturaPura(params: {
   totalVendasHistorico: number
   diasHistoricoEncontrados: number
   campanhasDatas?: string[] // 'YYYY-MM-DD'
+  // Mapa data ('YYYY-MM-DD') → campanha com tipo. Dia com tipo 'fechamento'
+  // é tratado como fechado na prévia (peso 0, sem meta), igual ao gerador.
+  // Registros sem tipo resolvem como 'abertura' (comportamento antigo).
+  campanhaTipoPorData?: Record<string, { nome: string; tipo: 'abertura' | 'fechamento' }>
   horariosFuncionamento?: {
     abre_dom_fer?: string
     fecha_dom_fer?: string
@@ -544,6 +551,7 @@ export function calcularDistribuicaoFuturaPura(params: {
     totalVendasHistorico,
     diasHistoricoEncontrados,
     campanhasDatas = [],
+    campanhaTipoPorData,
     horariosFuncionamento = null,
     fechamentosExistentesPorData = new Map(),
     pesosPropostosPorData,
@@ -565,6 +573,14 @@ export function calcularDistribuicaoFuturaPura(params: {
 
   const tipoLocal = determinarTipoLocalLoja(loja)
   const campanhasSet = new Set(campanhasDatas)
+  const campanhaFechamentoPorData = new Map<string, string>()
+  if (campanhaTipoPorData) {
+    for (const [data, camp] of Object.entries(campanhaTipoPorData)) {
+      if (camp?.tipo === 'fechamento') {
+        campanhaFechamentoPorData.set(data, camp.nome || 'Campanha')
+      }
+    }
+  }
 
   // Borda 1: competência futura tem mais dias que o ano anterior (ex.: dia 31 vs 30, ou 29/fev)
   const pesoMedioPorDiaHistorico = totalDiasMesHist > 0 ? 1 / totalDiasMesHist : 1 / 30
@@ -601,8 +617,14 @@ export function calcularDistribuicaoFuturaPura(params: {
       temCampanha,
       horarios: horariosFuncionamento,
     })
-    const aberto = statusAbertura.aberto
-    const motivoFechado = statusAbertura.motivoFechado
+    // EXCEÇÃO POR DATA — tipo 'fechamento': a loja NÃO abre neste dia,
+    // independentemente de ser Rua ou Shopping. Pesa 0 e zera todas as metas.
+    const nomeFechamentoExcepcional = campanhaFechamentoPorData.get(dataStr)
+    const aberto = nomeFechamentoExcepcional !== undefined ? false : statusAbertura.aberto
+    const motivoFechado =
+      nomeFechamentoExcepcional !== undefined
+        ? `Fechamento excepcional: ${nomeFechamentoExcepcional}`
+        : statusAbertura.motivoFechado
 
     if (aberto) {
       diasAbertosCont++
@@ -1130,14 +1152,25 @@ export async function prepararPreviaDistribuicaoHistorica(
   // posicionalmente equivalente × fator gravado) no lugar da régua semanal.
   const pesosPropostos = await carregarPesosPropostosParaGeracao(lojaId, competenciaFutura)
 
-  // 5. Buscar campanhas cadastradas para a loja nesta competência futura
+  // 5. Buscar campanhas cadastradas para a loja nesta competência futura.
+  // Cada registro carrega o tipo: 'abertura' (comportamento antigo) ou
+  // 'fechamento' (loja NÃO abre no dia — dia fechado na prévia também).
   const [anoFuturo] = competenciaFutura.split('-').map((v) => parseInt(v, 10))
   let campanhasDatas: string[] = []
+  const campanhaTipoPorData: Record<string, { nome: string; tipo: 'abertura' | 'fechamento' }> = {}
   try {
     const camps = await pb.collection('ponto_campanhas').getFullList({
       filter: `loja_id = '${lojaId}' && ano = ${anoFuturo}`,
     })
-    campanhasDatas = camps.map((c: any) => (c.data || '').substring(0, 10))
+    for (const c of camps as any[]) {
+      const data = (c.data || '').substring(0, 10)
+      if (!data) continue
+      campanhasDatas.push(data)
+      campanhaTipoPorData[data] = {
+        nome: c.nome_campanha || 'Campanha',
+        tipo: c.tipo === 'fechamento' ? 'fechamento' : 'abertura',
+      }
+    }
   } catch (err) {
     console.warn('Erro ao consultar ponto_campanhas:', err)
   }
@@ -1183,6 +1216,7 @@ export async function prepararPreviaDistribuicaoHistorica(
     totalVendasHistorico: resultadoPesos.totalVendasHistorico,
     diasHistoricoEncontrados: historicoDistribuicao.length,
     campanhasDatas,
+    campanhaTipoPorData,
     horariosFuncionamento,
     fechamentosExistentesPorData: fechamentosMap,
     ...(pesosPropostos
