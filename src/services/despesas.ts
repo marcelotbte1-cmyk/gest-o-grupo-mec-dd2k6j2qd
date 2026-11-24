@@ -1356,7 +1356,7 @@ export async function carregarTodasParcelasUmaVez(): Promise<DespesaParcela[]> {
       () =>
         pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
           sort: 'data_vencimento',
-          expand: 'lancamento_id,loja_id,fornecedor_id',
+          expand: 'lancamento_id,loja_id,fornecedor_id,lancamento_id.descricao_id',
         }),
       2,
       300,
@@ -1408,7 +1408,7 @@ export async function listarParcelasDespesas(
     return await pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
       filter,
       sort: 'data_vencimento',
-      expand: 'lancamento_id,loja_id,fornecedor_id',
+      expand: 'lancamento_id,loja_id,fornecedor_id,lancamento_id.descricao_id',
     })
   } catch (err) {
     console.error('Erro ao listar parcelas de despesas:', err)

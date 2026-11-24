@@ -684,6 +684,8 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
                             const rawNome =
                               parc.fornecedor_nome ||
                               parc.expand?.fornecedor_id?.nome_padronizado ||
+                              parc.expand?.lancamento_id?.expand?.descricao_id
+                                ?.descricao_padronizada ||
                               parc.descricao ||
                               'Despesa / Conta'
                             const nomeFornecedorOuDesc = capitalizarTitulo(rawNome)
@@ -842,6 +844,8 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
                   <span className="font-semibold text-slate-900">
                     {parcelaSelecionada.fornecedor_nome ||
                       parcelaSelecionada.expand?.fornecedor_id?.nome_padronizado ||
+                      parcelaSelecionada.expand?.lancamento_id?.expand?.descricao_id
+                        ?.descricao_padronizada ||
                       parcelaSelecionada.descricao ||
                       'Conta'}
                   </span>
