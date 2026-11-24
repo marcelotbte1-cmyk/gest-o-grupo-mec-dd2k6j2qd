@@ -5,11 +5,7 @@ import type {
   PontoLojaHorario,
   PontoCampanha,
 } from '@/types'
-import {
-  validarIntervaloCLT,
-  MSG_INTERVALO_ACIMA_4H,
-  MSG_INTERVALO_ACIMA_6H,
-} from './pontoIntervaloCLT'
+import { validarIntervaloCLT } from './pontoIntervaloCLT'
 
 /**
  * Feriados nacionais e estaduais (SP) fixos e móveis comuns
@@ -647,18 +643,25 @@ export function recalcularEValidarGrade(
       // 1) Jornada do dia ATÉ 4h: não há intervalo obrigatório (NUNCA valida/bloqueia).
       // 2) Jornada do dia acima de 4h até 6h: mínimo obrigatório de 15 minutos.
       // 3) Jornada do dia acima de 6h: mínimo obrigatório de 1 hora.
-      // Delegada à função compartilhada validarIntervaloCLT (usada também nos serviços
-      // salvarGradePonto / fecharFolhaPonto / editarFolhaPontoAdmin).
-      if (trabalhadoMinutos > 4 * 60) {
-        const acimaDe6h = trabalhadoMinutos > 6 * 60
-        const minIntervaloExigido = acimaDe6h ? 60 : 15
-        if (intervaloTotalMinutos < minIntervaloExigido) {
-          inconsistencias.push({
-            tipo: 'intervalo_curto',
-            mensagem: acimaDe6h ? MSG_INTERVALO_ACIMA_6H : MSG_INTERVALO_ACIMA_4H,
-            severidade: 'vermelho',
-          })
-        }
+      // EXCEÇÃO JORNADA 6h (colaborador com tipo_jornada '6h'): dia de até 7h
+      // aceita intervalo de 15 a 30 min (1h extra com lanche); acima de 7h, 1h.
+      // Delegada à função compartilhada validarIntervaloCLT — a MESMA regra dos
+      // serviços (salvarGradePonto / fecharFolhaPonto / editarFolhaPontoAdmin)
+      // e da validação de fechamento; a cópia inline ANTIGA não conhecia o tipo
+      // de jornada e acusava 1h indevidamente em dia de 6h15 com 30 min.
+      const validIntervalo = validarIntervaloCLT(clone, tipoJornada)
+      if (validIntervalo.bloqueado) {
+        inconsistencias.push({
+          tipo: 'intervalo_curto',
+          mensagem: validIntervalo.mensagem,
+          severidade: 'vermelho',
+        })
+      } else if (validIntervalo.aviso) {
+        inconsistencias.push({
+          tipo: 'intervalo_curto',
+          mensagem: validIntervalo.aviso,
+          severidade: 'info',
+        })
       }
     } else {
       // Dia útil sem batida e sem marcação de folga, JÁ PASSADO (o corrente/futuro

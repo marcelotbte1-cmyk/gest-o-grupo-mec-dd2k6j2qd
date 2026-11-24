@@ -131,6 +131,46 @@ export async function listarLancamentosFolha(folhaId: string): Promise<PontoLanc
 }
 
 /**
+ * Exceção 6h: resolve o tipo de jornada de uma folha (colaborador > contrato >
+ * folha). O cadastro do colaborador é a fonte de verdade; folha e contrato são
+ * fallback (folhas antigas). Falha resolve '8h' — nunca bloqueia o fluxo.
+ */
+export async function resolverTipoJornadaFolha(folhaId: string): Promise<TipoJornadaPonto> {
+  try {
+    const folha = await pb.collection('ponto_folhas').getOne<PontoFolha>(folhaId)
+    const colabId = String((folha as any).colaborador_id || '')
+    if (colabId) {
+      try {
+        const colab = await pb.collection('colaboradores').getOne<any>(colabId)
+        const tj = String(colab?.tipo_jornada || '').trim()
+        if (tj === '6h' || tj === '8h' || tj === '4h') return tj as TipoJornadaPonto
+      } catch {
+        /* colaborador indisponível — tenta o contrato */
+      }
+      try {
+        const contratos = await pb.collection('contratos_trabalho').getFullList<any>({
+          filter: `colaborador_id = '${colabId}' && excluido_em = ''`,
+          sort: '-data_inicio',
+        })
+        for (const c of contratos) {
+          const tj = String(c?.tipo_jornada || '').trim()
+          if (tj === '6h' || tj === '8h' || tj === '4h') return tj as TipoJornadaPonto
+        }
+      } catch {
+        /* contrato indisponível — cai na folha */
+      }
+    }
+    const tjFolha = String((folha as any)?.tipo_jornada || '').trim()
+    if (tjFolha === '6h' || tjFolha === '8h' || tjFolha === '4h') {
+      return tjFolha as TipoJornadaPonto
+    }
+  } catch {
+    /* folha indisponível — fallback */
+  }
+  return '8h' as TipoJornadaPonto
+}
+
+/**
  * Carrega os horários configurados de uma loja
  */
 export async function obterHorarioLoja(lojaId: string): Promise<PontoLojaHorario | null> {
@@ -790,7 +830,8 @@ export async function salvarGradePonto(
   }
 
   // VALIDAÇÃO CLT DE INTERVALO INTRAJORNADA (bloqueia salvamento com mensagem exata)
-  const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentosJanela)
+  // Exceção 6h: passa o tipo de jornada do colaborador (dia até 7h aceita 15–30 min).
+  const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentosJanela, tipoJornada)
   if (bloqueiosIntervalo.length > 0) {
     throw new Error(
       `BLOQUEIO CLT — INTERVALO INTRAJORNADA INSUFICIENTE: ${montarMensagemBloqueioIntervalos(bloqueiosIntervalo)}`,
@@ -1026,7 +1067,9 @@ export async function fecharFolhaPonto(dados: {
 
   // VALIDAÇÃO CLT DE INTERVALO INTRAJORNADA (bloqueia o fechamento com mensagem exata)
   const lancamentosFolha = await listarLancamentosFolha(dados.folhaId)
-  const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentosFolha)
+  // Exceção 6h: o tipo de jornada vem do cadastro do colaborador da folha.
+  const tipoJornadaFech = await resolverTipoJornadaFolha(dados.folhaId)
+  const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentosFolha, tipoJornadaFech)
   if (bloqueiosIntervalo.length > 0) {
     throw new Error(
       `BLOQUEIO CLT — INTERVALO INTRAJORNADA INSUFICIENTE: ${montarMensagemBloqueioIntervalos(bloqueiosIntervalo)}`,
@@ -1212,9 +1255,10 @@ export async function fecharFolhaPonto(dados: {
             filter: `folha_id = '${folhaSeguinte.id}'`,
             sort: 'dia_ordem',
           })
+        // Exceção 6h: tipo de jornada do COLABORADOR, não da folha antiga.
         const recalc = recalcularEValidarGrade(
           lancSeguinte,
-          folhaSeguinte.tipo_jornada,
+          await resolverTipoJornadaFolha(folhaSeguinte.id),
           folhaSeguinte.expand?.loja_atuante_id?.local_tipo === 'Loja de Shopping',
         )
         await pb.collection('ponto_folhas').update(folhaSeguinte.id, {
@@ -1409,7 +1453,9 @@ export async function editarFolhaPontoAdmin(dados: {
   // VALIDAÇÃO CLT DE INTERVALO INTRAJORNADA (edição administrativa não pode gravar dia com intervalo abaixo do mínimo)
   if (dados.camposModificados && 'status' in dados.camposModificados) {
     const lancamentosFolha = await listarLancamentosFolha(dados.folhaId)
-    const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentosFolha)
+    // Exceção 6h: o tipo de jornada vem do cadastro do colaborador da folha.
+    const tipoJornadaAdmin = await resolverTipoJornadaFolha(dados.folhaId)
+    const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentosFolha, tipoJornadaAdmin)
     if (bloqueiosIntervalo.length > 0) {
       throw new Error(
         `BLOQUEIO CLT — INTERVALO INTRAJORNADA INSUFICIENTE: ${montarMensagemBloqueioIntervalos(bloqueiosIntervalo)}`,
@@ -1486,9 +1532,11 @@ export async function editarFolhaPontoAdmin(dados: {
           filter: `folha_id = '${dados.folhaId}'`,
           sort: 'dia_ordem',
         })
+      // Exceção 6h: tipo de jornada do COLABORADOR (fonte de verdade), não o
+      // da folha antiga.
       const recalc = recalcularEValidarGrade(
         lancFolha,
-        folhaAnterior.tipo_jornada,
+        await resolverTipoJornadaFolha(dados.folhaId),
         folhaAnterior.expand?.loja_atuante_id?.local_tipo === 'Loja de Shopping',
       )
       camposParaGravar = {

@@ -195,6 +195,47 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     expect(alertas6h.some((a) => a.tipo === 'intervalo_curto')).toBe(false)
   })
 
+  it('EXCEÇÃO 6h: dia de 6h15 trabalhadas com 30min de intervalo NÃO acusa 1h de almoço (caso L01)', () => {
+    // Prova do usuário: L01, colaborador 6h, 09:45-16:30 com 11:30-12:00.
+    // 6h15 trabalhadas (dia até 7h) + intervalo 30min (>= 15): SEM alerta.
+    const lancProva: PontoLancamentoDiario = {
+      id: 'p1',
+      folha_id: 'f1',
+      data: '2026-11-24',
+      dia_semana: 'TER',
+      dia_ordem: 1,
+      eh_folga: false,
+      entrada: '09:45',
+      intervalo1_saida: '11:30',
+      intervalo1_retorno: '12:00',
+      saida: '16:30',
+    }
+    const res = recalcularEValidarGrade([lancProva], '6h', false)
+    const alertas = res.lancamentosAtualizados[0].inconsistencias || []
+    expect(alertas.some((a) => a.tipo === 'intervalo_curto')).toBe(false)
+  })
+
+  it('EXCEÇÃO 6h: dia de 7h30 com 30min de intervalo CONTINUA acusando 1h de almoço', () => {
+    // 6h + 30min lanche + 1h extra = 7h30 (acima de 7h): exige 1h de intervalo.
+    const lanc7h30: PontoLancamentoDiario = {
+      id: 'p2',
+      folha_id: 'f1',
+      data: '2026-11-25',
+      dia_semana: 'QUA',
+      dia_ordem: 2,
+      eh_folga: false,
+      entrada: '09:45',
+      intervalo1_saida: '11:30',
+      intervalo1_retorno: '12:00',
+      saida: '18:00',
+    }
+    const res = recalcularEValidarGrade([lanc7h30], '6h', false)
+    const alertas = res.lancamentosAtualizados[0].inconsistencias || []
+    const msg = alertas.find((a) => a.tipo === 'intervalo_curto')?.mensagem || ''
+    expect(alertas.some((a) => a.tipo === 'intervalo_curto')).toBe(true)
+    expect(msg).toBe('Jornada acima de 6 horas: obrigatório no mínimo 1 hora de intervalo')
+  })
+
   it('deve computar saldos de horas normalmente com intervalo de 15min (impacto natural no saldo)', () => {
     // Jornada 6h: 10:00-16:15 com 15min de intervalo = 6h trabalhadas = saldo 0
     const lanc6h15min: PontoLancamentoDiario = {

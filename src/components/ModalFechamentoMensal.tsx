@@ -23,7 +23,7 @@ import {
   Clock,
   Sparkles,
 } from 'lucide-react'
-import type { PontoFolha, DecisaoSaldoRH } from '@/types'
+import type { PontoFolha, DecisaoSaldoRH, TipoJornadaPonto } from '@/types'
 import { minutosParaHora } from '@/lib/pontoCalculos'
 import {
   validarIntervalosCLTGrade,
@@ -223,7 +223,15 @@ export function ModalFechamentoMensal({
     // VALIDAÇÃO CLT DE INTERVALO INTRAJORNADA (bloqueia o fechamento com a mensagem exata por dia)
     try {
       const lancamentosFolha = await listarLancamentosFolha(folha.id)
-      const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentosFolha)
+      // Exceção 6h: o tipo de jornada vem do cadastro do colaborador da folha
+      // (expandido); fallback: o da folha.
+      const tjColab = String(
+        (folha.expand?.colaborador_id as any)?.tipo_jornada || folha.tipo_jornada || '8h',
+      ).trim()
+      const tipoJornadaFech = (
+        tjColab === '6h' || tjColab === '4h' ? tjColab : '8h'
+      ) as TipoJornadaPonto
+      const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentosFolha, tipoJornadaFech)
       if (bloqueiosIntervalo.length > 0) {
         toast.error(
           `BLOQUEIO CLT — INTERVALO INTRAJORNADA INSUFICIENTE: ${montarMensagemBloqueioIntervalos(bloqueiosIntervalo)}`,

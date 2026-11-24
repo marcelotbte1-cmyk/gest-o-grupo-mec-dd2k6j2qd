@@ -50,6 +50,7 @@ import type {
   PontoCampanha,
   Loja,
   StatusFolhaPonto,
+  TipoJornadaPonto,
 } from '@/types'
 import {
   obterFolhaPonto,
@@ -473,6 +474,15 @@ export function FolhaPontoGrade() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folha?.colaborador_id])
 
+  // EXCEÇÃO 6h: o tipo de jornada para a validação CLT de intervalo vem do
+  // cadastro do colaborador (expandido na folha); fallback: o da folha.
+  const tipoJornadaColaborador: TipoJornadaPonto = useMemo(() => {
+    const tj = String(
+      (folha?.expand?.colaborador_id as any)?.tipo_jornada || folha?.tipo_jornada || '8h',
+    ).trim()
+    return (tj === '6h' || tj === '4h' ? tj : '8h') as TipoJornadaPonto
+  }, [folha?.expand?.colaborador_id, folha?.tipo_jornada])
+
   const avisoDiaFuturoFerias = useMemo(() => {
     const mapa: Record<number, string> = {}
     lancamentos.forEach((lanc, idx) => {
@@ -721,7 +731,9 @@ export function FolhaPontoGrade() {
 
     const resultado = recalcularEValidarGrade(
       lancamentos,
-      folha.tipo_jornada,
+      // Exceção 6h: usa o tipo de jornada do COLABORADOR (fonte de verdade do
+      // cadastro); fallback: o da folha.
+      tipoJornadaColaborador,
       isShopping,
       horarioLoja,
       campanhasLoja,
@@ -820,7 +832,8 @@ export function FolhaPontoGrade() {
 
     // Autosave NÃO deve tentar gravar dias com intervalo CLT insuficiente (evita loop de erro):
     // a validação definitiva roda no handleSalvar e em salvarGradePonto.
-    if (validarIntervalosCLTGrade(lancamentos).length > 0) {
+    // Exceção 6h: passa o tipo de jornada do colaborador (dia até 7h aceita 15–30 min).
+    if (validarIntervalosCLTGrade(lancamentos, tipoJornadaColaborador).length > 0) {
       setStatusAutosave('ocioso')
       return
     }
@@ -1332,6 +1345,7 @@ export function FolhaPontoGrade() {
       const resp = await salvarGradePonto(
         folha.id,
         novosLancamentos,
+        // Troca de carga: usa a carga NOVA (é ela que passa a valer para a folha).
         novaCarga,
         folha.expand?.loja_atuante_id || null,
         folha.status,
@@ -1473,7 +1487,11 @@ export function FolhaPontoGrade() {
     }
 
     // VALIDAÇÃO CLT DE INTERVALO INTRAJORNADA (compartilhada; mensagem exata por dia)
-    const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentosAtualizados)
+    // Exceção 6h: passa o tipo de jornada do colaborador (dia até 7h aceita 15–30 min).
+    const bloqueiosIntervalo = validarIntervalosCLTGrade(
+      lancamentosAtualizados,
+      tipoJornadaColaborador,
+    )
     if (bloqueiosIntervalo.length > 0) {
       toast.error(
         `BLOQUEIO CLT — INTERVALO INTRAJORNADA INSUFICIENTE: ${montarMensagemBloqueioIntervalos(bloqueiosIntervalo)}`,
@@ -1522,7 +1540,8 @@ export function FolhaPontoGrade() {
       const resp = await salvarGradePonto(
         folha.id,
         lancamentosParaSalvar,
-        folha.tipo_jornada,
+        // Exceção 6h: tipo de jornada do COLABORADOR (fonte de verdade).
+        tipoJornadaColaborador,
         folha.expand?.loja_atuante_id || null,
         statusFinal || folha.status,
         user?.id,
