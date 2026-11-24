@@ -132,6 +132,53 @@ onRecordUpdate((e) => {
       console.warn('ponto_bloqueio: aviso na janela de contrato (save liberado)', erroJanela)
     }
 
+    // DIA FUTURO + FÉRIAS: mesmo padrão fail-open da janela de contrato, e vale
+    // para TODOS os perfis (roda ANTES do check de RH/Admin — reabertura por RH
+    // NÃO autoriza dia futuro nem dia em férias). Só recusa quando o estado final
+    // do dia TEM BATIDA (algum dos 6 campos) — dia vazio passa.
+    // - data > hoje (data local do servidor): 'Dia futuro: só é possível
+    //   preencher hoje ou dias passados'.
+    // - tipo_dia = 'ferias' com batida: 'Dia em período de férias'.
+    try {
+      const camposBatidaF = [
+        'entrada',
+        'saida',
+        'intervalo1_saida',
+        'intervalo1_retorno',
+        'intervalo2_saida',
+        'intervalo2_retorno',
+      ]
+      let temBatidaF = false
+      for (let bf = 0; bf < camposBatidaF.length; bf++) {
+        if (String(e.record.getString(camposBatidaF[bf]) || '').trim() !== '') {
+          temBatidaF = true
+          break
+        }
+      }
+      if (temBatidaF) {
+        const agoraF = new Date()
+        const hojeF =
+          agoraF.getFullYear() +
+          '-' +
+          String(agoraF.getMonth() + 1).padStart(2, '0') +
+          '-' +
+          String(agoraF.getDate()).padStart(2, '0')
+        const dataF = String(e.record.getString('data') || '').split(/[T\s]/)[0]
+        const tipoDiaF = String(e.record.getString('tipo_dia') || '')
+        if (dataF && dataF > hojeF) {
+          return e.json(400, 'Dia futuro: só é possível preencher hoje ou dias passados')
+        }
+        if (tipoDiaF === 'ferias') {
+          return e.json(400, 'Dia em período de férias')
+        }
+      }
+    } catch (erroFuturo) {
+      console.warn(
+        'ponto_bloqueio: aviso na checagem de dia futuro/férias (save liberado)',
+        erroFuturo,
+      )
+    }
+
     if (perfil === 'rh' || perfil === 'administrador' || perfil === 'admin') {
       return e.next() // RH e Administrador podem alterar dias trancados
     }

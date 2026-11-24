@@ -105,6 +105,12 @@ import {
   validarGradeDentroDaJanela,
   type JanelaContrato,
 } from '@/lib/pontoJanelaContrato'
+import {
+  diaFuturo,
+  diaEmFerias,
+  obterPeriodosFeriasColaborador,
+  type PeriodoFerias,
+} from '@/lib/pontoDiaFuturoFerias'
 
 /** Imprime sem nome de arquivo no cabeçalho: zera document.title e restaura depois. */
 export function imprimirSemTituloArquivo(): void {
@@ -443,6 +449,46 @@ export function FolhaPontoGrade() {
     return set
   }, [lancamentos, janelaContrato])
 
+  // DIA FUTURO + FÉRIAS: espelha o padrão da janela de contrato. Dias com data
+  // > hoje e dias dentro de período de férias do colaborador não podem ser
+  // preenchidos — o servidor (ponto_bloqueio.js) recusa com 400 e o front
+  // destaca a linha, trava o campo e mostra o aviso na coluna de Alertas.
+  const [periodosFerias, setPeriodosFerias] = useState<PeriodoFerias[]>([])
+  useEffect(() => {
+    let vivo = true
+    if (!folha?.colaborador_id) {
+      setPeriodosFerias([])
+      return
+    }
+    obterPeriodosFeriasColaborador(folha.colaborador_id)
+      .then((p) => {
+        if (vivo) setPeriodosFerias(p)
+      })
+      .catch(() => {
+        if (vivo) setPeriodosFerias([])
+      })
+    return () => {
+      vivo = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [folha?.colaborador_id])
+
+  const avisoDiaFuturoFerias = useMemo(() => {
+    const mapa: Record<number, string> = {}
+    lancamentos.forEach((lanc, idx) => {
+      const avisoFerias = diaEmFerias(lanc.data || '', periodosFerias)
+      if (avisoFerias) {
+        mapa[idx] = avisoFerias
+      } else if (diaFuturo(lanc.data || '')) {
+        mapa[idx] = 'Dia futuro: só é possível preencher hoje ou dias passados'
+      }
+    })
+    return mapa
+  }, [lancamentos, periodosFerias])
+
+  const diaFuturoOuFerias = (index: number) => Boolean(avisoDiaFuturoFerias[index])
+  const motivoDiaFuturoFerias = (index: number) => avisoDiaFuturoFerias[index] || ''
+
   const diaForaJanela = (index: number) => indicesForaJanela.has(index)
   const motivoForaJanela = (index: number) => {
     const l = lancamentos[index]
@@ -489,9 +535,12 @@ export function FolhaPontoGrade() {
 
   const diaTrancado = (index: number) => Boolean(mapaDiaTrancado[index])
   const motivoDiaTrancado = (index: number) =>
-    mapaDiaTrancado[index] || motivoForaJanela(index) || ''
+    mapaDiaTrancado[index] || motivoForaJanela(index) || motivoDiaFuturoFerias(index) || ''
   const desabilitarCampoDia = (index: number) =>
-    diaTrancado(index) || indicesBloqueados7Dias.includes(index) || diaForaJanela(index)
+    diaTrancado(index) ||
+    indicesBloqueados7Dias.includes(index) ||
+    diaForaJanela(index) ||
+    diaFuturoOuFerias(index)
   const motivoBloqueio7Dias = (index: number) =>
     indicesBloqueados7Dias.includes(index)
       ? 'BLOQUEIO ABSOLUTO: 7º dia consecutivo sem folga — este dia não pode ser salvo até que seja inserida a folga devida.'
@@ -924,8 +973,9 @@ export function FolhaPontoGrade() {
         // prazo D+1 de algum dia alterado já venceu — mostrar o motivo na tela
         // em vez de falhar em silêncio.
         const msg = String(e?.message || e?.response?.message || '')
-        // 400 do servidor por dia fora da janela de contrato (ponto_bloqueio.js)
-        const foraJanela = /fora da janela|fora do contrato/i.test(msg)
+        // 400 do servidor por dia fora da janela de contrato, dia futuro ou férias
+        // (ponto_bloqueio.js) — todos herdam o prefixo 'Preenchimento não salvo:'.
+        const foraJanela = /fora da janela|fora do contrato|dia futuro|período de férias/i.test(msg)
         const travado =
           /Dia trancado/i.test(msg) ||
           foraJanela ||
@@ -2374,7 +2424,7 @@ export function FolhaPontoGrade() {
                             ? 'bg-red-100/80 hover:bg-red-200/70 border-l-4 border-l-red-600'
                             : temVermelho
                               ? 'bg-rose-50/70 hover:bg-rose-100/60 border-l-4 border-l-rose-500'
-                              : diaForaJanela(index)
+                              : diaFuturoOuFerias(index) || diaForaJanela(index)
                                 ? 'bg-orange-50 text-slate-400 hover:bg-orange-100/60 border-l-4 border-l-orange-400'
                                 : diaSolicitado(index)
                                   ? 'bg-amber-50 hover:bg-amber-100/70 border-l-4 border-l-amber-500'
@@ -2703,6 +2753,15 @@ export function FolhaPontoGrade() {
                                 <span>{motivoForaJanela(index)}</span>
                               </div>
                             )}
+                          {diaFuturoOuFerias(index) && (
+                            <div
+                              className="flex items-start gap-1 leading-tight text-[11px] font-medium text-orange-800 bg-orange-50 px-1 py-0.5 rounded"
+                              title={motivoDiaFuturoFerias(index)}
+                            >
+                              <Ban className="w-3 h-3 shrink-0 mt-0.5 text-orange-600" />
+                              <span>{motivoDiaFuturoFerias(index)}</span>
+                            </div>
+                          )}
                           {diaReabertoPorRHAdmin(item, agoraRef.current) && (
                             <div className="flex items-start gap-1 leading-tight text-[11px] font-medium text-purple-800 bg-purple-50 px-1 py-0.5 rounded">
                               <Unlock className="w-3 h-3 shrink-0 mt-0.5 text-purple-700" />
