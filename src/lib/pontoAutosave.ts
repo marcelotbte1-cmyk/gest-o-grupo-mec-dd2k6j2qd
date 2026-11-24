@@ -133,6 +133,13 @@ export function payloadDiaLote(item: PontoLancamentoDiario): Record<string, any>
   }
 }
 
+/** Resultado do endpoint de lote: ids gravados + dias recusados com motivo. */
+export interface ResultadoLotePonto {
+  ok: boolean
+  gravados: { id: string }[]
+  falhados: { id: string; mensagem: string }[]
+}
+
 /** Gravação individual de um dia (fallback quando a rota de lote não existe). */
 export function gravarDiaIndividual(item: PontoLancamentoDiario): Promise<PontoLancamentoDiario> {
   return pb
@@ -145,19 +152,20 @@ export function gravarDiaIndividual(item: PontoLancamentoDiario): Promise<PontoL
  * requisição (POST {baseUrl}/backend/v1/ponto/batch), com retry exponencial
  * (1s, 3s, 8s) quando o servidor recusa com 429 (rate limit). No servidor cada
  * dia passa pelos hooks ponto_bloqueio.js (janela de contrato, dia futuro,
- * férias, tranca D+1) — recusa em um dia aborta o lote inteiro com 400 e a
- * mensagem original do bloqueio. Se a rota de lote não responder (404 ou rede),
- * cai no fallback de gravação dia a dia, também com retry 429 — nunca perde
- * dado em silêncio.
+ * férias, tranca D+1); um dia recusado NÃO aborta o lote — volta no array
+ * 'falhados' com {id, mensagem} e os demais são gravados (resposta 200). Se a
+ * rota de lote não responder (404 ou rede), cai no fallback de gravação dia a
+ * dia, também com retry 429 — e uma recusa de bloqueio num dia do fallback não
+ * aborta os demais: o dia entra em 'falhados' com a mensagem do servidor.
  */
 export async function salvarDiasEmLote(
   folhaId: string,
   itens: PontoLancamentoDiario[],
   aoRetentar?: (tentativa: number) => void,
-): Promise<{ ok: boolean; gravados: { id: string }[] }> {
-  if (!folhaId || itens.length === 0) return { ok: true, gravados: [] }
+): Promise<ResultadoLotePonto> {
+  if (!folhaId || itens.length === 0) return { ok: true, gravados: [], falhados: [] }
 
-  const viaEndpoint = async (): Promise<{ ok: boolean; gravados: { id: string }[] }> => {
+  const viaEndpoint = async (): Promise<ResultadoLotePonto> => {
     const token = pb.authStore.token || ''
     const resp = await fetch(`${pb.baseUrl}/backend/v1/ponto/batch`, {
       method: 'POST',
@@ -182,7 +190,12 @@ export async function salvarDiasEmLote(
       erro.status = resp.status
       throw erro
     }
-    return resp.json()
+    const dados = (await resp.json()) as Partial<ResultadoLotePonto> | null
+    return {
+      ok: Boolean(dados?.ok),
+      gravados: Array.isArray(dados?.gravados) ? dados!.gravados! : [],
+      falhados: Array.isArray(dados?.falhados) ? dados!.falhados! : [],
+    }
   }
 
   try {
@@ -192,11 +205,22 @@ export async function salvarDiasEmLote(
     const falhaRede = erro instanceof TypeError || status === 0
     if (status === 404 || falhaRede) {
       // Rota de lote indisponível (ou rede fora no POST): fallback dia a dia,
-      // cada PATCH com o mesmo retry 429.
+      // cada PATCH com o mesmo retry 429. Recusa de bloqueio em um dia entra
+      // em 'falhados' e NÃO aborta os demais.
+      const gravados: { id: string }[] = []
+      const falhados: { id: string; mensagem: string }[] = []
       for (const item of itens) {
-        await comRetry429(() => gravarDiaIndividual(item), aoRetentar)
+        try {
+          await comRetry429(() => gravarDiaIndividual(item), aoRetentar)
+          gravados.push({ id: item.id as string })
+        } catch (erroDia: any) {
+          falhados.push({
+            id: item.id as string,
+            mensagem: String(erroDia?.message || erroDia || 'Falha ao gravar o dia.'),
+          })
+        }
       }
-      return { ok: true, gravados: itens.map((i) => ({ id: i.id as string })) }
+      return { ok: true, gravados, falhados }
     }
     throw erro
   }

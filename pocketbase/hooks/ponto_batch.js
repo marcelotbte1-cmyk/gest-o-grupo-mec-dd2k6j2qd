@@ -5,10 +5,14 @@
 // O autosave antigo gravava CADA dia como um PATCH separado (uma folha = ~30
 // requisições); com todas as lojas preenchendo no mesmo horário o rate limit do
 // PocketBase estourava e o dado digitado se perdia. Esta rota recebe TODOS os
-// dias alterados de uma folha numa ÚNICA requisição e persiste dentro de uma
-// transação (tx.save), disparando os hooks de registro (ponto_bloqueio.js):
-// janela de contrato (0261), dia futuro, férias e tranca D+1 — qualquer recusa
-// em um dia aborta o lote inteiro com 400 e a mensagem original do bloqueio.
+// dias alterados de uma folha numa ÚNICA requisição e persiste registro a
+// registro com $app.save(rec), disparando os hooks de registro
+// (ponto_bloqueio.js): janela de contrato (0261), dia futuro, férias e tranca
+// D+1. SEM runTransaction — a JSVM do PocketBase não expõe $app.runTransaction
+// e respondia 400 "Object has no member runTransaction", quebrando o autosave
+// de todas as folhas. Um dia recusado pelo bloqueio entra no array 'falhados'
+// com {id, mensagem} e os DEMAIS dias continuam sendo gravados; a resposta
+// 200 { ok, gravados, falhados } deixa o front marcar só a linha recusada.
 //
 // JSVM: a lógica fica INLINE dentro do callback (nada de constantes/funções
 // top-level referenciadas de dentro do callback — callbacks rodam em pool
@@ -69,44 +73,49 @@ routerAdd('POST', '/backend/v1/ponto/batch', (e) => {
     }
 
     const gravados = []
-    $app.runTransaction((tx) => {
-      for (let i = 0; i < dias.length; i++) {
-        const dia = dias[i] || {}
-        const id = String(dia.id || '')
-        if (!id) continue
-        let rec = null
-        try {
-          rec = tx.findRecordById('ponto_lancamentos_diarios', id)
-        } catch (_) {
-          continue
-        }
-        if (!rec || String(rec.getString('folha_id') || '') !== folhaId) continue
+    const falhados = []
+    for (let i = 0; i < dias.length; i++) {
+      const dia = dias[i] || {}
+      const id = String(dia.id || '')
+      if (!id) continue
+      let rec = null
+      try {
+        rec = $app.findRecordById('ponto_lancamentos_diarios', id)
+      } catch (_) {
+        falhados.push({ id: id, mensagem: 'Lançamento não encontrado.' })
+        continue
+      }
+      if (!rec || String(rec.getString('folha_id') || '') !== folhaId) {
+        falhados.push({ id: id, mensagem: 'Lançamento não pertence à folha informada.' })
+        continue
+      }
 
-        // JSVM não aceita objeto em Record.set(): campo a campo.
-        const campos = [
-          'tipo_dia',
-          'tipo_atestado',
-          'atestado_dias',
-          'atestado_referencia',
-          'horas_justificadas_minutos',
-          'horas_compensar_minutos',
-          'eh_feriado',
-          'nome_feriado',
-          'eh_folga',
-          'entrada',
-          'intervalo1_saida',
-          'intervalo1_retorno',
-          'intervalo2_saida',
-          'intervalo2_retorno',
-          'saida',
-          'horas_trabalhadas_minutos',
-          'jornada_prevista_minutos',
-          'credito_minutos',
-          'debito_minutos',
-          'saldo_dia_minutos',
-          'banco_tipo',
-          'justificativa',
-        ]
+      // JSVM não aceita objeto em Record.set(): campo a campo.
+      const campos = [
+        'tipo_dia',
+        'tipo_atestado',
+        'atestado_dias',
+        'atestado_referencia',
+        'horas_justificadas_minutos',
+        'horas_compensar_minutos',
+        'eh_feriado',
+        'nome_feriado',
+        'eh_folga',
+        'entrada',
+        'intervalo1_saida',
+        'intervalo1_retorno',
+        'intervalo2_saida',
+        'intervalo2_retorno',
+        'saida',
+        'horas_trabalhadas_minutos',
+        'jornada_prevista_minutos',
+        'credito_minutos',
+        'debito_minutos',
+        'saldo_dia_minutos',
+        'banco_tipo',
+        'justificativa',
+      ]
+      try {
         for (let c = 0; c < campos.length; c++) {
           const campo = campos[c]
           if (dia[campo] === undefined) continue
@@ -122,12 +131,19 @@ routerAdd('POST', '/backend/v1/ponto/batch', (e) => {
           )
         }
 
-        tx.save(rec) // dispara os hooks de bloqueio — falha em um dia aborta o lote
+        $app.save(rec) // dispara os hooks de bloqueio ponto_bloqueio.js por registro
         gravados.push({ id: id })
+      } catch (erroDia) {
+        // Recusa do hook de bloqueio (Dia trancado, janela de contrato, dia
+        // futuro, férias etc.): registra o dia como falhado e CONTINUA os demais.
+        falhados.push({
+          id: id,
+          mensagem: String((erroDia && erroDia.message) || erroDia || 'Falha ao gravar o dia.'),
+        })
       }
-    })
+    }
 
-    return responder(e, 200, { ok: true, gravados: gravados })
+    return responder(e, 200, { ok: true, gravados: gravados, falhados: falhados })
   } catch (err) {
     const msg = String((err && err.message) || err || 'Falha ao salvar o lote de dias.')
     return responder(e, 400, { message: msg })

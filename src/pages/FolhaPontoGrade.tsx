@@ -898,7 +898,7 @@ export function FolhaPontoGrade() {
         const itensLote = Array.from(destino.values())
         let persistidos: PontoLancamentoDiario[] = []
         try {
-          await comRetry429(
+          const resultado = await comRetry429(
             () => salvarDiasEmLote(atual.folha.id, itensLote),
             (tentativa) => {
               // Ainda em retry — linhas mostram 'Não salvou — tentando de novo'
@@ -908,14 +908,26 @@ export function FolhaPontoGrade() {
               )
             },
           )
-          // Lote gravado por inteiro: todos os dias alterados confirmados.
-          persistidos = itensLote.map((item) => item)
+          // Dias gravados: só os confirmados pelo servidor; os recusados pelo
+          // bloqueio (Dia trancado, janela de contrato, dia futuro, férias)
+          // ficam na linha vermelha/pendente — SEM abortar o restante do lote.
+          const idsFalhados = new Set((resultado.falhados || []).map((f) => f.id))
+          persistidos = itensLote.filter((item) => !idsFalhados.has(item.id as string))
           setIdsSalvandoAgora(new Set())
           setIdsPendentesAutosave((prev) => {
             const novo = new Set(prev)
             for (const idr of idsNoLote) novo.delete(idr)
+            for (const idf of idsFalhados) novo.add(idf)
             return novo
           })
+          if (idsFalhados.size > 0) {
+            // Motivos devolvidos pelo ponto_bloqueio.js, um toast por dia.
+            for (const f of resultado.falhados || []) {
+              toast.error(`Preenchimento não salvo (dia ${f.id}): ${f.mensagem}`, {
+                duration: 8000,
+              })
+            }
+          }
         } catch (erroLote: any) {
           const statusLote = Number(erroLote?.status || 0)
           if (ehErro429(erroLote) || statusLote >= 500 || statusLote === 0) {
@@ -1037,18 +1049,24 @@ export function FolhaPontoGrade() {
       }
       // RETRY EM LOTE: mesmas regras do autosave — uma única requisição com os
       // dias pendentes, em vez de um PATCH por dia (que estourava o rate limit).
+      // Dias recusados pelo bloqueio ficam pendentes (linha vermelha) com o
+      // motivo no toast; os demais saem da pendência e são gravados.
       let persistidos: PontoLancamentoDiario[] = []
       try {
-        await salvarDiasEmLote(folha!.id, Array.from(destino.values()), () =>
+        const resultado = await salvarDiasEmLote(folha!.id, Array.from(destino.values()), () =>
           setStatusAutosave('tentando_novamente'),
         )
-        persistidos = Array.from(destino.values())
+        const idsFalhados = new Set((resultado.falhados || []).map((f) => f.id))
+        persistidos = Array.from(destino.values()).filter((i) => !idsFalhados.has(i.id as string))
         setIdsPendentesAutosave((prevSet) => {
           const novo = new Set(prevSet)
           for (const idr of persistidos) novo.delete(idr.id as string)
           return novo
         })
         setIdsSalvandoAgora(new Set())
+        for (const f of resultado.falhados || []) {
+          toast.error(`Preenchimento não salvo (dia ${f.id}): ${f.mensagem}`, { duration: 8000 })
+        }
       } catch (erroLote: any) {
         const statusLote = Number(erroLote?.status || 0)
         if (!(ehErro429(erroLote) || statusLote >= 500 || statusLote === 0)) throw erroLote
