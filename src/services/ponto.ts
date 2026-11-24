@@ -32,6 +32,13 @@ import {
   validarGradeDentroDaJanela,
   type JanelaContrato,
 } from '@/lib/pontoJanelaContrato'
+import {
+  obterPeriodosFeriasColaborador,
+  diaEmFerias,
+  diaFuturo,
+  rotuloAvisoDiaFuturo,
+  normalizarLancamentosDiaFuturoEFerias,
+} from '@/lib/pontoDiaFuturoFerias'
 import { comRetry429 } from '@/lib/pontoAutosave'
 
 /**
@@ -450,6 +457,10 @@ export async function gerarFolhasCiclo(dados: {
  * data de rescisão — dias fora da janela NASCEM vazios/bloqueados (tipo_dia
  * 'afastado', aviso 'Fora do contrato: ...'), gerente e RH também bloqueados,
  * reabertura por RH NÃO autoriza dia fora do contrato.
+ * DIA FUTURO + FÉRIAS: dias > hoje nascem SEM horário padrão (só é possível
+ * preencher hoje ou dias passados) e dias dentro de período de férias
+ * (ferias_eventos inicio/fim_realizado; fallback ferias_periodos em gozo)
+ * nascem tipo_dia 'ferias', vazios e bloqueados — mesmo tratamento de 'afastado'.
  * Cria uma nova folha de ponto e popula os lançamentos do período (26 a 25)
  */
 export async function criarFolhaPonto(dados: {
@@ -600,6 +611,22 @@ export async function criarFolhaPonto(dados: {
     console.warn('Falha ao resolver janela de contrato na criação da folha:', errJanela)
   }
 
+  // DIA FUTURO + FÉRIAS: resolve os períodos de férias do colaborador para
+  // marcar na criação os dias em gozo como 'ferias' (vazios e bloqueados) e
+  // NÃO gravar horário padrão em dias > hoje.
+  let periodosFeriasCriacao: Awaited<ReturnType<typeof obterPeriodosFeriasColaborador>> = []
+  try {
+    periodosFeriasCriacao = await obterPeriodosFeriasColaborador(dados.colaboradorId)
+  } catch (errFerias) {
+    console.warn('Falha ao resolver períodos de férias na criação da folha:', errFerias)
+  }
+  const hojeIsoCriacao = (() => {
+    const h = new Date()
+    return `${h.getFullYear()}-${String(h.getMonth() + 1).padStart(2, '0')}-${String(
+      h.getDate(),
+    ).padStart(2, '0')}`
+  })()
+
   // Criar os lançamentos diários vazios
   for (const item of datasGrade) {
     const bancoTipoInicial = isLojaShopping
@@ -616,9 +643,19 @@ export async function criarFolhaPonto(dados: {
       : false
     const motivoFora =
       foraJanela && janelaContrato ? rotuloAvisoJanela(item.dataIso, janelaContrato) : ''
-    const ehFolgaInicial = !ehAfastado && !foraJanela && item.diaSemana === 'DOM'
-    const tipoDiaInicial: TipoDiaPonto =
-      ehAfastado || foraJanela ? 'afastado' : ehFolgaInicial ? 'folga' : 'trabalho'
+    const avisoFeriasCriacao = diaEmFerias(item.dataIso, periodosFeriasCriacao)
+    const ehDiaFerias = Boolean(avisoFeriasCriacao) && !ehAfastado && !foraJanela
+    const ehDiaFuturo = item.dataIso > hojeIsoCriacao
+    // Dia futuro e dia de férias NUNCA nascem com folga/horário padrão.
+    const ehFolgaInicial =
+      !ehAfastado && !foraJanela && !ehDiaFerias && !ehDiaFuturo && item.diaSemana === 'DOM'
+    const tipoDiaInicial: TipoDiaPonto = ehDiaFerias
+      ? 'ferias'
+      : ehAfastado || foraJanela
+        ? 'afastado'
+        : ehFolgaInicial
+          ? 'folga'
+          : 'trabalho'
 
     await pb.collection('ponto_lancamentos_diarios').create({
       folha_id: folha.id,
@@ -645,11 +682,13 @@ export async function criarFolhaPonto(dados: {
       inconsistencias: [],
       justificativa: foraJanela
         ? motivoFora || 'Fora do contrato'
-        : ehAfastado
-          ? afastamentoMotivo
-            ? `Afastamento: ${afastamentoMotivo}`
-            : 'Afastamento'
-          : '',
+        : ehDiaFerias
+          ? avisoFeriasCriacao
+          : ehAfastado
+            ? afastamentoMotivo
+              ? `Afastamento: ${afastamentoMotivo}`
+              : 'Afastamento'
+            : '',
     })
   }
 
@@ -703,6 +742,35 @@ export async function salvarGradePonto(
     )
     lancamentosJanela = janelada
     validarGradeDentroDaJanela(lancamentos, janelaContratoSave)
+  }
+
+  // DIA FUTURO + FÉRIAS: dias > hoje e dias dentro de período de férias voltam
+  // vazios/bloqueados ANTES do recálculo; batida enviada neles é recusada com
+  // erro claro — gerente e RH também bloqueados (o hook ponto_bloqueio.js
+  // revalida cada dia no servidor).
+  try {
+    let colabIdFeriasSave = ''
+    try {
+      colabIdFeriasSave =
+        (await pb.collection('ponto_folhas').getOne<PontoFolha>(folhaId)).colaborador_id || ''
+    } catch {
+      /* intentionally ignored */
+    }
+    if (colabIdFeriasSave) {
+      const periodosFeriasSave = await obterPeriodosFeriasColaborador(colabIdFeriasSave)
+      const normFuturo = normalizarLancamentosDiaFuturoEFerias(
+        lancamentosJanela,
+        periodosFeriasSave,
+        true,
+      )
+      if (normFuturo.erro) {
+        throw new Error(`BLOQUEIO — ${normFuturo.erro}`)
+      }
+      lancamentosJanela = normFuturo.lancamentos
+    }
+  } catch (errFuturo) {
+    if (errFuturo instanceof Error && errFuturo.message.startsWith('BLOQUEIO')) throw errFuturo
+    console.warn('Falha ao validar dia futuro/férias no salvamento da grade:', errFuturo)
   }
 
   // Recalcular e validar (sobre a grade JÁ JANELADA)
@@ -986,6 +1054,30 @@ export async function fecharFolhaPonto(dados: {
     if (errJanelaFech instanceof Error && errJanelaFech.message.startsWith('BLOQUEIO'))
       throw errJanelaFech
     console.warn('Falha ao validar janela de contrato no fechamento:', errJanelaFech)
+  }
+
+  // DIA FUTURO + FÉRIAS: o fechamento recusa dia com batida > hoje ou dentro
+  // de período de férias — gerente e RH também bloqueados (o hook revalida).
+  try {
+    if (folha.colaborador_id) {
+      const periodosFech = await obterPeriodosFeriasColaborador(folha.colaborador_id)
+      const ofensorFuturo = lancamentosFolha.find(
+        (l) =>
+          l.data &&
+          (diaFuturo(l.data) || Boolean(diaEmFerias(l.data, periodosFech))) &&
+          ((l.entrada && l.entrada.trim() !== '') || (l.saida && l.saida.trim() !== '')),
+      )
+      if (ofensorFuturo) {
+        const avisoFeriasFech = diaEmFerias(ofensorFuturo.data, periodosFech)
+        throw new Error(
+          `BLOQUEIO — ${avisoFeriasFech ? 'FÉRIAS: ' + avisoFeriasFech : 'DIA FUTURO: ' + rotuloAvisoDiaFuturo()}. O fechamento exige a grade sem batidas em dia futuro ou em férias.`,
+        )
+      }
+    }
+  } catch (errFuturoFech) {
+    if (errFuturoFech instanceof Error && errFuturoFech.message.startsWith('BLOQUEIO'))
+      throw errFuturoFech
+    console.warn('Falha ao validar dia futuro/férias no fechamento:', errFuturoFech)
   }
 
   const agoraIso = new Date().toISOString()
@@ -1346,6 +1438,30 @@ export async function editarFolhaPontoAdmin(dados: {
       if (errJanelaAdmin instanceof Error && errJanelaAdmin.message.startsWith('BLOQUEIO'))
         throw errJanelaAdmin
       console.warn('Falha ao validar janela de contrato na edição administrativa:', errJanelaAdmin)
+    }
+    // DIA FUTURO + FÉRIAS: edição administrativa não grava dia > hoje nem dia
+    // de férias (mesmo padrão da janela de contrato; o hook revalida no servidor).
+    try {
+      const colabIdAdminFerias = String((folhaAnterior as any).colaborador_id || '')
+      if (colabIdAdminFerias) {
+        const periodosAdminFerias = await obterPeriodosFeriasColaborador(colabIdAdminFerias)
+        const ofensorFuturoAdmin = lancamentosFolha.find(
+          (l) =>
+            l.data &&
+            (diaFuturo(l.data) || Boolean(diaEmFerias(l.data, periodosAdminFerias))) &&
+            ((l.entrada && l.entrada.trim() !== '') || (l.saida && l.saida.trim() !== '')),
+        )
+        if (ofensorFuturoAdmin) {
+          const avisoFeriasAdmin = diaEmFerias(ofensorFuturoAdmin.data, periodosAdminFerias)
+          throw new Error(
+            `BLOQUEIO — ${avisoFeriasAdmin ? 'FÉRIAS: ' + avisoFeriasAdmin : 'DIA FUTURO: ' + rotuloAvisoDiaFuturo()}. Zere o dia antes de alterar a folha.`,
+          )
+        }
+      }
+    } catch (errFuturoAdmin) {
+      if (errFuturoAdmin instanceof Error && errFuturoAdmin.message.startsWith('BLOQUEIO'))
+        throw errFuturoAdmin
+      console.warn('Falha ao validar dia futuro/férias na edição administrativa:', errFuturoAdmin)
     }
   }
 
