@@ -315,6 +315,14 @@ export const AdminUsuarios: React.FC = () => {
       return
     }
 
+    if (submoduloId === 'inicio') {
+      toast({
+        title: 'Módulo sempre ativo',
+        description: 'O módulo Início é sempre visível a qualquer usuário logado.',
+      })
+      return
+    }
+
     setMatriz((prev) => {
       const clone: MatrizPermissoes = { ...prev }
       const perfilObj: Record<SubmoduloPermissao, AcoesPermissao> = {
@@ -330,13 +338,14 @@ export const AdminUsuarios: React.FC = () => {
     })
   }
 
-  // Marcar todos ou desmarcar todos de uma linha (submódulo)
+  // Marcar todos ou desmarcar todos de uma linha (submódulo; Início fica sempre ativo)
   const handleToggleLinha = (
     perfilKey: string,
     submoduloId: SubmoduloPermissao,
     marcarTodos: boolean,
   ) => {
     if (perfilKey === 'Administrador') return
+    if (submoduloId === 'inicio') return
     setMatriz((prev) => {
       const clone: MatrizPermissoes = { ...prev }
       const perfilObj: Record<SubmoduloPermissao, AcoesPermissao> = {
@@ -354,7 +363,7 @@ export const AdminUsuarios: React.FC = () => {
     })
   }
 
-  // Marcar todas as permissões do perfil
+  // Marcar todas as permissões do perfil (Início fica sempre ativo)
   const handleMarcarTodasPerfil = (perfilKey: string, valor: boolean) => {
     if (perfilKey === 'Administrador') return
     setMatriz((prev) => {
@@ -364,12 +373,15 @@ export const AdminUsuarios: React.FC = () => {
         ...(clone[perfilKey] || {}),
       }
       for (const sub of SUBMODULOS_CONFIG) {
-        perfilObj[sub.id] = {
-          visualizar: valor,
-          criar: valor,
-          editar: valor,
-          excluir: valor,
-        }
+        perfilObj[sub.id] =
+          sub.id === 'inicio'
+            ? { visualizar: true, criar: true, editar: true, excluir: true }
+            : {
+                visualizar: valor,
+                criar: valor,
+                editar: valor,
+                excluir: valor,
+              }
       }
       clone[perfilKey] = perfilObj
       return clone
@@ -454,8 +466,12 @@ export const AdminUsuarios: React.FC = () => {
     const novaListaCustom = [...perfisCustomizados, novoPerfil]
 
     // Inicializar permissões zeradas na matriz para o novo perfil
+    // (Início fica sempre ativo a qualquer usuário logado)
     const novaMatriz = { ...matriz }
-    novaMatriz[novoPerfil.key] = criarSubmodulosZerados()
+    novaMatriz[novoPerfil.key] = {
+      ...criarSubmodulosZerados(),
+      inicio: { visualizar: true, criar: true, editar: true, excluir: true },
+    }
 
     try {
       await salvarPerfisCustomizados(novaListaCustom)
@@ -670,6 +686,8 @@ export const AdminUsuarios: React.FC = () => {
           ...criarSubmodulosZerados(),
           ...(novaMatriz[oldKey] || {}),
           ...permissoesLojaEmEdicao,
+          // Início fica sempre ativo a qualquer usuário logado
+          inicio: { visualizar: true, criar: true, editar: true, excluir: true },
         }
         if (oldKey !== newKey && novaMatriz[oldKey]) {
           novaMatriz[newKey] = novaMatriz[oldKey]
@@ -1495,12 +1513,15 @@ export const AdminUsuarios: React.FC = () => {
                             </tr>
 
                             {submodulosDoGrupo.map((sub) => {
-                              const perm = matriz[perfilAtivoAba]?.[sub.id] || {
-                                visualizar: false,
-                                criar: false,
-                                editar: false,
-                                excluir: false,
-                              }
+                              const inicioSempreAtivo = sub.id === 'inicio'
+                              const perm = inicioSempreAtivo
+                                ? { visualizar: true, criar: true, editar: true, excluir: true }
+                                : matriz[perfilAtivoAba]?.[sub.id] || {
+                                    visualizar: false,
+                                    criar: false,
+                                    editar: false,
+                                    excluir: false,
+                                  }
 
                               const todosMarcados =
                                 perm.visualizar && perm.criar && perm.editar && perm.excluir
@@ -1510,7 +1531,9 @@ export const AdminUsuarios: React.FC = () => {
                                   <td className="p-3 pl-5">
                                     <div className="font-semibold text-slate-900">{sub.nome}</div>
                                     <div className="text-[11px] text-slate-500 font-normal">
-                                      {sub.descricao}
+                                      {inicioSempreAtivo
+                                        ? 'Módulo sempre ativo a qualquer usuário logado'
+                                        : sub.descricao}
                                     </div>
                                   </td>
 
@@ -1519,6 +1542,7 @@ export const AdminUsuarios: React.FC = () => {
                                     <div className="flex justify-center">
                                       <Checkbox
                                         checked={perm.visualizar}
+                                        disabled={inicioSempreAtivo}
                                         onCheckedChange={() =>
                                           handleTogglePermissao(
                                             perfilAtivoAba,
@@ -1536,6 +1560,7 @@ export const AdminUsuarios: React.FC = () => {
                                     <div className="flex justify-center">
                                       <Checkbox
                                         checked={perm.criar}
+                                        disabled={inicioSempreAtivo}
                                         onCheckedChange={() =>
                                           handleTogglePermissao(perfilAtivoAba, sub.id, 'criar')
                                         }
@@ -1549,6 +1574,7 @@ export const AdminUsuarios: React.FC = () => {
                                     <div className="flex justify-center">
                                       <Checkbox
                                         checked={perm.editar}
+                                        disabled={inicioSempreAtivo}
                                         onCheckedChange={() =>
                                           handleTogglePermissao(perfilAtivoAba, sub.id, 'editar')
                                         }
@@ -1562,6 +1588,7 @@ export const AdminUsuarios: React.FC = () => {
                                     <div className="flex justify-center">
                                       <Checkbox
                                         checked={perm.excluir}
+                                        disabled={inicioSempreAtivo}
                                         onCheckedChange={() =>
                                           handleTogglePermissao(perfilAtivoAba, sub.id, 'excluir')
                                         }
@@ -1576,12 +1603,17 @@ export const AdminUsuarios: React.FC = () => {
                                       type="button"
                                       size="sm"
                                       variant="ghost"
+                                      disabled={inicioSempreAtivo}
                                       onClick={() =>
                                         handleToggleLinha(perfilAtivoAba, sub.id, !todosMarcados)
                                       }
                                       className="text-[10px] h-6 px-2 text-slate-500 hover:text-slate-900"
                                     >
-                                      {todosMarcados ? 'Zerar' : 'Tudo'}
+                                      {inicioSempreAtivo
+                                        ? 'Sempre'
+                                        : todosMarcados
+                                          ? 'Zerar'
+                                          : 'Tudo'}
                                     </Button>
                                   </td>
                                 </tr>
@@ -2119,7 +2151,9 @@ export const AdminUsuarios: React.FC = () => {
                       editar: false,
                       excluir: false,
                     }
+                    const inicioSempreAtivo = m.id === 'inicio'
                     const toggle = (acao: keyof AcoesPermissao) => {
+                      if (inicioSempreAtivo) return
                       setPermissoesLojaEmEdicao((prev) => ({
                         ...prev,
                         [m.id]: {
@@ -2137,7 +2171,14 @@ export const AdminUsuarios: React.FC = () => {
                         key={m.id}
                         className="flex items-center justify-between gap-3 rounded border border-slate-100 bg-white px-2.5 py-1.5"
                       >
-                        <span className="text-xs font-medium text-slate-800">{m.nome}</span>
+                        <span className="text-xs font-medium text-slate-800">
+                          {m.nome}
+                          {inicioSempreAtivo && (
+                            <span className="ml-2 text-[10px] font-normal text-slate-400">
+                              módulo sempre ativo
+                            </span>
+                          )}
+                        </span>
                         <div className="flex items-center gap-3">
                           {(
                             [
@@ -2149,10 +2190,15 @@ export const AdminUsuarios: React.FC = () => {
                           ).map(([acao, rotulo]) => (
                             <label
                               key={acao}
-                              className="flex items-center gap-1 text-[11px] text-slate-600 cursor-pointer select-none"
+                              className={`flex items-center gap-1 text-[11px] text-slate-600 select-none ${
+                                inicioSempreAtivo
+                                  ? 'opacity-60 cursor-not-allowed'
+                                  : 'cursor-pointer'
+                              }`}
                             >
                               <Checkbox
-                                checked={Boolean(perm[acao])}
+                                checked={inicioSempreAtivo ? true : Boolean(perm[acao])}
+                                disabled={inicioSempreAtivo}
                                 onCheckedChange={() => toggle(acao)}
                                 className={
                                   acao === 'excluir'

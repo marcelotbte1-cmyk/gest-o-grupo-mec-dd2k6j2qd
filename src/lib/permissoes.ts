@@ -742,42 +742,55 @@ const PADROES_EXTRAS_POR_PERFIL: Record<
 }
 
 /**
+ * Módulo Início é SEMPRE visível a qualquer usuário logado (decisão do usuário):
+ * entra como TOTAL em todos os perfis, sobrescrevendo qualquer valor derivado.
+ */
+const aplicarInicioSempreAtivo = (matriz: MatrizPermissoes): MatrizPermissoes => {
+  for (const perfilKey of Object.keys(matriz)) {
+    matriz[perfilKey]['inicio'] = { ...TOTAL_TOTAL }
+  }
+  return matriz
+}
+
+/**
  * Matriz padrão derivada DO REGISTRO: para cada perfil, cada submódulo recebe
  * as ações declaradas em padroesPerfil do módulo (registro vence sobre os
  * padrões de comportamento geral), e o que não foi declarado fica zerado.
  * Módulo novo declarado no registro já entra aqui automaticamente.
  */
-export const PERMISSOES_PADRAO: MatrizPermissoes = (() => {
-  const matriz = {} as MatrizPermissoes
+export const PERMISSOES_PADRAO: MatrizPermissoes = aplicarInicioSempreAtivo(
+  (() => {
+    const matriz = {} as MatrizPermissoes
 
-  // Perfis base na ordem de exibição
-  const chavesPerfis = PERFIS_LISTA.map((p) => p.key)
+    // Perfis base na ordem de exibição
+    const chavesPerfis = PERFIS_LISTA.map((p) => p.key)
 
-  for (const chavePerfil of chavesPerfis) {
-    const linhaPerfil = {} as Record<SubmoduloPermissao, AcoesPermissao>
-    if (chavePerfil === 'Administrador') {
-      // Administrador tem SEMPRE acesso total a todos os submódulos
-      for (const item of SUBMODULOS_CONFIG) {
-        linhaPerfil[item.id] = { ...TOTAL_TOTAL }
-      }
-    } else {
-      const extras = PADROES_EXTRAS_POR_PERFIL[chavePerfil] || {}
-      for (const item of SUBMODULOS_CONFIG) {
-        linhaPerfil[item.id] = {
-          ...(extras[item.id] ||
-            item.padroesPerfil?.[chavePerfil] || {
-              visualizar: false,
-              criar: false,
-              editar: false,
-              excluir: false,
-            }),
+    for (const chavePerfil of chavesPerfis) {
+      const linhaPerfil = {} as Record<SubmoduloPermissao, AcoesPermissao>
+      if (chavePerfil === 'Administrador') {
+        // Administrador tem SEMPRE acesso total a todos os submódulos
+        for (const item of SUBMODULOS_CONFIG) {
+          linhaPerfil[item.id] = { ...TOTAL_TOTAL }
+        }
+      } else {
+        const extras = PADROES_EXTRAS_POR_PERFIL[chavePerfil] || {}
+        for (const item of SUBMODULOS_CONFIG) {
+          linhaPerfil[item.id] = {
+            ...(extras[item.id] ||
+              item.padroesPerfil?.[chavePerfil] || {
+                visualizar: false,
+                criar: false,
+                editar: false,
+                excluir: false,
+              }),
+          }
         }
       }
+      matriz[chavePerfil] = linhaPerfil
     }
-    matriz[chavePerfil] = linhaPerfil
-  }
-  return matriz
-})()
+    return matriz
+  })(),
+)
 
 const STORAGE_KEY = 'grupomec_permissoes_granulares_v1'
 const PARAM_CHAVE = 'permissoes_granulares_config'
@@ -1238,6 +1251,10 @@ function mesclarComPadrao(parcial: any): MatrizPermissoes {
       }
     }
   }
+
+  // Módulo Início é sempre ativo a qualquer usuário logado (decisão do usuário):
+  // reafirmado também sobre matrizes já salvas, para consistência com o menu
+  aplicarInicioSempreAtivo(base)
 
   // Administrador é sempre total
   base.Administrador = JSON.parse(JSON.stringify(PERMISSOES_PADRAO.Administrador))

@@ -111,6 +111,22 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
       return <Navigate to="/" replace />
     }
 
+    // Regra específica da rota /perdas para usuários de loja/gerente:
+    // Apenas lojas L06 e L11 têm permissão. Demais lojas são bloqueadas mesmo se tentarem acessar diretamente pela URL.
+    if (location.pathname === '/perdas') {
+      const codigoLojaUsuario = (user?.loja_codigo || '').trim().toUpperCase().replace(/\D/g, '')
+      const codigoNorm = codigoLojaUsuario ? `L${codigoLojaUsuario.padStart(2, '0')}` : ''
+      const lojasPermitidasPerdas = ['L06', 'L11']
+      if (!lojasPermitidasPerdas.includes(codigoNorm)) {
+        toast({
+          title: 'Acesso Restrito',
+          description: 'O módulo Perdas está disponível apenas para as lojas L06 e L11.',
+          variant: 'destructive',
+        })
+        return <Navigate to="/" replace />
+      }
+    }
+
     // Regra específica da rota /mercado-semanal para usuários de loja/gerente:
     // Apenas lojas L01, L06 e L11 têm permissão. L02 e demais são bloqueadas mesmo se tentarem acessar diretamente pela URL.
     if (location.pathname === '/mercado-semanal') {
@@ -248,7 +264,7 @@ export function App() {
                 <Route
                   path="/caixinha"
                   element={
-                    <ProtectedRoute submodulo="fechamentos" acao="visualizar">
+                    <ProtectedRoute submodulo="caixinha" acao="visualizar">
                       <Caixinha />
                     </ProtectedRoute>
                   }

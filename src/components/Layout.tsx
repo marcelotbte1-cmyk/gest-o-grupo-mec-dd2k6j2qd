@@ -199,6 +199,14 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const isPerfilLojaOuGerente =
     !isAdmin && (ehPerfilLojaOuGerente(perfil) || (!perfil && lojasAutorizadas.length === 1))
 
+  // Código normalizado da loja ativa (ex.: "L06") — usado nos gates de módulos
+  // restritos a lojas específicas (Perdas: apenas L06 e L11).
+  const codigoLojaAtivaNorm = (() => {
+    const codigo = (lojaAtiva?.codigo || '').trim().toUpperCase().replace(/\D/g, '')
+    return codigo ? `L${codigo.padStart(2, '0')}` : ''
+  })()
+  const lojaPodeVerPerdas = ['L06', 'L11'].includes(codigoLojaAtivaNorm)
+
   const navFinanceiro = isPerfilLojaOuGerente
     ? [
         { label: 'Início', path: '/', icon: Store, visible: true },
@@ -332,7 +340,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           label: 'Perdas',
           path: '/perdas',
           icon: PackageMinus,
-          visible: can('perdas', 'visualizar'),
+          // Módulo restrito às lojas L06 e L11 (mesma regra do gate de rota em App.tsx)
+          visible: can('perdas', 'visualizar') && lojaPodeVerPerdas,
         },
         {
           label: 'Manutenção',
@@ -358,7 +367,13 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           label: 'Perdas',
           path: '/perdas',
           icon: PackageMinus,
-          visible: can('perdas', 'visualizar'),
+          // Módulo restrito às lojas L06 e L11 (mesma regra do gate de rota em App.tsx);
+          // perfis de escritório (Admin/Financeiro/Auxiliar) mantêm o acesso
+          visible:
+            !isPerfilLojaOuGerente ||
+            lojaPodeVerPerdas ||
+            isAdmin ||
+            ['Financeiro', 'Auxiliar Financeiro'].includes(perfil || ''),
         },
         {
           label: 'Compras',
