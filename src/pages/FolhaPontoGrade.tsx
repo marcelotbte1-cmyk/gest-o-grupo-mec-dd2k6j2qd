@@ -78,7 +78,12 @@ import {
   editarFolhaPontoAdmin,
   reabrirDiaPontoRHAdmin,
 } from '@/services/ponto'
-import { idsLancamentosAlterados, comRetry429, ehErro429 } from '@/lib/pontoAutosave'
+import {
+  idsLancamentosAlterados,
+  comRetry429,
+  ehErro429,
+  salvarDiasEmLote,
+} from '@/lib/pontoAutosave'
 import {
   validarIntervalosCLTGrade,
   montarMensagemBloqueioIntervalos,
@@ -819,84 +824,59 @@ export function FolhaPontoGrade() {
       })
 
       try {
-        // Envia SOMENTE os registros alterados — cada PATCH com retry automático
-        // (1s, 3s, 8s) quando o servidor recusar com 429 (rate limit).
+        // SALVAR EM LOTE: envia TODOS os dias alterados numa ÚNICA requisição
+        // (POST /backend/v1/ponto/batch) — antes eram ~30 PATCHs por folha, que
+        // estouravam o rate limit (429). Cada dia é validado no servidor pelos
+        // hooks ponto_bloqueio.js; recusa em um dia aborta o lote com 400.
+        // Retry automático (1s, 3s, 8s) quando o servidor recusar com 429.
         const destino = new Map<string, PontoLancamentoDiario>()
         for (const item of atual.lancamentosAtualizados) {
           if (item.id && idsNoLote.has(item.id)) destino.set(item.id, item)
         }
-        const persistidos: PontoLancamentoDiario[] = []
-        for (const item of destino.values()) {
-          try {
-            const gravado = await comRetry429(
-              () =>
-                pb
-                  .collection('ponto_lancamentos_diarios')
-                  .update<PontoLancamentoDiario>(item.id as string, {
-                    tipo_dia: item.tipo_dia || (item.eh_folga ? 'folga' : 'trabalho'),
-                    tipo_atestado: item.tipo_atestado || '',
-                    atestado_dias: item.atestado_dias || 0,
-                    atestado_referencia: item.atestado_referencia || '',
-                    horas_justificadas_minutos: item.horas_justificadas_minutos || 0,
-                    horas_compensar_minutos: item.horas_compensar_minutos || 0,
-                    eh_feriado: Boolean(item.eh_feriado),
-                    nome_feriado: item.nome_feriado || '',
-                    eh_folga: (item.tipo_dia || (item.eh_folga ? 'folga' : 'trabalho')) === 'folga',
-                    entrada: item.entrada || '',
-                    intervalo1_saida: item.intervalo1_saida || '',
-                    intervalo1_retorno: item.intervalo1_retorno || '',
-                    intervalo2_saida: item.intervalo2_saida || '',
-                    intervalo2_retorno: item.intervalo2_retorno || '',
-                    saida: item.saida || '',
-                    horas_trabalhadas_minutos: item.horas_trabalhadas_minutos || 0,
-                    jornada_prevista_minutos: item.jornada_prevista_minutos || 0,
-                    credito_minutos: item.credito_minutos || 0,
-                    debito_minutos: item.debito_minutos || 0,
-                    saldo_dia_minutos: item.saldo_dia_minutos || 0,
-                    banco_tipo: item.banco_tipo || 'normal',
-                    inconsistencias: item.inconsistencias || [],
-                    justificativa: item.justificativa || '',
-                  }),
-              (tentativa) => {
-                // Ainda em retry — linha mostra 'Não salvou — tentando de novo'
-                setIdsSalvandoAgora((prev) => {
-                  const novo = new Set(prev)
-                  novo.delete(item.id as string)
-                  return novo
-                })
-                setIdsPendentesAutosave((prev) => new Set(prev).add(item.id as string))
-                setStatusAutosave('tentando_novamente')
-                console.warn(
-                  `Autosave do ponto: 429 no registro ${item.id}, tentativa ${tentativa} após backoff`,
-                )
-              },
-            )
-            persistidos.push(gravado)
+        const itensLote = Array.from(destino.values())
+        let persistidos: PontoLancamentoDiario[] = []
+        try {
+          await comRetry429(
+            () => salvarDiasEmLote(atual.folha.id, itensLote),
+            (tentativa) => {
+              // Ainda em retry — linhas mostram 'Não salvou — tentando de novo'
+              setStatusAutosave('tentando_novamente')
+              console.warn(
+                `Autosave do ponto: 429 no lote (folha ${atual.folha.id}), tentativa ${tentativa} após backoff`,
+              )
+            },
+          )
+          // Lote gravado por inteiro: todos os dias alterados confirmados.
+          persistidos = itensLote.map((item) => item)
+          setIdsSalvandoAgora(new Set())
+          setIdsPendentesAutosave((prev) => {
+            const novo = new Set(prev)
+            for (const idr of idsNoLote) novo.delete(idr)
+            return novo
+          })
+        } catch (erroLote: any) {
+          const statusLote = Number(erroLote?.status || 0)
+          if (ehErro429(erroLote) || statusLote >= 500 || statusLote === 0) {
+            // 429 esgotado (ou erro transitório): dado fica pendente no estado e
+            // as linhas sinalizam — o usuário pode tentar de novo manualmente.
             setIdsSalvandoAgora((prev) => {
               const novo = new Set(prev)
-              novo.delete(gravado.id)
+              for (const idr of idsNoLote) novo.delete(idr)
               return novo
             })
             setIdsPendentesAutosave((prev) => {
               const novo = new Set(prev)
-              novo.delete(gravado.id)
+              for (const idr of idsNoLote) novo.add(idr)
               return novo
             })
-          } catch (erroRegistro: any) {
-            // 429 esgotado (ou outro erro): dado fica pendente no estado e a
-            // linha sinaliza — o usuário pode tentar de novo manualmente.
-            if (ehErro429(erroRegistro)) {
-              setIdsSalvandoAgora((prev) => {
-                const novo = new Set(prev)
-                novo.delete(item.id as string)
-                return novo
-              })
-              setIdsPendentesAutosave((prev) => new Set(prev).add(item.id as string))
-              setStatusAutosave('erro')
-              continue
-            }
-            throw erroRegistro
+            setStatusAutosave('erro')
+            toast.error(
+              'Não foi possível salvar agora (servidor ocupado ou conexão instável). O conteúdo digitado está preservado — clique em "Tentar de novo" ou continue editando.',
+              { duration: 8000 },
+            )
+            return
           }
+          throw erroLote
         }
 
         // Atualiza o estado local com o que o servidor confirmou (sem sobrescrever
@@ -933,11 +913,7 @@ export function FolhaPontoGrade() {
           }
         }
 
-        setStatusAutosave(() => {
-          // Se algum registro ficou pendente, a linha mostra o erro — o status
-          // global permanece 'erro' mesmo com parte do lote gravada.
-          return idsPendentesAutosave.size > 0 ? 'erro' : 'salvo'
-        })
+        setStatusAutosave(idsPendentesAutosave.size > 0 ? 'erro' : 'salvo')
         const agora = new Date()
         const hh = String(agora.getHours()).padStart(2, '0')
         const mm = String(agora.getMinutes()).padStart(2, '0')
@@ -996,53 +972,24 @@ export function FolhaPontoGrade() {
       for (const item of lancamentos) {
         if (item.id && pendentes.includes(item.id)) destino.set(item.id, item)
       }
-      const persistidos: PontoLancamentoDiario[] = []
-      for (const item of destino.values()) {
-        try {
-          const gravado = await comRetry429(() =>
-            pb
-              .collection('ponto_lancamentos_diarios')
-              .update<PontoLancamentoDiario>(item.id as string, {
-                tipo_dia: item.tipo_dia || (item.eh_folga ? 'folga' : 'trabalho'),
-                tipo_atestado: item.tipo_atestado || '',
-                atestado_dias: item.atestado_dias || 0,
-                atestado_referencia: item.atestado_referencia || '',
-                horas_justificadas_minutos: item.horas_justificadas_minutos || 0,
-                horas_compensar_minutos: item.horas_compensar_minutos || 0,
-                eh_feriado: Boolean(item.eh_feriado),
-                nome_feriado: item.nome_feriado || '',
-                eh_folga: (item.tipo_dia || (item.eh_folga ? 'folga' : 'trabalho')) === 'folga',
-                entrada: item.entrada || '',
-                intervalo1_saida: item.intervalo1_saida || '',
-                intervalo1_retorno: item.intervalo1_retorno || '',
-                intervalo2_saida: item.intervalo2_saida || '',
-                intervalo2_retorno: item.intervalo2_retorno || '',
-                saida: item.saida || '',
-                horas_trabalhadas_minutos: item.horas_trabalhadas_minutos || 0,
-                jornada_prevista_minutos: item.jornada_prevista_minutos || 0,
-                credito_minutos: item.credito_minutos || 0,
-                debito_minutos: item.debito_minutos || 0,
-                saldo_dia_minutos: item.saldo_dia_minutos || 0,
-                banco_tipo: item.banco_tipo || 'normal',
-                inconsistencias: item.inconsistencias || [],
-                justificativa: item.justificativa || '',
-              }),
-          )
-          persistidos.push(gravado)
-          setIdsPendentesAutosave((prevSet) => {
-            const novo = new Set(prevSet)
-            novo.delete(gravado.id)
-            return novo
-          })
-          setIdsSalvandoAgora((prevSet) => {
-            const novo = new Set(prevSet)
-            novo.delete(gravado.id)
-            return novo
-          })
-        } catch (erroRegistro) {
-          if (ehErro429(erroRegistro)) continue
-          throw erroRegistro
-        }
+      // RETRY EM LOTE: mesmas regras do autosave — uma única requisição com os
+      // dias pendentes, em vez de um PATCH por dia (que estourava o rate limit).
+      let persistidos: PontoLancamentoDiario[] = []
+      try {
+        await salvarDiasEmLote(folha!.id, Array.from(destino.values()), () =>
+          setStatusAutosave('tentando_novamente'),
+        )
+        persistidos = Array.from(destino.values())
+        setIdsPendentesAutosave((prevSet) => {
+          const novo = new Set(prevSet)
+          for (const idr of persistidos) novo.delete(idr.id as string)
+          return novo
+        })
+        setIdsSalvandoAgora(new Set())
+      } catch (erroLote: any) {
+        const statusLote = Number(erroLote?.status || 0)
+        if (!(ehErro429(erroLote) || statusLote >= 500 || statusLote === 0)) throw erroLote
+        // 429 esgotado / erro transitório: mantém pendentes; toast abaixo.
       }
       if (persistidos.length > 0) {
         const mapaPersistidos = new Map(persistidos.map((p) => [p.id, p]))
@@ -1054,7 +1001,7 @@ export function FolhaPontoGrade() {
         )
       }
       setStatusAutosave(idsPendentesAutosave.size === 0 ? 'salvo' : 'erro')
-      toast.success('Salvamento concluído após nova tentativa.')
+      if (persistidos.length > 0) toast.success('Salvamento concluído após nova tentativa.')
     } catch (e: any) {
       console.error('Erro no retry manual do autosave:', e)
       toast.error(e?.message || 'Não foi possível salvar agora. Tente novamente.')
@@ -2421,21 +2368,23 @@ export function FolhaPontoGrade() {
                     <tr
                       key={item.id || index}
                       className={`transition-colors ${
-                        temBloqueio
-                          ? 'bg-red-100/80 hover:bg-red-200/70 border-l-4 border-l-red-600'
-                          : temVermelho
-                            ? 'bg-rose-50/70 hover:bg-rose-100/60 border-l-4 border-l-rose-500'
-                            : diaForaJanela(index)
-                              ? 'bg-orange-50 text-slate-400 hover:bg-orange-100/60 border-l-4 border-l-orange-400'
-                              : diaSolicitado(index)
-                                ? 'bg-amber-50 hover:bg-amber-100/70 border-l-4 border-l-amber-500'
-                                : item.eh_folga
-                                  ? 'bg-slate-50/90 text-slate-400'
-                                  : ehDomingoOuFeriado
-                                    ? 'bg-indigo-50/30'
-                                    : index % 2 === 0
-                                      ? 'bg-white'
-                                      : 'bg-slate-50/30'
+                        statusLancamento(item.id) === 'pendentes'
+                          ? 'bg-red-100 hover:bg-red-200/70 border-l-4 border-l-red-600 ring-1 ring-red-400'
+                          : temBloqueio
+                            ? 'bg-red-100/80 hover:bg-red-200/70 border-l-4 border-l-red-600'
+                            : temVermelho
+                              ? 'bg-rose-50/70 hover:bg-rose-100/60 border-l-4 border-l-rose-500'
+                              : diaForaJanela(index)
+                                ? 'bg-orange-50 text-slate-400 hover:bg-orange-100/60 border-l-4 border-l-orange-400'
+                                : diaSolicitado(index)
+                                  ? 'bg-amber-50 hover:bg-amber-100/70 border-l-4 border-l-amber-500'
+                                  : item.eh_folga
+                                    ? 'bg-slate-50/90 text-slate-400'
+                                    : ehDomingoOuFeriado
+                                      ? 'bg-indigo-50/30'
+                                      : index % 2 === 0
+                                        ? 'bg-white'
+                                        : 'bg-slate-50/30'
                       }`}
                     >
                       {/* Data DD/MM/AA / Dia da Semana correto (Coluna Dia removida) */}

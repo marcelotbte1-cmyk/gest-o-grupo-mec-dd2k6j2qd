@@ -32,6 +32,7 @@ import {
   validarGradeDentroDaJanela,
   type JanelaContrato,
 } from '@/lib/pontoJanelaContrato'
+import { comRetry429 } from '@/lib/pontoAutosave'
 
 /**
  * Carrega a lista de folhas de ponto de uma loja e competência
@@ -764,33 +765,35 @@ export async function salvarGradePonto(
         }
       }
       const tipoDiaNormalizado = item.tipo_dia || (item.eh_folga ? 'folga' : 'trabalho')
-      const atualizado = await pb
-        .collection('ponto_lancamentos_diarios')
-        .update<PontoLancamentoDiario>(item.id, {
-          tipo_dia: tipoDiaNormalizado,
-          tipo_atestado: item.tipo_atestado || '',
-          atestado_dias: item.atestado_dias || 0,
-          atestado_referencia: item.atestado_referencia || '',
-          horas_justificadas_minutos: item.horas_justificadas_minutos || 0,
-          horas_compensar_minutos: item.horas_compensar_minutos || 0,
-          eh_feriado: Boolean(item.eh_feriado),
-          nome_feriado: item.nome_feriado || '',
-          eh_folga: tipoDiaNormalizado === 'folga',
-          entrada: item.entrada || '',
-          intervalo1_saida: item.intervalo1_saida || '',
-          intervalo1_retorno: item.intervalo1_retorno || '',
-          intervalo2_saida: item.intervalo2_saida || '',
-          intervalo2_retorno: item.intervalo2_retorno || '',
-          saida: item.saida || '',
-          horas_trabalhadas_minutos: item.horas_trabalhadas_minutos || 0,
-          jornada_prevista_minutos: item.jornada_prevista_minutos || 0,
-          credito_minutos: item.credito_minutos || 0,
-          debito_minutos: item.debito_minutos || 0,
-          saldo_dia_minutos: item.saldo_dia_minutos || 0,
-          banco_tipo: item.banco_tipo || 'normal',
-          inconsistencias: item.inconsistencias || [],
-          justificativa: item.justificativa || '',
-        })
+      const atualizado = await comRetry429(() =>
+        pb
+          .collection('ponto_lancamentos_diarios')
+          .update<PontoLancamentoDiario>(item.id as string, {
+            tipo_dia: tipoDiaNormalizado,
+            tipo_atestado: item.tipo_atestado || '',
+            atestado_dias: item.atestado_dias || 0,
+            atestado_referencia: item.atestado_referencia || '',
+            horas_justificadas_minutos: item.horas_justificadas_minutos || 0,
+            horas_compensar_minutos: item.horas_compensar_minutos || 0,
+            eh_feriado: Boolean(item.eh_feriado),
+            nome_feriado: item.nome_feriado || '',
+            eh_folga: tipoDiaNormalizado === 'folga',
+            entrada: item.entrada || '',
+            intervalo1_saida: item.intervalo1_saida || '',
+            intervalo1_retorno: item.intervalo1_retorno || '',
+            intervalo2_saida: item.intervalo2_saida || '',
+            intervalo2_retorno: item.intervalo2_retorno || '',
+            saida: item.saida || '',
+            horas_trabalhadas_minutos: item.horas_trabalhadas_minutos || 0,
+            jornada_prevista_minutos: item.jornada_prevista_minutos || 0,
+            credito_minutos: item.credito_minutos || 0,
+            debito_minutos: item.debito_minutos || 0,
+            saldo_dia_minutos: item.saldo_dia_minutos || 0,
+            banco_tipo: item.banco_tipo || 'normal',
+            inconsistencias: item.inconsistencias || [],
+            justificativa: item.justificativa || '',
+          }),
+      )
       persistidos.push(atualizado)
     }
   }

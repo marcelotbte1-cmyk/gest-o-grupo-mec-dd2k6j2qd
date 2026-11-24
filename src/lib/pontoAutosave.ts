@@ -1,3 +1,4 @@
+import pb from '@/lib/pocketbase/client'
 import type { PontoLancamentoDiario } from '@/types'
 
 /**
@@ -95,5 +96,108 @@ export async function comRetry429<T>(
       aoRetentar?.(tentativa + 1)
       await esperar(ATRASOS_RETRY_429_MS[tentativa])
     }
+  }
+}
+
+/**
+ * Payload de um dia da grade para o endpoint de lote (mesmos campos do update
+ * individual — o hook ponto_bloqueio.js valida cada gravação no servidor).
+ */
+export function payloadDiaLote(item: PontoLancamentoDiario): Record<string, any> {
+  const tipoDiaNormalizado = item.tipo_dia || (item.eh_folga ? 'folga' : 'trabalho')
+  return {
+    id: item.id,
+    tipo_dia: tipoDiaNormalizado,
+    tipo_atestado: item.tipo_atestado || '',
+    atestado_dias: item.atestado_dias || 0,
+    atestado_referencia: item.atestado_referencia || '',
+    horas_justificadas_minutos: item.horas_justificadas_minutos || 0,
+    horas_compensar_minutos: item.horas_compensar_minutos || 0,
+    eh_feriado: Boolean(item.eh_feriado),
+    nome_feriado: item.nome_feriado || '',
+    eh_folga: tipoDiaNormalizado === 'folga',
+    entrada: item.entrada || '',
+    intervalo1_saida: item.intervalo1_saida || '',
+    intervalo1_retorno: item.intervalo1_retorno || '',
+    intervalo2_saida: item.intervalo2_saida || '',
+    intervalo2_retorno: item.intervalo2_retorno || '',
+    saida: item.saida || '',
+    horas_trabalhadas_minutos: item.horas_trabalhadas_minutos || 0,
+    jornada_prevista_minutos: item.jornada_prevista_minutos || 0,
+    credito_minutos: item.credito_minutos || 0,
+    debito_minutos: item.debito_minutos || 0,
+    saldo_dia_minutos: item.saldo_dia_minutos || 0,
+    banco_tipo: item.banco_tipo || 'normal',
+    inconsistencias: item.inconsistencias || [],
+    justificativa: item.justificativa || '',
+  }
+}
+
+/** Gravação individual de um dia (fallback quando a rota de lote não existe). */
+export function gravarDiaIndividual(item: PontoLancamentoDiario): Promise<PontoLancamentoDiario> {
+  return pb
+    .collection('ponto_lancamentos_diarios')
+    .update<PontoLancamentoDiario>(item.id as string, payloadDiaLote(item))
+}
+
+/**
+ * SALVAR EM LOTE: envia TODOS os dias alterados de uma folha numa ÚNICA
+ * requisição (POST {baseUrl}/backend/v1/ponto/batch), com retry exponencial
+ * (1s, 3s, 8s) quando o servidor recusa com 429 (rate limit). No servidor cada
+ * dia passa pelos hooks ponto_bloqueio.js (janela de contrato, dia futuro,
+ * férias, tranca D+1) — recusa em um dia aborta o lote inteiro com 400 e a
+ * mensagem original do bloqueio. Se a rota de lote não responder (404 ou rede),
+ * cai no fallback de gravação dia a dia, também com retry 429 — nunca perde
+ * dado em silêncio.
+ */
+export async function salvarDiasEmLote(
+  folhaId: string,
+  itens: PontoLancamentoDiario[],
+  aoRetentar?: (tentativa: number) => void,
+): Promise<{ ok: boolean; gravados: { id: string }[] }> {
+  if (!folhaId || itens.length === 0) return { ok: true, gravados: [] }
+
+  const viaEndpoint = async (): Promise<{ ok: boolean; gravados: { id: string }[] }> => {
+    const token = pb.authStore.token || ''
+    const resp = await fetch(`${pb.baseUrl}/backend/v1/ponto/batch`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: token,
+      },
+      body: JSON.stringify({
+        folha_id: folhaId,
+        dias: itens.map(payloadDiaLote),
+      }),
+    })
+    if (!resp.ok) {
+      let msg = `Falha ao salvar o lote de dias (HTTP ${resp.status})`
+      try {
+        const corpo = await resp.json()
+        if (corpo?.message) msg = String(corpo.message)
+      } catch {
+        /* corpo sem JSON — mantém a mensagem padrão */
+      }
+      const erro: any = new Error(msg)
+      erro.status = resp.status
+      throw erro
+    }
+    return resp.json()
+  }
+
+  try {
+    return await comRetry429(viaEndpoint, aoRetentar)
+  } catch (erro) {
+    const status = Number((erro as any)?.status || 0)
+    const falhaRede = erro instanceof TypeError || status === 0
+    if (status === 404 || falhaRede) {
+      // Rota de lote indisponível (ou rede fora no POST): fallback dia a dia,
+      // cada PATCH com o mesmo retry 429.
+      for (const item of itens) {
+        await comRetry429(() => gravarDiaIndividual(item), aoRetentar)
+      }
+      return { ok: true, gravados: itens.map((i) => ({ id: i.id as string })) }
+    }
+    throw erro
   }
 }
