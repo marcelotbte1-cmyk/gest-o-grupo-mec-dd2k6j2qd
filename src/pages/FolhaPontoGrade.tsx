@@ -2039,7 +2039,6 @@ export function FolhaPontoGrade() {
         let bancoFeriadoMinutos = 0
         const acumNormalMinutos = folha.saldo_inicial_normal_minutos || 0
         const acumFeriadoMinutos = folha.saldo_inicial_feriado_minutos || 0
-        const somaAcumAnteriorMinutos = acumNormalMinutos + acumFeriadoMinutos
         const temAcumNormal = acumNormalMinutos !== 0
         const temAcumFeriado = acumFeriadoMinutos !== 0
         for (const item of lancamentosAtualizados) {
@@ -2051,10 +2050,15 @@ export function FolhaPontoGrade() {
             bancoNormalMinutos += saldoDia
           }
         }
-        const bancoTotalMinutos = bancoNormalMinutos + bancoFeriadoMinutos + somaAcumAnteriorMinutos
+        // REGRA DEFINITIVA DO USUÁRIO: o card Banco de Horas do cabeçalho mostra
+        // SOMENTE o saldo de dias normais (normal do mês + acumulado normal
+        // repassado). As horas de dom/feriado NUNCA entram nessa soma — aparecem
+        // em card separado "Horas Dom/Feriado (a compensar com folga)".
+        const bancoTotalMinutos = bancoNormalMinutos + acumNormalMinutos
+        const feriadoTotalMinutos = bancoFeriadoMinutos + acumFeriadoMinutos
 
         return (
-          <div className="grid grid-cols-2 md:grid-cols-7 gap-3 folha-ponto-cards-resumo print:hidden">
+          <div className="grid grid-cols-2 md:grid-cols-8 gap-3 folha-ponto-cards-resumo print:hidden">
             <Card className="border-slate-200 bg-white">
               <CardContent className="p-3">
                 <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
@@ -2134,48 +2138,61 @@ export function FolhaPontoGrade() {
                       {minutosParaHora(bancoNormalMinutos, true)}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-normal text-slate-600">
-                      Dom/feriado 100%:
-                    </span>
-                    <span className="font-bold text-indigo-700">
-                      {minutosParaHora(bancoFeriadoMinutos, true)}
-                    </span>
-                  </div>
-                  {temAcumNormal && temAcumFeriado ? (
-                    <>
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-normal text-slate-600">
-                          Acum. anterior (normal):
-                        </span>
-                        <span className="font-bold text-slate-700">
-                          {minutosParaHora(acumNormalMinutos, true)}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-normal text-slate-600">
-                          Acum. anterior (dom/fer.):
-                        </span>
-                        <span className="font-bold text-slate-700">
-                          {minutosParaHora(acumFeriadoMinutos, true)}
-                        </span>
-                      </div>
-                    </>
-                  ) : (
-                    somaAcumAnteriorMinutos !== 0 && (
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-normal text-slate-600">
-                          Acum. anterior:
-                        </span>
-                        <span className="font-bold text-slate-700">
-                          {minutosParaHora(somaAcumAnteriorMinutos, true)}
-                        </span>
-                      </div>
-                    )
+                  {temAcumNormal && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-normal text-slate-600">
+                        Acum. anterior (normal):
+                      </span>
+                      <span className="font-bold text-slate-700">
+                        {minutosParaHora(acumNormalMinutos, true)}
+                      </span>
+                    </div>
                   )}
                 </div>
                 <div className="text-[10px] text-slate-400 mt-1">
                   Saldo assinado — carrega p/ próxima folha
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Card: HORAS DOM/FERIADO (a compensar com folga) — NUNCA entra na
+                soma do Banco de Horas do cabeçalho (regra definitiva do usuário) */}
+            <Card className="border-slate-200 bg-white">
+              <CardContent className="p-3">
+                <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
+                  Horas Dom/Feriado (a compensar com folga)
+                </div>
+                <div
+                  className={`text-lg font-bold font-mono mt-0.5 ${
+                    feriadoTotalMinutos > 0
+                      ? 'text-indigo-600'
+                      : feriadoTotalMinutos < 0
+                        ? 'text-red-600'
+                        : 'text-slate-700'
+                  }`}
+                >
+                  {minutosParaHora(feriadoTotalMinutos, true)}
+                </div>
+                <div className="mt-1 space-y-0.5 text-xs font-mono text-slate-800">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-normal text-slate-600">Gerado no mês:</span>
+                    <span className="font-bold text-indigo-700">
+                      {minutosParaHora(bancoFeriadoMinutos, true)}
+                    </span>
+                  </div>
+                  {temAcumFeriado && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-normal text-slate-600">
+                        Acum. anterior (dom/fer.):
+                      </span>
+                      <span className="font-bold text-slate-700">
+                        {minutosParaHora(acumFeriadoMinutos, true)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+                <div className="text-[10px] text-indigo-500 font-medium mt-1">
+                  Aguardando folga — nunca soma no Banco de Horas
                 </div>
               </CardContent>
             </Card>
