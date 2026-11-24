@@ -6,58 +6,66 @@
 // requisições); com todas as lojas preenchendo no mesmo horário o rate limit do
 // PocketBase estourava e o dado digitado se perdia. Esta rota recebe TODOS os
 // dias alterados de uma folha numa ÚNICA requisição e persiste dentro de uma
-// transação.
+// transação (tx.save), disparando os hooks de registro (ponto_bloqueio.js):
+// janela de contrato (0261), dia futuro, férias e tranca D+1 — qualquer recusa
+// em um dia aborta o lote inteiro com 400 e a mensagem original do bloqueio.
 //
-// TODAS as validações existentes continuam valendo, pois cada gravação passa
-// pelos hooks de registro (ponto_bloqueio.js): janela de contrato (0261), dia
-// futuro, férias (0262) e tranca D+1 — qualquer recusa em um dia aborta o lote
-// inteiro com 400 e a mensagem original do bloqueio.
+// JSVM: a lógica fica INLINE dentro do callback (nada de constantes/funções
+// top-level referenciadas de dentro do callback — callbacks rodam em pool
+// separado e o nome não resolve). `catch (_) {` com binding nomeado (o binding
+// opcional `catch {` não é aceito de forma consistente pela JSVM).
+//
+// CORS: rotas custom /backend/v1/* não recebem os cabeçalhos automáticos do
+// PocketBase (que cobrem apenas /api/*). O front em *.goskip.app faz preflight
+// OPTIONS e bloqueia o fetch sem Access-Control-Allow-* — sem isso o browser
+// lança TypeError e o autosave cai no fallback dia a dia (o 429 volta).
 
-const PONTO_BATCH_CAMPOS = [
-  'tipo_dia',
-  'tipo_atestado',
-  'atestado_dias',
-  'atestado_referencia',
-  'horas_justificadas_minutos',
-  'horas_compensar_minutos',
-  'eh_feriado',
-  'nome_feriado',
-  'eh_folga',
-  'entrada',
-  'intervalo1_saida',
-  'intervalo1_retorno',
-  'intervalo2_saida',
-  'intervalo2_retorno',
-  'saida',
-  'horas_trabalhadas_minutos',
-  'jornada_prevista_minutos',
-  'credito_minutos',
-  'debito_minutos',
-  'saldo_dia_minutos',
-  'banco_tipo',
-  'justificativa',
-]
+routerAdd('OPTIONS', '/backend/v1/ponto/batch', (e) => {
+  const origem = e.request.header.get('Origin') || '*'
+  e.response.header().set('Access-Control-Allow-Origin', origem)
+  e.response.header().set('Access-Control-Allow-Methods', 'POST,OPTIONS')
+  e.response.header().set('Access-Control-Allow-Headers', 'Content-Type,Authorization,Accept')
+  e.response.header().set('Access-Control-Max-Age', '86400')
+  return e.noContent(204)
+})
 
 routerAdd('POST', '/backend/v1/ponto/batch', (e) => {
-  if (!e.auth) {
-    return e.json(401, { message: 'Não autenticado.' })
-  }
-
-  const info = $apis.requestInfo(e)
-  const body = (info && info.body) || {}
-  const folhaId = String(body.folha_id || '')
-  const dias = Array.isArray(body.dias) ? body.dias : []
-  if (!folhaId || dias.length === 0) {
-    return e.json(400, { message: 'folha_id e dias são obrigatórios.' })
-  }
-  if (dias.length > 40) {
-    return e.json(400, { message: 'Lote muito grande (máximo de 40 dias por requisição).' })
+  const responder = (ev, status, corpo) => {
+    const origem = ev.request.header.get('Origin') || '*'
+    ev.response.header().set('Access-Control-Allow-Origin', origem)
+    ev.response.header().set('Access-Control-Allow-Methods', 'POST,OPTIONS')
+    ev.response.header().set('Access-Control-Allow-Headers', 'Content-Type,Authorization,Accept')
+    ev.response.header().set('Access-Control-Max-Age', '86400')
+    return ev.json(status, corpo)
   }
 
   try {
+    let auth = null
+    try {
+      auth = e.auth
+    } catch (_) {
+      auth = null
+    }
+    if (!auth) {
+      return responder(e, 401, { message: 'Não autenticado.' })
+    }
+
+    // requestInfo é método do evento (NÃO $apis.requestInfo — não existe na
+    // JSVM do PocketBase v0.23+ e derrubava o deploy do hook com TypeError).
+    const info = e.requestInfo()
+    const body = (info && info.body) || {}
+    const folhaId = String(body.folha_id || '')
+    const dias = Array.isArray(body.dias) ? body.dias : []
+    if (!folhaId || dias.length === 0) {
+      return responder(e, 400, { message: 'folha_id e dias são obrigatórios.' })
+    }
+    if (dias.length > 40) {
+      return responder(e, 400, { message: 'Lote muito grande (máximo de 40 dias por requisição).' })
+    }
+
     const folha = $app.findRecordById('ponto_folhas', folhaId)
     if (!folha) {
-      return e.json(404, { message: 'Folha de ponto não encontrada.' })
+      return responder(e, 404, { message: 'Folha de ponto não encontrada.' })
     }
 
     const gravados = []
@@ -69,14 +77,38 @@ routerAdd('POST', '/backend/v1/ponto/batch', (e) => {
         let rec = null
         try {
           rec = tx.findRecordById('ponto_lancamentos_diarios', id)
-        } catch {
+        } catch (_) {
           continue
         }
-        if (!rec || String(rec.get('folha_id') || '') !== folhaId) continue
+        if (!rec || String(rec.getString('folha_id') || '') !== folhaId) continue
 
         // JSVM não aceita objeto em Record.set(): campo a campo.
-        for (let c = 0; c < PONTO_BATCH_CAMPOS.length; c++) {
-          const campo = PONTO_BATCH_CAMPOS[c]
+        const campos = [
+          'tipo_dia',
+          'tipo_atestado',
+          'atestado_dias',
+          'atestado_referencia',
+          'horas_justificadas_minutos',
+          'horas_compensar_minutos',
+          'eh_feriado',
+          'nome_feriado',
+          'eh_folga',
+          'entrada',
+          'intervalo1_saida',
+          'intervalo1_retorno',
+          'intervalo2_saida',
+          'intervalo2_retorno',
+          'saida',
+          'horas_trabalhadas_minutos',
+          'jornada_prevista_minutos',
+          'credito_minutos',
+          'debito_minutos',
+          'saldo_dia_minutos',
+          'banco_tipo',
+          'justificativa',
+        ]
+        for (let c = 0; c < campos.length; c++) {
+          const campo = campos[c]
           if (dia[campo] === undefined) continue
           rec.set(campo, dia[campo])
         }
@@ -95,9 +127,9 @@ routerAdd('POST', '/backend/v1/ponto/batch', (e) => {
       }
     })
 
-    return e.json(200, { ok: true, gravados: gravados })
+    return responder(e, 200, { ok: true, gravados: gravados })
   } catch (err) {
     const msg = String((err && err.message) || err || 'Falha ao salvar o lote de dias.')
-    return e.json(400, { message: msg })
+    return responder(e, 400, { message: msg })
   }
 })
