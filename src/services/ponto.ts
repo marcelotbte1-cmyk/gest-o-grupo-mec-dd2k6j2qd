@@ -611,11 +611,10 @@ export async function criarFolhaPonto(dados: {
 
     const ehAfastado = Boolean(afastamentoDataVig) && item.dataIso > (afastamentoDataVig || '')
     const foraJanela = janelaContrato
-  ? diaForaDaJanelaContrato(item.dataIso, janelaContrato)
-  : false
-const motivoFora = foraJanela && janelaContrato
-  ? rotuloAvisoJanela(item.dataIso, janelaContrato)
-  : ''
+      ? diaForaDaJanelaContrato(item.dataIso, janelaContrato)
+      : false
+    const motivoFora =
+      foraJanela && janelaContrato ? rotuloAvisoJanela(item.dataIso, janelaContrato) : ''
     const ehFolgaInicial = !ehAfastado && !foraJanela && item.diaSemana === 'DOM'
     const tipoDiaInicial: TipoDiaPonto =
       ehAfastado || foraJanela ? 'afastado' : ehFolgaInicial ? 'folga' : 'trabalho'

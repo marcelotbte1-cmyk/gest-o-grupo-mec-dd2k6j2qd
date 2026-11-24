@@ -93,6 +93,13 @@ import {
   motivoTrancadoDia,
   fimDoMesCompetencia,
 } from '@/services/pontoBloqueio'
+import {
+  obterJanelaContratoColaborador,
+  diaForaDaJanelaContrato,
+  rotuloAvisoJanela,
+  validarGradeDentroDaJanela,
+  type JanelaContrato,
+} from '@/lib/pontoJanelaContrato'
 
 /** Imprime sem nome de arquivo no cabeçalho: zera document.title e restaura depois. */
 export function imprimirSemTituloArquivo(): void {
@@ -397,6 +404,53 @@ export function FolhaPontoGrade() {
 
   const diaSolicitado = (index: number) => indicesDiasSolicitados.has(index)
 
+  // JANELA DE CONTRATO: dias ANTES da admissão ou APÓS a rescisão não podem ser
+  // preenchidos (a fonte de verdade é data_admissao/data_rescisao do colaborador,
+  // com fallback para contratos_trabalho). Reabertura por RH NÃO autoriza — a
+  // janela não tem prazo. O servidor (ponto_bloqueio.js) devolve 400 e o front
+  // mostra o toast; aqui a grade também destaca e bloqueia os campos do dia.
+  const [janelaContrato, setJanelaContrato] = useState<JanelaContrato | null>(null)
+  useEffect(() => {
+    let vivo = true
+    if (!folha?.colaborador_id) {
+      setJanelaContrato(null)
+      return
+    }
+    obterJanelaContratoColaborador(folha.colaborador_id, folha.expand?.colaborador_id ?? null)
+      .then((j) => {
+        if (vivo) setJanelaContrato(j)
+      })
+      .catch(() => {
+        if (vivo) setJanelaContrato(null)
+      })
+    return () => {
+      vivo = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [folha?.colaborador_id])
+
+  const indicesForaJanela = useMemo(() => {
+    const set = new Set<number>()
+    if (!janelaContrato) return set
+    lancamentos.forEach((lanc, idx) => {
+      if (diaForaDaJanelaContrato(lanc.data || '', janelaContrato)) set.add(idx)
+    })
+    return set
+  }, [lancamentos, janelaContrato])
+
+  const diaForaJanela = (index: number) => indicesForaJanela.has(index)
+  const motivoForaJanela = (index: number) => {
+    const l = lancamentos[index]
+    if (!l || !janelaContrato) return ''
+    return rotuloAvisoJanela(l.data || '', janelaContrato)
+  }
+  // Mensagem de bloqueio exibida ao tentar editar dia indisponível:
+  // fora do contrato tem texto próprio (não é 'dia trancado' de prazo).
+  const mensagemBloqueioDia = (index: number) =>
+    diaForaJanela(index)
+      ? `${motivoForaJanela(index)} — dia fora do contrato não pode ser preenchido.`
+      : `Dia trancado: o prazo de ajuste (até 23:59 do dia seguinte ao preenchimento) já passou. ${motivoDiaTrancado(index)}`
+
   const mapaDiaTrancado = useMemo(() => {
     void tickTranque
     agoraRef.current = new Date()
@@ -429,9 +483,10 @@ export function FolhaPontoGrade() {
     id ? statusPorId.get(id) : undefined
 
   const diaTrancado = (index: number) => Boolean(mapaDiaTrancado[index])
-  const motivoDiaTrancado = (index: number) => mapaDiaTrancado[index] || ''
+  const motivoDiaTrancado = (index: number) =>
+    mapaDiaTrancado[index] || motivoForaJanela(index) || ''
   const desabilitarCampoDia = (index: number) =>
-    diaTrancado(index) || indicesBloqueados7Dias.includes(index)
+    diaTrancado(index) || indicesBloqueados7Dias.includes(index) || diaForaJanela(index)
   const motivoBloqueio7Dias = (index: number) =>
     indicesBloqueados7Dias.includes(index)
       ? 'BLOQUEIO ABSOLUTO: 7º dia consecutivo sem folga — este dia não pode ser salvo até que seja inserida a folga devida.'
@@ -893,10 +948,18 @@ export function FolhaPontoGrade() {
         // prazo D+1 de algum dia alterado já venceu — mostrar o motivo na tela
         // em vez de falhar em silêncio.
         const msg = String(e?.message || e?.response?.message || '')
+        // 400 do servidor por dia fora da janela de contrato (ponto_bloqueio.js)
+        const foraJanela = /fora da janela|fora do contrato/i.test(msg)
         const travado =
-          /Dia trancado/i.test(msg) || e?.status === 400 || e?.response?.status === 400
+          /Dia trancado/i.test(msg) ||
+          foraJanela ||
+          e?.status === 400 ||
+          e?.response?.status === 400
         if (msg) {
-          toast.error(`Autosave não concluído: ${msg}`, { duration: travado ? 8000 : 5000 })
+          toast.error(
+            foraJanela ? `Preenchimento não salvo: ${msg}` : `Autosave não concluído: ${msg}`,
+            { duration: travado ? 8000 : 5000 },
+          )
         } else {
           console.warn('Erro silencioso no autosave:', e)
         }
@@ -1005,10 +1068,7 @@ export function FolhaPontoGrade() {
   const handleToggleFeriado = (index: number) => {
     if (!podeEditar) return
     if (desabilitarCampoDia(index)) {
-      toast.error(
-        `Dia trancado: o prazo de ajuste (até 23:59 do dia seguinte ao preenchimento) já passou. ${motivoDiaTrancado(index)}`,
-        { duration: 6000 },
-      )
+      toast.error(mensagemBloqueioDia(index), { duration: 6000 })
       return
     }
     const atual = lancamentos[index]
@@ -1034,10 +1094,7 @@ export function FolhaPontoGrade() {
   // (recusa alteração em dia trancado — D+1 do preenchimento — no perfil funcionário)
   const handleAlterarCampo = (index: number, campo: keyof PontoLancamentoDiario, valor: any) => {
     if (desabilitarCampoDia(index)) {
-      toast.error(
-        `Dia trancado: o prazo de ajuste (até 23:59 do dia seguinte ao preenchimento) já passou. ${motivoDiaTrancado(index)}`,
-        { duration: 6000 },
-      )
+      toast.error(mensagemBloqueioDia(index), { duration: 6000 })
       return
     }
     setLancamentos((prev) => {
@@ -1066,10 +1123,7 @@ export function FolhaPontoGrade() {
   ) => {
     if (!podeEditar) return
     if (desabilitarCampoDia(index)) {
-      toast.error(
-        `Dia trancado: o prazo de ajuste (até 23:59 do dia seguinte ao preenchimento) já passou. ${motivoDiaTrancado(index)}`,
-        { duration: 6000 },
-      )
+      toast.error(mensagemBloqueioDia(index), { duration: 6000 })
       return
     }
 
@@ -1308,15 +1362,11 @@ export function FolhaPontoGrade() {
   const handleConfirmarAtestado = () => {
     if (indexDiaAtestado === null) return
     if (desabilitarCampoDia(indexDiaAtestado)) {
-      toast.error(
-        `Dia trancado: o prazo de ajuste (até 23:59 do dia seguinte ao preenchimento) já passou. ${motivoDiaTrancado(indexDiaAtestado)}`,
-        { duration: 6000 },
-      )
+      toast.error(mensagemBloqueioDia(indexDiaAtestado), { duration: 6000 })
       setModalAtestadoAberto(false)
       setIndexDiaAtestado(null)
       return
     }
-
     const minutosJustificados = Math.round(Math.max(0, formAtestado.horas_justificadas) * 60)
 
     setLancamentos((prev) => {
@@ -1345,6 +1395,10 @@ export function FolhaPontoGrade() {
   const handlePreencherPadrao = (index: number) => {
     const item = lancamentos[index]
     if (!item || !folha) return
+    if (desabilitarCampoDia(index)) {
+      toast.error(mensagemBloqueioDia(index), { duration: 6000 })
+      return
+    }
 
     // Padrão do turno: 15min antes da abertura da loja e 15min após o fechamento, ou jornada prevista
     const eh6h = folha.tipo_jornada === '6h'
@@ -1454,6 +1508,17 @@ export function FolhaPontoGrade() {
     const lancamentosParaSalvar = indicesBloqueadosAlterados.length
       ? lancamentosAtualizados.filter((_, idx) => !indicesBloqueados7Dias.includes(idx))
       : lancamentosAtualizados
+
+    // JANELA DE CONTRATO: recusa batida em dia fora do contrato ANTES de chamar
+    // o servidor (mesma validação do backend / ponto_bloqueio.js).
+    if (janelaContrato) {
+      try {
+        validarGradeDentroDaJanela(lancamentosParaSalvar, janelaContrato)
+      } catch (eJanela) {
+        toast.error((eJanela as Error).message, { duration: 10000 })
+        return
+      }
+    }
 
     setSalvando(true)
     try {
@@ -2292,6 +2357,10 @@ export function FolhaPontoGrade() {
           <span>
             <strong>Afastado:</strong> licença / afastamento INSS (saldo zero)
           </span>
+          <span className="text-orange-800">
+            <strong>Fora do contrato:</strong> dias antes da admissão ou após a rescisão ficam
+            zerados e bloqueados para preenchimento
+          </span>
           {janelaCorrecaoAtiva && (
             <span className="text-amber-800">
               <strong>Correção solicitada pelo gerente:</strong> os dias destacados estão editáveis
@@ -2356,15 +2425,17 @@ export function FolhaPontoGrade() {
                           ? 'bg-red-100/80 hover:bg-red-200/70 border-l-4 border-l-red-600'
                           : temVermelho
                             ? 'bg-rose-50/70 hover:bg-rose-100/60 border-l-4 border-l-rose-500'
-                            : diaSolicitado(index)
-                              ? 'bg-amber-50 hover:bg-amber-100/70 border-l-4 border-l-amber-500'
-                              : item.eh_folga
-                                ? 'bg-slate-50/90 text-slate-400'
-                                : ehDomingoOuFeriado
-                                  ? 'bg-indigo-50/30'
-                                  : index % 2 === 0
-                                    ? 'bg-white'
-                                    : 'bg-slate-50/30'
+                            : diaForaJanela(index)
+                              ? 'bg-orange-50 text-slate-400 hover:bg-orange-100/60 border-l-4 border-l-orange-400'
+                              : diaSolicitado(index)
+                                ? 'bg-amber-50 hover:bg-amber-100/70 border-l-4 border-l-amber-500'
+                                : item.eh_folga
+                                  ? 'bg-slate-50/90 text-slate-400'
+                                  : ehDomingoOuFeriado
+                                    ? 'bg-indigo-50/30'
+                                    : index % 2 === 0
+                                      ? 'bg-white'
+                                      : 'bg-slate-50/30'
                       }`}
                     >
                       {/* Data DD/MM/AA / Dia da Semana correto (Coluna Dia removida) */}
@@ -2670,6 +2741,19 @@ export function FolhaPontoGrade() {
                               <span>Correção solicitada pelo gerente</span>
                             </div>
                           )}
+                          {diaForaJanela(index) &&
+                            !(
+                              item.tipo_dia === 'afastado' &&
+                              (item.justificativa || '').startsWith('Fora do contrato')
+                            ) && (
+                              <div
+                                className="flex items-start gap-1 leading-tight text-[11px] font-medium text-orange-800 bg-orange-50 px-1 py-0.5 rounded"
+                                title={motivoForaJanela(index)}
+                              >
+                                <Ban className="w-3 h-3 shrink-0 mt-0.5 text-orange-600" />
+                                <span>{motivoForaJanela(index)}</span>
+                              </div>
+                            )}
                           {diaReabertoPorRHAdmin(item, agoraRef.current) && (
                             <div className="flex items-start gap-1 leading-tight text-[11px] font-medium text-purple-800 bg-purple-50 px-1 py-0.5 rounded">
                               <Unlock className="w-3 h-3 shrink-0 mt-0.5 text-purple-700" />
