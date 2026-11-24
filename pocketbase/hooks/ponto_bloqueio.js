@@ -43,6 +43,95 @@ onRecordUpdate((e) => {
     } catch (_) {
       perfil = ''
     }
+    // JANELA DE CONTRATO: dia ANTES da data_admissao ou APÓS a data_rescisao do
+    // colaborador da folha não pode ser preenchido — vale para TODOS (funcionário,
+    // gerente, RH e Administrador); a reabertura por RH NÃO autoriza dia fora do
+    // contrato. Só recusa quando o estado final do dia TEM BATIDA — dia fora da
+    // janela gravado vazio ('afastado' com o aviso 'Fora do contrato: ...') passa
+    // (é o estado criado pela migração 0261 e pelo front). FAIL-OPEN: falha de
+    // leitura nunca impede o save.
+    try {
+      const authIdJanela = (auth && auth.id) || ''
+      if (authIdJanela) {
+        const folhaIdJ = String(e.record.getString('folha_id') || '')
+        if (folhaIdJ) {
+          let admissao = ''
+          let rescisao = ''
+          let colabIdJ = ''
+          try {
+            const folhaJ = $app.findRecordById('ponto_folhas', folhaIdJ)
+            colabIdJ = String(folhaJ.getString('colaborador_id') || '')
+          } catch (_) {}
+          if (colabIdJ) {
+            try {
+              const colabJ = $app.findRecordById('colaboradores', colabIdJ)
+              admissao = String(colabJ.getString('data_admissao') || '').split(/[T\s]/)[0]
+              rescisao = String(colabJ.getString('data_rescisao') || '').split(/[T\s]/)[0]
+            } catch (_) {}
+            if (!admissao || !rescisao) {
+              try {
+                const contratosJ = $app.findRecordsByFilter(
+                  'contratos_trabalho',
+                  "colaborador_id = '" + colabIdJ + "' && excluido_em = ''",
+                  '-data_inicio',
+                  10,
+                  0,
+                )
+                for (let cj = 0; cj < contratosJ.length; cj++) {
+                  if (!admissao)
+                    admissao = String(contratosJ[cj].getString('data_inicio') || '').split(
+                      /[T\s]/,
+                    )[0]
+                  if (!rescisao)
+                    rescisao = String(contratosJ[cj].getString('data_rescisao') || '').split(
+                      /[T\s]/,
+                    )[0]
+                }
+              } catch (_) {}
+            }
+          }
+          if (admissao || rescisao) {
+            const dataJ = String(e.record.getString('data') || '').split(/[T\s]/)[0]
+            const foraJ =
+              (admissao && dataJ && dataJ < admissao) || (rescisao && dataJ && dataJ > rescisao)
+            if (foraJ) {
+              const camposBatida = [
+                'entrada',
+                'saida',
+                'intervalo1_saida',
+                'intervalo1_retorno',
+                'intervalo2_saida',
+                'intervalo2_retorno',
+              ]
+              let temBatidaJ = false
+              for (let bj = 0; bj < camposBatida.length; bj++) {
+                if (String(e.record.getString(camposBatida[bj]) || '').trim() !== '') {
+                  temBatidaJ = true
+                  break
+                }
+              }
+              if (temBatidaJ) {
+                const fmtJ = (iso) => {
+                  const p = String(iso).split('-')
+                  return p.length === 3 ? p[2] + '/' + p[1] : iso
+                }
+                return e.json(
+                  400,
+                  'Dia fora da janela de contrato (admissão ' +
+                    (admissao ? fmtJ(admissao) : '—') +
+                    ' — rescisão ' +
+                    (rescisao ? fmtJ(rescisao) : '—') +
+                    ')',
+                )
+              }
+            }
+          }
+        }
+      }
+    } catch (erroJanela) {
+      console.warn('ponto_bloqueio: aviso na janela de contrato (save liberado)', erroJanela)
+    }
+
     if (perfil === 'rh' || perfil === 'administrador' || perfil === 'admin') {
       return e.next() // RH e Administrador podem alterar dias trancados
     }

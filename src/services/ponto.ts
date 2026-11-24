@@ -24,6 +24,14 @@ import {
   montarMensagemBloqueioIntervalos,
 } from '@/lib/pontoIntervaloCLT'
 import { diaEditavelFuncionario } from '@/services/pontoBloqueio'
+import {
+  obterJanelaContratoColaborador,
+  diaForaDaJanelaContrato,
+  rotuloAvisoJanela,
+  normalizarLancamentosForaDaJanela,
+  validarGradeDentroDaJanela,
+  type JanelaContrato,
+} from '@/lib/pontoJanelaContrato'
 
 /**
  * Carrega a lista de folhas de ponto de uma loja e competência
@@ -240,6 +248,10 @@ export interface ResultadoGeracaoCiclo {
 }
 
 /**
+ * DIAS FORA DA JANELA DE CONTRATO: no fallback client-side (gerarFolhasCiclo),
+ * colaborador admitido DEPOIS do início do ciclo não ganha o dia — a janela
+ * só nasce quando criarFolhaPonto encontra data_admissao (helpers de
+ * pontoJanelaContrato.ts) e marca 'Fora do contrato: antes da admissão (dd/mm)'.
  * Dispara a geração de folhas de ponto do ciclo 26->25 para todos os colaboradores elegíveis
  * de uma loja específica ou de todas as lojas ativas.
  * Pode ser acionado pelo botão "Gerar folhas do ciclo" do RH na tela /rh/folhas-ponto.
@@ -432,6 +444,11 @@ export async function gerarFolhasCiclo(dados: {
 }
 
 /**
+ * JANELA DE CONTRATO: a folha só fica disponível para preenchimento a partir
+ * da data de início do contrato (data_admissao) e é igualmente bloqueada na
+ * data de rescisão — dias fora da janela NASCEM vazios/bloqueados (tipo_dia
+ * 'afastado', aviso 'Fora do contrato: ...'), gerente e RH também bloqueados,
+ * reabertura por RH NÃO autoriza dia fora do contrato.
  * Cria uma nova folha de ponto e popula os lançamentos do período (26 a 25)
  */
 export async function criarFolhaPonto(dados: {
@@ -573,6 +590,15 @@ export async function criarFolhaPonto(dados: {
     /* intentionally ignored */
   }
 
+  // JANELA DE CONTRATO: resolve admissão/rescisão (colaborador ou contratos_trabalho)
+  // para marcar na criação os dias fora da janela como vazios/bloqueados
+  let janelaContrato: JanelaContrato | null = null
+  try {
+    janelaContrato = await obterJanelaContratoColaborador(dados.colaboradorId)
+  } catch (errJanela) {
+    console.warn('Falha ao resolver janela de contrato na criação da folha:', errJanela)
+  }
+
   // Criar os lançamentos diários vazios
   for (const item of datasGrade) {
     const bancoTipoInicial = isLojaShopping
@@ -584,12 +610,15 @@ export async function criarFolhaPonto(dados: {
         : 'normal'
 
     const ehAfastado = Boolean(afastamentoDataVig) && item.dataIso > (afastamentoDataVig || '')
-    const ehFolgaInicial = !ehAfastado && item.diaSemana === 'DOM'
-    const tipoDiaInicial: TipoDiaPonto = ehAfastado
-      ? 'afastado'
-      : ehFolgaInicial
-        ? 'folga'
-        : 'trabalho'
+    const foraJanela = janelaContrato
+  ? diaForaDaJanelaContrato(item.dataIso, janelaContrato)
+  : false
+const motivoFora = foraJanela && janelaContrato
+  ? rotuloAvisoJanela(item.dataIso, janelaContrato)
+  : ''
+    const ehFolgaInicial = !ehAfastado && !foraJanela && item.diaSemana === 'DOM'
+    const tipoDiaInicial: TipoDiaPonto =
+      ehAfastado || foraJanela ? 'afastado' : ehFolgaInicial ? 'folga' : 'trabalho'
 
     await pb.collection('ponto_lancamentos_diarios').create({
       folha_id: folha.id,
@@ -614,11 +643,13 @@ export async function criarFolhaPonto(dados: {
       horas_compensar_minutos: 0,
       banco_tipo: bancoTipoInicial,
       inconsistencias: [],
-      justificativa: ehAfastado
-        ? afastamentoMotivo
-          ? `Afastamento: ${afastamentoMotivo}`
-          : 'Afastamento'
-        : '',
+      justificativa: foraJanela
+        ? motivoFora || 'Fora do contrato'
+        : ehAfastado
+          ? afastamentoMotivo
+            ? `Afastamento: ${afastamentoMotivo}`
+            : 'Afastamento'
+          : '',
     })
   }
 
@@ -649,9 +680,34 @@ export async function salvarGradePonto(
   const horarioLoja = loja ? await obterHorarioLoja(loja.id) : null
   const campanhas = loja ? await listarCampanhas(loja.id) : []
 
-  // Recalcular e validar
+  // JANELA DE CONTRATO: resolve a janela UMA vez pela folha; dias fora dela
+  // voltam ao estado vazios/bloqueados — gerente e RH também bloqueados,
+  // reabertura por RH NÃO autoriza dia fora do contrato (servidor revalida).
+  let janelaContratoSave: JanelaContrato | null = null
+  try {
+    const folhaJanela = await pb.collection('ponto_folhas').getOne<PontoFolha>(folhaId)
+    if (folhaJanela.colaborador_id) {
+      janelaContratoSave = await obterJanelaContratoColaborador(folhaJanela.colaborador_id)
+    }
+  } catch (errJanela) {
+    console.warn('Falha ao resolver janela de contrato no salvamento da grade:', errJanela)
+  }
+  let lancamentosJanela = lancamentos
+  if (janelaContratoSave) {
+    // Dias fora da janela voltam vazios/bloqueados ANTES de qualquer recálculo;
+    // batida enviada neles (gerente, RH e Admin inclusos — reabertura por RH
+    // NÃO autoriza dia fora do contrato) é recusada com erro claro.
+    const { lancamentos: janelada } = normalizarLancamentosForaDaJanela(
+      lancamentos,
+      janelaContratoSave,
+    )
+    lancamentosJanela = janelada
+    validarGradeDentroDaJanela(lancamentos, janelaContratoSave)
+  }
+
+  // Recalcular e validar (sobre a grade JÁ JANELADA)
   const resultado = recalcularEValidarGrade(
-    lancamentos,
+    lancamentosJanela,
     tipoJornada,
     isShopping,
     horarioLoja,
@@ -666,7 +722,7 @@ export async function salvarGradePonto(
   }
 
   // VALIDAÇÃO CLT DE INTERVALO INTRAJORNADA (bloqueia salvamento com mensagem exata)
-  const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentos)
+  const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentosJanela)
   if (bloqueiosIntervalo.length > 0) {
     throw new Error(
       `BLOQUEIO CLT — INTERVALO INTRAJORNADA INSUFICIENTE: ${montarMensagemBloqueioIntervalos(bloqueiosIntervalo)}`,
@@ -687,7 +743,9 @@ export async function salvarGradePonto(
       })()
     : false
 
-  // Persistir cada lançamento no PocketBase (incluindo tipo_dia, atestados e horas_compensar)
+  // Persistir cada lançamento no PocketBase (incluindo tipo_dia, atestados e horas_compensar).
+  // JANELA DE CONTRATO: dias fora da janela já voltaram vazios/bloqueados em
+  // lancamentosJanela, e o recálculo roda sobre ela — nada de batida sobrevive.
   const persistidos: PontoLancamentoDiario[] = []
   for (const item of resultado.lancamentosAtualizados) {
     if (item.id) {
@@ -903,6 +961,29 @@ export async function fecharFolhaPonto(dados: {
     throw new Error(
       `BLOQUEIO CLT — INTERVALO INTRAJORNADA INSUFICIENTE: ${montarMensagemBloqueioIntervalos(bloqueiosIntervalo)}`,
     )
+  }
+
+  // JANELA DE CONTRATO: fechamento recusa dia com batida fora da janela
+  // (admissão/rescisão do colaborador da folha) — gerente e RH também bloqueados.
+  try {
+    if (folha.colaborador_id) {
+      const janelaFech = await obterJanelaContratoColaborador(folha.colaborador_id)
+      const ofensor = lancamentosFolha.find(
+        (l) =>
+          l.data &&
+          diaForaDaJanelaContrato(l.data, janelaFech) &&
+          ((l.entrada && l.entrada.trim() !== '') || (l.saida && l.saida.trim() !== '')),
+      )
+      if (ofensor) {
+        throw new Error(
+          `BLOQUEIO — JANELA DE CONTRATO: ${rotuloAvisoJanela(ofensor.data, janelaFech)}. O fechamento exige a grade sem batidas fora do contrato.`,
+        )
+      }
+    }
+  } catch (errJanelaFech) {
+    if (errJanelaFech instanceof Error && errJanelaFech.message.startsWith('BLOQUEIO'))
+      throw errJanelaFech
+    console.warn('Falha ao validar janela de contrato no fechamento:', errJanelaFech)
   }
 
   const agoraIso = new Date().toISOString()
@@ -1239,6 +1320,30 @@ export async function editarFolhaPontoAdmin(dados: {
       throw new Error(
         `BLOQUEIO CLT — INTERVALO INTRAJORNADA INSUFICIENTE: ${montarMensagemBloqueioIntervalos(bloqueiosIntervalo)}`,
       )
+    }
+    // JANELA DE CONTRATO: editarFolhaPontoAdmin não fecha/altera folha com
+    // batida em dia fora da janela — reabertura por RH NÃO autoriza dia fora
+    // do contrato (o hook ponto_bloqueio.js revalida cada dia no servidor).
+    try {
+      const colabIdAdmin = String((folhaAnterior as any).colaborador_id || '')
+      if (colabIdAdmin) {
+        const janelaAdmin = await obterJanelaContratoColaborador(colabIdAdmin)
+        const ofensorAdmin = lancamentosFolha.find(
+          (l) =>
+            l.data &&
+            diaForaDaJanelaContrato(l.data, janelaAdmin) &&
+            ((l.entrada && l.entrada.trim() !== '') || (l.saida && l.saida.trim() !== '')),
+        )
+        if (ofensorAdmin) {
+          throw new Error(
+            `BLOQUEIO — JANELA DE CONTRATO: ${rotuloAvisoJanela(ofensorAdmin.data, janelaAdmin)}. Zere o dia fora da janela antes de alterar a folha.`,
+          )
+        }
+      }
+    } catch (errJanelaAdmin) {
+      if (errJanelaAdmin instanceof Error && errJanelaAdmin.message.startsWith('BLOQUEIO'))
+        throw errJanelaAdmin
+      console.warn('Falha ao validar janela de contrato na edição administrativa:', errJanelaAdmin)
     }
   }
 
