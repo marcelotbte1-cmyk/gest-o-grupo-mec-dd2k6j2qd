@@ -10,6 +10,7 @@ import type {
 } from '@/types'
 import { obterFeriado } from '@/lib/pontoCalculos'
 import { obterPesosDiarios2025 } from './metasPesos2025'
+import { garantirPesosDiarios2025 } from './metasPesosAuto2025'
 import {
   ehLojaSemReferencia2025,
   calcularPesosDiasSemanaMediaPropriaL11,
@@ -1002,6 +1003,16 @@ export async function gerarDistribuicaoDiaria(
   // posicional). Só valem para a competência gravada; caso contrário, comportamento atual.
   let pesosDiariosEspecificos: Record<string, number> | null = null
   try {
+    // Geração AUTOMÁTICA: loja sem o registro 'pesos_diarios_2025' mas com base
+    // 2025 diária própria (L07/L08) recebe os pesos calculados e GRAVADOS na hora
+    // (mesmo resultado da proposta manual / migração 0256). Lojas que já têm o
+    // registro (L11 e demais) e lojas sem base 2025 (fallback de rua) não mudam.
+    const pesosAuto = await garantirPesosDiarios2025(lojaId, competencia)
+    if (pesosAuto.gerado) {
+      console.log(
+        `Pesos diários 2025 gerados automaticamente para a loja ${lojaId} (${competencia}).`,
+      )
+    }
     const pesosDiarios = await obterPesosDiarios2025(lojaId, competencia)
     if (pesosDiarios && pesosDiarios.competencia === competencia) {
       pesosDiariosEspecificos = pesosDiarios.pesos
