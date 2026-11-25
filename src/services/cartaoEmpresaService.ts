@@ -1,7 +1,7 @@
 import pb from '@/lib/pocketbase/client'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
 import { extrairParteDataIso } from '@/lib/datasBr'
-import { salvarLancamentoDespesa } from '@/services/despesas'
+import { salvarLancamentoDespesa, listarDespesasFornecedores } from '@/services/despesas'
 import { executarFilaExclusoes } from '@/lib/filaExclusao'
 import type { DespesaFornecedor, DespesaGrupo, Loja } from '@/types'
 
@@ -66,6 +66,8 @@ export interface CartaoEmpresaLancamento {
   fechado_em?: string | null
   fechado_por_id?: string | null
   despesas_geradas_ids?: string[]
+  /** Aviso para o auditor: despesa rateada não gerada na DRE (com o motivo). */
+  aviso_despesa_nao_gerada?: string
   created: string
   updated: string
   // Expansões
@@ -433,18 +435,24 @@ export async function enquadrarLancamentoCartao(
   // rateadas da competência, independente do status (Aberta/Em auditoria/Fechada).
   // Idempotente: re-auditoria desfaz as despesas antigas (ids em despesas_geradas_ids)
   // e regenera com o rateio novo, preservando parcela Paga (valor/datas/status).
+  // Falha de geração NÃO engole: volta no retorno para o auditor ver o alerta.
+  let avisoGeracao: string | null = null
   try {
-    await gerarDespesasDoLancamento({
+    const res = await gerarDespesasDoLancamento({
       lanc: atualizado,
       usuario_id: input.usuario_id,
       usuario_nome: input.usuario_nome,
       regerar: true,
     })
+    if (res.falhas.length > 0) {
+      avisoGeracao = res.falhas.map((f) => f.mensagem).join(' | ')
+    }
   } catch (errGer) {
     console.error('Erro ao gerar despesas rateadas na auditoria do cartão:', errGer)
+    avisoGeracao = errGer instanceof Error ? errGer.message : String(errGer)
   }
 
-  return atualizado
+  return { ...atualizado, aviso_despesa_nao_gerada: avisoGeracao || undefined }
 }
 
 // ==========================================
@@ -592,24 +600,56 @@ async function desfazerDespesaVinculada(
   return despesaId
 }
 
+export interface FalhaDespesaLoja {
+  lojaId: string
+  mensagem: string
+}
+
+/**
+ * Resolve o fornecedor da DRE (coleção despesas_fornecedores) pelo NOME do lançamento.
+ * IMPORTANTE: fornecedor_cartao_id aponta para cartao_empresa_fornecedores, que NÃO é a
+ * coleção da relação despesas_lancamentos.fornecedor_id (despesas_fornecedores) — passar
+ * esse id faz o PocketBase recusar o create com 400. Aqui procuramos um fornecedor da DRE
+ * ativo com nome_padronizado equivalente (mesmoNomeFornecedor: sem acentos, case-insensitive);
+ * se não existir, devolvemos null e a despesa nasce só com o texto fornecedor_nome
+ * (a dedup de fornecedores da DRE é feita por nome).
+ */
+async function resolverFornecedorDrePorNome(nome: string): Promise<string | null> {
+  const nomeLimpo = (nome || '').trim()
+  if (!nomeLimpo) return null
+  try {
+    const fornecedores = await listarDespesasFornecedores(true)
+    const achado = fornecedores.find((f) =>
+      mesmoNomeFornecedor(f.nome_padronizado || '', nomeLimpo),
+    )
+    return achado?.id || null
+  } catch (err) {
+    console.warn('Aviso ao resolver fornecedor da DRE por nome:', err)
+    return null
+  }
+}
+
 /**
  * Gera (ou regenera) as despesas/CMV rateadas por loja de um lançamento do cartão na DRE.
  * - regerar=false: idempotente — se despesas_geradas_ids já existe, não faz nada.
  * - regerar=true: desfaz as despesas antigas vinculadas e regenera com o rateio novo.
  * Grava os ids finais em despesas_geradas_ids do lançamento do cartão.
+ * Retorna também as falhas por loja para que o auditor seja avisado (nada engolido).
  */
-async function gerarDespesasDoLancamento(params: {
+export async function gerarDespesasDoLancamento(params: {
   lanc: CartaoEmpresaLancamento
   usuario_id?: string
   usuario_nome?: string
   regerar?: boolean
-}): Promise<{ idsDespesas: string[]; criadas: number }> {
+}): Promise<{ idsDespesas: string[]; criadas: number; falhas: FalhaDespesaLoja[] }> {
   const { lanc } = params
   const idsAntigos = lanc.despesas_geradas_ids || []
 
+  const falhas: FalhaDespesaLoja[] = []
+
   // IDEMPOTÊNCIA: já geradas e sem re-auditoria — não duplica
   if (!params.regerar && idsAntigos.length > 0) {
-    return { idsDespesas: idsAntigos, criadas: 0 }
+    return { idsDespesas: idsAntigos, criadas: 0, falhas }
   }
 
   const lojasCadastradas = await obterLojasCadastradas()
@@ -621,8 +661,11 @@ async function gerarDespesasDoLancamento(params: {
     if (lojaFallback) lojasAlvo.push(lojaFallback)
   }
   if (lojasAlvo.length === 0) {
-    return { idsDespesas: idsAntigos, criadas: 0 }
+    return { idsDespesas: idsAntigos, criadas: 0, falhas }
   }
+
+  // Fornecedor da DRE resolvido pelo NOME (nunca fornecedor_cartao_id, que é outra coleção)
+  const fornecedorDreId = await resolverFornecedorDrePorNome(lanc.fornecedor_nome)
 
   const rateio = calcularRateioPorLojas(lanc.valor, lojasAlvo)
   const rateioPorLoja = new Map(rateio.map((r) => [r.lojaId, r.valor]))
@@ -652,6 +695,10 @@ async function gerarDespesasDoLancamento(params: {
   const nLojas = rateio.length
 
   let criadas = 0
+  const codigoLoja = (id: string) =>
+    lojasCadastradas.find((l) => l.id === id)?.codigo ||
+    lojasCadastradas.find((l) => l.id === id)?.nome ||
+    id
   for (let i = 0; i < nLojas; i++) {
     const { lojaId, valor } = rateio[i]
     // Sobrevivente com parcela paga já representa esta loja — não duplica
@@ -674,7 +721,7 @@ async function gerarDespesasDoLancamento(params: {
         competencia: lanc.competencia,
         grupo_id: tipoFinal === 'despesa' ? lanc.grupo_id || undefined : undefined,
         descricao_id: tipoFinal === 'despesa' ? lanc.descricao_id || undefined : undefined,
-        fornecedor_id: lanc.fornecedor_cartao_id || lanc.fornecedor_id || undefined,
+        fornecedor_id: fornecedorDreId || undefined,
         fornecedor_nome: lanc.fornecedor_nome,
         valor,
         observacao: obsRateio,
@@ -687,8 +734,14 @@ async function gerarDespesasDoLancamento(params: {
         idsFinais.push((criada as any).id)
         criadas++
       }
-    } catch (errDesp) {
+    } catch (errDesp: any) {
+      const msg =
+        errDesp?.response?.message ||
+        errDesp?.message ||
+        String(errDesp) ||
+        'falha desconhecida ao gravar na DRE'
       console.error(`Erro ao gerar despesa rateada para loja ${lojaId}:`, errDesp)
+      falhas.push({ lojaId, mensagem: msg })
     }
   }
 
@@ -703,7 +756,7 @@ async function gerarDespesasDoLancamento(params: {
     }
   }
 
-  return { idsDespesas: idsFinais, criadas }
+  return { idsDespesas: idsFinais, criadas, falhas }
 }
 
 /**
@@ -1029,6 +1082,80 @@ export async function obterOuCriarFornecedorPorNome(
     console.warn('Erro ao auto-cadastrar fornecedor do cartão:', err)
     return null
   }
+}
+
+/**
+ * BACKFILL idempotente: varre os lançamentos Auditados da competência com
+ * despesas_geradas_ids vazio e lojas_ids preenchido e gera as despesas rateadas
+ * que ficaram faltando (falha silenciosa antiga do fornecedor do cartão).
+ * Com a correção do bug de origem, roda como no-op para quem já tem despesas.
+ */
+export async function backfillDespesasAuditadasCompetencia(params: {
+  competencia: string
+  usuario_id?: string
+  usuario_nome?: string
+}): Promise<{
+  verificados: number
+  lancamentosCorrigidos: number
+  despesasCriadas: number
+  falhas: FalhaDespesaLoja[]
+}> {
+  const resumo = {
+    verificados: 0,
+    lancamentosCorrigidos: 0,
+    despesasCriadas: 0,
+    falhas: [] as FalhaDespesaLoja[],
+  }
+
+  try {
+    const auditados = await pb
+      .collection('cartao_empresa_lancamentos')
+      .getFullList<CartaoEmpresaLancamento>({
+        filter: `competencia = '${params.competencia}' && status = 'Auditado'`,
+      })
+
+    // Alvo em memória: Auditado com lojas e despesas_geradas_ids vazio.
+    // gerarDespesasDoLancamento é idempotente (não duplica com regerar=false).
+    const alvo = auditados.filter(
+      (l) => (l.lojas_ids || []).length > 0 && (l.despesas_geradas_ids || []).length === 0,
+    )
+    resumo.verificados = auditados.length
+
+    for (const lanc of alvo) {
+      try {
+        const res = await gerarDespesasDoLancamento({
+          lanc,
+          usuario_id: params.usuario_id,
+          usuario_nome: params.usuario_nome,
+          regerar: false,
+        })
+        if (res.criadas > 0) {
+          resumo.lancamentosCorrigidos++
+          resumo.despesasCriadas += res.criadas
+        }
+        resumo.falhas.push(
+          ...res.falhas.map((f) => ({
+            ...f,
+            mensagem: `${lanc.fornecedor_nome || lanc.id} (R$ ${(lanc.valor || 0).toFixed(2)}): ${f.mensagem}`,
+          })),
+        )
+      } catch (errLanc) {
+        console.error(`Backfill: erro ao gerar despesas do lançamento ${lanc.id}:`, errLanc)
+        resumo.falhas.push({
+          lojaId: '',
+          mensagem: `${lanc.fornecedor_nome || lanc.id}: ${errLanc instanceof Error ? errLanc.message : String(errLanc)}`,
+        })
+      }
+    }
+  } catch (err) {
+    console.error('Backfill: erro ao varrer lançamentos auditados sem despesa:', err)
+    resumo.falhas.push({
+      lojaId: '',
+      mensagem: err instanceof Error ? err.message : String(err),
+    })
+  }
+
+  return resumo
 }
 
 /**
@@ -1464,7 +1591,7 @@ export async function fecharCompetenciaCartao(params: {
   usuario_id?: string
   usuario_nome?: string
   lojasCadastradas: Loja[]
-}): Promise<{ totalProcessados: number; totalDespesasCriadas: number }> {
+}): Promise<{ totalProcessados: number; totalDespesasCriadas: number; falhasGeracao: number }> {
   const compReg = await obterOuCriarCompetenciaCartao(params.competencia)
   if (compReg.status === 'Fechada') {
     throw new Error('Esta competência já foi fechada anteriormente.')
@@ -1487,6 +1614,7 @@ export async function fecharCompetenciaCartao(params: {
 
   const agoraIso = new Date().toISOString()
   let totalDespesasCriadas = 0
+  let totalFalhasGeracao = 0
 
   for (const lanc of lancamentos) {
     // Gera somente o que ainda não foi gerado (idempotente — despesas da auditoria não duplicam)
@@ -1498,7 +1626,9 @@ export async function fecharCompetenciaCartao(params: {
         regerar: false,
       })
       totalDespesasCriadas += res.criadas
+      totalFalhasGeracao += res.falhas.length
     } catch (errDesp) {
+      totalFalhasGeracao++
       console.error(`Erro ao gerar despesas do lançamento ${lanc.id} no fechamento:`, errDesp)
     }
 
@@ -1525,5 +1655,6 @@ export async function fecharCompetenciaCartao(params: {
   return {
     totalProcessados: lancamentos.length,
     totalDespesasCriadas,
+    falhasGeracao: totalFalhasGeracao,
   }
 }

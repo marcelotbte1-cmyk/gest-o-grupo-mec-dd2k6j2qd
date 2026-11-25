@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo, useRef } from 'react'
+import React, { useCallback, useEffect, useState, useMemo, useRef } from 'react'
 import * as XLSX from 'xlsx'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
@@ -30,6 +30,7 @@ import {
   atualizarFornecedorCartao,
   excluirFornecedorCartao,
   sincronizarFornecedoresDosLancamentos,
+  backfillDespesasAuditadasCompetencia,
   isFornecedorCombustivel,
   obterResumoZeramentoFornecedores,
   zerarFornecedoresSemLancamento,
@@ -350,6 +351,48 @@ export default function CartaoEmpresa() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // BACKFILL idempotente ao carregar a tela: lançamentos Auditados com despesas_geradas_ids
+  // vazio e lojas_ids preenchido ganham as despesas/CMV rateadas que ficaram faltando
+  // (falha silenciosa antiga do fornecedor do cartão). Sem alterar parcela Paga nem fechamento.
+  const rodarBackfillDespesas = useCallback(
+    async (competencia: string, silencioso: boolean) => {
+      try {
+        const resumo = await backfillDespesasAuditadasCompetencia({
+          competencia,
+          usuario_id: user?.id,
+          usuario_nome: user?.name,
+        })
+        if (resumo.despesasCriadas > 0 || resumo.falhas.length > 0) {
+          await carregarDadosCompetencia(competencia)
+          if (resumo.despesasCriadas > 0) {
+            toast({
+              title: 'Despesas recuperadas',
+              description: `${resumo.despesasCriadas} despesa(s) rateada(s) faltante(s) foram geradas na DRE (competência ${competencia}).`,
+            })
+          }
+          if (resumo.falhas.length > 0 && !silencioso) {
+            toast({
+              title: 'Despesa não gerada na DRE',
+              description: resumo.falhas.map((f) => f.mensagem).join(' | '),
+              variant: 'destructive',
+            })
+          }
+        }
+      } catch (err) {
+        console.error('Erro no backfill de despesas auditadas:', err)
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [user?.id, user?.name],
+  )
+
+  useEffect(() => {
+    if (competenciaSelecionada) {
+      rodarBackfillDespesas(competenciaSelecionada, true)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [competenciaSelecionada])
+
   // Carrega a competência atual e seus lançamentos
   const carregarDadosCompetencia = async (comp: string) => {
     setCarregando(true)
@@ -662,7 +705,7 @@ export default function CartaoEmpresa() {
 
     setSalvandoAuditoria(true)
     try {
-      await enquadrarLancamentoCartao({
+      const resAuditoria = await enquadrarLancamentoCartao({
         id: lancamentoParaAuditar.id,
         classificacao: auditClassificacao,
         tipo_enquadramento: auditClassificacao === 'CMV' ? 'fornecedor' : 'despesa',
@@ -677,6 +720,13 @@ export default function CartaoEmpresa() {
         title: 'Auditoria concluída',
         description: `Lançamento enquadrado com sucesso como ${auditClassificacao} com destinação atualizada.`,
       })
+      if (resAuditoria?.aviso_despesa_nao_gerada) {
+        toast({
+          title: 'Despesa não gerada na DRE',
+          description: `Despesa não gerada na DRE: ${resAuditoria.aviso_despesa_nao_gerada}`,
+          variant: 'destructive',
+        })
+      }
       setModalAuditoriaAberto(false)
       await carregarDadosCompetencia(competenciaSelecionada)
     } catch (err: any) {
@@ -938,9 +988,21 @@ export default function CartaoEmpresa() {
       })
       toast({
         title: 'Competência Fechada com Sucesso!',
-        description: `${res.totalProcessados} lançamento(s) processado(s) e ${res.totalDespesasCriadas} despesa(s) gerada(s) por loja na DRE.`,
+        description:
+          `${res.totalProcessados} lançamento(s) processado(s) e ${res.totalDespesasCriadas} despesa(s) gerada(s) por loja na DRE.` +
+          (res.falhasGeracao > 0
+            ? ` ATENÇÃO: ${res.falhasGeracao} despesa(s) não puderam ser geradas na DRE (verificar na tela de Despesas).`
+            : ''),
       })
+      if (res.falhasGeracao > 0) {
+        toast({
+          title: 'Despesa não gerada na DRE',
+          description: `${res.falhasGeracao} geração(ões) de despesa falharam durante o fechamento. Verifique os lançamentos afetados na DRE da competência.`,
+          variant: 'destructive',
+        })
+      }
       setModalConfirmarFechamento(false)
+      await rodarBackfillDespesas(competenciaSelecionada, true)
       await carregarDadosCompetencia(competenciaSelecionada)
     } catch (err: any) {
       console.error('Erro ao fechar competência:', err)
