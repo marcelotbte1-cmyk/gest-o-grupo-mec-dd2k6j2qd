@@ -67,10 +67,23 @@ export async function obterPeriodosFeriasColaborador(colabId?: string): Promise<
   const periodos: PeriodoFerias[] = []
 
   try {
+    // ferias_eventos NÃO tem colaborador_id (campo de ferias_periodos): resolve
+    // pelos períodos do colaborador e depois consulta os eventos por periodo_id
+    // IN (...). PocketBase não aceita IN com lista vazia — pula a consulta quando
+    // o colaborador não tem períodos. Falha da busca não quebra a folha (fail-open).
+    const periodosColab = await pb
+      .collection('ferias_periodos')
+      .getFullList<{ id: string }>({
+        filter: `colaborador_id = '${colabId}'`,
+        sort: 'periodo1_inicio',
+      })
+      .catch(() => [])
+    const idsPeriodos = (periodosColab || []).map((p) => p.id).filter(Boolean)
+    if (idsPeriodos.length === 0) return []
     const eventos = await pb
       .collection('ferias_eventos')
       .getFullList<any>({
-        filter: `colaborador_id = '${colabId}'`,
+        filter: `(${idsPeriodos.map((id) => `periodo_id = '${id}'`).join(' || ')})`,
         sort: 'inicio_realizado',
       })
       .catch(() => [])
