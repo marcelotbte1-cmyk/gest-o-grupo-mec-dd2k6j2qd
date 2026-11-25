@@ -86,11 +86,12 @@ export const MESES_ABREV_PT = [
 
 /**
  * Gera os meses disponíveis para o filtro de competências a partir de Jan/2026 em ordem cronológica.
- * Ex.: 2026-01 ("Jan/26") até 2026-12 ("Dez/26"), expandindo se o ano atual for superior.
+ * Ex.: 2026-01 ("Jan/26") até 2026-12 ("Dez/26") mais o ano seguinte INTEIRO, para permitir
+ * lançamentos com data futura (a lista é só filtro: meses distantes demais não atrapalham).
  */
 export function gerarMesesDisponiveisDesde2026(): MesDisponivelItem[] {
   const anoAtual = new Date().getFullYear()
-  const anoFim = Math.max(2026, anoAtual)
+  const anoFim = Math.max(2026, anoAtual + 1)
   const lista: MesDisponivelItem[] = []
   for (let ano = 2026; ano <= anoFim; ano++) {
     for (let mes = 1; mes <= 12; mes++) {

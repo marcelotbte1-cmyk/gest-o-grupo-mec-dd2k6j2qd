@@ -1,8 +1,13 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { gerarMesesDisponiveisDesde2026, MESES_ABREV_PT } from './despesas'
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 describe('Filtro de Competências Múltiplas a partir de Jan/2026', () => {
   it('deve gerar meses a partir de 2026-01 em ordem cronológica', () => {
+    vi.setSystemTime(new Date('2026-11-25T12:00:00'))
     const meses = gerarMesesDisponiveisDesde2026()
     expect(meses.length).toBeGreaterThanOrEqual(12)
 
@@ -20,6 +25,17 @@ describe('Filtro de Competências Múltiplas a partir de Jan/2026', () => {
     const dez26 = meses.find((m) => m.chave === '2026-12')
     expect(dez26).toBeDefined()
     expect(dez26?.label).toBe('Dez/26')
+
+    // Ano seguinte INTEIRO (2027) disponível para competências futuras
+    const jan27 = meses.find((m) => m.chave === '2027-01')
+    expect(jan27).toBeDefined()
+    expect(jan27?.label).toBe('Jan/27')
+    const dez27 = meses.find((m) => m.chave === '2027-12')
+    expect(dez27).toBeDefined()
+    expect(dez27?.label).toBe('Dez/27')
+    for (let mes = 1; mes <= 12; mes++) {
+      expect(meses.some((m) => m.chave === `2027-${String(mes).padStart(2, '0')}`)).toBe(true)
+    }
 
     // Deve estar em ordem estritamente crescente
     for (let i = 1; i < meses.length; i++) {

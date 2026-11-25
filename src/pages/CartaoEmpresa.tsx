@@ -133,11 +133,11 @@ function CabecalhoOrdenavelCartao({
   )
 }
 
-// Gera opções de competência para o seletor (últimos 24 meses)
+// Gera opções de competência para o seletor: últimos 24 meses + 6 meses futuros (cruzando ano), ordem cronológica
 function gerarCompetenciasRecentes(): string[] {
   const comps: string[] = []
   const hoje = new Date()
-  for (let i = 0; i < 24; i++) {
+  for (let i = 6; i >= -23; i--) {
     const d = new Date(hoje.getFullYear(), hoje.getMonth() - i, 1)
     const yyyy = d.getFullYear()
     const mm = String(d.getMonth() + 1).padStart(2, '0')
