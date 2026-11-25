@@ -428,7 +428,282 @@ export async function enquadrarLancamentoCartao(
     })
   }
 
+  // DESPESA/CMV ENTRA NA DRE NA AUDITORIA, sem esperar o fechamento da competência.
+  // Todo lançamento auditado com destinação por lojas gera imediatamente as despesas/CMV
+  // rateadas da competência, independente do status (Aberta/Em auditoria/Fechada).
+  // Idempotente: re-auditoria desfaz as despesas antigas (ids em despesas_geradas_ids)
+  // e regenera com o rateio novo, preservando parcela Paga (valor/datas/status).
+  try {
+    await gerarDespesasDoLancamento({
+      lanc: atualizado,
+      usuario_id: input.usuario_id,
+      usuario_nome: input.usuario_nome,
+      regerar: true,
+    })
+  } catch (errGer) {
+    console.error('Erro ao gerar despesas rateadas na auditoria do cartão:', errGer)
+  }
+
   return atualizado
+}
+
+// ==========================================
+// GERAÇÃO DE DESPESAS/CMV RATEADAS NA DRE
+// (extraída de fecharCompetenciaCartao; chamada também pela auditoria)
+// ==========================================
+
+interface ParcelaMinimaDespesa {
+  id: string
+  status: string
+  valor: number
+}
+
+async function obterLojasCadastradas(): Promise<Loja[]> {
+  try {
+    return await pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' })
+  } catch {
+    return []
+  }
+}
+
+/** Rateio igual do valor pelas lojas de destinação, com ajuste de centavos na última. */
+function calcularRateioPorLojas(
+  valor: number,
+  lojasAlvo: string[],
+): Array<{ lojaId: string; valor: number }> {
+  const n = Math.max(lojasAlvo.length, 1)
+  const totalCentavos = Math.round((valor || 0) * 100)
+  const baseCentavos = Math.floor(totalCentavos / n)
+  const restoCentavos = totalCentavos - baseCentavos * n
+  return lojasAlvo.map((lojaId, i) => ({
+    lojaId,
+    valor: (i === n - 1 ? baseCentavos + restoCentavos : baseCentavos) / 100,
+  }))
+}
+
+/**
+ * Desfaz uma despesa gerada por lançamento do cartão antes de regenerar com o rateio novo.
+ * - Sem parcela Paga: exclui o lançamento da DRE inteiro (e as parcelas filhas).
+ * - Com parcela Paga: mantém o lançamento (parcela Paga é imutável em valor/datas/status),
+ *   reprecifica apenas as pendentes para caber no novo valor da loja e, se a diferença for
+ *   positiva sem pendentes, cria parcela complementar com o saldo.
+ * Retorna o id se o lançamento da DRE sobreviveu (parcela paga), null se foi excluído.
+ */
+async function desfazerDespesaVinculada(
+  despesaId: string,
+  rateioNovoPorLoja: Map<string, number>,
+  usuario?: { usuario_id?: string; usuario_nome?: string },
+): Promise<string | null> {
+  let lancDre: any = null
+  try {
+    lancDre = await pb.collection('despesas_lancamentos').getOne(despesaId)
+  } catch {
+    return null // já não existe — idempotente
+  }
+
+  let parcelas: ParcelaMinimaDespesa[] = []
+  try {
+    parcelas = await pb
+      .collection('despesas_parcelas')
+      .getFullList<ParcelaMinimaDespesa>({ filter: `lancamento_id = '${despesaId}'` })
+  } catch {
+    parcelas = []
+  }
+
+  const temPaga = parcelas.some((p) => p.status === 'Paga')
+
+  if (!temPaga) {
+    for (const p of parcelas) {
+      try {
+        await pb.collection('despesas_parcelas').delete(p.id)
+      } catch {
+        /* segue */
+      }
+    }
+    try {
+      await pb.collection('despesas_lancamentos').delete(despesaId)
+    } catch {
+      /* segue */
+    }
+    return null
+  }
+
+  // Existe parcela Paga: preserva o lançamento e reequilibra só as pendentes
+  const pagas = parcelas.filter((p) => p.status === 'Paga')
+  const pendentes = parcelas.filter((p) => p.status !== 'Paga')
+  const lojaAtual = lancDre?.loja_id || ''
+  const novoValorDaLoja = rateioNovoPorLoja.has(lojaAtual)
+    ? rateioNovoPorLoja.get(lojaAtual)!
+    : pagas.reduce((acc, p) => acc + (p.valor || 0), 0) // loja saiu da destinação: só o pago permanece
+  const totalPago = pagas.reduce((acc, p) => acc + (p.valor || 0), 0)
+  const diferencaCentavos = Math.round(novoValorDaLoja * 100) - Math.round(totalPago * 100)
+
+  if (pendentes.length > 0) {
+    const n = pendentes.length
+    const centavosPositivos = Math.max(diferencaCentavos, 0)
+    const baseCent = Math.floor(centavosPositivos / n)
+    const resto = centavosPositivos - baseCent * n
+    for (let i = 0; i < n; i++) {
+      const p = pendentes[i]
+      const centavos = diferencaCentavos <= 0 ? 0 : i === n - 1 ? baseCent + resto : baseCent
+      try {
+        await pb.collection('despesas_parcelas').update(p.id, { valor: centavos / 100 })
+      } catch {
+        /* segue */
+      }
+    }
+  } else if (diferencaCentavos > 0) {
+    // Diferença positiva sem pendentes: nova parcela complementar com o saldo
+    try {
+      const qtd = parcelas.length + 1
+      await pb.collection('despesas_parcelas').create({
+        lancamento_id: despesaId,
+        loja_id: lojaAtual || null,
+        tipo: lancDre?.tipo || 'despesa',
+        classificacao: lancDre?.classificacao || 'Despesa',
+        fornecedor_id: lancDre?.fornecedor_id || null,
+        fornecedor_nome: lancDre?.fornecedor_nome || '',
+        descricao: 'Reajuste de rateio do Cartão da Empresa',
+        numero_parcela: qtd,
+        total_parcelas: qtd,
+        identificador_parcela: `${despesaId}-${qtd}`,
+        valor: diferencaCentavos / 100,
+        data_vencimento: String(lancDre?.data || '').slice(0, 10),
+        status: 'Pendente',
+        data_pagamento: null,
+        observacao: `Parcela complementar gerada na re-auditoria do Cartão da Empresa por ${usuario?.usuario_nome || 'usuário'}`,
+      })
+    } catch {
+      /* segue */
+    }
+  }
+
+  // Atualiza valor/atribuição do lançamento da DRE preservado
+  try {
+    await pb.collection('despesas_lancamentos').update(despesaId, {
+      valor: novoValorDaLoja,
+      atualizado_por_id: usuario?.usuario_id || null,
+      atualizado_por_nome: usuario?.usuario_nome || '',
+    })
+  } catch {
+    /* segue */
+  }
+
+  return despesaId
+}
+
+/**
+ * Gera (ou regenera) as despesas/CMV rateadas por loja de um lançamento do cartão na DRE.
+ * - regerar=false: idempotente — se despesas_geradas_ids já existe, não faz nada.
+ * - regerar=true: desfaz as despesas antigas vinculadas e regenera com o rateio novo.
+ * Grava os ids finais em despesas_geradas_ids do lançamento do cartão.
+ */
+async function gerarDespesasDoLancamento(params: {
+  lanc: CartaoEmpresaLancamento
+  usuario_id?: string
+  usuario_nome?: string
+  regerar?: boolean
+}): Promise<{ idsDespesas: string[]; criadas: number }> {
+  const { lanc } = params
+  const idsAntigos = lanc.despesas_geradas_ids || []
+
+  // IDEMPOTÊNCIA: já geradas e sem re-auditoria — não duplica
+  if (!params.regerar && idsAntigos.length > 0) {
+    return { idsDespesas: idsAntigos, criadas: 0 }
+  }
+
+  const lojasCadastradas = await obterLojasCadastradas()
+  const lojasAlvo = (lanc.lojas_ids || []).filter(Boolean)
+  if (lojasAlvo.length === 0) {
+    // Fallback defensivo para a primeira loja ativa ou Retaguarda
+    const lojaFallback =
+      lojasCadastradas.find((l) => l.codigo === 'RET')?.id || lojasCadastradas[0]?.id
+    if (lojaFallback) lojasAlvo.push(lojaFallback)
+  }
+  if (lojasAlvo.length === 0) {
+    return { idsDespesas: idsAntigos, criadas: 0 }
+  }
+
+  const rateio = calcularRateioPorLojas(lanc.valor, lojasAlvo)
+  const rateioPorLoja = new Map(rateio.map((r) => [r.lojaId, r.valor]))
+
+  // Desfaz as antigas (re-auditoria); as com parcela Paga sobrevivem e contam como geradas
+  const idsFinais: string[] = []
+  const lojasComDespesaViva = new Set<string>()
+  for (const idAntigo of idsAntigos) {
+    const preservado = await desfazerDespesaVinculada(idAntigo, rateioPorLoja, {
+      usuario_id: params.usuario_id,
+      usuario_nome: params.usuario_nome,
+    })
+    if (preservado) {
+      idsFinais.push(preservado)
+      try {
+        const rec = await pb.collection('despesas_lancamentos').getOne(preservado)
+        if (rec?.loja_id) lojasComDespesaViva.add(rec.loja_id)
+      } catch {
+        /* segue */
+      }
+    }
+  }
+
+  const tipoFinal: 'despesa' | 'fornecedor' =
+    lanc.tipo_enquadramento || (lanc.classificacao === 'CMV' ? 'fornecedor' : 'despesa')
+  const classifFinal: 'CMV' | 'Despesa' = lanc.classificacao || 'Despesa'
+  const nLojas = rateio.length
+
+  let criadas = 0
+  for (let i = 0; i < nLojas; i++) {
+    const { lojaId, valor } = rateio[i]
+    // Sobrevivente com parcela paga já representa esta loja — não duplica
+    if (lojasComDespesaViva.has(lojaId)) continue
+
+    const obsRateio = [
+      `[Cartão Corporativo] ${lanc.descricao || ''}`.trim(),
+      lanc.nf_numero ? `NF: ${lanc.nf_numero}` : '',
+      nLojas > 1 ? `(Rateio ${i + 1}/${nLojas} lojas)` : '',
+    ]
+      .filter(Boolean)
+      .join(' - ')
+
+    try {
+      const criada = await salvarLancamentoDespesa({
+        tipo: tipoFinal,
+        classificacao: classifFinal,
+        loja_id: lojaId,
+        data: extrairParteDataIso(lanc.data),
+        competencia: lanc.competencia,
+        grupo_id: tipoFinal === 'despesa' ? lanc.grupo_id || undefined : undefined,
+        descricao_id: tipoFinal === 'despesa' ? lanc.descricao_id || undefined : undefined,
+        fornecedor_id: lanc.fornecedor_cartao_id || lanc.fornecedor_id || undefined,
+        fornecedor_nome: lanc.fornecedor_nome,
+        valor,
+        observacao: obsRateio,
+        usuario_id: params.usuario_id,
+        usuario_nome: params.usuario_nome,
+        qtd_parcelas: 1,
+      })
+
+      if (criada && (criada as any).id) {
+        idsFinais.push((criada as any).id)
+        criadas++
+      }
+    } catch (errDesp) {
+      console.error(`Erro ao gerar despesa rateada para loja ${lojaId}:`, errDesp)
+    }
+  }
+
+  // Vincula os ids finais no lançamento do cartão
+  if (idsFinais.length > 0 || idsAntigos.length > 0) {
+    try {
+      await pb.collection('cartao_empresa_lancamentos').update(lanc.id, {
+        despesas_geradas_ids: idsFinais,
+      })
+    } catch (errVinc) {
+      console.error('Erro ao vincular despesas geradas ao lançamento do cartão:', errVinc)
+    }
+  }
+
+  return { idsDespesas: idsFinais, criadas }
 }
 
 /**
@@ -1214,80 +1489,29 @@ export async function fecharCompetenciaCartao(params: {
   let totalDespesasCriadas = 0
 
   for (const lanc of lancamentos) {
-    // IDEMPOTÊNCIA: Se já foram geradas despesas para este lançamento, ignora a criação
-    if (lanc.despesas_geradas_ids && lanc.despesas_geradas_ids.length > 0) {
-      continue
+    // Gera somente o que ainda não foi gerado (idempotente — despesas da auditoria não duplicam)
+    try {
+      const res = await gerarDespesasDoLancamento({
+        lanc,
+        usuario_id: params.usuario_id,
+        usuario_nome: params.usuario_nome,
+        regerar: false,
+      })
+      totalDespesasCriadas += res.criadas
+    } catch (errDesp) {
+      console.error(`Erro ao gerar despesas do lançamento ${lanc.id} no fechamento:`, errDesp)
     }
 
-    const lojasAlvo = (lanc.lojas_ids || []).filter(Boolean)
-    if (lojasAlvo.length === 0) {
-      // Se nenhuma loja foi marcada, fallback defensivo para a primeira loja ativa ou Retaguarda
-      const lojaFallback =
-        params.lojasCadastradas.find((l) => l.codigo === 'RET')?.id ||
-        params.lojasCadastradas[0]?.id
-      if (lojaFallback) {
-        lojasAlvo.push(lojaFallback)
-      }
+    // Fecha formalmente o lançamento (mesmo que já tenha gerado despesas na auditoria)
+    try {
+      await pb.collection('cartao_empresa_lancamentos').update(lanc.id, {
+        status: 'Auditado',
+        fechado_em: agoraIso,
+        fechado_por_id: params.usuario_id || null,
+      })
+    } catch (errFech) {
+      console.warn(`Erro ao marcar fechamento do lançamento ${lanc.id}:`, errFech)
     }
-
-    const nLojas = lojasAlvo.length
-    const totalCentavos = Math.round((lanc.valor || 0) * 100)
-    const baseCentavos = Math.floor(totalCentavos / nLojas)
-    const restoCentavos = totalCentavos - baseCentavos * nLojas
-
-    const idsDespesasGeradas: string[] = []
-
-    for (let i = 0; i < nLojas; i++) {
-      const lojaId = lojasAlvo[i]
-      const centavosDestaLoja = i === nLojas - 1 ? baseCentavos + restoCentavos : baseCentavos
-      const valorLoja = centavosDestaLoja / 100
-
-      const tipoFinal: 'despesa' | 'fornecedor' =
-        lanc.tipo_enquadramento || (lanc.classificacao === 'CMV' ? 'fornecedor' : 'despesa')
-      const classifFinal: 'CMV' | 'Despesa' = lanc.classificacao || 'Despesa'
-
-      const obsRateio = [
-        `[Cartão Corporativo] ${lanc.descricao || ''}`.trim(),
-        lanc.nf_numero ? `NF: ${lanc.nf_numero}` : '',
-        nLojas > 1 ? `(Rateio 1/${nLojas} lojas)` : '',
-      ]
-        .filter(Boolean)
-        .join(' - ')
-
-      try {
-        const criada = await salvarLancamentoDespesa({
-          tipo: tipoFinal,
-          classificacao: classifFinal,
-          loja_id: lojaId,
-          data: extrairParteDataIso(lanc.data),
-          competencia: lanc.competencia,
-          grupo_id: tipoFinal === 'despesa' ? lanc.grupo_id || undefined : undefined,
-          descricao_id: tipoFinal === 'despesa' ? lanc.descricao_id || undefined : undefined,
-          fornecedor_id: lanc.fornecedor_cartao_id || lanc.fornecedor_id || undefined,
-          fornecedor_nome: lanc.fornecedor_nome,
-          valor: valorLoja,
-          observacao: obsRateio,
-          usuario_id: params.usuario_id,
-          usuario_nome: params.usuario_nome,
-          qtd_parcelas: 1,
-        })
-
-        if (criada && (criada as any).id) {
-          idsDespesasGeradas.push((criada as any).id)
-          totalDespesasCriadas++
-        }
-      } catch (errDesp) {
-        console.error(`Erro ao gerar despesa rateada para loja ${lojaId}:`, errDesp)
-      }
-    }
-
-    // Atualiza lançamento do cartão vinculando as despesas geradas e marcando como auditado/fechado
-    await pb.collection('cartao_empresa_lancamentos').update(lanc.id, {
-      status: 'Auditado',
-      despesas_geradas_ids: idsDespesasGeradas,
-      fechado_em: agoraIso,
-      fechado_por_id: params.usuario_id || null,
-    })
   }
 
   // Fecha formalmente a competência

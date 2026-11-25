@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react'
+import * as XLSX from 'xlsx'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
@@ -1070,6 +1071,103 @@ export default function CartaoEmpresa() {
     }
   }, [lancamentos])
 
+  // Exportação XLSX da competência selecionada (mesmo padrão das abas de compras/pagos)
+  const exportarExcelCompetencia = () => {
+    const nomeDescricaoEnquadramento = (id?: string | null) => {
+      if (!id) return '—'
+      const d = descricoes.find((x) => x.id === id)
+      return d?.descricao_padronizada || '—'
+    }
+
+    const dados = lancamentosOrdenados.map((lanc) => ({
+      Data: formatarDataIsoParaBr(lanc.data),
+      Fornecedor: lanc.fornecedor_nome || '—',
+      Descrição: lanc.descricao || '—',
+      NF: lanc.nf_numero ? `NF ${lanc.nf_numero}` : 'S/N',
+      Valor: lanc.valor || 0,
+      Classificação: lanc.classificacao || 'Pendente',
+      'Tipo de enquadramento': lanc.tipo_enquadramento
+        ? lanc.tipo_enquadramento === 'fornecedor'
+          ? 'Fornecedor'
+          : 'Despesa'
+        : 'Pendente',
+      Grupo: lanc.expand?.grupo_id?.nome || '—',
+      'Descrição do enquadramento': nomeDescricaoEnquadramento(lanc.descricao_id),
+      Destinação: (lanc.lojas_nomes || []).join(', ') || `${(lanc.lojas_ids || []).length} loja(s)`,
+      Status: lanc.status as string,
+      'Auditado por': lanc.auditado_por_nome || '—',
+      'Auditado em': lanc.auditado_em
+        ? new Date(lanc.auditado_em).toLocaleString('pt-BR', {
+            dateStyle: 'short',
+            timeStyle: 'short',
+          })
+        : '—',
+    }))
+
+    // Linhas de totais: quantidade e valor geral e por classificação
+    const totalDespesa = lancamentos.filter((l) => l.classificacao === 'Despesa')
+    const totalCmv = lancamentos.filter((l) => l.classificacao === 'CMV')
+    const linhaTotal = (
+      rotulo: string,
+      itens: CartaoEmpresaLancamento[],
+    ): (typeof dados)[number] => ({
+      Data: rotulo,
+      Fornecedor: `${itens.length} lançamento(s)`,
+      Descrição: '',
+      NF: '',
+      Valor: itens.reduce((acc, cur) => acc + (cur.valor || 0), 0),
+      Classificação: '',
+      'Tipo de enquadramento': '',
+      Grupo: '',
+      'Descrição do enquadramento': '',
+      Destinação: '',
+      Status: '',
+      'Auditado por': '',
+      'Auditado em': '',
+    })
+    dados.push(linhaTotal('TOTAL GERAL', lancamentos))
+    dados.push(linhaTotal('TOTAL DESPESA', totalDespesa))
+    dados.push(linhaTotal('TOTAL CMV', totalCmv))
+
+    const wb = XLSX.utils.book_new()
+    const ws = XLSX.utils.json_to_sheet(dados, {
+      skipHeader: false,
+    })
+
+    // Formatar a coluna Valor (índice 4) com formato monetário nativo
+    const colValorIndex = 4
+    for (let r = 1; r < dados.length; r++) {
+      const cellRef = XLSX.utils.encode_cell({ r, c: colValorIndex })
+      const cell = ws[cellRef]
+      if (cell && typeof cell.v === 'number') {
+        cell.z = 'R$ #,##0.00'
+      }
+    }
+
+    ws['!cols'] = [
+      { wch: 12 }, // Data
+      { wch: 28 }, // Fornecedor
+      { wch: 34 }, // Descrição
+      { wch: 14 }, // NF
+      { wch: 14 }, // Valor
+      { wch: 13 }, // Classificação
+      { wch: 20 }, // Tipo de enquadramento
+      { wch: 26 }, // Grupo
+      { wch: 30 }, // Descrição do enquadramento
+      { wch: 30 }, // Destinação
+      { wch: 14 }, // Status
+      { wch: 18 }, // Auditado por
+      { wch: 18 }, // Auditado em
+    ]
+
+    XLSX.utils.book_append_sheet(wb, ws, 'Cartão Empresa')
+    XLSX.writeFile(wb, `CartaoEmpresa_${competenciaSelecionada}.xlsx`)
+    toast({
+      title: 'Excel exportado',
+      description: `CartaoEmpresa_${competenciaSelecionada}.xlsx gerado com ${lancamentos.length} lançamento(s).`,
+    })
+  }
+
   return (
     <div className="p-4 md:p-6 space-y-6 max-w-7xl mx-auto">
       {/* Cabeçalho do Módulo */}
@@ -1107,6 +1205,19 @@ export default function CartaoEmpresa() {
               </SelectContent>
             </Select>
           </div>
+
+          {/* Exportar Excel da competência */}
+          <Button
+            onClick={exportarExcelCompetencia}
+            size="sm"
+            variant="outline"
+            disabled={lancamentos.length === 0}
+            className="h-9 gap-1.5 text-xs text-slate-700 hover:bg-slate-100"
+            title="Exportar lançamentos da competência para Excel"
+          >
+            <Download className="w-4 h-4" />
+            Exportar Excel
+          </Button>
 
           {/* Gerenciar Fornecedores do Cartão */}
           <Button
