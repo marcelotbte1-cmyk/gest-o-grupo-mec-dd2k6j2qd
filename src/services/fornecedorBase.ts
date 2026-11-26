@@ -1,5 +1,5 @@
 /**
- * Serviço do módulo Fornecedor (L06 e L11) — coleções fornecedores_loja (base)
+ * Serviço do módulo Fornecedor (L06 e L11) — coleções fornecedor_base (base)
  * e fornecedor_valores (valores consolidados por fornecedor/mês).
  * A base de fornecedores alimenta o select do módulo Pix Fornecedor.
  * Chave única: base = loja+nome (índice único); valores = loja+mês+fornecedor+categoria.

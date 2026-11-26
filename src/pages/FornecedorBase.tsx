@@ -1,14 +1,18 @@
 /**
- * Fornecedor (L06 e L11) — base de fornecedores e movimentos com valores
- * consolidados por fornecedor/mês. Importação XLSX aceitando as abas
- * FORNECEDOR e VALORES CONSOLIDADOS com preview antes de gravar, upsert por
- * chave única (importar 2x não duplica), grade com filtros, totais no
- * cabeçalho e cadastro/edição manual. Texto linear, sem badges.
+ * Fornecedor (dinheiro, L06 e L11) — lançamentos mensais por fornecedor,
+ * consolidados de pix_fornecedor + manuais, coleção fornecedor_valores.
+ * Evolução 0269: lançamento nasce 'pago' (status_pagamento), colunas Status e
+ * Auditoria com ação de auditar (só Financeiro/Admin), chave_pix no formulário
+ * de fornecedor e fechamento/reabertura de competência (coleção
+ * competencias_fechadas, hook pix_fechamento_competencia.js bloqueia no
+ * servidor). Texto linear, sem badges.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useToast } from '@/hooks/use-toast'
+import { useAuth } from '@/contexts/AuthContext'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card } from '@/components/ui/card'
@@ -28,288 +32,161 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import ModalFornecedoresBase from '@/components/pixFornecedor/ModalFornecedoresBase'
 import {
-  listarFornecedoresBase,
-  salvarFornecedorBase,
-  excluirFornecedorBase,
   listarValoresConsolidados,
-  buscarExistenteValor,
-  upsertValorConsolidado,
-  upsertFornecedorBase,
-  salvarValorConsolidado,
-  excluirValorConsolidado,
-  normalizarLinhaFornecedor,
-  normalizarLinhaValor,
-  validarLinhaFornecedor,
-  validarLinhaValor,
-  normalizarMes,
+  listarFornecedoresBase,
+  criarFornecedorBase,
+  atualizarFornecedorBase,
+  excluirFornecedorBase,
+  auditarValorConsolidado,
+  desauditarValorConsolidado,
+  verificarCompetenciaFechada,
+  fecharCompetencia,
+  reabrirCompetencia,
+  listarCompetenciasFechadas,
   formatarValorBR,
-  consolidarPorFornecedor,
-  calcularTotaisValores,
+  type RegistroFornecedorValorConsolidado,
   type RegistroFornecedorBase,
-  type RegistroValorConsolidado,
-  type LinhaFornecedorImportada,
-  type LinhaValorImportada,
 } from '@/services/fornecedorBase'
 
 interface Props {
   lojaId: string
 }
 
-type AbaAtiva = 'base' | 'valores'
-
-interface LinhaPreview {
-  aba: string
-  linha: number
-  campo1: string
-  campo2: string
-  valor: number
-  erro: string | null
-}
-
-type TipoLinhaArquivo = 'base' | 'valores'
-
-interface LinhaArquivo {
-  tipo: TipoLinhaArquivo
-  normalizada: LinhaFornecedorImportada | LinhaValorImportada
-}
+const MESES = [
+  'Janeiro',
+  'Fevereiro',
+  'Março',
+  'Abril',
+  'Maio',
+  'Junho',
+  'Julho',
+  'Agosto',
+  'Setembro',
+  'Outubro',
+  'Novembro',
+  'Dezembro',
+]
 
 export default function FornecedorBase({ lojaId }: Props) {
   const { toast } = useToast()
-  const [aba, setAba] = useState<AbaAtiva>('base')
+  const { user, perfil, isAdmin } = useAuth()
+  const isFinanceiro = isAdmin || perfil === 'Financeiro' || perfil === 'Auxiliar Financeiro'
+  const podeAuditar = isFinanceiro
+
+  const [ano, setAno] = useState(new Date().getFullYear())
+  const [valores, setValores] = useState<RegistroFornecedorValorConsolidado[]>([])
   const [fornecedores, setFornecedores] = useState<RegistroFornecedorBase[]>([])
-  const [valores, setValores] = useState<RegistroValorConsolidado[]>([])
   const [carregando, setCarregando] = useState(false)
-  const [filtroFornecedor, setFiltroFornecedor] = useState('todos')
-  const [filtroMes, setFiltroMes] = useState('')
-  const [dialogImportar, setDialogImportar] = useState(false)
-  const [preview, setPreview] = useState<LinhaPreview[]>([])
-  const [nomeArquivo, setNomeArquivo] = useState('')
-  const [importando, setImportando] = useState(false)
-  const [dialogForn, setDialogForn] = useState(false)
-  const [editandoFornId, setEditandoFornId] = useState<string | null>(null)
+  const [dialogForm, setDialogForm] = useState(false)
+  const [modalBaseAberto, setModalBaseAberto] = useState(false)
+  const [editandoForn, setEditandoForn] = useState<RegistroFornecedorBase | null>(null)
   const [formForn, setFormForn] = useState({
     nome: '',
     contato: '',
     telefone: '',
     documento: '',
-    valor_referencia: '',
+    chave_pix: '',
     observacao: '',
-    ativo: 'Sim',
+    ativo: true,
   })
+  const [salvandoForn, setSalvandoForn] = useState(false)
   const [dialogValor, setDialogValor] = useState(false)
-  const [editandoValorId, setEditandoValorId] = useState<string | null>(null)
+  const [editandoValor, setEditandoValor] = useState<RegistroFornecedorValorConsolidado | null>(
+    null,
+  )
   const [formValor, setFormValor] = useState({
-    mes: '',
-    fornecedor: '',
-    categoria: '',
+    mes: String(new Date().getMonth() + 1).padStart(2, '0'),
+    fornecedor_nome: '',
     valor: '',
-    quantidade: '1',
-    observacao: '',
+    auditado: false,
   })
-  const inputArquivo = useRef<HTMLInputElement>(null)
-  const linhasArquivoRef = useRef<LinhaArquivo[]>([])
+  const [salvandoValor, setSalvandoValor] = useState(false)
+  const [processandoAuditoria, setProcessandoAuditoria] = useState<string | null>(null)
+  const [mesesFechados, setMesesFechados] = useState<Set<string>>(new Set())
+  const [processandoFechamento, setProcessandoFechamento] = useState(false)
+  const [dialogFechamento, setDialogFechamento] = useState(false)
+  const [mesFechamento, setMesFechamento] = useState(
+    `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
+  )
 
   const carregar = useCallback(async () => {
     if (!lojaId) return
     setCarregando(true)
-    try {
-      const [forns, vals] = await Promise.all([
-        listarFornecedoresBase(lojaId),
-        listarValoresConsolidados(lojaId, {
-          mes: aba === 'valores' && filtroMes ? filtroMes : undefined,
-        }),
-      ])
-      setFornecedores(forns)
-      setValores(vals)
-    } finally {
-      setCarregando(false)
-    }
-  }, [lojaId, aba, filtroMes])
+    const [vals, forns, fechadas] = await Promise.all([
+      listarValoresConsolidados(lojaId, ano),
+      listarFornecedoresBase(lojaId),
+      listarCompetenciasFechadas(lojaId, 'fornecedores'),
+    ])
+    setValores(vals)
+    setFornecedores(forns)
+    setMesesFechados(new Set(fechadas.map((c) => c.mes)))
+    setCarregando(false)
+  }, [lojaId, ano])
 
   useEffect(() => {
     carregar()
   }, [carregar])
 
-  const nomesFornecedores = useMemo(
-    () =>
-      Array.from(new Set(fornecedores.map((f) => f.nome))).sort((a, b) =>
-        a.localeCompare(b, 'pt-BR'),
-      ),
-    [fornecedores],
+  const meses = useMemo(() => {
+    const atual = new Date().getFullYear()
+    const lista: { mes: string; nome: string; fechado: boolean }[] = []
+    for (let m = 1; m <= 12; m++) {
+      const comp = `${ano}-${String(m).padStart(2, '0')}`
+      lista.push({ mes: comp, nome: MESES[m - 1], fechado: mesesFechados.has(comp) })
+    }
+    return lista
+  }, [ano, mesesFechados])
+
+  const totalAno = useMemo(
+    () => valores.reduce((acc, v) => acc + (Number(v.valor) || 0), 0),
+    [valores],
   )
 
-  const fornecedoresFiltrados = useMemo(
-    () =>
-      filtroFornecedor && filtroFornecedor !== 'todos'
-        ? fornecedores.filter((f) => f.nome === filtroFornecedor)
-        : fornecedores,
-    [fornecedores, filtroFornecedor],
-  )
+  const valorDe = (fornId: string, mes: string) =>
+    valores.find((v) => v.fornecedor_id === fornId && v.mes === mes)
 
-  const valoresFiltrados = useMemo(
-    () =>
-      filtroFornecedor && filtroFornecedor !== 'todos'
-        ? valores.filter((v) => v.fornecedor === filtroFornecedor)
-        : valores,
-    [valores, filtroFornecedor],
-  )
+  const lancamentosDe = (fornId: string) => valores.filter((v) => v.fornecedor_id === fornId)
 
-  const totaisValores = useMemo(() => calcularTotaisValores(valoresFiltrados), [valoresFiltrados])
-  const consolidado = useMemo(() => consolidarPorFornecedor(valoresFiltrados), [valoresFiltrados])
-  const totalReferencia = useMemo(
-    () => fornecedoresFiltrados.reduce((acc, f) => acc + (f.valor_referencia || 0), 0),
-    [fornecedoresFiltrados],
-  )
+  const fornecedorBloqueado = (fornId: string) =>
+    lancamentosDe(fornId).some((v) => v.mes && mesesFechados.has(v.mes))
 
-  const lerPlanilha = async (arquivo: File) => {
-    const XLSX = await import('xlsx')
-    const buffer = await arquivo.arrayBuffer()
-    const wb = XLSX.read(buffer, { type: 'array' })
-    const linhas: LinhaPreview[] = []
-    const arquivoLinhas: LinhaArquivo[] = []
-    const chave = (bruta: Record<string, unknown>, candidatos: string[]) => {
-      for (const c of candidatos) {
-        const achou = Object.keys(bruta).find((k) =>
-          k
-            .toLowerCase()
-            .normalize('NFD')
-            .replace(/[\u0300-\u036f]/g, '')
-            .includes(c),
-        )
-        if (achou && String(bruta[achou] ?? '') !== '') return bruta[achou]
-      }
-      return ''
-    }
-    for (const nomeAba of wb.SheetNames) {
-      const norm = nomeAba
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-      const ehFornecedor = norm.includes('fornecedor')
-      const ehValores = norm.includes('consolidad') || norm.includes('valores')
-      if (!ehFornecedor && !ehValores) continue
-      const tipo: TipoLinhaArquivo = ehValores ? 'valores' : 'base'
-      const brutas = XLSX.utils.sheet_to_json<Record<string, unknown>>(wb.Sheets[nomeAba], {
-        defval: '',
-      })
-      brutas.forEach((bruta, i) => {
-        const normalizada: LinhaFornecedorImportada | LinhaValorImportada =
-          tipo === 'valores'
-            ? normalizarLinhaValor({
-                mes: chave(bruta, ['mes', 'competencia', 'periodo']),
-                fornecedor: chave(bruta, ['fornecedor']),
-                categoria: chave(bruta, ['categoria', 'grupo']),
-                valor: chave(bruta, ['valor', 'total']),
-                quantidade: chave(bruta, ['quantidade', 'qtd']),
-                observacao: chave(bruta, ['observacao', 'obs', 'historico']),
-              })
-            : normalizarLinhaFornecedor({
-                nome: chave(bruta, ['fornecedor', 'nome']),
-                contato: chave(bruta, ['contato', 'responsavel']),
-                telefone: chave(bruta, ['telefone', 'whatsapp', 'celular']),
-                documento: chave(bruta, ['documento', 'cnpj', 'cpf']),
-                valor_referencia: chave(bruta, ['valor']),
-                observacao: chave(bruta, ['observacao', 'obs']),
-              })
-        const erro =
-          tipo === 'valores'
-            ? validarLinhaValor(normalizada as LinhaValorImportada)
-            : validarLinhaFornecedor(normalizada as LinhaFornecedorImportada)
-        const dados = normalizada as LinhaValorImportada & LinhaFornecedorImportada
-        linhas.push({
-          aba: nomeAba,
-          linha: i + 2,
-          campo1: tipo === 'valores' ? dados.mes : dados.nome,
-          campo2: tipo === 'valores' ? dados.fornecedor : dados.contato,
-          valor: tipo === 'valores' ? dados.valor : dados.valor_referencia,
-          erro,
-        })
-        arquivoLinhas.push({ tipo, normalizada })
-      })
-    }
-    setNomeArquivo(arquivo.name)
-    setPreview(linhas)
-    // guarda as linhas normalizadas, alinhadas com o preview, para a gravação
-    linhasArquivoRef.current = arquivoLinhas
-  }
-
-  const confirmarImportacao = async () => {
-    const arquivoLinhas = linhasArquivoRef.current
-    const validas = preview
-      .map((p, indice) => ({ p, linha: arquivoLinhas[indice] }))
-      .filter((x) => x.p && !x.p.erro && x.linha)
-    if (!validas.length) {
-      toast({ title: 'Nenhuma linha válida para importar', variant: 'destructive' })
-      return
-    }
-    setImportando(true)
-    let inseridos = 0
-    let atualizados = 0
-    const falhas: string[] = []
-    for (const { p, linha } of validas) {
-      try {
-        if (linha.tipo === 'valores') {
-          const dados = linha.normalizada as LinhaValorImportada
-          const existente = await buscarExistenteValor(
-            lojaId,
-            dados.mes,
-            dados.fornecedor,
-            dados.categoria,
-          )
-          const tipo = await upsertValorConsolidado(lojaId, dados, existente)
-          if (tipo === 'inserido') inseridos += 1
-          else atualizados += 1
-        } else {
-          const dados = linha.normalizada as LinhaFornecedorImportada
-          const tipo = await upsertFornecedorBase(lojaId, dados)
-          if (tipo === 'inserido') inseridos += 1
-          else atualizados += 1
-        }
-      } catch (e: any) {
-        falhas.push(`Linha ${p.linha} (${p.aba}): ${String(e?.message ?? e)}`)
-      }
-    }
-    setImportando(false)
-    setDialogImportar(false)
-    setPreview([])
-    setNomeArquivo('')
-    toast({
-      title: `Importação concluída: ${inseridos} inseridos, ${atualizados} atualizados${
-        falhas.length ? `, ${falhas.length} com falha` : ''
-      }`,
-      description: falhas.slice(0, 3).join(' | ') || undefined,
-      variant: falhas.length ? 'destructive' : 'default',
-    })
-    carregar()
-  }
-
-  const abrirNovoFornecedor = () => {
-    setEditandoFornId(null)
+  const abrirNovoForn = () => {
+    setEditandoForn(null)
     setFormForn({
       nome: '',
       contato: '',
       telefone: '',
       documento: '',
-      valor_referencia: '',
+      chave_pix: '',
       observacao: '',
-      ativo: 'Sim',
+      ativo: true,
     })
-    setDialogForn(true)
+    setDialogForm(true)
   }
 
-  const abrirEdicaoFornecedor = (f: RegistroFornecedorBase) => {
-    setEditandoFornId(f.id)
+  const abrirEdicaoForn = (f: RegistroFornecedorBase) => {
+    if (fornecedorBloqueado(f.id)) {
+      toast({
+        title: 'Competência fechada',
+        description:
+          'Este fornecedor possui lançamentos em competência fechada. Solicite a reabertura ao Financeiro.',
+        variant: 'destructive',
+      })
+      return
+    }
+    setEditandoForn(f)
     setFormForn({
       nome: f.nome,
       contato: f.contato || '',
       telefone: f.telefone || '',
       documento: f.documento || '',
-      valor_referencia: String(f.valor_referencia ?? ''),
+      chave_pix: (f as any).chave_pix || '',
       observacao: f.observacao || '',
-      ativo: f.ativo ? 'Sim' : 'Não',
+      ativo: f.ativo,
     })
-    setDialogForn(true)
+    setDialogForm(true)
   }
 
   const salvarForn = async () => {
@@ -317,30 +194,43 @@ export default function FornecedorBase({ lojaId }: Props) {
       toast({ title: 'Informe o nome do fornecedor', variant: 'destructive' })
       return
     }
+    setSalvandoForn(true)
     try {
-      await salvarFornecedorBase(lojaId, editandoFornId, {
+      const dados = {
         nome: capitalizarTitulo(formForn.nome.trim()),
         contato: formForn.contato.trim(),
         telefone: formForn.telefone.trim(),
         documento: formForn.documento.trim(),
-        valor_referencia:
-          Number(String(formForn.valor_referencia).replace(/\./g, '').replace(',', '.')) || 0,
+        chave_pix: formForn.chave_pix.trim(),
         observacao: formForn.observacao.trim(),
-        ativo: formForn.ativo === 'Sim',
-      })
-      setDialogForn(false)
+        ativo: formForn.ativo,
+      }
+      if (editandoForn) await atualizarFornecedorBase(editandoForn.id, dados)
+      else await criarFornecedorBase(lojaId, dados)
       toast({ title: 'Fornecedor salvo' })
+      setDialogForm(false)
       carregar()
     } catch (e: any) {
       toast({
-        title: 'Falha ao salvar fornecedor',
+        title: 'Falha ao salvar',
         description: String(e?.message ?? e),
         variant: 'destructive',
       })
+    } finally {
+      setSalvandoForn(false)
     }
   }
 
   const excluirForn = async (f: RegistroFornecedorBase) => {
+    if (fornecedorBloqueado(f.id)) {
+      toast({
+        title: 'Competência fechada',
+        description:
+          'Este fornecedor possui lançamentos em competência fechada. Solicite a reabertura ao Financeiro.',
+        variant: 'destructive',
+      })
+      return
+    }
     try {
       await excluirFornecedorBase(f.id)
       toast({ title: 'Fornecedor excluído' })
@@ -355,48 +245,70 @@ export default function FornecedorBase({ lojaId }: Props) {
   }
 
   const abrirNovoValor = () => {
-    setEditandoValorId(null)
+    setEditandoValor(null)
     setFormValor({
-      mes: '',
-      fornecedor: '',
-      categoria: '',
+      mes: `${ano}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
+      fornecedor_nome: '',
       valor: '',
-      quantidade: '1',
-      observacao: '',
+      auditado: false,
     })
     setDialogValor(true)
   }
 
-  const abrirEdicaoValor = (v: RegistroValorConsolidado) => {
-    setEditandoValorId(v.id)
+  const abrirEdicaoValor = (v: RegistroFornecedorValorConsolidado) => {
+    if (mesesFechados.has(v.mes) && !isFinanceiro) {
+      toast({
+        title: 'Competência fechada',
+        description: `Lançamentos de ${v.mes.split('-')[1]}/${v.mes.split('-')[0]} desta loja não podem mais ser editados. Solicite a reabertura ao Financeiro.`,
+        variant: 'destructive',
+      })
+      return
+    }
+    setEditandoValor(v)
     setFormValor({
-      mes: normalizarMes(v.mes),
-      fornecedor: v.fornecedor,
-      categoria: v.categoria || '',
+      mes: v.mes,
+      fornecedor_nome: v.fornecedor_nome,
       valor: String(v.valor ?? ''),
-      quantidade: String(v.quantidade ?? '1'),
-      observacao: v.observacao || '',
+      auditado: v.auditado ?? false,
     })
     setDialogValor(true)
   }
 
   const salvarValor = async () => {
-    const mes = normalizarMes(formValor.mes)
-    if (!mes || !formValor.fornecedor.trim()) {
+    if (!formValor.mes || !formValor.fornecedor_nome.trim()) {
       toast({ title: 'Informe mês e fornecedor', variant: 'destructive' })
       return
     }
-    try {
-      await salvarValorConsolidado(lojaId, editandoValorId, {
-        mes,
-        fornecedor: capitalizarTitulo(formValor.fornecedor.trim()),
-        categoria: capitalizarTitulo(formValor.categoria.trim()),
-        valor: Number(String(formValor.valor).replace(/\./g, '').replace(',', '.')) || 0,
-        quantidade: Math.max(0, Math.round(Number(formValor.quantidade) || 0)),
-        observacao: formValor.observacao.trim(),
+    if (mesesFechados.has(formValor.mes) && !isFinanceiro) {
+      toast({
+        title: 'Competência fechada',
+        description: `Lançamentos de ${formValor.mes.split('-')[1]}/${formValor.mes.split('-')[0]} desta loja não podem mais ser criados. Solicite a reabertura ao Financeiro.`,
+        variant: 'destructive',
       })
+      return
+    }
+    const valor = Number(String(formValor.valor).replace(/\./g, '').replace(',', '.')) || 0
+    setSalvandoValor(true)
+    try {
+      if (editandoValor) {
+        await atualizarValorConsolidado(editandoValor.id, {
+          mes: formValor.mes,
+          fornecedor_nome: capitalizarTitulo(formValor.fornecedor_nome.trim()),
+          valor,
+          auditado: formValor.auditado,
+          auditado_por: user?.id,
+        })
+      } else {
+        await criarValorConsolidado(lojaId, {
+          mes: formValor.mes,
+          fornecedor_nome: capitalizarTitulo(formValor.fornecedor_nome.trim()),
+          valor,
+          auditado: formValor.auditado,
+          auditado_por: user?.id,
+        })
+      }
+      toast({ title: 'Lançamento salvo (nasce pago)' })
       setDialogValor(false)
-      toast({ title: 'Valor consolidado salvo' })
       carregar()
     } catch (e: any) {
       toast({
@@ -404,17 +316,103 @@ export default function FornecedorBase({ lojaId }: Props) {
         description: String(e?.message ?? e),
         variant: 'destructive',
       })
+    } finally {
+      setSalvandoValor(false)
     }
   }
 
-  const excluirValor = async (v: RegistroValorConsolidado) => {
+  const excluirValor = async (v: RegistroFornecedorValorConsolidado) => {
+    if (mesesFechados.has(v.mes) && !isFinanceiro) {
+      toast({
+        title: 'Competência fechada',
+        description: `Lançamentos de ${v.mes.split('-')[1]}/${v.mes.split('-')[0]} desta loja não podem mais ser excluídos. Solicite a reabertura ao Financeiro.`,
+        variant: 'destructive',
+      })
+      return
+    }
     try {
       await excluirValorConsolidado(v.id)
-      toast({ title: 'Registro excluído' })
+      toast({ title: 'Lançamento excluído' })
       carregar()
     } catch (e: any) {
       toast({
         title: 'Falha ao excluir',
+        description: String(e?.message ?? e),
+        variant: 'destructive',
+      })
+    }
+  }
+
+  const alternarAuditoria = async (v: RegistroFornecedorValorConsolidado) => {
+    if (!podeAuditar) {
+      toast({ title: 'Somente Financeiro/Admin pode auditar', variant: 'destructive' })
+      return
+    }
+    setProcessandoAuditoria(v.id)
+    try {
+      if (v.auditado) await desauditarValorConsolidado(v.id)
+      else await auditarValorConsolidado(v.id, user?.id)
+      toast({ title: v.auditado ? 'Auditoria removida' : 'Lançamento auditado' })
+      carregar()
+    } catch (e: any) {
+      toast({
+        title: 'Falha na auditoria',
+        description: String(e?.message ?? e),
+        variant: 'destructive',
+      })
+    } finally {
+      setProcessandoAuditoria(null)
+    }
+  }
+
+  const fecharCompetenciaAgora = async () => {
+    if (!isFinanceiro) {
+      toast({ title: 'Somente Financeiro/Admin pode fechar a competência', variant: 'destructive' })
+      return
+    }
+    if (!mesFechamento) {
+      toast({ title: 'Informe o mês a fechar', variant: 'destructive' })
+      return
+    }
+    setProcessandoFechamento(true)
+    try {
+      await fecharCompetencia(lojaId, 'fornecedores', mesFechamento, user?.id)
+      setMesesFechados((prev) => new Set(prev).add(mesFechamento))
+      setDialogFechamento(false)
+      toast({
+        title: 'Competência fechada',
+        description: `Mês ${mesFechamento.split('-')[1]}/${mesFechamento.split('-')[0]}: a loja não pode mais criar, editar ou excluir lançamentos.`,
+      })
+    } catch (e: any) {
+      toast({
+        title: 'Falha ao fechar competência',
+        description: String(e?.message ?? e),
+        variant: 'destructive',
+      })
+    } finally {
+      setProcessandoFechamento(false)
+    }
+  }
+
+  const reabrirCompetenciaAgora = async (mes: string) => {
+    if (!isFinanceiro) {
+      toast({ title: 'Somente Financeiro/Admin pode reabrir', variant: 'destructive' })
+      return
+    }
+    try {
+      await reabrirCompetencia(lojaId, 'fornecedores', mes)
+      setMesesFechados((prev) => {
+        const novo = new Set(prev)
+        novo.delete(mes)
+        return novo
+      })
+      toast({
+        title: 'Competência reaberta',
+        description: `Mês ${mes.split('-')[1]}/${mes.split('-')[0]} voltou a permitir lançamentos.`,
+      })
+    } catch (e: any) {
+      toast({
+        title: 'Falha ao reabrir',
         description: String(e?.message ?? e),
         variant: 'destructive',
       })
@@ -427,149 +425,120 @@ export default function FornecedorBase({ lojaId }: Props) {
         <div>
           <h2 className="text-lg font-semibold uppercase">Fornecedor</h2>
           <p className="text-sm text-muted-foreground">
-            Base de fornecedores e valores consolidados — importação por planilha ou cadastro
-            manual.
+            Lançamentos mensais por fornecedor, pagos em dinheiro — nascem como pago; auditoria e
+            fechamento de competência pelo Financeiro.
           </p>
         </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={() => setDialogImportar(true)}>
-            Importar Planilha
-          </Button>
-          {aba === 'base' ? (
-            <Button onClick={abrirNovoFornecedor}>Novo Fornecedor</Button>
-          ) : (
-            <Button onClick={abrirNovoValor}>Novo Valor Consolidado</Button>
+        <div className="flex flex-wrap gap-2">
+          {isFinanceiro && (
+            <>
+              <Button variant="outline" onClick={() => setDialogFechamento(true)}>
+                Fechar Competência
+              </Button>
+              {mesesFechados.size > 0 && (
+                <Select onValueChange={(mes) => reabrirCompetenciaAgora(mes)}>
+                  <SelectTrigger className="w-56" aria-label="Reabrir competência">
+                    <SelectValue placeholder="Reabrir competência" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Array.from(mesesFechados)
+                      .sort()
+                      .map((mes) => (
+                        <SelectItem key={mes} value={mes}>
+                          Reabrir {mes.split('-')[1]}/{mes.split('-')[0]}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </>
           )}
+          <Button variant="outline" onClick={() => setModalBaseAberto(true)}>
+            Base de Fornecedores
+          </Button>
+          <Button onClick={abrirNovoForn}>Novo Fornecedor</Button>
+          <Button onClick={abrirNovoValor}>Novo Lançamento</Button>
         </div>
       </div>
 
-      <div className="flex gap-2">
-        <Button variant={aba === 'base' ? 'default' : 'outline'} onClick={() => setAba('base')}>
-          Base de Fornecedores
-        </Button>
-        <Button
-          variant={aba === 'valores' ? 'default' : 'outline'}
-          onClick={() => setAba('valores')}
-        >
-          Valores Consolidados
-        </Button>
-      </div>
-
-      {aba === 'valores' ? (
-        <Card className="p-4">
-          <div className="flex flex-wrap gap-6">
-            <div>
-              <p className="text-xs uppercase text-muted-foreground">Total Consolidado</p>
-              <p className="text-xl font-semibold">{formatarValorBR(totaisValores.total)}</p>
-            </div>
-            <div>
-              <p className="text-xs uppercase text-muted-foreground">Fornecedores</p>
-              <p className="text-xl font-semibold">{totaisValores.fornecedores}</p>
-            </div>
-            <div>
-              <p className="text-xs uppercase text-muted-foreground">Lançamentos</p>
-              <p className="text-xl font-semibold">{totaisValores.quantidade}</p>
-            </div>
-          </div>
-        </Card>
-      ) : (
-        <Card className="p-4">
-          <div className="flex flex-wrap gap-6">
-            <div>
-              <p className="text-xs uppercase text-muted-foreground">Fornecedores</p>
-              <p className="text-xl font-semibold">{fornecedoresFiltrados.length}</p>
-            </div>
-            <div>
-              <p className="text-xs uppercase text-muted-foreground">Valor de Referência</p>
-              <p className="text-xl font-semibold">{formatarValorBR(totalReferencia)}</p>
-            </div>
-          </div>
-        </Card>
-      )}
-
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="w-56">
-          <Label htmlFor="filtro-fornecedor-fb">Fornecedor</Label>
-          <Select value={filtroFornecedor} onValueChange={setFiltroFornecedor}>
-            <SelectTrigger id="filtro-fornecedor-fb">
-              <SelectValue placeholder="Todos" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="todos">Todos</SelectItem>
-              {nomesFornecedores.map((f) => (
-                <SelectItem key={f} value={f}>
-                  {f}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        {aba === 'valores' && (
+      <Card className="p-4">
+        <div className="flex flex-wrap gap-6">
           <div>
-            <Label htmlFor="filtro-mes-fb">Mês</Label>
+            <p className="text-xs uppercase text-muted-foreground">Ano</p>
             <Input
-              id="filtro-mes-fb"
-              type="month"
-              value={filtroMes}
-              onChange={(e) => setFiltroMes(e.target.value)}
+              type="number"
+              value={ano}
+              min={2000}
+              max={2100}
+              onChange={(e) => setAno(Number(e.target.value) || new Date().getFullYear())}
+              className="w-28"
+              aria-label="Ano"
             />
           </div>
-        )}
-        {(filtroFornecedor !== 'todos' || filtroMes) && (
-          <Button
-            variant="ghost"
-            onClick={() => {
-              setFiltroFornecedor('todos')
-              setFiltroMes('')
-            }}
-          >
-            Limpar Filtros
-          </Button>
-        )}
-      </div>
+          <div>
+            <p className="text-xs uppercase text-muted-foreground">Total do Ano</p>
+            <p className="text-xl font-semibold">{formatarValorBR(totalAno)}</p>
+          </div>
+          <div>
+            <p className="text-xs uppercase text-muted-foreground">Fornecedores</p>
+            <p className="text-xl font-semibold">{fornecedores.length}</p>
+          </div>
+          <div>
+            <p className="text-xs uppercase text-muted-foreground">Lançamentos</p>
+            <p className="text-xl font-semibold">{valores.length}</p>
+          </div>
+        </div>
+      </Card>
 
-      {aba === 'base' ? (
-        <div className="rounded-md border">
-          <Table>
-            <TableHeader>
+      <div className="rounded-md border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Fornecedor</TableHead>
+              <TableHead>Contato</TableHead>
+              <TableHead>Telefone</TableHead>
+              <TableHead>Chave Pix</TableHead>
+              <TableHead className="text-right">Total do Ano</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Auditoria</TableHead>
+              <TableHead className="text-right">Ações</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {carregando ? (
               <TableRow>
-                <TableHead>Fornecedor</TableHead>
-                <TableHead>Contato</TableHead>
-                <TableHead>Telefone</TableHead>
-                <TableHead>Documento</TableHead>
-                <TableHead className="text-right">Valor de Referência</TableHead>
-                <TableHead>Situação</TableHead>
-                <TableHead>Observação</TableHead>
-                <TableHead className="text-right">Ações</TableHead>
+                <TableCell colSpan={8} className="text-center text-muted-foreground">
+                  Carregando...
+                </TableCell>
               </TableRow>
-            </TableHeader>
-            <TableBody>
-              {carregando ? (
-                <TableRow>
-                  <TableCell colSpan={8} className="text-center text-muted-foreground">
-                    Carregando...
-                  </TableCell>
-                </TableRow>
-              ) : fornecedoresFiltrados.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={8} className="text-center text-muted-foreground">
-                    Nenhum fornecedor cadastrado. Use Importar Planilha ou Novo Fornecedor.
-                  </TableCell>
-                </TableRow>
-              ) : (
-                fornecedoresFiltrados.map((f) => (
+            ) : fornecedores.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={8} className="text-center text-muted-foreground">
+                  Nenhum fornecedor na base. Use Novo Fornecedor ou a Base de Fornecedores.
+                </TableCell>
+              </TableRow>
+            ) : (
+              fornecedores.map((f) => {
+                const lancamentos = lancamentosDe(f.id)
+                const totalForn = lancamentos.reduce((acc, v) => acc + (Number(v.valor) || 0), 0)
+                const naoAuditados = lancamentos.filter((v) => !v.auditado).length
+                return (
                   <TableRow key={f.id}>
                     <TableCell>{f.nome}</TableCell>
-                    <TableCell>{f.contato}</TableCell>
-                    <TableCell>{f.telefone}</TableCell>
-                    <TableCell>{f.documento}</TableCell>
-                    <TableCell className="text-right">
-                      {formatarValorBR(f.valor_referencia || 0)}
+                    <TableCell>{f.contato || '—'}</TableCell>
+                    <TableCell>{f.telefone || '—'}</TableCell>
+                    <TableCell>{(f as any).chave_pix || '—'}</TableCell>
+                    <TableCell className="text-right">{formatarValorBR(totalForn)}</TableCell>
+                    <TableCell>{lancamentos.length ? 'Pago' : 'Sem lançamentos'}</TableCell>
+                    <TableCell>
+                      {lancamentos.length
+                        ? naoAuditados === 0
+                          ? 'Auditada'
+                          : `${naoAuditados} pendente(s)`
+                        : '—'}
                     </TableCell>
-                    <TableCell>{f.ativo ? 'Ativo' : 'Inativo'}</TableCell>
-                    <TableCell>{f.observacao}</TableCell>
                     <TableCell className="text-right">
-                      <Button variant="ghost" size="sm" onClick={() => abrirEdicaoFornecedor(f)}>
+                      <Button variant="ghost" size="sm" onClick={() => abrirEdicaoForn(f)}>
                         Editar
                       </Button>
                       <Button variant="ghost" size="sm" onClick={() => excluirForn(f)}>
@@ -577,232 +546,158 @@ export default function FornecedorBase({ lojaId }: Props) {
                       </Button>
                     </TableCell>
                   </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </div>
-      ) : (
-        <div className="rounded-md border">
-          <Table>
-            <TableHeader>
+                )
+              })
+            )}
+          </TableBody>
+        </Table>
+      </div>
+
+      <div className="rounded-md border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Mês</TableHead>
+              <TableHead>Fornecedor</TableHead>
+              <TableHead className="text-right">Valor</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Auditoria</TableHead>
+              <TableHead className="text-right">Ações</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {carregando ? (
               <TableRow>
-                <TableHead>Mês</TableHead>
-                <TableHead>Fornecedor</TableHead>
-                <TableHead>Categoria</TableHead>
-                <TableHead className="text-right">Valor</TableHead>
-                <TableHead className="text-right">Quantidade</TableHead>
-                <TableHead>Observação</TableHead>
-                <TableHead className="text-right">Ações</TableHead>
+                <TableCell colSpan={6} className="text-center text-muted-foreground">
+                  Carregando...
+                </TableCell>
               </TableRow>
-            </TableHeader>
-            <TableBody>
-              {carregando ? (
-                <TableRow>
-                  <TableCell colSpan={7} className="text-center text-muted-foreground">
-                    Carregando...
-                  </TableCell>
-                </TableRow>
-              ) : valoresFiltrados.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={7} className="text-center text-muted-foreground">
-                    Nenhum valor consolidado registrado. Use Importar Planilha ou Novo Valor
-                    Consolidado.
-                  </TableCell>
-                </TableRow>
-              ) : (
-                valoresFiltrados.map((v) => (
+            ) : valores.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={6} className="text-center text-muted-foreground">
+                  Nenhum lançamento em {ano}. Use Novo Lançamento.
+                </TableCell>
+              </TableRow>
+            ) : (
+              valores.map((v) => {
+                const bloqueado = mesesFechados.has(v.mes) && !isFinanceiro
+                return (
                   <TableRow key={v.id}>
                     <TableCell>{v.mes}</TableCell>
-                    <TableCell>{v.fornecedor}</TableCell>
-                    <TableCell>{v.categoria}</TableCell>
+                    <TableCell>{v.fornecedor_nome}</TableCell>
                     <TableCell className="text-right">{formatarValorBR(v.valor)}</TableCell>
-                    <TableCell className="text-right">{v.quantidade}</TableCell>
-                    <TableCell>{v.observacao}</TableCell>
+                    <TableCell>Pago</TableCell>
+                    <TableCell>
+                      {v.auditado
+                        ? `Auditada em ${v.auditado_em ? formatarDataBR(v.auditado_em) : '—'}`
+                        : 'Pendente'}
+                    </TableCell>
                     <TableCell className="text-right">
-                      <Button variant="ghost" size="sm" onClick={() => abrirEdicaoValor(v)}>
+                      {podeAuditar && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={processandoAuditoria === v.id}
+                          onClick={() => alternarAuditoria(v)}
+                        >
+                          {v.auditado ? 'Desauditar' : 'Auditar'}
+                        </Button>
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={bloqueado}
+                        onClick={() => abrirEdicaoValor(v)}
+                      >
                         Editar
                       </Button>
-                      <Button variant="ghost" size="sm" onClick={() => excluirValor(v)}>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={bloqueado}
+                        onClick={() => excluirValor(v)}
+                      >
                         Excluir
                       </Button>
                     </TableCell>
                   </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </div>
-      )}
-
-      {aba === 'valores' && consolidado.length > 0 && (
-        <div className="rounded-md border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Fornecedor</TableHead>
-                <TableHead className="text-right">Total</TableHead>
-                <TableHead className="text-right">Lançamentos</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {consolidado.map((c) => (
-                <TableRow key={c.fornecedor}>
-                  <TableCell>{c.fornecedor}</TableCell>
-                  <TableCell className="text-right">{formatarValorBR(c.total)}</TableCell>
-                  <TableCell className="text-right">{c.quantidade}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      )}
-
-      <Dialog open={dialogImportar} onOpenChange={setDialogImportar}>
-        <DialogContent className="max-w-3xl">
-          <DialogHeader>
-            <DialogTitle>Importar Planilha (Abas Fornecedor e Valores Consolidados)</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div>
-              <Label htmlFor="arquivo-fb">Arquivo XLSX</Label>
-              <Input
-                id="arquivo-fb"
-                ref={inputArquivo}
-                type="file"
-                accept=".xlsx,.xls"
-                onChange={(e) => {
-                  const f = e.target.files?.[0]
-                  if (f) lerPlanilha(f)
-                }}
-              />
-            </div>
-            {nomeArquivo && (
-              <p className="text-sm text-muted-foreground">
-                Arquivo: {nomeArquivo} — {preview.length} linha(s) lida(s). Confira o preview antes
-                de gravar.
-              </p>
+                )
+              })
             )}
-            {preview.length > 0 && (
-              <div className="max-h-72 overflow-auto rounded-md border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Aba</TableHead>
-                      <TableHead>Linha</TableHead>
-                      <TableHead>Identificação</TableHead>
-                      <TableHead>Contato/Fornecedor</TableHead>
-                      <TableHead className="text-right">Valor</TableHead>
-                      <TableHead>Ocorrência</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {preview.map((p, i) => (
-                      <TableRow key={`${p.aba}-${p.linha}-${i}`}>
-                        <TableCell>{p.aba}</TableCell>
-                        <TableCell>{p.linha}</TableCell>
-                        <TableCell>{p.campo1 || '—'}</TableCell>
-                        <TableCell>{p.campo2 || '—'}</TableCell>
-                        <TableCell className="text-right">
-                          {p.valor ? formatarValorBR(p.valor) : '—'}
-                        </TableCell>
-                        <TableCell className={p.erro ? 'text-destructive' : ''}>
-                          {p.erro ?? 'Ok'}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setDialogImportar(false)}>
-                Cancelar
-              </Button>
-              <Button onClick={confirmarImportacao} disabled={importando || !preview.length}>
-                {importando ? 'Gravando...' : 'Confirmar Importação'}
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+          </TableBody>
+        </Table>
+      </div>
 
-      <Dialog open={dialogForn} onOpenChange={setDialogForn}>
+      <Dialog open={dialogForm} onOpenChange={setDialogForm}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{editandoFornId ? 'Editar Fornecedor' : 'Novo Fornecedor'}</DialogTitle>
+            <DialogTitle>{editandoForn ? 'Editar Fornecedor' : 'Novo Fornecedor'}</DialogTitle>
           </DialogHeader>
           <div className="grid gap-3">
             <div>
-              <Label htmlFor="fb-nome">Fornecedor</Label>
+              <Label htmlFor="forn-nome">Nome</Label>
               <Input
-                id="fb-nome"
+                id="forn-nome"
                 value={formForn.nome}
                 onChange={(e) => setFormForn({ ...formForn, nome: e.target.value })}
               />
             </div>
             <div>
-              <Label htmlFor="fb-contato">Contato</Label>
+              <Label htmlFor="forn-contato">Contato</Label>
               <Input
-                id="fb-contato"
+                id="forn-contato"
                 value={formForn.contato}
                 onChange={(e) => setFormForn({ ...formForn, contato: e.target.value })}
               />
             </div>
             <div>
-              <Label htmlFor="fb-telefone">Telefone</Label>
+              <Label htmlFor="forn-telefone">Telefone</Label>
               <Input
-                id="fb-telefone"
+                id="forn-telefone"
                 type="tel"
                 value={formForn.telefone}
                 onChange={(e) => setFormForn({ ...formForn, telefone: e.target.value })}
               />
             </div>
             <div>
-              <Label htmlFor="fb-documento">Documento</Label>
+              <Label htmlFor="forn-documento">Documento (CNPJ/CPF)</Label>
               <Input
-                id="fb-documento"
+                id="forn-documento"
                 value={formForn.documento}
                 onChange={(e) => setFormForn({ ...formForn, documento: e.target.value })}
               />
             </div>
             <div>
-              <Label htmlFor="fb-valor">Valor de Referência</Label>
+              <Label htmlFor="forn-chave-pix">Chave Pix</Label>
               <Input
-                id="fb-valor"
-                inputMode="decimal"
-                value={formForn.valor_referencia}
-                onChange={(e) => setFormForn({ ...formForn, valor_referencia: e.target.value })}
+                id="forn-chave-pix"
+                value={formForn.chave_pix}
+                onChange={(e) => setFormForn({ ...formForn, chave_pix: e.target.value })}
               />
             </div>
             <div>
-              <Label htmlFor="fb-situacao">Situação</Label>
-              <Select
-                value={formForn.ativo}
-                onValueChange={(v) => setFormForn({ ...formForn, ativo: v })}
-              >
-                <SelectTrigger id="fb-situacao">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="Sim">Ativo</SelectItem>
-                  <SelectItem value="Não">Inativo</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <Label htmlFor="fb-obs">Observação</Label>
+              <Label htmlFor="forn-observacao">Observação</Label>
               <Input
-                id="fb-obs"
+                id="forn-observacao"
                 value={formForn.observacao}
                 onChange={(e) => setFormForn({ ...formForn, observacao: e.target.value })}
               />
             </div>
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="forn-ativo"
+                checked={formForn.ativo}
+                onCheckedChange={(v) => setFormForn({ ...formForn, ativo: v === true })}
+              />
+              <Label htmlFor="forn-ativo">Fornecedor ativo</Label>
+            </div>
             <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setDialogForn(false)}>
+              <Button variant="outline" onClick={() => setDialogForm(false)}>
                 Cancelar
               </Button>
-              <Button onClick={salvarForn}>Salvar</Button>
+              <Button onClick={salvarForn} disabled={salvandoForn}>
+                {salvandoForn ? 'Salvando...' : 'Salvar'}
+              </Button>
             </div>
           </div>
         </DialogContent>
@@ -811,71 +706,98 @@ export default function FornecedorBase({ lojaId }: Props) {
       <Dialog open={dialogValor} onOpenChange={setDialogValor}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>
-              {editandoValorId ? 'Editar Valor Consolidado' : 'Novo Valor Consolidado'}
-            </DialogTitle>
+            <DialogTitle>{editandoValor ? 'Editar Lançamento' : 'Novo Lançamento'}</DialogTitle>
           </DialogHeader>
           <div className="grid gap-3">
             <div>
-              <Label htmlFor="fv-mes">Mês</Label>
+              <Label htmlFor="valor-mes">Mês</Label>
               <Input
-                id="fv-mes"
+                id="valor-mes"
                 type="month"
                 value={formValor.mes}
                 onChange={(e) => setFormValor({ ...formValor, mes: e.target.value })}
               />
             </div>
             <div>
-              <Label htmlFor="fv-fornecedor">Fornecedor</Label>
-              <Input
-                id="fv-fornecedor"
-                value={formValor.fornecedor}
-                onChange={(e) => setFormValor({ ...formValor, fornecedor: e.target.value })}
-              />
+              <Label htmlFor="valor-fornecedor">Fornecedor</Label>
+              <Select
+                value={formValor.fornecedor_nome}
+                onValueChange={(v) => setFormValor({ ...formValor, fornecedor_nome: v })}
+              >
+                <SelectTrigger id="valor-fornecedor">
+                  <SelectValue placeholder="Selecione" />
+                </SelectTrigger>
+                <SelectContent>
+                  {fornecedores.map((f) => (
+                    <SelectItem key={f.id} value={f.nome}>
+                      {f.nome}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div>
-              <Label htmlFor="fv-categoria">Categoria</Label>
+              <Label htmlFor="valor-valor">Valor</Label>
               <Input
-                id="fv-categoria"
-                value={formValor.categoria}
-                onChange={(e) => setFormValor({ ...formValor, categoria: e.target.value })}
-              />
-            </div>
-            <div>
-              <Label htmlFor="fv-valor">Valor</Label>
-              <Input
-                id="fv-valor"
+                id="valor-valor"
                 inputMode="decimal"
                 value={formValor.valor}
                 onChange={(e) => setFormValor({ ...formValor, valor: e.target.value })}
               />
             </div>
-            <div>
-              <Label htmlFor="fv-qtd">Quantidade</Label>
-              <Input
-                id="fv-qtd"
-                inputMode="numeric"
-                value={formValor.quantidade}
-                onChange={(e) => setFormValor({ ...formValor, quantidade: e.target.value })}
-              />
-            </div>
-            <div>
-              <Label htmlFor="fv-obs">Observação</Label>
-              <Input
-                id="fv-obs"
-                value={formValor.observacao}
-                onChange={(e) => setFormValor({ ...formValor, observacao: e.target.value })}
-              />
-            </div>
+            <p className="text-sm text-muted-foreground">
+              Lançamentos deste módulo nascem como pago (dinheiro).
+            </p>
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setDialogValor(false)}>
                 Cancelar
               </Button>
-              <Button onClick={salvarValor}>Salvar</Button>
+              <Button onClick={salvarValor} disabled={salvandoValor}>
+                {salvandoValor ? 'Salvando...' : 'Salvar'}
+              </Button>
             </div>
           </div>
         </DialogContent>
       </Dialog>
+
+      <Dialog open={dialogFechamento} onOpenChange={setDialogFechamento}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Fechar Competência</DialogTitle>
+          </DialogHeader>
+          <div className="grid gap-3">
+            <div>
+              <Label htmlFor="fechamento-mes">Mês a fechar</Label>
+              <Input
+                id="fechamento-mes"
+                type="month"
+                value={mesFechamento}
+                onChange={(e) => setMesFechamento(e.target.value)}
+              />
+            </div>
+            <p className="text-sm text-muted-foreground">
+              A loja não poderá criar, editar nem excluir lançamentos deste mês até a reabertura.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setDialogFechamento(false)}>
+                Cancelar
+              </Button>
+              <Button onClick={fecharCompetenciaAgora} disabled={processandoFechamento}>
+                {processandoFechamento ? 'Fechando...' : 'Fechar Competência'}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <ModalFornecedoresBase
+        lojaId={lojaId}
+        aberto={modalBaseAberto}
+        onFechar={() => {
+          setModalBaseAberto(false)
+          carregar()
+        }}
+      />
     </div>
   )
 }

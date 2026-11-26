@@ -2,13 +2,19 @@
  * Pix Fornecedor (L06 e L11) — controle de pagamentos via PIX por fornecedor.
  * Importação XLSX (aba PIX) com preview antes de gravar, chave única loja+data+
  * fornecedor (importar 2x não duplica), grade com filtros por período/fornecedor/
- * status, totais no cabeçalho e cadastro/edição manual. Texto linear, sem badges.
+ * status, totais no cabeçalho e cadastro/edição manual.
+ * Evolução 0269: lançamento da loja nasce 'a pagar' (status_pagamento), auditoria
+ * do Financeiro, marcar pago (individual/lote por seleção), colunas Status e
+ * Auditoria, fechar/reabrir competência e Base de Fornecedores no cabeçalho.
+ * Texto linear, sem badges.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import pb from '@/lib/pocketbase/client'
 import { useToast } from '@/hooks/use-toast'
+import { useAuth } from '@/contexts/AuthContext'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card } from '@/components/ui/card'
@@ -28,6 +34,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import ModalFornecedoresBase from '@/components/pixFornecedor/ModalFornecedoresBase'
 import {
   listarPix,
   upsertPix,
@@ -41,8 +48,17 @@ import {
   formatarValorBR,
   calcularTotaisPix,
   resolverFornecedorId,
+  auditarPix,
+  desauditarPix,
+  marcarPagoPix,
+  marcarPagoLotePix,
+  verificarCompetenciaFechada,
+  fecharCompetencia,
+  reabrirCompetencia,
+  listarCompetenciasFechadas,
+  mesDeDataIso,
   STATUS_PIX,
-  type RegistroPixFornecedor,
+  type RegistroPixCompleto,
   type LinhaPixImportada,
   type ResultadoImportacaoPix,
 } from '@/services/pixFornecedor'
@@ -58,7 +74,12 @@ interface LinhaPreview extends LinhaPixImportada {
 
 export default function PixFornecedor({ lojaId }: Props) {
   const { toast } = useToast()
-  const [registros, setRegistros] = useState<RegistroPixFornecedor[]>([])
+  const { user, perfil, isAdmin, can } = useAuth()
+  const isFinanceiro = isAdmin || perfil === 'Financeiro' || perfil === 'Auxiliar Financeiro'
+  const podeAuditar = isFinanceiro || can('pix_fornecedor', 'editar')
+  const podeFechar = isFinanceiro
+
+  const [registros, setRegistros] = useState<RegistroPixCompleto[]>([])
   const [fornecedoresBase, setFornecedoresBase] = useState<string[]>([])
   const [carregando, setCarregando] = useState(false)
   const [filtroFornecedor, setFiltroFornecedor] = useState('')
@@ -79,18 +100,22 @@ export default function PixFornecedor({ lojaId }: Props) {
     status: 'Pendente',
     descricao: '',
   })
+  const [selecionados, setSelecionados] = useState<Set<string>>(new Set())
+  const [processandoLote, setProcessandoLote] = useState(false)
+  const [competenciaFechada, setCompetenciaFechada] = useState(false)
+  const [modalBaseAberto, setModalBaseAberto] = useState(false)
   const inputArquivo = useRef<HTMLInputElement>(null)
 
   const carregar = useCallback(async () => {
     if (!lojaId) return
     setCarregando(true)
     const lista = await listarPix(lojaId, {
-      fornecedor: filtroFornecedor || undefined,
-      status: filtroStatus || undefined,
+      fornecedor: filtroFornecedor && filtroFornecedor !== 'todos' ? filtroFornecedor : undefined,
+      status: filtroStatus && filtroStatus !== 'todos' ? filtroStatus : undefined,
       dataInicio: filtroInicio || undefined,
       dataFim: filtroFim || undefined,
     })
-    setRegistros(lista)
+    setRegistros(lista as RegistroPixCompleto[])
     setCarregando(false)
   }, [lojaId, filtroFornecedor, filtroStatus, filtroInicio, filtroFim])
 
@@ -103,12 +128,57 @@ export default function PixFornecedor({ lojaId }: Props) {
     listarNomesFornecedoresBase(lojaId).then(setFornecedoresBase)
   }, [lojaId])
 
+  // Competências fechadas da loja (bloqueio criar/editar/excluir/pagar)
+  useEffect(() => {
+    if (!lojaId) return
+    listarCompetenciasFechadas(lojaId, 'pix_fornecedor').then((lista) => {
+      setMesesFechados(new Set(lista.map((c) => c.mes)))
+    })
+  }, [lojaId])
+
+  const [mesesFechados, setMesesFechados] = useState<Set<string>>(new Set())
+
   const filtrados = useMemo(() => {
     // a busca já vem filtrada do serviço; aqui só garante ordem
     return registros
   }, [registros])
 
   const totais = useMemo(() => calcularTotaisPix(filtrados), [filtrados])
+
+  const selecionaveis = useMemo(() => {
+    // só lançamentos a pagar entram na seleção (pagos não voltam para o lote)
+    return filtrados.filter((r) => r.status_pagamento !== 'pago')
+  }, [filtrados])
+
+  const todosSelecionados =
+    selecionaveis.length > 0 && selecionaveis.every((r) => selecionados.has(r.id))
+
+  const alternarSelecao = (id: string) => {
+    setSelecionados((prev) => {
+      const novo = new Set(prev)
+      if (novo.has(id)) novo.delete(id)
+      else novo.add(id)
+      return novo
+    })
+  }
+
+  const alternarTodos = () => {
+    setSelecionados((prev) => {
+      if (todosSelecionados) return new Set()
+      return new Set(selecionaveis.map((r) => r.id))
+    })
+  }
+
+  const algumNaoAuditado = useMemo(
+    () => Array.from(selecionados).some((id) => !filtrados.find((r) => r.id === id)?.auditado),
+    [selecionados, filtrados],
+  )
+
+  const avisoNaoAuditados = useMemo(() => {
+    const naoAuditados = selecionaveis.filter((r) => selecionados.has(r.id) && !r.auditado)
+    if (!naoAuditados.length) return ''
+    return `${naoAuditados.length} lançamento(s) selecionado(s) ainda não auditado(s). Audite antes de pagar.`
+  }, [selecionaveis, selecionados])
 
   const lerPlanilha = async (arquivo: File) => {
     const XLSX = await import('xlsx')
@@ -156,6 +226,18 @@ export default function PixFornecedor({ lojaId }: Props) {
       toast({ title: 'Nenhuma linha válida para importar', variant: 'destructive' })
       return
     }
+    // Bloqueio preventivo: alguma competência das linhas está fechada?
+    for (const p of validas) {
+      const mes = mesDeDataIso(p.data)
+      if (mes && mesesFechados.has(mes)) {
+        toast({
+          title: 'Competência fechada',
+          description: `Lançamentos de ${mes.split('-')[1]}/${mes.split('-')[0]} desta loja não podem mais ser criados. Solicite a reabertura ao Financeiro.`,
+          variant: 'destructive',
+        })
+        return
+      }
+    }
     setImportando(true)
     const resultado: ResultadoImportacaoPix = { inseridos: 0, atualizados: 0, falhas: [] }
     for (const p of validas) {
@@ -182,6 +264,11 @@ export default function PixFornecedor({ lojaId }: Props) {
     listarNomesFornecedoresBase(lojaId).then(setFornecedoresBase)
   }
 
+  const bloqueadoPara = (dataIso: string): boolean => {
+    const mes = mesDeDataIso(dataIso)
+    return Boolean(mes && mesesFechados.has(mes)) && !isFinanceiro
+  }
+
   const abrirNovo = () => {
     setEditandoId(null)
     setForm({
@@ -195,7 +282,16 @@ export default function PixFornecedor({ lojaId }: Props) {
     setDialogForm(true)
   }
 
-  const abrirEdicao = (r: RegistroPixFornecedor) => {
+  const abrirEdicao = (r: RegistroPixCompleto) => {
+    if (bloqueadoPara(r.data)) {
+      const mes = mesDeDataIso(r.data)
+      toast({
+        title: 'Competência fechada',
+        description: `Lançamentos de ${mes.split('-')[1]}/${mes.split('-')[0]} desta loja não podem mais ser editados. Solicite a reabertura ao Financeiro.`,
+        variant: 'destructive',
+      })
+      return
+    }
     setEditandoId(r.id)
     setForm({
       data: normalizarData(r.data),
@@ -213,6 +309,15 @@ export default function PixFornecedor({ lojaId }: Props) {
       toast({ title: 'Informe data e fornecedor', variant: 'destructive' })
       return
     }
+    if (bloqueadoPara(form.data)) {
+      const mes = mesDeDataIso(form.data)
+      toast({
+        title: 'Competência fechada',
+        description: `Lançamentos de ${mes.split('-')[1]}/${mes.split('-')[0]} desta loja não podem mais ser criados. Solicite a reabertura ao Financeiro.`,
+        variant: 'destructive',
+      })
+      return
+    }
     const valor = Number(String(form.valor).replace(/\./g, '').replace(',', '.')) || 0
     try {
       const linha: LinhaPixImportada = {
@@ -224,6 +329,10 @@ export default function PixFornecedor({ lojaId }: Props) {
         descricao: form.descricao.trim(),
       }
       if (editandoId) {
+        if (bloqueadoPara(linha.data)) {
+          toast({ title: 'Competência fechada', variant: 'destructive' })
+          return
+        }
         const rec = await pb.collection('pix_fornecedor').getOne(editandoId)
         rec.set('data', linha.data)
         rec.set('fornecedor_nome', linha.fornecedor)
@@ -256,7 +365,16 @@ export default function PixFornecedor({ lojaId }: Props) {
     }
   }
 
-  const excluir = async (r: RegistroPixFornecedor) => {
+  const excluir = async (r: RegistroPixCompleto) => {
+    if (bloqueadoPara(r.data)) {
+      const mes = mesDeDataIso(r.data)
+      toast({
+        title: 'Competência fechada',
+        description: `Lançamentos de ${mes.split('-')[1]}/${mes.split('-')[0]} desta loja não podem mais ser excluídos. Solicite a reabertura ao Financeiro.`,
+        variant: 'destructive',
+      })
+      return
+    }
     try {
       await excluirPix(r.id)
       toast({ title: 'Lançamento excluído' })
@@ -264,6 +382,126 @@ export default function PixFornecedor({ lojaId }: Props) {
     } catch (e: any) {
       toast({
         title: 'Falha ao excluir',
+        description: String(e?.message ?? e),
+        variant: 'destructive',
+      })
+    }
+  }
+
+  const auditar = async (r: RegistroPixCompleto) => {
+    if (!podeAuditar) {
+      toast({ title: 'Somente Financeiro/Admin pode auditar', variant: 'destructive' })
+      return
+    }
+    try {
+      if (r.auditado) await desauditarPix(r.id)
+      else await auditarPix(r.id, user?.id)
+      toast({ title: r.auditado ? 'Auditoria removida' : 'Lançamento auditado' })
+      carregar()
+    } catch (e: any) {
+      toast({
+        title: 'Falha na auditoria',
+        description: String(e?.message ?? e),
+        variant: 'destructive',
+      })
+    }
+  }
+
+  const marcarPagoIndividual = async (r: RegistroPixCompleto) => {
+    if (!r.auditado) {
+      toast({
+        title: 'Lançamento não auditado',
+        description: 'Não é possível pagar um lançamento não auditado. Audite antes de pagar.',
+        variant: 'destructive',
+      })
+      return
+    }
+    try {
+      await marcarPagoPix(r.id, user?.id)
+      toast({ title: 'Lançamento marcado como pago' })
+      carregar()
+    } catch (e: any) {
+      toast({
+        title: 'Falha ao marcar como pago',
+        description: String(e?.message ?? e),
+        variant: 'destructive',
+      })
+    }
+  }
+
+  const marcarPagoLote = async () => {
+    if (!selecionados.size) {
+      toast({ title: 'Selecione ao menos um lançamento', variant: 'destructive' })
+      return
+    }
+    if (algumNaoAuditado) {
+      toast({
+        title: 'Há lançamentos não auditados na seleção',
+        description: avisoNaoAuditados || 'Audite antes de pagar.',
+        variant: 'destructive',
+      })
+      return
+    }
+    setProcessandoLote(true)
+    try {
+      await marcarPagoLotePix(Array.from(selecionados), user?.id)
+      toast({
+        title: `${selecionados.size} lançamento(s) marcado(s) como pago`,
+      })
+      setSelecionados(new Set())
+      carregar()
+    } catch (e: any) {
+      toast({
+        title: 'Falha no pagamento em lote',
+        description: String(e?.message ?? e),
+        variant: 'destructive',
+      })
+    } finally {
+      setProcessandoLote(false)
+    }
+  }
+
+  const fecharCompetenciaAtual = async () => {
+    if (!isFinanceiro) {
+      toast({ title: 'Somente Financeiro/Admin pode fechar a competência', variant: 'destructive' })
+      return
+    }
+    const mes = mesDeDataIso(filtroInicio) || mesDeDataIso(new Date().toISOString().slice(0, 10))
+    try {
+      await fecharCompetencia(lojaId, 'pix_fornecedor', mes, user?.id)
+      setMesesFechados((prev) => new Set(prev).add(mes))
+      toast({
+        title: 'Competência fechada',
+        description: `Mês ${mes.split('-')[1]}/${mes.split('-')[0]}: a loja não pode mais criar, editar, excluir ou pagar lançamentos.`,
+      })
+    } catch (e: any) {
+      toast({
+        title: 'Falha ao fechar competência',
+        description: String(e?.message ?? e),
+        variant: 'destructive',
+      })
+    }
+  }
+
+  const reabrirCompetenciaAtual = async (mes: string) => {
+    if (!isFinanceiro) {
+      toast({ title: 'Somente Financeiro/Admin pode reabrir', variant: 'destructive' })
+      return
+    }
+    try {
+      await reabrirCompetencia(lojaId, 'pix_fornecedor', mes)
+      setMesesFechados((prev) => {
+        const novo = new Set(prev)
+        novo.delete(mes)
+        return novo
+      })
+      toast({
+        title: 'Competência reaberta',
+        description: `Mês ${mes.split('-')[1]}/${mes.split('-')[0]} voltou a permitir lançamentos.`,
+      })
+    } catch (e: any) {
+      toast({
+        title: 'Falha ao reabrir',
         description: String(e?.message ?? e),
         variant: 'destructive',
       })
@@ -280,7 +518,33 @@ export default function PixFornecedor({ lojaId }: Props) {
             manual.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          {isFinanceiro && (
+            <>
+              <Button variant="outline" onClick={fecharCompetenciaAtual}>
+                Fechar Competência
+              </Button>
+              {mesesFechados.size > 0 && (
+                <Select onValueChange={(mes) => reabrirCompetenciaAtual(mes)}>
+                  <SelectTrigger className="w-56" aria-label="Reabrir competência">
+                    <SelectValue placeholder="Reabrir competência" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Array.from(mesesFechados)
+                      .sort()
+                      .map((mes) => (
+                        <SelectItem key={mes} value={mes}>
+                          Reabrir {mes.split('-')[1]}/{mes.split('-')[0]}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </>
+          )}
+          <Button variant="outline" onClick={() => setModalBaseAberto(true)}>
+            Base de Fornecedores
+          </Button>
           <Button variant="outline" onClick={() => setDialogImportar(true)}>
             Importar Planilha
           </Button>
@@ -381,51 +645,123 @@ export default function PixFornecedor({ lojaId }: Props) {
         ) : null}
       </div>
 
+      {selecionados.size > 0 && (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button onClick={marcarPagoLote} disabled={processandoLote || algumNaoAuditado}>
+            {processandoLote
+              ? 'Marcando...'
+              : `Marcar como pago (${selecionados.size} selecionado(s))`}
+          </Button>
+          {algumNaoAuditado && (
+            <p className="text-sm text-destructive">
+              {avisoNaoAuditados ||
+                'Há lançamentos não auditados na seleção. Audite antes de pagar.'}
+            </p>
+          )}
+          <Button variant="ghost" onClick={() => setSelecionados(new Set())}>
+            Limpar seleção
+          </Button>
+        </div>
+      )}
+
       <div className="rounded-md border">
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-10">
+                <Checkbox
+                  aria-label="Selecionar todos"
+                  checked={selecionaveis.length > 0 && todosSelecionados}
+                  disabled={selecionaveis.length === 0}
+                  onCheckedChange={alternarTodos}
+                />
+              </TableHead>
               <TableHead>Data</TableHead>
               <TableHead>Fornecedor</TableHead>
               <TableHead>Chave Pix</TableHead>
               <TableHead>Descrição</TableHead>
               <TableHead className="text-right">Valor</TableHead>
               <TableHead>Status</TableHead>
+              <TableHead>Auditoria</TableHead>
               <TableHead className="text-right">Ações</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {carregando ? (
               <TableRow>
-                <TableCell colSpan={7} className="text-center text-muted-foreground">
+                <TableCell colSpan={9} className="text-center text-muted-foreground">
                   Carregando...
                 </TableCell>
               </TableRow>
             ) : filtrados.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="text-center text-muted-foreground">
+                <TableCell colSpan={9} className="text-center text-muted-foreground">
                   Nenhum lançamento encontrado. Use Importar Planilha ou Novo Lançamento.
                 </TableCell>
               </TableRow>
             ) : (
-              filtrados.map((r) => (
-                <TableRow key={r.id}>
-                  <TableCell>{formatarDataBR(r.data)}</TableCell>
-                  <TableCell>{r.fornecedor_nome}</TableCell>
-                  <TableCell>{r.chave_pix}</TableCell>
-                  <TableCell>{r.descricao}</TableCell>
-                  <TableCell className="text-right">{formatarValorBR(r.valor)}</TableCell>
-                  <TableCell>{r.status}</TableCell>
-                  <TableCell className="text-right">
-                    <Button variant="ghost" size="sm" onClick={() => abrirEdicao(r)}>
-                      Editar
-                    </Button>
-                    <Button variant="ghost" size="sm" onClick={() => excluir(r)}>
-                      Excluir
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))
+              filtrados.map((r) => {
+                const pago = r.status_pagamento === 'pago'
+                const bloqueado = bloqueadoPara(r.data)
+                return (
+                  <TableRow key={r.id}>
+                    <TableCell>
+                      <Checkbox
+                        aria-label={`Selecionar lançamento de ${r.fornecedor_nome} em ${formatarDataBR(r.data)}`}
+                        checked={selecionados.has(r.id)}
+                        disabled={pago}
+                        onCheckedChange={() => alternarSelecao(r.id)}
+                      />
+                    </TableCell>
+                    <TableCell>{formatarDataBR(r.data)}</TableCell>
+                    <TableCell>{r.fornecedor_nome}</TableCell>
+                    <TableCell>{r.chave_pix}</TableCell>
+                    <TableCell>{r.descricao}</TableCell>
+                    <TableCell className="text-right">{formatarValorBR(r.valor)}</TableCell>
+                    <TableCell>
+                      {pago ? `Pago em ${formatarDataBR(r.pago_em || '')}` : 'A pagar'}
+                    </TableCell>
+                    <TableCell>
+                      {r.auditado
+                        ? `Auditada em ${formatarDataBR(r.auditado_em || '')}`
+                        : 'Pendente'}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {podeAuditar && (
+                        <Button variant="ghost" size="sm" onClick={() => auditar(r)}>
+                          {r.auditado ? 'Desauditar' : 'Auditar'}
+                        </Button>
+                      )}
+                      {!pago && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => marcarPagoIndividual(r)}
+                          disabled={!r.auditado}
+                        >
+                          Marcar pago
+                        </Button>
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => abrirEdicao(r)}
+                        disabled={bloqueado}
+                      >
+                        Editar
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => excluir(r)}
+                        disabled={bloqueado}
+                      >
+                        Excluir
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                )
+              })
             )}
           </TableBody>
         </Table>
@@ -584,6 +920,15 @@ export default function PixFornecedor({ lojaId }: Props) {
           </div>
         </DialogContent>
       </Dialog>
+
+      <ModalFornecedoresBase
+        lojaId={lojaId}
+        aberto={modalBaseAberto}
+        onFechar={() => {
+          setModalBaseAberto(false)
+          listarNomesFornecedoresBase(lojaId).then(setFornecedoresBase)
+        }}
+      />
     </div>
   )
 }
