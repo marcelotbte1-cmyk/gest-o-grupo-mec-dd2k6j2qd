@@ -163,6 +163,8 @@ export async function upsertPix(
   const fornecedorId = await resolverFornecedorId(lojaId, linha.fornecedor)
   await pb.collection('pix_fornecedor').create({
     loja_atuante_id: lojaId,
+    // lançamento novo nasce 'a pagar' (0269); planilha pode trazer 'pago'
+    status_pagamento: normalizarStatusPagamento(linha.status),
     data: linha.data,
     fornecedor_nome: linha.fornecedor,
     fornecedor_id: fornecedorId,
@@ -212,7 +214,7 @@ export async function listarNomesFornecedoresBase(lojaId: string): Promise<strin
 
 /** Consolida por fornecedor (para totais e visão resumida). */
 export function consolidarPix(
-  registros: RegistroPixFornecedor[],
+  registros: RegistroPixCompleto[],
 ): { fornecedor: string; total: number; pagos: number; pendentes: number; quantidade: number }[] {
   const mapa = new Map<
     string,
@@ -228,8 +230,11 @@ export function consolidarPix(
       quantidade: 0,
     }
     atual.total += r.valor || 0
-    if (r.status === 'Pago') atual.pagos += r.valor || 0
-    else if (r.status === 'Pendente') atual.pendentes += r.valor || 0
+    // Pago passa a considerar status_pagamento (0269); 'status' antigo mantém
+    // compatibilidade com registros gravados antes da evolução.
+    const pago = r.status_pagamento ? r.status_pagamento === 'pago' : r.status === 'Pago'
+    if (pago) atual.pagos += r.valor || 0
+    else if (!r.status_pagamento && r.status === 'Pendente') atual.pendentes += r.valor || 0
     atual.quantidade += 1
     mapa.set(chave, atual)
   }
@@ -245,7 +250,7 @@ export interface TotaisPix {
   quantidade: number
 }
 
-export function calcularTotaisPix(registros: RegistroPixFornecedor[]): TotaisPix {
+export function calcularTotaisPix(registros: RegistroPixCompleto[]): TotaisPix {
   return consolidarPix(registros).reduce<TotaisPix>(
     (acc, f) => ({
       total: acc.total + f.total,
@@ -284,6 +289,7 @@ export async function excluirPix(id: string): Promise<void> {
 // ---------------------------------------------------------------------------
 // AUDITORIA · PAGAMENTO · FECHAMENTO DE COMPETÊNCIA (formato Cartão da Empresa)
 // ---------------------------------------------------------------------------
+// (interfaces abaixo)
 
 /** Campos de pagamento/auditoria adicionados pela migração 0269. */
 export interface ControlePixFornecedor {

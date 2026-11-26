@@ -9,6 +9,7 @@
  * Texto linear, sem badges.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { BookOpen } from 'lucide-react'
 import pb from '@/lib/pocketbase/client'
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/contexts/AuthContext'
@@ -408,6 +409,15 @@ export default function PixFornecedor({ lojaId }: Props) {
   }
 
   const marcarPagoIndividual = async (r: RegistroPixCompleto) => {
+    if (bloqueadoPara(r.data)) {
+      const mes = mesDeDataIso(r.data)
+      toast({
+        title: 'Competência fechada',
+        description: `Lançamentos de ${mes.split('-')[1]}/${mes.split('-')[0]} desta loja não podem mais ser pagos. Solicite a reabertura ao Financeiro.`,
+        variant: 'destructive',
+      })
+      return
+    }
     if (!r.auditado) {
       toast({
         title: 'Lançamento não auditado',
@@ -432,6 +442,17 @@ export default function PixFornecedor({ lojaId }: Props) {
   const marcarPagoLote = async () => {
     if (!selecionados.size) {
       toast({ title: 'Selecione ao menos um lançamento', variant: 'destructive' })
+      return
+    }
+    const selecionadosReg = filtrados.filter((r) => selecionados.has(r.id))
+    const mesFechado = selecionadosReg.find((r) => bloqueadoPara(r.data))
+    if (mesFechado) {
+      const mes = mesDeDataIso(mesFechado.data)
+      toast({
+        title: 'Competência fechada',
+        description: `Lançamentos de ${mes.split('-')[1]}/${mes.split('-')[0]} desta loja não podem mais ser pagos. Solicite a reabertura ao Financeiro.`,
+        variant: 'destructive',
+      })
       return
     }
     if (algumNaoAuditado) {
@@ -542,8 +563,14 @@ export default function PixFornecedor({ lojaId }: Props) {
               )}
             </>
           )}
-          <Button variant="outline" onClick={() => setModalBaseAberto(true)}>
-            Base de Fornecedores
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label="Base de Fornecedores"
+            title="Base de Fornecedores"
+            onClick={() => setModalBaseAberto(true)}
+          >
+            <BookOpen className="h-4 w-4" />
           </Button>
           <Button variant="outline" onClick={() => setDialogImportar(true)}>
             Importar Planilha
@@ -647,7 +674,7 @@ export default function PixFornecedor({ lojaId }: Props) {
 
       {selecionados.size > 0 && (
         <div className="flex flex-wrap items-center gap-3">
-          <Button onClick={marcarPagoLote} disabled={processandoLote || algumNaoAuditado}>
+          <Button onClick={marcarPagoLote} disabled={processandoLote}>
             {processandoLote
               ? 'Marcando...'
               : `Marcar como pago (${selecionados.size} selecionado(s))`}
@@ -733,12 +760,7 @@ export default function PixFornecedor({ lojaId }: Props) {
                         </Button>
                       )}
                       {!pago && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => marcarPagoIndividual(r)}
-                          disabled={!r.auditado}
-                        >
+                        <Button variant="ghost" size="sm" onClick={() => marcarPagoIndividual(r)}>
                           Marcar pago
                         </Button>
                       )}
