@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { lazy, Suspense } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from '@/contexts/AuthContext'
 import Layout from '@/components/Layout'
@@ -23,6 +23,24 @@ import Despesas from '@/pages/Despesas'
 import CartaoEmpresa from '@/pages/CartaoEmpresa'
 import Compras from '@/pages/Compras'
 import Perdas from '@/pages/Perdas'
+const PixFornecedor = lazy(() => import('@/pages/PixFornecedor'))
+const FornecedorBase = lazy(() => import('@/pages/FornecedorBase'))
+
+// Wrappers que resolvem a loja ativa do AuthContext para páginas que recebem lojaId
+const PixFornecedorRota: React.FC = () => {
+  const { lojaAtiva } = useAuth()
+  return <PixFornecedor lojaId={lojaAtiva?.id || ''} />
+}
+const FornecedorBaseRota: React.FC = () => {
+  const { lojaAtiva } = useAuth()
+  return <FornecedorBase lojaId={lojaAtiva?.id || ''} />
+}
+
+const CarregandoPagina = () => (
+  <div className="flex min-h-dvh items-center justify-center text-sm text-muted-foreground">
+    Carregando...
+  </div>
+)
 import ComprasSemanais from '@/pages/ComprasSemanais'
 import LimpezaMensal from '@/pages/LimpezaMensal'
 import Logistica from '@/pages/Logistica'
@@ -121,6 +139,23 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
         toast({
           title: 'Acesso Restrito',
           description: 'O módulo Perdas está disponível apenas para as lojas L06 e L11.',
+          variant: 'destructive',
+        })
+        return <Navigate to="/" replace />
+      }
+    }
+
+    // Regra específica das rotas /pix-fornecedor e /fornecedores-base para
+    // usuários de loja/gerente: Apenas lojas L06 e L11 têm permissão. Demais
+    // lojas são bloqueadas mesmo se tentarem acessar diretamente pela URL.
+    if (['/pix-fornecedor', '/fornecedores-base'].includes(location.pathname)) {
+      const codigoLojaUsuario = (user?.loja_codigo || '').trim().toUpperCase().replace(/\D/g, '')
+      const codigoNorm = codigoLojaUsuario ? `L${codigoLojaUsuario.padStart(2, '0')}` : ''
+      if (!['L06', 'L11'].includes(codigoNorm)) {
+        toast({
+          title: 'Acesso Restrito',
+          description:
+            'Os módulos Pix Fornecedor e Fornecedor estão disponíveis apenas para as lojas L06 e L11.',
           variant: 'destructive',
         })
         return <Navigate to="/" replace />
@@ -370,6 +405,27 @@ export function App() {
                   element={
                     <ProtectedRoute submodulo="perdas" acao="visualizar">
                       <Perdas />
+                    </ProtectedRoute>
+                  }
+                />
+                {/* Pix Fornecedor e Fornecedor — módulos restritos às lojas L06 e L11 */}
+                <Route
+                  path="/pix-fornecedor"
+                  element={
+                    <ProtectedRoute submodulo="pix_fornecedor" acao="visualizar">
+                      <Suspense fallback={<CarregandoPagina />}>
+                        <PixFornecedorRota />
+                      </Suspense>
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/fornecedores-base"
+                  element={
+                    <ProtectedRoute submodulo="fornecedor_base" acao="visualizar">
+                      <Suspense fallback={<CarregandoPagina />}>
+                        <FornecedorBaseRota />
+                      </Suspense>
                     </ProtectedRoute>
                   }
                 />

@@ -4,7 +4,7 @@ import { capitalizarTitulo } from '@/lib/capitalizacao'
 export interface AbaFornecedor {
   nomeAba: string
   linhas: Array<{
-    data: ExcelDate | string
+    data: string
     fornecedor: string
     documento?: string
     descricao?: string

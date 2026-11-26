@@ -52,6 +52,8 @@ export type SubmoduloPermissao =
   | 'mercado_semanal'
   | 'limpeza_mensal'
   | 'perdas'
+  | 'pix_fornecedor'
+  | 'fornecedor_base'
   | 'metas'
   | 'impostos'
   | 'contratos_locacao'
@@ -203,6 +205,34 @@ const REGISTRO_MODULOS: ItemSubmoduloConfig[] = [
       'Lançamento de perdas de estoque com fechamento mensal e despesa no grupo Perdas (lojas L06 e L11)',
     grupo: 'Gestão',
     ordem: 14.7,
+    padroesPerfil: {
+      Administrador: TOTAL_TOTAL,
+      Financeiro: TOTAL_TOTAL,
+      'Auxiliar Financeiro': TOTAL_SEM_EXCLUIR,
+      'Gerente de Loja': { visualizar: true, criar: true, editar: true, excluir: false },
+    },
+  },
+  {
+    id: 'pix_fornecedor',
+    nome: 'Pix Fornecedor',
+    descricao:
+      'Lançamentos de Pix a fornecedores por loja atuante, com importação XLSX e upsert por chave única (lojas L06 e L11)',
+    grupo: 'Gestão',
+    ordem: 14.75,
+    padroesPerfil: {
+      Administrador: TOTAL_TOTAL,
+      Financeiro: TOTAL_TOTAL,
+      'Auxiliar Financeiro': TOTAL_SEM_EXCLUIR,
+      'Gerente de Loja': { visualizar: true, criar: true, editar: true, excluir: false },
+    },
+  },
+  {
+    id: 'fornecedor_base',
+    nome: 'Fornecedor',
+    descricao:
+      'Base de fornecedores e valores consolidados por fornecedor/mês, com importação XLSX (lojas L06 e L11)',
+    grupo: 'Gestão',
+    ordem: 14.8,
     padroesPerfil: {
       Administrador: TOTAL_TOTAL,
       Financeiro: TOTAL_TOTAL,
@@ -1337,6 +1367,8 @@ export function rotaPermitidaLojaGerente(pathname: string): boolean {
   if (p === '/mercado-semanal') return true
   if (p === '/limpeza-mensal') return true
   if (p === '/perdas') return true
+  if (p === '/pix-fornecedor') return true
+  if (p === '/fornecedores-base') return true
 
   // Módulos restritos para perfil estrito de loja/gerente
   if (p === '/cartao-empresa') return false

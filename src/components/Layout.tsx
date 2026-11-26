@@ -51,6 +51,8 @@ import {
   Boxes,
   ShoppingBag,
   PackageMinus,
+  QrCode,
+  NotebookText,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -344,6 +346,20 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           visible: can('perdas', 'visualizar') && lojaPodeVerPerdas,
         },
         {
+          label: 'Pix Fornecedor',
+          path: '/pix-fornecedor',
+          icon: QrCode,
+          // Módulo restrito às lojas L06 e L11 (mesma regra do gate de rota em App.tsx)
+          visible: can('pix_fornecedor', 'visualizar') && lojaPodeVerPerdas,
+        },
+        {
+          label: 'Fornecedor',
+          path: '/fornecedores-base',
+          icon: NotebookText,
+          // Módulo restrito às lojas L06 e L11 (mesma regra do gate de rota em App.tsx)
+          visible: can('fornecedor_base', 'visualizar') && lojaPodeVerPerdas,
+        },
+        {
           label: 'Manutenção',
           path: '/manutencao',
           icon: Wrench,
@@ -367,6 +383,30 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           label: 'Perdas',
           path: '/perdas',
           icon: PackageMinus,
+          // Módulo restrito às lojas L06 e L11 (mesma regra do gate de rota em App.tsx);
+          // perfis de escritório (Admin/Financeiro/Auxiliar) mantêm o acesso
+          visible:
+            !isPerfilLojaOuGerente ||
+            lojaPodeVerPerdas ||
+            isAdmin ||
+            ['Financeiro', 'Auxiliar Financeiro'].includes(perfil || ''),
+        },
+        {
+          label: 'Pix Fornecedor',
+          path: '/pix-fornecedor',
+          icon: QrCode,
+          // Módulo restrito às lojas L06 e L11 (mesma regra do gate de rota em App.tsx);
+          // perfis de escritório (Admin/Financeiro/Auxiliar) mantêm o acesso
+          visible:
+            !isPerfilLojaOuGerente ||
+            lojaPodeVerPerdas ||
+            isAdmin ||
+            ['Financeiro', 'Auxiliar Financeiro'].includes(perfil || ''),
+        },
+        {
+          label: 'Fornecedor',
+          path: '/fornecedores-base',
+          icon: NotebookText,
           // Módulo restrito às lojas L06 e L11 (mesma regra do gate de rota em App.tsx);
           // perfis de escritório (Admin/Financeiro/Auxiliar) mantêm o acesso
           visible:

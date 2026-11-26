@@ -6,7 +6,6 @@
  * cabeçalho e cadastro/edição manual. Texto linear, sem badges.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import pb from '@/lib/pocketbase/client'
 import { useToast } from '@/hooks/use-toast'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
 import { Button } from '@/components/ui/button'
@@ -49,6 +48,8 @@ import {
   calcularTotaisValores,
   type RegistroFornecedorBase,
   type RegistroValorConsolidado,
+  type LinhaFornecedorImportada,
+  type LinhaValorImportada,
 } from '@/services/fornecedorBase'
 
 interface Props {
@@ -64,6 +65,13 @@ interface LinhaPreview {
   campo2: string
   valor: number
   erro: string | null
+}
+
+type TipoLinhaArquivo = 'base' | 'valores'
+
+interface LinhaArquivo {
+  tipo: TipoLinhaArquivo
+  normalizada: LinhaFornecedorImportada | LinhaValorImportada
 }
 
 export default function FornecedorBase({ lojaId }: Props) {
@@ -100,6 +108,7 @@ export default function FornecedorBase({ lojaId }: Props) {
     observacao: '',
   })
   const inputArquivo = useRef<HTMLInputElement>(null)
+  const linhasArquivoRef = useRef<LinhaArquivo[]>([])
 
   const carregar = useCallback(async () => {
     if (!lojaId) return
@@ -158,6 +167,7 @@ export default function FornecedorBase({ lojaId }: Props) {
     const buffer = await arquivo.arrayBuffer()
     const wb = XLSX.read(buffer, { type: 'array' })
     const linhas: LinhaPreview[] = []
+    const arquivoLinhas: LinhaArquivo[] = []
     const chave = (bruta: Record<string, unknown>, candidatos: string[]) => {
       for (const c of candidatos) {
         const achou = Object.keys(bruta).find((k) =>
@@ -179,12 +189,12 @@ export default function FornecedorBase({ lojaId }: Props) {
       const ehFornecedor = norm.includes('fornecedor')
       const ehValores = norm.includes('consolidad') || norm.includes('valores')
       if (!ehFornecedor && !ehValores) continue
+      const tipo: TipoLinhaArquivo = ehValores ? 'valores' : 'base'
       const brutas = XLSX.utils.sheet_to_json<Record<string, unknown>>(wb.Sheets[nomeAba], {
         defval: '',
       })
       brutas.forEach((bruta, i) => {
-        const tipo = ehValores ? 'valores' : 'base'
-        const normalizada =
+        const normalizada: LinhaFornecedorImportada | LinhaValorImportada =
           tipo === 'valores'
             ? normalizarLinhaValor({
                 mes: chave(bruta, ['mes', 'competencia', 'periodo']),
@@ -204,67 +214,31 @@ export default function FornecedorBase({ lojaId }: Props) {
               })
         const erro =
           tipo === 'valores'
-            ? validarLinhaValor(normalizada as never)
-            : validarLinhaFornecedor(normalizada as never)
+            ? validarLinhaValor(normalizada as LinhaValorImportada)
+            : validarLinhaFornecedor(normalizada as LinhaFornecedorImportada)
+        const dados = normalizada as LinhaValorImportada & LinhaFornecedorImportada
         linhas.push({
           aba: nomeAba,
           linha: i + 2,
-          campo1:
-            tipo === 'valores' ? (normalizada as never as any).mes : (normalizada as any).nome,
-          campo2:
-            tipo === 'valores'
-              ? (normalizada as never as any).fornecedor
-              : (normalizada as any).contato,
-          valor:
-            tipo === 'valores' ? (normalizada as any).valor : (normalizada as any).valor_referencia,
+          campo1: tipo === 'valores' ? dados.mes : dados.nome,
+          campo2: tipo === 'valores' ? dados.fornecedor : dados.contato,
+          valor: tipo === 'valores' ? dados.valor : dados.valor_referencia,
           erro,
         })
-        brutas[i] = { __tipo: tipo, __normalizada: normalizada }
+        arquivoLinhas.push({ tipo, normalizada })
       })
     }
     setNomeArquivo(arquivo.name)
     setPreview(linhas)
-    // guarda as linhas normalizadas para a gravação
-    ;(inputArquivo.current as unknown as { __linhas?: unknown }).__linhas = Object.values(
-      wb.SheetNames,
-    ).flatMap(() => [])
-    linhasArquivoRef.current = wb.SheetNames.flatMap((n) => {
-      const norm = n
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-      const ehValores = norm.includes('consolidad') || norm.includes('valores')
-      const tipo = ehValores ? 'valores' : 'base'
-      const brutas = XLSX.utils.sheet_to_json<Record<string, unknown>>(wb.Sheets[n], { defval: '' })
-      return brutas.map((bruta) => ({
-        tipo,
-        normalizada:
-          tipo === 'valores'
-            ? normalizarLinhaValor({
-                mes: chave(bruta, ['mes', 'competencia', 'periodo']),
-                fornecedor: chave(bruta, ['fornecedor']),
-                categoria: chave(bruta, ['categoria', 'grupo']),
-                valor: chave(bruta, ['valor', 'total']),
-                quantidade: chave(bruta, ['quantidade', 'qtd']),
-                observacao: chave(bruta, ['observacao', 'obs', 'historico']),
-              })
-            : normalizarLinhaFornecedor({
-                nome: chave(bruta, ['fornecedor', 'nome']),
-                contato: chave(bruta, ['contato', 'responsavel']),
-                telefone: chave(bruta, ['telefone', 'whatsapp', 'celular']),
-                documento: chave(bruta, ['documento', 'cnpj', 'cpf']),
-                valor_referencia: chave(bruta, ['valor']),
-                observacao: chave(bruta, ['observacao', 'obs']),
-              }),
-      }))
-    })
+    // guarda as linhas normalizadas, alinhadas com o preview, para a gravação
+    linhasArquivoRef.current = arquivoLinhas
   }
 
-  const linhasArquivoRef = useRef<{ tipo: string; normalizada: unknown }[]>([])
-
   const confirmarImportacao = async () => {
-    const linhas = linhasArquivoRef.current
-    const validas = preview.filter((p) => !p.erro)
+    const arquivoLinhas = linhasArquivoRef.current
+    const validas = preview
+      .map((p, indice) => ({ p, linha: arquivoLinhas[indice] }))
+      .filter((x) => x.p && !x.p.erro && x.linha)
     if (!validas.length) {
       toast({ title: 'Nenhuma linha válida para importar', variant: 'destructive' })
       return
@@ -273,30 +247,22 @@ export default function FornecedorBase({ lojaId }: Props) {
     let inseridos = 0
     let atualizados = 0
     const falhas: string[] = []
-    let indice = -1
-    for (const p of validas) {
-      indice += 1
-      const candidatas = linhas.filter((l) => !l)
-      void candidatas
-      const par = parPreviewLinhas[indice]
-      if (!par) continue
+    for (const { p, linha } of validas) {
       try {
-        if (par.tipo === 'valores') {
-          const linha =
-            par.normalizada as never as import('@/services/fornecedorBase').LinhaValorImportada
+        if (linha.tipo === 'valores') {
+          const dados = linha.normalizada as LinhaValorImportada
           const existente = await buscarExistenteValor(
             lojaId,
-            linha.mes,
-            linha.fornecedor,
-            linha.categoria,
+            dados.mes,
+            dados.fornecedor,
+            dados.categoria,
           )
-          const tipo = await upsertValorConsolidado(lojaId, linha, existente)
+          const tipo = await upsertValorConsolidado(lojaId, dados, existente)
           if (tipo === 'inserido') inseridos += 1
           else atualizados += 1
         } else {
-          const linha =
-            par.normalizada as never as import('@/services/fornecedorBase').LinhaFornecedorImportada
-          const tipo = await upsertFornecedorBase(lojaId, linha)
+          const dados = linha.normalizada as LinhaFornecedorImportada
+          const tipo = await upsertFornecedorBase(lojaId, dados)
           if (tipo === 'inserido') inseridos += 1
           else atualizados += 1
         }
@@ -317,8 +283,6 @@ export default function FornecedorBase({ lojaId }: Props) {
     })
     carregar()
   }
-
-  const parPreviewLinhas: { tipo: string; normalizada: unknown }[] = []
 
   const abrirNovoFornecedor = () => {
     setEditandoFornId(null)
