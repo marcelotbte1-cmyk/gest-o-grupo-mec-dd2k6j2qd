@@ -579,6 +579,10 @@ export function FolhaPontoGrade() {
       !isLoja &&
       (can('ponto', 'editar') || can('colaboradores', 'editar')))
 
+  // RH dedicado (perfil === 'RH'), sem incluir o Admin — usado nas ações que o
+  // usuário igualou entre RH e Administrador na folha de ponto.
+  const isRHDedicado = perfil === 'RH'
+
   // Permissão estrita para fechar a folha: RH / Admin (Gerente, Funcionário e Loja NÃO fecham)
   // Folha arquivada NÃO pode ser fechada novamente sem desarquivar
   const podeFechar = isRH && !ehArquivada
@@ -1718,8 +1722,8 @@ export function FolhaPontoGrade() {
               </Button>
             )}
 
-            {/* 2. Ícone AZUL "Conferir e Concluir" (Item 10: Admin vê em qualquer fase; gerente NÃO edita folha de funcionário) */}
-            {isAdmin && (
+            {/* 2. Ícone AZUL "Conferir e Concluir" (Item 10: Admin vê em qualquer fase; RH tem igual ao Admin; gerente NÃO edita folha de funcionário) */}
+            {(isAdmin || isRHDedicado) && (
               <Button
                 size="sm"
                 disabled={salvando}
@@ -1749,8 +1753,9 @@ export function FolhaPontoGrade() {
                 </Button>
               )}
 
-            {/* 3. Botão "Solicitar correção" — gerente pede ajuste na folha do colaborador (modal de observação obrigatória) */}
-            {(isGerente || isAdmin) && !isFuncionario && (
+            {/* 3. Botão "Solicitar correção" — gerente pede ajuste na folha do colaborador (modal de observação obrigatória).
+                RH também tem, igual ao Administrador (decisão do usuário). */}
+            {(isGerente || isAdmin || isRHDedicado) && !isFuncionario && (
               <Button
                 variant="outline"
                 size="sm"

@@ -33,6 +33,7 @@ import type { Loja, Colaborador } from '@/types'
 import {
   type Holerite,
   type HoleriteStatus,
+  competenciaPermite13o,
   listarHolerites,
   enviarHoleritesParaAssinatura,
   excluirHolerite,
@@ -406,6 +407,12 @@ export function HoleritesPage() {
                 onChange={(e) => setCompetencia(e.target.value)}
                 className="mt-1 h-8 text-xs font-mono"
               />
+              {competenciaPermite13o(competencia) && (
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Competência de 13º: admite até 3 holerites por colaborador (salário, adiantamento
+                  e 13º, integral ou adiantamento de 13º) — cada importação cria um novo registro.
+                </p>
+              )}
             </div>
 
             {/* Filtro Status */}

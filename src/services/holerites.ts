@@ -124,6 +124,15 @@ export async function listarHolerites(filtros: {
 }
 
 /**
+ * 13º: apenas as competências de novembro e dezembro admitem um 3º holerite
+ * por colaborador (13º integral ou adiantamento de 13º). Demais meses: 2.
+ */
+export function competenciaPermite13o(competencia: string): boolean {
+  const mes = Number(String(competencia || '').slice(5, 7))
+  return mes === 11 || mes === 12
+}
+
+/**
  * Cria ou substitui (re-upload) um holerite para colaborador + loja + competência
  */
 export async function salvarHolerite({
@@ -132,12 +141,15 @@ export async function salvarHolerite({
   colaboradorId,
   arquivo,
   usuarioId,
+  forcarNovo,
 }: {
   lojaId?: string | null
   competencia: string
   colaboradorId?: string | null
   arquivo: File
   usuarioId: string
+  /** 13º: quando true e a competência é nov/dez, cria um NOVO holerite em vez de substituir o existente (admite até 3 por colaborador). */
+  forcarNovo?: boolean
 }): Promise<Holerite> {
   if (!usuarioId) {
     throw new Error('usuario_id é obrigatório para registrar holerite.')
@@ -157,8 +169,16 @@ export async function salvarHolerite({
   if (filtroExistente) {
     existentes = await pb.collection('holerites').getFullList<Holerite>({
       filter: filtroExistente,
+      sort: 'created',
     })
   }
+
+  // 13º salário: em competências de novembro e dezembro a folha admite um 3º
+  // holerite por colaborador (13º integral ou adiantamento de 13º), além do
+  // salário e do adiantamento normais. Nos demais meses o limite segue 2.
+  const competenciaPermiteTerceiro = competenciaPermite13o(competencia)
+  const criarNovoDecimoTerceiro =
+    Boolean(forcarNovo) && competenciaPermiteTerceiro && existentes.length < 3
 
   const formData = new FormData()
   formData.append('arquivo', arquivo)
@@ -174,8 +194,11 @@ export async function salvarHolerite({
 
   let registro: Holerite
 
-  if (existentes.length > 0) {
-    const existente = existentes[0]
+  if (existentes.length > 0 && !criarNovoDecimoTerceiro) {
+    // Com o flag do 13º ativo em nov/dez, a substituição (re-upload) mira o
+    // holerite mais recente (o do 13º); sem o flag, o mais antigo (salário).
+    const existente =
+      forcarNovo && competenciaPermiteTerceiro ? existentes[existentes.length - 1] : existentes[0]
     if (existente.status === 'assinado') {
       throw new Error(
         'Este holerite já está assinado e não pode ser substituído ou alterado (registro imutável).',

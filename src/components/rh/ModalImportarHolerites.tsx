@@ -30,6 +30,7 @@ import {
 import type { Colaborador, Loja } from '@/types'
 import {
   type HoleriteArquivoPendente,
+  competenciaPermite13o,
   extrairCpfDoNomeArquivo,
   limparCpf,
   salvarHolerite,
@@ -234,6 +235,10 @@ export function ModalImportarHolerites({
             colaboradorId: bloco.colaboradorIdEscolhido || null,
             arquivo: bloco.arquivoPdf,
             usuarioId,
+            // 13º: em nov/dez o PDF consolidado traz holerites de salário,
+            // adiantamento e 13º (integral ou adiantamento de 13º) para o
+            // mesmo colaborador — cada bloco cria um holerite, sem substituir.
+            forcarNovo: competenciaPermite13o(bloco.competencia || competencia),
           })
           sucessos++
           if (bloco.lojaIdEscolhida) {
@@ -349,6 +354,9 @@ export function ModalImportarHolerites({
             colaboradorId: item.colaboradorIdEscolhido,
             arquivo: item.arquivo,
             usuarioId,
+            // 13º: em nov/dez cada arquivo pode ser um holerite distinto
+            // (salário, adiantamento, 13º ou adiantamento de 13º).
+            forcarNovo: competenciaPermite13o(competencia),
           })
           sucessos++
         } catch (err: any) {
