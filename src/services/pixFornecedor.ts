@@ -195,10 +195,11 @@ export async function listarPix(
   }
 }
 
-/** Lista de fornecedores distintos da base da loja (alimenta o select). */
+/** Lista de fornecedores distintos da base da loja (alimenta o select).
+ *  Coleção real (0268): fornecedor_base — 'fornecedores_loja' não existe. */
 export async function listarNomesFornecedoresBase(lojaId: string): Promise<string[]> {
   try {
-    const recs = await pb.collection('fornecedores_loja').getFullList({
+    const recs = await pb.collection('fornecedor_base').getFullList({
       filter: `loja_atuante_id="${lojaId}"`,
       sort: 'nome',
     })
@@ -278,4 +279,254 @@ export function validarLinhaPix(linha: LinhaPixImportada): string | null {
 /** Exclui um registro. */
 export async function excluirPix(id: string): Promise<void> {
   await pb.collection('pix_fornecedor').delete(id)
+}
+
+// ---------------------------------------------------------------------------
+// AUDITORIA · PAGAMENTO · FECHAMENTO DE COMPETÊNCIA (formato Cartão da Empresa)
+// ---------------------------------------------------------------------------
+
+/** Campos de pagamento/auditoria adicionados pela migração 0269. */
+export interface ControlePixFornecedor {
+  status_pagamento?: string // a_pagar | pago
+  pago_em?: string
+  pago_por?: string
+  pago_por_expand?: { name?: string }
+  auditado?: boolean
+  auditado_em?: string
+  auditado_por?: string
+  auditado_por_expand?: { name?: string }
+}
+
+export type RegistroPixCompleto = RegistroPixFornecedor & ControlePixFornecedor
+
+/** 'pago'/'pago em' da planilha mapeia para status_pagamento 'pago'. */
+export function normalizarStatusPagamento(valor: unknown): 'a_pagar' | 'pago' {
+  const lower = String(valor ?? '')
+    .trim()
+    .toLowerCase()
+  return lower === 'pago' || lower.startsWith('pag') ? 'pago' : 'a_pagar'
+}
+
+/** Marca um lançamento PIX como pago (grava data e usuário). Bloqueia não auditado. */
+export async function marcarPagoPix(id: string, usuarioId?: string): Promise<void> {
+  const rec = await pb.collection('pix_fornecedor').getOne(id)
+  const auditado = Boolean((rec as any).auditado)
+  if (!auditado) {
+    throw new Error('Não é possível pagar um lançamento não auditado. Audite antes de pagar.')
+  }
+  await pb.collection('pix_fornecedor').update(id, {
+    status_pagamento: 'pago',
+    pago_em: new Date().toISOString().slice(0, 10),
+    pago_por: usuarioId || null,
+  })
+}
+
+/** Marca vários lançamentos como pago em lote (por ids). Falha se algum não auditado. */
+export async function marcarPagoLotePix(ids: string[], usuarioId?: string): Promise<void> {
+  const naoAuditados: string[] = []
+  for (const id of ids) {
+    try {
+      const rec = await pb.collection('pix_fornecedor').getOne(id)
+      if (!(rec as any).auditado) naoAuditados.push(id)
+    } catch {
+      naoAuditados.push(id)
+    }
+  }
+  if (naoAuditados.length > 0) {
+    throw new Error(
+      `${naoAuditados.length} lançamento(s) selecionado(s) ainda não auditado(s). Audite antes de pagar.`,
+    )
+  }
+  const dados = {
+    status_pagamento: 'pago',
+    pago_em: new Date().toISOString().slice(0, 10),
+    pago_por: usuarioId || null,
+  }
+  const falhas: string[] = []
+  for (const id of ids) {
+    try {
+      await pb.collection('pix_fornecedor').update(id, dados)
+    } catch {
+      falhas.push(id)
+    }
+  }
+  if (falhas.length > 0) {
+    throw new Error(`${falhas.length} lançamento(s) não puderam ser pagos. Tente novamente.`)
+  }
+}
+
+/** Marca o lançamento como auditado (só Financeiro/Admin chamam). */
+export async function auditarPix(id: string, usuarioId?: string): Promise<void> {
+  await pb.collection('pix_fornecedor').update(id, {
+    auditado: true,
+    auditado_em: new Date().toISOString().slice(0, 10),
+    auditado_por: usuarioId || null,
+  })
+}
+
+/** Remove a auditoria (reabrir para correção). */
+export async function desauditarPix(id: string): Promise<void> {
+  await pb.collection('pix_fornecedor').update(id, {
+    auditado: false,
+    auditado_em: null,
+    auditado_por: null,
+  })
+}
+
+// ---- competência fechada (módulos pix_fornecedor e fornecedores) ----------
+
+export type ModuloCompetencia = 'pix_fornecedor' | 'fornecedores'
+
+export interface CompetenciaFechada {
+  id: string
+  loja_id: string
+  modulo: ModuloCompetencia
+  mes: string // AAAA-MM
+  fechado_em?: string
+  fechado_por?: string
+  expand?: { fechado_por?: { name?: string } }
+}
+
+/** Consulta se a competência (loja+modulo+mes) está fechada. */
+export async function verificarCompetenciaFechada(
+  lojaId: string,
+  modulo: ModuloCompetencia,
+  mes: string, // AAAA-MM
+): Promise<CompetenciaFechada | null> {
+  if (!lojaId || !mes) return null
+  try {
+    const rec = await pb
+      .collection('competencias_fechadas')
+      .getFirstListItem(`loja_id="${lojaId}" && modulo="${modulo}" && mes="${mes}"`)
+    return rec as unknown as CompetenciaFechada
+  } catch {
+    return null
+  }
+}
+
+/** Fecha a competência (só Financeiro/Admin — regra de API da coleção). */
+export async function fecharCompetencia(
+  lojaId: string,
+  modulo: ModuloCompetencia,
+  mes: string,
+  usuarioId?: string,
+): Promise<void> {
+  const existente = await verificarCompetenciaFechada(lojaId, modulo, mes)
+  if (existente) return
+  await pb.collection('competencias_fechadas').create({
+    loja_id: lojaId,
+    modulo,
+    mes,
+    fechado_em: new Date().toISOString(),
+    fechado_por: usuarioId || null,
+  })
+}
+
+/** Reabre a competência (apaga o registro de fechamento). */
+export async function reabrirCompetencia(
+  lojaId: string,
+  modulo: ModuloCompetencia,
+  mes: string,
+): Promise<void> {
+  const existente = await verificarCompetenciaFechada(lojaId, modulo, mes)
+  if (!existente) return
+  await pb.collection('competencias_fechadas').delete(existente.id)
+}
+
+/** Lista todas as competências fechadas de uma loja/módulo (para a grade). */
+export async function listarCompetenciasFechadas(
+  lojaId: string,
+  modulo: ModuloCompetencia,
+): Promise<CompetenciaFechada[]> {
+  try {
+    const recs = await pb.collection('competencias_fechadas').getFullList({
+      filter: `loja_id="${lojaId}" && modulo="${modulo}"`,
+    })
+    return recs as unknown as CompetenciaFechada[]
+  } catch {
+    return []
+  }
+}
+
+/** Extrai AAAA-MM de uma data ISO (usado ao salvar/excluir/pagar). */
+export function mesDeDataIso(dataIso: string): string {
+  const texto = String(dataIso || '').trim()
+  const m = texto.match(/^(\d{4})-(\d{2})/)
+  return m ? `${m[1]}-${m[2]}` : ''
+}
+
+// ---- Base de fornecedores (coleção fornecedor_base, 0268) -----------------
+
+export interface RegistroFornecedorBase {
+  id: string
+  loja_atuante_id: string
+  nome: string
+  contato: string
+  telefone: string
+  documento: string
+  chave_pix: string
+  valor_referencia?: number
+  observacao?: string
+  ativo: boolean
+  created?: string
+  updated?: string
+}
+
+/** Lista a base de fornecedores da loja. */
+export async function listarFornecedoresBase(
+  lojaId: string,
+  apenasAtivos = false,
+): Promise<RegistroFornecedorBase[]> {
+  const partes: string[] = [`loja_atuante_id="${lojaId}"`]
+  if (apenasAtivos) partes.push('ativo=true')
+  try {
+    const recs = await pb.collection('fornecedor_base').getFullList({
+      filter: partes.join(' && '),
+      sort: 'nome',
+    })
+    return recs as unknown as RegistroFornecedorBase[]
+  } catch {
+    return []
+  }
+}
+
+/** Cria um fornecedor na base (nome em Title Case, conectivos em minúsculo). */
+export async function criarFornecedorBase(
+  lojaId: string,
+  dados: Partial<RegistroFornecedorBase>,
+): Promise<RegistroFornecedorBase> {
+  const rec = await pb.collection('fornecedor_base').create({
+    loja_atuante_id: lojaId,
+    nome: capitalizarTitulo(String(dados.nome ?? '').trim()),
+    contato: String(dados.contato ?? '').trim(),
+    telefone: String(dados.telefone ?? '').trim(),
+    documento: String(dados.documento ?? '').trim(),
+    chave_pix: String(dados.chave_pix ?? '').trim(),
+    valor_referencia: dados.valor_referencia ?? 0,
+    observacao: String(dados.observacao ?? '').trim(),
+    ativo: dados.ativo !== false,
+  })
+  return rec as unknown as RegistroFornecedorBase
+}
+
+/** Atualiza um fornecedor da base. */
+export async function atualizarFornecedorBase(
+  id: string,
+  dados: Partial<RegistroFornecedorBase>,
+): Promise<void> {
+  await pb.collection('fornecedor_base').update(id, {
+    nome: capitalizarTitulo(String(dados.nome ?? '').trim()),
+    contato: String(dados.contato ?? '').trim(),
+    telefone: String(dados.telefone ?? '').trim(),
+    documento: String(dados.documento ?? '').trim(),
+    chave_pix: String(dados.chave_pix ?? '').trim(),
+    valor_referencia: dados.valor_referencia ?? 0,
+    observacao: String(dados.observacao ?? '').trim(),
+    ativo: dados.ativo !== false,
+  })
+}
+
+/** Exclui um fornecedor da base. */
+export async function excluirFornecedorBase(id: string): Promise<void> {
+  await pb.collection('fornecedor_base').delete(id)
 }

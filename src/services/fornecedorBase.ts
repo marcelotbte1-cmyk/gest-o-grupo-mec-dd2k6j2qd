@@ -314,7 +314,9 @@ export async function excluirValorConsolidado(id: string): Promise<void> {
   await pb.collection(COLECAO_FORNECEDOR_VALORES).delete(id)
 }
 
-/** Salva (insert/update) um valor consolidado a partir do formulário. */
+/** Salva (insert/update) um valor consolidado a partir do formulário.
+ *  Lançamento do módulo Fornecedor nasce 'pago' (dinheiro direto na loja) —
+ *  só falta a auditoria do Financeiro (0269). */
 export async function salvarValorConsolidado(
   lojaId: string,
   id: string | null,
@@ -336,3 +338,42 @@ export async function salvarValorConsolidado(
     ...dados,
   })
 }
+
+// ---------------------------------------------------------------------------
+// AUDITORIA · FECHAMENTO DE COMPETÊNCIA — módulo Fornecedor (0269)
+// ---------------------------------------------------------------------------
+
+export type RegistroValorCompleto = RegistroValorConsolidado & {
+  auditado?: boolean
+  auditado_em?: string
+  auditado_por?: string
+  auditado_por_expand?: { name?: string }
+}
+
+/** Auditoria do lançamento do Fornecedor (só Financeiro/Admin chamam). */
+export async function auditarValorConsolidado(id: string, usuarioId?: string): Promise<void> {
+  await pb.collection(COLECAO_FORNECEDOR_VALORES).update(id, {
+    auditado: true,
+    auditado_em: new Date().toISOString().slice(0, 10),
+    auditado_por: usuarioId || null,
+  })
+}
+
+/** Reabre a auditoria (desmarca). */
+export async function desauditarValorConsolidado(id: string): Promise<void> {
+  await pb.collection(COLECAO_FORNECEDOR_VALORES).update(id, {
+    auditado: false,
+    auditado_em: null,
+    auditado_por: null,
+  })
+}
+
+/** Reexporta funções de competência do serviço do PIX (mesma coleção). */
+export {
+  verificarCompetenciaFechada,
+  fecharCompetencia,
+  reabrirCompetencia,
+  listarCompetenciasFechadas,
+  mesDeDataIso,
+} from '@/services/pixFornecedor'
+export type { ModuloCompetencia, CompetenciaFechada } from '@/services/pixFornecedor'
