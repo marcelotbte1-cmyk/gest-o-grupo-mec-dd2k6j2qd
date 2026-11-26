@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-26T17:12:15.266Z",
+  "generatedAt": "2026-11-26T17:21:46.851Z",
   "collections": [
     {
       "name": "users",
@@ -294,23 +294,6 @@
           "collectionRef": "lojas"
         },
         {
-          "name": "perfil",
-          "type": "select",
-          "required": false,
-          "system": false,
-          "selectValues": [
-            "Funcionário",
-            "Gerente",
-            "Auxiliar financeiro",
-            "Financeiro",
-            "Administrador",
-            "RH",
-            "Loja",
-            "Gerente de Loja",
-            "Compras/Logística"
-          ]
-        },
-        {
           "name": "loja_principal",
           "type": "bool",
           "required": false,
@@ -335,6 +318,12 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "perfil",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
