@@ -113,9 +113,14 @@ export default function PixFornecedor({ lojaId }: Props) {
   const lerPlanilha = async (arquivo: File) => {
     const XLSX = await import('xlsx')
     const buffer = await arquivo.arrayBuffer()
-    const wb = XLSX.read(buffer, { type: 'array' })
+    // cellDates: true + raw: false — datas chegam como texto formatado (ou Date),
+    // nunca como número de série do Excel (padrão do parser do Fornecedor).
+    const wb = XLSX.read(buffer, { type: 'array', cellDates: true })
     const aba = wb.Sheets[wb.SheetNames[0]]
-    const brutas = XLSX.utils.sheet_to_json<Record<string, unknown>>(aba, { defval: '' })
+    const brutas = XLSX.utils.sheet_to_json<Record<string, unknown>>(aba, {
+      defval: '',
+      raw: false,
+    })
     const linhas: LinhaPreview[] = []
     brutas.forEach((bruta, i) => {
       const chave = (candidatos: string[]) => {

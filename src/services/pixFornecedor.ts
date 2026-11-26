@@ -5,6 +5,7 @@
  * (src/lib/capitalizacao.ts, CONECTIVOS_PADRAO inclui de/da/do/das/dos/e/para/com).
  * Chave única de importação: loja + data + fornecedor_nome (índice único na coleção).
  */
+import * as XLSX from 'xlsx'
 import pb from '@/lib/pocketbase/client'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
 
@@ -43,8 +44,19 @@ export function normalizarStatus(valor: unknown): string {
 
 export function normalizarData(valor: unknown): string {
   if (valor instanceof Date && !isNaN(valor.getTime())) {
-    const iso = valor.toISOString().slice(0, 10)
-    return iso
+    const y = valor.getFullYear()
+    const m = String(valor.getMonth() + 1).padStart(2, '0')
+    const d = String(valor.getDate()).padStart(2, '0')
+    return `${y}-${m}-${d}`
+  }
+  if (typeof valor === 'number' && Number.isFinite(valor)) {
+    // Número de série do Excel (ex. 45982) — mesmo tratamento de
+    // fornecedorImportParser.ts (excelDateToIso via XLSX.SSF.parse_date_code).
+    const parsed = XLSX.SSF.parse_date_code(valor)
+    if (parsed) {
+      return `${parsed.y}-${String(parsed.m).padStart(2, '0')}-${String(parsed.d).padStart(2, '0')}`
+    }
+    return ''
   }
   const texto = String(valor ?? '').trim()
   if (!texto) return ''
