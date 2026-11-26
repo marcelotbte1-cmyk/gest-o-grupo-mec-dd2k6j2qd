@@ -1,0 +1,338 @@
+/**
+ * Serviço do módulo Fornecedor (L06 e L11) — coleções fornecedores_loja (base)
+ * e fornecedor_valores (valores consolidados por fornecedor/mês).
+ * A base de fornecedores alimenta o select do módulo Pix Fornecedor.
+ * Chave única: base = loja+nome (índice único); valores = loja+mês+fornecedor+categoria.
+ */
+import pb from '@/lib/pocketbase/client'
+import { capitalizarTitulo } from '@/lib/capitalizacao'
+import {
+  normalizarData,
+  normalizarValor,
+  formatarDataBR,
+  formatarValorBR,
+} from '@/services/pixFornecedor'
+
+export { formatarDataBR, formatarValorBR, normalizarData, normalizarValor }
+
+export const COLECAO_FORNECEDOR_BASE = 'fornecedor_base'
+export const COLECAO_FORNECEDOR_VALORES = 'fornecedor_valores'
+
+export interface RegistroFornecedorBase {
+  id: string
+  loja_atuante_id: string
+  nome: string
+  contato: string
+  telefone: string
+  documento: string
+  valor_referencia: number
+  observacao: string
+  ativo: boolean
+  created: string
+  updated: string
+}
+
+export interface RegistroValorConsolidado {
+  id: string
+  loja_atuante_id: string
+  mes: string // AAAA-MM
+  fornecedor: string
+  categoria: string
+  valor: number
+  quantidade: number
+  observacao: string
+  created: string
+  updated: string
+}
+
+/** Lista a base de fornecedores da loja. */
+export async function listarFornecedoresBase(lojaId: string): Promise<RegistroFornecedorBase[]> {
+  try {
+    const recs = await pb.collection(COLECAO_FORNECEDOR_BASE).getFullList({
+      filter: `loja_atuante_id="${lojaId}"`,
+      sort: 'nome',
+    })
+    return recs as unknown as RegistroFornecedorBase[]
+  } catch {
+    return []
+  }
+}
+
+export async function buscarFornecedorPorNome(
+  lojaId: string,
+  nome: string,
+): Promise<RegistroFornecedorBase | null> {
+  try {
+    const rec = await pb
+      .collection(COLECAO_FORNECEDOR_BASE)
+      .getFirstListItem(`loja_atuante_id="${lojaId}" && nome="${nome}"`)
+    return rec as unknown as RegistroFornecedorBase
+  } catch {
+    return null
+  }
+}
+
+export interface LinhaFornecedorImportada {
+  nome: string
+  contato: string
+  telefone: string
+  documento: string
+  valor_referencia: number
+  observacao: string
+}
+
+export interface LinhaValorImportada {
+  mes: string
+  fornecedor: string
+  categoria: string
+  valor: number
+  quantidade: number
+  observacao: string
+}
+
+export interface ResultadoImportacaoFornecedor {
+  inseridos: number
+  atualizados: number
+  falhas: { linha: number; motivo: string }[]
+}
+
+/** Grava (insert/update) um fornecedor da base pela chave única (loja + nome). */
+export async function upsertFornecedorBase(
+  lojaId: string,
+  linha: LinhaFornecedorImportada,
+): Promise<'inserido' | 'atualizado'> {
+  const existente = await buscarFornecedorPorNome(lojaId, linha.nome)
+  if (existente) {
+    const rec = await pb.collection(COLECAO_FORNECEDOR_BASE).getOne(existente.id)
+    rec.set('contato', linha.contato)
+    rec.set('telefone', linha.telefone)
+    rec.set('documento', linha.documento)
+    rec.set('valor_referencia', linha.valor_referencia)
+    rec.set('observacao', linha.observacao)
+    rec.set('ativo', true)
+    await pb.collection(COLECAO_FORNECEDOR_BASE).update(rec.id, rec.export())
+    return 'atualizado'
+  }
+  await pb.collection(COLECAO_FORNECEDOR_BASE).create({
+    loja_atuante_id: lojaId,
+    nome: linha.nome,
+    contato: linha.contato,
+    telefone: linha.telefone,
+    documento: linha.documento,
+    valor_referencia: linha.valor_referencia,
+    observacao: linha.observacao,
+    ativo: true,
+  })
+  return 'inserido'
+}
+
+/** Grava (insert/update) manual de fornecedor a partir do formulário. */
+export async function salvarFornecedorBase(
+  lojaId: string,
+  id: string | null,
+  dados: LinhaFornecedorImportada & { ativo: boolean },
+): Promise<void> {
+  if (id) {
+    const rec = await pb.collection(COLECAO_FORNECEDOR_BASE).getOne(id)
+    rec.set('nome', dados.nome)
+    rec.set('contato', dados.contato)
+    rec.set('telefone', dados.telefone)
+    rec.set('documento', dados.documento)
+    rec.set('valor_referencia', dados.valor_referencia)
+    rec.set('observacao', dados.observacao)
+    rec.set('ativo', dados.ativo)
+    await pb.collection(COLECAO_FORNECEDOR_BASE).update(rec.id, rec.export())
+    return
+  }
+  await pb.collection(COLECAO_FORNECEDOR_BASE).create({
+    loja_atuante_id: lojaId,
+    nome: dados.nome,
+    contato: dados.contato,
+    telefone: dados.telefone,
+    documento: dados.documento,
+    valor_referencia: dados.valor_referencia,
+    observacao: dados.observacao,
+    ativo: dados.ativo,
+  })
+}
+
+/** Exclui um fornecedor da base. */
+export async function excluirFornecedorBase(id: string): Promise<void> {
+  await pb.collection(COLECAO_FORNECEDOR_BASE).delete(id)
+}
+
+/** Encontra valores consolidados pela chave única (loja + mês + fornecedor + categoria). */
+export async function buscarExistenteValor(
+  lojaId: string,
+  mes: string,
+  fornecedor: string,
+  categoria: string,
+): Promise<RegistroValorConsolidado | null> {
+  try {
+    const filtroCategoria = categoria
+      ? ` && categoria="${categoria}"`
+      : ' && (categoria="" || categoria=null)'
+    const rec = await pb
+      .collection(COLECAO_FORNECEDOR_VALORES)
+      .getFirstListItem(
+        `loja_atuante_id="${lojaId}" && mes="${mes}" && fornecedor="${fornecedor}"${filtroCategoria}`,
+      )
+    return rec as unknown as RegistroValorConsolidado
+  } catch {
+    return null
+  }
+}
+
+/** Grava (insert/update) um valor consolidado pela chave única. */
+export async function upsertValorConsolidado(
+  lojaId: string,
+  linha: LinhaValorImportada,
+  existente?: RegistroValorConsolidado | null,
+): Promise<'inserido' | 'atualizado'> {
+  if (existente) {
+    const rec = await pb.collection(COLECAO_FORNECEDOR_VALORES).getOne(existente.id)
+    rec.set('valor', linha.valor)
+    rec.set('quantidade', linha.quantidade)
+    rec.set('observacao', linha.observacao)
+    rec.set('categoria', linha.categoria)
+    await pb.collection(COLECAO_FORNECEDOR_VALORES).update(rec.id, rec.export())
+    return 'atualizado'
+  }
+  await pb.collection(COLECAO_FORNECEDOR_VALORES).create({
+    loja_atuante_id: lojaId,
+    mes: linha.mes,
+    fornecedor: linha.fornecedor,
+    categoria: linha.categoria,
+    valor: linha.valor,
+    quantidade: linha.quantidade,
+    observacao: linha.observacao,
+  })
+  return 'inserido'
+}
+
+/** Lista valores consolidados da loja com filtros opcionais. */
+export async function listarValoresConsolidados(
+  lojaId: string,
+  filtro: { mes?: string; fornecedor?: string } = {},
+): Promise<RegistroValorConsolidado[]> {
+  const partes: string[] = [`loja_atuante_id="${lojaId}"`]
+  if (filtro.mes) partes.push(`mes="${filtro.mes}"`)
+  if (filtro.fornecedor) partes.push(`fornecedor="${filtro.fornecedor}"`)
+  try {
+    const recs = await pb.collection(COLECAO_FORNECEDOR_VALORES).getFullList({
+      filter: partes.join(' && '),
+      sort: '-mes,fornecedor',
+    })
+    return recs as unknown as RegistroValorConsolidado[]
+  } catch {
+    return []
+  }
+}
+
+/** Consolida valores por fornecedor (visão Valores Consolidados). */
+export function consolidarPorFornecedor(
+  registros: RegistroValorConsolidado[],
+): { fornecedor: string; total: number; quantidade: number }[] {
+  const mapa = new Map<string, { fornecedor: string; total: number; quantidade: number }>()
+  for (const r of registros) {
+    const chave = r.fornecedor || '(sem fornecedor)'
+    const atual = mapa.get(chave) || { fornecedor: chave, total: 0, quantidade: 0 }
+    atual.total += r.valor || 0
+    atual.quantidade += r.quantidade || 1
+    mapa.set(chave, atual)
+  }
+  return Array.from(mapa.values()).sort(
+    (a, b) => b.total - a.total || a.fornecedor.localeCompare(b.fornecedor, 'pt-BR'),
+  )
+}
+
+export interface TotaisFornecedor {
+  total: number
+  quantidade: number
+  fornecedores: number
+}
+
+export function calcularTotaisValores(registros: RegistroValorConsolidado[]): TotaisFornecedor {
+  let total = 0
+  let quantidade = 0
+  const fornecedores = new Set<string>()
+  for (const r of registros) {
+    total += r.valor || 0
+    quantidade += r.quantidade || 1
+    fornecedores.add(r.fornecedor || '(sem fornecedor)')
+  }
+  return { total, quantidade, fornecedores: fornecedores.size }
+}
+
+export function normalizarLinhaFornecedor(
+  bruta: Record<string, unknown>,
+): LinhaFornecedorImportada {
+  return {
+    nome: capitalizarTitulo(String(bruta.nome ?? '').trim()),
+    contato: String(bruta.contato ?? '').trim(),
+    telefone: String(bruta.telefone ?? '').trim(),
+    documento: String(bruta.documento ?? '').trim(),
+    valor_referencia: normalizarValor(bruta.valor_referencia ?? bruta.valor ?? 0),
+    observacao: String(bruta.observacao ?? '').trim(),
+  }
+}
+
+export function validarLinhaFornecedor(linha: LinhaFornecedorImportada): string | null {
+  if (!linha.nome) return 'Nome do fornecedor ausente'
+  return null
+}
+
+export function normalizarMes(valor: unknown): string {
+  const texto = String(valor ?? '').trim()
+  if (/^\d{4}-\d{2}$/.test(texto)) return texto
+  const m = texto.match(/^(\d{2})\/(\d{4})$/)
+  if (m) return `${m[2]}-${m[1]}`
+  const iso = texto.match(/^(\d{4}-\d{2})/)
+  if (iso) return iso[1]
+  return ''
+}
+
+export function normalizarLinhaValor(bruta: Record<string, unknown>): LinhaValorImportada {
+  return {
+    mes: normalizarMes(bruta.mes),
+    fornecedor: capitalizarTitulo(String(bruta.fornecedor ?? '').trim()),
+    categoria: capitalizarTitulo(String(bruta.categoria ?? '').trim()),
+    valor: normalizarValor(bruta.valor),
+    quantidade: Math.max(0, Math.round(normalizarValor(bruta.quantidade))),
+    observacao: String(bruta.observacao ?? '').trim(),
+  }
+}
+
+export function validarLinhaValor(linha: LinhaValorImportada): string | null {
+  if (!linha.mes) return 'Mês inválido ou ausente (use AAAA-MM ou MM/AAAA)'
+  if (!linha.fornecedor) return 'Fornecedor ausente'
+  return null
+}
+
+/** Exclui um valor consolidado. */
+export async function excluirValorConsolidado(id: string): Promise<void> {
+  await pb.collection(COLECAO_FORNECEDOR_VALORES).delete(id)
+}
+
+/** Salva (insert/update) um valor consolidado a partir do formulário. */
+export async function salvarValorConsolidado(
+  lojaId: string,
+  id: string | null,
+  dados: LinhaValorImportada,
+): Promise<void> {
+  if (id) {
+    const rec = await pb.collection(COLECAO_FORNECEDOR_VALORES).getOne(id)
+    rec.set('mes', dados.mes)
+    rec.set('fornecedor', dados.fornecedor)
+    rec.set('categoria', dados.categoria)
+    rec.set('valor', dados.valor)
+    rec.set('quantidade', dados.quantidade)
+    rec.set('observacao', dados.observacao)
+    await pb.collection(COLECAO_FORNECEDOR_VALORES).update(rec.id, rec.export())
+    return
+  }
+  await pb.collection(COLECAO_FORNECEDOR_VALORES).create({
+    loja_atuante_id: lojaId,
+    ...dados,
+  })
+}
