@@ -38,6 +38,7 @@ export interface Loja {
   codigo: string // "Loja 01", etc.
   nome: string
   ponto_sabado_sem_limite?: boolean
+  ponto_jornada_440?: boolean
   segmento:
     | 'Franquia Cacau Show'
     | 'Franquia da Havaianas'

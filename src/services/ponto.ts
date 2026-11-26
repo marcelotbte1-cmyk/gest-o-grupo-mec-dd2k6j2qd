@@ -755,7 +755,9 @@ export async function salvarGradePonto(
   totalTrabalhadoMinutos: number
 }> {
   const isShopping = loja?.local_tipo === 'Loja de Shopping'
-  const sabadoSemLimite = Boolean(loja?.ponto_sabado_sem_limite)
+  // L08 (jornada 440): sobrepõe a regra de rua e a de sábado sem limite.
+  const jornada440 = Boolean(loja?.ponto_jornada_440)
+  const sabadoSemLimite = jornada440 ? false : Boolean(loja?.ponto_sabado_sem_limite)
   const horarioLoja = loja ? await obterHorarioLoja(loja.id) : null
   const campanhas = loja ? await listarCampanhas(loja.id) : []
 
@@ -821,6 +823,7 @@ export async function salvarGradePonto(
     horarioLoja,
     campanhas,
     sabadoSemLimite,
+    jornada440,
   )
 
   if (resultado.temBloqueio7Dias) {
@@ -1268,6 +1271,10 @@ export async function fecharFolhaPonto(dados: {
           lancSeguinte,
           await resolverTipoJornadaFolha(folhaSeguinte.id),
           folhaSeguinte.expand?.loja_atuante_id?.local_tipo === 'Loja de Shopping',
+          null,
+          [],
+          Boolean(folhaSeguinte.expand?.loja_atuante_id?.ponto_sabado_sem_limite),
+          Boolean(folhaSeguinte.expand?.loja_atuante_id?.ponto_jornada_440),
         )
         await pb.collection('ponto_folhas').update(folhaSeguinte.id, {
           saldo_inicial_normal_minutos: dados.repassadoNormalMinutos,
@@ -1546,6 +1553,10 @@ export async function editarFolhaPontoAdmin(dados: {
         lancFolha,
         await resolverTipoJornadaFolha(dados.folhaId),
         folhaAnterior.expand?.loja_atuante_id?.local_tipo === 'Loja de Shopping',
+        null,
+        [],
+        Boolean(folhaAnterior.expand?.loja_atuante_id?.ponto_sabado_sem_limite),
+        Boolean(folhaAnterior.expand?.loja_atuante_id?.ponto_jornada_440),
       )
       camposParaGravar = {
         ...camposParaGravar,

@@ -18,6 +18,7 @@ export function calcularSaldosLancamentos(
   horarioConfigLoja?: PontoLojaHorario | null,
   campanhasLoja: PontoCampanha[] = [],
   sabadoSemLimite4h = false,
+  jornada440 = false,
 ): { saldoNormal: number; saldoFeriado: number } {
   if (!lancamentos || lancamentos.length === 0) {
     return { saldoNormal: 0, saldoFeriado: 0 }
@@ -29,6 +30,7 @@ export function calcularSaldosLancamentos(
     horarioConfigLoja,
     campanhasLoja,
     sabadoSemLimite4h,
+    jornada440,
   )
   return { saldoNormal: saldoNormalMinutos, saldoFeriado: saldoFeriadoMinutos }
 }

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-26T00:58:58.513Z",
+  "generatedAt": "2026-11-26T01:53:24.126Z",
   "collections": [
     {
       "name": "users",
@@ -252,6 +252,12 @@
         },
         {
           "name": "ponto_sabado_sem_limite",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ponto_jornada_440",
           "type": "bool",
           "required": false,
           "system": false

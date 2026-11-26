@@ -206,6 +206,10 @@ export function formatarTituloFolha(
  * - 8h (44h/sem):
  *   * shopping: na prática 7h20 por dia (440 min) compensando o sábado
  *   * rua: seg-sex 8h (480 min) e sábado reduzido 4h (240 min) = total 44h
+ *   * rua com ponto_jornada_440 (ex.: L08): 7h20 (440 min) em TODOS os dias
+ *     seg–sáb — 6 × 440 = 2640 = 44h semanais. Sobrepõe a regra de rua e a
+ *     exceção de sábado sem limite (ponto_sabado_sem_limite deixa de ser usado
+ *     para jornada na loja com esta flag).
  * - 6h (36h/sem): 6h por dia (360 min)
  */
 export function obterJornadaDiariaPrevistaMinutos(
@@ -214,11 +218,18 @@ export function obterJornadaDiariaPrevistaMinutos(
   ehShopping: boolean,
   ehFolgaOuFeriadoSemEscala = false,
   sabadoSemLimite4h = false,
+  jornada440 = false,
 ): number {
   if (ehFolgaOuFeriadoSemEscala) return 0
 
   if (tipoJornada === '6h') {
     return 6 * 60 // 360 min
+  }
+
+  // 8h — loja de rua com jornada 440 (ex.: L08): 7h20/dia seg–sáb, em todos os
+  // dias úteis da escala (segunda a sábado), sem exceção de sábado.
+  if (jornada440 && !ehShopping) {
+    return 7 * 60 + 20 // 440 min
   }
 
   // 8h
@@ -304,6 +315,7 @@ export function recalcularEValidarGrade(
   horarioConfigLoja?: PontoLojaHorario | null,
   campanhasLoja: PontoCampanha[] = [],
   sabadoSemLimite4h = false,
+  jornada440 = false,
 ): {
   lancamentosAtualizados: PontoLancamentoDiario[]
   saldoNormalMinutos: number
@@ -360,6 +372,7 @@ export function recalcularEValidarGrade(
       isLojaShopping,
       false,
       sabadoSemLimite4h,
+      jornada440,
     )
 
     // (A) TRÊS TIPOS DE FOLGA + LEGADOS:

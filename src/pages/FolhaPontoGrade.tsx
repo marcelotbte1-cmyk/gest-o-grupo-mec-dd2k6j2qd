@@ -623,6 +623,7 @@ export function FolhaPontoGrade() {
             // (recalculado aqui porque o memo do ciclo é declarado depois desta função)
             ...(() => {
               const isShopping = folha.expand?.loja_atuante_id?.local_tipo === 'Loja de Shopping'
+              const jornada440Loja = Boolean(folha.expand?.loja_atuante_id?.ponto_jornada_440)
               const saldos = calcularSaldosLancamentos(
                 lancamentos,
                 folha.tipo_jornada,
@@ -630,6 +631,7 @@ export function FolhaPontoGrade() {
                 horarioLoja,
                 campanhasLoja,
                 Boolean(folha.expand?.loja_atuante_id?.ponto_sabado_sem_limite),
+                jornada440Loja,
               )
               return {
                 saldo_normal_minutos: saldos.saldoNormal + novoNormal,
@@ -728,6 +730,7 @@ export function FolhaPontoGrade() {
     }
 
     const isShopping = folha.expand?.loja_atuante_id?.local_tipo === 'Loja de Shopping'
+    const jornada440Loja = Boolean(folha.expand?.loja_atuante_id?.ponto_jornada_440)
 
     const resultado = recalcularEValidarGrade(
       lancamentos,
@@ -738,6 +741,7 @@ export function FolhaPontoGrade() {
       horarioLoja,
       campanhasLoja,
       Boolean(folha.expand?.loja_atuante_id?.ponto_sabado_sem_limite),
+      jornada440Loja,
     )
 
     // Os cartões de saldo devem exibir o mesmo critério do fechamento:
