@@ -56,28 +56,15 @@ interface Props {
   lojaId: string
 }
 
-const MESES = [
-  'Janeiro',
-  'Fevereiro',
-  'Março',
-  'Abril',
-  'Maio',
-  'Junho',
-  'Julho',
-  'Agosto',
-  'Setembro',
-  'Outubro',
-  'Novembro',
-  'Dezembro',
-]
-
 export default function FornecedorBase({ lojaId }: Props) {
   const { toast } = useToast()
   const { user, perfil, isAdmin } = useAuth()
   const isFinanceiro = isAdmin || perfil === 'Financeiro' || perfil === 'Auxiliar Financeiro'
   const podeAuditar = isFinanceiro
 
-  const [ano, setAno] = useState(new Date().getFullYear())
+  const [competencia, setCompetencia] = useState(
+    `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
+  )
   const [valores, setValores] = useState<RegistroValorCompleto[]>([])
   const [fornecedores, setFornecedores] = useState<RegistroFornecedorBase[]>([])
   const [carregando, setCarregando] = useState(false)
@@ -97,10 +84,10 @@ export default function FornecedorBase({ lojaId }: Props) {
   const [dialogValor, setDialogValor] = useState(false)
   const [editandoValor, setEditandoValor] = useState<RegistroValorCompleto | null>(null)
   const [formValor, setFormValor] = useState({
-    mes: String(new Date().getMonth() + 1).padStart(2, '0'),
+    data: new Date().toISOString().slice(0, 10),
+    tipo: 'saida' as 'entrada' | 'saida',
     fornecedor_nome: '',
     valor: '',
-    auditado: false,
   })
   const [salvandoValor, setSalvandoValor] = useState(false)
   const [processandoAuditoria, setProcessandoAuditoria] = useState<string | null>(null)
@@ -123,30 +110,20 @@ export default function FornecedorBase({ lojaId }: Props) {
     setFornecedores(forns)
     setMesesFechados(new Set(fechadas.map((c) => c.mes)))
     setCarregando(false)
-  }, [lojaId, ano])
+  }, [lojaId])
 
   useEffect(() => {
     carregar()
   }, [carregar])
 
-  const meses = useMemo(() => {
-    const atual = new Date().getFullYear()
-    const lista: { mes: string; nome: string; fechado: boolean }[] = []
-    for (let m = 1; m <= 12; m++) {
-      const comp = `${ano}-${String(m).padStart(2, '0')}`
-      lista.push({ mes: comp, nome: MESES[m - 1], fechado: mesesFechados.has(comp) })
-    }
-    return lista
-  }, [ano, mesesFechados])
-
-  const valoresAno = useMemo(
-    () => valores.filter((v) => (v.mes || '').startsWith(String(ano))),
-    [valores, ano],
+  const valoresCompetencia = useMemo(
+    () => valores.filter((v) => v.mes === competencia),
+    [valores, competencia],
   )
 
-  const totalAno = useMemo(
-    () => valoresAno.reduce((acc, v) => acc + (Number(v.valor) || 0), 0),
-    [valoresAno],
+  const totalCompetencia = useMemo(
+    () => valoresCompetencia.reduce((acc, v) => acc + (Number(v.valor) || 0), 0),
+    [valoresCompetencia],
   )
 
   const lancamentosDe = (fornNome: string) => valores.filter((v) => v.fornecedor === fornNome)
@@ -249,10 +226,10 @@ export default function FornecedorBase({ lojaId }: Props) {
   const abrirNovoValor = () => {
     setEditandoValor(null)
     setFormValor({
-      mes: `${ano}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
+      data: new Date().toISOString().slice(0, 10),
+      tipo: 'saida',
       fornecedor_nome: '',
       valor: '',
-      auditado: false,
     })
     setDialogValor(true)
   }
@@ -268,23 +245,25 @@ export default function FornecedorBase({ lojaId }: Props) {
     }
     setEditandoValor(v)
     setFormValor({
-      mes: v.mes,
+      data: v.data ? String(v.data).slice(0, 10) : `${v.mes}-01`,
+      tipo: (v.tipo as 'entrada' | 'saida') || 'saida',
       fornecedor_nome: v.fornecedor,
       valor: String(v.valor ?? ''),
-      auditado: v.auditado ?? false,
     })
     setDialogValor(true)
   }
 
   const salvarValor = async () => {
-    if (!formValor.mes || !formValor.fornecedor_nome.trim()) {
-      toast({ title: 'Informe mês e fornecedor', variant: 'destructive' })
+    // Competência = mês da data do lançamento (0277)
+    const mesDaData = /^\d{4}-\d{2}/.test(formValor.data) ? formValor.data.slice(0, 7) : ''
+    if (!mesDaData || !formValor.fornecedor_nome.trim()) {
+      toast({ title: 'Informe data e fornecedor', variant: 'destructive' })
       return
     }
-    if (mesesFechados.has(formValor.mes) && !isFinanceiro) {
+    if (mesesFechados.has(mesDaData) && !isFinanceiro) {
       toast({
         title: 'Competência fechada',
-        description: `Lançamentos de ${formValor.mes.split('-')[1]}/${formValor.mes.split('-')[0]} desta loja não podem mais ser criados. Solicite a reabertura ao Financeiro.`,
+        description: `Lançamentos de ${mesDaData.split('-')[1]}/${mesDaData.split('-')[0]} desta loja não podem mais ser criados. Solicite a reabertura ao Financeiro.`,
         variant: 'destructive',
       })
       return
@@ -293,12 +272,14 @@ export default function FornecedorBase({ lojaId }: Props) {
     setSalvandoValor(true)
     try {
       await salvarValorConsolidado(lojaId, editandoValor ? editandoValor.id : null, {
-        mes: formValor.mes,
+        mes: mesDaData,
         fornecedor: capitalizarTitulo(formValor.fornecedor_nome.trim()),
         categoria: '',
         valor,
         quantidade: 1,
         observacao: '',
+        tipo: formValor.tipo,
+        data: formValor.data,
       })
       toast({ title: 'Lançamento salvo (nasce pago)' })
       setDialogValor(false)
@@ -457,20 +438,18 @@ export default function FornecedorBase({ lojaId }: Props) {
       <Card className="p-4">
         <div className="flex flex-wrap gap-6">
           <div>
-            <p className="text-xs uppercase text-muted-foreground">Ano</p>
+            <p className="text-xs uppercase text-muted-foreground">Competência</p>
             <Input
-              type="number"
-              value={ano}
-              min={2000}
-              max={2100}
-              onChange={(e) => setAno(Number(e.target.value) || new Date().getFullYear())}
-              className="w-28"
-              aria-label="Ano"
+              type="month"
+              value={competencia}
+              onChange={(e) => setCompetencia(e.target.value)}
+              className="w-44"
+              aria-label="Competência (mês)"
             />
           </div>
           <div>
-            <p className="text-xs uppercase text-muted-foreground">Total do Ano</p>
-            <p className="text-xl font-semibold">{formatarValorBR(totalAno)}</p>
+            <p className="text-xs uppercase text-muted-foreground">Total da Competência</p>
+            <p className="text-xl font-semibold">{formatarValorBR(totalCompetencia)}</p>
           </div>
           <div>
             <p className="text-xs uppercase text-muted-foreground">Fornecedores</p>
@@ -478,7 +457,7 @@ export default function FornecedorBase({ lojaId }: Props) {
           </div>
           <div>
             <p className="text-xs uppercase text-muted-foreground">Lançamentos</p>
-            <p className="text-xl font-semibold">{valoresAno.length}</p>
+            <p className="text-xl font-semibold">{valoresCompetencia.length}</p>
           </div>
         </div>
       </Card>
@@ -491,7 +470,7 @@ export default function FornecedorBase({ lojaId }: Props) {
               <TableHead>Contato</TableHead>
               <TableHead>Telefone</TableHead>
               <TableHead>Chave Pix</TableHead>
-              <TableHead className="text-right">Total do Ano</TableHead>
+              <TableHead className="text-right">Total</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Auditoria</TableHead>
               <TableHead className="text-right">Ações</TableHead>
@@ -565,14 +544,14 @@ export default function FornecedorBase({ lojaId }: Props) {
                   Carregando...
                 </TableCell>
               </TableRow>
-            ) : valoresAno.length === 0 ? (
+            ) : valoresCompetencia.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={6} className="text-center text-muted-foreground">
-                  Nenhum lançamento em {ano}. Use Novo Lançamento.
+                  Nenhum lançamento na competência. Use Novo Lançamento.
                 </TableCell>
               </TableRow>
             ) : (
-              valoresAno.map((v) => {
+              valoresCompetencia.map((v) => {
                 const bloqueado = mesesFechados.has(v.mes) && !isFinanceiro
                 return (
                   <TableRow key={v.id}>
@@ -703,13 +682,29 @@ export default function FornecedorBase({ lojaId }: Props) {
           </DialogHeader>
           <div className="grid gap-3">
             <div>
-              <Label htmlFor="valor-mes">Mês</Label>
+              <Label htmlFor="valor-data">Data</Label>
               <Input
-                id="valor-mes"
-                type="month"
-                value={formValor.mes}
-                onChange={(e) => setFormValor({ ...formValor, mes: e.target.value })}
+                id="valor-data"
+                type="date"
+                value={formValor.data}
+                onChange={(e) => setFormValor({ ...formValor, data: e.target.value })}
               />
+            </div>
+            <div>
+              <Label>Tipo de Movimento</Label>
+              <div className="flex gap-2">
+                {(['entrada', 'saida'] as const).map((t) => (
+                  <Button
+                    key={t}
+                    type="button"
+                    variant={formValor.tipo === t ? 'default' : 'outline'}
+                    className="flex-1"
+                    onClick={() => setFormValor({ ...formValor, tipo: t })}
+                  >
+                    {t === 'entrada' ? 'Entrada' : 'Saída (Pagamento)'}
+                  </Button>
+                ))}
+              </div>
             </div>
             <div>
               <Label htmlFor="valor-fornecedor">Fornecedor</Label>

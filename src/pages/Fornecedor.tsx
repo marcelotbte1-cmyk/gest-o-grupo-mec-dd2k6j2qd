@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
 import type { FornecedorMovimento } from '@/types'
@@ -16,21 +16,56 @@ import {
 } from '@/components/ui/dialog'
 import { useToast } from '@/hooks/use-toast'
 
+/** Competência (AAAA-MM) do movimento: usa a data do lançamento; sem data, usa created. */
+function competenciaDoRegistro(m: FornecedorMovimento): string {
+  const bruta = (m as unknown as Record<string, unknown>).data as string | undefined
+  const ref = bruta || m.created
+  const dia = ref ? String(ref).slice(0, 10) : ''
+  return /^\d{4}-\d{2}/.test(dia) ? dia.slice(0, 7) : ''
+}
+
+/** Rótulo da coluna Data: data do lançamento; sem data (antigos), created. */
+function rotuloDataMovimento(m: FornecedorMovimento): string {
+  const bruta = (m as unknown as Record<string, unknown>).data as string | undefined
+  const ref = bruta || m.created
+  if (!ref) return '—'
+  const d = new Date(ref)
+  if (Number.isNaN(d.getTime())) return '—'
+  return d.toLocaleDateString('pt-BR')
+}
+
+/** AAAA-MM → Mês/AAAA (ex.: 2026-11 → Nov/2026). */
+function formatarCompetencia(competencia: string): string {
+  const [ano, mes] = competencia.split('-')
+  const nomeMes = new Date(Number(ano), Number(mes) - 1, 1).toLocaleString('pt-BR', {
+    month: 'short',
+  })
+  return `${nomeMes.charAt(0).toUpperCase()}${nomeMes.slice(1, 3)}/${ano}`
+}
+
 export const Fornecedor: React.FC = () => {
   const { lojaAtiva, canConciliate } = useAuth()
   const [movimentos, setMovimentos] = useState<FornecedorMovimento[]>([])
   const [saldoAtual, setSaldoAtual] = useState(0)
+  const [saldoAtualGlobal, setSaldoAtualGlobal] = useState(0)
+  const { toast } = useToast()
+
   const [modalOpen, setModalOpen] = useState(false)
   const [loading, setLoading] = useState(true)
+
+  // Competência (AAAA-MM) — apenas organiza o histórico; o lançamento tem data própria
+  const agora = new Date()
+  const [competencia, setCompetencia] = useState(
+    `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, '0')}`,
+  )
 
   // Form
   const [tipo, setTipo] = useState<'Entrada' | 'Saída'>('Entrada')
   const [descricao, setDescricao] = useState('')
   const [valor, setValor] = useState<number>(0)
+  const [data, setData] = useState(() => new Date().toISOString().slice(0, 10))
   const [comprovante, setComprovante] = useState<File | null>(null)
   const [saving, setSaving] = useState(false)
-
-  const { toast } = useToast()
 
   const carregarFornecedor = async () => {
     if (!lojaAtiva) return
@@ -49,6 +84,7 @@ export const Fornecedor: React.FC = () => {
         else sai += m.valor
       })
       setSaldoAtual(ent - sai)
+      setSaldoAtualGlobal(ent - sai)
     } catch (err) {
       console.error('Erro ao carregar fornecedor:', err)
     } finally {
@@ -59,6 +95,19 @@ export const Fornecedor: React.FC = () => {
   useEffect(() => {
     carregarFornecedor()
   }, [lojaAtiva])
+
+  // Competência (AAAA-MM) apenas organiza o histórico; o saldo continua global
+  const movimentosFiltrados = useMemo(
+    () => movimentos.filter((m) => competenciaDoRegistro(m) === competencia),
+    [movimentos, competencia],
+  )
+
+  const competenciasDisponiveis = useMemo(() => {
+    const set = new Set<string>()
+    movimentos.forEach((m) => set.add(competenciaDoRegistro(m)))
+    set.add(competencia)
+    return Array.from(set).sort().reverse()
+  }, [movimentos, competencia])
 
   const handleSalvar = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -72,6 +121,7 @@ export const Fornecedor: React.FC = () => {
       formData.append('descricao', descricao)
       formData.append('valor', String(valor))
       formData.append('status_conferencia', 'Pendente')
+      if (data) formData.append('data', `${data} 12:00:00.000Z`)
       if (comprovante) formData.append('comprovante', comprovante)
 
       await pb.collection('fornecedor_movimentos').create(formData)
@@ -84,6 +134,7 @@ export const Fornecedor: React.FC = () => {
       setModalOpen(false)
       setDescricao('')
       setValor(0)
+      setData(new Date().toISOString().slice(0, 10))
       setComprovante(null)
       await carregarFornecedor()
     } catch (err: any) {
@@ -162,19 +213,39 @@ export const Fornecedor: React.FC = () => {
           <span className="text-[10px] text-slate-400 uppercase font-semibold">
             Saldo Atual de Fornecedores (FR01 / FR02)
           </span>
-          <div className="text-2xl font-bold text-slate-900">{formatBRL(saldoAtual)}</div>
+          <div className="text-2xl font-bold text-slate-900">{formatBRL(saldoAtualGlobal)}</div>
           <span className="text-[11px] text-slate-500">
-            Saldo anterior + Entradas − Saídas comprovadas
+            Saldo anterior + Entradas − Saídas comprovadas (todas as competências)
           </span>
         </Card>
       </div>
 
       {/* Tabela de Movimentações */}
       <Card className="border-slate-200 shadow-sm overflow-hidden">
-        <CardHeader className="p-4 pb-2 border-b border-slate-100 flex flex-row items-center justify-between">
+        <CardHeader className="p-4 pb-2 border-b border-slate-100 flex flex-row items-center justify-between gap-3">
           <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-700">
-            Histórico Fornecedor ({movimentos.length})
+            Histórico Fornecedor ({movimentosFiltrados.length})
           </CardTitle>
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="competencia-fornecedor"
+              className="text-[10px] text-slate-500 uppercase font-semibold"
+            >
+              Competência
+            </label>
+            <select
+              id="competencia-fornecedor"
+              value={competencia}
+              onChange={(e) => setCompetencia(e.target.value)}
+              className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500"
+            >
+              {competenciasDisponiveis.map((c) => (
+                <option key={c} value={c}>
+                  {formatarCompetencia(c)}
+                </option>
+              ))}
+            </select>
+          </div>
         </CardHeader>
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left">
@@ -195,17 +266,17 @@ export const Fornecedor: React.FC = () => {
                     Carregando movimentos...
                   </td>
                 </tr>
-              ) : movimentos.length === 0 ? (
+              ) : movimentosFiltrados.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="p-8 text-center text-slate-400">
-                    Nenhum lançamento no módulo fornecedor desta loja.
+                    Nenhum lançamento na competência selecionada.
                   </td>
                 </tr>
               ) : (
-                movimentos.map((m) => (
+                movimentosFiltrados.map((m) => (
                   <tr key={m.id} className="hover:bg-slate-50 transition-colors">
                     <td className="p-3 whitespace-nowrap text-slate-600">
-                      {new Date(m.created).toLocaleString('pt-BR')}
+                      {rotuloDataMovimento(m)}
                     </td>
                     <td className="p-3">
                       <Badge className={m.tipo === 'Entrada' ? 'bg-emerald-600' : 'bg-pink-600'}>
@@ -303,6 +374,20 @@ export const Fornecedor: React.FC = () => {
                 placeholder="Ex: Fornecedor de doces Finos, insumos..."
                 value={descricao}
                 onChange={(e) => setDescricao(e.target.value)}
+                className="text-xs h-8"
+                required
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="lanc-data" className="text-xs font-medium text-slate-700">
+                Data do Lançamento
+              </label>
+              <Input
+                id="lanc-data"
+                type="date"
+                value={data}
+                onChange={(e) => setData(e.target.value)}
                 className="text-xs h-8"
                 required
               />

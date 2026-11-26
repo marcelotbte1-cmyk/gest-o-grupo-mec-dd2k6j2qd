@@ -85,8 +85,7 @@ export default function PixFornecedor({ lojaId }: Props) {
   const [carregando, setCarregando] = useState(false)
   const [filtroFornecedor, setFiltroFornecedor] = useState('')
   const [filtroStatus, setFiltroStatus] = useState('')
-  const [filtroInicio, setFiltroInicio] = useState('')
-  const [filtroFim, setFiltroFim] = useState('')
+  const [filtroCompetencia, setFiltroCompetencia] = useState('')
   const [dialogImportar, setDialogImportar] = useState(false)
   const [preview, setPreview] = useState<LinhaPreview[]>([])
   const [nomeArquivo, setNomeArquivo] = useState('')
@@ -113,12 +112,13 @@ export default function PixFornecedor({ lojaId }: Props) {
     const lista = await listarPix(lojaId, {
       fornecedor: filtroFornecedor && filtroFornecedor !== 'todos' ? filtroFornecedor : undefined,
       status: filtroStatus && filtroStatus !== 'todos' ? filtroStatus : undefined,
-      dataInicio: filtroInicio || undefined,
-      dataFim: filtroFim || undefined,
+      // Competência mensal AAAA-MM organiza o histórico; lançamentos continuam por data diária.
+      dataInicio: filtroCompetencia ? `${filtroCompetencia}-01` : undefined,
+      dataFim: filtroCompetencia ? `${filtroCompetencia}-31` : undefined,
     })
     setRegistros(lista as RegistroPixCompleto[])
     setCarregando(false)
-  }, [lojaId, filtroFornecedor, filtroStatus, filtroInicio, filtroFim])
+  }, [lojaId, filtroFornecedor, filtroStatus, filtroCompetencia])
 
   useEffect(() => {
     carregar()
@@ -637,34 +637,24 @@ export default function PixFornecedor({ lojaId }: Props) {
           </Select>
         </div>
         <div>
-          <Label htmlFor="filtro-inicio-pix">Data Início</Label>
+          <Label htmlFor="filtro-competencia-pix">Competência</Label>
           <Input
-            id="filtro-inicio-pix"
-            type="date"
-            value={filtroInicio}
-            onChange={(e) => setFiltroInicio(e.target.value)}
-          />
-        </div>
-        <div>
-          <Label htmlFor="filtro-fim-pix">Data Fim</Label>
-          <Input
-            id="filtro-fim-pix"
-            type="date"
-            value={filtroFim}
-            onChange={(e) => setFiltroFim(e.target.value)}
+            id="filtro-competencia-pix"
+            type="month"
+            value={filtroCompetencia}
+            onChange={(e) => setFiltroCompetencia(e.target.value)}
+            aria-label="Competência (mês)"
           />
         </div>
         {(filtroFornecedor && filtroFornecedor !== 'todos') ||
         (filtroStatus && filtroStatus !== 'todos') ||
-        filtroInicio ||
-        filtroFim ? (
+        filtroCompetencia ? (
           <Button
             variant="ghost"
             onClick={() => {
               setFiltroFornecedor('')
               setFiltroStatus('')
-              setFiltroInicio('')
-              setFiltroFim('')
+              setFiltroCompetencia('')
             }}
           >
             Limpar Filtros

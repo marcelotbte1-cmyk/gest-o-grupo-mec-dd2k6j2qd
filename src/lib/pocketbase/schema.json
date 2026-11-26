@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-26T23:38:03.922Z",
+  "generatedAt": "2026-11-26T23:43:27.504Z",
   "collections": [
     {
       "name": "users",
@@ -1612,6 +1612,12 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "data",
+          "type": "date",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": ["CREATE INDEX idx_fornecedor_loja ON fornecedor_movimentos (loja_id)"]
