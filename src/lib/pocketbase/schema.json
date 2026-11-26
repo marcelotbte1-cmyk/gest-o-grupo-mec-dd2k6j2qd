@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-26T18:05:00.572Z",
+  "generatedAt": "2026-11-26T19:29:07.225Z",
   "collections": [
     {
       "name": "users",
@@ -7190,7 +7190,7 @@
         "view": "@request.auth.id != ''",
         "create": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'Auxiliar financeiro' || @request.auth.perfil = 'Auxiliar Financeiro' || @request.auth.perfil = 'Responsável pelas Compras' || @request.auth.perfil = 'Compras' || @request.auth.perfil = 'Compras/Logística' || @request.auth.perfil = 'Compras/Logistica' || @request.auth.perfil = 'Compras/MNT' || @request.auth.perfil = 'Compras/Mnt')",
         "update": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'Auxiliar financeiro' || @request.auth.perfil = 'Auxiliar Financeiro' || @request.auth.perfil = 'Responsável pelas Compras' || @request.auth.perfil = 'Compras' || @request.auth.perfil = 'Compras/Logística' || @request.auth.perfil = 'Compras/Logistica' || @request.auth.perfil = 'Compras/MNT' || @request.auth.perfil = 'Compras/Mnt')",
-        "delete": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro')"
+        "delete": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || (@collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= lojas_ids) && (@collection.perfil_permissoes.perfil ?= @collection.usuarios_lojas.perfil || @collection.perfil_permissoes.perfil ?= @request.auth.perfil) && @collection.perfil_permissoes.modulo ?= 'cartao_empresa' && @collection.perfil_permissoes.acao ?= 'excluir' && @collection.perfil_permissoes.permitido ?= true)"
       },
       "fields": [
         {
@@ -7455,7 +7455,7 @@
         "view": "@request.auth.id != ''",
         "create": "@request.auth.id != ''",
         "update": "@request.auth.id != ''",
-        "delete": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= loja_id)"
+        "delete": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= loja_id && (@collection.perfil_permissoes.perfil ?= @collection.usuarios_lojas.perfil || @collection.perfil_permissoes.perfil ?= @request.auth.perfil) && @collection.perfil_permissoes.modulo ?= 'manutencao' && @collection.perfil_permissoes.acao ?= 'excluir' && @collection.perfil_permissoes.permitido ?= true)"
       },
       "fields": [
         {
@@ -7570,7 +7570,7 @@
         "view": "@request.auth.id != ''",
         "create": "@request.auth.id != ''",
         "update": "@request.auth.id != ''",
-        "delete": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= loja_id)"
+        "delete": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= loja_id && (@collection.perfil_permissoes.perfil ?= @collection.usuarios_lojas.perfil || @collection.perfil_permissoes.perfil ?= @request.auth.perfil) && @collection.perfil_permissoes.modulo ?= 'manutencao' && @collection.perfil_permissoes.acao ?= 'excluir' && @collection.perfil_permissoes.permitido ?= true)"
       },
       "fields": [
         {
@@ -9411,6 +9411,183 @@
       ],
       "indexes": [
         "CREATE UNIQUE INDEX idx_competencias_fechadas_unica ON competencias_fechadas (loja_id, modulo, mes)"
+      ]
+    },
+    {
+      "name": "perfil_permissoes",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro')",
+        "view": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro')",
+        "create": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro')",
+        "update": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro')",
+        "delete": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro')"
+      },
+      "fields": [
+        {
+          "name": "perfil",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "modulo",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "acao",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["visualizar", "criar", "editar", "excluir"]
+        },
+        {
+          "name": "permitido",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_perfil_perm_unica ON perfil_permissoes (perfil, modulo, acao)"
+      ]
+    },
+    {
+      "name": "pix_fornecedor",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'Auxiliar financeiro' || @request.auth.perfil = 'Auxiliar Financeiro' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= loja_atuante_id)",
+        "view": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'Auxiliar financeiro' || @request.auth.perfil = 'Auxiliar Financeiro' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= loja_atuante_id)",
+        "create": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'Auxiliar financeiro' || @request.auth.perfil = 'Auxiliar Financeiro' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= loja_atuante_id)",
+        "update": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'Auxiliar financeiro' || @request.auth.perfil = 'Auxiliar Financeiro' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= loja_atuante_id)",
+        "delete": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= loja_atuante_id && (@collection.perfil_permissoes.perfil ?= @collection.usuarios_lojas.perfil || @collection.perfil_permissoes.perfil ?= @request.auth.perfil) && @collection.perfil_permissoes.modulo ?= 'pix_fornecedor' && @collection.perfil_permissoes.acao ?= 'excluir' && @collection.perfil_permissoes.permitido ?= true)"
+      },
+      "fields": [
+        {
+          "name": "loja_atuante_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "lojas"
+        },
+        {
+          "name": "fornecedor_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "fornecedor_base"
+        },
+        {
+          "name": "fornecedor_nome",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "data",
+          "type": "date",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "valor",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["Pendente", "Pago", "Cancelado"]
+        },
+        {
+          "name": "descricao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "chave_pix",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "status_pagamento",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["a_pagar", "pago"]
+        },
+        {
+          "name": "pago_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "pago_por",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "auditado",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "auditado_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "auditado_por",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_pix_forn_loja_data ON pix_fornecedor (loja_atuante_id, data)",
+        "CREATE INDEX idx_pix_forn_status ON pix_fornecedor (status)",
+        "CREATE UNIQUE INDEX idx_pix_forn_unica ON pix_fornecedor (loja_atuante_id, data, fornecedor_nome)"
       ]
     }
   ]
