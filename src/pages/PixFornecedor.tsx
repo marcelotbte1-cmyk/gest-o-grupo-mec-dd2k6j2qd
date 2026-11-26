@@ -487,7 +487,8 @@ export default function PixFornecedor({ lojaId }: Props) {
       toast({ title: 'Somente Financeiro/Admin pode fechar a competência', variant: 'destructive' })
       return
     }
-    const mes = mesDeDataIso(filtroInicio) || mesDeDataIso(new Date().toISOString().slice(0, 10))
+    // Competência alvo = filtro selecionado (AAAA-MM) ou, sem filtro, o mês corrente.
+    const mes = filtroCompetencia || new Date().toISOString().slice(0, 10).slice(0, 7)
     try {
       await fecharCompetencia(lojaId, 'pix_fornecedor', mes, user?.id)
       setMesesFechados((prev) => new Set(prev).add(mes))
