@@ -1859,8 +1859,8 @@ export function FolhaPontoGrade() {
             </Button>
           )}
 
-          {/* ITEM 2: PODERES DO ADMINISTRADOR (Editar ou Excluir mesmo fechada/assinada) */}
-          {isAdmin && (
+          {/* ITEM 2: PODERES DO ADMINISTRADOR (Editar ou Excluir mesmo fechada/assinada) — também RH dedicado */}
+          {(isAdmin || isRHDedicado) && (
             <>
               <Button
                 variant="outline"
