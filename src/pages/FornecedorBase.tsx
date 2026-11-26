@@ -36,19 +36,21 @@ import ModalFornecedoresBase from '@/components/pixFornecedor/ModalFornecedoresB
 import {
   listarValoresConsolidados,
   listarFornecedoresBase,
-  criarFornecedorBase,
-  atualizarFornecedorBase,
   excluirFornecedorBase,
+  salvarValorConsolidado,
+  excluirValorConsolidado,
   auditarValorConsolidado,
   desauditarValorConsolidado,
-  verificarCompetenciaFechada,
   fecharCompetencia,
   reabrirCompetencia,
   listarCompetenciasFechadas,
   formatarValorBR,
-  type RegistroFornecedorValorConsolidado,
+  formatarDataBR,
+  type RegistroValorCompleto,
   type RegistroFornecedorBase,
 } from '@/services/fornecedorBase'
+// Incluir/editar fornecedor da base (com chave_pix) — mesma coleção fornecedor_base.
+import { atualizarFornecedorBase, criarFornecedorBase } from '@/services/pixFornecedor'
 
 interface Props {
   lojaId: string
@@ -76,7 +78,7 @@ export default function FornecedorBase({ lojaId }: Props) {
   const podeAuditar = isFinanceiro
 
   const [ano, setAno] = useState(new Date().getFullYear())
-  const [valores, setValores] = useState<RegistroFornecedorValorConsolidado[]>([])
+  const [valores, setValores] = useState<RegistroValorCompleto[]>([])
   const [fornecedores, setFornecedores] = useState<RegistroFornecedorBase[]>([])
   const [carregando, setCarregando] = useState(false)
   const [dialogForm, setDialogForm] = useState(false)
@@ -93,9 +95,7 @@ export default function FornecedorBase({ lojaId }: Props) {
   })
   const [salvandoForn, setSalvandoForn] = useState(false)
   const [dialogValor, setDialogValor] = useState(false)
-  const [editandoValor, setEditandoValor] = useState<RegistroFornecedorValorConsolidado | null>(
-    null,
-  )
+  const [editandoValor, setEditandoValor] = useState<RegistroValorCompleto | null>(null)
   const [formValor, setFormValor] = useState({
     mes: String(new Date().getMonth() + 1).padStart(2, '0'),
     fornecedor_nome: '',
@@ -115,7 +115,7 @@ export default function FornecedorBase({ lojaId }: Props) {
     if (!lojaId) return
     setCarregando(true)
     const [vals, forns, fechadas] = await Promise.all([
-      listarValoresConsolidados(lojaId, ano),
+      listarValoresConsolidados(lojaId),
       listarFornecedoresBase(lojaId),
       listarCompetenciasFechadas(lojaId, 'fornecedores'),
     ])
@@ -139,18 +139,20 @@ export default function FornecedorBase({ lojaId }: Props) {
     return lista
   }, [ano, mesesFechados])
 
-  const totalAno = useMemo(
-    () => valores.reduce((acc, v) => acc + (Number(v.valor) || 0), 0),
-    [valores],
+  const valoresAno = useMemo(
+    () => valores.filter((v) => (v.mes || '').startsWith(String(ano))),
+    [valores, ano],
   )
 
-  const valorDe = (fornId: string, mes: string) =>
-    valores.find((v) => v.fornecedor_id === fornId && v.mes === mes)
+  const totalAno = useMemo(
+    () => valoresAno.reduce((acc, v) => acc + (Number(v.valor) || 0), 0),
+    [valoresAno],
+  )
 
-  const lancamentosDe = (fornId: string) => valores.filter((v) => v.fornecedor_id === fornId)
+  const lancamentosDe = (fornNome: string) => valores.filter((v) => v.fornecedor === fornNome)
 
-  const fornecedorBloqueado = (fornId: string) =>
-    lancamentosDe(fornId).some((v) => v.mes && mesesFechados.has(v.mes))
+  const fornecedorBloqueado = (fornNome: string) =>
+    lancamentosDe(fornNome).some((v) => v.mes && mesesFechados.has(v.mes))
 
   const abrirNovoForn = () => {
     setEditandoForn(null)
@@ -255,7 +257,7 @@ export default function FornecedorBase({ lojaId }: Props) {
     setDialogValor(true)
   }
 
-  const abrirEdicaoValor = (v: RegistroFornecedorValorConsolidado) => {
+  const abrirEdicaoValor = (v: RegistroValorCompleto) => {
     if (mesesFechados.has(v.mes) && !isFinanceiro) {
       toast({
         title: 'Competência fechada',
@@ -267,7 +269,7 @@ export default function FornecedorBase({ lojaId }: Props) {
     setEditandoValor(v)
     setFormValor({
       mes: v.mes,
-      fornecedor_nome: v.fornecedor_nome,
+      fornecedor_nome: v.fornecedor,
       valor: String(v.valor ?? ''),
       auditado: v.auditado ?? false,
     })
@@ -290,23 +292,14 @@ export default function FornecedorBase({ lojaId }: Props) {
     const valor = Number(String(formValor.valor).replace(/\./g, '').replace(',', '.')) || 0
     setSalvandoValor(true)
     try {
-      if (editandoValor) {
-        await atualizarValorConsolidado(editandoValor.id, {
-          mes: formValor.mes,
-          fornecedor_nome: capitalizarTitulo(formValor.fornecedor_nome.trim()),
-          valor,
-          auditado: formValor.auditado,
-          auditado_por: user?.id,
-        })
-      } else {
-        await criarValorConsolidado(lojaId, {
-          mes: formValor.mes,
-          fornecedor_nome: capitalizarTitulo(formValor.fornecedor_nome.trim()),
-          valor,
-          auditado: formValor.auditado,
-          auditado_por: user?.id,
-        })
-      }
+      await salvarValorConsolidado(lojaId, editandoValor ? editandoValor.id : null, {
+        mes: formValor.mes,
+        fornecedor: capitalizarTitulo(formValor.fornecedor_nome.trim()),
+        categoria: '',
+        valor,
+        quantidade: 1,
+        observacao: '',
+      })
       toast({ title: 'Lançamento salvo (nasce pago)' })
       setDialogValor(false)
       carregar()
@@ -321,7 +314,7 @@ export default function FornecedorBase({ lojaId }: Props) {
     }
   }
 
-  const excluirValor = async (v: RegistroFornecedorValorConsolidado) => {
+  const excluirValor = async (v: RegistroValorCompleto) => {
     if (mesesFechados.has(v.mes) && !isFinanceiro) {
       toast({
         title: 'Competência fechada',
@@ -343,7 +336,7 @@ export default function FornecedorBase({ lojaId }: Props) {
     }
   }
 
-  const alternarAuditoria = async (v: RegistroFornecedorValorConsolidado) => {
+  const alternarAuditoria = async (v: RegistroValorCompleto) => {
     if (!podeAuditar) {
       toast({ title: 'Somente Financeiro/Admin pode auditar', variant: 'destructive' })
       return
@@ -485,7 +478,7 @@ export default function FornecedorBase({ lojaId }: Props) {
           </div>
           <div>
             <p className="text-xs uppercase text-muted-foreground">Lançamentos</p>
-            <p className="text-xl font-semibold">{valores.length}</p>
+            <p className="text-xl font-semibold">{valoresAno.length}</p>
           </div>
         </div>
       </Card>
@@ -519,7 +512,7 @@ export default function FornecedorBase({ lojaId }: Props) {
               </TableRow>
             ) : (
               fornecedores.map((f) => {
-                const lancamentos = lancamentosDe(f.id)
+                const lancamentos = lancamentosDe(f.nome)
                 const totalForn = lancamentos.reduce((acc, v) => acc + (Number(v.valor) || 0), 0)
                 const naoAuditados = lancamentos.filter((v) => !v.auditado).length
                 return (
@@ -572,19 +565,19 @@ export default function FornecedorBase({ lojaId }: Props) {
                   Carregando...
                 </TableCell>
               </TableRow>
-            ) : valores.length === 0 ? (
+            ) : valoresAno.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={6} className="text-center text-muted-foreground">
                   Nenhum lançamento em {ano}. Use Novo Lançamento.
                 </TableCell>
               </TableRow>
             ) : (
-              valores.map((v) => {
+              valoresAno.map((v) => {
                 const bloqueado = mesesFechados.has(v.mes) && !isFinanceiro
                 return (
                   <TableRow key={v.id}>
                     <TableCell>{v.mes}</TableCell>
-                    <TableCell>{v.fornecedor_nome}</TableCell>
+                    <TableCell>{v.fornecedor}</TableCell>
                     <TableCell className="text-right">{formatarValorBR(v.valor)}</TableCell>
                     <TableCell>Pago</TableCell>
                     <TableCell>
