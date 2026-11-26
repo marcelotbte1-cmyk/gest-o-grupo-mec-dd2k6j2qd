@@ -20,6 +20,7 @@ import { mesmoNomeFornecedor } from '@/services/cartaoEmpresaService'
 interface ParcelaMinima {
   id: string
   status: string
+  valor: number
 }
 
 /** Resolve o fornecedor da DRE pelo nome (mesma dedup por nome do Cartão). */
@@ -42,7 +43,7 @@ async function resolverFornecedorDrePorNome(nome: string): Promise<string | unde
  * Desfaz a despesa vinculada a um lançamento auditado. Se houver parcela Paga,
  * preserva o lançamento da DRE (e devolve o id) — igual ao Cartão da Empresa.
  */
-async function desfazerDespesaCmv(
+export async function desfazerDespesaCmv(
   despesaId: string,
   usuario?: { usuario_id?: string; usuario_nome?: string },
 ): Promise<string | null> {
@@ -208,4 +209,36 @@ export async function gerarDespesaCmvDaAuditoria(params: {
   }
 
   return { idsDespesas: idsFinais, criadas, preservadas }
+}
+
+/**
+ * Desfaz TODAS as despesas vinculadas a um lançamento de origem
+ * (Pix Fornecedor ou Fornecedor) e limpa despesas_geradas_ids no registro.
+ * Despesa sem parcela Paga é excluída; com parcela Paga, o lançamento da DRE
+ * permanece (imutável em valor/datas/status) e o vínculo é mantido nele.
+ */
+export async function desfazerDespesasCmvDoLancamento(params: {
+  origem: 'pix_fornecedor' | 'fornecedores'
+  id: string
+  despesasGeradasIds?: string[]
+  usuario_id?: string
+  usuario_nome?: string
+}): Promise<void> {
+  const idsAntigos = (params.despesasGeradasIds || []).filter(Boolean)
+  for (const idDesp of idsAntigos) {
+    try {
+      await desfazerDespesaCmv(idDesp, {
+        usuario_id: params.usuario_id,
+        usuario_nome: params.usuario_nome,
+      })
+    } catch (err) {
+      console.warn('Aviso ao desfazer despesa CMV do lançamento:', err)
+    }
+  }
+  try {
+    const colecao = params.origem === 'fornecedores' ? 'fornecedor_valores' : 'pix_fornecedor'
+    await pb.collection(colecao).update(params.id, { despesas_geradas_ids: [] })
+  } catch (errVinc) {
+    console.warn('Aviso ao limpar despesas geradas no lançamento de origem:', errVinc)
+  }
 }

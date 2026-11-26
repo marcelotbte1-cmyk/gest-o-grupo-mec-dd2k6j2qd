@@ -11,7 +11,12 @@ import {
   normalizarValor,
   formatarDataBR,
   formatarValorBR,
+  verificarCompetenciaFechada,
 } from '@/services/pixFornecedor'
+import {
+  gerarDespesaCmvDaAuditoria,
+  desfazerDespesasCmvDoLancamento,
+} from '@/services/cmvAuditoriaService'
 
 export { formatarDataBR, formatarValorBR, normalizarData, normalizarValor }
 
@@ -350,22 +355,73 @@ export type RegistroValorCompleto = RegistroValorConsolidado & {
   auditado_por_expand?: { name?: string }
 }
 
-/** Auditoria do lançamento do Fornecedor (só Financeiro/Admin chamam). */
-export async function auditarValorConsolidado(id: string, usuarioId?: string): Promise<void> {
+/** Auditoria do lançamento do Fornecedor (só Financeiro/Admin chamam).
+ *  Ao auditar, gera a despesa CMV na DRE da competência (grupo CMV — só CMV,
+ *  despesas comuns seguem no Caixinha). Idempotente via despesas_geradas_ids;
+ *  re-auditar (com vínculo antigo) desfaz e regenera, preservando parcela Paga. */
+export async function auditarValorConsolidado(
+  id: string,
+  usuarioId?: string,
+  competenciaFechada = false,
+): Promise<void> {
+  const rec = await pb.collection(COLECAO_FORNECEDOR_VALORES).getOne(id)
   await pb.collection(COLECAO_FORNECEDOR_VALORES).update(id, {
     auditado: true,
     auditado_em: new Date().toISOString().slice(0, 10),
     auditado_por: usuarioId || null,
   })
+
+  // Despesa CMV na DRE — competência = mês do lançamento (mes), data = 1º dia do mês
+  const mes = String((rec as any).mes || '').slice(0, 7)
+  if (!mes) return
+  const lojaIdRec = String((rec as any).loja_atuante_id || '')
+  const fechada =
+    competenciaFechada || Boolean(await verificarCompetenciaFechada(lojaIdRec, 'fornecedores', mes))
+  const idsAntigos = ((rec as any).despesas_geradas_ids || []) as string[]
+  try {
+    await gerarDespesaCmvDaAuditoria({
+      origem: 'fornecedores',
+      id,
+      lojaId: lojaIdRec,
+      data: `${mes}-01`,
+      competencia: mes,
+      fornecedorNome: String((rec as any).fornecedor || ''),
+      valor: Number((rec as any).valor || 0),
+      descricao: String((rec as any).observacao || ''),
+      despesasGeradasIds: idsAntigos,
+      regerar: idsAntigos.length > 0,
+      competenciaFechada: fechada,
+      usuario_id: usuarioId,
+      usuario_nome: pb.authStore.record?.name || '',
+    })
+  } catch (err) {
+    console.error('Erro ao gerar despesa CMV da auditoria (Fornecedor):', err)
+  }
 }
 
-/** Reabre a auditoria (desmarca). */
+/** Reabre a auditoria (desmarca). Desfaz a despesa CMV gerada na DRE e limpa
+ *  despesas_geradas_ids (despesa com parcela Paga permanece, como no Cartão). */
 export async function desauditarValorConsolidado(id: string): Promise<void> {
+  let rec: any = null
+  try {
+    rec = await pb.collection(COLECAO_FORNECEDOR_VALORES).getOne(id)
+  } catch {
+    /* segue — atualiza a auditoria mesmo sem ler o vínculo */
+  }
   await pb.collection(COLECAO_FORNECEDOR_VALORES).update(id, {
     auditado: false,
     auditado_em: null,
     auditado_por: null,
   })
+  if (rec?.id) {
+    await desfazerDespesasCmvDoLancamento({
+      origem: 'fornecedores',
+      id,
+      despesasGeradasIds: (rec.despesas_geradas_ids || []) as string[],
+      usuario_id: pb.authStore.record?.id,
+      usuario_nome: pb.authStore.record?.name || '',
+    })
+  }
 }
 
 /** Reexporta funções de competência do serviço do PIX (mesma coleção). */
