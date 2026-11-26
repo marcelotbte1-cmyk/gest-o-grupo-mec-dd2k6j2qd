@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-26T13:47:57.793Z",
+  "generatedAt": "2026-11-26T14:13:12.810Z",
   "collections": [
     {
       "name": "users",
@@ -9348,6 +9348,12 @@
           "required": false,
           "system": false,
           "collectionRef": "users"
+        },
+        {
+          "name": "despesas_geradas_ids",
+          "type": "json",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -9469,6 +9475,12 @@
           "required": false,
           "system": false,
           "collectionRef": "users"
+        },
+        {
+          "name": "despesas_geradas_ids",
+          "type": "json",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
