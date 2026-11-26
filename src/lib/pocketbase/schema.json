@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-26T20:51:03.114Z",
+  "generatedAt": "2026-11-26T23:38:03.922Z",
   "collections": [
     {
       "name": "users",
@@ -9341,6 +9341,19 @@
         {
           "name": "despesas_geradas_ids",
           "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "tipo",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["entrada", "saida"]
+        },
+        {
+          "name": "data",
+          "type": "date",
           "required": false,
           "system": false
         }

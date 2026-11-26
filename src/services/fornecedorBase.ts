@@ -3,6 +3,8 @@
  * e fornecedor_valores (valores consolidados por fornecedor/mês).
  * A base de fornecedores alimenta o select do módulo Pix Fornecedor.
  * Chave única: base = loja+nome (índice único); valores = loja+mês+fornecedor+categoria.
+ * Evolução 0277: tipo de movimento (entrada/saida) e data do lançamento —
+ * competência (mes) = mês da data; auditoria usa a data (não mais o dia 1º).
  */
 import pb from '@/lib/pocketbase/client'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
@@ -46,6 +48,8 @@ export interface RegistroValorConsolidado {
   valor: number
   quantidade: number
   observacao: string
+  tipo?: string // 'entrada' | 'saida' (0277)
+  data?: string // data do lançamento (0277)
   created: string
   updated: string
 }
@@ -93,6 +97,8 @@ export interface LinhaValorImportada {
   valor: number
   quantidade: number
   observacao: string
+  tipo?: string
+  data?: string
 }
 
 export interface ResultadoImportacaoFornecedor {
@@ -327,20 +333,27 @@ export async function salvarValorConsolidado(
   id: string | null,
   dados: LinhaValorImportada,
 ): Promise<void> {
+  // competência (mes) = mês da data do lançamento (0277)
+  const mes = dados.data ? mesDeDataIso(dados.data) : dados.mes
   if (id) {
     const rec = await pb.collection(COLECAO_FORNECEDOR_VALORES).getOne(id)
-    rec.set('mes', dados.mes)
+    rec.set('mes', mes)
     rec.set('fornecedor', dados.fornecedor)
     rec.set('categoria', dados.categoria)
     rec.set('valor', dados.valor)
     rec.set('quantidade', dados.quantidade)
     rec.set('observacao', dados.observacao)
+    rec.set('tipo', dados.tipo || 'saida')
+    rec.set('data', dados.data || `${mes}-01 00:00:00.000Z`)
     await pb.collection(COLECAO_FORNECEDOR_VALORES).update(rec.id, rec.export())
     return
   }
   await pb.collection(COLECAO_FORNECEDOR_VALORES).create({
     loja_atuante_id: lojaId,
     ...dados,
+    mes,
+    tipo: dados.tipo || 'saida',
+    data: dados.data || `${mes}-01 00:00:00.000Z`,
   })
 }
 
@@ -358,7 +371,9 @@ export type RegistroValorCompleto = RegistroValorConsolidado & {
 /** Auditoria do lançamento do Fornecedor (só Financeiro/Admin chamam).
  *  Ao auditar, gera a despesa CMV na DRE da competência (grupo CMV — só CMV,
  *  despesas comuns seguem no Caixinha). Idempotente via despesas_geradas_ids;
- *  re-auditar (com vínculo antigo) desfaz e regenera, preservando parcela Paga. */
+ *  re-auditar (com vínculo antigo) desfaz e regenera, preservando parcela Paga.
+ *  0277: a despesa usa a DATA do lançamento (não mais o dia 1º do mês) e a
+ *  competência continua sendo o mês da data. */
 export async function auditarValorConsolidado(
   id: string,
   usuarioId?: string,
@@ -371,8 +386,12 @@ export async function auditarValorConsolidado(
     auditado_por: usuarioId || null,
   })
 
-  // Despesa CMV na DRE — competência = mês do lançamento (mes), data = 1º dia do mês
-  const mes = String((rec as any).mes || '').slice(0, 7)
+  // Despesa CMV na DRE — data = DATA do lançamento (0277), competência = mês da data
+  const dataLancamento = String((rec as any).data || '')
+  const mes =
+    dataLancamento && mesDeDataIso(dataLancamento)
+      ? mesDeDataIso(dataLancamento)
+      : String((rec as any).mes || '').slice(0, 7)
   if (!mes) return
   const lojaIdRec = String((rec as any).loja_atuante_id || '')
   const fechada =
@@ -383,7 +402,7 @@ export async function auditarValorConsolidado(
       origem: 'fornecedores',
       id,
       lojaId: lojaIdRec,
-      data: `${mes}-01`,
+      data: dataLancamento ? dataLancamento.slice(0, 10) : `${mes}-01`,
       competencia: mes,
       fornecedorNome: String((rec as any).fornecedor || ''),
       valor: Number((rec as any).valor || 0),
