@@ -84,6 +84,13 @@ import {
   removerRegistroPerfilPersonalizado,
   aplicarLojasPerfilAosUsuarios,
 } from '@/services/perfisPersonalizadosVinculos'
+import {
+  carregarMatrizPerfilPermissoes,
+  gravarDiferencasMatriz,
+  renomearPerfilNaMatriz,
+  removerPerfilDaMatriz,
+  inicializarPerfilNaMatriz,
+} from '@/services/perfilPermissoesService'
 
 function criarSubmodulosZerados(): Record<SubmoduloPermissao, AcoesPermissao> {
   const result = {} as Record<SubmoduloPermissao, AcoesPermissao>
@@ -231,8 +238,38 @@ export const AdminUsuarios: React.FC = () => {
       }
       setLojasVinculadasPorPerfil(mapaLojasPerfil)
       setLojas(listaLojas)
-      setMatriz(JSON.parse(JSON.stringify(matrizCarregada)))
-      setMatrizOriginal(JSON.parse(JSON.stringify(matrizCarregada)))
+
+      // FASE 2 — merge: matriz da coleção perfil_permissoes (fonte de verdade do
+      // servidor) por cima da matriz de permissoes.ts (parametros_rh). Nenhuma
+      // linha do backfill é perdida: o que não tem linha na matriz fica como está.
+      let matrizFinal = matrizCarregada
+      try {
+        const matrizColecao = await carregarMatrizPerfilPermissoes()
+        matrizFinal = JSON.parse(JSON.stringify(matrizCarregada))
+        for (const perfil of Object.keys(matrizColecao)) {
+          const linhaColecao = matrizColecao[perfil] as Record<string, AcoesPermissao>
+          const linhaBase = (matrizFinal[perfil] || {}) as Record<string, AcoesPermissao>
+          matrizFinal[perfil] = { ...linhaBase, ...linhaColecao } as Record<
+            SubmoduloPermissao,
+            AcoesPermissao
+          >
+        }
+      } catch (erroMatriz) {
+        console.warn(
+          'Não foi possível carregar a matriz perfil_permissoes — usando só a matriz de permissoes.ts:',
+          erroMatriz,
+        )
+        toast({
+          title: 'Matriz servidor indisponível',
+          description:
+            erroMatriz?.message ||
+            'As marcações gravadas na coleção perfil_permissoes não puderam ser carregadas.',
+          variant: 'destructive',
+        })
+      }
+
+      setMatriz(JSON.parse(JSON.stringify(matrizFinal)))
+      setMatrizOriginal(JSON.parse(JSON.stringify(matrizFinal)))
       setUsuarios(listaUsuarios)
       podarSenhasTrocadas(
         listaUsuarios.map((u) => ({
@@ -392,6 +429,21 @@ export const AdminUsuarios: React.FC = () => {
   const handleSalvarMatriz = async () => {
     setSalvandoMatriz(true)
     try {
+      // FASE 2 — grava na coleção perfil_permissoes (fonte de verdade do servidor)
+      // todas as diferenças vs. o estado carregado, com UPSERT (desmarcar grava
+      // permitido=false, não deleta a linha) e erro do servidor sempre visível.
+      try {
+        await gravarDiferencasMatriz(matrizOriginal, matriz)
+      } catch (erroMatriz: any) {
+        toast({
+          title: 'Erro ao gravar na matriz perfil_permissoes',
+          description:
+            erroMatriz?.message ||
+            'Não foi possível gravar as marcações na coleção perfil_permissoes.',
+          variant: 'destructive',
+        })
+        return
+      }
       await atualizarMatrizPermissoes(matriz)
       setMatrizOriginal(JSON.parse(JSON.stringify(matriz)))
 
@@ -476,6 +528,10 @@ export const AdminUsuarios: React.FC = () => {
     try {
       await salvarPerfisCustomizados(novaListaCustom)
       await salvarMatrizPermissoes(novaMatriz)
+      // FASE 2 — cria as linhas iniciais do perfil novo na matriz perfil_permissoes
+      // (módulo início liberado; demais módulos zerados via gravarDiferencasMatriz
+      // quando o admin marcar e salvar).
+      await inicializarPerfilNaMatriz(novoPerfil.key)
       // Lojas de vinculação do perfil (opcional) — coleção perfis_personalizados
       await salvarLojasVinculadasPerfil(novoPerfil.key, novoPerfil.nome, lojasNovoPerfilIds)
       setLojasVinculadasPorPerfil((prev) => ({
@@ -630,6 +686,9 @@ export const AdminUsuarios: React.FC = () => {
         await salvarPerfisCustomizados(novaListaCustom)
         if (oldKey !== newKey) {
           await salvarMatrizPermissoes(novaMatriz)
+          // FASE 2 — renomeia o perfil nas linhas existentes da matriz
+          // perfil_permissoes (não perde linhas do backfill).
+          await renomearPerfilNaMatriz(oldKey, newKey)
           setMatriz(novaMatriz)
           setMatrizOriginal(JSON.parse(JSON.stringify(novaMatriz)))
           if (perfilAtivoAba === oldKey) {
@@ -692,6 +751,18 @@ export const AdminUsuarios: React.FC = () => {
         if (oldKey !== newKey && novaMatriz[oldKey]) {
           novaMatriz[newKey] = novaMatriz[oldKey]
           delete novaMatriz[oldKey]
+        }
+        try {
+          await gravarDiferencasMatriz(matrizOriginal, novaMatriz)
+        } catch (erroMatriz: any) {
+          toast({
+            title: 'Erro ao gravar na matriz perfil_permissoes',
+            description:
+              erroMatriz?.message ||
+              'Não foi possível gravar as marcações na coleção perfil_permissoes.',
+            variant: 'destructive',
+          })
+          return
         }
         await atualizarMatrizPermissoes(novaMatriz)
         setMatriz(novaMatriz)
@@ -766,6 +837,8 @@ export const AdminUsuarios: React.FC = () => {
         const novosExcluidos = Array.from(new Set([...perfisBaseExcluidos, key]))
         await salvarPerfisBaseExcluidos(novosExcluidos)
         await salvarMatrizPermissoes(novaMatriz)
+        // FASE 2 — remove as linhas do perfil excluído na matriz perfil_permissoes
+        await removerPerfilDaMatriz(key)
 
         setPerfisBaseExcluidos(novosExcluidos)
         setMatriz(novaMatriz)
@@ -784,6 +857,8 @@ export const AdminUsuarios: React.FC = () => {
         const novaListaCustom = perfisCustomizados.filter((item) => item.key !== key)
         await salvarPerfisCustomizados(novaListaCustom)
         await salvarMatrizPermissoes(novaMatriz)
+        // FASE 2 — remove as linhas do perfil excluído na matriz perfil_permissoes
+        await removerPerfilDaMatriz(key)
 
         setPerfisCustomizados(novaListaCustom)
         setMatriz(novaMatriz)
