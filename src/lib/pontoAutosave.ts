@@ -104,7 +104,8 @@ export async function comRetry429<T>(
  * individual — o hook ponto_bloqueio.js valida cada gravação no servidor).
  */
 export function payloadDiaLote(item: PontoLancamentoDiario): Record<string, any> {
-  const tipoDiaNormalizado = item.tipo_dia || (item.eh_folga ? 'folga' : 'trabalho')
+  const comEstampa = comEstampaPreenchidoEm(item)
+  const tipoDiaNormalizado = comEstampa.tipo_dia || (comEstampa.eh_folga ? 'folga' : 'trabalho')
   return {
     id: item.id,
     tipo_dia: tipoDiaNormalizado,
@@ -130,7 +131,38 @@ export function payloadDiaLote(item: PontoLancamentoDiario): Record<string, any>
     banco_tipo: item.banco_tipo || 'normal',
     inconsistencias: item.inconsistencias || [],
     justificativa: item.justificativa || '',
+    preenchido_em: comEstampa.preenchido_em || '',
   }
+}
+
+const TEM_BATIDA = (item: PontoLancamentoDiario): boolean =>
+  Boolean(
+    (item.entrada || '').trim() ||
+    (item.saida || '').trim() ||
+    (item.intervalo1_saida || '').trim() ||
+    (item.intervalo1_retorno || '').trim() ||
+    (item.intervalo2_saida || '').trim() ||
+    (item.intervalo2_retorno || '').trim(),
+  )
+
+/**
+ * ESTAMPA preenchido_em do dia: o campo é a base do prazo D+1 (ponto_bloqueio.js).
+ * O set do servidor dentro do onRecordUpdate NÃO persiste nesta JSVM (prova
+ * real: nenhuma linha da base tinha preenchido_em) — por isso o FRONT passa a
+ * enviar a estampa no payload na primeira gravação em que o dia ganha batida.
+ * - estampa já existente no item: reenviada intacta (o servidor nunca sobrescreve);
+ * - dia com batida e SEM estampa: estampado com AGORA (primeiro preenchimento);
+ * - dia sem batida: sem estampa (só batida marca preenchimento).
+ */
+export function comEstampaPreenchidoEm(
+  item: PontoLancamentoDiario,
+  agora: Date = new Date(),
+): PontoLancamentoDiario {
+  if (!item?.id) return item
+  const estampa = String(item.preenchido_em || '').trim()
+  if (estampa) return item
+  if (!TEM_BATIDA(item)) return item
+  return { ...item, preenchido_em: agora.toISOString() }
 }
 
 /** Resultado do endpoint de lote: ids gravados + dias recusados com motivo. */

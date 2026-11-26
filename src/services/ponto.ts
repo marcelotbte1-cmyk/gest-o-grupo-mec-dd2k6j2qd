@@ -39,7 +39,7 @@ import {
   rotuloAvisoDiaFuturo,
   normalizarLancamentosDiaFuturoEFerias,
 } from '@/lib/pontoDiaFuturoFerias'
-import { comRetry429 } from '@/lib/pontoAutosave'
+import { comEstampaPreenchidoEm, comRetry429 } from '@/lib/pontoAutosave'
 
 /**
  * Carrega a lista de folhas de ponto de uma loja e competência
@@ -874,6 +874,13 @@ export async function salvarGradePonto(
         }
       }
       const tipoDiaNormalizado = item.tipo_dia || (item.eh_folga ? 'folga' : 'trabalho')
+      // ESTAMPA preenchido_em: o hook ponto_bloqueio.js NÃO consegue persistir
+      // set() feito dentro dele nesta JSVM (nenhuma linha da base tinha a
+      // estampa) — o front passa a enviar o valor: quando o item já tem estampa
+      // reenvia intacta; quando o dia tem batida e está sem estampa, estampa
+      // com AGORA (o servidor/gravação individual nunca sobrescreve a estampa
+      // existente — ver ponto_batch.js e 0264).
+      const comEstampa = comEstampaPreenchidoEm(item)
       const atualizado = await comRetry429(() =>
         pb
           .collection('ponto_lancamentos_diarios')
@@ -901,6 +908,7 @@ export async function salvarGradePonto(
             banco_tipo: item.banco_tipo || 'normal',
             inconsistencias: item.inconsistencias || [],
             justificativa: item.justificativa || '',
+            preenchido_em: comEstampa.preenchido_em || '',
           }),
       )
       persistidos.push(atualizado)

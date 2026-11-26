@@ -131,6 +131,26 @@ routerAdd('POST', '/backend/v1/ponto/batch', (e) => {
           )
         }
 
+        // ESTAMPA preenchido_em: o front envia o valor quando o dia ganhou
+        // batida. Grava APENAS se o registro está sem estampa — a estampa
+        // existente NUNCA é sobrescrita (é a base do prazo D+1 do
+        // ponto_bloqueio.js; sobrescrevê-la reabriria dia trancado).
+        // (set dentro do onRecordUpdate não persiste nesta JSVM — prova real:
+        // zero registros com preenchido_em na base apesar do hook estampar —
+        // por isso a estampa agora vem do payload e é gravada AQUI.)
+        if (dia.preenchido_em !== undefined) {
+          let estampaAtual = ''
+          try {
+            estampaAtual = String(rec.getString('preenchido_em') || '').trim()
+          } catch (_) {
+            estampaAtual = ''
+          }
+          const estampaNova = String(dia.preenchido_em || '').trim()
+          if (!estampaAtual && estampaNova) {
+            rec.set('preenchido_em', estampaNova)
+          }
+        }
+
         $app.save(rec) // dispara os hooks de bloqueio ponto_bloqueio.js por registro
         gravados.push({ id: id })
       } catch (erroDia) {

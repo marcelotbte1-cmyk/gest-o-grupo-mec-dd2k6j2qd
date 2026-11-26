@@ -199,34 +199,26 @@ onRecordUpdate((e) => {
       return e.next()
     }
 
+    // ESTAMPA preenchido_em: a fonte confiável é o FRONT (autosave individual e
+    // lote ponto_batch.js enviam a estampa no payload na primeira gravação com
+    // batida) e a migração 0264 (backfill preenchido_em = updated). Prova real
+    // desta base: NENHUM registro tem preenchido_em — o set('preenchido_em')
+    // feito AQUI dentro do onRecordUpdate NUNCA persistia nesta JSVM (o log
+    // 'estampado agora' jamais apareceu). O hook apenas LÊ a estampa que
+    // chegou/foi persistida; quando não há nenhuma, fail-open (libera o save) —
+    // nunca estampar com created, que é antigo e trancaria a folha inteira.
     let dataPreenchimento = ''
     try {
-      dataPreenchimento = e.record.getString('preenchido_em') || ''
+      dataPreenchimento = String(e.record.getString('preenchido_em') || '').trim()
     } catch (_) {}
     if (!dataPreenchimento) {
-      // Dia com batidas mas SEM estampa (grades geradas em massa antes da
-      // estampa existir): NUNCA usar created como referência de prazo — created
-      // é antigo e trancava a folha inteira. É o primeiro preenchimento legítimo
-      // que o servidor está vendo: estampa AGORA e LIBERA o save; o prazo D+1
-      // passa a valer a partir desta estampa.
-      const agoraIso = agora.toISOString()
-      try {
-        e.record.set('preenchido_em', agoraIso)
-      } catch (_) {}
-      dataPreenchimento = agoraIso
+      // Sem estampa vinda do front e sem estampa gravada: o dia pode ter sido
+      // preenchido agora mesmo (primeiro save com batida ainda sem estampa
+      // persistida). Fail-open: libera; o próximo autosave já leva a estampa.
       console.log(
-        'ponto_bloqueio: dia com batidas sem preenchido_em — estampado agora, save liberado, id=' +
+        'ponto_bloqueio: dia com batidas sem preenchido_em (estampa vem do front/lote), save liberado, id=' +
           String(e.record.id || ''),
       )
-    } else {
-      // Garante a estampa persistida (preenchido_em já existia).
-      try {
-        e.record.set('preenchido_em', dataPreenchimento)
-      } catch (_) {}
-    }
-
-    if (!dataPreenchimento) {
-      // Sem fonte de data nenhuma: fail-open (não há como calcular o prazo).
       return e.next()
     }
 
