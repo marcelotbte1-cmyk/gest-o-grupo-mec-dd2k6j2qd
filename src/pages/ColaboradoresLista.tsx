@@ -156,6 +156,9 @@ export const ColaboradoresLista: React.FC = () => {
     filtrosIniciaisSalvos?.situacao || 'all',
   )
   const [filtroCargo, setFiltroCargo] = useState<string>(filtrosIniciaisSalvos?.cargo || 'all')
+  const [filtroMesNascimento, setFiltroMesNascimento] = useState<string>(
+    filtrosIniciaisSalvos?.mesNascimento || 'all',
+  )
   const [filtroVinculo, setFiltroVinculo] = useState<string>(
     filtrosIniciaisSalvos?.vinculo || 'all',
   )
@@ -172,6 +175,7 @@ export const ColaboradoresLista: React.FC = () => {
         cargo: filtroCargo,
         vinculo: filtroVinculo,
         busca: filtroBusca,
+        mesNascimento: filtroMesNascimento,
       })
       localStorage.setItem(FILTROS_STORAGE_KEY, payload)
       sessionStorage.setItem(FILTROS_STORAGE_KEY, payload)
@@ -183,6 +187,7 @@ export const ColaboradoresLista: React.FC = () => {
     filtroLojaAtuante,
     filtroSituacao,
     filtroCargo,
+    filtroMesNascimento,
     filtroVinculo,
     filtroBusca,
   ])
@@ -205,6 +210,7 @@ export const ColaboradoresLista: React.FC = () => {
     setFiltroLojaAtuante(padraoLoja)
     setFiltroSituacao('all')
     setFiltroCargo('all')
+    setFiltroMesNascimento('all')
     setFiltroVinculo('all')
     setFiltroApenasIncompletos(false)
     setFiltroBusca('')
@@ -221,6 +227,7 @@ export const ColaboradoresLista: React.FC = () => {
     filtroLojaAtuante !== 'all' ||
     filtroSituacao !== 'all' ||
     filtroCargo !== 'all' ||
+    filtroMesNascimento !== 'all' ||
     filtroVinculo !== 'all' ||
     filtroApenasIncompletos ||
     filtroBusca.trim() !== ''
@@ -497,8 +504,20 @@ export const ColaboradoresLista: React.FC = () => {
       setAfastamentosMap(afastMap)
 
       // Se filtroSituacao === 'Afastado', filtrar localmente quem tem afastamento aberto
-      const colabsFinais =
+      let colabsFinais =
         filtroSituacao === 'Afastado' ? colabs.filter((c) => afastMap.has(c.id)) : colabs
+
+      // Mês de nascimento: filtro independente da situação — combina com Buscar,
+      // Situação e Cargo, que continuam com a responsabilidade de restringir status.
+      if (filtroMesNascimento !== 'all') {
+        const mesAlvo = Number(filtroMesNascimento)
+        colabsFinais = colabsFinais.filter((c) => {
+          const data = String((c as any).data_nascimento || '')
+          const partes = data.split('-')
+          if (partes.length < 2) return false
+          return Number(partes[1]) === mesAlvo
+        })
+      }
 
       // Mapear o contrato mais recente por colaborador
       const cMap = new Map<string, ContratoTrabalho>()
@@ -566,7 +585,14 @@ export const ColaboradoresLista: React.FC = () => {
 
   useEffect(() => {
     carregarDados()
-  }, [filtroLojaRegistro, filtroLojaAtuante, filtroSituacao, filtroCargo, filtroBusca])
+  }, [
+    filtroLojaRegistro,
+    filtroLojaAtuante,
+    filtroSituacao,
+    filtroCargo,
+    filtroMesNascimento,
+    filtroBusca,
+  ])
 
   // Indicadores consolidados do topo
   const indicadores = useMemo(() => {
@@ -1328,6 +1354,36 @@ export const ColaboradoresLista: React.FC = () => {
                             {c.nome} {!c.ativo && '(Inativo)'}
                           </SelectItem>
                         ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div>
+                  <Label className="text-[11px] text-slate-500 mb-1 block">Mês de Nascimento</Label>
+                  <Select value={filtroMesNascimento} onValueChange={setFiltroMesNascimento}>
+                    <SelectTrigger className="text-xs h-8">
+                      <SelectValue placeholder="Todos os Meses" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">Todos os Meses</SelectItem>
+                      {[
+                        'Janeiro',
+                        'Fevereiro',
+                        'Março',
+                        'Abril',
+                        'Maio',
+                        'Junho',
+                        'Julho',
+                        'Agosto',
+                        'Setembro',
+                        'Outubro',
+                        'Novembro',
+                        'Dezembro',
+                      ].map((nomeMes, idx) => (
+                        <SelectItem key={idx} value={String(idx + 1)}>
+                          {nomeMes}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>
