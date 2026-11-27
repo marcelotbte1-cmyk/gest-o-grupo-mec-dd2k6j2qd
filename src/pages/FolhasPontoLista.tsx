@@ -882,17 +882,19 @@ export function FolhasPontoLista() {
             </Button>
           )}
 
-          {/* Botão Relatório Resumo do Ciclo (Item 3): Visão consolidada por folha com destino de saldos e assinaturas */}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setModalRelatorioCicloAberto(true)}
-            className="text-xs border-indigo-200 text-indigo-700 hover:bg-indigo-50 flex items-center gap-1.5"
-            title="Relatório consolidado do ciclo com destino de saldos, assinaturas e totais (imprimível e CSV)"
-          >
-            <FileText className="w-3.5 h-3.5 text-indigo-600" />
-            <span>Relatório Resumo do Ciclo</span>
-          </Button>
+          {/* Botão Relatório Resumo do Ciclo (Item 3): Visão consolidada por folha com destino de saldos e assinaturas — oculto para funcionário */}
+          {!isFuncionario && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setModalRelatorioCicloAberto(true)}
+              className="text-xs border-indigo-200 text-indigo-700 hover:bg-indigo-50 flex items-center gap-1.5"
+              title="Relatório consolidado do ciclo com destino de saldos, assinaturas e totais (imprimível e CSV)"
+            >
+              <FileText className="w-3.5 h-3.5 text-indigo-600" />
+              <span>Relatório Resumo do Ciclo</span>
+            </Button>
+          )}
 
           {/* Botão Ver Links WhatsApp / Despacho Manual */}
           {podeFechar && (
@@ -907,65 +909,68 @@ export function FolhasPontoLista() {
             </Button>
           )}
 
-          {/* Botão Download em Lote (ZIP) para Contabilidade (Item 3d) */}
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={gerandoZip}
-            onClick={async () => {
-              if (folhasFiltradasPorBusca.length === 0) {
-                toast.error('Nenhuma folha para exportar no filtro atual.')
-                return
-              }
-              setGerandoZip(true)
-              toast.info('Gerando pacote ZIP das folhas de ponto para a contabilidade...')
-              try {
-                const arquivosZip: ZipFileInput[] = []
-                for (const folha of folhasFiltradasPorBusca) {
-                  const lancs = await listarLancamentosFolha(folha.id)
-                  const html = gerarHtmlEspelhoPontoAssinado(folha, lancs)
-                  const nomeColab = (folha.expand?.colaborador_id?.nome_completo || 'colaborador')
-                    .toLowerCase()
-                    .replace(/[^a-z0-9]/g, '_')
-                  const nomeArquivo = `espelho_ponto_${nomeColab}_${folha.competencia_mes}_${folha.competencia_ano}.html`
-                  arquivosZip.push({
-                    nome: nomeArquivo,
-                    conteudo: html,
-                  })
+          {/* Botão Download em Lote (ZIP) para Contabilidade (Item 3d) — oculto para funcionário */}
+          {!isFuncionario && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={gerandoZip}
+              onClick={async () => {
+                if (folhasFiltradasPorBusca.length === 0) {
+                  toast.error('Nenhuma folha para exportar no filtro atual.')
+                  return
                 }
+                setGerandoZip(true)
+                toast.info('Gerando pacote ZIP das folhas de ponto para a contabilidade...')
+                try {
+                  const arquivosZip: ZipFileInput[] = []
+                  for (const folha of folhasFiltradasPorBusca) {
+                    const lancs = await listarLancamentosFolha(folha.id)
+                    const html = gerarHtmlEspelhoPontoAssinado(folha, lancs)
+                    const nomeColab = (folha.expand?.colaborador_id?.nome_completo || 'colaborador')
+                      .toLowerCase()
+                      .replace(/[^a-z0-9]/g, '_')
+                    const nomeArquivo = `espelho_ponto_${nomeColab}_${folha.competencia_mes}_${folha.competencia_ano}.html`
+                    arquivosZip.push({
+                      nome: nomeArquivo,
+                      conteudo: html,
+                    })
+                  }
 
-                const nomeLoja =
-                  lojaSelecionadaId && lojaSelecionadaId !== 'todas'
-                    ? lojas.find((l) => l.id === lojaSelecionadaId)?.codigo || 'loja'
-                    : 'todas_lojas'
-                const nomeZip = `folhas_ponto_${nomeLoja}_${competenciaMes}_${competenciaAno}.zip`
+                  const nomeLoja =
+                    lojaSelecionadaId && lojaSelecionadaId !== 'todas'
+                      ? lojas.find((l) => l.id === lojaSelecionadaId)?.codigo || 'loja'
+                      : 'todas_lojas'
+                  const nomeZip = `folhas_ponto_${nomeLoja}_${competenciaMes}_${competenciaAno}.zip`
 
-                dispararDownloadZip(nomeZip, arquivosZip)
-                toast.success(`Download do ZIP concluído com ${arquivosZip.length} espelhos!`)
-              } catch (e: any) {
-                console.error('Erro ao gerar ZIP:', e)
-                toast.error('Erro ao gerar arquivo ZIP das folhas.')
-              } finally {
-                setGerandoZip(false)
-              }
-            }}
-            className="text-xs border-emerald-300 text-emerald-800 hover:bg-emerald-50 flex items-center gap-1.5"
-            title="Download de todos os espelhos assinados em formato ZIP para a contabilidade"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>{gerandoZip ? 'Compactando...' : 'Download ZIP Contabilidade'}</span>
-          </Button>
+                  dispararDownloadZip(nomeZip, arquivosZip)
+                  toast.success(`Download do ZIP concluído com ${arquivosZip.length} espelhos!`)
+                } catch (e: any) {
+                  console.error('Erro ao gerar ZIP:', e)
+                  toast.error('Erro ao gerar arquivo ZIP das folhas.')
+                } finally {
+                  setGerandoZip(false)
+                }
+              }}
+              className="text-xs border-emerald-300 text-emerald-800 hover:bg-emerald-50 flex items-center gap-1.5"
+              title="Download de todos os espelhos assinados em formato ZIP para a contabilidade"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{gerandoZip ? 'Compactando...' : 'Download ZIP Contabilidade'}</span>
+            </Button>
+          )}
 
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => navigate('/admin/cadastros?tab=horarios_ponto')}
-            className="text-xs border-slate-300 text-slate-700 hover:bg-slate-100 flex items-center gap-1.5"
-          >
-            <Settings className="w-4 h-4 text-slate-500" />
-            <span>Horários & Campanhas</span>
-          </Button>
-
+          {!isFuncionario && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigate('/admin/cadastros?tab=horarios_ponto')}
+              className="text-xs border-slate-300 text-slate-700 hover:bg-slate-100 flex items-center gap-1.5"
+            >
+              <Settings className="w-4 h-4 text-slate-500" />
+              <span>Horários &amp; Campanhas</span>
+            </Button>
+          )}
           {podeCriar && (
             <Button
               variant="outline"

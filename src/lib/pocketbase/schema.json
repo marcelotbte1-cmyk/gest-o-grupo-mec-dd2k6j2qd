@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-27T18:51:39.609Z",
+  "generatedAt": "2026-11-27T20:46:08.051Z",
   "collections": [
     {
       "name": "users",
@@ -3825,10 +3825,10 @@
       "name": "ponto_folhas",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'RH' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= loja_atuante_id)",
-        "view": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'RH' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= loja_atuante_id)",
+        "list": "@request.auth.id != '' && ((((@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'RH' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= loja_atuante_id)) && @request.auth.perfil != 'Funcionário') || (colaborador_id.email = @request.auth.email)))",
+        "view": "@request.auth.id != '' && ((((@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'RH' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= loja_atuante_id)) && @request.auth.perfil != 'Funcionário') || (colaborador_id.email = @request.auth.email)))",
         "create": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'RH' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= loja_atuante_id)",
-        "update": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'RH' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= loja_atuante_id)",
+        "update": "@request.auth.id != '' && ((((@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'RH' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= loja_atuante_id)) && @request.auth.perfil != 'Funcionário') || (colaborador_id.email = @request.auth.email)))",
         "delete": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'RH')"
       },
       "fields": [
@@ -4192,10 +4192,10 @@
       "name": "ponto_lancamentos_diarios",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'RH' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= folha_id.loja_atuante_id)",
-        "view": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'RH' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= folha_id.loja_atuante_id)",
-        "create": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'RH' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= folha_id.loja_atuante_id)",
-        "update": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'RH' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= folha_id.loja_atuante_id)",
+        "list": "@request.auth.id != '' && ((((@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'RH' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= folha_id.loja_atuante_id)) && @request.auth.perfil != 'Funcionário') || (folha_id.colaborador_id.email = @request.auth.email)))",
+        "view": "@request.auth.id != '' && ((((@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'RH' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= folha_id.loja_atuante_id)) && @request.auth.perfil != 'Funcionário') || (folha_id.colaborador_id.email = @request.auth.email)))",
+        "create": "@request.auth.id != '' && ((((@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'RH' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= folha_id.loja_atuante_id)) && @request.auth.perfil != 'Funcionário') || (folha_id.colaborador_id.email = @request.auth.email)))",
+        "update": "@request.auth.id != '' && ((((@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'Financeiro' || @request.auth.perfil = 'RH' || @collection.usuarios_lojas.usuario_id ?= @request.auth.id && @collection.usuarios_lojas.ativo ?= true && @collection.usuarios_lojas.loja_id ?= folha_id.loja_atuante_id)) && @request.auth.perfil != 'Funcionário') || (folha_id.colaborador_id.email = @request.auth.email)))",
         "delete": "@request.auth.id != '' && (@request.auth.perfil = 'Administrador' || @request.auth.perfil = 'RH')"
       },
       "fields": [
