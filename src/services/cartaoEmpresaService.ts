@@ -3,6 +3,11 @@ import { capitalizarTitulo } from '@/lib/capitalizacao'
 import { extrairParteDataIso } from '@/lib/datasBr'
 import { salvarLancamentoDespesa, listarDespesasFornecedores } from '@/services/despesas'
 import { executarFilaExclusoes } from '@/lib/filaExclusao'
+import {
+  calcularRateioDestino,
+  normalizarDestinoAuditoria,
+  type DestinoAuditoria,
+} from '@/services/destinoAuditoria'
 import type { DespesaFornecedor, DespesaGrupo, Loja } from '@/types'
 
 export type StatusCompetenciaCartao = 'Aberta' | 'Em auditoria' | 'Fechada'
@@ -66,6 +71,8 @@ export interface CartaoEmpresaLancamento {
   fechado_em?: string | null
   fechado_por_id?: string | null
   despesas_geradas_ids?: string[]
+  /** Destino fixo da auditoria (CANAIS/COZINHA) — só Financeiro/Admin escolhem. */
+  destino_auditoria?: string | null
   /** Aviso para o auditor: despesa rateada não gerada na DRE (com o motivo). */
   aviso_despesa_nao_gerada?: string
   created: string
@@ -118,6 +125,8 @@ export interface EnquadrarLancamentoInput {
   descricao_id?: string | null
   lojas_ids?: string[]
   lojas_nomes?: string[]
+  /** Destino fixo opcional (CANAIS/COZINHA) — vazio mantém o rateio por lojas marcadas. */
+  destino_auditoria?: DestinoAuditoria | null
   usuario_id?: string
   usuario_nome?: string
 }
@@ -417,6 +426,9 @@ export async function enquadrarLancamentoCartao(
     }
   }
 
+  // Destino fixo da auditoria (CANAIS/COZINHA) — grava no campo da migração 0281
+  payloadAuditoria.destino_auditoria = input.destino_auditoria || null
+
   const atualizado = await pb
     .collection('cartao_empresa_lancamentos')
     .update<CartaoEmpresaLancamento>(input.id, payloadAuditoria, {
@@ -653,6 +665,108 @@ export async function gerarDespesasDoLancamento(params: {
   }
 
   const lojasCadastradas = await obterLojasCadastradas()
+
+  const fornecedorDreId = await resolverFornecedorDrePorNome(lanc.fornecedor_nome)
+
+  let criadas = 0
+  const idsFinais: string[] = []
+  const lojasComDespesaViva = new Set<string>()
+  const tipoFinal: 'despesa' | 'fornecedor' =
+    lanc.tipo_enquadramento || (lanc.classificacao === 'CMV' ? 'fornecedor' : 'despesa')
+  const classifFinal: 'CMV' | 'Despesa' = lanc.classificacao || 'Despesa'
+
+  // Destino fixo (CANAIS/COZINHA) sobrepõe o rateio por lojas marcadas
+  const destinoFixo = normalizarDestinoAuditoria(lanc.destino_auditoria)
+  if (destinoFixo) {
+    let partes: Array<{ lojaId: string; valor: number; percentual?: number; codigo: string }> = []
+    try {
+      partes = calcularRateioDestino(lanc.valor, destinoFixo, lojasCadastradas).map((p) => ({
+        lojaId: p.lojaId,
+        valor: p.valor,
+        percentual: p.percentual,
+        codigo: p.codigo,
+      }))
+    } catch (errDest) {
+      console.error('Erro no rateio do destino de auditoria (cartão):', errDest)
+      falhas.push({
+        lojaId: '',
+        mensagem: errDest instanceof Error ? errDest.message : String(errDest),
+      })
+      return { idsDespesas: idsAntigos, criadas: 0, falhas }
+    }
+    const rateioFixo = partes
+    const rateioPorLoja = new Map(rateioFixo.map((r) => [r.lojaId, r.valor]))
+    for (const idAntigo of idsAntigos) {
+      const preservado = await desfazerDespesaVinculada(idAntigo, rateioPorLoja, {
+        usuario_id: params.usuario_id,
+        usuario_nome: params.usuario_nome,
+      })
+      if (preservado) {
+        idsFinais.push(preservado)
+        try {
+          const rec = await pb.collection('despesas_lancamentos').getOne(preservado)
+          if (rec?.loja_id) lojasComDespesaViva.add(rec.loja_id)
+        } catch {
+          /* segue */
+        }
+      }
+    }
+    for (let i = 0; i < rateioFixo.length; i++) {
+      const { lojaId, valor, percentual, codigo } = rateioFixo[i]
+      if (lojasComDespesaViva.has(lojaId)) continue
+      const obsRateio = [
+        `[Cartão Corporativo] ${lanc.descricao || ''}`.trim(),
+        lanc.nf_numero ? `NF: ${lanc.nf_numero}` : '',
+        `Destino ${destinoFixo} — ${percentual}% em ${codigo}`,
+      ]
+        .filter(Boolean)
+        .join(' - ')
+      try {
+        const criada = await salvarLancamentoDespesa({
+          tipo: tipoFinal,
+          classificacao: classifFinal,
+          loja_id: lojaId,
+          data: extrairParteDataIso(lanc.data),
+          competencia: lanc.competencia,
+          grupo_id: tipoFinal === 'despesa' ? lanc.grupo_id || undefined : undefined,
+          descricao_id: tipoFinal === 'despesa' ? lanc.descricao_id || undefined : undefined,
+          fornecedor_id: fornecedorDreId || undefined,
+          fornecedor_nome: lanc.fornecedor_nome,
+          valor,
+          observacao: obsRateio,
+          usuario_id: params.usuario_id,
+          usuario_nome: params.usuario_nome,
+          qtd_parcelas: 1,
+        })
+        if (criada && (criada as any).id) {
+          idsFinais.push((criada as any).id)
+          criadas++
+        }
+      } catch (errDesp: any) {
+        const msg =
+          errDesp?.response?.message ||
+          errDesp?.message ||
+          String(errDesp) ||
+          'falha desconhecida ao gravar na DRE'
+        console.error(
+          `Erro ao gerar despesa do destino ${destinoFixo} para loja ${lojaId}:`,
+          errDesp,
+        )
+        falhas.push({ lojaId, mensagem: msg })
+      }
+    }
+    if (idsFinais.length > 0 || idsAntigos.length > 0) {
+      try {
+        await pb.collection('cartao_empresa_lancamentos').update(lanc.id, {
+          despesas_geradas_ids: idsFinais,
+        })
+      } catch (errVinc) {
+        console.error('Erro ao vincular despesas geradas ao lançamento do cartão:', errVinc)
+      }
+    }
+    return { idsDespesas: idsFinais, criadas, falhas }
+  }
+
   const lojasAlvo = (lanc.lojas_ids || []).filter(Boolean)
   if (lojasAlvo.length === 0) {
     // Fallback defensivo para a primeira loja ativa ou Retaguarda
@@ -664,15 +778,10 @@ export async function gerarDespesasDoLancamento(params: {
     return { idsDespesas: idsAntigos, criadas: 0, falhas }
   }
 
-  // Fornecedor da DRE resolvido pelo NOME (nunca fornecedor_cartao_id, que é outra coleção)
-  const fornecedorDreId = await resolverFornecedorDrePorNome(lanc.fornecedor_nome)
-
   const rateio = calcularRateioPorLojas(lanc.valor, lojasAlvo)
   const rateioPorLoja = new Map(rateio.map((r) => [r.lojaId, r.valor]))
 
   // Desfaz as antigas (re-auditoria); as com parcela Paga sobrevivem e contam como geradas
-  const idsFinais: string[] = []
-  const lojasComDespesaViva = new Set<string>()
   for (const idAntigo of idsAntigos) {
     const preservado = await desfazerDespesaVinculada(idAntigo, rateioPorLoja, {
       usuario_id: params.usuario_id,
@@ -689,12 +798,8 @@ export async function gerarDespesasDoLancamento(params: {
     }
   }
 
-  const tipoFinal: 'despesa' | 'fornecedor' =
-    lanc.tipo_enquadramento || (lanc.classificacao === 'CMV' ? 'fornecedor' : 'despesa')
-  const classifFinal: 'CMV' | 'Despesa' = lanc.classificacao || 'Despesa'
   const nLojas = rateio.length
 
-  let criadas = 0
   const codigoLoja = (id: string) =>
     lojasCadastradas.find((l) => l.id === id)?.codigo ||
     lojasCadastradas.find((l) => l.id === id)?.nome ||

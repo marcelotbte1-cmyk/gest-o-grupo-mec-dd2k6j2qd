@@ -20,6 +20,13 @@ import {
   gerarDespesaCmvDaAuditoria,
   desfazerDespesasCmvDoLancamento,
 } from '@/services/cmvAuditoriaService'
+import {
+  calcularRateioDestino,
+  carregarLojasDestino,
+  normalizarDestinoAuditoria,
+  type DestinoAuditoria,
+} from '@/services/destinoAuditoria'
+import { toast } from '@/hooks/use-toast'
 
 export { formatarDataBR, formatarValorBR, normalizarData, normalizarValor }
 
@@ -379,12 +386,15 @@ export async function auditarValorConsolidado(
   id: string,
   usuarioId?: string,
   competenciaFechada = false,
+  destino?: DestinoAuditoria | null,
 ): Promise<void> {
   const rec = await pb.collection(COLECAO_FORNECEDOR_VALORES).getOne(id)
+  const destinoNorm = normalizarDestinoAuditoria(destino)
   await pb.collection(COLECAO_FORNECEDOR_VALORES).update(id, {
     auditado: true,
     auditado_em: new Date().toISOString().slice(0, 10),
     auditado_por: usuarioId || null,
+    destino_auditoria: destinoNorm || null,
   })
 
   // Despesa CMV na DRE — data = DATA do lançamento (0277), competência = mês da data
@@ -398,6 +408,26 @@ export async function auditarValorConsolidado(
   const fechada =
     competenciaFechada || Boolean(await verificarCompetenciaFechada(lojaIdRec, 'fornecedores', mes))
   const idsAntigos = ((rec as any).despesas_geradas_ids || []) as string[]
+
+  // Destino fixo (CANAIS/COZINHA) sobrepõe a loja única do lançamento
+  let partes: Array<{ lojaId: string; valor: number }> | undefined
+  if (destinoNorm) {
+    try {
+      const lojas = await carregarLojasDestino()
+      partes = calcularRateioDestino(Number((rec as any).valor || 0), destinoNorm, lojas).map(
+        (p) => ({ lojaId: p.lojaId, valor: p.valor }),
+      )
+    } catch (errDest) {
+      console.error('Erro no rateio do destino de auditoria (Fornecedor):', errDest)
+      toast({
+        title: 'Erro no rateio do destino',
+        description: errDest instanceof Error ? errDest.message : String(errDest),
+        variant: 'destructive',
+      })
+      return
+    }
+  }
+
   try {
     await gerarDespesaCmvDaAuditoria({
       origem: 'fornecedores',
@@ -408,6 +438,7 @@ export async function auditarValorConsolidado(
       fornecedorNome: String((rec as any).fornecedor || ''),
       valor: Number((rec as any).valor || 0),
       descricao: String((rec as any).observacao || ''),
+      partes,
       despesasGeradasIds: idsAntigos,
       regerar: idsAntigos.length > 0,
       competenciaFechada: fechada,

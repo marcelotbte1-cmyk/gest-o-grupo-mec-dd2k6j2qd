@@ -11,6 +11,13 @@ import pb from '@/lib/pocketbase/client'
 
 export type DestinoAuditoria = 'CANAIS' | 'COZINHA'
 
+export const DESTINOS_AUDITORIA: readonly DestinoAuditoria[] = ['CANAIS', 'COZINHA'] as const
+
+export const LABELS_DESTINO_AUDITORIA: Record<DestinoAuditoria, string> = {
+  CANAIS: 'CANAIS',
+  COZINHA: 'COZINHA',
+}
+
 export const ROTULO_DESTINO_AUDITORIA: Record<DestinoAuditoria, string> = {
   CANAIS: 'CANAIS — 100% na Loja 02',
   COZINHA: 'COZINHA — 70% na Loja 06 e 30% na Loja 11',

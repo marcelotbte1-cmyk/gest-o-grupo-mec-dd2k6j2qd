@@ -16,7 +16,14 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card } from '@/components/ui/card'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from '@/components/ui/dialog'
 import {
   Select,
   SelectContent,
@@ -49,6 +56,11 @@ import {
   type RegistroValorCompleto,
   type RegistroFornecedorBase,
 } from '@/services/fornecedorBase'
+import {
+  DESTINOS_AUDITORIA,
+  LABELS_DESTINO_AUDITORIA,
+  type DestinoAuditoria,
+} from '@/services/destinoAuditoria'
 // Incluir/editar fornecedor da base (com chave_pix) — mesma coleção fornecedor_base.
 import { atualizarFornecedorBase, criarFornecedorBase } from '@/services/pixFornecedor'
 
@@ -91,6 +103,8 @@ export default function FornecedorBase({ lojaId }: Props) {
   })
   const [salvandoValor, setSalvandoValor] = useState(false)
   const [processandoAuditoria, setProcessandoAuditoria] = useState<string | null>(null)
+  const [valorParaAuditar, setValorParaAuditar] = useState<RegistroValorCompleto | null>(null)
+  const [destinoAuditoria, setDestinoAuditoria] = useState<DestinoAuditoria | ''>('')
   const [mesesFechados, setMesesFechados] = useState<Set<string>>(new Set())
   const [processandoFechamento, setProcessandoFechamento] = useState(false)
   const [dialogFechamento, setDialogFechamento] = useState(false)
@@ -322,11 +336,36 @@ export default function FornecedorBase({ lojaId }: Props) {
       toast({ title: 'Somente Financeiro/Admin pode auditar', variant: 'destructive' })
       return
     }
+    // Reabrir auditoria não pede destino; auditar abre diálogo com o seletor
+    if (v.auditado) {
+      setProcessandoAuditoria(v.id)
+      try {
+        await desauditarValorConsolidado(v.id)
+        toast({ title: 'Auditoria removida' })
+        carregar()
+      } catch (e: any) {
+        toast({
+          title: 'Falha na auditoria',
+          description: String(e?.message ?? e),
+          variant: 'destructive',
+        })
+      } finally {
+        setProcessandoAuditoria(null)
+      }
+      return
+    }
+    setDestinoAuditoria('')
+    setValorParaAuditar(v)
+  }
+
+  const confirmarAuditoria = async () => {
+    const v = valorParaAuditar
+    if (!v) return
     setProcessandoAuditoria(v.id)
     try {
-      if (v.auditado) await desauditarValorConsolidado(v.id)
-      else await auditarValorConsolidado(v.id, user?.id)
-      toast({ title: v.auditado ? 'Auditoria removida' : 'Lançamento auditado' })
+      await auditarValorConsolidado(v.id, user?.id, false, destinoAuditoria || null)
+      toast({ title: 'Lançamento auditado' })
+      setValorParaAuditar(null)
       carregar()
     } catch (e: any) {
       toast({
@@ -775,6 +814,92 @@ export default function FornecedorBase({ lojaId }: Props) {
               </Button>
             </div>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Auditoria Financeira — seletor de destino CANAIS/COZINHA (opcional) */}
+      <Dialog
+        open={Boolean(valorParaAuditar)}
+        onOpenChange={(aberto) => !aberto && setValorParaAuditar(null)}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900">
+              Auditoria Financeira
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600">
+              Confirme a auditoria do lançamento e, se quiser, escolha um destino fixo com rateio
+              pronto.
+            </DialogDescription>
+          </DialogHeader>
+          {valorParaAuditar && (
+            <div className="space-y-3 text-xs">
+              <div className="bg-slate-50 p-3 rounded border space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Fornecedor:</span>
+                  <strong className="text-slate-900">{valorParaAuditar.fornecedor}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Valor:</span>
+                  <strong className="text-slate-900">
+                    {formatarValorBR(valorParaAuditar.valor)}
+                  </strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Data:</span>
+                  <span className="text-slate-900">
+                    {valorParaAuditar.data
+                      ? formatarDataBR(valorParaAuditar.data)
+                      : valorParaAuditar.mes}
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <Label htmlFor="forn-destino-auditoria" className="text-xs font-semibold">
+                  Destino da Auditoria (Opcional)
+                </Label>
+                <Select
+                  value={destinoAuditoria}
+                  onValueChange={(v) => setDestinoAuditoria((v || '') as DestinoAuditoria | '')}
+                >
+                  <SelectTrigger id="forn-destino-auditoria" className="h-8 text-xs mt-1">
+                    <SelectValue placeholder="Sem destino fixo" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={'' as string} className="text-xs">
+                      Sem destino fixo — usa a loja do lançamento
+                    </SelectItem>
+                    {DESTINOS_AUDITORIA.map((d) => (
+                      <SelectItem key={d} value={d} className="text-xs">
+                        {LABELS_DESTINO_AUDITORIA[d]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {destinoAuditoria && (
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {destinoAuditoria === 'CANAIS'
+                      ? '100% do valor para a L02 (Canais).'
+                      : '70% do valor para a L06 e 30% para a L11 (Cozinha).'}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  variant="outline"
+                  onClick={() => setValorParaAuditar(null)}
+                  disabled={Boolean(processandoAuditoria)}
+                >
+                  Cancelar
+                </Button>
+                <Button onClick={confirmarAuditoria} disabled={Boolean(processandoAuditoria)}>
+                  {processandoAuditoria ? 'Auditando...' : 'Confirmar Auditoria'}
+                </Button>
+              </div>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 

@@ -19,7 +19,14 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card } from '@/components/ui/card'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from '@/components/ui/dialog'
 import {
   Select,
   SelectContent,
@@ -63,6 +70,11 @@ import {
   type LinhaPixImportada,
   type ResultadoImportacaoPix,
 } from '@/services/pixFornecedor'
+import {
+  DESTINOS_AUDITORIA,
+  LABELS_DESTINO_AUDITORIA,
+  type DestinoAuditoria,
+} from '@/services/destinoAuditoria'
 
 interface Props {
   lojaId: string
@@ -92,6 +104,9 @@ export default function PixFornecedor({ lojaId }: Props) {
   const [importando, setImportando] = useState(false)
   const [dialogForm, setDialogForm] = useState(false)
   const [editandoId, setEditandoId] = useState<string | null>(null)
+  const [registroParaAuditar, setRegistroParaAuditar] = useState<RegistroPixCompleto | null>(null)
+  const [destinoAuditoria, setDestinoAuditoria] = useState<DestinoAuditoria | ''>('')
+  const [auditando, setAuditando] = useState(false)
   const [form, setForm] = useState({
     data: '',
     fornecedor: '',
@@ -394,10 +409,33 @@ export default function PixFornecedor({ lojaId }: Props) {
       toast({ title: 'Somente Financeiro/Admin pode auditar', variant: 'destructive' })
       return
     }
+    // Reabrir auditoria não pede destino; auditar abre diálogo com o seletor
+    if (r.auditado) {
+      try {
+        await desauditarPix(r.id)
+        toast({ title: 'Auditoria removida' })
+        carregar()
+      } catch (e: any) {
+        toast({
+          title: 'Falha na auditoria',
+          description: String(e?.message ?? e),
+          variant: 'destructive',
+        })
+      }
+      return
+    }
+    setDestinoAuditoria('')
+    setRegistroParaAuditar(r)
+  }
+
+  const confirmarAuditoria = async () => {
+    const r = registroParaAuditar
+    if (!r) return
+    setAuditando(true)
     try {
-      if (r.auditado) await desauditarPix(r.id)
-      else await auditarPix(r.id, user?.id)
-      toast({ title: r.auditado ? 'Auditoria removida' : 'Lançamento auditado' })
+      await auditarPix(r.id, user?.id, false, destinoAuditoria || null)
+      toast({ title: 'Lançamento auditado' })
+      setRegistroParaAuditar(null)
       carregar()
     } catch (e: any) {
       toast({
@@ -405,6 +443,8 @@ export default function PixFornecedor({ lojaId }: Props) {
         description: String(e?.message ?? e),
         variant: 'destructive',
       })
+    } finally {
+      setAuditando(false)
     }
   }
 
@@ -931,6 +971,90 @@ export default function PixFornecedor({ lojaId }: Props) {
               <Button onClick={salvarForm}>Salvar</Button>
             </div>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Auditoria Financeira — seletor de destino CANAIS/COZINHA (opcional) */}
+      <Dialog
+        open={Boolean(registroParaAuditar)}
+        onOpenChange={(aberto) => !aberto && setRegistroParaAuditar(null)}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900">
+              Auditoria Financeira
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600">
+              Confirme a auditoria do lançamento e, se quiser, escolha um destino fixo com rateio
+              pronto.
+            </DialogDescription>
+          </DialogHeader>
+          {registroParaAuditar && (
+            <div className="space-y-3 text-xs">
+              <div className="bg-slate-50 p-3 rounded border space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Fornecedor:</span>
+                  <strong className="text-slate-900">{registroParaAuditar.fornecedor_nome}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Valor:</span>
+                  <strong className="text-slate-900">
+                    {formatarValorBR(registroParaAuditar.valor)}
+                  </strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Data:</span>
+                  <span className="text-slate-900">{formatarDataBR(registroParaAuditar.data)}</span>
+                </div>
+              </div>
+
+              <div>
+                <Label htmlFor="pix-destino-auditoria" className="text-xs font-semibold">
+                  Destino da Auditoria (Opcional)
+                </Label>
+                <Select
+                  value={destinoAuditoria}
+                  onValueChange={(v) => setDestinoAuditoria((v || '') as DestinoAuditoria | '')}
+                >
+                  <SelectTrigger id="pix-destino-auditoria" className="h-8 text-xs mt-1">
+                    <SelectValue placeholder="Sem destino fixo" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={'' as string} className="text-xs">
+                      Sem destino fixo — usa a loja do lançamento
+                    </SelectItem>
+                    {DESTINOS_AUDITORIA.map((d) => (
+                      <SelectItem key={d} value={d} className="text-xs">
+                        {LABELS_DESTINO_AUDITORIA[d]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {destinoAuditoria && (
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {destinoAuditoria === 'CANAIS'
+                      ? '100% do valor para a L02 (Canais).'
+                      : '70% do valor para a L06 e 30% para a L11 (Cozinha).'}
+                  </p>
+                )}
+              </div>
+
+              <DialogFooter className="pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setRegistroParaAuditar(null)}
+                  disabled={auditando}
+                >
+                  Cancelar
+                </Button>
+                <Button size="sm" onClick={confirmarAuditoria} disabled={auditando}>
+                  {auditando ? 'Auditando...' : 'Confirmar Auditoria'}
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 

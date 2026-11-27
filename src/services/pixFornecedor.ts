@@ -12,6 +12,13 @@ import {
   gerarDespesaCmvDaAuditoria,
   desfazerDespesasCmvDoLancamento,
 } from '@/services/cmvAuditoriaService'
+import {
+  calcularRateioDestino,
+  carregarLojasDestino,
+  normalizarDestinoAuditoria,
+  type DestinoAuditoria,
+} from '@/services/destinoAuditoria'
+import { toast } from '@/hooks/use-toast'
 
 export const STATUS_PIX = ['Pendente', 'Pago', 'Cancelado'] as const
 export type StatusPix = (typeof STATUS_PIX)[number]
@@ -373,12 +380,15 @@ export async function auditarPix(
   id: string,
   usuarioId?: string,
   competenciaFechada = false,
+  destino?: DestinoAuditoria | null,
 ): Promise<void> {
   const rec = await pb.collection('pix_fornecedor').getOne(id)
+  const destinoNorm = normalizarDestinoAuditoria(destino)
   await pb.collection('pix_fornecedor').update(id, {
     auditado: true,
     auditado_em: new Date().toISOString().slice(0, 10),
     auditado_por: usuarioId || null,
+    destino_auditoria: destinoNorm || null,
   })
 
   // Despesa CMV na DRE — competência = mês do lançamento, data = dia do PIX
@@ -390,6 +400,21 @@ export async function auditarPix(
     competenciaFechada ||
     Boolean(await verificarCompetenciaFechada(lojaIdRec, 'pix_fornecedor', mes))
   const idsAntigos = ((rec as any).despesas_geradas_ids || []) as string[]
+
+  // Destino fixo (CANAIS/COZINHA) sobrepõe a loja única do lançamento
+  let partes: Array<{ lojaId: string; valor: number }> | undefined
+  if (destinoNorm) {
+    try {
+      const lojas = await carregarLojasDestino()
+      partes = calcularRateioDestino(Number((rec as any).valor || 0), destinoNorm, lojas).map(
+        (p) => ({ lojaId: p.lojaId, valor: p.valor }),
+      )
+    } catch (errDest) {
+      console.error('Erro no rateio do destino de auditoria (PIX):', errDest)
+      throw errDest instanceof Error ? errDest : new Error(String(errDest))
+    }
+  }
+
   try {
     await gerarDespesaCmvDaAuditoria({
       origem: 'pix_fornecedor',
@@ -400,6 +425,7 @@ export async function auditarPix(
       fornecedorNome: String((rec as any).fornecedor_nome || ''),
       valor: Number((rec as any).valor || 0),
       descricao: String((rec as any).descricao || ''),
+      partes,
       despesasGeradasIds: idsAntigos,
       regerar: idsAntigos.length > 0,
       competenciaFechada: fechada,
