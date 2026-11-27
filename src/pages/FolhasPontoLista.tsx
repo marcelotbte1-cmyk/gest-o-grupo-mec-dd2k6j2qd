@@ -519,6 +519,9 @@ export function FolhasPontoLista() {
         : ''
       const comp = `${f.competencia_mes}/${f.competencia_ano}`
 
+      // Mesmo TOTAL do card Banco de Horas: dias do mês + acumulado anterior
+      // (saldo_inicial). Convenção 0255/ponto_batch: saldo_normal_minutos já
+      // INCLUI o saldo_inicial — somá-lo de novo duplicaria o acumulado.
       const saldoNormalFinal =
         f.dados_fechamento?.saldo_final_normal_minutos !== undefined
           ? f.dados_fechamento.saldo_final_normal_minutos
@@ -599,6 +602,7 @@ export function FolhasPontoLista() {
     let totDescFer = 0
 
     for (const f of folhasEncerradas) {
+      // Convenção 0255/ponto_batch: saldo_normal_minutos já inclui saldo_inicial.
       const sNorm =
         f.dados_fechamento?.saldo_final_normal_minutos !== undefined
           ? f.dados_fechamento.saldo_final_normal_minutos
@@ -1425,12 +1429,10 @@ export function FolhasPontoLista() {
                     const colab = folha.expand?.colaborador_id
                     const loja = folha.expand?.loja_atuante_id
                     // Mesmo critério do card "Banco de Horas" do cabeçalho da grade:
-                    // dias do mês + acumulado anterior (saldo_inicial).
-                    const saldoNormal =
-                      (folha.saldo_normal_minutos || 0) + (folha.saldo_inicial_normal_minutos || 0)
-                    const saldoFeriado =
-                      (folha.saldo_feriado_minutos || 0) +
-                      (folha.saldo_inicial_feriado_minutos || 0)
+                    // dias do mês + acumulado anterior (saldo_inicial). Convenção
+                    // 0255/ponto_batch: saldo_*_minutos JÁ inclui o saldo_inicial.
+                    const saldoNormal = folha.saldo_normal_minutos || 0
+                    const saldoFeriado = folha.saldo_feriado_minutos || 0
                     const horasTrab = folha.total_horas_trabalhadas_minutos || 0
 
                     const repNormal = folha.saldo_repassado_normal_minutos ?? 0
@@ -2171,10 +2173,12 @@ export function FolhasPontoLista() {
                       const colabNome = f.expand?.colaborador_id?.nome_completo || 'Colaborador'
                       // Mesmo TOTAL do card Banco de Horas: dias do mês + acumulado
                       // anterior (saldo_inicial) — paridade com o fechamento RH.
+                      // Convenção 0255/ponto_batch: saldo_normal_minutos já INCLUI
+                      // o saldo_inicial — somá-lo de novo duplicaria o acumulado.
                       const sNorm =
                         f.dados_fechamento?.saldo_final_normal_minutos !== undefined
                           ? f.dados_fechamento.saldo_final_normal_minutos
-                          : (f.saldo_normal_minutos || 0) + (f.saldo_inicial_normal_minutos || 0)
+                          : f.saldo_normal_minutos || 0
                       const rNorm =
                         f.saldo_repassado_normal_minutos ??
                         f.dados_fechamento?.repassado_normal_minutos ??
@@ -2189,7 +2193,7 @@ export function FolhasPontoLista() {
                       const sFer =
                         f.dados_fechamento?.saldo_final_feriado_minutos !== undefined
                           ? f.dados_fechamento.saldo_final_feriado_minutos
-                          : (f.saldo_feriado_minutos || 0) + (f.saldo_inicial_feriado_minutos || 0)
+                          : f.saldo_feriado_minutos || 0
                       const rFer =
                         f.saldo_repassado_feriado_minutos ??
                         f.dados_fechamento?.repassado_feriado_minutos ??

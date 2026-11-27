@@ -7,7 +7,7 @@ import type { PontoLancamentoDiario } from '@/types'
  *   recusa 400 no hook ponto_bloqueio.js e erro no serviço): nasce/permanece
  *   sem batidas e sem saldo.
  * - Dia dentro de período de férias (ferias_eventos inicio_realizado/fim_realizado;
- *   fallback ferias_periodos periodo1/2/3 em gozo) nasce tipo_dia 'ferias',
+ *   fallback ferias_periodos periodo1/2/3 com datas gravadas) nasce tipo_dia 'ferias',
  *   sem batidas, jornada_prevista/saldo 0 e campo BLOQUEADO para todos os
  *   perfis (funcionário, gerente, RH e Admin) — mesmo tratamento de 'afastado'.
  */
@@ -60,7 +60,9 @@ export function diaEmFerias(dataIso: string, periodos: PeriodoFerias[]): string 
 
 /**
  * Períodos de férias do colaborador: ferias_eventos (inicio_realizado/fim_realizado),
- * com fallback para ferias_periodos (periodo1/2/3_inicio/fim) apenas em gozo.
+ * com fallback para ferias_periodos (periodo1/2/3_inicio/fim) sempre que não houver
+ * evento — independente da situação do período (caso real: 'Dentro do prazo' com
+ * férias 16-30/11 gravadas e NENHUM evento em ferias_eventos).
  */
 export async function obterPeriodosFeriasColaborador(colabId?: string): Promise<PeriodoFerias[]> {
   if (!colabId) return []
@@ -102,7 +104,7 @@ export async function obterPeriodosFeriasColaborador(colabId?: string): Promise<
     const regs = await pb
       .collection('ferias_periodos')
       .getFullList<any>({
-        filter: `colaborador_id = '${colabId}' && situacao = 'Gozo'`,
+        filter: `colaborador_id = '${colabId}'`,
         sort: 'periodo1_inicio',
       })
       .catch(() => [])
