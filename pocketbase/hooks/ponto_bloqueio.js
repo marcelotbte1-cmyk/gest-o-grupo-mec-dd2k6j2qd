@@ -1,9 +1,10 @@
-// BLOQUEIO D+1 PELO PREENCHIMENTO — folha de ponto.
+// PRAZO DE PREENCHIMENTO — folha de ponto.
 // Autoridade no servidor: funcionário comum não altera dia cujo prazo
-// (23:59 do dia seguinte ao preenchimento) já passou. RH e Administrador
-// podem alterar dias trancados. Gerente de loja não edita folha de funcionário.
-// O front (src/services/pontoBloqueio.ts) repete o mesmo cálculo para travar
-// os campos na tela antes de o servidor recusar o update.
+// (23:59 do 3º DIA CORRIDO a contar do dia do preenchimento) já passou.
+// Contagem simples pelo calendário: sem pular fim de semana nem feriado.
+// RH e Administrador podem alterar dias trancados. Gerente de loja não edita
+// folha de funcionário. O front (src/services/pontoBloqueio.ts) repete o mesmo
+// cálculo para travar os campos na tela antes de o servidor recusar o update.
 //
 // API correta: em hooks de record CRUD o usuário autenticado vem de e.auth
 // (e.requestInfo() NÃO existe neste contexto — causava
@@ -12,8 +13,8 @@
 // despesas_importacao.js e ponto_afastamento.js.
 //
 // FAIL-OPEN: qualquer falha interna de leitura deste hook NUNCA impede o save —
-// só loga aviso. O 400 é devolvido APENAS quando a regra D+1 realmente se
-// aplica (funcionário comum editando dia cujo prazo de 23:59 do dia seguinte
+// só loga aviso. O 400 é devolvido APENAS quando a regra de prazo realmente se
+// aplica (funcionário comum editando dia cujo prazo de 23:59 do 3º dia corrido
 // ao preenchimento já passou).
 //
 // IMPORTANTE: a JSVM do PocketBase executa callbacks em pool separado — toda a
@@ -213,18 +214,16 @@ onRecordUpdate((e) => {
         }
       }
       if (temBatidaF) {
-        const agoraF = new Date()
-        const hojeF =
-          agoraF.getFullYear() +
-          '-' +
-          String(agoraF.getMonth() + 1).padStart(2, '0') +
-          '-' +
-          String(agoraF.getDate()).padStart(2, '0')
         const dataF = String(e.record.getString('data') || '').split(/[T\s]/)[0]
-        const tipoDiaF = String(e.record.getString('tipo_dia') || '')
-        if (dataF && dataF > hojeF) {
+        const hojeF = new Date()
+        const anoF = hojeF.getFullYear()
+        const mesF = String(hojeF.getMonth() + 1).padStart(2, '0')
+        const diaF = String(hojeF.getDate()).padStart(2, '0')
+        const hojeTxtF = anoF + '-' + mesF + '-' + diaF
+        if (dataF && dataF > hojeTxtF) {
           return e.json(400, 'Dia futuro: só é possível preencher hoje ou dias passados')
         }
+        const tipoDiaF = String(e.record.getString('tipo_dia') || '').trim()
         if (tipoDiaF === 'ferias') {
           return e.json(400, 'Dia em período de férias')
         }
@@ -240,12 +239,13 @@ onRecordUpdate((e) => {
       return e.next() // RH e Administrador podem alterar dias trancados
     }
 
-    // Funcionário comum (inclusive gerente de loja): checa o prazo D+1 por dia
+    // Funcionário comum (inclusive gerente de loja): checa o prazo de 3 DIAS
+    // CORRIDOS por dia
     const agora = new Date()
 
     // O front nunca envia preenchido_em: o SERVIDOR estampa aqui a data/hora do
     // preenchimento no primeiro update em que o dia ganha batidas (entrada ou
-    // saída). Sem isso, o prazo D+1 "do preenchimento" não tem de onde vir.
+    // saída). Sem isso, o prazo "do preenchimento" não tem de onde vir.
     let temBatidas = false
     try {
       temBatidas = !!(e.record.getString('entrada') || e.record.getString('saida'))
@@ -286,14 +286,15 @@ onRecordUpdate((e) => {
       return e.next()
     }
 
-    // prazo = 23:59:59 do dia seguinte à data do preenchimento
+    // prazo = 23:59:59 do 3º DIA CORRIDO a contar do dia do preenchimento
+    // (contagem simples pelo calendário, sem pular fim de semana nem feriado).
     const prazo = new Date(d.getFullYear(), d.getMonth(), d.getDate())
-    prazo.setDate(prazo.getDate() + 1)
+    prazo.setDate(prazo.getDate() + 3)
     prazo.setHours(23, 59, 59, 999)
     if (agora.getTime() > prazo.getTime()) {
       // Reabertura DIRETA por RH/Administrador (B3): o dia com janela própria
       // (reaberto_ate, sem correcao_solicitada) fica editável pelo funcionário
-      // ATÉ O FIM de D+1 da reabertura — depois tranca de novo.
+      // ATÉ O FIM da janela estampada na reabertura — depois tranca de novo.
       try {
         const reabertoAteTxt = String(e.record.getString('reaberto_ate') || '')
         if (reabertoAteTxt) {
@@ -338,10 +339,10 @@ onRecordUpdate((e) => {
       } catch (_) {
         // Não conseguiu verificar: segue para a recusa normal (não libera).
       }
-      // ÚNICO ponto em que o hook recusa o save: regra D+1 realmente aplicável.
+      // ÚNICO ponto em que o hook recusa o save: regra de prazo realmente aplicável.
       return e.json(
         400,
-        'Dia trancado: o prazo de ajuste (até 23:59 do dia seguinte ao preenchimento) já passou. Solicite correção ao gerente ou reabertura por RH/Administrador.',
+        'Dia trancado: o prazo de ajuste (até 23:59 do 3º dia corrido após o preenchimento) já passou. Solicite correção ao gerente ou reabertura por RH/Administrador.',
       )
     }
 
@@ -387,137 +388,3 @@ onRecordCreate((e) => {
 // eh_folga false, justificativa 'Férias programadas', sem contar falta nem
 // creditar/debitar saldo de horas (totais recalculados no fechamento pelo
 // cálculo do front, que trata 'ferias' no bloco B.2 de pontoCalculos.ts).
-// Gravação de SISTEMA (sem e.auth): ignora o D+1 (fail-open do hook de
-// bloqueio) e grava direto via $app.unsafe().save.
-// Só toca em folhas abertas ("Em preenchimento" ou "Aberta"); folha
-// Fechada/Arquivada não é alterada. FAIL-OPEN: erro nunca impede o agendamento.
-onRecordCreate((e) => {
-  try {
-    const periodo = e.record
-    if (String(periodo.getString('situacao') || '') !== 'Programado') {
-      return e.next()
-    }
-
-    const colabId = String(periodo.getString('colaborador_id') || '')
-    if (!colabId) {
-      return e.next()
-    }
-
-    // Datas planejadas do período: 1º evento (periodo1) e, se houver, 2º e 3º
-    const periodosDatas = []
-    for (let p = 1; p <= 3; p++) {
-      const ini = String(periodo.getString(`periodo${p}_inicio`) || '').split(/[T\s]/)[0]
-      const fim = String(periodo.getString(`periodo${p}_fim`) || '').split(/[T\s]/)[0]
-      if (ini && fim && fim >= ini) {
-        periodosDatas.push({ ini: ini, fim: fim })
-      }
-    }
-    if (periodosDatas.length === 0) {
-      return e.next()
-    }
-
-    const pontoLancCol = $app.findCollectionByNameOrId('ponto_lancamentos_diarios')
-
-    let folhasAtualizadas = 0
-    let diasMarcados = 0
-
-    for (let pi = 0; pi < periodosDatas.length; pi++) {
-      const { ini: pIni, fim: pFim } = periodosDatas[pi]
-
-      // Folhas do colaborador cujo período do ciclo (26->25) contém o período de férias
-      let folhas = []
-      try {
-        folhas = $app.findRecordsByFilter(
-          'ponto_folhas',
-          `colaborador_id = "${colabId}" && periodo_fim >= "${pIni}" && periodo_inicio <= "${pFim}" && (status = "Em preenchimento" || status = "Aberta")`,
-          '',
-          50,
-          0,
-        )
-      } catch (errFolhas) {
-        console.warn('ponto_ferias: falha ao buscar folhas abertas', errFolhas)
-        continue
-      }
-
-      for (let fi = 0; fi < folhas.length; fi++) {
-        const folha = folhas[fi]
-
-        // Limites do ciclo da folha
-        let cicloIni = String(folha.getString('periodo_inicio') || '').split(/[T\s]/)[0]
-        let cicloFim = String(folha.getString('periodo_fim') || '').split(/[T\s]/)[0]
-        if (!cicloIni || !cicloFim) {
-          // Fallback: deduz do ciclo 26->25 pela competência
-          const anoC = folha.getInt('competencia_ano') || 0
-          const mesC = folha.getInt('competencia_mes') || 0
-          if (!anoC || !mesC) continue
-          let mesAnt = mesC - 1
-          let anoAnt = anoC
-          if (mesAnt === 0) {
-            mesAnt = 12
-            anoAnt -= 1
-          }
-          cicloIni = `${anoAnt}-${String(mesAnt).padStart(2, '0')}-26`
-          cicloFim = `${anoC}-${String(mesC).padStart(2, '0')}-25`
-        }
-
-        // Interseção do período de férias com o ciclo da folha
-        const iniEff = pIni > cicloIni ? pIni : cicloIni
-        const fimEff = pFim < cicloFim ? pFim : cicloFim
-        if (iniEff > fimEff) continue
-
-        // Lançamentos de dias de trabalho do ciclo dentro do período de férias
-        let lancs = []
-        try {
-          lancs = $app.findRecordsByFilter(
-            'ponto_lancamentos_diarios',
-            `folha_id = "${folha.id}" && data >= "${iniEff}" && data <= "${fimEff}" && (tipo_dia = "trabalho" || tipo_dia = "" || tipo_dia = "folga")`,
-            'data',
-            100,
-            0,
-          )
-        } catch (errLanc) {
-          console.warn('ponto_ferias: falha ao buscar lançamentos do ciclo', errLanc)
-          continue
-        }
-
-        for (let li = 0; li < lancs.length; li++) {
-          const lanc = lancs[li]
-          lanc.set('tipo_dia', 'ferias')
-          lanc.set('eh_folga', false)
-          lanc.set('entrada', '')
-          lanc.set('intervalo1_saida', '')
-          lanc.set('intervalo1_retorno', '')
-          lanc.set('intervalo2_saida', '')
-          lanc.set('intervalo2_retorno', '')
-          lanc.set('saida', '')
-          lanc.set('horas_trabalhadas_minutos', 0)
-          lanc.set('jornada_prevista_minutos', 0)
-          lanc.set('credito_minutos', 0)
-          lanc.set('debito_minutos', 0)
-          lanc.set('saldo_dia_minutos', 0)
-          lanc.set('horas_compensar_minutos', 0)
-          lanc.set('inconsistencias', '[]')
-          lanc.set('justificativa', 'Férias programadas')
-          $app.unsafe().save(lanc)
-          diasMarcados++
-        }
-
-        if (lancs.length > 0) {
-          folhasAtualizadas++
-        }
-      }
-    }
-
-    if (folhasAtualizadas > 0) {
-      console.log(
-        `ponto_ferias: férias programadas aplicadas em folhas em andamento — colaborador=${colabId}, folhas=${folhasAtualizadas}, dias=${diasMarcados}`,
-      )
-    }
-
-    return e.next()
-  } catch (erroInterno) {
-    // Nunca bloquear o agendamento de férias por erro interno do hook (fail-open)
-    console.warn('ponto_ferias: aviso interno (agendamento segue)', erroInterno)
-    return e.next()
-  }
-}, 'ferias_periodos')

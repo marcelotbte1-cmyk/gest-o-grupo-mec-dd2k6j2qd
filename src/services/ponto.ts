@@ -841,7 +841,7 @@ export async function salvarGradePonto(
     )
   }
 
-  // BLOQUEIO D+1 PELO PREENCHIMENTO (front, autoridade no backend via
+  // BLOQUEIO POR 3 DIAS CORRIDOS PELO PREENCHIMENTO (front, autoridade no backend via
   // ponto_bloqueio.js): funcionário comum não reenvia dia trancado (prazo
   // vencido). RH/Admin seguem enviando todos os dias.
   const isFuncionarioComum = usuarioId
@@ -1374,9 +1374,9 @@ export async function reabrirFolhaPonto(
 /**
  * REABERTURA DIRETA DE DIA TRANCADO — SOMENTE RH/ADMIN (B3), com justificativa
  * OBRIGATÓRIA e registro na auditoria (usuario_id = quem reabriu).
- * Estampa reaberto_ate = 23:59 do DIA SEGUINTE à reabertura: o dia volta a ser
- * editável pelo FUNCIONÁRIO (CPF+PIN) até esse prazo (mesmo prazo D+1 da
- * estampa do preenchimento). O backend (ponto_reabertura.js) é a autoridade:
+ * Estampa reaberto_ate = 23:59 do 3º DIA CORRIDO após a reabertura: o dia volta
+ * a ser editável pelo FUNCIONÁRIO (CPF+PIN) até esse prazo (mesmo prazo de 3
+ * dias corridos da estampa do preenchimento). O backend (ponto_reabertura.js) é a autoridade:
  * recusa a reabertura sem RH/Admin e sem justificativa, e grava a auditoria.
  */
 export async function reabrirDiaPontoRHAdmin(dados: {
@@ -1390,7 +1390,7 @@ export async function reabrirDiaPontoRHAdmin(dados: {
     throw new Error('Justificativa obrigatória para reabrir o dia (auditoria).')
   }
   const prazo = new Date()
-  prazo.setDate(prazo.getDate() + 1)
+  prazo.setDate(prazo.getDate() + 3)
   const pad = (n: number) => String(n).padStart(2, '0')
   const reabertoAte = `${prazo.getFullYear()}-${pad(prazo.getMonth() + 1)}-${pad(
     prazo.getDate(),

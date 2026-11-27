@@ -342,7 +342,7 @@ export function FolhaPontoGrade() {
 
   // Papel único na folha de ponto (bypass de permissões genéricas do menu):
   // gerente NUNCA edita folha de funcionário; só Funcionário (própria folha,
-  // com tranca D+1 por dia) e RH/Admin editam.
+  // com tranca de 3 dias corridos por dia) e RH/Admin editam.
   // Terminal 'Loja' com sessão de CPF+PIN ativa: papel de FUNCIONÁRIO somente
   // quando a folha aberta é a própria folha do colaborador autenticado.
   const sessaoPin = lerColaboradorPinSessao()
@@ -366,7 +366,7 @@ export function FolhaPontoGrade() {
             folha?.status !== 'Fechada' &&
             folha?.status !== 'Aguardando assinaturas'
 
-  // BLOQUEIO D+1 PELO PREENCHIMENTO — por dia, na tela do FUNCIONÁRIO comum
+  // BLOQUEIO POR 3 DIAS CORRIDOS PELO PREENCHIMENTO — por dia, na tela do FUNCIONÁRIO comum
   // (a autoridade é o backend: pocketbase/hooks/ponto_bloqueio.js). RH e
   // Administrador continuam editando dias trancados.
   const agoraRef = useRef<Date>(new Date())
@@ -510,7 +510,7 @@ export function FolhaPontoGrade() {
   const mensagemBloqueioDia = (index: number) =>
     diaForaJanela(index)
       ? `${motivoForaJanela(index)} — dia fora do contrato não pode ser preenchido.`
-      : `Dia trancado: o prazo de ajuste (até 23:59 do dia seguinte ao preenchimento) já passou. ${motivoDiaTrancado(index)}`
+      : `Dia trancado: o prazo de ajuste (até 23:59 do 3º dia corrido após o preenchimento) já passou. ${motivoDiaTrancado(index)}`
 
   const mapaDiaTrancado = useMemo(() => {
     void tickTranque
@@ -769,7 +769,7 @@ export function FolhaPontoGrade() {
   }, [indicesBloqueados7Dias, lancamentos])
 
   // CICLO DE CORREÇÃO: salva diretamente os dias solicitados pelo gerente.
-  // Necessário porque o serviço salvarGradePonto pula dias trancados (D+1
+  // Necessário porque o serviço salvarGradePonto pula dias trancados (3 dias corridos
   // vencido) — estes estão reabertos pela solicitação e o hook do servidor
   // (ponto_bloqueio.js) aceita o update enquanto o motivo estiver preenchido.
   const salvarDiasSolicitadosCorrecao = async (): Promise<PontoLancamentoDiario[] | null> => {
@@ -1003,7 +1003,7 @@ export function FolhaPontoGrade() {
         setUltimoAutosaveEm(`${hh}:${mm}:${ss}`)
       } catch (e: any) {
         // O servidor (ponto_bloqueio.js) devolve 400 'Dia trancado...' quando o
-        // prazo D+1 de algum dia alterado já venceu — mostrar o motivo na tela
+        // prazo de 3 dias corridos de algum dia alterado já venceu — mostrar o motivo na tela
         // em vez de falhar em silêncio.
         const msg = String(e?.message || e?.response?.message || '')
         // 400 do servidor por dia fora da janela de contrato, dia futuro ou férias
@@ -1127,7 +1127,7 @@ export function FolhaPontoGrade() {
   }
 
   // Manipulador de alteração de campo em um dia da grade
-  // (recusa alteração em dia trancado — D+1 do preenchimento — no perfil funcionário)
+  // (recusa alteração em dia trancado — 3 dias corridos do preenchimento — no perfil funcionário)
   const handleAlterarCampo = (index: number, campo: keyof PontoLancamentoDiario, valor: any) => {
     if (desabilitarCampoDia(index)) {
       toast.error(mensagemBloqueioDia(index), { duration: 6000 })
@@ -1526,7 +1526,7 @@ export function FolhaPontoGrade() {
       return
     }
 
-    // BLOQUEIO D+1 PELO PREENCHIMENTO (front, espelhado no backend):
+    // BLOQUEIO POR 3 DIAS CORRIDOS PELO PREENCHIMENTO (front, espelhado no backend):
     // funcionário não salva alterações em dia cujo prazo já passou. Para o
     // salvamento passar, todo dia alterado precisa estar dentro do prazo —
     // dias trancados ficam fora do payload no serviço salvarGradePonto.
@@ -1537,7 +1537,7 @@ export function FolhaPontoGrade() {
       if (diasTrancadosAlterados.length > 0) {
         const lista = diasTrancadosAlterados.map((l) => formatarDataDDMMAA(l.data)).join(', ')
         toast.error(
-          `DIA TRANCADO: ${lista} — o prazo de ajuste (até 23:59 do dia seguinte ao preenchimento) já passou. Solicite correção ao gerente ou reabertura por RH/Administrador.`,
+          `DIA TRANCADO: ${lista} — o prazo de ajuste (até 23:59 do 3º dia corrido após o preenchimento) já passou. Solicite correção ao gerente ou reabertura por RH/Administrador.`,
           { duration: 10000 },
         )
         return
@@ -2777,7 +2777,7 @@ export function FolhaPontoGrade() {
                             : 'Normal'}
                         </span>
                       </td>
-                      {/* Indicador de DIA TRANCADO (D+1 do preenchimento) + Validações e Alertas */}
+                      {/* Indicador de DIA TRANCADO (3 dias corridos do preenchimento) + Validações e Alertas */}
                       <td className="py-0.5 px-1 print:py-0">
                         <div className="space-y-0.5 text-xs">
                           {diaSolicitado(index) && (
@@ -3740,7 +3740,7 @@ export function FolhaPontoGrade() {
                     justificativa: justificativaReaberturaDia.trim(),
                   })
                   toast.success(
-                    'Dia reaberto para o colaborador até 23:59 do dia seguinte, com auditoria registrada.',
+                    'Dia reaberto para o colaborador até 23:59 do 3º dia corrido, com auditoria registrada.',
                   )
                   setModalReabrirDiaAberto(false)
                   setJustificativaReaberturaDia('')

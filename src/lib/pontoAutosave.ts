@@ -146,7 +146,7 @@ const TEM_BATIDA = (item: PontoLancamentoDiario): boolean =>
   )
 
 /**
- * ESTAMPA preenchido_em do dia: o campo é a base do prazo D+1 (ponto_bloqueio.js).
+ * ESTAMPA preenchido_em do dia: o campo é a base do prazo de 3 dias corridos (ponto_bloqueio.js).
  * O set do servidor dentro do onRecordUpdate NÃO persiste nesta JSVM (prova
  * real: nenhuma linha da base tinha preenchido_em) — por isso o FRONT passa a
  * enviar a estampa no payload na primeira gravação em que o dia ganha batida.
@@ -184,7 +184,7 @@ export function gravarDiaIndividual(item: PontoLancamentoDiario): Promise<PontoL
  * requisição (POST {baseUrl}/backend/v1/ponto/batch), com retry exponencial
  * (1s, 3s, 8s) quando o servidor recusa com 429 (rate limit). No servidor cada
  * dia passa pelos hooks ponto_bloqueio.js (janela de contrato, dia futuro,
- * férias, tranca D+1); um dia recusado NÃO aborta o lote — volta no array
+ * férias, tranca 3 dias corridos); um dia recusado NÃO aborta o lote — volta no array
  * 'falhados' com {id, mensagem} e os demais são gravados (resposta 200). Se a
  * rota de lote não responder (404 ou rede), cai no fallback de gravação dia a
  * dia, também com retry 429 — e uma recusa de bloqueio num dia do fallback não

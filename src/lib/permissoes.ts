@@ -722,6 +722,7 @@ const PADROES_EXTRAS_POR_PERFIL: Record<
   Funcionário: {
     inicio: VISUALIZAR_APENAS,
     ponto: { visualizar: true, criar: false, editar: true, excluir: false },
+    holerites: { visualizar: true, criar: false, editar: false, excluir: false },
   },
   RH: {
     inicio: VISUALIZAR_APENAS,

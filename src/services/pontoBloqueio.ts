@@ -1,4 +1,4 @@
-// Bloqueio D+1 pelo PREENCHIMENTO (B1), ciclo de correção do gerente (B2) e
+// Bloqueio por prazo de 3 DIAS CORRIDOS (B1), ciclo de correção do gerente (B2) e
 // reabertura somente RH/Admin (B3) — regras da folha de ponto.
 // O backend (pocketbase/hooks/ponto_bloqueio.js) é a autoridade: repete aqui o mesmo
 // cálculo para travar os campos na tela antes de o servidor recusar o update.
@@ -93,14 +93,15 @@ function fimDoDia(d: Date): Date {
   return x
 }
 
-// Prazo de edição: 23:59:59 do DIA SEGUINTE À DATA EM QUE PREENCHEU o dia
-// (não da data de referência da batida) — quem preenche atrasado ainda
-// ajusta no dia seguinte.
+// Prazo de edição: 23:59:59 do 3º DIA CORRIDO a contar do dia do PREENCHIMENTO
+// (não da data de referência da batida) — quem preenche atrasado ainda ajusta
+// por 3 dias corridos. Contagem simples pelo calendário: sem pular fim de
+// semana nem feriado.
 export function prazoEdicaoDmaisUm(preenchidoEm?: string): Date | null {
   const d = parseDataSegura(preenchidoEm)
   if (!d) return null
   const prazo = new Date(d.getFullYear(), d.getMonth(), d.getDate())
-  prazo.setDate(prazo.getDate() + 1)
+  prazo.setDate(prazo.getDate() + 3)
   return fimDoDia(prazo)
 }
 
@@ -116,7 +117,7 @@ export function diaTrancadoPorPreenchimento(
 //  - folha Fechada tranca tudo (como hoje);
 //  - correção solicitada pelo gerente: editável ATÉ O FIM DO MÊS de referência
 //    OU até salvar a correção (o que vier primeiro) — depois tranca de novo;
-//  - sem correção: até 23:59 do D+1 do preenchimento.
+//  - sem correção: até 23:59 do 3º dia corrido do preenchimento.
 export function diaEditavelFuncionario(
   lanc: LancamentoPontoDia,
   statusFolha: string,
@@ -130,8 +131,9 @@ export function diaEditavelFuncionario(
     return true // reaberto sem prazo definido: editável até salvar a correção
   }
   // Reabertura DIRETA do dia por RH/Administrador (justificativa auditada):
-  // o dia volta a ser editável pelo funcionário pelo MESMO prazo D+1 da
-  // reabertura (reaberto_ate estampado no momento em que o RH/Admin reabriu).
+  // o dia volta a ser editável pelo funcionário pela MESMA janela de 3 dias
+  // corridos da reabertura (reaberto_ate estampado no momento em que o
+  // RH/Admin reabriu).
   const reabertoAte = parseDataSegura(lanc.reaberto_ate)
   if (reabertoAte) {
     return agora.getTime() <= fimDoDia(reabertoAte).getTime()
@@ -182,6 +184,6 @@ export function motivoTrancadoDia(lanc: LancamentoPontoDia, statusFolha: string)
   if (statusFolha === 'Fechada') return 'Folha fechada — reabertura somente por RH/Administrador'
   if (lanc.correcao_solicitada) return 'Correção solicitada pelo gerente'
   if (diaTrancadoPorPreenchimento(lanc))
-    return 'Prazo de ajuste encerrado (D+1 do preenchimento) — reabertura somente por RH/Administrador'
+    return 'Prazo de ajuste encerrado (3 dias corridos do preenchimento) — reabertura somente por RH/Administrador'
   return ''
 }
