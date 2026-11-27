@@ -6,6 +6,8 @@
  * Evolução 0269: lançamento da loja nasce 'a pagar' (status_pagamento), auditoria
  * do Financeiro, marcar pago (individual/lote por seleção), colunas Status e
  * Auditoria, fechar/reabrir competência e Base de Fornecedores no cabeçalho.
+ * Evolução 0283: marcar como pago NÃO exige auditoria — o Financeiro paga
+ * semanalmente e audita no fim do mês, quando chegam os comprovantes.
  * Texto linear, sem badges.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -184,17 +186,6 @@ export default function PixFornecedor({ lojaId }: Props) {
       return new Set(selecionaveis.map((r) => r.id))
     })
   }
-
-  const algumNaoAuditado = useMemo(
-    () => Array.from(selecionados).some((id) => !filtrados.find((r) => r.id === id)?.auditado),
-    [selecionados, filtrados],
-  )
-
-  const avisoNaoAuditados = useMemo(() => {
-    const naoAuditados = selecionaveis.filter((r) => selecionados.has(r.id) && !r.auditado)
-    if (!naoAuditados.length) return ''
-    return `${naoAuditados.length} lançamento(s) selecionado(s) ainda não auditado(s). Audite antes de pagar.`
-  }, [selecionaveis, selecionados])
 
   const lerPlanilha = async (arquivo: File) => {
     const XLSX = await import('xlsx')
@@ -458,14 +449,6 @@ export default function PixFornecedor({ lojaId }: Props) {
       })
       return
     }
-    if (!r.auditado) {
-      toast({
-        title: 'Lançamento não auditado',
-        description: 'Não é possível pagar um lançamento não auditado. Audite antes de pagar.',
-        variant: 'destructive',
-      })
-      return
-    }
     try {
       await marcarPagoPix(r.id, user?.id)
       toast({ title: 'Lançamento marcado como pago' })
@@ -491,14 +474,6 @@ export default function PixFornecedor({ lojaId }: Props) {
       toast({
         title: 'Competência fechada',
         description: `Lançamentos de ${mes.split('-')[1]}/${mes.split('-')[0]} desta loja não podem mais ser pagos. Solicite a reabertura ao Financeiro.`,
-        variant: 'destructive',
-      })
-      return
-    }
-    if (algumNaoAuditado) {
-      toast({
-        title: 'Há lançamentos não auditados na seleção',
-        description: avisoNaoAuditados || 'Audite antes de pagar.',
         variant: 'destructive',
       })
       return
@@ -719,12 +694,6 @@ export default function PixFornecedor({ lojaId }: Props) {
               ? 'Marcando...'
               : `Marcar como pago (${selecionados.size} selecionado(s))`}
           </Button>
-          {algumNaoAuditado && (
-            <p className="text-sm text-destructive">
-              {avisoNaoAuditados ||
-                'Há lançamentos não auditados na seleção. Audite antes de pagar.'}
-            </p>
-          )}
           <Button variant="ghost" onClick={() => setSelecionados(new Set())}>
             Limpar seleção
           </Button>

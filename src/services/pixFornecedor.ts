@@ -324,13 +324,9 @@ export function normalizarStatusPagamento(valor: unknown): 'a_pagar' | 'pago' {
   return lower === 'pago' || lower.startsWith('pag') ? 'pago' : 'a_pagar'
 }
 
-/** Marca um lançamento PIX como pago (grava data e usuário). Bloqueia não auditado. */
+/** Marca um lançamento PIX como pago (grava data e usuário). Não exige auditoria:
+ *  o Financeiro paga os fornecedores semanalmente e audita depois, no fim do mês. */
 export async function marcarPagoPix(id: string, usuarioId?: string): Promise<void> {
-  const rec = await pb.collection('pix_fornecedor').getOne(id)
-  const auditado = Boolean((rec as any).auditado)
-  if (!auditado) {
-    throw new Error('Não é possível pagar um lançamento não auditado. Audite antes de pagar.')
-  }
   await pb.collection('pix_fornecedor').update(id, {
     status_pagamento: 'pago',
     pago_em: new Date().toISOString().slice(0, 10),
@@ -338,22 +334,8 @@ export async function marcarPagoPix(id: string, usuarioId?: string): Promise<voi
   })
 }
 
-/** Marca vários lançamentos como pago em lote (por ids). Falha se algum não auditado. */
+/** Marca vários lançamentos como pago em lote (por ids). Não exige auditoria. */
 export async function marcarPagoLotePix(ids: string[], usuarioId?: string): Promise<void> {
-  const naoAuditados: string[] = []
-  for (const id of ids) {
-    try {
-      const rec = await pb.collection('pix_fornecedor').getOne(id)
-      if (!(rec as any).auditado) naoAuditados.push(id)
-    } catch {
-      naoAuditados.push(id)
-    }
-  }
-  if (naoAuditados.length > 0) {
-    throw new Error(
-      `${naoAuditados.length} lançamento(s) selecionado(s) ainda não auditado(s). Audite antes de pagar.`,
-    )
-  }
   const dados = {
     status_pagamento: 'pago',
     pago_em: new Date().toISOString().slice(0, 10),
