@@ -83,6 +83,8 @@ export function FolhasPontoLista() {
   const isFuncionario = perfil === 'Funcionário'
   const isGerente = perfil === 'Gerente de Loja'
   const isLoja = perfil === 'Loja'
+  // Paridade RH = Admin (exclusão com auditoria e fluxo Revisar/Fechar)
+  const isRhOuAdmin = isAdmin || perfil === 'RH'
   const [colaboradorLogadoId, setColaboradorLogadoId] = useState<string | null>(null)
   const [carregandoColab, setCarregandoColab] = useState<boolean>(isFuncionario)
 
@@ -726,7 +728,7 @@ export function FolhasPontoLista() {
     !isFuncionario &&
     !isGerente &&
     !isLoja &&
-    (isAdmin || can('ponto', 'editar') || can('colaboradores', 'editar'))
+    (isRhOuAdmin || can('ponto', 'editar') || can('colaboradores', 'editar'))
 
   // PERFIL 'LOJA': NÃO mostrar a lista — identificar por CPF+PIN e abrir direto a folha
   if (isLoja) {
@@ -1633,8 +1635,8 @@ export function FolhasPontoLista() {
                               <ChevronRight className="w-3.5 h-3.5 ml-1" />
                             </Button>
 
-                            {/* ITEM 2: Poder de Exclusão do Administrador mesmo se Fechada */}
-                            {isAdmin && (
+                            {/* ITEM 2: Poder de Exclusão do Administrador e do RH mesmo se Fechada */}
+                            {isRhOuAdmin && (
                               <Button
                                 variant="ghost"
                                 size="sm"
@@ -1820,7 +1822,7 @@ export function FolhasPontoLista() {
         folha={folhaFechando}
         usuarioId={user?.id}
         usuarioNome={user?.name || user?.email}
-        isAdmin={isAdmin}
+        isAdmin={isRhOuAdmin}
         onSucesso={() => {
           carregarFolhas()
         }}

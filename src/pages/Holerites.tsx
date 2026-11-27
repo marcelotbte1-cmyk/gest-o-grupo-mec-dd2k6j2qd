@@ -51,6 +51,9 @@ import { ModalAssinarHolerite } from '@/components/rh/ModalAssinarHolerite'
 
 export function HoleritesPage() {
   const { user } = useAuth()
+  const isRhOuAdmin = user?.perfil === 'Administrador' || user?.perfil === 'RH'
+  // Funcionário e sessão PIN de colaborador (terminal Loja): apenas consulta do próprio holerite
+  const modoFuncionario = !isRhOuAdmin
   const { toast } = useToast()
 
   const [lojas, setLojas] = useState<Loja[]>([])
@@ -65,7 +68,8 @@ export function HoleritesPage() {
     return `${ano}-${mes}`
   }, [])
 
-  const [competencia, setCompetencia] = useState<string>(mesAtualStr)
+  // Funcionário/PIN começa com competência vazia = todas as competências; RH/Admin começa no mês atual
+  const [competencia, setCompetencia] = useState<string>(modoFuncionario ? '' : mesAtualStr)
   const [statusFiltro, setStatusFiltro] = useState<string>('todos')
   const [buscaTexto, setBuscaTexto] = useState<string>('')
   const [modoVisualizacao, setModoVisualizacao] = useState<'lista' | 'por_loja'>('por_loja')
@@ -348,8 +352,9 @@ export function HoleritesPage() {
             Holerites e Demonstrativos de Pagamento
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Gestão, importação em lote, envio para assinatura eletrônica via IP e arquivamento por
-            loja e competência.
+            {modoFuncionario
+              ? 'Consulta dos seus holerites e demonstrativos de pagamento, com download do PDF.'
+              : 'Gestão, importação em lote, envio para assinatura eletrônica via IP e arquivamento por loja e competência.'}
           </p>
         </div>
 
@@ -365,14 +370,16 @@ export function HoleritesPage() {
             Atualizar
           </Button>
 
-          <Button
-            size="sm"
-            onClick={() => setModalImportarAberto(true)}
-            className="text-xs h-8 bg-slate-900 hover:bg-slate-800 text-white"
-          >
-            <Upload className="w-3.5 h-3.5 mr-1.5" />
-            Importar holerites
-          </Button>
+          {!modoFuncionario && (
+            <Button
+              size="sm"
+              onClick={() => setModalImportarAberto(true)}
+              className="text-xs h-8 bg-slate-900 hover:bg-slate-800 text-white"
+            >
+              <Upload className="w-3.5 h-3.5 mr-1.5" />
+              Importar holerites
+            </Button>
+          )}
         </div>
       </div>
 
@@ -472,33 +479,35 @@ export function HoleritesPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Alternador de visualização: agrupado por loja vs lista corrida */}
-          <div className="flex items-center border rounded-md p-0.5 bg-slate-50 text-[11px]">
-            <button
-              type="button"
-              onClick={() => setModoVisualizacao('por_loja')}
-              className={`px-2.5 py-1 rounded transition-colors ${
-                modoVisualizacao === 'por_loja'
-                  ? 'bg-white shadow-xs font-semibold text-slate-900'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Agrupado por Loja Atuante
-            </button>
-            <button
-              type="button"
-              onClick={() => setModoVisualizacao('lista')}
-              className={`px-2.5 py-1 rounded transition-colors ${
-                modoVisualizacao === 'lista'
-                  ? 'bg-white shadow-xs font-semibold text-slate-900'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Lista Corrida
-            </button>
-          </div>
+          {/* Alternador de visualização: agrupado por loja vs lista corrida (funcionário não usa) */}
+          {!modoFuncionario && (
+            <div className="flex items-center border rounded-md p-0.5 bg-slate-50 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setModoVisualizacao('por_loja')}
+                className={`px-2.5 py-1 rounded transition-colors ${
+                  modoVisualizacao === 'por_loja'
+                    ? 'bg-white shadow-xs font-semibold text-slate-900'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Agrupado por Loja Atuante
+              </button>
+              <button
+                type="button"
+                onClick={() => setModoVisualizacao('lista')}
+                className={`px-2.5 py-1 rounded transition-colors ${
+                  modoVisualizacao === 'lista'
+                    ? 'bg-white shadow-xs font-semibold text-slate-900'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Lista Corrida
+              </button>
+            </div>
+          )}
 
-          {selecionados.length > 0 && (
+          {!modoFuncionario && selecionados.length > 0 && (
             <div className="flex items-center gap-2">
               <span className="text-slate-800 font-medium">
                 {selecionados.length} selecionado(s)
@@ -641,7 +650,7 @@ export function HoleritesPage() {
                           Assinados: <strong className="text-slate-800">{assinadosGrupo}</strong>
                         </span>
 
-                        {elegiveisGrupo.length > 0 && (
+                        {elegiveisGrupo.length > 0 && !modoFuncionario && (
                           <Button
                             variant="ghost"
                             size="sm"
@@ -680,7 +689,7 @@ export function HoleritesPage() {
                               return (
                                 <tr key={h.id} className="hover:bg-slate-50/80 transition-colors">
                                   <td className="p-2 text-center">
-                                    {!isAssinado ? (
+                                    {!isAssinado && !modoFuncionario ? (
                                       <input
                                         type="checkbox"
                                         checked={selecionados.includes(h.id)}
@@ -759,7 +768,7 @@ export function HoleritesPage() {
                                       </Button>
                                     )}
 
-                                    {h.token_assinatura && !isAssinado && (
+                                    {h.token_assinatura && !isAssinado && !modoFuncionario && (
                                       <Button
                                         variant="ghost"
                                         size="sm"
@@ -772,7 +781,7 @@ export function HoleritesPage() {
                                       </Button>
                                     )}
 
-                                    {h.token_assinatura && !isAssinado && (
+                                    {h.token_assinatura && !isAssinado && !modoFuncionario && (
                                       <Button
                                         variant="ghost"
                                         size="sm"
@@ -786,7 +795,7 @@ export function HoleritesPage() {
                                       </Button>
                                     )}
 
-                                    {!isAssinado && (
+                                    {!isAssinado && !modoFuncionario && (
                                       <Button
                                         variant="outline"
                                         size="sm"
@@ -801,7 +810,7 @@ export function HoleritesPage() {
                                       </Button>
                                     )}
 
-                                    {!isAssinado && (
+                                    {!isAssinado && !modoFuncionario && (
                                       <Button
                                         variant="ghost"
                                         size="sm"
@@ -814,7 +823,7 @@ export function HoleritesPage() {
                                       </Button>
                                     )}
 
-                                    {!isAssinado && (
+                                    {!isAssinado && !modoFuncionario && (
                                       <Button
                                         variant="ghost"
                                         size="sm"
@@ -846,21 +855,21 @@ export function HoleritesPage() {
             <table className="w-full text-left text-xs text-slate-700">
               <thead className="bg-slate-50 border-b text-[11px] uppercase tracking-wider text-slate-600 font-medium">
                 <tr>
-                  <th className="p-2.5 w-10 text-center">
-                    <input
-                      type="checkbox"
-                      checked={
-                        selecionados.length > 0 &&
-                        selecionados.length ===
-                          holeritesFiltrados.filter((h) => h.status !== 'assinado').length
-                      }
-                      onChange={handleToggleSelecionarTodos}
-                      className="rounded border-slate-300"
-                      title="Selecionar todos os não assinados"
-                    />
-                  </th>
-                  <th className="p-2.5">Colaborador</th>
-                  <th className="p-2.5">Loja</th>
+                  {!modoFuncionario && (
+                    <th className="p-2.5 w-10 text-center">
+                      <input
+                        type="checkbox"
+                        checked={
+                          selecionados.length > 0 &&
+                          selecionados.length ===
+                            holeritesFiltrados.filter((h) => h.status !== 'assinado').length
+                        }
+                        onChange={handleToggleSelecionarTodos}
+                        className="rounded border-slate-300"
+                        title="Selecionar todos os não assinados"
+                      />
+                    </th>
+                  )}
                   <th className="p-2.5">Competência</th>
                   <th className="p-2.5">Status</th>
                   <th className="p-2.5">Enviado em</th>
@@ -894,7 +903,7 @@ export function HoleritesPage() {
                       <tr key={h.id} className="hover:bg-slate-50/80 transition-colors">
                         {/* Checkbox */}
                         <td className="p-2.5 text-center">
-                          {!isAssinado ? (
+                          {!isAssinado && !modoFuncionario ? (
                             <input
                               type="checkbox"
                               checked={selecionados.includes(h.id)}
@@ -994,7 +1003,7 @@ export function HoleritesPage() {
                           )}
 
                           {/* Desfazer assinatura (RH/Admin para holerites assinados) */}
-                          {isAssinado && podeDesfazerAssinatura && (
+                          {isAssinado && podeDesfazerAssinatura && !modoFuncionario && (
                             <Button
                               variant="ghost"
                               size="sm"
@@ -1011,7 +1020,7 @@ export function HoleritesPage() {
                           )}
 
                           {/* Copiar link público de assinatura */}
-                          {h.token_assinatura && !isAssinado && (
+                          {h.token_assinatura && !isAssinado && !modoFuncionario && (
                             <Button
                               variant="ghost"
                               size="sm"
@@ -1025,7 +1034,7 @@ export function HoleritesPage() {
                           )}
 
                           {/* Enviar por WhatsApp (wa.me com celular do cadastro) */}
-                          {h.token_assinatura && !isAssinado && (
+                          {h.token_assinatura && !isAssinado && !modoFuncionario && (
                             <Button
                               variant="ghost"
                               size="sm"
@@ -1040,7 +1049,7 @@ export function HoleritesPage() {
                           )}
 
                           {/* Ação assinar na tela */}
-                          {!isAssinado && (
+                          {!isAssinado && !modoFuncionario && (
                             <Button
                               variant="outline"
                               size="sm"
@@ -1057,7 +1066,7 @@ export function HoleritesPage() {
                           )}
 
                           {/* Enviar / Reenviar para assinatura */}
-                          {!isAssinado && (
+                          {!isAssinado && !modoFuncionario && (
                             <Button
                               variant="ghost"
                               size="sm"
@@ -1072,7 +1081,7 @@ export function HoleritesPage() {
                           )}
 
                           {/* Excluir (apenas se não assinado) */}
-                          {!isAssinado && (
+                          {!isAssinado && !modoFuncionario && (
                             <Button
                               variant="ghost"
                               size="sm"

@@ -1,5 +1,6 @@
 import pb from '@/lib/pocketbase/client'
 import type { Colaborador, Loja } from '@/types'
+import { lerColaboradorPinSessao } from '@/services/pontoBloqueio'
 
 export type HoleriteStatus = 'importado' | 'aguardando_assinatura' | 'assinado'
 
@@ -95,7 +96,54 @@ export function getUrlAssinaturaHolerite(holerite: Holerite): string | null {
 }
 
 /**
- * Lista holerites de uma loja e competência
+ * Resolve o colaborador vinculado ao usuário logado quando ele é Funcionário
+ * (perfil) ou está em sessão PIN de colaborador (terminal Loja).
+ * Vínculo por email; fallback por nome completo (mesmo padrão da folha de ponto).
+ */
+let cacheColaboradorFuncionario: { chave: string; id: string | null } | null = null
+
+async function resolverColaboradorDoUsuarioLogado(): Promise<string | null> {
+  const pin = lerColaboradorPinSessao()
+  if (pin?.id) return pin.id
+
+  const auth = (pb.authStore as any)?.record || (pb.authStore as any)?.model || null
+  const perfil = String(auth?.perfil || '').trim()
+  if (perfil !== 'Funcionário') return null
+
+  const email = String(auth?.email || '')
+    .toLowerCase()
+    .trim()
+  const nome = String(auth?.name || '').trim()
+  const chave = `${perfil}|${email}|${nome}`
+  if (cacheColaboradorFuncionario && cacheColaboradorFuncionario.chave === chave) {
+    return cacheColaboradorFuncionario.id
+  }
+
+  let id: string | null = null
+  if (email) {
+    id = await pb
+      .collection('colaboradores')
+      .getFirstListItem(`email = '${email}'`)
+      .then((c: Colaborador) => c.id)
+      .catch(() => null)
+  }
+  if (!id && nome) {
+    id = await pb
+      .collection('colaboradores')
+      .getFirstListItem(`nome_completo ~ '${nome}'`)
+      .then((c: Colaborador) => c.id)
+      .catch(() => null)
+  }
+
+  cacheColaboradorFuncionario = { chave, id }
+  return id
+}
+
+/**
+ * Lista holerites de uma loja e competência.
+ * Funcionário (ou sessão PIN de colaborador) recebe SOMENTE os holerites do
+ * próprio colaborador, em todas as competências. Sem vínculo resolvido,
+ * a lista vem vazia — nunca os holerites de todos.
  */
 export async function listarHolerites(filtros: {
   lojaId?: string
@@ -103,6 +151,15 @@ export async function listarHolerites(filtros: {
   status?: HoleriteStatus
 }): Promise<Holerite[]> {
   const conds: string[] = []
+
+  const pin = lerColaboradorPinSessao()
+  const perfilLogado = String((pb.authStore as any)?.record?.perfil || '').trim()
+  const ehFuncionario = !!pin || perfilLogado === 'Funcionário'
+  if (ehFuncionario) {
+    const colaboradorId = await resolverColaboradorDoUsuarioLogado()
+    if (!colaboradorId) return []
+    conds.push(`colaborador = '${colaboradorId}'`)
+  }
 
   if (filtros.lojaId && filtros.lojaId !== 'todas') {
     conds.push(`loja = '${filtros.lojaId}'`)
