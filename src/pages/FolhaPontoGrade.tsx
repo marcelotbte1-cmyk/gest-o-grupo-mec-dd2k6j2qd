@@ -759,6 +759,35 @@ export function FolhaPontoGrade() {
     }
   }, [lancamentos, folha, horarioLoja, campanhasLoja])
 
+  // TOTAL do Banco de Horas com o MESMO critério do card do cabeçalho: soma dos
+  // saldo_dia dos lançamentos por banco_tipo + acumulado anterior (saldo_inicial).
+  // Usado no bloco Destinação dos Saldos e ao regravar os saldos no ciclo de
+  // correção — folha.saldo_normal_minutos já inclui o saldo inicial (convenção
+  // da 0255/hook ponto_batch), somá-lo de novo duplicaria o acumulado.
+  const saldosBancoTotal = useMemo(() => {
+    let normalMes = 0
+    let feriadoMes = 0
+    for (const item of lancamentosAtualizados) {
+      const saldoDia = item.saldo_dia_minutos || 0
+      if (saldoDia === 0) continue
+      if (item.banco_tipo === 'feriado') {
+        feriadoMes += saldoDia
+      } else {
+        normalMes += saldoDia
+      }
+    }
+    return {
+      normalMes,
+      feriadoMes,
+      normalTotal: normalMes + (folha?.saldo_inicial_normal_minutos || 0),
+      feriadoTotal: feriadoMes + (folha?.saldo_inicial_feriado_minutos || 0),
+    }
+  }, [
+    lancamentosAtualizados,
+    folha?.saldo_inicial_normal_minutos,
+    folha?.saldo_inicial_feriado_minutos,
+  ])
+
   // BLOQUEIO 7 DIAS: dias alterados pelo usuário que caem A PARTIR do 7º
   // consecutivo — só estes impedem o salvamento; os demais dias salvam normal.
   const indicesBloqueadosAlterados = useMemo(() => {
@@ -809,8 +838,34 @@ export function FolhaPontoGrade() {
         })
       atualizados.push(atualizado)
     }
+
+    // REGRA DA 0.0.751: o ciclo de correção grava lançamentos sem passar pelo
+    // caminho de salvamento completo — regrava os saldos da folha (mesmo critério
+    // do card Banco de Horas: soma saldo_dia por banco_tipo + saldo inicial).
+    try {
+      await regravarSaldosFolhaCorrecao()
+    } catch (eSaldos) {
+      console.warn('Falha ao regravar saldos da folha após correção de dias:', eSaldos)
+    }
+
     return atualizados
   }
+
+  // REGRA DA 0.0.751: o ciclo de correção grava lançamentos sem passar pelo
+  // caminho de salvamento completo — regravar os saldos da folha com o mesmo
+  // critério do card Banco de Horas (soma saldo_dia por banco_tipo + saldo
+  // inicial), campo a campo no payload.
+  const regravarSaldosFolhaCorrecao = useCallback(async () => {
+    if (!folha) return
+    try {
+      await pb.collection('ponto_folhas').update(folha.id, {
+        saldo_normal_minutos: saldosBancoTotal.normalTotal,
+        saldo_feriado_minutos: saldosBancoTotal.feriadoTotal,
+      })
+    } catch (eSaldos) {
+      console.warn('Falha ao regravar saldos da folha após correção de dias:', eSaldos)
+    }
+  }, [folha, saldosBancoTotal])
 
   // Mantém refs atualizadas para o timer do debounce de autosave
   useEffect(() => {
@@ -2982,19 +3037,10 @@ export function FolhaPontoGrade() {
                   {minutosParaHora(
                     folha.dados_fechamento?.saldo_final_normal_minutos !== undefined
                       ? folha.dados_fechamento.saldo_final_normal_minutos
-                      : (folha.saldo_normal_minutos || 0) +
-                          (folha.saldo_inicial_normal_minutos || 0),
+                      : saldosBancoTotal.normalTotal,
                     true,
                   )}
                 </strong>{' '}
-                {folha.dados_fechamento?.saldo_final_normal_minutos === undefined &&
-                  (folha.saldo_inicial_normal_minutos || 0) !== 0 && (
-                    <span className="text-[10px] text-slate-500 font-normal">
-                      ({minutosParaHora(folha.saldo_normal_minutos || 0, true)} dias do mês +{' '}
-                      {minutosParaHora(folha.saldo_inicial_normal_minutos || 0, true)} acumulado
-                      anterior)
-                    </span>
-                  )}
                 — Destino:{' '}
                 {(() => {
                   const rep =
@@ -3030,19 +3076,10 @@ export function FolhaPontoGrade() {
                   {minutosParaHora(
                     folha.dados_fechamento?.saldo_final_feriado_minutos !== undefined
                       ? folha.dados_fechamento.saldo_final_feriado_minutos
-                      : (folha.saldo_feriado_minutos || 0) +
-                          (folha.saldo_inicial_feriado_minutos || 0),
+                      : saldosBancoTotal.feriadoTotal,
                     true,
                   )}
                 </strong>{' '}
-                {folha.dados_fechamento?.saldo_final_feriado_minutos === undefined &&
-                  (folha.saldo_inicial_feriado_minutos || 0) !== 0 && (
-                    <span className="text-[10px] text-slate-500 font-normal">
-                      ({minutosParaHora(folha.saldo_feriado_minutos || 0, true)} dias do mês +{' '}
-                      {minutosParaHora(folha.saldo_inicial_feriado_minutos || 0, true)} acumulado
-                      anterior)
-                    </span>
-                  )}
                 — Destino:{' '}
                 {(() => {
                   const rep =
