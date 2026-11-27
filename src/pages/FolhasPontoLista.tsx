@@ -1424,8 +1424,13 @@ export function FolhasPontoLista() {
                   {folhasExibidas.map((folha) => {
                     const colab = folha.expand?.colaborador_id
                     const loja = folha.expand?.loja_atuante_id
-                    const saldoNormal = folha.saldo_normal_minutos || 0
-                    const saldoFeriado = folha.saldo_feriado_minutos || 0
+                    // Mesmo critério do card "Banco de Horas" do cabeçalho da grade:
+                    // dias do mês + acumulado anterior (saldo_inicial).
+                    const saldoNormal =
+                      (folha.saldo_normal_minutos || 0) + (folha.saldo_inicial_normal_minutos || 0)
+                    const saldoFeriado =
+                      (folha.saldo_feriado_minutos || 0) +
+                      (folha.saldo_inicial_feriado_minutos || 0)
                     const horasTrab = folha.total_horas_trabalhadas_minutos || 0
 
                     const repNormal = folha.saldo_repassado_normal_minutos ?? 0
@@ -1579,7 +1584,8 @@ export function FolhasPontoLista() {
                           {minutosParaHora(saldoFeriado, true)}
                         </td>
 
-                        {/* Destino dos Saldos nas abas Fechadas e Arquivadas (Texto linear simples) */}
+                        {/* Destino dos Saldos nas abas Fechadas e Arquivadas (Texto
+                            linear simples) — repasse/pago sobre o TOTAL acumulado */}
                         {abaAtiva !== 'aberto' && (
                           <td className="py-3 px-3 text-[11px] text-slate-600">
                             <div className="space-y-0.5">
@@ -1592,12 +1598,20 @@ export function FolhasPontoLista() {
                                 {repNormal === 0 && pagNormal === 0 && (
                                   <span>Zerado / Compensado</span>
                                 )}
+                                <span className="text-[10px] text-slate-400">
+                                  {' '}
+                                  (total {minutosParaHora(saldoNormal, true)})
+                                </span>
                               </div>
                               <div>
                                 <span className="font-semibold text-indigo-700">Dom/Fer: </span>
                                 {repFer > 0 && <span>Repasse {minutosParaHora(repFer)} </span>}
                                 {pagFer > 0 && <span>Pagar {minutosParaHora(pagFer)} </span>}
                                 {repFer === 0 && pagFer === 0 && <span>Zerado</span>}
+                                <span className="text-[10px] text-slate-400">
+                                  {' '}
+                                  (total {minutosParaHora(saldoFeriado, true)})
+                                </span>
                               </div>
                             </div>
                           </td>
@@ -2155,10 +2169,12 @@ export function FolhasPontoLista() {
                   <tbody className="divide-y divide-slate-100 font-mono">
                     {folhasEncerradas.map((f) => {
                       const colabNome = f.expand?.colaborador_id?.nome_completo || 'Colaborador'
+                      // Mesmo TOTAL do card Banco de Horas: dias do mês + acumulado
+                      // anterior (saldo_inicial) — paridade com o fechamento RH.
                       const sNorm =
                         f.dados_fechamento?.saldo_final_normal_minutos !== undefined
                           ? f.dados_fechamento.saldo_final_normal_minutos
-                          : f.saldo_normal_minutos || 0
+                          : (f.saldo_normal_minutos || 0) + (f.saldo_inicial_normal_minutos || 0)
                       const rNorm =
                         f.saldo_repassado_normal_minutos ??
                         f.dados_fechamento?.repassado_normal_minutos ??
@@ -2173,7 +2189,7 @@ export function FolhasPontoLista() {
                       const sFer =
                         f.dados_fechamento?.saldo_final_feriado_minutos !== undefined
                           ? f.dados_fechamento.saldo_final_feriado_minutos
-                          : f.saldo_feriado_minutos || 0
+                          : (f.saldo_feriado_minutos || 0) + (f.saldo_inicial_feriado_minutos || 0)
                       const rFer =
                         f.saldo_repassado_feriado_minutos ??
                         f.dados_fechamento?.repassado_feriado_minutos ??

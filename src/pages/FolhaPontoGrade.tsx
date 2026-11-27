@@ -2972,7 +2972,8 @@ export function FolhaPontoGrade() {
           </div>
 
           <div className="space-y-1.5 pt-0.5">
-            {/* Linha do Saldo Normal */}
+            {/* Linha do Saldo Normal — o mesmo TOTAL do card Banco de Horas do
+                cabeçalho: dias do mês + acumulado anterior (saldo_inicial). */}
             <div className="leading-relaxed">
               <span className="font-bold text-slate-900">Saldo Normal: </span>
               <span>
@@ -2981,10 +2982,19 @@ export function FolhaPontoGrade() {
                   {minutosParaHora(
                     folha.dados_fechamento?.saldo_final_normal_minutos !== undefined
                       ? folha.dados_fechamento.saldo_final_normal_minutos
-                      : folha.saldo_normal_minutos || 0,
+                      : (folha.saldo_normal_minutos || 0) +
+                          (folha.saldo_inicial_normal_minutos || 0),
                     true,
                   )}
                 </strong>{' '}
+                {folha.dados_fechamento?.saldo_final_normal_minutos === undefined &&
+                  (folha.saldo_inicial_normal_minutos || 0) !== 0 && (
+                    <span className="text-[10px] text-slate-500 font-normal">
+                      ({minutosParaHora(folha.saldo_normal_minutos || 0, true)} dias do mês +{' '}
+                      {minutosParaHora(folha.saldo_inicial_normal_minutos || 0, true)} acumulado
+                      anterior)
+                    </span>
+                  )}
                 — Destino:{' '}
                 {(() => {
                   const rep =
@@ -3008,7 +3018,8 @@ export function FolhaPontoGrade() {
               </span>
             </div>
 
-            {/* Linha do Saldo Feriado / Domingo */}
+            {/* Linha do Saldo Feriado / Domingo — mesmo TOTAL do card Horas
+                Dom/Feriado: dias do mês + acumulado anterior (saldo_inicial). */}
             <div className="leading-relaxed">
               <span className="font-bold text-indigo-950">
                 {isLojaShopping ? 'Saldo Feriados (100%): ' : 'Saldo Domingos e Feriados: '}
@@ -3019,10 +3030,19 @@ export function FolhaPontoGrade() {
                   {minutosParaHora(
                     folha.dados_fechamento?.saldo_final_feriado_minutos !== undefined
                       ? folha.dados_fechamento.saldo_final_feriado_minutos
-                      : folha.saldo_feriado_minutos || 0,
+                      : (folha.saldo_feriado_minutos || 0) +
+                          (folha.saldo_inicial_feriado_minutos || 0),
                     true,
                   )}
                 </strong>{' '}
+                {folha.dados_fechamento?.saldo_final_feriado_minutos === undefined &&
+                  (folha.saldo_inicial_feriado_minutos || 0) !== 0 && (
+                    <span className="text-[10px] text-slate-500 font-normal">
+                      ({minutosParaHora(folha.saldo_feriado_minutos || 0, true)} dias do mês +{' '}
+                      {minutosParaHora(folha.saldo_inicial_feriado_minutos || 0, true)} acumulado
+                      anterior)
+                    </span>
+                  )}
                 — Destino:{' '}
                 {(() => {
                   const rep =

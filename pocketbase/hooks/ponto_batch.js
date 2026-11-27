@@ -163,6 +163,70 @@ routerAdd('POST', '/backend/v1/ponto/batch', (e) => {
       }
     }
 
+    // RECALCULAR E PERSISTIR OS SALDOS DA FOLHA (corrige a dessincronização
+    // "card do cabeçalho mostra 9:38, banco grava 2:38"): após gravar os dias,
+    // soma saldo_dia_minutos dos lançamentos da folha separando dia de
+    // dom/feriado, aplica o saldo_inicial e regrava ponto_folhas CAMPO A CAMPO
+    // (JSVM não aceita objeto em Record.set() nem runTransaction). Falha aqui
+    // NÃO aborta a resposta do lote — os dias já gravados permanecem.
+    try {
+      let normalMes = 0
+      let feriadoMes = 0
+      let compensar = 0
+      let trabalhado = 0
+      let justificado = 0
+      let lancamento = null
+      try {
+        lancamento = $app.findRecordsByFilter(
+          'ponto_lancamentos_diarios',
+          'folha_id = {:fid}',
+          'dia_ordem',
+          500,
+          0,
+          { fid: folhaId },
+        )
+      } catch (_) {
+        lancamento = null
+      }
+      if (lancamento && lancamento.length() > 0) {
+        for (let i = 0; i < lancamento.length(); i++) {
+          const l = lancamento.get(i)
+          if (!l) continue
+          const sd = l.getInt('saldo_dia_minutos') || 0
+          const hc = l.getInt('horas_compensar_minutos') || 0
+          const ht = l.getInt('horas_trabalhadas_minutos') || 0
+          const hj = l.getInt('horas_justificadas_minutos') || 0
+          // FALTA INJUSTIFICADA NUNCA ENTRA no Banco de Horas: a regra do front
+          // (recalcularEValidarGrade) já deixa o saldo_dia do dia de falta
+          // injustificada em 0 (só falta justificada entra) — aqui é espelho
+          // fiel do que os dias gravam, sem regra extra.
+          if (l.getBool('eh_feriado')) {
+            feriadoMes += sd
+          } else {
+            normalMes += sd
+          }
+          compensar += hc
+          trabalhado += ht
+          justificado += hj
+        }
+      }
+      const saldoInicialNormal = folha.getInt('saldo_inicial_normal_minutos') || 0
+      const saldoInicialFeriado = folha.getInt('saldo_inicial_feriado_minutos') || 0
+      folha.set('saldo_normal_minutos', normalMes + saldoInicialNormal)
+      folha.set('saldo_feriado_minutos', feriadoMes + saldoInicialFeriado)
+      folha.set('saldo_horas_compensar_minutos', compensar)
+      folha.set('total_horas_trabalhadas_minutos', trabalhado)
+      folha.set('total_horas_justificadas_minutos', justificado)
+      $app.save(folha)
+    } catch (erroSaldo) {
+      console.warn(
+        'ponto_batch: falha ao regravar saldos da folha ' +
+          folhaId +
+          ': ' +
+          String((erroSaldo && erroSaldo.message) || erroSaldo || ''),
+      )
+    }
+
     return responder(e, 200, { ok: true, gravados: gravados, falhados: falhados })
   } catch (err) {
     const msg = String((err && err.message) || err || 'Falha ao salvar o lote de dias.')
