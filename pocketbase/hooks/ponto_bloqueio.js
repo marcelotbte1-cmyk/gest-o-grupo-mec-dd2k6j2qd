@@ -388,3 +388,115 @@ onRecordCreate((e) => {
 // eh_folga false, justificativa 'Férias programadas', sem contar falta nem
 // creditar/debitar saldo de horas (totais recalculados no fechamento pelo
 // cálculo do front, que trata 'ferias' no bloco B.2 de pontoCalculos.ts).
+onRecordCreate((e) => {
+  const rec = e.record
+  try {
+    const situacao = rec.getString('situacao')
+    const colabId = rec.getString('colaborador_id')
+    if (situacao !== 'Programado' || !colabId) {
+      return e.next()
+    }
+
+    // Coleta os dias planejados do período criado (periodo1/2/3 + ferias_eventos)
+    const datas = {}
+    for (let n = 1; n <= 3; n++) {
+      const ini = String(rec.getString('periodo' + n + '_inicio') || '').split(/[T\s]/)[0]
+      const fim = String(rec.getString('periodo' + n + '_fim') || '').split(/[T\s]/)[0]
+      if (ini && fim && fim >= ini) {
+        let cursor = new Date(ini + 'T12:00:00Z')
+        const dtFim = new Date(fim + 'T12:00:00Z')
+        while (cursor.getTime() <= dtFim.getTime()) {
+          const y = cursor.getUTCFullYear()
+          const m = String(cursor.getUTCMonth() + 1).padStart(2, '0')
+          const d = String(cursor.getUTCDate()).padStart(2, '0')
+          datas[y + '-' + m + '-' + d] = true
+          cursor = new Date(cursor.getTime() + 24 * 60 * 60 * 1000)
+        }
+      }
+    }
+    try {
+      const eventos = $app.findRecordsByFilter(
+        'ferias_eventos',
+        'periodo_id = "' + rec.id + '"',
+        '',
+        50,
+        0,
+      )
+      for (let ev = 0; ev < eventos.length; ev++) {
+        const evIni = String(eventos[ev].getString('inicio_planejado') || '').split(/[T\s]/)[0]
+        const evFim = String(eventos[ev].getString('fim_planejado') || '').split(/[T\s]/)[0]
+        if (evIni && evFim && evFim >= evIni) {
+          let cursor = new Date(evIni + 'T12:00:00Z')
+          const dtFim = new Date(evFim + 'T12:00:00Z')
+          while (cursor.getTime() <= dtFim.getTime()) {
+            const y = cursor.getUTCFullYear()
+            const m = String(cursor.getUTCMonth() + 1).padStart(2, '0')
+            const d = String(cursor.getUTCDate()).padStart(2, '0')
+            datas[y + '-' + m + '-' + d] = true
+            cursor = new Date(cursor.getTime() + 24 * 60 * 60 * 1000)
+          }
+        }
+      }
+    } catch (_) {}
+
+    const chaves = Object.keys(datas)
+    if (!chaves.length) {
+      return e.next()
+    }
+
+    // Propaga SOMENTE para folhas ABERTAS do colaborador (não Fechada/Encerrada)
+    const folhas = $app.findRecordsByFilter(
+      'ponto_folhas',
+      'colaborador_id = "' + colabId + '" && status != "Fechada" && status != "Encerrada"',
+      '',
+      50,
+      0,
+    )
+    let atualizados = 0
+    for (let f = 0; f < folhas.length; f++) {
+      const folha = folhas[f]
+      for (let k = 0; k < chaves.length; k++) {
+        const dataIso = chaves[k]
+        let lans = []
+        try {
+          lans = $app.findRecordsByFilter(
+            'ponto_lancamentos_diarios',
+            'folha_id = "' + folha.id + '" && data = "' + dataIso + '"',
+            '',
+            1,
+            0,
+          )
+        } catch (_) {
+          continue
+        }
+        for (let l = 0; l < lans.length; l++) {
+          const lanc = lans[l]
+          if (lanc.getString('tipo_dia') === 'afastado') {
+            continue
+          }
+          lanc.set('tipo_dia', 'ferias')
+          lanc.set('eh_folga', false)
+          lanc.set('justificativa', 'Férias programadas')
+          try {
+            $app.save(lanc)
+            atualizados++
+          } catch (errSave) {
+            console.log('[FERIAS-CICLO] Falha ao salvar lançamento de férias:', errSave)
+          }
+        }
+      }
+    }
+    if (atualizados > 0) {
+      console.log(
+        '[FERIAS-CICLO] Férias programadas: ' +
+          atualizados +
+          ' dia(s) marcados como ferias em folhas abertas do colaborador ' +
+          colabId,
+      )
+    }
+    return e.next()
+  } catch (erro) {
+    console.log('[FERIAS-CICLO] Falha ao propagar férias programadas (fail-open):', erro)
+    return e.next()
+  }
+}, 'ferias_periodos')
