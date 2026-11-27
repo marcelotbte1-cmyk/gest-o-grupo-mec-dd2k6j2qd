@@ -53,6 +53,8 @@ import {
   listarCompetenciasFechadas,
   formatarValorBR,
   formatarDataBR,
+  normalizarValor,
+  calcularSaldoCompetencia,
   type RegistroValorCompleto,
   type RegistroFornecedorBase,
 } from '@/services/fornecedorBase'
@@ -135,15 +137,14 @@ export default function FornecedorBase({ lojaId }: Props) {
     [valores, competencia],
   )
 
+  // Entradas somam, saídas subtraem (o módulo tira dinheiro do caixa para os
+  // fornecedores) — registro sem tipo é tratado como saída.
   const totalCompetencia = useMemo(
-    () => valoresCompetencia.reduce((acc, v) => acc + (Number(v.valor) || 0), 0),
+    () => calcularSaldoCompetencia(valoresCompetencia),
     [valoresCompetencia],
   )
 
   const lancamentosDe = (fornNome: string) => valores.filter((v) => v.fornecedor === fornNome)
-
-  const fornecedorBloqueado = (fornNome: string) =>
-    lancamentosDe(fornNome).some((v) => v.mes && mesesFechados.has(v.mes))
 
   const abrirNovoForn = () => {
     setEditandoForn(null)
@@ -160,15 +161,6 @@ export default function FornecedorBase({ lojaId }: Props) {
   }
 
   const abrirEdicaoForn = (f: RegistroFornecedorBase) => {
-    if (fornecedorBloqueado(f.id)) {
-      toast({
-        title: 'Competência fechada',
-        description:
-          'Este fornecedor possui lançamentos em competência fechada. Solicite a reabertura ao Financeiro.',
-        variant: 'destructive',
-      })
-      return
-    }
     setEditandoForn(f)
     setFormForn({
       nome: f.nome,
@@ -215,15 +207,6 @@ export default function FornecedorBase({ lojaId }: Props) {
   }
 
   const excluirForn = async (f: RegistroFornecedorBase) => {
-    if (fornecedorBloqueado(f.id)) {
-      toast({
-        title: 'Competência fechada',
-        description:
-          'Este fornecedor possui lançamentos em competência fechada. Solicite a reabertura ao Financeiro.',
-        variant: 'destructive',
-      })
-      return
-    }
     try {
       await excluirFornecedorBase(f.id)
       toast({ title: 'Fornecedor excluído' })
@@ -282,7 +265,8 @@ export default function FornecedorBase({ lojaId }: Props) {
       })
       return
     }
-    const valor = Number(String(formValor.valor).replace(/\./g, '').replace(',', '.')) || 0
+    // parse central (normalizarValor) — não corromper valores com ponto decimal
+    const valor = normalizarValor(formValor.valor)
     setSalvandoValor(true)
     try {
       await salvarValorConsolidado(lojaId, editandoValor ? editandoValor.id : null, {
@@ -500,69 +484,6 @@ export default function FornecedorBase({ lojaId }: Props) {
           </div>
         </div>
       </Card>
-
-      <div className="rounded-md border">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Fornecedor</TableHead>
-              <TableHead>Contato</TableHead>
-              <TableHead>Telefone</TableHead>
-              <TableHead>Chave Pix</TableHead>
-              <TableHead className="text-right">Total</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Auditoria</TableHead>
-              <TableHead className="text-right">Ações</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {carregando ? (
-              <TableRow>
-                <TableCell colSpan={8} className="text-center text-muted-foreground">
-                  Carregando...
-                </TableCell>
-              </TableRow>
-            ) : fornecedores.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={8} className="text-center text-muted-foreground">
-                  Nenhum fornecedor na base. Use Novo Fornecedor ou a Base de Fornecedores.
-                </TableCell>
-              </TableRow>
-            ) : (
-              fornecedores.map((f) => {
-                const lancamentos = lancamentosDe(f.nome)
-                const totalForn = lancamentos.reduce((acc, v) => acc + (Number(v.valor) || 0), 0)
-                const naoAuditados = lancamentos.filter((v) => !v.auditado).length
-                return (
-                  <TableRow key={f.id}>
-                    <TableCell>{f.nome}</TableCell>
-                    <TableCell>{f.contato || '—'}</TableCell>
-                    <TableCell>{f.telefone || '—'}</TableCell>
-                    <TableCell>{(f as any).chave_pix || '—'}</TableCell>
-                    <TableCell className="text-right">{formatarValorBR(totalForn)}</TableCell>
-                    <TableCell>{lancamentos.length ? 'Pago' : 'Sem lançamentos'}</TableCell>
-                    <TableCell>
-                      {lancamentos.length
-                        ? naoAuditados === 0
-                          ? 'Auditada'
-                          : `${naoAuditados} pendente(s)`
-                        : '—'}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button variant="ghost" size="sm" onClick={() => abrirEdicaoForn(f)}>
-                        Editar
-                      </Button>
-                      <Button variant="ghost" size="sm" onClick={() => excluirForn(f)}>
-                        Excluir
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                )
-              })
-            )}
-          </TableBody>
-        </Table>
-      </div>
 
       <div className="rounded-md border">
         <Table>

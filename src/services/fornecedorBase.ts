@@ -283,6 +283,14 @@ export function calcularTotaisValores(registros: RegistroValorConsolidado[]): To
   return { total, quantidade, fornecedores: fornecedores.size }
 }
 
+/** Regra de caixa: entradas somam, saídas subtraem (registro sem tipo é saída). */
+export function calcularSaldoCompetencia(registros: RegistroValorConsolidado[]): number {
+  return registros.reduce((acc, r) => {
+    const valor = Number(r.valor) || 0
+    return r.tipo === 'entrada' ? acc + valor : acc - valor
+  }, 0)
+}
+
 export function normalizarLinhaFornecedor(
   bruta: Record<string, unknown>,
 ): LinhaFornecedorImportada {
@@ -335,7 +343,11 @@ export async function excluirValorConsolidado(id: string): Promise<void> {
 
 /** Salva (insert/update) um valor consolidado a partir do formulário.
  *  Lançamento do módulo Fornecedor nasce 'pago' (dinheiro direto na loja) —
- *  só falta a auditoria do Financeiro (0269). */
+ *  só falta a auditoria do Financeiro (0269).
+ *  0281: update com payload EXPLÍCITO — rec.export() reenviava a data como
+ *  string vazia ('') e o derrubava na validação required/Min do PocketBase,
+ *  o que era a causa do bug "editar saída não salva". Campos não editáveis
+ *  (loja_atuante_id, auditoria, despesas) nunca saem do cliente. */
 export async function salvarValorConsolidado(
   lojaId: string,
   id: string | null,
@@ -343,25 +355,23 @@ export async function salvarValorConsolidado(
 ): Promise<void> {
   // competência (mes) = mês da data do lançamento (0277)
   const mes = dados.data ? mesDeDataIso(dados.data) : dados.mes
+  const payload = {
+    mes,
+    fornecedor: dados.fornecedor,
+    categoria: dados.categoria ?? '',
+    valor: Number(dados.valor) || 0,
+    quantidade: Number(dados.quantidade) || 0,
+    observacao: dados.observacao ?? '',
+    tipo: dados.tipo === 'entrada' ? 'entrada' : 'saida',
+    data: dados.data || `${mes}-01 00:00:00.000Z`,
+  }
   if (id) {
-    const rec = await pb.collection(COLECAO_FORNECEDOR_VALORES).getOne(id)
-    rec.set('mes', mes)
-    rec.set('fornecedor', dados.fornecedor)
-    rec.set('categoria', dados.categoria)
-    rec.set('valor', dados.valor)
-    rec.set('quantidade', dados.quantidade)
-    rec.set('observacao', dados.observacao)
-    rec.set('tipo', dados.tipo || 'saida')
-    rec.set('data', dados.data || `${mes}-01 00:00:00.000Z`)
-    await pb.collection(COLECAO_FORNECEDOR_VALORES).update(rec.id, rec.export())
+    await pb.collection(COLECAO_FORNECEDOR_VALORES).update(id, payload)
     return
   }
   await pb.collection(COLECAO_FORNECEDOR_VALORES).create({
     loja_atuante_id: lojaId,
-    ...dados,
-    mes,
-    tipo: dados.tipo || 'saida',
-    data: dados.data || `${mes}-01 00:00:00.000Z`,
+    ...payload,
   })
 }
 
