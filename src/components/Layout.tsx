@@ -15,8 +15,6 @@ import {
   Receipt,
   Wallet,
   Mail,
-  Truck,
-  AlertTriangle,
   Target,
   ArrowLeftRight,
   UploadCloud,
@@ -269,15 +267,6 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           icon: Mail,
           visible: can('fechamentos', 'visualizar') || isAdmin,
         },
-        ...(lojaAtiva?.modulo_fornecedor
-          ? [{ label: 'Fornecedor', path: '/fornecedor', icon: Truck, visible: true }]
-          : []),
-        {
-          label: 'Ocorrências',
-          path: '/ocorrencias',
-          icon: AlertTriangle,
-          visible: can('ocorrencias', 'visualizar') || isAdmin,
-        },
         {
           label: 'Metas',
           path: '/metas',
@@ -301,6 +290,22 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           path: '/despesas',
           icon: Wallet,
           visible: can('despesas', 'visualizar') || isAdmin || perfil === 'Financeiro',
+        },
+        {
+          label: 'Pix Fornecedor',
+          path: '/pix-fornecedor',
+          icon: QrCode,
+          // Módulo restrito às lojas L06 e L11 (mesma regra do gate de rota em App.tsx);
+          // perfis de escritório (Admin/Financeiro/Auxiliar) mantêm o acesso
+          visible: isAdmin || ['Financeiro', 'Auxiliar Financeiro'].includes(perfil || ''),
+        },
+        {
+          label: 'Fornecedor',
+          path: '/fornecedores-base',
+          icon: NotebookText,
+          // Módulo restrito às lojas L06 e L11 (mesma regra do gate de rota em App.tsx);
+          // perfis de escritório (Admin/Financeiro/Auxiliar) mantêm o acesso
+          visible: isAdmin || ['Financeiro', 'Auxiliar Financeiro'].includes(perfil || ''),
         },
         {
           label: 'Cartão da Empresa',
@@ -383,30 +388,6 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           label: 'Perdas',
           path: '/perdas',
           icon: PackageMinus,
-          // Módulo restrito às lojas L06 e L11 (mesma regra do gate de rota em App.tsx);
-          // perfis de escritório (Admin/Financeiro/Auxiliar) mantêm o acesso
-          visible:
-            !isPerfilLojaOuGerente ||
-            lojaPodeVerPerdas ||
-            isAdmin ||
-            ['Financeiro', 'Auxiliar Financeiro'].includes(perfil || ''),
-        },
-        {
-          label: 'Pix Fornecedor',
-          path: '/pix-fornecedor',
-          icon: QrCode,
-          // Módulo restrito às lojas L06 e L11 (mesma regra do gate de rota em App.tsx);
-          // perfis de escritório (Admin/Financeiro/Auxiliar) mantêm o acesso
-          visible:
-            !isPerfilLojaOuGerente ||
-            lojaPodeVerPerdas ||
-            isAdmin ||
-            ['Financeiro', 'Auxiliar Financeiro'].includes(perfil || ''),
-        },
-        {
-          label: 'Fornecedor',
-          path: '/fornecedores-base',
-          icon: NotebookText,
           // Módulo restrito às lojas L06 e L11 (mesma regra do gate de rota em App.tsx);
           // perfis de escritório (Admin/Financeiro/Auxiliar) mantêm o acesso
           visible:

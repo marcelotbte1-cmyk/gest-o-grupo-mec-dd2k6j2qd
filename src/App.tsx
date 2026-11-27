@@ -14,7 +14,6 @@ import FechamentoDetalhe from '@/pages/FechamentoDetalhe'
 import FechamentosLista from '@/pages/FechamentosLista'
 import Caixinha from '@/pages/Caixinha'
 import Envelopes from '@/pages/Envelopes'
-import Fornecedor from '@/pages/Fornecedor'
 import Ocorrencias from '@/pages/Ocorrencias'
 import Metas from '@/pages/Metas'
 import Impostos from '@/pages/Impostos'
@@ -309,14 +308,6 @@ export function App() {
                   element={
                     <ProtectedRoute>
                       <Envelopes />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/fornecedor"
-                  element={
-                    <ProtectedRoute>
-                      <Fornecedor />
                     </ProtectedRoute>
                   }
                 />
