@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-26T23:56:31.553Z",
+  "generatedAt": "2026-11-27T00:18:57.483Z",
   "collections": [
     {
       "name": "users",
@@ -7384,6 +7384,12 @@
           "type": "number",
           "required": false,
           "system": false
+        },
+        {
+          "name": "destino_auditoria",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -9362,6 +9368,12 @@
           "type": "date",
           "required": false,
           "system": false
+        },
+        {
+          "name": "destino_auditoria",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -9601,6 +9613,12 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "destino_auditoria",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [

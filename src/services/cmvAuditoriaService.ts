@@ -11,6 +11,9 @@
  * Idempotência: se despesas_geradas_ids já existe e não é re-auditoria, não
  * duplica. Re-auditar (regerar=true) desfaz a despesa vinculada — preservando
  * parcela Paga, como no Cartão — e regenera com o valor atual.
+ *
+ * Destino (CANAIS/COZINHA): quando `partes` vem preenchido, gera uma despesa por
+ * loja com o valor de cada parte; sem `partes`, usa a loja única do lançamento.
  */
 import pb from '@/lib/pocketbase/client'
 import { extrairParteDataIso } from '@/lib/datasBr'
@@ -129,6 +132,8 @@ export async function gerarDespesaCmvDaAuditoria(params: {
   fornecedorNome: string
   valor: number
   descricao?: string
+  /** Partes por loja (destino CANAIS/COZINHA). Sem partes: loja única com o valor total. */
+  partes?: Array<{ lojaId: string; valor: number }>
   despesasGeradasIds?: string[]
   regerar?: boolean
   usuario_id?: string
@@ -154,6 +159,7 @@ export async function gerarDespesaCmvDaAuditoria(params: {
   }`.trim()
 
   const idsFinais: string[] = []
+  const lojasVivas = new Set<string>()
   let criadas = 0
   let preservadas = 0
 
@@ -167,23 +173,40 @@ export async function gerarDespesaCmvDaAuditoria(params: {
       if (preservado) {
         idsFinais.push(preservado)
         preservadas++
+        try {
+          const rec = await pb.collection('despesas_lancamentos').getOne(preservado)
+          if (rec?.loja_id) lojasVivas.add(rec.loja_id)
+        } catch {
+          /* segue */
+        }
       }
     }
   }
 
-  // Despesa viva (preservada) já representa este lançamento — não duplica
-  if (idsFinais.length === 0) {
+  const partes =
+    params.partes && params.partes.length > 0
+      ? params.partes
+      : [{ lojaId: params.lojaId, valor: params.valor }]
+  const nPartes = partes.length
+  let erroCriacao: string | null = null
+
+  for (let i = 0; i < nPartes; i++) {
+    const parte = partes[i]
+    // Despesa viva (preservada) já representa esta parte — não duplica
+    if (lojasVivas.has(parte.lojaId)) continue
+    if (nPartes === 1 && idsFinais.length > 0) continue
+
     try {
       const criada = await salvarLancamentoDespesa({
         tipo: 'fornecedor',
         classificacao: 'CMV',
-        loja_id: params.lojaId,
+        loja_id: parte.lojaId,
         data: params.data,
         competencia: params.competencia,
         fornecedor_id: fornecedorDreId,
         fornecedor_nome: params.fornecedorNome,
-        valor: params.valor,
-        observacao: observacao,
+        valor: parte.valor,
+        observacao: nPartes > 1 ? `${observacao} (Rateio ${i + 1}/${nPartes} lojas)` : observacao,
         usuario_id: params.usuario_id,
         usuario_nome: params.usuario_nome,
         qtd_parcelas: 1,
@@ -196,11 +219,12 @@ export async function gerarDespesaCmvDaAuditoria(params: {
       const msg =
         errDesp?.response?.message || errDesp?.message || String(errDesp || 'erro desconhecido')
       console.error('Erro ao gerar despesa CMV da auditoria:', errDesp)
-      throw new Error(`Falha ao gerar despesa CMV na DRE: ${msg}`)
+      erroCriacao = `Falha ao gerar despesa CMV na DRE: ${msg}`
+      break
     }
   }
 
-  // Vincula os ids no lançamento de origem
+  // Vincula os ids no lançamento de origem (mesmo parcial, para o desfazer funcionar)
   try {
     const colecao = params.origem === 'fornecedores' ? 'fornecedor_valores' : 'pix_fornecedor'
     await pb.collection(colecao).update(params.id, { despesas_geradas_ids: idsFinais })
@@ -208,6 +232,7 @@ export async function gerarDespesaCmvDaAuditoria(params: {
     console.warn('Aviso ao vincular despesas geradas ao lançamento de origem:', errVinc)
   }
 
+  if (erroCriacao) throw new Error(erroCriacao)
   return { idsDespesas: idsFinais, criadas, preservadas }
 }
 
