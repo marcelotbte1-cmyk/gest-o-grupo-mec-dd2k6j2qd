@@ -1,6 +1,69 @@
 import * as XLSX from 'xlsx'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
 import pb from '@/lib/pocketbase/client'
+=======
+import * as XLSX from 'xlsx'
+import { capitalizarTitulo } from '@/lib/capitalizacao'
+import pb from '@/lib/pocketbase/client'
+=======
+import * as XLSX from 'xlsx'
+import { capitalizarTitulo } from '@/lib/capitalizacao'
+=======
+import * as XLSX from 'xlsx'
+import { capitalizarTitulo } from '@/lib/capitalizacao'
+import pb from '@/lib/pocketbase/client'
+import { salvarLancamentoDespesa } from '@/services/despesas'
+=======
+}
+
+export async function listarRegistrosPerdas( from '@/lib/capitalizacao'
+import pb from '@/lib/pocketbase/client'
+=======
+import * as XLSX from 'xlsx'
+import { capitalizarTitulo } from '@/lib/capitalizacao'
+import pb from '@/lib/pocketbase/client'
+=======
+}
+import pb from '@/lib/pocketbase/client'
+import { salvarLancamentoDespesa } from '@/services/despesas'
+=======
+import * as XLSX from 'xlsx'
+import { capitalizarTitulo } from '@/lib/capitalizacao'
+import pb from '@/lib/pocketbase/client'
+import { salvarLancamentoDespesa } from '@/services/despesas'
+=======
+
+export async function listarRegistrosPerdas( from '@/lib/capitalizacao'
+import pb from '@/lib/pocketbase/client'
+=======
+import * as XLSX from 'xlsx'
+import { capitalizarTitulo } from '@/lib/capitalizacao'
+import pb from '@/lib/pocketbase/client'
+=======
+import * as XLSX from 'xlsx'
+import { capitalizarTitulo } from '@/lib/capitalizacao'
+=======
+import * as XLSX from 'xlsx'
+import { capitalizarTitulo } from '@/lib/capitalizacao'
+import pb from '@/lib/pocketbase/client'
+import { salvarLancamentoDespesa } from '@/services/despesas'
+=======
+}
+
+export async function listarRegistrosPerdas( from '@/lib/capitalizacao'
+import pb from '@/lib/pocketbase/client'
+=======
+import * as XLSX from 'xlsx'
+import { capitalizarTitulo } from '@/lib/capitalizacao'
+import pb from '@/lib/pocketbase/client'
+=======
+import * as XLSX from 'xlsx'
+import { capitalizarTitulo } from '@/lib/capitalizacao'
+=======
+}
+
+export async function listarRegistrosPerdas( from '@/lib/capitalizacao'
+import pb from '@/lib/pocketbase/client'
 import { salvarLancamentoDespesa } from '@/services/despesas'
 
 // ==========================================
@@ -14,6 +77,7 @@ export interface ProdutoCatalogoPerdas {
   loja_id: string
   codigo: string
   descricao: string
+  unidade?: string
   preco_custo: number
   preco_venda: number
   ativo: boolean
@@ -304,6 +368,71 @@ export async function listarProdutosCatalogo(
     sort: 'descricao',
   })
 }
+
+/** Próximo código sugerido para produto novo do catálogo da loja (máx. numérico + 1). */
+export async function sugerirCodigoProdutoCatalogo(lojaId: string): Promise<string> {
+  const existentes = await pb.collection('produtos_catalogo').getFullList<ProdutoCatalogoPerdas>({
+    filter: `loja_id = '${lojaId}'`,
+  })
+  let maior = 0
+  for (const p of existentes) {
+    const n = parseInt(p.codigo || '', 10)
+    if (Number.isFinite(n) && n > maior) maior = n
+  }
+  return String(maior + 1)
+}
+
+/** Cria um produto no catálogo da loja (uso manual, além do upload de planilha). */
+export async function criarProdutoCatalogo(
+  lojaId: string,
+  dados: {
+    codigo: string
+    descricao: string
+    unidade?: string
+    preco_custo: number
+    preco_venda: number
+  },
+): Promise<ProdutoCatalogoPerdas> {
+  const codigo = dados.codigo.trim() || (await sugerirCodigoProdutoCatalogo(lojaId))
+  const rec = await pb.collection('produtos_catalogo').create<ProdutoCatalogoPerdas>({
+    loja_id: lojaId,
+    codigo,
+    descricao: dados.descricao.trim(),
+    unidade: (dados.unidade || '').trim(),
+    preco_custo: dados.preco_custo || 0,
+    preco_venda: dados.preco_venda || 0,
+    ativo: true,
+  })
+  return rec
+}
+
+/** Atualiza um produto do catálogo (nome, unidade, preço/custo e venda). */
+export async function atualizarProdutoCatalogo(
+  id: string,
+  dados: {
+    codigo: string
+    descricao: string
+    unidade?: string
+    preco_custo: number
+    preco_venda: number
+    ativo: boolean
+  },
+): Promise<void> {
+  await pb.collection('produtos_catalogo').update(id, {
+    codigo: dados.codigo.trim(),
+    descricao: dados.descricao.trim(),
+    unidade: (dados.unidade || '').trim(),
+    preco_custo: dados.preco_custo || 0,
+    preco_venda: dados.preco_venda || 0,
+    ativo: dados.ativo,
+  })
+}
+
+/** Exclui um produto do catálogo da loja. */
+export async function excluirProdutoCatalogo(id: string): Promise<void> {
+  await pb.collection('produtos_catalogo').delete(id)
+}
+=======
 
 export async function listarRegistrosPerdas(
   lojaId: string,
