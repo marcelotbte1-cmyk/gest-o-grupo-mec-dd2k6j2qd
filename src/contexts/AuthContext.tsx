@@ -96,6 +96,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!userPerfil && userLojas.length > 0) {
         userPerfil = userLojas[0].perfil
       }
+      // Gerente real cadastrado com users.perfil 'Funcionário' (texto livre em
+      // /admin/usuarios): o vínculo ATIVO de gerência em usuarios_lojas define o
+      // papel efetivo — a migração 0290 já autoriza o servidor por vínculo. Sem
+      // esta promoção o front trataria o gerente como funcionário e esconderia
+      // o menu, a rota, a lista e os botões do histórico de folhas de ponto.
+      // Funcionário comum (vínculo não gerencial ou sem vínculo) continua com
+      // perfil 'Funcionário' — somente as próprias folhas, em modo leitura.
+      if (['funcionário', 'funcionario'].includes((userPerfil || '').trim().toLowerCase())) {
+        const vinculoGerencial = userLojas.find((ul) =>
+          (ul.perfil || '').trim().toLowerCase().includes('gerente'),
+        )
+        if (vinculoGerencial) {
+          userPerfil = 'Gerente de Loja'
+        }
+      }
       if (!userPerfil) {
         userPerfil =
           currentUser.email === 'marcelotbte1@gmail.com' ? 'Administrador' : 'Gerente de Loja'
