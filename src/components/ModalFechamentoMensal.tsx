@@ -23,7 +23,7 @@ import {
   Clock,
   Sparkles,
 } from 'lucide-react'
-import type { PontoFolha, DecisaoSaldoRH, TipoJornadaPonto } from '@/types'
+import type { PontoFolha, PontoLancamentoDiario, DecisaoSaldoRH, TipoJornadaPonto } from '@/types'
 import { minutosParaHora } from '@/lib/pontoCalculos'
 import {
   validarIntervalosCLTGrade,
@@ -53,8 +53,56 @@ export function ModalFechamentoMensal({
   isAdmin = false,
   onSucesso,
 }: ModalFechamentoMensalProps) {
-  const saldoNormal = folha?.saldo_normal_minutos || 0
-  const saldoFeriado = folha?.saldo_feriado_minutos || 0
+  // BASE DA DESTINAÇÃO = TOTAL ASSINADO (mesma régua do card "Banco de Horas" do
+  // cabeçalho da grade): soma dos saldos dos dias do mês (por banco_tipo) +
+  // acumulado anterior (saldo_inicial_*). folha.saldo_normal_minutos sozinho já
+  // ficou dessincronizado da soma dos dias (caso real 2:38 contra 2:53) — por
+  // isso o total é recalculado aqui dos lançamentos atuais.
+  const [lancamentosModal, setLancamentosModal] = useState<PontoLancamentoDiario[]>([])
+  const [saldosCarregados, setSaldosCarregados] = useState<boolean>(false)
+
+  useEffect(() => {
+    if (!aberto || !folha?.id) {
+      setLancamentosModal([])
+      setSaldosCarregados(false)
+      return
+    }
+    let vivo = true
+    setSaldosCarregados(false)
+    listarLancamentosFolha(folha.id)
+      .then((ls) => {
+        if (vivo) {
+          setLancamentosModal(ls)
+          setSaldosCarregados(true)
+        }
+      })
+      .catch(() => {
+        if (vivo) setSaldosCarregados(true)
+      })
+    return () => {
+      vivo = false
+    }
+  }, [aberto, folha?.id])
+
+  const acumuladoNormalMinutos = folha?.saldo_inicial_normal_minutos || 0
+  const acumuladoFeriadoMinutos = folha?.saldo_inicial_feriado_minutos || 0
+  let mesNormalMinutos = 0
+  let mesFeriadoMinutos = 0
+  for (const item of lancamentosModal) {
+    const saldoDia = item.saldo_dia_minutos || 0
+    if (!saldoDia) continue
+    if (item.banco_tipo === 'feriado') {
+      mesFeriadoMinutos += saldoDia
+    } else {
+      mesNormalMinutos += saldoDia
+    }
+  }
+  const saldoNormal = saldosCarregados
+    ? mesNormalMinutos + acumuladoNormalMinutos
+    : folha?.saldo_normal_minutos || 0
+  const saldoFeriado = saldosCarregados
+    ? mesFeriadoMinutos + acumuladoFeriadoMinutos
+    : folha?.saldo_feriado_minutos || 0
 
   // Decisão para Saldo Normal
   const [decisaoNormal, setDecisaoNormal] = useState<DecisaoSaldoRH>('repassar_integral')
@@ -111,7 +159,7 @@ export function ModalFechamentoMensal({
         setJustificativaDescarte('')
       }
     }
-  }, [folha])
+  }, [folha, saldoNormal, saldoFeriado])
 
   // Lógica de cálculo automático para repasse parcial (Normal)
   const handleMudarRepasseNormal = (valorRepasse: string) => {
@@ -353,6 +401,14 @@ export function ModalFechamentoMensal({
               </div>
             </div>
 
+            {saldosCarregados && (
+              <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded p-2 font-mono">
+                Detalhamento — dias do mês {minutosParaHora(mesNormalMinutos, true)} + acumulado
+                anterior {minutosParaHora(acumuladoNormalMinutos, true)} = total{' '}
+                {minutosParaHora(saldoNormal, true)}
+              </div>
+            )}
+
             <div className="space-y-2">
               <Label className="text-xs font-semibold text-slate-700">Decisão do RH:</Label>
               <RadioGroup
@@ -502,6 +558,14 @@ export function ModalFechamentoMensal({
                 {minutosParaHora(saldoFeriado, true)} ({((saldoFeriado || 0) / 60).toFixed(1)}h)
               </div>
             </div>
+
+            {saldosCarregados && (
+              <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded p-2 font-mono">
+                Detalhamento — dias do mês {minutosParaHora(mesFeriadoMinutos, true)} + acumulado
+                anterior {minutosParaHora(acumuladoFeriadoMinutos, true)} = total{' '}
+                {minutosParaHora(saldoFeriado, true)}
+              </div>
+            )}
 
             <div className="space-y-2">
               <Label className="text-xs font-semibold text-slate-700">Decisão do RH:</Label>
