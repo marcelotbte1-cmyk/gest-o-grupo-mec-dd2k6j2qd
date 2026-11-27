@@ -2,7 +2,7 @@
  * Gerador de PDF a partir de texto simples (pdf-lib via CDN) e carimbo de rubrica.
  * Usado pelo pacote de assinatura conjunta de documentos RH.
  */
-import { obterPDFLib } from './pdfLibLoader'
+import { obterPDFLib, obterPdfJs } from './pdfLibLoader'
 
 const MARGEM = 60
 const LARGURA_PAGINA = 595.28
@@ -124,11 +124,111 @@ export async function gerarPdfDeTexto(texto: string, titulo: string): Promise<Bl
   return new Blob([bytes as unknown as BlobPart], { type: 'application/pdf' })
 }
 
+type Retangulo = { x: number; y: number; largura: number; altura: number }
+
+function areaSobreposicao(a: Retangulo, b: Retangulo): number {
+  const larguraInter = Math.max(0, Math.min(a.x + a.largura, b.x + b.largura) - Math.max(a.x, b.x))
+  const alturaInter = Math.max(0, Math.min(a.y + a.altura, b.y + b.altura) - Math.max(a.y, b.y))
+  return larguraInter * alturaInter
+}
+
 /**
- * Aplica a rubrica (PNG data URL) em todas as páginas do PDF. Quando o PDF foi
- * gerado por gerarPdfDeTexto, a posição da linha de assinatura (nome/CPF do
- * funcionário) vem nos metadados (Keywords) e a rubrica é desenhada SOBRE essa
- * linha, junto ao nome/CPF; sem âncora, cai na área fixa do rodapé da última página.
+ * Extrai, por página, os retângulos ocupados por texto do PDF (via pdf.js),
+ * para que a rubrica e as linhas de identificação sejam desenhadas em área
+ * livre, sem cobrir conteúdo existente do documento (ex.: o nome impresso
+ * do colaborador próximo ao rodapé).
+ */
+async function extrairRetangulosTextoPdf(
+  pdfBytes: ArrayBuffer | Uint8Array,
+): Promise<Retangulo[][]> {
+  const pdfjs = await obterPdfJs()
+  // pdf.js transfere/detacha o buffer passado — trabalha sempre sobre uma cópia
+  const copia = new Uint8Array(
+    pdfBytes instanceof Uint8Array ? pdfBytes : new Uint8Array(pdfBytes),
+  ).slice()
+  const carregado = await pdfjs.getDocument({ data: copia }).promise
+  const saida: Retangulo[][] = []
+  try {
+    for (let i = 1; i <= carregado.numPages; i++) {
+      const page = await carregado.getPage(i)
+      const viewport = page.getViewport({ scale: 1 })
+      const conteudo = await page.getTextContent()
+      const rets: Retangulo[] = []
+      for (const item of conteudo.items as any[]) {
+        if (!item || !item.str || !item.str.trim()) continue
+        const tx = pdfjs.Util.transform(viewport.transform, item.transform)
+        const alturaFonte = Math.max(6, Math.hypot(tx[2], tx[3]) || item.height || 10)
+        const largura = item.width || alturaFonte * 0.6 * item.str.length
+        // tx[5] é a linha de base medida a partir do TOPO (viewport scale 1)
+        const yBase = viewport.height - tx[5]
+        rets.push({
+          x: tx[4] - 2,
+          y: yBase - alturaFonte - 2,
+          largura: largura + 4,
+          altura: alturaFonte + 4,
+        })
+      }
+      saida.push(rets)
+      page.cleanup()
+    }
+  } finally {
+    try {
+      await carregado.destroy()
+    } catch {
+      // best-effort
+    }
+  }
+  return saida
+}
+
+/**
+ * Procura posição livre (sem sobrepor nenhum retângulo de texto) para uma caixa
+ * de largura x altura na página. Varre a faixa do rodapé de baixo para cima;
+ * se nenhum ponto estiver totalmente livre, devolve o de menor sobreposição.
+ * `ordemX` define a preferência horizontal (rubrica à direita, bloco à esquerda).
+ */
+function encontrarPosicaoLivre(
+  rets: Retangulo[],
+  largura: number,
+  altura: number,
+  larguraPagina: number,
+  alturaPagina: number,
+  ordemX: 'direita' | 'esquerda' = 'direita',
+): { x: number; y: number; sobreposicao: number } {
+  const margemX = 30
+  const margemY = 16
+  const xsPreferidos =
+    ordemX === 'direita'
+      ? [larguraPagina - largura - margemX, margemX, (larguraPagina - largura) / 2]
+      : [margemX, larguraPagina - largura - margemX, (larguraPagina - largura) / 2]
+  const xs = xsPreferidos.filter((x) => x >= 0 && x + largura <= larguraPagina + 1)
+  let melhor: { x: number; y: number; sobreposicao: number } | null = null
+  for (const x of xs) {
+    for (let y = margemY; y + altura <= alturaPagina - margemY + 1; y += 10) {
+      const caixa: Retangulo = { x, y, largura, altura }
+      let sobre = 0
+      for (const r of rets) {
+        sobre += areaSobreposicao(caixa, r)
+        if (sobre > 0 && melhor && sobre >= melhor.sobreposicao) break
+      }
+      if (sobre === 0) return { x, y, sobreposicao: 0 }
+      if (!melhor || sobre < melhor.sobreposicao) melhor = { x, y, sobreposicao: sobre }
+    }
+  }
+  return (
+    melhor || { x: Math.max(0, larguraPagina - largura - margemX), y: margemY, sobreposicao: 0 }
+  )
+}
+
+/**
+ * Aplica a rubrica (PNG data URL) em todas as páginas do PDF.
+ * - PDF gerado pelo sistema (âncora MEC_ASS_LINHA nos metadados): a rubrica é
+ *   desenhada SOBRE a linha de assinatura, junto ao nome/CPF — comportamento
+ *   preservado.
+ * - PDF sem âncora (modelos uploadados pelo RH): a posição é detectada por
+ *   área livre — a rubrica e as linhas de identificação (nome, CPF, data/hora)
+ *   são desenhadas sem sobrepor texto existente do documento, reduzindo a
+ *   rubrica se necessário; sem texto mapeado, cai na área fixa do rodapé.
  */
 export async function carimbarRubricaEmPdf(
   pdfBytes: ArrayBuffer | Uint8Array,
@@ -169,6 +269,18 @@ export async function carimbarRubricaEmPdf(
   const ancoraValida =
     ancora && ancora.pagina >= 0 && ancora.pagina < paginas.length ? ancora : null
 
+  // Mapa de texto por página (só é necessário quando NÃO há âncora).
+  // Se a extração falhar (CDN indisponível, PDF corrompido), cai no comportamento
+  // antigo de posição fixa.
+  let retangulosPorPagina: Retangulo[][] | null = null
+  if (!ancoraValida) {
+    try {
+      retangulosPorPagina = await extrairRetangulosTextoPdf(pdfBytes)
+    } catch {
+      retangulosPorPagina = null
+    }
+  }
+
   paginas.forEach((p, i) => {
     // Rubrica sobre a linha de assinatura do documento (na página onde ela está)
     if (ancoraValida && i === ancoraValida.pagina) {
@@ -186,21 +298,55 @@ export async function carimbarRubricaEmPdf(
       return
     }
 
-    // Demais páginas: marca discreta de rubrica no rodapé
+    // Sem âncora: procura área livre para a rubrica, tentando a escala cheia e
+    // reduzindo (0.28 → 0.13) até não cobrir texto existente da página.
+    const rets = (retangulosPorPagina && retangulosPorPagina[i]) || []
+    const larguraPagina = p.getWidth()
+    const alturaPagina = p.getHeight()
+    let escolha: { x: number; y: number; escala: number; sobreposicao: number } | null = null
+    for (const escalaTentativa of [0.28, 0.22, 0.17, 0.13]) {
+      const wT = png.width * escalaTentativa
+      const hT = png.height * escalaTentativa
+      const pos = encontrarPosicaoLivre(rets, wT, hT, larguraPagina, alturaPagina, 'direita')
+      if (!escolha || pos.sobreposicao < escolha.sobreposicao) {
+        escolha = { ...pos, escala: escalaTentativa }
+      }
+      if (escolha.sobreposicao === 0) break
+    }
+    const escolhaFinal = escolha || { x: larguraPagina - w - 40, y: 30, escala, sobreposicao: 0 }
+    const wFinal = png.width * escolhaFinal.escala
+    const hFinal = png.height * escolhaFinal.escala
     p.drawImage(png, {
-      x: p.getWidth() - w - 40,
-      y: 30,
-      width: w,
-      height: h,
+      x: escolhaFinal.x,
+      y: escolhaFinal.y,
+      width: wFinal,
+      height: hFinal,
       opacity: 0.95,
     })
+    // A rubrica passa a ocupar a área — o bloco de identificação não pode cobri-la
+    rets.push({ x: escolhaFinal.x, y: escolhaFinal.y, largura: wFinal, altura: hFinal })
 
-    // Última página sem linha detectada: linhas de identificação no rodapé
+    // Última página sem linha detectada: linhas de identificação em área livre
     if (i === paginas.length - 1 && linhasSanitizadas.length) {
-      let ty = 30 + h + 10
+      const TAM = 7.5
+      const PASSO = 10
+      const larguraBloco = Math.min(
+        Math.max(...linhasSanitizadas.map((l) => font.widthOfTextAtSize(l, TAM))),
+        larguraPagina - 60,
+      )
+      const alturaBloco = linhasSanitizadas.length * PASSO
+      const posBloco = encontrarPosicaoLivre(
+        rets,
+        larguraBloco,
+        alturaBloco,
+        larguraPagina,
+        alturaPagina,
+        'esquerda',
+      )
+      let ty = posBloco.y + alturaBloco - TAM
       for (const linha of linhasSanitizadas) {
-        p.drawText(linha, { x: 40, y: ty, size: 7.5, font, color: rgb(0.25, 0.25, 0.25) })
-        ty -= 10
+        p.drawText(linha, { x: posBloco.x, y: ty, size: TAM, font, color: rgb(0.25, 0.25, 0.25) })
+        ty -= PASSO
       }
     }
   })
