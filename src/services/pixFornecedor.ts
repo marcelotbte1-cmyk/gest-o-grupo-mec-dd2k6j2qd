@@ -42,6 +42,7 @@ export interface FiltroPixFornecedor {
   status?: string
   dataInicio?: string
   dataFim?: string
+  statusPagamento?: string // 'pago' | 'a_pagar' (0269)
 }
 
 export function normalizarStatus(valor: unknown): string {
@@ -194,9 +195,20 @@ export async function listarPix(
 ): Promise<RegistroPixFornecedor[]> {
   const partes: string[] = [`loja_atuante_id="${lojaId}"`]
   if (filtro.fornecedor) partes.push(`fornecedor_nome="${filtro.fornecedor}"`)
-  if (filtro.status) partes.push(`status="${filtro.status}"`)
   if (filtro.dataInicio) partes.push(`data>="${filtro.dataInicio}"`)
   if (filtro.dataFim) partes.push(`data<="${filtro.dataFim}"`)
+  // O filtro de status considera status_pagamento (0269: pago/a_pagar), não só
+  // o campo antigo 'status'. Registros anteriores à evolução (sem
+  // status_pagamento) continuam filtrando pelo legado 'status'.
+  if (filtro.statusPagamento) {
+    partes.push(
+      filtro.statusPagamento === 'pago'
+        ? `(status_pagamento="pago" || (status_pagamento="" && status="Pago"))`
+        : `(status_pagamento="a_pagar" || (status_pagamento="" && status!="Pago" && status!="Cancelado"))`,
+    )
+  } else if (filtro.status) {
+    partes.push(`status="${filtro.status}"`)
+  }
   try {
     const recs = await pb.collection('pix_fornecedor').getFullList({
       filter: partes.join(' && '),
