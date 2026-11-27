@@ -15,14 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card } from '@/components/ui/card'
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
   Select,
   SelectContent,
@@ -55,12 +48,8 @@ import {
   calcularSaldoCompetencia,
   type RegistroValorCompleto,
   type RegistroFornecedorBase,
+  situacaoPagamentoValor,
 } from '@/services/fornecedorBase'
-import {
-  DESTINOS_AUDITORIA,
-  LABELS_DESTINO_AUDITORIA,
-  type DestinoAuditoria,
-} from '@/services/destinoAuditoria'
 
 interface Props {
   lojaId: string
@@ -89,8 +78,7 @@ export default function FornecedorBase({ lojaId }: Props) {
   })
   const [salvandoValor, setSalvandoValor] = useState(false)
   const [processandoAuditoria, setProcessandoAuditoria] = useState<string | null>(null)
-  const [valorParaAuditar, setValorParaAuditar] = useState<RegistroValorCompleto | null>(null)
-  const [destinoAuditoria, setDestinoAuditoria] = useState<DestinoAuditoria | ''>('')
+  const [filtroFornecedor, setFiltroFornecedor] = useState('todos')
   const [mesesFechados, setMesesFechados] = useState<Set<string>>(new Set())
   const [processandoFechamento, setProcessandoFechamento] = useState(false)
   const [dialogFechamento, setDialogFechamento] = useState(false)
@@ -102,7 +90,10 @@ export default function FornecedorBase({ lojaId }: Props) {
     if (!lojaId) return
     setCarregando(true)
     const [vals, forns, fechadas] = await Promise.all([
-      listarValoresConsolidados(lojaId),
+      listarValoresConsolidados(lojaId, {
+        mes: competencia,
+        fornecedor: filtroFornecedor && filtroFornecedor !== 'todos' ? filtroFornecedor : undefined,
+      }),
       listarFornecedoresBase(lojaId),
       listarCompetenciasFechadas(lojaId, 'fornecedores'),
     ])
@@ -110,7 +101,7 @@ export default function FornecedorBase({ lojaId }: Props) {
     setFornecedores(forns)
     setMesesFechados(new Set(fechadas.map((c) => c.mes)))
     setCarregando(false)
-  }, [lojaId])
+  }, [lojaId, competencia, filtroFornecedor])
 
   useEffect(() => {
     carregar()
@@ -127,8 +118,6 @@ export default function FornecedorBase({ lojaId }: Props) {
     () => calcularSaldoCompetencia(valoresCompetencia),
     [valoresCompetencia],
   )
-
-  const lancamentosDe = (fornNome: string) => valores.filter((v) => v.fornecedor === fornNome)
 
   const abrirNovoValor = () => {
     setEditandoValor(null)
@@ -230,7 +219,7 @@ export default function FornecedorBase({ lojaId }: Props) {
       toast({ title: 'Somente Financeiro/Admin pode auditar', variant: 'destructive' })
       return
     }
-    // Reabrir auditoria não pede destino; auditar abre diálogo com o seletor
+    // Auditoria direta, sem diálogo de destino — o CMV cai na loja do lançamento
     if (v.auditado) {
       setProcessandoAuditoria(v.id)
       try {
@@ -248,18 +237,10 @@ export default function FornecedorBase({ lojaId }: Props) {
       }
       return
     }
-    setDestinoAuditoria('')
-    setValorParaAuditar(v)
-  }
-
-  const confirmarAuditoria = async () => {
-    const v = valorParaAuditar
-    if (!v) return
     setProcessandoAuditoria(v.id)
     try {
-      await auditarValorConsolidado(v.id, user?.id, false, destinoAuditoria || null)
+      await auditarValorConsolidado(v.id, user?.id, false, null)
       toast({ title: 'Lançamento auditado' })
-      setValorParaAuditar(null)
       carregar()
     } catch (e: any) {
       toast({
@@ -380,6 +361,22 @@ export default function FornecedorBase({ lojaId }: Props) {
             />
           </div>
           <div>
+            <p className="text-xs uppercase text-muted-foreground">Fornecedor</p>
+            <Select value={filtroFornecedor} onValueChange={setFiltroFornecedor}>
+              <SelectTrigger className="w-56" aria-label="Filtrar por fornecedor">
+                <SelectValue placeholder="Todos" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="todos">Todos</SelectItem>
+                {fornecedores.map((f) => (
+                  <SelectItem key={f.id} value={f.nome}>
+                    {f.nome}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div>
             <p className="text-xs uppercase text-muted-foreground">Total da Competência</p>
             <p className="text-xl font-semibold">{formatarValorBR(totalCompetencia)}</p>
           </div>
@@ -401,7 +398,7 @@ export default function FornecedorBase({ lojaId }: Props) {
               <TableHead>Mês</TableHead>
               <TableHead>Fornecedor</TableHead>
               <TableHead className="text-right">Valor</TableHead>
-              <TableHead>Status</TableHead>
+              <TableHead>Pagamento</TableHead>
               <TableHead>Auditoria</TableHead>
               <TableHead className="text-right">Ações</TableHead>
             </TableRow>
@@ -427,7 +424,14 @@ export default function FornecedorBase({ lojaId }: Props) {
                     <TableCell>{v.mes}</TableCell>
                     <TableCell>{v.fornecedor}</TableCell>
                     <TableCell className="text-right">{formatarValorBR(v.valor)}</TableCell>
-                    <TableCell>Pago</TableCell>
+                    <TableCell>
+                      {(() => {
+                        const sit = situacaoPagamentoValor(v)
+                        return sit.pago
+                          ? `Pago em ${sit.pagoEm ? formatarDataBR(sit.pagoEm) : '—'}`
+                          : 'A pagar'
+                      })()}
+                    </TableCell>
                     <TableCell>
                       {v.auditado
                         ? `Auditada em ${v.auditado_em ? formatarDataBR(v.auditado_em) : '—'}`
@@ -569,92 +573,6 @@ export default function FornecedorBase({ lojaId }: Props) {
               </Button>
             </div>
           </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* Auditoria Financeira — seletor de destino CANAIS/COZINHA (opcional) */}
-      <Dialog
-        open={Boolean(valorParaAuditar)}
-        onOpenChange={(aberto) => !aberto && setValorParaAuditar(null)}
-      >
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold text-slate-900">
-              Auditoria Financeira
-            </DialogTitle>
-            <DialogDescription className="text-xs text-slate-600">
-              Confirme a auditoria do lançamento e, se quiser, escolha um destino fixo com rateio
-              pronto.
-            </DialogDescription>
-          </DialogHeader>
-          {valorParaAuditar && (
-            <div className="space-y-3 text-xs">
-              <div className="bg-slate-50 p-3 rounded border space-y-1">
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Fornecedor:</span>
-                  <strong className="text-slate-900">{valorParaAuditar.fornecedor}</strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Valor:</span>
-                  <strong className="text-slate-900">
-                    {formatarValorBR(valorParaAuditar.valor)}
-                  </strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Data:</span>
-                  <span className="text-slate-900">
-                    {valorParaAuditar.data
-                      ? formatarDataBR(valorParaAuditar.data)
-                      : valorParaAuditar.mes}
-                  </span>
-                </div>
-              </div>
-
-              <div>
-                <Label htmlFor="forn-destino-auditoria" className="text-xs font-semibold">
-                  Destino da Auditoria (Opcional)
-                </Label>
-                <Select
-                  value={destinoAuditoria}
-                  onValueChange={(v) => setDestinoAuditoria((v || '') as DestinoAuditoria | '')}
-                >
-                  <SelectTrigger id="forn-destino-auditoria" className="h-8 text-xs mt-1">
-                    <SelectValue placeholder="Sem destino fixo" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={'' as string} className="text-xs">
-                      Sem destino fixo — usa a loja do lançamento
-                    </SelectItem>
-                    {DESTINOS_AUDITORIA.map((d) => (
-                      <SelectItem key={d} value={d} className="text-xs">
-                        {LABELS_DESTINO_AUDITORIA[d]}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {destinoAuditoria && (
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    {destinoAuditoria === 'CANAIS'
-                      ? '100% do valor para a L02 (Canais).'
-                      : '70% do valor para a L06 e 30% para a L11 (Cozinha).'}
-                  </p>
-                )}
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <Button
-                  variant="outline"
-                  onClick={() => setValorParaAuditar(null)}
-                  disabled={Boolean(processandoAuditoria)}
-                >
-                  Cancelar
-                </Button>
-                <Button onClick={confirmarAuditoria} disabled={Boolean(processandoAuditoria)}>
-                  {processandoAuditoria ? 'Auditando...' : 'Confirmar Auditoria'}
-                </Button>
-              </div>
-            </div>
-          )}
         </DialogContent>
       </Dialog>
 

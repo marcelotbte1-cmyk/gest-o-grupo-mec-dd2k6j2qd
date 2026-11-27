@@ -58,6 +58,9 @@ export interface RegistroValorConsolidado {
   observacao: string
   tipo?: string // 'entrada' | 'saida' (0277)
   data?: string // data do lançamento (0277)
+  status_pagamento?: string // 'pago' | 'a_pagar' (0283)
+  pago_em?: string // data do pagamento (0283)
+  pago_por?: string // usuário que marcou como pago (0283)
   created: string
   updated: string
 }
@@ -384,6 +387,18 @@ export type RegistroValorCompleto = RegistroValorConsolidado & {
   auditado_em?: string
   auditado_por?: string
   auditado_por_expand?: { name?: string }
+}
+
+/** Situação de pagamento do lançamento: status_pagamento (0283) com fallback
+ *  ao campo legado (data do lançamento = pago, módulo nasce pago). */
+export function situacaoPagamentoValor(
+  r: Pick<RegistroValorConsolidado, 'status_pagamento' | 'pago_em' | 'data' | 'mes'>,
+): { pago: boolean; pagoEm: string } {
+  if (r.status_pagamento === 'a_pagar') return { pago: false, pagoEm: '' }
+  if (r.status_pagamento === 'pago')
+    return { pago: true, pagoEm: r.pago_em || r.data || `${r.mes}-01` }
+  // legado: sem status → tratado como pago (dinheiro direto na loja)
+  return { pago: true, pagoEm: r.pago_em || r.data || `${r.mes}-01` }
 }
 
 /** Auditoria do lançamento do Fornecedor (só Financeiro/Admin chamam).
