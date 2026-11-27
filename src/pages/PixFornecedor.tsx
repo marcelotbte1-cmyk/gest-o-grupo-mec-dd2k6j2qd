@@ -9,7 +9,6 @@
  * Texto linear, sem badges.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { BookOpen } from 'lucide-react'
 import pb from '@/lib/pocketbase/client'
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/contexts/AuthContext'
@@ -119,6 +118,7 @@ export default function PixFornecedor({ lojaId }: Props) {
   const [processandoLote, setProcessandoLote] = useState(false)
   const [competenciaFechada, setCompetenciaFechada] = useState(false)
   const [modalBaseAberto, setModalBaseAberto] = useState(false)
+  const [modalBaseModoNovo, setModalBaseModoNovo] = useState(false)
   const inputArquivo = useRef<HTMLInputElement>(null)
 
   const carregar = useCallback(async () => {
@@ -606,12 +606,21 @@ export default function PixFornecedor({ lojaId }: Props) {
           )}
           <Button
             variant="outline"
-            size="icon"
-            aria-label="Base de Fornecedores"
-            title="Base de Fornecedores"
-            onClick={() => setModalBaseAberto(true)}
+            onClick={() => {
+              setModalBaseModoNovo(true)
+              setModalBaseAberto(true)
+            }}
           >
-            <BookOpen className="h-4 w-4" />
+            Novo Fornecedor
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => {
+              setModalBaseModoNovo(false)
+              setModalBaseAberto(true)
+            }}
+          >
+            Base de Fornecedores
           </Button>
           <Button variant="outline" onClick={() => setDialogImportar(true)}>
             Importar Planilha
@@ -1061,8 +1070,10 @@ export default function PixFornecedor({ lojaId }: Props) {
       <ModalFornecedoresBase
         lojaId={lojaId}
         aberto={modalBaseAberto}
+        modoNovo={modalBaseModoNovo}
         onFechar={() => {
           setModalBaseAberto(false)
+          setModalBaseModoNovo(false)
           listarNomesFornecedoresBase(lojaId).then(setFornecedoresBase)
         }}
       />

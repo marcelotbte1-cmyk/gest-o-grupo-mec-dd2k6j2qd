@@ -41,6 +41,7 @@ import {
 import pb from '@/lib/pocketbase/client'
 import { formatarMoeda } from '@/lib/formatters'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
+import ModalCatalogoProdutos from '@/components/perdas/ModalCatalogoProdutos'
 
 interface LojaSimples {
   id: string
@@ -104,6 +105,8 @@ export default function Perdas() {
   const [dialogReabrir, setDialogReabrir] = useState(false)
   const [justificativaReabrir, setJustificativaReabrir] = useState('')
   const [reabrindo, setReabrindo] = useState(false)
+
+  const [modalCatalogoAberto, setModalCatalogoAberto] = useState(false)
 
   const inputArquivoRef = useRef<HTMLInputElement>(null)
   const inputBuscaRef = useRef<HTMLInputElement>(null)
@@ -493,6 +496,13 @@ export default function Perdas() {
                   inventário/baixa são ignorados.
                 </p>
                 <div className="flex flex-wrap items-center gap-3">
+                  <Button
+                    variant="outline"
+                    onClick={() => setModalCatalogoAberto(true)}
+                    disabled={!lojaId}
+                  >
+                    Catálogo de Produtos
+                  </Button>
                   <input
                     ref={inputArquivoRef}
                     type="file"
@@ -806,6 +816,13 @@ export default function Perdas() {
           </>
         )}
       </div>
+
+      <ModalCatalogoProdutos
+        lojaId={lojaId}
+        aberto={modalCatalogoAberto}
+        onFechar={() => setModalCatalogoAberto(false)}
+        onAlterado={() => carregarDados()}
+      />
 
       <Dialog open={dialogReabrir} onOpenChange={setDialogReabrir}>
         <DialogContent>

@@ -31,6 +31,8 @@ interface Props {
   lojaId: string
   aberto: boolean
   onFechar: () => void
+  /** Quando true, ao abrir o modal limpa o formulário para incluir um fornecedor novo. */
+  modoNovo?: boolean
 }
 
 interface FormForn {
@@ -55,7 +57,7 @@ const FORM_VAZIO: FormForn = {
   ativo: 'Sim',
 }
 
-export default function ModalFornecedoresBase({ lojaId, aberto, onFechar }: Props) {
+export default function ModalFornecedoresBase({ lojaId, aberto, onFechar, modoNovo }: Props) {
   const { toast } = useToast()
   const [lista, setLista] = useState<RegistroFornecedorBase[]>([])
   const [carregando, setCarregando] = useState(false)
@@ -79,7 +81,13 @@ export default function ModalFornecedoresBase({ lojaId, aberto, onFechar }: Prop
   }
 
   useEffect(() => {
-    if (aberto) carregar()
+    if (aberto) {
+      carregar()
+      if (modoNovo) {
+        setEditandoId(null)
+        setForm(FORM_VAZIO)
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aberto, lojaId])
 

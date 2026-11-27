@@ -1,69 +1,6 @@
 import * as XLSX from 'xlsx'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
 import pb from '@/lib/pocketbase/client'
-=======
-import * as XLSX from 'xlsx'
-import { capitalizarTitulo } from '@/lib/capitalizacao'
-import pb from '@/lib/pocketbase/client'
-=======
-import * as XLSX from 'xlsx'
-import { capitalizarTitulo } from '@/lib/capitalizacao'
-=======
-import * as XLSX from 'xlsx'
-import { capitalizarTitulo } from '@/lib/capitalizacao'
-import pb from '@/lib/pocketbase/client'
-import { salvarLancamentoDespesa } from '@/services/despesas'
-=======
-}
-
-export async function listarRegistrosPerdas( from '@/lib/capitalizacao'
-import pb from '@/lib/pocketbase/client'
-=======
-import * as XLSX from 'xlsx'
-import { capitalizarTitulo } from '@/lib/capitalizacao'
-import pb from '@/lib/pocketbase/client'
-=======
-}
-import pb from '@/lib/pocketbase/client'
-import { salvarLancamentoDespesa } from '@/services/despesas'
-=======
-import * as XLSX from 'xlsx'
-import { capitalizarTitulo } from '@/lib/capitalizacao'
-import pb from '@/lib/pocketbase/client'
-import { salvarLancamentoDespesa } from '@/services/despesas'
-=======
-
-export async function listarRegistrosPerdas( from '@/lib/capitalizacao'
-import pb from '@/lib/pocketbase/client'
-=======
-import * as XLSX from 'xlsx'
-import { capitalizarTitulo } from '@/lib/capitalizacao'
-import pb from '@/lib/pocketbase/client'
-=======
-import * as XLSX from 'xlsx'
-import { capitalizarTitulo } from '@/lib/capitalizacao'
-=======
-import * as XLSX from 'xlsx'
-import { capitalizarTitulo } from '@/lib/capitalizacao'
-import pb from '@/lib/pocketbase/client'
-import { salvarLancamentoDespesa } from '@/services/despesas'
-=======
-}
-
-export async function listarRegistrosPerdas( from '@/lib/capitalizacao'
-import pb from '@/lib/pocketbase/client'
-=======
-import * as XLSX from 'xlsx'
-import { capitalizarTitulo } from '@/lib/capitalizacao'
-import pb from '@/lib/pocketbase/client'
-=======
-import * as XLSX from 'xlsx'
-import { capitalizarTitulo } from '@/lib/capitalizacao'
-=======
-}
-
-export async function listarRegistrosPerdas( from '@/lib/capitalizacao'
-import pb from '@/lib/pocketbase/client'
 import { salvarLancamentoDespesa } from '@/services/despesas'
 
 // ==========================================
@@ -432,7 +369,6 @@ export async function atualizarProdutoCatalogo(
 export async function excluirProdutoCatalogo(id: string): Promise<void> {
   await pb.collection('produtos_catalogo').delete(id)
 }
-=======
 
 export async function listarRegistrosPerdas(
   lojaId: string,
