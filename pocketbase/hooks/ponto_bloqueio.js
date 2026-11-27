@@ -77,15 +77,72 @@ onRecordUpdate((e) => {
                   10,
                   0,
                 )
+                // RECONTRATAÇÃO: contratos_trabalho aceita mais de um contrato por
+                // colaborador (contrato antigo Rescindido/Inativo com data_rescisao +
+                // contrato novo Ativo sem data_rescisao). A data_rescisao só vale se
+                // vier do CONTRATO VIGENTE (situacao Ativo/Prorrogado/Efetivado): se
+                // existe contrato vigente, ignora a rescisão dos contratos antigos e
+                // usa apenas a do vigente (ou nenhuma — vigente sem rescisão = sem
+                // limite). Sem contrato vigente, mantém o comportamento anterior
+                // (primeira rescisão encontrada no -data_inicio).
+                let temVigente = false
+                let rescisaoVigente = ''
+                for (let cv = 0; cv < contratosJ.length; cv++) {
+                  const sit = String(contratosJ[cv].getString('situacao') || '').trim()
+                  if (sit === 'Ativo' || sit === 'Prorrogado' || sit === 'Efetivado') {
+                    temVigente = true
+                    if (!rescisaoVigente)
+                      rescisaoVigente = String(
+                        contratosJ[cv].getString('data_rescisao') || '',
+                      ).split(/[T\s]/)[0]
+                  }
+                }
+                if (temVigente) {
+                  rescisao = rescisaoVigente
+                } else {
+                  for (let cj = 0; cj < contratosJ.length; cj++) {
+                    if (!rescisao)
+                      rescisao = String(contratosJ[cj].getString('data_rescisao') || '').split(
+                        /[T\s]/,
+                      )[0]
+                  }
+                }
                 for (let cj = 0; cj < contratosJ.length; cj++) {
                   if (!admissao)
                     admissao = String(contratosJ[cj].getString('data_inicio') || '').split(
                       /[T\s]/,
                     )[0]
-                  if (!rescisao)
-                    rescisao = String(contratosJ[cj].getString('data_rescisao') || '').split(
-                      /[T\s]/,
-                    )[0]
+                }
+              } catch (_) {}
+            }
+            // RECONTRATAÇÃO (defesa extra sobre a admissão/rescisão do cadastro):
+            // o colaborador com contrato VIGENTE (Ativo/Prorrogado/Efetivado) sem
+            // data_rescisao no contrato NÃO é rescindido — nem quando o CADASTRO
+            // ainda carrega a data_rescisao do contrato antigo (não limpa no cadastro
+            // quando o contrato novo é criado). Nesse caso, ignora a rescisão por
+            // completo (contrato vigente não tem fim previsto).
+            if (rescisao) {
+              try {
+                const vigentesSemRescisao = $app.findRecordsByFilter(
+                  'contratos_trabalho',
+                  "colaborador_id = '" + colabIdJ + "' && excluido_em = ''",
+                  '-data_inicio',
+                  10,
+                  0,
+                )
+                let vigenteAberto = false
+                for (let vz = 0; vz < vigentesSemRescisao.length; vz++) {
+                  const sitVz = String(vigentesSemRescisao[vz].getString('situacao') || '').trim()
+                  if (
+                    (sitVz === 'Ativo' || sitVz === 'Prorrogado' || sitVz === 'Efetivado') &&
+                    String(vigentesSemRescisao[vz].getString('data_rescisao') || '').trim() === ''
+                  ) {
+                    vigenteAberto = true
+                    break
+                  }
+                }
+                if (vigenteAberto) {
+                  rescisao = ''
                 }
               } catch (_) {}
             }

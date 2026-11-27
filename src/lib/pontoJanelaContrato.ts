@@ -8,6 +8,14 @@ import type { PontoLancamentoDiario, Colaborador } from '@/types'
  * - Reabertura por RH NÃO autoriza dia fora do contrato (a janela não tem prazo).
  * - Fonte de verdade: data_admissao/data_rescisao do colaborador; fallback para a
  *   janela do contrato de trabalho (contratos_trabalho) quando o campo estiver vazio.
+ *
+ * RECONTRATAÇÃO: a data_rescisao só vale se vier do CONTRATO VIGENTE
+ * (situacao Ativo/Prorrogado/Efetivado). Colaborador recontratado tem um contrato
+ * antigo Rescindido/Inativo com data_rescisao e um contrato novo Ativo SEM
+ * data_rescisao — a rescisão do antigo não pode bloquear a folha do atual. Se
+ * existe contrato vigente, a rescisão dos contratos antigos é IGNORADA e vale
+ * apenas a do vigente (ou nenhuma). Sem contrato vigente, mantém o comportamento
+ * anterior (primeira rescisão encontrada no -data_inicio).
  */
 
 export interface JanelaContrato {
@@ -16,6 +24,33 @@ export interface JanelaContrato {
 }
 
 const soData = (v?: string | null): string => (v ? String(v).split(/[T\s]/)[0] : '')
+
+const SITUACOES_VIGENTES = ['Ativo', 'Prorrogado', 'Efetivado']
+
+/**
+ * Aplica a regra de recontratação na lista de contratos (ordenada por -data_inicio):
+ * rescisão considerada = a do contrato vigente; contratos antigos sem vigente
+ * mantêm o comportamento legado.
+ */
+export function resolverRescisaoContratos(
+  contratos: Array<{ situacao?: string | null; data_rescisao?: string | null }>,
+): string {
+  let vigente = false
+  let rescisaoVigente = ''
+  for (const c of contratos || []) {
+    const sit = String(c?.situacao || '').trim()
+    if (SITUACOES_VIGENTES.includes(sit)) {
+      vigente = true
+      if (!rescisaoVigente) rescisaoVigente = soData(c?.data_rescisao)
+    }
+  }
+  if (vigente) return rescisaoVigente
+  for (const c of contratos || []) {
+    const fim = soData(c?.data_rescisao)
+    if (fim) return fim
+  }
+  return ''
+}
 
 /**
  * Resolve a janela de contrato a partir do colaborador (expandido) da folha.
@@ -44,9 +79,10 @@ export async function obterJanelaContratoColaborador(
       .catch(() => [])
     for (const c of contratos || []) {
       const ini = soData(c.data_inicio)
-      const fim = soData(c.data_rescisao)
       if (!janela.admissao && ini) janela.admissao = ini
-      if (!janela.rescisao && fim) janela.rescisao = fim
+    }
+    if (!janela.rescisao) {
+      janela.rescisao = resolverRescisaoContratos(contratos)
     }
   } catch {
     // fail-open: sem contrato legível, mantém o que o colaborador tem
