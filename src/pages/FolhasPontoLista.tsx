@@ -485,11 +485,22 @@ export function FolhasPontoLista() {
     )
   }, [folhasFiltradasPorBusca])
 
-  // Alias para relatórios e exportações que consideram folhas homologadas
+  // Alias para relatórios e exportações que consideram folhas homologadas.
+  // Guarda extra: folha com status aberto ('Em preenchimento'/'Conferência') com
+  // fechamento congelado no banco NUNCA entra — nem os dados_fechamento dela
+  // são exibidos, para que a destinação parta sempre da base recalculada.
   const folhasEncerradas = useMemo(() => {
-    return folhasFiltradasPorBusca.filter(
-      (f) => f.status === 'Fechada' || f.status === 'Fechada/Arquivada' || f.status === 'Arquivada',
-    )
+    return folhasFiltradasPorBusca.filter((f) => {
+      const status = String(f.status || '')
+      if (status === 'Em preenchimento' || status === 'Conferência') return false
+      return (
+        status === 'Fechada' ||
+        status === 'Fechada/Arquivada' ||
+        status === 'Arquivada' ||
+        Boolean(f.dados_fechamento) ||
+        Boolean(f.fechado_em)
+      )
+    })
   }, [folhasFiltradasPorBusca])
 
   // Função para exportar CSV do Relatório Resumo do Ciclo (Item 3)

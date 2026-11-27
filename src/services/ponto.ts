@@ -1378,6 +1378,42 @@ export async function fecharFolhaPonto(dados: {
 /**
  * Reabre uma folha fechada para edição pelo RH/Admin
  */
+/**
+ * LIMPEZA DE FECHAMENTO CONGELADO — toda folha que volta para 'Em preenchimento'
+ * (reabertura RH, solicitação de correção, edição admin, salvar grade reaberta)
+ * NÃO pode manter a decisão do fechamento anterior: limpa dados_fechamento,
+ * fechado_em, fechado_por_id, enviado_para_assinatura_em e zera os saldos
+ * repassados. Idempotente: folha sem rastro de fechamento não é tocada.
+ */
+export async function limparFechamentoSeReaberta(folha: PontoFolha): Promise<PontoFolha> {
+  const status = String(folha.status || '')
+  if (status !== 'Em preenchimento' && status !== 'Conferência') return folha
+  const temFechamento =
+    Boolean(folha.dados_fechamento) ||
+    Boolean((folha as any).fechado_em) ||
+    Boolean((folha as any).enviado_para_assinatura_em) ||
+    ((folha as any).saldo_repassado_normal_minutos ?? 0) !== 0 ||
+    ((folha as any).saldo_repassado_feriado_minutos ?? 0) !== 0
+  if (!temFechamento) return folha
+  try {
+    return await pb.collection('ponto_folhas').update<PontoFolha>(
+      folha.id,
+      {
+        dados_fechamento: null,
+        fechado_em: null,
+        fechado_por_id: null,
+        enviado_para_assinatura_em: null,
+        saldo_repassado_normal_minutos: 0,
+        saldo_repassado_feriado_minutos: 0,
+      } as any,
+      { expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id' },
+    )
+  } catch (err) {
+    console.warn('Falha ao limpar dados de fechamento da folha reaberta:', err)
+    return folha
+  }
+}
+
 export async function reabrirFolhaPonto(
   folhaId: string,
   usuarioId: string,
@@ -1390,13 +1426,21 @@ export async function reabrirFolhaPonto(
     folhaId,
     {
       status: 'Em preenchimento',
+      dados_fechamento: null,
       fechado_por_id: null,
       fechado_em: null,
-    },
+      enviado_para_assinatura_em: null,
+      saldo_repassado_normal_minutos: 0,
+      saldo_repassado_feriado_minutos: 0,
+    } as any,
     {
       expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id',
     },
   )
+
+  // Limpa o fechamento congelado (dados_fechamento, saldos repassados etc.) e
+  // devolve a folha limpa para o preenchimento.
+  const atualizadaLimpa = await limparFechamentoSeReaberta(atualizada)
 
   // Grava na auditoria
   try {
@@ -1413,7 +1457,7 @@ export async function reabrirFolhaPonto(
     console.warn('Falha ao registrar auditoria de reabertura:', errAuditoria)
   }
 
-  return atualizada
+  return atualizadaLimpa
 }
 
 /**
@@ -1618,12 +1662,16 @@ export async function editarFolhaPontoAdmin(dados: {
     }
   }
 
-  const folhaAtualizada = await pb
+  const folhaAtualizadaBruta = await pb
     .collection('ponto_folhas')
     .update<PontoFolha>(dados.folhaId, camposParaGravar, {
       expand:
         'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id,assinatura_gerente_usuario_id',
     })
+
+  // Folha devolvida para 'Em preenchimento' por edição administrativa: limpa o
+  // fechamento congelado (dados_fechamento, saldos repassados etc.).
+  const folhaAtualizada = await limparFechamentoSeReaberta(folhaAtualizadaBruta)
 
   // Grava auditoria
   try {

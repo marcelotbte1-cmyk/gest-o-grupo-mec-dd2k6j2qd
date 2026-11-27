@@ -3025,11 +3025,21 @@ export function FolhaPontoGrade() {
         </CardContent>
       </Card>
 
-      {/* Bloco de Destinação dos Saldos — Fechamento (Item 1): visível após fechamento em texto linear sem balões/badges */}
-      {(folha.status === 'Fechada' ||
-        folha.status === 'Aguardando assinaturas' ||
-        Boolean(folha.dados_fechamento) ||
-        Boolean(folha.fechado_em)) && (
+      {/* Bloco de Destinação dos Saldos — Fechamento (Item 1): visível somente
+          quando a folha está EFETIVAMENTE fechada (status fechado ou fechado_em
+          gravado). Folha 'Em preenchimento'/'Conferência' nunca mostra decisão
+          congelada de um fechamento anterior — mesmo que dados_fechamento tenha
+          sobrado no banco (resquício), o bloco não renderiza. */}
+      {(() => {
+        const statusFolha = String(folha.status || '')
+        const statusFechado =
+          statusFolha === 'Fechada' ||
+          statusFolha === 'Aguardando assinaturas' ||
+          statusFolha === 'Fechada/Arquivada' ||
+          statusFolha === 'Arquivada'
+        if (statusFolha === 'Em preenchimento' || statusFolha === 'Conferência') return false
+        return statusFechado || Boolean(folha.dados_fechamento) || Boolean(folha.fechado_em)
+      })() && (
         <div className="bg-slate-50 border border-slate-300 rounded-lg p-2.5 space-y-1 text-xs text-slate-800 folha-ponto-fechamento-bloco">
           <div className="font-bold uppercase tracking-wide text-slate-900 border-b border-slate-200 pb-1.5 flex items-center justify-between flex-wrap gap-2">
             <span>Destinação dos Saldos — Fechamento</span>

@@ -53,13 +53,21 @@ export const ModalSolicitarAjusteFolha: React.FC<ModalSolicitarAjusteFolhaProps>
       const agoraIso = new Date().toISOString()
       const usuarioNome = user?.name || user?.email || 'Gerente de Loja'
 
-      // 1. Atualizar a folha de ponto para 'Em preenchimento'
+      // 1. Atualizar a folha de ponto para 'Em preenchimento' — limpando qualquer
+      // fechamento anterior congelado (dados_fechamento, saldos repassados etc.),
+      // para que a nova destinação parta da base recalculada.
       await pb.collection('ponto_folhas').update(folhaId, {
         status: 'Em preenchimento',
         motivo_solicitacao_ajuste: motivo.trim(),
         solicitado_ajuste_em: agoraIso,
         solicitado_ajuste_por: `${usuarioNome} (${perfil})`,
-      })
+        dados_fechamento: null,
+        fechado_em: null,
+        fechado_por_id: null,
+        enviado_para_assinatura_em: null,
+        saldo_repassado_normal_minutos: 0,
+        saldo_repassado_feriado_minutos: 0,
+      } as any)
 
       // 2. Notificar o login da Loja e o RH
       await pb.collection('notificacoes').create({
