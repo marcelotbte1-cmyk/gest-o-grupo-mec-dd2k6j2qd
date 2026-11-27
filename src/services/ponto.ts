@@ -747,12 +747,14 @@ export async function salvarGradePonto(
   loja: Loja | null,
   status?: StatusFolhaPonto,
   usuarioId?: string,
+  papelUsuario?: string,
 ): Promise<{
   folha: PontoFolha
   lancamentos: PontoLancamentoDiario[]
   saldoNormalMinutos: number
   saldoFeriadoMinutos: number
   totalTrabalhadoMinutos: number
+  falhados: { id: string; mensagem: string }[]
 }> {
   const isShopping = loja?.local_tipo === 'Loja de Shopping'
   // L08 (jornada 440): sobrepõe a regra de rua e a de sábado sem limite.
@@ -842,23 +844,35 @@ export async function salvarGradePonto(
   }
 
   // BLOQUEIO POR 3 DIAS CORRIDOS PELO PREENCHIMENTO (front, autoridade no backend via
-  // ponto_bloqueio.js): funcionário comum não reenvia dia trancado (prazo
-  // vencido). RH/Admin seguem enviando todos os dias.
-  const isFuncionarioComum = usuarioId
-    ? await (async () => {
-        try {
-          const u = await pb.collection('users').getOne<any>(usuarioId)
-          return String(u.perfil || '') === 'Funcionário'
-        } catch {
-          return false
-        }
-      })()
-    : false
+  // ponto_bloqueio.js): o pulo do dia trancado (prazo vencido) vale SOMENTE para
+  // o FUNCIONÁRIO comum. RH e Administrador NÃO pulam: o dia é enviado
+  // normalmente e o servidor valida o papel (ponto_bloqueio.js aceita
+  // rh/administrador em dia trancado); recusa volta em 'falhados' com o motivo —
+  // nunca falha em silêncio. Chamadores sem papel explícito mantêm a detecção
+  // antiga pelo perfil do usuário.
+  const papelNorm = String(papelUsuario || '')
+    .trim()
+    .toLowerCase()
+  const isFuncionarioComum = papelNorm
+    ? papelNorm === 'funcionario'
+    : usuarioId
+      ? await (async () => {
+          try {
+            const u = await pb.collection('users').getOne<any>(usuarioId)
+            return String(u.perfil || '') === 'Funcionário'
+          } catch {
+            return false
+          }
+        })()
+      : false
 
   // Persistir cada lançamento no PocketBase (incluindo tipo_dia, atestados e horas_compensar).
   // JANELA DE CONTRATO: dias fora da janela já voltaram vazios/bloqueados em
   // lancamentosJanela, e o recálculo roda sobre ela — nada de batida sobrevive.
   const persistidos: PontoLancamentoDiario[] = []
+  // Dias recusados pelo servidor (400 do ponto_bloqueio.js) com o motivo, para o
+  // chamador exibir toast — nunca falhar em silêncio nem abortar o restante.
+  const falhados: { id: string; mensagem: string }[] = []
   for (const item of resultado.lancamentosAtualizados) {
     if (item.id) {
       if (isFuncionarioComum) {
@@ -884,37 +898,48 @@ export async function salvarGradePonto(
       // com AGORA (o servidor/gravação individual nunca sobrescreve a estampa
       // existente — ver ponto_batch.js e 0264).
       const comEstampa = comEstampaPreenchidoEm(item)
-      const atualizado = await comRetry429(() =>
-        pb
-          .collection('ponto_lancamentos_diarios')
-          .update<PontoLancamentoDiario>(item.id as string, {
-            tipo_dia: tipoDiaNormalizado,
-            tipo_atestado: item.tipo_atestado || '',
-            atestado_dias: item.atestado_dias || 0,
-            atestado_referencia: item.atestado_referencia || '',
-            horas_justificadas_minutos: item.horas_justificadas_minutos || 0,
-            horas_compensar_minutos: item.horas_compensar_minutos || 0,
-            eh_feriado: Boolean(item.eh_feriado),
-            nome_feriado: item.nome_feriado || '',
-            eh_folga: tipoDiaNormalizado === 'folga',
-            entrada: item.entrada || '',
-            intervalo1_saida: item.intervalo1_saida || '',
-            intervalo1_retorno: item.intervalo1_retorno || '',
-            intervalo2_saida: item.intervalo2_saida || '',
-            intervalo2_retorno: item.intervalo2_retorno || '',
-            saida: item.saida || '',
-            horas_trabalhadas_minutos: item.horas_trabalhadas_minutos || 0,
-            jornada_prevista_minutos: item.jornada_prevista_minutos || 0,
-            credito_minutos: item.credito_minutos || 0,
-            debito_minutos: item.debito_minutos || 0,
-            saldo_dia_minutos: item.saldo_dia_minutos || 0,
-            banco_tipo: item.banco_tipo || 'normal',
-            inconsistencias: item.inconsistencias || [],
-            justificativa: item.justificativa || '',
-            preenchido_em: comEstampa.preenchido_em || '',
-          }),
-      )
-      persistidos.push(atualizado)
+      try {
+        const atualizado = await comRetry429(() =>
+          pb
+            .collection('ponto_lancamentos_diarios')
+            .update<PontoLancamentoDiario>(item.id as string, {
+              tipo_dia: tipoDiaNormalizado,
+              tipo_atestado: item.tipo_atestado || '',
+              atestado_dias: item.atestado_dias || 0,
+              atestado_referencia: item.atestado_referencia || '',
+              horas_justificadas_minutos: item.horas_justificadas_minutos || 0,
+              horas_compensar_minutos: item.horas_compensar_minutos || 0,
+              eh_feriado: Boolean(item.eh_feriado),
+              nome_feriado: item.nome_feriado || '',
+              eh_folga: tipoDiaNormalizado === 'folga',
+              entrada: item.entrada || '',
+              intervalo1_saida: item.intervalo1_saida || '',
+              intervalo1_retorno: item.intervalo1_retorno || '',
+              intervalo2_saida: item.intervalo2_saida || '',
+              intervalo2_retorno: item.intervalo2_retorno || '',
+              saida: item.saida || '',
+              horas_trabalhadas_minutos: item.horas_trabalhadas_minutos || 0,
+              jornada_prevista_minutos: item.jornada_prevista_minutos || 0,
+              credito_minutos: item.credito_minutos || 0,
+              debito_minutos: item.debito_minutos || 0,
+              saldo_dia_minutos: item.saldo_dia_minutos || 0,
+              banco_tipo: item.banco_tipo || 'normal',
+              inconsistencias: item.inconsistencias || [],
+              justificativa: item.justificativa || '',
+              preenchido_em: comEstampa.preenchido_em || '',
+            }),
+        )
+        persistidos.push(atualizado)
+      } catch (erroDia: any) {
+        // Recusa do servidor (ponto_bloqueio.js — Dia trancado, janela de
+        // contrato, dia futuro, férias): o dia entra em 'falhados' com o motivo
+        // e os DEMAIS dias continuam sendo gravados; o chamador mostra o toast
+        // com o motivo de cada dia recusado.
+        falhados.push({
+          id: item.id as string,
+          mensagem: String(erroDia?.message || erroDia || 'Falha ao gravar o dia.'),
+        })
+      }
     }
   }
 
@@ -924,15 +949,34 @@ export async function salvarGradePonto(
   const saldoInicialNormal = folhaAtual.saldo_inicial_normal_minutos || 0
   const saldoInicialFeriado = folhaAtual.saldo_inicial_feriado_minutos || 0
 
-  const saldoNormalFinalCalculado = resultado.saldoNormalMinutos + saldoInicialNormal
-  const saldoFeriadoFinalCalculado = resultado.saldoFeriadoMinutos + saldoInicialFeriado
+  // REGRAVA OS SALDOS DA FOLHA com o MESMO critério do card Banco de Horas:
+  // soma dos saldo_dia_minutos dos lançamentos por banco_tipo + saldo_inicial
+  // (acumulado anterior). Usa os valores CONFIRMADOS pelo servidor (persistidos,
+  // que para o funcionário comum inclui os dias pulados com o estado do banco);
+  // dias recusados pelo servidor NÃO entram na soma.
+  let normalMesPersistido = 0
+  let feriadoMesPersistido = 0
+  let compensarPersistido = 0
+  let trabalhadoPersistido = 0
+  let justificadoPersistido = 0
+  for (const p of persistidos) {
+    const sd = p.saldo_dia_minutos || 0
+    if ((p.banco_tipo || 'normal') === 'feriado') feriadoMesPersistido += sd
+    else normalMesPersistido += sd
+    compensarPersistido += p.horas_compensar_minutos || 0
+    trabalhadoPersistido += p.horas_trabalhadas_minutos || 0
+    justificadoPersistido += p.horas_justificadas_minutos || 0
+  }
+
+  const saldoNormalFinalCalculado = normalMesPersistido + saldoInicialNormal
+  const saldoFeriadoFinalCalculado = feriadoMesPersistido + saldoInicialFeriado
 
   const updatePayload: Record<string, any> = {
     saldo_normal_minutos: saldoNormalFinalCalculado,
     saldo_feriado_minutos: saldoFeriadoFinalCalculado,
-    saldo_horas_compensar_minutos: resultado.saldoHorasCompensarMinutos,
-    total_horas_trabalhadas_minutos: resultado.totalTrabalhadoMinutos,
-    total_horas_justificadas_minutos: resultado.totalJustificadoMinutos,
+    saldo_horas_compensar_minutos: compensarPersistido,
+    total_horas_trabalhadas_minutos: trabalhadoPersistido,
+    total_horas_justificadas_minutos: justificadoPersistido,
   }
 
   if (status) {
@@ -980,6 +1024,7 @@ export async function salvarGradePonto(
     saldoNormalMinutos: resultado.saldoNormalMinutos,
     saldoFeriadoMinutos: resultado.saldoFeriadoMinutos,
     totalTrabalhadoMinutos: resultado.totalTrabalhadoMinutos,
+    falhados,
   }
 }
 

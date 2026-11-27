@@ -200,7 +200,10 @@ routerAdd('POST', '/backend/v1/ponto/batch', (e) => {
           // (recalcularEValidarGrade) já deixa o saldo_dia do dia de falta
           // injustificada em 0 (só falta justificada entra) — aqui é espelho
           // fiel do que os dias gravam, sem regra extra.
-          if (l.getBool('eh_feriado')) {
+          // Mesmo critério do card Banco de Horas e do salvarGradePonto:
+          // soma por banco_tipo ('feriado' vs 'normal') — NÃO por eh_feriado.
+          const bt = String(l.getString('banco_tipo') || 'normal')
+          if (bt === 'feriado') {
             feriadoMes += sd
           } else {
             normalMes += sd

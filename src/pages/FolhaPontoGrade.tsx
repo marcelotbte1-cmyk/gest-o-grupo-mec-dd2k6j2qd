@@ -1431,7 +1431,18 @@ export function FolhaPontoGrade() {
         folha.expand?.loja_atuante_id || null,
         folha.status,
         user?.id,
+        papelFolha,
       )
+      if (resp.falhados && resp.falhados.length > 0) {
+        const listaFalhados = resp.falhados
+          .map((f) => {
+            const dia = novosLancamentos.find((l) => l.id === f.id)
+            const rotulo = dia ? formatarDataDDMMAA(dia.data) : 'Dia'
+            return `${rotulo}: ${f.mensagem}`
+          })
+          .join(' | ')
+        toast.error(`DIA NÃO SALVO: ${listaFalhados}`, { duration: 10000 })
+      }
 
       setFolha(resp.folha)
       setLancamentos(resp.lancamentos)
@@ -1626,7 +1637,22 @@ export function FolhaPontoGrade() {
         folha.expand?.loja_atuante_id || null,
         statusFinal || folha.status,
         user?.id,
+        papelFolha,
       )
+
+      // DIAS RECUSADOS PELO SERVIDOR (400 do ponto_bloqueio.js): mostra o motivo
+      // de cada dia — nunca falha em silêncio. Os demais dias foram gravados e os
+      // saldos da folha já foram regravados pelo serviço.
+      if (resp.falhados && resp.falhados.length > 0) {
+        const listaFalhados = resp.falhados
+          .map((f) => {
+            const dia = lancamentosParaSalvar.find((l) => l.id === f.id)
+            const rotulo = dia ? formatarDataDDMMAA(dia.data) : 'Dia'
+            return `${rotulo}: ${f.mensagem}`
+          })
+          .join(' | ')
+        toast.error(`DIA NÃO SALVO: ${listaFalhados}`, { duration: 10000 })
+      }
 
       // CICLO DE CORREÇÃO: persiste também os dias solicitados (o serviço de
       // salvamento pula dias trancados — estes estão reabertos pela solicitação).
