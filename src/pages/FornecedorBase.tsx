@@ -12,7 +12,6 @@ import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/contexts/AuthContext'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card } from '@/components/ui/card'
@@ -43,7 +42,6 @@ import ModalFornecedoresBase from '@/components/pixFornecedor/ModalFornecedoresB
 import {
   listarValoresConsolidados,
   listarFornecedoresBase,
-  excluirFornecedorBase,
   salvarValorConsolidado,
   excluirValorConsolidado,
   auditarValorConsolidado,
@@ -63,8 +61,6 @@ import {
   LABELS_DESTINO_AUDITORIA,
   type DestinoAuditoria,
 } from '@/services/destinoAuditoria'
-// Incluir/editar fornecedor da base (com chave_pix) — mesma coleção fornecedor_base.
-import { atualizarFornecedorBase, criarFornecedorBase } from '@/services/pixFornecedor'
 
 interface Props {
   lojaId: string
@@ -82,19 +78,7 @@ export default function FornecedorBase({ lojaId }: Props) {
   const [valores, setValores] = useState<RegistroValorCompleto[]>([])
   const [fornecedores, setFornecedores] = useState<RegistroFornecedorBase[]>([])
   const [carregando, setCarregando] = useState(false)
-  const [dialogForm, setDialogForm] = useState(false)
   const [modalBaseAberto, setModalBaseAberto] = useState(false)
-  const [editandoForn, setEditandoForn] = useState<RegistroFornecedorBase | null>(null)
-  const [formForn, setFormForn] = useState({
-    nome: '',
-    contato: '',
-    telefone: '',
-    documento: '',
-    chave_pix: '',
-    observacao: '',
-    ativo: true,
-  })
-  const [salvandoForn, setSalvandoForn] = useState(false)
   const [dialogValor, setDialogValor] = useState(false)
   const [editandoValor, setEditandoValor] = useState<RegistroValorCompleto | null>(null)
   const [formValor, setFormValor] = useState({
@@ -145,80 +129,6 @@ export default function FornecedorBase({ lojaId }: Props) {
   )
 
   const lancamentosDe = (fornNome: string) => valores.filter((v) => v.fornecedor === fornNome)
-
-  const abrirNovoForn = () => {
-    setEditandoForn(null)
-    setFormForn({
-      nome: '',
-      contato: '',
-      telefone: '',
-      documento: '',
-      chave_pix: '',
-      observacao: '',
-      ativo: true,
-    })
-    setDialogForm(true)
-  }
-
-  const abrirEdicaoForn = (f: RegistroFornecedorBase) => {
-    setEditandoForn(f)
-    setFormForn({
-      nome: f.nome,
-      contato: f.contato || '',
-      telefone: f.telefone || '',
-      documento: f.documento || '',
-      chave_pix: (f as any).chave_pix || '',
-      observacao: f.observacao || '',
-      ativo: f.ativo,
-    })
-    setDialogForm(true)
-  }
-
-  const salvarForn = async () => {
-    if (!formForn.nome.trim()) {
-      toast({ title: 'Informe o nome do fornecedor', variant: 'destructive' })
-      return
-    }
-    setSalvandoForn(true)
-    try {
-      const dados = {
-        nome: capitalizarTitulo(formForn.nome.trim()),
-        contato: formForn.contato.trim(),
-        telefone: formForn.telefone.trim(),
-        documento: formForn.documento.trim(),
-        chave_pix: formForn.chave_pix.trim(),
-        observacao: formForn.observacao.trim(),
-        ativo: formForn.ativo,
-      }
-      if (editandoForn) await atualizarFornecedorBase(editandoForn.id, dados)
-      else await criarFornecedorBase(lojaId, dados)
-      toast({ title: 'Fornecedor salvo' })
-      setDialogForm(false)
-      carregar()
-    } catch (e: any) {
-      toast({
-        title: 'Falha ao salvar',
-        description: String(e?.message ?? e),
-        variant: 'destructive',
-      })
-    } finally {
-      setSalvandoForn(false)
-    }
-  }
-
-  const excluirForn = async (f: RegistroFornecedorBase) => {
-    try {
-      await excluirFornecedorBase(f.id)
-      toast({ title: 'Fornecedor excluído' })
-      carregar()
-    } catch (e: any) {
-      toast({
-        title: 'Falha ao excluir',
-        description: String(e?.message ?? e),
-        variant: 'destructive',
-      })
-    }
-  }
 
   const abrirNovoValor = () => {
     setEditandoValor(null)
@@ -453,7 +363,6 @@ export default function FornecedorBase({ lojaId }: Props) {
           <Button variant="outline" onClick={() => setModalBaseAberto(true)}>
             Base de Fornecedores
           </Button>
-          <Button onClick={abrirNovoForn}>Novo Fornecedor</Button>
           <Button onClick={abrirNovoValor}>Novo Lançamento</Button>
         </div>
       </div>
@@ -559,81 +468,6 @@ export default function FornecedorBase({ lojaId }: Props) {
           </TableBody>
         </Table>
       </div>
-
-      <Dialog open={dialogForm} onOpenChange={setDialogForm}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{editandoForn ? 'Editar Fornecedor' : 'Novo Fornecedor'}</DialogTitle>
-          </DialogHeader>
-          <div className="grid gap-3">
-            <div>
-              <Label htmlFor="forn-nome">Nome</Label>
-              <Input
-                id="forn-nome"
-                value={formForn.nome}
-                onChange={(e) => setFormForn({ ...formForn, nome: e.target.value })}
-              />
-            </div>
-            <div>
-              <Label htmlFor="forn-contato">Contato</Label>
-              <Input
-                id="forn-contato"
-                value={formForn.contato}
-                onChange={(e) => setFormForn({ ...formForn, contato: e.target.value })}
-              />
-            </div>
-            <div>
-              <Label htmlFor="forn-telefone">Telefone</Label>
-              <Input
-                id="forn-telefone"
-                type="tel"
-                value={formForn.telefone}
-                onChange={(e) => setFormForn({ ...formForn, telefone: e.target.value })}
-              />
-            </div>
-            <div>
-              <Label htmlFor="forn-documento">Documento (CNPJ/CPF)</Label>
-              <Input
-                id="forn-documento"
-                value={formForn.documento}
-                onChange={(e) => setFormForn({ ...formForn, documento: e.target.value })}
-              />
-            </div>
-            <div>
-              <Label htmlFor="forn-chave-pix">Chave Pix</Label>
-              <Input
-                id="forn-chave-pix"
-                value={formForn.chave_pix}
-                onChange={(e) => setFormForn({ ...formForn, chave_pix: e.target.value })}
-              />
-            </div>
-            <div>
-              <Label htmlFor="forn-observacao">Observação</Label>
-              <Input
-                id="forn-observacao"
-                value={formForn.observacao}
-                onChange={(e) => setFormForn({ ...formForn, observacao: e.target.value })}
-              />
-            </div>
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id="forn-ativo"
-                checked={formForn.ativo}
-                onCheckedChange={(v) => setFormForn({ ...formForn, ativo: v === true })}
-              />
-              <Label htmlFor="forn-ativo">Fornecedor ativo</Label>
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setDialogForm(false)}>
-                Cancelar
-              </Button>
-              <Button onClick={salvarForn} disabled={salvandoForn}>
-                {salvandoForn ? 'Salvando...' : 'Salvar'}
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
 
       <Dialog open={dialogValor} onOpenChange={setDialogValor}>
         <DialogContent>
