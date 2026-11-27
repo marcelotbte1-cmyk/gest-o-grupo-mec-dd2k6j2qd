@@ -124,14 +124,14 @@ async function resolverColaboradorDoUsuarioLogado(): Promise<string | null> {
     id = await pb
       .collection('colaboradores')
       .getFirstListItem(`email = '${email}'`)
-      .then((c: Colaborador) => c.id)
+      .then((c) => c.id)
       .catch(() => null)
   }
   if (!id && nome) {
     id = await pb
       .collection('colaboradores')
       .getFirstListItem(`nome_completo ~ '${nome}'`)
-      .then((c: Colaborador) => c.id)
+      .then((c) => c.id)
       .catch(() => null)
   }
 
