@@ -8,6 +8,9 @@
  * Auditoria, fechar/reabrir competência e Base de Fornecedores no cabeçalho.
  * Evolução 0283: marcar como pago NÃO exige auditoria — o Financeiro paga
  * semanalmente e audita no fim do mês, quando chegam os comprovantes.
+ * Evolução 0284: filtro de status por Pago/A pagar (status_pagamento), auditoria
+ * direta sem diálogo de destino (CMV cai na loja do lançamento) e seletor de
+ * loja visível ao Financeiro/Admin (auditar por loja escolhida).
  * Texto linear, sem badges.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -15,6 +18,7 @@ import pb from '@/lib/pocketbase/client'
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/contexts/AuthContext'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
+import type { Loja } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -71,12 +75,6 @@ import {
   type LinhaPixImportada,
   type ResultadoImportacaoPix,
 } from '@/services/pixFornecedor'
-import {
-  DESTINOS_AUDITORIA,
-  LABELS_DESTINO_AUDITORIA,
-  type DestinoAuditoria,
-} from '@/services/destinoAuditoria'
-
 interface Props {
   lojaId: string
 }
@@ -93,6 +91,11 @@ export default function PixFornecedor({ lojaId }: Props) {
   const podeAuditar = isFinanceiro || can('pix_fornecedor', 'editar')
   const podeFechar = isFinanceiro
 
+  // Financeiro/Admin podem trocar a loja; a loja efetiva dirige TODAS as consultas
+  const [lojas, setLojas] = useState<Loja[]>([])
+  const [lojaSelecionada, setLojaSelecionada] = useState('')
+  const lojaEfetiva = lojaSelecionada || lojaId
+
   const [registros, setRegistros] = useState<RegistroPixCompleto[]>([])
   const [fornecedoresBase, setFornecedoresBase] = useState<string[]>([])
   const [carregando, setCarregando] = useState(false)
@@ -105,9 +108,6 @@ export default function PixFornecedor({ lojaId }: Props) {
   const [importando, setImportando] = useState(false)
   const [dialogForm, setDialogForm] = useState(false)
   const [editandoId, setEditandoId] = useState<string | null>(null)
-  const [registroParaAuditar, setRegistroParaAuditar] = useState<RegistroPixCompleto | null>(null)
-  const [destinoAuditoria, setDestinoAuditoria] = useState<DestinoAuditoria | ''>('')
-  const [auditando, setAuditando] = useState(false)
   const [form, setForm] = useState({
     data: '',
     fornecedor: '',
@@ -121,38 +121,53 @@ export default function PixFornecedor({ lojaId }: Props) {
   const [competenciaFechada, setCompetenciaFechada] = useState(false)
   const [modalBaseAberto, setModalBaseAberto] = useState(false)
   const [modalBaseModoNovo, setModalBaseModoNovo] = useState(false)
+  const [auditando, setAuditando] = useState(false)
   const inputArquivo = useRef<HTMLInputElement>(null)
 
+  // Lista de lojas para o seletor do Financeiro/Admin
+  useEffect(() => {
+    if (!isFinanceiro) return
+    pb.collection('lojas')
+      .getFullList<Loja>({ sort: 'codigo' })
+      .then(setLojas)
+      .catch(() => setLojas([]))
+  }, [isFinanceiro])
+
   const carregar = useCallback(async () => {
-    if (!lojaId) return
+    if (!lojaEfetiva) return
     setCarregando(true)
-    const lista = await listarPix(lojaId, {
+    const lista = await listarPix(lojaEfetiva, {
       fornecedor: filtroFornecedor && filtroFornecedor !== 'todos' ? filtroFornecedor : undefined,
-      status: filtroStatus && filtroStatus !== 'todos' ? filtroStatus : undefined,
+      statusPagamento:
+        filtroStatus && filtroStatus !== 'todos'
+          ? filtroStatus === 'Pago'
+            ? 'pago'
+            : 'a_pagar'
+          : undefined,
       // Competência mensal AAAA-MM organiza o histórico; lançamentos continuam por data diária.
       dataInicio: filtroCompetencia ? `${filtroCompetencia}-01` : undefined,
       dataFim: filtroCompetencia ? `${filtroCompetencia}-31` : undefined,
     })
     setRegistros(lista as RegistroPixCompleto[])
     setCarregando(false)
-  }, [lojaId, filtroFornecedor, filtroStatus, filtroCompetencia])
+  }, [lojaEfetiva, filtroFornecedor, filtroStatus, filtroCompetencia])
 
   useEffect(() => {
     carregar()
   }, [carregar])
 
   useEffect(() => {
-    if (!lojaId) return
-    listarNomesFornecedoresBase(lojaId).then(setFornecedoresBase)
-  }, [lojaId])
+    if (!lojaEfetiva) return
+    listarNomesFornecedoresBase(lojaEfetiva).then(setFornecedoresBase)
+  }, [lojaEfetiva])
 
-  // Competências fechadas da loja (bloqueio criar/editar/excluir/pagar)
+  // Competências fechadas da loja efetiva (bloqueio criar/editar/excluir/pagar)
   useEffect(() => {
-    if (!lojaId) return
-    listarCompetenciasFechadas(lojaId, 'pix_fornecedor').then((lista) => {
+    if (!lojaEfetiva) return
+    listarCompetenciasFechadas(lojaEfetiva, 'pix_fornecedor').then((lista) => {
       setMesesFechados(new Set(lista.map((c) => c.mes)))
     })
-  }, [lojaId])
+  }, [lojaEfetiva])
 
   const [mesesFechados, setMesesFechados] = useState<Set<string>>(new Set())
 
@@ -415,18 +430,11 @@ export default function PixFornecedor({ lojaId }: Props) {
       }
       return
     }
-    setDestinoAuditoria('')
-    setRegistroParaAuditar(r)
-  }
-
-  const confirmarAuditoria = async () => {
-    const r = registroParaAuditar
-    if (!r) return
+    // Auditar direto, sem diálogo: o CMV cai na loja do lançamento
     setAuditando(true)
     try {
-      await auditarPix(r.id, user?.id, false, destinoAuditoria || null)
+      await auditarPix(r.id, user?.id, false, null)
       toast({ title: 'Lançamento auditado' })
-      setRegistroParaAuditar(null)
       carregar()
     } catch (e: any) {
       toast({
@@ -505,7 +513,7 @@ export default function PixFornecedor({ lojaId }: Props) {
     // Competência alvo = filtro selecionado (AAAA-MM) ou, sem filtro, o mês corrente.
     const mes = filtroCompetencia || new Date().toISOString().slice(0, 10).slice(0, 7)
     try {
-      await fecharCompetencia(lojaId, 'pix_fornecedor', mes, user?.id)
+      await fecharCompetencia(lojaEfetiva, 'pix_fornecedor', mes, user?.id)
       setMesesFechados((prev) => new Set(prev).add(mes))
       toast({
         title: 'Competência fechada',
@@ -526,7 +534,7 @@ export default function PixFornecedor({ lojaId }: Props) {
       return
     }
     try {
-      await reabrirCompetencia(lojaId, 'pix_fornecedor', mes)
+      await reabrirCompetencia(lojaEfetiva, 'pix_fornecedor', mes)
       setMesesFechados((prev) => {
         const novo = new Set(prev)
         novo.delete(mes)
@@ -626,6 +634,26 @@ export default function PixFornecedor({ lojaId }: Props) {
       </Card>
 
       <div className="flex flex-wrap items-end gap-3">
+        {isFinanceiro && (
+          <div className="w-56">
+            <Label htmlFor="filtro-loja-pix">Loja</Label>
+            <Select value={lojaEfetiva} onValueChange={setLojaSelecionada}>
+              <SelectTrigger id="filtro-loja-pix">
+                <SelectValue placeholder="Loja" />
+              </SelectTrigger>
+              <SelectContent>
+                {(lojas.length ? lojas : [{ id: lojaId, codigo: 'Loja atual', nome: '' }]).map(
+                  (l) => (
+                    <SelectItem key={l.id} value={l.id}>
+                      {l.codigo}
+                      {l.nome ? ` — ${l.nome}` : ''}
+                    </SelectItem>
+                  ),
+                )}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
         <div className="w-56">
           <Label htmlFor="filtro-fornecedor-pix">Fornecedor</Label>
           <Select value={filtroFornecedor} onValueChange={setFiltroFornecedor}>
@@ -653,11 +681,8 @@ export default function PixFornecedor({ lojaId }: Props) {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="todos">Todos</SelectItem>
-              {STATUS_PIX.map((s) => (
-                <SelectItem key={s} value={s}>
-                  {s}
-                </SelectItem>
-              ))}
+              <SelectItem value="Pago">Pago</SelectItem>
+              <SelectItem value="A pagar">A pagar</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -949,90 +974,6 @@ export default function PixFornecedor({ lojaId }: Props) {
               <Button onClick={salvarForm}>Salvar</Button>
             </div>
           </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* Auditoria Financeira — seletor de destino CANAIS/COZINHA (opcional) */}
-      <Dialog
-        open={Boolean(registroParaAuditar)}
-        onOpenChange={(aberto) => !aberto && setRegistroParaAuditar(null)}
-      >
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold text-slate-900">
-              Auditoria Financeira
-            </DialogTitle>
-            <DialogDescription className="text-xs text-slate-600">
-              Confirme a auditoria do lançamento e, se quiser, escolha um destino fixo com rateio
-              pronto.
-            </DialogDescription>
-          </DialogHeader>
-          {registroParaAuditar && (
-            <div className="space-y-3 text-xs">
-              <div className="bg-slate-50 p-3 rounded border space-y-1">
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Fornecedor:</span>
-                  <strong className="text-slate-900">{registroParaAuditar.fornecedor_nome}</strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Valor:</span>
-                  <strong className="text-slate-900">
-                    {formatarValorBR(registroParaAuditar.valor)}
-                  </strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Data:</span>
-                  <span className="text-slate-900">{formatarDataBR(registroParaAuditar.data)}</span>
-                </div>
-              </div>
-
-              <div>
-                <Label htmlFor="pix-destino-auditoria" className="text-xs font-semibold">
-                  Destino da Auditoria (Opcional)
-                </Label>
-                <Select
-                  value={destinoAuditoria}
-                  onValueChange={(v) => setDestinoAuditoria((v || '') as DestinoAuditoria | '')}
-                >
-                  <SelectTrigger id="pix-destino-auditoria" className="h-8 text-xs mt-1">
-                    <SelectValue placeholder="Sem destino fixo" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={'' as string} className="text-xs">
-                      Sem destino fixo — usa a loja do lançamento
-                    </SelectItem>
-                    {DESTINOS_AUDITORIA.map((d) => (
-                      <SelectItem key={d} value={d} className="text-xs">
-                        {LABELS_DESTINO_AUDITORIA[d]}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {destinoAuditoria && (
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    {destinoAuditoria === 'CANAIS'
-                      ? '100% do valor para a L02 (Canais).'
-                      : '70% do valor para a L06 e 30% para a L11 (Cozinha).'}
-                  </p>
-                )}
-              </div>
-
-              <DialogFooter className="pt-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setRegistroParaAuditar(null)}
-                  disabled={auditando}
-                >
-                  Cancelar
-                </Button>
-                <Button size="sm" onClick={confirmarAuditoria} disabled={auditando}>
-                  {auditando ? 'Auditando...' : 'Confirmar Auditoria'}
-                </Button>
-              </DialogFooter>
-            </div>
-          )}
         </DialogContent>
       </Dialog>
 
