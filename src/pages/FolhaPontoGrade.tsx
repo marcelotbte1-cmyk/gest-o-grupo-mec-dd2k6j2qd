@@ -2943,7 +2943,10 @@ export function FolhaPontoGrade() {
                               </span>
                             </div>
                           )}
-                          {desabilitarCampoDia(index) && (
+                          {/* Férias (período em ferias_periodos): campos ficam
+                              desabilitados, mas sem badge 'Dia trancado' — o
+                              rótulo discreto 'Férias' já explica o dia. */}
+                          {desabilitarCampoDia(index) && item.tipo_dia !== 'ferias' && (
                             <div
                               className="flex items-start gap-1 leading-tight text-[11px] font-medium text-slate-500 bg-slate-100 px-1 py-0.5 rounded"
                               title={motivoDiaTrancado(index)}
@@ -2957,6 +2960,7 @@ export function FolhaPontoGrade() {
                           {isRH &&
                             !ehArquivada &&
                             folha?.status !== 'Fechada' &&
+                            item.tipo_dia !== 'ferias' &&
                             !diaSolicitado(index) &&
                             diaTrancadoParaRH(index) && (
                               <button
