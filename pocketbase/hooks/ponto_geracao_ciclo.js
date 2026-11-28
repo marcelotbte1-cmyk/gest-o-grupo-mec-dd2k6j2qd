@@ -197,9 +197,12 @@ routerAdd('POST', '/backend/v1/ponto/gerar-ciclo', (e) => {
   function coletarDatasFeriasProgramadas(colaboradorId) {
     const mapa = {}
     try {
+      // Mesmo critério do front (pontoDiaFuturoFerias.ts): períodos em QUALQUER
+      // situação ('Dentro do prazo', 'A vencer', 'Programado', 'Usufruído'...)
+      // marcam férias — caso Leonardo L07: período 'Dentro do prazo' 16-30/11.
       const periodos = $app.findRecordsByFilter(
         'ferias_periodos',
-        `colaborador_id = "${colaboradorId}" && situacao = "Programado"`,
+        `colaborador_id = "${colaboradorId}"`,
         '',
         50,
         0,
@@ -603,7 +606,7 @@ cronAdd('ponto_gerar_folhas_ciclo_diario', '0 9 * * *', () => {
     try {
       const periodos = $app.findRecordsByFilter(
         'ferias_periodos',
-        `colaborador_id = "${colaboradorId}" && situacao = "Programado"`,
+        `colaborador_id = "${colaboradorId}"`,
         '',
         50,
         0,
