@@ -113,6 +113,7 @@ import {
   autoMarcarFeriasNaGrade,
   type PeriodoFerias,
 } from '@/lib/pontoDiaFuturoFerias'
+import { ResumoContabilidadeFolha } from '@/components/ponto/ResumoContabilidadeFolha'
 
 /** Imprime sem nome de arquivo no cabeçalho: zera document.title e restaura depois. */
 export function imprimirSemTituloArquivo(): void {
@@ -3471,6 +3472,20 @@ export function FolhaPontoGrade() {
           </div>
         </div>
       )}
+
+      {/* Bloco RESUMO PARA A CONTABILIDADE — fim da grade na tela e rodapé da
+          versão impressa (mesmo elemento; o CSS de impressão o compacta).
+          Lê SEMPRE do saldoHorasCompensarMinutos do recálculo atual, refletindo
+          reaberturas/ajustes automaticamente. */}
+      <ResumoContabilidadeFolha
+        folha={folha}
+        lancamentos={lancamentosAtualizados}
+        saldoHorasCompensarMinutos={saldoHorasCompensarMinutos}
+        colaboradorNome={colab?.nome_completo || 'Colaborador não identificado'}
+        lojaCodigo={loja?.codigo || ''}
+        lojaNome={loja?.nome || ''}
+      />
+
       {/* Rodapé com Botões de Ação (Oculto na Impressão) */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white p-4 rounded-lg border border-slate-200 shadow-sm print:hidden">
         <div className="text-xs text-slate-500">

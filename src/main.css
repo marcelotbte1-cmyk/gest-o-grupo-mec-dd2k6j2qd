@@ -508,4 +508,22 @@ html.tema-cabecalho-personalizado [data-secao-header='true'] * {
     margin: 0 !important;
     line-height: 1.05 !important;
   }
+
+  /* RESUMO PARA A CONTABILIDADE (rodapé da versão impressa, cabe em A4):
+     bloco compacto, texto linear, sem badges, sem quebra de página interna. */
+  .folha-ponto-resumo-contabilidade {
+    padding: 3px 4px !important;
+    margin-top: 2px !important;
+    font-size: 9px !important;
+    line-height: 1.15 !important;
+    border: 1px solid #cbd5e1 !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    background-color: #ffffff !important;
+  }
+
+  .folha-ponto-resumo-contabilidade * {
+    font-size: 8.5px !important;
+    line-height: 1.1 !important;
+  }
 }
