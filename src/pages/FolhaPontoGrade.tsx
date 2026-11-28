@@ -367,10 +367,14 @@ export function FolhaPontoGrade() {
     Boolean(sessaoPin && (!folha || folha.colaborador_id === sessaoPin.id)),
   )
   const podeEditarFolha = podeEditarFolhaPonto(papelFolha, folha?.status || '')
+  // Terminal de CPF+PIN: folha antiga (fora de 'Em preenchimento') abre somente em LEITURA
+  // no histórico do funcionário. Dias de correção solicitada só existem em 'Em preenchimento'.
+  const leituraColabPin =
+    Boolean(sessaoPin) && papelFolha === 'funcionario' && folha?.status !== 'Em preenchimento'
 
   const podeEditar = isAdmin
     ? true
-    : !podeEditarFolha
+    : !podeEditarFolha || leituraColabPin
       ? false
       : ehArquivada
         ? false

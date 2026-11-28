@@ -77,6 +77,14 @@ import { ModalIdentificacaoColaboradorLoja } from '@/components/rh/ModalIdentifi
 import type { ColaboradorPinInfo } from '@/services/pontoPinService'
 import { definirColaboradorPinSessao } from '@/services/pontoBloqueio'
 
+// Período do ciclo de ponto de uma competência (26 do mês anterior a 25 do mês).
+function periodoCicloFolha(ano: number, mes: number): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const ini = new Date(ano, mes - 2, 26)
+  const fim = new Date(ano, mes - 1, 25)
+  return `${pad(ini.getDate())}/${pad(ini.getMonth() + 1)}/${ini.getFullYear()} a ${pad(fim.getDate())}/${pad(fim.getMonth() + 1)}/${fim.getFullYear()}`
+}
+
 export function FolhasPontoLista() {
   const navigate = useNavigate()
   const { lojaAtiva, canAccessAllStores, user, can, isAdmin, perfil } = useAuth()
@@ -91,8 +99,8 @@ export function FolhasPontoLista() {
   // Estado do fluxo específico do Perfil 'Loja': Identificação pessoal obrigatória por CPF+PIN
   const [colaboradorLojaAutenticado, setColaboradorLojaAutenticado] =
     useState<ColaboradorPinInfo | null>(null)
-  const [modalSeletorFolhasLojaAberto, setModalSeletorFolhasLojaAberto] = useState<boolean>(false)
-  const [folhasAbertasColaboradorLoja, setFolhasAbertasColaboradorLoja] = useState<PontoFolha[]>([])
+  // Histórico completo de folhas do colaborador identificado por CPF+PIN (terminal Loja)
+  const [historicoColabLoja, setHistoricoColabLoja] = useState<PontoFolha[] | null>(null)
   const [buscandoFolhaLoja, setBuscandoFolhaLoja] = useState<boolean>(false)
 
   const [lojas, setLojas] = useState<Loja[]>([])
@@ -279,77 +287,24 @@ export function FolhasPontoLista() {
     setColaboradorLojaAutenticado(colabInfo)
     definirColaboradorPinSessao(colabInfo)
     setBuscandoFolhaLoja(true)
-
-    // Determina a competência atual do ciclo de ponto (26 a 25)
-    // Ciclo 26/09 a 25/10 => competência mes=10
-    // Ciclo 26/10 a 25/11 => competência mes=11
-    const agora = new Date()
-    const diaAtual = agora.getDate()
-    let mesComp = agora.getMonth() + 1
-    let anoComp = agora.getFullYear()
-    if (diaAtual >= 26) {
-      mesComp += 1
-      if (mesComp > 12) {
-        mesComp = 1
-        anoComp += 1
-      }
-    }
+    setHistoricoColabLoja(null)
 
     try {
-      // 1. Tenta buscar folha 'Em preenchimento' da competência atual
-      let filtro = `colaborador_id = '${colabInfo.id}' && status = 'Em preenchimento' && competencia_ano = ${anoComp} && competencia_mes = ${mesComp}`
-      let folhasAbertas = await pb.collection('ponto_folhas').getFullList<PontoFolha>({
-        filter: filtro,
+      // Histórico COMPLETO de folhas do colaborador (mais recente primeiro). A leitura
+      // já é autorizada pelo servidor (migrações 0289/0290).
+      const todas = await pb.collection('ponto_folhas').getFullList<PontoFolha>({
+        filter: `colaborador_id = '${colabInfo.id}'`,
         sort: '-competencia_ano,-competencia_mes,-created',
-        expand: 'colaborador_id,loja_atuante_id',
       })
 
-      // Se não encontrou da competência atual calculada, busca qualquer folha 'Em preenchimento' deste colaborador
-      if (folhasAbertas.length === 0) {
-        folhasAbertas = await pb.collection('ponto_folhas').getFullList<PontoFolha>({
-          filter: `colaborador_id = '${colabInfo.id}' && status = 'Em preenchimento'`,
-          sort: '-competencia_ano,-competencia_mes,-created',
-          expand: 'colaborador_id,loja_atuante_id',
-        })
-      }
-
-      // Ao abrir folha pelo fluxo do funcionário autenticado por PIN, marcar aberta_por_funcionario no PocketBase se ainda não estiver marcado
-      if (folhasAbertas.length === 1) {
-        const folhaDestino = folhasAbertas[0]
-        if (!folhaDestino.aberta_por_funcionario) {
-          await pb
-            .collection('ponto_folhas')
-            .update(folhaDestino.id, {
-              aberta_por_funcionario: true,
-            })
-            .catch(() => null)
-        }
-        toast.success(`Identificação confirmada! Abrindo a folha de ${colabInfo.nome_completo}...`)
-        navigate(`/rh/folhas-ponto/${folhaDestino.id}`)
-      } else if (folhasAbertas.length > 1) {
-        setFolhasAbertasColaboradorLoja(folhasAbertas)
-        setModalSeletorFolhasLojaAberto(true)
+      if (todas.length === 0) {
+        toast.error(
+          'Nenhuma folha de ponto encontrada para o seu cadastro. Solicite a geração ao Gerente ou RH.',
+        )
+        setColaboradorLojaAutenticado(null)
+        definirColaboradorPinSessao(null)
       } else {
-        // Nenhuma folha 'Em preenchimento' encontrada
-        // Busca se existe folha recente já em conferência ou fechada para orientar
-        const qualquerFolha = await pb.collection('ponto_folhas').getList<PontoFolha>(1, 1, {
-          filter: `colaborador_id = '${colabInfo.id}'`,
-          sort: '-competencia_ano,-competencia_mes,-created',
-        })
-
-        if (qualquerFolha.items.length > 0) {
-          const ultima = qualquerFolha.items[0]
-          toast.info(
-            `Sua última folha (${ultima.competencia_mes}/${ultima.competencia_ano}) está com status '${ultima.status}'. Abrindo em modo visualização...`,
-          )
-          navigate(`/rh/folhas-ponto/${ultima.id}`)
-        } else {
-          toast.error(
-            'Nenhuma folha de ponto encontrada para o seu cadastro. Solicite a geração ao Gerente ou RH.',
-          )
-          setColaboradorLojaAutenticado(null)
-          definirColaboradorPinSessao(null)
-        }
+        setHistoricoColabLoja(todas)
       }
     } catch (err: any) {
       console.error('Erro ao buscar folha do colaborador da loja:', err)
@@ -766,62 +721,68 @@ export function FolhasPontoLista() {
           </div>
         )}
 
-        {/* Seletor se houver mais de uma folha aberta para o colaborador */}
-        <Dialog
-          open={modalSeletorFolhasLojaAberto}
-          onOpenChange={(v) => {
-            if (!v) {
-              setModalSeletorFolhasLojaAberto(false)
-              setColaboradorLojaAutenticado(null)
-              definirColaboradorPinSessao(null)
-            }
-          }}
-        >
-          <DialogContent className="max-w-md [&>button]:hidden">
-            <DialogHeader>
-              <DialogTitle className="text-base font-bold text-slate-900">
-                Selecione a Folha de Ponto
-              </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
-                Olá, {colaboradorLojaAutenticado?.nome_completo}! Você possui mais de uma folha em
-                preenchimento. Selecione qual deseja abrir:
-              </DialogDescription>
-            </DialogHeader>
-
-            <div className="space-y-2 py-2">
-              {folhasAbertasColaboradorLoja.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={async () => {
-                    if (!f.aberta_por_funcionario) {
-                      await pb
-                        .collection('ponto_folhas')
-                        .update(f.id, {
-                          aberta_por_funcionario: true,
-                        })
-                        .catch(() => null)
-                    }
-                    setModalSeletorFolhasLojaAberto(false)
-                    navigate(`/rh/folhas-ponto/${f.id}`)
-                  }}
-                  className="w-full text-left p-2.5 rounded border border-slate-200 hover:border-slate-400 hover:bg-slate-50 transition flex items-center justify-between"
-                >
-                  {' '}
-                  <div>
-                    <div className="font-semibold text-xs text-slate-900">
-                      {formatarTituloFolha(f.competencia_ano, f.competencia_mes)}
-                    </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
-                      Status: {f.status} • Jornada {f.tipo_jornada}
-                    </div>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-slate-400" />
-                </button>
-              ))}
+        {/* Histórico de TODAS as folhas do colaborador identificado (texto linear) */}
+        {historicoColabLoja && colaboradorLojaAutenticado && !buscandoFolhaLoja && (
+          <section
+            aria-labelledby="titulo-historico-folhas-loja"
+            className="w-full max-w-2xl space-y-3"
+          >
+            <div>
+              <h1 id="titulo-historico-folhas-loja" className="text-lg font-bold text-slate-900">
+                Minhas folhas de ponto
+              </h1>
+              <p className="text-xs text-slate-600">
+                Olá, {colaboradorLojaAutenticado.nome_completo}! Selecione a folha que deseja abrir.
+                Folhas que não estão em preenchimento abrem somente para leitura; dias liberados
+                para correção aparecem editáveis e destacados.
+              </p>
             </div>
-          </DialogContent>
-        </Dialog>
+            <ul className="space-y-2">
+              {historicoColabLoja.map((f) => (
+                <li key={f.id}>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (f.status === 'Em preenchimento' && !f.aberta_por_funcionario) {
+                        await pb
+                          .collection('ponto_folhas')
+                          .update(f.id, {
+                            aberta_por_funcionario: true,
+                          })
+                          .catch(() => null)
+                      }
+                      navigate(`/rh/folhas-ponto/${f.id}`)
+                    }}
+                    className="w-full text-left p-2.5 rounded border border-slate-200 hover:border-slate-400 hover:bg-slate-50 transition flex items-center justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500"
+                  >
+                    <div>
+                      <div className="font-semibold text-xs text-slate-900">
+                        {formatarTituloFolha(f.competencia_ano, f.competencia_mes)}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        Período: {periodoCicloFolha(f.competencia_ano, f.competencia_mes)} • Status:{' '}
+                        {f.status} • Jornada {f.tipo_jornada}
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-400" aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setHistoricoColabLoja(null)
+                setColaboradorLojaAutenticado(null)
+                definirColaboradorPinSessao(null)
+              }}
+            >
+              Trocar colaborador
+            </Button>
+          </section>
+        )}
       </div>
     )
   }
