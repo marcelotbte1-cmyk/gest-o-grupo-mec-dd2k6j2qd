@@ -93,12 +93,7 @@ import {
   CalendarIcon,
 } from 'lucide-react'
 import { toast } from '@/hooks/use-toast'
-import {
-  DESTINOS_AUDITORIA,
-  LABELS_DESTINO_AUDITORIA,
-  normalizarDestinoAuditoria,
-  type DestinoAuditoria,
-} from '@/services/destinoAuditoria'
+import { normalizarDestinoAuditoria } from '@/services/destinoAuditoria'
 
 type OrdenacaoCampoCartao = 'data' | 'fornecedor' | 'valor'
 interface OrdenacaoCartaoGrade {
@@ -227,7 +222,7 @@ export default function CartaoEmpresa() {
   const [auditGrupoId, setAuditGrupoId] = useState<string>('')
   const [auditDescricaoId, setAuditDescricaoId] = useState<string>('')
   const [auditLojasMarcadas, setAuditLojasMarcadas] = useState<Record<string, boolean>>({})
-  const [auditDestino, setAuditDestino] = useState<DestinoAuditoria | ''>('')
+  const [auditObservacoes, setAuditObservacoes] = useState<string>('')
   const [salvandoAuditoria, setSalvandoAuditoria] = useState<boolean>(false)
 
   // Modal de Gerenciamento / Importação de Fornecedores do Cartão
@@ -668,7 +663,7 @@ export default function CartaoEmpresa() {
       checks[l.id] = (lanc.lojas_ids || []).includes(l.id)
     })
     setAuditLojasMarcadas(checks)
-    setAuditDestino(normalizarDestinoAuditoria((lanc as any).destino_auditoria) || '')
+    setAuditObservacoes((lanc as any).destino_auditoria || '')
     setModalAuditoriaAberto(true)
   }
 
@@ -695,9 +690,9 @@ export default function CartaoEmpresa() {
       return
     }
 
-    const lojasSelecionadasIds = auditDestino
-      ? [] // com destino fixo, o rateio vem de calcularRateioDestino
-      : Object.keys(auditLojasMarcadas).filter((id) => auditLojasMarcadas[id])
+    const lojasSelecionadasIds = Object.keys(auditLojasMarcadas).filter(
+      (id) => auditLojasMarcadas[id],
+    )
     if (lojasSelecionadasIds.length === 0) {
       toast({
         title: 'Destinação por loja obrigatória',
@@ -721,7 +716,7 @@ export default function CartaoEmpresa() {
         descricao_id: auditClassificacao === 'Despesa' ? auditDescricaoId : null,
         lojas_ids: lojasSelecionadasIds,
         lojas_nomes: lojasSelecionadasNomes,
-        destino_auditoria: auditDestino || null,
+        destino_auditoria: auditObservacoes.trim() || null,
         usuario_id: user?.id,
         usuario_nome: user?.name,
       })
@@ -2104,113 +2099,97 @@ export default function CartaoEmpresa() {
                 </div>
               )}
 
-              {/* Destino fixo (CANAIS/COZINHA) — sobrepõe o rateio por lojas */}
+              {/* ITEM 4 (0.0.770): Observações — texto livre gravado no campo
+                  destino_auditoria (mesmo campo, sem migração; textos antigos
+                  CANAIS/COZINHA preservados e seguem alimentando o rateio fixo
+                  da DRE em gerarDespesasDoLancamento). */}
               <div>
-                <Label className="text-xs font-semibold text-slate-700">
-                  Destino da Auditoria (Opcional)
+                <Label htmlFor="audit-observacoes" className="text-xs font-semibold text-slate-700">
+                  Observações
                 </Label>
-                <Select
-                  value={auditDestino}
-                  onValueChange={(v) => setAuditDestino((v || '') as DestinoAuditoria | '')}
-                >
-                  <SelectTrigger className="h-8 text-xs mt-1">
-                    <SelectValue placeholder="Sem destino fixo — usa lojas marcadas" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={'' as string} className="text-xs">
-                      Sem destino fixo — usa lojas marcadas
-                    </SelectItem>
-                    {DESTINOS_AUDITORIA.map((d) => (
-                      <SelectItem key={d} value={d} className="text-xs">
-                        {LABELS_DESTINO_AUDITORIA[d]}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {auditDestino && (
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    {auditDestino === 'CANAIS'
-                      ? '100% do valor para a L02 (Canais).'
-                      : '70% do valor para a L06 e 30% para a L11 (Cozinha).'}
-                  </p>
-                )}
+                <Textarea
+                  id="audit-observacoes"
+                  value={auditObservacoes}
+                  onChange={(e) => setAuditObservacoes(e.target.value)}
+                  placeholder="Anotações livres desta auditoria (opcional)"
+                  rows={2}
+                  maxLength={500}
+                  className="h-16 text-xs mt-1 resize-y"
+                  autoComplete="off"
+                />
               </div>
 
-              {/* Edição da Destinação por Loja na Auditoria Financeira */}
-              {!auditDestino && (
-                <div className="border rounded-md p-3 bg-slate-50/60 mt-3">
-                  <div className="flex items-center justify-between pb-2 border-b mb-2">
-                    <Label className="text-xs font-bold text-slate-800">
-                      Destinação por Loja (Rateio no Fechamento) *
-                    </Label>
-                    <div className="flex gap-2">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="h-6 text-[11px] px-1.5"
-                        onClick={() => marcarTodasLojasAuditoria(true)}
-                      >
-                        Marcar Todas
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="h-6 text-[11px] px-1.5"
-                        onClick={() => marcarTodasLojasAuditoria(false)}
-                      >
-                        Desmarcar
-                      </Button>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 md:grid-cols-3 gap-2 max-h-40 overflow-y-auto pr-1">
-                    {lojas.map((l) => (
-                      <label
-                        key={l.id}
-                        className="flex items-center gap-2 p-1.5 rounded hover:bg-white text-slate-800 cursor-pointer border border-transparent hover:border-slate-200"
-                      >
-                        <Checkbox
-                          checked={Boolean(auditLojasMarcadas[l.id])}
-                          onCheckedChange={(checked) => {
-                            setAuditLojasMarcadas((prev) => ({
-                              ...prev,
-                              [l.id]: Boolean(checked),
-                            }))
-                          }}
-                        />
-                        <span className="text-xs truncate font-medium">
-                          {l.codigo} - {l.nome}
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-
-                  <div className="mt-2 text-[11px] text-slate-600 flex justify-between items-center">
-                    <span>
-                      Lojas selecionadas:{' '}
-                      <strong>
-                        {Object.values(auditLojasMarcadas).filter(Boolean).length} de {lojas.length}
-                      </strong>
-                    </span>
-                    {Object.values(auditLojasMarcadas).filter(Boolean).length > 0 && (
-                      <span className="text-slate-500">
-                        {Object.values(auditLojasMarcadas).filter(Boolean).length} parcelas de{' '}
-                        {formatarMoeda(
-                          lancamentoParaAuditar.valor /
-                            Object.values(auditLojasMarcadas).filter(Boolean).length,
-                        )}
-                      </span>
-                    )}
+              {/* ITEM 4 (0.0.770): rateio por lojas SEMPRE visível na auditoria */}
+              <div className="border rounded-md p-3 bg-slate-50/60 mt-3">
+                <div className="flex items-center justify-between pb-2 border-b mb-2">
+                  <Label className="text-xs font-bold text-slate-800">
+                    Destinação por Loja (Rateio no Fechamento) *
+                  </Label>
+                  <div className="flex gap-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 text-[11px] px-1.5"
+                      onClick={() => marcarTodasLojasAuditoria(true)}
+                    >
+                      Marcar Todas
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 text-[11px] px-1.5"
+                      onClick={() => marcarTodasLojasAuditoria(false)}
+                    >
+                      Desmarcar
+                    </Button>
                   </div>
                 </div>
-              )}
-              {!auditDestino && (
-                <p className="text-[11px] text-slate-500">
-                  Sem destino fixo: o valor é dividido igualmente entre as lojas marcadas acima.
-                </p>
-              )}
+
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-2 max-h-40 overflow-y-auto pr-1">
+                  {lojas.map((l) => (
+                    <label
+                      key={l.id}
+                      className="flex items-center gap-2 p-1.5 rounded hover:bg-white text-slate-800 cursor-pointer border border-transparent hover:border-slate-200"
+                    >
+                      <Checkbox
+                        checked={Boolean(auditLojasMarcadas[l.id])}
+                        onCheckedChange={(checked) => {
+                          setAuditLojasMarcadas((prev) => ({
+                            ...prev,
+                            [l.id]: Boolean(checked),
+                          }))
+                        }}
+                      />
+                      <span className="text-xs truncate font-medium">
+                        {l.codigo} - {l.nome}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+
+                <div className="mt-2 text-[11px] text-slate-600 flex justify-between items-center">
+                  <span>
+                    Lojas selecionadas:{' '}
+                    <strong>
+                      {Object.values(auditLojasMarcadas).filter(Boolean).length} de {lojas.length}
+                    </strong>
+                  </span>
+                  {Object.values(auditLojasMarcadas).filter(Boolean).length > 0 && (
+                    <span className="text-slate-500">
+                      {Object.values(auditLojasMarcadas).filter(Boolean).length} parcelas de{' '}
+                      {formatarMoeda(
+                        lancamentoParaAuditar.valor /
+                          Object.values(auditLojasMarcadas).filter(Boolean).length,
+                      )}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-1">
+                O valor é dividido igualmente entre as lojas marcadas acima.
+              </p>
 
               <DialogFooter className="pt-2">
                 <Button

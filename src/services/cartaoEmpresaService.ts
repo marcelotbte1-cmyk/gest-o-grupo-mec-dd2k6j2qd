@@ -125,8 +125,12 @@ export interface EnquadrarLancamentoInput {
   descricao_id?: string | null
   lojas_ids?: string[]
   lojas_nomes?: string[]
-  /** Destino fixo opcional (CANAIS/COZINHA) — vazio mantém o rateio por lojas marcadas. */
-  destino_auditoria?: DestinoAuditoria | null
+  /**
+   * Observações da auditoria (texto livre), gravadas no campo destino_auditoria.
+   * Textos 'CANAIS'/'COZINHA' continuam alimentando o rateio fixo da DRE;
+   * qualquer outro texto é apenas informativo (rateio vem das lojas marcadas).
+   */
+  destino_auditoria?: string | null
   usuario_id?: string
   usuario_nome?: string
 }
