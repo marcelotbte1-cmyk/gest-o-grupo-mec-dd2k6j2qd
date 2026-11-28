@@ -158,6 +158,47 @@ export function zerarBatidasLancamento(
 }
 
 /**
+ * ITEM 3 — FÉRIAS POR PERÍODO AUTO-MARCADAS NA FOLHA (0.0.766):
+ * todo dia dentro de um período de férias (início/fim inclusivos) vira
+ * tipo_dia 'ferias' AUTOMATICAMENTE na carga/recálculo — dia em branco, sem
+ * débito e sem falta, mesmo que o dia já esteja gravado como
+ * falta_injustificada ("dia passado sem preenchimento"). SOBRESCREVE o
+ * tipo existente. EXCEÇÃO: dia que JÁ TEM entrada E saída reais preserva as
+ * batidas (trabalhou nas férias) e volta na lista de revisão.
+ * O cálculo do tipo 'ferias' NÃO muda (já correto no motor, migração 0224).
+ */
+export function autoMarcarFeriasNaGrade(
+  lancamentos: PontoLancamentoDiario[],
+  periodosFerias: PeriodoFerias[],
+): { lancamentos: PontoLancamentoDiario[]; alterados: boolean; diasTrabalhadosFerias: string[] } {
+  if (periodosFerias.length === 0) {
+    return { lancamentos, alterados: false, diasTrabalhadosFerias: [] }
+  }
+  let alterados = false
+  const diasTrabalhadosFerias: string[] = []
+  const out = lancamentos.map((l) => {
+    const aviso = diaEmFerias(l.data || '', periodosFerias)
+    if (!aviso) return l
+    if (l.tipo_dia === 'ferias') return l
+    const temEntrada = Boolean(l.entrada && String(l.entrada).trim() !== '')
+    const temSaida = Boolean(l.saida && String(l.saida).trim() !== '')
+    if (temEntrada && temSaida) {
+      // Trabalhou durante as férias: preserva as batidas e alerta para revisão
+      diasTrabalhadosFerias.push(soData(l.data))
+      return l
+    }
+    alterados = true
+    return {
+      ...zerarBatidasLancamento(l, aviso),
+      tipo_dia: 'ferias' as const,
+      eh_folga: true,
+      inconsistencias: [],
+    }
+  })
+  return { lancamentos: out, alterados, diasTrabalhadosFerias }
+}
+
+/**
  * Normaliza a grade local: dias futuros perdem batidas (sem justificativa de
  * estado novo — o dia permanece do tipo que estava, apenas vazio); dias de
  * férias viram tipo 'ferias' zerados com o aviso 'Férias (dd/mm a dd/mm)'.
@@ -181,7 +222,7 @@ export function normalizarLancamentosDiaFuturoEFerias(
         return {
           ...zerarBatidasLancamento(l, avisoFerias),
           tipo_dia: 'ferias' as const,
-          eh_folga: false,
+          eh_folga: true,
         }
       }
       return l
