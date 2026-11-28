@@ -1198,7 +1198,7 @@ export function FolhaPontoGrade() {
     })
   }
 
-  // Alteração de Tipo de Dia (Trabalho, Folga semanal, Folga banco horas, Folga feriado, Falta Injustificada, Falta Justificada, Afastado)
+  // Alteração de Tipo de Dia (Trabalho, Folga semanal, Folga banco horas, Compensação de Feriado, Falta Injustificada, Falta Justificada, Afastado, Férias)
   const handleAlterarTipoDia = (
     index: number,
     novoTipo:
@@ -1210,7 +1210,8 @@ export function FolhaPontoGrade() {
       | 'folga_compensatoria'
       | 'falta_injustificada'
       | 'falta_justificada'
-      | 'afastado',
+      | 'afastado'
+      | 'ferias',
   ) => {
     if (!podeEditar) return
     if (desabilitarCampoDia(index)) {
@@ -1248,7 +1249,8 @@ export function FolhaPontoGrade() {
         novoTipo === 'folga_semanal' ||
         novoTipo === 'folga_banco_horas' ||
         novoTipo === 'folga_feriado' ||
-        novoTipo === 'folga_compensatoria'
+        novoTipo === 'folga_compensatoria' ||
+        novoTipo === 'ferias'
       ) {
         atualizado.eh_folga = true
         atualizado.entrada = ''
@@ -2470,7 +2472,10 @@ export function FolhaPontoGrade() {
             <strong>Folga banco horas:</strong> folga concedida que abate do saldo normal
           </span>
           <span>
-            <strong>Folga feriado:</strong> folga que abate do saldo de feriados
+            <strong>Compensação de Feriado:</strong> folga que abate do saldo de feriados
+          </span>
+          <span>
+            <strong>Férias:</strong> dia de férias (saldo zero, sem débito)
           </span>
           <span>
             <strong>Falta Injust.:</strong> desconto do dia e saldo negativo
@@ -2636,7 +2641,8 @@ export function FolhaPontoGrade() {
                           <option value="trabalho">Trabalho</option>
                           <option value="folga_semanal">Folga semanal</option>
                           <option value="folga_banco_horas">Folga banco horas</option>
-                          <option value="folga_feriado">Folga feriado</option>
+                          <option value="folga_feriado">Compensação de Feriado</option>
+                          <option value="ferias">Férias</option>
                           <option value="falta_injustificada">Falta Injust.</option>
                           <option value="falta_justificada">Falta Just.</option>
                           <option value="afastado">Afastado</option>
@@ -2791,6 +2797,7 @@ export function FolhaPontoGrade() {
                             item.tipo_dia === 'folga_compensatoria' ||
                             item.tipo_dia === 'falta_injustificada' ||
                             item.tipo_dia === 'afastado' ||
+                            item.tipo_dia === 'ferias' ||
                             Boolean(item.eh_folga) ||
                             !podeEditar ||
                             desabilitarCampoDia(index)
@@ -2808,6 +2815,7 @@ export function FolhaPontoGrade() {
                         item.tipo_dia === 'folga_compensatoria' ||
                         item.tipo_dia === 'falta_injustificada' ||
                         item.tipo_dia === 'afastado' ||
+                        item.tipo_dia === 'ferias' ||
                         item.eh_folga
                           ? '-'
                           : item.tipo_dia === 'falta_justificada'
@@ -2828,6 +2836,7 @@ export function FolhaPontoGrade() {
                       <td
                         className={`py-0.5 px-0.5 text-right font-mono font-bold text-[11px] print:text-[8.5px] ${
                           item.tipo_dia === 'afastado' ||
+                          item.tipo_dia === 'ferias' ||
                           (saldoDia === 0 && (item.tipo_dia === 'folga' || item.eh_folga))
                             ? 'text-slate-400'
                             : saldoDia > 0
@@ -2838,6 +2847,7 @@ export function FolhaPontoGrade() {
                         }`}
                       >
                         {item.tipo_dia === 'afastado' ||
+                        item.tipo_dia === 'ferias' ||
                         (saldoDia === 0 && (item.tipo_dia === 'folga' || item.eh_folga))
                           ? '-'
                           : minutosParaHora(saldoDia, true)}
@@ -2952,6 +2962,10 @@ export function FolhaPontoGrade() {
                             <span className="text-xs italic text-slate-400">Folga semanal</span>
                           )}
 
+                          {item.tipo_dia === 'ferias' && (
+                            <span className="text-xs italic text-slate-400">Férias</span>
+                          )}
+
                           {(item.tipo_dia === 'folga_banco_horas' ||
                             item.tipo_dia === 'folga_compensatoria' ||
                             (item.tipo_dia === 'folga' && saldoDia < 0)) && (
@@ -2963,8 +2977,9 @@ export function FolhaPontoGrade() {
 
                           {item.tipo_dia === 'folga_feriado' && (
                             <span className="text-xs text-indigo-700 font-medium">
-                              Folga feriado (-{minutosParaHora(item.jornada_prevista_minutos)}{' '}
-                              débito saldo feriados)
+                              Compensação de Feriado (-
+                              {minutosParaHora(item.jornada_prevista_minutos)} débito saldo
+                              feriados)
                             </span>
                           )}
 
