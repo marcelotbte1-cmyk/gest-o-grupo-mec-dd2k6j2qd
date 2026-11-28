@@ -110,6 +110,7 @@ import {
   diaFuturo,
   diaEmFerias,
   obterPeriodosFeriasColaborador,
+  autoMarcarFeriasNaGrade,
   type PeriodoFerias,
 } from '@/lib/pontoDiaFuturoFerias'
 
@@ -287,9 +288,23 @@ export function FolhaPontoGrade() {
       setFolha(f)
 
       const l = await listarLancamentosFolha(id)
-      setLancamentos(l)
-      lancamentosCarregadosRef.current = l
-      ultimaGravacaoConfirmadaRef.current = l
+      // ITEM 3 (0.0.768): dias dentro de período de férias (ferias_periodos sem
+      // evento — caso Leonardo/L07) nascem tipo 'ferias' já na CARGA da folha.
+      // periodosFerias é estado assíncrono (obterPeriodosFeriasColaborador); aqui
+      // busca direta para aplicar no primeiro render da grade.
+      let gradeFerias = l
+      try {
+        const periodos = await obterPeriodosFeriasColaborador(f.colaborador_id)
+        if (periodos.length > 0) {
+          gradeFerias = autoMarcarFeriasNaGrade(l, periodos).lancamentos
+          setPeriodosFerias(periodos)
+        }
+      } catch {
+        /* fail-open: carga segue sem férias marcadas */
+      }
+      setLancamentos(gradeFerias)
+      lancamentosCarregadosRef.current = gradeFerias
+      ultimaGravacaoConfirmadaRef.current = gradeFerias
       setIdsPendentesAutosave(new Set())
       setIdsSalvandoAgora(new Set())
       lancamentosIniciaisCarregadosRef.current = false
@@ -717,6 +732,7 @@ export function FolhaPontoGrade() {
     errosBloqueio,
     totalAlertasVermelhos,
     indicesBloqueados7Dias,
+    diasTrabalhadosFerias,
   } = useMemo(() => {
     if (!folha) {
       return {
@@ -730,14 +746,26 @@ export function FolhaPontoGrade() {
         errosBloqueio: [],
         totalAlertasVermelhos: 0,
         indicesBloqueados7Dias: [] as number[],
+        diasTrabalhadosFerias: [] as string[],
       }
     }
 
     const isShopping = folha.expand?.loja_atuante_id?.local_tipo === 'Loja de Shopping'
     const jornada440Loja = Boolean(folha.expand?.loja_atuante_id?.ponto_jornada_440)
 
-    const resultado = recalcularEValidarGrade(
+    // ITEM 3 (0.0.768): aplica a marcação automática de férias ANTES do motor de
+    // recálculo — todo dia dentro de um período (início/fim inclusivos) entra no
+    // fluxo como tipo 'ferias' (dia em branco, sem débito), garantindo que o
+    // autosave/salvarGradePonto grave tipo_dia 'ferias'. O helper preserva as
+    // batidas do dia que JÁ tem entrada E saída (trabalhou nas férias) e devolve
+    // esses dias para o alerta de revisão.
+    const { lancamentos: lancamentosComFerias, diasTrabalhadosFerias } = autoMarcarFeriasNaGrade(
       lancamentos,
+      periodosFerias,
+    )
+
+    const resultado = recalcularEValidarGrade(
+      lancamentosComFerias,
       // Exceção 6h: usa o tipo de jornada do COLABORADOR (fonte de verdade do
       // cadastro); fallback: o da folha.
       tipoJornadaColaborador,
@@ -753,11 +781,13 @@ export function FolhaPontoGrade() {
     // que já soma em saldo_normal_minutos / saldo_feriado_minutos no banco.
     return {
       ...resultado,
+      lancamentosAtualizados: lancamentosComFerias,
       saldoNormalMinutos: resultado.saldoNormalMinutos + (folha.saldo_inicial_normal_minutos || 0),
       saldoFeriadoMinutos:
         resultado.saldoFeriadoMinutos + (folha.saldo_inicial_feriado_minutos || 0),
+      diasTrabalhadosFerias,
     }
-  }, [lancamentos, folha, horarioLoja, campanhasLoja])
+  }, [lancamentos, folha, horarioLoja, campanhasLoja, periodosFerias])
 
   // TOTAL do Banco de Horas com o MESMO critério do card do cabeçalho: soma dos
   // saldo_dia dos lançamentos por banco_tipo + acumulado anterior (saldo_inicial).
@@ -2964,6 +2994,21 @@ export function FolhaPontoGrade() {
 
                           {item.tipo_dia === 'ferias' && (
                             <span className="text-xs italic text-slate-400">Férias</span>
+                          )}
+
+                          {/* ITEM 3 (0.0.768): dia de férias em que o colaborador
+                              TRABALHOU (entrada E saída gravadas) — batidas
+                              preservadas, alerta discreto para revisão. */}
+                          {diasTrabalhadosFerias.includes(
+                            String(item.data || '').split(/[T\s]/)[0],
+                          ) && (
+                            <div
+                              className="flex items-start gap-1 leading-tight text-[11px] font-medium text-amber-800 bg-amber-50 px-1 py-0.5 rounded print:hidden"
+                              title="Dia dentro do período de férias com batidas de entrada e saída — revisar."
+                            >
+                              <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5 text-amber-700" />
+                              <span>Trabalhou durante férias — revisar</span>
+                            </div>
                           )}
 
                           {(item.tipo_dia === 'folga_banco_horas' ||
