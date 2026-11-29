@@ -11,6 +11,35 @@ function rotuloTipoDia(item: PontoLancamentoDiario): string {
   return 'Dia sem preenchimento'
 }
 
+/**
+ * Rótulo da batida parcial (uma batida somente, sem intervalos) para o
+ * detalhamento: indica qual batida falta, ex. "entrada 13:40 sem saída".
+ */
+function rotuloBatidaParcial(item: PontoLancamentoDiario): string {
+  const temEntrada = Boolean((item.entrada || '').trim())
+  const batida = temEntrada
+    ? `entrada ${item.entrada} sem saída`
+    : `saída ${item.saida} sem entrada`
+  return `Dia passado com batida incompleta — ${batida}`
+}
+
+/**
+ * Detecta batida PARCIAL (uma batida somente, sem intervalos) — mesmo critério
+ * do motor (recalcularEValidarGrade): exatamente uma das batidas entrada/saída
+ * preenchida, com todos os intervalos vazios.
+ */
+function temBatidaParcial(item: PontoLancamentoDiario): boolean {
+  const temEntrada = Boolean((item.entrada || '').trim())
+  const temSaida = Boolean((item.saida || '').trim())
+  return (
+    temEntrada !== temSaida &&
+    !item.intervalo1_saida &&
+    !item.intervalo1_retorno &&
+    !item.intervalo2_saida &&
+    !item.intervalo2_retorno
+  )
+}
+
 interface ResumoContabilidadeFolhaProps {
   folha: PontoFolha
   lancamentos: PontoLancamentoDiario[]
@@ -30,10 +59,12 @@ interface ResumoContabilidadeFolhaProps {
  *
  * Lê SEMPRE do saldoHorasCompensarMinutos do recálculo atual (após reabertura ou
  * ajuste o valor reflete automaticamente). Detalha por dia os lançamentos que
- * compõem o total: tipo_dia 'falta_injustificada' e dias JÁ PASSADOS em branco
- * com saldo negativo (horas_compensar_minutos > 0 do motor). Não altera motor de
- * cálculo, Banco de Horas, repasse do fechamento, prazo de 3 dias, férias nem
- * assinaturas — é somente leitura, texto linear.
+ * compõem o total: tipo_dia 'falta_injustificada', dias JÁ PASSADOS em branco e
+ * dias JÁ PASSADOS com BATIDA PARCIAL (entrada sem saída, ou saída sem entrada)
+ * — o motor também debita a jornada cheia nessas situações
+ * (horas_compensar_minutos > 0 do motor). Não altera motor de cálculo, Banco de
+ * Horas, repasse do fechamento, prazo de 3 dias, férias nem assinaturas — é
+ * somente leitura, texto linear.
  */
 export function ResumoContabilidadeFolha({
   folha,
@@ -49,8 +80,9 @@ export function ResumoContabilidadeFolha({
     return `${agora.getFullYear()}-${pad(agora.getMonth() + 1)}-${pad(agora.getDate())}`
   }, [])
 
-  // Detalhamento por dia: faltas injustificadas e dias passados em branco com
-  // débito a compensar (o motor já estampa horas_compensar_minutos nesses dias).
+  // Detalhamento por dia: faltas injustificadas, dias passados em branco e dias
+  // passados com batida parcial — todos com débito a compensar estampado pelo
+  // motor (horas_compensar_minutos > 0).
   const diasDetalhe = useMemo(() => {
     const detalhes: { data: string; diaSemana: string; tipo: string; minutos: number }[] = []
     for (const item of lancamentos) {
@@ -65,14 +97,15 @@ export function ResumoContabilidadeFolha({
         })
         continue
       }
-      // Dia em branco só entra quando JÁ PASSOU (dia futuro/hoje em branco é
-      // 'aguardando preenchimento' e não é debitável).
+      // Dia em branco ou com batida parcial só entra quando JÁ PASSOU (dia
+      // futuro/hoje em branco ou em andamento é 'aguardando preenchimento' e
+      // não é debitável).
       const soData = String(item.data || '').split(/[T\s]/)[0]
       if (soData && soData < hojeIso) {
         detalhes.push({
           data: item.data || '',
           diaSemana: item.dia_semana || '',
-          tipo: rotuloTipoDia(item),
+          tipo: temBatidaParcial(item) ? rotuloBatidaParcial(item) : rotuloTipoDia(item),
           minutos,
         })
       }
