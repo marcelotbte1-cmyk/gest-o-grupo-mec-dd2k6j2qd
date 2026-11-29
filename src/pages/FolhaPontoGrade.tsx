@@ -786,7 +786,7 @@ export function FolhaPontoGrade() {
     // que já soma em saldo_normal_minutos / saldo_feriado_minutos no banco.
     return {
       ...resultado,
-      lancamentosAtualizados: lancamentosComFerias,
+      lancamentosAtualizados: resultado.lancamentosAtualizados,
       saldoNormalMinutos: resultado.saldoNormalMinutos + (folha.saldo_inicial_normal_minutos || 0),
       saldoFeriadoMinutos:
         resultado.saldoFeriadoMinutos + (folha.saldo_inicial_feriado_minutos || 0),
