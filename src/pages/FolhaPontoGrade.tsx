@@ -2253,6 +2253,31 @@ export function FolhaPontoGrade() {
             </div>
           </div>
         )}
+
+        {/* SALDO DE FERIADOS NEGATIVO: compensações de feriado (folga_feriado) debitaram
+            mais do que o gerado/acumulado — alerta visual, sem bloquear o salvamento. */}
+        {(() => {
+          let feriadoMesAviso = 0
+          for (const itemAv of lancamentosAtualizados) {
+            if ((itemAv.banco_tipo || 'normal') === 'feriado') {
+              feriadoMesAviso += itemAv.saldo_dia_minutos || 0
+            }
+          }
+          const feriadoTotalAviso = feriadoMesAviso + (folha.saldo_inicial_feriado_minutos || 0)
+          if (feriadoTotalAviso >= 0) return null
+          return (
+            <div className="bg-amber-50 border border-amber-300 rounded-lg p-3 text-amber-900 flex items-start gap-3 text-xs">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>
+                O saldo de Domingo/Feriado ficou{' '}
+                <strong className="font-mono">{minutosParaHora(feriadoTotalAviso, true)}</strong>{' '}
+                (negativo): as folgas de Compensação de Feriado debitaram mais do que as horas de
+                dom/feriado geradas e acumuladas. O salvamento continua permitido — confira antes de
+                fechar a folha.
+              </span>
+            </div>
+          )
+        })()}
       </div>
 
       {/* Cards de Resumo — Banco de Horas (assinado) e Horas a Descontar */}
