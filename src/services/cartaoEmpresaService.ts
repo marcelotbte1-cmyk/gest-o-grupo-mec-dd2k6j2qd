@@ -756,9 +756,6 @@ export async function gerarDespesasDoLancamento(params: {
     }
   }
 
-  let criadas = 0
-  const idsFinais: string[] = []
-  const lojasComDespesaViva = new Set<string>()
   // Destino fixo (CANAIS/COZINHA) sobrepõe o rateio por lojas marcadas
   const destinoFixo = normalizarDestinoAuditoria(lanc.destino_auditoria)
   if (destinoFixo) {
