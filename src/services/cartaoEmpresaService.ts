@@ -1,7 +1,11 @@
 import pb from '@/lib/pocketbase/client'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
 import { extrairParteDataIso } from '@/lib/datasBr'
-import { salvarLancamentoDespesa, listarDespesasFornecedores } from '@/services/despesas'
+import {
+  salvarLancamentoDespesa,
+  listarDespesasFornecedores,
+  obterOuCriarFornecedorDespesaPorNome,
+} from '@/services/despesas'
 import { executarFilaExclusoes } from '@/lib/filaExclusao'
 import {
   calcularRateioDestino,
@@ -622,26 +626,71 @@ export interface FalhaDespesaLoja {
 }
 
 /**
- * Resolve o fornecedor da DRE (coleção despesas_fornecedores) pelo NOME do lançamento.
- * IMPORTANTE: fornecedor_cartao_id aponta para cartao_empresa_fornecedores, que NÃO é a
- * coleção da relação despesas_lancamentos.fornecedor_id (despesas_fornecedores) — passar
- * esse id faz o PocketBase recusar o create com 400. Aqui procuramos um fornecedor da DRE
- * ativo com nome_padronizado equivalente (mesmoNomeFornecedor: sem acentos, case-insensitive);
- * se não existir, devolvemos null e a despesa nasce só com o texto fornecedor_nome
- * (a dedup de fornecedores da DRE é feita por nome).
+ * Valida se o fornecedor_id do lançamento já aponta para a coleção da DRE
+ * (despesas_fornecedores) — a mesma da relação despesas_lancamentos.fornecedor_id.
+ * Retorna o próprio id quando válido; null caso contrário (id de outra coleção,
+ * legado de cartao_empresa_fornecedores, ou vazio) para cair no enquadramento por nome.
  */
-async function resolverFornecedorDrePorNome(nome: string): Promise<string | null> {
+function validarFornecedorDreDireto(
+  id: string | undefined | null,
+  fornecedores: Array<{ id: string }>,
+): string | null {
+  const limpo = (id || '').trim()
+  if (!limpo) return null
+  return fornecedores.some((f) => f.id === limpo) ? limpo : null
+}
+
+/**
+ * Enquadra o fornecedor da DRE pelo NOME do lançamento (mesmoNomeFornecedor: sem
+ * acentos, case-insensitive) na lista informada — incluindo fornecedores INATIVOS:
+ * o cadastro da DRE existe, só não está ativo, e o vínculo continua válido.
+ */
+function enquadrarFornecedorDrePorNome(
+  fornecedores: Array<{ id: string; nome_padronizado?: string }>,
+  nome: string | undefined | null,
+): string | null {
   const nomeLimpo = (nome || '').trim()
   if (!nomeLimpo) return null
+  return (
+    fornecedores.find((f) => mesmoNomeFornecedor(f.nome_padronizado || '', nomeLimpo))?.id || null
+  )
+}
+
+/**
+ * Reaplica o fornecedor de CMV em despesa PRESERVADA na re-auditoria (parcela Paga
+ * sobrevive): o lançamento da DRE e suas parcelas herdam fornecedor_id/fornecedor_nome
+ * resolvidos. Atribuição (centro de custo) é editável — apenas valor, datas e status
+ * de parcela Paga permanecem imutáveis. Idempotente: não grava quando já está igual.
+ */
+async function reaplicarFornecedorDespesaPreservada(
+  despesaId: string,
+  fornecedorId: string | null,
+  fornecedorNome: string,
+): Promise<void> {
   try {
-    const fornecedores = await listarDespesasFornecedores(true)
-    const achado = fornecedores.find((f) =>
-      mesmoNomeFornecedor(f.nome_padronizado || '', nomeLimpo),
-    )
-    return achado?.id || null
-  } catch (err) {
-    console.warn('Aviso ao resolver fornecedor da DRE por nome:', err)
-    return null
+    const atual = await pb.collection('despesas_lancamentos').getOne<any>(despesaId)
+    const mesmoId = (atual?.fornecedor_id || '') === (fornecedorId || '')
+    const mesmoNome = (atual?.fornecedor_nome || '').trim() === (fornecedorNome || '').trim()
+    if (mesmoId && mesmoNome) return
+    await pb.collection('despesas_lancamentos').update(despesaId, {
+      fornecedor_id: fornecedorId || null,
+      fornecedor_nome: fornecedorNome || '',
+    })
+    const parcelas = await pb
+      .collection('despesas_parcelas')
+      .getFullList<any>({ filter: `lancamento_id = '${despesaId}'` })
+    for (const p of parcelas) {
+      try {
+        await pb.collection('despesas_parcelas').update(p.id, {
+          fornecedor_id: fornecedorId || null,
+          fornecedor_nome: fornecedorNome || '',
+        })
+      } catch {
+        /* segue */
+      }
+    }
+  } catch {
+    /* segue — preservação de parcela Paga não pode abortar a re-auditoria */
   }
 }
 
@@ -670,7 +719,14 @@ export async function gerarDespesasDoLancamento(params: {
 
   const lojasCadastradas = await obterLojasCadastradas()
 
-  const fornecedorDreId = await resolverFornecedorDrePorNome(lanc.fornecedor_nome)
+  // Fornecedor da DRE: 1º tenta o fornecedor_id direto do lançamento (a relação já aponta
+  // para despesas_fornecedores — a MESMA coleção de despesas_lancamentos.fornecedor_id);
+  // senão enquadra pelo nome (case-insensitive, sem acentos, incluindo inativos);
+  // senão auto-cadastra na DRE com Title Case + loja/marca (regra do CMV).
+  const fornecedoresDre = await listarDespesasFornecedores(false)
+  const fornecedorDreId =
+    validarFornecedorDreDireto(lanc.fornecedor_id, fornecedoresDre) ||
+    enquadrarFornecedorDrePorNome(fornecedoresDre, lanc.fornecedor_nome)
 
   let criadas = 0
   const idsFinais: string[] = []
@@ -679,6 +735,30 @@ export async function gerarDespesasDoLancamento(params: {
     lanc.tipo_enquadramento || (lanc.classificacao === 'CMV' ? 'fornecedor' : 'despesa')
   const classifFinal: 'CMV' | 'Despesa' = lanc.classificacao || 'Despesa'
 
+  // Title Case no nome gravado na DRE (conectivos de/da/do/das/dos/e/para/com em minúsculas)
+  const fornecedorNomePadronizado = (lanc.fornecedor_nome || '').trim()
+    ? capitalizarTitulo(lanc.fornecedor_nome.trim())
+    : ''
+  let fornecedorDreEfetivoId = fornecedorDreId
+  let fornecedorDreEfetivoNome = fornecedorNomePadronizado
+  if (classifFinal === 'CMV' && !fornecedorDreEfetivoId && fornecedorDreEfetivoNome) {
+    const lojaPrimeira = lojasCadastradas.find((l) => l.id === (lanc.lojas_ids || [])[0])
+    if (lojaPrimeira) {
+      try {
+        const auto = await obterOuCriarFornecedorDespesaPorNome(
+          fornecedorDreEfetivoNome,
+          lojaPrimeira,
+        )
+        if (auto?.id) fornecedorDreEfetivoId = auto.id
+      } catch (errFornAuto) {
+        console.warn('Aviso ao auto-cadastrar fornecedor de CMV na DRE (cartão):', errFornAuto)
+      }
+    }
+  }
+
+  let criadas = 0
+  const idsFinais: string[] = []
+  const lojasComDespesaViva = new Set<string>()
   // Destino fixo (CANAIS/COZINHA) sobrepõe o rateio por lojas marcadas
   const destinoFixo = normalizarDestinoAuditoria(lanc.destino_auditoria)
   if (destinoFixo) {
@@ -713,6 +793,12 @@ export async function gerarDespesasDoLancamento(params: {
         } catch {
           /* segue */
         }
+        // Reenquadra o fornecedor de CMV também na despesa preservada (parcela Paga)
+        await reaplicarFornecedorDespesaPreservada(
+          preservado,
+          fornecedorDreEfetivoId,
+          fornecedorDreEfetivoNome,
+        )
       }
     }
     for (let i = 0; i < rateioFixo.length; i++) {
@@ -734,8 +820,8 @@ export async function gerarDespesasDoLancamento(params: {
           competencia: lanc.competencia,
           grupo_id: tipoFinal === 'despesa' ? lanc.grupo_id || undefined : undefined,
           descricao_id: tipoFinal === 'despesa' ? lanc.descricao_id || undefined : undefined,
-          fornecedor_id: fornecedorDreId || undefined,
-          fornecedor_nome: lanc.fornecedor_nome,
+          fornecedor_id: fornecedorDreEfetivoId || undefined,
+          fornecedor_nome: fornecedorDreEfetivoNome,
           valor,
           observacao: obsRateio,
           usuario_id: params.usuario_id,
@@ -799,6 +885,12 @@ export async function gerarDespesasDoLancamento(params: {
       } catch {
         /* segue */
       }
+      // Reenquadra o fornecedor de CMV também na despesa preservada (parcela Paga)
+      await reaplicarFornecedorDespesaPreservada(
+        preservado,
+        fornecedorDreEfetivoId,
+        fornecedorDreEfetivoNome,
+      )
     }
   }
 
@@ -830,8 +922,8 @@ export async function gerarDespesasDoLancamento(params: {
         competencia: lanc.competencia,
         grupo_id: tipoFinal === 'despesa' ? lanc.grupo_id || undefined : undefined,
         descricao_id: tipoFinal === 'despesa' ? lanc.descricao_id || undefined : undefined,
-        fornecedor_id: fornecedorDreId || undefined,
-        fornecedor_nome: lanc.fornecedor_nome,
+        fornecedor_id: fornecedorDreEfetivoId || undefined,
+        fornecedor_nome: fornecedorDreEfetivoNome,
         valor,
         observacao: obsRateio,
         usuario_id: params.usuario_id,
