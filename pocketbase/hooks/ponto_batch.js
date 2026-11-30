@@ -188,9 +188,13 @@ routerAdd('POST', '/backend/v1/ponto/batch', (e) => {
       } catch (_) {
         lancamento = null
       }
-      if (lancamento && lancamento.length() > 0) {
-        for (let i = 0; i < lancamento.length(); i++) {
-          const l = lancamento.get(i)
+      // findRecordsByFilter devolve ARRAY JS simples nesta JSVM — .length() /
+      // .get(i) morrem com "Value is not an object: 30" (o número 30 é o
+      // próprio valor de .length chamado como função). Igual aos demais hooks
+      // ponto_*: usar .length e [i].
+      if (lancamento && lancamento.length > 0) {
+        for (let i = 0; i < lancamento.length; i++) {
+          const l = lancamento[i]
           if (!l) continue
           const sd = l.getInt('saldo_dia_minutos') || 0
           const hc = l.getInt('horas_compensar_minutos') || 0
