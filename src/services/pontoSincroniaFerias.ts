@@ -7,6 +7,7 @@ import {
   type PeriodoFerias,
 } from '@/lib/pontoDiaFuturoFerias'
 import { obterHorarioLoja, listarCampanhas, resolverTipoJornadaFolha } from '@/services/ponto'
+import { obterJanelaContratoColaborador } from '@/lib/pontoJanelaContrato'
 
 /**
  * SINCRONIA REVERSA DE FÉRIAS (remove/editar período → folhas existentes):
@@ -160,10 +161,14 @@ export async function recalcularFolhasAposMudancaFerias(params: {
       // carga/recálculo da grade).
       const lojaId = folha.loja_atuante_id || ''
       const isShopping = folha.expand?.loja_atuante_id?.local_tipo === 'Loja de Shopping'
-      const [horario, campanhas, tipoJornada] = await Promise.all([
+      const [horario, campanhas, tipoJornada, janelaContratoSync] = await Promise.all([
         lojaId ? obterHorarioLoja(lojaId) : Promise.resolve(null),
         lojaId ? listarCampanhas(lojaId, folha.competencia_ano) : Promise.resolve([]),
         resolverTipoJornadaFolha(folha.id),
+        obterJanelaContratoColaborador(
+          folha.colaborador_id || '',
+          folha.expand?.colaborador_id ?? null,
+        ),
       ])
       const recalc = recalcularEValidarGrade(
         comFerias,
@@ -173,6 +178,8 @@ export async function recalcularFolhasAposMudancaFerias(params: {
         campanhas,
         Boolean(folha.expand?.loja_atuante_id?.ponto_sabado_sem_limite),
         Boolean(folha.expand?.loja_atuante_id?.ponto_jornada_440),
+        // JANELA DE CONTRATO: dia fora do contrato nunca recalcado como falta.
+        janelaContratoSync,
       )
 
       // (4) PERSISTE apenas os dias que mudaram (revertidos e/ou viraram férias).

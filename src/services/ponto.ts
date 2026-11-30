@@ -1321,6 +1321,9 @@ export async function fecharFolhaPonto(dados: {
             sort: 'dia_ordem',
           })
         // Exceção 6h: tipo de jornada do COLABORADOR, não da folha antiga.
+        // JANELA DE CONTRATO: passada ao motor para que dia fora do contrato
+        // (anterior à admissão / posterior à rescisão) nunca gere falta — o
+        // motor converte para 'afastado' antes do cálculo dos saldos.
         const recalc = recalcularEValidarGrade(
           lancSeguinte,
           await resolverTipoJornadaFolha(folhaSeguinte.id),
@@ -1329,6 +1332,10 @@ export async function fecharFolhaPonto(dados: {
           [],
           Boolean(folhaSeguinte.expand?.loja_atuante_id?.ponto_sabado_sem_limite),
           Boolean(folhaSeguinte.expand?.loja_atuante_id?.ponto_jornada_440),
+          await obterJanelaContratoColaborador(
+            folhaSeguinte.colaborador_id,
+            folhaSeguinte.expand?.colaborador_id,
+          ),
         )
         await pb.collection('ponto_folhas').update(folhaSeguinte.id, {
           saldo_inicial_normal_minutos: dados.repassadoNormalMinutos,
@@ -1655,6 +1662,10 @@ export async function editarFolhaPontoAdmin(dados: {
         [],
         Boolean(folhaAnterior.expand?.loja_atuante_id?.ponto_sabado_sem_limite),
         Boolean(folhaAnterior.expand?.loja_atuante_id?.ponto_jornada_440),
+        await obterJanelaContratoColaborador(
+          String((folhaAnterior as any).colaborador_id || ''),
+          folhaAnterior.expand?.colaborador_id,
+        ),
       )
       camposParaGravar = {
         ...camposParaGravar,

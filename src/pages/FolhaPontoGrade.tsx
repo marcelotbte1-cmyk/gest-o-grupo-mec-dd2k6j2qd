@@ -779,6 +779,11 @@ export function FolhaPontoGrade() {
       campanhasLoja,
       Boolean(folha.expand?.loja_atuante_id?.ponto_sabado_sem_limite),
       jornada440Loja,
+      // JANELA DE CONTRATO: dia anterior à admissão / posterior à rescisão vira
+      // 'afastado' com jornada 0 e débito 0 — mesmo que um caminho antigo
+      // (reabertura/ajuste RH) tenha aplicado o aviso sem converter o tipo
+      // (caso Diana Aline 11/2026, dia 26/10).
+      janelaContrato,
     )
 
     // Os cartões de saldo devem exibir o mesmo critério do fechamento:
@@ -792,7 +797,7 @@ export function FolhaPontoGrade() {
         resultado.saldoFeriadoMinutos + (folha.saldo_inicial_feriado_minutos || 0),
       diasTrabalhadosFerias,
     }
-  }, [lancamentos, folha, horarioLoja, campanhasLoja, periodosFerias])
+  }, [lancamentos, folha, horarioLoja, campanhasLoja, periodosFerias, janelaContrato])
 
   // TOTAL do Banco de Horas com o MESMO critério do card do cabeçalho: soma dos
   // saldo_dia dos lançamentos por banco_tipo + acumulado anterior (saldo_inicial).
@@ -1193,6 +1198,16 @@ export function FolhaPontoGrade() {
   // Alternar se o dia é feriado (ex.: Feriado Municipal ou Estadual)
   const handleToggleFeriado = (index: number) => {
     if (!podeEditar) return
+    // JANELA DE CONTRATO: dia anterior à admissão / posterior à rescisão não
+    // muda de tipo NEM volta a 'trabalho' — um dia fora do contrato nunca gera
+    // falta injustificada em nenhum caminho (alteração de tipo inclusive).
+    if (indicesForaJanela.has(index)) {
+      toast.error(
+        `${motivoForaJanela(index)} — dia fora do contrato não pode ter o tipo alterado.`,
+        { duration: 6000 },
+      )
+      return
+    }
     if (desabilitarCampoDia(index)) {
       toast.error(mensagemBloqueioDia(index), { duration: 6000 })
       return
@@ -1249,6 +1264,16 @@ export function FolhaPontoGrade() {
       | 'ferias',
   ) => {
     if (!podeEditar) return
+    // JANELA DE CONTRATO: dia anterior à admissão / posterior à rescisão não
+    // muda de tipo NEM volta a 'trabalho' — um dia fora do contrato nunca vira
+    // falta injustificada nem gera débito em nenhum caminho do motor.
+    if (indicesForaJanela.has(index)) {
+      toast.error(
+        `${motivoForaJanela(index)} — dia fora do contrato não pode ter o tipo alterado.`,
+        { duration: 6000 },
+      )
+      return
+    }
     if (desabilitarCampoDia(index)) {
       toast.error(mensagemBloqueioDia(index), { duration: 6000 })
       return

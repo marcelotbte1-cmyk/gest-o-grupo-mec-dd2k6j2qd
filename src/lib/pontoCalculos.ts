@@ -6,6 +6,12 @@ import type {
   PontoCampanha,
 } from '@/types'
 import { validarIntervaloCLT } from './pontoIntervaloCLT'
+import {
+  diaForaDaJanelaContrato,
+  rotuloAvisoJanela,
+  normalizarLancamentosForaDaJanela,
+  type JanelaContrato,
+} from './pontoJanelaContrato'
 
 /**
  * Feriados nacionais e estaduais (SP) fixos e móveis comuns
@@ -316,6 +322,7 @@ export function recalcularEValidarGrade(
   campanhasLoja: PontoCampanha[] = [],
   sabadoSemLimite4h = false,
   jornada440 = false,
+  janelaContrato?: JanelaContrato | null,
 ): {
   lancamentosAtualizados: PontoLancamentoDiario[]
   saldoNormalMinutos: number
@@ -332,8 +339,18 @@ export function recalcularEValidarGrade(
     campanhasLoja.map((c) => (c.data ? c.data.split(/[T\s]/)[0] : '')),
   )
 
+  // REGRA FORA DO CONTRATO (janela de contrato) prevalece em TODOS os caminhos
+  // do motor: quando a janela vem do chamador, os dias fora dela (anterior à
+  // admissão ou posterior à rescisão do contrato vigente) já entram zerados e
+  // bloqueados (tipo 'afastado', aviso 'Fora do contrato: ...') ANTES do
+  // cálculo — nunca falta nem débito, mesmo que o tipo tenha sido mudado depois.
+  let gradeEntrada = lancamentos
+  if (janelaContrato) {
+    gradeEntrada = normalizarLancamentosForaDaJanela(lancamentos, janelaContrato).lancamentos
+  }
+
   // 1. Primeiro passo: cálculo individual de cada dia
-  const atualizados: PontoLancamentoDiario[] = lancamentos.map((item) => {
+  const atualizados: PontoLancamentoDiario[] = gradeEntrada.map((item) => {
     const clone: PontoLancamentoDiario = { ...item, inconsistencias: [] }
     const inconsistencias: PontoInconsistencia[] = []
 
@@ -355,6 +372,39 @@ export function recalcularEValidarGrade(
       tipoDia === 'folga_feriado' ||
       tipoDia === 'folga_compensatoria'
     clone.eh_folga = ehQualquerFolga
+
+    // (A.0) FORA DO CONTRATO — a regra da janela prevalece SOBRE qualquer tipo
+    // gravado: dia anterior à admissão ou posterior à rescisão (ou dia que ainda
+    // está 'trabalho' carregando o aviso 'Fora do contrato' de um caminho antigo
+    // que aplicava o aviso sem converter o tipo) vira 'afastado' com jornada 0,
+    // débito 0, horas_compensar 0 e SEM inconsistência de falta — em nenhum
+    // caminho do motor (carga, recálculo ao vivo, reabertura RH/Admin, troca de
+    // tipo) um dia fora do contrato gera falta injustificada.
+    const foraContrato =
+      (janelaContrato && diaForaDaJanelaContrato(dataApenas, janelaContrato)) ||
+      (tipoDia !== 'afastado' && (clone.justificativa || '').startsWith('Fora do contrato'))
+    if (foraContrato) {
+      clone.tipo_dia = 'afastado'
+      clone.eh_folga = false
+      clone.entrada = ''
+      clone.intervalo1_saida = ''
+      clone.intervalo1_retorno = ''
+      clone.intervalo2_saida = ''
+      clone.intervalo2_retorno = ''
+      clone.saida = ''
+      clone.horas_trabalhadas_minutos = 0
+      clone.jornada_prevista_minutos = 0
+      clone.credito_minutos = 0
+      clone.debito_minutos = 0
+      clone.saldo_dia_minutos = 0
+      clone.horas_justificadas_minutos = 0
+      clone.horas_compensar_minutos = 0
+      clone.inconsistencias = []
+      clone.justificativa = janelaContrato
+        ? rotuloAvisoJanela(dataApenas, janelaContrato) || 'Fora do contrato'
+        : clone.justificativa || 'Fora do contrato'
+      return clone
+    }
 
     // Determinar banco_tipo padrão para o dia
     let bancoTipo: 'normal' | 'feriado' = 'normal'
