@@ -171,14 +171,60 @@ export function autoMarcarFeriasNaGrade(
   lancamentos: PontoLancamentoDiario[],
   periodosFerias: PeriodoFerias[],
 ): { lancamentos: PontoLancamentoDiario[]; alterados: boolean; diasTrabalhadosFerias: string[] } {
-  if (periodosFerias.length === 0) {
-    return { lancamentos, alterados: false, diasTrabalhadosFerias: [] }
-  }
   let alterados = false
   const diasTrabalhadosFerias: string[] = []
+
+  // SINCRONIA REVERSA: reflete SEMPRE os períodos vigentes carregados do banco
+  // naquela carga — se o período foi removido/editado, dias 'ferias' órfãos
+  // (fora de todo período vigente) voltam a 'trabalho'/'folga_semanal' ao
+  // recarregar, preservando batida real (entrada E saída). Com NENHUM período
+  // vigente, todo 'ferias' persistido é órfão.
+  if (periodosFerias.length === 0) {
+    const revertido = lancamentos.map((l) => {
+      if (l.tipo_dia !== 'ferias') return l
+      const temEntrada = Boolean(l.entrada && String(l.entrada).trim() !== '')
+      const temSaida = Boolean(l.saida && String(l.saida).trim() !== '')
+      if (temEntrada && temSaida) {
+        // Trabalhou no dia órfão: preserva as batidas, só limpa o rótulo.
+        alterados = true
+        return { ...l, tipo_dia: 'trabalho' as const, eh_folga: false, justificativa: '' }
+      }
+      const ehDomingo = l.dia_semana === 'DOM'
+      alterados = true
+      return {
+        ...l,
+        tipo_dia: (ehDomingo ? 'folga_semanal' : 'trabalho') as PontoLancamentoDiario['tipo_dia'],
+        eh_folga: ehDomingo,
+        justificativa: '',
+      }
+    })
+    return { lancamentos: revertido, alterados, diasTrabalhadosFerias }
+  }
+
   const out = lancamentos.map((l) => {
     const aviso = diaEmFerias(l.data || '', periodosFerias)
-    if (!aviso) return l
+    if (!aviso) {
+      // Dia 'ferias' fora de todo período vigente: órfão — reverte (regra acima),
+      // preservando batida real (entrada E saída).
+      if (l.tipo_dia === 'ferias') {
+        const temEntrada = Boolean(l.entrada && String(l.entrada).trim() !== '')
+        const temSaida = Boolean(l.saida && String(l.saida).trim() !== '')
+        if (temEntrada && temSaida) {
+          alterados = true
+          diasTrabalhadosFerias.push(soData(l.data))
+          return { ...l, tipo_dia: 'trabalho' as const, eh_folga: false, justificativa: '' }
+        }
+        const ehDomingo = l.dia_semana === 'DOM'
+        alterados = true
+        return {
+          ...l,
+          tipo_dia: (ehDomingo ? 'folga_semanal' : 'trabalho') as PontoLancamentoDiario['tipo_dia'],
+          eh_folga: ehDomingo,
+          justificativa: '',
+        }
+      }
+      return l
+    }
     if (l.tipo_dia === 'ferias') return l
     const temEntrada = Boolean(l.entrada && String(l.entrada).trim() !== '')
     const temSaida = Boolean(l.saida && String(l.saida).trim() !== '')

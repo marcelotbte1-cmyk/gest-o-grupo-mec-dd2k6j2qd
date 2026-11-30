@@ -61,6 +61,8 @@ import {
 } from '@/services/rh'
 import { paraDataInput } from '@/lib/formatters'
 import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
+import { recalcularFolhasAposMudancaFerias } from '@/services/pontoSincroniaFerias'
+import type { PontoFolha } from '@/types'
 
 export const FeriasPeriodos: React.FC = () => {
   const { toast } = useToast()
@@ -129,6 +131,39 @@ export const FeriasPeriodos: React.FC = () => {
     situacao: 'Dentro do prazo',
   })
   const [edicaoForm, setEdicaoForm] = useState<Partial<FeriasPeriodo>>({})
+
+  // SINCRONIA REVERSA DE FÉRIAS: após remover/editar/salvar um período, as folhas
+  // 'Em preenchimento' afetadas são recalculadas em segundo plano (fire-and-forget)
+  // — dias 'ferias' fora de todo período vigente voltam a 'trabalho' (regra 0.0.780
+  // reversa), dias dentro de período viram 'ferias' e os saldos são regravados.
+  // Folhas fechadas/assinadas não são tocadas; erro é não-bloqueante.
+  const sincronizarFolhasAposMudanca = (
+    colaboradorId?: string,
+    janelas?: Array<{ inicio: string; fim: string }>,
+  ) => {
+    if (!colaboradorId) return
+    recalcularFolhasAposMudancaFerias({ colaboradorId, janelasAfetadas: janelas })
+      .then((res) => {
+        if (res.folhasRecalculadas > 0) {
+          const diasTxt =
+            res.diasRevertidos > 0 ? ` (${res.diasRevertidos} dia(s) revertido(s))` : ''
+          toast({
+            title: 'Folhas recalculadas',
+            description: `${res.folhasRecalculadas} folha(s) 'Em preenchimento' sincronizada(s) com os períodos de férias vigentes${diasTxt}.`,
+          })
+        }
+        if (res.erros.length > 0) {
+          toast({
+            title: 'Aviso: falha ao recalcular algumas folhas',
+            description: res.erros.slice(0, 3).join(' | '),
+            variant: 'destructive',
+          })
+        }
+      })
+      .catch((err) => {
+        console.warn('Falha na sincronia de folhas após mudança de férias:', err)
+      })
+  }
 
   const carregarDados = async () => {
     try {
@@ -211,6 +246,17 @@ export const FeriasPeriodos: React.FC = () => {
       await createFeriasPeriodo(periodoForm)
       toast({ title: 'Período aquisitivo cadastrado com sucesso' })
       setModalPeriodoAberto(false)
+      // Janelas dos períodos gravados (1/2/3) — para sincronizar folhas existentes
+      const novasJanelas = (
+        [
+          [periodoForm.periodo1_inicio, periodoForm.periodo1_fim],
+          [periodoForm.periodo2_inicio, periodoForm.periodo2_fim],
+          [periodoForm.periodo3_inicio, periodoForm.periodo3_fim],
+        ] as Array<[string | undefined, string | undefined]>
+      )
+        .filter(([i, f]) => i && f)
+        .map(([i, f]) => ({ inicio: String(i).split('T')[0], fim: String(f).split('T')[0] }))
+      sincronizarFolhasAposMudanca(periodoForm.colaborador_id, novasJanelas)
       setPeriodoForm({ colaborador_id: '', dias_direito: 30, situacao: 'Dentro do prazo' })
       carregarDados()
     } catch (err: any) {
@@ -262,11 +308,27 @@ export const FeriasPeriodos: React.FC = () => {
     if (!periodoParaExcluir) return
     try {
       setExcluindoPeriodo(true)
+      // Janela do período REMOVIDO (antes da exclusão) — as folhas que cobrem
+      // essas datas são as candidatas à reversão dos dias 'ferias'.
+      const janelasRemovidas = (
+        [
+          [periodoParaExcluir.periodo1_inicio, periodoParaExcluir.periodo1_fim],
+          [periodoParaExcluir.periodo2_inicio, periodoParaExcluir.periodo2_fim],
+          [periodoParaExcluir.periodo3_inicio, periodoParaExcluir.periodo3_fim],
+        ] as Array<[string | undefined, string | undefined]>
+      )
+        .filter(([i, f]) => i && f)
+        .map(([i, f]) => ({ inicio: String(i).split('T')[0], fim: String(f).split('T')[0] }))
+      const colabIdExcluido = periodoParaExcluir.colaborador_id
       await deleteFeriasPeriodo(periodoParaExcluir.id)
       toast({
         title: 'Período de férias excluído',
         description: 'O período aquisitivo de férias foi removido com sucesso.',
       })
+      sincronizarFolhasAposMudanca(
+        colabIdExcluido,
+        janelasRemovidas.length > 0 ? janelasRemovidas : undefined,
+      )
       setPeriodoParaExcluir(null)
       carregarDados()
     } catch (err: any) {
@@ -335,6 +397,32 @@ export const FeriasPeriodos: React.FC = () => {
         saldo_restante: saldo,
       })
       toast({ title: 'Período atualizado com sucesso!' })
+      // Janelas afetadas: as NOVAS datas gravadas + as ANTIGAS (antes da edição),
+      // para cobrir tanto os dias que viram férias quanto os que deixam de ser.
+      const janelasNovas = (
+        [
+          [edicaoForm.periodo1_inicio, edicaoForm.periodo1_fim],
+          [edicaoForm.periodo2_inicio, edicaoForm.periodo2_fim],
+          [edicaoForm.periodo3_inicio, edicaoForm.periodo3_fim],
+        ] as Array<[string | undefined, string | undefined]>
+      )
+        .filter(([i, f]) => i && f)
+        .map(([i, f]) => ({ inicio: String(i).split('T')[0], fim: String(f).split('T')[0] }))
+      const janelasAntigas = (
+        [
+          [periodoEmEdicao.periodo1_inicio, periodoEmEdicao.periodo1_fim],
+          [periodoEmEdicao.periodo2_inicio, periodoEmEdicao.periodo2_fim],
+          [periodoEmEdicao.periodo3_inicio, periodoEmEdicao.periodo3_fim],
+        ] as Array<[string | undefined, string | undefined]>
+      )
+        .filter(([i, f]) => i && f)
+        .map(([i, f]) => ({ inicio: String(i).split('T')[0], fim: String(f).split('T')[0] }))
+      const janelas = janelasNovas.concat(
+        janelasAntigas.filter(
+          (a) => !janelasNovas.some((n) => n.inicio === a.inicio && n.fim === a.fim),
+        ),
+      )
+      sincronizarFolhasAposMudanca(periodoEmEdicao.colaborador_id, janelas)
       setModalEditarPeriodoAberto(false)
       carregarDados()
     } catch (err: any) {
