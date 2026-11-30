@@ -135,6 +135,13 @@ export interface EnquadrarLancamentoInput {
    * qualquer outro texto é apenas informativo (rateio vem das lojas marcadas).
    */
   destino_auditoria?: string | null
+  /**
+   * Fornecedor de CMV escolhido pelo auditor (id de despesas_fornecedores).
+   * null/undefined = automático — mantém id/nome do lançamento (ou auto-cadastro).
+   * Gravado no campo fornecedor_id do lançamento, que gerarDespesasDoLancamento
+   * prioriza ao montar a despesa de CMV da DRE.
+   */
+  fornecedor_id?: string | null
   usuario_id?: string
   usuario_nome?: string
 }
@@ -437,6 +444,12 @@ export async function enquadrarLancamentoCartao(
   // Destino fixo da auditoria (CANAIS/COZINHA) — grava no campo da migração 0281
   payloadAuditoria.destino_auditoria = input.destino_auditoria || null
 
+  // Fornecedor de CMV escolhido pelo auditor (id da DRE). undefined = não altera;
+  // null = automático — limpa o vínculo para o gerador enquadrar pelo nome.
+  if (input.fornecedor_id !== undefined) {
+    payloadAuditoria.fornecedor_id = input.fornecedor_id || null
+  }
+
   const atualizado = await pb
     .collection('cartao_empresa_lancamentos')
     .update<CartaoEmpresaLancamento>(input.id, payloadAuditoria, {
@@ -463,6 +476,7 @@ export async function enquadrarLancamentoCartao(
       usuario_id: input.usuario_id,
       usuario_nome: input.usuario_nome,
       regerar: true,
+      fornecedorIdCmv: input.fornecedor_id || null,
     })
     if (res.falhas.length > 0) {
       avisoGeracao = res.falhas.map((f) => f.mensagem).join(' | ')
@@ -706,6 +720,8 @@ export async function gerarDespesasDoLancamento(params: {
   usuario_id?: string
   usuario_nome?: string
   regerar?: boolean
+  /** Fornecedor de CMV escolhido pelo auditor no modal (id válido de despesas_fornecedores). */
+  fornecedorIdCmv?: string | null
 }): Promise<{ idsDespesas: string[]; criadas: number; falhas: FalhaDespesaLoja[] }> {
   const { lanc } = params
   const idsAntigos = lanc.despesas_geradas_ids || []
@@ -725,8 +741,19 @@ export async function gerarDespesasDoLancamento(params: {
   // senão auto-cadastra na DRE com Title Case + loja/marca (regra do CMV).
   const fornecedoresDre = await listarDespesasFornecedores(false)
   const fornecedorDreId =
+    validarFornecedorDreDireto(params.fornecedorIdCmv, fornecedoresDre) ||
     validarFornecedorDreDireto(lanc.fornecedor_id, fornecedoresDre) ||
     enquadrarFornecedorDrePorNome(fornecedoresDre, lanc.fornecedor_nome)
+
+  // Nome gravado na DRE segue o fornecedor escolhido pelo auditor (evita linha separada
+  // 'nome' × 'id' na grade de CMV), caindo para o nome do lançamento quando automático.
+  const nomeFonteFornecedor = params.fornecedorIdCmv
+    ? (
+        fornecedoresDre.find((f) => f.id === params.fornecedorIdCmv)?.nome_padronizado ||
+        lanc.fornecedor_nome ||
+        ''
+      ).trim()
+    : (lanc.fornecedor_nome || '').trim()
 
   let criadas = 0
   const idsFinais: string[] = []
@@ -736,8 +763,8 @@ export async function gerarDespesasDoLancamento(params: {
   const classifFinal: 'CMV' | 'Despesa' = lanc.classificacao || 'Despesa'
 
   // Title Case no nome gravado na DRE (conectivos de/da/do/das/dos/e/para/com em minúsculas)
-  const fornecedorNomePadronizado = (lanc.fornecedor_nome || '').trim()
-    ? capitalizarTitulo(lanc.fornecedor_nome.trim())
+  const fornecedorNomePadronizado = nomeFonteFornecedor
+    ? capitalizarTitulo(nomeFonteFornecedor)
     : ''
   let fornecedorDreEfetivoId = fornecedorDreId
   let fornecedorDreEfetivoNome = fornecedorNomePadronizado

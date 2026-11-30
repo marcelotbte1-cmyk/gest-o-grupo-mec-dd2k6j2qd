@@ -37,8 +37,13 @@ import {
   TipoEnquadramentoCartao,
   ClassificacaoEnquadramentoCartao,
 } from '@/services/cartaoEmpresaService'
-import { listarDespesasGrupos, listarDespesasDescricoes } from '@/services/despesas'
-import type { DespesaGrupo, DespesaDescricao, Loja } from '@/types'
+import {
+  listarDespesasGrupos,
+  listarDespesasDescricoes,
+  listarDespesasFornecedores,
+} from '@/services/despesas'
+import { mesmoNomeFornecedor } from '@/services/cartaoEmpresaService'
+import type { DespesaGrupo, DespesaDescricao, DespesaFornecedor, Loja } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -224,6 +229,9 @@ export default function CartaoEmpresa() {
   const [auditLojasMarcadas, setAuditLojasMarcadas] = useState<Record<string, boolean>>({})
   const [auditObservacoes, setAuditObservacoes] = useState<string>('')
   const [salvandoAuditoria, setSalvandoAuditoria] = useState<boolean>(false)
+  // Fornecedor de CMV (DRE) escolhido no modal de auditoria: '' = automático
+  const [auditFornecedorCmvId, setAuditFornecedorCmvId] = useState<string>('')
+  const [fornecedoresDre, setFornecedoresDre] = useState<DespesaFornecedor[]>([])
 
   // Modal de Gerenciamento / Importação de Fornecedores do Cartão
   const [modalFornecedoresAberto, setModalFornecedoresAberto] = useState<boolean>(false)
@@ -288,16 +296,19 @@ export default function CartaoEmpresa() {
   useEffect(() => {
     async function carregarAuxiliares() {
       try {
-        const [lojasRes, fornCartaoRes, gruposRes, descRes] = await Promise.all([
+        const [lojasRes, fornCartaoRes, gruposRes, descRes, fornDreRes] = await Promise.all([
           pb.collection('lojas').getFullList<Loja>({ sort: 'codigo' }),
           listarFornecedoresCartao(),
           listarDespesasGrupos().catch(() => []),
           listarDespesasDescricoes().catch(() => []),
+          // Ativos + inativos: o inativo que já está no lançamento não pode perder o vínculo
+          listarDespesasFornecedores(false).catch(() => [] as DespesaFornecedor[]),
         ])
         setLojas(lojasRes)
         setFornecedoresCartao(fornCartaoRes)
         setGrupos(gruposRes)
         setDescricoes(descRes)
+        setFornecedoresDre(fornDreRes)
       } catch (err) {
         console.error('Erro ao carregar dados auxiliares:', err)
       }
@@ -640,6 +651,17 @@ export default function CartaoEmpresa() {
     }
   }
 
+  // Fornecedores de CMV para o select da auditoria: ativos primeiro, ordenados por nome;
+  // inativos ficam no fim (o inativo já vinculado ao lançamento continua selecionável).
+  const fornecedoresDreOrdenados = useMemo(() => {
+    const porNome = (a: { nome_padronizado?: string }, b: { nome_padronizado?: string }) =>
+      (a.nome_padronizado || '').localeCompare(b.nome_padronizado || '', 'pt-BR')
+    return [...fornecedoresDre].sort((a, b) => {
+      if (a.ativo !== b.ativo) return a.ativo ? -1 : 1
+      return porNome(a, b)
+    })
+  }, [fornecedoresDre])
+
   // Abrir Modal de Auditoria/Enquadramento pelo Financeiro
   const abrirAuditoria = (lanc: CartaoEmpresaLancamento) => {
     if (competenciaEstaFechada) {
@@ -656,6 +678,19 @@ export default function CartaoEmpresa() {
     setAuditTipo(classifAtual === 'CMV' ? 'fornecedor' : 'despesa')
     setAuditGrupoId(lanc.grupo_id || '')
     setAuditDescricaoId(lanc.descricao_id || '')
+
+    // Fornecedor de CMV: pré-seleciona o fornecedor resolvido do lançamento —
+    // fornecedor_id quando aponta para a DRE (despesas_fornecedores), senão o
+    // cadastro da DRE de mesmo nome normalizado; '' = automático (auto-cadastro).
+    const idValidoDre = (lanc.fornecedor_id || '').trim()
+    if (idValidoDre && fornecedoresDre.some((f) => f.id === idValidoDre)) {
+      setAuditFornecedorCmvId(idValidoDre)
+    } else {
+      const porNome = fornecedoresDre.find((f) =>
+        mesmoNomeFornecedor(f.nome_padronizado || '', lanc.fornecedor_nome || ''),
+      )
+      setAuditFornecedorCmvId(porNome?.id || '')
+    }
 
     // Inicializa as lojas marcadas conforme a destinação atual do lançamento
     const checks: Record<string, boolean> = {}
@@ -717,6 +752,7 @@ export default function CartaoEmpresa() {
         lojas_ids: lojasSelecionadasIds,
         lojas_nomes: lojasSelecionadasNomes,
         destino_auditoria: auditObservacoes.trim() || null,
+        fornecedor_id: auditClassificacao === 'CMV' ? auditFornecedorCmvId || null : null,
         usuario_id: user?.id,
         usuario_nome: user?.name,
       })
@@ -2057,6 +2093,39 @@ export default function CartaoEmpresa() {
                   </button>
                 </div>
               </div>
+
+              {/* Fornecedor de CMV (se CMV) — lista da DRE com inativos que já estão no lançamento */}
+              {auditClassificacao === 'CMV' && (
+                <div>
+                  <Label
+                    htmlFor="audit-fornecedor-cmv"
+                    className="text-xs font-semibold text-slate-700"
+                  >
+                    Fornecedor de CMV
+                  </Label>
+                  <Select value={auditFornecedorCmvId} onValueChange={setAuditFornecedorCmvId}>
+                    <SelectTrigger id="audit-fornecedor-cmv" className="h-8 text-xs mt-1">
+                      <SelectValue placeholder="Selecione o fornecedor de CMV..." />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-60">
+                      <SelectItem value="" className="text-xs">
+                        (automático — enquadrar pelo nome/auto-cadastro)
+                      </SelectItem>
+                      {fornecedoresDreOrdenados.map((f) => (
+                        <SelectItem key={f.id} value={f.id} className="text-xs">
+                          {f.nome_padronizado}
+                          {f.ativo === false ? ' (inativo)' : ''}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {auditFornecedorCmvId
+                      ? 'A despesa de CMV na DRE sairá com este fornecedor.'
+                      : '(automático — enquadrar pelo nome/auto-cadastro)'}
+                  </p>
+                </div>
+              )}
 
               {/* Seleção de Grupo e Descrição (se Despesa) */}
               {auditClassificacao === 'Despesa' && (
