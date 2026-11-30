@@ -270,6 +270,9 @@ export function gerarHtmlEspelhoPontoAssinado(
         const p: string[] = []
         if (rep > 0) p.push(`repassado ${minutosParaHora(rep)}`)
         if (pag > 0) p.push(`pago ${minutosParaHora(pag)}`)
+        // Saldo negativo pago = DESCONTADO do salário pela contabilidade
+        // (decisão 'descontar' — o valor não carrega para a folha seguinte).
+        if (pag < 0) p.push(`descontado ${minutosParaHora(-pag)}`)
         if (dec === 'zerar' || (rep === 0 && pag === 0)) p.push('descartado (saldo zerado)')
         return p.join(' / ') || 'sem destinação registrada'
       })()}
@@ -292,6 +295,7 @@ export function gerarHtmlEspelhoPontoAssinado(
         const p: string[] = []
         if (rep > 0) p.push(`repassado ${minutosParaHora(rep)}`)
         if (pag > 0) p.push(`pago ${minutosParaHora(pag)}`)
+        if (pag < 0) p.push(`descontado ${minutosParaHora(-pag)}`)
         if (dec === 'zerar' || (rep === 0 && pag === 0)) p.push('descartado (saldo zerado)')
         return p.join(' / ') || 'sem destinação registrada'
       })()}

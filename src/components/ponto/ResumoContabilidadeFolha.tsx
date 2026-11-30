@@ -206,6 +206,26 @@ export function ResumoContabilidadeFolha({
               )}
             </span>
           </div>
+          {pagNormal < 0 && (
+            <div className="leading-relaxed">
+              <span className="font-bold text-slate-900">Desconto banco de horas: </span>
+              <span className="font-mono font-bold">{minutosParaHora(-pagNormal)}</span>
+              <span className="text-slate-600">
+                {' '}
+                (normal — descontado do salário pela contabilidade)
+              </span>
+            </div>
+          )}
+          {pagFeriado < 0 && (
+            <div className="leading-relaxed">
+              <span className="font-bold text-slate-900">Desconto banco de horas: </span>
+              <span className="font-mono font-bold">{minutosParaHora(-pagFeriado)}</span>
+              <span className="text-slate-600">
+                {' '}
+                (dom/feriado — descontado do salário pela contabilidade)
+              </span>
+            </div>
+          )}
           {(pagNormal > 0 || pagFeriado > 0) && (
             <div className="leading-relaxed">
               <span className="font-bold text-slate-900">Saldo pago: </span>

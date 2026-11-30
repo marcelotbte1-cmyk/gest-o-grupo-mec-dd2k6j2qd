@@ -619,6 +619,9 @@ export function AssinaturaFolhaPontoPublica() {
                     const partes: string[] = []
                     if (rep > 0) partes.push(`repassado ${minutosParaHora(rep)}`)
                     if (pag > 0) partes.push(`pago ${minutosParaHora(pag)}`)
+                    // Saldo negativo pago = DESCONTADO do salário pela
+                    // contabilidade (não carrega para a folha seguinte).
+                    if (pag < 0) partes.push(`descontado ${minutosParaHora(-pag)}`)
                     if (dec === 'zerar' || (rep === 0 && pag === 0)) {
                       partes.push('descartado (saldo zerado)')
                     }
@@ -656,6 +659,7 @@ export function AssinaturaFolhaPontoPublica() {
                     const partes: string[] = []
                     if (rep > 0) partes.push(`repassado ${minutosParaHora(rep)}`)
                     if (pag > 0) partes.push(`pago ${minutosParaHora(pag)}`)
+                    if (pag < 0) partes.push(`descontado ${minutosParaHora(-pag)}`)
                     if (dec === 'zerar' || (rep === 0 && pag === 0)) {
                       partes.push('descartado (saldo zerado)')
                     }

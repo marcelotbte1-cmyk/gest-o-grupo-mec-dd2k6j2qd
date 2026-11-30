@@ -426,7 +426,9 @@ export function ModalFechamentoMensal({
                 <div className="flex items-center space-x-2 border rounded-md p-2 hover:bg-slate-50 cursor-pointer">
                   <RadioGroupItem value="pagar_integral" id="p_norm_int" />
                   <label htmlFor="p_norm_int" className="text-xs font-medium cursor-pointer">
-                    Contabilidade: <strong>PAGAR INTEGRAL</strong> (Zera saldo)
+                    Contabilidade:{' '}
+                    <strong>{saldoNormal < 0 ? 'DESCONTAR INTEGRAL' : 'PAGAR INTEGRAL'}</strong>{' '}
+                    {saldoNormal < 0 ? '(zera saldo, não entra na folha seguinte)' : '(Zera saldo)'}
                   </label>
                 </div>
 
@@ -464,13 +466,25 @@ export function ModalFechamentoMensal({
               </div>
             )}
 
+            {/* Aviso explicativo quando o saldo normal é NEGATIVO e o RH escolhe
+                descontar (mesmo value 'pagar_integral' — rótulo muda conforme o sinal) */}
+            {decisaoNormal === 'pagar_integral' && saldoNormal < 0 && (
+              <div className="p-2.5 bg-amber-50 border border-amber-300 rounded text-xs text-amber-900 space-y-1">
+                <strong>Desconto em salário:</strong> o saldo negativo de{' '}
+                {minutosParaHora(saldoNormal)} será DESCONTADO do salário pela contabilidade, junto
+                com as Horas a Descontar (faltas injustificadas). O saldo é zerado e NÃO é repassado
+                para a folha seguinte (evita desconto duplo).
+              </div>
+            )}
+
             {/* Campos se for Parcial */}
             {decisaoNormal === 'repassar_parcial' && (
               <div className="space-y-2 pt-2 bg-slate-50 p-3 rounded-md border border-slate-200">
                 <div className="text-[11px] text-slate-600">
                   Ao digitar as horas a repassar, o saldo a pagar é calculado automaticamente para
                   que repasse + pagamento feche exatamente com o saldo total. As folgas futuras são
-                  repassadas ao mês seguinte normalmente.
+                  repassadas ao mês seguinte normalmente. Em saldo negativo, informe valores
+                  negativos — a parte negativa resta como desconto parcial em salário.
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -495,7 +509,7 @@ export function ModalFechamentoMensal({
 
                   <div>
                     <Label className="text-[11px] font-semibold text-slate-700">
-                      Horas a PAGAR (contabilidade):
+                      Horas a PAGAR/DESCONTAR (contabilidade):
                     </Label>
                     <div className="flex items-center gap-1 mt-1">
                       <Input
@@ -518,8 +532,16 @@ export function ModalFechamentoMensal({
 
             <div className="text-[11px] text-slate-500 bg-slate-50 p-2 rounded flex items-center justify-between">
               <span>
-                Resultado: Repassar <strong>{minutosParaHora(repNormalMin)}</strong> | Pagar{' '}
-                <strong>{minutosParaHora(pagNormalMin)}</strong>
+                Resultado: Repassar <strong>{minutosParaHora(repNormalMin)}</strong> |{' '}
+                {pagNormalMin < 0 ? (
+                  <>
+                    Descontar <strong>{minutosParaHora(-pagNormalMin)}</strong>
+                  </>
+                ) : (
+                  <>
+                    Pagar <strong>{minutosParaHora(pagNormalMin)}</strong>
+                  </>
+                )}
               </span>
               <span className="font-mono text-slate-400">
                 Total:{' '}
@@ -577,7 +599,11 @@ export function ModalFechamentoMensal({
                 <div className="flex items-center space-x-2 border rounded-md p-2 hover:bg-slate-50 cursor-pointer">
                   <RadioGroupItem value="pagar_integral" id="p_fer_int" />
                   <label htmlFor="p_fer_int" className="text-xs font-medium cursor-pointer">
-                    Contabilidade: <strong>PAGAR INTEGRAL</strong> (Recomendado 100%)
+                    Contabilidade:{' '}
+                    <strong>{saldoFeriado < 0 ? 'DESCONTAR INTEGRAL' : 'PAGAR INTEGRAL'}</strong>{' '}
+                    {saldoFeriado < 0
+                      ? '(zera saldo, não entra na folha seguinte)'
+                      : '(Recomendado 100%)'}
                   </label>
                 </div>
 
@@ -622,13 +648,24 @@ export function ModalFechamentoMensal({
               </div>
             )}
 
+            {/* Aviso explicativo quando o saldo dom/feriado é NEGATIVO */}
+            {decisaoFeriado === 'pagar_integral' && saldoFeriado < 0 && (
+              <div className="p-2.5 bg-amber-50 border border-amber-300 rounded text-xs text-amber-900 space-y-1">
+                <strong>Desconto em salário:</strong> o saldo negativo de{' '}
+                {minutosParaHora(saldoFeriado)} será DESCONTADO do salário pela contabilidade, junto
+                com as Horas a Descontar. O saldo é zerado e NÃO é repassado para a folha seguinte
+                (evita desconto duplo).
+              </div>
+            )}
+
             {/* Campos se for Parcial */}
             {decisaoFeriado === 'repassar_parcial' && (
               <div className="space-y-2 pt-2 bg-slate-50 p-3 rounded-md border border-slate-200">
                 <div className="text-[11px] text-slate-600">
                   Ao digitar as horas a repassar, o saldo a pagar é calculado automaticamente para
                   que repasse + pagamento feche exatamente com o saldo total. As folgas futuras são
-                  repassadas ao mês seguinte normalmente.
+                  repassadas ao mês seguinte normalmente. Em saldo negativo, informe valores
+                  negativos — a parte negativa resta como desconto parcial em salário.
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -653,7 +690,7 @@ export function ModalFechamentoMensal({
 
                   <div>
                     <Label className="text-[11px] font-semibold text-slate-700">
-                      Horas a PAGAR (contabilidade 100%):
+                      Horas a PAGAR/DESCONTAR (contabilidade 100%):
                     </Label>
                     <div className="flex items-center gap-1 mt-1">
                       <Input
@@ -676,8 +713,16 @@ export function ModalFechamentoMensal({
 
             <div className="text-[11px] text-slate-500 bg-slate-50 p-2 rounded flex items-center justify-between">
               <span>
-                Resultado: Repassar <strong>{minutosParaHora(repFerMin)}</strong> | Pagar{' '}
-                <strong>{minutosParaHora(pagFerMin)}</strong>
+                Resultado: Repassar <strong>{minutosParaHora(repFerMin)}</strong> |{' '}
+                {pagFerMin < 0 ? (
+                  <>
+                    Descontar <strong>{minutosParaHora(-pagFerMin)}</strong>
+                  </>
+                ) : (
+                  <>
+                    Pagar <strong>{minutosParaHora(pagFerMin)}</strong>
+                  </>
+                )}
               </span>
               <span className="font-mono text-slate-400">
                 Total: {minutosParaHora(decisaoFeriado === 'zerar' ? 0 : repFerMin + pagFerMin)}

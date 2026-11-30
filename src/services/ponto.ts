@@ -1270,8 +1270,17 @@ export async function fecharFolhaPonto(dados: {
         pago_normal_minutos: dados.pagoNormalMinutos,
         repassado_feriado_minutos: dados.repassadoFeriadoMinutos,
         pago_feriado_minutos: dados.pagoFeriadoMinutos,
+        // Saldo negativo com 'pagar_integral' = DESCONTAR: a contabilidade
+        // desconta o valor absoluto do salário (junto das Horas a Descontar)
+        // e o saldo é zerado — não carrega para a folha seguinte.
+        ...(dados.pagoNormalMinutos < 0
+          ? { desconto_normal_minutos: Math.abs(dados.pagoNormalMinutos) }
+          : {}),
+        ...(dados.pagoFeriadoMinutos < 0
+          ? { desconto_feriado_minutos: Math.abs(dados.pagoFeriadoMinutos) }
+          : {}),
       }),
-      justificativa: `Fechamento do ciclo por ${dados.usuarioNome} em ${agoraIso}. Normal: repasse=${dados.repassadoNormalMinutos}m, pago=${dados.pagoNormalMinutos}m. Dom/Fer: repasse=${dados.repassadoFeriadoMinutos}m, pago=${dados.pagoFeriadoMinutos}m.${dados.observacoes ? ' Obs: ' + dados.observacoes : ''}`,
+      justificativa: `Fechamento do ciclo por ${dados.usuarioNome} em ${agoraIso}. Normal: repasse=${dados.repassadoNormalMinutos}m, ${dados.pagoNormalMinutos < 0 ? `descontar=${Math.abs(dados.pagoNormalMinutos)}m (decisão 'descontar')` : `pago=${dados.pagoNormalMinutos}m`}. Dom/Fer: repasse=${dados.repassadoFeriadoMinutos}m, ${dados.pagoFeriadoMinutos < 0 ? `descontar=${Math.abs(dados.pagoFeriadoMinutos)}m (decisão 'descontar')` : `pago=${dados.pagoFeriadoMinutos}m`}.${dados.observacoes ? ' Obs: ' + dados.observacoes : ''}`,
     })
   } catch (errAuditoria) {
     console.warn('Falha ao gravar registro de auditoria do fechamento de ponto:', errAuditoria)

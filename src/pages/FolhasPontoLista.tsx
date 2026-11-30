@@ -1574,6 +1574,9 @@ export function FolhasPontoLista() {
                                   <span>Repasse {minutosParaHora(repNormal)} </span>
                                 )}
                                 {pagNormal > 0 && <span>Pagar {minutosParaHora(pagNormal)} </span>}
+                                {pagNormal < 0 && (
+                                  <span>Descontado {minutosParaHora(-pagNormal)} </span>
+                                )}
                                 {repNormal === 0 && pagNormal === 0 && (
                                   <span>Zerado / Compensado</span>
                                 )}
@@ -1586,6 +1589,7 @@ export function FolhasPontoLista() {
                                 <span className="font-semibold text-indigo-700">Dom/Fer: </span>
                                 {repFer > 0 && <span>Repasse {minutosParaHora(repFer)} </span>}
                                 {pagFer > 0 && <span>Pagar {minutosParaHora(pagFer)} </span>}
+                                {pagFer < 0 && <span>Descontado {minutosParaHora(-pagFer)} </span>}
                                 {repFer === 0 && pagFer === 0 && <span>Zerado</span>}
                                 <span className="text-[10px] text-slate-400">
                                   {' '}
@@ -2206,7 +2210,7 @@ export function FolhasPontoLista() {
                             {minutosParaHora(rNorm)}
                           </td>
                           <td className="p-2 text-right text-indigo-700">
-                            {minutosParaHora(pNorm)}
+                            {pNorm < 0 ? `-${minutosParaHora(-pNorm)}` : minutosParaHora(pNorm)}
                           </td>
                           <td className="p-2 text-right text-red-600">{minutosParaHora(dNorm)}</td>
                           <td className="p-2 text-right">{minutosParaHora(sFer, true)}</td>
@@ -2214,7 +2218,7 @@ export function FolhasPontoLista() {
                             {minutosParaHora(rFer)}
                           </td>
                           <td className="p-2 text-right text-indigo-700">
-                            {minutosParaHora(pFer)}
+                            {pFer < 0 ? `-${minutosParaHora(-pFer)}` : minutosParaHora(pFer)}
                           </td>
                           <td className="p-2 text-right text-red-600">{minutosParaHora(dFer)}</td>
                           <td className="p-2 text-center font-sans text-[10px]">
