@@ -817,7 +817,9 @@ export async function salvarGradePonto(
     console.warn('Falha ao validar dia futuro/férias no salvamento da grade:', errFuturo)
   }
 
-  // Recalcular e validar (sobre a grade JÁ JANELADA)
+  // Recalcular e validar (sobre a grade JÁ JANELADA) — a janela vai ao motor
+  // (9º parâmetro) para que dia fora do contrato nunca gere falta, em linha com
+  // os demais caminhos (FolhaPontoGrade, sincronia de férias, folha seguinte).
   const resultado = recalcularEValidarGrade(
     lancamentosJanela,
     tipoJornada,
@@ -826,6 +828,7 @@ export async function salvarGradePonto(
     campanhas,
     sabadoSemLimite,
     jornada440,
+    janelaContratoSave,
   )
 
   if (resultado.temBloqueio7Dias) {
