@@ -82,7 +82,10 @@ export function ModalFechamentoMensal({
     return () => {
       vivo = false
     }
-  }, [aberto, folha?.id])
+    // folha?.saldo_*_minutos nas dependências: se a grade for recalculada/ajustada
+    // com o modal aberto, os saldos vêm da folha persistida e a base do repasse
+    // é atualizada (nunca fica presa ao estado de quando o modal foi aberto).
+  }, [aberto, folha?.id, folha?.saldo_normal_minutos, folha?.saldo_feriado_minutos])
 
   const acumuladoNormalMinutos = folha?.saldo_inicial_normal_minutos || 0
   const acumuladoFeriadoMinutos = folha?.saldo_inicial_feriado_minutos || 0

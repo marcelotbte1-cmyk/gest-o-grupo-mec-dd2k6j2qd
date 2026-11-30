@@ -1182,6 +1182,64 @@ export async function fecharFolhaPonto(dados: {
     console.warn('Falha ao validar dia futuro/férias no fechamento:', errFuturoFech)
   }
 
+  // REPASSE SEMPRE DO SALDO ATUAL: as decisões de repasse (integral/parcial) são
+  // recalculadas a partir da grade PERSISTIDA lida agora (mesma régua do Banco de
+  // Horas: soma assinada de saldo_dia por banco_tipo + saldo_inicial), nunca do
+  // estado antigo do modal — que pode ter sido aberto antes de ajustes/recálculo.
+  const ehRepasseNormal =
+    dados.decisaoNormal === 'repassar_integral' || dados.decisaoNormal === 'repassar_parcial'
+  const ehRepasseFeriado =
+    dados.decisaoFeriado === 'repassar_integral' || dados.decisaoFeriado === 'repassar_parcial'
+  let repassadoNormalMinutos = dados.repassadoNormalMinutos
+  let pagoNormalMinutos = dados.pagoNormalMinutos
+  let repassadoFeriadoMinutos = dados.repassadoFeriadoMinutos
+  let pagoFeriadoMinutos = dados.pagoFeriadoMinutos
+  let saldoNormalMinutos = dados.saldoNormalMinutos
+  let saldoFeriadoMinutos = dados.saldoFeriadoMinutos
+  if (ehRepasseNormal || ehRepasseFeriado) {
+    let mesNormal = 0
+    let mesFeriado = 0
+    for (const lanc of lancamentosFolha) {
+      const saldoDia = Number(lanc.saldo_dia_minutos) || 0
+      if (String((lanc as any).banco_tipo || 'normal') === 'feriado') {
+        mesFeriado += saldoDia
+      } else {
+        mesNormal += saldoDia
+      }
+    }
+    const saldoRealNormal = mesNormal + (Number(folha.saldo_inicial_normal_minutos) || 0)
+    const saldoRealFeriado = mesFeriado + (Number(folha.saldo_inicial_feriado_minutos) || 0)
+    if (ehRepasseNormal) {
+      if (dados.decisaoNormal === 'repassar_integral') {
+        repassadoNormalMinutos = saldoRealNormal
+        pagoNormalMinutos = 0
+      } else {
+        // parcial: repasse + pagamento = saldo real da folha AGORA
+        pagoNormalMinutos = saldoRealNormal - repassadoNormalMinutos
+      }
+      saldoNormalMinutos = saldoRealNormal
+    }
+    if (ehRepasseFeriado) {
+      if (dados.decisaoFeriado === 'repassar_integral') {
+        repassadoFeriadoMinutos = saldoRealFeriado
+        pagoFeriadoMinutos = 0
+      } else {
+        pagoFeriadoMinutos = saldoRealFeriado - repassadoFeriadoMinutos
+      }
+      saldoFeriadoMinutos = saldoRealFeriado
+    }
+    console.log(
+      '[fecharFolhaPonto] Repasse recalculado do saldo atual: normal ' +
+        dados.saldoNormalMinutos +
+        ' → ' +
+        saldoNormalMinutos +
+        ', feriado ' +
+        dados.saldoFeriadoMinutos +
+        ' → ' +
+        saldoFeriadoMinutos,
+    )
+  }
+
   const agoraIso = new Date().toISOString()
   const payloadDadosFechamento: DadosFechamentoPonto = {
     fechado_por_id: dados.usuarioId,
@@ -1189,12 +1247,12 @@ export async function fecharFolhaPonto(dados: {
     fechado_em: agoraIso,
     decisao_normal: dados.decisaoNormal,
     decisao_feriado: dados.decisaoFeriado,
-    saldo_final_normal_minutos: dados.saldoNormalMinutos,
-    saldo_final_feriado_minutos: dados.saldoFeriadoMinutos,
-    repassado_normal_minutos: dados.repassadoNormalMinutos,
-    pago_normal_minutos: dados.pagoNormalMinutos,
-    repassado_feriado_minutos: dados.repassadoFeriadoMinutos,
-    pago_feriado_minutos: dados.pagoFeriadoMinutos,
+    saldo_final_normal_minutos: saldoNormalMinutos,
+    saldo_final_feriado_minutos: saldoFeriadoMinutos,
+    repassado_normal_minutos: repassadoNormalMinutos,
+    pago_normal_minutos: pagoNormalMinutos,
+    repassado_feriado_minutos: repassadoFeriadoMinutos,
+    pago_feriado_minutos: pagoFeriadoMinutos,
     observacoes: dados.observacoes,
   }
 
@@ -1215,10 +1273,10 @@ export async function fecharFolhaPonto(dados: {
 
   const payloadUpdate: Record<string, any> = {
     status: statusAposFechamento,
-    saldo_repassado_normal_minutos: dados.repassadoNormalMinutos,
-    saldo_repassado_feriado_minutos: dados.repassadoFeriadoMinutos,
-    saldo_pago_normal_minutos: dados.pagoNormalMinutos,
-    saldo_pago_feriado_minutos: dados.pagoFeriadoMinutos,
+    saldo_repassado_normal_minutos: repassadoNormalMinutos,
+    saldo_repassado_feriado_minutos: repassadoFeriadoMinutos,
+    saldo_pago_normal_minutos: pagoNormalMinutos,
+    saldo_pago_feriado_minutos: pagoFeriadoMinutos,
     fechado_por_id: dados.usuarioId,
     fechado_em: agoraIso,
     dados_fechamento: payloadDadosFechamento,
@@ -1269,21 +1327,19 @@ export async function fecharFolhaPonto(dados: {
         status: 'Fechada',
         decisao_normal: dados.decisaoNormal,
         decisao_feriado: dados.decisaoFeriado,
-        repassado_normal_minutos: dados.repassadoNormalMinutos,
-        pago_normal_minutos: dados.pagoNormalMinutos,
-        repassado_feriado_minutos: dados.repassadoFeriadoMinutos,
-        pago_feriado_minutos: dados.pagoFeriadoMinutos,
+        repassado_normal_minutos: repassadoNormalMinutos,
+        pago_normal_minutos: pagoNormalMinutos,
+        repassado_feriado_minutos: repassadoFeriadoMinutos,
+        pago_feriado_minutos: pagoFeriadoMinutos,
         // Saldo negativo com 'pagar_integral' = DESCONTAR: a contabilidade
         // desconta o valor absoluto do salário (junto das Horas a Descontar)
         // e o saldo é zerado — não carrega para a folha seguinte.
-        ...(dados.pagoNormalMinutos < 0
-          ? { desconto_normal_minutos: Math.abs(dados.pagoNormalMinutos) }
-          : {}),
-        ...(dados.pagoFeriadoMinutos < 0
-          ? { desconto_feriado_minutos: Math.abs(dados.pagoFeriadoMinutos) }
+        ...(pagoNormalMinutos < 0 ? { desconto_normal_minutos: Math.abs(pagoNormalMinutos) } : {}),
+        ...(pagoFeriadoMinutos < 0
+          ? { desconto_feriado_minutos: Math.abs(pagoFeriadoMinutos) }
           : {}),
       }),
-      justificativa: `Fechamento do ciclo por ${dados.usuarioNome} em ${agoraIso}. Normal: repasse=${dados.repassadoNormalMinutos}m, ${dados.pagoNormalMinutos < 0 ? `descontar=${Math.abs(dados.pagoNormalMinutos)}m (decisão 'descontar')` : `pago=${dados.pagoNormalMinutos}m`}. Dom/Fer: repasse=${dados.repassadoFeriadoMinutos}m, ${dados.pagoFeriadoMinutos < 0 ? `descontar=${Math.abs(dados.pagoFeriadoMinutos)}m (decisão 'descontar')` : `pago=${dados.pagoFeriadoMinutos}m`}.${dados.observacoes ? ' Obs: ' + dados.observacoes : ''}`,
+      justificativa: `Fechamento do ciclo por ${dados.usuarioNome} em ${agoraIso}. Normal: repasse=${repassadoNormalMinutos}m, ${pagoNormalMinutos < 0 ? `descontar=${Math.abs(pagoNormalMinutos)}m (decisão 'descontar')` : `pago=${pagoNormalMinutos}m`}. Dom/Fer: repasse=${repassadoFeriadoMinutos}m, ${pagoFeriadoMinutos < 0 ? `descontar=${Math.abs(pagoFeriadoMinutos)}m (decisão 'descontar')` : `pago=${pagoFeriadoMinutos}m`}.${dados.observacoes ? ' Obs: ' + dados.observacoes : ''}`,
     })
   } catch (errAuditoria) {
     console.warn('Falha ao gravar registro de auditoria do fechamento de ponto:', errAuditoria)
@@ -1341,10 +1397,10 @@ export async function fecharFolhaPonto(dados: {
           ),
         )
         await pb.collection('ponto_folhas').update(folhaSeguinte.id, {
-          saldo_inicial_normal_minutos: dados.repassadoNormalMinutos,
-          saldo_inicial_feriado_minutos: dados.repassadoFeriadoMinutos,
-          saldo_normal_minutos: recalc.saldoNormalMinutos + dados.repassadoNormalMinutos,
-          saldo_feriado_minutos: recalc.saldoFeriadoMinutos + dados.repassadoFeriadoMinutos,
+          saldo_inicial_normal_minutos: repassadoNormalMinutos,
+          saldo_inicial_feriado_minutos: repassadoFeriadoMinutos,
+          saldo_normal_minutos: recalc.saldoNormalMinutos + repassadoNormalMinutos,
+          saldo_feriado_minutos: recalc.saldoFeriadoMinutos + repassadoFeriadoMinutos,
           saldo_horas_compensar_minutos: recalc.saldoHorasCompensarMinutos,
           total_horas_trabalhadas_minutos: recalc.totalTrabalhadoMinutos,
           total_horas_justificadas_minutos: recalc.totalJustificadoMinutos,
@@ -1365,15 +1421,15 @@ export async function fecharFolhaPonto(dados: {
       const saldoInicialAntigoNormal = folhaSeguinte.saldo_inicial_normal_minutos || 0
       const saldoInicialAntigoFeriado = folhaSeguinte.saldo_inicial_feriado_minutos || 0
 
-      const deltaNormal = dados.repassadoNormalMinutos - saldoInicialAntigoNormal
-      const deltaFeriado = dados.repassadoFeriadoMinutos - saldoInicialAntigoFeriado
+      const deltaNormal = repassadoNormalMinutos - saldoInicialAntigoNormal
+      const deltaFeriado = repassadoFeriadoMinutos - saldoInicialAntigoFeriado
 
       const novoSaldoNormal = (folhaSeguinte.saldo_normal_minutos || 0) + deltaNormal
       const novoSaldoFeriado = (folhaSeguinte.saldo_feriado_minutos || 0) + deltaFeriado
 
       await pb.collection('ponto_folhas').update(folhaSeguinte.id, {
-        saldo_inicial_normal_minutos: dados.repassadoNormalMinutos,
-        saldo_inicial_feriado_minutos: dados.repassadoFeriadoMinutos,
+        saldo_inicial_normal_minutos: repassadoNormalMinutos,
+        saldo_inicial_feriado_minutos: repassadoFeriadoMinutos,
         saldo_normal_minutos: novoSaldoNormal,
         saldo_feriado_minutos: novoSaldoFeriado,
       })
