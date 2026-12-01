@@ -658,12 +658,14 @@ export async function salvarLancamentoDespesa(
     // para TODAS as parcelas do lançamento, INCLUSIVE as 'Paga'.
     // Imutáveis em parcela 'Paga' continuam: valor, data_vencimento, data_pagamento e status.
     let parcelasAtualizadasRetorno: DespesaParcela[] = []
+    let qtdParcelasReais = 0
     const dataAnteriorLimpa = (atual.data || '').trim().slice(0, 10)
     const dataMudou = dataAnteriorLimpa && dataAnteriorLimpa !== dataLimpa
     const deltaDias = dataMudou ? calcularDeltaDias(dataLimpa, dataAnteriorLimpa) : 0
 
     try {
       const parcelasExistentes = await listarParcelasPorLancamento(input.id)
+      qtdParcelasReais = parcelasExistentes.length
       const parcelasPendentes = parcelasExistentes.filter((p) => p.status === 'Pendente')
 
       // Verifica se qualquer parcela existente (Pendente ou Paga) diverge em atribuição do input
@@ -1014,6 +1016,16 @@ export async function salvarLancamentoDespesa(
       console.error('Erro ao reprocessar parcelas na edição:', errParcs)
     }
 
+    // Nunca zerar qtd_parcelas no cabeçalho: deriva do total REAL de parcelas em
+    // despesas_parcelas; só cai para o input/cabeçalho anterior quando não há parcelas.
+    const qtdParcelasEdicao = Math.min(
+      Math.max(
+        qtdParcelasReais || (input as any).qtd_parcelas || (atual as any).qtd_parcelas || 1,
+        1,
+      ),
+      5,
+    )
+
     const atualizado = await pb
       .collection('despesas_lancamentos')
       .update<DespesaLancamento>(input.id, {
@@ -1031,6 +1043,8 @@ export async function salvarLancamentoDespesa(
         valor: input.valor,
         observacao: input.observacao?.trim() || '',
         rateio_id: input.rateio_id?.trim() || '',
+        qtd_parcelas: qtdParcelasEdicao,
+        periodicidade: (input.periodicidade as string) || (atual as any).periodicidade || 'mensal',
         atualizado_por_id: input.usuario_id || null,
         atualizado_por_nome: input.usuario_nome || '',
         historico_auditoria: historicoAtual,
@@ -1053,6 +1067,8 @@ export async function salvarLancamentoDespesa(
     detalhes: `Lançamento de ${labelTipo} criado por ${input.usuario_nome || 'usuário'} (data: ${dataLimpa})`,
   }
 
+  const qtdParcelasFinal = Math.min(Math.max(input.qtd_parcelas || 1, 1), 5)
+
   const criado = await pb.collection('despesas_lancamentos').create<DespesaLancamento>({
     tipo: tipoFinal,
     classificacao: classificacaoFinal,
@@ -1068,6 +1084,8 @@ export async function salvarLancamentoDespesa(
     valor: input.valor,
     observacao: input.observacao?.trim() || '',
     rateio_id: input.rateio_id?.trim() || '',
+    qtd_parcelas: qtdParcelasFinal,
+    periodicidade: (input.periodicidade as string) || 'mensal',
     criado_por_id: input.usuario_id || null,
     criado_por_nome: input.usuario_nome || '',
     atualizado_por_id: input.usuario_id || null,
@@ -1094,7 +1112,7 @@ export async function salvarLancamentoDespesa(
   }
 
   // Criação das parcelas (filhas do lançamento)
-  const qtdParcelas = Math.min(Math.max(input.qtd_parcelas || 1, 1), 5)
+  const qtdParcelas = qtdParcelasFinal
   const parcelasParaGravar: PreviewParcelaItem[] =
     input.parcelas_customizadas && input.parcelas_customizadas.length === qtdParcelas
       ? input.parcelas_customizadas
