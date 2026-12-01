@@ -74,6 +74,7 @@ import {
   obterTotaisEmAbertoPorFornecedor,
   obterOuCriarFornecedorDespesaPorNome,
 } from '@/services/despesas'
+import { obterLancamentoDespesaPorId as obterLancPorIdBase } from '@/services/despesas'
 import { AgendaProximosPagamentos } from '@/components/despesas/AgendaProximosPagamentos'
 import { SecaoParcelamentoLancamento } from '@/components/despesas/SecaoParcelamentoLancamento'
 import { DreModuloTab } from '@/components/despesas/DreModuloTab'
@@ -91,6 +92,7 @@ import {
   carregarParcelasCaixaMes,
   carregarDadosDreCompetencias,
   gerarMesesDisponiveisDesde2026,
+  MESES_ABREV_PT,
   normalizarValorPtBR,
   type ParcelaCaixaGradeItem,
   type MesDisponivelItem,
@@ -1007,6 +1009,31 @@ export const Despesas: React.FC = () => {
     return mapa
   }, [parcelasAgenda])
 
+  // Mapa lancamento_id → lista de parcelas PAGAS posicionadas no regime de caixa da grade
+  // (parcelasCaixaGrade), derivado de carregarParcelasCaixaMes: parcela 'Paga' posicionada na
+  // data da baixa (data_pagamento, com fallback para vencimento). Usado pela condição (c) do
+  // filtro de competências da Listagem Detalhada, para alinhá-la ao Regime de Caixa da grade:
+  // um lançamento entra também quando tem parcela paga dentro de alguma competência selecionada,
+  // mesmo que a data/competência do lançamento seja de outro mês (ex.: pago em 01/07/26 com
+  // competência jan/26). Guarda também a competência de caixa (YYYY-MM da data posicionada) e a
+  // data da baixa para a etiqueta "comp. MM/AA, pago DD/MM/AA".
+  const parcelasCaixaPorLancamento = useMemo(() => {
+    const mapa = new Map<string, Array<{ compCaixa: string; dataBaixa: string }>>()
+    for (const p of parcelasCaixaGrade) {
+      if (!p.lancamentoId) continue
+      const compCaixa = (p.dataPosicionada || p.dataPagamento || '').slice(0, 7)
+      if (!compCaixa) continue
+      const lista = mapa.get(p.lancamentoId)
+      const entrada = { compCaixa, dataBaixa: p.dataPagamento || p.dataPosicionada || '' }
+      if (lista) {
+        lista.push(entrada)
+      } else {
+        mapa.set(p.lancamentoId, [entrada])
+      }
+    }
+    return mapa
+  }, [parcelasCaixaGrade])
+
   const getSituacaoLancamento = (lancamentoId: string) => {
     // Sem parcela vinculada → 'A pagar'
     return (
@@ -1202,12 +1229,34 @@ export const Despesas: React.FC = () => {
       const rawDescNome = descObj?.descricao_padronizada
       const descNome = rawDescNome ? capitalizarTitulo(rawDescNome) : ''
       const dataFormatada = formatarDataBR(lanc.data || lanc.created?.slice(0, 10))
+      // Regime de Caixa (condição c): quando o lançamento entra pela parcela paga posicionada
+      // na baixa, a coluna Data (Dia) leva a data da baixa e a coluna Situação registra a
+      // competência real + data do pagamento (ex.: "Paga — comp. jan/26, pago 01/07/26").
+      const dataLancXlsx = lanc.data || lanc.created?.slice(0, 10) || ''
+      const entradasCaixa = (parcelasCaixaPorLancamento.get(lanc.id) || []).filter((pc) =>
+        competenciasSelecionadas.includes(pc.compCaixa),
+      )
+      const lancTemCompSelecionada = competenciasSelecionadas.some((c) =>
+        dataLancXlsx.startsWith(c),
+      )
+      const veioPeloCaixa = entradasCaixa.length > 0 && !lancTemCompSelecionada
+      const etiquetaCaixa = veioPeloCaixa
+        ? entradasCaixa
+            .map(
+              (pc) =>
+                `comp. ${formatarCompetenciaBR(pc.compCaixa)}${pc.dataBaixa ? `, pago ${formatarDataBR(pc.dataBaixa)}` : ''}`,
+            )
+            .join(' · ')
+        : ''
+      const dataOrdenacao = veioPeloCaixa
+        ? entradasCaixa[0].dataBaixa || lanc.data || lanc.created?.slice(0, 10) || ''
+        : lanc.data || lanc.created?.slice(0, 10) || ''
       const qtdParc = lanc.qtd_parcelas || 1
       const perTexto =
         qtdParc > 1 ? `${qtdParc}x (${lanc.periodicidade || 'mensal'})` : 'À vista (1x)'
 
       return {
-        'Data (Dia)': dataFormatada,
+        'Data (Dia)': formatarDataBR(dataOrdenacao),
         Classificação: classif,
         Fluxo: ehForn ? 'Fornecedor' : 'Despesa',
         Loja: lojaObj?.codigo || '',
@@ -1216,7 +1265,9 @@ export const Despesas: React.FC = () => {
         Observação: lanc.observacao || '',
         'Valor (R$)': Number(lanc.valor || 0),
         Parcelamento: perTexto,
-        Situação: getSituacaoLancamento(lanc.id).texto,
+        Situação: etiquetaCaixa
+          ? `${getSituacaoLancamento(lanc.id).texto} — ${etiquetaCaixa}`
+          : getSituacaoLancamento(lanc.id).texto,
       }
     })
 
@@ -1273,9 +1324,58 @@ export const Despesas: React.FC = () => {
     })
   }
 
+  // Lançamentos "extras" da listagem em regime de caixa: ids presentes na
+  // parcelasCaixaGrade (parcelas pagas posicionadas na data da baixa dentro das competências
+  // selecionadas) cujo lançamento NÃO veio na carga por competência
+  // (listarLancamentosDespesas filtra no banco por competencia). Buscados por id e
+  // mesclados em lancamentosExibidos para a listagem detalhada fechar idêntica à grade.
+  const lancamentosExtrasCaixa = useMemo(() => {
+    const faltandoIds: string[] = []
+    const presentes = new Set(lancamentos.map((l) => l.id))
+    for (const p of parcelasCaixaGrade) {
+      if (
+        p.lancamentoId &&
+        !presentes.has(p.lancamentoId) &&
+        !faltandoIds.includes(p.lancamentoId)
+      ) {
+        faltandoIds.push(p.lancamentoId)
+      }
+    }
+    return faltandoIds
+  }, [lancamentos, parcelasCaixaGrade])
+
+  const [lancamentosExtraCarregados, setLancamentosExtraCarregados] = useState<DespesaLancamento[]>(
+    [],
+  )
+
+  useEffect(() => {
+    if (lancamentosExtrasCaixa.length === 0) {
+      setLancamentosExtraCarregados((prev) => (prev.length === 0 ? prev : []))
+      return
+    }
+    let cancelado = false
+    Promise.all(lancamentosExtrasCaixa.map((id) => obterLancPorIdBase(id).catch(() => null))).then(
+      (resultados) => {
+        if (cancelado) return
+        const validos = resultados.filter((r): r is DespesaLancamento => Boolean(r))
+        setLancamentosExtraCarregados(validos)
+      },
+    )
+    return () => {
+      cancelado = true
+    }
+  }, [lancamentosExtrasCaixa])
+
+  const lancamentosExibidos = useMemo(() => {
+    if (lancamentosExtraCarregados.length === 0) return lancamentos
+    const presentes = new Set(lancamentos.map((l) => l.id))
+    const extras = lancamentosExtraCarregados.filter((l) => !presentes.has(l.id))
+    return extras.length === 0 ? lancamentos : [...lancamentos, ...extras]
+  }, [lancamentos, lancamentosExtraCarregados])
+
   // Lançamentos filtrados na tabela da grade
   const lancamentosFiltrados = useMemo(() => {
-    const filtrados = lancamentos.filter((lanc) => {
+    const filtrados = lancamentosExibidos.filter((lanc) => {
       const ehForn = isLancamentoFornecedor(lanc)
       const classif = getClassificacaoLancamento(lanc)
 
@@ -1287,8 +1387,12 @@ export const Despesas: React.FC = () => {
       // Filtro por Competências Selecionadas — passa se (a) a data do lançamento pertence a
       // alguma competência selecionada OU (b) o lançamento tem parcela pendente (status
       // diferente de 'Paga', da agenda já carregada em parcelasAgenda) cuja data de
-      // vencimento caia em alguma competência selecionada. Regime de caixa (Grade Dia a Dia)
-      // não é alterado: este filtro vale apenas para a listagem detalhada.
+      // vencimento caia em alguma competência selecionada OU (c) o lançamento tem parcela
+      // PAGA posicionada no Regime de Caixa da grade (parcelasCaixaGrade, pela data da baixa)
+      // dentro de alguma competência selecionada na MESMA loja do filtro — é o caso da baixa
+      // efetuada no mês com competência anterior (ex.: pago em 01/07/26, competência jan/26).
+      // Com (c), a listagem detalhada fecha idêntica à Grade Dia a Dia / resumo (Regime de
+      // Caixa); a etiqueta "comp. MM/AA, pago DD/MM/AA" é montada na renderização e no XLSX.
       if (competenciasSelecionadas.length > 0) {
         const dataLanc = lanc.data || lanc.created?.slice(0, 10) || ''
         const pertenceAAlgumaCompetencia = competenciasSelecionadas.some((comp) =>
@@ -1300,7 +1404,13 @@ export const Despesas: React.FC = () => {
             competenciasPendentes?.has(comp),
           )
           if (!temParcelaPendenteNaCompetencia) {
-            return false
+            const parcelasCaixa = parcelasCaixaPorLancamento.get(lanc.id)
+            const temParcelaPagaNaCompetenciaCaixa = (parcelasCaixa || []).some((pc) =>
+              competenciasSelecionadas.includes(pc.compCaixa),
+            )
+            if (!temParcelaPagaNaCompetenciaCaixa) {
+              return false
+            }
           }
         }
       }
@@ -1379,8 +1489,22 @@ export const Despesas: React.FC = () => {
 
     return filtrados.sort((a, b) => {
       if (key === 'data') {
-        const dataA = a.data || a.created?.slice(0, 10) || ''
-        const dataB = b.data || b.created?.slice(0, 10) || ''
+        // Regime de Caixa (condição c): quando o lançamento só entra pela parcela paga
+        // posicionada na data da baixa em competência selecionada (data/competência do
+        // lançamento fora da seleção), ordena pela data da baixa; caso contrário, pela
+        // data do lançamento (competência).
+        const caixaA = (parcelasCaixaPorLancamento.get(a.id) || []).find((pc) =>
+          competenciasSelecionadas.includes(pc.compCaixa),
+        )
+        const caixaB = (parcelasCaixaPorLancamento.get(b.id) || []).find((pc) =>
+          competenciasSelecionadas.includes(pc.compCaixa),
+        )
+        const compA = a.data || a.created?.slice(0, 10) || ''
+        const compB = b.data || b.created?.slice(0, 10) || ''
+        const aTemComp = competenciasSelecionadas.some((c) => compA.startsWith(c))
+        const bTemComp = competenciasSelecionadas.some((c) => compB.startsWith(c))
+        const dataA = aTemComp ? compA : caixaA?.dataBaixa || compA
+        const dataB = bTemComp ? compB : caixaB?.dataBaixa || compB
         return dataA.localeCompare(dataB) * mult
       }
       if (key === 'classificacao') {
@@ -1442,7 +1566,7 @@ export const Despesas: React.FC = () => {
       return 0
     })
   }, [
-    lancamentos,
+    lancamentosExibidos,
     lojaSelecionadaId,
     competenciasSelecionadas,
     grupoFiltroId,
@@ -1453,8 +1577,8 @@ export const Despesas: React.FC = () => {
     ordenacaoLancamentos,
     situacaoLancamentos,
     parcelasPendentesPorLancamento,
+    parcelasCaixaPorLancamento,
   ])
-
   // Somatório dos lançamentos filtrados
   const somatorioLancamentosFiltrados = useMemo(() => {
     let totGeral = 0
@@ -2571,6 +2695,15 @@ export const Despesas: React.FC = () => {
     return `${d}/${m}/${y}`
   }
 
+  // "2026-07" -> "jul/26" (forma da etiqueta de regime de caixa: minúsculas, ex. 'comp. jan/26')
+  const formatarCompetenciaBR = (comp?: string) => {
+    if (!comp) return ''
+    const [y, m] = comp.split('-')
+    const idx = Number(m) - 1
+    if (!y || isNaN(idx) || idx < 0 || idx > 11) return comp
+    return `${MESES_ABREV_PT[idx].toLowerCase()}/${y.slice(-2)}`
+  }
+
   return (
     <div className="space-y-5 max-w-[1500px] mx-auto pb-12">
       {/* CABEÇALHO */}
@@ -3542,6 +3675,34 @@ export const Despesas: React.FC = () => {
                       const descNome = rawDescNome ? capitalizarTitulo(rawDescNome) : '—'
                       const qtdAuditoria = lanc.historico_auditoria?.length || 0
                       const dataFormatada = formatarDataBR(lanc.data || lanc.created?.slice(0, 10))
+                      // Etiqueta de Regime de Caixa: quando o lançamento só entra na listagem
+                      // pela parcela paga posicionada na baixa (condição c), mostra a competência
+                      // real junto da data da baixa, ex.: "01/07/2026 (comp. jan/26, pago 01/07/26)".
+                      const dataLancRender = lanc.data || lanc.created?.slice(0, 10) || ''
+                      const entradasCaixa = (parcelasCaixaPorLancamento.get(lanc.id) || []).filter(
+                        (pc) => competenciasSelecionadas.includes(pc.compCaixa),
+                      )
+                      const lancTemCompSelecionadaRender = competenciasSelecionadas.some((c) =>
+                        dataLancRender.startsWith(c),
+                      )
+                      const veioPeloCaixa =
+                        entradasCaixa.length > 0 && !lancTemCompSelecionadaRender
+                      const etiquetaCaixa = veioPeloCaixa
+                        ? entradasCaixa
+                            .map(
+                              (pc) =>
+                                `comp. ${formatarCompetenciaBR(pc.compCaixa)}${pc.dataBaixa ? `, pago ${formatarDataBR(pc.dataBaixa)}` : ''}`,
+                            )
+                            .join(' · ')
+                        : ''
+                      // Na ordenação por data, itens que vieram pelo regime de caixa (condição c)
+                      // posicionam pela data da baixa, não pela competência do lançamento.
+                      const dataOrdenacao = veioPeloCaixa
+                        ? entradasCaixa[0].dataBaixa ||
+                          lanc.data ||
+                          lanc.created?.slice(0, 10) ||
+                          ''
+                        : lanc.data || lanc.created?.slice(0, 10) || ''
                       const qtdParc = lanc.qtd_parcelas || 1
                       const perTexto =
                         qtdParc > 1
@@ -3551,7 +3712,12 @@ export const Despesas: React.FC = () => {
                       return (
                         <tr key={lanc.id} className="hover:bg-slate-50">
                           <td className="p-2.5 font-mono text-slate-900 whitespace-nowrap">
-                            {dataFormatada}
+                            {formatarDataBR(dataOrdenacao)}
+                            {etiquetaCaixa && (
+                              <span className="block text-[10px] text-slate-500 font-sans">
+                                {etiquetaCaixa}
+                              </span>
+                            )}
                           </td>
                           <td className="p-2.5 font-bold whitespace-nowrap text-slate-900">
                             {classif}
