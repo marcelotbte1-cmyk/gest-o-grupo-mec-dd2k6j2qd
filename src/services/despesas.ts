@@ -1044,7 +1044,11 @@ export async function salvarLancamentoDespesa(
         observacao: input.observacao?.trim() || '',
         rateio_id: input.rateio_id?.trim() || '',
         qtd_parcelas: qtdParcelasEdicao,
-        periodicidade: (input.periodicidade as string) || (atual as any).periodicidade || 'mensal',
+        periodicidade:
+          qtdParcelasReais > 1
+            ? (input.periodicidade as string) || (atual as any).periodicidade || 'mensal'
+            : (input.periodicidade as string) || (atual as any).periodicidade || '',
+        intervalo_dias: (input as any).intervalo_dias ?? (atual as any).intervalo_dias ?? null,
         atualizado_por_id: input.usuario_id || null,
         atualizado_por_nome: input.usuario_nome || '',
         historico_auditoria: historicoAtual,
@@ -1068,6 +1072,10 @@ export async function salvarLancamentoDespesa(
   }
 
   const qtdParcelasFinal = Math.min(Math.max(input.qtd_parcelas || 1, 1), 5)
+  const periodicidadeFinal =
+    qtdParcelasFinal > 1
+      ? (input.periodicidade as string) || 'mensal'
+      : (input.periodicidade as string) || ''
 
   const criado = await pb.collection('despesas_lancamentos').create<DespesaLancamento>({
     tipo: tipoFinal,
@@ -1085,7 +1093,8 @@ export async function salvarLancamentoDespesa(
     observacao: input.observacao?.trim() || '',
     rateio_id: input.rateio_id?.trim() || '',
     qtd_parcelas: qtdParcelasFinal,
-    periodicidade: (input.periodicidade as string) || 'mensal',
+    periodicidade: periodicidadeFinal,
+    intervalo_dias: (input as any).intervalo_dias ?? null,
     criado_por_id: input.usuario_id || null,
     criado_por_nome: input.usuario_nome || '',
     atualizado_por_id: input.usuario_id || null,
@@ -1112,17 +1121,20 @@ export async function salvarLancamentoDespesa(
   }
 
   // Criação das parcelas (filhas do lançamento)
-  const qtdParcelas = qtdParcelasFinal
   const parcelasParaGravar: PreviewParcelaItem[] =
-    input.parcelas_customizadas && input.parcelas_customizadas.length === qtdParcelas
+    input.parcelas_customizadas && input.parcelas_customizadas.length === qtdParcelasFinal
       ? input.parcelas_customizadas
       : gerarParcelasAutomaticas({
           valorTotal: input.valor,
-          qtdParcelas,
+          qtdParcelas: qtdParcelasFinal,
           dataPrimeiroVencimento: dataLimpa,
           periodicidade: (input.periodicidade as PeriodicidadeParcelamento) || 'mensal',
           intervaloDias: input.intervalo_dias,
         })
+  // Nunca gravar cabeçalho menor que o total REAL de parcelas geradas
+  const qtdParcelas = Math.max(qtdParcelasFinal, parcelasParaGravar.length, 1)
+  const periodicidadeGravacao = ((input.periodicidade as string) || 'mensal') as string
+  const intervaloDiasGravacao = (input as any).intervalo_dias ?? null
 
   // Obtém descrição textual se for despesa
   let descTexto = input.observacao?.trim() || ''
@@ -1196,8 +1208,24 @@ export async function salvarLancamentoDespesa(
     }
   }
 
+  // Cabeçalho nunca diverge do total real de parcelas: regrava qtd_parcelas/periodicidade/
+  // intervalo_dias derivados das parcelas efetivamente criadas.
+  if (parcelasCriadas.length !== (criado as any).qtd_parcelas) {
+    try {
+      await pb.collection('despesas_lancamentos').update(criado.id, {
+        qtd_parcelas: parcelasCriadas.length,
+        periodicidade: parcelasCriadas.length > 1 ? periodicidadeGravacao : '',
+        intervalo_dias: parcelasCriadas.length > 1 ? intervaloDiasGravacao : null,
+      })
+    } catch (eHeaderFix) {
+      console.warn('Aviso ao regravar qtd_parcelas no cabeçalho:', eHeaderFix)
+    }
+  }
+
   return {
     ...criado,
+    qtd_parcelas: parcelasCriadas.length || qtdParcelasFinal,
+    periodicidade: parcelasCriadas.length > 1 ? periodicidadeGravacao : '',
     parcelasGeradas: parcelasCriadas,
   } as DespesaLancamento & { parcelasGeradas?: DespesaParcela[] }
 }

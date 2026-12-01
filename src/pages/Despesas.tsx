@@ -69,6 +69,7 @@ import {
   normalizarCodigoLojaParaSigla,
   gerarParcelasAutomaticas,
   listarParcelasDespesas,
+  listarParcelasPorLancamento,
   marcarParcelaComoPaga,
   marcarParcelasComoPagasEmBloco,
   obterTotaisEmAbertoPorFornecedor,
@@ -107,6 +108,8 @@ import {
   alternarOrdenacao,
   EstadoOrdenacao,
 } from '@/components/CabecalhoOrdenavel'
+import { condicaoPagamentoTexto, qtdParcelasReais } from '@/lib/condicaoPagamento'
+import { EdicaoParcelasListagem } from '@/components/despesas/EdicaoParcelasListagem'
 
 export const Despesas: React.FC = () => {
   const { user, perfil } = useAuth()
@@ -1251,9 +1254,7 @@ export const Despesas: React.FC = () => {
       const dataOrdenacao = veioPeloCaixa
         ? entradasCaixa[0].dataBaixa || lanc.data || lanc.created?.slice(0, 10) || ''
         : lanc.data || lanc.created?.slice(0, 10) || ''
-      const qtdParc = lanc.qtd_parcelas || 1
-      const perTexto =
-        qtdParc > 1 ? `${qtdParc}x (${lanc.periodicidade || 'mensal'})` : 'À vista (1x)'
+      const perTexto = condicaoPagamentoTexto(lanc, parcelasAgendaPorLancamento.get(lanc.id))
 
       return {
         'Data (Dia)': formatarDataBR(dataOrdenacao),
@@ -1373,6 +1374,20 @@ export const Despesas: React.FC = () => {
     return extras.length === 0 ? lancamentos : [...lancamentos, ...extras]
   }, [lancamentos, lancamentosExtraCarregados])
 
+  // Parcelas reais (agenda completa já carregada) indexadas por lançamento — fonte da
+  // verdade da condição de pagamento, mesmo com cabeçalho com qtd_parcelas zerado.
+  const parcelasAgendaPorLancamento = useMemo(() => {
+    const mapa = new Map<string, DespesaParcela[]>()
+    for (const p of parcelasAgenda) {
+      const lid = p.lancamento_id
+      if (!lid) continue
+      const lista = mapa.get(lid)
+      if (lista) lista.push(p)
+      else mapa.set(lid, [p])
+    }
+    return mapa
+  }, [parcelasAgenda])
+
   // Lançamentos filtrados na tabela da grade
   const lancamentosFiltrados = useMemo(() => {
     const filtrados = lancamentosExibidos.filter((lanc) => {
@@ -1420,9 +1435,9 @@ export const Despesas: React.FC = () => {
         return false
       }
 
-      // Filtro de Periodicidade (Item C)
+      // Filtro de Periodicidade (Item C) — qtd derivada das parcelas reais (agenda)
       if (filtroPeriodicidade !== 'todas') {
-        const qtdParc = lanc.qtd_parcelas || 1
+        const qtdParc = qtdParcelasReais(lanc, parcelasAgendaPorLancamento.get(lanc.id))
         const per = (lanc.periodicidade || '').toLowerCase()
         const interv = lanc.intervalo_dias
 
@@ -1554,8 +1569,8 @@ export const Despesas: React.FC = () => {
         return (va - vb) * mult
       }
       if (key === 'parcelamento') {
-        const pa = a.qtd_parcelas || 1
-        const pb = b.qtd_parcelas || 1
+        const pa = qtdParcelasReais(a, parcelasAgendaPorLancamento.get(a.id))
+        const pb = qtdParcelasReais(b, parcelasAgendaPorLancamento.get(b.id))
         return (pa - pb) * mult
       }
       if (key === 'situacao') {
@@ -1890,6 +1905,31 @@ export const Despesas: React.FC = () => {
     }
   }, [resumoDiaADia])
 
+  // Fallback: se a agenda de parcelas ainda não estiver carregada (ou falhou) no momento
+  // da abertura do lápis, busca as parcelas do lançamento pontualmente por lancamento_id.
+  const [parcelasEdicaoFetch, setParcelasEdicaoFetch] = useState<Record<string, DespesaParcela[]>>(
+    {},
+  )
+  const garantirParcelasEdicao = (lanc: DespesaLancamento) => {
+    if (!lanc?.id) return
+    if (parcelasAgendaPorLancamento.has(lanc.id) || parcelasEdicaoFetch[lanc.id]) return
+    listarParcelasPorLancamento(lanc.id)
+      .then((parcs) => setParcelasEdicaoFetch((prev) => ({ ...prev, [lanc.id]: parcs || [] })))
+      .catch((err) => console.warn('Erro ao carregar parcelas do lançamento (edição):', err))
+  }
+  const parcelasEdicaoLanc = lancDespesaEdicao || lancFornecedorEdicao
+  const parcelasEdicaoLista = useMemo(() => {
+    if (!parcelasEdicaoLanc) return []
+    return (
+      parcelasAgendaPorLancamento.get(parcelasEdicaoLanc.id) ||
+      parcelasEdicaoFetch[parcelasEdicaoLanc.id] ||
+      []
+    )
+  }, [parcelasEdicaoLanc, parcelasAgendaPorLancamento, parcelasEdicaoFetch])
+
+  // Helper reutilizado pelos dois modais: lista ordenada das parcelas do lançamento em edição
+  const parcelasEdicaoModalAtual = parcelasEdicaoLista || []
+
   // Abertura do Modal "+ Despesa" (sem campo de fornecedor, com parcelamento até 5x e classificação)
   const abrirNovoLancamentoDespesa = () => {
     setLancDespesaEdicao(null)
@@ -1979,6 +2019,7 @@ export const Despesas: React.FC = () => {
       setFormFornLancValor(lanc.valor ? String(lanc.valor) : '')
       setFormFornLancObservacao(lanc.observacao || '')
       setFormFornLancMotivoAuditoria('')
+      garantirParcelasEdicao(lanc)
       setModalLancFornecedorOpen(true)
     } else {
       setLancDespesaEdicao(lanc)
@@ -1990,6 +2031,7 @@ export const Despesas: React.FC = () => {
       setFormDespValor(lanc.valor ? String(lanc.valor) : '')
       setFormDespObservacao(lanc.observacao || '')
       setFormDespMotivoAuditoria('')
+      garantirParcelasEdicao(lanc)
       // Rateio: carrega o lote inteiro (irmãos com mesmo rateio_id) para pré-marcar as lojas
       // com os valores já distribuídos. O lançamento editado é a loja principal do rateio.
       const rid = (lanc.rateio_id || '').trim()
@@ -3703,11 +3745,10 @@ export const Despesas: React.FC = () => {
                           lanc.created?.slice(0, 10) ||
                           ''
                         : lanc.data || lanc.created?.slice(0, 10) || ''
-                      const qtdParc = lanc.qtd_parcelas || 1
-                      const perTexto =
-                        qtdParc > 1
-                          ? `${qtdParc}x (${lanc.periodicidade || 'mensal'})`
-                          : 'À vista (1x)'
+                      const perTexto = condicaoPagamentoTexto(
+                        lanc,
+                        parcelasAgendaPorLancamento.get(lanc.id),
+                      )
 
                       return (
                         <tr key={lanc.id} className="hover:bg-slate-50">
@@ -4529,8 +4570,11 @@ export const Despesas: React.FC = () => {
               />
             </div>
 
-            {/* SEÇÃO DE PARCELAMENTO (ATÉ 5 PARCELAS) */}
-            {!lancDespesaEdicao && (
+            {/* SEÇÃO DE PARCELAMENTO (ATÉ 5 PARCELAS). Na edição, mostra o detalhamento
+                das parcelas reais gravadas (somente leitura) — mesmo com cabeçalho zerado. */}
+            {lancDespesaEdicao ? (
+              <EdicaoParcelasListagem parcelas={parcelasEdicaoModalAtual} formatBRL={formatBRL} />
+            ) : (
               <SecaoParcelamentoLancamento
                 valorTotal={normalizarValorPtBR(formDespValor)}
                 qtdParcelas={formDespQtdParcelas}
@@ -4887,8 +4931,12 @@ export const Despesas: React.FC = () => {
               />
             </div>
 
-            {/* SEÇÃO DE PARCELAMENTO FORNECEDOR (ATÉ 5 PARCELAS) */}
-            {!lancFornecedorEdicao && (
+            {/* SEÇÃO DE PARCELAMENTO FORNECEDOR (ATÉ 5 PARCELAS). Na edição, mostra o
+                detalhamento das parcelas reais gravadas (somente leitura) — mesmo com
+                cabeçalho com qtd_parcelas zerado. */}
+            {lancFornecedorEdicao ? (
+              <EdicaoParcelasListagem parcelas={parcelasEdicaoModalAtual} formatBRL={formatBRL} />
+            ) : (
               <SecaoParcelamentoLancamento
                 valorTotal={normalizarValorPtBR(formFornLancValor)}
                 qtdParcelas={formFornQtdParcelas}
