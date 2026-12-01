@@ -221,11 +221,12 @@ export async function listarPix(
 }
 
 /** Lista de fornecedores distintos da base da loja (alimenta o select).
- *  Coleção real (0268): fornecedor_base — 'fornecedores_loja' não existe. */
+ *  Coleção real (0268): fornecedor_base — 'fornecedores_loja' não existe.
+ *  Só fornecedores ATIVOS entram no select do lançamento (0298). */
 export async function listarNomesFornecedoresBase(lojaId: string): Promise<string[]> {
   try {
     const recs = await pb.collection('fornecedor_base').getFullList({
-      filter: `loja_atuante_id="${lojaId}"`,
+      filter: `loja_atuante_id="${lojaId}" && ativo=true`,
       sort: 'nome',
     })
     const nomes = recs.map((r: any) => String(r.nome || '')).filter(Boolean)
