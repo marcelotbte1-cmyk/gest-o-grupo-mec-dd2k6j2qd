@@ -1,6 +1,9 @@
 import React, { useMemo, useState } from 'react'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Calendar,
   CheckCircle2,
   ChevronDown,
@@ -8,6 +11,7 @@ import {
   Clock,
   Filter,
   RefreshCw,
+  Search,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -135,6 +139,73 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
     setSelectedIds(new Set())
   }
 
+  // Busca por fornecedor, NF ou descrição dentro da agenda
+  const [buscaAgenda, setBuscaAgenda] = useState<string>('')
+
+  // Ordenação clicável nos cabeçalhos das seções (padrão: vencimento asc, como hoje)
+  type OrdenacaoCampo = 'vencimento' | 'fornecedor' | 'loja' | 'valor'
+  type OrdenacaoDir = 'asc' | 'desc'
+  const [ordenacao, setOrdenacao] = useState<{ campo: OrdenacaoCampo; dir: OrdenacaoDir }>({
+    campo: 'vencimento',
+    dir: 'asc',
+  })
+
+  const alternarOrdenacao = (campo: OrdenacaoCampo) => {
+    setOrdenacao((prev) =>
+      prev.campo === campo
+        ? { campo, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+        : { campo, dir: 'asc' },
+    )
+  }
+
+  const iconeOrdenacao = (campo: OrdenacaoCampo) => {
+    if (ordenacao.campo !== campo) {
+      return <ArrowUpDown className="w-3 h-3 opacity-40" aria-hidden="true" />
+    }
+    return ordenacao.dir === 'asc' ? (
+      <ArrowUp className="w-3 h-3" aria-hidden="true" />
+    ) : (
+      <ArrowDown className="w-3 h-3" aria-hidden="true" />
+    )
+  }
+
+  const compararParcelas = (
+    a: ItemParcelaAgrupada,
+    b: ItemParcelaAgrupada,
+    campo: OrdenacaoCampo,
+  ): number => {
+    switch (campo) {
+      case 'vencimento':
+        return (a.data_vencimento || '').localeCompare(b.data_vencimento || '')
+      case 'valor':
+        return (a.valor || 0) - (b.valor || 0)
+      case 'loja': {
+        const la =
+          a.expand?.loja_id?.codigo ||
+          lojas.find((l) => l.id === a.loja_id)?.codigo ||
+          a.loja_id ||
+          ''
+        const lb =
+          b.expand?.loja_id?.codigo ||
+          lojas.find((l) => l.id === b.loja_id)?.codigo ||
+          b.loja_id ||
+          ''
+        return la.localeCompare(lb, 'pt-BR')
+      }
+      case 'fornecedor': {
+        const nome = (x: ItemParcelaAgrupada) =>
+          capitalizarTitulo(
+            x.fornecedor_nome ||
+              x.expand?.fornecedor_id?.nome_padronizado ||
+              x.expand?.lancamento_id?.expand?.descricao_id?.descricao_padronizada ||
+              x.descricao ||
+              '',
+          ).toLowerCase()
+        return nome(a).localeCompare(nome(b), 'pt-BR')
+      }
+    }
+  }
+
   // (2)(b) Seções por situação de vencimento começam RETRAÍDAS por padrão.
   // Estado de expansão mantido ao trocar de filtro (loja), mas ao abrir o módulo tudo começa retraído.
   const [gruposColapsados, setGruposColapsados] = useState<Record<string, boolean>>(() => ({
@@ -164,15 +235,41 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
     setGruposColapsados((prev) => ({ ...prev, [chave]: !prev[chave] }))
   }
 
-  // Filtra parcelas pendentes, por loja e por mês de vencimento (competência YYYY-MM)
+  // Termo de busca normalizado (sem acento, minúsculo) — busca fornecedor, NF e descrição
+  const termoBusca = buscaAgenda
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+
+  const textoBuscaParcela = (p: DespesaParcela): string => {
+    const partes = [
+      p.fornecedor_nome,
+      p.expand?.fornecedor_id?.nome_padronizado,
+      p.expand?.lancamento_id?.expand?.descricao_id?.descricao_padronizada,
+      p.descricao,
+      p.observacao,
+      p.expand?.lancamento_id?.observacao,
+    ]
+    return partes
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+  }
+
+  // Filtra parcelas pendentes, por loja, por mês de vencimento e por busca
   const parcelasPendentes = useMemo(() => {
     return parcelas.filter((p) => {
       if (p.status !== 'Pendente') return false
       if (lojaFiltroId !== 'todas' && p.loja_id !== lojaFiltroId) return false
       if (mesFiltro !== 'todos' && (p.data_vencimento || '').slice(0, 7) !== mesFiltro) return false
+      if (termoBusca && !textoBuscaParcela(p).includes(termoBusca)) return false
       return true
     })
-  }, [parcelas, lojaFiltroId, mesFiltro])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parcelas, lojaFiltroId, mesFiltro, termoBusca])
 
   // Agrupamento temporal: Vencidas (com dias de atraso), Esta semana, Próxima semana, Demais (semanas/meses futuros)
   const grupos = useMemo(() => {
@@ -233,14 +330,18 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
       }
     }
 
-    // Ordenação interna por data_vencimento crescente
-    const ordenarPorVenc = (a: ItemParcelaAgrupada, b: ItemParcelaAgrupada) =>
-      a.data_vencimento.localeCompare(b.data_vencimento)
+    // Ordenação interna: padrão por vencimento asc (comportamento atual); clicável nos cabeçalhos
+    const ordenar = (lista: ItemParcelaAgrupada[]) => {
+      lista.sort((a, b) => {
+        const cmp = compararParcelas(a, b, ordenacao.campo)
+        return ordenacao.dir === 'asc' ? cmp : -cmp
+      })
+    }
 
-    vencidas.sort(ordenarPorVenc)
-    estaSemana.sort(ordenarPorVenc)
-    proximaSemana.sort(ordenarPorVenc)
-    futuras.sort(ordenarPorVenc)
+    ordenar(vencidas)
+    ordenar(estaSemana)
+    ordenar(proximaSemana)
+    ordenar(futuras)
 
     const listaGrupos: GrupoPeriodo[] = [
       {
@@ -278,7 +379,7 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
     ]
 
     return listaGrupos
-  }, [parcelasPendentes])
+  }, [parcelasPendentes, ordenacao])
 
   // Total geral em aberto
   const totalGeralEmAberto = useMemo(() => {
@@ -439,6 +540,41 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
                 ))}
               </SelectContent>
             </Select>
+          </div>
+
+          {/* Busca por fornecedor, NF ou descrição */}
+          <div
+            className="flex items-center gap-1.5 text-xs"
+            style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+          >
+            <Search className="w-3.5 h-3.5 opacity-70" aria-hidden="true" />
+            <Label htmlFor="agenda-busca" className="sr-only">
+              Buscar na agenda por fornecedor, NF ou descrição
+            </Label>
+            <Input
+              id="agenda-busca"
+              type="search"
+              value={buscaAgenda}
+              onChange={(e) => setBuscaAgenda(e.target.value)}
+              placeholder="Buscar fornecedor, NF ou descrição..."
+              className="h-8 text-xs w-52 font-semibold border bg-white"
+              style={{
+                backgroundColor: 'var(--cor-cabecalho-input-bg, rgba(254, 243, 199, 0.95))',
+                borderColor: 'var(--cor-cabecalho-input-border, #d97706)',
+                color: '#0f172a',
+              }}
+            />
+            {buscaAgenda && (
+              <button
+                type="button"
+                onClick={() => setBuscaAgenda('')}
+                className="text-[10px] font-semibold underline underline-offset-2"
+                style={{ color: 'var(--cor-cabecalho-texto, #000000)' }}
+                aria-label="Limpar busca da agenda"
+              >
+                limpar
+              </button>
+            )}
           </div>
 
           {/* Filtro por mês de vencimento (competência) */}
@@ -667,11 +803,75 @@ export const AgendaProximosPagamentos: React.FC<AgendaProximosPagamentosProps> =
                                 />
                               </th>
                             )}
-                            <th className="p-2.5 font-semibold">Vencimento</th>
-                            <th className="p-2.5 font-semibold">Fornecedor / Descrição</th>
-                            <th className="p-2.5 font-semibold">Loja</th>
+                            <th className="p-2.5 font-semibold">
+                              <button
+                                type="button"
+                                onClick={() => alternarOrdenacao('vencimento')}
+                                className="inline-flex items-center gap-1 uppercase hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-slate-500"
+                                aria-label={
+                                  'Ordenar por Vencimento' +
+                                  (ordenacao.campo === 'vencimento'
+                                    ? ordenacao.dir === 'asc'
+                                      ? ' (crescente)'
+                                      : ' (decrescente)'
+                                    : '')
+                                }
+                              >
+                                Vencimento {iconeOrdenacao('vencimento')}
+                              </button>
+                            </th>
+                            <th className="p-2.5 font-semibold">
+                              <button
+                                type="button"
+                                onClick={() => alternarOrdenacao('fornecedor')}
+                                className="inline-flex items-center gap-1 uppercase hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-slate-500"
+                                aria-label={
+                                  'Ordenar por Fornecedor ou Descrição' +
+                                  (ordenacao.campo === 'fornecedor'
+                                    ? ordenacao.dir === 'asc'
+                                      ? ' (crescente)'
+                                      : ' (decrescente)'
+                                    : '')
+                                }
+                              >
+                                Fornecedor / Descrição {iconeOrdenacao('fornecedor')}
+                              </button>
+                            </th>
+                            <th className="p-2.5 font-semibold">
+                              <button
+                                type="button"
+                                onClick={() => alternarOrdenacao('loja')}
+                                className="inline-flex items-center gap-1 uppercase hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-slate-500"
+                                aria-label={
+                                  'Ordenar por Loja' +
+                                  (ordenacao.campo === 'loja'
+                                    ? ordenacao.dir === 'asc'
+                                      ? ' (crescente)'
+                                      : ' (decrescente)'
+                                    : '')
+                                }
+                              >
+                                Loja {iconeOrdenacao('loja')}
+                              </button>
+                            </th>
                             <th className="p-2.5 font-semibold text-center">Parcela</th>
-                            <th className="p-2.5 font-semibold text-right">Valor (R$)</th>
+                            <th className="p-2.5 font-semibold text-right">
+                              <button
+                                type="button"
+                                onClick={() => alternarOrdenacao('valor')}
+                                className="inline-flex items-center gap-1 uppercase hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-slate-500"
+                                aria-label={
+                                  'Ordenar por Valor' +
+                                  (ordenacao.campo === 'valor'
+                                    ? ordenacao.dir === 'asc'
+                                      ? ' (crescente)'
+                                      : ' (decrescente)'
+                                    : '')
+                                }
+                              >
+                                Valor (R$) {iconeOrdenacao('valor')}
+                              </button>
+                            </th>
                             <th className="p-2.5 font-semibold">Situação / Atraso</th>
                             {podeGerenciar && (
                               <th className="p-2.5 font-semibold text-center">Ação</th>

@@ -1356,6 +1356,48 @@ export function gerarParcelasAutomaticas(params: GerarParcelasParams): PreviewPa
 }
 
 /**
+ * Rateio: escala as parcelas do lançamento original para o VALOR RATEADO de uma loja,
+ * mantendo as datas/vencimentos e distribuindo proporcionalmente aos centavos das
+ * parcelas originais (ajuste do resto na última). As parcelas geradas para cada loja
+ * do rateio somam exatamente o valor do cabeçalho daquela loja — nunca o total do rateio.
+ */
+export function escalarParcelasParaValorRateado(
+  parcelas: PreviewParcelaItem[],
+  valorRateado: number,
+): PreviewParcelaItem[] {
+  const n = parcelas.length
+  if (n === 0) return []
+
+  const totalCentavos = Math.max(0, Math.round(valorRateado * 100))
+  const somaOriginal = parcelas.reduce((acc, p) => acc + Math.round((p.valor || 0) * 100), 0)
+
+  if (somaOriginal <= 0) {
+    // Fallback: divide igualmente entre as parcelas, ajustando o resto na última
+    const base = Math.floor(totalCentavos / n)
+    const resto = totalCentavos - base * n
+    return parcelas.map((p, i) => ({
+      ...p,
+      valor: (i === n - 1 ? base + resto : base) / 100,
+    }))
+  }
+
+  const resultado: PreviewParcelaItem[] = []
+  let acumulado = 0
+  for (let i = 0; i < n; i++) {
+    const original = Math.round((parcelas[i].valor || 0) * 100)
+    let centavos: number
+    if (i === n - 1) {
+      centavos = totalCentavos - acumulado
+    } else {
+      centavos = Math.round((totalCentavos * original) / somaOriginal)
+      acumulado += centavos
+    }
+    resultado.push({ ...parcelas[i], valor: centavos / 100 })
+  }
+  return resultado
+}
+
+/**
  * Calcula os novos valores das parcelas pendentes distribuindo o valor novo igualmente
  * e ajustando os centavos na última parcela pendente (mesmo critério de gerarParcelasAutomaticas).
  * Retorna lista de { id, valorNovo, valorAnterior } para as parcelas pendentes.

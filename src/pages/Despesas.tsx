@@ -68,6 +68,7 @@ import {
   normalizarArrayStrings,
   normalizarCodigoLojaParaSigla,
   gerarParcelasAutomaticas,
+  escalarParcelasParaValorRateado,
   listarParcelasDespesas,
   listarParcelasPorLancamento,
   marcarParcelaComoPaga,
@@ -2188,6 +2189,23 @@ export const Despesas: React.FC = () => {
           }
         }
 
+        // Base de parcelas do rateio: preview customizado ou gerado automático a partir do valor TOTAL
+        const parcelasBaseRateio =
+          formDespParcelasPreview.length > 0
+            ? formDespParcelasPreview
+            : gerarParcelasAutomaticas({
+                valorTotal: valorNum,
+                qtdParcelas: formDespQtdParcelas,
+                dataPrimeiroVencimento: formDespData,
+                periodicidade: formDespPeriodicidade,
+                intervaloDias: formDespIntervaloDias || 30,
+              })
+        // Parcelas do lançamento principal escaladas para o valor rateado da loja principal
+        const parcelasPrincipalRateio = escalarParcelasParaValorRateado(
+          parcelasBaseRateio,
+          valorPrincipalRateio / 100,
+        )
+
         // Lançamento principal = a loja do campo Loja
         const salvo = await salvarLancamentoDespesa({
           id: lancDespesaEdicao?.id,
@@ -2205,8 +2223,7 @@ export const Despesas: React.FC = () => {
           qtd_parcelas: formDespQtdParcelas,
           periodicidade: formDespPeriodicidade,
           intervalo_dias: formDespIntervaloDias,
-          parcelas_customizadas:
-            formDespParcelasPreview.length > 0 ? formDespParcelasPreview : undefined,
+          parcelas_customizadas: parcelasPrincipalRateio,
           usuario_id: user?.id,
           usuario_nome: user?.name || user?.email || 'Usuário',
           motivo_auditoria: formDespMotivoAuditoria,
@@ -2214,7 +2231,9 @@ export const Despesas: React.FC = () => {
         })
         await processarSalvoRateio(salvo, formDespLojaId)
 
-        // Irmãos: um lançamento por loja marcada, mesmos dados base, valor do rateio
+        // Irmãos: um lançamento por loja marcada, mesmos dados base, valor do rateio.
+        // As parcelas de cada loja devem somar o VALOR RATEADO da loja (mesmo do cabeçalho),
+        // nunca o total do lançamento original — senão a agenda e os totais em aberto inflam.
         for (const item of lojasRateioMarcadas) {
           const salvoIrmao = await salvarLancamentoDespesa({
             tipo: 'despesa',
@@ -2231,8 +2250,7 @@ export const Despesas: React.FC = () => {
             qtd_parcelas: formDespQtdParcelas,
             periodicidade: formDespPeriodicidade,
             intervalo_dias: formDespIntervaloDias,
-            parcelas_customizadas:
-              formDespParcelasPreview.length > 0 ? formDespParcelasPreview : undefined,
+            parcelas_customizadas: escalarParcelasParaValorRateado(parcelasBaseRateio, item.valor),
             usuario_id: user?.id,
             usuario_nome: user?.name || user?.email || 'Usuário',
             rateio_id: rateioId,
