@@ -213,6 +213,57 @@ export const Metas: React.FC = () => {
       'Gerente de Loja',
     ].includes(perfilNomeNormalizado)
 
+  // Perfil Loja/Funcionário (não-gerente): enxerga somente o mês corrente e o mês
+  // anterior, direto na aba Distribuição Diária — sem grade histórica, sem seletor
+  // de ano e sem alternador Ano Inteiro/Período Livre. Gerente mantém tudo em
+  // somente visualização (edição já restrita por podeEditarMetas); Admin,
+  // Financeiro, RH e Auxiliar ficam inalterados. Mesmo critério de perfil da tela
+  // (perfilNomeNormalizado / podeAplicarPesosTodasLojas).
+  const perfilLowerMetas = perfilNomeNormalizado.toLowerCase()
+  const ehPerfilGerenteMetas = perfilLowerMetas.includes('gerente')
+  const restritoMesCorrenteEAnterior = !ehPerfilGerenteMetas && !podeAplicarPesosTodasLojas
+
+  const agoraMetas = new Date()
+  const anoAtualMetas = agoraMetas.getFullYear()
+  const mesAtualMetas = agoraMetas.getMonth() + 1
+  const mesAnteriorMetas = mesAtualMetas === 1 ? 12 : mesAtualMetas - 1
+  const anoMesAnteriorMetas = mesAtualMetas === 1 ? anoAtualMetas - 1 : anoAtualMetas
+
+  // Perfil restrito: ano fixo no corrente, aba direto na Distribuição Diária e
+  // mês de distribuição limitado ao corrente/anterior (sem navegar além).
+  useEffect(() => {
+    if (!restritoMesCorrenteEAnterior) return
+    if (anoSelecionado !== anoAtualMetas) {
+      setAnoSelecionado(anoAtualMetas)
+    }
+    if (abaAtiva !== 'distribuicao_diaria') {
+      setAbaAtiva('distribuicao_diaria')
+    }
+    const mesesPermitidos = mesAtualMetas === 1 ? [12, 1] : [mesAnteriorMetas, mesAtualMetas]
+    if (!mesesPermitidos.includes(mesDistribuicao)) {
+      setMesDistribuicao(mesAtualMetas)
+    }
+  }, [
+    restritoMesCorrenteEAnterior,
+    anoSelecionado,
+    abaAtiva,
+    mesDistribuicao,
+    anoAtualMetas,
+    mesAtualMetas,
+    mesAnteriorMetas,
+    setAnoSelecionado,
+    setAbaAtiva,
+    setMesDistribuicao,
+  ])
+
+  // Ano efetivo do mês de distribuição: no perfil restrito, o mês anterior de
+  // janeiro pertence ao ano anterior (dezembro).
+  const anoDistribuicao = restritoMesCorrenteEAnterior
+    ? mesAtualMetas === 1 && mesDistribuicao === 12
+      ? anoMesAnteriorMetas
+      : anoAtualMetas
+    : anoSelecionado
+
   // Carregar lojas e modelos ao iniciar
   useEffect(() => {
     async function init() {
@@ -387,11 +438,11 @@ export const Metas: React.FC = () => {
     }
     try {
       setLoadingDistribuicao(true)
-      const comp = `${anoSelecionado}-${String(mesDistribuicao).padStart(2, '0')}`
+      const comp = `${anoDistribuicao}-${String(mesDistribuicao).padStart(2, '0')}`
       const dados = await listarDistribuicaoDiaria(lojaSelecionadaId, comp)
 
       // Identificar meta mensal de faturamento para cálculo do índice ano a ano
-      const metaMes = mapaMetasAtual.get(mesDistribuicao)
+      const metaMes = mapaMetasDistribuicao.get(mesDistribuicao)
       const metaMensalFat =
         metaMes?.meta_1 || metaMes?.meta_mec || metaMes?.meta_cacau || metaMes?.meta_2 || 0
 
@@ -649,9 +700,14 @@ export const Metas: React.FC = () => {
     return map
   }, [metasAnoAnterior])
 
+  // Mapa de metas do ano efetivo da distribuição (no perfil restrito, o mês
+  // anterior de janeiro pertence ao ano anterior).
+  const mapaMetasDistribuicao =
+    anoDistribuicao === anoSelecionado ? mapaMetasAtual : mapaMetasAnterior
+
   const metaMensalCompetenciaAtual = useMemo(() => {
-    return mapaMetasAtual.get(mesDistribuicao) || null
-  }, [mapaMetasAtual, mesDistribuicao])
+    return mapaMetasDistribuicao.get(mesDistribuicao) || null
+  }, [mapaMetasDistribuicao, mesDistribuicao])
 
   // Formatação de valores
   const formatBRL = (val?: number) => {
@@ -947,31 +1003,33 @@ export const Metas: React.FC = () => {
             </Select>
           </div>
 
-          {/* Alternador de Período: Ano Inteiro ou Período Livre */}
-          <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200">
-            <button
-              type="button"
-              onClick={() => setTipoPeriodo('ano')}
-              className={`text-xs px-2.5 py-1.5 rounded-md font-medium transition-colors ${
-                tipoPeriodo === 'ano'
-                  ? 'bg-white text-slate-900 shadow-sm font-semibold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Ano Inteiro
-            </button>
-            <button
-              type="button"
-              onClick={() => setTipoPeriodo('personalizado')}
-              className={`text-xs px-2.5 py-1.5 rounded-md font-medium transition-colors ${
-                tipoPeriodo === 'personalizado'
-                  ? 'bg-white text-slate-900 shadow-sm font-semibold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Período Livre
-            </button>
-          </div>
+          {/* Alternador de Período: Ano Inteiro ou Período Livre (oculto para perfil de loja) */}
+          {!restritoMesCorrenteEAnterior && (
+            <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setTipoPeriodo('ano')}
+                className={`text-xs px-2.5 py-1.5 rounded-md font-medium transition-colors ${
+                  tipoPeriodo === 'ano'
+                    ? 'bg-white text-slate-900 shadow-sm font-semibold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Ano Inteiro
+              </button>
+              <button
+                type="button"
+                onClick={() => setTipoPeriodo('personalizado')}
+                className={`text-xs px-2.5 py-1.5 rounded-md font-medium transition-colors ${
+                  tipoPeriodo === 'personalizado'
+                    ? 'bg-white text-slate-900 shadow-sm font-semibold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Período Livre
+              </button>
+            </div>
+          )}
 
           {tipoPeriodo === 'ano' ? (
             <div className="flex items-center border border-slate-200 rounded-lg bg-white h-9 px-1">
@@ -1394,26 +1452,28 @@ export const Metas: React.FC = () => {
 
       {/* TABS SIMPLES SEM BADGES */}
       <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
-        <button
-          type="button"
-          onClick={() => setAbaAtiva('grade_mensal')}
-          style={
-            abaAtiva === 'grade_mensal'
-              ? {
-                  backgroundColor: 'var(--cor-cabecalho-fundo, #0f172a)',
-                  color: 'var(--cor-cabecalho-texto, #ffffff)',
-                }
-              : undefined
-          }
-          className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 ${
-            abaAtiva === 'grade_mensal'
-              ? 'shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-        >
-          <FileSpreadsheet className="w-3.5 h-3.5" />
-          Grade Histórica de Metas ({anoSelecionado})
-        </button>
+        {!restritoMesCorrenteEAnterior && (
+          <button
+            type="button"
+            onClick={() => setAbaAtiva('grade_mensal')}
+            style={
+              abaAtiva === 'grade_mensal'
+                ? {
+                    backgroundColor: 'var(--cor-cabecalho-fundo, #0f172a)',
+                    color: 'var(--cor-cabecalho-texto, #ffffff)',
+                  }
+                : undefined
+            }
+            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 ${
+              abaAtiva === 'grade_mensal'
+                ? 'shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            Grade Histórica de Metas ({anoSelecionado})
+          </button>
+        )}
 
         <button
           type="button"
@@ -2424,11 +2484,23 @@ export const Metas: React.FC = () => {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {MESES.map((m) => (
-                          <SelectItem key={m.num} value={String(m.num)} className="text-xs">
-                            {m.nome} / {anoSelecionado}
-                          </SelectItem>
-                        ))}
+                        {MESES.filter(
+                          (m) =>
+                            !restritoMesCorrenteEAnterior ||
+                            m.num === mesAtualMetas ||
+                            m.num === mesAnteriorMetas,
+                        ).map((m) => {
+                          const anoDoItem = restritoMesCorrenteEAnterior
+                            ? m.num === mesAtualMetas
+                              ? anoAtualMetas
+                              : anoMesAnteriorMetas
+                            : anoSelecionado
+                          return (
+                            <SelectItem key={m.num} value={String(m.num)} className="text-xs">
+                              {m.nome} / {anoDoItem}
+                            </SelectItem>
+                          )
+                        })}
                       </SelectContent>
                     </Select>
                   </div>
@@ -2506,7 +2578,7 @@ export const Metas: React.FC = () => {
                         variant="outline"
                         size="sm"
                         onClick={handleRecalcularDistribuicao}
-                        disabled={recalculandoDistribuicao}
+                        disabled={restritoMesCorrenteEAnterior || recalculandoDistribuicao}
                         className="text-xs h-8 gap-1.5 border-indigo-300 text-indigo-800 hover:bg-indigo-50"
                         title="Regenera a divisão diária pelo gerador (respeitando exceções de operação e dias fechados), preservando realizado manual e metas mensais. Registros existentes são atualizados, não duplicados."
                       >
@@ -2533,7 +2605,7 @@ export const Metas: React.FC = () => {
                 >
                   <div className="text-xs text-slate-800 font-medium">
                     Acompanhamento Diário: <strong>{lojaAtiva?.codigo}</strong> —{' '}
-                    {MESES.find((m) => m.num === mesDistribuicao)?.nome} / {anoSelecionado}
+                    {MESES.find((m) => m.num === mesDistribuicao)?.nome} / {anoDistribuicao}
                   </div>
                   <div className="text-[11px] text-slate-500">
                     Distribuição ponderada pelos dias da semana com base no histórico de vendas da
