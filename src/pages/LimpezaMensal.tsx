@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
 import {
@@ -29,7 +29,7 @@ import { Button } from '@/components/ui/button'
 type AbaLimpeza = 'meu_pedido' | 'pedido_mes' | 'catalogo' | 'historico'
 
 export const LimpezaMensal: React.FC = () => {
-  const { user, can, isAdmin } = useAuth()
+  const { user, can, isAdmin, lojaAtiva } = useAuth()
 
   // Gate segue a MATRIZ DE PERMISSÕES (submódulo limpeza_mensal, ação visualizar).
   // Perfis de loja (Gerente/Loja/Funcionário) acessam pela própria loja (todas as 11);
@@ -50,18 +50,47 @@ export const LimpezaMensal: React.FC = () => {
   // Competência selecionada (âncora 'AAAA-MM')
   const [competencia, setCompetencia] = useState<string>(() => competenciaMensalAtual())
 
-  // Loja ativa para a aba Meu Pedido
+  // Loja do seletor global do app (lojaAtiva do AuthContext), normalizada para L01..L11/COZ
+  const codigoLojaAtivaGlobal = normalizarCodigoLojaLimpeza(lojaAtiva?.codigo || '')
+
+  // Loja ativa para a aba Meu Pedido. Admin/escritório inicia na LOJA ATIVA do seletor
+  // global (nunca fixo em L01); perfil de loja fica preso à própria loja.
   const [lojaSelecionada, setLojaSelecionada] = useState<string>(() => {
-    if (ehLojaPermitida) return codigoLojaUsuario
+    if (ehPerfilOperacionalLoja) return ehLojaPermitida ? codigoLojaUsuario : 'L01'
+    if (codigoLojaAtivaGlobal && LOJAS_LIMPEZA.includes(codigoLojaAtivaGlobal)) {
+      return codigoLojaAtivaGlobal
+    }
     return 'L01'
   })
 
-  // Sincroniza lojaSelecionada caso o usuário seja de loja permitida
+  // Sincronização controlada:
+  // 1) Perfil operacional de loja (Gerente/Loja/Funcionário) permanece preso à própria loja.
+  // 2) Admin/Financeiro/Compras segue a LOJA ATIVA do seletor global — mas SOMENTE quando
+  //    ela muda (referência anterior guardada). Assim, trocar a loja no seletor da página
+  //    não é revertido: user.loja_codigo é congelado no carregamento e não representa o
+  //    seletor global; sincronizar por ele fazia a página voltar para L01 sozinha.
+  const ultimaLojaGlobalRef = useRef<string>('')
   useEffect(() => {
-    if (ehLojaPermitida && codigoLojaUsuario && lojaSelecionada !== codigoLojaUsuario) {
-      setLojaSelecionada(codigoLojaUsuario)
+    if (ehPerfilOperacionalLoja) {
+      if (ehLojaPermitida && codigoLojaUsuario && lojaSelecionada !== codigoLojaUsuario) {
+        setLojaSelecionada(codigoLojaUsuario)
+      }
+      return
     }
-  }, [ehLojaPermitida, codigoLojaUsuario, lojaSelecionada])
+    if (!codigoLojaAtivaGlobal) return
+    if (ultimaLojaGlobalRef.current !== codigoLojaAtivaGlobal) {
+      ultimaLojaGlobalRef.current = codigoLojaAtivaGlobal
+      if (LOJAS_LIMPEZA.includes(codigoLojaAtivaGlobal)) {
+        setLojaSelecionada(codigoLojaAtivaGlobal)
+      }
+    }
+  }, [
+    ehPerfilOperacionalLoja,
+    ehLojaPermitida,
+    codigoLojaUsuario,
+    codigoLojaAtivaGlobal,
+    lojaSelecionada,
+  ])
 
   // Lista de lojas cadastradas no sistema
   const [lojasBanco, setLojasBanco] = useState<Array<{ id: string; codigo: string; nome: string }>>(
