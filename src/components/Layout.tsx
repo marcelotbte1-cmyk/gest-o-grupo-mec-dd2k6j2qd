@@ -207,9 +207,19 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   })()
   const lojaPodeVerPerdas = ['L06', 'L11'].includes(codigoLojaAtivaNorm)
 
+  // Módulo Fornecedor / Pix Fornecedor só existe na loja que tem modulo_fornecedor=true
+  // (L06 e L11). O gate é pela LOJA ATIVA do seletor global (lojaAtiva), nunca pelo
+  // perfil — vale também para Admin/Financeiro com a L01 ativa.
+  const lojaPodeVerFornecedor = lojaAtiva?.modulo_fornecedor === true
+
   const navFinanceiro = isPerfilLojaOuGerente
     ? [
-        { label: 'Início', path: '/', icon: Store, visible: true },
+        {
+          label: 'Início',
+          path: '/',
+          icon: Store,
+          visible: true,
+        },
         {
           label: 'Fechamento Diário',
           path: '/fechamento/novo',
@@ -295,17 +305,21 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           label: 'Pix Fornecedor',
           path: '/pix-fornecedor',
           icon: QrCode,
-          // Módulo restrito às lojas L06 e L11 (mesma regra do gate de rota em App.tsx);
-          // perfis de escritório (Admin/Financeiro/Auxiliar) mantêm o acesso
-          visible: isAdmin || ['Financeiro', 'Auxiliar Financeiro'].includes(perfil || ''),
+          // Módulo restrito às lojas L06 e L11 (mesma regra do gate de rota em App.tsx):
+          // só aparece quando a LOJA ATIVA tem modulo_fornecedor=true.
+          visible:
+            (isAdmin || ['Financeiro', 'Auxiliar Financeiro'].includes(perfil || '')) &&
+            lojaPodeVerFornecedor,
         },
         {
           label: 'Fornecedor',
           path: '/fornecedores-base',
           icon: NotebookText,
-          // Módulo restrito às lojas L06 e L11 (mesma regra do gate de rota em App.tsx);
-          // perfis de escritório (Admin/Financeiro/Auxiliar) mantêm o acesso
-          visible: isAdmin || ['Financeiro', 'Auxiliar Financeiro'].includes(perfil || ''),
+          // Módulo restrito às lojas L06 e L11 (mesma regra do gate de rota em App.tsx):
+          // só aparece quando a LOJA ATIVA tem modulo_fornecedor=true.
+          visible:
+            (isAdmin || ['Financeiro', 'Auxiliar Financeiro'].includes(perfil || '')) &&
+            lojaPodeVerFornecedor,
         },
         {
           label: 'Cartão da Empresa',
@@ -354,15 +368,19 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           label: 'Pix Fornecedor',
           path: '/pix-fornecedor',
           icon: QrCode,
-          // Módulo restrito às lojas L06 e L11 (mesma regra do gate de rota em App.tsx)
-          visible: can('pix_fornecedor', 'visualizar') && lojaPodeVerPerdas,
+          // Módulo restrito às lojas L06 e L11 (mesma regra do gate de rota em App.tsx):
+          // só aparece quando a LOJA ATIVA tem modulo_fornecedor=true.
+          visible:
+            can('pix_fornecedor', 'visualizar') && lojaPodeVerPerdas && lojaPodeVerFornecedor,
         },
         {
           label: 'Fornecedor',
           path: '/fornecedores-base',
           icon: NotebookText,
-          // Módulo restrito às lojas L06 e L11 (mesma regra do gate de rota em App.tsx)
-          visible: can('fornecedor_base', 'visualizar') && lojaPodeVerPerdas,
+          // Módulo restrito às lojas L06 e L11 (mesma regra do gate de rota em App.tsx):
+          // só aparece quando a LOJA ATIVA tem modulo_fornecedor=true.
+          visible:
+            can('fornecedor_base', 'visualizar') && lojaPodeVerPerdas && lojaPodeVerFornecedor,
         },
         {
           label: 'Manutenção',

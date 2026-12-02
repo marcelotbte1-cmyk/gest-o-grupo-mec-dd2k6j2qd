@@ -7,7 +7,7 @@
  * competencias_fechadas, hook pix_fechamento_competencia.js bloqueia no
  * servidor). Texto linear, sem badges.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/contexts/AuthContext'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
@@ -57,9 +57,42 @@ interface Props {
 
 export default function FornecedorBase({ lojaId }: Props) {
   const { toast } = useToast()
-  const { user, perfil, isAdmin } = useAuth()
+  const { user, perfil, isAdmin, lojaAtiva, lojasAutorizadas } = useAuth()
   const isFinanceiro = isAdmin || perfil === 'Financeiro' || perfil === 'Auxiliar Financeiro'
   const podeAuditar = isFinanceiro
+
+  // Seletor interno de loja para quem acessa mais de uma loja (Financeiro/Admin):
+  // lista, lançamento, auditoria e fechamento passam a respeitar a loja escolhida.
+  // Começa na loja ativa do seletor global; a escolha local nunca é revertida.
+  const lojasComModulo = useMemo(
+    () =>
+      lojasAutorizadas.filter(
+        (l) => l.modulo_fornecedor === true || l.id === lojaAtiva?.id || l.id === lojaId,
+      ),
+    [lojasAutorizadas, lojaAtiva?.id, lojaId],
+  )
+  const [lojaSelecionadaId, setLojaSelecionadaId] = useState('')
+  const ultimaLojaGlobalRef = useRef(lojaAtiva?.id || '')
+  useEffect(() => {
+    if (!lojasComModulo.length) return
+    if ((lojaAtiva?.id || '') !== ultimaLojaGlobalRef.current) {
+      // O seletor global mudou: acompanha (o usuário escolheu outra loja lá).
+      ultimaLojaGlobalRef.current = lojaAtiva?.id || ''
+      setLojaSelecionadaId(lojaAtiva?.id || '')
+      return
+    }
+    // Primeira carga ou loja global sem módulo: fixa na ativa se ainda não há escolha.
+    setLojaSelecionadaId((atual) =>
+      atual && lojasComModulo.some((l) => l.id === atual)
+        ? atual
+        : lojaAtiva?.id && lojasComModulo.some((l) => l.id === lojaAtiva.id)
+          ? lojaAtiva.id
+          : lojasComModulo[0].id,
+    )
+  }, [lojaAtiva?.id, lojasComModulo])
+  const lojaEfetivaId = lojaSelecionadaId || lojaId || lojaAtiva?.id || ''
+  const lojaEfetiva = lojasComModulo.find((l) => l.id === lojaEfetivaId) || null
+  const mostrarSeletorLoja = isFinanceiro && lojasComModulo.length > 1
 
   const [competencia, setCompetencia] = useState(
     `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
@@ -87,21 +120,21 @@ export default function FornecedorBase({ lojaId }: Props) {
   )
 
   const carregar = useCallback(async () => {
-    if (!lojaId) return
+    if (!lojaEfetivaId) return
     setCarregando(true)
     const [vals, forns, fechadas] = await Promise.all([
-      listarValoresConsolidados(lojaId, {
+      listarValoresConsolidados(lojaEfetivaId, {
         mes: competencia,
         fornecedor: filtroFornecedor && filtroFornecedor !== 'todos' ? filtroFornecedor : undefined,
       }),
-      listarFornecedoresBase(lojaId),
-      listarCompetenciasFechadas(lojaId, 'fornecedores'),
+      listarFornecedoresBase(lojaEfetivaId),
+      listarCompetenciasFechadas(lojaEfetivaId, 'fornecedores'),
     ])
     setValores(vals)
     setFornecedores(forns)
     setMesesFechados(new Set(fechadas.map((c) => c.mes)))
     setCarregando(false)
-  }, [lojaId, competencia, filtroFornecedor])
+  }, [lojaEfetivaId, competencia, filtroFornecedor])
 
   useEffect(() => {
     carregar()
@@ -168,7 +201,7 @@ export default function FornecedorBase({ lojaId }: Props) {
     const valor = normalizarValor(formValor.valor)
     setSalvandoValor(true)
     try {
-      await salvarValorConsolidado(lojaId, editandoValor ? editandoValor.id : null, {
+      await salvarValorConsolidado(lojaEfetivaId, editandoValor ? editandoValor.id : null, {
         mes: mesDaData,
         fornecedor: capitalizarTitulo(formValor.fornecedor_nome.trim()),
         categoria: '',
@@ -264,7 +297,7 @@ export default function FornecedorBase({ lojaId }: Props) {
     }
     setProcessandoFechamento(true)
     try {
-      await fecharCompetencia(lojaId, 'fornecedores', mesFechamento, user?.id)
+      await fecharCompetencia(lojaEfetivaId, 'fornecedores', mesFechamento, user?.id)
       setMesesFechados((prev) => new Set(prev).add(mesFechamento))
       setDialogFechamento(false)
       toast({
@@ -288,7 +321,7 @@ export default function FornecedorBase({ lojaId }: Props) {
       return
     }
     try {
-      await reabrirCompetencia(lojaId, 'fornecedores', mes)
+      await reabrirCompetencia(lojaEfetivaId, 'fornecedores', mes)
       setMesesFechados((prev) => {
         const novo = new Set(prev)
         novo.delete(mes)
@@ -316,6 +349,25 @@ export default function FornecedorBase({ lojaId }: Props) {
             Lançamentos mensais por fornecedor, pagos em dinheiro — nascem como pago; auditoria e
             fechamento de competência pelo Financeiro.
           </p>
+          {mostrarSeletorLoja && (
+            <div className="mt-2 flex items-center gap-2">
+              <Label htmlFor="fornecedor-loja" className="text-xs uppercase text-muted-foreground">
+                Loja
+              </Label>
+              <Select value={lojaEfetivaId} onValueChange={setLojaSelecionadaId}>
+                <SelectTrigger id="fornecedor-loja" className="w-44" aria-label="Selecionar loja">
+                  <SelectValue placeholder="Loja" />
+                </SelectTrigger>
+                <SelectContent>
+                  {lojasComModulo.map((l) => (
+                    <SelectItem key={l.id} value={l.id}>
+                      {l.nome || l.codigo}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           {isFinanceiro && (
@@ -576,14 +628,16 @@ export default function FornecedorBase({ lojaId }: Props) {
         </DialogContent>
       </Dialog>
 
-      <ModalFornecedoresBase
-        lojaId={lojaId}
-        aberto={modalBaseAberto}
-        onFechar={() => {
-          setModalBaseAberto(false)
-          carregar()
-        }}
-      />
+      {lojaEfetivaId && (
+        <ModalFornecedoresBase
+          lojaId={lojaEfetivaId}
+          aberto={modalBaseAberto && !!lojaEfetivaId}
+          onFechar={() => {
+            setModalBaseAberto(false)
+            carregar()
+          }}
+        />
+      )}
     </div>
   )
 }

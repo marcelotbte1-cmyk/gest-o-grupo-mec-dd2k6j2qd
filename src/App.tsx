@@ -101,7 +101,8 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   requireAdmin = false,
   requireFinanceiro = false,
 }) => {
-  const { user, perfil, isLoading, isAdmin, canConciliate, can, loadUserData } = useAuth()
+  const { user, perfil, isLoading, isAdmin, canConciliate, can, loadUserData, lojaAtiva } =
+    useAuth()
   const location = useLocation()
 
   if (isLoading) {
@@ -144,23 +145,6 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
       }
     }
 
-    // Regra específica das rotas /pix-fornecedor e /fornecedores-base para
-    // usuários de loja/gerente: Apenas lojas L06 e L11 têm permissão. Demais
-    // lojas são bloqueadas mesmo se tentarem acessar diretamente pela URL.
-    if (['/pix-fornecedor', '/fornecedores-base'].includes(location.pathname)) {
-      const codigoLojaUsuario = (user?.loja_codigo || '').trim().toUpperCase().replace(/\D/g, '')
-      const codigoNorm = codigoLojaUsuario ? `L${codigoLojaUsuario.padStart(2, '0')}` : ''
-      if (!['L06', 'L11'].includes(codigoNorm)) {
-        toast({
-          title: 'Acesso Restrito',
-          description:
-            'Os módulos Pix Fornecedor e Fornecedor estão disponíveis apenas para as lojas L06 e L11.',
-          variant: 'destructive',
-        })
-        return <Navigate to="/" replace />
-      }
-    }
-
     // Regra específica da rota /mercado-semanal para usuários de loja/gerente:
     // Apenas lojas L01, L06 e L11 têm permissão. L02 e demais são bloqueadas mesmo se tentarem acessar diretamente pela URL.
     if (location.pathname === '/mercado-semanal') {
@@ -176,6 +160,23 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
         })
         return <Navigate to="/" replace />
       }
+    }
+  }
+
+  // Regra específica das rotas /pix-fornecedor e /fornecedores-base:
+  // vale para TODOS os perfis (inclusive Admin/Financeiro) e segue a LOJA ATIVA
+  // do seletor global (lojaAtiva.modulo_fornecedor — L06 e L11), nunca
+  // user.loja_codigo, que fica congelado no loadUserData e não acompanha o
+  // seletor global. Loja sem o módulo é bloqueada mesmo via URL direta.
+  if (['/pix-fornecedor', '/fornecedores-base'].includes(location.pathname)) {
+    if (lojaAtiva?.modulo_fornecedor !== true) {
+      toast({
+        title: 'Acesso Restrito',
+        description:
+          'Os módulos Pix Fornecedor e Fornecedor estão disponíveis apenas para as lojas L06 e L11.',
+        variant: 'destructive',
+      })
+      return <Navigate to="/" replace />
     }
   }
 
@@ -444,6 +445,9 @@ export function App() {
                     </ProtectedRoute>
                   }
                 />
+                {/* /fornecedor → módulo Fornecedor (o guard de lojaAtiva.modulo_fornecedor
+                    em /fornecedores-base bloqueia e avisa quando a loja ativa não tem o módulo) */}
+                <Route path="/fornecedor" element={<Navigate to="/fornecedores-base" replace />} />
                 {/* Redirecionamentos para rotas descontinuadas substituídas pela Auditoria */}
                 <Route
                   path="/conciliacao/diaria"

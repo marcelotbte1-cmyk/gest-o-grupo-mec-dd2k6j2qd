@@ -86,15 +86,41 @@ interface LinhaPreview extends LinhaPixImportada {
 
 export default function PixFornecedor({ lojaId }: Props) {
   const { toast } = useToast()
-  const { user, perfil, isAdmin, can } = useAuth()
+  const { user, perfil, isAdmin, can, lojaAtiva, lojasAutorizadas } = useAuth()
   const isFinanceiro = isAdmin || perfil === 'Financeiro' || perfil === 'Auxiliar Financeiro'
   const podeAuditar = isFinanceiro || can('pix_fornecedor', 'editar')
   const podeFechar = isFinanceiro
 
-  // Financeiro/Admin podem trocar a loja; a loja efetiva dirige TODAS as consultas
-  const [lojas, setLojas] = useState<Loja[]>([])
+  // Seletor interno de loja para quem acessa mais de uma loja (Financeiro/Admin):
+  // listagem, importação, lançamento, marcação de pago e fechamento passam a
+  // respeitar a loja escolhida. Lista APENAS lojas com o módulo (L06 e L11).
+  // Começa na loja ativa do seletor global; a escolha local nunca é revertida
+  // (só acompanha o seletor global quando ele muda de valor — padrão 0.0.813).
+  const lojasComModulo = useMemo(
+    () => lojasAutorizadas.filter((l) => l.modulo_fornecedor === true || l.id === lojaAtiva?.id),
+    [lojasAutorizadas, lojaAtiva?.id],
+  )
   const [lojaSelecionada, setLojaSelecionada] = useState('')
-  const lojaEfetiva = lojaSelecionada || lojaId
+  const ultimaLojaGlobalRef = useRef(lojaAtiva?.id || '')
+  useEffect(() => {
+    if (!lojasComModulo.length) return
+    if ((lojaAtiva?.id || '') !== ultimaLojaGlobalRef.current) {
+      // O seletor global mudou: acompanha (o usuário escolheu outra loja lá).
+      ultimaLojaGlobalRef.current = lojaAtiva?.id || ''
+      setLojaSelecionada(lojaAtiva?.id || '')
+      return
+    }
+    // Primeira carga ou loja global sem módulo: fixa na ativa se ainda não há escolha.
+    setLojaSelecionada((atual) =>
+      atual && lojasComModulo.some((l) => l.id === atual)
+        ? atual
+        : lojaAtiva?.id && lojasComModulo.some((l) => l.id === lojaAtiva.id)
+          ? lojaAtiva.id
+          : lojasComModulo[0].id,
+    )
+  }, [lojaAtiva?.id, lojasComModulo])
+  const lojaEfetiva = lojaSelecionada || lojaAtiva?.id || lojaId
+  const mostrarSeletorLoja = isFinanceiro && lojasComModulo.length > 1
 
   const [registros, setRegistros] = useState<RegistroPixCompleto[]>([])
   const [fornecedoresBase, setFornecedoresBase] = useState<string[]>([])
@@ -123,15 +149,6 @@ export default function PixFornecedor({ lojaId }: Props) {
   const [modalBaseModoNovo, setModalBaseModoNovo] = useState(false)
   const [auditando, setAuditando] = useState(false)
   const inputArquivo = useRef<HTMLInputElement>(null)
-
-  // Lista de lojas para o seletor do Financeiro/Admin
-  useEffect(() => {
-    if (!isFinanceiro) return
-    pb.collection('lojas')
-      .getFullList<Loja>({ sort: 'codigo' })
-      .then(setLojas)
-      .catch(() => setLojas([]))
-  }, [isFinanceiro])
 
   const carregar = useCallback(async () => {
     if (!lojaEfetiva) return
@@ -264,8 +281,8 @@ export default function PixFornecedor({ lojaId }: Props) {
     const resultado: ResultadoImportacaoPix = { inseridos: 0, atualizados: 0, falhas: [] }
     for (const p of validas) {
       try {
-        const existente = await buscarExistentePix(lojaId, p.data, p.fornecedor)
-        const tipo = await upsertPix(lojaId, p, existente)
+        const existente = await buscarExistentePix(lojaEfetiva, p.data, p.fornecedor)
+        const tipo = await upsertPix(lojaEfetiva, p, existente)
         if (tipo === 'inserido') resultado.inseridos += 1
         else resultado.atualizados += 1
       } catch (e: any) {
@@ -283,7 +300,7 @@ export default function PixFornecedor({ lojaId }: Props) {
       variant: resultado.falhas.length ? 'destructive' : 'default',
     })
     carregar()
-    listarNomesFornecedoresBase(lojaId).then(setFornecedoresBase)
+    listarNomesFornecedoresBase(lojaEfetiva).then(setFornecedoresBase)
   }
 
   const bloqueadoPara = (dataIso: string): boolean => {
@@ -362,10 +379,10 @@ export default function PixFornecedor({ lojaId }: Props) {
         rec.set('valor', linha.valor)
         rec.set('status', linha.status)
         rec.set('descricao', linha.descricao)
-        rec.set('fornecedor_id', await resolverFornecedorId(lojaId, linha.fornecedor))
+        rec.set('fornecedor_id', await resolverFornecedorId(lojaEfetiva, linha.fornecedor))
         await pb.collection('pix_fornecedor').update(rec.id, rec.export())
       } else {
-        const existente = await buscarExistentePix(lojaId, linha.data, linha.fornecedor)
+        const existente = await buscarExistentePix(lojaEfetiva, linha.data, linha.fornecedor)
         if (existente) {
           toast({
             title: 'Já existe lançamento deste fornecedor nesta data',
@@ -373,7 +390,7 @@ export default function PixFornecedor({ lojaId }: Props) {
           })
           return
         }
-        await upsertPix(lojaId, linha, null)
+        await upsertPix(lojaEfetiva, linha, null)
       }
       setDialogForm(false)
       toast({ title: 'Lançamento salvo' })
@@ -562,6 +579,33 @@ export default function PixFornecedor({ lojaId }: Props) {
             Controle de pagamentos via pix por fornecedor — importação por planilha ou cadastro
             manual.
           </p>
+          {mostrarSeletorLoja && (
+            <div className="mt-2 flex items-center gap-2">
+              <Label
+                htmlFor="fornecedor-loja-pix"
+                className="text-xs uppercase text-muted-foreground"
+              >
+                Loja
+              </Label>
+              <Select value={lojaEfetiva} onValueChange={setLojaSelecionada}>
+                <SelectTrigger
+                  id="fornecedor-loja-pix"
+                  className="w-44"
+                  aria-label="Selecionar loja"
+                >
+                  <SelectValue placeholder="Loja" />
+                </SelectTrigger>
+                <SelectContent>
+                  {lojasComModulo.map((l) => (
+                    <SelectItem key={l.id} value={l.id}>
+                      {l.codigo}
+                      {l.nome ? ` — ${l.nome}` : ''}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           {isFinanceiro && (
@@ -634,26 +678,6 @@ export default function PixFornecedor({ lojaId }: Props) {
       </Card>
 
       <div className="flex flex-wrap items-end gap-3">
-        {isFinanceiro && (
-          <div className="w-56">
-            <Label htmlFor="filtro-loja-pix">Loja</Label>
-            <Select value={lojaEfetiva} onValueChange={setLojaSelecionada}>
-              <SelectTrigger id="filtro-loja-pix">
-                <SelectValue placeholder="Loja" />
-              </SelectTrigger>
-              <SelectContent>
-                {(lojas.length ? lojas : [{ id: lojaId, codigo: 'Loja atual', nome: '' }]).map(
-                  (l) => (
-                    <SelectItem key={l.id} value={l.id}>
-                      {l.codigo}
-                      {l.nome ? ` — ${l.nome}` : ''}
-                    </SelectItem>
-                  ),
-                )}
-              </SelectContent>
-            </Select>
-          </div>
-        )}
         <div className="w-56">
           <Label htmlFor="filtro-fornecedor-pix">Fornecedor</Label>
           <Select value={filtroFornecedor} onValueChange={setFiltroFornecedor}>
@@ -977,16 +1001,18 @@ export default function PixFornecedor({ lojaId }: Props) {
         </DialogContent>
       </Dialog>
 
-      <ModalFornecedoresBase
-        lojaId={lojaId}
-        aberto={modalBaseAberto}
-        modoNovo={modalBaseModoNovo}
-        onFechar={() => {
-          setModalBaseAberto(false)
-          setModalBaseModoNovo(false)
-          listarNomesFornecedoresBase(lojaId).then(setFornecedoresBase)
-        }}
-      />
+      {lojaEfetiva && (
+        <ModalFornecedoresBase
+          lojaId={lojaEfetiva}
+          aberto={modalBaseAberto && !!lojaEfetiva}
+          modoNovo={modalBaseModoNovo}
+          onFechar={() => {
+            setModalBaseAberto(false)
+            setModalBaseModoNovo(false)
+            listarNomesFornecedoresBase(lojaEfetiva).then(setFornecedoresBase)
+          }}
+        />
+      )}
     </div>
   )
 }
