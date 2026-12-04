@@ -663,7 +663,10 @@ export function FolhaPontoGrade() {
               }
             })(),
           },
-          { expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id' },
+          {
+            expand:
+              'colaborador_id,colaborador_id.cargo_id,loja_atuante_id,conferido_por_id,fechado_por_id',
+          },
         )
         setFolha(atualizada)
         toast.success('Horas acumuladas anteriores salvas e somadas ao saldo do ciclo.')
@@ -2717,7 +2720,11 @@ export function FolhaPontoGrade() {
                       {/* Seletor do Tipo do Dia */}
                       <td className="py-0.5 px-0.5 text-center print:py-0">
                         <select
-                          value={item.tipo_dia || (item.eh_folga ? 'folga_semanal' : 'trabalho')}
+                          value={
+                            item.eh_folga && (!item.tipo_dia || item.tipo_dia === 'trabalho')
+                              ? 'folga_semanal'
+                              : item.tipo_dia || (item.eh_folga ? 'folga_semanal' : 'trabalho')
+                          }
                           disabled={!podeEditar || desabilitarCampoDia(index)}
                           title={desabilitarCampoDia(index) ? motivoDiaTrancado(index) : undefined}
                           onChange={(e) => handleAlterarTipoDia(index, e.target.value as any)}

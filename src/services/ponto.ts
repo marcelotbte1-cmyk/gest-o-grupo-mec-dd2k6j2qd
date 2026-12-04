@@ -69,7 +69,8 @@ export async function listarFolhasPontoPorLoja(
   const records = await pb.collection('ponto_folhas').getFullList<PontoFolha>({
     filter,
     sort: '-competencia_ano,-competencia_mes,-created',
-    expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id',
+    expand:
+      'colaborador_id,colaborador_id.cargo_id,loja_atuante_id,conferido_por_id,fechado_por_id',
   })
 
   // Ordenação client-side por nome do colaborador para evitar dependência de campo aninhado no sort do backend
@@ -116,7 +117,8 @@ export async function obterColaboradorDoUsuario(
  */
 export async function obterFolhaPonto(id: string): Promise<PontoFolha> {
   return await pb.collection('ponto_folhas').getOne<PontoFolha>(id, {
-    expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id',
+    expand:
+      'colaborador_id,colaborador_id.cargo_id,loja_atuante_id,conferido_por_id,fechado_por_id',
   })
 }
 
