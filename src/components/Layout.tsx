@@ -8,7 +8,7 @@ import {
   marcarTodasNotificacoesComoLidas,
 } from '@/services/rh'
 import { formatarDataBR } from '@/lib/formatters'
-import { ehPerfilLojaOuGerente } from '@/lib/permissoes'
+import { ehPerfilLojaOuGerente, matrizVemDoBanco } from '@/lib/permissoes'
 import {
   Building2,
   Store,
@@ -251,13 +251,15 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           label: 'Fechamento Diário',
           path: '/fechamento/novo',
           icon: Receipt,
-          visible: can('fechamentos', 'criar') || can('fechamentos', 'visualizar'),
+          // Mesma can() da matriz que a rota exige (App.tsx): entrada por
+          // 'visualizar', botão "Iniciar Fechamento" dentro decide por 'criar'.
+          visible: can('fechamentos', 'visualizar'),
         },
         {
           label: 'Histórico de Fechamentos',
           path: '/fechamentos',
           icon: Receipt,
-          visible: can('fechamentos', 'visualizar'),
+          visible: can('historico_fechamentos', 'visualizar'),
         },
         {
           label: 'Auditoria Cacau Show',
@@ -269,13 +271,15 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           label: 'Caixinha',
           path: '/caixinha',
           icon: Wallet,
-          visible: can('fechamentos', 'visualizar') || isAdmin,
+          // Mesma can() da matriz que a rota exige (App.tsx)
+          visible: can('caixinha', 'visualizar') || isAdmin,
         },
         {
           label: 'Envelopes / Depósitos',
           path: '/envelopes',
           icon: Mail,
-          visible: can('fechamentos', 'visualizar') || isAdmin,
+          // Mesma can() da matriz que a rota exige (App.tsx)
+          visible: can('envelopes', 'visualizar') || isAdmin,
         },
         {
           label: 'Metas',
@@ -935,6 +939,14 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               {user?.name || user?.email}
             </span>
             <span className="text-[10px] opacity-70 truncate">{user?.email}</span>
+            {!matrizVemDoBanco() && (
+              <span
+                className="text-[10px] text-amber-400 truncate"
+                title="A matriz de permissões mostrada veio do cache local porque o banco esteve inacessível no último carregamento — pode estar defasada."
+              >
+                Matriz em modo local (pode estar defasada)
+              </span>
+            )}
           </div>
           <Button
             variant="ghost"

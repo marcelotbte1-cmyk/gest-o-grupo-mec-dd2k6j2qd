@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useEffect, useState } from 'react'
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import pb from '@/lib/pocketbase/client'
 import type { Loja, PerfilUsuario, UsuarioLoja } from '@/types'
 import {
@@ -183,15 +184,42 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }
 
+  // MATRIZ VIVA: a matriz de permissões não pode ficar presa ao carregamento do
+  // login. Ela é recarregada do banco (fonte de verdade) em três gatilhos:
+  //   1. ganho de foco da janela (usuário voltou de outra aba/aplicativo);
+  //   2. a cada 60 segundos;
+  //   3. a cada troca de rota.
+  // Assim, uma alteração salva na tela Usuários e Permissões chega a todas as
+  // sessões já abertas (ex.: gerente com o menu aberto) sem F5. O foco/intervalo
+  // só vigiam quando há usuário autenticado — na tela de login nada recarrega.
+  const locationAuth = useLocation()
+
   useEffect(() => {
     loadUserData()
-    carregarPermissoes()
     const unsubscribe = pb.authStore.onChange(() => {
       loadUserData()
-      carregarPermissoes()
     })
     return () => {
       unsubscribe()
+    }
+  }, [])
+
+  useEffect(() => {
+    carregarPermissoes()
+  }, [locationAuth.pathname])
+
+  useEffect(() => {
+    if (!pb.authStore.isValid) return
+    const recarregar = () => {
+      if (document.visibilityState === 'visible') {
+        carregarPermissoes()
+      }
+    }
+    window.addEventListener('focus', recarregar)
+    const intervalo = setInterval(recarregar, 60_000)
+    return () => {
+      window.removeEventListener('focus', recarregar)
+      clearInterval(intervalo)
     }
   }, [])
 

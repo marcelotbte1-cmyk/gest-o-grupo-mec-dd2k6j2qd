@@ -82,7 +82,7 @@ import {
   type SubmoduloPermissao,
   type AcoesPermissao,
   ehPerfilLojaOuGerente,
-  rotaPermitidaLojaGerente,
+  submoduloDaRota,
 } from '@/lib/permissoes'
 import { useLocation } from 'react-router-dom'
 
@@ -118,9 +118,15 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   }
 
   // Isolamento estrito por rota para usuários de loja e gerentes:
-  // Redireciona defensivamente para "/" (Início) se a rota não for permitida.
+  // FONTE ÚNICA — a matriz viva de permissões (parametros_rh + perfil_permissoes)
+  // decide a entrada da rota via can(submoduloDaRota(pathname), 'visualizar').
+  // Não existe mais lista estática paralela de rotas permitidas: o que o menu
+  // gata por can(modulo,'visualizar') é exatamente o que a rota exige, então o
+  // caso "item visível no menu mas Acesso Restrito na rota" não ocorre. Botões
+  // internos (ex.: 'Iniciar Fechamento') continuam exigindo 'criar'/'editar'.
   if (!isAdmin && ehPerfilLojaOuGerente(perfil || user?.perfil)) {
-    if (!rotaPermitidaLojaGerente(location.pathname)) {
+    const submoduloRota = submoduloDaRota(location.pathname)
+    if (submoduloRota && !can(submoduloRota, 'visualizar')) {
       toast({
         title: 'Acesso Restrito',
         description: 'Você não tem permissão para acessar este módulo.',
@@ -283,7 +289,7 @@ export function App() {
                 <Route
                   path="/fechamentos"
                   element={
-                    <ProtectedRoute submodulo="fechamentos" acao="visualizar">
+                    <ProtectedRoute submodulo="historico_fechamentos" acao="visualizar">
                       <FechamentosLista />
                     </ProtectedRoute>
                   }
@@ -307,7 +313,7 @@ export function App() {
                 <Route
                   path="/envelopes"
                   element={
-                    <ProtectedRoute>
+                    <ProtectedRoute submodulo="envelopes" acao="visualizar">
                       <Envelopes />
                     </ProtectedRoute>
                   }

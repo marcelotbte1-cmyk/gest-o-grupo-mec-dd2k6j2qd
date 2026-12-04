@@ -160,8 +160,8 @@ export interface ItemSubmoduloConfig {
  * por perfil.
  *
  * Em seguida (parte de UI, por módulo): adicione a rota em App.tsx e o item de
- * menu em Layout.tsx com can('<id>', 'visualizar'), e declare a regra de
- * isolamento por loja em rotaPermitidaLojaGerente quando o módulo for de loja.
+ * menu em Layout.tsx com can('<id>', 'visualizar') — a MESMA can() da matriz
+ * que o ProtectedRoute (App.tsx) exige via submoduloDaRota().
  * ============================================================================
  */
 const REGISTRO_MODULOS: ItemSubmoduloConfig[] = [
@@ -1162,10 +1162,23 @@ export function normalizarPerfil(perfil?: PerfilUsuario | string | null): string
 }
 
 /**
- * Carrega a matriz de permissões atual (tentando banco -> localStorage -> default)
+ * Indicador de origem da matriz atualmente em uso pelo AuthContext (falso quando
+ * o último carregamento NÃO veio do banco — ex.: banco offline — e a tela está
+ * vendo cache local ou padrão; o rodapé do menu exibe o aviso discreto).
+ */
+let _ultimoCarregamentoConfiavel = true
+export function matrizVemDoBanco(): boolean {
+  return _ultimoCarregamentoConfiavel
+}
+
+/**
+ * Carrega a matriz de permissões: banco (fonte de verdade) -> localStorage
+ * (SÓ último recurso, com aviso no console e indicador para o rodapé) ->
+ * padrão do código. O fallback local nunca é tratado como verdade: quem o usa
+ * deve sinalizar via matrizVemDoBanco().
  */
 export async function getMatrizPermissoes(): Promise<MatrizPermissoes> {
-  // 1. Tentar ler do banco (parametros_rh)
+  // 1. Banco (parametros_rh) — única fonte de verdade
   try {
     const registro = await pb
       .collection('parametros_rh')
@@ -1175,14 +1188,19 @@ export async function getMatrizPermissoes(): Promise<MatrizPermissoes> {
       if (typeof parsed === 'object') {
         const mesclada = mesclarComPadrao(parsed)
         localStorage.setItem(STORAGE_KEY, JSON.stringify(mesclada))
+        _ultimoCarregamentoConfiavel = true
         return mesclada
       }
     }
-  } catch {
-    // Registro pode não existir ainda no banco, segue para cache/padrão
+  } catch (erroBanco) {
+    console.warn(
+      'getMatrizPermissoes: banco indisponível ou registro ausente — usando cache local como ÚLTIMO RECURSO (a matriz exibida pode estar defasada).',
+      erroBanco,
+    )
+    _ultimoCarregamentoConfiavel = false
   }
 
-  // 2. Tentar ler do localStorage
+  // 2. localStorage — apenas último recurso (banco falhou/registro ausente)
   try {
     const local = localStorage.getItem(STORAGE_KEY)
     if (local) {
@@ -1195,7 +1213,7 @@ export async function getMatrizPermissoes(): Promise<MatrizPermissoes> {
     // ignora erro de parsing
   }
 
-  // 3. Fallback padrão
+  // 3. Padrão do código
   return JSON.parse(JSON.stringify(PERMISSOES_PADRAO))
 }
 
@@ -1331,50 +1349,50 @@ export function ehPerfilLojaOuGerente(perfil?: PerfilUsuario | string | null): b
   return p === 'gerente de loja' || p === 'loja' || p === 'funcionário' || p === 'funcionario'
 }
 
+export interface CarregamentoMatriz {
+  matriz: MatrizPermissoes
+  /** true quando a matriz exibida NÃO veio do banco (cache local ou padrão). */
+  fonteConfiavel: boolean
+}
+
 /**
- * Lista dos 6 módulos estritamente permitidos para usuários de loja e gerentes:
- * 1. Início (/)
- * 2. Fechamento Diário (/fechamento/novo, /fechamento/editar/:id, /fechamento/:id)
- * 3. Histórico de Fechamento (/fechamentos)
- * 4. Caixinha (/caixinha)
- * 5. Metas (/metas)
- * 6. Folha de Ponto (/rh/folhas-ponto, /rh/folhas-ponto/:id)
+ * Rota do aplicativo -> (submódulo da matriz, ação exigida na ENTRADA da rota).
+ *
+ * FONTE ÚNICA: a matriz viva (parametros_rh + perfil_permissoes) decidir tudo.
+ * A entrada de um módulo é decidida por can(modulo, 'visualizar'); os botões
+ * internos (ex.: 'Iniciar Fechamento') por can(modulo, 'criar'|'editar').
+ * Lista estática paralela eliminada — era exatamente o caso "item visível no
+ * menu mas Acesso Restrito na rota".
  */
-export const SUBMODULOS_PERMITIDOS_LOJA_GERENTE: SubmoduloPermissao[] = [
-  'fechamentos',
-  'metas',
-  'ponto',
-  'manutencao',
+export const ROTAS_POR_SUBMODULO: Array<{ prefixo: string; submodulo: SubmoduloPermissao }> = [
+  { prefixo: '/fechamento', submodulo: 'fechamentos' },
+  { prefixo: '/fechamentos', submodulo: 'historico_fechamentos' },
+  { prefixo: '/caixinha', submodulo: 'caixinha' },
+  { prefixo: '/envelopes', submodulo: 'envelopes' },
+  { prefixo: '/metas', submodulo: 'metas' },
+  { prefixo: '/rh/holerites', submodulo: 'holerites' },
+  { prefixo: '/rh/folhas-ponto', submodulo: 'ponto' },
+  { prefixo: '/manutencao', submodulo: 'manutencao' },
+  { prefixo: '/compras-semanais', submodulo: 'mercado_semanal' },
+  { prefixo: '/mercado-semanal', submodulo: 'mercado_semanal' },
+  { prefixo: '/limpeza-mensal', submodulo: 'limpeza_mensal' },
+  { prefixo: '/perdas', submodulo: 'perdas' },
+  { prefixo: '/pix-fornecedor', submodulo: 'pix_fornecedor' },
+  { prefixo: '/fornecedores-base', submodulo: 'fornecedor_base' },
+  { prefixo: '/fornecedor', submodulo: 'fornecedor' },
 ]
 
 /**
- * Verifica se uma rota do aplicativo é permitida para perfil de loja/gerente
+ * Submódulo da matriz correspondente a uma rota (ou null quando a rota não é
+ * gatada pela matriz — ex.: Início, módulos de RH de escritório).
  */
-export function rotaPermitidaLojaGerente(pathname: string): boolean {
+export function submoduloDaRota(pathname: string): SubmoduloPermissao | null {
   const p = pathname.toLowerCase().split('?')[0].split('#')[0]
-
-  if (p === '/' || p === '') return true
-  if (p === '/fechamento/novo') return true
-  if (p.startsWith('/fechamento/editar/')) return true
-  if (p.startsWith('/fechamento/') && !p.startsWith('/fechamento-auditoria')) return true
-  if (p === '/fechamentos') return true
-  if (p === '/caixinha') return true
-  if (p === '/metas') return true
-  if (p === '/rh/folhas-ponto') return true
-  if (p.startsWith('/rh/folhas-ponto/')) return true
-  if (p === '/rh/holerites') return true
-  if (p === '/manutencao') return true
-  if (p === '/compras-semanais') return true
-  if (p === '/mercado-semanal') return true
-  if (p === '/limpeza-mensal') return true
-  if (p === '/perdas') return true
-  if (p === '/pix-fornecedor') return true
-  if (p === '/fornecedores-base') return true
-
-  // Módulos restritos para perfil estrito de loja/gerente
-  if (p === '/cartao-empresa') return false
-  if (p === '/compras') return false
-  if (p === '/logistica') return false
-
-  return false
+  if (p === '/' || p === '') return null
+  // prefixos mais longos primeiro para /fechamentos não cair em /fechamento
+  const alvo = [...ROTAS_POR_SUBMODULO].sort((a, b) => b.prefixo.length - a.prefixo.length)
+  for (const r of alvo) {
+    if (p === r.prefixo || p.startsWith(r.prefixo + '/')) return r.submodulo
+  }
+  return null
 }
