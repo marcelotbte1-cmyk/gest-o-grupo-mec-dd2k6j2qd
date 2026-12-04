@@ -5,7 +5,7 @@ import type {
   PontoLojaHorario,
   PontoCampanha,
 } from '@/types'
-import { validarIntervaloCLT } from './pontoIntervaloCLT'
+import { validarIntervaloCLT, MSG_INTERVALO_ABAIXO_MINIMO_CLT } from './pontoIntervaloCLT'
 import {
   diaForaDaJanelaContrato,
   rotuloAvisoJanela,
@@ -720,10 +720,15 @@ export function recalcularEValidarGrade(
           severidade: 'vermelho',
         })
       } else if (validIntervalo.aviso) {
+        // REGRA DO USUÁRIO: dia com justificativa (falta_justificada/atestado/horas
+        // abonadas) NUNCA bloqueia o salvamento — o intervalo abaixo do mínimo CLT
+        // vira AVISO AMARELO na coluna de Alertas; a batida real grava normalmente.
+        // Demais avisos (dia de até 4h sem intervalo) seguem informativos em azul.
+        const avisoAmareloJustificado = validIntervalo.aviso === MSG_INTERVALO_ABAIXO_MINIMO_CLT
         inconsistencias.push({
           tipo: 'intervalo_curto',
           mensagem: validIntervalo.aviso,
-          severidade: 'info',
+          severidade: avisoAmareloJustificado ? 'aviso' : 'info',
         })
       }
     } else {

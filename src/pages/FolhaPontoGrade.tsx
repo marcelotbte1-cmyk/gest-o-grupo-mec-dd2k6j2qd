@@ -88,6 +88,7 @@ import {
 import {
   validarIntervalosCLTGrade,
   montarMensagemBloqueioIntervalos,
+  type ResultadoValidacaoIntervaloCLT,
 } from '@/lib/pontoIntervaloCLT'
 import { calcularSaldosLancamentos } from '@/lib/pontoSaldosLancamentos'
 import {
@@ -519,6 +520,58 @@ export function FolhaPontoGrade() {
   const diaFuturoOuFerias = (index: number) => Boolean(avisoDiaFuturoFerias[index])
   const motivoDiaFuturoFerias = (index: number) => avisoDiaFuturoFerias[index] || ''
 
+  // FIM DO SILÊNCIO (AUTOSAVE): quando o autosave PULA a gravação por validação
+  // (intervalo CLT, tranca de 3 dias, bloqueio de 7 dias), a linha afetada mostra
+  // o motivo visível (status 'pulou_validacao' + texto) e sobe um toast — nunca
+  // volta a 'ocioso' sem aviso.
+  const [avisosAutosavePulado, setAvisosAutosavePulado] = useState<Record<number, string>>({})
+  const [avisoAutosaveAtivo, setAvisoAutosaveAtivo] = useState(false)
+
+  /** Detecta se o usuário alterou algum campo da grade em relação ao carregamento/última gravação. */
+  const houveAlteracaoNaoSalva = useCallback((atual: PontoLancamentoDiario[]) => {
+    if (!lancamentosIniciaisCarregadosRef.current) return false
+    const base = ultimaGravacaoConfirmadaRef.current
+    if (base.length === 0) return false
+    return idsLancamentosAlterados(atual, base).length > 0
+  }, [])
+
+  /** Registra o motivo do pulo (linha + toast + indicador no topo). */
+  const sinalizarAutosavePulado = useCallback(
+    (motivo: string) => {
+      setAvisoAutosaveAtivo(true)
+      setAvisosAutosavePulado((prev) => {
+        let mudou = false
+        const novo = { ...prev }
+        lancamentos.forEach((lanc, idx) => {
+          if (!novo[idx]) {
+            novo[idx] = motivo
+            mudou = true
+          }
+        })
+        return mudou ? novo : prev
+      })
+      toast.warning(
+        `Alterações não salvas automaticamente: ${motivo} — salve manualmente para gravar.`,
+        {
+          duration: 8000,
+        },
+      )
+    },
+    [lancamentos],
+  )
+
+  /** Limpa os avisos quando a gravação volta a fluir (sem toast — apenas encerra o estado de alerta). */
+  const limparAvisosAutosavePulado = useCallback(() => {
+    setAvisoAutosaveAtivo(false)
+    setAvisosAutosavePulado({})
+  }, [])
+
+  // Reset ao trocar de folha
+  useEffect(() => {
+    limparAvisosAutosavePulado()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [folha?.id])
+
   const diaForaJanela = (index: number) => indicesForaJanela.has(index)
   const motivoForaJanela = (index: number) => {
     const l = lancamentos[index]
@@ -555,12 +608,26 @@ export function FolhaPontoGrade() {
   // preservados no estado até o retry (automático ou manual). A edição NUNCA
   // fica bloqueada enquanto o retry acontece.
   const statusPorId = useMemo(() => {
-    const mapa = new Map<string, 'salvando' | 'pendentes'>()
+    const mapa = new Map<string, 'salvando' | 'pendentes' | 'pulou_validacao'>()
     for (const idr of idsSalvandoAgora) mapa.set(idr, 'salvando')
     for (const idr of idsPendentesAutosave) mapa.set(idr, 'pendentes')
+    if (avisoAutosaveAtivo) {
+      for (const idx of Object.keys(avisosAutosavePulado)) {
+        const lanc = lancamentos[Number(idx)]
+        if (lanc?.id && !mapa.has(lanc.id)) mapa.set(lanc.id, 'pulou_validacao')
+      }
+    }
     return mapa
-  }, [idsSalvandoAgora, idsPendentesAutosave])
-  const statusLancamento = (id: string | undefined): 'salvando' | 'pendentes' | undefined =>
+  }, [
+    idsSalvandoAgora,
+    idsPendentesAutosave,
+    avisoAutosaveAtivo,
+    avisosAutosavePulado,
+    lancamentos,
+  ])
+  const statusLancamento = (
+    id: string | undefined,
+  ): 'salvando' | 'pendentes' | 'pulou_validacao' | undefined =>
     id ? statusPorId.get(id) : undefined
 
   const diaTrancado = (index: number) => Boolean(mapaDiaTrancado[index])
@@ -939,8 +1006,17 @@ export function FolhaPontoGrade() {
     // Autosave NÃO deve tentar gravar dias com intervalo CLT insuficiente (evita loop de erro):
     // a validação definitiva roda no handleSalvar e em salvarGradePonto.
     // Exceção 6h: passa o tipo de jornada do colaborador (dia até 7h aceita 15–30 min).
-    if (validarIntervalosCLTGrade(lancamentos, tipoJornadaColaborador).length > 0) {
+    // FIM DO SILÊNCIO: ao pular a gravação por validação, o motivo fica visível
+    // na linha (status 'pulou_validacao') e sobe toast — nunca volta a 'ocioso' calado.
+    const bloqueiosIntervaloAutosave = validarIntervalosCLTGrade(
+      lancamentos,
+      tipoJornadaColaborador,
+    )
+    if (bloqueiosIntervaloAutosave.length > 0) {
       setStatusAutosave('ocioso')
+      sinalizarAutosavePulado(
+        `Intervalo intrajornada insuficiente em ${montarMensagemBloqueioIntervalos(bloqueiosIntervaloAutosave)}`,
+      )
       return
     }
 
@@ -949,6 +1025,13 @@ export function FolhaPontoGrade() {
     // o toast e salva o restante da folha normalmente.
     if (indicesBloqueadosAlterados.length > 0) {
       setStatusAutosave('ocioso')
+      sinalizarAutosavePulado(
+        `7º dia consecutivo sem folga (${indicesBloqueadosAlterados
+          .map((idx) =>
+            lancamentos[idx]?.data ? formatarDataDDMMAA(lancamentos[idx].data) : 'dia',
+          )
+          .join(', ')})`,
+      )
       return
     }
 
@@ -1850,6 +1933,11 @@ export function FolhaPontoGrade() {
                       : `Tentar de novo (${idsPendentesAutosave.size})`}
                   </button>
                 )}
+                {avisoAutosaveAtivo && (
+                  <span className="text-[11px] text-amber-800 font-medium">
+                    Alterações não salvas automaticamente — salve manualmente
+                  </span>
+                )}
               </span>
             )}
 
@@ -2640,21 +2728,23 @@ export function FolhaPontoGrade() {
                       className={`transition-colors ${
                         statusLancamento(item.id) === 'pendentes'
                           ? 'bg-red-100 hover:bg-red-200/70 border-l-4 border-l-red-600 ring-1 ring-red-400'
-                          : temBloqueio
-                            ? 'bg-red-100/80 hover:bg-red-200/70 border-l-4 border-l-red-600'
-                            : temVermelho
-                              ? 'bg-rose-50/70 hover:bg-rose-100/60 border-l-4 border-l-rose-500'
-                              : diaFuturoOuFerias(index) || diaForaJanela(index)
-                                ? 'bg-orange-50 text-slate-400 hover:bg-orange-100/60 border-l-4 border-l-orange-400'
-                                : diaSolicitado(index)
-                                  ? 'bg-amber-50 hover:bg-amber-100/70 border-l-4 border-l-amber-500'
-                                  : item.eh_folga
-                                    ? 'bg-slate-50/90 text-slate-400'
-                                    : ehDomingoOuFeriado
-                                      ? 'bg-indigo-50/30'
-                                      : index % 2 === 0
-                                        ? 'bg-white'
-                                        : 'bg-slate-50/30'
+                          : statusLancamento(item.id) === 'pulou_validacao'
+                            ? 'bg-amber-50 hover:bg-amber-100/60 border-l-4 border-l-amber-500'
+                            : temBloqueio
+                              ? 'bg-red-100/80 hover:bg-red-200/70 border-l-4 border-l-red-600'
+                              : temVermelho
+                                ? 'bg-rose-50/70 hover:bg-rose-100/60 border-l-4 border-l-rose-500'
+                                : diaFuturoOuFerias(index) || diaForaJanela(index)
+                                  ? 'bg-orange-50 text-slate-400 hover:bg-orange-100/60 border-l-4 border-l-orange-400'
+                                  : diaSolicitado(index)
+                                    ? 'bg-amber-50 hover:bg-amber-100/70 border-l-4 border-l-amber-500'
+                                    : item.eh_folga
+                                      ? 'bg-slate-50/90 text-slate-400'
+                                      : ehDomingoOuFeriado
+                                        ? 'bg-indigo-50/30'
+                                        : index % 2 === 0
+                                          ? 'bg-white'
+                                          : 'bg-slate-50/30'
                       }`}
                     >
                       {/* Data DD/MM/AA / Dia da Semana correto (Coluna Dia removida) */}
@@ -2678,6 +2768,14 @@ export function FolhaPontoGrade() {
                         {statusLancamento(item.id) === 'salvando' && (
                           <span className="text-[10px] text-blue-600 font-medium print:hidden">
                             Salvando…
+                          </span>
+                        )}
+                        {statusLancamento(item.id) === 'pulou_validacao' && (
+                          <span
+                            className="text-[10px] text-amber-800 font-semibold print:hidden"
+                            title={avisosAutosavePulado[index]}
+                          >
+                            Não salvou automaticamente — salve manualmente
                           </span>
                         )}
                         {statusLancamento(item.id) === 'pendentes' && (
@@ -3123,13 +3221,17 @@ export function FolhaPontoGrade() {
                               className={`text-xs flex items-start gap-1 leading-tight ${
                                 a.severidade === 'bloqueio'
                                   ? 'text-red-800 font-bold bg-red-100 px-1 py-0.5 rounded'
-                                  : a.severidade === 'info'
-                                    ? 'text-blue-700 font-medium'
-                                    : 'text-rose-700 font-medium'
+                                  : a.severidade === 'aviso'
+                                    ? 'text-amber-800 font-medium bg-amber-50 px-1 py-0.5 rounded'
+                                    : a.severidade === 'info'
+                                      ? 'text-blue-700 font-medium'
+                                      : 'text-rose-700 font-medium'
                               }`}
                             >
                               {a.severidade === 'bloqueio' ? (
                                 <Ban className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" />
+                              ) : a.severidade === 'aviso' ? (
+                                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
                               ) : a.severidade === 'info' ? (
                                 <Clock className="w-3.5 h-3.5 text-blue-500 shrink-0 mt-0.5" />
                               ) : (

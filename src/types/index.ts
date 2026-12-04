@@ -1096,7 +1096,7 @@ export interface PontoInconsistencia {
     | 'aguardando_preenchimento'
     | 'dia_vencido_sem_preenchimento'
   mensagem: string
-  severidade: 'vermelho' | 'bloqueio' | 'info'
+  severidade: 'vermelho' | 'bloqueio' | 'info' | 'aviso'
 }
 
 export type TipoDiaPonto =

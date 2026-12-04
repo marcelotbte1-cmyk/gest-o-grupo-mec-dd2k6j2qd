@@ -17,6 +17,20 @@ export const MSG_INTERVALO_ACIMA_4H =
 export const MSG_INTERVALO_ACIMA_6H =
   'Jornada acima de 6 horas: obrigatório no mínimo 1 hora de intervalo'
 
+/** Aviso amarelo exibido na coluna de Alertas quando o dia tem justificativa e o intervalo ficou abaixo do mínimo CLT. */
+export const MSG_INTERVALO_ABAIXO_MINIMO_CLT = 'Intervalo abaixo do mínimo CLT'
+
+/** Dia com justificativa não pode ter o salvamento RECUSADO pelo bloqueio de intervalo (regra de todas as lojas). */
+function ehDiaJustificado(lanc: Partial<PontoLancamentoDiario>): boolean {
+  return (
+    lanc.tipo_dia === 'falta_justificada' ||
+    (lanc.tipo_atestado !== undefined && String(lanc.tipo_atestado || '').trim() !== '') ||
+    (lanc.atestado_dias !== undefined && Number(lanc.atestado_dias || 0) > 0) ||
+    (lanc.horas_justificadas_minutos !== undefined &&
+      Number(lanc.horas_justificadas_minutos || 0) > 0)
+  )
+}
+
 export interface ResultadoValidacaoIntervaloCLT {
   /** true quando o salvamento/fechamento deve ser BLOQUEADO */
   bloqueado: boolean
@@ -48,6 +62,33 @@ export function validarIntervaloCLT(
       aviso: null,
       jornadaMinutos: trabalhadoMinutos,
       intervaloMinutos: intervaloTotalMinutos,
+    }
+  }
+
+  // REGRA DO USUÁRIO (Ana Clara L11, dia 02/12): dia com tipo_dia
+  // 'falta_justificada' (ou com atestado / horas abonadas) NUNCA tem o salvamento
+  // RECUSADO pelo bloqueio de intervalo. As batidas reais são salvas; o intervalo
+  // abaixo do mínimo vira AVISO AMARELO na coluna de Alertas (o retorno segue
+  // bloqueado=false e a inconsistência amarela é gerada pelo motor de recálculo,
+  // que vê o mesmo flag). Vale para TODAS as lojas (validador compartilhado), e
+  // a regra CLT dos dias de trabalho normal SEM justificativa permanece intacta.
+  if (ehDiaJustificado(lanc) && intervaloTotalMinutos > 0) {
+    const minimoFaixa =
+      tipoJornada === '6h'
+        ? trabalhadoMinutos <= 7 * 60
+          ? 15
+          : 60
+        : trabalhadoMinutos <= 6 * 60
+          ? 15
+          : 60
+    if (intervaloTotalMinutos < minimoFaixa) {
+      return {
+        bloqueado: false,
+        mensagem: '',
+        aviso: MSG_INTERVALO_ABAIXO_MINIMO_CLT,
+        jornadaMinutos: trabalhadoMinutos,
+        intervaloMinutos: intervaloTotalMinutos,
+      }
     }
   }
 
