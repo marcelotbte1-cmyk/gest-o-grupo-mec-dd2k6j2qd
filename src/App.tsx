@@ -233,11 +233,14 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 }
 
 export function App() {
+  // O AuthProvider PRECISA estar dentro do BrowserRouter: o AuthContext usa
+  // useLocation() (gatilho de recarga da matriz de permissões a cada troca de
+  // rota) e hooks de rota fora do Router lançam erro fatal — tela branca na raiz.
   return (
-    <AuthProvider>
-      <AparenciaProvider>
-        <CorCabecalhoProvider>
-          <BrowserRouter>
+    <BrowserRouter>
+      <AuthProvider>
+        <AparenciaProvider>
+          <CorCabecalhoProvider>
             {/* Banner no nível raiz da aplicação para cobrir rotas públicas e autenticadas */}
             <BannerNovaVersao className="fixed top-0 left-0 right-0 z-50" />
             <ErrorBoundary>
@@ -655,10 +658,10 @@ export function App() {
             </ErrorBoundary>
             <Toaster />
             <SonnerToaster richColors position="top-right" />
-          </BrowserRouter>
-        </CorCabecalhoProvider>
-      </AparenciaProvider>
-    </AuthProvider>
+          </CorCabecalhoProvider>
+        </AparenciaProvider>
+      </AuthProvider>
+    </BrowserRouter>
   )
 }
 
