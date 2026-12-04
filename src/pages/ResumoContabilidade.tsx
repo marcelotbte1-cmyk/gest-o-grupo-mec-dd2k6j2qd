@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
 import pb from '@/lib/pocketbase/client'
-import { Loja, RhResumoContabilidade, ItemResumoContabilidade } from '@/types'
+import { RhResumoContabilidade, ItemResumoContabilidade } from '@/types'
 import {
   buscarResumoContabilidade,
   gerarItensSugeridos,
@@ -25,6 +25,13 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog'
 import { toast } from '@/hooks/use-toast'
+import { minutosParaHora, horaParaMinutos } from '@/lib/pontoCalculos'
+import {
+  CabecalhoOrdenavel,
+  alternarOrdenacao,
+  ordenarLista,
+  EstadoOrdenacao,
+} from '@/components/CabecalhoOrdenavel'
 import {
   FileSpreadsheet,
   Save,
@@ -55,7 +62,7 @@ const MESES = [
 ]
 
 export const ResumoContabilidade: React.FC = () => {
-  const { user, perfil, can, isAdmin } = useAuth()
+  const { user, perfil, can, isAdmin, lojasAutorizadas } = useAuth()
 
   // Restrição de acesso: configurável por permissão ou Administrador
   const temPermissao =
@@ -79,13 +86,13 @@ export const ResumoContabilidade: React.FC = () => {
     dataHoje.getMonth() + 1,
   )
 
-  // Lojas
-  const [lojas, setLojas] = useState<Loja[]>([])
+  // Lojas: 'all' (Todas) consolida todas as lojas da permissão do usuário
   const [lojaSelecionadaId, setLojaSelecionadaId] = useFiltroPersistente<string>(
     'rh_resumo_contabilidade',
     'loja',
-    '',
+    'all',
   )
+  const modoTodas = !lojaSelecionadaId || lojaSelecionadaId === 'all'
 
   // Estado do resumo carregado
   const [resumo, setResumo] = useState<RhResumoContabilidade | null>(null)
@@ -108,30 +115,61 @@ export const ResumoContabilidade: React.FC = () => {
   const [historico, setHistorico] = useState<RhResumoContabilidade[]>([])
   const [carregandoHistorico, setCarregandoHistorico] = useState<boolean>(false)
 
-  // Carrega lista de lojas
-  useEffect(() => {
-    async function carregarLojas() {
-      try {
-        const list = await pb.collection('lojas').getFullList<Loja>({
-          sort: 'codigo,nome',
-        })
-        setLojas(list)
-        if (list.length > 0 && !lojaSelecionadaId) {
-          setLojaSelecionadaId(list[0].id)
-        }
-      } catch (err) {
-        console.warn('Erro ao carregar lojas:', err)
-      }
-    }
-    carregarLojas()
-  }, [])
+  // Ordenação clicável no cabeçalho (todas as colunas)
+  type CampoOrdenacaoResumo =
+    | 'colaborador_nome'
+    | 'cargo_nome'
+    | 'loja_registro_nome'
+    | 'dias_atestado'
+    | 'dias_falta'
+    | 'horas_extras_60_minutos'
+    | 'horas_extras_100_minutos'
+    | 'ferias_inicio'
+    | 'feriados_no_mes'
+    | 'vr_valor'
+    | 'auxilio_combustivel_valor'
+    | 'vt_valor'
+    | 'vt_percentual_desconto'
+    | 'vt_liquido'
+    | 'observacoes'
+  const [ordenacao, setOrdenacao] = useState<EstadoOrdenacao<CampoOrdenacaoResumo> | null>(null)
+  const handleOrdenar = (campo: CampoOrdenacaoResumo) =>
+    setOrdenacao((atual) => alternarOrdenacao(atual, campo, 'asc'))
 
-  // Carrega o resumo contábil para a loja e competência selecionadas
+  // Edição de horas em HH:mm: mantém o texto parcial enquanto digita
+  const [edicaoHe, setEdicaoHe] = useState<{
+    id: string
+    campo: 'horas_extras_60_minutos' | 'horas_extras_100_minutos'
+    texto: string
+  } | null>(null)
+
+  // Carrega o resumo contábil para a loja (ou Todas) e competência selecionadas
   const carregarResumo = useCallback(async () => {
-    if (!lojaSelecionadaId || !ano || !mes) return
+    if (!ano || !mes) return
 
     setCarregando(true)
     try {
+      if (modoTodas) {
+        // Consolidação de todas as lojas da permissão do usuário (somente visualização)
+        const consolidado: ItemResumoContabilidade[] = []
+        const vistos = new Set<string>()
+        for (const loja of lojasAutorizadas) {
+          const existente = await buscarResumoContabilidade(loja.id, ano, mes)
+          const itensLoja =
+            existente?.itens && existente.itens.length > 0
+              ? existente.itens
+              : await gerarItensSugeridos(loja.id, ano, mes).catch(() => [])
+          for (const it of itensLoja) {
+            if (vistos.has(it.colaborador_id)) continue
+            vistos.add(it.colaborador_id)
+            consolidado.push(it)
+          }
+        }
+        setResumo(null)
+        setItens(consolidado)
+        return
+      }
+
       const existente = await buscarResumoContabilidade(lojaSelecionadaId, ano, mes)
 
       if (existente && existente.itens && existente.itens.length > 0) {
@@ -153,46 +191,94 @@ export const ResumoContabilidade: React.FC = () => {
     } finally {
       setCarregando(false)
     }
-  }, [lojaSelecionadaId, ano, mes])
+  }, [modoTodas, lojaSelecionadaId, lojasAutorizadas, ano, mes])
 
   useEffect(() => {
-    if (lojaSelecionadaId && temPermissao) {
+    if (temPermissao) {
       carregarResumo()
     }
-  }, [lojaSelecionadaId, ano, mes, temPermissao, carregarResumo])
+  }, [temPermissao, carregarResumo])
 
   // Loja ativa selecionada
   const lojaAtual = useMemo(() => {
-    return lojas.find((l) => l.id === lojaSelecionadaId) || null
-  }, [lojas, lojaSelecionadaId])
+    return lojasAutorizadas.find((l) => l.id === lojaSelecionadaId) || null
+  }, [lojasAutorizadas, lojaSelecionadaId])
 
   const statusAtual = resumo?.status || 'Aberto'
   const estaFechado = statusAtual === 'Fechado'
 
-  // Manipulador de edição de campo na grade
-  const handleAlterarItem = (index: number, campo: keyof ItemResumoContabilidade, valor: any) => {
-    if (estaFechado) return
+  // Ordenação aplicada em memória (sem alterar o array original)
+  const itensOrdenados = useMemo(
+    () =>
+      ordenarLista<ItemResumoContabilidade, CampoOrdenacaoResumo>(itens, ordenacao, (it, campo) => {
+        const val = it[campo]
+        if (val === undefined || val === null) return ''
+        return val
+      }),
+    [itens, ordenacao],
+  )
 
-    setItens((prev) => {
-      const clone = [...prev]
-      const item = { ...clone[index], [campo]: valor }
+  // Manipulador de edição de campo na grade (por colaborador, independe da ordenação)
+  const handleAlterarItem = (
+    colaboradorId: string,
+    campo: keyof ItemResumoContabilidade,
+    valor: any,
+  ) => {
+    if (estaFechado || modoTodas) return
 
-      // Se alterou vt_valor ou vt_percentual_desconto, recalcula VT líquido
-      if (campo === 'vt_valor' || campo === 'vt_percentual_desconto') {
-        const vValor = campo === 'vt_valor' ? Number(valor) || 0 : item.vt_valor || 0
-        const vPerc =
-          campo === 'vt_percentual_desconto' ? Number(valor) || 0 : item.vt_percentual_desconto || 0
-        item.vt_liquido = Math.round(vValor * (vPerc / 100) * 100) / 100
+    setItens((prev) =>
+      prev.map((it) => {
+        if (it.colaborador_id !== colaboradorId) return it
+        const item = { ...it, [campo]: valor }
+
+        // Se alterou vt_valor ou vt_percentual_desconto, recalcula VT líquido
+        if (campo === 'vt_valor' || campo === 'vt_percentual_desconto') {
+          const vValor = campo === 'vt_valor' ? Number(valor) || 0 : item.vt_valor || 0
+          const vPerc =
+            campo === 'vt_percentual_desconto'
+              ? Number(valor) || 0
+              : item.vt_percentual_desconto || 0
+          item.vt_liquido = Math.round(vValor * (vPerc / 100) * 100) / 100
+        }
+
+        return item
+      }),
+    )
+  }
+
+  // Horas em HH:mm: exibe com minutosParaHora e converte a digitação com horaParaMinutos
+  const valorHe = (
+    id: string,
+    campo: 'horas_extras_60_minutos' | 'horas_extras_100_minutos',
+    minutos?: number,
+  ) => {
+    if (edicaoHe && edicaoHe.id === id && edicaoHe.campo === campo) return edicaoHe.texto
+    return minutosParaHora(minutos || 0)
+  }
+
+  const handleAlterarHe = (
+    colaboradorId: string,
+    campo: 'horas_extras_60_minutos' | 'horas_extras_100_minutos',
+    texto: string,
+  ) => {
+    setEdicaoHe({ id: colaboradorId, campo, texto })
+    const t = texto.trim()
+    let minutos = 0
+    if (t !== '') {
+      const parseado = horaParaMinutos(t)
+      if (parseado !== null) {
+        minutos = parseado
+      } else {
+        const dec = Number(t.replace(',', '.'))
+        if (!Number.isNaN(dec)) minutos = Math.round(dec * 60)
       }
-
-      clone[index] = item
-      return clone
-    })
+    }
+    handleAlterarItem(colaboradorId, campo, minutos)
   }
 
   // Recarregar sugestões automáticas sobrescrevendo alterações locais (com confirmação)
   const handleRecalcularSugestoes = async () => {
-    if (estaFechado) return
+    if (estaFechado || modoTodas) return
     setCarregando(true)
     try {
       const sugeridos = await gerarItensSugeridos(lojaSelecionadaId, ano, mes)
@@ -214,7 +300,7 @@ export const ResumoContabilidade: React.FC = () => {
 
   // Salvar Rascunho
   const handleSalvarRascunho = async () => {
-    if (!lojaSelecionadaId) return
+    if (!lojaSelecionadaId || modoTodas) return
     setSalvando(true)
     try {
       const salvo = await salvarRascunhoResumo({
@@ -243,7 +329,7 @@ export const ResumoContabilidade: React.FC = () => {
 
   // Fechar o Resumo Contábil da Competência
   const handleConfirmarFechamento = async () => {
-    if (!lojaSelecionadaId || !user) return
+    if (!lojaSelecionadaId || modoTodas || !user) return
     setFechando(true)
     try {
       // Garante que o registro base existe antes de fechar
@@ -324,7 +410,7 @@ export const ResumoContabilidade: React.FC = () => {
 
     const objResumo: RhResumoContabilidade = resumo || {
       id: '',
-      loja_id: lojaSelecionadaId,
+      loja_id: modoTodas ? '' : lojaSelecionadaId,
       competencia_ano: ano,
       competencia_mes: mes,
       status: 'Aberto',
@@ -333,7 +419,7 @@ export const ResumoContabilidade: React.FC = () => {
     exportarResumoCsv(
       objResumo,
       itens,
-      lojaAtual ? `${lojaAtual.codigo}_${lojaAtual.nome}` : 'Loja',
+      modoTodas ? 'Todas_as_Lojas' : lojaAtual ? `${lojaAtual.codigo}_${lojaAtual.nome}` : 'Loja',
     )
     toast({
       title: 'Download iniciado',
@@ -346,7 +432,7 @@ export const ResumoContabilidade: React.FC = () => {
     setModalHistoricoAberto(true)
     setCarregandoHistorico(true)
     try {
-      const hist = await listarHistoricoResumos(lojaSelecionadaId)
+      const hist = await listarHistoricoResumos(modoTodas ? undefined : lojaSelecionadaId)
       setHistorico(hist)
     } catch (_) {
       setHistorico([])
@@ -370,8 +456,9 @@ export const ResumoContabilidade: React.FC = () => {
   }
 
   // Formatação de data em texto linear
-  const textoFechamento =
-    estaFechado && resumo?.fechado_em
+  const textoFechamento = modoTodas
+    ? 'Consolidação de todas as lojas (somente visualização)'
+    : estaFechado && resumo?.fechado_em
       ? `Fechado em ${new Date(resumo.fechado_em).toLocaleDateString('pt-BR')} por ${
           resumo.expand?.fechado_por_id?.name || 'Administrador/Financeiro'
         }`
@@ -412,11 +499,12 @@ export const ResumoContabilidade: React.FC = () => {
             <Building2 className="w-4 h-4 text-slate-500 shrink-0" />
             <Label className="text-xs font-semibold text-slate-700">Loja:</Label>
             <select
-              value={lojaSelecionadaId}
+              value={modoTodas ? 'all' : lojaSelecionadaId}
               onChange={(e) => setLojaSelecionadaId(e.target.value)}
               className="h-8 text-xs bg-white border border-slate-300 rounded px-2 text-slate-800 focus:outline-none focus:ring-1 focus:ring-slate-400 min-w-[180px]"
             >
-              {lojas.map((l) => (
+              <option value="all">Todas as lojas</option>
+              {lojasAutorizadas.map((l) => (
                 <option key={l.id} value={l.id}>
                   {l.codigo} - {l.nome}
                 </option>
@@ -452,7 +540,7 @@ export const ResumoContabilidade: React.FC = () => {
             </select>
           </div>
 
-          {!estaFechado && (
+          {!estaFechado && !modoTodas && (
             <Button
               variant="outline"
               size="sm"
@@ -489,7 +577,7 @@ export const ResumoContabilidade: React.FC = () => {
             <span>Exportar Planilha (CSV)</span>
           </Button>
 
-          {!estaFechado ? (
+          {!estaFechado && !modoTodas ? (
             <>
               <Button
                 variant="outline"
@@ -531,7 +619,8 @@ export const ResumoContabilidade: React.FC = () => {
         <CardHeader className="p-3 md:p-4 border-b border-slate-100 flex flex-row items-center justify-between">
           <div>
             <CardTitle className="text-sm font-bold text-slate-800">
-              Detalhamento de Colaboradores — {lojaAtual?.nome || 'Loja'} (
+              Detalhamento de Colaboradores —{' '}
+              {modoTodas ? 'Todas as lojas' : lojaAtual?.nome || 'Loja'} (
               {MESES.find((m) => m.valor === mes)?.nome}/{ano})
             </CardTitle>
             <CardDescription className="text-xs text-slate-500 mt-0.5">
@@ -559,29 +648,129 @@ export const ResumoContabilidade: React.FC = () => {
               <table className="w-full text-[11px] text-left border-collapse min-w-[1300px]">
                 <thead>
                   <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200 font-semibold text-[11px]">
-                    <th className="py-2 px-2 sticky left-0 bg-slate-100 z-10 w-[200px]">
-                      Colaborador
-                    </th>
-                    <th className="py-2 px-1 text-left w-[120px]">Cargo</th>
-                    <th className="py-2 px-1 text-left w-[110px]">Loja Reg.</th>
-                    <th className="py-2 px-1 text-right w-[95px]">Sal. Base</th>
-                    <th className="py-2 px-1 text-center w-[65px]">Atestados</th>
-                    <th className="py-2 px-1 text-center w-[60px]">Faltas</th>
-                    <th className="py-2 px-1 text-center w-[75px]">HE 60% (h)</th>
-                    <th className="py-2 px-1 text-center w-[75px]">HE 100% (h)</th>
-                    <th className="py-2 px-1 text-center w-[160px]">Férias (Início - Fim)</th>
-                    <th className="py-2 px-1 text-center w-[60px]">Feriados</th>
-                    <th className="py-2 px-1 text-right w-[85px]">VR (R$)</th>
-                    <th className="py-2 px-1 text-right w-[85px]">Combust. (R$)</th>
-                    <th className="py-2 px-1 text-right w-[85px]">VT (R$)</th>
-                    <th className="py-2 px-1 text-center w-[60px]">% Desc</th>
-                    <th className="py-2 px-1 text-right w-[85px]">VT Líq. (R$)</th>
-                    <th className="py-2 px-2 w-[160px]">Observações</th>
+                    <CabecalhoOrdenavel
+                      campo="colaborador_nome"
+                      label="Colaborador"
+                      ordenacao={ordenacao}
+                      onOrdenar={handleOrdenar}
+                      className="py-2 px-2 sticky left-0 bg-slate-100 z-10 w-[200px]"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="cargo_nome"
+                      label="Cargo"
+                      ordenacao={ordenacao}
+                      onOrdenar={handleOrdenar}
+                      className="py-2 px-1 w-[120px]"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="loja_registro_nome"
+                      label="Loja Reg."
+                      ordenacao={ordenacao}
+                      onOrdenar={handleOrdenar}
+                      className="py-2 px-1 w-[110px]"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="dias_atestado"
+                      label="Atestados"
+                      ordenacao={ordenacao}
+                      onOrdenar={handleOrdenar}
+                      alinhamento="center"
+                      className="py-2 px-1 w-[65px]"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="dias_falta"
+                      label="Faltas"
+                      ordenacao={ordenacao}
+                      onOrdenar={handleOrdenar}
+                      alinhamento="center"
+                      className="py-2 px-1 w-[60px]"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="horas_extras_60_minutos"
+                      label="HE 60%"
+                      ordenacao={ordenacao}
+                      onOrdenar={handleOrdenar}
+                      alinhamento="center"
+                      className="py-2 px-1 w-[75px]"
+                      title="Horas extras 60% em HH:mm (clique para ordenar)"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="horas_extras_100_minutos"
+                      label="HE 100%"
+                      ordenacao={ordenacao}
+                      onOrdenar={handleOrdenar}
+                      alinhamento="center"
+                      className="py-2 px-1 w-[75px]"
+                      title="Horas extras 100% em HH:mm (clique para ordenar)"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="ferias_inicio"
+                      label="Férias (Início - Fim)"
+                      ordenacao={ordenacao}
+                      onOrdenar={handleOrdenar}
+                      alinhamento="center"
+                      className="py-2 px-1 w-[160px]"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="feriados_no_mes"
+                      label="Feriados"
+                      ordenacao={ordenacao}
+                      onOrdenar={handleOrdenar}
+                      alinhamento="center"
+                      className="py-2 px-1 w-[60px]"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="vr_valor"
+                      label="VR (R$)"
+                      ordenacao={ordenacao}
+                      onOrdenar={handleOrdenar}
+                      alinhamento="right"
+                      className="py-2 px-1 w-[85px]"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="auxilio_combustivel_valor"
+                      label="Combust. (R$)"
+                      ordenacao={ordenacao}
+                      onOrdenar={handleOrdenar}
+                      alinhamento="right"
+                      className="py-2 px-1 w-[85px]"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="vt_valor"
+                      label="VT (R$)"
+                      ordenacao={ordenacao}
+                      onOrdenar={handleOrdenar}
+                      alinhamento="right"
+                      className="py-2 px-1 w-[85px]"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="vt_percentual_desconto"
+                      label="% Desc"
+                      ordenacao={ordenacao}
+                      onOrdenar={handleOrdenar}
+                      alinhamento="center"
+                      className="py-2 px-1 w-[60px]"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="vt_liquido"
+                      label="VT Líq. (R$)"
+                      ordenacao={ordenacao}
+                      onOrdenar={handleOrdenar}
+                      alinhamento="right"
+                      className="py-2 px-1 w-[85px]"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="observacoes"
+                      label="Observações"
+                      ordenacao={ordenacao}
+                      onOrdenar={handleOrdenar}
+                      className="py-2 px-2 w-[160px]"
+                    />
                   </tr>
                 </thead>
 
                 <tbody className="divide-y divide-slate-100">
-                  {itens.map((it, idx) => (
+                  {itensOrdenados.map((it, idx) => (
                     <tr
                       key={it.colaborador_id || idx}
                       className={
@@ -610,34 +799,16 @@ export const ResumoContabilidade: React.FC = () => {
                         {it.loja_registro_nome || '—'}
                       </td>
 
-                      {/* Salário Base */}
-                      <td className="py-1.5 px-1 text-right">
-                        <Input
-                          type="number"
-                          step="0.01"
-                          disabled={estaFechado}
-                          value={it.salario_base ?? ''}
-                          onChange={(e) =>
-                            handleAlterarItem(
-                              idx,
-                              'salario_base',
-                              e.target.value === '' ? '' : parseFloat(e.target.value),
-                            )
-                          }
-                          className="h-6 w-[88px] text-[11px] font-mono text-right p-1 ml-auto"
-                        />
-                      </td>
-
                       {/* Dias Atestado */}
                       <td className="py-1.5 px-1 text-center">
                         <Input
                           type="number"
                           min={0}
-                          disabled={estaFechado}
+                          disabled={estaFechado || modoTodas}
                           value={it.dias_atestado ?? 0}
                           onChange={(e) =>
                             handleAlterarItem(
-                              idx,
+                              it.colaborador_id,
                               'dias_atestado',
                               parseInt(e.target.value, 10) || 0,
                             )
@@ -651,49 +822,59 @@ export const ResumoContabilidade: React.FC = () => {
                         <Input
                           type="number"
                           min={0}
-                          disabled={estaFechado}
+                          disabled={estaFechado || modoTodas}
                           value={it.dias_falta ?? 0}
                           onChange={(e) =>
-                            handleAlterarItem(idx, 'dias_falta', parseInt(e.target.value, 10) || 0)
+                            handleAlterarItem(
+                              it.colaborador_id,
+                              'dias_falta',
+                              parseInt(e.target.value, 10) || 0,
+                            )
                           }
                           className="h-6 w-[52px] text-[11px] font-mono text-center p-1 mx-auto text-red-600 font-bold"
                         />
                       </td>
 
-                      {/* Horas Extras 60% (em minutos no storage, exibido em decimal ou HH:mm) */}
+                      {/* Horas Extras 60% (minutos no storage, exibição e digitação em HH:mm) */}
                       <td className="py-1.5 px-1 text-center">
                         <Input
-                          type="number"
-                          step="0.5"
-                          min={0}
-                          disabled={estaFechado}
-                          value={Math.round(((it.horas_extras_60_minutos || 0) / 60) * 10) / 10}
+                          type="text"
+                          disabled={estaFechado || modoTodas}
+                          value={valorHe(
+                            it.colaborador_id,
+                            'horas_extras_60_minutos',
+                            it.horas_extras_60_minutos,
+                          )}
                           onChange={(e) =>
-                            handleAlterarItem(
-                              idx,
+                            handleAlterarHe(
+                              it.colaborador_id,
                               'horas_extras_60_minutos',
-                              Math.round((parseFloat(e.target.value) || 0) * 60),
+                              e.target.value,
                             )
                           }
+                          onBlur={() => setEdicaoHe(null)}
                           className="h-6 w-[68px] text-[11px] font-mono text-center p-1 mx-auto"
                         />
                       </td>
 
-                      {/* Horas Extras 100% */}
+                      {/* Horas Extras 100% (minutos no storage, exibição e digitação em HH:mm) */}
                       <td className="py-1.5 px-1 text-center">
                         <Input
-                          type="number"
-                          step="0.5"
-                          min={0}
-                          disabled={estaFechado}
-                          value={Math.round(((it.horas_extras_100_minutos || 0) / 60) * 10) / 10}
+                          type="text"
+                          disabled={estaFechado || modoTodas}
+                          value={valorHe(
+                            it.colaborador_id,
+                            'horas_extras_100_minutos',
+                            it.horas_extras_100_minutos,
+                          )}
                           onChange={(e) =>
-                            handleAlterarItem(
-                              idx,
+                            handleAlterarHe(
+                              it.colaborador_id,
                               'horas_extras_100_minutos',
-                              Math.round((parseFloat(e.target.value) || 0) * 60),
+                              e.target.value,
                             )
                           }
+                          onBlur={() => setEdicaoHe(null)}
                           className="h-6 w-[68px] text-[11px] font-mono text-center p-1 mx-auto text-indigo-700 font-semibold"
                         />
                       </td>
@@ -703,19 +884,21 @@ export const ResumoContabilidade: React.FC = () => {
                         <div className="flex items-center gap-1 justify-center">
                           <Input
                             type="date"
-                            disabled={estaFechado}
+                            disabled={estaFechado || modoTodas}
                             value={it.ferias_inicio || ''}
                             onChange={(e) =>
-                              handleAlterarItem(idx, 'ferias_inicio', e.target.value)
+                              handleAlterarItem(it.colaborador_id, 'ferias_inicio', e.target.value)
                             }
                             className="h-6 w-[76px] text-[10px] p-0.5"
                           />
                           <span className="text-slate-400 text-[10px]">-</span>
                           <Input
                             type="date"
-                            disabled={estaFechado}
+                            disabled={estaFechado || modoTodas}
                             value={it.ferias_fim || ''}
-                            onChange={(e) => handleAlterarItem(idx, 'ferias_fim', e.target.value)}
+                            onChange={(e) =>
+                              handleAlterarItem(it.colaborador_id, 'ferias_fim', e.target.value)
+                            }
                             className="h-6 w-[76px] text-[10px] p-0.5"
                           />
                         </div>
@@ -726,11 +909,11 @@ export const ResumoContabilidade: React.FC = () => {
                         <Input
                           type="number"
                           min={0}
-                          disabled={estaFechado}
+                          disabled={estaFechado || modoTodas}
                           value={it.feriados_no_mes ?? 0}
                           onChange={(e) =>
                             handleAlterarItem(
-                              idx,
+                              it.colaborador_id,
                               'feriados_no_mes',
                               parseInt(e.target.value, 10) || 0,
                             )
@@ -744,11 +927,11 @@ export const ResumoContabilidade: React.FC = () => {
                         <Input
                           type="number"
                           step="0.01"
-                          disabled={estaFechado}
+                          disabled={estaFechado || modoTodas}
                           value={it.vr_valor ?? ''}
                           onChange={(e) =>
                             handleAlterarItem(
-                              idx,
+                              it.colaborador_id,
                               'vr_valor',
                               e.target.value === '' ? '' : parseFloat(e.target.value),
                             )
@@ -762,11 +945,11 @@ export const ResumoContabilidade: React.FC = () => {
                         <Input
                           type="number"
                           step="0.01"
-                          disabled={estaFechado}
+                          disabled={estaFechado || modoTodas}
                           value={it.auxilio_combustivel_valor ?? ''}
                           onChange={(e) =>
                             handleAlterarItem(
-                              idx,
+                              it.colaborador_id,
                               'auxilio_combustivel_valor',
                               e.target.value === '' ? '' : parseFloat(e.target.value),
                             )
@@ -780,11 +963,11 @@ export const ResumoContabilidade: React.FC = () => {
                         <Input
                           type="number"
                           step="0.01"
-                          disabled={estaFechado}
+                          disabled={estaFechado || modoTodas}
                           value={it.vt_valor ?? ''}
                           onChange={(e) =>
                             handleAlterarItem(
-                              idx,
+                              it.colaborador_id,
                               'vt_valor',
                               e.target.value === '' ? '' : parseFloat(e.target.value),
                             )
@@ -800,11 +983,11 @@ export const ResumoContabilidade: React.FC = () => {
                           min={0}
                           max={100}
                           step="1"
-                          disabled={estaFechado}
+                          disabled={estaFechado || modoTodas}
                           value={it.vt_percentual_desconto ?? 6}
                           onChange={(e) =>
                             handleAlterarItem(
-                              idx,
+                              it.colaborador_id,
                               'vt_percentual_desconto',
                               parseFloat(e.target.value) || 0,
                             )
@@ -818,11 +1001,11 @@ export const ResumoContabilidade: React.FC = () => {
                         <Input
                           type="number"
                           step="0.01"
-                          disabled={estaFechado}
+                          disabled={estaFechado || modoTodas}
                           value={it.vt_liquido ?? ''}
                           onChange={(e) =>
                             handleAlterarItem(
-                              idx,
+                              it.colaborador_id,
                               'vt_liquido',
                               e.target.value === '' ? '' : parseFloat(e.target.value),
                             )
@@ -835,10 +1018,12 @@ export const ResumoContabilidade: React.FC = () => {
                       <td className="py-1.5 px-2">
                         <Input
                           type="text"
-                          disabled={estaFechado}
+                          disabled={estaFechado || modoTodas}
                           placeholder="Anotações..."
                           value={it.observacoes || ''}
-                          onChange={(e) => handleAlterarItem(idx, 'observacoes', e.target.value)}
+                          onChange={(e) =>
+                            handleAlterarItem(it.colaborador_id, 'observacoes', e.target.value)
+                          }
                           className="h-6 text-[11px] p-1 w-full"
                         />
                       </td>

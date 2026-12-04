@@ -13,7 +13,11 @@ import {
   listPoliticasLojaPerfil,
   listBeneficiosPadraoPorPolitica,
 } from '@/services/politicaSalarial'
-import { obterFeriadosMoveisAno, FERIADOS_NACIONAIS_FIXOS } from '@/lib/pontoCalculos'
+import {
+  obterFeriadosMoveisAno,
+  FERIADOS_NACIONAIS_FIXOS,
+  minutosParaHora,
+} from '@/lib/pontoCalculos'
 
 // ==========================================
 // SERVIÇOS DO RESUMO PARA CONTABILIDADE
@@ -402,11 +406,10 @@ export function exportarResumoCsv(
     'Cargo',
     'Loja Registro',
     'Loja Atuante',
-    'Salário Base (R$)',
     'Dias Atestado',
     'Dias Falta',
-    'HE 60% (horas)',
-    'HE 100% (horas)',
+    'HE 60% (HH:mm)',
+    'HE 100% (HH:mm)',
     'Férias Início',
     'Férias Fim',
     'Feriados no Mês',
@@ -423,24 +426,16 @@ export function exportarResumoCsv(
     return val.toFixed(2).replace('.', ',')
   }
 
-  const formatarHorasMinutos = (min?: number) => {
-    if (!min) return '00:00'
-    const h = Math.floor(min / 60)
-    const m = Math.abs(min % 60)
-    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
-  }
-
   const linhas = itens.map((it) => [
     `"${(it.colaborador_nome || '').replace(/"/g, '""')}"`,
     `"${it.cpf || ''}"`,
     `"${(it.cargo_nome || '').replace(/"/g, '""')}"`,
     `"${(it.loja_registro_nome || '').replace(/"/g, '""')}"`,
     `"${(it.loja_atuante_nome || '').replace(/"/g, '""')}"`,
-    `"${formatarMoeda(it.salario_base)}"`,
     it.dias_atestado ?? 0,
     it.dias_falta ?? 0,
-    `"${formatarHorasMinutos(it.horas_extras_60_minutos)}"`,
-    `"${formatarHorasMinutos(it.horas_extras_100_minutos)}"`,
+    `"${minutosParaHora(it.horas_extras_60_minutos || 0)}"`,
+    `"${minutosParaHora(it.horas_extras_100_minutos || 0)}"`,
     `"${it.ferias_inicio || ''}"`,
     `"${it.ferias_fim || ''}"`,
     it.feriados_no_mes ?? 0,
