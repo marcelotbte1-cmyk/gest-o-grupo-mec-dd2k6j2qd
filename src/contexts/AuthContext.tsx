@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useRef, useState } from 'r
 import { useLocation } from 'react-router-dom'
 import pb from '@/lib/pocketbase/client'
 import type { Loja, PerfilUsuario, UsuarioLoja } from '@/types'
+import type { PerfilInfo } from '@/lib/permissoes'
 import {
   type SubmoduloPermissao,
   type AcoesPermissao,
@@ -12,7 +13,21 @@ import {
   salvarMatrizPermissoes,
   verificarPermissaoSync,
   ehPerfilLojaOuGerente,
+  getPerfisCustomizadosCache,
 } from '@/lib/permissoes'
+
+/** true quando o nome do perfil corresponde a um perfil PERSONALIZADO (perfis_customizados). */
+const ehNomePerfilPersonalizado = (
+  nomePerfil: string | null | undefined,
+  customizados: PerfilInfo[],
+): boolean => {
+  const alvo = (nomePerfil || '').trim().toLowerCase()
+  if (!alvo) return false
+  return customizados.some(
+    (c) =>
+      (c.key || '').trim().toLowerCase() === alvo || (c.nome || '').trim().toLowerCase() === alvo,
+  )
+}
 
 interface AuthContextType {
   user: any | null
@@ -83,7 +98,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Cache de perfis customizados e matriz precisam estar carregados ANTES de
       // definir o perfil e liberar a UI: ehPerfilLojaOuGerente/normalizarPerfil dependem
       // do cache para não tratar perfis de escritório (ex.: 'Compras/MNT') como de loja.
-      await getPerfisCustomizados().catch(() => [])
+      const perfisCustomizados = await getPerfisCustomizados().catch(() => [] as PerfilInfo[])
       await carregarPermissoes()
 
       // Buscar vínculos em usuarios_lojas
@@ -118,16 +133,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       setPerfil(userPerfil)
 
+      // PERFIL PERSONALIZADO (ex.: 'Canais' da matriz): NÃO é exceção de escritório.
+      // Enxerga SOMENTE as lojas dos vínculos ativos em usuarios_lojas — a exceção
+      // "escritório vê o grupo inteiro" vale apenas para perfis de escritório PADRÃO
+      // (Administrador, Financeiro, Auxiliar financeiro e fixos como Compras/MNT).
+      const ehPersonalizado = ehNomePerfilPersonalizado(userPerfil, perfisCustomizados)
+
       let lojas: Loja[] = []
-      // Perfis de ESCRITÓRIO e customizados (ex.: 'Compras/MNT' — classificação centralizada
+      // Perfis de ESCRITÓRIO PADRÃO (ex.: 'Compras/MNT' — classificação centralizada
       // em ehPerfilLojaOuGerente) enxergam o grupo inteiro mesmo com 1 ou 0 vínculos em
-      // usuarios_lojas; perfis operacionais de loja (Gerente/Loja/Funcionário) continuam
-      // carregando apenas as lojas dos seus vínculos. É só filtro/seletor do frontend:
-      // o isolamento de dados por loja nas regras de API do backend (0.0.336/0.0.337) não muda.
+      // usuarios_lojas; perfis operacionais de loja (Gerente/Loja/Funcionário) e perfis
+      // PERSONALIZADOS continuam carregando apenas as lojas dos seus vínculos ativos.
+      // É só filtro/seletor do frontend: o isolamento de dados por loja nas regras de
+      // API do backend (0.0.336/0.0.337) não muda.
       const restritoAosVinculos =
         !['Administrador', 'Financeiro', 'Auxiliar financeiro'].includes(userPerfil) &&
-        ehPerfilLojaOuGerente(userPerfil) &&
-        userLojas.length > 0
+        userLojas.length > 0 &&
+        (ehPerfilLojaOuGerente(userPerfil) || ehPersonalizado)
       if (!restritoAosVinculos) {
         lojas = await pb.collection('lojas').getFullList<Loja>({
           sort: 'codigo',
@@ -155,12 +177,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       // Recuperar loja ativa selecionada pelo usuário ou default:
       // se a loja salva for inválida ou unidade virtual (CANAIS ou RET), usar a primeira loja real.
+      // EXCEÇÃO: perfil PERSONALIZADO com vínculo ativo — a loja do vínculo É a loja ativa
+      // inicial, mesmo sendo unidade virtual (ex.: CANAIS — Vendas Corporativas).
       const savedLojaId = localStorage.getItem('grupomec_loja_ativa_id')
       const found = lojas.find((l) => l.id === savedLojaId)
       const primeiraLojaReal = lojas.find((l) => !ehVirtual(l.codigo)) || lojas[0] || null
 
-      if (found && !ehVirtual(found.codigo)) {
+      if (found && (!ehVirtual(found.codigo) || ehPersonalizado)) {
         setLojaAtivaState(found)
+      } else if (ehPersonalizado && userLojas.length > 0 && userLojas[0]?.expand?.loja_id) {
+        const lojaDoVinculo = userLojas[0].expand!.loja_id as Loja
+        setLojaAtivaState(lojaDoVinculo)
+        localStorage.setItem('grupomec_loja_ativa_id', lojaDoVinculo.id)
       } else if (primeiraLojaReal) {
         setLojaAtivaState(primeiraLojaReal)
         // Se havia uma loja salva virtual (ou inválida), atualiza o localStorage para a loja real
@@ -248,12 +276,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Funcionário/Gerente comuns não têm acesso aos dados pessoais de RH nem aos menus confidenciais de RH.
   const isAdmin = perfil === 'Administrador' || user?.email === 'marcelotbte1@gmail.com'
 
-  // Acesso a todas as lojas: Admin sempre; perfis de ESCRITÓRIO (não operacionais de loja,
-  // ex.: 'Compras/MNT' — classificação centralizada em ehPerfilLojaOuGerente) com mais de
-  // uma loja vinculada também podem filtrar todas as lojas; perfis de loja (Gerente/Loja/
-  // Funcionário) continuam restritos à loja ativa.
+  // Acesso a todas as lojas: Admin sempre; perfis de ESCRITÓRIO PADRÃO (não operacionais
+  // de loja, ex.: 'Compras/MNT' — classificação centralizada em ehPerfilLojaOuGerente) com
+  // mais de uma loja vinculada também podem filtrar todas as lojas; perfis de loja
+  // (Gerente/Loja/Funcionário) e perfis PERSONALIZADOS (ex.: 'Canais', mesmo com 1 vínculo
+  // só) continuam restritos à loja ativa / aos vínculos.
+  const ehPersonalizadoSessao = ehNomePerfilPersonalizado(perfil, getPerfisCustomizadosCache())
   const canAccessAllStores =
-    isAdmin || (!ehPerfilLojaOuGerente(perfil) && lojasAutorizadas.length > 1)
+    isAdmin ||
+    (!ehPerfilLojaOuGerente(perfil) && !ehPersonalizadoSessao && lojasAutorizadas.length > 1)
 
   const canApprove = ['Administrador', 'Financeiro'].includes(perfil)
   const canConciliate = ['Administrador', 'Financeiro'].includes(perfil)
