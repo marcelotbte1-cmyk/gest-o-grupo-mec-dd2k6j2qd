@@ -411,12 +411,16 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           path: '/perdas',
           icon: PackageMinus,
           // Módulo restrito às lojas L06 e L11 (mesma regra do gate de rota em App.tsx);
-          // perfis de escritório (Admin/Financeiro/Auxiliar) mantêm o acesso
+          // perfis de escritório (Admin/Financeiro/Auxiliar) mantêm o acesso.
+          // A matriz decide (can('perdas','visualizar')) e a condição de
+          // loja/papel fica como restrição adicional — sem isso, perfis
+          // personalizados da matriz com perdas=false viam o item.
           visible:
-            !isPerfilLojaOuGerente ||
-            lojaPodeVerPerdas ||
-            isAdmin ||
-            ['Financeiro', 'Auxiliar Financeiro'].includes(perfil || ''),
+            can('perdas', 'visualizar') &&
+            (!isPerfilLojaOuGerente ||
+              lojaPodeVerPerdas ||
+              isAdmin ||
+              ['Financeiro', 'Auxiliar Financeiro'].includes(perfil || '')),
         },
         {
           label: 'Compras',
