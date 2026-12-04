@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import type { PontoLancamentoDiario } from '@/types'
-import { validarIntervalosCLTGrade, montarMensagemBloqueioIntervalos } from './pontoIntervaloCLT'
+import {
+  validarIntervaloCLT,
+  validarIntervalosCLTGrade,
+  montarMensagemBloqueioIntervalos,
+  MSG_INTERVALO_ABAIXO_MINIMO_CLT,
+} from './pontoIntervaloCLT'
 
 function dia(parcial: Partial<PontoLancamentoDiario>): PontoLancamentoDiario {
   return {
@@ -119,6 +124,75 @@ describe('validarIntervalosCLTGrade', () => {
       expect(validarIntervalosCLTGrade([dia(c)])).toHaveLength(0)
     }
   }
+
+  it('dia com Falta Just. e intervalo de 90min (jornada líquida 5h30) NÃO bloqueia — só aviso amarelo', () => {
+    // Caso real: Ana Clara (L11), 02/12 — odontológico abonado 01:30 dentro do intervalo.
+    const r = validarIntervaloCLT(
+      dia({
+        tipo_dia: 'falta_justificada',
+        entrada: '08:00',
+        intervalo1_saida: '11:00',
+        intervalo1_retorno: '12:30',
+        saida: '13:30',
+        horas_trabalhadas_minutos: 330,
+        jornada_prevista_minutos: 360,
+        horas_justificadas_minutos: 90,
+        tipo_atestado: 'Odontológico',
+      }),
+      '8h',
+    )
+    expect(r.bloqueado).toBe(false)
+    expect(r.mensagem).toBe('')
+    expect(r.aviso).toBe(MSG_INTERVALO_ABAIXO_MINIMO_CLT)
+    // Pela grade (o caminho que handleSalvar e o autosave usam): nenhum dia bloqueado.
+    const lancJustificado = dia({
+      tipo_dia: 'falta_justificada',
+      entrada: '08:00',
+      intervalo1_saida: '11:00',
+      intervalo1_retorno: '12:30',
+      saida: '13:30',
+      horas_trabalhadas_minutos: 330,
+      jornada_prevista_minutos: 360,
+      horas_justificadas_minutos: 90,
+      tipo_atestado: 'Odontológico',
+    })
+    expect(validarIntervalosCLTGrade([lancJustificado], '8h')).toHaveLength(0)
+  })
+
+  it('dia com atestado e intervalo zero abaixo do mínimo devolve aviso e não bloqueia', () => {
+    const r = validarIntervaloCLT(
+      dia({
+        tipo_dia: 'trabalho',
+        tipo_atestado: 'Consulta médica',
+        horas_justificadas_minutos: 60,
+        entrada: '09:00',
+        saida: '14:00',
+        horas_trabalhadas_minutos: 300,
+        jornada_prevista_minutos: 360,
+      }),
+      '8h',
+    )
+    expect(r.bloqueado).toBe(false)
+    expect(r.aviso).toBe(MSG_INTERVALO_ABAIXO_MINIMO_CLT)
+  })
+
+  it('dia SEM justificativa com jornada acima de 6h e intervalo curto CONTINUA bloqueando', () => {
+    const r = validarIntervaloCLT(
+      dia({
+        tipo_dia: 'trabalho',
+        entrada: '08:00',
+        intervalo1_saida: '12:00',
+        intervalo1_retorno: '12:30',
+        saida: '17:00',
+        horas_trabalhadas_minutos: 450,
+        jornada_prevista_minutos: 480,
+      }),
+      '8h',
+    )
+    expect(r.bloqueado).toBe(true)
+    expect(r.mensagem).toBe('Jornada acima de 6 horas: obrigatório no mínimo 1 hora de intervalo')
+    expect(r.aviso).toBeNull()
+  })
 
   it('montarMensagemBloqueioIntervalos lista dia e mensagem exata', () => {
     const msg = montarMensagemBloqueioIntervalos(
