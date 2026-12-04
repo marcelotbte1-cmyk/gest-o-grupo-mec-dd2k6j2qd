@@ -995,7 +995,8 @@ export async function salvarGradePonto(
   const folhaAtualizada = await pb
     .collection('ponto_folhas')
     .update<PontoFolha>(folhaId, updatePayload, {
-      expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id',
+      expand:
+        'colaborador_id,colaborador_id.cargo_id,loja_atuante_id,conferido_por_id,fechado_por_id',
     })
 
   // ITEM (6) NOTIFICAÇÃO AO RH:
@@ -1123,7 +1124,7 @@ export async function fecharFolhaPonto(dados: {
   observacoes?: string
 }): Promise<PontoFolha> {
   const folha = await pb.collection('ponto_folhas').getOne<PontoFolha>(dados.folhaId, {
-    expand: 'colaborador_id,loja_atuante_id',
+    expand: 'colaborador_id,colaborador_id.cargo_id,loja_atuante_id',
   })
 
   // VALIDAÇÃO CLT DE INTERVALO INTRAJORNADA (bloqueia o fechamento com mensagem exata)
@@ -1310,7 +1311,8 @@ export async function fecharFolhaPonto(dados: {
   const folhaFechada = await pb
     .collection('ponto_folhas')
     .update<PontoFolha>(dados.folhaId, payloadUpdate, {
-      expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id',
+      expand:
+        'colaborador_id,colaborador_id.cargo_id,loja_atuante_id,conferido_por_id,fechado_por_id',
     })
 
   // Registrar na collection 'auditoria' (campo real: entidade)
@@ -1483,7 +1485,10 @@ export async function limparFechamentoSeReaberta(folha: PontoFolha): Promise<Pon
         saldo_repassado_normal_minutos: 0,
         saldo_repassado_feriado_minutos: 0,
       } as any,
-      { expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id' },
+      {
+        expand:
+          'colaborador_id,colaborador_id.cargo_id,loja_atuante_id,conferido_por_id,fechado_por_id',
+      },
     )
   } catch (err) {
     console.warn('Falha ao limpar dados de fechamento da folha reaberta:', err)
@@ -1511,7 +1516,8 @@ export async function reabrirFolhaPonto(
       saldo_repassado_feriado_minutos: 0,
     } as any,
     {
-      expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id',
+      expand:
+        'colaborador_id,colaborador_id.cargo_id,loja_atuante_id,conferido_por_id,fechado_por_id',
     },
   )
 
@@ -1584,7 +1590,7 @@ export async function excluirFolhaPontoComAuditoria(dados: {
   justificativa: string
 }): Promise<void> {
   const folha = await pb.collection('ponto_folhas').getOne<PontoFolha>(dados.folhaId, {
-    expand: 'colaborador_id,loja_atuante_id',
+    expand: 'colaborador_id,colaborador_id.cargo_id,loja_atuante_id',
   })
 
   // Registra primeiro na auditoria para garantir histórico antes da deleção física
@@ -1747,7 +1753,7 @@ export async function editarFolhaPontoAdmin(dados: {
     .collection('ponto_folhas')
     .update<PontoFolha>(dados.folhaId, camposParaGravar, {
       expand:
-        'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id,assinatura_gerente_usuario_id',
+        'colaborador_id,colaborador_id.cargo_id,loja_atuante_id,conferido_por_id,fechado_por_id,assinatura_gerente_usuario_id',
     })
 
   // Folha devolvida para 'Em preenchimento' por edição administrativa: limpa o
@@ -1965,7 +1971,7 @@ export async function enviarFolhasParaAssinaturaEmLote(dados: {
   // Filtrar apenas folhas aptas (Fechadas ou Conferidas ou já Aguardando)
   const todasDoCiclo = await pb.collection('ponto_folhas').getFullList<PontoFolha>({
     filter: filters.join(' && '),
-    expand: 'colaborador_id,loja_atuante_id',
+    expand: 'colaborador_id,colaborador_id.cargo_id,loja_atuante_id',
   })
 
   // Aptas para envio/renovação de links (apenas folhas após fechamento RH: Em fechamento RH, Aguardando assinaturas, Fechada)
@@ -2022,7 +2028,8 @@ export async function enviarFolhasParaAssinaturaEmLote(dados: {
     }
 
     const atualizada = await pb.collection('ponto_folhas').update<PontoFolha>(folha.id, payload, {
-      expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id',
+      expand:
+        'colaborador_id,colaborador_id.cargo_id,loja_atuante_id,conferido_por_id,fechado_por_id',
     })
     atualizadas.push(atualizada)
   }
@@ -2108,7 +2115,8 @@ export async function arquivarFolhaPonto(dados: {
       arquivado_por_id: dados.usuarioId,
     },
     {
-      expand: 'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id,arquivado_por_id',
+      expand:
+        'colaborador_id,colaborador_id.cargo_id,loja_atuante_id,conferido_por_id,fechado_por_id,arquivado_por_id',
     },
   )
 
@@ -2165,7 +2173,7 @@ export async function registrarAssinaturaEletronica(dados: {
   }
 
   const folha = await pb.collection('ponto_folhas').getOne<PontoFolha>(dados.folhaId, {
-    expand: 'colaborador_id,loja_atuante_id',
+    expand: 'colaborador_id,colaborador_id.cargo_id,loja_atuante_id',
   })
 
   const cpfLimpoDigitado = dados.cpfDigitado.replace(/\D/g, '')
@@ -2228,7 +2236,7 @@ export async function registrarAssinaturaEletronica(dados: {
     .collection('ponto_folhas')
     .update<PontoFolha>(dados.folhaId, payload, {
       expand:
-        'colaborador_id,loja_atuante_id,conferido_por_id,fechado_por_id,assinatura_gerente_usuario_id',
+        'colaborador_id,colaborador_id.cargo_id,loja_atuante_id,conferido_por_id,fechado_por_id,assinatura_gerente_usuario_id',
     })
 
   // Gravar registro na collection auditoria
