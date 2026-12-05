@@ -8,13 +8,19 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Button } from '@/components/ui/button'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { TableCell, TableRow } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
-import { capitalizarTitulo } from '@/lib/capitalizacao'
 import { formatarMoeda } from '@/lib/formatters'
 import { calcularDespesa } from '@/services/salariosImportParser'
 import type { SalarioMensalItem, StatusPagamentoExibicao, RubricaSalarios } from '@/types/salarios'
-import { normalizarChave } from './salariosMensalUtil'
+import { normalizarChave, rótuloLoja, SEM_LOJA, type LojaOpcao } from './salariosMensalUtil'
 
 const STATUS_ORDEM: StatusPagamentoExibicao[] = ['Pendente', 'Agendado', 'Pago']
 const CORES_STATUS: Record<StatusPagamentoExibicao, string> = {
@@ -37,6 +43,11 @@ export function rubricaLabel(r: RubricaSalarios): string {
 export function LinhaSalario({
   item,
   lojasRateio,
+  lojas,
+  marcado,
+  onAlternarSeleção,
+  onAtestar,
+  onMudarLojaAtuante,
   onSalvarPagamento,
   onRecalcular,
   onMudarStatus,
@@ -45,6 +56,11 @@ export function LinhaSalario({
 }: {
   item: SalarioMensalItem
   lojasRateio: string[]
+  lojas: LojaOpcao[]
+  marcado: boolean
+  onAlternarSeleção: (id: string, marcado: boolean) => void
+  onAtestar: (item: SalarioMensalItem, atestado: boolean) => Promise<void>
+  onMudarLojaAtuante: (item: SalarioMensalItem, código: string) => Promise<void>
   onSalvarPagamento: (item: SalarioMensalItem, novo: number) => Promise<void>
   onRecalcular: (item: SalarioMensalItem) => Promise<void>
   onMudarStatus: (item: SalarioMensalItem, novo: StatusPagamentoExibicao) => Promise<void>
@@ -96,12 +112,40 @@ export function LinhaSalario({
     item.ratear_retaguarda && éEscritório && lojasRateio.length > 0
       ? despesa / lojasRateio.length
       : 0
+  const atestado = item.status_pagamento === 'Pago'
 
   return (
     <TableRow className={cn(item.despesa_lancada && 'bg-slate-50/60')}>
+      <TableCell className="text-xs w-8">
+        <Checkbox
+          checked={marcado}
+          onCheckedChange={(v) => onAlternarSeleção(item.id, v === true)}
+          aria-label={`Selecionar ${item.nome} para lançamento de despesas`}
+        />
+      </TableCell>
       <TableCell className="text-xs font-medium text-slate-800">{item.nome}</TableCell>
       <TableCell className="text-xs text-slate-600">
-        {capitalizarTitulo(item.loja_atuante)}
+        <Select
+          value={normalizarChave(item.loja_atuante) || 'sem-loja'}
+          onValueChange={(v) => onMudarLojaAtuante(item, v === 'sem-loja' ? '' : v)}
+        >
+          <SelectTrigger
+            className="h-7 w-[150px] text-xs"
+            aria-label={`Loja atuante de ${item.nome}`}
+          >
+            <SelectValue placeholder={SEM_LOJA} />
+          </SelectTrigger>
+          <SelectContent className="max-h-72">
+            <SelectItem value="sem-loja" className="text-xs">
+              {SEM_LOJA}
+            </SelectItem>
+            {lojas.map((o) => (
+              <SelectItem key={o.id} value={o.id} className="text-xs">
+                {rótuloLoja(o, o.codigo)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </TableCell>
       <TableCell className="text-xs text-right text-slate-700">
         {formatarMoeda(item.salario_liquido)}
@@ -177,27 +221,34 @@ export function LinhaSalario({
         </Button>
       </TableCell>
       <TableCell className="text-xs">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              className={cn(
-                'font-semibold hover:underline',
-                CORES_STATUS[item.status_pagamento] || '',
-              )}
-              aria-label={`Status de pagamento de ${item.nome}: ${item.status_pagamento}`}
-            >
-              {item.status_pagamento}
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
-            {STATUS_ORDEM.map((s) => (
-              <DropdownMenuItem key={s} onClick={() => onMudarStatus(item, s)}>
-                {s}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <div className="flex items-center gap-1.5">
+          <Checkbox
+            checked={atestado}
+            onCheckedChange={(v) => onAtestar(item, v === true)}
+            aria-label={`Atestar pagamento de ${item.nome}`}
+          />
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className={cn(
+                  'font-semibold hover:underline',
+                  CORES_STATUS[item.status_pagamento] || '',
+                )}
+                aria-label={`Status de pagamento de ${item.nome}: ${item.status_pagamento}`}
+              >
+                {item.status_pagamento}
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              {STATUS_ORDEM.map((s) => (
+                <DropdownMenuItem key={s} onClick={() => onMudarStatus(item, s)}>
+                  {s}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </TableCell>
       <TableCell className="text-xs text-right font-semibold text-slate-800">
         <Popover>

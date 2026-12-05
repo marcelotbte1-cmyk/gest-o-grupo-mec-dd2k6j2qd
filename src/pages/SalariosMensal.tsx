@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Select,
   SelectContent,
@@ -73,6 +74,7 @@ export default function SalariosMensal() {
 
   const [mesFiltro, setMesFiltro] = useState<string>(mesAtual())
   const [lojaFiltro, setLojaFiltro] = useState<string>('todas')
+  const [lojaAtuanteFiltro, setLojaAtuanteFiltro] = useState<string>('todas')
   const [lojas, setLojas] = useState<LojaOpcao[]>([])
   const [itens, setItens] = useState<SalarioMensalItem[]>([])
   const [carregando, setCarregando] = useState(true)
@@ -87,6 +89,7 @@ export default function SalariosMensal() {
   const [processandoHolerites, setProcessandoHolerites] = useState(false)
   const [nãoIdentificadosAberto, setNãoIdentificadosAberto] = useState(false)
   const [vincSel, setVincSel] = useState<Record<string, string>>({})
+  const [selecionadas, setSelecionadas] = useState<Set<string>>(new Set())
 
   const carregarLojas = useCallback(async () => {
     try {
@@ -111,6 +114,8 @@ export default function SalariosMensal() {
       try {
         const lista = await listarSalariosMensal(mes)
         setItens(lista)
+        const pagos = new Set(lista.filter((i) => i.status_pagamento === 'Pago').map((i) => i.id))
+        setSelecionadas(pagos)
       } catch (e: any) {
         toast({
           title: 'Erro ao carregar salários',
@@ -164,12 +169,8 @@ export default function SalariosMensal() {
       const codigosLoja = new Map(
         lojas.map((l) => [l.id, normalizarChave(l.codigo) || normalizarChave(l.nome)]),
       )
-      const codigoDe = (idLoja?: string): string => {
-        const cod = idLoja ? codigosLoja.get(idLoja) : ''
-        if (cod) return cod
-        // colaborador sem loja de registro/atuante vinculada
-        return 'escritorio'
-      }
+      // Sem loja resolvível no cadastro: deixa VAZIO (nunca 'escritorio' por omissão).
+      const codigoDe = (idLoja?: string): string => (idLoja ? codigosLoja.get(idLoja) || '' : '')
 
       // Ativos no mês: admitidos até o fim do mês, sem rescisão antes do fim.
       // data_rescisao só vale do contrato vigente; aqui basta rescisão >= fim.
@@ -258,12 +259,14 @@ export default function SalariosMensal() {
     gerarMatriz()
   }, [carregando, itens.length, mesFiltro, gerarMatriz])
 
-  // ===== filtro de loja e agrupamento por loja de REGISTRO =====
+  // ===== filtros: loja de registro e loja atuante =====
   const opçõesLoja = useMemo(() => {
     const mapa = new Map<string, LojaOpcao>()
     itens.forEach((i) => {
       const ch = normalizarChave(i.registro_loja)
       if (ch && !mapa.has(ch)) mapa.set(ch, { id: ch, codigo: i.registro_loja, nome: '' })
+      const chA = normalizarChave(i.loja_atuante)
+      if (chA && !mapa.has(chA)) mapa.set(chA, { id: chA, codigo: i.loja_atuante, nome: '' })
     })
     lojas.forEach((l) => {
       const ch = normalizarChave(l.codigo)
@@ -274,16 +277,20 @@ export default function SalariosMensal() {
 
   const itensFiltrados = useMemo(
     () =>
-      lojaFiltro === 'todas'
-        ? itens
-        : itens.filter((i) => normalizarChave(i.registro_loja) === lojaFiltro),
-    [itens, lojaFiltro],
+      itens.filter((i) => {
+        if (lojaFiltro !== 'todas' && normalizarChave(i.registro_loja) !== lojaFiltro) return false
+        if (lojaAtuanteFiltro !== 'todas' && normalizarChave(i.loja_atuante) !== lojaAtuanteFiltro)
+          return false
+        return true
+      }),
+    [itens, lojaFiltro, lojaAtuanteFiltro],
   )
 
+  // Grupos por loja de REGISTRO; linhas sem loja vão para o grupo 'Sem loja'
   const grupos = useMemo(() => {
     const mapa = new Map<string, SalarioMensalItem[]>()
     itensFiltrados.forEach((i) => {
-      const ch = normalizarChave(i.registro_loja)
+      const ch = normalizarChave(i.registro_loja) || SEM_LOJA
       if (!mapa.has(ch)) mapa.set(ch, [])
       mapa.get(ch)!.push(i)
     })
@@ -334,6 +341,40 @@ export default function SalariosMensal() {
   const pendentesLançamento = useMemo(
     () => itensFiltrados.filter((i) => !i.despesa_lancada),
     [itensFiltrados],
+  )
+
+  // ===== seleção (atestado de pagamento) =====
+  const alternarSeleção = (id: string, marcado: boolean) => {
+    setSelecionadas((prev) => {
+      const novo = new Set(prev)
+      if (marcado) novo.add(id)
+      else novo.delete(id)
+      return novo
+    })
+  }
+
+  const selecionarTodas = (marcar: boolean) => {
+    setSelecionadas((prev) => {
+      const novo = new Set(prev)
+      itensFiltrados.forEach((i) => {
+        if (marcar) novo.add(i.id)
+        else novo.delete(i.id)
+      })
+      return novo
+    })
+  }
+
+  const todasMarcadas =
+    itensFiltrados.length > 0 && itensFiltrados.every((i) => selecionadas.has(i.id))
+  const algumaMarcada = itensFiltrados.some((i) => selecionadas.has(i.id))
+
+  const linhasSelecionadas = useMemo(
+    () => itensFiltrados.filter((i) => selecionadas.has(i.id)),
+    [itensFiltrados, selecionadas],
+  )
+  const somaSelecionadas = useMemo(
+    () => Number(linhasSelecionadas.reduce((s, i) => s + (i.pagamento || 0), 0).toFixed(2)),
+    [linhasSelecionadas],
   )
 
   // ===== upload =====
@@ -489,6 +530,14 @@ export default function SalariosMensal() {
   // ===== edição (pagamento / status / rateio) =====
   const aplicarAtualização = (atualizado: SalarioMensalItem) => {
     setItens((prev) => prev.map((i) => (i.id === atualizado.id ? atualizado : i)))
+    if (atualizado.status_pagamento !== 'Pago') {
+      setSelecionadas((prev) => {
+        if (!prev.has(atualizado.id)) return prev
+        const novo = new Set(prev)
+        novo.delete(atualizado.id)
+        return novo
+      })
+    }
   }
 
   const salvarPagamento = async (item: SalarioMensalItem, novoPagamento: number) => {
@@ -528,6 +577,35 @@ export default function SalariosMensal() {
     }
   }
 
+  // Atestar pagamento por checkbox: Pendente/Agendado → Pago; desmarcar volta a Pendente
+  const alternarAtestado = async (item: SalarioMensalItem, atestado: boolean) => {
+    const novo: StatusPagamentoExibicao = atestado ? 'Pago' : 'Pendente'
+    try {
+      const atualizado = await atualizarSalarioMensal(item.id, { status_pagamento: novo })
+      aplicarAtualização(atualizado)
+    } catch (e: any) {
+      toast({
+        title: 'Erro ao atestar pagamento',
+        description: e?.message || 'Não foi possível gravar o status.',
+        variant: 'destructive',
+      })
+    }
+  }
+
+  const mudarLojaAtuante = async (item: SalarioMensalItem, código: string) => {
+    try {
+      const atualizado = await atualizarSalarioMensal(item.id, { loja_atuante: código })
+      aplicarAtualização(atualizado)
+      toast({ title: 'Loja atuante atualizada', description: `${item.nome} → ${código}.` })
+    } catch (e: any) {
+      toast({
+        title: 'Erro ao salvar loja atuante',
+        description: e?.message || 'Não foi possível gravar a loja atuante.',
+        variant: 'destructive',
+      })
+    }
+  }
+
   const mudarRateio = async (item: SalarioMensalItem, novo: boolean) => {
     try {
       const atualizado = await atualizarSalarioMensal(item.id, { ratear_retaguarda: novo })
@@ -545,6 +623,11 @@ export default function SalariosMensal() {
     try {
       await excluirSalarioMensal(item.id)
       setItens((prev) => prev.filter((i) => i.id !== item.id))
+      setSelecionadas((prev) => {
+        const novo = new Set(prev)
+        novo.delete(item.id)
+        return novo
+      })
       toast({ title: 'Linha excluída', description: `${item.nome} removido do mês.` })
     } catch (e: any) {
       toast({
@@ -631,7 +714,7 @@ export default function SalariosMensal() {
     }
   }
 
-  // ===== lançar despesas do mês =====
+  // ===== lançar despesas =====
   const buscarIdGrupoFuncionários = async (): Promise<string | undefined> => {
     try {
       const recs = await pb
@@ -675,7 +758,8 @@ export default function SalariosMensal() {
     }
   }
 
-  const lancarDespesas = async () => {
+  // Núcleo do lançamento (usado pelo mês inteiro e pelas selecionadas)
+  const lançarLinhas = async (alvo: SalarioMensalItem[], títuloOk: string) => {
     setLancando(true)
     let ok = 0
     let jáLançados = 0
@@ -689,7 +773,7 @@ export default function SalariosMensal() {
       const usuarioId = pb.authStore.record?.id || pb.authStore.model?.id || ''
       const usuarioNome = (pb.authStore.record as any)?.name || 'Usuário'
       const linhas = new Map<string, number>()
-      itensFiltrados.forEach((it) => {
+      alvo.forEach((it) => {
         montarDespesasLinha(it, lojasRateio).forEach((l) => {
           const k = `${l.loja}||${l.rubrica}`
           linhas.set(k, (linhas.get(k) || 0) + l.valor)
@@ -734,8 +818,8 @@ export default function SalariosMensal() {
         }
       }
       const agoraIso = new Date().toISOString()
-      const aMarcar = itensFiltrados.filter((it) => !it.despesa_lancada)
-      jáLançados = itensFiltrados.length - aMarcar.length
+      const aMarcar = alvo.filter((it) => !it.despesa_lancada)
+      jáLançados = alvo.length - aMarcar.length
       await Promise.all(
         aMarcar.map((it) =>
           atualizarSalarioMensal(it.id, {
@@ -746,11 +830,13 @@ export default function SalariosMensal() {
       )
       setItens((prev) =>
         prev.map((i) =>
-          i.despesa_lancada ? i : { ...i, despesa_lancada: true, despesa_lancada_em: agoraIso },
+          aMarcar.some((a) => a.id === i.id)
+            ? { ...i, despesa_lancada: true, despesa_lancada_em: agoraIso }
+            : i,
         ),
       )
       toast({
-        title: erros.length ? 'Lançamento com pendências' : 'Despesas do mês lançadas',
+        title: erros.length ? 'Lançamento com pendências' : títuloOk,
         description: `${ok} lançamento(s) gravado(s) em /despesas; ${jáLançados} já constavam como lançados (competência ${competênciaDe(mesFiltro)}).${erros.length ? ` Erros: ${erros.slice(0, 3).join('; ')}` : ''}`,
         variant: erros.length ? 'destructive' : undefined,
       })
@@ -765,6 +851,38 @@ export default function SalariosMensal() {
     }
   }
 
+  const lancarDespesas = () => lançarLinhas(itensFiltrados, 'Despesas do mês lançadas')
+  const lancarSelecionadas = () => {
+    if (linhasSelecionadas.length === 0) return
+    lançarLinhas(linhasSelecionadas, 'Despesas das selecionadas lançadas')
+  }
+
+  // Filtro de mês: Select com 12 meses + navegação entre anos
+  const [anoRef, setAnoRef] = useState(() => Number(mesAtual().slice(0, 4)))
+  const mesesNomes = [
+    'Janeiro',
+    'Fevereiro',
+    'Março',
+    'Abril',
+    'Maio',
+    'Junho',
+    'Julho',
+    'Agosto',
+    'Setembro',
+    'Outubro',
+    'Novembro',
+    'Dezembro',
+  ]
+  const mêsSelecionado = Number(mesFiltro.slice(5, 7))
+  const anoSelecionado = Number(mesFiltro.slice(0, 4))
+  const trocarMês = (m: number) => setMesFiltro(`${anoSelecionado}-${String(m).padStart(2, '0')}`)
+  const trocarAno = (a: number) => setMesFiltro(`${a}-${String(mêsSelecionado).padStart(2, '0')}`)
+
+  const opçãoAtuante = (i: SalarioMensalItem) => {
+    const ch = normalizarChave(i.loja_atuante)
+    return ch ? opçõesLoja.find((o) => o.id === ch) : undefined
+  }
+
   return (
     <div className="min-h-dvh bg-slate-50 p-4 md:p-6">
       <div className="space-y-4">
@@ -774,26 +892,83 @@ export default function SalariosMensal() {
             <p className="text-sm text-slate-500 mt-0.5">
               Pagamentos por loja de registro, despesa por loja atuante e lançamento em despesas.
             </p>
+            <p className="text-xs text-slate-500 mt-1 max-w-3xl">
+              Pagamento = líquido + por fora + comissões − vales, serve para agendamento bancário.
+              Despesa = pagamento + VT + alimentação (com Cred Pingo) + combustível + 13º, lançada
+              na loja atuante.
+            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1.5">
               <Label htmlFor="filtro-mes" className="text-xs text-slate-600 whitespace-nowrap">
                 Mês
               </Label>
+              <Select value={String(mêsSelecionado)} onValueChange={(v) => trocarMês(Number(v))}>
+                <SelectTrigger id="filtro-mes" className="h-8 w-[130px] text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {mesesNomes.map((nome, idx) => (
+                    <SelectItem key={nome} value={String(idx + 1)}>
+                      {nome}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 px-2 text-xs"
+                onClick={() => trocarAno(anoSelecionado - 1)}
+                aria-label="Ano anterior"
+              >
+                ‹
+              </Button>
               <Input
-                id="filtro-mes"
-                type="month"
-                value={mesFiltro}
-                onChange={(e) => setMesFiltro(e.target.value)}
-                className="h-8 w-[150px] text-xs"
+                id="filtro-ano"
+                type="number"
+                value={anoSelecionado}
+                onChange={(e) => {
+                  const a = Number(e.target.value)
+                  if (a >= 2000 && a <= 2100) trocarAno(a)
+                }}
+                className="h-8 w-[80px] text-xs"
+                aria-label="Ano"
               />
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 px-2 text-xs"
+                onClick={() => trocarAno(anoSelecionado + 1)}
+                aria-label="Ano seguinte"
+              >
+                ›
+              </Button>
             </div>
             <div className="flex items-center gap-1.5">
               <Label htmlFor="filtro-loja" className="text-xs text-slate-600 whitespace-nowrap">
                 Loja
               </Label>
               <Select value={lojaFiltro} onValueChange={setLojaFiltro}>
-                <SelectTrigger id="filtro-loja" className="h-8 w-[190px] text-xs">
+                <SelectTrigger id="filtro-loja" className="h-8 w-[170px] text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="todas">Todas as lojas</SelectItem>
+                  {opçõesLoja.map((o) => (
+                    <SelectItem key={o.id} value={o.id}>
+                      {rótuloLoja(o, o.codigo)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Label htmlFor="filtro-atuante" className="text-xs text-slate-600 whitespace-nowrap">
+                Loja atuante
+              </Label>
+              <Select value={lojaAtuanteFiltro} onValueChange={setLojaAtuanteFiltro}>
+                <SelectTrigger id="filtro-atuante" className="h-8 w-[170px] text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -876,7 +1051,7 @@ export default function SalariosMensal() {
               {lancando
                 ? 'Lançando…'
                 : pendentesLançamento.length > 0
-                  ? `Lançar despesas do mês (${pendentesLançamento.length})`
+                  ? `Lançar despesas do mês inteiro (${pendentesLançamento.length})`
                   : 'Reprocessar despesas do mês'}
             </Button>
           </div>
@@ -894,6 +1069,7 @@ export default function SalariosMensal() {
         ) : (
           <div className="space-y-5">
             {grupos.map((g) => {
+              const éSemLoja = g.chave === SEM_LOJA
               const totaisGrupo: Record<RubricaSalarios, number> = {
                 Salários: 0,
                 'Vale Transporte': 0,
@@ -910,8 +1086,16 @@ export default function SalariosMensal() {
                 <Card key={g.chave}>
                   <CardContent className="p-0">
                     <div className="flex items-center justify-between px-4 py-2 border-b border-slate-200 bg-slate-100/70">
-                      <h2 className="text-sm font-bold text-slate-800">
-                        {rótuloLoja(g.lojaOpcao, g.chave)}
+                      <h2
+                        className={
+                          éSemLoja
+                            ? 'text-sm font-bold text-amber-700'
+                            : 'text-sm font-bold text-slate-800'
+                        }
+                      >
+                        {éSemLoja
+                          ? `${SEM_LOJA} — corrija a loja de registro/atuante no cadastro ou abaixo`
+                          : rótuloLoja(g.lojaOpcao, g.chave)}
                       </h2>
                       <p className="text-xs text-slate-600">
                         Despesa do grupo: {formatarMoeda(Number(despesaGrupo.toFixed(2)))}
@@ -920,6 +1104,13 @@ export default function SalariosMensal() {
                     <Table>
                       <TableHeader>
                         <TableRow>
+                          <TableHead className="text-xs w-8">
+                            <Checkbox
+                              checked={todasMarcadas}
+                              onCheckedChange={(v) => selecionarTodas(v === true)}
+                              aria-label="Selecionar todas as linhas visíveis"
+                            />
+                          </TableHead>
                           <TableHead className="text-xs">Colaborador</TableHead>
                           <TableHead className="text-xs">Loja atuante</TableHead>
                           <TableHead className="text-xs text-right">Líquido</TableHead>
@@ -931,9 +1122,13 @@ export default function SalariosMensal() {
                           <TableHead className="text-xs text-right">Cred Pingo</TableHead>
                           <TableHead className="text-xs text-right">Alimentação</TableHead>
                           <TableHead className="text-xs text-right">Combustível</TableHead>
-                          <TableHead className="text-xs text-right">Pagamento</TableHead>
+                          <TableHead className="text-xs text-right">
+                            Pagamento (agendamento)
+                          </TableHead>
                           <TableHead className="text-xs">Status</TableHead>
-                          <TableHead className="text-xs text-right">Despesa</TableHead>
+                          <TableHead className="text-xs text-right">
+                            Despesa (loja atuante)
+                          </TableHead>
                           <TableHead className="text-xs">Rateio retaguarda</TableHead>
                           <TableHead className="text-xs text-right">Ações</TableHead>
                         </TableRow>
@@ -944,6 +1139,11 @@ export default function SalariosMensal() {
                             key={item.id}
                             item={item}
                             lojasRateio={lojasRateio}
+                            lojas={opçõesLoja}
+                            marcado={selecionadas.has(item.id)}
+                            onAlternarSeleção={alternarSeleção}
+                            onAtestar={alternarAtestado}
+                            onMudarLojaAtuante={mudarLojaAtuante}
                             onSalvarPagamento={salvarPagamento}
                             onRecalcular={recalcularPagamento}
                             onMudarStatus={mudarStatus}
@@ -954,8 +1154,8 @@ export default function SalariosMensal() {
                       </TableBody>
                       <TableFooter>
                         <TableRow className="bg-slate-100/70">
-                          <TableCell className="text-xs font-bold" colSpan={2}>
-                            Total {rótuloLoja(g.lojaOpcao, g.chave)}
+                          <TableCell className="text-xs font-bold" colSpan={3}>
+                            Total {éSemLoja ? SEM_LOJA : rótuloLoja(g.lojaOpcao, g.chave)}
                           </TableCell>
                           {RUBRICAS_SALARIOS.map((r) => (
                             <TableCell key={r} className="text-xs text-right font-bold">
@@ -976,7 +1176,7 @@ export default function SalariosMensal() {
             })}
 
             <Card>
-              <CardContent className="p-4">
+              <CardContent className="p-4 space-y-3">
                 <h2 className="text-sm font-bold text-slate-800 mb-2">Totais gerais por rubrica</h2>
                 <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-xs">
                   {RUBRICAS_SALARIOS.map((r) => (
@@ -988,9 +1188,28 @@ export default function SalariosMensal() {
                     </div>
                   ))}
                 </div>
-                <p className="text-sm text-slate-700 mt-3">
+                <p className="text-sm text-slate-700">
                   Despesa total do mês: {formatarMoeda(totalDespesa)}
                 </p>
+                <div className="flex flex-wrap items-center gap-3 pt-2 border-t">
+                  <Button
+                    size="sm"
+                    onClick={lancarSelecionadas}
+                    disabled={lancando || linhasSelecionadas.length === 0}
+                    className="h-8 text-xs"
+                  >
+                    {lancando
+                      ? 'Lançando…'
+                      : `Lançar despesas das selecionadas (${linhasSelecionadas.length})`}
+                  </Button>
+                  {linhasSelecionadas.length > 0 && (
+                    <p className="text-xs text-slate-700">
+                      {linhasSelecionadas.length} linha(s) marcada(s) · soma do Pagamento
+                      (agendamento):{' '}
+                      <span className="font-bold">{formatarMoeda(somaSelecionadas)}</span>
+                    </p>
+                  )}
+                </div>
               </CardContent>
             </Card>
           </div>
