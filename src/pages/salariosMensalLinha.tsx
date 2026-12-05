@@ -1,5 +1,14 @@
 import React from 'react'
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Label } from '@/components/ui/label'
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -118,6 +127,10 @@ export function LinhaSalario({
   const cancelar = () => {
     setEditando(false)
     setTexto('')
+  }
+
+  const cancelarEdição = () => {
+    setEditandoLinha(false)
   }
 
   const despesa = calcularDespesa(item)
@@ -377,7 +390,7 @@ export function LinhaSalario({
         </Popover>
       </TableCell>
       <TableCell className="text-xs">
-        {éEscritório ? (
+        {éRetaguarda ? (
           <div className="flex items-center gap-1.5">
             <Checkbox
               checked={!!item.ratear_retaguarda}
@@ -395,15 +408,119 @@ export function LinhaSalario({
         )}
       </TableCell>
       <TableCell className="text-xs text-right">
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-6 px-1.5 text-red-600 hover:text-red-800"
-          onClick={() => onExcluir(item)}
-          aria-label={`Excluir ${item.nome}`}
-        >
-          excluir
-        </Button>
+        {editandoLinha ? (
+          <Dialog
+            open={editandoLinha}
+            onOpenChange={(ab) => (ab ? setEditandoLinha(true) : cancelarEdição())}
+          >
+            <DialogContent className="max-w-md">
+              <DialogHeader>
+                <DialogTitle>Editar lançamento de {item.nome}</DialogTitle>
+                <DialogDescription>
+                  As alterações gravam direto na linha do mês na grade.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="col-span-2 space-y-1">
+                  <Label htmlFor={`ed-nome-${item.id}`}>Nome</Label>
+                  <Input
+                    id={`ed-nome-${item.id}`}
+                    value={form.nome}
+                    onChange={(e) => setForm({ ...form, nome: e.target.value })}
+                    autoComplete="off"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={`ed-reg-${item.id}`}>Loja de registro</Label>
+                  <Input
+                    id={`ed-reg-${item.id}`}
+                    value={form.registro_loja}
+                    onChange={(e) => setForm({ ...form, registro_loja: e.target.value })}
+                    autoComplete="off"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={`ed-atu-${item.id}`}>Loja atuante</Label>
+                  <Input
+                    id={`ed-atu-${item.id}`}
+                    value={form.loja_atuante}
+                    onChange={(e) => setForm({ ...form, loja_atuante: e.target.value })}
+                    autoComplete="off"
+                  />
+                </div>
+                {(
+                  [
+                    ['salario_liquido', 'Líquido'],
+                    ['por_fora', 'Por fora'],
+                    ['comissoes', 'Comissões'],
+                    ['vales', 'Vales'],
+                    ['status_pagamento', 'Status'],
+                  ] as const
+                ).map(([campo, rótulo]) => (
+                  <div key={campo} className="space-y-1">
+                    <Label htmlFor={`ed-${campo}-${item.id}`}>{rótulo}</Label>
+                    {campo === 'status_pagamento' ? (
+                      <Select
+                        value={form.status_pagamento}
+                        onValueChange={(v) =>
+                          setForm({ ...form, status_pagamento: v as StatusPagamentoExibicao })
+                        }
+                      >
+                        <SelectTrigger id={`ed-${campo}-${item.id}`} className="h-8 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {STATUS_ORDEM.map((s) => (
+                            <SelectItem key={s} value={s} className="text-xs">
+                              {s}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <Input
+                        id={`ed-${campo}-${item.id}`}
+                        inputMode="decimal"
+                        value={form[campo]}
+                        onChange={(e) => setForm({ ...form, [campo]: e.target.value })}
+                        autoComplete="off"
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
+              <DialogFooter>
+                <Button variant="outline" onClick={cancelarEdição} disabled={salvandoLinha}>
+                  Cancelar
+                </Button>
+                <Button onClick={salvarEdição} disabled={salvandoLinha}>
+                  {salvandoLinha ? 'Gravando…' : 'Gravar'}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        ) : null}
+        <div className="flex items-center justify-end gap-0.5">
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-6 px-1.5 text-slate-500 hover:text-slate-800"
+            onClick={abrirEdição}
+            aria-label={`Editar lançamento de ${item.nome}`}
+            title="Editar linha"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-6 px-1.5 text-red-600 hover:text-red-800"
+            onClick={() => onExcluir(item)}
+            aria-label={`Excluir ${item.nome}`}
+          >
+            excluir
+          </Button>
+        </div>
       </TableCell>
     </TableRow>
   )
