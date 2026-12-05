@@ -58,6 +58,7 @@ export type SubmoduloPermissao =
   | 'impostos'
   | 'contratos_locacao'
   | 'despesas'
+  | 'salarios_mensal'
   | 'cartao_empresa'
   | 'compras'
   | 'logistica'
@@ -331,6 +332,19 @@ const REGISTRO_MODULOS: ItemSubmoduloConfig[] = [
     descricao: 'Lançamentos mensais de despesas, boletos, CMV, grupos e DRE por loja',
     grupo: 'Gestão',
     ordem: 12,
+  },
+  {
+    id: 'salarios_mensal',
+    nome: 'Salários',
+    descricao:
+      'Folha mensal por loja de registro: importação XLSX, pagamento, despesa por loja atuante e lançamento em Despesas',
+    grupo: 'Gestão',
+    ordem: 12.5,
+    padroesPerfil: {
+      Administrador: TOTAL_TOTAL,
+      Financeiro: TOTAL_TOTAL,
+      'Auxiliar Financeiro': TOTAL_SEM_EXCLUIR,
+    },
   },
   {
     id: 'cartao_empresa',

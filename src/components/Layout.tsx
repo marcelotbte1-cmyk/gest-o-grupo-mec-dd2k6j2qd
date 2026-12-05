@@ -51,6 +51,7 @@ import {
   PackageMinus,
   QrCode,
   NotebookText,
+  Banknote,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -304,6 +305,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           path: '/despesas',
           icon: Wallet,
           visible: can('despesas', 'visualizar') || isAdmin || perfil === 'Financeiro',
+        },
+        {
+          label: 'Salários',
+          path: '/salarios',
+          icon: Banknote,
+          visible: can('salarios_mensal', 'visualizar') || isAdmin || perfil === 'Financeiro',
         },
         {
           label: 'Pix Fornecedor',

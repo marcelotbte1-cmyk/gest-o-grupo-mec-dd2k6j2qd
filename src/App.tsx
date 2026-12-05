@@ -76,6 +76,7 @@ import { AssinaturaPacotePublica } from '@/pages/AssinaturaPacotePublica'
 import { HoleritesPage } from '@/pages/Holerites'
 import { PoliticaSalarial } from '@/pages/PoliticaSalarial'
 import { ResumoContabilidade } from '@/pages/ResumoContabilidade'
+import SalariosMensal from '@/pages/SalariosMensal'
 import NotFound from '@/pages/NotFound'
 
 import {
@@ -360,6 +361,14 @@ export function App() {
                   element={
                     <ProtectedRoute submodulo="despesas" acao="visualizar">
                       <Despesas />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/salarios"
+                  element={
+                    <ProtectedRoute submodulo="salarios_mensal" acao="visualizar">
+                      <SalariosMensal />
                     </ProtectedRoute>
                   }
                 />

@@ -27,6 +27,11 @@ import {
 import { toast } from '@/hooks/use-toast'
 import { minutosParaHora, horaParaMinutos } from '@/lib/pontoCalculos'
 import {
+  PopoverAtestadoFaltas,
+  ItemAtestadoFalta,
+  resumoAtestadoFaltas,
+} from '@/components/rh/PopoverAtestadoFaltas'
+import {
   CabecalhoOrdenavel,
   alternarOrdenacao,
   ordenarLista,
@@ -243,6 +248,42 @@ export const ResumoContabilidade: React.FC = () => {
 
         return item
       }),
+    )
+  }
+
+  // Atestados e Faltas: itens detalhados por colaborador, gravados no campo itens JSON
+  const obterItensAtestadoFaltas = (colaboradorId: string): ItemAtestadoFalta[] => {
+    const it = itens.find((i) => i.colaborador_id === colaboradorId) as
+      | (ItemResumoContabilidade & { atestado_faltas_itens?: ItemAtestadoFalta[] })
+      | undefined
+    return it?.atestado_faltas_itens || []
+  }
+
+  const handleAlterarItensAtestadoFaltas = (
+    colaboradorId: string,
+    novosItens: ItemAtestadoFalta[],
+  ) => {
+    if (estaFechado || modoTodas) return
+    setItens((prev) =>
+      prev.map((it) =>
+        it.colaborador_id === colaboradorId
+          ? ({ ...it, atestado_faltas_itens: novosItens } as ItemResumoContabilidade)
+          : it,
+      ),
+    )
+    // Recalcula os contadores resumidos que alimentam contabilidade
+    const diasAtest = novosItens
+      .filter((i) => i.tipo === 'Atestado')
+      .reduce((s, i) => s + (Number(i.dias) || 0), 0)
+    const diasFalta = novosItens
+      .filter((i) => i.tipo === 'Falta')
+      .reduce((s, i) => s + (Number(i.dias) || 0), 0)
+    setItens((prev2) =>
+      prev2.map((it) =>
+        it.colaborador_id === colaboradorId
+          ? { ...it, dias_atestado: diasAtest, dias_falta: diasFalta }
+          : it,
+      ),
     )
   }
 
@@ -671,19 +712,12 @@ export const ResumoContabilidade: React.FC = () => {
                     />
                     <CabecalhoOrdenavel
                       campo="dias_atestado"
-                      label="Atestados"
+                      label="Atestado / Faltas"
                       ordenacao={ordenacao}
                       onOrdenar={handleOrdenar}
                       alinhamento="center"
-                      className="py-2 px-1 w-[65px]"
-                    />
-                    <CabecalhoOrdenavel
-                      campo="dias_falta"
-                      label="Faltas"
-                      ordenacao={ordenacao}
-                      onOrdenar={handleOrdenar}
-                      alinhamento="center"
-                      className="py-2 px-1 w-[60px]"
+                      className="py-2 px-1 w-[120px]"
+                      title="Clique na célula para editar atestados e faltas"
                     />
                     <CabecalhoOrdenavel
                       campo="horas_extras_60_minutos"
@@ -799,39 +833,14 @@ export const ResumoContabilidade: React.FC = () => {
                         {it.loja_registro_nome || '—'}
                       </td>
 
-                      {/* Dias Atestado */}
+                      {/* Atestado/Faltas — célula-resumo clicável */}
                       <td className="py-1.5 px-1 text-center">
-                        <Input
-                          type="number"
-                          min={0}
+                        <PopoverAtestadoFaltas
                           disabled={estaFechado || modoTodas}
-                          value={it.dias_atestado ?? 0}
-                          onChange={(e) =>
-                            handleAlterarItem(
-                              it.colaborador_id,
-                              'dias_atestado',
-                              parseInt(e.target.value, 10) || 0,
-                            )
+                          itens={obterItensAtestadoFaltas(it.colaborador_id)}
+                          onChange={(novosItens) =>
+                            handleAlterarItensAtestadoFaltas(it.colaborador_id, novosItens)
                           }
-                          className="h-6 w-[56px] text-[11px] font-mono text-center p-1 mx-auto"
-                        />
-                      </td>
-
-                      {/* Dias Falta */}
-                      <td className="py-1.5 px-1 text-center">
-                        <Input
-                          type="number"
-                          min={0}
-                          disabled={estaFechado || modoTodas}
-                          value={it.dias_falta ?? 0}
-                          onChange={(e) =>
-                            handleAlterarItem(
-                              it.colaborador_id,
-                              'dias_falta',
-                              parseInt(e.target.value, 10) || 0,
-                            )
-                          }
-                          className="h-6 w-[52px] text-[11px] font-mono text-center p-1 mx-auto text-red-600 font-bold"
                         />
                       </td>
 
