@@ -49,7 +49,7 @@ function parseNumeroBr(s: string): number {
 // Último valor monetário do trecho (coluna de valor fica à direita);
 // descarta anos (1900–2100) e, no fallback inteiro, números triviais (< 10).
 function ultimoValorDeSegmento(seg: string): number | null {
-  const bruto = seg.match(/[0-9][0-9.,]*/g) || []
+  const bruto: string[] = seg.match(/[0-9][0-9.,]*/g) || []
   const vivos = bruto.map(parseNumeroBr).filter((n) => n > 0 && !(n >= 1900 && n <= 2100))
   if (!vivos.length) return null
   const comDecimais = bruto.filter((b) => b.includes(','))

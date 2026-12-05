@@ -35,6 +35,7 @@ import type { SalarioMensalItem, StatusPagamentoExibicao, RubricaSalarios } from
 import { RUBRICAS_SALARIOS, montarDespesasLinha } from '@/types/salarios'
 import {
   atualizarSalarioMensal,
+  chaveDe,
   criarSalarioMensal,
   excluirSalarioMensal,
   importarSalariosMensal,
@@ -47,19 +48,26 @@ import {
   parsePlanilhaSalarios,
 } from '@/services/salariosImportParser'
 import { salvarLancamentoDespesa } from '@/services/despesas'
+import {
+  extrairHoleritesDoPdf,
+  listarVinculosHolerite,
+  salvarVinculoHolerite,
+  type HoleriteRecebido,
+} from './salariosHoleriteImport'
+import { casarColaboradorPorNome } from '@/services/holeritesPdfParser'
 import { LinhaSalario, rubricaLabel } from './salariosMensalLinha'
 import {
   competênciaDe,
   últimoDiaDoMês,
   mesAtual,
   normalizarChave,
+  normalizarNome,
   rótuloLoja,
   SEM_LOJA,
   type LojaOpcao,
 } from './salariosMensalUtil'
 
 const ID_IDEMPOTENTE = 'salarios_mensal'
-
 export default function SalariosMensal() {
   const { toast } = useToast()
 
@@ -70,7 +78,15 @@ export default function SalariosMensal() {
   const [carregando, setCarregando] = useState(true)
   const [importando, setImportando] = useState(false)
   const [lancando, setLancando] = useState(false)
+  const [matrizGerando, setMatrizGerando] = useState(false)
   const arquivoRef = useRef<HTMLInputElement>(null)
+  const pdfRef = useRef<HTMLInputElement>(null)
+  const [holerites, setHolerites] = useState<HoleriteRecebido[]>([])
+  const [vinculos, setVinculos] = useState<Map<string, string>>(new Map())
+  const [colaboradores, setColaboradores] = useState<{ id: string; nome_completo: string }[]>([])
+  const [processandoHolerites, setProcessandoHolerites] = useState(false)
+  const [nãoIdentificadosAberto, setNãoIdentificadosAberto] = useState(false)
+  const [vincSel, setVincSel] = useState<Record<string, string>>({})
 
   const carregarLojas = useCallback(async () => {
     try {
@@ -116,6 +132,131 @@ export default function SalariosMensal() {
   useEffect(() => {
     recarregar(mesFiltro)
   }, [mesFiltro, recarregar])
+
+  // Colaboradores + vínculos existentes (para casamento por nome e painel)
+  useEffect(() => {
+    let vivo = true
+    ;(async () => {
+      try {
+        const recs = await pb
+          .collection('colaboradores')
+          .getFullList<{ id: string; nome_completo: string }>({ sort: 'nome_completo' })
+        if (vivo) setColaboradores(recs.map((r) => ({ id: r.id, nome_completo: r.nome_completo })))
+      } catch {
+        /* painel segue sem sugestão */
+      }
+      const v = await listarVinculosHolerite()
+      if (vivo) setVinculos(v)
+    })()
+    return () => {
+      vivo = false
+    }
+  }, [])
+
+  // ===== matriz por colaborador: gera linha zerada para cada ATIVO no mês =====
+  const gerarMatriz = useCallback(async () => {
+    setMatrizGerando(true)
+    try {
+      const [a, m] = mesFiltro.split('-').map(Number)
+      if (!a || !m) throw new Error('Mês inválido.')
+      const fim = últimoDiaDoMês(mesFiltro)
+      const ini = `${a}-${String(m).padStart(2, '0')}-01`
+      const codigosLoja = new Map(
+        lojas.map((l) => [l.id, normalizarChave(l.codigo) || normalizarChave(l.nome)]),
+      )
+      const codigoDe = (idLoja?: string): string => {
+        const cod = idLoja ? codigosLoja.get(idLoja) : ''
+        if (cod) return cod
+        // colaborador sem loja de registro/atuante vinculada
+        return 'escritorio'
+      }
+
+      // Ativos no mês: admitidos até o fim do mês, sem rescisão antes do fim.
+      // data_rescisao só vale do contrato vigente; aqui basta rescisão >= fim.
+      const recs = await pb.collection('colaboradores').getFullList<{
+        id: string
+        nome_completo: string
+        situacao: string
+        data_admissao?: string
+        data_rescisao?: string
+        loja_registro_id?: string
+        loja_atuante_id?: string
+      }>({
+        filter: pb.filter("situacao = 'Ativo' && data_admissao <= {:fim}", { fim: fim }),
+      })
+
+      const ativos = recs.filter((c) => {
+        if (c.data_admissao && c.data_admissao.slice(0, 10) > fim) return false
+        if (c.data_rescisao && c.data_rescisao.slice(0, 10) < ini) return false
+        return true
+      })
+
+      const existentes = await listarSalariosMensal(mesFiltro)
+      const chaves = new Set(existentes.map((e) => chaveDe(e)))
+      let criadas = 0
+      for (const c of ativos) {
+        const registro = codigoDe(c.loja_registro_id)
+        const atuante = codigoDe(c.loja_atuante_id) || registro
+        const payload: Omit<SalarioMensalItem, 'id' | 'created' | 'updated'> = {
+          mes_pagto: mesFiltro,
+          registro_loja: registro,
+          loja_atuante: atuante,
+          nome: c.nome_completo,
+          salario_liquido: 0,
+          por_fora: 0,
+          comissoes: 0,
+          vales: 0,
+          adiantamento: 0,
+          decimo_terceiro: 0,
+          vale_transporte: 0,
+          cred_pingo: 0,
+          alimentacao: 0,
+          combustivel: 0,
+          pagamento: 0,
+          status_pagamento: 'Pendente',
+          ratear_retaguarda: false,
+          despesa_lancada: false,
+        }
+        if (chaves.has(chaveDe(payload as SalarioMensalItem))) continue
+        await criarSalarioMensal(payload)
+        chaves.add(chaveDe(payload as SalarioMensalItem))
+        criadas++
+      }
+      if (criadas > 0) {
+        await recarregar(mesFiltro)
+        toast({
+          title: 'Matriz gerada',
+          description: `${criadas} linha(s) de colaboradores ativos em ${competênciaDe(mesFiltro)}.`,
+        })
+      } else {
+        toast({
+          title: 'Matriz em dia',
+          description: `Todos os colaboradores ativos já têm linha em ${competênciaDe(mesFiltro)}.`,
+        })
+      }
+    } catch (e: any) {
+      toast({
+        title: 'Erro ao gerar matriz',
+        description: e?.message || 'Falha ao listar colaboradores ativos.',
+        variant: 'destructive',
+      })
+    } finally {
+      setMatrizGerando(false)
+    }
+  }, [mesFiltro, lojas, recarregar, toast])
+
+  // Gera a matriz automaticamente ao abrir um mês sem lançamentos.
+  const geradaPara = useRef<string | null>(null)
+  useEffect(() => {
+    if (carregando) return
+    if (itens.length > 0) {
+      geradaPara.current = mesFiltro
+      return
+    }
+    if (geradaPara.current === mesFiltro) return
+    geradaPara.current = mesFiltro
+    gerarMatriz()
+  }, [carregando, itens.length, mesFiltro, gerarMatriz])
 
   // ===== filtro de loja e agrupamento por loja de REGISTRO =====
   const opçõesLoja = useMemo(() => {
@@ -219,6 +360,129 @@ export default function SalariosMensal() {
     } finally {
       setImportando(false)
       if (arquivoRef.current) arquivoRef.current.value = ''
+    }
+  }
+
+  // ===== importar holerites em PDF =====
+  const aplicarHolerite = async (
+    h: HoleriteRecebido,
+    colaboradorId: string | undefined,
+    linhaAlvo?: SalarioMensalItem,
+  ): Promise<boolean> => {
+    const comp = h.competencia || mesFiltro
+    // linha existente do mês (casada por nome normalizado)
+    let alvo = linhaAlvo
+    if (!alvo) {
+      const lista = comp === mesFiltro ? itens : await listarSalariosMensal(comp)
+      const norm = normalizarNome(h.nome)
+      alvo = lista.find((i) => normalizarNome(i.nome) === norm)
+      if (!alvo) {
+        // tenta pelas rubricas do holerite sem linha: nada a preencher
+        return false
+      }
+    }
+    if (alvo.despesa_lancada) return false // despesa já lançada não é reescrita
+    const v = h.valores
+    const mesclado = {
+      ...alvo,
+      salario_liquido: v.salario_liquido ?? alvo.salario_liquido,
+      adiantamento: v.adiantamento ?? alvo.adiantamento,
+      vale_transporte: v.vale_transporte ?? alvo.vale_transporte,
+      alimentacao: v.alimentacao ?? alvo.alimentacao,
+      combustivel: v.combustivel ?? alvo.combustivel,
+      decimo_terceiro: v.decimo_terceiro ?? alvo.decimo_terceiro,
+    }
+    const atualizado = await atualizarSalarioMensal(alvo.id, {
+      salario_liquido: mesclado.salario_liquido,
+      adiantamento: mesclado.adiantamento,
+      vale_transporte: mesclado.vale_transporte,
+      alimentacao: mesclado.alimentacao,
+      combustivel: mesclado.combustivel,
+      decimo_terceiro: mesclado.decimo_terceiro,
+      pagamento: calcularPagamento(mesclado),
+      // status_pagamento NÃO vai no payload: preserva Pago/Agendado
+    } as any)
+    if (comp === mesFiltro) aplicarAtualização(atualizado)
+    return true
+  }
+
+  const aoEscolherHolerites = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setProcessandoHolerites(true)
+    try {
+      const recebidos = await extrairHoleritesDoPdf(file)
+      if (!recebidos.length) {
+        toast({
+          title: 'Nenhum holerite reconhecido',
+          description: 'Não encontrei recibos com nome e valores no PDF.',
+        })
+        return
+      }
+      const vinc = await listarVinculosHolerite()
+      setVinculos(vinc)
+      let ok = 0
+      const pendentes: HoleriteRecebido[] = []
+      for (const h of recebidos) {
+        const norm = normalizarNome(h.nome)
+        let colabId = vinc.get(norm)
+        if (!colabId) {
+          const casado = casarColaboradorPorNome(
+            h.nome,
+            colaboradores.map((c) => ({ ...c, situacao: 'Ativo' })) as any,
+          )
+          colabId = casado?.id
+          if (colabId) {
+            // grava o vínculo para valer nos meses seguintes
+            salvarVinculoHolerite(h.nome, colabId).catch(() => undefined)
+            setVinculos((prev) => new Map(prev).set(norm, colabId!))
+          }
+        }
+        if (!colabId) {
+          pendentes.push(h)
+          continue
+        }
+        const aplicado = await aplicarHolerite(h, colabId)
+        if (aplicado) ok++
+        else pendentes.push(h)
+      }
+      setHolerites(pendentes)
+      toast({
+        title: 'Holerites processados',
+        description: `${ok} preenchido(s) na grade; ${pendentes.length} não identificado(s).`,
+        variant: pendentes.length ? undefined : undefined,
+      })
+      if (ok > 0) await recarregar(mesFiltro)
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao importar holerites',
+        description: err?.message || 'Falha ao ler o PDF.',
+        variant: 'destructive',
+      })
+    } finally {
+      setProcessandoHolerites(false)
+      if (pdfRef.current) pdfRef.current.value = ''
+    }
+  }
+
+  const vincularHolerite = async (h: HoleriteRecebido, colaboradorId: string) => {
+    try {
+      await salvarVinculoHolerite(h.nome, colaboradorId)
+      setVinculos((prev) => new Map(prev).set(normalizarNome(h.nome), colaboradorId))
+      const aplicado = await aplicarHolerite(h, colaboradorId)
+      setHolerites((prev) => prev.filter((x) => x.chave !== h.chave))
+      toast({
+        title: aplicado ? 'Holerite vinculado e preenchido' : 'Vínculo gravado',
+        description: aplicado
+          ? `${h.nome} vinculado à grade; os próximos meses já casam sozinhos.`
+          : `${h.nome} vinculado, mas não há linha dele em ${competênciaDe(h.competencia || mesFiltro)} para preencher.`,
+      })
+    } catch (e: any) {
+      toast({
+        title: 'Erro ao vincular',
+        description: e?.message || 'Não foi possível gravar o vínculo.',
+        variant: 'destructive',
+      })
     }
   }
 
@@ -550,6 +814,14 @@ export default function SalariosMensal() {
               onChange={aoEscolherArquivo}
               aria-label="Planilha de salários"
             />
+            <input
+              ref={pdfRef}
+              type="file"
+              accept="application/pdf,.pdf"
+              className="hidden"
+              onChange={aoEscolherHolerites}
+              aria-label="Holerites em PDF"
+            />
             <Button
               size="sm"
               onClick={() => arquivoRef.current?.click()}
@@ -557,6 +829,34 @@ export default function SalariosMensal() {
               className="h-8 text-xs"
             >
               {importando ? 'Importando…' : 'Importar planilha'}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => pdfRef.current?.click()}
+              disabled={processandoHolerites}
+              className="h-8 text-xs"
+            >
+              {processandoHolerites ? 'Lendo PDF…' : 'Importar holerites (PDF)'}
+            </Button>
+            {holerites.length > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setNãoIdentificadosAberto(true)}
+                className="h-8 text-xs border-amber-300 text-amber-700 hover:bg-amber-50"
+              >
+                Não identificados ({holerites.length})
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={gerarMatriz}
+              disabled={matrizGerando}
+              className="h-8 text-xs"
+            >
+              {matrizGerando ? 'Gerando matriz…' : 'Gerar matriz dos ativos'}
             </Button>
             <Button
               size="sm"
@@ -769,6 +1069,84 @@ export default function SalariosMensal() {
             </Button>
             <Button onClick={salvarManual} disabled={manualSalvando}>
               {manualSalvando ? 'Gravando…' : 'Gravar'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={nãoIdentificadosAberto} onOpenChange={setNãoIdentificadosAberto}>
+        <DialogContent className="max-w-2xl max-h-[90dvh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Holerites não identificados</DialogTitle>
+            <DialogDescription>
+              Vincule cada recibo ao colaborador correspondente. O vínculo fica gravado e vale para
+              os meses seguintes.
+            </DialogDescription>
+          </DialogHeader>
+          {holerites.length === 0 ? (
+            <p className="text-sm text-slate-500 py-6 text-center">
+              Nenhum holerite pendente de identificação.
+            </p>
+          ) : (
+            <div className="space-y-4">
+              {holerites.map((h) => (
+                <div key={h.chave} className="border rounded p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900">{h.nome}</p>
+                      <p className="text-xs text-slate-500">
+                        {h.registroLojaCodigo && `${h.registroLojaCodigo} · `}
+                        {h.competencia ? competênciaDe(h.competencia) : 'competência não lida'}
+                        {' · '}
+                        líquido {formatarMoeda(h.valores.salario_liquido || 0)}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-0.5 text-xs text-slate-600">
+                    <span>Adiantamento: {formatarMoeda(h.valores.adiantamento || 0)}</span>
+                    <span>VT: {formatarMoeda(h.valores.vale_transporte || 0)}</span>
+                    <span>Alimentação: {formatarMoeda(h.valores.alimentacao || 0)}</span>
+                    <span>Combustível: {formatarMoeda(h.valores.combustivel || 0)}</span>
+                    <span>13º: {formatarMoeda(h.valores.decimo_terceiro || 0)}</span>
+                  </div>
+                  <div className="flex items-end gap-2">
+                    <div className="flex-1 space-y-1">
+                      <Label htmlFor={`vinc-${h.chave}`}>Colaborador</Label>
+                      <Select
+                        value={vincSel[h.chave] || ''}
+                        onValueChange={(v) => setVincSel((prev) => ({ ...prev, [h.chave]: v }))}
+                      >
+                        <SelectTrigger id={`vinc-${h.chave}`} className="h-8 text-xs">
+                          <SelectValue placeholder="Selecione o colaborador" />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-72">
+                          {colaboradores.map((c) => (
+                            <SelectItem key={c.id} value={c.id} className="text-xs">
+                              {c.nome_completo}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <Button
+                      size="sm"
+                      className="h-8 text-xs"
+                      disabled={!vincSel[h.chave]}
+                      onClick={() => {
+                        const id = vincSel[h.chave]
+                        if (id) vincularHolerite(h, id)
+                      }}
+                    >
+                      Vincular e preencher
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setNãoIdentificadosAberto(false)}>
+              Fechar
             </Button>
           </DialogFooter>
         </DialogContent>

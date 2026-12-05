@@ -8,6 +8,11 @@ export function normalizarChave(s: string): string {
     .replace(/[^a-z0-9]/g, '')
 }
 
+// Nome de pessoa normalizado para casamento (acentos, pontuação, espaços e caixa fora)
+export function normalizarNome(s: string): string {
+  return normalizarChave(s)
+}
+
 export interface LojaOpcao {
   id: string
   codigo: string
