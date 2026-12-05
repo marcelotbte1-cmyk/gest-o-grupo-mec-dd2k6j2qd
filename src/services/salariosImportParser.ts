@@ -136,10 +136,21 @@ function lerNumero(v: unknown): number {
 const CAMPOS: Record<string, keyof SalariosPlanilhaLinha> = {
   mespagto: 'mes_pagto',
   mespagamento: 'mes_pagto',
+  mespagamentode: 'mes_pagto',
   mes: 'mes_pagto',
+  competencia: 'mes_pagto',
   registro: 'registro_loja',
+  reg: 'registro_loja',
+  lojaregistro: 'registro_loja',
   lojaatual: 'loja_atuante',
   lojaatuante: 'loja_atuante',
+  lojadatuante: 'loja_atuante',
+  lojaatuacao: 'loja_atuante',
+  nomecolaborador: 'nome',
+  nomecompleto: 'nome',
+  funcionario: 'nome',
+  colaborador: 'nome',
+  empregado: 'nome',
   nome: 'nome',
   salarioliquido: 'salario_liquido',
   liquido: 'salario_liquido',
@@ -156,7 +167,54 @@ const CAMPOS: Record<string, keyof SalariosPlanilhaLinha> = {
   combustivel: 'combustivel',
 }
 
-export function parsePlanilhaSalarios(data: ArrayBuffer): {
+// Classificação tolerante de uma célula de cabeçalho: casamento exato primeiro
+// (tabela CAMPOS), depois equivalências por trecho — tudo já sem acento,
+// pontuação, espaços extras e em minúsculas.
+function classificarCélula(c: string): keyof SalariosPlanilhaLinha | null {
+  if (!c) return null
+  if (CAMPOS[c]) return CAMPOS[c]
+  if (
+    c.includes('atuante') ||
+    c.includes('atuacao') ||
+    c.endsWith('atual') ||
+    c.includes('lotacaode')
+  )
+    return 'loja_atuante'
+  if (c.includes('registro') || c === 'filial' || c === 'lotacao' || c === 'loja')
+    return 'registro_loja'
+  if (
+    (c.startsWith('nome') ||
+      c.includes('colaborador') ||
+      c.includes('funcionario') ||
+      c.includes('empregado')) &&
+    !c.includes('loja')
+  )
+    return 'nome'
+  if (c.startsWith('mes') || c.includes('mespagto') || c.includes('competencia')) return 'mes_pagto'
+  if (c.includes('transporte')) return 'vale_transporte'
+  if (c.includes('liquido')) return 'salario_liquido'
+  if (c.includes('porfora')) return 'por_fora'
+  if (c.includes('comiss')) return 'comissoes'
+  if (c.includes('vale')) return 'vales'
+  if (c.includes('13') || c.includes('decimo')) return 'decimo_terceiro'
+  if (c.includes('adiant')) return 'adiantamento'
+  if (c.includes('pingo')) return 'cred_pingo'
+  if (c.includes('aliment')) return 'alimentacao'
+  if (c.includes('combust')) return 'combustivel'
+  return null
+}
+
+// 'Escritório' e variantes viram 'Retaguarda' já na gravação (nome do cadastro).
+export function normalizarLojaImportada(s: string): string {
+  const n = NORMALIZAR(s)
+  if (!n) return ''
+  return /^(escritorio|esc|retaguarda|ret|matriz)$/.test(n) ? 'Retaguarda' : s.trim()
+}
+
+export function parsePlanilhaSalarios(
+  data: ArrayBuffer,
+  mêsEsperado?: string, // competência selecionada na tela, usada se a coluna Mês pagto falhar
+): {
   mes: string
   linhas: SalariosPlanilhaLinha[]
 } {
@@ -166,34 +224,56 @@ export function parsePlanilhaSalarios(data: ArrayBuffer): {
   const rows: unknown[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null, raw: true })
   if (!rows.length) throw new Error('A planilha está vazia.')
 
+  // Competência escolhida na tela (aaaa-mm) como fallback quando a coluna Mês
+  // pagto falhar em alguma linha.
+  const mêsNormalizado = /^\d{4}-\d{2}$/.test(mêsEsperado || '') ? (mêsEsperado as string) : ''
+
+  // Varre as primeiras linhas procurando a que contém simultaneamente colunas
+  // equivalentes a Mês pagto, Registro e Nome (cabeçalho pode não ser a 1ª linha
+  // nem usar os rótulos exatos). Sem trio completo, guarda a melhor linha com
+  // Nome + Registro.
   let headerIdx = -1
   let map: Record<string, number> = {}
-  for (let i = 0; i < rows.length; i++) {
+  let melhor: { idx: number; map: Record<string, number> } | null = null
+  const limite = Math.min(rows.length, 30)
+  for (let i = 0; i < limite; i++) {
     const cells = (rows[i] || []).map((c) => NORMALIZAR(String(c ?? '')))
-    const nomeCol = cells.findIndex((c) => c === 'nome')
-    const registroCol = cells.findIndex((c) => c === 'registro')
-    if (nomeCol >= 0 && registroCol >= 0) {
+    if (cells.every((c) => !c)) continue
+    const m: Record<string, number> = {}
+    cells.forEach((c, idx) => {
+      const campo = classificarCélula(c)
+      if (campo && m[campo] == null) m[campo] = idx
+    })
+    if (m.nome != null && m.registro_loja != null && m.mes_pagto != null) {
       headerIdx = i
-      map = {}
-      cells.forEach((c, idx) => {
-        if (CAMPOS[c]) map[CAMPOS[c]] = idx
-      })
+      map = m
       break
     }
+    if (
+      m.nome != null &&
+      m.registro_loja != null &&
+      (!melhor || Object.keys(m).length > Object.keys(melhor.map).length)
+    ) {
+      melhor = { idx: i, map: m }
+    }
   }
-  if (headerIdx < 0)
+  if (headerIdx < 0 && melhor) {
+    headerIdx = melhor.idx
+    map = melhor.map
+  }
+  if (headerIdx < 0 || map.nome == null || map.registro_loja == null)
     throw new Error('Não encontrei as colunas Mês pagto/Registro/Nome na planilha.')
 
   const linhas: SalariosPlanilhaLinha[] = []
   for (let i = headerIdx + 1; i < rows.length; i++) {
     const row = rows[i] || []
     const nome = String(row[map.nome] ?? '').trim()
-    const registro = String(row[map.registro] ?? '').trim()
+    const registro = String(row[map.registro_loja] ?? '').trim()
     if (!nome && !registro) continue // linha vazia
     if (/^total/i.test(nome) || /^total/i.test(registro)) continue
 
     const mesBruto = map.mes_pagto != null ? row[map.mes_pagto] : null
-    const mes = lerMes(mesBruto)
+    const mes = lerMes(mesBruto) || mêsNormalizado
     if (!mes)
       throw new Error(
         `Linha ${i + 1}: Mês pagto inválido ("${String(mesBruto ?? '')}") — esperado mm/aaaa.`,

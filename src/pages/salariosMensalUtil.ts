@@ -13,6 +13,21 @@ export function normalizarNome(s: string): string {
   return normalizarChave(s)
 }
 
+// Retaguarda é o nome usado no cadastro de colaboradores; 'Escritório' (e
+// variantes) gravado por imports antigos é tratado como Retaguarda na leitura.
+const CHAVES_RETAGUARDA = new Set(['escritorio', 'esc', 'retaguarda', 'ret', 'matriz'])
+export const RÓTULO_RETAGUARDA = 'Retaguarda'
+
+export function éLojaRetaguarda(s: string): boolean {
+  return CHAVES_RETAGUARDA.has(normalizarChave(s))
+}
+
+// Chave de filtro/agrupamento: normaliza e unifica Escritório → Retaguarda
+export function chaveLojaExibida(s: string): string {
+  const n = normalizarChave(s)
+  return CHAVES_RETAGUARDA.has(n) ? 'retaguarda' : n
+}
+
 export interface LojaOpcao {
   id: string
   codigo: string
@@ -31,7 +46,7 @@ export function rótuloLoja(opcao: LojaOpcao | undefined, cru: string): string {
   const n = normalizarChave(t)
   const m = PREFIXO_LOJA_RE.exec(n)
   if (m) return `Loja ${m[1].padStart(2, '0')}`
-  if (/^(escritorio|esc|retaguarda|ret|matriz)/.test(n)) return 'Escritório'
+  if (/^(escritorio|esc|retaguarda|ret|matriz)/.test(n)) return RÓTULO_RETAGUARDA
   return capitalizarTitulo(t)
 }
 
