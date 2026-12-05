@@ -97,7 +97,7 @@ export interface LinhaImportacaoSalarios {
   combustivel: number
 }
 
-function chaveDe(l: {
+export function chaveDe(l: {
   mes_pagto: string
   registro_loja: string
   loja_atuante: string

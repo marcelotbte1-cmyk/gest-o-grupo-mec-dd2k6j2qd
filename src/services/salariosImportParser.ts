@@ -1,3 +1,4 @@
+// Parser da planilha de salários (Financeiro)
 import * as XLSX from 'xlsx'
 import type { SalarioMensalItem } from '@/types/salarios'
 
@@ -27,33 +28,106 @@ export interface SalariosPlanilhaLinha {
 
 const MES_RE = /^(\d{1,2})\/(\d{4})$/
 
-function lerMes(v: unknown): string | null {
-  if (v == null) return null
-  if (v instanceof Date) {
-    return `${v.getUTCFullYear()}-${String(v.getUTCMonth() + 1).padStart(2, '0')}`
+// Data-base do serial do Excel (1900): dias desde 30/12/1899 (ajuste do bug do 1900)
+const EPOCH_SERIAL_MS = Date.UTC(1899, 11, 30)
+const LIMITE_SERIAL = 60 // abaixo disso é dia do mês, não serial
+
+function mesDeSerial(serial: number): string | null {
+  if (!Number.isFinite(serial) || serial < LIMITE_SERIAL || serial > 80000) return null
+  const d = new Date(EPOCH_SERIAL_MS + serial * 86400000)
+  if (Number.isNaN(d.getTime())) return null
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`
+}
+
+export function lerMes(v: unknown): string | null {
+  if (v == null || v === '') return null
+  if (v instanceof Date && !Number.isNaN(v.getTime())) {
+    return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}`
+  }
+  if (typeof v === 'number') return mesDeSerial(v)
+  if (typeof v === 'object') {
+    const o = v as Record<string, unknown>
+    if (typeof o.years === 'number' && typeof o.months === 'number') {
+      return `${o.years}-${String(o.months).padStart(2, '0')}`
+    }
+    return null
   }
   const s = String(v).trim()
+  if (!s) return null
+  // serial do Excel que chegou como texto (ex. "46204")
+  if (/^\d+(?:[.,]\d+)?$/.test(s) && !s.includes('/')) {
+    const porSerial = mesDeSerial(parseFloat(s.replace(',', '.')))
+    if (porSerial) return porSerial
+  }
   const m = MES_RE.exec(s)
   if (m) {
     const mes = parseInt(m[1], 10)
     const ano = parseInt(m[2], 10)
     if (mes >= 1 && mes <= 12) return `${ano}-${String(mes).padStart(2, '0')}`
   }
+  // "12/2026", "12-2026", "dez/2026", "dezembro de 2026"
+  const alt = /^(0?[1-9]|1[0-2])[-/](\d{4})$/.exec(s)
+  if (alt) return `${alt[2]}-${String(parseInt(alt[1], 10)).padStart(2, '0')}`
+  const extenso = /^([a-zç]{3,})[\s/-]*(\d{4})$/i.exec(
+    s
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim(),
+  )
+  if (extenso) {
+    const meses: Record<string, string> = {
+      jan: '01',
+      janeiro: '01',
+      fev: '02',
+      fevereiro: '02',
+      mar: '03',
+      marco: '03',
+      abr: '04',
+      abril: '04',
+      mai: '05',
+      maio: '05',
+      jun: '06',
+      junho: '06',
+      jul: '07',
+      julho: '07',
+      ago: '08',
+      agosto: '08',
+      set: '09',
+      setembro: '09',
+      out: '10',
+      outubro: '10',
+      nov: '11',
+      novembro: '11',
+      dez: '12',
+      dezembro: '12',
+    }
+    const nome = extenso[1].toLowerCase()
+    if (meses[nome]) return `${extenso[2]}-${meses[nome]}`
+  }
+  // "1º pagamento de dezembro/2026" etc.
+  const deTexto = /(?:^|[^0-9])(0?[1-9]|1[0-2])\s*[/\-.]\s*(20\d{2})(?:[^0-9]|$)/.exec(s)
+  if (deTexto) return `${deTexto[2]}-${String(parseInt(deTexto[1], 10)).padStart(2, '0')}`
   // fallback: dd/mm/yyyy ou yyyy-mm-dd — usa ano/mês como competência
   const iso = /^(\d{4})-(\d{2})/.exec(s)
   if (iso) return `${iso[1]}-${iso[2]}`
+  const dmy = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s)
+  if (dmy) return `${dmy[3]}-${String(parseInt(dmy[2], 10)).padStart(2, '0')}`
   return null
 }
 
 function lerNumero(v: unknown): number {
   if (v == null || v === '') return 0
-  if (typeof v === 'number') return v
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0
   if (typeof v === 'boolean') return 0
   let s = String(v).trim()
   if (!s) return 0
   s = s.replace(/[R$\s]/g, '')
   if (s.includes(',')) {
+    // formato brasileiro: . milhar, , decimal
     s = s.replace(/\./g, '').replace(',', '.')
+  } else if (/^\d{1,3}(\.\d{3})+$/.test(s)) {
+    // "1.234,00" já sem vírgula: pontos são milhar
+    s = s.replace(/\./g, '')
   }
   const n = parseFloat(s)
   return Number.isFinite(n) ? n : 0
@@ -61,6 +135,8 @@ function lerNumero(v: unknown): number {
 
 const CAMPOS: Record<string, keyof SalariosPlanilhaLinha> = {
   mespagto: 'mes_pagto',
+  mespagamento: 'mes_pagto',
+  mes: 'mes_pagto',
   registro: 'registro_loja',
   lojaatual: 'loja_atuante',
   lojaatuante: 'loja_atuante',
@@ -84,7 +160,7 @@ export function parsePlanilhaSalarios(data: ArrayBuffer): {
   mes: string
   linhas: SalariosPlanilhaLinha[]
 } {
-  const wb = XLSX.read(data, { type: 'array' })
+  const wb = XLSX.read(data, { type: 'array', cellDates: true })
   const ws = wb.Sheets[wb.SheetNames[0]]
   if (!ws) throw new Error('A planilha não tem abas com dados.')
   const rows: unknown[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null, raw: true })

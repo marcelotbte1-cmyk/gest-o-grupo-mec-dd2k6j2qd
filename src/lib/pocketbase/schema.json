@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-05T16:54:33.199Z",
+  "generatedAt": "2026-12-05T18:25:02.764Z",
   "collections": [
     {
       "name": "users",
@@ -9778,6 +9778,33 @@
           "type": "date",
           "required": false,
           "system": false
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "salarios_holerite_vinculos",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != \"\"",
+        "view": "@request.auth.id != \"\"",
+        "create": "@request.auth.id != \"\"",
+        "update": "@request.auth.id != \"\"",
+        "delete": "@request.auth.id != \"\""
+      },
+      "fields": [
+        {
+          "name": "nome_holerite",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "colaborador_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "colaboradores"
         }
       ],
       "indexes": []
