@@ -372,6 +372,23 @@ export async function salvarValorConsolidado(
     await pb.collection(COLECAO_FORNECEDOR_VALORES).update(id, payload)
     return
   }
+  // Segunda entrada da mesma chave (loja+mês+fornecedor+categoria): o índice
+  // único não aceita duplicata — soma no registro existente em vez de falhar.
+  const existente = await buscarExistenteValor(lojaId, mes, dados.fornecedor, payload.categoria)
+  if (existente) {
+    await pb.collection(COLECAO_FORNECEDOR_VALORES).update(existente.id, {
+      valor: (Number(existente.valor) || 0) + payload.valor,
+      quantidade: (Number(existente.quantidade) || 0) + payload.quantidade,
+      observacao: payload.observacao || existente.observacao || '',
+      tipo: payload.tipo,
+      data: payload.data,
+    })
+    toast({
+      title: 'Lançamento somado',
+      description: 'Valor somado ao lançamento existente deste fornecedor no mês',
+    })
+    return
+  }
   await pb.collection(COLECAO_FORNECEDOR_VALORES).create({
     loja_atuante_id: lojaId,
     ...payload,

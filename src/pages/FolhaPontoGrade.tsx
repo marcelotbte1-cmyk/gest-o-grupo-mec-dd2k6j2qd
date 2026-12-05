@@ -66,6 +66,7 @@ import { ModalAssinaturaEletronica } from '@/components/ModalAssinaturaEletronic
 import { ModalResetPinColaborador } from '@/components/rh/ModalResetPinColaborador'
 import { ModalSolicitarAjusteFolha } from '@/components/rh/ModalSolicitarAjusteFolha'
 import { FileCheck2, KeyRound } from 'lucide-react'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import pb from '@/lib/pocketbase/client'
 import {
   minutosParaHora,
@@ -2682,16 +2683,16 @@ export function FolhaPontoGrade() {
                 <tr className="bg-slate-100/90 text-slate-700 border-b border-slate-200 font-semibold text-[11px] print:text-[8.5px]">
                   <th className="py-1 px-1 w-[80px] print:w-[65px]">Data/Sem</th>
                   <th className="py-1 px-0.5 text-center w-[105px] print:w-[85px]">Tipo do Dia</th>
-                  <th className="py-1 px-0.5 text-center w-[78px] print:w-[50px]">Entrada</th>
-                  <th className="py-1 px-0.5 text-center w-[78px] print:w-[50px]">1º Int. S</th>
-                  <th className="py-1 px-0.5 text-center w-[78px] print:w-[50px]">1º Int. R</th>
+                  <th className="py-1 px-0.5 text-center w-[64px] print:w-[50px]">Entrada</th>
+                  <th className="py-1 px-0.5 text-center w-[64px] print:w-[50px]">1º Int. S</th>
+                  <th className="py-1 px-0.5 text-center w-[64px] print:w-[50px]">1º Int. R</th>
                   {folha.tipo_jornada === '8h' && (
                     <>
-                      <th className="py-1 px-0.5 text-center w-[78px] print:w-[50px]">2º Int. S</th>
-                      <th className="py-1 px-0.5 text-center w-[78px] print:w-[50px]">2º Int. R</th>
+                      <th className="py-1 px-0.5 text-center w-[64px] print:w-[50px]">2º Int. S</th>
+                      <th className="py-1 px-0.5 text-center w-[64px] print:w-[50px]">2º Int. R</th>
                     </>
                   )}
-                  <th className="py-1 px-0.5 text-center w-[78px] print:w-[50px]">Saída</th>
+                  <th className="py-1 px-0.5 text-center w-[64px] print:w-[50px]">Saída</th>
                   <th className="py-1 px-0.5 text-right w-[50px] print:w-[40px] text-[11px] print:text-[8.5px]">
                     Trab.
                   </th>
@@ -2704,8 +2705,12 @@ export function FolhaPontoGrade() {
                   <th className="py-1 px-0.5 text-center w-[52px] print:w-[42px] text-[11px] print:text-[8.5px]">
                     Banco
                   </th>
-                  <th className="py-1 px-1.5 w-auto text-[11px] print:text-[8.5px]">
-                    Alertas e Ocorrências
+                  <th className="py-1 px-0 w-[40px] print:w-[30px] text-center text-[11px] print:text-[8.5px]">
+                    <span className="sr-only">Alertas e Ocorrências</span>
+                    <AlertTriangle
+                      className="w-3.5 h-3.5 mx-auto text-slate-500"
+                      aria-hidden="true"
+                    />
                   </th>
                 </tr>
               </thead>
@@ -2721,6 +2726,24 @@ export function FolhaPontoGrade() {
                   const temVermelho = alertas.some((a) => a.severidade === 'vermelho')
 
                   const saldoDia = item.saldo_dia_minutos || 0
+
+                  // Há alguma ocorrência neste dia? (define a cor do ícone da coluna compacta)
+                  const temOcorrencia =
+                    alertas.length > 0 ||
+                    diaSolicitado(index) ||
+                    diaForaJanela(index) ||
+                    diaFuturoOuFerias(index) ||
+                    diaReabertoPorRHAdmin(item, agoraRef.current) ||
+                    (desabilitarCampoDia(index) && item.tipo_dia !== 'ferias') ||
+                    diasTrabalhadosFerias.includes(String(item.data || '').split(/[T\s]/)[0]) ||
+                    [
+                      'folga_banco_horas',
+                      'folga_compensatoria',
+                      'folga_feriado',
+                      'falta_injustificada',
+                      'falta_justificada',
+                      'afastado',
+                    ].includes(String(item.tipo_dia || ''))
 
                   return (
                     <tr
@@ -3058,191 +3081,225 @@ export function FolhaPontoGrade() {
                             : 'Normal'}
                         </span>
                       </td>
-                      {/* Indicador de DIA TRANCADO (3 dias corridos do preenchimento) + Validações e Alertas */}
-                      <td className="py-0.5 px-1 print:py-0">
-                        <div className="space-y-0.5 text-xs">
-                          {diaSolicitado(index) && (
-                            <div className="flex items-start gap-1 leading-tight text-[11px] font-medium text-amber-800 bg-amber-50 px-1 py-0.5 rounded">
-                              <Unlock className="w-3 h-3 shrink-0 mt-0.5 text-amber-700" />
-                              <span>Correção solicitada pelo gerente</span>
-                            </div>
-                          )}
-                          {diaForaJanela(index) &&
-                            !(
-                              item.tipo_dia === 'afastado' &&
-                              (item.justificativa || '').startsWith('Fora do contrato')
-                            ) && (
-                              <div
-                                className="flex items-start gap-1 leading-tight text-[11px] font-medium text-orange-800 bg-orange-50 px-1 py-0.5 rounded"
-                                title={motivoForaJanela(index)}
-                              >
-                                <Ban className="w-3 h-3 shrink-0 mt-0.5 text-orange-600" />
-                                <span>{motivoForaJanela(index)}</span>
-                              </div>
-                            )}
-                          {diaFuturoOuFerias(index) && (
-                            <div
-                              className="flex items-start gap-1 leading-tight text-[11px] font-medium text-orange-800 bg-orange-50 px-1 py-0.5 rounded"
-                              title={motivoDiaFuturoFerias(index)}
-                            >
-                              <Ban className="w-3 h-3 shrink-0 mt-0.5 text-orange-600" />
-                              <span>{motivoDiaFuturoFerias(index)}</span>
-                            </div>
-                          )}
-                          {diaReabertoPorRHAdmin(item, agoraRef.current) && (
-                            <div className="flex items-start gap-1 leading-tight text-[11px] font-medium text-purple-800 bg-purple-50 px-1 py-0.5 rounded">
-                              <Unlock className="w-3 h-3 shrink-0 mt-0.5 text-purple-700" />
-                              <span>
-                                Dia reaberto pelo RH/Admin — editável pelo colaborador até{' '}
-                                {formatarDataDDMMAA(item.reaberto_ate)}
-                              </span>
-                            </div>
-                          )}
-                          {/* Férias (período em ferias_periodos): campos ficam
-                              desabilitados, mas sem badge 'Dia trancado' — o
-                              rótulo discreto 'Férias' já explica o dia. */}
-                          {desabilitarCampoDia(index) && item.tipo_dia !== 'ferias' && (
-                            <div
-                              className="flex items-start gap-1 leading-tight text-[11px] font-medium text-slate-500 bg-slate-100 px-1 py-0.5 rounded"
-                              title={motivoDiaTrancado(index)}
-                            >
-                              <Lock className="w-3 h-3 shrink-0 mt-0.5 text-slate-500" />
-                              <span>Dia trancado</span>
-                            </div>
-                          )}
-
-                          {/* Reabertura DIRETA do dia (B3): SOMENTE RH/Administrador vê o botão — gerente e funcionário NUNCA */}
-                          {isRH &&
-                            !ehArquivada &&
-                            folha?.status !== 'Fechada' &&
-                            item.tipo_dia !== 'ferias' &&
-                            !diaSolicitado(index) &&
-                            diaTrancadoParaRH(index) && (
+                      {/* Coluna compacta de ocorrências: ícone com tooltip que mostra o texto completo (indicador de dia trancado, validações e alertas) */}
+                      <td className="py-0.5 px-0 text-center align-middle print:hidden">
+                        <TooltipProvider delayDuration={150}>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setIndexDiaReabrir(index)
-                                  setJustificativaReaberturaDia('')
-                                  setModalReabrirDiaAberto(true)
-                                }}
-                                className="text-[11px] font-medium text-purple-700 hover:underline flex items-center gap-1 print:hidden"
-                                title="Reabrir este dia para o colaborador (exclusivo RH/Admin, justificativa obrigatória)"
+                                aria-label={
+                                  temOcorrencia
+                                    ? 'Ver alertas e ocorrências deste dia'
+                                    : 'Sem alertas neste dia'
+                                }
+                                className="inline-flex items-center justify-center w-6 h-6 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
                               >
-                                <Unlock className="w-3 h-3 shrink-0 text-purple-700" />
-                                <span>Reabrir dia (RH/Admin)</span>
-                              </button>
-                            )}
-
-                          {alertas.length === 0 &&
-                            item.tipo_dia === 'trabalho' &&
-                            !item.eh_folga && (
-                              <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                                <span>OK</span>
-                                {podeEditar && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handlePreencherPadrao(index)}
-                                    className="text-xs text-amber-700 hover:underline font-mono"
-                                    title="Preencher horário padrão do turno"
-                                  >
-                                    [Padrão]
-                                  </button>
+                                {temOcorrencia ? (
+                                  <AlertTriangle
+                                    className={`w-3.5 h-3.5 ${temBloqueio ? 'text-red-600' : 'text-amber-600'}`}
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <span
+                                    className="block w-1.5 h-1.5 rounded-full bg-slate-300"
+                                    aria-hidden="true"
+                                  />
                                 )}
-                              </div>
-                            )}
+                              </button>
+                            </TooltipTrigger>
+                            <TooltipContent side="left" className="max-w-md text-xs">
+                              <div className="space-y-0.5 text-xs">
+                                {diaSolicitado(index) && (
+                                  <div className="flex items-start gap-1 leading-tight text-[11px] font-medium text-amber-800 bg-amber-50 px-1 py-0.5 rounded">
+                                    <Unlock className="w-3 h-3 shrink-0 mt-0.5 text-amber-700" />
+                                    <span>Correção solicitada pelo gerente</span>
+                                  </div>
+                                )}
+                                {diaForaJanela(index) &&
+                                  !(
+                                    item.tipo_dia === 'afastado' &&
+                                    (item.justificativa || '').startsWith('Fora do contrato')
+                                  ) && (
+                                    <div
+                                      className="flex items-start gap-1 leading-tight text-[11px] font-medium text-orange-800 bg-orange-50 px-1 py-0.5 rounded"
+                                      title={motivoForaJanela(index)}
+                                    >
+                                      <Ban className="w-3 h-3 shrink-0 mt-0.5 text-orange-600" />
+                                      <span>{motivoForaJanela(index)}</span>
+                                    </div>
+                                  )}
+                                {diaFuturoOuFerias(index) && (
+                                  <div
+                                    className="flex items-start gap-1 leading-tight text-[11px] font-medium text-orange-800 bg-orange-50 px-1 py-0.5 rounded"
+                                    title={motivoDiaFuturoFerias(index)}
+                                  >
+                                    <Ban className="w-3 h-3 shrink-0 mt-0.5 text-orange-600" />
+                                    <span>{motivoDiaFuturoFerias(index)}</span>
+                                  </div>
+                                )}
+                                {diaReabertoPorRHAdmin(item, agoraRef.current) && (
+                                  <div className="flex items-start gap-1 leading-tight text-[11px] font-medium text-purple-800 bg-purple-50 px-1 py-0.5 rounded">
+                                    <Unlock className="w-3 h-3 shrink-0 mt-0.5 text-purple-700" />
+                                    <span>
+                                      Dia reaberto pelo RH/Admin — editável pelo colaborador até{' '}
+                                      {formatarDataDDMMAA(item.reaberto_ate)}
+                                    </span>
+                                  </div>
+                                )}
+                                {/* Férias (período em ferias_periodos): campos ficam
+                              desabilitados, mas sem badge 'Dia trancado' — o
+                              rótulo discreto 'Férias' já explica o dia. */}
+                                {desabilitarCampoDia(index) && item.tipo_dia !== 'ferias' && (
+                                  <div
+                                    className="flex items-start gap-1 leading-tight text-[11px] font-medium text-slate-500 bg-slate-100 px-1 py-0.5 rounded"
+                                    title={motivoDiaTrancado(index)}
+                                  >
+                                    <Lock className="w-3 h-3 shrink-0 mt-0.5 text-slate-500" />
+                                    <span>Dia trancado</span>
+                                  </div>
+                                )}
 
-                          {(item.tipo_dia === 'folga_semanal' ||
-                            (item.tipo_dia === 'folga' && saldoDia === 0)) && (
-                            <span className="text-xs italic text-slate-400">Folga semanal</span>
-                          )}
+                                {/* Reabertura DIRETA do dia (B3): SOMENTE RH/Administrador vê o botão — gerente e funcionário NUNCA */}
+                                {isRH &&
+                                  !ehArquivada &&
+                                  folha?.status !== 'Fechada' &&
+                                  item.tipo_dia !== 'ferias' &&
+                                  !diaSolicitado(index) &&
+                                  diaTrancadoParaRH(index) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setIndexDiaReabrir(index)
+                                        setJustificativaReaberturaDia('')
+                                        setModalReabrirDiaAberto(true)
+                                      }}
+                                      className="text-[11px] font-medium text-purple-700 hover:underline flex items-center gap-1 print:hidden"
+                                      title="Reabrir este dia para o colaborador (exclusivo RH/Admin, justificativa obrigatória)"
+                                    >
+                                      <Unlock className="w-3 h-3 shrink-0 text-purple-700" />
+                                      <span>Reabrir dia (RH/Admin)</span>
+                                    </button>
+                                  )}
 
-                          {item.tipo_dia === 'ferias' && (
-                            <span className="text-xs italic text-slate-400">Férias</span>
-                          )}
+                                {alertas.length === 0 &&
+                                  item.tipo_dia === 'trabalho' &&
+                                  !item.eh_folga && (
+                                    <div className="flex items-center gap-1.5 text-xs text-slate-400">
+                                      <span>OK</span>
+                                      {podeEditar && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handlePreencherPadrao(index)}
+                                          className="text-xs text-amber-700 hover:underline font-mono"
+                                          title="Preencher horário padrão do turno"
+                                        >
+                                          [Padrão]
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
 
-                          {/* ITEM 3 (0.0.768): dia de férias em que o colaborador
+                                {(item.tipo_dia === 'folga_semanal' ||
+                                  (item.tipo_dia === 'folga' && saldoDia === 0)) && (
+                                  <span className="text-xs italic text-slate-400">
+                                    Folga semanal
+                                  </span>
+                                )}
+
+                                {item.tipo_dia === 'ferias' && (
+                                  <span className="text-xs italic text-slate-400">Férias</span>
+                                )}
+
+                                {/* ITEM 3 (0.0.768): dia de férias em que o colaborador
                               TRABALHOU (entrada E saída gravadas) — batidas
                               preservadas, alerta discreto para revisão. */}
-                          {diasTrabalhadosFerias.includes(
-                            String(item.data || '').split(/[T\s]/)[0],
-                          ) && (
-                            <div
-                              className="flex items-start gap-1 leading-tight text-[11px] font-medium text-amber-800 bg-amber-50 px-1 py-0.5 rounded print:hidden"
-                              title="Dia dentro do período de férias com batidas de entrada e saída — revisar."
-                            >
-                              <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5 text-amber-700" />
-                              <span>Trabalhou durante férias — revisar</span>
-                            </div>
-                          )}
+                                {diasTrabalhadosFerias.includes(
+                                  String(item.data || '').split(/[T\s]/)[0],
+                                ) && (
+                                  <div
+                                    className="flex items-start gap-1 leading-tight text-[11px] font-medium text-amber-800 bg-amber-50 px-1 py-0.5 rounded print:hidden"
+                                    title="Dia dentro do período de férias com batidas de entrada e saída — revisar."
+                                  >
+                                    <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5 text-amber-700" />
+                                    <span>Trabalhou durante férias — revisar</span>
+                                  </div>
+                                )}
 
-                          {(item.tipo_dia === 'folga_banco_horas' ||
-                            item.tipo_dia === 'folga_compensatoria' ||
-                            (item.tipo_dia === 'folga' && saldoDia < 0)) && (
-                            <span className="text-xs text-rose-700 font-medium">
-                              Folga banco horas (-{minutosParaHora(item.jornada_prevista_minutos)}{' '}
-                              débito banco normal)
-                            </span>
-                          )}
+                                {(item.tipo_dia === 'folga_banco_horas' ||
+                                  item.tipo_dia === 'folga_compensatoria' ||
+                                  (item.tipo_dia === 'folga' && saldoDia < 0)) && (
+                                  <span className="text-xs text-rose-700 font-medium">
+                                    Folga banco horas (-
+                                    {minutosParaHora(item.jornada_prevista_minutos)} débito banco
+                                    normal)
+                                  </span>
+                                )}
 
-                          {item.tipo_dia === 'folga_feriado' && (
-                            <span className="text-xs text-indigo-700 font-medium">
-                              Compensação de Feriado (-
-                              {minutosParaHora(item.jornada_prevista_minutos)} débito saldo
-                              feriados)
-                            </span>
-                          )}
+                                {item.tipo_dia === 'folga_feriado' && (
+                                  <span className="text-xs text-indigo-700 font-medium">
+                                    Compensação de Feriado (-
+                                    {minutosParaHora(item.jornada_prevista_minutos)} débito saldo
+                                    feriados)
+                                  </span>
+                                )}
 
-                          {item.tipo_dia === 'falta_injustificada' && (
-                            <span className="text-xs text-red-700 font-medium">
-                              Falta injustificada (-{minutosParaHora(item.jornada_prevista_minutos)}{' '}
-                              desc. / compensar)
-                            </span>
-                          )}
+                                {item.tipo_dia === 'falta_injustificada' && (
+                                  <span className="text-xs text-red-700 font-medium">
+                                    Falta injustificada (-
+                                    {minutosParaHora(item.jornada_prevista_minutos)} desc. /
+                                    compensar)
+                                  </span>
+                                )}
 
-                          {item.tipo_dia === 'falta_justificada' && (
-                            <span className="text-xs text-indigo-700 font-medium">
-                              Falta justificada: {item.tipo_atestado || 'Atestado'} (
-                              {minutosParaHora(item.horas_justificadas_minutos || 0)} abonadas)
-                            </span>
-                          )}
+                                {item.tipo_dia === 'falta_justificada' && (
+                                  <span className="text-xs text-indigo-700 font-medium">
+                                    Falta justificada: {item.tipo_atestado || 'Atestado'} (
+                                    {minutosParaHora(item.horas_justificadas_minutos || 0)}{' '}
+                                    abonadas)
+                                  </span>
+                                )}
 
-                          {item.tipo_dia === 'afastado' && (
-                            <span className="text-xs text-amber-800 font-medium">
-                              Afastado
-                              {item.justificativa
-                                ? `: ${item.justificativa.replace(/^Afastamento:\s*/i, '')}`
-                                : ''}
-                            </span>
-                          )}
+                                {item.tipo_dia === 'afastado' && (
+                                  <span className="text-xs text-amber-800 font-medium">
+                                    Afastado
+                                    {item.justificativa
+                                      ? `: ${item.justificativa.replace(/^Afastamento:\s*/i, '')}`
+                                      : ''}
+                                  </span>
+                                )}
 
-                          {alertas.map((a, aIdx) => (
-                            <div
-                              key={aIdx}
-                              className={`text-xs flex items-start gap-1 leading-tight ${
-                                a.severidade === 'bloqueio'
-                                  ? 'text-red-800 font-bold bg-red-100 px-1 py-0.5 rounded'
-                                  : a.severidade === 'aviso'
-                                    ? 'text-amber-800 font-medium bg-amber-50 px-1 py-0.5 rounded'
-                                    : a.severidade === 'info'
-                                      ? 'text-blue-700 font-medium'
-                                      : 'text-rose-700 font-medium'
-                              }`}
-                            >
-                              {a.severidade === 'bloqueio' ? (
-                                <Ban className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" />
-                              ) : a.severidade === 'aviso' ? (
-                                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                              ) : a.severidade === 'info' ? (
-                                <Clock className="w-3.5 h-3.5 text-blue-500 shrink-0 mt-0.5" />
-                              ) : (
-                                <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
-                              )}
-                              <span className="break-words" title={a.mensagem}>
-                                {a.mensagem}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
+                                {alertas.map((a, aIdx) => (
+                                  <div
+                                    key={aIdx}
+                                    className={`text-xs flex items-start gap-1 leading-tight ${
+                                      a.severidade === 'bloqueio'
+                                        ? 'text-red-800 font-bold bg-red-100 px-1 py-0.5 rounded'
+                                        : a.severidade === 'aviso'
+                                          ? 'text-amber-800 font-medium bg-amber-50 px-1 py-0.5 rounded'
+                                          : a.severidade === 'info'
+                                            ? 'text-blue-700 font-medium'
+                                            : 'text-rose-700 font-medium'
+                                    }`}
+                                  >
+                                    {a.severidade === 'bloqueio' ? (
+                                      <Ban className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" />
+                                    ) : a.severidade === 'aviso' ? (
+                                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                                    ) : a.severidade === 'info' ? (
+                                      <Clock className="w-3.5 h-3.5 text-blue-500 shrink-0 mt-0.5" />
+                                    ) : (
+                                      <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
+                                    )}
+                                    <span className="break-words" title={a.mensagem}>
+                                      {a.mensagem}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
                       </td>{' '}
                     </tr>
                   )
