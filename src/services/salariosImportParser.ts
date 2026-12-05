@@ -211,6 +211,21 @@ export function normalizarLojaImportada(s: string): string {
   return /^(escritorio|esc|retaguarda|ret|matriz)$/.test(n) ? 'Retaguarda' : s.trim()
 }
 
+// Nome normalizado para casamento holerite↔colaborador (acentos/pontuação fora)
+export function normalizarNome(s: string): string {
+  return NORMALIZAR(s)
+}
+
+// Chave idempotente de linha (mês|registro|atuante|nome) — mesma regra do serviço
+export function chaveDe(l: {
+  mes_pagto: string
+  registro_loja: string
+  loja_atuante: string
+  nome: string
+}): string {
+  return [l.mes_pagto, l.registro_loja, l.loja_atuante, l.nome.trim().toLowerCase()].join('|')
+}
+
 export function parsePlanilhaSalarios(
   data: ArrayBuffer,
   mêsEsperado?: string, // competência selecionada na tela, usada se a coluna Mês pagto falhar
@@ -286,8 +301,9 @@ export function parsePlanilhaSalarios(
 
     linhas.push({
       mes_pagto: mes,
-      registro_loja: registro,
-      loja_atuante: txt('loja_atuante') || registro,
+      registro_loja: normalizarLojaImportada(registro),
+      loja_atuante:
+        normalizarLojaImportada(txt('loja_atuante')) || normalizarLojaImportada(registro),
       nome,
       salario_liquido: ler('salario_liquido'),
       por_fora: ler('por_fora'),
