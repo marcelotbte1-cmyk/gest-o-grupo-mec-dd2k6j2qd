@@ -20,7 +20,18 @@ import { cn } from '@/lib/utils'
 import { formatarMoeda } from '@/lib/formatters'
 import { calcularDespesa } from '@/services/salariosImportParser'
 import type { SalarioMensalItem, StatusPagamentoExibicao, RubricaSalarios } from '@/types/salarios'
-import { normalizarChave, rótuloLoja, SEM_LOJA, type LojaOpcao } from './salariosMensalUtil'
+import {
+  éLojaRetaguarda,
+  normalizarChave,
+  rótuloLoja,
+  SEM_LOJA,
+  type LojaOpcao,
+} from './salariosMensalUtil'
+import { atualizarSalarioMensal } from '@/services/salariosMensalService'
+import { calcularPagamento } from '@/services/salariosImportParser'
+import { useToast } from '@/hooks/use-toast'
+import { Input } from '@/components/ui/input'
+import { Pencil, X } from 'lucide-react'
 
 const STATUS_ORDEM: StatusPagamentoExibicao[] = ['Pendente', 'Agendado', 'Pago']
 const CORES_STATUS: Record<StatusPagamentoExibicao, string> = {
@@ -53,6 +64,7 @@ export function LinhaSalario({
   onMudarStatus,
   onMudarRateio,
   onExcluir,
+  onAtualizado,
 }: {
   item: SalarioMensalItem
   lojasRateio: string[]
@@ -66,7 +78,9 @@ export function LinhaSalario({
   onMudarStatus: (item: SalarioMensalItem, novo: StatusPagamentoExibicao) => Promise<void>
   onMudarRateio: (item: SalarioMensalItem, novo: boolean) => Promise<void>
   onExcluir: (item: SalarioMensalItem) => Promise<void>
+  onAtualizado?: (atualizado: SalarioMensalItem) => void
 }) {
+  const { toast } = useToast()
   const [editando, setEditando] = React.useState(false)
   const [texto, setTexto] = React.useState('')
   const [salvando, setSalvando] = React.useState(false)
@@ -107,12 +121,83 @@ export function LinhaSalario({
   }
 
   const despesa = calcularDespesa(item)
-  const éEscritório = normalizarChave(item.loja_atuante) === 'escritorio'
+  const éRetaguarda = éLojaRetaguarda(item.loja_atuante)
   const porLoja =
-    item.ratear_retaguarda && éEscritório && lojasRateio.length > 0
+    item.ratear_retaguarda && éRetaguarda && lojasRateio.length > 0
       ? despesa / lojasRateio.length
       : 0
   const atestado = item.status_pagamento === 'Pago'
+
+  // ===== edição inline da linha (lápis em Ações) =====
+  const [editandoLinha, setEditandoLinha] = React.useState(false)
+  const [form, setForm] = React.useState({
+    nome: item.nome,
+    registro_loja: item.registro_loja,
+    loja_atuante: item.loja_atuante,
+    salario_liquido: String(item.salario_liquido ?? 0),
+    por_fora: String(item.por_fora ?? 0),
+    comissoes: String(item.comissoes ?? 0),
+    vales: String(item.vales ?? 0),
+    status_pagamento: item.status_pagamento as StatusPagamentoExibicao,
+  })
+  const [salvandoLinha, setSalvandoLinha] = React.useState(false)
+
+  const abrirEdição = () => {
+    setForm({
+      nome: item.nome,
+      registro_loja: item.registro_loja,
+      loja_atuante: item.loja_atuante,
+      salario_liquido: String(item.salario_liquido ?? 0),
+      por_fora: String(item.por_fora ?? 0),
+      comissoes: String(item.comissoes ?? 0),
+      vales: String(item.vales ?? 0),
+      status_pagamento: item.status_pagamento,
+    })
+    setEditandoLinha(true)
+  }
+
+  const numDoForm = (s: string) => {
+    const n = parseFloat(String(s || '').replace(',', '.'))
+    return Number.isFinite(n) ? n : 0
+  }
+
+  const salvarEdição = async () => {
+    setSalvandoLinha(true)
+    try {
+      const mesclado = {
+        ...item,
+        nome: form.nome.trim() || item.nome,
+        registro_loja: form.registro_loja.trim(),
+        loja_atuante: form.loja_atuante.trim(),
+        salario_liquido: numDoForm(form.salario_liquido),
+        por_fora: numDoForm(form.por_fora),
+        comissoes: numDoForm(form.comissoes),
+        vales: numDoForm(form.vales),
+        status_pagamento: form.status_pagamento,
+      }
+      const atualizado = await atualizarSalarioMensal(item.id, {
+        nome: mesclado.nome,
+        registro_loja: mesclado.registro_loja,
+        loja_atuante: mesclado.loja_atuante,
+        salario_liquido: mesclado.salario_liquido,
+        por_fora: mesclado.por_fora,
+        comissoes: mesclado.comissoes,
+        vales: mesclado.vales,
+        pagamento: calcularPagamento(mesclado),
+        status_pagamento: mesclado.status_pagamento,
+      } as any)
+      onAtualizado?.(atualizado)
+      setEditandoLinha(false)
+    } catch (e: any) {
+      toast({
+        title: 'Erro ao salvar edição da linha',
+        description: e?.message || 'Não foi possível gravar as alterações.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoLinha(false)
+    }
+  }
 
   return (
     <TableRow className={cn(item.despesa_lancada && 'bg-slate-50/60')}>

@@ -393,9 +393,9 @@ export interface MetaPaginaHolerite {
   nomeFuncionario: string
   codigoFuncionario: string
   razaoSocial: string
+  cargo: string
   cnpj: string
   competencia: string // aaaa-mm
-  cargo: string
   via: number
 }
 
@@ -566,6 +566,7 @@ export interface BlocoHoleriteConsolidado {
   nomeFuncionario: string
   codigoFuncionario: string
   razaoSocial: string
+  cargo: string
   cnpj: string
   competencia: string
   colaboradorSugerido: Colaborador | null
@@ -640,6 +641,7 @@ export async function fatiarPdfConsolidado(opts: {
       nomeFuncionario: nomeExibição(meta.nomeFuncionario) || meta.nomeFuncionario,
       codigoFuncionario: meta.codigoFuncionario,
       razaoSocial: meta.razaoSocial,
+      cargo: meta.cargo,
       cnpj: meta.cnpj,
       competencia: meta.competencia || competenciaFallback,
       colaboradorSugerido: colaborador,

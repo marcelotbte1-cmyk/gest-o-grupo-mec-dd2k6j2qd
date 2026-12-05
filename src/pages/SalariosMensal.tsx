@@ -61,6 +61,7 @@ import {
   competênciaDe,
   últimoDiaDoMês,
   mesAtual,
+  chaveLojaExibida,
   normalizarChave,
   normalizarNome,
   rótuloLoja,
@@ -263,13 +264,13 @@ export default function SalariosMensal() {
   const opçõesLoja = useMemo(() => {
     const mapa = new Map<string, LojaOpcao>()
     itens.forEach((i) => {
-      const ch = normalizarChave(i.registro_loja)
+      const ch = chaveLojaExibida(i.registro_loja)
       if (ch && !mapa.has(ch)) mapa.set(ch, { id: ch, codigo: i.registro_loja, nome: '' })
-      const chA = normalizarChave(i.loja_atuante)
+      const chA = chaveLojaExibida(i.loja_atuante)
       if (chA && !mapa.has(chA)) mapa.set(chA, { id: chA, codigo: i.loja_atuante, nome: '' })
     })
     lojas.forEach((l) => {
-      const ch = normalizarChave(l.codigo)
+      const ch = chaveLojaExibida(l.codigo)
       if (ch && mapa.has(ch)) mapa.set(ch, { id: ch, codigo: l.codigo, nome: l.nome })
     })
     return Array.from(mapa.values()).sort((a, b) => a.codigo.localeCompare(b.codigo, 'pt-BR'))
@@ -278,8 +279,8 @@ export default function SalariosMensal() {
   const itensFiltrados = useMemo(
     () =>
       itens.filter((i) => {
-        if (lojaFiltro !== 'todas' && normalizarChave(i.registro_loja) !== lojaFiltro) return false
-        if (lojaAtuanteFiltro !== 'todas' && normalizarChave(i.loja_atuante) !== lojaAtuanteFiltro)
+        if (lojaFiltro !== 'todas' && chaveLojaExibida(i.registro_loja) !== lojaFiltro) return false
+        if (lojaAtuanteFiltro !== 'todas' && chaveLojaExibida(i.loja_atuante) !== lojaAtuanteFiltro)
           return false
         return true
       }),
@@ -290,7 +291,7 @@ export default function SalariosMensal() {
   const grupos = useMemo(() => {
     const mapa = new Map<string, SalarioMensalItem[]>()
     itensFiltrados.forEach((i) => {
-      const ch = normalizarChave(i.registro_loja) || SEM_LOJA
+      const ch = chaveLojaExibida(i.registro_loja) || SEM_LOJA
       if (!mapa.has(ch)) mapa.set(ch, [])
       mapa.get(ch)!.push(i)
     })
@@ -879,7 +880,7 @@ export default function SalariosMensal() {
   const trocarAno = (a: number) => setMesFiltro(`${a}-${String(mêsSelecionado).padStart(2, '0')}`)
 
   const opçãoAtuante = (i: SalarioMensalItem) => {
-    const ch = normalizarChave(i.loja_atuante)
+    const ch = chaveLojaExibida(i.loja_atuante)
     return ch ? opçõesLoja.find((o) => o.id === ch) : undefined
   }
 
@@ -1104,13 +1105,7 @@ export default function SalariosMensal() {
                     <Table>
                       <TableHeader>
                         <TableRow>
-                          <TableHead className="text-xs w-8">
-                            <Checkbox
-                              checked={todasMarcadas}
-                              onCheckedChange={(v) => selecionarTodas(v === true)}
-                              aria-label="Selecionar todas as linhas visíveis"
-                            />
-                          </TableHead>
+                          <TableHead className="text-xs w-8" aria-label="Coluna de seleção" />
                           <TableHead className="text-xs">Colaborador</TableHead>
                           <TableHead className="text-xs">Loja atuante</TableHead>
                           <TableHead className="text-xs text-right">Líquido</TableHead>
@@ -1125,7 +1120,16 @@ export default function SalariosMensal() {
                           <TableHead className="text-xs text-right">
                             Pagamento (agendamento)
                           </TableHead>
-                          <TableHead className="text-xs">Status</TableHead>
+                          <TableHead className="text-xs">
+                            <span className="flex items-center gap-1.5">
+                              <Checkbox
+                                checked={todasMarcadas}
+                                onCheckedChange={(v) => selecionarTodas(v === true)}
+                                aria-label="Selecionar todas as linhas visíveis"
+                              />
+                              Status
+                            </span>
+                          </TableHead>
                           <TableHead className="text-xs text-right">
                             Despesa (loja atuante)
                           </TableHead>
@@ -1149,6 +1153,7 @@ export default function SalariosMensal() {
                             onMudarStatus={mudarStatus}
                             onMudarRateio={mudarRateio}
                             onExcluir={excluir}
+                            onAtualizado={aplicarAtualização}
                           />
                         ))}
                       </TableBody>
