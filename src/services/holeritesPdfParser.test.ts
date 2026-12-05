@@ -11,6 +11,7 @@ import {
   extrairMetadadosPaginaHolerite,
   casarColaboradorPorNome,
   casarLojaPorEmpresa,
+  nomeBateComColaborador,
   LOJA_ID_CANAIS_VIRTUAL,
   LOJA_ID_RETAGUARDA_VIRTUAL,
 } from './holeritesPdfParser'
@@ -178,6 +179,25 @@ describe('holeritesPdfParser - Funções de Parsing e Heurísticas', () => {
     const res = casarLojaPorEmpresa('Chococentro Ltda', '15.380.688/0001-50', empresas, lojas)
     expect(res.loja?.id).toBe('loja2')
     expect(res.empresa?.id).toBe('emp1')
+  })
+
+  it('nomeBateComColaborador bloqueia nome divergente (caso Vinicius/Flavia)', () => {
+    const vinicius = {
+      id: 'colab_vinicius',
+      nome_completo: 'Vinicius Cursino de Souza',
+      situacao: 'Ativo',
+    } as Colaborador
+
+    // Nome lido no bloco = nome do colaborador → passa
+    expect(nomeBateComColaborador('Vinicius Cursino de Souza', vinicius.nome_completo)).toBe(true)
+    expect(nomeBateComColaborador('VINICIUS CURSINO DE SOUZA', 'Vinicius Cursino')).toBe(true)
+
+    // Nome lido no bloco = outra pessoa → não pode vincular
+    expect(nomeBateComColaborador('Flavia Talita dos Santos Costa', vinicius.nome_completo)).toBe(
+      false,
+    )
+    expect(nomeBateComColaborador('', vinicius.nome_completo)).toBe(false)
+    expect(nomeBateComColaborador('Vinicius Cursino', '')).toBe(false)
   })
 
   it('colaborador com loja_atuante Canais ou Retaguarda preserva a loja como destino válido', () => {

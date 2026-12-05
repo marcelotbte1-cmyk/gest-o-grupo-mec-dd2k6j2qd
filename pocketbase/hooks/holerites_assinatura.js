@@ -74,10 +74,14 @@ routerAdd('GET', '/backend/v1/holerites/assinatura/{token}', (e) => {
           cargoNome = cargoRec.getString('nome')
         } catch (_) {}
       }
+      // CPF NÃO vai para a página pública — só a indicação de que existe CPF
+      // cadastrado (a validação real acontece no POST, no servidor).
+      const cpfCadastrado = c.getString('cpf')
       colaborador = {
         id: c.id,
         nome_completo: c.getString('nome_completo'),
-        cpf: c.getString('cpf'),
+        cpf: '',
+        cpf_cadastrado: Boolean((cpfCadastrado || '').replace(/\D/g, '')),
         expand: {
           cargo_id: { id: cargoId, nome: cargoNome },
         },
@@ -138,6 +142,9 @@ routerAdd('GET', '/backend/v1/holerites/assinatura/{token}', (e) => {
     : null
 
   return responderHolerite(e, 200, {
+    exige_cpf: Boolean(
+      colaborador && (colaborador.cpf_cadastrado || holeriteRecord.getString('assinatura_cpf')),
+    ),
     holerite: {
       id: holeriteRecord.id,
       loja: lojaId,
@@ -148,7 +155,8 @@ routerAdd('GET', '/backend/v1/holerites/assinatura/{token}', (e) => {
       assinado_em: holeriteRecord.getString('assinado_em'),
       ip_assinatura: holeriteRecord.getString('ip_assinatura'),
       assinatura_nome: holeriteRecord.getString('assinatura_nome'),
-      assinatura_cpf: holeriteRecord.getString('assinatura_cpf'),
+      // CPF assinado não é reexposto na página pública (só a validação no POST)
+      assinatura_cpf: '',
       arquivo: arquivo,
       assinatura_imagem: assinaturaImagem,
       arquivo_url: absArquivoUrl,
@@ -235,13 +243,20 @@ routerAdd('POST', '/backend/v1/holerites/assinatura/{token}', (e) => {
     } catch (_) {}
   }
 
-  if (colabRecord) {
-    const cpfColab = (colabRecord.getString('cpf') || '').replace(/\D/g, '')
-    if (cpfColab && cpfColab !== cpfLimpo) {
-      return responderHolerite(e, 400, {
-        error: 'O CPF digitado não confere com o CPF do colaborador deste holerite.',
-      })
-    }
+  if (!colabRecord) {
+    return responderHolerite(e, 400, {
+      error: 'Este documento não pertence a você',
+    })
+  }
+  // Referência de identidade: CPF do colaborador; fallback para o CPF já
+  // registrado em uma assinatura anterior deste holerite.
+  const cpfColab = (colabRecord.getString('cpf') || '').replace(/\D/g, '')
+  const cpfAnterior = (holeriteRecord.getString('assinatura_cpf') || '').replace(/\D/g, '')
+  const cpfReferencia = cpfColab || cpfAnterior
+  if (!cpfReferencia || cpfReferencia !== cpfLimpo) {
+    return responderHolerite(e, 400, {
+      error: 'Este documento não pertence a você',
+    })
   }
 
   // Capturar IP

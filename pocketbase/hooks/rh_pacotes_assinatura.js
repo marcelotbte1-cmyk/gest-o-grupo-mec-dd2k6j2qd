@@ -53,10 +53,14 @@ routerAdd('GET', '/backend/v1/rh/pacotes-assinatura/{token}', (e) => {
   if (colabId) {
     try {
       const c = $app.findRecordById('colaboradores', colabId)
+      // CPF NÃO vai para a página pública — só a indicação de que existe CPF
+      // cadastrado (a validação real acontece no POST, no servidor).
+      const cpfCadastrado = c.getString('cpf')
       colaborador = {
         id: c.id,
         nome_completo: c.getString('nome_completo'),
-        cpf: c.getString('cpf'),
+        cpf: '',
+        cpf_cadastrado: Boolean((cpfCadastrado || '').replace(/\D/g, '')),
       }
     } catch (_) {}
   }
@@ -111,6 +115,9 @@ routerAdd('GET', '/backend/v1/rh/pacotes-assinatura/{token}', (e) => {
     : null
 
   return responder(e, 200, {
+    // CPF NÃO é exposto aqui — só a indicação de que existe CPF cadastrado
+    // (a validação real acontece no POST, no servidor).
+    exige_cpf: Boolean(colaborador && colaborador.cpf_cadastrado),
     pacote: {
       id: pacote.id,
       status: pacote.getString('status'),
@@ -192,11 +199,15 @@ routerAdd('POST', '/backend/v1/rh/pacotes-assinatura/{token}', (e) => {
   }
   if (colabRecord) {
     const cpfColab = (colabRecord.getString('cpf') || '').replace(/\D/g, '')
-    if (cpfColab && cpfColab !== cpfLimpo) {
+    if (cpfColab !== cpfLimpo) {
       return responder(e, 400, {
-        error: 'O CPF digitado não confere com o CPF do colaborador deste pacote.',
+        error: 'Este documento não pertence a você',
       })
     }
+  } else {
+    return responder(e, 400, {
+      error: 'Este documento não pertence a você',
+    })
   }
 
   // Capturar IP

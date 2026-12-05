@@ -499,6 +499,30 @@ export function casarColaboradorPorNome(
   return melhor && melhor.nota >= 0.6 ? melhor.c : null
 }
 
+/**
+ * Confirma que o nome lido no PDF corresponde ao nome do colaborador.
+ * Tolerante: normaliza acentos/caixa, aceita nome incompleto (o PDF às vezes
+ * traz só primeiros nomes) e tolera 1 caractere de diferença por palavra via
+ * similaridade ≥ 0,8. Só NÃO bate quando são pessoas claramente diferentes.
+ */
+export function nomeBateComColaborador(nomeLido: string, nomeColaborador: string): boolean {
+  const a = normalizarTexto(limparNomeExtraido(nomeLido))
+  const b = normalizarTexto(nomeColaborador)
+  if (!a || !b) return false
+  if (a === b) return true
+  // PDF às vezes traz só o primeiro nome — aceita prefixo por palavra inteira
+  const palavrasA = a.split(' ')
+  const palavrasB = b.split(' ')
+  if (
+    palavrasA.length <= palavrasB.length &&
+    a === palavrasB.slice(0, palavrasA.length).join(' ')
+  ) {
+    return true
+  }
+  const sim = similaridadeTexto(a, b)
+  return sim >= 0.8
+}
+
 /** Loja da empresa do holerite: CNPJ → empresas.cnpj → lojas.empresa_id; fallback pelo mapa. */
 export function casarLojaPorEmpresa(
   razao: string,
@@ -632,7 +656,19 @@ export async function fatiarPdfConsolidado(opts: {
       })
     }
 
-    const colaborador = casarColaboradorPorNome(meta.nomeFuncionario, colaboradores)
+    const candidato = casarColaboradorPorNome(meta.nomeFuncionario, colaboradores)
+    // Conferência de segurança: o NOME lido no bloco do recibo tem que ser o do
+    // colaborador vinculado (caso real: bloco da Flavia Talita/L11 vinculado e
+    // assinado como Vinicius/L02). Nome não bate → vai para Não identificados.
+    const colaborador =
+      candidato && nomeBateComColaborador(meta.nomeFuncionario, candidato.nome_completo)
+        ? candidato
+        : null
+    if (candidato && !colaborador) {
+      onProgresso?.(
+        `Bloco "${meta.nomeFuncionario}" não confere com "${candidato.nome_completo}" — enviado para Não identificados.`,
+      )
+    }
     const { loja } = casarLojaPorEmpresa(meta.razaoSocial, meta.cnpj, empresas, lojas)
     blocos.push({
       idTemp: `bloco-${meta.pagina}`,
