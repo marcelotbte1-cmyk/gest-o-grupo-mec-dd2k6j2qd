@@ -1,0 +1,274 @@
+import React from 'react'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Button } from '@/components/ui/button'
+import { TableCell, TableRow } from '@/components/ui/table'
+import { cn } from '@/lib/utils'
+import { capitalizarTitulo } from '@/lib/capitalizacao'
+import { formatarMoeda } from '@/lib/formatters'
+import { calcularDespesa } from '@/services/salariosImportParser'
+import type { SalarioMensalItem, StatusPagamentoExibicao, RubricaSalarios } from '@/types/salarios'
+import { normalizarChave } from './salariosMensalUtil'
+
+const STATUS_ORDEM: StatusPagamentoExibicao[] = ['Pendente', 'Agendado', 'Pago']
+const CORES_STATUS: Record<StatusPagamentoExibicao, string> = {
+  Pendente: 'text-slate-500',
+  Agendado: 'text-amber-600',
+  Pago: 'text-emerald-700',
+}
+
+export function rubricaLabel(r: RubricaSalarios): string {
+  const mapa: Record<RubricaSalarios, string> = {
+    Salários: 'Salários',
+    'Vale Transporte': 'Vale Transporte',
+    Alimentação: 'Alimentação',
+    'Aux Combustível': 'Aux Combustível',
+    '13º Salário': '13º Salário',
+  }
+  return mapa[r] || r
+}
+
+export function LinhaSalario({
+  item,
+  lojasRateio,
+  onSalvarPagamento,
+  onRecalcular,
+  onMudarStatus,
+  onMudarRateio,
+  onExcluir,
+}: {
+  item: SalarioMensalItem
+  lojasRateio: string[]
+  onSalvarPagamento: (item: SalarioMensalItem, novo: number) => Promise<void>
+  onRecalcular: (item: SalarioMensalItem) => Promise<void>
+  onMudarStatus: (item: SalarioMensalItem, novo: StatusPagamentoExibicao) => Promise<void>
+  onMudarRateio: (item: SalarioMensalItem, novo: boolean) => Promise<void>
+  onExcluir: (item: SalarioMensalItem) => Promise<void>
+}) {
+  const [editando, setEditando] = React.useState(false)
+  const [texto, setTexto] = React.useState('')
+  const [salvando, setSalvando] = React.useState(false)
+  const inputRef = React.useRef<HTMLInputElement>(null)
+
+  React.useEffect(() => {
+    if (editando && inputRef.current) inputRef.current.focus()
+  }, [editando])
+
+  const numDoTexto = (s: string) => {
+    const n = parseFloat(
+      String(s || '')
+        .replace(/\./g, '')
+        .replace(',', '.'),
+    )
+    return Number.isFinite(n) ? n : 0
+  }
+
+  const iniciar = () => {
+    setTexto((item.pagamento || 0).toFixed(2).replace('.', ','))
+    setEditando(true)
+  }
+
+  const confirmar = async () => {
+    const novo = numDoTexto(texto)
+    setSalvando(true)
+    try {
+      await onSalvarPagamento(item, novo)
+      setEditando(false)
+    } finally {
+      setSalvando(false)
+    }
+  }
+
+  const cancelar = () => {
+    setEditando(false)
+    setTexto('')
+  }
+
+  const despesa = calcularDespesa(item)
+  const éEscritório = normalizarChave(item.loja_atuante) === 'escritorio'
+  const porLoja =
+    item.ratear_retaguarda && éEscritório && lojasRateio.length > 0
+      ? despesa / lojasRateio.length
+      : 0
+
+  return (
+    <TableRow className={cn(item.despesa_lancada && 'bg-slate-50/60')}>
+      <TableCell className="text-xs font-medium text-slate-800">{item.nome}</TableCell>
+      <TableCell className="text-xs text-slate-600">
+        {capitalizarTitulo(item.loja_atuante)}
+      </TableCell>
+      <TableCell className="text-xs text-right text-slate-700">
+        {formatarMoeda(item.salario_liquido)}
+      </TableCell>
+      <TableCell className="text-xs text-right text-slate-700">
+        {formatarMoeda(item.por_fora)}
+      </TableCell>
+      <TableCell className="text-xs text-right text-slate-700">
+        {formatarMoeda(item.comissoes)}
+      </TableCell>
+      <TableCell className="text-xs text-right text-slate-700">
+        {formatarMoeda(item.vales)}
+      </TableCell>
+      <TableCell className="text-xs text-right text-slate-700">
+        {formatarMoeda(item.decimo_terceiro)}
+      </TableCell>
+      <TableCell className="text-xs text-right text-slate-700">
+        {formatarMoeda(item.vale_transporte)}
+      </TableCell>
+      <TableCell className="text-xs text-right text-slate-700">
+        {formatarMoeda(item.cred_pingo)}
+      </TableCell>
+      <TableCell className="text-xs text-right text-slate-700">
+        {formatarMoeda(item.alimentacao)}
+      </TableCell>
+      <TableCell className="text-xs text-right text-slate-700">
+        {formatarMoeda(item.combustivel)}
+      </TableCell>
+      <TableCell className="text-xs text-right">
+        {editando ? (
+          <div className="flex items-center justify-end gap-1">
+            <input
+              ref={inputRef}
+              value={texto}
+              onChange={(e) => setTexto(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') confirmar()
+                else if (e.key === 'Escape') cancelar()
+              }}
+              className="h-6 w-24 text-xs border rounded px-1 text-right"
+              aria-label="Novo pagamento"
+              inputMode="decimal"
+            />
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-6 px-1.5"
+              onClick={confirmar}
+              disabled={salvando}
+            >
+              ok
+            </Button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={iniciar}
+            className="text-right font-bold text-slate-900 hover:underline"
+            aria-label={`Editar pagamento de ${item.nome}`}
+          >
+            {formatarMoeda(item.pagamento)}
+          </button>
+        )}
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-6 px-1.5 ml-1 text-slate-500 hover:text-slate-800"
+          onClick={() => onRecalcular(item)}
+          title="Recalcular: líquido + por fora + comissões − vales"
+          aria-label={`Recalcular pagamento de ${item.nome}`}
+        >
+          ↻
+        </Button>
+      </TableCell>
+      <TableCell className="text-xs">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              className={cn(
+                'font-semibold hover:underline',
+                CORES_STATUS[item.status_pagamento] || '',
+              )}
+              aria-label={`Status de pagamento de ${item.nome}: ${item.status_pagamento}`}
+            >
+              {item.status_pagamento}
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            {STATUS_ORDEM.map((s) => (
+              <DropdownMenuItem key={s} onClick={() => onMudarStatus(item, s)}>
+                {s}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </TableCell>
+      <TableCell className="text-xs text-right font-semibold text-slate-800">
+        <Popover>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              className="text-right hover:underline"
+              aria-label={`Detalhe da despesa de ${item.nome}`}
+            >
+              {formatarMoeda(despesa)}
+            </button>
+          </PopoverTrigger>
+          <PopoverContent className="w-64 text-xs" align="end">
+            <p className="font-semibold text-slate-800 mb-1">Despesa por rubrica</p>
+            <ul className="space-y-0.5 text-slate-600">
+              <li className="flex justify-between">
+                <span>Salários (pagamento — loja {item.registro_loja})</span>
+                <span>{formatarMoeda(item.pagamento)}</span>
+              </li>
+              <li className="flex justify-between">
+                <span>Vale Transporte</span>
+                <span>{formatarMoeda(item.vale_transporte)}</span>
+              </li>
+              <li className="flex justify-between">
+                <span>Alimentação (Cred Pingo + alimentação)</span>
+                <span>{formatarMoeda((item.cred_pingo || 0) + (item.alimentacao || 0))}</span>
+              </li>
+              <li className="flex justify-between">
+                <span>Aux Combustível</span>
+                <span>{formatarMoeda(item.combustivel)}</span>
+              </li>
+              <li className="flex justify-between">
+                <span>13º Salário (mês competente)</span>
+                <span>{formatarMoeda(item.decimo_terceiro)}</span>
+              </li>
+            </ul>
+            <p className="mt-2 pt-2 border-t text-right font-bold text-slate-900">
+              {formatarMoeda(despesa)}
+            </p>
+          </PopoverContent>
+        </Popover>
+      </TableCell>
+      <TableCell className="text-xs">
+        {éEscritório ? (
+          <div className="flex items-center gap-1.5">
+            <Checkbox
+              checked={!!item.ratear_retaguarda}
+              onCheckedChange={(v) => onMudarRateio(item, v === true)}
+              aria-label={`Ratear retaguarda para ${item.nome}`}
+            />
+            {item.ratear_retaguarda && lojasRateio.length > 0 && (
+              <span className="text-[11px] text-slate-500">
+                {formatarMoeda(Number(porLoja.toFixed(2)))} × {lojasRateio.length}
+              </span>
+            )}
+          </div>
+        ) : (
+          <span className="text-slate-300">—</span>
+        )}
+      </TableCell>
+      <TableCell className="text-xs text-right">
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-6 px-1.5 text-red-600 hover:text-red-800"
+          onClick={() => onExcluir(item)}
+          aria-label={`Excluir ${item.nome}`}
+        >
+          excluir
+        </Button>
+      </TableCell>
+    </TableRow>
+  )
+}
