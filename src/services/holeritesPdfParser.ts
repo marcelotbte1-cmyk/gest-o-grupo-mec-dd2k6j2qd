@@ -10,8 +10,10 @@
 //
 // Saída: HoleriteExtraido[] já deduplicados, prontos para a matriz da tela.
 import type { RubricaSalarios } from '@/types/salarios'
+import type { Colaborador, Loja } from '@/types'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
 import { normalizarNome, chaveDe } from '@/services/salariosImportParser'
+import { obterPdfJs, obterPDFLib } from '@/lib/pdfLibLoader'
 
 export interface HoleriteExtraido {
   nome: string
@@ -250,3 +252,400 @@ export function nomeExibição(nome: string): string {
 // Reexports para a tela importar deste módulo único.
 export { normalizarNome, chaveDe } from '@/services/salariosImportParser'
 export type { RubricaSalarios } from '@/types/salarios'
+
+// ===== Helpers de normalização e matching (tela Salários + modal RH) =======
+
+export interface EmpresaBase {
+  id: string
+  razao_social?: string
+  nome_fantasia?: string
+  cnpj?: string
+}
+
+// Lojas "virtuais" do cadastro (lojas.codigo CANAIS / RET no banco)
+export const LOJA_ID_CANAIS_VIRTUAL = 'lasdb60j4uujslt'
+export const LOJA_ID_RETAGUARDA_VIRTUAL = 'bu6xg2jtq1br3x6'
+
+/** Minúsculas, sem acentos, espaços colapsados — mantém espaços entre palavras. */
+export function normalizarTexto(s: string): string {
+  return String(s || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** Só dígitos ('' quando vazio/nulo). */
+export function limparCnpj(s: string | null | undefined): string {
+  return String(s || '').replace(/\D/g, '')
+}
+
+/** Só dígitos ('' quando vazio/nulo). */
+export function limparCpf(s: string | null | undefined): string {
+  return String(s || '').replace(/\D/g, '')
+}
+
+/** Remove rótulos colados ao nome vindo do PDF ('Código', 'CC: 170', 'Nome do Funcionário', 'Cargo...'). */
+export function limparNomeExtraido(s: string): string {
+  let t = String(s || '')
+  t = t.replace(/Nome do Funcion[áa]ri(o)?\s*:?/gi, ' ')
+  t = t.replace(/\bC[óo]digo\b\s*:?/gi, ' ')
+  t = t.replace(/\bCC\s*:?\s*\d{0,6}\b/gi, ' ')
+  t = t.split(/\s+Cargo\b/i)[0]
+  t = t.split(/\s+CBO\b/i)[0]
+  t = t.replace(/^[^A-Za-zÀ-ü]+/, '').replace(/[^\sA-Za-zÀ-ü.']+\s*$/, '')
+  return t.replace(/\s+/g, ' ').trim()
+}
+
+export function distanciaLevenshtein(a: string, b: string): number {
+  const m = a.length
+  const n = b.length
+  if (!m) return n
+  if (!n) return m
+  let anterior = Array.from({ length: n + 1 }, (_, i) => i)
+  for (let i = 1; i <= m; i++) {
+    const atual = [i]
+    for (let j = 1; j <= n; j++) {
+      atual[j] = Math.min(
+        anterior[j] + 1,
+        atual[j - 1] + 1,
+        anterior[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      )
+    }
+    anterior = atual
+  }
+  return anterior[n]
+}
+
+/** 1 = idênticos (normalizados); decai com a distância de Levenshtein. */
+export function similaridadeTexto(a: string, b: string): number {
+  const x = normalizarTexto(a)
+  const y = normalizarTexto(b)
+  if (!x || !y) return 0
+  if (x === y) return 1
+  const d = distanciaLevenshtein(x, y)
+  return Math.max(0, 1 - d / Math.max(x.length, y.length))
+}
+
+/** Razão social em minúsculas, sem acentos e sem sufixos societários. */
+export function normalizarRazaoSocial(s: string): string {
+  return normalizarTexto(s)
+    .replace(/\b(ltda|me|eireli|s\/?a|s\.a\.|mei|epp|ltada)\b\.?/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+const MESES_COMPETENCIA: Record<string, string> = {
+  jan: '01',
+  janeiro: '01',
+  fev: '02',
+  fevereiro: '02',
+  mar: '03',
+  marco: '03',
+  abr: '04',
+  abril: '04',
+  mai: '05',
+  maio: '05',
+  jun: '06',
+  junho: '06',
+  jul: '07',
+  julho: '07',
+  ago: '08',
+  agosto: '08',
+  set: '09',
+  setembro: '09',
+  out: '10',
+  outubro: '10',
+  nov: '11',
+  novembro: '11',
+  dez: '12',
+  dezembro: '12',
+}
+
+/** Competência aaaa-mm a partir de 'Folha Mensal / Outubro de 2026', '10/2026', 'Novembro de 2026'. */
+export function extrairCompetenciaDeTexto(s: string): string {
+  const t = String(s || '')
+  const mFolha = /Folha\s+Mensal[^0-9]{0,40}([A-Za-zç]{3,})\s*(?:de)?\s*\/?\s*(\d{4})/i.exec(t)
+  if (mFolha) {
+    const k = mFolha[1]
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+    if (MESES_COMPETENCIA[k]) return `${mFolha[2]}-${MESES_COMPETENCIA[k]}`
+  }
+  const mMes = /\b(0?[1-9]|1[0-2])\s*\/\s*(20\d{2})\b/.exec(t)
+  if (mMes) return `${mMes[2]}-${String(parseInt(mMes[1], 10)).padStart(2, '0')}`
+  const reNome = /([A-Za-zÀ-ü]{3,})\s*(?:de)?\s*[\s/-]*(20\d{2})/g
+  let m: RegExpExecArray | null
+  while ((m = reNome.exec(t)) !== null) {
+    const k = m[1]
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+    if (MESES_COMPETENCIA[k]) return `${m[2]}-${MESES_COMPETENCIA[k]}`
+  }
+  return ''
+}
+
+export interface MetaPaginaHolerite {
+  pagina: number
+  nomeFuncionario: string
+  codigoFuncionario: string
+  razaoSocial: string
+  cnpj: string
+  competencia: string // aaaa-mm
+  cargo: string
+  via: number
+}
+
+/** Metadados de UMA página de holerite (texto do PDF, embaralhado ou não). */
+export function extrairMetadadosPaginaHolerite(texto: string, pag: number): MetaPaginaHolerite {
+  const t = String(texto || '')
+  const base: MetaPaginaHolerite = {
+    pagina: pag,
+    nomeFuncionario: '',
+    codigoFuncionario: '',
+    razaoSocial: '',
+    cnpj: '',
+    competencia: extrairCompetenciaDeTexto(t),
+    cargo: '',
+    via: 0,
+  }
+
+  const mCnpj = /CNPJ:?\s*([\d./-]{14,20})/i.exec(t) || /(\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2})/.exec(t)
+  if (mCnpj) base.cnpj = limparCnpj(mCnpj[1])
+
+  const mRazaoRot = /Raz[ãa]o\s+Social:?\s*([^\n]{3,100})/i.exec(t)
+  if (mRazaoRot) {
+    base.razaoSocial = mRazaoRot[1].trim()
+  } else {
+    const lim = mCnpj ? t.indexOf(mCnpj[0]) : t.length
+    const mEmp = /([A-ZÀ-Ü][A-ZÀ-Ü0-9 .,&/-]{8,100})/.exec(t.slice(0, lim))
+    if (mEmp) {
+      base.razaoSocial = mEmp[1].split(/\s+RECIBO\b/i)[0].trim()
+    }
+  }
+
+  // Nome: primeiro ANTES do rótulo (PDF embaralhado), depois depois do rótulo,
+  // por último colado ao 'CC: 0012'.
+  const mAntes = RE_NOME_ANTES_DO_RÓTULO.exec(t)
+  if (mAntes) {
+    base.nomeFuncionario = limparNomeExtraido(mAntes[1])
+  }
+  if (!base.nomeFuncionario) {
+    const mRot = /Nome do Funcion[áa]rio:?\s*([A-ZÀ-Ü][A-Za-zÀ-ü'. ]{2,60})/.exec(t)
+    if (mRot) base.nomeFuncionario = limparNomeExtraido(mRot[1].trim())
+  }
+  const mCc = /CC:?\s*(\d{1,6})\s+([A-ZÀ-Ü][A-ZÀ-Üa-zç'. ]{2,60})/.exec(t)
+  if (mCc) {
+    base.codigoFuncionario = mCc[1]
+    if (!base.nomeFuncionario) {
+      base.nomeFuncionario = limparNomeExtraido(mCc[2])
+    }
+  }
+  if (!base.codigoFuncionario) {
+    const mCod = /C[óo]digo\s*(?:do\s*Funcion[áa]rio)?\s*:?\s*(\d{1,6})/i.exec(t)
+    if (mCod) base.codigoFuncionario = mCod[1]
+  }
+  if (!base.nomeFuncionario) {
+    // último recurso: sequência de maiúsculas antes do rótulo 'Código'/'CBO'
+    const janela = t.slice(
+      0,
+      t.search(/Nome do Funcion[áa]ri|C[óo]digo|CBO/i) > 0
+        ? t.search(/Nome do Funcion[áa]ri|C[óo]digo|CBO/i)
+        : 400,
+    )
+    const nomes = [...janela.matchAll(/([A-ZÀ-Ü][A-ZÀ-Üa-zç' ]{3,})/g)].map((m) => m[1].trim())
+    if (nomes.length) base.nomeFuncionario = limparNomeExtraido(nomes[nomes.length - 1])
+  }
+
+  const mCargo = /Cargo:?\s*([A-Za-zÀ-ü0-9 .-]{2,60}?)(?=\s+CBO\b|\s+Sal[áa]rio\b|$)/i.exec(t)
+  if (mCargo) base.cargo = mCargo[1].trim()
+
+  const mVia = /(\d)\s*[ªao°]?\s*Via\b/i.exec(t)
+  if (mVia) base.via = parseInt(mVia[1], 10)
+
+  return base
+}
+
+/** Casa o colaborador ativo por CPF (quando informado) e depois pelo nome normalizado. */
+export function casarColaboradorPorNome(
+  nomeSujo: string,
+  colaboradores: Colaborador[],
+  cpf?: string,
+): Colaborador | null {
+  const cpfLimpo = limparCpf(cpf)
+  if (cpfLimpo) {
+    const porCpf = colaboradores.find((c) => limparCpf(c.cpf) === cpfLimpo)
+    if (porCpf) return porCpf
+  }
+  const alvo = normalizarTexto(limparNomeExtraido(nomeSujo))
+  if (!alvo) return null
+  const ativos = colaboradores.filter((c) => (c.situacao || '').toLowerCase() !== 'inativo')
+  let melhor: { c: Colaborador; nota: number } | null = null
+  for (const c of ativos) {
+    const cand = normalizarTexto(c.nome_completo)
+    if (!cand) continue
+    let nota = 0
+    if (cand === alvo) nota = 1
+    else {
+      const sim = similaridadeTexto(alvo, cand)
+      if (sim > 0.85) nota = sim
+      else if (sim > 0.6) nota = sim * 0.5
+    }
+    if (nota > (melhor?.nota ?? 0)) melhor = { c, nota }
+  }
+  return melhor && melhor.nota >= 0.6 ? melhor.c : null
+}
+
+/** Loja da empresa do holerite: CNPJ → empresas.cnpj → lojas.empresa_id; fallback pelo mapa. */
+export function casarLojaPorEmpresa(
+  razao: string,
+  cnpj: string,
+  empresas: EmpresaBase[],
+  lojas: Loja[],
+): { loja: Loja | null; empresa: EmpresaBase | null } {
+  const cnpjLimpo = limparCnpj(cnpj)
+  let empresa: EmpresaBase | null = null
+  if (cnpjLimpo) {
+    empresa = empresas.find((e) => limparCnpj(e.cnpj) === cnpjLimpo) || null
+  }
+  if (!empresa && razao) {
+    const r = normalizarRazaoSocial(razao)
+    if (r) {
+      empresa =
+        empresas.find((e) => {
+          const n = normalizarRazaoSocial(e.razao_social || e.nome_fantasia || '')
+          return !!n && (n === r || n.includes(r) || r.includes(n))
+        }) || null
+    }
+  }
+  if (empresa) {
+    const loja = lojas.find((l) => l.empresa_id === empresa!.id) || null
+    if (loja) return { loja, empresa }
+  }
+  const código = lojaDeCnpj(cnpj)
+  if (código) {
+    const alvo = númeroDoCódigo(código)
+    const loja = lojas.find((l) => númeroDoCódigo(l.codigo) === alvo) || null
+    if (loja) return { loja, empresa }
+  }
+  return { loja: null, empresa }
+}
+
+function númeroDoCódigo(c: string | undefined): number | null {
+  const m = /(\d+)/.exec(String(c || ''))
+  return m ? parseInt(m[1], 10) : null
+}
+
+/** Casa a loja pelo nome/código escrito na planilha ou no PDF ('Escritório' → RET). */
+export function casarLojaPorNome(nome: string, lojas: Loja[]): Loja | null {
+  const alvo = normalizarTexto(nome)
+  if (!alvo) return null
+  if (/^(escritorio|esc|retaguarda|ret|matriz)$/.test(alvo)) {
+    return lojas.find((l) => /^ret$/.test(normalizarTexto(l.codigo || ''))) || null
+  }
+  const alvoNum = númeroDoCódigo(alvo)
+  return (
+    lojas.find(
+      (l) =>
+        normalizarTexto(l.nome) === alvo ||
+        normalizarTexto(l.codigo || '') === alvo ||
+        (alvoNum != null && númeroDoCódigo(l.codigo) === alvoNum),
+    ) || null
+  )
+}
+
+// ===== Fatiamento do PDF consolidado (modal RH → um holerite por colaborador) ===
+
+export interface BlocoHoleriteConsolidado {
+  idTemp: string
+  paginasIndices: number[]
+  arquivoPdf: File
+  nomeFuncionario: string
+  codigoFuncionario: string
+  razaoSocial: string
+  cnpj: string
+  competencia: string
+  colaboradorSugerido: Colaborador | null
+  colaboradorIdEscolhido: string | null
+  lojaIdEscolhida: string | null
+}
+
+export async function fatiarPdfConsolidado(opts: {
+  arquivoConsolidado: File
+  competenciaFallback: string
+  colaboradores: Colaborador[]
+  empresas: EmpresaBase[]
+  lojas: Loja[]
+  onProgresso?: (msg: string) => void
+}): Promise<BlocoHoleriteConsolidado[]> {
+  const { arquivoConsolidado, competenciaFallback, colaboradores, empresas, lojas, onProgresso } =
+    opts
+  const pdfjs = await obterPdfJs()
+  const PDFLib = await obterPDFLib()
+
+  onProgresso?.('Lendo páginas do PDF consolidado...')
+  const buffer = await arquivoConsolidado.arrayBuffer()
+  const pdf = await pdfjs.getDocument({ data: buffer.slice(0) }).promise
+
+  const porChave = new Map<string, { pags: number[]; meta: MetaPaginaHolerite }>()
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i)
+    const tc = await page.getTextContent()
+    const texto = tc.items.map((it: any) => (it.str ? it.str : '')).join(' ')
+    const meta = extrairMetadadosPaginaHolerite(texto, i)
+    if (!meta.nomeFuncionario) continue
+    // vias carbonadas: mesma chave código|nome|competência viram um bloco só
+    const chave = `${meta.codigoFuncionario}|${normalizarTexto(meta.nomeFuncionario)}|${meta.competencia}`
+    const existente = porChave.get(chave)
+    if (existente) existente.pags.push(i)
+    else porChave.set(chave, { pags: [i], meta })
+  }
+
+  const grupos = Array.from(porChave.values())
+  onProgresso?.(`Fatiando ${grupos.length} holerite(s)...`)
+  const srcDoc = await PDFLib.PDFDocument.load(buffer.slice(0))
+
+  const blocos: BlocoHoleriteConsolidado[] = []
+  for (const g of grupos) {
+    const meta = g.meta
+    let arquivo: File
+    if (g.pags.length === pdf.numPages) {
+      arquivo = arquivoConsolidado
+    } else {
+      const novo = await PDFLib.PDFDocument.create()
+      const páginas = await novo.copyPages(
+        srcDoc,
+        g.pags.map((p) => p - 1),
+      )
+      páginas.forEach((p: any) => novo.addPage(p))
+      const bytes = await novo.save()
+      const slug =
+        limparNomeExtraido(meta.nomeFuncionario)
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-') || 'holerite'
+      arquivo = new File([bytes as BlobPart], `${slug}-${g.pags[0]}.pdf`, {
+        type: 'application/pdf',
+      })
+    }
+
+    const colaborador = casarColaboradorPorNome(meta.nomeFuncionario, colaboradores)
+    const { loja } = casarLojaPorEmpresa(meta.razaoSocial, meta.cnpj, empresas, lojas)
+    blocos.push({
+      idTemp: `bloco-${meta.pagina}`,
+      paginasIndices: g.pags,
+      arquivoPdf: arquivo,
+      nomeFuncionario: nomeExibição(meta.nomeFuncionario) || meta.nomeFuncionario,
+      codigoFuncionario: meta.codigoFuncionario,
+      razaoSocial: meta.razaoSocial,
+      cnpj: meta.cnpj,
+      competencia: meta.competencia || competenciaFallback,
+      colaboradorSugerido: colaborador,
+      colaboradorIdEscolhido: colaborador?.id || null,
+      lojaIdEscolhida: colaborador?.loja_atuante_id || loja?.id || null,
+    })
+  }
+  return blocos
+}

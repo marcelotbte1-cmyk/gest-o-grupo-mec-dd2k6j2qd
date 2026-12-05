@@ -562,7 +562,6 @@ export function ModalImportarHolerites({
                                 {bloco.codigoFuncionario && (
                                   <span>CC: {bloco.codigoFuncionario}</span>
                                 )}
-                                {bloco.cpf && <span>CPF: {bloco.cpf}</span>}
                                 {bloco.cargo && <span>Cargo: {bloco.cargo}</span>}
                                 {bloco.razaoSocial && (
                                   <span className="truncate max-w-xs" title={bloco.razaoSocial}>
