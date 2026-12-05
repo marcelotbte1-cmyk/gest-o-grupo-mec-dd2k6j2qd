@@ -1,6 +1,11 @@
 // Serviço do módulo Salários (Financeiro)
 import pb from '@/lib/pocketbase/client'
-import type { SalarioMensalItem, SalarioMensalRecord } from '@/types/salarios'
+import type {
+  SalarioMensalItem,
+  SalarioMensalRecord,
+  StatusPagamentoExibicao,
+} from '@/types/salarios'
+import { statusParaExibicao, statusParaBanco } from '@/types/salarios'
 import { round2 } from './salariosImportParser'
 
 function num(v: unknown): number {
@@ -26,8 +31,10 @@ function mapRecord(r: SalarioMensalRecord): SalarioMensalItem {
     alimentacao: num(r.alimentacao),
     combustivel: num(r.combustivel),
     pagamento: num(r.pagamento),
-    status_pagamento: r.status_pagamento || 'Pendente',
+    status_pagamento: statusParaExibicao(r.status_pagamento),
     ratear_retaguarda: !!r.ratear_retaguarda,
+    despesa_lancada: !!r.despesa_lancada,
+    despesa_lancada_em: r.despesa_lancada_em,
     created: r.created,
     updated: r.updated,
   }
@@ -41,10 +48,19 @@ export async function listarSalariosMensal(mesPagto: string): Promise<SalarioMen
   return recs.map(mapRecord)
 }
 
+function payloadParaBanco(
+  dados: Omit<SalarioMensalItem, 'id' | 'created' | 'updated'>,
+): Omit<SalarioMensalRecord, 'id' | 'created' | 'updated'> {
+  return {
+    ...dados,
+    status_pagamento: statusParaBanco(dados.status_pagamento),
+  } as Omit<SalarioMensalRecord, 'id' | 'created' | 'updated'>
+}
+
 export async function criarSalarioMensal(
   dados: Omit<SalarioMensalItem, 'id' | 'created' | 'updated'>,
 ): Promise<SalarioMensalItem> {
-  const rec = await pb.collection('salarios_mensal').create(dados)
+  const rec = await pb.collection('salarios_mensal').create(payloadParaBanco(dados))
   return mapRecord(rec as unknown as SalarioMensalRecord)
 }
 
@@ -52,7 +68,11 @@ export async function atualizarSalarioMensal(
   id: string,
   dados: Partial<SalarioMensalItem>,
 ): Promise<SalarioMensalItem> {
-  const rec = await pb.collection('salarios_mensal').update(id, dados)
+  const payload: Record<string, unknown> = { ...dados }
+  if (dados.status_pagamento) {
+    payload.status_pagamento = statusParaBanco(dados.status_pagamento)
+  }
+  const rec = await pb.collection('salarios_mensal').update(id, payload)
   return mapRecord(rec as unknown as SalarioMensalRecord)
 }
 
@@ -86,8 +106,8 @@ function chaveDe(l: {
   return [l.mes_pagto, l.registro_loja, l.loja_atuante, l.nome.trim().toLowerCase()].join('|')
 }
 
-// Importa a planilha de um mês: substitui o mês (reclique não duplica).
-// Linhas com pagamento 0,00 entram normalmente (ex.: Larissa, R$ 0,00).
+// Importa a planilha de um mês: substitui o mês (reimportar não duplica).
+// Linhas com pagamento 0,00 entram normalmente.
 export async function importarSalariosMensal(
   linhas: LinhaImportacaoSalarios[],
 ): Promise<{ criados: number; atualizados: number; removidos: number }> {
@@ -103,7 +123,7 @@ export async function importarSalariosMensal(
 
   for (const l of linhas) {
     const existente = porChave.get(chaveDe(l))
-    const payload = {
+    const payload: Omit<SalarioMensalItem, 'id' | 'created' | 'updated'> = {
       mes_pagto: l.mes_pagto,
       registro_loja: l.registro_loja,
       loja_atuante: l.loja_atuante,
@@ -121,6 +141,8 @@ export async function importarSalariosMensal(
       pagamento: round2(l.salario_liquido + l.por_fora + l.comissoes - l.vales),
       status_pagamento: existente?.status_pagamento ?? 'Pendente',
       ratear_retaguarda: existente?.ratear_retaguarda ?? false,
+      despesa_lancada: existente?.despesa_lancada ?? false,
+      despesa_lancada_em: existente?.despesa_lancada_em,
     }
     if (existente) {
       await atualizarSalarioMensal(existente.id, payload)
@@ -130,7 +152,7 @@ export async function importarSalariosMensal(
       const novo = await criarSalarioMensal({
         ...payload,
         status_pagamento: 'Pendente',
-      } as Omit<SalarioMensalItem, 'id' | 'created' | 'updated'>)
+      })
       usados.add(novo.id)
       criados++
     }
@@ -151,3 +173,5 @@ export async function importarSalariosMensal(
 
   return { criados, atualizados, removidos }
 }
+
+export type { StatusPagamentoExibicao }

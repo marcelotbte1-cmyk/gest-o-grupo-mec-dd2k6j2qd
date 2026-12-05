@@ -1,7 +1,38 @@
 // Tipos e cálculos do módulo Salários (Financeiro)
 
-export type SalarioStatusPagamento = 'Pendente' | 'Agendado' | 'Pago'
+export type SalarioStatusPagamento = 'pendente' | 'agendado' | 'pago'
 
+export type StatusPagamentoExibicao = 'Pendente' | 'Agendado' | 'Pago'
+
+// Registro cru da coleção salarios_mensal (PocketBase) — como volta da API
+export interface SalarioMensalRecord {
+  id: string
+  mes_pagto: string
+  registro_loja: string
+  loja_atuante: string
+  nome: string
+  salario_liquido: number
+  por_fora: number
+  comissoes: number
+  vales: number
+  adiantamento: number
+  decimo_terceiro: number
+  vale_transporte: number
+  cred_pingo: number
+  alimentacao: number
+  combustivel: number
+  pagamento: number
+  status_pagamento: SalarioStatusPagamento
+  ratear_retaguarda: boolean
+  despesa_lancada: boolean
+  despesa_lancada_em?: string
+  created: string
+  updated: string
+  collectionId?: string
+  collectionName?: string
+}
+
+// Item normalizado usado pela página (status já em forma de exibição)
 export interface SalarioMensalItem {
   id: string
   mes_pagto: string // 'yyyy-mm'
@@ -19,10 +50,26 @@ export interface SalarioMensalItem {
   alimentacao: number
   combustivel: number
   pagamento: number
-  status_pagamento: SalarioStatusPagamento
+  status_pagamento: StatusPagamentoExibicao
   ratear_retaguarda: boolean
+  despesa_lancada: boolean
+  despesa_lancada_em?: string
   created?: string
   updated?: string
+}
+
+export function statusParaExibicao(s?: string): StatusPagamentoExibicao {
+  const v = (s || 'pendente').toLowerCase()
+  if (v === 'pago') return 'Pago'
+  if (v === 'agendado') return 'Agendado'
+  return 'Pendente'
+}
+
+export function statusParaBanco(s: StatusPagamentoExibicao): SalarioStatusPagamento {
+  const v = s.toLowerCase()
+  if (v === 'pago') return 'pago'
+  if (v === 'agendado') return 'agendado'
+  return 'pendente'
 }
 
 export const RUBRICAS_SALARIOS = [
