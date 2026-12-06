@@ -15,6 +15,9 @@ export interface ValoresHolerite {
   alimentacao?: number
   combustivel?: number
   decimo_terceiro?: number
+  // Rubricas que não entram na matriz de salários (931 férias / 937 maternidade):
+  // existe para o teste documentar que FERIAS NÃO é extraído aqui.
+  por_fora?: number
 }
 
 export interface HoleriteRecebido {
