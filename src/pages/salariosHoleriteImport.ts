@@ -2,6 +2,8 @@
 // extrai por recibo o líquido e as rubricas codificadas da folha, dedup por
 // código+nome+competência e traduz o CNPJ da empresa em loja de registro.
 // Nenhum valor fica fixado aqui — tudo vem do PDF enviado pelo usuário.
+// Tolerância a falha: página que lançar erro é pulada e anotada como ilegível;
+// se a abertura do documento falhar, tenta caminho alternativo antes de abortar.
 import pb from '@/lib/pocketbase/client'
 import { obterPdfJs } from '@/lib/pdfLibLoader'
 import { casarLojaPorEmpresa, extrairMetadadosPaginaHolerite } from '@/services/holeritesPdfParser'
@@ -26,6 +28,14 @@ export interface HoleriteRecebido {
   competencia?: string // 'YYYY-MM'
   registroLojaCodigo?: string
   valores: ValoresHolerite
+}
+
+export interface ResultadoExtracaoHolerites {
+  holerites: HoleriteRecebido[]
+  // Páginas que lançaram erro na leitura (RangeError etc.), ex.: [23, 41]
+  paginasIlegiveis: number[]
+  // Total de páginas varridas com sucesso (ilegíveis não contam)
+  paginasLidas: number
 }
 
 // Âncoras da rubrica: pelo CÓDIGO fixo (lookarounds evitam casar "294" dentro
@@ -133,12 +143,58 @@ function qtdCampos(v: ValoresHolerite): number {
   return Object.values(v).filter((x) => x != null && x > 0).length
 }
 
+// Lê o texto de UMA página; erros sobem para o chamador (que anota a ilegível).
+async function lerPagina(pdf: any, i: number): Promise<string> {
+  const page = await pdf.getPage(i)
+  const tc = await page.getTextContent()
+  return tc.items.map((it: any) => (it && it.str ? it.str : '')).join(' ')
+}
+
 // Lê o PDF página a página (cada página = um recibo) e consolida recibos
-// duplicados (1ª/2ª via) pela chave código|nome|competência.
-export async function extrairHoleritesDoPdf(arquivo: File): Promise<HoleriteRecebido[]> {
+// duplicados (1ª/2ª via) pela chave código|nome|competência. Página sem nome
+// ou sem valores (ex.: comunicado de empréstimo no fim do PDF) é ignorada
+// silenciosamente; página que LANÇA erro é pulada e volta em paginasIlegiveis.
+export async function extrairHoleritesDoPdf(
+  arquivo: File,
+): Promise<HoleriteRecebido[] | ResultadoExtracaoHolerites> {
   const pdfjs = await obterPdfJs()
   const buffer = await arquivo.arrayBuffer()
-  const pdf = await pdfjs.getDocument({ data: buffer }).promise
+
+  // Abertura do documento: tenta o caminho normal e, se falhar (worker,
+  // transferível, range), reabre sem worker (main thread) — só aborta se
+  // todos falharem.
+  let pdf: any
+  try {
+    pdf = await pdfjs.getDocument({ data: buffer.slice(0) }).promise
+  } catch (erroAbertura) {
+    const api = pdfjs as any
+    const tentativas: Record<string, unknown>[] = [
+      { data: buffer.slice(0), disableWorker: true, isEvalSupported: false },
+      {
+        data: buffer.slice(0),
+        disableWorker: true,
+        isEvalSupported: false,
+        useSystemFonts: false,
+      },
+    ]
+    try {
+      if (api.GlobalWorkerOptions) api.GlobalWorkerOptions.workerSrc = ''
+    } catch {
+      /* workerSrc é otimização: a tentativa seguinte já roda sem worker */
+    }
+    let aberto = false
+    let ultimoErro: unknown = erroAbertura
+    for (const opts of tentativas) {
+      try {
+        pdf = await api.getDocument(opts).promise
+        aberto = true
+        break
+      } catch (e) {
+        ultimoErro = e
+      }
+    }
+    if (!aberto) throw ultimoErro
+  }
 
   const [empresasRecs, lojasRecs] = await Promise.all([
     pb
@@ -152,15 +208,26 @@ export async function extrairHoleritesDoPdf(arquivo: File): Promise<HoleriteRece
   ])
 
   const porChave = new Map<string, HoleriteRecebido>()
+  const paginasIlegiveis: number[] = []
+  let paginasLidas = 0
   for (let i = 1; i <= pdf.numPages; i++) {
-    const page = await pdf.getPage(i)
-    const tc = await page.getTextContent()
-    const texto = tc.items.map((it: any) => (it.str ? it.str : '')).join(' ')
-    if (!texto.trim()) continue
+    let texto = ''
+    try {
+      texto = await lerPagina(pdf, i)
+      if (!texto.trim()) {
+        // Sem texto (comunicado, imagem) não é erro: página ignorada em silêncio.
+        continue
+      }
+      paginasLidas++
+    } catch (erroPagina) {
+      // Página ilegível: anotada e pulada, as demais seguem.
+      paginasIlegiveis.push(i)
+      continue
+    }
     const meta = extrairMetadadosPaginaHolerite(texto, i)
     const nome = (meta.nomeFuncionario || '').trim()
     const valores = extrairValoresDeTexto(texto)
-    if (!nome || qtdCampos(valores) === 0) continue
+    if (!nome || qtdCampos(valores) === 0) continue // sem recibo: ignorada
 
     const chave = `${meta.codigoFuncionario || ''}|${normalizarNome(nome)}|${meta.competencia || ''}`
     const anterior = porChave.get(chave)
@@ -186,7 +253,9 @@ export async function extrairHoleritesDoPdf(arquivo: File): Promise<HoleriteRece
       valores,
     })
   }
-  return Array.from(porChave.values())
+  const holerites = Array.from(porChave.values())
+  if (!paginasIlegiveis.length) return holerites
+  return { holerites, paginasIlegiveis, paginasLidas }
 }
 
 // Vínculos holerite → colaborador, chaveados pelo nome normalizado do recibo

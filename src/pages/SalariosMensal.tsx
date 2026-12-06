@@ -56,6 +56,14 @@ import {
   type HoleriteRecebido,
 } from './salariosHoleriteImport'
 import { casarColaboradorPorNome } from '@/services/holeritesPdfParser'
+
+// Resultado da extração com tolerância a falha: devolve holerites e páginas
+// ilegíveis quando houver páginas puladas por erro; senão, só os holerites.
+function éResultadoComIlegíveis(
+  r: HoleriteRecebido[] | { holerites: HoleriteRecebido[]; paginasIlegiveis: number[] },
+): r is { holerites: HoleriteRecebido[]; paginasIlegiveis: number[] } {
+  return !Array.isArray(r) && !!r && Array.isArray((r as any).paginasIlegiveis)
+}
 import { LinhaSalario, rubricaLabel } from './salariosMensalLinha'
 import {
   competênciaDe,
@@ -463,7 +471,11 @@ export default function SalariosMensal() {
     if (!file) return
     setProcessandoHolerites(true)
     try {
-      const recebidos = await extrairHoleritesDoPdf(file)
+      const bruto = await extrairHoleritesDoPdf(file)
+      // Página que lançou erro é pulada e anotada; as demais seguem.
+      const { recebidos, paginasIlegiveis } = éResultadoComIlegíveis(bruto)
+        ? { recebidos: bruto.holerites, paginasIlegiveis: bruto.paginasIlegiveis }
+        : { recebidos: bruto as HoleriteRecebido[], paginasIlegiveis: [] as number[] }
       if (!recebidos.length) {
         toast({
           title: 'Nenhum holerite reconhecido',
@@ -499,9 +511,13 @@ export default function SalariosMensal() {
         else pendentes.push(h)
       }
       setHolerites(pendentes)
+      // Resumo: reconhecidos + páginas ilegíveis (se houver), texto linear.
+      const resumoIlegíveis = paginasIlegiveis.length
+        ? ` Páginas ilegíveis puladas: ${paginasIlegiveis.length} (${paginasIlegiveis.join(', ')}).`
+        : ''
       toast({
         title: 'Holerites processados',
-        description: `${ok} preenchido(s) na grade; ${pendentes.length} não identificado(s).`,
+        description: `${recebidos.length} holerite(s) reconhecido(s); ${ok} preenchido(s) na grade; ${pendentes.length} não identificado(s).${resumoIlegíveis}`,
         variant: pendentes.length ? undefined : undefined,
       })
       if (ok > 0) await recarregar(mesFiltro)
