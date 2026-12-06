@@ -419,7 +419,15 @@ export default function SalariosMensal() {
       const norm = normalizarNome(h.nome)
       alvo = lista.find((i) => normalizarNome(i.nome) === norm)
       if (!alvo) {
-        // tenta pelas rubricas do holerite sem linha: nada a preencher
+        // vínculo manual: a linha é do colaborador escolhido, mesmo que o nome do recibo difira
+        const colab = colaboradores.find((c) => c.id === colaboradorId)
+        if (colab) {
+          const normColab = normalizarNome(colab.nome_completo)
+          alvo = lista.find((i) => normalizarNome(i.nome) === normColab)
+        }
+      }
+      if (!alvo) {
+        // sem linha do colaborador no mês: nada a preencher
         return false
       }
     }
@@ -433,6 +441,7 @@ export default function SalariosMensal() {
       alimentacao: v.alimentacao ?? alvo.alimentacao,
       combustivel: v.combustivel ?? alvo.combustivel,
       decimo_terceiro: v.decimo_terceiro ?? alvo.decimo_terceiro,
+      por_fora: v.por_fora ?? alvo.por_fora,
     }
     const atualizado = await atualizarSalarioMensal(alvo.id, {
       salario_liquido: mesclado.salario_liquido,
@@ -441,6 +450,7 @@ export default function SalariosMensal() {
       alimentacao: mesclado.alimentacao,
       combustivel: mesclado.combustivel,
       decimo_terceiro: mesclado.decimo_terceiro,
+      por_fora: mesclado.por_fora,
       pagamento: calcularPagamento(mesclado),
       // status_pagamento NÃO vai no payload: preserva Pago/Agendado
     } as any)
@@ -892,6 +902,10 @@ export default function SalariosMensal() {
             <h1 className="text-xl font-bold text-slate-900">Salários Mensais</h1>
             <p className="text-sm text-slate-500 mt-0.5">
               Pagamentos por loja de registro, despesa por loja atuante e lançamento em despesas.
+            </p>
+            <p className="text-sm text-slate-600 mt-1 max-w-3xl">
+              Marcar o checkbox atesta o pagamento. A despesa só entra em /despesas ao clicar em
+              Lançar despesas (por loja × grupo de despesa; Retaguarda diluída entre as lojas)
             </p>
             <p className="text-xs text-slate-500 mt-1 max-w-3xl">
               Pagamento = líquido + por fora + comissões − vales, serve para agendamento bancário.

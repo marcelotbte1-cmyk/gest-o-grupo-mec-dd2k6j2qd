@@ -15,8 +15,7 @@ export interface ValoresHolerite {
   alimentacao?: number
   combustivel?: number
   decimo_terceiro?: number
-  // Rubricas que não entram na matriz de salários (931 férias / 937 maternidade):
-  // existe para o teste documentar que FERIAS NÃO é extraído aqui.
+  // Férias (931/937) e maternidade: gravadas na coluna "Por fora" da matriz.
   por_fora?: number
 }
 
@@ -34,6 +33,8 @@ export interface HoleriteRecebido {
 // a descrição cobre os dois). A última âncora casada vence (2ª via no fim).
 const ANCORAS: { campo: keyof ValoresHolerite; re: RegExp }[] = [
   { campo: 'decimo_terceiro', re: /(?:^|[^0-9])13[ºo°]?\s*sal[aá]ri/gi },
+  { campo: 'por_fora', re: /(?:^|[^0-9.])(?:931|937)(?![0-9.,])/g },
+  { campo: 'por_fora', re: /f[ée]rias|maternidade/i },
   { campo: 'adiantamento', re: /(?:^|[^0-9.])981(?![0-9.,])/g },
   { campo: 'vale_transporte', re: /(?:^|[^0-9.])294(?![0-9.,])/g },
   { campo: 'alimentacao', re: /(?:^|[^0-9.])241(?![0-9.,])/g },

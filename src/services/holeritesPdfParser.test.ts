@@ -284,7 +284,7 @@ describe('holeritesPdfParser - Âncoras do layout real (PDF embaralhado)', () =>
     // combustível 361,00 — bloco "361,00180,00AUXILIO COMBUSTIVEL 180%361"
     expect(v.combustivel).toBe(361)
     // férias → por_fora 931 — bloco "931,00931,00FERIAS 0%931"
-    expect(v.por_fora ?? 0).toBe(0) // FERIAS não entra na matriz de salários
+    expect(v.por_fora).toBe(931)
     expect(v.salario_liquido).toBe(3800)
   })
 
