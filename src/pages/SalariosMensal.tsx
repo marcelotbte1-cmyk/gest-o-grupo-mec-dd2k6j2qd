@@ -487,44 +487,67 @@ export default function SalariosMensal() {
       setVinculos(vinc)
       let ok = 0
       const pendentes: HoleriteRecebido[] = []
+      let falhasHolerites = 0
       for (const h of recebidos) {
-        const norm = normalizarNome(h.nome)
-        let colabId = vinc.get(norm)
-        if (!colabId) {
-          const casado = casarColaboradorPorNome(
-            h.nome,
-            colaboradores.map((c) => ({ ...c, situacao: 'Ativo' })) as any,
-          )
-          colabId = casado?.id
-          if (colabId) {
-            // grava o vínculo para valer nos meses seguintes
-            salvarVinculoHolerite(h.nome, colabId).catch(() => undefined)
-            setVinculos((prev) => new Map(prev).set(norm, colabId!))
+        // Tolerância por holerite: casar colaborador + gravar vínculo + aplicar
+        // na grade falhando = vai para pendentes, os demais seguem. Antes,
+        // uma falha aqui descartava tudo e disparava o toast vermelho.
+        try {
+          const norm = normalizarNome(h.nome)
+          let colabId = vinc.get(norm)
+          if (!colabId) {
+            const casado = casarColaboradorPorNome(
+              h.nome,
+              colaboradores.map((c) => ({ ...c, situacao: 'Ativo' })) as any,
+            )
+            colabId = casado?.id
+            if (colabId) {
+              // grava o vínculo para valer nos meses seguintes
+              salvarVinculoHolerite(h.nome, colabId).catch(() => undefined)
+              setVinculos((prev) => new Map(prev).set(norm, colabId!))
+            }
           }
-        }
-        if (!colabId) {
+          if (!colabId) {
+            pendentes.push(h)
+            continue
+          }
+          const aplicado = await aplicarHolerite(h, colabId)
+          if (aplicado) ok++
+          else pendentes.push(h)
+        } catch (erroHolerite) {
+          console.warn('Holerite não aplicado:', h?.nome, erroHolerite)
           pendentes.push(h)
-          continue
+          falhasHolerites++
         }
-        const aplicado = await aplicarHolerite(h, colabId)
-        if (aplicado) ok++
-        else pendentes.push(h)
       }
       setHolerites(pendentes)
-      // Resumo: reconhecidos + páginas ilegíveis (se houver), texto linear.
+      // Resumo: reconhecidos + páginas ilegíveis + falhas individuais, texto linear.
       const resumoIlegíveis = paginasIlegiveis.length
         ? ` Páginas ilegíveis puladas: ${paginasIlegiveis.length} (${paginasIlegiveis.join(', ')}).`
         : ''
+      const resumoFalhas = falhasHolerites
+        ? ` Holerites com erro: ${falhasHolerites} (ficaram pendentes).`
+        : ''
       toast({
         title: 'Holerites processados',
-        description: `${recebidos.length} holerite(s) reconhecido(s); ${ok} preenchido(s) na grade; ${pendentes.length} não identificado(s).${resumoIlegíveis}`,
+        description: `${recebidos.length} holerite(s) reconhecido(s); ${ok} preenchido(s) na grade; ${pendentes.length} não identificado(s).${resumoIlegíveis}${resumoFalhas}`,
         variant: pendentes.length ? undefined : undefined,
       })
-      if (ok > 0) await recarregar(mesFiltro)
+      // Recarga da grade não pode abortar/ocultar o sucesso da importação.
+      if (ok > 0) {
+        try {
+          await recarregar(mesFiltro)
+        } catch (erroRecarga) {
+          console.warn('Falha ao recarregar a grade após importar holerites:', erroRecarga)
+        }
+      }
     } catch (err: any) {
+      // Origem visível: além da mensagem, as 3 primeiras linhas da stack
+      // apontam o passo exato que falhou (ex.: 'Invalid array length').
+      const stack = err?.stack ? String(err.stack).split('\n').slice(0, 3).join(' | ') : ''
       toast({
         title: 'Erro ao importar holerites',
-        description: err?.message || 'Falha ao ler o PDF.',
+        description: [err?.message || 'Falha ao ler o PDF.', stack].filter(Boolean).join(' — '),
         variant: 'destructive',
       })
     } finally {

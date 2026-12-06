@@ -224,34 +224,44 @@ export async function extrairHoleritesDoPdf(
       paginasIlegiveis.push(i)
       continue
     }
-    const meta = extrairMetadadosPaginaHolerite(texto, i)
-    const nome = (meta.nomeFuncionario || '').trim()
-    const valores = extrairValoresDeTexto(texto)
-    if (!nome || qtdCampos(valores) === 0) continue // sem recibo: ignorada
+    // Processamento pós-leitura DENTRO do mesmo try/catch por página:
+    // metadados + rubricas + casamento de loja lançando erro = página ilegível
+    // (anotada e pulada), as demais seguem. Antes disto, qualquer RangeError
+    // desses passos abortava a importação inteira ('Invalid array length').
+    try {
+      const meta = extrairMetadadosPaginaHolerite(texto, i)
+      const nome = (meta.nomeFuncionario || '').trim()
+      const valores = extrairValoresDeTexto(texto)
+      if (!nome || qtdCampos(valores) === 0) continue // sem recibo: ignorada
 
-    const chave = `${meta.codigoFuncionario || ''}|${normalizarNome(nome)}|${meta.competencia || ''}`
-    const anterior = porChave.get(chave)
-    if (anterior && qtdCampos(anterior.valores) >= qtdCampos(valores)) continue
+      const chave = `${meta.codigoFuncionario || ''}|${normalizarNome(nome)}|${meta.competencia || ''}`
+      const anterior = porChave.get(chave)
+      if (anterior && qtdCampos(anterior.valores) >= qtdCampos(valores)) continue
 
-    let registroLojaCodigo: string | undefined
-    if (meta.cnpj) {
-      const { loja } = casarLojaPorEmpresa(
-        meta.razaoSocial,
-        meta.cnpj,
-        empresasRecs,
-        lojasRecs as unknown as Loja[],
-      )
-      registroLojaCodigo = loja?.codigo?.trim() || undefined
+      let registroLojaCodigo: string | undefined
+      if (meta.cnpj) {
+        const { loja } = casarLojaPorEmpresa(
+          meta.razaoSocial,
+          meta.cnpj,
+          empresasRecs,
+          lojasRecs as unknown as Loja[],
+        )
+        registroLojaCodigo = loja?.codigo?.trim() || undefined
+      }
+
+      porChave.set(chave, {
+        chave,
+        nome,
+        codigo: meta.codigoFuncionario,
+        competencia: meta.competencia,
+        registroLojaCodigo,
+        valores,
+      })
+    } catch (erroProcessamento) {
+      // Página lida mas processamento falhou: tratada como ilegível, não aborta.
+      paginasIlegiveis.push(i)
+      continue
     }
-
-    porChave.set(chave, {
-      chave,
-      nome,
-      codigo: meta.codigoFuncionario,
-      competencia: meta.competencia,
-      registroLojaCodigo,
-      valores,
-    })
   }
   const holerites = Array.from(porChave.values())
   if (!paginasIlegiveis.length) return holerites
