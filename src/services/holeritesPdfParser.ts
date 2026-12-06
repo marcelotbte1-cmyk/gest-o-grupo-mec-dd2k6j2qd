@@ -3,7 +3,9 @@
 // O texto extraído do PDF sai EMBARALHADO (ordem de desenho, não de leitura):
 //  - o NOME do funcionário aparece ANTES do rótulo 'Nome do Funcionário'
 //    (ex.: "BEATRIZ AMANDA ANTUNES PIRES / Nome do Funcionário CBO")
-//  - o código CC aparece antes do rótulo 'Código'
+//  - o código do colaborador vem na linha antes do nome ('162 Código')
+//  - razão social + CNPJ vêm antes do bloco do recibo
+//  - a competência vem como 'Folha Mensal Novembro de 2026'
 //  - os valores vêm DUPLICADOS antes da descrição da rubrica
 //    (ex.: "118,686,00VALE TRANSPORTE 6%217" = 118,68 valor + 6,00 referência + 217 código)
 //  - cada recibo vem 2x (via carbonada) — dedup por código+nome+competência
@@ -64,27 +66,57 @@ export function extrairHolerites(texto: string): ResultadoHolerites {
   return { holerites: recibos, avisos }
 }
 
-/** Lê um recibo: trecho antes do rótulo (nome/código) + trecho depois (rubricas). */
+/**
+ * Lê um recibo: trecho ANTES do rótulo (nome/código/empresa) + trecho DEPOIS
+ * (rubricas e rodapé). Posições do layout real do PDF:
+ *  - razão social + CNPJ vêm antes do bloco do recibo;
+ *  - o código do colaborador vem na linha antes do nome ('162 Código');
+ *  - o NOME vem logo antes do rótulo 'Nome do Funcionário';
+ *  - 'Folha Mensal' + 'Novembro de 2026' dá a competência;
+ *  - os VALORES das rubricas vêm DUPLICADOS antes da descrição
+ *    ('118,686,00VALE TRANSPORTE 6%217' = 118,68 valor + 6,00 ref + 217 código).
+ */
 function lerRecibo(antes: string, depois: string): HoleriteExtraido | null {
   const janela = antes.slice(-400)
 
-  // Nome: última sequência de maiúsculas antes do rótulo (ignora códigos numéricos)
-  const nomes = [...janela.matchAll(/([A-ZÀ-Ü][A-ZÀ-Üa-zç '.]{3,})/g)].map((m) => m[1].trim())
-  const nome = nomes.length ? nomes[nomes.length - 1].replace(/\s+/g, ' ').trim() : ''
+  // Nome: o PDF desenha o NOME logo ANTES do rótulo 'Nome do Funcionário',
+  // então ele é a última sequência de maiúsculas do trecho anterior.
+  let nome = ''
+  const mNomeFim = /([A-ZÀ-Ü][A-ZÀ-Ü\s'.]{2,80})\s*$/.exec(janela)
+  if (mNomeFim) nome = mNomeFim[1]
+  if (!nome) {
+    const mAntes = /([A-ZÀ-Ü][A-ZÀ-Ü\s'.]{3,80}?)\s*Nome do Funcionário/i.exec(antes)
+    if (mAntes) nome = mAntes[1]
+  }
+  if (!nome) {
+    const nomes = [...janela.matchAll(/([A-ZÀ-Ü][A-ZÀ-Üa-zç '.]{3,})/g)].map((m) => m[1].trim())
+    if (nomes.length) nome = nomes[nomes.length - 1]
+  }
+  nome = limparNomeExtraido(nome)
   if (!nome) return null
 
-  // Código de registro: número no fim da linha do nome (antes do rótulo)
-  const mRegistro = /(\d{3,8})\s*$/.exec(janela)
-  const registro = mRegistro ? mRegistro[1] : ''
+  // Código do colaborador: linha ANTES do nome, seguido do rótulo 'Código'
+  // (ex.: "162 Código"); fallbacks: 'CC: 0012' ou número no fim da janela.
+  let registro = ''
+  const mCodAntes = /(\d{1,8})\s*C[óo]digo\b/i.exec(janela)
+  if (mCodAntes) registro = mCodAntes[1]
+  if (!registro) {
+    const mCC = /CC:?\s*(\d{1,6})/.exec(janela)
+    if (mCC) registro = mCC[1]
+  }
+  if (!registro) {
+    const mFim = /(\d{3,8})\s*$/.exec(janela)
+    if (mFim) registro = mFim[1]
+  }
 
-  // Empresa + CNPJ no trecho após o rótulo
-  const mCnpj = /(\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{14})/.exec(depois)
+  // Razão social + CNPJ vêm ANTES do bloco do recibo, com fallback no trecho depois.
+  const RE_CNPJ = /(\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{14})/
+  const mCnpj = RE_CNPJ.exec(janela) || RE_CNPJ.exec(depois)
   const cnpj = mCnpj ? mCnpj[1] : ''
-  const mEmpresa = /^([A-ZÀ-Ü][^/\n]{2,60})/.exec(depois.trim())
-  const empresa = mEmpresa ? mEmpresa[1].trim() : ''
+  const empresa = mCnpj ? razaoAntesDe(janela, mCnpj[0]) || razaoAntesDe(depois, mCnpj[0]) : ''
 
-  // Competência: 'Folha Mensal' + mês por extenso/abreviado + ano
-  const competência = lerCompetência(depois)
+  // Competência: 'Folha Mensal / Novembro de 2026' (pode vir antes ou depois do nome).
+  const competência = extrairCompetenciaDeTexto(depois) || extrairCompetenciaDeTexto(janela)
 
   const h: HoleriteExtraido = {
     nome,
@@ -101,29 +133,71 @@ function lerRecibo(antes: string, depois: string): HoleriteExtraido | null {
     liquido: 0,
   }
 
-  // Rubricas: linhas "valores duplicados + DESCRIÇÃO + %ref + código"
+  // Rubricas: linhas "VALORES duplicados + DESCRIÇÃO + %ref + código"
+  // (ex.: "118,686,00VALE TRANSPORTE 6%217").
   for (const m of depois.matchAll(RUBRICAS_RE)) {
-    const código = m[1]
+    const valores = m[1] // números colados ANTES da descrição
     const descrição = (m[2] || '').trim()
-    const valores = m[3] // números colados antes da descrição
-    const rubrica = RUBRICA_POR_CÓDIGO[código]
+    let rubrica = ''
+    for (const [re, r] of RUBRICA_POR_PALAVRA) {
+      if (re.test(descrição)) {
+        rubrica = r
+        break
+      }
+    }
+    if (
+      !rubrica &&
+      !/TOTAL|L[IÍ]QUIDO|BASE|VENCIMENTO|DESCONTO|PROVENTO|C[ÁA]LCULO/i.test(descrição)
+    ) {
+      // fallback: código da rubrica logo após a descrição ('6%217', '%217', ' 217')
+      const cauda = depois.slice(m.index + m[0].length, m.index + m[0].length + 10)
+      const mCod = /^\s*(?:\d{0,3}\s*%)?\s*(\d{3})(?![\d,.])/.exec(cauda)
+      if (mCod) rubrica = RUBRICA_POR_CÓDIGO[mCod[1]] || ''
+    }
     if (!rubrica) continue
-    const v = valorDaRubrica(valores, descrição, rubrica)
+    const v = valorDaRubrica(valores)
     if (v == null) continue
     aplicarRubrica(h, rubrica, v)
   }
 
   // Valor Líquido do rodapé
-  const mLiquido = /Valor\s+L[ií]quido[^0-9]*([\d.]{1,12},\d{2})/i.exec(depois)
+  const mLiquido = /(?:Valor\s+)?L[ií]quido[^0-9]*([\d.]{1,12},\d{2})/i.exec(depois)
   if (mLiquido) h.liquido = númeroBr(mLiquido[1])
 
   return h
 }
 
-// Rubricas reconhecidas: código + descrição; os números vêm ANTES da descrição
-// (colados, às vezes duplicados: valor + referência + código da rubrica).
-const RUBRICAS_RE =
-  /(?:^|\s)(\d{3})\s*((?:[A-ZÀ-Ü][A-ZÀ-Üa-zç/% .]{2,}?)?)\s*((?:\d{1,3}(?:\.\d{3})*,\d{2}[\s,]*)*)/g
+/** Última sequência de maiúsculas ANTES do CNPJ = razão social (PDF embaralhado). */
+function razaoAntesDe(texto: string, cnpj: string): string {
+  const idx = String(texto || '').indexOf(cnpj)
+  if (idx <= 0) return ''
+  const prev = texto.slice(0, idx)
+  const runs = [...prev.matchAll(/([A-ZÀ-Ü][A-ZÀ-Ü0-9 .,&/-]{7,100})/g)].map((m) => m[1])
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const cand = runs[i].split(/\s+CNPJ\b/i)[0].trim()
+    if (/\bRECIBO\b|\bPAGAMENTO\b|\bFOLHA\b|\bCNPJ\b/i.test(cand)) continue
+    if (cand.length >= 4) return cand
+  }
+  return ''
+}
+
+// Rubricas: o PDF desenha os VALORES ANTES da descrição, colados e duplicados
+// (ex.: "118,686,00VALE TRANSPORTE 6%217" = valor 118,68 + referência 6,00 +
+// código 217 no fim). Captura o bloco numérico seguido da descrição.
+const RUBRICAS_RE = /((?:\d{1,3}(?:\.\d{3})*,\d{2}){1,3})\s*([A-ZÀ-Ü][^0-9\n]{1,60})/g
+
+// Identificação da rubrica pela DESCRIÇÃO (os códigos variam entre folhas —
+// o VALE TRANSPORTE já apareceu como 294 e como 217).
+const RUBRICA_POR_PALAVRA: Array<[RegExp, string]> = [
+  [/ADIANT/i, 'adiantamento'],
+  [/VALE\s*TRANSP/i, 'vale_transporte'],
+  [/ALIMENT/i, 'alimentacao'],
+  [/COMBUST/i, 'combustivel'],
+  [/F[ÉE]RIAS/i, 'por_fora'],
+  [/MATERNIDADE/i, 'por_fora'],
+  [/POR\s*FORA/i, 'por_fora'],
+  [/D[ÉE]CIMO/i, 'decimo_terceiro'],
+]
 
 const RUBRICA_POR_CÓDIGO: Record<string, string> = {
   '981': 'adiantamento', // DESC.ADIANT.SALARIAL
@@ -145,18 +219,13 @@ function aplicarRubrica(h: HoleriteExtraido, rubrica: string, v: number) {
 
 /**
  * Valor da rubrica a partir do bloco numérico que veio ANTES da descrição.
- * O PDF duplica o valor (ex.: "118,686,00" = 118,68 valor + 6,00 referência),
- * mas a ordem não é garantida: se algum número for plausível como valor
- * (≥ descrição% * 0,1 ou o único disponível), escolhe o mais plausível.
+ * O PDF duplica o número e o VALOR vem primeiro (ex.: "118,686,00" =
+ * 118,68 valor + 6,00 referência — a ref também reaparece como "6%").
  */
-function valorDaRubrica(números: string, descrição: string, rubrica: string): number | null {
+function valorDaRubrica(números: string): number | null {
   const todos = [...números.matchAll(/\d{1,3}(?:\.\d{3})*,\d{2}/g)].map((m) => númeroBr(m[0]))
   if (!todos.length) return null
-  // Referência (ex. "6%") aparece como número pequeno logo antes do valor;
-  // heurística: se houver 2+ números e o último for muito menor, ele é a ref.
-  const candidatos = todos.length >= 2 ? todos.slice(0, -1) : todos
-  const escolhido = candidatos.length ? candidatos[candidatos.length - 1] : todos[0]
-  return Math.max(0, escolhido)
+  return Math.max(0, todos[0])
 }
 
 function númeroBr(s: string): number {
@@ -166,48 +235,6 @@ function númeroBr(s: string): number {
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100
-}
-
-const MESES: Record<string, string> = {
-  jan: '01',
-  janeiro: '01',
-  fev: '02',
-  fevereiro: '02',
-  mar: '03',
-  marco: '03',
-  abr: '04',
-  abril: '04',
-  mai: '05',
-  maio: '05',
-  jun: '06',
-  junho: '06',
-  jul: '07',
-  julho: '07',
-  ago: '08',
-  agosto: '08',
-  set: '09',
-  setembro: '09',
-  out: '10',
-  outubro: '10',
-  nov: '11',
-  novembro: '11',
-  dez: '12',
-  dezembro: '12',
-}
-
-function lerCompetência(trecho: string): string {
-  const m = /Folha\s+Mensal[^0-9]{0,40}([A-Za-zç]{3,})\s*\/?\s*(\d{4})/i.exec(trecho)
-  if (m) {
-    const k = m[1]
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-    if (MESES[k]) return `${m[2]}-${MESES[k]}`
-  }
-  // fallback: mm/aaaa solto
-  const alt = /(0?[1-9]|1[0-2])\s*\/\s*(20\d{2})/.exec(trecho)
-  if (alt) return `${alt[2]}-${String(parseInt(alt[1], 10)).padStart(2, '0')}`
-  return ''
 }
 
 // —— Mapa CNPJ → loja de registro (alimenta a matriz pela loja certa) ————
@@ -310,7 +337,7 @@ export function distanciaLevenshtein(a: string, b: string): number {
       atual[j] = Math.min(
         anterior[j] + 1,
         atual[j - 1] + 1,
-        anterior[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+        atual[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
       )
     }
     anterior = atual
@@ -420,10 +447,14 @@ export function extrairMetadadosPaginaHolerite(texto: string, pag: number): Meta
   if (mRazaoRot) {
     base.razaoSocial = mRazaoRot[1].trim()
   } else {
-    const lim = mCnpj ? t.indexOf(mCnpj[0]) : t.length
-    const mEmp = /([A-ZÀ-Ü][A-ZÀ-Ü0-9 .,&/-]{8,100})/.exec(t.slice(0, lim))
-    if (mEmp) {
-      base.razaoSocial = mEmp[1].split(/\s+RECIBO\b/i)[0].trim()
+    // Layout embaralhado: razão social + CNPJ vêm ANTES do bloco do recibo.
+    base.razaoSocial = mCnpj ? razaoAntesDe(t, mCnpj[0]) : ''
+    if (!base.razaoSocial) {
+      const lim = mCnpj ? t.indexOf(mCnpj[0]) : t.length
+      const mEmp = /([A-ZÀ-Ü][A-ZÀ-Ü0-9 .,&/-]{8,100})/.exec(t.slice(0, lim))
+      if (mEmp) {
+        base.razaoSocial = mEmp[1].split(/\s+RECIBO\b/i)[0].trim()
+      }
     }
   }
 
@@ -443,6 +474,11 @@ export function extrairMetadadosPaginaHolerite(texto: string, pag: number): Meta
     if (!base.nomeFuncionario) {
       base.nomeFuncionario = limparNomeExtraido(mCc[2])
     }
+  }
+  if (!base.codigoFuncionario) {
+    // Layout embaralhado: o código vem na linha ANTES do nome ('162 Código').
+    const mCodAntes = /(\d{1,6})\s*C[óo]digo\b/i.exec(t)
+    if (mCodAntes) base.codigoFuncionario = mCodAntes[1]
   }
   if (!base.codigoFuncionario) {
     const mCod = /C[óo]digo\s*(?:do\s*Funcion[áa]rio)?\s*:?\s*(\d{1,6})/i.exec(t)

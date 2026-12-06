@@ -26,14 +26,19 @@ export interface HoleriteRecebido {
   valores: ValoresHolerite
 }
 
-// Rúbricas com código fixo na folha: o código precede a descrição e o valor.
-// Lookarounds evitam casar "294" dentro de "1.294,00".
+// Âncoras da rubrica: pelo CÓDIGO fixo (lookarounds evitam casar "294" dentro
+// de "1.294,00") e pela DESCRIÇÃO (o código do VT já apareceu como 294 e 217;
+// a descrição cobre os dois). A última âncora casada vence (2ª via no fim).
 const ANCORAS: { campo: keyof ValoresHolerite; re: RegExp }[] = [
   { campo: 'decimo_terceiro', re: /(?:^|[^0-9])13[ºo°]?\s*sal[aá]ri/gi },
   { campo: 'adiantamento', re: /(?:^|[^0-9.])981(?![0-9.,])/g },
   { campo: 'vale_transporte', re: /(?:^|[^0-9.])294(?![0-9.,])/g },
   { campo: 'alimentacao', re: /(?:^|[^0-9.])241(?![0-9.,])/g },
   { campo: 'combustivel', re: /(?:^|[^0-9.])361(?![0-9.,])/g },
+  { campo: 'adiantamento', re: /desc\.?\s*adiant|adiant\.?\s*salarial/i },
+  { campo: 'vale_transporte', re: /vale\s+transp/i },
+  { campo: 'alimentacao', re: /aux[ií]lio\s+alimenta|alimenta[cç][aã]o/i },
+  { campo: 'combustivel', re: /aux[ií]lio\s+combust|combust[ií]vel/i },
   { campo: 'salario_liquido', re: /\b(?:valor\s+)?l[ií]quido\b/gi },
 ]
 
@@ -61,6 +66,36 @@ function ultimoValorDeSegmento(seg: string): number | null {
   return Math.round(escolha * 100) / 100
 }
 
+// Layout real: os VALORES vêm DUPLICADOS ANTES da descrição da rubrica, colados
+// (ex.: "118,686,00VALE TRANSPORTE 6%217" = valor 118,68 + referência 6,00 +
+// código 217 no fim). Este bloco captura o número monetário que precede a
+// âncora; o PRIMEIRO número do bloco é o valor, o segundo é a referência.
+const RE_BLOCO_VALORES = /(?:\d{1,3}(?:\.\d{3})*,\d{2}){1,3}/g
+
+// Rótulos de totais: um bloco logo após "Total Descontos:" pertence ao total,
+// não à rubrica seguinte — rejeitado na leitura "antes".
+const RE_ROTULO_TOTAL = /(?:total|descontos?|vencimentos?|base)\s*:?\s*$/i
+
+function valorAntesDaAncora(texto: string, anchorStart: number): number | null {
+  const início = Math.max(0, anchorStart - 90)
+  const janela = texto.slice(início, anchorStart)
+  let escolhido: { v: number; fim: number } | null = null
+  for (const m of janela.matchAll(RE_BLOCO_VALORES)) {
+    const nums = [...m[0].matchAll(/\d{1,3}(?:\.\d{3})*,\d{2}/g)].map((x) => parseNumeroBr(x[0]))
+    if (!nums.length) continue
+    escolhido = { v: nums[0], fim: m.index + m[0].length }
+  }
+  if (!escolhido) return null
+  const gap = anchorStart - (início + escolhido.fim)
+  if (gap > 30) return null // bloco longe demais: é de outra rubrica
+  const antes = janela.slice(
+    Math.max(0, escolhido.fim - escolhido.v.toString().length - 40),
+    escolhido.fim - escolhido.v.toString().length,
+  )
+  if (RE_ROTULO_TOTAL.test(antes.trim())) return null
+  return escolhido.v
+}
+
 export function extrairValoresDeTexto(texto: string): ValoresHolerite {
   const hits: { anchorStart: number; anchorEnd: number; campo: keyof ValoresHolerite }[] = []
   for (const a of ANCORAS) {
@@ -74,8 +109,17 @@ export function extrairValoresDeTexto(texto: string): ValoresHolerite {
   hits.sort((x, y) => x.anchorStart - y.anchorStart)
   const valores: ValoresHolerite = {}
   for (let i = 0; i < hits.length; i++) {
-    const fim = i + 1 < hits.length ? hits[i + 1].anchorStart : texto.length
-    const v = ultimoValorDeSegmento(texto.slice(hits[i].anchorEnd, fim))
+    // 1ª tentativa: layout real, VALOR antes da descrição (duplicado).
+    let v = valorAntesDaAncora(texto, hits[i].anchorStart)
+    if (v == null) {
+      // 2ª tentativa: layout antigo, valor na coluna à direita logo após a
+      // descrição — janela curta para não roubar o valor da rubrica seguinte.
+      const fim = Math.min(
+        i + 1 < hits.length ? hits[i + 1].anchorStart : texto.length,
+        hits[i].anchorEnd + 15,
+      )
+      v = ultimoValorDeSegmento(texto.slice(hits[i].anchorEnd, fim))
+    }
     if (v != null) valores[hits[i].campo] = v // última ocorrência vence (2ª via no fim da página)
   }
   return valores

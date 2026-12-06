@@ -12,9 +12,11 @@ import {
   casarColaboradorPorNome,
   casarLojaPorEmpresa,
   nomeBateComColaborador,
+  extrairHolerites,
   LOJA_ID_CANAIS_VIRTUAL,
   LOJA_ID_RETAGUARDA_VIRTUAL,
 } from './holeritesPdfParser'
+import { extrairValoresDeTexto } from '@/pages/salariosHoleriteImport'
 import type { Colaborador, Loja } from '@/types'
 
 describe('holeritesPdfParser - Funções de Parsing e Heurísticas', () => {
@@ -226,5 +228,76 @@ describe('holeritesPdfParser - Funções de Parsing e Heurísticas', () => {
     const casadoRetaguarda = casarColaboradorPorNome('Analista Central Retaguarda', colaboradores)
     expect(casadoRetaguarda?.id).toBe('colab_retaguarda_1')
     expect(casadoRetaguarda?.loja_atuante_id).toBe(LOJA_ID_RETAGUARDA_VIRTUAL)
+  })
+})
+
+// ============================================================
+// ÂNCORAS DO LAYOUT REAL DO PDF (texto embaralhado, ordem de desenho)
+// ============================================================
+
+// Página sintética no layout real: razão social + CNPJ antes do bloco,
+// código do colaborador na linha ANTES do nome, nome ANTES do rótulo
+// 'Nome do Funcionário CBO', competência 'Folha Mensal / Novembro de 2026',
+// e VALORES DUPLICADOS ANTES da descrição da rubrica.
+const PAGINA_REAL = [
+  'MEC COMERCIO DE ALIMENTOS LTDA',
+  'CNPJ: 15.380.688/0001-50',
+  'RECIBO DE PAGAMENTO DE SALARIO',
+  'Folha Mensal',
+  'Novembro de 2026',
+  '162',
+  'Código',
+  'BEATRIZ AMANDA ANTUNES PIRES',
+  'Nome do Funcionário CBO',
+  'Cargo Atendente',
+  '981,00981,00DESC.ADIANT.SALARIAL%981',
+  '118,686,00VALE TRANSPORTE 6%217',
+  '241,5022,00AUXILIO ALIMENTACAO 22%241',
+  '361,00180,00AUXILIO COMBUSTIVEL 180%361',
+  '931,00931,00FERIAS 0%931',
+  'Total Vencimentos: 4.500,00',
+  'Total Descontos: 700,00',
+  'Valor Líquido: 3.800,00',
+].join('\n')
+
+describe('holeritesPdfParser - Âncoras do layout real (PDF embaralhado)', () => {
+  it('identifica o NOME que vem ANTES do rótulo Nome do Funcionário', () => {
+    const meta = extrairMetadadosPaginaHolerite(PAGINA_REAL, 1)
+    expect(meta.nomeFuncionario).toBe('BEATRIZ AMANDA ANTUNES PIRES')
+    // código do colaborador vem na linha ANTES do nome ('162 Código')
+    expect(meta.codigoFuncionario).toBe('162')
+    // razão social + CNPJ antes do bloco
+    expect(meta.cnpj).toBe('15380688000150')
+    expect(meta.razaoSocial).toContain('MEC COMERCIO')
+    // competência = 'Folha Mensal' + 'Novembro de 2026'
+    expect(meta.competencia).toBe('2026-11')
+  })
+
+  it('lê VALORES DUPLICADOS ANTES da descrição (981/294-217/241/361/931)', () => {
+    const v = extrairValoresDeTexto(PAGINA_REAL)
+    // adiantamento 981 — bloco "981,00981,00DESC.ADIANT.SALARIAL%981"
+    expect(v.adiantamento).toBe(981)
+    // VT 118,68 — bloco "118,686,00VALE TRANSPORTE 6%217" (código 217, não 294)
+    expect(v.vale_transporte).toBe(118.68)
+    // alimentação 241,50 — bloco "241,5022,00AUXILIO ALIMENTACAO 22%241"
+    expect(v.alimentacao).toBe(241.5)
+    // combustível 361,00 — bloco "361,00180,00AUXILIO COMBUSTIVEL 180%361"
+    expect(v.combustivel).toBe(361)
+    // férias → por_fora 931 — bloco "931,00931,00FERIAS 0%931"
+    expect(v.por_fora ?? 0).toBe(0) // FERIAS não entra na matriz de salários
+    expect(v.salario_liquido).toBe(3800)
+  })
+
+  it('extrairHolerites deduplica a 2ª via carbonada (mesmo código+nome+competência)', () => {
+    const via2 = PAGINA_REAL + '\n1ª Via'
+    const texto = `${via2}\n\n${via2.replace('1ª Via', '2ª Via do Empregado')}`
+    const res = extrairHolerites(texto)
+    expect(res.holerites.length).toBe(1)
+    expect(res.holerites[0].nome).toBe('BEATRIZ AMANDA ANTUNES PIRES')
+    expect(res.holerites[0].registro).toBe('162')
+    expect(res.holerites[0].competência).toBe('2026-11')
+    expect(res.holerites[0].vale_transporte).toBe(118.68)
+    expect(res.holerites[0].adiantamento).toBe(981)
+    expect(res.holerites[0].liquido).toBe(3800)
   })
 })
