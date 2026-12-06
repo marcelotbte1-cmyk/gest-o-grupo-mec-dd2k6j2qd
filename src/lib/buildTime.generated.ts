@@ -1,3 +1,3 @@
 // Arquivo gerado automaticamente no prebuild (scripts/generate-version.mjs)
-export const GENERATED_BUILD_TIME = '2026-12-06T01:05:46.645Z'
-export const GENERATED_APP_VERSION = '0.0.863'
+export const GENERATED_BUILD_TIME = '2026-12-06T01:05:59.758Z'
+export const GENERATED_APP_VERSION = '0.0.864'
