@@ -34,26 +34,71 @@ export interface ResultadoExtracaoHolerites {
   holerites: HoleriteRecebido[]
   // Páginas que lançaram erro na leitura (RangeError etc.), ex.: [23, 41]
   paginasIlegiveis: number[]
+  // Páginas que estouraram o TEMPO de leitura (subconjunto de paginasIlegiveis)
+  paginasTempo?: number[]
   // Total de páginas varridas com sucesso (ilegíveis não contam)
   paginasLidas: number
+}
+
+// Tempo máximo de leitura de UMA página (getPage/getTextContent podem NUNCA
+// resolver — worker morto após o fallback disableWorker; try/catch não pega
+// promessa que não rejeita). Estourou: página marcada como ilegível (tempo).
+export const TIMEOUT_PADRAO_PAGINA_MS = 15000
+const TIMEOUT_ABERTURA_MS = 30000
+
+export class ErroTimeoutPagina extends Error {
+  constructor(ms: number) {
+    super(`Leitura da página excedeu ${ms}ms`)
+    this.name = 'ErroTimeoutPagina'
+  }
+}
+
+// Promise.race com timer: se a promessa não resolver/rejeitar em ms, rejeita.
+function comTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new ErroTimeoutPagina(ms)), ms)
+    p.then(
+      (v) => {
+        clearTimeout(timer)
+        resolve(v)
+      },
+      (e) => {
+        clearTimeout(timer)
+        reject(e)
+      },
+    )
+  })
+}
+
+// Cede a thread entre páginas: a UI não congela e o progresso aparece.
+function cederThread(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+export interface OpcoesExtracaoHolerites {
+  timeoutPaginaMs?: number
+  aoProgresso?: (paginaAtual: number, totalPaginas: number) => void
 }
 
 // Âncoras da rubrica: pelo CÓDIGO fixo (lookarounds evitam casar "294" dentro
 // de "1.294,00") e pela DESCRIÇÃO (o código do VT já apareceu como 294 e 217;
 // a descrição cobre os dois). A última âncora casada vence (2ª via no fim).
+// Todas LINEARES: nada de quantificador dentro de quantificador com ambiguidade
+// (o retrocesso catastrófico do tipo (\w+\s*)+ contra texto de 66 páginas
+// trava a importação sem erro — o caso real '118,686,00VALE TRANSPORTE 6%217').
 const ANCORAS: { campo: keyof ValoresHolerite; re: RegExp }[] = [
-  { campo: 'decimo_terceiro', re: /(?:^|[^0-9])13[ºo°]?\s*sal[aá]ri/gi },
+  { campo: 'decimo_terceiro', re: /(?:^|[^0-9])13[ºo°]?[ \t]{0,3}sal[aá]ri/gi },
   { campo: 'por_fora', re: /(?:^|[^0-9.])(?:931|937)(?![0-9.,])/g },
   { campo: 'por_fora', re: /f[ée]rias|maternidade/i },
   { campo: 'adiantamento', re: /(?:^|[^0-9.])981(?![0-9.,])/g },
   { campo: 'vale_transporte', re: /(?:^|[^0-9.])294(?![0-9.,])/g },
   { campo: 'alimentacao', re: /(?:^|[^0-9.])241(?![0-9.,])/g },
   { campo: 'combustivel', re: /(?:^|[^0-9.])361(?![0-9.,])/g },
-  { campo: 'adiantamento', re: /desc\.?\s*adiant|adiant\.?\s*salarial/i },
-  { campo: 'vale_transporte', re: /vale\s+transp/i },
-  { campo: 'alimentacao', re: /aux[ií]lio\s+alimenta|alimenta[cç][aã]o/i },
-  { campo: 'combustivel', re: /aux[ií]lio\s+combust|combust[ií]vel/i },
-  { campo: 'salario_liquido', re: /\b(?:valor\s+)?l[ií]quido\b/gi },
+  { campo: 'adiantamento', re: /desc[.]?[ \t]{0,2}adiant|adiant[.]?[ \t]{0,2}salarial/gi },
+  { campo: 'vale_transporte', re: /vale[ \t]{1,4}transp/gi },
+  { campo: 'alimentacao', re: /aux[ií]lio[ \t]{1,4}alimenta|alimenta[cç][aã]o/gi },
+  { campo: 'combustivel', re: /aux[ií]lio[ \t]{1,4}combust|combust[ií]vel/gi },
+  { campo: 'salario_liquido', re: /(?:^|[^a-záàâãéêíóôõúç])(?:valor[ \t]{0,3})?l[ií]quido/gi },
 ]
 
 function parseNumeroBr(s: string): number {
@@ -87,8 +132,9 @@ function ultimoValorDeSegmento(seg: string): number | null {
 const RE_BLOCO_VALORES = /(?:\d{1,3}(?:\.\d{3})*,\d{2}){1,3}/g
 
 // Rótulos de totais: um bloco logo após "Total Descontos:" pertence ao total,
-// não à rubrica seguinte — rejeitado na leitura "antes".
-const RE_ROTULO_TOTAL = /(?:total|descontos?|vencimentos?|base)\s*:?\s*$/i
+// não à rubrica seguinte — rejeitado na leitura "antes". Linear (sem \s* junto
+// de quantificadores aninhados): retrocesso limitado, sem caminho exponencial.
+const RE_ROTULO_TOTAL = /(?:total|descontos?|vencimentos?|base)[ \t]{0,2}:?[ \t]{0,2}$/i
 
 function valorAntesDaAncora(texto: string, anchorStart: number): number | null {
   const início = Math.max(0, anchorStart - 90)
@@ -144,9 +190,12 @@ function qtdCampos(v: ValoresHolerite): number {
 }
 
 // Lê o texto de UMA página; erros sobem para o chamador (que anota a ilegível).
-async function lerPagina(pdf: any, i: number): Promise<string> {
-  const page = await pdf.getPage(i)
-  const tc = await page.getTextContent()
+// CADA await vai por Promise.race com timeout: getPage/getTextContent podem
+// NUNCA resolver (worker morto após o fallback disableWorker) e o try/catch do
+// chamador não pega promessa que não rejeita — era o travamento sem erro.
+async function lerPagina(pdf: any, i: number, timeoutMs: number): Promise<string> {
+  const page = await comTimeout(Promise.resolve(pdf.getPage(i)), timeoutMs)
+  const tc = await comTimeout(Promise.resolve(page.getTextContent()), timeoutMs)
   return tc.items.map((it: any) => (it && it.str ? it.str : '')).join(' ')
 }
 
@@ -156,16 +205,24 @@ async function lerPagina(pdf: any, i: number): Promise<string> {
 // silenciosamente; página que LANÇA erro é pulada e volta em paginasIlegiveis.
 export async function extrairHoleritesDoPdf(
   arquivo: File,
+  opcoes?: OpcoesExtracaoHolerites,
 ): Promise<HoleriteRecebido[] | ResultadoExtracaoHolerites> {
+  const timeoutPaginaMs = opcoes?.timeoutPaginaMs ?? TIMEOUT_PADRAO_PAGINA_MS
+  const aoProgresso = opcoes?.aoProgresso
   const pdfjs = await obterPdfJs()
   const buffer = await arquivo.arrayBuffer()
+  // Abertura também protegida por tempo: getDocument().promise pode nunca
+  // resolver (worker morto) e a importação ficaria 'processando' sem erro.
 
   // Abertura do documento: tenta o caminho normal e, se falhar (worker,
   // transferível, range), reabre sem worker (main thread) — só aborta se
   // todos falharem.
   let pdf: any
   try {
-    pdf = await pdfjs.getDocument({ data: buffer.slice(0) }).promise
+    pdf = await comTimeout(
+      pdfjs.getDocument({ data: buffer.slice(0) }).promise,
+      TIMEOUT_ABERTURA_MS,
+    )
   } catch (erroAbertura) {
     const api = pdfjs as any
     const tentativas: Record<string, unknown>[] = [
@@ -186,7 +243,7 @@ export async function extrairHoleritesDoPdf(
     let ultimoErro: unknown = erroAbertura
     for (const opts of tentativas) {
       try {
-        pdf = await api.getDocument(opts).promise
+        pdf = await comTimeout(api.getDocument(opts).promise, TIMEOUT_ABERTURA_MS)
         aberto = true
         break
       } catch (e) {
@@ -209,19 +266,32 @@ export async function extrairHoleritesDoPdf(
 
   const porChave = new Map<string, HoleriteRecebido>()
   const paginasIlegiveis: number[] = []
+  const paginasTempo: number[] = []
   let paginasLidas = 0
   for (let i = 1; i <= pdf.numPages; i++) {
+    // Progresso visível: a UI mostra 'página N de M' durante a leitura.
+    if (aoProgresso) {
+      try {
+        aoProgresso(i, pdf.numPages)
+      } catch {
+        /* callback de progresso nunca derruba a importação */
+      }
+    }
+    // Cede a thread a cada página: o navegador respira, o toast/botão pinta.
+    await cederThread()
     let texto = ''
     try {
-      texto = await lerPagina(pdf, i)
+      texto = await lerPagina(pdf, i, timeoutPaginaMs)
       if (!texto.trim()) {
         // Sem texto (comunicado, imagem) não é erro: página ignorada em silêncio.
         continue
       }
       paginasLidas++
     } catch (erroPagina) {
-      // Página ilegível: anotada e pulada, as demais seguem.
+      // Página ilegível: anotada e pulada, as demais seguem. ErroTimeoutPagina
+      // (promessa que nunca resolveu) também cai aqui e é anotada à parte.
       paginasIlegiveis.push(i)
+      if (erroPagina instanceof ErroTimeoutPagina) paginasTempo.push(i)
       continue
     }
     // Processamento pós-leitura DENTRO do mesmo try/catch por página:
@@ -265,7 +335,7 @@ export async function extrairHoleritesDoPdf(
   }
   const holerites = Array.from(porChave.values())
   if (!paginasIlegiveis.length) return holerites
-  return { holerites, paginasIlegiveis, paginasLidas }
+  return { holerites, paginasIlegiveis, paginasTempo, paginasLidas }
 }
 
 // Vínculos holerite → colaborador, chaveados pelo nome normalizado do recibo

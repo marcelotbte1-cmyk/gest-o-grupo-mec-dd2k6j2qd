@@ -96,6 +96,11 @@ export default function SalariosMensal() {
   const [vinculos, setVinculos] = useState<Map<string, string>>(new Map())
   const [colaboradores, setColaboradores] = useState<{ id: string; nome_completo: string }[]>([])
   const [processandoHolerites, setProcessandoHolerites] = useState(false)
+  // Progresso da leitura do PDF: 'página N de M' no botão durante a importação.
+  const [progressoHolerites, setProgressoHolerites] = useState<{
+    atual: number
+    total: number
+  } | null>(null)
   const [nãoIdentificadosAberto, setNãoIdentificadosAberto] = useState(false)
   const [vincSel, setVincSel] = useState<Record<string, string>>({})
   const [selecionadas, setSelecionadas] = useState<Set<string>>(new Set())
@@ -470,8 +475,11 @@ export default function SalariosMensal() {
     const file = e.target.files?.[0]
     if (!file) return
     setProcessandoHolerites(true)
+    setProgressoHolerites(null)
     try {
-      const bruto = await extrairHoleritesDoPdf(file)
+      const bruto = await extrairHoleritesDoPdf(file, {
+        aoProgresso: (atual, total) => setProgressoHolerites({ atual, total }),
+      })
       // Página que lançou erro é pulada e anotada; as demais seguem.
       const { recebidos, paginasIlegiveis } = éResultadoComIlegíveis(bruto)
         ? { recebidos: bruto.holerites, paginasIlegiveis: bruto.paginasIlegiveis }
@@ -552,6 +560,7 @@ export default function SalariosMensal() {
       })
     } finally {
       setProcessandoHolerites(false)
+      setProgressoHolerites(null)
       if (pdfRef.current) pdfRef.current.value = ''
     }
   }
@@ -1066,7 +1075,11 @@ export default function SalariosMensal() {
               disabled={processandoHolerites}
               className="h-8 text-xs"
             >
-              {processandoHolerites ? 'Lendo PDF…' : 'Importar holerites (PDF)'}
+              {processandoHolerites
+                ? progressoHolerites
+                  ? `Lendo PDF… página ${progressoHolerites.atual} de ${progressoHolerites.total}`
+                  : 'Lendo PDF…'
+                : 'Importar holerites (PDF)'}
             </Button>
             {holerites.length > 0 && (
               <Button
