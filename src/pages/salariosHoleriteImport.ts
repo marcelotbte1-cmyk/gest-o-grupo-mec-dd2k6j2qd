@@ -7,6 +7,7 @@
 import pb from '@/lib/pocketbase/client'
 import { obterPdfJs } from '@/lib/pdfLibLoader'
 import { casarLojaPorEmpresa, extrairMetadadosPaginaHolerite } from '@/services/holeritesPdfParser'
+import { extrairReciboDeItens } from '@/services/holeritesPdfParserPosicional'
 import type { Loja } from '@/types'
 import { normalizarNome } from './salariosMensalUtil'
 
@@ -193,10 +194,19 @@ function qtdCampos(v: ValoresHolerite): number {
 // CADA await vai por Promise.race com timeout: getPage/getTextContent podem
 // NUNCA resolver (worker morto após o fallback disableWorker) e o try/catch do
 // chamador não pega promessa que não rejeita — era o travamento sem erro.
-async function lerPagina(pdf: any, i: number, timeoutMs: number): Promise<string> {
+// Devolve os ITENS de texto (str + transform x,y) para o parser posicional e,
+// como cortesia, o texto linear (fallback quando os itens vêm sem posição).
+interface PaginaLida {
+  itens: unknown[]
+  texto: string
+}
+
+async function lerPagina(pdf: any, i: number, timeoutMs: number): Promise<PaginaLida> {
   const page = await comTimeout(Promise.resolve(pdf.getPage(i)), timeoutMs)
   const tc = await comTimeout(Promise.resolve(page.getTextContent()), timeoutMs)
-  return tc.items.map((it: any) => (it && it.str ? it.str : '')).join(' ')
+  const itens = (tc?.items || []) as unknown[]
+  const texto = itens.map((it: any) => (it && it.str ? it.str : '')).join(' ')
+  return { itens, texto }
 }
 
 // Lê o PDF página a página (cada página = um recibo) e consolida recibos
@@ -279,10 +289,10 @@ export async function extrairHoleritesDoPdf(
     }
     // Cede a thread a cada página: o navegador respira, o toast/botão pinta.
     await cederThread()
-    let texto = ''
+    let página: PaginaLida
     try {
-      texto = await lerPagina(pdf, i, timeoutPaginaMs)
-      if (!texto.trim()) {
+      página = await lerPagina(pdf, i, timeoutPaginaMs)
+      if (!página.texto.trim()) {
         // Sem texto (comunicado, imagem) não é erro: página ignorada em silêncio.
         continue
       }
@@ -296,23 +306,44 @@ export async function extrairHoleritesDoPdf(
     }
     // Processamento pós-leitura DENTRO do mesmo try/catch por página:
     // metadados + rubricas + casamento de loja lançando erro = página ilegível
-    // (anotada e pulada), as demais seguem. Antes disto, qualquer RangeError
+    // (anotada e pulada), as demais seguem. Antes disso, qualquer RangeError
     // desses passos abortava a importação inteira ('Invalid array length').
     try {
-      const meta = extrairMetadadosPaginaHolerite(texto, i)
-      const nome = (meta.nomeFuncionario || '').trim()
-      const valores = extrairValoresDeTexto(texto)
+      // 1º caminho: leitura POSICIONAL (x,y) — reconstrói linhas e colunas e
+      // sai com o valor da coluna certa (Vencimentos/Descontos); resolve os
+      // valores trocados do parser linear (TROCO no lugar de alimentação etc.).
+      const reciboPos = extrairReciboDeItens(página.itens, i)
+      let nome = (reciboPos?.meta.nomeFuncionario || '').trim()
+      let valores: ValoresHolerite = reciboPos?.valores || {}
+      let código = reciboPos?.meta.codigoFuncionario || ''
+      let competência = reciboPos?.meta.competencia || ''
+      let cnpj = reciboPos?.meta.cnpj || ''
+      let razão = reciboPos?.meta.razaoSocial || ''
+
+      // 2º caminho (fallback): itens sem transform (posição indisponível) ou
+      // recibo incompleto — parser antigo por texto, como antes.
+      if (!reciboPos || !nome || qtdCampos(valores) === 0) {
+        const meta = extrairMetadadosPaginaHolerite(página.texto, i)
+        const valoresTexto = extrairValoresDeTexto(página.texto)
+        if (qtdCampos(valoresTexto) > qtdCampos(valores)) valores = valoresTexto
+        if (!nome) nome = (meta.nomeFuncionario || '').trim()
+        if (!código) código = meta.codigoFuncionario
+        if (!competência) competência = meta.competencia
+        if (!cnpj) cnpj = meta.cnpj
+        if (!razão) razão = meta.razaoSocial
+      }
       if (!nome || qtdCampos(valores) === 0) continue // sem recibo: ignorada
 
-      const chave = `${meta.codigoFuncionario || ''}|${normalizarNome(nome)}|${meta.competencia || ''}`
+      const chave = `${código || ''}|${normalizarNome(nome)}|${competência || ''}`
       const anterior = porChave.get(chave)
-      if (anterior && qtdCampos(anterior.valores) >= qtdCampos(valores)) continue
+      // Dedup dupla via carbonada: primeira ocorrência vence.
+      if (anterior) continue
 
       let registroLojaCodigo: string | undefined
-      if (meta.cnpj) {
+      if (cnpj) {
         const { loja } = casarLojaPorEmpresa(
-          meta.razaoSocial,
-          meta.cnpj,
+          razão,
+          cnpj,
           empresasRecs,
           lojasRecs as unknown as Loja[],
         )
@@ -322,8 +353,8 @@ export async function extrairHoleritesDoPdf(
       porChave.set(chave, {
         chave,
         nome,
-        codigo: meta.codigoFuncionario,
-        competencia: meta.competencia,
+        codigo: código,
+        competencia: competência,
         registroLojaCodigo,
         valores,
       })
