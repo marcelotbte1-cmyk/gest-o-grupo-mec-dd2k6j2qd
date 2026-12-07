@@ -4,6 +4,12 @@ import { UsuarioAuditoria } from './limpezaMensalTipos'
 // ==========================================
 // PEDIDOS MENSais — LIMPEZA E DESCARTÁVEL
 // Espelha comprasPedidosService com competência 'AAAA-MM'.
+//
+// Ciclo do pedido mensal (mesma regra das Compras):
+// - rascunho só é criado no primeiro salvamento real, nunca ao abrir a aba;
+// - loja só inicia pedido do MÊS VIGENTE (admin consulta meses passados só leitura);
+// - envio zerado bloqueado; após enviado, não há novo pedido na mesma competência;
+// - prazo de envio: até o último dia do mês da competência.
 // ==========================================
 
 export type StatusPedidoLimpeza = 'Aberto' | 'Enviado' | 'Concluído'
@@ -48,14 +54,44 @@ export interface LimpezaPedidoItem {
   }
 }
 
-export async function obterOuCriarPedidoMensal(
+/** Busca o pedido da loja na competência SEM criar nada (leitura). */
+export async function buscarPedidoMensal(
+  lojaId: string,
+  competencia: string,
+): Promise<LimpezaPedido | null> {
+  if (!lojaId || !competencia) return null
+  try {
+    const existentes = await pb.collection('limpeza_pedidos').getFullList<LimpezaPedido>({
+      filter: `loja_id = '${lojaId}' && competencia = '${competencia.slice(0, 7)}'`,
+      expand: 'loja_id,criado_por_id,enviado_por_id,concluido_por_id',
+      sort: '-created',
+    })
+    return existentes.length > 0 ? existentes[0] : null
+  } catch (err) {
+    console.error('Erro ao buscar pedido mensal de limpeza:', err)
+    return null
+  }
+}
+
+/** Cria o rascunho do pedido mensal — só no primeiro salvamento real. */
+export async function criarRascunhoPedidoMensal(
   lojaId: string,
   competencia: string,
 ): Promise<LimpezaPedido> {
   const compNorm = competencia.slice(0, 7)
+
+  // Regra permanente: loja só pede na competência do MÊS VIGENTE.
+  const vigente = competenciaMensalAtualHoje()
+  if (compNorm !== vigente) {
+    throw new Error(
+      `Só é possível iniciar pedido do mês vigente (${rotuloMes(vigente)}). ` +
+        `O gestor consulta meses passados apenas em leitura.`,
+    )
+  }
+
   const existentes = await pb.collection('limpeza_pedidos').getFullList<LimpezaPedido>({
     filter: `loja_id = '${lojaId}' && competencia = '${compNorm}'`,
-    expand: 'loja_id,criado_por_id,enviado_por_id,concluido_por_id',
+    sort: '-created',
   })
   if (existentes.length > 0) return existentes[0]
 
@@ -66,6 +102,16 @@ export async function obterOuCriarPedidoMensal(
     status: 'Aberto',
     criado_por_id: user?.id || null,
   })
+
+  await registrarAcaoLimpezaPedidos({
+    acao: 'rascunho_pedido_mensal_criado',
+    entidade: 'limpeza_pedidos',
+    registro_id: criado.id,
+    loja_id: lojaId,
+    competencia: compNorm,
+    detalhes: 'Rascunho de pedido mensal criado no primeiro salvamento da loja',
+  })
+
   return criado
 }
 
@@ -131,9 +177,36 @@ export async function salvarRascunhoPedidoLimpeza(
   }
 }
 
+export const MSG_PEDIDO_VAZIO = 'Informe pelo menos um item com quantidade antes de enviar.'
+
 export async function enviarPedidoLimpeza(pedidoId: string): Promise<LimpezaPedido> {
   const pedido = await pb.collection('limpeza_pedidos').getOne<LimpezaPedido>(pedidoId)
   if (pedido.status === 'Enviado' || pedido.status === 'Concluído') return pedido
+
+  // Envio zerado nunca acontece (0 itens).
+  const itens = await listarItensDoPedidoLimpeza(pedidoId)
+  if (itens.length === 0) {
+    throw new Error(MSG_PEDIDO_VAZIO)
+  }
+
+  // Prazo: o envio vai até o último dia do mês da competência.
+  const [ano, mes] = pedido.competencia.split('-').map(Number)
+  if (ano && mes) {
+    const ultimoDia = new Date(ano, mes, 0).getDate()
+    const hoje = new Date()
+    const diaHoje = hoje.getDate()
+    const mesCorrente = hoje.getMonth() + 1
+    const anoCorrente = hoje.getFullYear()
+    if (
+      anoCorrente > ano ||
+      (anoCorrente === ano && (mesCorrente > mes || (mesCorrente === mes && diaHoje > ultimoDia)))
+    ) {
+      throw new Error(
+        `Prazo de envio encerrado: o pedido de ${rotuloMes(pedido.competencia)} só pode ser ` +
+          `enviado até o último dia do mês da competência.`,
+      )
+    }
+  }
 
   const user = pb.authStore.record || pb.authStore.model
   const agora = new Date().toISOString()
@@ -142,6 +215,16 @@ export async function enviarPedidoLimpeza(pedidoId: string): Promise<LimpezaPedi
     enviado_em: agora,
     enviado_por_id: user?.id || null,
   })
+
+  await registrarAcaoLimpezaPedidos({
+    acao: 'pedido_mensal_enviado',
+    entidade: 'limpeza_pedidos',
+    registro_id: pedidoId,
+    loja_id: pedido.loja_id,
+    competencia: pedido.competencia,
+    detalhes: `Pedido mensal enviado com ${itens.length} item(ns)`,
+  })
+
   return atualizado
 }
 
@@ -155,6 +238,35 @@ export function competenciaMesAnterior(competencia: string): string {
   const p = (n: number) => String(n).padStart(2, '0')
   return `${data.getFullYear()}-${p(data.getMonth() + 1)}`
 }
+
+function competenciaMensalAtualHoje(): string {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+
+const MESES_ROTULO = [
+  'Janeiro',
+  'Fevereiro',
+  'Março',
+  'Abril',
+  'Maio',
+  'Junho',
+  'Julho',
+  'Agosto',
+  'Setembro',
+  'Outubro',
+  'Novembro',
+  'Dezembro',
+]
+
+function rotuloMes(competencia: string): string {
+  const [ano, mes] = competencia.split('-').map(Number)
+  if (!ano || !mes) return competencia
+  return `${MESES_ROTULO[mes - 1]}/${ano}`
+}
+
+/** Rótulo do mês para avisos na interface. */
+export const rotuloCompetenciaLimpeza = rotuloMes
 
 /**
  * Ciclo fechado: a loja só pode ENVIAR o pedido do mês atual quando o pedido do
@@ -186,13 +298,22 @@ export async function reabrirPedidoLimpeza(pedidoId: string): Promise<LimpezaPed
   })
 }
 
+/**
+ * Pedidos da competência, do ponto de vista do GESTOR:
+ * somente Enviado ou Concluído — o rascunho (Aberto) nunca entra na grade
+ * consolidada nem nos indicadores de ciclo.
+ */
 export async function listarPedidosPorCompetenciaLimpeza(
   competencia?: string,
 ): Promise<LimpezaPedido[]> {
   try {
-    const filter = competencia ? `competencia = '${competencia.slice(0, 7)}'` : ''
+    const parts: string[] = []
+    if (competencia) {
+      parts.push(`competencia = '${competencia.slice(0, 7)}'`)
+    }
+    parts.push("(status = 'Enviado' || status = 'Concluído')")
     return await pb.collection('limpeza_pedidos').getFullList<LimpezaPedido>({
-      filter,
+      filter: parts.join(' && '),
       sort: 'loja_id.codigo,competencia',
       expand: 'loja_id,criado_por_id,enviado_por_id,concluido_por_id',
     })
@@ -202,12 +323,15 @@ export async function listarPedidosPorCompetenciaLimpeza(
   }
 }
 
+/** Itens da competência somente de pedidos Enviado/Concluído (grade do gestor). */
 export async function listarTodosItensDaCompetenciaLimpeza(
   competencia: string,
 ): Promise<LimpezaPedidoItem[]> {
   try {
     return await pb.collection('limpeza_pedido_itens').getFullList<LimpezaPedidoItem>({
-      filter: `pedido_id.competencia = '${competencia.slice(0, 7)}'`,
+      filter:
+        `pedido_id.competencia = '${competencia.slice(0, 7)}' && ` +
+        `(pedido_id.status = 'Enviado' || pedido_id.status = 'Concluído')`,
       expand: 'catalogo_item_id,pedido_id,pedido_id.loja_id',
     })
   } catch (err) {

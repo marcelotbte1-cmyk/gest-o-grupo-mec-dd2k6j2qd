@@ -8,7 +8,7 @@ import {
   navegarCompetenciaMensal,
   rotuloCompetenciaMensal,
   listarItensCatalogoLimpeza,
-  obterOuCriarPedidoMensal,
+  buscarPedidoMensal,
   listarItensDoPedidoLimpeza,
   listarPedidosPorCompetenciaLimpeza,
   listarHistoricoPedidosLimpeza,
@@ -186,7 +186,8 @@ export const LimpezaMensal: React.FC = () => {
     if (!lojaAtualInfo.id || !competencia) return
     try {
       setCarregandoPedidoAtual(true)
-      const ped = await obterOuCriarPedidoMensal(lojaAtualInfo.id, competencia)
+      // Leitura pura: abrir a aba NUNCA cria pedido (regra permanente das Compras).
+      const ped = await buscarPedidoMensal(lojaAtualInfo.id, competencia)
       setPedidoAtual(ped)
 
       if (ped) {
@@ -467,6 +468,7 @@ export const LimpezaMensal: React.FC = () => {
           itensPorPedido={itensPorPedidoMes}
           catalogo={catalogo}
           competencia={competencia}
+          lojasCadastradas={lojasBanco}
           carregando={carregandoMes || carregandoCatalogo}
           onRecarregar={() => {
             recarregarMes()

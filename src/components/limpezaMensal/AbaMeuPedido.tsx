@@ -1,18 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { Save, Send, Search } from 'lucide-react'
+import { Save, Send, Search, Play } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useToast } from '@/hooks/use-toast'
 import {
-  LOJAS_LIMPEZA,
   LimpezaCatalogoItem,
   LimpezaPedido,
-  obterOuCriarPedidoMensal,
+  criarRascunhoPedidoMensal,
   salvarRascunhoPedidoLimpeza,
   enviarPedidoLimpeza,
   verificarBloqueioEnvioMensal,
   MSG_BLOQUEIO_PEDIDO_ANTERIOR,
+  rotuloCompetenciaLimpeza,
 } from '@/services/limpezaMensal'
+import { competenciaMensalAtual } from '@/services/limpezaMensalTipos'
 import { lojasDeItem } from './util'
 
 interface AbaMeuPedidoProps {
@@ -43,8 +44,10 @@ export const AbaMeuPedido: React.FC<AbaMeuPedidoProps> = ({
   const [categoriaFiltro, setCategoriaFiltro] = useState<string>('todas')
   const [salvando, setSalvando] = useState(false)
   const [enviando, setEnviando] = useState(false)
+  const [iniciando, setIniciando] = useState(false)
   const [mensagemBloqueio, setMensagemBloqueio] = useState('')
 
+  // Regra permanente (igual Compras): o pedido só existe após o primeiro salvamento real.
   const pedidoBloqueado = pedido ? pedido.status !== 'Aberto' : false
 
   // Ciclo fechado: verifica se o pedido do MÊS ANTERIOR já foi concluído pelo gestor.
@@ -87,35 +90,47 @@ export const AbaMeuPedido: React.FC<AbaMeuPedidoProps> = ({
     [quantidades],
   )
 
-  const garantirPedido = async (): Promise<LimpezaPedido | null> => {
-    if (pedido) return pedido
+  // Mês vigente: a loja só inicia pedido na competência corrente (mês fechado é leitura).
+  const competenciaVigente = competencia.slice(0, 7) === competenciaMensalAtual()
+
+  const iniciarPedido = async () => {
     if (!lojaAtual) {
       toast({
         title: 'Loja não identificada',
         description: 'Não foi possível identificar a loja do usuário.',
         variant: 'destructive',
       })
-      return null
+      return
     }
     try {
-      const criado = await obterOuCriarPedidoMensal(lojaAtual.id, competencia)
+      setIniciando(true)
+      const criado = await criarRascunhoPedidoMensal(lojaAtual.id, competencia)
       onPedidoCriado(criado)
-      return criado
     } catch (err: any) {
       toast({
-        title: 'Erro ao criar pedido do mês',
-        description: err.message || 'Falha ao criar o pedido.',
+        title: 'Não foi possível iniciar o pedido',
+        description: err.message || 'Falha ao criar o rascunho do pedido.',
         variant: 'destructive',
       })
-      return null
+    } finally {
+      setIniciando(false)
     }
   }
 
   const handleSalvar = async () => {
-    const ped = await garantirPedido()
-    if (!ped) return
+    if (!lojaAtual) {
+      toast({
+        title: 'Loja não identificada',
+        description: 'Não foi possível identificar a loja do usuário.',
+        variant: 'destructive',
+      })
+      return
+    }
     try {
       setSalvando(true)
+      // Rascunho só nasce no primeiro salvamento real (nunca ao abrir a aba).
+      const ped = pedido || (await criarRascunhoPedidoMensal(lojaAtual.id, competencia))
+      if (!pedido) onPedidoCriado(ped)
       await salvarRascunhoPedidoLimpeza(ped.id, quantidades)
       toast({ title: 'Rascunho salvo', description: 'As quantidades do mês foram salvas.' })
       onRecarregar()
@@ -131,8 +146,14 @@ export const AbaMeuPedido: React.FC<AbaMeuPedidoProps> = ({
   }
 
   const handleEnviar = async () => {
-    const ped = await garantirPedido()
-    if (!ped) return
+    if (!lojaAtual) {
+      toast({
+        title: 'Loja não identificada',
+        description: 'Não foi possível identificar a loja do usuário.',
+        variant: 'destructive',
+      })
+      return
+    }
     if (totalItensPedidos === 0) {
       toast({
         title: 'Pedido vazio',
@@ -142,7 +163,7 @@ export const AbaMeuPedido: React.FC<AbaMeuPedidoProps> = ({
       return
     }
     // Revalidação do ciclo fechado no momento do envio
-    const msgBloqueio = await verificarBloqueioEnvioMensal(lojaAtual?.id || '', competencia)
+    const msgBloqueio = await verificarBloqueioEnvioMensal(lojaAtual.id, competencia)
     if (msgBloqueio) {
       setMensagemBloqueio(msgBloqueio)
       toast({
@@ -154,6 +175,9 @@ export const AbaMeuPedido: React.FC<AbaMeuPedidoProps> = ({
     }
     try {
       setEnviando(true)
+      // Enviar também é salvamento real: nasce o rascunho aqui se ainda não existe.
+      const ped = pedido || (await criarRascunhoPedidoMensal(lojaAtual.id, competencia))
+      if (!pedido) onPedidoCriado(ped)
       await salvarRascunhoPedidoLimpeza(ped.id, quantidades)
       await enviarPedidoLimpeza(ped.id)
       toast({
@@ -182,6 +206,38 @@ export const AbaMeuPedido: React.FC<AbaMeuPedidoProps> = ({
     return itensFiltrados.filter((it) => lojasDoItem(it))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itensFiltrados, lojaAtual?.codigo])
+
+  // Estado vazio: sem pedido salvo, a loja vê o botão de início — nada é criado ao abrir a aba.
+  if (!pedido && !carregando) {
+    const mesRotulo = rotuloCompetenciaLimpeza(competencia)
+    return (
+      <div className="border border-slate-200 rounded bg-white p-8 flex flex-col items-center gap-3 text-center">
+        <Play className="w-6 h-6 text-slate-400" aria-hidden="true" />
+        <div>
+          <h3 className="text-sm font-bold text-slate-900">Nenhum pedido iniciado</h3>
+          <p className="text-xs text-slate-500 max-w-md">
+            {competenciaVigente
+              ? `Nenhum pedido de ${mesRotulo} foi iniciado para a loja ${lojaAtual?.codigo || '—'}. Ao iniciar, você monta a lista do mês e envia até o último dia do mês.`
+              : `A competência ${mesRotulo} já está encerrada — a loja só inicia pedido no mês vigente. Consulte o Histórico para ver pedidos anteriores.`}
+          </p>
+        </div>
+        {competenciaVigente ? (
+          <Button
+            type="button"
+            size="sm"
+            onClick={iniciarPedido}
+            disabled={iniciando}
+            className="h-8 text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white"
+          >
+            <Play className="w-3.5 h-3.5 mr-1" />
+            {iniciando ? 'Iniciando...' : 'Iniciar pedido do mês'}
+          </Button>
+        ) : (
+          <p className="text-[11px] text-slate-400">Somente leitura — competência encerrada.</p>
+        )}
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-3">
@@ -244,7 +300,7 @@ export const AbaMeuPedido: React.FC<AbaMeuPedidoProps> = ({
       {pedido && pedido.status !== 'Aberto' && (
         <div className="p-2.5 rounded bg-blue-50 border border-blue-200 text-xs text-blue-800">
           Este pedido já foi <strong>{pedido.status.toLowerCase()}</strong> e não pode mais ser
-          editado pela loja.
+          editado pela loja. {competenciaVigente ? '' : 'Competência encerrada — somente leitura.'}
         </div>
       )}
 

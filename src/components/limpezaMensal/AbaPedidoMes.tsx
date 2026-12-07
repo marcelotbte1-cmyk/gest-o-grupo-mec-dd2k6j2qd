@@ -27,6 +27,7 @@ interface AbaPedidoMesProps {
   itensPorPedido: Record<string, LimpezaPedidoItem[]>
   catalogo: LimpezaCatalogoItem[]
   competencia: string
+  lojasCadastradas?: Array<{ id: string; codigo: string; nome: string }>
   carregando: boolean
   onRecarregar: () => void
 }
@@ -41,6 +42,7 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
   itensPorPedido,
   catalogo,
   competencia,
+  lojasCadastradas,
   carregando,
   onRecarregar,
 }) => {
@@ -81,6 +83,21 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
   )
   const algumPedidoAberto = useMemo(() => pedidos.some((p) => p.status !== 'Concluído'), [pedidos])
   const pedidoBloqueado = pedidoConcluido
+
+  // Lojas cadastradas (L01..L11) que ainda não enviaram o pedido da competência.
+  // A grade só mostra pedidos Enviado/Concluído — rascunho ('Aberto') não conta como enviado.
+  const lojasPendentesEnvio = useMemo(() => {
+    const enviadas = new Set(
+      pedidos
+        .filter((p) => p.status === 'Enviado' || p.status === 'Concluído')
+        .map((p) => normalizarCodigoLojaLimpeza(p.expand?.loja_id?.codigo || '')),
+    )
+    const codigosCadastradas = (lojasCadastradas || [])
+      .map((l) => normalizarCodigoLojaLimpeza(l.codigo))
+      .filter(Boolean)
+    const alvo = codigosCadastradas.length > 0 ? codigosCadastradas : LOJAS_LIMPEZA
+    return alvo.filter((cod) => !enviadas.has(cod))
+  }, [pedidos, lojasCadastradas])
 
   // Seções agrupadas por FORNECEDOR (dedup por nome), itens alfabéticos dentro
   const secoes = useMemo(() => {
@@ -433,6 +450,15 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
               Grade consolidada agrupada por fornecedor com quantidades por loja (L01 a L11).
             </p>
           </div>
+          {lojasPendentesEnvio.length > 0 && (
+            <p className="nao-imprimir w-full text-amber-700 text-[11px]">
+              {lojasPendentesEnvio.length}{' '}
+              {lojasPendentesEnvio.length === 1
+                ? 'loja ainda não enviou'
+                : 'lojas ainda não enviaram'}{' '}
+              o pedido de {competencia}: {lojasPendentesEnvio.join(', ')}.
+            </p>
+          )}
           <div className="nao-imprimir text-slate-600 text-[11px] font-medium flex items-center gap-3">
             <span>
               Total: <strong>{totalGeral}</strong>

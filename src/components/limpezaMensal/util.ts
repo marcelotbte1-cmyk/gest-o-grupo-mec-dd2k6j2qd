@@ -23,6 +23,10 @@ export type CicloItemLimpeza = 'Comprado' | 'Entregue' | 'Faltante'
  * - Faltante: qualquer loja marcou faltante
  * - Entregue: todas as lojas marcaram entregue
  * - Comprado: pedido enviado, aguardando entrega (pendente)
+ *
+ * A grade do gestor só recebe itens de pedidos Enviado/Concluído
+ * (listarTodosItensDaCompetenciaLimpeza), então 'Comprado' só existe
+ * após o envio — item vazio ou sem dados não é tratado como Comprado.
  */
 export function cicloDoItem(itens: LimpezaPedidoItem[]): CicloItemLimpeza {
   if (itens.length === 0) return 'Comprado'
