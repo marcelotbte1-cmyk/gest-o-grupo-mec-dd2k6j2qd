@@ -22,6 +22,7 @@ import {
   extrairTickets2025PorData,
   extrairRealizadosHistoricoPorData,
 } from './metasDistribuicaoPesos2025'
+import { garantirPesosDiarios2025 } from './metasPesosAuto2025'
 import { calcularMediasOcorrenciasAnteriores } from './metasPesos2025'
 import { formatarDataHoraGravacao } from './metasDistribuicaoFormat'
 
@@ -1143,6 +1144,29 @@ export async function prepararPreviaDistribuicaoHistorica(
   // quando a proposta gravada em configuracoes_loja é para a MESMA competência
   // futura, a distribuição usa os pesos POR DATA (venda 2025 do dia
   // posicionalmente equivalente × fator gravado) no lugar da régua semanal.
+  // FALHA EXPLÍCITA (regra permanente, mesmo comportamento do gerarDistribuicaoDiaria
+  // em metas.ts): loja SEM o registro 'pesos_diarios_2025' mas COM base 2025 diária
+  // própria recebe os pesos calculados e GRAVADOS na hora (garantirPesosDiarios2025).
+  // Se a verificação/leitura/gravação falhar, a prévia ABORTA com erro claro — nunca
+  // cai na régua chapada por dia da semana em silêncio. Exceções legítimas:
+  // 'sem_base_2025' (ex.: L11, média do realizado próprio dos últimos 3 meses,
+  // migração 0242) segue o fallback de dia da semana.
+  try {
+    const pesosAuto = await garantirPesosDiarios2025(lojaId, competenciaFutura)
+    if (pesosAuto && pesosAuto.motivo === 'gerado') {
+      console.log(
+        `Pesos diários 2025 gerados automaticamente para a loja ${lojaId} (${competenciaFutura}) na prévia por histórico.`,
+      )
+    }
+  } catch (err) {
+    console.error('Falha ao obter/gerar pesos diários 2025 na prévia por histórico:', err)
+    throw new Error(
+      `Não foi possível gerar os pesos com base 2025 — motivo: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    )
+  }
+
   const pesosPropostos = await carregarPesosPropostosParaGeracao(lojaId, competenciaFutura)
 
   // 5. Buscar campanhas cadastradas para a loja nesta competência futura.

@@ -487,4 +487,54 @@ describe('metasDistribuicaoService — Cálculo de distribuição diária por pe
       expect(d.metaFaturamentoDia).toBeGreaterThan(0)
     }
   })
+
+  it('deve usar pesos posicionais 2025 (pesosPropostosPorData) com fator e fechar a soma com a meta mensal', () => {
+    // Cenário L05 dez/2026: pesos por data vindos da base 2025 (venda do dia
+    // posicionalmente equivalente). 01/12/2026 (1ª terça) reflete a venda de
+    // 02/12/2025 (R$ 6.835,80); 08/12/2026 (2ª terça) reflete outra venda.
+    const pesosPorData: Record<string, number> = {}
+    for (let d = 1; d <= 31; d++) {
+      const data = `2026-12-${String(d).padStart(2, '0')}`
+      pesosPorData[data] = d === 1 ? 6835.8 : d === 8 ? 16931.95 : 10000
+    }
+
+    const calc = calcularDistribuicaoFuturaPura({
+      competenciaFutura: '2026-12',
+      competenciaHistorica: '2025-12',
+      loja: {
+        id: 'ngh7bbs5ztc0dpx',
+        codigo: 'L05',
+        nome: 'Loja 05',
+        local_tipo: 'Loja de Shopping',
+      },
+      layout: 'LAYOUT_A',
+      metas: { metaFaturamentoMensal: 400000, metaMecMensal: 400000, metaCacauMensal: 498476 },
+      pesosPorDiaSemana: {},
+      temBaseHistorica: true,
+      totalVendasHistorico: 0,
+      diasHistoricoEncontrados: 0,
+      pesosPropostosPorData: pesosPorData,
+      fatorPesosPropostos: 1.1175,
+      gravadoEmPesosPropostos: '2026-12-08T10:00:00.000Z',
+      horariosFuncionamento: {
+        abre_dom_fer: '13:00',
+        fecha_dom_fer: '20:00',
+      },
+    })
+
+    expect(calc.origemPesos).toBe('pesos_propostos_2025')
+    expect(calc.fatorPesosPropostos).toBe(1.1175)
+
+    const dia1 = calc.dias.find((d) => d.dia === 1)
+    const dia8 = calc.dias.find((d) => d.dia === 8)
+    expect(dia1?.metaFaturamentoDia).toBe(Math.round(6835.8 * 1.1175 * 100) / 100)
+    // A 1ª terça NÃO pode ficar igual à 2ª terça (régua chapada por dia da semana)
+    expect(dia8?.metaFaturamentoDia).not.toBe(dia1?.metaFaturamentoDia)
+    expect(dia8?.metaFaturamentoDia).toBe(Math.round(16931.95 * 1.1175 * 100) / 100)
+
+    // Soma das metas diárias de faturamento fecha centavo a centavo com a meta mensal
+    const somaFaturamento =
+      Math.round(calc.dias.reduce((acc, d) => acc + d.metaFaturamentoDia, 0) * 100) / 100
+    expect(somaFaturamento).toBe(400000)
+  })
 })
