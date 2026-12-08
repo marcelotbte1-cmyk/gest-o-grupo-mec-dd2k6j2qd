@@ -20,7 +20,12 @@
 // Sem posição (itens sem transform) devolve null → o chamador usa o caminho
 // antigo por texto (extrairMetadadosPaginaHolerite + extrairValoresDeTexto).
 import type { MetaPaginaHolerite } from './holeritesPdfParser'
-import { extrairCompetenciaDeTexto, limparCnpj, limparNomeExtraido } from './holeritesPdfParser'
+import {
+  extrairCompetenciaDeTexto,
+  limparCnpj,
+  limparNomeExtraido,
+  nomePareceEmpresa,
+} from './holeritesPdfParser'
 
 export interface CelulaPdf {
   x: number
@@ -272,18 +277,20 @@ function lerMetadados(
 ): MetaPaginaHolerite | null {
   let nome = ''
   let idxNome = idxMarcador
+  // Trava (layout CACAUS): linha de razão social/CNPJ nunca é nome de pessoa.
+  const aceita = (t: string) => ehCandidatoNome(t) && !nomePareceEmpresa(t)
   // O nome pode estar na própria linha do rótulo (antes de 'Nome do Funcionário')
   const prefixo = linhas[idxMarcador].texto.split(/nome do funcion[áa]rio/i)[0].trim()
-  if (ehCandidatoNome(prefixo)) {
+  if (aceita(prefixo)) {
     nome = limparNomeExtraido(prefixo)
   }
   if (!nome) {
     // Layout real: o NOME vem na linha ANTES do rótulo; cargos ('AUXILIAR DE
-    // LOGISTICA', 'MENSALISTA') são descartados como candidato.
+    // LOGISTICA', 'MENSALISTA') e a razão social da empresa são descartados.
     for (let k = idxMarcador - 1, passos = 0; k >= 0 && passos < 5; k--, passos++) {
       const t = linhas[k].texto.trim()
       if (!t) continue
-      if (ehCandidatoNome(t)) {
+      if (aceita(t)) {
         nome = limparNomeExtraido(t)
         idxNome = k
         break

@@ -517,9 +517,17 @@ export default function SalariosMensal() {
         aoProgresso: (atual, total) => setProgressoHolerites({ atual, total }),
       })
       // Página que lançou erro é pulada e anotada; as demais seguem.
-      const { recebidos, paginasIlegiveis } = éResultadoComIlegíveis(bruto)
-        ? { recebidos: bruto.holerites, paginasIlegiveis: bruto.paginasIlegiveis }
-        : { recebidos: bruto as HoleriteRecebido[], paginasIlegiveis: [] as number[] }
+      const { recebidos, paginasIlegiveis, motivosIlegiveis } = éResultadoComIlegíveis(bruto)
+        ? {
+            recebidos: bruto.holerites,
+            paginasIlegiveis: bruto.paginasIlegiveis,
+            motivosIlegiveis: bruto.motivosIlegiveis || {},
+          }
+        : {
+            recebidos: bruto as HoleriteRecebido[],
+            paginasIlegiveis: [] as number[],
+            motivosIlegiveis: {} as Record<number, string>,
+          }
       if (!recebidos.length) {
         toast({
           title: 'Nenhum holerite reconhecido',
@@ -569,8 +577,11 @@ export default function SalariosMensal() {
       }
       setHolerites(pendentes)
       // Resumo: reconhecidos + páginas ilegíveis + falhas individuais, texto linear.
+      // Motivo das ilegíveis aparece quando é falha de parse (razão social etc.).
       const resumoIlegíveis = paginasIlegiveis.length
-        ? ` Páginas ilegíveis puladas: ${paginasIlegiveis.length} (${paginasIlegiveis.join(', ')}).`
+        ? ` Páginas ilegíveis puladas: ${paginasIlegiveis.length} (${paginasIlegiveis
+            .map((p) => (motivosIlegiveis?.[p] ? `${p}: ${motivosIlegiveis[p]}` : String(p)))
+            .join('; ')}).`
         : ''
       const resumoFalhas = falhasHolerites
         ? ` Holerites com erro: ${falhasHolerites} (ficaram pendentes).`

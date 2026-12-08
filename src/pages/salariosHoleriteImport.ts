@@ -6,7 +6,11 @@
 // se a abertura do documento falhar, tenta caminho alternativo antes de abortar.
 import pb from '@/lib/pocketbase/client'
 import { obterPdfJs } from '@/lib/pdfLibLoader'
-import { casarLojaPorEmpresa, extrairMetadadosPaginaHolerite } from '@/services/holeritesPdfParser'
+import {
+  casarLojaPorEmpresa,
+  extrairMetadadosPaginaHolerite,
+  nomePareceEmpresa,
+} from '@/services/holeritesPdfParser'
 import { extrairReciboDeItens } from '@/services/holeritesPdfParserPosicional'
 import type { Loja } from '@/types'
 import { normalizarNome } from './salariosMensalUtil'
@@ -35,6 +39,8 @@ export interface ResultadoExtracaoHolerites {
   holerites: HoleriteRecebido[]
   // Páginas que lançaram erro na leitura (RangeError etc.), ex.: [23, 41]
   paginasIlegiveis: number[]
+  // Motivo de cada página ilegível (mesmo índice de paginasIlegiveis)
+  motivosIlegiveis?: Record<number, string>
   // Páginas que estouraram o TEMPO de leitura (subconjunto de paginasIlegiveis)
   paginasTempo?: number[]
   // Total de páginas varridas com sucesso (ilegíveis não contam)
@@ -276,8 +282,14 @@ export async function extrairHoleritesDoPdf(
 
   const porChave = new Map<string, HoleriteRecebido>()
   const paginasIlegiveis: number[] = []
+  const motivosIlegiveis: Record<number, string> = {}
   const paginasTempo: number[] = []
   let paginasLidas = 0
+  // Marca a página como ilegível com o MOTIVO (exibido na tela de importação).
+  const marcarIlegível = (i: number, motivo: string) => {
+    if (!paginasIlegiveis.includes(i)) paginasIlegiveis.push(i)
+    if (!motivosIlegiveis[i]) motivosIlegiveis[i] = motivo
+  }
   for (let i = 1; i <= pdf.numPages; i++) {
     // Progresso visível: a UI mostra 'página N de M' durante a leitura.
     if (aoProgresso) {
@@ -300,7 +312,12 @@ export async function extrairHoleritesDoPdf(
     } catch (erroPagina) {
       // Página ilegível: anotada e pulada, as demais seguem. ErroTimeoutPagina
       // (promessa que nunca resolveu) também cai aqui e é anotada à parte.
-      paginasIlegiveis.push(i)
+      marcarIlegível(
+        i,
+        erroPagina instanceof ErroTimeoutPagina
+          ? 'tempo de leitura excedido'
+          : 'erro de leitura do PDF',
+      )
       if (erroPagina instanceof ErroTimeoutPagina) paginasTempo.push(i)
       continue
     }
@@ -332,7 +349,21 @@ export async function extrairHoleritesDoPdf(
         if (!cnpj) cnpj = meta.cnpj
         if (!razão) razão = meta.razaoSocial
       }
-      if (!nome || qtdCampos(valores) === 0) continue // sem recibo: ignorada
+      // Trava de segurança (layout CACAUS): nome lido = razão social/CNPJ é
+      // FALHA DE PARSE — a página vai para ilegíveis com motivo, nunca vira
+      // bloco 'Não identificados' com nome de empresa.
+      if (nome && nomePareceEmpresa(nome)) {
+        marcarIlegível(i, `nome lido como razão social/CNPJ ("${nome.slice(0, 60)}")`)
+        continue
+      }
+      if (!nome || qtdCampos(valores) === 0) {
+        // Tinha cara de recibo (CNPJ/rótulo do nome) mas não saiu nome/valores:
+        // falha de parse anotada com motivo em vez de silêncio.
+        if (cnpj || /Nome do Funcion[áa]ri/i.test(página.texto)) {
+          marcarIlegível(i, !nome ? 'nome do funcionário ilegível' : 'nenhum valor de rubrica lido')
+        }
+        continue // sem recibo: ignorada
+      }
 
       const chave = `${código || ''}|${normalizarNome(nome)}|${competência || ''}`
       const anterior = porChave.get(chave)
@@ -360,13 +391,13 @@ export async function extrairHoleritesDoPdf(
       })
     } catch (erroProcessamento) {
       // Página lida mas processamento falhou: tratada como ilegível, não aborta.
-      paginasIlegiveis.push(i)
+      marcarIlegível(i, 'erro ao processar o recibo da página')
       continue
     }
   }
   const holerites = Array.from(porChave.values())
   if (!paginasIlegiveis.length) return holerites
-  return { holerites, paginasIlegiveis, paginasTempo, paginasLidas }
+  return { holerites, paginasIlegiveis, motivosIlegiveis, paginasTempo, paginasLidas }
 }
 
 // Vínculos holerite → colaborador, chaveados pelo nome normalizado do recibo
@@ -388,6 +419,13 @@ export async function salvarVinculoHolerite(
   nomeHolerite: string,
   colaboradorId: string,
 ): Promise<void> {
+  // Trava de segurança (layout CACAUS): chave de razão social/CNPJ nunca vira
+  // vínculo — casaria TODA importação futura com um colaborador errado.
+  if (nomePareceEmpresa(nomeHolerite)) {
+    throw new Error(
+      `"${nomeHolerite}" é razão social/CNPJ de empresa, não nome de funcionário — vínculo não gravado.`,
+    )
+  }
   const norm = normalizarNome(nomeHolerite)
   const existentes = await pb
     .collection('salarios_holerite_vinculos')

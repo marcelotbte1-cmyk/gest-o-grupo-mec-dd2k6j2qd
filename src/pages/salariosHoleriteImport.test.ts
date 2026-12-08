@@ -147,6 +147,72 @@ describe('salariosHoleriteImport - regex lineares contra o texto real do PDF', (
     expect(decorrido).toBeLessThan(2000)
   })
 
+  it('layout CACAUS: nome = linha do campo Nome (Beatriz), competência do título Folha Mensal', async () => {
+    // 1ª página real do PDF 'CACAUS HOLERITES 11' (65 páginas, todas
+    // 'Folha Mensal — Novembro de 2026').
+    const texto = [
+      'CHOCOCENTRO COMERCIO DE PRODUTOS ALIMENTICIOS LTDA ME',
+      'CNPJ: 15.380.688/0001-50',
+      'RECIBO DE PAGAMENTO DE SALARIO',
+      'Folha Mensal',
+      'Novembro de 2026',
+      '001',
+      'Código',
+      'BEATRIZ AMANDA ANTUNES PIRES',
+      'Nome do Funcionário CBO',
+      'Cargo Atendente de Loja',
+      'Código Descrição Referência Vencimentos Descontos',
+      '118,686,00VALE TRANSPORTE 6%217',
+      '791,20791,20DESC.ADIANT.SALARIAL981',
+      'Total Vencimentos: 4.500,00',
+      'Total Descontos: 700,00',
+      'Valor Líquido: 2.654,00',
+    ].join('\n')
+    getDocumentMock.mockReturnValue({
+      promise: Promise.resolve(pdfFalso([paginaComTexto(texto)])),
+    })
+    const arquivo = new File(['x'], 'holerites.pdf')
+    const r = (await extrairHoleritesDoPdf(arquivo, { timeoutPaginaMs: 500 })) as any
+    const h = (Array.isArray(r) ? r : r.holerites)[0]
+    // nome do FUNCIONÁRIO, nunca a razão social da página
+    expect(h.nome).toBe('BEATRIZ AMANDA ANTUNES PIRES')
+    expect(h.nome).not.toContain('CHOCOCENTRO')
+    // competência do título 'Folha Mensal / Novembro de 2026'
+    expect(h.competencia).toBe('2026-11')
+    // líquido e rubricas da página
+    expect(h.valores.salario_liquido).toBe(2654)
+    expect(h.valores.adiantamento).toBe(791.2)
+    expect(h.valores.vale_transporte).toBe(118.68)
+    // página legível → nenhuma ilegível
+    expect(Array.isArray(r) || r.paginasIlegiveis.length === 0).toBe(true)
+  })
+
+  it('layout CACAUS: nome que casar com razão social vira ILEGÍVEL com motivo, nunca bloco', async () => {
+    // Página onde a linha lida como nome É a razão social (o bug do 0.0.885).
+    const texto = [
+      'CHOCOCENTRO COMERCIO DE PRODUTOS ALIMENTICIOS LTDA ME',
+      'CNPJ: 15.380.688/0001-50',
+      'RECIBO de PAGAMENTO DE SALARIO',
+      'Folha Mensal',
+      'Novembro de 2026',
+      'CHOCOCENTRO COMERCIO DE PRODUTOS ALIMENTICIOS LTDA ME', // linha lida como nome
+      'Nome do Funcionário CBO',
+      '118,686,00VALE TRANSPORTE 6%217',
+      'Valor Líquido: 2.654,00',
+    ].join('\n')
+    getDocumentMock.mockReturnValue({
+      promise: Promise.resolve(pdfFalso([paginaComTexto(texto)])),
+    })
+    const arquivo = new File(['x'], 'holerites.pdf')
+    const r = (await extrairHoleritesDoPdf(arquivo, { timeoutPaginaMs: 500 })) as any
+    expect(Array.isArray(r)).toBe(false)
+    expect(r.holerites.length).toBe(0)
+    expect(r.paginasIlegiveis).toEqual([1])
+    // o MOTIVO aparece para o usuário, não um bloco com nome de empresa
+    expect(r.motivosIlegiveis[1]).toContain('razão social')
+    expect(r.motivosIlegiveis[1]).toContain('CHOCOCENTRO')
+  })
+
   it('página do comunicado de empréstimo (p. 66) não produz holerite nem erro', () => {
     const v = extrairValoresDeTexto(
       [
