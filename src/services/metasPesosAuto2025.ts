@@ -33,7 +33,7 @@ const mensagemMotivo = (err: unknown): string => (err instanceof Error ? err.mes
 export async function garantirPesosDiarios2025(
   lojaId: string,
   competencia: string, // YYYY-MM (define a competência-fonte 2025-MM)
-): Promise<PesosAuto2025Resultado | null> {
+): Promise<PesosAuto2025Resultado> {
   try {
     const existentes = await obterPesosDiarios2025(lojaId, competencia)
     if (existentes && Object.keys(existentes.pesos || {}).length > 0) {

@@ -1016,7 +1016,7 @@ export async function gerarDistribuicaoDiaria(
     // GRAVADOS na hora (mesmo resultado da proposta manual / migração 0256).
     // Lojas que já têm o registro (L11 e demais) não mudam.
     const pesosAuto = await garantirPesosDiarios2025(lojaId, competencia)
-    if (pesosAuto.motivo === 'gerado') {
+    if (pesosAuto && pesosAuto.motivo === 'gerado') {
       console.log(
         `Pesos diários 2025 gerados automaticamente para a loja ${lojaId} (${competencia}).`,
       )

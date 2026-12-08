@@ -21,10 +21,10 @@ import {
   mapearDatasEquivalentes2025,
   extrairTickets2025PorData,
   extrairRealizadosHistoricoPorData,
+  type PesosPropostosCarregados,
 } from './metasDistribuicaoPesos2025'
 import { garantirPesosDiarios2025 } from './metasPesosAuto2025'
 import { calcularMediasOcorrenciasAnteriores } from './metasPesos2025'
-import { formatarDataHoraGravacao } from './metasDistribuicaoFormat'
 
 export const NOMES_DIAS_SEMANA = [
   'Domingo',
@@ -1151,12 +1151,29 @@ export async function prepararPreviaDistribuicaoHistorica(
   // cai na régua chapada por dia da semana em silêncio. Exceções legítimas:
   // 'sem_base_2025' (ex.: L11, média do realizado próprio dos últimos 3 meses,
   // migração 0242) segue o fallback de dia da semana.
+  let pesosPropostos: PesosPropostosCarregados | null = null
   try {
     const pesosAuto = await garantirPesosDiarios2025(lojaId, competenciaFutura)
     if (pesosAuto && pesosAuto.motivo === 'gerado') {
       console.log(
         `Pesos diários 2025 gerados automaticamente para a loja ${lojaId} (${competenciaFutura}) na prévia por histórico.`,
       )
+    }
+    if (
+      pesosAuto &&
+      (pesosAuto.motivo === 'gerado' || pesosAuto.motivo === 'ja_tem_pesos') &&
+      pesosAuto.pesos &&
+      Object.keys(pesosAuto.pesos).length > 0
+    ) {
+      pesosPropostos = await carregarPesosPropostosParaGeracao(lojaId, competenciaFutura)
+      if (!pesosPropostos) {
+        // garantirPesosDiarios2025 acabou de confirmar o registro, mas a
+        // releitura não o devolveu: inconsistência de leitura — falha EXPLÍCITA
+        // (nunca cair na régua chapada por dia da semana em silêncio).
+        throw new Error(
+          `os pesos_diarios_2025 da loja existem para ${competenciaFutura} mas não puderam ser lidos na prévia`,
+        )
+      }
     }
   } catch (err) {
     console.error('Falha ao obter/gerar pesos diários 2025 na prévia por histórico:', err)
@@ -1166,8 +1183,6 @@ export async function prepararPreviaDistribuicaoHistorica(
       }`,
     )
   }
-
-  const pesosPropostos = await carregarPesosPropostosParaGeracao(lojaId, competenciaFutura)
 
   // 5. Buscar campanhas cadastradas para a loja nesta competência futura.
   // Cada registro carrega o tipo: 'abertura' (comportamento antigo) ou
