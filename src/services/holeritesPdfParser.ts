@@ -10,11 +10,16 @@
 //    (ex.: "118,686,00VALE TRANSPORTE 6%217" = 118,68 valor + 6,00 referência + 217 código)
 //  - cada recibo vem 2x (via carbonada) — dedup por código+nome+competência
 //
+// TRAVA DE RAZÃO SOCIAL (layout CACAUS): o nome do funcionário NUNCA é uma
+// linha com LTDA/ME/CNPJ/razão social. Se a extração devolver uma chave de
+// empresa, a página é tratada como falha de parse (nome vazio) — o chamador
+// manda a página para 'ilegíveis' com motivo em vez de criar um bloco falso.
+//
 // Saída: HoleriteExtraido[] já deduplicados, prontos para a matriz da tela.
 import type { RubricaSalarios } from '@/types/salarios'
 import type { Colaborador, Loja } from '@/types'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
-import { normalizarNome, chaveDe } from '@/services/salariosImportParser'
+import { normalizarNome } from '@/services/salariosImportParser'
 import { obterPdfJs, obterPDFLib } from '@/lib/pdfLibLoader'
 
 export interface HoleriteExtraido {
@@ -32,96 +37,73 @@ export interface HoleriteExtraido {
   liquido: number
 }
 
-
 const MESES_COMPETENCIA: Record<string, string> = {
-  janeiro: '01',
-  janeiro: '01',
-  fev: '02',
-  fevereiro: '02',
-  mar: '03',
-  marco: '03',
-  abr: '04',
-  abril: '04',
-  mai: '05',
-  maio: '05',
-  jun: '06',
-  junho: '06',
-  jul: '07',
-  julho: '07',
-  ago: '08',
-  agosto: '08',
-  set: '09',
-  setembro: '09',
-  out: '10',
-  outubro: '10',
-  nov: '11',
-  novembro: '11',
-  dez: '12',
-  dezembro: '12',
-}
-const MESES_COMPETENCIA_X: Record<string, string> = {
-  janeiro: '01',
-  janeiro: '01',
-  fev: '02',
-  fevereiro: '02',
-  mar: '03',
-  marco: '03',
-  abr: '04',
-  abril: '04',
-  mai: '05',
-  maio: '05',
-  jun: '06',
-  junho: '06',
-  jul: '07',
-  julho: '07',
-  ago: '08',
-  agosto: '08',
-  set: '09',
-  setembro: '09',
-  out: '10',
-  outubro: '10',
-  nov: '11',
-  novembro: '11',
-  dez: '12',
-  dezembro: '12',
-}
-
-/** Competência aaaa-mm a partir de 'Folha Mensal / Outubro de 2026', '10/2026', 'Novembro de 2026'. */
-const MESES_COMPETENCIA_2: Record<string, string> = {
   jan: '01',
+  janeiro: '01',
   fev: '02',
+  fevereiro: '02',
   mar: '03',
+  marco: '03',
   abr: '04',
+  abril: '04',
   mai: '05',
+  maio: '05',
   jun: '06',
+  junho: '06',
   jul: '07',
+  julho: '07',
   ago: '08',
+  agosto: '08',
   set: '09',
+  setembro: '09',
   out: '10',
+  outubro: '10',
   nov: '11',
+  novembro: '11',
   dez: '12',
+  dezembro: '12',
 }
 
-function extrairCompetenciaDeTexto2(s: string): string {
+const chaveMês = (palavra: string): string => {
+  const k = String(palavra || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+  return MESES_COMPETENCIA[k] || ''
+}
+
+/**
+ * Competência aaaa-mm a partir do texto da página. ORDEM DE PRIORIDADE:
+ *  1. título 'Folha Mensal — <Mês> de <Ano>' (fonte certa, existe em toda folha);
+ *  2. 'Folha Mensal ... mm/aaaa';
+ *  3. rótulo 'Competência: mm/aaaa';
+ *  4. mm/aaaa solto;
+ *  5. '<Mês> de <aaaa>' genérico.
+ * Datas de admissão/desenho da página não podem vencer o título.
+ */
+export function extrairCompetenciaDeTexto(s: string): string {
   const t = String(s || '')
-  const mFolha = /Folha\s+Mensal[^0-9]{0,40}([A-Za-zç]{3,})\s*(?:de)?\s*\/?\s*(\d{4})/i.exec(t)
+
+  const mFolha = /Folha\s+Mensal[^0-9]{0,40}([A-Za-zÀ-ü]{3,})\s*(?:de)?\s*\/?\s*(\d{4})/i.exec(t)
   if (mFolha) {
-    const k = mFolha[1]
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-    if (MESES_COMPETENCIA[k]) return `${mFolha[2]}-${MESES_COMPETENCIA[k]}`
+    const mm = chaveMês(mFolha[1])
+    if (mm) return `${mFolha[2]}-${mm}`
   }
+
+  const mFolhaNum = /Folha\s+Mensal[^0-9]{0,60}(0?[1-9]|1[0-2])\s*\/\s*(20\d{2})/i.exec(t)
+  if (mFolhaNum) return `${mFolhaNum[2]}-${String(parseInt(mFolhaNum[1], 10)).padStart(2, '0')}`
+
+  const mRot = /Compet[êe]nci[ai][^0-9]{0,10}(0?[1-9]|1[0-2])\s*\/\s*(20\d{2})/i.exec(t)
+  if (mRot) return `${mRot[2]}-${String(parseInt(mRot[1], 10)).padStart(2, '0')}`
+
   const mMes = /\b(0?[1-9]|1[0-2])\s*\/\s*(20\d{2})\b/.exec(t)
   if (mMes) return `${mMes[2]}-${String(parseInt(mMes[1], 10)).padStart(2, '0')}`
+
   const reNome = /([A-Za-zÀ-ü]{3,})\s*(?:de)?\s*[\s/-]*(20\d{2})/g
   let m: RegExpExecArray | null
   while ((m = reNome.exec(t)) !== null) {
-    const k = m[1]
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-    if (MESES_COMPETENCIA[k]) return `${m[2]}-${MESES_COMPETENCIA[k]}`
+    const mm = chaveMês(m[1])
+    if (mm) return `${m[2]}-${mm}`
   }
   return ''
 }
@@ -130,9 +112,6 @@ export interface ResultadoHolerites {
   holerites: HoleriteExtraido[]
   avisos: string[]
 }
-
-const RE_NOME_ANTES_DO_RÓTULO =
-  /([A-ZÀ-Ü][A-ZÀ-Ü\s'.A-Zà-ü]{4,80}?)\s*\/?\s*Nome do Funcionário\s+CBO/i
 
 /** Extrai os recibos do texto do PDF (um objeto por colaborador, já dedup). */
 export function extrairHolerites(texto: string): ResultadoHolerites {
@@ -169,24 +148,17 @@ export function extrairHolerites(texto: string): ResultadoHolerites {
  *  - 'Folha Mensal' + 'Novembro de 2026' dá a competência;
  *  - os VALORES das rubricas vêm DUPLICADOS antes da descrição
  *    ('118,686,00VALE TRANSPORTE 6%217' = 118,68 valor + 6,00 ref + 217 código).
+ * Nome que casar com razão social/CNPJ = falha de parse → recibo nulo.
  */
 function lerRecibo(antes: string, depois: string): HoleriteExtraido | null {
   const janela = antes.slice(-400)
 
-  // Nome: o PDF desenha o NOME logo ANTES do rótulo 'Nome do Funcionário',
-  // então ele é a última sequência de maiúsculas do trecho anterior.
-  let nome = ''
-  const mNomeFim = /([A-ZÀ-Ü][A-ZÀ-Ü\s'.]{2,80})\s*$/.exec(janela)
-  if (mNomeFim) nome = mNomeFim[1]
-  if (!nome) {
-    const mAntes = /([A-ZÀ-Ü][A-ZÀ-Ü\s'.]{3,80}?)\s*Nome do Funcionário/i.exec(antes)
-    if (mAntes) nome = mAntes[1]
-  }
-  if (!nome) {
-    const nomes = [...janela.matchAll(/([A-ZÀ-Ü][A-ZÀ-Üa-zç '.]{3,})/g)].map((m) => m[1].trim())
-    if (nomes.length) nome = nomes[nomes.length - 1]
-  }
-  nome = limparNomeExtraido(nome)
+  const RE_CNPJ = /(\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{14})/
+  const mCnpj = RE_CNPJ.exec(janela) || RE_CNPJ.exec(depois)
+  const cnpj = mCnpj ? mCnpj[1] : ''
+  const empresa = mCnpj ? razaoAntesDe(janela, mCnpj[0]) || razaoAntesDe(depois, mCnpj[0]) : ''
+
+  const nome = nomeFuncionarioDeTexto(janela, empresa, limparCnpj(cnpj))
   if (!nome) return null
 
   // Código do colaborador: linha ANTES do nome, seguido do rótulo 'Código'
@@ -202,12 +174,6 @@ function lerRecibo(antes: string, depois: string): HoleriteExtraido | null {
     const mFim = /(\d{3,8})\s*$/.exec(janela)
     if (mFim) registro = mFim[1]
   }
-
-  // Razão social + CNPJ vêm ANTES do bloco do recibo, com fallback no trecho depois.
-  const RE_CNPJ = /(\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{14})/
-  const mCnpj = RE_CNPJ.exec(janela) || RE_CNPJ.exec(depois)
-  const cnpj = mCnpj ? mCnpj[1] : ''
-  const empresa = mCnpj ? razaoAntesDe(janela, mCnpj[0]) || razaoAntesDe(depois, mCnpj[0]) : ''
 
   // Competência: 'Folha Mensal / Novembro de 2026' (pode vir antes ou depois do nome).
   const competência = extrairCompetenciaDeTexto(depois) || extrairCompetenciaDeTexto(janela)
@@ -470,7 +436,8 @@ export function nomePareceEmpresa(s: string): boolean {
   // 'Comercio de Produtos Alimenticios' sem sufixo também é empresa: palavras
   // típicas de razão social em maiúsculas compõem o nome inteiro lido.
   const palavras = t.split(/\s+/).filter(Boolean)
-  const empresas = /(comercio|comércio|industria|indústria|distribuidora|alimenticios|alimentícios|produtos|empreendimentos|participacoes|participações)/i
+  const empresas =
+    /(comercio|comércio|industria|indústria|distribuidora|alimenticios|alimentícios|produtos|empreendimentos|participacoes|participações)/i
   return palavras.length >= 3 && empresas.test(t)
 }
 
@@ -484,112 +451,39 @@ export function eChaveDeEmpresa(nome: string, razaoSocial?: string, cnpj?: strin
   return false
 }
 
-const MESES_COMPETENCIA: Record<string, string> = {
-  jan: '01',
-  janeiro: '01',
-  fev: '02',
-  fevereiro: '02',
-  mar: '03',
-  marco: '03',
-  abr: '04',
-  abril: '04',
-  mai: '05',
-  maio: '05',
-  jun: '06',
-  junho: '06',
-  jul: '07',
-  julho: '07',
-  ago: '08',
-  agosto: '08',
-  set: '09',
-  setembro: '09',
-  out: '10',
-  outubro: '10',
-  nov: '11',
-  novembro: '11',
-  dez: '12',
-  dezembro: '12',
+// Rótulos de cabeçalho que também aparecem como sequências de maiúsculas na
+// janela antes do rótulo do nome — nunca são nome de pessoa.
+const RE_ROTULO_CAIXA_ALTA =
+  /\b(RECIBO|PAGAMENTO|FOLHA|CNPJ|SAL[ÁA]RIO|MENSAL|EMPREGADO|EMPREGADOR|VIA|C[ÓO]DIGO|CARGO|CBO|TOTAL|L[IÍ]QUIDO|DESCONTO|VENCIMENTO|PROVENTO)\b/
+
+// Sequência de maiúsculas (nome de pessoa no PDF): 2+ palavras, só letras,
+// sem dígito e sem rótulo de cabeçalho. Razão social/CNPJ são rejeitados
+// adiante por eChaveDeEmpresa (compara com a razão social da própria página).
+function éCandidatoPessoa(t: string): boolean {
+  const s = String(t || '').trim()
+  if (s.length < 4 || s.length > 80) return false
+  if (/\d/.test(s)) return false
+  if (RE_ROTULO_CAIXA_ALTA.test(s)) return false
+  const palavras = s.split(/\s+/).filter((w) => /^[A-ZÀ-Ü']['A-ZÀ-Ü'.]*$/.test(w))
+  return palavras.length >= 2 && palavras.join(' ').length >= 4
 }
 
-/** Competência aaaa-mm a partir de 'Folha Mensal / Outubro de 2026', '10/2026', 'Novembro de 2026'. */
-const MESES_COMPETENCIA: Record<string, string> = {
-  jan: '01',
-  janeiro: '01',
-  fev: '02',
-  fevereiro: '02',
-  mar: '03',
-  marco: '03',
-  abr: '04',
-  abril: '04',
-  mai: '05',
-  maio: '05',
-  jun: '06',
-  junho: '06',
-  jul: '07',
-  julho: '07',
-  ago: '08',
-  agosto: '08',
-  set: '09',
-  setembro: '09',
-  out: '10',
-  outubro: '10',
-  nov: '11',
-  novembro: '11',
-  dez: '12',
-  dezembro: '12',
-}
-
-export function extrairCompetenciaDeTexto(s: string): string {
-  const t = String(s || '')
-=======
-const MESES_COMPETENCIA: Record<string, string> = {
-  jan: '01',
-  janeiro: '01',
-  fev: '02',
-  fevereiro: '02',
-  mar: '03',
-  marco: '03',
-  abr: '04',
-  abril: '04',
-  mai: '05',
-  maio: '05',
-  jun: '06',
-  junho: '06',
-  jul: '07',
-  julho: '07',
-  ago: '08',
-  agosto: '08',
-  set: '09',
-  setembro: '09',
-  out: '10',
-  outubro: '10',
-  nov: '11',
-  novembro: '11',
-  dez: '12',
-  dezembro: '12',
-}
-
-/** Competência aaaa-mm a partir de 'Folha Mensal / Outubro de 2026', '10/2026', 'Novembro de 2026'. */
-export function extrairCompetenciaDeTexto(s: string): string {
-  const t = String(s || '')
-  const mFolha = /Folha\s+Mensal[^0-9]{0,40}([A-Za-zç]{3,})\s*(?:de)?\s*\/?\s*(\d{4})/i.exec(t)
-  if (mFolha) {
-    const k = mFolha[1]
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-    if (MESES_COMPETENCIA[k]) return `${mFolha[2]}-${MESES_COMPETENCIA[k]}`
-  }
-  const mMes = /\b(0?[1-9]|1[0-2])\s*\/\s*(20\d{2})\b/.exec(t)
-  if (mMes) return `${mMes[2]}-${String(parseInt(mMes[1], 10)).padStart(2, '0')}`
-  const reNome = /([A-Za-zÀ-ü]{3,})\s*(?:de)?\s*[\s/-]*(20\d{2})/g
-  let m: RegExpExecArray | null
-  while ((m = reNome.exec(t)) !== null) {
-    const k = m[1]
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-    if (MESES_COMPETENCIA[k]) return `${m[2]}-${MESES_COMPETENCIA[k]}`
+/**
+ * Nome do funcionário a partir da janela de texto ANTES do rótulo
+ * 'Nome do Funcionário'. Pega as sequências de MAIÚSCULAS da janela e escolhe,
+ * da ÚLTIMA para a primeira (a mais próxima do rótulo), a primeira que seja
+ * candidato a pessoa — NUNCA uma linha de razão social/CNPJ (layout CACAUS).
+ * Sem candidato válido → '' (página vira falha de parse no chamador).
+ */
+export function nomeFuncionarioDeTexto(janela: string, razão?: string, cnpj?: string): string {
+  const runs = [...String(janela || '').matchAll(/([A-ZÀ-Ü][A-ZÀ-Ü\s'.]{2,})/g)].map((m) =>
+    limparNomeExtraido(m[1]),
+  )
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const cand = runs[i]
+    if (!éCandidatoPessoa(cand)) continue
+    if (eChaveDeEmpresa(cand, razão, cnpj)) continue
+    return cand
   }
   return ''
 }
@@ -637,21 +531,30 @@ export function extrairMetadadosPaginaHolerite(texto: string, pag: number): Meta
     }
   }
 
-  // Nome: primeiro ANTES do rótulo (PDF embaralhado), depois depois do rótulo,
-  // por último colado ao 'CC: 0012'.
-  const mAntes = RE_NOME_ANTES_DO_RÓTULO.exec(t)
-  if (mAntes) {
-    base.nomeFuncionario = limparNomeExtraido(mAntes[1])
+  // Nome: sequências de maiúsculas ANTES do rótulo (da última para a primeira,
+  // sempre descartando razão social/CNPJ); depois depois do rótulo; por último
+  // colado ao 'CC: 0012'.
+  const idxRótulo = t.search(/Nome do Funcion[áa]ri/i)
+  if (idxRótulo >= 0) {
+    base.nomeFuncionario = nomeFuncionarioDeTexto(
+      t.slice(0, idxRótulo),
+      base.razaoSocial,
+      base.cnpj,
+    )
   }
   if (!base.nomeFuncionario) {
     const mRot = /Nome do Funcion[áa]rio:?\s*([A-ZÀ-Ü][A-Za-zÀ-ü'. ]{2,60})/.exec(t)
-    if (mRot) base.nomeFuncionario = limparNomeExtraido(mRot[1].trim())
+    if (mRot) {
+      const cand = limparNomeExtraido(mRot[1].trim())
+      if (!eChaveDeEmpresa(cand, base.razaoSocial, base.cnpj)) base.nomeFuncionario = cand
+    }
   }
   const mCc = /CC:?\s*(\d{1,6})\s+([A-ZÀ-Ü][A-ZÀ-Üa-zç'. ]{2,60})/.exec(t)
   if (mCc) {
     base.codigoFuncionario = mCc[1]
     if (!base.nomeFuncionario) {
-      base.nomeFuncionario = limparNomeExtraido(mCc[2])
+      const cand = limparNomeExtraido(mCc[2])
+      if (!eChaveDeEmpresa(cand, base.razaoSocial, base.cnpj)) base.nomeFuncionario = cand
     }
   }
   if (!base.codigoFuncionario) {
@@ -662,17 +565,6 @@ export function extrairMetadadosPaginaHolerite(texto: string, pag: number): Meta
   if (!base.codigoFuncionario) {
     const mCod = /C[óo]digo\s*(?:do\s*Funcion[áa]rio)?\s*:?\s*(\d{1,6})/i.exec(t)
     if (mCod) base.codigoFuncionario = mCod[1]
-  }
-  if (!base.nomeFuncionario) {
-    // último recurso: sequência de maiúsculas antes do rótulo 'Código'/'CBO'
-    const janela = t.slice(
-      0,
-      t.search(/Nome do Funcion[áa]ri|C[óo]digo|CBO/i) > 0
-        ? t.search(/Nome do Funcion[áa]ri|C[óo]digo|CBO/i)
-        : 400,
-    )
-    const nomes = [...janela.matchAll(/([A-ZÀ-Ü][A-ZÀ-Üa-zç' ]{3,})/g)].map((m) => m[1].trim())
-    if (nomes.length) base.nomeFuncionario = limparNomeExtraido(nomes[nomes.length - 1])
   }
 
   const mCargo = /Cargo:?\s*([A-Za-zÀ-ü0-9 .-]{2,60}?)(?=\s+CBO\b|\s+Sal[áa]rio\b|$)/i.exec(t)
@@ -836,7 +728,16 @@ export async function fatiarPdfConsolidado(opts: {
     const tc = await page.getTextContent()
     const texto = tc.items.map((it: any) => (it.str ? it.str : '')).join(' ')
     const meta = extrairMetadadosPaginaHolerite(texto, i)
-    if (!meta.nomeFuncionario) continue
+    if (!meta.nomeFuncionario) {
+      // Falha de parse (inclui nome lido como razão social/CNPJ): página
+      // ignorada, nunca vira bloco com nome de empresa.
+      if (meta.cnpj || /Nome do Funcion[áa]ri/i.test(texto)) {
+        onProgresso?.(
+          `Página ${i}: nome do funcionário ilegível (a página não trouxe um nome válido) — ignorada.`,
+        )
+      }
+      continue
+    }
     // vias carbonadas: mesma chave código|nome|competência viram um bloco só
     const chave = `${meta.codigoFuncionario}|${normalizarTexto(meta.nomeFuncionario)}|${meta.competencia}`
     const existente = porChave.get(chave)
