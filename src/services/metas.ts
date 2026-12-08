@@ -1001,14 +1001,22 @@ export async function gerarDistribuicaoDiaria(
 
   // Pesos diários específicos propostos com base no realizado de 2025 (alinhamento
   // posicional). Só valem para a competência gravada; caso contrário, comportamento atual.
+  //
+  // FALHA EXPLÍCITA (regra permanente): a geração dos pesos com base 2025 é
+  // OBRIGATÓRIA quando a loja tem base 2025 diária própria. Se falhar (rede,
+  // gravação, leitura), NÃO cair no fallback chapado por dia da semana em
+  // silêncio — abortar com erro claro, que vira toast nas telas de geração.
+  // Exceção legítima: L11 (média do realizado próprio dos últimos 3 meses,
+  // migração 0242) e lojas sem base 2025 → aí sim o fallback de dia da semana
+  // continua sendo o comportamento correto.
   let pesosDiariosEspecificos: Record<string, number> | null = null
   try {
     // Geração AUTOMÁTICA: loja sem o registro 'pesos_diarios_2025' mas com base
-    // 2025 diária própria (L07/L08) recebe os pesos calculados e GRAVADOS na hora
-    // (mesmo resultado da proposta manual / migração 0256). Lojas que já têm o
-    // registro (L11 e demais) e lojas sem base 2025 (fallback de rua) não mudam.
+    // 2025 diária própria (L05/L07/L08 e demais) recebe os pesos calculados e
+    // GRAVADOS na hora (mesmo resultado da proposta manual / migração 0256).
+    // Lojas que já têm o registro (L11 e demais) não mudam.
     const pesosAuto = await garantirPesosDiarios2025(lojaId, competencia)
-    if (pesosAuto.gerado) {
+    if (pesosAuto.motivo === 'gerado') {
       console.log(
         `Pesos diários 2025 gerados automaticamente para a loja ${lojaId} (${competencia}).`,
       )
@@ -1017,8 +1025,24 @@ export async function gerarDistribuicaoDiaria(
     if (pesosDiarios && pesosDiarios.competencia === competencia) {
       pesosDiariosEspecificos = pesosDiarios.pesos
     }
+    if (
+      pesosDiarios &&
+      pesosDiarios.competencia !== competencia &&
+      pesosDiariosEspecificos === null
+    ) {
+      // Registro existe, mas aponta para OUTRA competência: não usar pesos de
+      // outro mês como se fossem desta — seguir sem pesos específicos.
+      console.warn(
+        `pesos_diarios_2025 da loja ${lojaId} é da competência ${pesosDiarios.competencia}, não ${competencia}.`,
+      )
+    }
   } catch (err) {
-    console.warn('Aviso ao consultar pesos diários 2025 da loja:', err)
+    console.error('Falha ao obter/gerar pesos diários 2025:', err)
+    throw new Error(
+      `Não foi possível gerar os pesos com base 2025 — motivo: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    )
   }
 
   // Carregar dados da loja para identificar se é Rua ou Shopping
