@@ -74,6 +74,12 @@ export const ModalDistribuicaoHistorica: React.FC<ModalDistribuicaoHistoricaProp
           setErroPrevia(
             err?.message || 'Não foi possível preparar a prévia da distribuição diária.',
           )
+          toast({
+            title: 'Falha ao gerar a distribuição diária',
+            description:
+              err?.message || 'Não foi possível preparar a prévia da distribuição diária.',
+            variant: 'destructive',
+          })
         }
       } finally {
         if (isMounted) {

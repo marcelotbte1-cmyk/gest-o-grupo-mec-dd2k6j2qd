@@ -37,7 +37,16 @@ export async function garantirPesosDiarios2025(
   try {
     const existentes = await obterPesosDiarios2025(lojaId, competencia)
     if (existentes && Object.keys(existentes.pesos || {}).length > 0) {
-      return { gerado: false, motivo: 'ja_tem_pesos', pesos: existentes.pesos }
+      if (existentes.competencia === competencia) {
+        return { gerado: false, motivo: 'ja_tem_pesos', pesos: existentes.pesos }
+      }
+      // Registro existe, mas aponta para OUTRA competência (ex.: 2026-11 gravado
+      // ao gerar 2026-12): regenerar para a competência pedida. salvarPesosDiarios2025
+      // atualiza o MESMO registro (1 por loja/chave) — nunca duplica em configuracoes_loja.
+      console.warn(
+        `[pesos2025] loja ${lojaId}: pesos_diarios_2025 é da competência ` +
+          `${existentes.competencia}, não ${competencia} — regenerando.`,
+      )
     }
   } catch (errVerif) {
     // Falha ao VERIFICAR a configuração é falha de rede/infra: propaga com motivo claro.
