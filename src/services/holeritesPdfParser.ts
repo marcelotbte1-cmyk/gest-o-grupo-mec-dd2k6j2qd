@@ -32,6 +32,100 @@ export interface HoleriteExtraido {
   liquido: number
 }
 
+
+const MESES_COMPETENCIA: Record<string, string> = {
+  janeiro: '01',
+  janeiro: '01',
+  fev: '02',
+  fevereiro: '02',
+  mar: '03',
+  marco: '03',
+  abr: '04',
+  abril: '04',
+  mai: '05',
+  maio: '05',
+  jun: '06',
+  junho: '06',
+  jul: '07',
+  julho: '07',
+  ago: '08',
+  agosto: '08',
+  set: '09',
+  setembro: '09',
+  out: '10',
+  outubro: '10',
+  nov: '11',
+  novembro: '11',
+  dez: '12',
+  dezembro: '12',
+}
+const MESES_COMPETENCIA_X: Record<string, string> = {
+  janeiro: '01',
+  janeiro: '01',
+  fev: '02',
+  fevereiro: '02',
+  mar: '03',
+  marco: '03',
+  abr: '04',
+  abril: '04',
+  mai: '05',
+  maio: '05',
+  jun: '06',
+  junho: '06',
+  jul: '07',
+  julho: '07',
+  ago: '08',
+  agosto: '08',
+  set: '09',
+  setembro: '09',
+  out: '10',
+  outubro: '10',
+  nov: '11',
+  novembro: '11',
+  dez: '12',
+  dezembro: '12',
+}
+
+/** Competência aaaa-mm a partir de 'Folha Mensal / Outubro de 2026', '10/2026', 'Novembro de 2026'. */
+const MESES_COMPETENCIA_2: Record<string, string> = {
+  jan: '01',
+  fev: '02',
+  mar: '03',
+  abr: '04',
+  mai: '05',
+  jun: '06',
+  jul: '07',
+  ago: '08',
+  set: '09',
+  out: '10',
+  nov: '11',
+  dez: '12',
+}
+
+function extrairCompetenciaDeTexto2(s: string): string {
+  const t = String(s || '')
+  const mFolha = /Folha\s+Mensal[^0-9]{0,40}([A-Za-zç]{3,})\s*(?:de)?\s*\/?\s*(\d{4})/i.exec(t)
+  if (mFolha) {
+    const k = mFolha[1]
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+    if (MESES_COMPETENCIA[k]) return `${mFolha[2]}-${MESES_COMPETENCIA[k]}`
+  }
+  const mMes = /\b(0?[1-9]|1[0-2])\s*\/\s*(20\d{2})\b/.exec(t)
+  if (mMes) return `${mMes[2]}-${String(parseInt(mMes[1], 10)).padStart(2, '0')}`
+  const reNome = /([A-Za-zÀ-ü]{3,})\s*(?:de)?\s*[\s/-]*(20\d{2})/g
+  let m: RegExpExecArray | null
+  while ((m = reNome.exec(t)) !== null) {
+    const k = m[1]
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+    if (MESES_COMPETENCIA[k]) return `${m[2]}-${MESES_COMPETENCIA[k]}`
+  }
+  return ''
+}
+
 export interface ResultadoHolerites {
   holerites: HoleriteExtraido[]
   avisos: string[]
@@ -358,11 +452,96 @@ export function similaridadeTexto(a: string, b: string): number {
 /** Razão social em minúsculas, sem acentos e sem sufixos societários. */
 export function normalizarRazaoSocial(s: string): string {
   return normalizarTexto(s)
-    .replace(/\b(ltda|me|eireli|s\/?a|s\.a\.|mei|epp|ltada)\b\.?/g, ' ')
+    .replace(/\b(ltda|me|mei|eireli|s\/?a|s\.a\.|epp|ltada)\b\.?/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
 }
 
+// Layout CACAUS (e qualquer folha empresarial): a RAZÃO SOCIAL nunca é nome de
+// pessoa. Sufixos societários isolados ou CNPJ na linha = chave de empresa.
+export const RE_CHAVE_EMPRESA =
+  /\b(ltda|ltda\.|me|mei|eireli|s\.a\.|s\/a|epp)\b\.?|\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{14}/i
+
+/** true quando o texto lido é razão social/CNPJ (falha de parse), não funcionário. */
+export function nomePareceEmpresa(s: string): boolean {
+  const t = String(s || '').trim()
+  if (!t) return false
+  if (RE_CHAVE_EMPRESA.test(t)) return true
+  // 'Comercio de Produtos Alimenticios' sem sufixo também é empresa: palavras
+  // típicas de razão social em maiúsculas compõem o nome inteiro lido.
+  const palavras = t.split(/\s+/).filter(Boolean)
+  const empresas = /(comercio|comércio|industria|indústria|distribuidora|alimenticios|alimentícios|produtos|empreendimentos|participacoes|participações)/i
+  return palavras.length >= 3 && empresas.test(t)
+}
+
+/** true quando o nome extraído é a razão social/CNPJ da própria página. */
+export function eChaveDeEmpresa(nome: string, razaoSocial?: string, cnpj?: string): boolean {
+  if (nomePareceEmpresa(nome)) return true
+  const n = normalizarTexto(nome)
+  if (!n) return false
+  if (razaoSocial && n === normalizarRazaoSocial(razaoSocial)) return true
+  if (cnpj && limparCnpj(nome).length >= 14) return true
+  return false
+}
+
+const MESES_COMPETENCIA: Record<string, string> = {
+  jan: '01',
+  janeiro: '01',
+  fev: '02',
+  fevereiro: '02',
+  mar: '03',
+  marco: '03',
+  abr: '04',
+  abril: '04',
+  mai: '05',
+  maio: '05',
+  jun: '06',
+  junho: '06',
+  jul: '07',
+  julho: '07',
+  ago: '08',
+  agosto: '08',
+  set: '09',
+  setembro: '09',
+  out: '10',
+  outubro: '10',
+  nov: '11',
+  novembro: '11',
+  dez: '12',
+  dezembro: '12',
+}
+
+/** Competência aaaa-mm a partir de 'Folha Mensal / Outubro de 2026', '10/2026', 'Novembro de 2026'. */
+const MESES_COMPETENCIA: Record<string, string> = {
+  jan: '01',
+  janeiro: '01',
+  fev: '02',
+  fevereiro: '02',
+  mar: '03',
+  marco: '03',
+  abr: '04',
+  abril: '04',
+  mai: '05',
+  maio: '05',
+  jun: '06',
+  junho: '06',
+  jul: '07',
+  julho: '07',
+  ago: '08',
+  agosto: '08',
+  set: '09',
+  setembro: '09',
+  out: '10',
+  outubro: '10',
+  nov: '11',
+  novembro: '11',
+  dez: '12',
+  dezembro: '12',
+}
+
+export function extrairCompetenciaDeTexto(s: string): string {
+  const t = String(s || '')
+=======
 const MESES_COMPETENCIA: Record<string, string> = {
   jan: '01',
   janeiro: '01',
