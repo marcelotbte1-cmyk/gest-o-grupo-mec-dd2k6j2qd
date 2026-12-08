@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react'
 import * as XLSX from 'xlsx'
 import { Download, Printer, Check, RotateCcw } from 'lucide-react'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Button } from '@/components/ui/button'
 
 import { useToast } from '@/hooks/use-toast'
@@ -12,6 +13,8 @@ import {
   concluirPedidoLimpeza,
   reabrirPedidoLimpeza,
   salvarLocalCompraLimpeza,
+  salvarCompradoItemLimpeza,
+  marcarCompradoEmLoteLimpeza,
 } from '@/services/limpezaMensalPedidosService'
 import {
   CabecalhoOrdenavel,
@@ -20,6 +23,7 @@ import {
   type EstadoOrdenacao,
 } from '@/components/CabecalhoOrdenavel'
 import { ModalConferirItem } from './ModalConferirItem'
+import { ModalConfirmacao } from './ModalConfirmacao'
 import { CicloItemLimpeza, cicloDoItem } from './util'
 
 interface AbaPedidoMesProps {
@@ -60,6 +64,11 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
   const [salvandoLocal, setSalvandoLocal] = React.useState<string | null>(null)
   // Filtro por Local da Compra ('todas' | 'Mercado Local' | 'Internet')
   const [localFiltro, setLocalFiltro] = React.useState<string>('todas')
+  // Comprado: edição otimista por item + confirmação do lote no topo
+  const [compradoLocal, setCompradoLocal] = React.useState<Record<string, boolean>>({})
+  const [salvandoComprado, setSalvandoComprado] = React.useState<string | null>(null)
+  const [lotePendente, setLotePendente] = React.useState<{ comprado: boolean } | null>(null)
+  const [aplicandoLote, setAplicandoLote] = React.useState(false)
 
   // Mapeamento de itens por [codigoLoja][catalogoItemId]
   const itensPorLojaECatalogo = useMemo(() => {
@@ -148,8 +157,12 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
     return soma
   }, [secoes, itensPorLojaECatalogo])
 
+  const compradoEfetivo = (itemId: string, valorCampo: boolean | undefined): boolean =>
+    compradoLocal[itemId] !== undefined ? compradoLocal[itemId] : valorCampo === true
+
   const resumoCiclo = useMemo(() => {
-    let comprados = 0
+    let marcados = 0
+    let naoMarcados = 0
     let entregues = 0
     let faltantes = 0
     for (const sec of secoes) {
@@ -157,14 +170,16 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
         const itensLojas = LOJAS_LIMPEZA.map((lj) => itensPorLojaECatalogo[lj]?.[it.id]).filter(
           Boolean,
         ) as LimpezaPedidoItem[]
-        const ciclo = cicloDoItem(itensLojas)
+        const ciclo = cicloDoItem(itensLojas, (ip) => compradoEfetivo(ip.id, ip.comprado))
         if (ciclo === 'Entregue') entregues++
         else if (ciclo === 'Faltante') faltantes++
-        else comprados++
+        else if (ciclo === 'Comprado') marcados++
+        else naoMarcados++
       }
     }
-    return { comprados, entregues, faltantes }
-  }, [secoes, itensPorLojaECatalogo])
+    return { comprados: marcados, naoComprados: naoMarcados, entregues, faltantes }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [secoes, itensPorLojaECatalogo, compradoLocal])
 
   // Salva o 'Local da Compra' digitado pelo gestor no item de pedido
   const handleSalvarLocalCompra = async (itemPedido: LimpezaPedidoItem, valor: string) => {
@@ -229,6 +244,92 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [secoes, ordenacao, localFiltro, itensPorLojaECatalogo, locaisCompra])
 
+  // Checkbox Comprado de um item do catálogo: salva na hora (update otimista com revert).
+  // Grava em TODAS as ocorrências do item entre as lojas — o ciclo é consolidado por item.
+  const handleToggleComprado = async (
+    itemCatalogoId: string,
+    itensLojas: LimpezaPedidoItem[],
+    novoValor: boolean,
+  ) => {
+    const anteriores = itensLojas.map((ip) => ({
+      id: ip.id,
+      valor: compradoEfetivo(ip.id, ip.comprado),
+    }))
+    setCompradoLocal((prev) => {
+      const copia = { ...prev }
+      for (const ip of itensLojas) copia[ip.id] = novoValor
+      return copia
+    })
+    try {
+      setSalvandoComprado(itemCatalogoId)
+      await marcarCompradoEmLoteLimpeza({
+        itemIds: itensLojas.map((ip) => ip.id),
+        comprado: novoValor,
+      })
+      toast({
+        title: novoValor ? 'Item marcado como Comprado' : 'Item desmarcado (Não comprado)',
+        description: 'Marcação do comprador salva.',
+      })
+      onRecarregar()
+    } catch (err: any) {
+      setCompradoLocal((prev) => {
+        const copia = { ...prev }
+        for (const ant of anteriores) {
+          if (ant.valor) copia[ant.id] = true
+          else delete copia[ant.id]
+        }
+        return copia
+      })
+      toast({
+        title: 'Erro ao salvar a marcação',
+        description: err?.message || 'Falha ao registrar o Comprado do item.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSalvandoComprado(null)
+    }
+  }
+
+  // Lote do topo: confirmação no modal antes de aplicar em todos os itens da competência
+  const handleConfirmarLote = async () => {
+    if (!lotePendente) return
+    const alvo = lotePendente
+    setLotePendente(null)
+    const ids: string[] = []
+    for (const sec of secoes) {
+      for (const it of sec.itens) {
+        for (const lj of LOJAS_LIMPEZA) {
+          const ip = itensPorLojaECatalogo[lj]?.[it.id]
+          if (ip) ids.push(ip.id)
+        }
+      }
+    }
+    const anteriores = { ...compradoLocal }
+    setCompradoLocal((prev) => {
+      const copia = { ...prev }
+      for (const id of ids) copia[id] = alvo.comprado
+      return copia
+    })
+    try {
+      setAplicandoLote(true)
+      await marcarCompradoEmLoteLimpeza({ itemIds: ids, comprado: alvo.comprado })
+      toast({
+        title: alvo.comprado ? 'Itens marcados como Comprado' : 'Itens desmarcados (Não comprado)',
+        description: `${ids.length} item(ns) atualizado(s) em lote.`,
+      })
+      onRecarregar()
+    } catch (err: any) {
+      setCompradoLocal(anteriores)
+      toast({
+        title: 'Erro ao aplicar em lote',
+        description: err?.message || 'Falha ao atualizar os itens da competência.',
+        variant: 'destructive',
+      })
+    } finally {
+      setAplicandoLote(false)
+    }
+  }
+
   const handleConcluir = async () => {
     try {
       setConcluindo(true)
@@ -276,6 +377,7 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
     for (const lj of LOJAS_LIMPEZA) cabecalho.push(`QTD ${lj}`)
     cabecalho.push('TOTAL')
     cabecalho.push('CICLO')
+    cabecalho.push('COMPRADO')
     aoa.push(cabecalho)
 
     for (const sec of secoes) {
@@ -300,11 +402,17 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
         const itensLojas = LOJAS_LIMPEZA.map((lj) => itensPorLojaECatalogo[lj]?.[it.id]).filter(
           Boolean,
         ) as LimpezaPedidoItem[]
-        linha.push(cicloDoItem(itensLojas))
+        linha.push(cicloDoItem(itensLojas, (ip) => compradoEfetivo(ip.id, ip.comprado)))
+        linha.push(
+          cicloDoItem(itensLojas, (ip) => compradoEfetivo(ip.id, ip.comprado)) === 'Comprado'
+            ? 'Sim'
+            : 'Não',
+        )
         aoa.push(linha)
       }
       aoa.push([
         `SUBTOTAL ${sec.fornecedor}`,
+        '',
         '',
         '',
         '',
@@ -469,9 +577,34 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
             <span className="text-rose-700">
               Faltantes: <strong>{resumoCiclo.faltantes}</strong>
             </span>
-            <span className="text-amber-700">
+            <span className="text-emerald-700">
               Comprados: <strong>{resumoCiclo.comprados}</strong>
             </span>
+            <span className="text-slate-700">
+              Não comprados: <strong>{resumoCiclo.naoComprados}</strong>
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-6 px-2 text-[11px]"
+              disabled={aplicandoLote || secoes.length === 0}
+              onClick={() => setLotePendente({ comprado: true })}
+            >
+              <Check className="w-3 h-3 mr-1 text-emerald-700" />
+              Marcar todos como Comprado
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-6 px-2 text-[11px]"
+              disabled={aplicandoLote || secoes.length === 0}
+              onClick={() => setLotePendente({ comprado: false })}
+            >
+              <RotateCcw className="w-3 h-3 mr-1 text-slate-600" />
+              Marcar todos como Não comprado
+            </Button>
           </div>
         </div>
 
@@ -511,6 +644,9 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
                     </th>
                   ))}
                   <th className="px-2 py-2 text-center border-r border-slate-200 w-16">TOTAL</th>
+                  <th className="px-2 py-2 text-center border-r border-slate-200 w-16 nao-imprimir">
+                    COMPRADO
+                  </th>
                   <th className="px-2 py-2 text-center w-24 nao-imprimir">CICLO</th>
                 </tr>
               </thead>
@@ -518,7 +654,7 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
                 {carregando ? (
                   <tr>
                     <td
-                      colSpan={3 + LOJAS_LIMPEZA.length + 2}
+                      colSpan={3 + LOJAS_LIMPEZA.length + 3}
                       className="px-3 py-8 text-center text-slate-400"
                     >
                       Carregando grade consolidada do mês...
@@ -527,7 +663,7 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
                 ) : secoesOrdenadas.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={3 + LOJAS_LIMPEZA.length + 2}
+                      colSpan={3 + LOJAS_LIMPEZA.length + 3}
                       className="px-3 py-8 text-center text-slate-400"
                     >
                       Nenhuma loja pediu itens ainda neste mês.
@@ -562,12 +698,15 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
                             {subtotalFornecedor}
                           </td>
                           <td className="nao-imprimir" />
+                          <td className="nao-imprimir" />
                         </tr>
                         {sec.itens.map((it) => {
                           const itensLojas = LOJAS_LIMPEZA.map(
                             (lj) => itensPorLojaECatalogo[lj]?.[it.id],
                           ).filter(Boolean) as LimpezaPedidoItem[]
-                          const ciclo: CicloItemLimpeza = cicloDoItem(itensLojas)
+                          const ciclo: CicloItemLimpeza = cicloDoItem(itensLojas, (ip) =>
+                            compradoEfetivo(ip.id, ip.comprado),
+                          )
                           let totalItem = 0
                           for (const lj of LOJAS_LIMPEZA) {
                             totalItem +=
@@ -578,7 +717,9 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
                               ? 'text-emerald-700 font-semibold'
                               : ciclo === 'Faltante'
                                 ? 'text-rose-700 font-semibold'
-                                : 'text-amber-700'
+                                : ciclo === 'Comprado'
+                                  ? 'text-emerald-700 font-semibold'
+                                  : 'text-slate-500'
                           const temAlgumaQtd = itensLojas.some(
                             (ip) => (ip.quantidade_solicitada ?? 0) > 0,
                           )
@@ -665,6 +806,23 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
                               <td className="px-2 py-1.5 text-center font-bold text-slate-900 border-r border-slate-100">
                                 {totalItem || '—'}
                               </td>
+                              <td className="px-2 py-1.5 text-center nao-imprimir border-r border-slate-100">
+                                {itensLojas.length > 0 ? (
+                                  <Checkbox
+                                    checked={itensLojas.every((ip) =>
+                                      compradoEfetivo(ip.id, ip.comprado),
+                                    )}
+                                    onCheckedChange={(v) =>
+                                      handleToggleComprado(it.id, itensLojas, v === true)
+                                    }
+                                    disabled={salvandoComprado === it.id || aplicandoLote}
+                                    aria-label={`Marcar ${it.item} como comprado`}
+                                    className="mx-auto"
+                                  />
+                                ) : (
+                                  <span className="text-slate-300 select-none">—</span>
+                                )}
+                              </td>
                               <td
                                 className={`px-2 py-1.5 text-center text-[11px] nao-imprimir ${corCiclo}`}
                               >
@@ -688,6 +846,21 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
         onOpenChange={setConferenciaAberta}
         item={itemConferencia}
         onSucesso={onRecarregar}
+      />
+
+      <ModalConfirmacao
+        aberto={lotePendente !== null}
+        onOpenChange={(aberta) => {
+          if (!aberta) setLotePendente(null)
+        }}
+        titulo={
+          lotePendente?.comprado ? 'Marcar todos como Comprado' : 'Marcar todos como Não comprado'
+        }
+        descricao={`Confirma marcar TODOS os itens do Pedido do Mês de ${competencia} como ${
+          lotePendente?.comprado ? 'Comprado' : 'Não comprado'
+        }?`}
+        rotuloConfirmar="Confirmar"
+        onConfirmar={handleConfirmarLote}
       />
     </div>
   )

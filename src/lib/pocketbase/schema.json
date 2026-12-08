@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-08T13:27:47.665Z",
+  "generatedAt": "2026-12-08T14:16:42.707Z",
   "collections": [
     {
       "name": "users",
@@ -8682,6 +8682,12 @@
         {
           "name": "local_compra",
           "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "comprado",
+          "type": "bool",
           "required": false,
           "system": false
         }

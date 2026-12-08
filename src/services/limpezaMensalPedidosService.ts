@@ -46,6 +46,8 @@ export interface LimpezaPedidoItem {
   data_entrega?: string
   observacao?: string
   local_compra?: string
+  /** Marcação explícita do comprador — item sem o campo é tratado como não comprado. */
+  comprado?: boolean
   created?: string
   updated?: string
   expand?: {
@@ -368,6 +370,37 @@ export async function salvarLocalCompraLimpeza(params: {
 }): Promise<LimpezaPedidoItem> {
   return await pb.collection('limpeza_pedido_itens').update<LimpezaPedidoItem>(params.itemId, {
     local_compra: (params.localCompra || '').trim().slice(0, 120),
+  })
+}
+
+// Marca/desmarca explicitamente o 'Comprado' de UM item do pedido (checkbox da grade do gestor).
+export async function salvarCompradoItemLimpeza(params: {
+  itemId: string
+  comprado: boolean
+}): Promise<LimpezaPedidoItem> {
+  return await pb.collection('limpeza_pedido_itens').update<LimpezaPedidoItem>(params.itemId, {
+    comprado: !!params.comprado,
+  })
+}
+
+// Marca em LOTE o 'Comprado' de todos os itens da competência informada (checkbox do topo da grade).
+// Recebe os IDs já carregados pela grade (somente pedidos Enviado/Concluído) e aplica via batch.
+export async function marcarCompradoEmLoteLimpeza(params: {
+  itemIds: string[]
+  comprado: boolean
+}): Promise<void> {
+  if (params.itemIds.length === 0) return
+  const batch = pb.createBatch()
+  for (const id of params.itemIds) {
+    batch.collection('limpeza_pedido_itens').update(id, { comprado: !!params.comprado })
+  }
+  await batch.send()
+  await registrarAcaoLimpezaPedidos({
+    acao: 'limpeza_itens_comprado_lote',
+    entidade: 'limpeza_pedido_itens',
+    detalhes: `${params.itemIds.length} item(ns) marcado(s) como ${
+      params.comprado ? 'Comprado' : 'Não comprado'
+    } em lote pelo gestor`,
   })
 }
 
