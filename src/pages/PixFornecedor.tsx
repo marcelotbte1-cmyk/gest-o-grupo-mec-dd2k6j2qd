@@ -11,6 +11,11 @@
  * Evolução 0284: filtro de status por Pago/A pagar (status_pagamento), auditoria
  * direta sem diálogo de destino (CMV cai na loja do lançamento) e seletor de
  * loja visível ao Financeiro/Admin (auditar por loja escolhida).
+ * Evolução duplicidade: erro de índice único (loja+data+fornecedor) mostra aviso
+ * claro 'Já existe um lançamento Pix para este fornecedor nesta data' em vez de
+ * 'Falha ao salvar' — o registro anterior não se perdeu; botão Salvar fica
+ * desabilitado com spinner durante a gravação (sem duplo clique) e o modal
+ * avisa antes de salvar quando fornecedor+data já têm registro na loja.
  * Texto linear, sem badges.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -19,6 +24,7 @@ import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/contexts/AuthContext'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
 import type { Loja } from '@/types'
+import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -142,12 +148,44 @@ export default function PixFornecedor({ lojaId }: Props) {
     status: 'Pendente',
     descricao: '',
   })
+  // Verificação prévia de duplicidade no modal: enquanto fornecedor e data da
+  // nova linha já existirem nesta loja, avisa antes de salvar (o índice único
+  // do banco continua sendo a última barreira).
+  const [checandoDuplicidade, setChecandoDuplicidade] = useState(false)
+  const checagemId = useRef(0)
+  useEffect(() => {
+    if (editandoId || !dialogForm || !lojaEfetiva || !form.data || !form.fornecedor) {
+      setAvisoDuplicidade(false)
+      return
+    }
+    const id = ++checagemId.current
+    setChecandoDuplicidade(true)
+    const timer = setTimeout(() => {
+      buscarExistentePix(
+        lojaEfetiva,
+        normalizarData(form.data),
+        capitalizarTitulo(form.fornecedor.trim()),
+      )
+        .then((existente) => {
+          if (checagemId.current === id) setAvisoDuplicidade(Boolean(existente))
+        })
+        .catch(() => {
+          if (checagemId.current === id) setAvisoDuplicidade(false)
+        })
+        .finally(() => {
+          if (checagemId.current === id) setChecandoDuplicidade(false)
+        })
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [editandoId, dialogForm, lojaEfetiva, form.data, form.fornecedor])
   const [selecionados, setSelecionados] = useState<Set<string>>(new Set())
   const [processandoLote, setProcessandoLote] = useState(false)
   const [competenciaFechada, setCompetenciaFechada] = useState(false)
   const [modalBaseAberto, setModalBaseAberto] = useState(false)
   const [modalBaseModoNovo, setModalBaseModoNovo] = useState(false)
   const [auditando, setAuditando] = useState(false)
+  const [salvando, setSalvando] = useState(false)
+  const [avisoDuplicidade, setAvisoDuplicidade] = useState(false)
   const inputArquivo = useRef<HTMLInputElement>(null)
 
   const carregar = useCallback(async () => {
@@ -358,6 +396,7 @@ export default function PixFornecedor({ lojaId }: Props) {
       return
     }
     const valor = Number(String(form.valor).replace(/\./g, '').replace(',', '.')) || 0
+    setSalvando(true)
     try {
       const linha: LinhaPixImportada = {
         data: normalizarData(form.data),
@@ -396,11 +435,29 @@ export default function PixFornecedor({ lojaId }: Props) {
       toast({ title: 'Lançamento salvo' })
       carregar()
     } catch (e: any) {
-      toast({
-        title: 'Falha ao salvar',
-        description: String(e?.message ?? e),
-        variant: 'destructive',
-      })
+      // Índice único loja+data+fornecedor recusou a gravação: o lançamento
+      // anterior já existe e NÃO se perdeu — aviso claro, sem 'Falha ao salvar'.
+      const status = Number(e?.status ?? e?.response?.status ?? 0)
+      const mensagem = String(e?.message ?? e ?? '')
+      const eDuplicidade =
+        status === 400 && /unique|already exists|duplicate|fornecedor_nome|chave/i.test(mensagem)
+      if (!editandoId && eDuplicidade) {
+        setAvisoDuplicidade(true)
+        toast({
+          title: 'Já existe um lançamento Pix para este fornecedor nesta data',
+          description:
+            'O lançamento anterior continua salvo. Abra-o em Editar se precisar alterar.',
+          variant: 'destructive',
+        })
+      } else {
+        toast({
+          title: 'Falha ao salvar',
+          description: mensagem,
+          variant: 'destructive',
+        })
+      }
+    } finally {
+      setSalvando(false)
     }
   }
 
@@ -991,11 +1048,29 @@ export default function PixFornecedor({ lojaId }: Props) {
                 onChange={(e) => setForm({ ...form, descricao: e.target.value })}
               />
             </div>
+            {!editandoId && avisoDuplicidade && (
+              <p className="text-sm text-destructive" role="alert">
+                Já existe um lançamento Pix para este fornecedor nesta data. Revise a data ou o
+                fornecedor antes de salvar.
+              </p>
+            )}
             <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setDialogForm(false)}>
+              <Button variant="outline" onClick={() => setDialogForm(false)} disabled={salvando}>
                 Cancelar
               </Button>
-              <Button onClick={salvarForm}>Salvar</Button>
+              <Button onClick={salvarForm} disabled={salvando}>
+                {salvando ? (
+                  <>
+                    <Loader2
+                      className="h-4 w-4 animate-spin motion-reduce:hidden"
+                      aria-hidden="true"
+                    />
+                    Salvando...
+                  </>
+                ) : (
+                  'Salvar'
+                )}
+              </Button>
             </div>
           </div>
         </DialogContent>
