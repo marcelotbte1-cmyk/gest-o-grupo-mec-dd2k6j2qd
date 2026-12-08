@@ -419,33 +419,69 @@ export default function SalariosMensal() {
   }
 
   // ===== importar holerites em PDF =====
+  // Regime de caixa: holerite da competência N é pago no início de N+1 — os
+  // valores entram na grade do MÊS SELECIONADO NA TELA (mesFiltro), não na
+  // competência do recibo. Procura a linha no mês da tela; se não houver,
+  // tenta a competência do holerite como fallback; se não houver em nenhum
+  // dos dois, CRIA a linha no mês da tela com os dados do recibo.
   const aplicarHolerite = async (
     h: HoleriteRecebido,
     colaboradorId: string | undefined,
     linhaAlvo?: SalarioMensalItem,
-  ): Promise<boolean> => {
+  ): Promise<'atualizado' | 'criado' | ''> => {
     const comp = h.competencia || mesFiltro
-    // linha existente do mês (casada por nome normalizado)
-    let alvo = linhaAlvo
-    if (!alvo) {
-      const lista = comp === mesFiltro ? itens : await listarSalariosMensal(comp)
-      const norm = normalizarNome(h.nome)
-      alvo = lista.find((i) => normalizarNome(i.nome) === norm)
-      if (!alvo) {
-        // vínculo manual: a linha é do colaborador escolhido, mesmo que o nome do recibo difira
-        const colab = colaboradores.find((c) => c.id === colaboradorId)
-        if (colab) {
-          const normColab = normalizarNome(colab.nome_completo)
-          alvo = lista.find((i) => normalizarNome(i.nome) === normColab)
-        }
-      }
-      if (!alvo) {
-        // sem linha do colaborador no mês: nada a preencher
-        return false
-      }
-    }
-    if (alvo.despesa_lancada) return false // despesa já lançada não é reescrita
     const v = h.valores
+    const norm = normalizarNome(h.nome)
+    const porVínculo = (lista: SalarioMensalItem[]) => {
+      // vínculo manual: a linha é do colaborador escolhido, mesmo que o nome do recibo difira
+      const colab = colaboradores.find((c) => c.id === colaboradorId)
+      if (!colab) return undefined
+      const normColab = normalizarNome(colab.nome_completo)
+      return lista.find((i) => normalizarNome(i.nome) === normColab)
+    }
+
+    // 1) Regime de caixa: a linha do MÊS DA TELA (mês do pagamento)
+    let alvo = linhaAlvo || itens.find((i) => normalizarNome(i.nome) === norm) || porVínculo(itens)
+
+    // 2) Fallback: linha já existente na competência do holerite
+    if (!alvo && comp !== mesFiltro) {
+      const listaComp = await listarSalariosMensal(comp)
+      alvo =
+        listaComp.find((i) => normalizarNome(i.nome) === norm) || porVínculo(listaComp) || undefined
+    }
+
+    // 3) Nenhuma linha em nenhum dos dois meses: cria no mês da tela
+    if (!alvo) {
+      const registro = (h.registroLojaCodigo || '').trim()
+      const base = {
+        salario_liquido: v.salario_liquido ?? 0,
+        adiantamento: v.adiantamento ?? 0,
+        vale_transporte: v.vale_transporte ?? 0,
+        alimentacao: v.alimentacao ?? 0,
+        combustivel: v.combustivel ?? 0,
+        decimo_terceiro: v.decimo_terceiro ?? 0,
+        por_fora: v.por_fora ?? 0,
+        comissoes: 0,
+        vales: 0,
+        cred_pingo: 0,
+      }
+      const criada = await criarSalarioMensal({
+        mes_pagto: mesFiltro,
+        registro_loja: registro,
+        loja_atuante: registro,
+        nome: h.nome,
+        ...base,
+        pagamento: calcularPagamento(base),
+        status_pagamento: 'Pendente',
+        ratear_retaguarda: false,
+        despesa_lancada: false,
+      })
+      // A grade mostrada é a do mês da tela: entra direto no estado
+      setItens((prev) => (prev.some((i) => i.id === criada.id) ? prev : [...prev, criada]))
+      return 'criado'
+    }
+
+    if (alvo.despesa_lancada) return '' // despesa já lançada não é reescrita
     const mesclado = {
       ...alvo,
       salario_liquido: v.salario_liquido ?? alvo.salario_liquido,
@@ -467,8 +503,8 @@ export default function SalariosMensal() {
       pagamento: calcularPagamento(mesclado),
       // status_pagamento NÃO vai no payload: preserva Pago/Agendado
     } as any)
-    if (comp === mesFiltro) aplicarAtualização(atualizado)
-    return true
+    if (alvo.mes_pagto === mesFiltro) aplicarAtualização(atualizado)
+    return 'atualizado'
   }
 
   const aoEscolherHolerites = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -494,6 +530,7 @@ export default function SalariosMensal() {
       const vinc = await listarVinculosHolerite()
       setVinculos(vinc)
       let ok = 0
+      let criados = 0
       const pendentes: HoleriteRecebido[] = []
       let falhasHolerites = 0
       for (const h of recebidos) {
@@ -520,8 +557,10 @@ export default function SalariosMensal() {
             continue
           }
           const aplicado = await aplicarHolerite(h, colabId)
-          if (aplicado) ok++
-          else pendentes.push(h)
+          if (aplicado) {
+            ok++
+            if (aplicado === 'criado') criados++
+          } else pendentes.push(h)
         } catch (erroHolerite) {
           console.warn('Holerite não aplicado:', h?.nome, erroHolerite)
           pendentes.push(h)
@@ -536,9 +575,17 @@ export default function SalariosMensal() {
       const resumoFalhas = falhasHolerites
         ? ` Holerites com erro: ${falhasHolerites} (ficaram pendentes).`
         : ''
+      // Regime de caixa: o resumo diz a competência de ORIGEM do recibo e o mês
+      // de DESTINO (mês selecionado na tela) quando são diferentes.
+      const origem = competênciaDe(recebidos[0].competencia || mesFiltro)
+      const resumoRegime =
+        origem !== competênciaDe(mesFiltro)
+          ? ` Regime de caixa: recibos de ${origem} preenchidos em ${competênciaDe(mesFiltro)}.`
+          : ''
+      const resumoCriados = criados ? ` ${criados} linha(s) nova(s) criada(s) na grade.` : ''
       toast({
         title: 'Holerites processados',
-        description: `${recebidos.length} holerite(s) reconhecido(s); ${ok} preenchido(s) na grade; ${pendentes.length} não identificado(s).${resumoIlegíveis}${resumoFalhas}`,
+        description: `${recebidos.length} holerite(s) reconhecido(s); ${ok} preenchido(s) na grade; ${pendentes.length} não identificado(s).${resumoCriados}${resumoRegime}${resumoIlegíveis}${resumoFalhas}`,
         variant: pendentes.length ? undefined : undefined,
       })
       // Recarga da grade não pode abortar/ocultar o sucesso da importação.
@@ -574,8 +621,8 @@ export default function SalariosMensal() {
       toast({
         title: aplicado ? 'Holerite vinculado e preenchido' : 'Vínculo gravado',
         description: aplicado
-          ? `${h.nome} vinculado à grade; os próximos meses já casam sozinhos.`
-          : `${h.nome} vinculado, mas não há linha dele em ${competênciaDe(h.competencia || mesFiltro)} para preencher.`,
+          ? `${h.nome} vinculado à grade de ${competênciaDe(mesFiltro)}; os próximos meses já casam sozinhos.`
+          : `${h.nome} vinculado, mas não foi possível criar a linha em ${competênciaDe(mesFiltro)}.`,
       })
     } catch (e: any) {
       toast({
