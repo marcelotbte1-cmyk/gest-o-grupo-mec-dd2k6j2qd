@@ -14,6 +14,7 @@ import {
   formatarDataBR,
   formatarValorBR,
   verificarCompetenciaFechada,
+  fecharCompetencia,
   mesDeDataIso,
 } from '@/services/pixFornecedor'
 import {
@@ -318,6 +319,98 @@ export async function calcularSaldoInicial(lojaId: string, competencia: string):
   return calcularSaldoCompetencia(anteriores)
 }
 
+// ---- Livro por loja (formato Caixinha) -------------------------------------
+// Cada loja tem o SEU livro: entradas, saídas e saldo recalculado linha a
+// linha. O saldo inicial do mês é o saldo final do mês anterior da MESMA loja
+// (livro sem fim — calculado do histórico real, sem campo persistido, então
+// nunca defasa e o mês seguinte emenda sozinho no último dia do mês).
+export interface LinhaLivroCaixa {
+  id: string
+  origem: 'fornecedores' | 'pix_fornecedor'
+  data: string
+  descricao: string
+  entrada: number
+  saida: number
+  saldo: number
+}
+
+export interface LivroCaixaLoja {
+  saldoInicial: number
+  entradas: number
+  saidas: number
+  saldoFinal: number
+  linhas: LinhaLivroCaixa[]
+}
+
+/** Monta o livro de caixa da loja na competência: movimentos do módulo
+ *  Fornecedor (fornecedor_valores, nasce pago) e do Pix Fornecedor
+ *  (pix_fornecedor somente PAGO — a pagar ainda não saiu do caixa), com saldo
+ *  linha a linha e saldo inicial = acumulado dos meses anteriores da loja. */
+export async function calcularLivroCaixaLoja(
+  lojaId: string,
+  competencia: string,
+): Promise<LivroCaixaLoja> {
+  const vazio: LivroCaixaLoja = {
+    saldoInicial: 0,
+    entradas: 0,
+    saidas: 0,
+    saldoFinal: 0,
+    linhas: [],
+  }
+  if (!lojaId || !competencia) return vazio
+  const movimentos: Array<Omit<LinhaLivroCaixa, 'saldo'>> = []
+  const valores = await listarValoresConsolidados(lojaId)
+  for (const r of valores) {
+    const valor = Number(r.valor) || 0
+    if (!valor) continue
+    movimentos.push({
+      id: r.id,
+      origem: 'fornecedores',
+      data: String(r.data || `${r.mes}-01`).slice(0, 10),
+      descricao: r.fornecedor || '(sem fornecedor)',
+      entrada: r.tipo === 'entrada' ? valor : 0,
+      saida: r.tipo === 'entrada' ? 0 : valor,
+    })
+  }
+  try {
+    const pixs = await pb
+      .collection('pix_fornecedor')
+      .getFullList({ filter: `loja_atuante_id="${lojaId}"`, sort: 'data' })
+    for (const p of pixs as unknown as Record<string, any>[]) {
+      const pago = p.status_pagamento === 'pago' || (!p.status_pagamento && p.status === 'Pago')
+      const valor = Number(p.valor) || 0
+      if (!pago || !valor) continue
+      movimentos.push({
+        id: String(p.id),
+        origem: 'pix_fornecedor',
+        data: String(p.data || '').slice(0, 10),
+        descricao: p.fornecedor_nome || '(sem fornecedor)',
+        entrada: 0,
+        saida: valor,
+      })
+    }
+  } catch {
+    /* sem PIX para esta loja — o livro segue com Fornecedor */
+  }
+  movimentos.sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : a.id < b.id ? -1 : 1))
+  let saldo = 0
+  let saldoInicial = 0
+  const linhas: LinhaLivroCaixa[] = []
+  for (const m of movimentos) {
+    saldo += m.entrada - m.saida
+    const mes = mesDeDataIso(m.data)
+    if (mes && mes < competencia) {
+      saldoInicial = saldo
+      continue
+    }
+    if (mes !== competencia) continue
+    linhas.push({ ...m, saldo })
+  }
+  const entradas = linhas.reduce((acc, l) => acc + l.entrada, 0)
+  const saidas = linhas.reduce((acc, l) => acc + l.saida, 0)
+  return { saldoInicial, entradas, saidas, saldoFinal: saldoInicial + entradas - saidas, linhas }
+}
+
 /** Fecha a competência do módulo Fornecedor (só Financeiro chama): audita os
  *  lançamentos de SAÍDA ainda pendentes do mês — o que lança cada valor no CMV
  *  da LOJA que fez o lançamento (despesa com classificacao 'CMV' na DRE, parte
@@ -328,7 +421,9 @@ export async function fecharCompetenciaComCmv(
   mes: string,
   usuarioId?: string,
 ): Promise<{ auditados: number; falhas: number }> {
-  const valores = await listarValoresConsolidados(lojaId, { mes })
+  const valores = (await listarValoresConsolidados(lojaId, {
+    mes,
+  })) as RegistroValorCompleto[]
   let auditados = 0
   let falhas = 0
   for (const v of valores) {
