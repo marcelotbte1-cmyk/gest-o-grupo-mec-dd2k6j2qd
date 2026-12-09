@@ -338,7 +338,12 @@ export async function extrairHoleritesDoPdf(
       if (!reciboPos || !nome || qtdCampos(valores) === 0) {
         const meta = extrairMetadadosPaginaHolerite(página.texto, i)
         const valoresTexto = extrairValoresDeTexto(página.texto)
-        if (qtdCampos(valoresTexto) > qtdCampos(valores)) valores = valoresTexto
+        // O linear NUNCA se mistura ao posicional: ele não distingue coluna —
+        // código/referência de rubrica viram valor (9750, 871, 6,00 do VT 217,
+        // 998...). Posicional leu algo → fica SÓ com o posicional (campo que o
+        // recibo não trouxe fica ausente e é gravado 0 — fonte da verdade).
+        // Posicional não leu nada (itens sem posição) → caminho linear inteiro.
+        if (qtdCampos(valores) === 0) valores = valoresTexto
         if (!nome) nome = (meta.nomeFuncionario || '').trim()
         if (!código) código = meta.codigoFuncionario
         if (!competência) competência = meta.competencia
