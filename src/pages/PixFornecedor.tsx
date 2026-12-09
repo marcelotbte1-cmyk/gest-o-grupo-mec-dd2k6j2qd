@@ -16,6 +16,10 @@
  * 'Falha ao salvar' — o registro anterior não se perdeu; botão Salvar fica
  * desabilitado com spinner durante a gravação (sem duplo clique) e o modal
  * avisa antes de salvar quando fornecedor+data já têm registro na loja.
+ * Evolução livro por loja: cabeçalho com os quatro cartões do livro (Saldo
+ * Inicial, Entradas, Saídas, Saldo Final — calcularLivroCaixaLoja), aviso de
+ * livro por loja e banco único, coluna de saldo recalculada linha a linha e
+ * fechamento que lança os PIX pendentes do mês no CMV da loja antes de travar.
  * Texto linear, sem badges.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -55,11 +59,19 @@ import {
 } from '@/components/ui/table'
 import ModalFornecedoresBase from '@/components/pixFornecedor/ModalFornecedoresBase'
 import {
+  CartoesResumoLivro,
+  AvisoLivroFornecedores,
+} from '@/components/pixFornecedor/CartoesResumoLivro'
+import {
+  calcularLivroCaixaLoja,
+  listarFornecedoresBase as listarFornecedoresBaseUnico,
+  type LivroCaixaLoja,
+} from '@/services/fornecedorBase'
+import {
   listarPix,
   upsertPix,
   excluirPix,
   buscarExistentePix,
-  listarNomesFornecedoresBase,
   normalizarLinhaPix,
   validarLinhaPix,
   normalizarData,
@@ -127,6 +139,11 @@ export default function PixFornecedor({ lojaId }: Props) {
   }, [lojaAtiva?.id, lojasComModulo])
   const lojaEfetiva = lojaSelecionada || lojaAtiva?.id || lojaId
   const mostrarSeletorLoja = isFinanceiro && lojasComModulo.length > 1
+
+  // Competência do livro: filtro selecionado ou, sem filtro, o mês corrente.
+  const competenciaEfetiva =
+    filtroCompetencia ||
+    `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`
 
   const [registros, setRegistros] = useState<RegistroPixCompleto[]>([])
   const [fornecedoresBase, setFornecedoresBase] = useState<string[]>([])
@@ -204,8 +221,9 @@ export default function PixFornecedor({ lojaId }: Props) {
       dataFim: filtroCompetencia ? `${filtroCompetencia}-31` : undefined,
     })
     setRegistros(lista as RegistroPixCompleto[])
+    setLivro(await calcularLivroCaixaLoja(lojaEfetiva, competenciaEfetiva))
     setCarregando(false)
-  }, [lojaEfetiva, filtroFornecedor, filtroStatus, filtroCompetencia])
+  }, [lojaEfetiva, filtroFornecedor, filtroStatus, filtroCompetencia, competenciaEfetiva])
 
   useEffect(() => {
     carregar()
@@ -213,8 +231,8 @@ export default function PixFornecedor({ lojaId }: Props) {
 
   useEffect(() => {
     if (!lojaEfetiva) return
-    listarNomesFornecedoresBase(lojaEfetiva).then(setFornecedoresBase)
-  }, [lojaEfetiva])
+    recarregarNomesBase()
+  }, [])
 
   // Competências fechadas da loja efetiva (bloqueio criar/editar/excluir/pagar)
   useEffect(() => {

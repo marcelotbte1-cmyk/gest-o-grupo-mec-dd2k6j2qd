@@ -1,11 +1,13 @@
 /**
- * Fornecedor (dinheiro, L06 e L11) — lançamentos mensais por fornecedor,
- * consolidados de pix_fornecedor + manuais, coleção fornecedor_valores.
- * Evolução 0269: lançamento nasce 'pago' (status_pagamento), colunas Status e
- * Auditoria com ação de auditar (só Financeiro/Admin), chave_pix no formulário
- * de fornecedor e fechamento/reabertura de competência (coleção
- * competencias_fechadas, hook pix_fechamento_competencia.js bloqueia no
- * servidor). Texto linear, sem badges.
+ * Fornecedor (dinheiro, L06 e L11) — livro de controle por loja no formato
+ * Caixinha: quatro cartões (Saldo Inicial, Entradas, Saídas, Saldo Final) e
+ * grade com saldo recalculado linha a linha (calcularLivroCaixaLoja). O saldo
+ * inicial do mês é o acumulado dos meses anteriores da MESMA loja (livro sem
+ * fim, sem campo persistido). Lançamentos mensais por fornecedor, coleção
+ * fornecedor_valores, nascem 'pago'; auditoria e fechamento pelo Financeiro.
+ * Fechamento: fecharCompetenciaComCmv — lança no CMV da loja e trava o mês.
+ * Banco único L06+L11: a base de fornecedores é compartilhada entre as lojas.
+ * Texto linear, sem badges.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useToast } from '@/hooks/use-toast'
@@ -33,19 +35,27 @@ import {
 } from '@/components/ui/table'
 import ModalFornecedoresBase from '@/components/pixFornecedor/ModalFornecedoresBase'
 import {
+  CartoesResumoLivro,
+  AvisoLivroFornecedores,
+} from '@/components/pixFornecedor/CartoesResumoLivro'
+import {
+  calcularLivroCaixaLoja,
+  type LivroCaixaLoja,
+  type LinhaLivroCaixa,
+} from '@/services/fornecedorBase'
+import {
   listarValoresConsolidados,
   listarFornecedoresBase,
   salvarValorConsolidado,
   excluirValorConsolidado,
   auditarValorConsolidado,
   desauditarValorConsolidado,
-  fecharCompetencia,
+  fecharCompetenciaComCmv,
   reabrirCompetencia,
   listarCompetenciasFechadas,
   formatarValorBR,
   formatarDataBR,
   normalizarValor,
-  calcularSaldoCompetencia,
   type RegistroValorCompleto,
   type RegistroFornecedorBase,
   situacaoPagamentoValor,
@@ -99,6 +109,7 @@ export default function FornecedorBase({ lojaId }: Props) {
   )
   const [valores, setValores] = useState<RegistroValorCompleto[]>([])
   const [fornecedores, setFornecedores] = useState<RegistroFornecedorBase[]>([])
+  const [livro, setLivro] = useState<LivroCaixaLoja | null>(null)
   const [carregando, setCarregando] = useState(false)
   const [modalBaseAberto, setModalBaseAberto] = useState(false)
   const [dialogValor, setDialogValor] = useState(false)
@@ -122,17 +133,19 @@ export default function FornecedorBase({ lojaId }: Props) {
   const carregar = useCallback(async () => {
     if (!lojaEfetivaId) return
     setCarregando(true)
-    const [vals, forns, fechadas] = await Promise.all([
+    const [vals, forns, fechadas, livroLoja] = await Promise.all([
       listarValoresConsolidados(lojaEfetivaId, {
         mes: competencia,
         fornecedor: filtroFornecedor && filtroFornecedor !== 'todos' ? filtroFornecedor : undefined,
       }),
       listarFornecedoresBase(lojaEfetivaId),
       listarCompetenciasFechadas(lojaEfetivaId, 'fornecedores'),
+      calcularLivroCaixaLoja(lojaEfetivaId, competencia),
     ])
     setValores(vals)
     setFornecedores(forns)
     setMesesFechados(new Set(fechadas.map((c) => c.mes)))
+    setLivro(livroLoja)
     setCarregando(false)
   }, [lojaEfetivaId, competencia, filtroFornecedor])
 
@@ -145,12 +158,23 @@ export default function FornecedorBase({ lojaId }: Props) {
     [valores, competencia],
   )
 
-  // Entradas somam, saídas subtraem (o módulo tira dinheiro do caixa para os
-  // fornecedores) — registro sem tipo é tratado como saída.
-  const totalCompetencia = useMemo(
-    () => calcularSaldoCompetencia(valoresCompetencia),
-    [valoresCompetencia],
-  )
+  // Saldo recalculado linha a linha: entra a partir do saldo inicial do mês e
+  // acompanha cada lançamento (entrada soma, saída subtrai). Com filtro de
+  // fornecedor, o saldo do livro de referência é usado para as linhas não
+  // filtradas (o cartão continua refletindo o livro completo).
+  const linhasComSaldo = useMemo(() => {
+    const porId = new Map((livro?.linhas ?? []).map((l) => [l.id, l]))
+    let corrente = livro?.saldoInicial ?? 0
+    return valoresCompetencia.map((v) => {
+      const doLivro = porId.get(v.id)
+      if (!filtroFornecedor || filtroFornecedor === 'todos') {
+        if (doLivro) corrente = doLivro.saldo
+        return { registro: v, saldo: doLivro?.saldo ?? corrente }
+      }
+      corrente += (v.tipo === 'entrada' ? 1 : -1) * (Number(v.valor) || 0)
+      return { registro: v, saldo: corrente }
+    })
+  }, [valoresCompetencia, livro, filtroFornecedor])
 
   const abrirNovoValor = () => {
     setEditandoValor(null)
@@ -297,13 +321,16 @@ export default function FornecedorBase({ lojaId }: Props) {
     }
     setProcessandoFechamento(true)
     try {
-      await fecharCompetencia(lojaEfetivaId, 'fornecedores', mesFechamento, user?.id)
+      const resultado = await fecharCompetenciaComCmv(lojaEfetivaId, mesFechamento, user?.id)
       setMesesFechados((prev) => new Set(prev).add(mesFechamento))
       setDialogFechamento(false)
       toast({
         title: 'Competência fechada',
-        description: `Mês ${mesFechamento.split('-')[1]}/${mesFechamento.split('-')[0]}: a loja não pode mais criar, editar ou excluir lançamentos.`,
+        description: `Mês ${mesFechamento.split('-')[1]}/${mesFechamento.split('-')[0]}: ${resultado.auditados} lançamento(s) lançado(s) no CMV da loja${
+          resultado.falhas ? `, ${resultado.falhas} com falha` : ''
+        }. A loja não pode mais criar, editar ou excluir lançamentos.`,
       })
+      carregar()
     } catch (e: any) {
       toast({
         title: 'Falha ao fechar competência',
@@ -346,8 +373,8 @@ export default function FornecedorBase({ lojaId }: Props) {
         <div>
           <h2 className="text-lg font-semibold uppercase">Fornecedor</h2>
           <p className="text-sm text-muted-foreground">
-            Lançamentos mensais por fornecedor, pagos em dinheiro — nascem como pago; auditoria e
-            fechamento de competência pelo Financeiro.
+            Livro de fornecedores por loja — entradas somam, saídas subtraem, saldo recalculado
+            linha a linha; auditoria e fechamento de competência pelo Financeiro.
           </p>
           {mostrarSeletorLoja && (
             <div className="mt-2 flex items-center gap-2">
@@ -400,6 +427,10 @@ export default function FornecedorBase({ lojaId }: Props) {
         </div>
       </div>
 
+      {livro && <CartoesResumoLivro livro={livro} />}
+
+      <AvisoLivroFornecedores />
+
       <Card className="p-4">
         <div className="flex flex-wrap gap-6">
           <div>
@@ -429,10 +460,6 @@ export default function FornecedorBase({ lojaId }: Props) {
             </Select>
           </div>
           <div>
-            <p className="text-xs uppercase text-muted-foreground">Total da Competência</p>
-            <p className="text-xl font-semibold">{formatarValorBR(totalCompetencia)}</p>
-          </div>
-          <div>
             <p className="text-xs uppercase text-muted-foreground">Fornecedores</p>
             <p className="text-xl font-semibold">{fornecedores.length}</p>
           </div>
@@ -447,9 +474,11 @@ export default function FornecedorBase({ lojaId }: Props) {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Mês</TableHead>
+              <TableHead>Data</TableHead>
               <TableHead>Fornecedor</TableHead>
-              <TableHead className="text-right">Valor</TableHead>
+              <TableHead className="text-right">Entrada</TableHead>
+              <TableHead className="text-right">Saída</TableHead>
+              <TableHead className="text-right">Saldo</TableHead>
               <TableHead>Pagamento</TableHead>
               <TableHead>Auditoria</TableHead>
               <TableHead className="text-right">Ações</TableHead>
@@ -458,24 +487,40 @@ export default function FornecedorBase({ lojaId }: Props) {
           <TableBody>
             {carregando ? (
               <TableRow>
-                <TableCell colSpan={6} className="text-center text-muted-foreground">
+                <TableCell colSpan={8} className="text-center text-muted-foreground">
                   Carregando...
                 </TableCell>
               </TableRow>
-            ) : valoresCompetencia.length === 0 ? (
+            ) : linhasComSaldo.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={6} className="text-center text-muted-foreground">
+                <TableCell colSpan={8} className="text-center text-muted-foreground">
                   Nenhum lançamento na competência. Use Novo Lançamento.
                 </TableCell>
               </TableRow>
             ) : (
-              valoresCompetencia.map((v) => {
+              linhasComSaldo.map(({ registro: v, saldo }) => {
                 const bloqueado = mesesFechados.has(v.mes) && !isFinanceiro
+                const entrada = v.tipo === 'entrada' ? Number(v.valor) || 0 : 0
+                const saida = v.tipo === 'entrada' ? 0 : Number(v.valor) || 0
                 return (
                   <TableRow key={v.id}>
-                    <TableCell>{v.mes}</TableCell>
+                    <TableCell>
+                      {v.data ? formatarDataBR(String(v.data).slice(0, 10)) : v.mes}
+                    </TableCell>
                     <TableCell>{v.fornecedor}</TableCell>
-                    <TableCell className="text-right">{formatarValorBR(v.valor)}</TableCell>
+                    <TableCell className="text-right text-emerald-700">
+                      {entrada ? formatarValorBR(entrada) : ''}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {saida ? formatarValorBR(saida) : ''}
+                    </TableCell>
+                    <TableCell
+                      className={`text-right font-semibold ${
+                        saldo < 0 ? 'text-rose-600' : 'text-slate-900'
+                      }`}
+                    >
+                      {formatarValorBR(saldo)}
+                    </TableCell>
                     <TableCell>
                       {(() => {
                         const sit = situacaoPagamentoValor(v)
@@ -614,7 +659,9 @@ export default function FornecedorBase({ lojaId }: Props) {
               />
             </div>
             <p className="text-sm text-muted-foreground">
-              A loja não poderá criar, editar nem excluir lançamentos deste mês até a reabertura.
+              Os lançamentos de saída ainda não auditados entram no CMV da loja (despesa do mês na
+              DRE) e a loja não poderá criar, editar nem excluir lançamentos deste mês até a
+              reabertura.
             </p>
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setDialogFechamento(false)}>
