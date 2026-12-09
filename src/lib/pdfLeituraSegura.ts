@@ -56,3 +56,80 @@ export async function destruirPdf(pdf: any): Promise<void> {
     /* documento já morto: segue */
   }
 }
+
+// Mensagem de aborto exibida no toast quando o worker falha repetidamente.
+export const MENSAGEM_WORKER_FALHOU = 'leitura do PDF indisponível — worker falhou'
+
+// Reabre o documento SEM worker (main thread): getDocument com disableWorker e
+// cópia FRESCA do buffer (o ArrayBuffer fica destacado após a 1ª leitura).
+export function abrirSemWorker(pdfjs: any, buffer: ArrayBuffer, timeoutMs: number): Promise<any> {
+  return comTimeout(
+    pdfjs.getDocument({
+      data: buffer.slice(0),
+      disableWorker: true,
+      isEvalSupported: false,
+    }).promise,
+    timeoutMs,
+  )
+}
+
+/**
+ * Leitor de páginas com RECUPERAÇÃO (tela /salarios e modal RH usam o mesmo):
+ * página que estoura o tempo DESTRÓI o documento, reabre SEM worker e repete a
+ * página UMA vez; ao atingir `limiteTimeouts` (padrão 5) timeouts CONSECUTIVOS
+ * lança ErroWorkerPdf — a importação aborta com erro claro em vez de deixar as
+ * 65 páginas esperarem o timeout cada com o mesmo pdf morto (~16 min parados).
+ * Página lida com sucesso zera o contador de timeouts consecutivos.
+ */
+export class LeitorPdfSeguro {
+  private pdfAtual: any
+  private timeoutsConsecutivos = 0
+
+  constructor(
+    pdfInicial: any,
+    private readonly reabrirSemWorker: () => Promise<any>,
+    private readonly destruir: (pdf: any) => Promise<void> = destruirPdf,
+    private readonly limiteTimeouts: number = LIMITE_TIMEOUTS_CONSECUTIVOS,
+  ) {
+    this.pdfAtual = pdfInicial
+  }
+
+  get documento(): any {
+    return this.pdfAtual
+  }
+
+  // `ler` faz a leitura da página (com o próprio comTimeout) e pode lançar
+  // ErroTimeoutPagina. Timeout vira recuperação; os demais erros sobem direto.
+  async ler<T>(pagina: number, ler: (pdf: any, pagina: number) => Promise<T>): Promise<T> {
+    try {
+      const resultado = await ler(this.pdfAtual, pagina)
+      this.timeoutsConsecutivos = 0
+      return resultado
+    } catch (erro) {
+      if (!(erro instanceof ErroTimeoutPagina)) throw erro
+      this.timeoutsConsecutivos++
+      await this.destruir(this.pdfAtual)
+      if (this.timeoutsConsecutivos >= this.limiteTimeouts) {
+        throw new ErroWorkerPdf(MENSAGEM_WORKER_FALHOU)
+      }
+      try {
+        this.pdfAtual = await this.reabrirSemWorker()
+      } catch {
+        throw new ErroWorkerPdf(MENSAGEM_WORKER_FALHOU)
+      }
+      try {
+        const resultado = await ler(this.pdfAtual, pagina)
+        this.timeoutsConsecutivos = 0
+        return resultado
+      } catch (erroRepeticao) {
+        if (erroRepeticao instanceof ErroTimeoutPagina) {
+          this.timeoutsConsecutivos++
+          if (this.timeoutsConsecutivos >= this.limiteTimeouts) {
+            throw new ErroWorkerPdf(MENSAGEM_WORKER_FALHOU)
+          }
+        }
+        throw erroRepeticao
+      }
+    }
+  }
+}

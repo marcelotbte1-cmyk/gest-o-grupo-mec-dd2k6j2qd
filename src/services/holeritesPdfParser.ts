@@ -21,6 +21,14 @@ import type { Colaborador, Loja } from '@/types'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
 import { normalizarNome } from '@/services/salariosImportParser'
 import { obterPdfJs, obterPDFLib } from '@/lib/pdfLibLoader'
+import {
+  ErroWorkerPdf,
+  LeitorPdfSeguro,
+  TIMEOUT_ABERTURA_MS,
+  TIMEOUT_PADRAO_PAGINA_MS,
+  cederThread,
+  comTimeout,
+} from '@/lib/pdfLeituraSegura'
 
 export interface HoleriteExtraido {
   nome: string
@@ -720,13 +728,44 @@ export async function fatiarPdfConsolidado(opts: {
 
   onProgresso?.('Lendo páginas do PDF consolidado...')
   const buffer = await arquivoConsolidado.arrayBuffer()
-  const pdf = await pdfjs.getDocument({ data: buffer.slice(0) }).promise
+  // Mesma proteção da tela /salarios (pdfLeituraSegura): abertura com tempo,
+  // página com tempo, cedência de thread e progresso — o modal de RH não
+  // congela; timeout destrói e reabre sem worker; 5 seguidos abortam.
+  const pdf: any = await comTimeout(
+    pdfjs.getDocument({ data: buffer.slice(0) }).promise,
+    TIMEOUT_ABERTURA_MS,
+  )
+  const leitor = new LeitorPdfSeguro(pdf, () =>
+    comTimeout(
+      pdfjs.getDocument({
+        data: buffer.slice(0),
+        disableWorker: true,
+        isEvalSupported: false,
+      }).promise,
+      TIMEOUT_ABERTURA_MS,
+    ),
+  )
+  const lerPáginaConsolidado = async (doc: any, i: number): Promise<string> => {
+    const page = await doc.getPage(i)
+    const tc = await comTimeout(Promise.resolve(page.getTextContent()), TIMEOUT_PADRAO_PAGINA_MS)
+    return tc.items.map((it: any) => (it.str ? it.str : '')).join(' ')
+  }
 
   const porChave = new Map<string, { pags: number[]; meta: MetaPaginaHolerite }>()
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const page = await pdf.getPage(i)
-    const tc = await page.getTextContent()
-    const texto = tc.items.map((it: any) => (it.str ? it.str : '')).join(' ')
+  const totalConsolidado = pdf.numPages
+  for (let i = 1; i <= totalConsolidado; i++) {
+    onProgresso?.(`Lendo página ${i} de ${totalConsolidado}...`)
+    // Cede a thread: a UI do modal respira e o progresso aparece.
+    await cederThread()
+    let texto: string
+    try {
+      texto = await leitor.ler(i, lerPáginaConsolidado)
+    } catch (erroLeitura) {
+      // Worker morto de vez: aborta com erro claro (não varre o resto).
+      if (erroLeitura instanceof ErroWorkerPdf) throw erroLeitura
+      onProgresso?.(`Página ${i}: erro de leitura — ignorada.`)
+      continue
+    }
     const meta = extrairMetadadosPaginaHolerite(texto, i)
     if (!meta.nomeFuncionario) {
       // Falha de parse (inclui nome lido como razão social/CNPJ): página
@@ -750,10 +789,12 @@ export async function fatiarPdfConsolidado(opts: {
   const srcDoc = await PDFLib.PDFDocument.load(buffer.slice(0))
 
   const blocos: BlocoHoleriteConsolidado[] = []
+  // O pdf do leitor pode ter sido reaberto (recuperação) — use o total dele.
+  const numPagesFinal = leitor.documento?.numPages ?? pdf.numPages
   for (const g of grupos) {
     const meta = g.meta
     let arquivo: File
-    if (g.pags.length === pdf.numPages) {
+    if (g.pags.length === numPagesFinal) {
       arquivo = arquivoConsolidado
     } else {
       const novo = await PDFLib.PDFDocument.create()

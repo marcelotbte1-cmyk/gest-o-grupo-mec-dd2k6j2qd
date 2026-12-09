@@ -7,6 +7,15 @@
 import pb from '@/lib/pocketbase/client'
 import { obterPdfJs } from '@/lib/pdfLibLoader'
 import {
+  ErroTimeoutPagina,
+  ErroWorkerPdf,
+  LeitorPdfSeguro,
+  TIMEOUT_ABERTURA_MS,
+  cederThread,
+  comTimeout,
+  destruirPdf,
+} from '@/lib/pdfLeituraSegura'
+import {
   casarLojaPorEmpresa,
   extrairMetadadosPaginaHolerite,
   nomePareceEmpresa,
@@ -51,36 +60,7 @@ export interface ResultadoExtracaoHolerites {
 // resolver — worker morto após o fallback disableWorker; try/catch não pega
 // promessa que não rejeita). Estourou: página marcada como ilegível (tempo).
 export const TIMEOUT_PADRAO_PAGINA_MS = 15000
-const TIMEOUT_ABERTURA_MS = 30000
-
-export class ErroTimeoutPagina extends Error {
-  constructor(ms: number) {
-    super(`Leitura da página excedeu ${ms}ms`)
-    this.name = 'ErroTimeoutPagina'
-  }
-}
-
-// Promise.race com timer: se a promessa não resolver/rejeitar em ms, rejeita.
-function comTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new ErroTimeoutPagina(ms)), ms)
-    p.then(
-      (v) => {
-        clearTimeout(timer)
-        resolve(v)
-      },
-      (e) => {
-        clearTimeout(timer)
-        reject(e)
-      },
-    )
-  })
-}
-
-// Cede a thread entre páginas: a UI não congela e o progresso aparece.
-function cederThread(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0))
-}
+export { TIMEOUT_ABERTURA_MS, ErroTimeoutPagina, ErroWorkerPdf }
 
 export interface OpcoesExtracaoHolerites {
   timeoutPaginaMs?: number
@@ -229,16 +209,15 @@ export async function extrairHoleritesDoPdf(
   const buffer = await arquivo.arrayBuffer()
   // Abertura também protegida por tempo: getDocument().promise pode nunca
   // resolver (worker morto) e a importação ficaria 'processando' sem erro.
+  // Piso: 2× o tempo da página — testes usam timeout curto e não ficam 30s.
+  const timeoutAbertura = Math.min(TIMEOUT_ABERTURA_MS, timeoutPaginaMs * 2)
 
   // Abertura do documento: tenta o caminho normal e, se falhar (worker,
   // transferível, range), reabre sem worker (main thread) — só aborta se
   // todos falharem.
   let pdf: any
   try {
-    pdf = await comTimeout(
-      pdfjs.getDocument({ data: buffer.slice(0) }).promise,
-      TIMEOUT_ABERTURA_MS,
-    )
+    pdf = await comTimeout(pdfjs.getDocument({ data: buffer.slice(0) }).promise, timeoutAbertura)
   } catch (erroAbertura) {
     const api = pdfjs as any
     const tentativas: Record<string, unknown>[] = [
@@ -259,7 +238,7 @@ export async function extrairHoleritesDoPdf(
     let ultimoErro: unknown = erroAbertura
     for (const opts of tentativas) {
       try {
-        pdf = await comTimeout(api.getDocument(opts).promise, TIMEOUT_ABERTURA_MS)
+        pdf = await comTimeout(api.getDocument(opts).promise, timeoutAbertura)
         aberto = true
         break
       } catch (e) {
@@ -290,11 +269,26 @@ export async function extrairHoleritesDoPdf(
     if (!paginasIlegiveis.includes(i)) paginasIlegiveis.push(i)
     if (!motivosIlegiveis[i]) motivosIlegiveis[i] = motivo
   }
-  for (let i = 1; i <= pdf.numPages; i++) {
+  // Recuperação (pdfLeituraSegura): página que estoura DESTRÓI o documento e
+  // reabre SEM worker uma vez antes de repetir a página — as 65 páginas não
+  // ficam cada uma 15s esperando o mesmo pdf morto. 5 timeouts consecutivos
+  // lança ErroWorkerPdf e a importação aborta com erro claro.
+  const leitor = new LeitorPdfSeguro(pdf, () =>
+    comTimeout(
+      pdfjs.getDocument({
+        data: buffer.slice(0),
+        disableWorker: true,
+        isEvalSupported: false,
+      }).promise,
+      timeoutAbertura,
+    ),
+  )
+  const totalPaginas = pdf.numPages
+  for (let i = 1; i <= totalPaginas; i++) {
     // Progresso visível: a UI mostra 'página N de M' durante a leitura.
     if (aoProgresso) {
       try {
-        aoProgresso(i, pdf.numPages)
+        aoProgresso(i, totalPaginas)
       } catch {
         /* callback de progresso nunca derruba a importação */
       }
@@ -303,13 +297,15 @@ export async function extrairHoleritesDoPdf(
     await cederThread()
     let página: PaginaLida
     try {
-      página = await lerPagina(pdf, i, timeoutPaginaMs)
+      página = await leitor.ler(i, (doc, n) => lerPagina(doc, n, timeoutPaginaMs))
       if (!página.texto.trim()) {
         // Sem texto (comunicado, imagem) não é erro: página ignorada em silêncio.
         continue
       }
       paginasLidas++
     } catch (erroPagina) {
+      // Worker morto de vez: ABORTA (não varre as páginas restantes).
+      if (erroPagina instanceof ErroWorkerPdf) throw erroPagina
       // Página ilegível: anotada e pulada, as demais seguem. ErroTimeoutPagina
       // (promessa que nunca resolveu) também cai aqui e é anotada à parte.
       marcarIlegível(
