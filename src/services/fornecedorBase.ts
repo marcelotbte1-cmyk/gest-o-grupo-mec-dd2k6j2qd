@@ -65,14 +65,24 @@ export interface RegistroValorConsolidado {
   updated: string
 }
 
-/** Lista a base de fornecedores da loja. */
-export async function listarFornecedoresBase(lojaId: string): Promise<RegistroFornecedorBase[]> {
+/** Banco ÚNICO L06+L11: lista TODOS os fornecedores da base, sem filtro de loja
+ *  — incluir, editar ou excluir em uma loja reflete na outra (são os mesmos
+ *  fornecedores). Homônimos legados (mesmo nome criado nas duas lojas quando a
+ *  base era por loja) são fundidos na listagem, ficando o primeiro registro. */
+export async function listarFornecedoresBase(_lojaId: string): Promise<RegistroFornecedorBase[]> {
   try {
-    const recs = await pb.collection(COLECAO_FORNECEDOR_BASE).getFullList({
-      filter: `loja_atuante_id="${lojaId}"`,
-      sort: 'nome',
-    })
-    return recs as unknown as RegistroFornecedorBase[]
+    const recs = await pb.collection(COLECAO_FORNECEDOR_BASE).getFullList({ sort: 'nome' })
+    const vistos = new Set<string>()
+    const unicos: RegistroFornecedorBase[] = []
+    for (const r of recs as unknown as RegistroFornecedorBase[]) {
+      const chave = String(r.nome || '')
+        .trim()
+        .toLowerCase()
+      if (!chave || vistos.has(chave)) continue
+      vistos.add(chave)
+      unicos.push(r)
+    }
+    return unicos
   } catch {
     return []
   }
@@ -82,14 +92,17 @@ export async function buscarFornecedorPorNome(
   lojaId: string,
   nome: string,
 ): Promise<RegistroFornecedorBase | null> {
-  try {
-    const rec = await pb
-      .collection(COLECAO_FORNECEDOR_BASE)
-      .getFirstListItem(`loja_atuante_id="${lojaId}" && nome="${nome}"`)
-    return rec as unknown as RegistroFornecedorBase
-  } catch {
-    return null
+  // Banco único: procura na loja e, se não achar, em qualquer loja (o cadastro
+  // é o mesmo para L06 e L11).
+  for (const filtro of [`loja_atuante_id="${lojaId}" && nome="${nome}"`, `nome="${nome}"`]) {
+    try {
+      const rec = await pb.collection(COLECAO_FORNECEDOR_BASE).getFirstListItem(filtro)
+      return rec as unknown as RegistroFornecedorBase
+    } catch {
+      /* tenta o próximo filtro */
+    }
   }
+  return null
 }
 
 export interface LinhaFornecedorImportada {
@@ -292,6 +305,44 @@ export function calcularSaldoCompetencia(registros: RegistroValorConsolidado[]):
     const valor = Number(r.valor) || 0
     return r.tipo === 'entrada' ? acc + valor : acc - valor
   }, 0)
+}
+
+/** Livro sem fim: saldo acumulado dos meses ANTERIORES à competência — soma de
+ *  entradas − saídas de todos os lançamentos da loja anteriores. Usado como
+ *  saldo inicial do livro da competência, calculado do histórico real (sem
+ *  campo persistido), então nunca defasa e o mês seguinte emenda sozinho. */
+export async function calcularSaldoInicial(lojaId: string, competencia: string): Promise<number> {
+  if (!lojaId || !competencia) return 0
+  const todos = await listarValoresConsolidados(lojaId)
+  const anteriores = todos.filter((r) => r.mes && r.mes < competencia)
+  return calcularSaldoCompetencia(anteriores)
+}
+
+/** Fecha a competência do módulo Fornecedor (só Financeiro chama): audita os
+ *  lançamentos de SAÍDA ainda pendentes do mês — o que lança cada valor no CMV
+ *  da LOJA que fez o lançamento (despesa com classificacao 'CMV' na DRE, parte
+ *  do resultado operacional daquele mês) — e depois grava o fechamento, que
+ *  trava edição/exclusão para a loja. Entradas não são CMV e ficam como estão. */
+export async function fecharCompetenciaComCmv(
+  lojaId: string,
+  mes: string,
+  usuarioId?: string,
+): Promise<{ auditados: number; falhas: number }> {
+  const valores = await listarValoresConsolidados(lojaId, { mes })
+  let auditados = 0
+  let falhas = 0
+  for (const v of valores) {
+    if (v.auditado || v.tipo === 'entrada') continue
+    try {
+      await auditarValorConsolidado(v.id, usuarioId, true, null)
+      auditados++
+    } catch (err) {
+      falhas++
+      console.error('Falha ao lançar CMV de lançamento no fechamento:', err)
+    }
+  }
+  await fecharCompetencia(lojaId, 'fornecedores', mes, usuarioId)
+  return { auditados, falhas }
 }
 
 export function normalizarLinhaFornecedor(
