@@ -1,24 +1,26 @@
 /**
- * Utilitário para carregar sob demanda bibliotecas de PDF LOCALMENTE:
+ * Utilitário para carregar sob demanda bibliotecas de PDF:
  * - PDFLib (pdf-lib 1.17.1) para manipular, fatiar e carimbar PDFs
- * - pdfjsLib (pdfjs-dist 3.11.174) para extrair texto de cada página
+ * - pdfjsLib (pdf.js 3.11.174) para extrair texto de cada página
  *
- * MOTIVO DA REESCRITA (0.0.891): a versão anterior carregava pdf.js E o worker
- * de CDN externo (cdnjs/unpkg). Se o worker não carregava/morria, getPage e
- * getTextContent ficavam numa promessa que NUNCA resolvia — a importação de
- * holerites travava 'processando' sem erro (~16 min com 65 páginas a 15s cada).
- * O fallback de CDN do worker não existia de verdade (atribuir workerSrc é uma
- * atribuição de string: nunca lança, o try/catch nunca disparava).
+ * HISTÓRICO: a 0.0.891 tentou importar 'pdfjs-dist' do npm, mas o pacote não
+ * existe nas dependências (package.json é protected/preventAI) e o Rolldown
+ * falhou ao resolver 'pdfjs-dist/build/pdf.min.js' — build quebrado.
+ * TENTATIVA DE VENDOR (0.0.892): baixar pdf.min.js e pdf.worker.min.js da
+ * 3.11.174 e commitá-los em public/pdfjs/ FALHOU — a única via de download
+ * disponível nesta sessão (fetch de página) devolve o arquivo TRUNCADO
+ * (o conteúdo minificado de ~350 KB corta antes do fim), e um pdf.min.js
+ * truncado não pode ser commitado. MOTIVO EXATO registrado aqui.
  *
- * AGORA: pdf.js e o worker vêm do BUNDLE (npm pdfjs-dist + import ?url do Vite)
- * — a leitura de PDF nunca depende de rede externa. pdf-lib continua de CDN
- * com fallback duplo (só é usado em telas de download/geração de PDF, onde o
- * travamento de worker não ocorre).
- *
- * IMPORTANTE: o pdfjs-dist não fica no package.json como dependência estática
- * (package.json é gerenciado pela plataforma). Em vez disso, o loader tenta a
- * importação dinâmica de 'pdfjs-dist' e, se ausente, recorre ao bundle vendo
- * window.pdfjsLib — o caminho de produção é o import local, sem rede.
+ * COMPORTAMENTO ATUAL (build verde, sem import npm):
+ * 1º tenta os arquivos LOCAIS /pdfjs/pdf.min.js + /pdfjs/pdf.worker.min.js —
+ *    bastando copiá-los para public/pdfjs/ (sem npm) para a leitura deixar de
+ *    depender de rede externa;
+ * 2º (fallback) carrega o pdf.min.js de CDN (cdnjs → unpkg), como na 0.0.890,
+ *    com worker de CDN — comportamento anterior preservado.
+ * O caminho de erro é CLARO: se nada carregar, obterPdfJs lança
+ * 'Leitura de PDF indisponível...' e a importação aborta (sem ficar presa em
+ * 'processando'); o LeitorPdfSeguro (pdfLeituraSegura.ts) cobre o resto.
  */
 
 declare global {
@@ -48,12 +50,11 @@ function carregarScript(src: string): Promise<void> {
     const script = document.createElement('script')
     script.src = src
     script.async = true
-    script.crossOrigin = 'anonymous'
     script.onload = () => {
       script.dataset.loaded = 'true'
       resolve()
     }
-    script.onerror = (err) => reject(new Error(`Falha ao carregar script externo: ${src} (${err})`))
+    script.onerror = () => reject(new Error(`Falha ao carregar script: ${src}`))
     document.head.appendChild(script)
   })
 }
@@ -80,16 +81,23 @@ export async function obterPDFLib(): Promise<any> {
         throw new Error('Biblioteca pdf-lib não encontrada após carregamento.')
       }
       return window.PDFLib
-    })()
+    })().catch((e) => {
+      pdfLibPromise = null
+      throw e
+    })
   }
 
   return pdfLibPromise
 }
 
 /**
- * Obtém a instância do pdfjs (pdf.js). O pdf.min.js e o worker vêm do bundle
- * do Vite (import ?url de pdfjs-dist instalado pelo package-lock) — NUNCA de
- * CDN, para a leitura não depender de rede externa nem de worker externo.
+ * Obtém a instância do pdf.js (pdfjsLib).
+ * 1º LOCAL: /pdfjs/pdf.min.js + /pdfjs/pdf.worker.min.js (copiar para
+ * public/pdfjs/ — sem npm, sem CDN; o worker roda de mesma origem).
+ * 2º CDN: pdf.min.js + worker de cdnjs, fallback unpkg (0.0.890).
+ * Em ambos os casos workerSrc recebe uma URL REAL: workerSrc vazio faz o pdf.js
+ * 3.11 tentar carregar uma URL vazia e getPage/getTextContent NUNCA resolvem
+ * (era o travamento 'processando' sem erro).
  */
 export async function obterPdfJs(): Promise<any> {
   if (typeof window === 'undefined') {
@@ -99,36 +107,42 @@ export async function obterPdfJs(): Promise<any> {
 
   if (!pdfjsPromise) {
     pdfjsPromise = (async () => {
-      // Import dinâmico do pacote npm: o Vite coloca pdf.min.js no bundle e o
-      // worker pdf.worker.min.js em assets/ (import ?url) — tudo local.
+      // 1º caminho: arquivos VENDOR locais em public/pdfjs/
       try {
-        const modulo = await import('pdfjs-dist/build/pdf.min.js' as string)
-        const pdfjs = (modulo as any).default || (modulo as any) || window.pdfjsLib
-        if (!pdfjs || !pdfjs.getDocument) {
-          throw new Error('Biblioteca pdfjs-dist não encontrada após importação local.')
+        await carregarScript('/pdfjs/pdf.min.js')
+        if (window.pdfjsLib?.getDocument) {
+          // Worker local de mesma origem (os DOIS arquivos devem estar juntos;
+          // se o worker faltar, o pdf.js cai no fake worker da própria lib).
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.min.js'
+          return window.pdfjsLib
         }
+      } catch {
+        /* sem vendor local: segue para o CDN */
+      }
 
-        // Worker LOCAL: Vite devolve a URL do arquivo copiado para assets/.
-        // Sem isso, o pdf.js procura 'pdf.worker.min.js' relativo à página e
-        // cai num 404 → getPage/getTextContent nunca resolvem (travamento).
-        const workerUrl = (await import('pdfjs-dist/build/pdf.worker.min.js?url' as string))
-          .default as string
-        pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
-
-        window.pdfjsLib = pdfjs
-        return pdfjs
-      } catch (erroImport) {
-        // Sem CDN de volta: se a resolução do pacote falhar, o erro é CLARO
-        // (o usuário vê por que a leitura não pode seguir) em vez de o pdf.js
-        // tentar worker de rede e as promessas nunca resolverem.
-        pdfjsPromise = null
+      // 2º caminho: CDN (comportamento 0.0.890 — cdnjs, fallback unpkg)
+      await carregarScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js')
+      if (!window.pdfjsLib?.getDocument) {
+        try {
+          await carregarScript('https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.min.js')
+        } catch {
+          /* cai na verificação abaixo */
+        }
+      }
+      if (!window.pdfjsLib?.getDocument) {
         throw new Error(
-          `Leitura de PDF indisponível: falha ao carregar pdf.js local (${
-            erroImport instanceof Error ? erroImport.message : String(erroImport)
-          }).`,
+          'Leitura de PDF indisponível: falha ao carregar pdf.js (local /pdfjs/ e CDN).',
         )
       }
-    })()
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+        'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'
+      return window.pdfjsLib
+    })().catch((e) => {
+      pdfjsPromise = null
+      throw e instanceof Error
+        ? e
+        : new Error(`Leitura de PDF indisponível: falha ao carregar pdf.js (${String(e)}).`)
+    })
   }
 
   return pdfjsPromise
