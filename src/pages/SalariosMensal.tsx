@@ -73,6 +73,7 @@ import {
   normalizarChave,
   normalizarNome,
   rótuloLoja,
+  decisãoAplicaçãoHolerite,
   SEM_LOJA,
   type LojaOpcao,
 } from './salariosMensalUtil'
@@ -104,6 +105,9 @@ export default function SalariosMensal() {
   const [nãoIdentificadosAberto, setNãoIdentificadosAberto] = useState(false)
   const [vincSel, setVincSel] = useState<Record<string, string>>({})
   const [selecionadas, setSelecionadas] = useState<Set<string>>(new Set())
+  // Motivo por holerite pendente (nome não casado, despesa já lançada com
+  // valores, erro de gravação) — exibido no modal Não identificados.
+  const [motivoPendente, setMotivoPendente] = useState<Map<string, string>>(new Map())
 
   const carregarLojas = useCallback(async () => {
     try {
@@ -428,7 +432,7 @@ export default function SalariosMensal() {
     h: HoleriteRecebido,
     colaboradorId: string | undefined,
     linhaAlvo?: SalarioMensalItem,
-  ): Promise<'atualizado' | 'criado' | ''> => {
+  ): Promise<{ resultado: 'atualizado' | 'criado' | ''; motivo?: string }> => {
     const comp = h.competencia || mesFiltro
     const v = h.valores
     const norm = normalizarNome(h.nome)
@@ -478,19 +482,28 @@ export default function SalariosMensal() {
       })
       // A grade mostrada é a do mês da tela: entra direto no estado
       setItens((prev) => (prev.some((i) => i.id === criada.id) ? prev : [...prev, criada]))
-      return 'criado'
+      return { resultado: 'criado' }
     }
 
-    if (alvo.despesa_lancada) return '' // despesa já lançada não é reescrita
+    // Despesa já lançada NÃO é reescrita — EXCETO quando a linha está ZERADA
+    // (matriz gerada e lançada em despesas com a grade vazia): nesse caso o
+    // preenchimento é permitido, a linha é DESBLOQUEADA (despesa_lancada=false)
+    // e o resumo avisa que as despesas precisam ser relançadas. Linha com
+    // valores reais e despesa lançada: bloqueada, com o MOTIVO no pendente
+    // (nunca 'não identificado').
+    const decisão = decisãoAplicaçãoHolerite(alvo)
+    if (!decisão.permitir) return { resultado: '', motivo: decisão.motivo }
     const mesclado = {
       ...alvo,
-      salario_liquido: v.salario_liquido ?? alvo.salario_liquido,
-      adiantamento: v.adiantamento ?? alvo.adiantamento,
-      vale_transporte: v.vale_transporte ?? alvo.vale_transporte,
-      alimentacao: v.alimentacao ?? alvo.alimentacao,
-      combustivel: v.combustivel ?? alvo.combustivel,
-      decimo_terceiro: v.decimo_terceiro ?? alvo.decimo_terceiro,
-      por_fora: v.por_fora ?? alvo.por_fora,
+      // O holerite é a FONTE DA VERDADE: campo que o PDF não trouxe é gravado 0
+      // (limpa os valores sujos de imports antigos na reimportação).
+      salario_liquido: v.salario_liquido ?? 0,
+      adiantamento: v.adiantamento ?? 0,
+      vale_transporte: v.vale_transporte ?? 0,
+      alimentacao: v.alimentacao ?? 0,
+      combustivel: v.combustivel ?? 0,
+      decimo_terceiro: v.decimo_terceiro ?? 0,
+      por_fora: v.por_fora ?? 0,
     }
     const atualizado = await atualizarSalarioMensal(alvo.id, {
       salario_liquido: mesclado.salario_liquido,
@@ -501,10 +514,12 @@ export default function SalariosMensal() {
       decimo_terceiro: mesclado.decimo_terceiro,
       por_fora: mesclado.por_fora,
       pagamento: calcularPagamento(mesclado),
+      // despesa_lancada=false quando a linha zerada é preenchida (relançar despesas)
+      ...(decisão.desbloquear ? { despesa_lancada: false, despesa_lancada_em: '' } : {}),
       // status_pagamento NÃO vai no payload: preserva Pago/Agendado
     } as any)
     if (alvo.mes_pagto === mesFiltro) aplicarAtualização(atualizado)
-    return 'atualizado'
+    return { resultado: 'atualizado', motivo: decisão.desbloquear ? decisão.motivo : undefined }
   }
 
   const aoEscolherHolerites = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -540,7 +555,9 @@ export default function SalariosMensal() {
       let ok = 0
       let criados = 0
       const pendentes: HoleriteRecebido[] = []
+      const motivos = new Map<string, string>()
       let falhasHolerites = 0
+      let desbloqueados = 0
       for (const h of recebidos) {
         // Tolerância por holerite: casar colaborador + gravar vínculo + aplicar
         // na grade falhando = vai para pendentes, os demais seguem. Antes,
@@ -562,20 +579,33 @@ export default function SalariosMensal() {
           }
           if (!colabId) {
             pendentes.push(h)
+            motivos.set(h.chave, 'colaborador não encontrado para o nome do recibo')
             continue
           }
           const aplicado = await aplicarHolerite(h, colabId)
-          if (aplicado) {
+          if (aplicado.resultado) {
             ok++
-            if (aplicado === 'criado') criados++
-          } else pendentes.push(h)
-        } catch (erroHolerite) {
+            if (aplicado.resultado === 'criado') criados++
+            if (aplicado.motivo) {
+              desbloqueados++
+              motivos.set(h.chave, aplicado.motivo)
+            }
+          } else {
+            pendentes.push(h)
+            motivos.set(h.chave, aplicado.motivo || 'linha da grade não encontrada')
+          }
+        } catch (erroHolerite: any) {
           console.warn('Holerite não aplicado:', h?.nome, erroHolerite)
           pendentes.push(h)
+          motivos.set(
+            h.chave,
+            erroHolerite?.message ? `erro: ${erroHolerite.message}` : 'erro ao gravar na grade',
+          )
           falhasHolerites++
         }
       }
       setHolerites(pendentes)
+      setMotivoPendente(motivos)
       // Resumo: reconhecidos + páginas ilegíveis + falhas individuais, texto linear.
       // Motivo das ilegíveis aparece quando é falha de parse (razão social etc.).
       const resumoIlegíveis = paginasIlegiveis.length
@@ -594,9 +624,12 @@ export default function SalariosMensal() {
           ? ` Regime de caixa: recibos de ${origem} preenchidos em ${competênciaDe(mesFiltro)}.`
           : ''
       const resumoCriados = criados ? ` ${criados} linha(s) nova(s) criada(s) na grade.` : ''
+      const resumoDesbloqueio = desbloqueados
+        ? ` ${desbloqueados} linha(s) com despesa lançada sobre grade zerada foram preenchidas e desbloqueadas — relance as despesas do mês.`
+        : ''
       toast({
         title: 'Holerites processados',
-        description: `${recebidos.length} holerite(s) reconhecido(s); ${ok} preenchido(s) na grade; ${pendentes.length} não identificado(s).${resumoCriados}${resumoRegime}${resumoIlegíveis}${resumoFalhas}`,
+        description: `${recebidos.length} holerite(s) reconhecido(s); ${ok} preenchido(s) na grade; ${pendentes.length} não identificado(s).${resumoCriados}${resumoRegime}${resumoIlegíveis}${resumoFalhas}${resumoDesbloqueio}`,
         variant: pendentes.length ? undefined : undefined,
       })
       // Recarga da grade não pode abortar/ocultar o sucesso da importação.
@@ -630,10 +663,10 @@ export default function SalariosMensal() {
       const aplicado = await aplicarHolerite(h, colaboradorId)
       setHolerites((prev) => prev.filter((x) => x.chave !== h.chave))
       toast({
-        title: aplicado ? 'Holerite vinculado e preenchido' : 'Vínculo gravado',
-        description: aplicado
-          ? `${h.nome} vinculado à grade de ${competênciaDe(mesFiltro)}; os próximos meses já casam sozinhos.`
-          : `${h.nome} vinculado, mas não foi possível criar a linha em ${competênciaDe(mesFiltro)}.`,
+        title: aplicado.resultado ? 'Holerite vinculado e preenchido' : 'Vínculo gravado',
+        description: aplicado.resultado
+          ? `${h.nome} vinculado à grade de ${competênciaDe(mesFiltro)}; os próximos meses já casam sozinhos.${aplicado.motivo ? ' Obs: as despesas do mês precisam ser relançadas (lançadas sobre grade zerada).' : ''}`
+          : `${h.nome} vinculado, mas não foi possível criar a linha em ${competênciaDe(mesFiltro)}.${aplicado.motivo ? ` Motivo: ${aplicado.motivo}.` : ''}`,
       })
     } catch (e: any) {
       toast({
@@ -1448,6 +1481,11 @@ export default function SalariosMensal() {
                         {' · '}
                         líquido {formatarMoeda(h.valores.salario_liquido || 0)}
                       </p>
+                      {motivoPendente.get(h.chave) && (
+                        <p className="text-xs text-slate-600 mt-1">
+                          Motivo: {motivoPendente.get(h.chave)}
+                        </p>
+                      )}
                     </div>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-0.5 text-xs text-slate-600">

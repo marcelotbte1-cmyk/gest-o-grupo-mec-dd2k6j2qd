@@ -1,4 +1,5 @@
 import { capitalizarTitulo } from '@/lib/capitalizacao'
+import type { SalarioMensalItem } from '@/types/salarios'
 
 export function normalizarChave(s: string): string {
   return (s || '')
@@ -63,4 +64,41 @@ export function competênciaDe(mesPagto: string): string {
 export function últimoDiaDoMês(mesPagto: string): string {
   const [a, m] = mesPagto.split('-').map(Number)
   return `${a}-${String(m).padStart(2, '0')}-${new Date(a, m, 0).getDate()}`
+}
+
+// ===== holerites: decisão de preenchimento na linha da matriz =====
+
+// A linha está ZERADA: nenhum campo de valor tem valor real. Caso real: linha
+// da matriz gerada por "Gerar matriz dos ativos" lançada em despesas com a
+// grade ainda vazia (despesa_lancada=true com todos os valores em 0).
+export function linhaSalarioZerada(i: SalarioMensalItem): boolean {
+  const campos = [
+    'salario_liquido',
+    'por_fora',
+    'comissoes',
+    'vales',
+    'adiantamento',
+    'decimo_terceiro',
+    'vale_transporte',
+    'cred_pingo',
+    'alimentacao',
+    'combustivel',
+    'pagamento',
+  ] as const
+  return campos.every((c) => !((i[c] as number) > 0))
+}
+
+// O holerite pode preencher a linha? Despesa lançada com VALORES reais:
+// bloqueada (o motivo vai para o pendente, em vez de parecer não identificado).
+// Despesa lançada com linha ZERADA: preenche e DESBLOQUEIA — as despesas
+// lançadas eram de grade vazia e precisam ser relançadas.
+export function decisãoAplicaçãoHolerite(alvo: SalarioMensalItem): {
+  permitir: boolean
+  desbloquear?: boolean
+  motivo?: string
+} {
+  if (!alvo.despesa_lancada) return { permitir: true }
+  if (linhaSalarioZerada(alvo))
+    return { permitir: true, desbloquear: true, motivo: 'despesa lançada com grade zerada' }
+  return { permitir: false, motivo: 'despesa já lançada com valores — grade não reescrita' }
 }
