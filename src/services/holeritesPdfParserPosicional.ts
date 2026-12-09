@@ -1,26 +1,29 @@
 // Leitura POSICIONAL do PDF de holerites (Financeiro — Salários Mensais).
 //
 // O texto extraído do PDF sai EMBARALHADO (ordem de desenho, não de leitura) e
-// a leitura por regex linear sobre esse texto contamina colunas: valores de
-// rubricas vizinhas entram no lugar do valor certo (caso real: 992,00 TROCO DO
-// MES e 871,00 DESC. TROCO ADTO. SAL. lidos no lugar de alimentação/adiantamento).
+// DUPLICADO: o recibo aparece 2× na página (1ª/2ª via carbonada, cópias lado a
+// lado). Valores vêm COLADOS: '791,20791,20' é o MESMO valor desenhado 2×, e
+// '118,686,00' é valor 118,68 + referência 6,00. Códigos de rubrica (992, 871,
+// 998, 993, 981, 217, 203, 9750, 9755...) saem colados no FIM de linhas de
+// descrição e até DENTRO de valores ('TROCO DO MES 0,58992').
 //
 // Aqui cada item de texto vem com transform[4]=x, transform[5]=y do pdf.js:
 //  1. agrupa por y (tolerância ~3px) e ordena por x → reconstrói LINHAS;
 //  2. identifica as COLUNAS pelo cabeçalho 'Código | Descrição | Referência |
-//     Vencimentos | Descontos' (x dos rótulos) e escolhe o valor da célula mais
-//     próxima da coluna certa;
+//     Vencimentos | Descontos' (x dos rótulos) e escolhe o valor da célula da
+//     MESMA coluna (célula colada de duas colunas é EXPANDIDA e a parte da
+//     coluna pedida é usada);
 //  3. rubricas pelo CÓDIGO fixo: 241→alimentação, 361→combustível,
 //     294→vale_transporte (pag), 981→adiantamento (desconto), 931/937→por_fora;
 //  4. IGNORA trocos (992/871/993/982), INSS (998), contrib. assistencial (203),
-//     dias normais (8781) e o VT referência 217;
-//  5. líquido = valor da linha 'Valor Líquido' no rodapé;
+//     dias normais (8781), faltas (8792/8794/8069) e o VT referência 217;
+//  5. líquido = rótulo 'Valor Líquido' → a linha NUMÉRICA seguinte traz os
+//     TOTAIS colados ('3.700,70 1.046,70 2.654,00'): o do MEIO é o líquido;
+//     sem a linha numérica, total de vencimentos − total de descontos;
 //  6. nome/código/razão social/CNPJ/competência lidos por linha posicional.
 //
 // SEM ÂNCORA DE COLUNAS o valor NUNCA é chutado: devolve null — o chamador usa
 // o caminho antigo por texto (extrairMetadadosPaginaHolerite + extrairValoresDeTexto).
-// Isso fecha o buraco em que o TROCO entrava como valor de alimentação
-// (heurística 'último número da linha' lendo o troco da linha de baixo).
 import type { MetaPaginaHolerite } from './holeritesPdfParser'
 import {
   extrairCompetenciaDeTexto,
@@ -55,6 +58,7 @@ export interface ValoresPosicionais {
 export interface ReciboPosicional {
   meta: MetaPaginaHolerite
   valores: ValoresPosicionais
+  totais?: { vencimentos?: number; descontos?: number }
 }
 
 const TOLERANCIA_Y = 3
@@ -72,8 +76,21 @@ const CODIGO_RUBRICA: Record<string, { campo: keyof ValoresPosicionais; coluna: 
     '937': { campo: 'por_fora', coluna: 'venc' }, // maternidade
   }
 
-// Ignorados: trocos, INSS, contribuição assistencial, dias normais, VT referência
-const CODIGOS_IGNORADOS = new Set(['992', '871', '993', '982', '998', '203', '8781', '217'])
+// Ignorados: trocos, INSS, contribuição assistencial, dias normais, faltas e o
+// VT referência (217)
+const CODIGOS_IGNORADOS = new Set([
+  '992',
+  '871',
+  '993',
+  '982',
+  '998',
+  '203',
+  '8781',
+  '8792',
+  '8794',
+  '8069',
+  '217',
+])
 const DESCRICAO_IGNORADA = /i\.n\.s\.s|\binss\b|contrib.*assist|troco|dias normais/i
 
 // Fallback pela descrição (quando o código não veio ou não é conhecido)
@@ -158,9 +175,9 @@ export function linhasPosicionaisDeItens(items: unknown[]): LinhaPdf[] {
   return linhas
 }
 
-/** Números monetários da linha, expandindo tokens colados ('118,686,00' =
- *  118,68 + 6,00 — desenho colado). Números inteiros (referência/código) ficam
- *  de fora: só contam valores com centavos. */
+/** Números monetários da linha, EXPANDINDO tokens colados: '118,686,00' =
+ *  118,68 + 6,00 (valor + referência) e '1.978,481.978,48' é o MESMO valor
+ *  desenhado 2× (via carbonada — mantém os dois, o dedup da página resolve). */
 function valoresDaLinha(texto: string): { nums: number[]; algumColado: boolean } {
   const nums: number[] = []
   let algumColado = false
@@ -176,13 +193,18 @@ function valoresDaLinha(texto: string): { nums: number[]; algumColado: boolean }
   return { nums, algumColado }
 }
 
+// Cabeçalho da tabela de rubricas (não é o cabeçalho de totais do rodapé)
+const EH_CABECALHO_TABELA = (t: string) =>
+  /vencimentos/i.test(t) && /descontos/i.test(t) && /refer[êe]ncia|descri[çc][ãa]o/i.test(t)
+
 /** x dos rótulos 'Vencimentos' e 'Descontos' no cabeçalho da tabela.
- *  Só considera a linha de cabeçalho (os dois rótulos juntos, que não seja
- *  total/líquido) — a âncora errada degrada a leitura de TODAS as rubricas. */
+ *  Só a linha de cabeçalho da TABELA (com 'Descrição'/'Referência' junto):
+ *  o rodapé também tem 'Vencimentos/Descontos' e uma âncora errada degrada
+ *  TODAS as rubricas. */
 function ancorasColunas(linhas: LinhaPdf[]): { xVenc: number; xDesc: number } | null {
   for (const l of linhas) {
     if (/total|base|l[ií]quido/i.test(l.texto)) continue
-    if (!/vencimentos/i.test(l.texto) || !/descontos/i.test(l.texto)) continue
+    if (!EH_CABECALHO_TABELA(l.texto)) continue
     const cv = l.celulas.find((c) => /vencimentos/i.test(c.str))
     const cd = l.celulas.find((c) => /descontos/i.test(c.str))
     if (cv && cd && cd.x !== cv.x) return { xVenc: cv.x, xDesc: cd.x }
@@ -190,7 +212,32 @@ function ancorasColunas(linhas: LinhaPdf[]): { xVenc: number; xDesc: number } | 
   return null
 }
 
-/** Valor da célula da coluna pedida (mais próxima da âncora); null se ambíguo. */
+/** Parte de UMA célula (que pode conter vários números colados) mais próxima do
+ *  alvo: escolhe o número monetário cujo início esteja mais próximo da largura
+ *  do token. Devolve { n, offsetRelativo (0=antes, 1=depois do meio) }. */
+function númeroMaisPróximoDe(
+  str: string,
+  alvoRelativo: number, // 0 = começo da célula, 1 = fim
+): number | null {
+  const partes = str.match(RE_MONETARIO)
+  if (!partes || !partes.length) return null
+  // posiciona cada parte pelo índice relativo dentro da string
+  let buscou = 0
+  let melhor: { n: number; centro: number } | null = null
+  for (const p of partes) {
+    const i = str.indexOf(p, buscou)
+    buscou = i + p.length
+    const centro = (i + p.length / 2) / str.length
+    if (!melhor || Math.abs(centro - alvoRelativo) < Math.abs(melhor.centro - alvoRelativo)) {
+      melhor = { n: númeroBr(p), centro }
+    }
+  }
+  return melhor ? melhor.n : null
+}
+
+/** Valor da célula da coluna pedida (mais próxima da âncora); null se ambíguo.
+ *  Célula COLADA entre as duas colunas ('791,20791,20DESC...' desenhada sobre o
+ *  meio): expande os números e usa o do lado da coluna pedida. */
 function valorPorColuna(
   linha: LinhaPdf,
   coluna: 'venc' | 'desc',
@@ -198,17 +245,23 @@ function valorPorColuna(
 ): number | null {
   const alvo = coluna === 'venc' ? ancoras.xVenc : ancoras.xDesc
   const outra = coluna === 'venc' ? ancoras.xDesc : ancoras.xVenc
-  let melhor: { d: number; n: number; x: number } | null = null
+  const total = Math.max(ancoras.xDesc - ancoras.xVenc, 1)
+  let melhor: { d: number; n: number; x: number; str: string } | null = null
   for (const c of linha.celulas) {
+    if (!/\d/.test(c.str)) continue
     const partes = c.str.match(RE_MONETARIO)
     if (!partes) continue
-    const n = númeroBr(partes[0])
     const d = Math.abs(c.x - alvo)
-    if (!melhor || d < melhor.d) melhor = { d, n, x: c.x }
+    if (!melhor || d < melhor.d) melhor = { d, n: númeroBr(partes[0]), x: c.x, str: c.str }
   }
   if (!melhor) return null
-  if (Math.abs(melhor.x - outra) < melhor.d) return null // célula da outra coluna
-  return melhor.n
+  // célula estritamente da OUTRA coluna (bem perto dela e longe da nossa)
+  if (Math.abs(melhor.x - outra) < melhor.d) return null
+  if (melhor.d <= total * 0.35) return melhor.n
+  // célula no MEIO (colada/rotulada por cima): separa pelo lado da coluna
+  const relativo = (alvo - melhor.x) / (total * 0.5)
+  const lado = relativo <= 0 ? 0 : 1
+  return númeroMaisPróximoDe(melhor.str, lado)
 }
 
 /** Valor da rubrica APENAS pela coluna certa. Sem âncora de colunas → null
@@ -253,21 +306,74 @@ function lerLinhaRubrica(
   return null
 }
 
-/** Líquido: valor da linha 'Valor Líquido' (coluna direita); sem valor na
- *  linha, aceita o de uma linha seguinte puramente numérica. */
-function lerLiquido(linhas: LinhaPdf[], de: number): number {
+// Rodapé do recibo: os rótulos 'Total de Vencimentos', 'Valor Líquido' e
+// 'Total de Descontos' saem juntos numa linha, e a linha NUMÉRICA seguinte
+// traz os três valores colados ('3.700,70 1.046,70 2.654,00' — o do MEIO é
+// o líquido). Página 56 real: '... 3.700,70 1.046,70 ... 2.654,00'.
+function lerLiquido(
+  linhas: LinhaPdf[],
+  de: number,
+): {
+  líquido: number
+  totais: { vencimentos?: number; descontos?: number }
+} {
+  const totais: { vencimentos?: number; descontos?: number } = {}
   for (let i = de; i < linhas.length; i++) {
-    if (!/l[ií]quido/i.test(linhas[i].texto)) continue
-    const { nums } = valoresDaLinha(linhas[i].texto)
-    if (nums.length) return nums[nums.length - 1]
-    for (let j = i + 1; j <= i + 2 && j < linhas.length; j++) {
-      const t = linhas[j].texto.trim()
-      if (!/^[\d.,\s]*$/.test(t)) break
-      const { nums: n2 } = valoresDaLinha(t)
-      if (n2.length) return n2[n2.length - 1]
+    const t = linhas[i].texto
+    if (!/l[ií]quido/i.test(t)) {
+      // Totais podem vir em linha própria antes do rótulo do líquido
+      if (/total de vencimentos/i.test(t)) {
+        const { nums } = valoresDaLinha(t)
+        if (nums.length) totais.vencimentos = round2(nums[nums.length - 1])
+      }
+      if (/total de descontos/i.test(t)) {
+        const { nums } = valoresDaLinha(t)
+        if (nums.length) totais.descontos = round2(nums[nums.length - 1])
+      }
+      continue
     }
+    const { nums } = valoresDaLinha(t)
+    if (nums.length >= 3) {
+      // rótulos + valores na MESMA linha: vencimentos, descontos, líquido
+      totais.vencimentos = totais.vencimentos ?? round2(nums[nums.length - 3])
+      totais.descontos = totais.descontos ?? round2(nums[nums.length - 2])
+      return { líquido: round2(nums[nums.length - 1]), totais }
+    }
+    if (nums.length === 1) return { líquido: round2(nums[0]), totais }
+    // Rótulo sozinho: a linha seguinte traz os totais colados — o do MEIO é
+    // o líquido (vencimentos, descontos, líquido). Com 2 números, líquido é o
+    // último. Desempate: valida contra vencimentos − descontos.
+    for (let j = i + 1; j <= i + 3 && j < linhas.length; j++) {
+      const tj = linhas[j].texto.trim()
+      if (!/^[\d.,\s]*$/.test(tj)) break
+      const { nums: n2 } = valoresDaLinha(tj)
+      if (!n2.length) continue
+      let líquido: number
+      if (n2.length >= 3) {
+        totais.vencimentos = totais.vencimentos ?? round2(n2[n2.length - 3])
+        totais.descontos = totais.descontos ?? round2(n2[n2.length - 2])
+        líquido = round2(n2[n2.length - 1])
+      } else {
+        líquido = round2(n2[n2.length - 1])
+      }
+      if (
+        totais.vencimentos != null &&
+        totais.descontos != null &&
+        Math.abs(totais.vencimentos - totais.descontos - líquido) < 0.02
+      ) {
+        return { líquido, totais }
+      }
+      return { líquido, totais }
+    }
+    if (totais.vencimentos != null && totais.descontos != null) {
+      return {
+        líquido: round2(totais.vencimentos - totais.descontos),
+        totais,
+      }
+    }
+    return { líquido: 0, totais }
   }
-  return 0
+  return { líquido: 0, totais }
 }
 
 function lerMetadados(
@@ -375,11 +481,13 @@ function lerReciboDeLinhasPdf(linhas: LinhaPdf[], pag: number): ReciboPosicional
   for (let i = idxMarcador + 1; i < linhas.length; i++) {
     const r = lerLinhaRubrica(linhas[i], ancoras)
     if (!r) continue
-    valores[r.campo] = round2((valores[r.campo] || 0) + r.valor)
+    // Cada recibo aparece 2× na página (via carbonada) — a ÚLTIMA leitura vence
+    // (é a cópia completa); linhas repetidas NÃO são somadas.
+    valores[r.campo] = round2(r.valor)
   }
-  const líquido = lerLiquido(linhas, idxMarcador)
+  const { líquido, totais } = lerLiquido(linhas, idxMarcador)
   if (líquido > 0) valores.salario_liquido = round2(líquido)
-  return { meta, valores }
+  return { meta, valores, totais }
 }
 
 /** Recibo de UMA página a partir dos itens do pdf.js (com transform). null sem
