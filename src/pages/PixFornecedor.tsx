@@ -79,10 +79,14 @@ import {
   mesDeDataIso,
   STATUS_PIX,
   type RegistroPixCompleto,
+  type LinhaPixImportada,
 } from '@/services/pixFornecedor'
 interface Props {
   lojaId: string
 }
+
+// Colunas ordenáveis do cabeçalho da grade (clique alterna asc → desc → neutro).
+type ColunaOrdemPix = 'data' | 'fornecedor' | 'chave_pix' | 'descricao' | 'valor' | 'status'
 
 export default function PixFornecedor({ lojaId }: Props) {
   const { toast } = useToast()
@@ -197,52 +201,6 @@ export default function PixFornecedor({ lojaId }: Props) {
     )
   }
 
-  const linhasOrdenadas = useMemo(() => {
-    if (!ordem) return filtrados
-    const fator = ordem.dir === 'asc' ? 1 : -1
-    const copia = [...filtrados]
-    copia.sort((a, b) => {
-      switch (ordem.col) {
-        case 'data':
-          return a.data.localeCompare(b.data) * fator
-        case 'fornecedor':
-          return (a.fornecedor_nome || '').localeCompare(b.fornecedor_nome || '', 'pt-BR') * fator
-        case 'chave_pix':
-          return (a.chave_pix || '').localeCompare(b.chave_pix || '', 'pt-BR') * fator
-        case 'descricao':
-          return (a.descricao || '').localeCompare(b.descricao || '', 'pt-BR') * fator
-        case 'valor':
-          return ((a.valor ?? 0) - (b.valor ?? 0)) * fator
-        case 'status':
-          return (a.status || '').localeCompare(b.status || '', 'pt-BR') * fator
-        default:
-          return 0
-      }
-    })
-    return copia
-  }, [filtrados, ordem])
-
-  /** Cabeçalho clicável: alterna asc → desc → neutro e mostra o indicador. */
-  const cabecalhoOrdenavel = (col: ColunaOrdemPix, label: string, alinharDireita = false) => {
-    const ativo = ordem?.col === col
-    const Icone = ativo ? (ordem.dir === 'asc' ? ArrowUp : ArrowDown) : ArrowUpDown
-    return (
-      <TableHead className={alinharDireita ? 'text-right' : undefined}>
-        <button
-          type="button"
-          onClick={() => alternarOrdem(col)}
-          aria-label={`Ordenar por ${label}`}
-          className={`inline-flex items-center gap-1 uppercase text-xs font-medium ${
-            ativo ? 'text-foreground' : 'text-muted-foreground'
-          } hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring`}
-        >
-          {label}
-          <Icone className="h-3 w-3" aria-hidden="true" />
-        </button>
-      </TableHead>
-    )
-  }
-
   const carregar = useCallback(async () => {
     if (!lojaEfetiva) return
     setCarregando(true)
@@ -310,6 +268,52 @@ export default function PixFornecedor({ lojaId }: Props) {
 
   const totais = useMemo(() => calcularTotaisPix(filtrados), [filtrados])
 
+  const linhasOrdenadas = useMemo(() => {
+    if (!ordem) return filtrados
+    const fator = ordem.dir === 'asc' ? 1 : -1
+    const copia = [...filtrados]
+    copia.sort((a, b) => {
+      switch (ordem.col) {
+        case 'data':
+          return a.data.localeCompare(b.data) * fator
+        case 'fornecedor':
+          return (a.fornecedor_nome || '').localeCompare(b.fornecedor_nome || '', 'pt-BR') * fator
+        case 'chave_pix':
+          return (a.chave_pix || '').localeCompare(b.chave_pix || '', 'pt-BR') * fator
+        case 'descricao':
+          return (a.descricao || '').localeCompare(b.descricao || '', 'pt-BR') * fator
+        case 'valor':
+          return ((a.valor ?? 0) - (b.valor ?? 0)) * fator
+        case 'status':
+          return (a.status || '').localeCompare(b.status || '', 'pt-BR') * fator
+        default:
+          return 0
+      }
+    })
+    return copia
+  }, [filtrados, ordem])
+
+  /** Cabeçalho clicável: alterna asc → desc → neutro e mostra o indicador. */
+  const cabecalhoOrdenavel = (col: ColunaOrdemPix, label: string, alinharDireita = false) => {
+    const ativo = ordem?.col === col
+    const Icone = ativo ? (ordem.dir === 'asc' ? ArrowUp : ArrowDown) : ArrowUpDown
+    return (
+      <TableHead className={alinharDireita ? 'text-right' : undefined}>
+        <button
+          type="button"
+          onClick={() => alternarOrdem(col)}
+          aria-label={`Ordenar por ${label}`}
+          className={`inline-flex items-center gap-1 uppercase text-xs font-medium ${
+            ativo ? 'text-foreground' : 'text-muted-foreground'
+          } hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring`}
+        >
+          {label}
+          <Icone className="h-3 w-3" aria-hidden="true" />
+        </button>
+      </TableHead>
+    )
+  }
+
   // Semanas disponíveis (domingo–sábado) a partir das datas dos registros.
   const opcoesSemanas = useMemo(() => {
     const semanas = new Set<string>()
@@ -343,90 +347,6 @@ export default function PixFornecedor({ lojaId }: Props) {
       if (todosSelecionados) return new Set()
       return new Set(selecionaveis.map((r) => r.id))
     })
-  }
-
-  const lerPlanilha = async (arquivo: File) => {
-    const XLSX = await import('xlsx')
-    const buffer = await arquivo.arrayBuffer()
-    // cellDates: true + raw: false — datas chegam como texto formatado (ou Date),
-    // nunca como número de série do Excel (padrão do parser do Fornecedor).
-    const wb = XLSX.read(buffer, { type: 'array', cellDates: true })
-    const aba = wb.Sheets[wb.SheetNames[0]]
-    const brutas = XLSX.utils.sheet_to_json<Record<string, unknown>>(aba, {
-      defval: '',
-      raw: false,
-    })
-    const linhas: LinhaPreview[] = []
-    brutas.forEach((bruta, i) => {
-      const chave = (candidatos: string[]) => {
-        for (const c of candidatos) {
-          const achou = Object.keys(bruta).find((k) =>
-            k
-              .toLowerCase()
-              .normalize('NFD')
-              .replace(/[\u0300-\u036f]/g, '')
-              .includes(c),
-          )
-          if (achou && String(bruta[achou] ?? '').toString() !== '') return bruta[achou]
-        }
-        return ''
-      }
-      const normalizada = normalizarLinhaPix({
-        data: chave(['data', 'vencimento', 'pagamento']),
-        fornecedor: chave(['fornecedor']),
-        chave_pix: chave(['chave', 'pix']),
-        valor: chave(['valor', 'total']),
-        status: chave(['status', 'situacao']),
-        descricao: chave(['descricao', 'historico', 'obs']),
-      })
-      linhas.push({ ...normalizada, linha: i + 2, erro: validarLinhaPix(normalizada) })
-    })
-    setNomeArquivo(arquivo.name)
-    setPreview(linhas)
-  }
-
-  const confirmarImportacao = async () => {
-    const validas = preview.filter((p) => !p.erro)
-    if (!validas.length) {
-      toast({ title: 'Nenhuma linha válida para importar', variant: 'destructive' })
-      return
-    }
-    // Bloqueio preventivo: alguma competência das linhas está fechada?
-    for (const p of validas) {
-      const mes = mesDeDataIso(p.data)
-      if (mes && mesesFechados.has(mes)) {
-        toast({
-          title: 'Competência fechada',
-          description: `Lançamentos de ${mes.split('-')[1]}/${mes.split('-')[0]} desta loja não podem mais ser criados. Solicite a reabertura ao Financeiro.`,
-          variant: 'destructive',
-        })
-        return
-      }
-    }
-    setImportando(true)
-    const resultado: ResultadoImportacaoPix = { inseridos: 0, atualizados: 0, falhas: [] }
-    for (const p of validas) {
-      try {
-        const existente = await buscarExistentePix(lojaEfetiva, p.data, p.fornecedor)
-        const tipo = await upsertPix(lojaEfetiva, p, existente)
-        if (tipo === 'inserido') resultado.inseridos += 1
-        else resultado.atualizados += 1
-      } catch (e: any) {
-        resultado.falhas.push({ linha: p.linha, motivo: String(e?.message ?? e) })
-      }
-    }
-    setImportando(false)
-    setDialogImportar(false)
-    setPreview([])
-    setNomeArquivo('')
-    toast({
-      title: `Importação concluída: ${resultado.inseridos} inseridos, ${resultado.atualizados} atualizados${
-        resultado.falhas.length ? `, ${resultado.falhas.length} com falha` : ''
-      }`,
-      variant: resultado.falhas.length ? 'destructive' : 'default',
-    })
-    carregar()
-    recarregarNomesBase()
   }
 
   const bloqueadoPara = (dataIso: string): boolean => {
@@ -486,14 +406,14 @@ export default function PixFornecedor({ lojaId }: Props) {
     const valor = Number(String(form.valor).replace(/\./g, '').replace(',', '.')) || 0
     setSalvando(true)
     try {
-      const linha: LinhaPixImportada = {
+      const linha = {
         data: normalizarData(form.data),
         fornecedor: capitalizarTitulo(form.fornecedor.trim()),
         chave_pix: form.chave_pix.trim(),
         valor,
         status: form.status,
         descricao: form.descricao.trim(),
-      }
+      } satisfies LinhaPixImportada
       if (editandoId) {
         if (bloqueadoPara(linha.data)) {
           toast({ title: 'Competência fechada', variant: 'destructive' })
@@ -1028,77 +948,6 @@ export default function PixFornecedor({ lojaId }: Props) {
           </TableBody>
         </Table>
       </div>
-
-      <Dialog open={dialogImportar} onOpenChange={setDialogImportar}>
-        <DialogContent className="max-w-3xl">
-          <DialogHeader>
-            <DialogTitle>Importar Planilha (Aba Pix)</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div>
-              <Label htmlFor="arquivo-pix">Arquivo XLSX</Label>
-              <Input
-                id="arquivo-pix"
-                ref={inputArquivo}
-                type="file"
-                accept=".xlsx,.xls"
-                onChange={(e) => {
-                  const f = e.target.files?.[0]
-                  if (f) lerPlanilha(f)
-                }}
-              />
-            </div>
-            {nomeArquivo && (
-              <p className="text-sm text-muted-foreground">
-                Arquivo: {nomeArquivo} — {preview.length} linha(s) lida(s). Confira o preview antes
-                de gravar.
-              </p>
-            )}
-            {preview.length > 0 && (
-              <div className="max-h-72 overflow-auto rounded-md border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Linha</TableHead>
-                      <TableHead>Data</TableHead>
-                      <TableHead>Fornecedor</TableHead>
-                      <TableHead className="text-right">Valor</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Chave Pix</TableHead>
-                      <TableHead>Ocorrência</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {preview.map((p) => (
-                      <TableRow key={p.linha}>
-                        <TableCell>{p.linha}</TableCell>
-                        <TableCell>{p.data ? formatarDataBR(p.data) : '—'}</TableCell>
-                        <TableCell>{p.fornecedor || '—'}</TableCell>
-                        <TableCell className="text-right">
-                          {p.valor ? formatarValorBR(p.valor) : '—'}
-                        </TableCell>
-                        <TableCell>{p.status}</TableCell>
-                        <TableCell>{p.chave_pix || '—'}</TableCell>
-                        <TableCell className={p.erro ? 'text-destructive' : ''}>
-                          {p.erro ?? 'Ok'}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setDialogImportar(false)}>
-                Cancelar
-              </Button>
-              <Button onClick={confirmarImportacao} disabled={importando || !preview.length}>
-                {importando ? 'Gravando...' : 'Confirmar Importação'}
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
 
       <Dialog open={dialogForm} onOpenChange={setDialogForm}>
         <DialogContent>

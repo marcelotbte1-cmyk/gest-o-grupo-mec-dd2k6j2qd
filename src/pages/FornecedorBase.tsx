@@ -10,6 +10,7 @@
  * Texto linear, sem badges.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/contexts/AuthContext'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
@@ -65,6 +66,9 @@ interface Props {
   lojaId: string
 }
 
+// Colunas ordenáveis do cabeçalho da grade (clique alterna asc → desc → neutro).
+type ColunaOrdemFornecedor = 'data' | 'fornecedor' | 'entrada' | 'saida' | 'saldo' | 'pagamento'
+
 export default function FornecedorBase({ lojaId }: Props) {
   const { toast } = useToast()
   const { user, perfil, isAdmin, lojaAtiva, lojasAutorizadas } = useAuth()
@@ -119,6 +123,7 @@ export default function FornecedorBase({ lojaId }: Props) {
     tipo: 'saida' as 'entrada' | 'saida',
     fornecedor_nome: '',
     valor: '',
+    observacao: '',
   })
   const [salvandoValor, setSalvandoValor] = useState(false)
   const [processandoAuditoria, setProcessandoAuditoria] = useState<string | null>(null)
@@ -129,6 +134,47 @@ export default function FornecedorBase({ lojaId }: Props) {
   const [mesFechamento, setMesFechamento] = useState(
     `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
   )
+
+  // Ordenação do cabeçalho da grade: coluna ativa + direção (asc/desc).
+  const [ordem, setOrdem] = useState<{
+    col: ColunaOrdemFornecedor
+    dir: 'asc' | 'desc'
+  } | null>(null)
+
+  const alternarOrdem = (col: ColunaOrdemFornecedor) => {
+    setOrdem((atual) =>
+      atual?.col === col
+        ? atual.dir === 'asc'
+          ? { col, dir: 'desc' }
+          : null
+        : { col, dir: 'asc' },
+    )
+  }
+
+  /** Cabeçalho clicável: alterna asc → desc → neutro e mostra o indicador. */
+  const cabecalhoOrdenavel = (
+    col: ColunaOrdemFornecedor,
+    label: string,
+    alinharDireita = false,
+  ) => {
+    const ativo = ordem?.col === col
+    const Icone = ativo ? (ordem.dir === 'asc' ? ArrowUp : ArrowDown) : ArrowUpDown
+    return (
+      <TableHead className={alinharDireita ? 'text-right' : undefined}>
+        <button
+          type="button"
+          onClick={() => alternarOrdem(col)}
+          aria-label={`Ordenar por ${label}`}
+          className={`inline-flex items-center gap-1 uppercase text-xs font-medium ${
+            ativo ? 'text-foreground' : 'text-muted-foreground'
+          } hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring`}
+        >
+          {label}
+          <Icone className="h-3 w-3" aria-hidden="true" />
+        </button>
+      </TableHead>
+    )
+  }
 
   const carregar = useCallback(async () => {
     if (!lojaEfetivaId) return
@@ -165,7 +211,7 @@ export default function FornecedorBase({ lojaId }: Props) {
   const linhasComSaldo = useMemo(() => {
     const porId = new Map((livro?.linhas ?? []).map((l) => [l.id, l]))
     let corrente = livro?.saldoInicial ?? 0
-    return valoresCompetencia.map((v) => {
+    const montadas = valoresCompetencia.map((v) => {
       const doLivro = porId.get(v.id)
       if (!filtroFornecedor || filtroFornecedor === 'todos') {
         if (doLivro) corrente = doLivro.saldo
@@ -174,7 +220,45 @@ export default function FornecedorBase({ lojaId }: Props) {
       corrente += (v.tipo === 'entrada' ? 1 : -1) * (Number(v.valor) || 0)
       return { registro: v, saldo: corrente }
     })
-  }, [valoresCompetencia, livro, filtroFornecedor])
+    if (!ordem) return montadas
+    const fator = ordem.dir === 'asc' ? 1 : -1
+    const copia = [...montadas]
+    copia.sort((a, b) => {
+      const va = a.registro
+      const vb = b.registro
+      switch (ordem.col) {
+        case 'data':
+          return (
+            fator *
+            String(va.data || va.mes || '').localeCompare(String(vb.data || vb.mes || ''), 'pt-BR')
+          )
+        case 'fornecedor':
+          return fator * va.fornecedor.localeCompare(vb.fornecedor, 'pt-BR')
+        case 'entrada':
+          return (
+            fator *
+            ((va.tipo === 'entrada' ? Number(va.valor) || 0 : 0) -
+              (vb.tipo === 'entrada' ? Number(vb.valor) || 0 : 0))
+          )
+        case 'saida':
+          return (
+            fator *
+            ((va.tipo === 'entrada' ? 0 : Number(va.valor) || 0) -
+              (vb.tipo === 'entrada' ? 0 : Number(vb.valor) || 0))
+          )
+        case 'saldo':
+          return fator * (a.saldo - b.saldo)
+        case 'pagamento': {
+          const pagoA = situacaoPagamentoValor(va).pago ? 1 : 0
+          const pagoB = situacaoPagamentoValor(vb).pago ? 1 : 0
+          return fator * (pagoA - pagoB)
+        }
+        default:
+          return 0
+      }
+    })
+    return copia
+  }, [valoresCompetencia, livro, filtroFornecedor, ordem])
 
   const abrirNovoValor = () => {
     setEditandoValor(null)
@@ -183,6 +267,7 @@ export default function FornecedorBase({ lojaId }: Props) {
       tipo: 'saida',
       fornecedor_nome: '',
       valor: '',
+      observacao: '',
     })
     setDialogValor(true)
   }
@@ -202,6 +287,7 @@ export default function FornecedorBase({ lojaId }: Props) {
       tipo: (v.tipo as 'entrada' | 'saida') || 'saida',
       fornecedor_nome: v.fornecedor,
       valor: String(v.valor ?? ''),
+      observacao: v.observacao || '',
     })
     setDialogValor(true)
   }
@@ -231,7 +317,7 @@ export default function FornecedorBase({ lojaId }: Props) {
         categoria: '',
         valor,
         quantidade: 1,
-        observacao: '',
+        observacao: formValor.observacao.trim(),
         tipo: formValor.tipo,
         data: formValor.data,
       })
@@ -474,12 +560,12 @@ export default function FornecedorBase({ lojaId }: Props) {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Data</TableHead>
-              <TableHead>Fornecedor</TableHead>
-              <TableHead className="text-right">Entrada</TableHead>
-              <TableHead className="text-right">Saída</TableHead>
-              <TableHead className="text-right">Saldo</TableHead>
-              <TableHead>Pagamento</TableHead>
+              {cabecalhoOrdenavel('data', 'Data')}
+              {cabecalhoOrdenavel('fornecedor', 'Fornecedor')}
+              {cabecalhoOrdenavel('entrada', 'Entrada', true)}
+              {cabecalhoOrdenavel('saida', 'Saída', true)}
+              {cabecalhoOrdenavel('saldo', 'Saldo', true)}
+              {cabecalhoOrdenavel('pagamento', 'Pagamento')}
               <TableHead>Auditoria</TableHead>
               <TableHead className="text-right">Ações</TableHead>
             </TableRow>
@@ -507,7 +593,14 @@ export default function FornecedorBase({ lojaId }: Props) {
                     <TableCell>
                       {v.data ? formatarDataBR(String(v.data).slice(0, 10)) : v.mes}
                     </TableCell>
-                    <TableCell>{v.fornecedor}</TableCell>
+                    <TableCell>
+                      {v.fornecedor}
+                      {v.observacao ? (
+                        <span className="block text-xs text-muted-foreground italic">
+                          {v.observacao}
+                        </span>
+                      ) : null}
+                    </TableCell>
                     <TableCell className="text-right text-emerald-700">
                       {entrada ? formatarValorBR(entrada) : ''}
                     </TableCell>
@@ -626,6 +719,16 @@ export default function FornecedorBase({ lojaId }: Props) {
                 inputMode="decimal"
                 value={formValor.valor}
                 onChange={(e) => setFormValor({ ...formValor, valor: e.target.value })}
+              />
+            </div>
+            <div>
+              <Label htmlFor="valor-observacao">Observação (Opcional)</Label>
+              <Input
+                id="valor-observacao"
+                type="text"
+                placeholder="Ex: pagamento adiantado, ajuste de saldo..."
+                value={formValor.observacao}
+                onChange={(e) => setFormValor({ ...formValor, observacao: e.target.value })}
               />
             </div>
             <p className="text-sm text-muted-foreground">

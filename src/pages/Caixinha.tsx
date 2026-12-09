@@ -85,6 +85,7 @@ export interface LinhaCaixinhaItem extends LinhaCaixinhaItemBase {
   lojaDestinoId?: string | null
   auditoriaFechadaEm?: string | null
   despesasGeradasIds?: string[]
+  observacao?: string
 }
 
 export const Caixinha: React.FC = () => {
@@ -209,6 +210,7 @@ export const Caixinha: React.FC = () => {
   const [novoTipo, setNovoTipo] = useState<'debito' | 'credito'>('debito')
   const [novoValor, setNovoValor] = useState<string>('')
   const [novoRecibo, setNovoRecibo] = useState('')
+  const [novaObservacao, setNovaObservacao] = useState('')
   const [salvandoManual, setSalvandoManual] = useState(false)
 
   // Origens pré-cadastradas FIXAS para lançamentos do tipo ENTRADA (seleção fechada,
@@ -314,6 +316,7 @@ export const Caixinha: React.FC = () => {
           lojaDestinoId: r.loja_destino_id || null,
           auditoriaFechadaEm: r.auditoria_fechada_em || null,
           despesasGeradasIds: Array.isArray(r.despesas_geradas_ids) ? r.despesas_geradas_ids : [],
+          observacao: r.observacao || '',
         }
       })
 
@@ -578,6 +581,7 @@ export const Caixinha: React.FC = () => {
           debito,
           valor: valorNum,
           numero_recibo_debito: novoTipo === 'debito' ? novoRecibo.trim() : '',
+          observacao: novaObservacao.trim(),
         })
         await registrarAuditoriaCaixinha({
           usuarioId: user?.id,
@@ -617,6 +621,7 @@ export const Caixinha: React.FC = () => {
           debito,
           valor: valorNum,
           numero_recibo_debito: novoTipo === 'debito' ? novoRecibo.trim() : '',
+          observacao: novaObservacao.trim(),
           usuario_id: user?.id,
           chave_dedup: chaveDedup,
         })
@@ -632,6 +637,7 @@ export const Caixinha: React.FC = () => {
       setNovaDescricao('')
       setNovoValor('')
       setNovoRecibo('')
+      setNovaObservacao('')
       await carregarMovimentos()
     } catch (err: any) {
       toast({
@@ -653,6 +659,7 @@ export const Caixinha: React.FC = () => {
     setNovoTipo(m.credito > 0 ? 'credito' : 'debito')
     setNovoValor(String(m.credito > 0 ? m.credito : (m.debito ?? 0)))
     setNovoRecibo(m.numeroReciboDebito || '')
+    setNovaObservacao(m.observacao || '')
     setModalNovoAberto(true)
   }
 
@@ -662,6 +669,7 @@ export const Caixinha: React.FC = () => {
     setNovaDescricao('')
     setNovoValor('')
     setNovoRecibo('')
+    setNovaObservacao('')
     setNovoTipo('debito') // Saída por padrão (fornecedores); Entrada troca para seleção fechada
     setModalNovoAberto(true)
   }
@@ -1070,6 +1078,11 @@ export const Caixinha: React.FC = () => {
                       {/* DESCRIÇÃO */}
                       <td className="p-2 border-r border-slate-200 text-slate-900 font-sans font-medium">
                         {m.descricao}
+                        {m.observacao ? (
+                          <span className="block text-[10px] font-normal text-slate-500 italic">
+                            {m.observacao}
+                          </span>
+                        ) : null}
                       </td>
 
                       {/* CREDITO */}
@@ -1330,29 +1343,6 @@ export const Caixinha: React.FC = () => {
                       <option key={sug} value={sug} />
                     ))}
                   </datalist>
-
-                  {/* Chips de clique rápido das descrições fixas mais frequentes */}
-                  <div className="flex flex-wrap gap-1 pt-1">
-                    {[
-                      'VR Domingo / Feriado',
-                      'Material de Escritório',
-                      'Material de Limpeza',
-                      'Vale Transporte',
-                      'Uber/99 entregas',
-                      'Alimentação Funcionário',
-                      'Manutenção Loja',
-                      'Água não vendável',
-                    ].map((chip) => (
-                      <button
-                        key={chip}
-                        type="button"
-                        onClick={() => setNovaDescricao(chip)}
-                        className="px-1.5 py-0.5 text-[10px] rounded border border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
-                      >
-                        {chip}
-                      </button>
-                    ))}
-                  </div>
                 </>
               )}
             </div>
@@ -1371,6 +1361,20 @@ export const Caixinha: React.FC = () => {
                 />
               </div>
             )}
+
+            <div className="space-y-1">
+              <label htmlFor="caixinha-observacao" className="font-semibold text-slate-700 block">
+                Observação (Opcional)
+              </label>
+              <Input
+                id="caixinha-observacao"
+                type="text"
+                placeholder="Ex: pagamento adiantado, ajuste de saldo..."
+                value={novaObservacao}
+                onChange={(e) => setNovaObservacao(e.target.value)}
+                className="h-8 text-xs"
+              />
+            </div>
 
             <DialogFooter className="pt-2">
               <Button

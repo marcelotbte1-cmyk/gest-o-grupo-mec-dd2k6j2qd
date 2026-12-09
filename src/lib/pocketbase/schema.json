@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-09T23:13:36.811Z",
+  "generatedAt": "2026-12-09T23:29:56.016Z",
   "collections": [
     {
       "name": "users",
@@ -1373,6 +1373,12 @@
         {
           "name": "despesas_geradas_ids",
           "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacao",
+          "type": "text",
           "required": false,
           "system": false
         }
