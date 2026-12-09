@@ -17,8 +17,10 @@
 //  5. líquido = valor da linha 'Valor Líquido' no rodapé;
 //  6. nome/código/razão social/CNPJ/competência lidos por linha posicional.
 //
-// Sem posição (itens sem transform) devolve null → o chamador usa o caminho
-// antigo por texto (extrairMetadadosPaginaHolerite + extrairValoresDeTexto).
+// SEM ÂNCORA DE COLUNAS o valor NUNCA é chutado: devolve null — o chamador usa
+// o caminho antigo por texto (extrairMetadadosPaginaHolerite + extrairValoresDeTexto).
+// Isso fecha o buraco em que o TROCO entrava como valor de alimentação
+// (heurística 'último número da linha' lendo o troco da linha de baixo).
 import type { MetaPaginaHolerite } from './holeritesPdfParser'
 import {
   extrairCompetenciaDeTexto,
@@ -174,7 +176,9 @@ function valoresDaLinha(texto: string): { nums: number[]; algumColado: boolean }
   return { nums, algumColado }
 }
 
-/** x dos rótulos 'Vencimentos' e 'Descontos' no cabeçalho da tabela. */
+/** x dos rótulos 'Vencimentos' e 'Descontos' no cabeçalho da tabela.
+ *  Só considera a linha de cabeçalho (os dois rótulos juntos, que não seja
+ *  total/líquido) — a âncora errada degrada a leitura de TODAS as rubricas. */
 function ancorasColunas(linhas: LinhaPdf[]): { xVenc: number; xDesc: number } | null {
   for (const l of linhas) {
     if (/total|base|l[ií]quido/i.test(l.texto)) continue
@@ -207,21 +211,17 @@ function valorPorColuna(
   return melhor.n
 }
 
-/** Valor da rubrica: coluna certa primeiro; sem âncora, heurística —
- *  token colado = valor primeiro ('118,686,00'), senão último número da linha. */
+/** Valor da rubrica APENAS pela coluna certa. Sem âncora de colunas → null
+ *  (o chamador cai no parser por texto): sem a âncora, um valor da linha
+ *  vizinha (TROCO etc.) era lido no lugar — heurística banida de propósito. */
 function escolherValor(
   linha: LinhaPdf,
   coluna: 'venc' | 'desc',
   ancoras: ReturnType<typeof ancorasColunas>,
 ): number | null {
-  if (ancoras) {
-    const v = valorPorColuna(linha, coluna, ancoras)
-    if (v != null && v > 0) return v
-  }
-  const { nums, algumColado } = valoresDaLinha(linha.texto)
-  if (!nums.length) return null
-  if (algumColado) return nums[0]
-  return nums[nums.length - 1]
+  if (!ancoras) return null
+  const v = valorPorColuna(linha, coluna, ancoras)
+  return v != null && v > 0 ? v : null
 }
 
 function lerLinhaRubrica(
@@ -242,12 +242,12 @@ function lerLinhaRubrica(
   if (código && CODIGO_RUBRICA[código]) {
     const { campo, coluna } = CODIGO_RUBRICA[código]
     const valor = escolherValor(linha, coluna, ancoras)
-    return valor != null && valor > 0 ? { campo, valor } : null
+    return valor != null ? { campo, valor } : null
   }
   for (const [re, campo, coluna] of RUBRICA_POR_DESCRICAO) {
     if (re.test(descrição)) {
       const valor = escolherValor(linha, coluna, ancoras)
-      return valor != null && valor > 0 ? { campo, valor } : null
+      return valor != null ? { campo, valor } : null
     }
   }
   return null

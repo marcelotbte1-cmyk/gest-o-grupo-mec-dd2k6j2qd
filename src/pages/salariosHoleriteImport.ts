@@ -371,7 +371,11 @@ export async function extrairHoleritesDoPdf(
       // Dedup dupla via carbonada: primeira ocorrência vence.
       if (anterior) continue
 
-      let registroLojaCodigo: string | undefined
+      // Casamento CNPJ → loja de registro. CNPJ não casou com nenhuma loja:
+      // cai na RETAGUARDA ('escritorio') — nunca espalha o colaborador por uma
+      // loja errada nem deixa a coluna vazia (caso real: todos 'escritorio'
+      // por CNPJ que não casava; agora o CNPJ vem do parser posicional).
+      let registroLojaCodigo: string = 'RET'
       if (cnpj) {
         const { loja } = casarLojaPorEmpresa(
           razão,
@@ -379,7 +383,7 @@ export async function extrairHoleritesDoPdf(
           empresasRecs,
           lojasRecs as unknown as Loja[],
         )
-        registroLojaCodigo = loja?.codigo?.trim() || undefined
+        registroLojaCodigo = loja?.codigo?.trim() || 'RET'
       }
 
       porChave.set(chave, {
