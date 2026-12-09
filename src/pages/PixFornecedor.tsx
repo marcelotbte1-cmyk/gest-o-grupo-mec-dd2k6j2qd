@@ -1,8 +1,8 @@
 /**
  * Pix Fornecedor (L06 e L11) — controle de pagamentos via PIX por fornecedor.
- * Importação XLSX (aba PIX) com preview antes de gravar, chave única loja+data+
- * fornecedor (importar 2x não duplica), grade com filtros por período/fornecedor/
- * status, totais no cabeçalho e cadastro/edição manual.
+ * Grade com cabeçalho ordenável (Data, Fornecedor, Chave Pix, Descrição, Valor,
+ * Status), filtros por fornecedor/status/competência/semana, totais no
+ * cabeçalho e cadastro/edição manual.
  * Evolução 0269: lançamento da loja nasce 'a pagar' (status_pagamento), auditoria
  * do Financeiro, marcar pago (individual/lote por seleção), colunas Status e
  * Auditoria, fechar/reabrir competência e Base de Fornecedores no cabeçalho.
@@ -26,6 +26,7 @@
  * Texto linear, sem badges.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react'
 import pb from '@/lib/pocketbase/client'
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/contexts/AuthContext'
@@ -63,8 +64,6 @@ import {
   upsertPix,
   excluirPix,
   buscarExistentePix,
-  normalizarLinhaPix,
-  validarLinhaPix,
   normalizarData,
   formatarDataBR,
   formatarValorBR,
@@ -80,16 +79,9 @@ import {
   mesDeDataIso,
   STATUS_PIX,
   type RegistroPixCompleto,
-  type LinhaPixImportada,
-  type ResultadoImportacaoPix,
 } from '@/services/pixFornecedor'
 interface Props {
   lojaId: string
-}
-
-interface LinhaPreview extends LinhaPixImportada {
-  linha: number
-  erro: string | null
 }
 
 export default function PixFornecedor({ lojaId }: Props) {
@@ -141,10 +133,6 @@ export default function PixFornecedor({ lojaId }: Props) {
   const competenciaEfetiva =
     filtroCompetencia ||
     `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`
-  const [dialogImportar, setDialogImportar] = useState(false)
-  const [preview, setPreview] = useState<LinhaPreview[]>([])
-  const [nomeArquivo, setNomeArquivo] = useState('')
-  const [importando, setImportando] = useState(false)
   const [dialogForm, setDialogForm] = useState(false)
   const [editandoId, setEditandoId] = useState<string | null>(null)
   const [form, setForm] = useState({
@@ -195,7 +183,65 @@ export default function PixFornecedor({ lojaId }: Props) {
   const [mesFechamento, setMesFechamento] = useState('')
   const [processandoFechamento, setProcessandoFechamento] = useState(false)
   const [mesesFechados, setMesesFechados] = useState<Set<string>>(new Set())
-  const inputArquivo = useRef<HTMLInputElement>(null)
+
+  // Ordenação do cabeçalho da grade: coluna ativa + direção (asc/desc).
+  const [ordem, setOrdem] = useState<{ col: ColunaOrdemPix; dir: 'asc' | 'desc' } | null>(null)
+
+  const alternarOrdem = (col: ColunaOrdemPix) => {
+    setOrdem((atual) =>
+      atual?.col === col
+        ? atual.dir === 'asc'
+          ? { col, dir: 'desc' }
+          : null
+        : { col, dir: 'asc' },
+    )
+  }
+
+  const linhasOrdenadas = useMemo(() => {
+    if (!ordem) return filtrados
+    const fator = ordem.dir === 'asc' ? 1 : -1
+    const copia = [...filtrados]
+    copia.sort((a, b) => {
+      switch (ordem.col) {
+        case 'data':
+          return a.data.localeCompare(b.data) * fator
+        case 'fornecedor':
+          return (a.fornecedor_nome || '').localeCompare(b.fornecedor_nome || '', 'pt-BR') * fator
+        case 'chave_pix':
+          return (a.chave_pix || '').localeCompare(b.chave_pix || '', 'pt-BR') * fator
+        case 'descricao':
+          return (a.descricao || '').localeCompare(b.descricao || '', 'pt-BR') * fator
+        case 'valor':
+          return ((a.valor ?? 0) - (b.valor ?? 0)) * fator
+        case 'status':
+          return (a.status || '').localeCompare(b.status || '', 'pt-BR') * fator
+        default:
+          return 0
+      }
+    })
+    return copia
+  }, [filtrados, ordem])
+
+  /** Cabeçalho clicável: alterna asc → desc → neutro e mostra o indicador. */
+  const cabecalhoOrdenavel = (col: ColunaOrdemPix, label: string, alinharDireita = false) => {
+    const ativo = ordem?.col === col
+    const Icone = ativo ? (ordem.dir === 'asc' ? ArrowUp : ArrowDown) : ArrowUpDown
+    return (
+      <TableHead className={alinharDireita ? 'text-right' : undefined}>
+        <button
+          type="button"
+          onClick={() => alternarOrdem(col)}
+          aria-label={`Ordenar por ${label}`}
+          className={`inline-flex items-center gap-1 uppercase text-xs font-medium ${
+            ativo ? 'text-foreground' : 'text-muted-foreground'
+          } hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring`}
+        >
+          {label}
+          <Icone className="h-3 w-3" aria-hidden="true" />
+        </button>
+      </TableHead>
+    )
+  }
 
   const carregar = useCallback(async () => {
     if (!lojaEfetiva) return
@@ -700,8 +746,8 @@ export default function PixFornecedor({ lojaId }: Props) {
         <div>
           <h2 className="text-lg font-semibold uppercase">Pix Fornecedor</h2>
           <p className="text-sm text-muted-foreground">
-            Controle de pagamentos via pix por fornecedor — importação por planilha ou cadastro
-            manual.
+            Controle de pagamentos via pix por fornecedor — cadastro manual com filtro por
+            competência e semana.
           </p>
           {mostrarSeletorLoja && (
             <div className="mt-2 flex items-center gap-2">
@@ -778,9 +824,6 @@ export default function PixFornecedor({ lojaId }: Props) {
             }}
           >
             Base de Fornecedores
-          </Button>
-          <Button variant="outline" onClick={() => setDialogImportar(true)}>
-            Importar Planilha
           </Button>
           <Button onClick={abrirNovo}>Novo Lançamento</Button>
         </div>
@@ -900,12 +943,12 @@ export default function PixFornecedor({ lojaId }: Props) {
                   onCheckedChange={alternarTodos}
                 />
               </TableHead>
-              <TableHead>Data</TableHead>
-              <TableHead>Fornecedor</TableHead>
-              <TableHead>Chave Pix</TableHead>
-              <TableHead>Descrição</TableHead>
-              <TableHead className="text-right">Valor</TableHead>
-              <TableHead>Status</TableHead>
+              {cabecalhoOrdenavel('data', 'Data')}
+              {cabecalhoOrdenavel('fornecedor', 'Fornecedor')}
+              {cabecalhoOrdenavel('chave_pix', 'Chave Pix')}
+              {cabecalhoOrdenavel('descricao', 'Descrição')}
+              {cabecalhoOrdenavel('valor', 'Valor', true)}
+              {cabecalhoOrdenavel('status', 'Status')}
               <TableHead>Auditoria</TableHead>
               <TableHead className="text-right">Ações</TableHead>
             </TableRow>
@@ -917,14 +960,14 @@ export default function PixFornecedor({ lojaId }: Props) {
                   Carregando...
                 </TableCell>
               </TableRow>
-            ) : filtrados.length === 0 ? (
+            ) : linhasOrdenadas.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={9} className="text-center text-muted-foreground">
-                  Nenhum lançamento encontrado. Use Importar Planilha ou Novo Lançamento.
+                  Nenhum lançamento encontrado. Use Novo Lançamento.
                 </TableCell>
               </TableRow>
             ) : (
-              filtrados.map((r) => {
+              linhasOrdenadas.map((r) => {
                 const pago = r.status_pagamento === 'pago'
                 const bloqueado = bloqueadoPara(r.data)
                 return (

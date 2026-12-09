@@ -253,12 +253,22 @@ export function consolidarPix(
       pendentes: 0,
       quantidade: 0,
     }
-    atual.total += r.valor || 0
     // Pago passa a considerar status_pagamento (0269); 'status' antigo mantém
     // compatibilidade com registros gravados antes da evolução.
     const pago = r.status_pagamento ? r.status_pagamento === 'pago' : r.status === 'Pago'
+    // Cancelado sai da conta por completo (nem total, nem pago, nem pendente)
+    // para valer sempre a identidade Pago + Pendente = Total Geral.
+    const cancelado = !r.status_pagamento && r.status === 'Cancelado'
+    if (cancelado) {
+      atual.quantidade += 1
+      mapa.set(chave, atual)
+      continue
+    }
+    atual.total += r.valor || 0
     if (pago) atual.pagos += r.valor || 0
-    else if (!r.status_pagamento && r.status === 'Pendente') atual.pendentes += r.valor || 0
+    // Pendente = tudo que não está pago: tanto o lançamento novo (que nasce
+    // com status_pagamento 'a_pagar') quanto o legado com status 'Pendente'.
+    else atual.pendentes += r.valor || 0
     atual.quantidade += 1
     mapa.set(chave, atual)
   }
