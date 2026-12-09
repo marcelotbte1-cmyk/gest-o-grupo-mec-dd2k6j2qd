@@ -21,9 +21,12 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import {
-  criarFornecedorBase,
-  atualizarFornecedorBase,
-  excluirFornecedorBase,
+  listarFornecedoresBase as listarFornecedoresBaseUnico,
+  salvarFornecedorBase,
+  type RegistroFornecedorBase as RegistroFornecedorBaseServico,
+} from '@/services/fornecedorBase'
+import {
+  excluirFornecedorBase as excluirFornecedorBasePix,
   type RegistroFornecedorBase,
 } from '@/services/pixFornecedor'
 
@@ -64,15 +67,12 @@ export default function ModalFornecedoresBase({ lojaId, aberto, onFechar, modoNo
   const [editandoId, setEditandoId] = useState<string | null>(null)
   const [form, setForm] = useState<FormForn>(FORM_VAZIO)
 
+  // BANCO ÚNICO L06+L11: lista SEM filtro de loja_atuante_id — o cadastro é o
+  // mesmo para as duas lojas (loja_atuante_id é só origem, nunca filtro).
   const carregar = async () => {
-    if (!lojaId) return
     setCarregando(true)
     try {
-      const recs = await pb.collection('fornecedor_base').getFullList({
-        filter: `loja_atuante_id="${lojaId}"`,
-        sort: 'nome',
-      })
-      setLista(recs as unknown as RegistroFornecedorBase[])
+      setLista((await listarFornecedoresBaseUnico(lojaId)) as RegistroFornecedorBase[])
     } catch {
       setLista([])
     } finally {
@@ -89,7 +89,7 @@ export default function ModalFornecedoresBase({ lojaId, aberto, onFechar, modoNo
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aberto, lojaId])
+  }, [aberto])
 
   const abrirNovo = () => {
     setEditandoId(null)
@@ -127,13 +127,8 @@ export default function ModalFornecedoresBase({ lojaId, aberto, onFechar, modoNo
       ativo: form.ativo === 'Sim',
     }
     try {
-      if (editandoId) {
-        await atualizarFornecedorBase(editandoId, dados)
-        toast({ title: 'Fornecedor atualizado' })
-      } else {
-        await criarFornecedorBase(lojaId, dados)
-        toast({ title: 'Fornecedor incluído' })
-      }
+      await salvarFornecedorBase(lojaId, editandoId, dados)
+      toast({ title: editandoId ? 'Fornecedor atualizado' : 'Fornecedor incluído' })
       setEditandoId(null)
       setForm(FORM_VAZIO)
       carregar()
@@ -148,7 +143,7 @@ export default function ModalFornecedoresBase({ lojaId, aberto, onFechar, modoNo
 
   const excluir = async (f: RegistroFornecedorBase) => {
     try {
-      await excluirFornecedorBase(f.id)
+      await excluirFornecedorBasePix(f.id)
       toast({ title: 'Fornecedor excluído' })
       if (editandoId === f.id) {
         setEditandoId(null)
@@ -171,6 +166,12 @@ export default function ModalFornecedoresBase({ lojaId, aberto, onFechar, modoNo
           <DialogTitle>Base de Fornecedores</DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
+          <div className="p-2.5 bg-amber-50/60 border border-amber-200 rounded text-slate-700 text-xs">
+            <span className="font-semibold text-amber-900">Banco único L06 + L11:</span> a base de
+            fornecedores é compartilhada pelas duas lojas. Incluir, editar ou excluir um fornecedor
+            aqui vale para as duas telas (Fornecedor e PIX Fornecedor) — a loja selecionada é só a
+            origem do cadastro, nunca um filtro.
+          </div>
           <div className="grid gap-3 md:grid-cols-2">
             <div>
               <Label htmlFor="mb-nome">Fornecedor</Label>

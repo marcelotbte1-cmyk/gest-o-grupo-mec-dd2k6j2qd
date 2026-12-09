@@ -27,21 +27,13 @@ import pb from '@/lib/pocketbase/client'
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/contexts/AuthContext'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
-import type { Loja } from '@/types'
 import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card } from '@/components/ui/card'
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
   Select,
   SelectContent,
@@ -64,6 +56,7 @@ import {
 } from '@/components/pixFornecedor/CartoesResumoLivro'
 import {
   calcularLivroCaixaLoja,
+  fecharCompetenciaComCmv,
   listarFornecedoresBase as listarFornecedoresBaseUnico,
   type LivroCaixaLoja,
 } from '@/services/fornecedorBase'
@@ -83,7 +76,6 @@ import {
   desauditarPix,
   marcarPagoPix,
   marcarPagoLotePix,
-  verificarCompetenciaFechada,
   fecharCompetencia,
   reabrirCompetencia,
   listarCompetenciasFechadas,
@@ -107,7 +99,6 @@ export default function PixFornecedor({ lojaId }: Props) {
   const { user, perfil, isAdmin, can, lojaAtiva, lojasAutorizadas } = useAuth()
   const isFinanceiro = isAdmin || perfil === 'Financeiro' || perfil === 'Auxiliar Financeiro'
   const podeAuditar = isFinanceiro || can('pix_fornecedor', 'editar')
-  const podeFechar = isFinanceiro
 
   // Seletor interno de loja para quem acessa mais de uma loja (Financeiro/Admin):
   // listagem, importação, lançamento, marcação de pago e fechamento passam a
@@ -140,17 +131,18 @@ export default function PixFornecedor({ lojaId }: Props) {
   const lojaEfetiva = lojaSelecionada || lojaAtiva?.id || lojaId
   const mostrarSeletorLoja = isFinanceiro && lojasComModulo.length > 1
 
-  // Competência do livro: filtro selecionado ou, sem filtro, o mês corrente.
-  const competenciaEfetiva =
-    filtroCompetencia ||
-    `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`
-
   const [registros, setRegistros] = useState<RegistroPixCompleto[]>([])
   const [fornecedoresBase, setFornecedoresBase] = useState<string[]>([])
+  // Livro de caixa da loja (estilo Caixinha), calculado a cada carga da grade.
+  const [livro, setLivro] = useState<LivroCaixaLoja | null>(null)
   const [carregando, setCarregando] = useState(false)
   const [filtroFornecedor, setFiltroFornecedor] = useState('')
   const [filtroStatus, setFiltroStatus] = useState('')
   const [filtroCompetencia, setFiltroCompetencia] = useState('')
+  // Competência do livro: filtro selecionado ou, sem filtro, o mês corrente.
+  const competenciaEfetiva =
+    filtroCompetencia ||
+    `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`
   const [dialogImportar, setDialogImportar] = useState(false)
   const [preview, setPreview] = useState<LinhaPreview[]>([])
   const [nomeArquivo, setNomeArquivo] = useState('')
@@ -168,7 +160,7 @@ export default function PixFornecedor({ lojaId }: Props) {
   // Verificação prévia de duplicidade no modal: enquanto fornecedor e data da
   // nova linha já existirem nesta loja, avisa antes de salvar (o índice único
   // do banco continua sendo a última barreira).
-  const [checandoDuplicidade, setChecandoDuplicidade] = useState(false)
+  const [, setChecandoDuplicidade] = useState(false)
   const checagemId = useRef(0)
   useEffect(() => {
     if (editandoId || !dialogForm || !lojaEfetiva || !form.data || !form.fornecedor) {
@@ -197,12 +189,14 @@ export default function PixFornecedor({ lojaId }: Props) {
   }, [editandoId, dialogForm, lojaEfetiva, form.data, form.fornecedor])
   const [selecionados, setSelecionados] = useState<Set<string>>(new Set())
   const [processandoLote, setProcessandoLote] = useState(false)
-  const [competenciaFechada, setCompetenciaFechada] = useState(false)
   const [modalBaseAberto, setModalBaseAberto] = useState(false)
   const [modalBaseModoNovo, setModalBaseModoNovo] = useState(false)
-  const [auditando, setAuditando] = useState(false)
   const [salvando, setSalvando] = useState(false)
   const [avisoDuplicidade, setAvisoDuplicidade] = useState(false)
+  const [dialogFechamento, setDialogFechamento] = useState(false)
+  const [mesFechamento, setMesFechamento] = useState('')
+  const [processandoFechamento, setProcessandoFechamento] = useState(false)
+  const [mesesFechados, setMesesFechados] = useState<Set<string>>(new Set())
   const inputArquivo = useRef<HTMLInputElement>(null)
 
   const carregar = useCallback(async () => {
@@ -229,10 +223,21 @@ export default function PixFornecedor({ lojaId }: Props) {
     carregar()
   }, [carregar])
 
+  // Nomes da base ÚNICA de fornecedores (L06+L11, sem filtro de loja) — alimenta
+  // o filtro da grade e o select do lançamento. Só ativos entram.
+  const recarregarNomesBase = useCallback(async () => {
+    const base = await listarFornecedoresBaseUnico(lojaEfetiva)
+    const nomes = base
+      .filter((f) => f.ativo)
+      .map((f) => f.nome)
+      .filter(Boolean)
+    setFornecedoresBase(Array.from(new Set(nomes)).sort((a, b) => a.localeCompare(b, 'pt-BR')))
+  }, [lojaEfetiva])
+
   useEffect(() => {
     if (!lojaEfetiva) return
     recarregarNomesBase()
-  }, [])
+  }, [lojaEfetiva, recarregarNomesBase])
 
   // Competências fechadas da loja efetiva (bloqueio criar/editar/excluir/pagar)
   useEffect(() => {
@@ -242,14 +247,26 @@ export default function PixFornecedor({ lojaId }: Props) {
     })
   }, [lojaEfetiva])
 
-  const [mesesFechados, setMesesFechados] = useState<Set<string>>(new Set())
-
   const filtrados = useMemo(() => {
     // a busca já vem filtrada do serviço; aqui só garante ordem
     return registros
   }, [registros])
 
   const totais = useMemo(() => calcularTotaisPix(filtrados), [filtrados])
+
+  // Saldo linha a linha: a listagem vem em ordem decrescente (-data), então
+  // invertemos antes de somar. Só lançamento PAGO sai do caixa (regra do livro);
+  // o saldo começa no saldo inicial da competência do livro da loja.
+  const saldoPorId = useMemo(() => {
+    let saldo = livro?.saldoInicial ?? 0
+    const mapa = new Map<string, number>()
+    for (const r of [...filtrados].reverse()) {
+      const pago = r.status_pagamento === 'pago' || (!r.status_pagamento && r.status === 'Pago')
+      if (pago) saldo += Number(r.valor) || 0
+      mapa.set(r.id, saldo)
+    }
+    return mapa
+  }, [filtrados, livro])
 
   const selecionaveis = useMemo(() => {
     // só lançamentos a pagar entram na seleção (pagos não voltam para o lote)
@@ -356,7 +373,7 @@ export default function PixFornecedor({ lojaId }: Props) {
       variant: resultado.falhas.length ? 'destructive' : 'default',
     })
     carregar()
-    listarNomesFornecedoresBase(lojaEfetiva).then(setFornecedoresBase)
+    recarregarNomesBase()
   }
 
   const bloqueadoPara = (dataIso: string): boolean => {
@@ -523,7 +540,6 @@ export default function PixFornecedor({ lojaId }: Props) {
       return
     }
     // Auditar direto, sem diálogo: o CMV cai na loja do lançamento
-    setAuditando(true)
     try {
       await auditarPix(r.id, user?.id, false, null)
       toast({ title: 'Lançamento auditado' })
@@ -534,8 +550,6 @@ export default function PixFornecedor({ lojaId }: Props) {
         description: String(e?.message ?? e),
         variant: 'destructive',
       })
-    } finally {
-      setAuditando(false)
     }
   }
 
@@ -597,26 +611,54 @@ export default function PixFornecedor({ lojaId }: Props) {
     }
   }
 
-  const fecharCompetenciaAtual = async () => {
+  const fecharCompetenciaAgora = async () => {
     if (!isFinanceiro) {
       toast({ title: 'Somente Financeiro/Admin pode fechar a competência', variant: 'destructive' })
       return
     }
-    // Competência alvo = filtro selecionado (AAAA-MM) ou, sem filtro, o mês corrente.
-    const mes = filtroCompetencia || new Date().toISOString().slice(0, 10).slice(0, 7)
+    const mes = mesFechamento || competenciaEfetiva
+    setProcessandoFechamento(true)
     try {
+      // 1) Lançamentos PIX pendentes do mês vão para o CMV da loja (auditoria
+      //    com competência fechada; despesa classificada na loja do lançamento).
+      const todos = await listarPix(lojaEfetiva)
+      const pendentes = todos.filter(
+        (r: RegistroPixCompleto) => !r.auditado && mesDeDataIso(r.data) === mes,
+      )
+      let auditadosPix = 0
+      let falhasPix = 0
+      for (const r of pendentes) {
+        try {
+          await auditarPix(r.id, user?.id, true, null)
+          auditadosPix += 1
+        } catch {
+          falhasPix += 1
+        }
+      }
+      // 2) Fechamento com CMV: audita as saídas pendentes do módulo Fornecedor
+      //    (lança no CMV da loja) e grava a competência do módulo fornecedores.
+      const resultado = await fecharCompetenciaComCmv(lojaEfetiva, mes, user?.id)
+      // 3) Trava também o módulo PIX (reabrir/listar usam 'pix_fornecedor').
       await fecharCompetencia(lojaEfetiva, 'pix_fornecedor', mes, user?.id)
       setMesesFechados((prev) => new Set(prev).add(mes))
+      setDialogFechamento(false)
+      const auditados = auditadosPix + resultado.auditados
+      const falhas = falhasPix + resultado.falhas
       toast({
         title: 'Competência fechada',
-        description: `Mês ${mes.split('-')[1]}/${mes.split('-')[0]}: a loja não pode mais criar, editar, excluir ou pagar lançamentos.`,
+        description: `Mês ${mes.split('-')[1]}/${mes.split('-')[0]}: ${auditados} lançamento(s) lançado(s) no CMV da loja${
+          falhas ? `, ${falhas} com falha` : ''
+        }. A loja não pode mais criar, editar, excluir ou pagar lançamentos.`,
       })
+      carregar()
     } catch (e: any) {
       toast({
         title: 'Falha ao fechar competência',
         description: String(e?.message ?? e),
         variant: 'destructive',
       })
+    } finally {
+      setProcessandoFechamento(false)
     }
   }
 
@@ -685,7 +727,13 @@ export default function PixFornecedor({ lojaId }: Props) {
         <div className="flex flex-wrap gap-2">
           {isFinanceiro && (
             <>
-              <Button variant="outline" onClick={fecharCompetenciaAtual}>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setMesFechamento(competenciaEfetiva)
+                  setDialogFechamento(true)
+                }}
+              >
                 Fechar Competência
               </Button>
               {mesesFechados.size > 0 && (
@@ -730,6 +778,10 @@ export default function PixFornecedor({ lojaId }: Props) {
           <Button onClick={abrirNovo}>Novo Lançamento</Button>
         </div>
       </div>
+
+      {livro && <CartoesResumoLivro livro={livro} />}
+
+      <AvisoLivroFornecedores />
 
       <Card className="p-4">
         <div className="flex flex-wrap gap-6">
@@ -841,6 +893,7 @@ export default function PixFornecedor({ lojaId }: Props) {
               <TableHead>Chave Pix</TableHead>
               <TableHead>Descrição</TableHead>
               <TableHead className="text-right">Valor</TableHead>
+              <TableHead className="text-right">Saldo</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Auditoria</TableHead>
               <TableHead className="text-right">Ações</TableHead>
@@ -849,13 +902,13 @@ export default function PixFornecedor({ lojaId }: Props) {
           <TableBody>
             {carregando ? (
               <TableRow>
-                <TableCell colSpan={9} className="text-center text-muted-foreground">
+                <TableCell colSpan={10} className="text-center text-muted-foreground">
                   Carregando...
                 </TableCell>
               </TableRow>
             ) : filtrados.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={9} className="text-center text-muted-foreground">
+                <TableCell colSpan={10} className="text-center text-muted-foreground">
                   Nenhum lançamento encontrado. Use Importar Planilha ou Novo Lançamento.
                 </TableCell>
               </TableRow>
@@ -878,6 +931,13 @@ export default function PixFornecedor({ lojaId }: Props) {
                     <TableCell>{r.chave_pix}</TableCell>
                     <TableCell>{r.descricao}</TableCell>
                     <TableCell className="text-right">{formatarValorBR(r.valor)}</TableCell>
+                    <TableCell
+                      className={`text-right font-semibold ${
+                        (saldoPorId.get(r.id) ?? 0) < 0 ? 'text-rose-600' : ''
+                      }`}
+                    >
+                      {formatarValorBR(saldoPorId.get(r.id) ?? 0)}
+                    </TableCell>
                     <TableCell>
                       {pago ? `Pago em ${formatarDataBR(r.pago_em || '')}` : 'A pagar'}
                     </TableCell>
@@ -1094,6 +1154,38 @@ export default function PixFornecedor({ lojaId }: Props) {
         </DialogContent>
       </Dialog>
 
+      <Dialog open={dialogFechamento} onOpenChange={setDialogFechamento}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Fechar Competência</DialogTitle>
+          </DialogHeader>
+          <div className="grid gap-3">
+            <div>
+              <Label htmlFor="pix-fechamento-mes">Mês a fechar</Label>
+              <Input
+                id="pix-fechamento-mes"
+                type="month"
+                value={mesFechamento}
+                onChange={(e) => setMesFechamento(e.target.value)}
+              />
+            </div>
+            <p className="text-sm text-muted-foreground">
+              Os lançamentos PIX ainda não auditados do mês vão para o CMV da loja (despesa do mês
+              na DRE) e a loja não poderá criar, editar, excluir nem pagar lançamentos deste mês até
+              a reabertura.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setDialogFechamento(false)}>
+                Cancelar
+              </Button>
+              <Button onClick={fecharCompetenciaAgora} disabled={processandoFechamento}>
+                {processandoFechamento ? 'Fechando...' : 'Fechar Competência'}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       {lojaEfetiva && (
         <ModalFornecedoresBase
           lojaId={lojaEfetiva}
@@ -1102,7 +1194,7 @@ export default function PixFornecedor({ lojaId }: Props) {
           onFechar={() => {
             setModalBaseAberto(false)
             setModalBaseModoNovo(false)
-            listarNomesFornecedoresBase(lojaEfetiva).then(setFornecedoresBase)
+            recarregarNomesBase()
           }}
         />
       )}
