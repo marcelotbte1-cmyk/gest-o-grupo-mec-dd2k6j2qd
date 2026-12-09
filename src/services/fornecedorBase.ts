@@ -342,10 +342,12 @@ export interface LivroCaixaLoja {
   linhas: LinhaLivroCaixa[]
 }
 
-/** Monta o livro de caixa da loja na competência: movimentos do módulo
- *  Fornecedor (fornecedor_valores, nasce pago) e do Pix Fornecedor
- *  (pix_fornecedor somente PAGO — a pagar ainda não saiu do caixa), com saldo
- *  linha a linha e saldo inicial = acumulado dos meses anteriores da loja. */
+/** Monta o livro de caixa da loja na competência SOMENTE com os movimentos do
+ *  módulo Fornecedor (fornecedor_valores — nasce pago). O Pix Fornecedor NÃO
+ *  entra: não tem entrada, é só saída agendada e o controle dele fica na tela
+ *  PIX (totais de pago/pendente), para o saldo do livro nunca misturar os dois
+ *  módulos. Saldo linha a linha e saldo inicial = acumulado dos meses
+ *  anteriores da loja. */
 export async function calcularLivroCaixaLoja(
   lojaId: string,
   competencia: string,
@@ -371,26 +373,6 @@ export async function calcularLivroCaixaLoja(
       entrada: r.tipo === 'entrada' ? valor : 0,
       saida: r.tipo === 'entrada' ? 0 : valor,
     })
-  }
-  try {
-    const pixs = await pb
-      .collection('pix_fornecedor')
-      .getFullList({ filter: `loja_atuante_id="${lojaId}"`, sort: 'data' })
-    for (const p of pixs as unknown as Record<string, any>[]) {
-      const pago = p.status_pagamento === 'pago' || (!p.status_pagamento && p.status === 'Pago')
-      const valor = Number(p.valor) || 0
-      if (!pago || !valor) continue
-      movimentos.push({
-        id: String(p.id),
-        origem: 'pix_fornecedor',
-        data: String(p.data || '').slice(0, 10),
-        descricao: p.fornecedor_nome || '(sem fornecedor)',
-        entrada: 0,
-        saida: valor,
-      })
-    }
-  } catch {
-    /* sem PIX para esta loja — o livro segue com Fornecedor */
   }
   movimentos.sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : a.id < b.id ? -1 : 1))
   let saldo = 0

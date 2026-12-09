@@ -16,10 +16,13 @@
  * 'Falha ao salvar' — o registro anterior não se perdeu; botão Salvar fica
  * desabilitado com spinner durante a gravação (sem duplo clique) e o modal
  * avisa antes de salvar quando fornecedor+data já têm registro na loja.
- * Evolução livro por loja: cabeçalho com os quatro cartões do livro (Saldo
- * Inicial, Entradas, Saídas, Saldo Final — calcularLivroCaixaLoja), aviso de
- * livro por loja e banco único, coluna de saldo recalculada linha a linha e
- * fechamento que lança os PIX pendentes do mês no CMV da loja antes de travar.
+ * Evolução separação de controles: a tela PIX PERDE o livro e o conceito de
+ * saldo — PIX não tem entrada, é somente saída para o Financeiro agendar o PIX
+ * semanal. Cabeçalho com quatro cartões de totais (Total Geral, Pago, Pendente,
+ * Lançamentos) lidos de pix_fornecedor (calcularTotaisPix), sem coluna de
+ * saldo e sem calcularLivroCaixaLoja (o livro fica só na tela Fornecedor).
+ * Ganha filtro por SEMANA (domingo–sábado) que filtra a grade e os totais por
+ * data, além dos filtros de Fornecedor, Status e Competência.
  * Texto linear, sem badges.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -50,15 +53,10 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import ModalFornecedoresBase from '@/components/pixFornecedor/ModalFornecedoresBase'
+import { CartoesResumoPix, AvisoPixFornecedor } from '@/components/pixFornecedor/CartoesResumoLivro'
 import {
-  CartoesResumoLivro,
-  AvisoLivroFornecedores,
-} from '@/components/pixFornecedor/CartoesResumoLivro'
-import {
-  calcularLivroCaixaLoja,
   fecharCompetenciaComCmv,
   listarFornecedoresBase as listarFornecedoresBaseUnico,
-  type LivroCaixaLoja,
 } from '@/services/fornecedorBase'
 import {
   listarPix,
@@ -133,9 +131,9 @@ export default function PixFornecedor({ lojaId }: Props) {
 
   const [registros, setRegistros] = useState<RegistroPixCompleto[]>([])
   const [fornecedoresBase, setFornecedoresBase] = useState<string[]>([])
-  // Livro de caixa da loja (estilo Caixinha), calculado a cada carga da grade.
-  const [livro, setLivro] = useState<LivroCaixaLoja | null>(null)
   const [carregando, setCarregando] = useState(false)
+  // Semana selecionada (domingo–sábado) no formato AAAA-MM-DD do domingo.
+  const [filtroSemana, setFiltroSemana] = useState('')
   const [filtroFornecedor, setFiltroFornecedor] = useState('')
   const [filtroStatus, setFiltroStatus] = useState('')
   const [filtroCompetencia, setFiltroCompetencia] = useState('')
@@ -215,9 +213,8 @@ export default function PixFornecedor({ lojaId }: Props) {
       dataFim: filtroCompetencia ? `${filtroCompetencia}-31` : undefined,
     })
     setRegistros(lista as RegistroPixCompleto[])
-    setLivro(await calcularLivroCaixaLoja(lojaEfetiva, competenciaEfetiva))
     setCarregando(false)
-  }, [lojaEfetiva, filtroFornecedor, filtroStatus, filtroCompetencia, competenciaEfetiva])
+  }, [lojaEfetiva, filtroFornecedor, filtroStatus, filtroCompetencia])
 
   useEffect(() => {
     carregar()
@@ -247,26 +244,36 @@ export default function PixFornecedor({ lojaId }: Props) {
     })
   }, [lojaEfetiva])
 
+  // Domingo da semana (AAAA-MM-DD) a que a data pertence — semana de domingo
+  // a sábado, base do filtro por semana.
+  const domingoDaSemana = (dataIso: string): string => {
+    const d = new Date(`${dataIso}T12:00:00`)
+    if (Number.isNaN(d.getTime())) return ''
+    d.setDate(d.getDate() - d.getDay())
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+      d.getDate(),
+    ).padStart(2, '0')}`
+  }
+
   const filtrados = useMemo(() => {
-    // a busca já vem filtrada do serviço; aqui só garante ordem
-    return registros
-  }, [registros])
+    // a busca já vem filtrada do serviço; aqui aplica o filtro de semana
+    if (!filtroSemana) return registros
+    return registros.filter((r) => domingoDaSemana(r.data) === filtroSemana)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [registros, filtroSemana])
 
   const totais = useMemo(() => calcularTotaisPix(filtrados), [filtrados])
 
-  // Saldo linha a linha: a listagem vem em ordem decrescente (-data), então
-  // invertemos antes de somar. Só lançamento PAGO sai do caixa (regra do livro);
-  // o saldo começa no saldo inicial da competência do livro da loja.
-  const saldoPorId = useMemo(() => {
-    let saldo = livro?.saldoInicial ?? 0
-    const mapa = new Map<string, number>()
-    for (const r of [...filtrados].reverse()) {
-      const pago = r.status_pagamento === 'pago' || (!r.status_pagamento && r.status === 'Pago')
-      if (pago) saldo += Number(r.valor) || 0
-      mapa.set(r.id, saldo)
+  // Semanas disponíveis (domingo–sábado) a partir das datas dos registros.
+  const opcoesSemanas = useMemo(() => {
+    const semanas = new Set<string>()
+    for (const r of registros) {
+      const dom = domingoDaSemana(r.data)
+      if (dom) semanas.add(dom)
     }
-    return mapa
-  }, [filtrados, livro])
+    return Array.from(semanas).sort((a, b) => b.localeCompare(a))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [registros])
 
   const selecionaveis = useMemo(() => {
     // só lançamentos a pagar entram na seleção (pagos não voltam para o lote)
@@ -779,30 +786,9 @@ export default function PixFornecedor({ lojaId }: Props) {
         </div>
       </div>
 
-      {livro && <CartoesResumoLivro livro={livro} />}
+      <CartoesResumoPix totais={totais} />
 
-      <AvisoLivroFornecedores />
-
-      <Card className="p-4">
-        <div className="flex flex-wrap gap-6">
-          <div>
-            <p className="text-xs uppercase text-muted-foreground">Total Geral</p>
-            <p className="text-xl font-semibold">{formatarValorBR(totais.total)}</p>
-          </div>
-          <div>
-            <p className="text-xs uppercase text-muted-foreground">Pago</p>
-            <p className="text-xl font-semibold">{formatarValorBR(totais.pagos)}</p>
-          </div>
-          <div>
-            <p className="text-xs uppercase text-muted-foreground">Pendente</p>
-            <p className="text-xl font-semibold">{formatarValorBR(totais.pendentes)}</p>
-          </div>
-          <div>
-            <p className="text-xs uppercase text-muted-foreground">Lançamentos</p>
-            <p className="text-xl font-semibold">{totais.quantidade}</p>
-          </div>
-        </div>
-      </Card>
+      <AvisoPixFornecedor />
 
       <div className="flex flex-wrap items-end gap-3">
         <div className="w-56">
@@ -847,15 +833,41 @@ export default function PixFornecedor({ lojaId }: Props) {
             aria-label="Competência (mês)"
           />
         </div>
+        <div className="w-44">
+          <Label htmlFor="filtro-semana-pix">Semana</Label>
+          <Select
+            value={filtroSemana || 'todas'}
+            onValueChange={(v) => setFiltroSemana(v === 'todas' ? '' : v)}
+          >
+            <SelectTrigger id="filtro-semana-pix">
+              <SelectValue placeholder="Todas" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="todas">Todas</SelectItem>
+              {opcoesSemanas.map((dom) => {
+                const sab = new Date(`${dom}T12:00:00`)
+                sab.setDate(sab.getDate() + 6)
+                const sabIso = `${sab.getFullYear()}-${String(sab.getMonth() + 1).padStart(2, '0')}-${String(sab.getDate()).padStart(2, '0')}`
+                return (
+                  <SelectItem key={dom} value={dom}>
+                    {formatarDataBR(dom)} – {formatarDataBR(sabIso)}
+                  </SelectItem>
+                )
+              })}
+            </SelectContent>
+          </Select>
+        </div>
         {(filtroFornecedor && filtroFornecedor !== 'todos') ||
         (filtroStatus && filtroStatus !== 'todos') ||
-        filtroCompetencia ? (
+        filtroCompetencia ||
+        filtroSemana ? (
           <Button
             variant="ghost"
             onClick={() => {
               setFiltroFornecedor('')
               setFiltroStatus('')
               setFiltroCompetencia('')
+              setFiltroSemana('')
             }}
           >
             Limpar Filtros
@@ -893,7 +905,6 @@ export default function PixFornecedor({ lojaId }: Props) {
               <TableHead>Chave Pix</TableHead>
               <TableHead>Descrição</TableHead>
               <TableHead className="text-right">Valor</TableHead>
-              <TableHead className="text-right">Saldo</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Auditoria</TableHead>
               <TableHead className="text-right">Ações</TableHead>
@@ -902,13 +913,13 @@ export default function PixFornecedor({ lojaId }: Props) {
           <TableBody>
             {carregando ? (
               <TableRow>
-                <TableCell colSpan={10} className="text-center text-muted-foreground">
+                <TableCell colSpan={9} className="text-center text-muted-foreground">
                   Carregando...
                 </TableCell>
               </TableRow>
             ) : filtrados.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={10} className="text-center text-muted-foreground">
+                <TableCell colSpan={9} className="text-center text-muted-foreground">
                   Nenhum lançamento encontrado. Use Importar Planilha ou Novo Lançamento.
                 </TableCell>
               </TableRow>
@@ -931,13 +942,6 @@ export default function PixFornecedor({ lojaId }: Props) {
                     <TableCell>{r.chave_pix}</TableCell>
                     <TableCell>{r.descricao}</TableCell>
                     <TableCell className="text-right">{formatarValorBR(r.valor)}</TableCell>
-                    <TableCell
-                      className={`text-right font-semibold ${
-                        (saldoPorId.get(r.id) ?? 0) < 0 ? 'text-rose-600' : ''
-                      }`}
-                    >
-                      {formatarValorBR(saldoPorId.get(r.id) ?? 0)}
-                    </TableCell>
                     <TableCell>
                       {pago ? `Pago em ${formatarDataBR(r.pago_em || '')}` : 'A pagar'}
                     </TableCell>
