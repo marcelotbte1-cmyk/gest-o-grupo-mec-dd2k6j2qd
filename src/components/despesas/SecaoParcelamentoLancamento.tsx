@@ -61,7 +61,7 @@ export const SecaoParcelamentoLancamento: React.FC<SecaoParcelamentoLancamentoPr
           </p>
         </div>
         <div className="flex items-center gap-1">
-          {[1, 2, 3, 4, 5].map((n) => (
+          {[1, 2, 3, 4, 5, 6].map((n) => (
             <button
               key={n}
               type="button"
@@ -129,7 +129,7 @@ export const SecaoParcelamentoLancamento: React.FC<SecaoParcelamentoLancamentoPr
           <div>
             <Label className="text-[11px] font-semibold text-slate-700">Nº de Parcelas</Label>
             <div className="h-8 mt-1 px-2.5 flex items-center bg-slate-100 border border-slate-200 rounded text-xs text-slate-700 font-mono">
-              {qtdParcelas} {qtdParcelas === 1 ? 'parcela' : 'parcelas (até 5)'}
+              {qtdParcelas} {qtdParcelas === 1 ? 'parcela' : 'parcelas (até 6)'}
             </div>
           </div>
         )}

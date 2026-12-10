@@ -1931,7 +1931,7 @@ export const Despesas: React.FC = () => {
   // Helper reutilizado pelos dois modais: lista ordenada das parcelas do lançamento em edição
   const parcelasEdicaoModalAtual = parcelasEdicaoLista || []
 
-  // Abertura do Modal "+ Despesa" (sem campo de fornecedor, com parcelamento até 5x e classificação)
+  // Abertura do Modal "+ Despesa" (sem campo de fornecedor, com parcelamento até 6x e classificação)
   const abrirNovoLancamentoDespesa = () => {
     setLancDespesaEdicao(null)
     const lojaInicialId =
@@ -1958,7 +1958,7 @@ export const Despesas: React.FC = () => {
     setModalLancDespesaOpen(true)
   }
 
-  // Abertura do Modal "+ Fornecedor" (pagamento de fornecedor, alimentando CMV, com parcelamento até 5x e classificação)
+  // Abertura do Modal "+ Fornecedor" (pagamento de fornecedor, alimentando CMV, com parcelamento até 6x e classificação)
   const abrirNovoLancamentoFornecedor = () => {
     setLancFornecedorEdicao(null)
     const lojaInicialId =
@@ -4424,7 +4424,7 @@ export const Despesas: React.FC = () => {
           </div>
         </div>
       )}
-      {/* (2) MODAL: LANÇAMENTO DE DESPESA (DRE) COM PARCELAMENTO EM ATÉ 5X */}
+      {/* (2) MODAL: LANÇAMENTO DE DESPESA (DRE) COM PARCELAMENTO EM ATÉ 6X */}
       <Dialog open={modalLancDespesaOpen} onOpenChange={setModalLancDespesaOpen}>
         <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto text-xs">
           <DialogHeader>
@@ -4588,7 +4588,7 @@ export const Despesas: React.FC = () => {
               />
             </div>
 
-            {/* SEÇÃO DE PARCELAMENTO (ATÉ 5 PARCELAS). Na edição, mostra o detalhamento
+            {/* SEÇÃO DE PARCELAMENTO (ATÉ 6 PARCELAS). Na edição, mostra o detalhamento
                 das parcelas reais gravadas (somente leitura) — mesmo com cabeçalho zerado. */}
             {lancDespesaEdicao ? (
               <EdicaoParcelasListagem parcelas={parcelasEdicaoModalAtual} formatBRL={formatBRL} />
@@ -4748,7 +4748,7 @@ export const Despesas: React.FC = () => {
         </DialogContent>
       </Dialog>
 
-      {/* (3) MODAL: LANÇAMENTO DE FORNECEDOR (CMV) COM PARCELAMENTO EM ATÉ 5X */}
+      {/* (3) MODAL: LANÇAMENTO DE FORNECEDOR (CMV) COM PARCELAMENTO EM ATÉ 6X */}
       <Dialog open={modalLancFornecedorOpen} onOpenChange={setModalLancFornecedorOpen}>
         <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto text-xs">
           <DialogHeader>
@@ -4949,7 +4949,7 @@ export const Despesas: React.FC = () => {
               />
             </div>
 
-            {/* SEÇÃO DE PARCELAMENTO FORNECEDOR (ATÉ 5 PARCELAS). Na edição, mostra o
+            {/* SEÇÃO DE PARCELAMENTO FORNECEDOR (ATÉ 6 PARCELAS). Na edição, mostra o
                 detalhamento das parcelas reais gravadas (somente leitura) — mesmo com
                 cabeçalho com qtd_parcelas zerado. */}
             {lancFornecedorEdicao ? (

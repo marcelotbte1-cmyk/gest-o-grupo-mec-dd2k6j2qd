@@ -1023,7 +1023,7 @@ export async function salvarLancamentoDespesa(
         qtdParcelasReais || (input as any).qtd_parcelas || (atual as any).qtd_parcelas || 1,
         1,
       ),
-      5,
+      6,
     )
 
     const atualizado = await pb
@@ -1071,7 +1071,7 @@ export async function salvarLancamentoDespesa(
     detalhes: `Lançamento de ${labelTipo} criado por ${input.usuario_nome || 'usuário'} (data: ${dataLimpa})`,
   }
 
-  const qtdParcelasFinal = Math.min(Math.max(input.qtd_parcelas || 1, 1), 5)
+  const qtdParcelasFinal = Math.min(Math.max(input.qtd_parcelas || 1, 1), 6)
   const periodicidadeFinal =
     qtdParcelasFinal > 1
       ? (input.periodicidade as string) || 'mensal'
@@ -1321,7 +1321,7 @@ export function somarDataVencimento(
  * Gera parcelas automáticas dividindo com exatidão e jogando o resto de centavos na última parcela
  */
 export function gerarParcelasAutomaticas(params: GerarParcelasParams): PreviewParcelaItem[] {
-  const n = Math.min(Math.max(params.qtdParcelas || 1, 1), 5)
+  const n = Math.min(Math.max(params.qtdParcelas || 1, 1), 6)
   const total = Math.max(params.valorTotal || 0, 0)
   const totalCentavos = Math.round(total * 100)
 
