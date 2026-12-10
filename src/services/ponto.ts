@@ -73,14 +73,28 @@ export async function listarFolhasPontoPorLoja(
       'colaborador_id,colaborador_id.cargo_id,loja_atuante_id,conferido_por_id,fechado_por_id',
   })
 
+  // REGRAS DE EXIBIÇÃO: a listagem nunca mostra folha de colaborador que
+  // (a) não esteja com situação 'Ativo' (inativo não pertence mais ao grupo,
+  // mesmo com rescisão no meio do ciclo) nem de (b) cargo de confiança / cargo
+  // fora de funcionario/confeiteira (gerentes, supervisores e áreas usam
+  // Controle de Folgas). Exceção: o próprio funcionário vendo a própria folha
+  // (colaboradorId informado), que deve sempre aparecer.
+  const visiveis = records.filter((f) => {
+    if (colaboradorId) return true
+    const colab = f.expand?.colaborador_id as Colaborador | undefined
+    if (!colab) return true
+    if ((colab.situacao || '') !== 'Ativo') return false
+    return cargoTemFolhaPonto(colab)
+  })
+
   // Ordenação client-side por nome do colaborador para evitar dependência de campo aninhado no sort do backend
-  records.sort((a, b) => {
+  visiveis.sort((a, b) => {
     const nomeA = a.expand?.colaborador_id?.nome_completo || ''
     const nomeB = b.expand?.colaborador_id?.nome_completo || ''
     return nomeA.localeCompare(nomeB, 'pt-BR', { sensitivity: 'base' })
   })
 
-  return records
+  return visiveis
 }
 
 /**
@@ -258,10 +272,34 @@ export async function excluirCampanha(id: string): Promise<void> {
 }
 
 /**
- * Obtém os colaboradores elegíveis para folha de ponto em uma loja:
- * - Apenas colaboradores ativos
+ * PERFIS COM FOLHA DE PONTO — fonte de verdade do Grupo MeC.
+ * Só colaborador de loja tem folha: cargo com cargos.perfil_politica_chave
+ * 'funcionario' ou 'confeiteira'. Gerente, supervisores, áreas e escritório
+ * (cargo de confiança) NÃO têm folha de ponto — usam Controle de Folgas.
+ * Colaborador sem cargo definido mantém o comportamento anterior (elegível).
+ */
+export function cargoTemFolhaPonto(colaborador: {
+  cargo_confianca?: boolean
+  expand?: { cargo_id?: { perfil_politica_chave?: string | null; nome?: string } | null } | null
+}): boolean {
+  if (colaborador.cargo_confianca === true) return false
+  const cargo = colaborador.expand?.cargo_id
+  if (!cargo) return true
+  const perfil = (cargo.perfil_politica_chave || '').trim()
+  if (!perfil) {
+    // Fallback defensivo: cargo sem perfil_politica_chave gravado segue a regra
+    // antiga (só gerente por nome é excluído) para não derrubar folhas legítimas.
+    const nomeCargo = (cargo.nome || '').toLowerCase().trim()
+    return !nomeCargo.includes('gerente')
+  }
+  return perfil === 'funcionario' || perfil === 'confeiteira'
+}
+
+/**
+ * Colaboradores elegíveis para folha de ponto em uma loja:
+ * - Situação 'Ativo' (inativo não pertence mais ao grupo, mesmo com rescisão no meio do ciclo)
+ * - Cargo de confiança e cargos sem perfil funcionario/confeiteira NÃO têm folha
  * - Loja atuante igual à loja fornecida (ou todas)
- * - Exclui GERENTES (conforme requisito: "gerentes NÃO têm folha")
  */
 export async function listarColaboradoresElegiveisPonto(lojaId?: string): Promise<Colaborador[]> {
   const filters = ["situacao = 'Ativo'", 'cargo_confianca != true']
@@ -275,14 +313,7 @@ export async function listarColaboradoresElegiveisPonto(lojaId?: string): Promis
     expand: 'cargo_id,loja_atuante_id,loja_registro_id',
   })
 
-  // Filtrar gerentes e lideranças em cargo de confiança (não possuem folha de ponto, utilizam Controle de Folgas)
-  return colabs.filter((c) => {
-    if (c.cargo_confianca === true) {
-      return false
-    }
-    const nomeCargo = (c.expand?.cargo_id?.nome || '').toLowerCase().trim()
-    return !nomeCargo.includes('gerente')
-  })
+  return colabs.filter((c) => cargoTemFolhaPonto(c))
 }
 
 /**
@@ -365,14 +396,16 @@ export async function gerarFolhasCiclo(dados: {
     }
 
     const cargoNome = (c.expand?.cargo_id?.nome || '').toLowerCase().trim()
-    const ehCargoConfianca = c.cargo_confianca === true || cargoNome.includes('gerente')
-    if (ehCargoConfianca) {
+    if (!cargoTemFolhaPonto(c)) {
       puladas++
       resumoPorLoja[lojaRotulo].puladas++
       puladosMotivos.push({
         colaborador_id: c.id,
         nome: c.nome_completo,
-        motivo: 'cargo de confiança',
+        motivo:
+          c.cargo_confianca === true
+            ? 'cargo de confiança'
+            : `cargo sem folha de ponto (${cargoNome || 'não identificado'})`,
       })
       continue
     }
@@ -518,15 +551,25 @@ export async function criarFolhaPonto(dados: {
     expand: 'cargo_id,loja_atuante_id',
   })
 
+  // ELEGIBILIDADE: cargo de confiança, cargo fora de funcionario/confeiteira e
+  // colaborador inativo NÃO têm folha de ponto (inativo não pertence mais ao
+  // grupo — mesmo com rescisão no meio do ciclo).
   if (colab.cargo_confianca === true) {
     throw new Error(
       'Colaborador com cargo de confiança não possui folha de ponto conforme diretriz do Grupo MeC.',
     )
   }
 
-  const cargoNome = (colab.expand?.cargo_id?.nome || '').toLowerCase().trim()
-  if (cargoNome.includes('gerente')) {
-    throw new Error('Gerentes não possuem folha de ponto conforme diretriz do Grupo MeC.')
+  if (!cargoTemFolhaPonto(colab)) {
+    throw new Error(
+      'Cargo sem folha de ponto conforme diretriz do Grupo MeC (somente perfis funcionário e confeiteira possuem folha).',
+    )
+  }
+
+  if ((colab.situacao || '') !== 'Ativo') {
+    throw new Error(
+      'Colaborador inativo não recebe nova folha de ponto (não pertence mais ao grupo).',
+    )
   }
 
   const lojaAtuanteId = colab.loja_atuante_id

@@ -175,15 +175,23 @@ routerAdd('POST', '/backend/v1/ponto/gerar-ciclo', (e) => {
     }
   }
 
-  // Carregar cargos para identificar lideranças (gerentes)
-  const mapaCargosLideranca = {}
+  // Carregar cargos: elegível para FOLHA DE PONTO somente quando
+  // cargos.perfil_politica_chave é 'funcionario' ou 'confeiteira'.
+  // Gerentes, supervisores, áreas e escritório (cargo de confiança) NÃO têm folha.
+  const cargosElegiveisPonto = {}
+  const PERFIS_COM_FOLHA = { funcionario: true, confeiteira: true }
   try {
     const cargos = $app.findRecordsByFilter('cargos', '1=1', '', 200, 0)
     for (let i = 0; i < cargos.length; i++) {
       const c = cargos[i]
+      const perfilChave = (c.getString('perfil_politica_chave') || '').trim()
       const nomeLower = (c.getString('nome') || '').toLowerCase().trim()
-      if (nomeLower.includes('gerente')) {
-        mapaCargosLideranca[c.id] = true
+      if (PERFIS_COM_FOLHA[perfilChave]) {
+        cargosElegiveisPonto[c.id] = true
+      } else if (!perfilChave && !nomeLower.includes('gerente')) {
+        // Cargo sem perfil_politica_chave e sem nome de gerente: mantém o
+        // comportamento anterior (elegível) para não derrubar folhas legítimas.
+        cargosElegiveisPonto[c.id] = true
       }
     }
   } catch (_) {}
@@ -287,10 +295,11 @@ routerAdd('POST', '/backend/v1/ponto/gerar-ciclo', (e) => {
     }
 
     // 2. Regra de Elegibilidade: cargo_confianca é a fonte da verdade da exclusão da folha de ponto.
-    // Redundância defensiva por nome do cargo contendo 'gerente' é mantida.
+    // Cargo com perfil_politica_chave fora de funcionario/confeiteira (gerente,
+    // supervisor, áreas, escritório) NÃO tem folha de ponto.
     const ehCargoConfianca = colab.getBool('cargo_confianca') === true
-    const ehGerenteRedundancia = Boolean(cargoId && mapaCargosLideranca[cargoId])
-    if (ehCargoConfianca || ehGerenteRedundancia) {
+    const cargoElegivel = !cargoId || cargosElegiveisPonto[cargoId] === true
+    if (ehCargoConfianca || !cargoElegivel) {
       continue
     }
 
@@ -791,14 +800,20 @@ cronAdd('ponto_gerar_folhas_ciclo_diario', '0 9 * * *', () => {
     }
   }
 
-  const mapaCargosLideranca = {}
+  const cargosElegiveisPontoCron = {}
+  const PERFIS_COM_FOLHA_CRON = { funcionario: true, confeiteira: true }
   try {
     const cargos = $app.findRecordsByFilter('cargos', '1=1', '', 200, 0)
     for (let i = 0; i < cargos.length; i++) {
       const c = cargos[i]
+      const perfilChave = (c.getString('perfil_politica_chave') || '').trim()
       const nomeLower = (c.getString('nome') || '').toLowerCase().trim()
-      if (nomeLower.includes('gerente')) {
-        mapaCargosLideranca[c.id] = true
+      if (PERFIS_COM_FOLHA_CRON[perfilChave]) {
+        cargosElegiveisPontoCron[c.id] = true
+      } else if (!perfilChave && !nomeLower.includes('gerente')) {
+        // Cargo sem perfil_politica_chave e sem nome de gerente: mantém o
+        // comportamento anterior (elegível) para não derrubar folhas legítimas.
+        cargosElegiveisPontoCron[c.id] = true
       }
     }
   } catch (_) {}
@@ -832,10 +847,10 @@ cronAdd('ponto_gerar_folhas_ciclo_diario', '0 9 * * *', () => {
     if (!lojaAtuanteId || !mapaLojas[lojaAtuanteId]) continue
 
     // Regra de Elegibilidade: cargo_confianca é a fonte da verdade da exclusão da folha.
-    // Redundância defensiva por cargo gerente é mantida.
+    // Cargo com perfil_politica_chave fora de funcionario/confeiteira NÃO tem folha.
     const cronCargoConfianca = colab.getBool('cargo_confianca') === true
-    const cronGerenteRedundancia = Boolean(cargoId && mapaCargosLideranca[cargoId])
-    if (cronCargoConfianca || cronGerenteRedundancia) continue
+    const cronCargoElegivel = !cargoId || cargosElegiveisPontoCron[cargoId] === true
+    if (cronCargoConfianca || !cronCargoElegivel) continue
 
     const lojaInfo = mapaLojas[lojaAtuanteId]
     const lojaCod = lojaInfo.codigo || ''
