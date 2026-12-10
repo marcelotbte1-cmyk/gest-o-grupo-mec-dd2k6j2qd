@@ -1,10 +1,13 @@
 /**
  * Serviço do módulo Fornecedor (L06 e L11) — coleções fornecedor_base (base)
- * e fornecedor_valores (valores consolidados por fornecedor/mês).
+ * e fornecedor_valores (lançamentos individuais).
  * A base de fornecedores alimenta o select do módulo Pix Fornecedor.
- * Chave única: base = loja+nome (índice único); valores = loja+mês+fornecedor+categoria.
+ * Chave única: base = loja+nome (índice único); valores: SEM índice único —
+ * cada lançamento é INDEPENDENTE (0333), mesmo do mesmo fornecedor no mesmo dia.
  * Evolução 0277: tipo de movimento (entrada/saida) e data do lançamento —
  * competência (mes) = mês da data; auditoria usa a data (não mais o dia 1º).
+ * Evolução 0333: gravar um REGISTRO POR LANÇAMENTO — nada de somar na
+ * existente; lançamentos já consolidados continuam visíveis como estão.
  */
 import pb from '@/lib/pocketbase/client'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
@@ -500,23 +503,8 @@ export async function salvarValorConsolidado(
     await pb.collection(COLECAO_FORNECEDOR_VALORES).update(id, payload)
     return
   }
-  // Segunda entrada da mesma chave (loja+mês+fornecedor+categoria): o índice
-  // único não aceita duplicata — soma no registro existente em vez de falhar.
-  const existente = await buscarExistenteValor(lojaId, mes, dados.fornecedor, payload.categoria)
-  if (existente) {
-    await pb.collection(COLECAO_FORNECEDOR_VALORES).update(existente.id, {
-      valor: (Number(existente.valor) || 0) + payload.valor,
-      quantidade: (Number(existente.quantidade) || 0) + payload.quantidade,
-      observacao: payload.observacao || existente.observacao || '',
-      tipo: payload.tipo,
-      data: payload.data,
-    })
-    toast({
-      title: 'Lançamento somado',
-      description: 'Valor somado ao lançamento existente deste fornecedor no mês',
-    })
-    return
-  }
+  // 0333 — histórico bruto: cada lançamento nasce em registro PRÓPRIO, mesmo
+  // do mesmo fornecedor no mesmo dia/mês. Nada de somar na existente.
   await pb.collection(COLECAO_FORNECEDOR_VALORES).create({
     loja_atuante_id: lojaId,
     ...payload,

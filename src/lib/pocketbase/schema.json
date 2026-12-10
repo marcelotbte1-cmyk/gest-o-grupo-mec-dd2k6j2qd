@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-10T16:08:20.107Z",
+  "generatedAt": "2026-12-10T18:48:24.128Z",
   "collections": [
     {
       "name": "users",
@@ -9412,10 +9412,7 @@
           "collectionRef": "users"
         }
       ],
-      "indexes": [
-        "CREATE INDEX idx_fval_loja_mes ON fornecedor_valores (loja_atuante_id, mes)",
-        "CREATE UNIQUE INDEX idx_fval_unica ON fornecedor_valores (loja_atuante_id, mes, fornecedor, categoria)"
-      ]
+      "indexes": ["CREATE INDEX idx_fval_loja_mes ON fornecedor_valores (loja_atuante_id, mes)"]
     },
     {
       "name": "competencias_fechadas",
@@ -9659,8 +9656,7 @@
       ],
       "indexes": [
         "CREATE INDEX idx_pix_forn_loja_data ON pix_fornecedor (loja_atuante_id, data)",
-        "CREATE INDEX idx_pix_forn_status ON pix_fornecedor (status)",
-        "CREATE UNIQUE INDEX idx_pix_forn_unica ON pix_fornecedor (loja_atuante_id, data, fornecedor_nome)"
+        "CREATE INDEX idx_pix_forn_status ON pix_fornecedor (status)"
       ]
     },
     {
