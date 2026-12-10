@@ -31,6 +31,12 @@ import {
 } from 'lucide-react'
 import { ModalFechamentoMensal } from '@/components/ModalFechamentoMensal'
 import { formatarDataDDMMAA } from '@/lib/formatters'
+import {
+  CabecalhoOrdenavel,
+  alternarOrdenacao,
+  ordenarLista,
+  type EstadoOrdenacao,
+} from '@/components/CabecalhoOrdenavel'
 
 import { Button } from '@/components/ui/button'
 
@@ -642,12 +648,135 @@ export function FolhasPontoLista() {
     }
   }, [folhasFiltradasPorBusca])
 
-  // Folhas exibidas na aba ativa
+  // Ordenação das grades de folhas (padrão CabecalhoOrdenavel)
+  type CampoOrdenacaoFolhas =
+    | 'funcionario'
+    | 'loja'
+    | 'jornada'
+    | 'status'
+    | 'assinaturas'
+    | 'horas'
+    | 'saldo_normal'
+    | 'saldo_feriado'
+    | 'destino'
+  const [ordenacaoFolhas, setOrdenacaoFolhas] =
+    useState<EstadoOrdenacao<CampoOrdenacaoFolhas> | null>(null)
+
+  const obterValorFolha = (f: PontoFolha, campo: CampoOrdenacaoFolhas): string | number => {
+    switch (campo) {
+      case 'funcionario':
+        return f.expand?.colaborador_id?.nome_completo || ''
+      case 'loja':
+        return f.expand?.loja_atuante_id?.codigo || ''
+      case 'jornada':
+        return f.tipo_jornada === '8h' ? 8 : 6
+      case 'status': {
+        // Mesma ordem de leitura dos rótulos exibidos na grade
+        const s = String(f.status || '')
+        if (s === 'Fechada' || s === 'Fechada/Arquivada' || s === 'Arquivada') return 4
+        if (s === 'Aguardando assinaturas') return 1
+        if (s === 'Concluída pelo gerente' || s === 'Conferida') return 2
+        if (s === 'Em fechamento RH') return 3
+        return 0
+      }
+      case 'assinaturas':
+        return (f.assinatura_funcionario_cpf ? 2 : 0) + (f.assinatura_gerente_cpf ? 1 : 0)
+      case 'horas':
+        return f.total_horas_trabalhadas_minutos || 0
+      case 'saldo_normal':
+        return f.saldo_normal_minutos || 0
+      case 'saldo_feriado':
+        return f.saldo_feriado_minutos || 0
+      case 'destino': {
+        const repN = f.saldo_repassado_normal_minutos ?? 0
+        const pagN = f.saldo_pago_normal_minutos ?? 0
+        const repF = f.saldo_repassado_feriado_minutos ?? 0
+        const pagF = f.saldo_pago_feriado_minutos ?? 0
+        return Math.abs(repN) + Math.abs(pagN) + Math.abs(repF) + Math.abs(pagF)
+      }
+    }
+  }
+
+  // Folhas exibidas na aba ativa (com ordenação pelo cabeçalho)
   const folhasExibidas = useMemo(() => {
-    if (abaAtiva === 'aberto') return folhasEmAberto
-    if (abaAtiva === 'fechadas') return folhasFechadasAssinadas
-    return folhasArquivadas
-  }, [abaAtiva, folhasEmAberto, folhasFechadasAssinadas, folhasArquivadas])
+    const base =
+      abaAtiva === 'aberto'
+        ? folhasEmAberto
+        : abaAtiva === 'fechadas'
+          ? folhasFechadasAssinadas
+          : folhasArquivadas
+    return ordenarLista(base, ordenacaoFolhas, obterValorFolha)
+  }, [abaAtiva, folhasEmAberto, folhasFechadasAssinadas, folhasArquivadas, ordenacaoFolhas])
+
+  // Ordenação da tabela do Relatório Resumo do Ciclo (folhas encerradas)
+  type CampoOrdenacaoRelatorio =
+    | 'colaborador'
+    | 'saldo_norm'
+    | 'repasse_norm'
+    | 'pago_norm'
+    | 'desc_norm'
+    | 'saldo_df'
+    | 'repasse_df'
+    | 'pago_df'
+    | 'desc_df'
+    | 'assinaturas'
+    | 'fechamento'
+  const [ordenacaoRelatorio, setOrdenacaoRelatorio] =
+    useState<EstadoOrdenacao<CampoOrdenacaoRelatorio> | null>(null)
+
+  const obterValorLinhaRelatorio = (
+    f: PontoFolha,
+    campo: CampoOrdenacaoRelatorio,
+  ): string | number => {
+    const sNorm =
+      f.dados_fechamento?.saldo_final_normal_minutos !== undefined
+        ? f.dados_fechamento.saldo_final_normal_minutos
+        : f.saldo_normal_minutos || 0
+    const rNorm =
+      f.saldo_repassado_normal_minutos ?? f.dados_fechamento?.repassado_normal_minutos ?? 0
+    const pNorm = f.saldo_pago_normal_minutos ?? f.dados_fechamento?.pago_normal_minutos ?? 0
+    const sFer =
+      f.dados_fechamento?.saldo_final_feriado_minutos !== undefined
+        ? f.dados_fechamento.saldo_final_feriado_minutos
+        : f.saldo_feriado_minutos || 0
+    const rFer =
+      f.saldo_repassado_feriado_minutos ?? f.dados_fechamento?.repassado_feriado_minutos ?? 0
+    const pFer = f.saldo_pago_feriado_minutos ?? f.dados_fechamento?.pago_feriado_minutos ?? 0
+
+    switch (campo) {
+      case 'colaborador':
+        return f.expand?.colaborador_id?.nome_completo || ''
+      case 'saldo_norm':
+        return sNorm
+      case 'repasse_norm':
+        return rNorm
+      case 'pago_norm':
+        return pNorm
+      case 'desc_norm':
+        return f.dados_fechamento?.decisao_normal === 'zerar'
+          ? Math.max(0, sNorm - (rNorm + pNorm))
+          : 0
+      case 'saldo_df':
+        return sFer
+      case 'repasse_df':
+        return rFer
+      case 'pago_df':
+        return pFer
+      case 'desc_df':
+        return f.dados_fechamento?.decisao_feriado === 'zerar'
+          ? Math.max(0, sFer - (rFer + pFer))
+          : 0
+      case 'assinaturas':
+        return (f.assinatura_funcionario_cpf ? 2 : 0) + (f.assinatura_gerente_cpf ? 1 : 0)
+      case 'fechamento':
+        return f.dados_fechamento?.fechado_em || f.fechado_em || ''
+    }
+  }
+
+  const linhasRelatorioOrdenadas = useMemo(
+    () => ordenarLista(folhasEncerradas, ordenacaoRelatorio, obterValorLinhaRelatorio),
+    [folhasEncerradas, ordenacaoRelatorio],
+  )
 
   // Métricas agregadas da aba ativa
   const totais = useMemo(() => {
@@ -1387,16 +1516,88 @@ export function FolhasPontoLista() {
               <table className="w-full text-xs text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-50/80 text-slate-600 border-b border-slate-200">
-                    <th className="py-2.5 px-3 font-semibold">Funcionário</th>
-                    <th className="py-2.5 px-3 font-semibold">Loja Atuante</th>
-                    <th className="py-2.5 px-3 font-semibold text-center">Jornada</th>
-                    <th className="py-2.5 px-3 font-semibold text-center">Status</th>
-                    <th className="py-2.5 px-3 font-semibold text-center">Assinaturas</th>
-                    <th className="py-2.5 px-3 font-semibold text-right">Horas Trab.</th>
-                    <th className="py-2.5 px-3 font-semibold text-right">Saldo Normal</th>
-                    <th className="py-2.5 px-3 font-semibold text-right">Saldo Dom/Fer</th>
+                    <CabecalhoOrdenavel
+                      campo="funcionario"
+                      label="Funcionário"
+                      ordenacao={ordenacaoFolhas}
+                      onOrdenar={(c) =>
+                        setOrdenacaoFolhas((prev) => alternarOrdenacao(prev, c, 'asc'))
+                      }
+                      className="py-2.5 px-3 font-semibold"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="loja"
+                      label="Loja Atuante"
+                      ordenacao={ordenacaoFolhas}
+                      onOrdenar={(c) =>
+                        setOrdenacaoFolhas((prev) => alternarOrdenacao(prev, c, 'asc'))
+                      }
+                      className="py-2.5 px-3 font-semibold"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="jornada"
+                      label="Jornada"
+                      ordenacao={ordenacaoFolhas}
+                      onOrdenar={(c) =>
+                        setOrdenacaoFolhas((prev) => alternarOrdenacao(prev, c, 'asc'))
+                      }
+                      className="py-2.5 px-3 font-semibold text-center"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="status"
+                      label="Status"
+                      ordenacao={ordenacaoFolhas}
+                      onOrdenar={(c) =>
+                        setOrdenacaoFolhas((prev) => alternarOrdenacao(prev, c, 'asc'))
+                      }
+                      className="py-2.5 px-3 font-semibold text-center"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="assinaturas"
+                      label="Assinaturas"
+                      ordenacao={ordenacaoFolhas}
+                      onOrdenar={(c) =>
+                        setOrdenacaoFolhas((prev) => alternarOrdenacao(prev, c, 'asc'))
+                      }
+                      className="py-2.5 px-3 font-semibold text-center"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="horas"
+                      label="Horas Trab."
+                      ordenacao={ordenacaoFolhas}
+                      onOrdenar={(c) =>
+                        setOrdenacaoFolhas((prev) => alternarOrdenacao(prev, c, 'desc'))
+                      }
+                      className="py-2.5 px-3 font-semibold text-right"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="saldo_normal"
+                      label="Saldo Normal"
+                      ordenacao={ordenacaoFolhas}
+                      onOrdenar={(c) =>
+                        setOrdenacaoFolhas((prev) => alternarOrdenacao(prev, c, 'desc'))
+                      }
+                      className="py-2.5 px-3 font-semibold text-right"
+                    />
+                    <CabecalhoOrdenavel
+                      campo="saldo_feriado"
+                      label="Saldo Dom/Fer"
+                      ordenacao={ordenacaoFolhas}
+                      onOrdenar={(c) =>
+                        setOrdenacaoFolhas((prev) => alternarOrdenacao(prev, c, 'desc'))
+                      }
+                      className="py-2.5 px-3 font-semibold text-right"
+                    />
                     {abaAtiva !== 'aberto' && (
-                      <th className="py-2.5 px-3 font-semibold">Destino do Saldo</th>
+                      <CabecalhoOrdenavel
+                        campo="destino"
+                        label="Destino do Saldo"
+                        ordenacao={ordenacaoFolhas}
+                        onOrdenar={(c) =>
+                          setOrdenacaoFolhas((prev) => alternarOrdenacao(prev, c, 'desc'))
+                        }
+                        className="py-2.5 px-3 font-semibold"
+                      />
                     )}
                     <th className="py-2.5 px-3 text-center font-semibold">Ação</th>
                   </tr>
@@ -2136,21 +2337,109 @@ export function FolhasPontoLista() {
                 <table className="w-full text-[11px] text-left border-collapse">
                   <thead className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
                     <tr>
-                      <th className="p-2">Colaborador</th>
-                      <th className="p-2 text-right">Saldo Norm.</th>
-                      <th className="p-2 text-right">Repasse Norm.</th>
-                      <th className="p-2 text-right">Pago Norm.</th>
-                      <th className="p-2 text-right">Desc. Norm.</th>
-                      <th className="p-2 text-right">Saldo D/F</th>
-                      <th className="p-2 text-right">Repasse D/F</th>
-                      <th className="p-2 text-right">Pago D/F</th>
-                      <th className="p-2 text-right">Desc. D/F</th>
-                      <th className="p-2 text-center">Assinaturas</th>
-                      <th className="p-2">Fechamento</th>
+                      <CabecalhoOrdenavel
+                        campo="colaborador"
+                        label="Colaborador"
+                        ordenacao={ordenacaoRelatorio}
+                        onOrdenar={(c) =>
+                          setOrdenacaoRelatorio((prev) => alternarOrdenacao(prev, c, 'asc'))
+                        }
+                        className="p-2"
+                      />
+                      <CabecalhoOrdenavel
+                        campo="saldo_norm"
+                        label="Saldo Norm."
+                        ordenacao={ordenacaoRelatorio}
+                        onOrdenar={(c) =>
+                          setOrdenacaoRelatorio((prev) => alternarOrdenacao(prev, c, 'desc'))
+                        }
+                        className="p-2 text-right"
+                      />
+                      <CabecalhoOrdenavel
+                        campo="repasse_norm"
+                        label="Repasse Norm."
+                        ordenacao={ordenacaoRelatorio}
+                        onOrdenar={(c) =>
+                          setOrdenacaoRelatorio((prev) => alternarOrdenacao(prev, c, 'desc'))
+                        }
+                        className="p-2 text-right"
+                      />
+                      <CabecalhoOrdenavel
+                        campo="pago_norm"
+                        label="Pago Norm."
+                        ordenacao={ordenacaoRelatorio}
+                        onOrdenar={(c) =>
+                          setOrdenacaoRelatorio((prev) => alternarOrdenacao(prev, c, 'desc'))
+                        }
+                        className="p-2 text-right"
+                      />
+                      <CabecalhoOrdenavel
+                        campo="desc_norm"
+                        label="Desc. Norm."
+                        ordenacao={ordenacaoRelatorio}
+                        onOrdenar={(c) =>
+                          setOrdenacaoRelatorio((prev) => alternarOrdenacao(prev, c, 'desc'))
+                        }
+                        className="p-2 text-right"
+                      />
+                      <CabecalhoOrdenavel
+                        campo="saldo_df"
+                        label="Saldo D/F"
+                        ordenacao={ordenacaoRelatorio}
+                        onOrdenar={(c) =>
+                          setOrdenacaoRelatorio((prev) => alternarOrdenacao(prev, c, 'desc'))
+                        }
+                        className="p-2 text-right"
+                      />
+                      <CabecalhoOrdenavel
+                        campo="repasse_df"
+                        label="Repasse D/F"
+                        ordenacao={ordenacaoRelatorio}
+                        onOrdenar={(c) =>
+                          setOrdenacaoRelatorio((prev) => alternarOrdenacao(prev, c, 'desc'))
+                        }
+                        className="p-2 text-right"
+                      />
+                      <CabecalhoOrdenavel
+                        campo="pago_df"
+                        label="Pago D/F"
+                        ordenacao={ordenacaoRelatorio}
+                        onOrdenar={(c) =>
+                          setOrdenacaoRelatorio((prev) => alternarOrdenacao(prev, c, 'desc'))
+                        }
+                        className="p-2 text-right"
+                      />
+                      <CabecalhoOrdenavel
+                        campo="desc_df"
+                        label="Desc. D/F"
+                        ordenacao={ordenacaoRelatorio}
+                        onOrdenar={(c) =>
+                          setOrdenacaoRelatorio((prev) => alternarOrdenacao(prev, c, 'desc'))
+                        }
+                        className="p-2 text-right"
+                      />
+                      <CabecalhoOrdenavel
+                        campo="assinaturas"
+                        label="Assinaturas"
+                        ordenacao={ordenacaoRelatorio}
+                        onOrdenar={(c) =>
+                          setOrdenacaoRelatorio((prev) => alternarOrdenacao(prev, c, 'asc'))
+                        }
+                        className="p-2 text-center"
+                      />
+                      <CabecalhoOrdenavel
+                        campo="fechamento"
+                        label="Fechamento"
+                        ordenacao={ordenacaoRelatorio}
+                        onOrdenar={(c) =>
+                          setOrdenacaoRelatorio((prev) => alternarOrdenacao(prev, c, 'desc'))
+                        }
+                        className="p-2"
+                      />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-mono">
-                    {folhasEncerradas.map((f) => {
+                    {linhasRelatorioOrdenadas.map((f) => {
                       const colabNome = f.expand?.colaborador_id?.nome_completo || 'Colaborador'
                       // Mesmo TOTAL do card Banco de Horas: dias do mês + acumulado
                       // anterior (saldo_inicial) — paridade com o fechamento RH.

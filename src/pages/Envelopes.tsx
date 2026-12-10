@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
 import type { Envelope } from '@/types'
@@ -17,6 +17,12 @@ import {
 import { useToast } from '@/hooks/use-toast'
 import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
 import { formatarDataBR, paraDataInput } from '@/lib/formatters'
+import {
+  CabecalhoOrdenavel,
+  alternarOrdenacao,
+  ordenarLista,
+  type EstadoOrdenacao,
+} from '@/components/CabecalhoOrdenavel'
 
 export const Envelopes: React.FC = () => {
   const { lojaAtiva, setLojaAtiva, lojasAutorizadas, canAccessAllStores, user, isAdmin } = useAuth()
@@ -77,9 +83,38 @@ export const Envelopes: React.FC = () => {
   // Atualização rápida de destinação
   const [atualizandoId, setAtualizandoId] = useState<string | null>(null)
 
-  const { toast } = useToast()
-
   const isFluxoMarcelo = lojaAtiva && ['Loja 03', 'Loja 06', 'Loja 11'].includes(lojaAtiva.codigo)
+
+  // Ordenação da grade de envelopes (padrão CabecalhoOrdenavel)
+  type CampoOrdenacaoEnvelopes = 'data' | 'loja' | 'valor' | 'protocolo' | 'destinacao' | 'status'
+  const [ordenacaoEnvelopes, setOrdenacaoEnvelopes] =
+    useState<EstadoOrdenacao<CampoOrdenacaoEnvelopes> | null>(null)
+
+  const obterValorEnvelope = (env: Envelope, campo: CampoOrdenacaoEnvelopes): string | number => {
+    switch (campo) {
+      case 'data':
+        return env.data || ''
+      case 'loja':
+        return env.expand?.loja_id?.codigo || lojaAtiva?.codigo || ''
+      case 'valor':
+        return env.valor || 0
+      case 'protocolo':
+        return env.protocolo || ''
+      case 'destinacao':
+        return (
+          env.forma_destinacao || (isFluxoMarcelo ? 'Entregue via protocolo' : 'Depósito banco')
+        )
+      case 'status':
+        return env.status || ''
+    }
+  }
+
+  const envelopesOrdenadas = useMemo(
+    () => ordenarLista(envelopes, ordenacaoEnvelopes, obterValorEnvelope),
+    [envelopes, ordenacaoEnvelopes, lojaAtiva?.codigo, isFluxoMarcelo],
+  )
+
+  const { toast } = useToast()
 
   const carregarEnvelopes = async () => {
     try {
@@ -496,12 +531,62 @@ export const Envelopes: React.FC = () => {
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider text-[10px]">
               <tr>
-                <th className="p-3">Data</th>
-                <th className="p-3">Loja</th>
-                <th className="p-3 text-right">Valor</th>
-                <th className="p-3">Protocolo</th>
-                <th className="p-3">Destinação</th>
-                <th className="p-3 text-center">Status</th>
+                <CabecalhoOrdenavel
+                  campo="data"
+                  label="Data"
+                  ordenacao={ordenacaoEnvelopes}
+                  onOrdenar={(c) =>
+                    setOrdenacaoEnvelopes((prev) => alternarOrdenacao(prev, c, 'desc'))
+                  }
+                  className="p-3"
+                />
+                <CabecalhoOrdenavel
+                  campo="loja"
+                  label="Loja"
+                  ordenacao={ordenacaoEnvelopes}
+                  onOrdenar={(c) =>
+                    setOrdenacaoEnvelopes((prev) => alternarOrdenacao(prev, c, 'asc'))
+                  }
+                  className="p-3"
+                />
+                <CabecalhoOrdenavel
+                  campo="valor"
+                  label="Valor"
+                  alinhamento="right"
+                  ordenacao={ordenacaoEnvelopes}
+                  onOrdenar={(c) =>
+                    setOrdenacaoEnvelopes((prev) => alternarOrdenacao(prev, c, 'desc'))
+                  }
+                  className="p-3 text-right"
+                />
+                <CabecalhoOrdenavel
+                  campo="protocolo"
+                  label="Protocolo"
+                  ordenacao={ordenacaoEnvelopes}
+                  onOrdenar={(c) =>
+                    setOrdenacaoEnvelopes((prev) => alternarOrdenacao(prev, c, 'asc'))
+                  }
+                  className="p-3"
+                />
+                <CabecalhoOrdenavel
+                  campo="destinacao"
+                  label="Destinação"
+                  ordenacao={ordenacaoEnvelopes}
+                  onOrdenar={(c) =>
+                    setOrdenacaoEnvelopes((prev) => alternarOrdenacao(prev, c, 'asc'))
+                  }
+                  className="p-3"
+                />
+                <CabecalhoOrdenavel
+                  campo="status"
+                  label="Status"
+                  alinhamento="center"
+                  ordenacao={ordenacaoEnvelopes}
+                  onOrdenar={(c) =>
+                    setOrdenacaoEnvelopes((prev) => alternarOrdenacao(prev, c, 'asc'))
+                  }
+                  className="p-3 text-center"
+                />
                 <th className="p-3 text-center">Ações</th>
               </tr>
             </thead>
@@ -519,7 +604,7 @@ export const Envelopes: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                envelopes.map((env) => {
+                envelopesOrdenadas.map((env) => {
                   const destinacaoAtual =
                     env.forma_destinacao ||
                     (isFluxoMarcelo ? 'Entregue via protocolo' : 'Depósito banco')

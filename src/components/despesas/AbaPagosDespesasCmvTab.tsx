@@ -1,6 +1,12 @@
 import React, { useMemo, useState } from 'react'
 import * as XLSX from 'xlsx'
-import { Search, Download, ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react'
+import { Search, Download } from 'lucide-react'
+import {
+  CabecalhoOrdenavel,
+  alternarOrdenacao,
+  ordenarLista,
+  type EstadoOrdenacao,
+} from '@/components/CabecalhoOrdenavel'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -71,16 +77,13 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
   onTrocarLoja,
   onExcluirLancamento,
 }) => {
-  const [colunaOrdenacao, setColunaOrdenacao] = useState<CampoOrdenacaoPagos>('data_pagamento')
-  const [direcaoOrdenacao, setDirecaoOrdenacao] = useState<'asc' | 'desc'>('asc')
+  const [ordenacaoPagos, setOrdenacaoPagos] = useState<EstadoOrdenacao<CampoOrdenacaoPagos>>({
+    campo: 'data_pagamento',
+    direcao: 'asc',
+  })
 
-  const alternarOrdenacao = (campo: CampoOrdenacaoPagos) => {
-    if (colunaOrdenacao === campo) {
-      setDirecaoOrdenacao((prev) => (prev === 'asc' ? 'desc' : 'asc'))
-    } else {
-      setColunaOrdenacao(campo)
-      setDirecaoOrdenacao('asc')
-    }
+  const alternarOrdenacaoPagos = (campo: CampoOrdenacaoPagos) => {
+    setOrdenacaoPagos((prev) => alternarOrdenacao(prev, campo, 'asc'))
   }
 
   // Mapa de lojas para busca rápida de código/nome
@@ -172,51 +175,36 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
     mapaGrupos,
   ])
 
-  // Ordenação
-  const parcelasOrdenadas = useMemo(() => {
-    const lista = [...parcelasFiltradas]
-    lista.sort((a, b) => {
-      let cmp = 0
-      const dataA = a.dataPosicionada || a.dataPagamento || a.dataVencimento || ''
-      const dataB = b.dataPosicionada || b.dataPagamento || b.dataVencimento || ''
-
-      switch (colunaOrdenacao) {
-        case 'data_pagamento':
-          cmp = dataA.localeCompare(dataB)
-          break
-        case 'classificacao':
-          cmp = (a.classificacao || '').localeCompare(b.classificacao || '')
-          break
-        case 'loja': {
-          const codA = (a.lojaId && mapaLojas.get(a.lojaId)?.codigo) || ''
-          const codB = (b.lojaId && mapaLojas.get(b.lojaId)?.codigo) || ''
-          cmp = codA.localeCompare(codB)
-          break
-        }
-        case 'grupo_fornecedor': {
-          const grpNomeA = (a.grupoId && mapaGrupos.get(a.grupoId)?.nome) || ''
-          const grpNomeB = (b.grupoId && mapaGrupos.get(b.grupoId)?.nome) || ''
-          const nomeA =
-            a.classificacao === 'CMV' ? a.fornecedorNome || grpNomeA : grpNomeA || a.fornecedorNome
-          const nomeB =
-            b.classificacao === 'CMV' ? b.fornecedorNome || grpNomeB : grpNomeB || b.fornecedorNome
-          cmp = nomeA.localeCompare(nomeB)
-          break
-        }
-        case 'descricao':
-          cmp = (a.descricao || '').localeCompare(b.descricao || '')
-          break
-        case 'parcela':
-          cmp = a.numeroParcela - b.numeroParcela || a.totalParcelas - b.totalParcelas
-          break
-        case 'valor':
-          cmp = (a.valor || 0) - (b.valor || 0)
-          break
+  // Ordenação (padrão CabecalhoOrdenavel)
+  const obterValorParcela = (
+    p: ParcelaCaixaGradeItem,
+    campo: CampoOrdenacaoPagos,
+  ): string | number => {
+    const dataEfetiva = p.dataPosicionada || p.dataPagamento || p.dataVencimento || ''
+    switch (campo) {
+      case 'data_pagamento':
+        return dataEfetiva
+      case 'classificacao':
+        return p.classificacao || ''
+      case 'loja':
+        return (p.lojaId && mapaLojas.get(p.lojaId)?.codigo) || ''
+      case 'grupo_fornecedor': {
+        const grpNome = (p.grupoId && mapaGrupos.get(p.grupoId)?.nome) || ''
+        return p.classificacao === 'CMV' ? p.fornecedorNome || grpNome : grpNome || p.fornecedorNome
       }
-      return direcaoOrdenacao === 'asc' ? cmp : -cmp
-    })
-    return lista
-  }, [parcelasFiltradas, colunaOrdenacao, direcaoOrdenacao, mapaLojas, mapaGrupos])
+      case 'descricao':
+        return p.descricao || ''
+      case 'parcela':
+        return p.numeroParcela * 1000 + p.totalParcelas
+      case 'valor':
+        return p.valor || 0
+    }
+  }
+
+  const parcelasOrdenadas = useMemo(
+    () => ordenarLista(parcelasFiltradas, ordenacaoPagos, obterValorParcela),
+    [parcelasFiltradas, ordenacaoPagos, mapaLojas, mapaGrupos],
+  )
 
   // Totais
   const totais = useMemo(() => {
@@ -297,17 +285,6 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
 
     const nomeArquivo = `pagos_despesas_cmv_${new Date().toISOString().slice(0, 10)}.xlsx`
     XLSX.writeFile(wb, nomeArquivo)
-  }
-
-  const renderIconeOrdenacao = (campo: CampoOrdenacaoPagos) => {
-    if (colunaOrdenacao !== campo) {
-      return <ArrowUpDown className="w-3 h-3 text-slate-400 opacity-60 ml-1 inline" />
-    }
-    return direcaoOrdenacao === 'asc' ? (
-      <ArrowUp className="w-3 h-3 text-amber-700 ml-1 inline" />
-    ) : (
-      <ArrowDown className="w-3 h-3 text-amber-700 ml-1 inline" />
-    )
   }
 
   return (
@@ -509,48 +486,57 @@ export const AbaPagosDespesasCmvTab: React.FC<AbaPagosDespesasCmvTabProps> = ({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-100 text-slate-700 border-b border-slate-200">
-                <th
-                  className="p-2.5 font-semibold cursor-pointer hover:bg-slate-200/70 select-none whitespace-nowrap"
-                  onClick={() => alternarOrdenacao('data_pagamento')}
-                >
-                  Data Pagamento {renderIconeOrdenacao('data_pagamento')}
-                </th>
-                <th
-                  className="p-2.5 font-semibold cursor-pointer hover:bg-slate-200/70 select-none whitespace-nowrap"
-                  onClick={() => alternarOrdenacao('classificacao')}
-                >
-                  Classificação {renderIconeOrdenacao('classificacao')}
-                </th>
-                <th
-                  className="p-2.5 font-semibold cursor-pointer hover:bg-slate-200/70 select-none whitespace-nowrap"
-                  onClick={() => alternarOrdenacao('loja')}
-                >
-                  Loja {renderIconeOrdenacao('loja')}
-                </th>
-                <th
-                  className="p-2.5 font-semibold cursor-pointer hover:bg-slate-200/70 select-none whitespace-nowrap"
-                  onClick={() => alternarOrdenacao('grupo_fornecedor')}
-                >
-                  Grupo / Fornecedor {renderIconeOrdenacao('grupo_fornecedor')}
-                </th>
-                <th
-                  className="p-2.5 font-semibold cursor-pointer hover:bg-slate-200/70 select-none"
-                  onClick={() => alternarOrdenacao('descricao')}
-                >
-                  Descrição {renderIconeOrdenacao('descricao')}
-                </th>
-                <th
-                  className="p-2.5 font-semibold text-center cursor-pointer hover:bg-slate-200/70 select-none whitespace-nowrap"
-                  onClick={() => alternarOrdenacao('parcela')}
-                >
-                  Parcela {renderIconeOrdenacao('parcela')}
-                </th>
-                <th
-                  className="p-2.5 font-semibold text-right cursor-pointer hover:bg-slate-200/70 select-none whitespace-nowrap"
-                  onClick={() => alternarOrdenacao('valor')}
-                >
-                  Valor {renderIconeOrdenacao('valor')}
-                </th>
+                <CabecalhoOrdenavel
+                  campo="data_pagamento"
+                  label="Data Pagamento"
+                  ordenacao={ordenacaoPagos}
+                  onOrdenar={alternarOrdenacaoPagos}
+                  className="p-2.5 font-semibold whitespace-nowrap"
+                />
+                <CabecalhoOrdenavel
+                  campo="classificacao"
+                  label="Classificação"
+                  ordenacao={ordenacaoPagos}
+                  onOrdenar={alternarOrdenacaoPagos}
+                  className="p-2.5 font-semibold whitespace-nowrap"
+                />
+                <CabecalhoOrdenavel
+                  campo="loja"
+                  label="Loja"
+                  ordenacao={ordenacaoPagos}
+                  onOrdenar={alternarOrdenacaoPagos}
+                  className="p-2.5 font-semibold whitespace-nowrap"
+                />
+                <CabecalhoOrdenavel
+                  campo="grupo_fornecedor"
+                  label="Grupo / Fornecedor"
+                  ordenacao={ordenacaoPagos}
+                  onOrdenar={alternarOrdenacaoPagos}
+                  className="p-2.5 font-semibold whitespace-nowrap"
+                />
+                <CabecalhoOrdenavel
+                  campo="descricao"
+                  label="Descrição"
+                  ordenacao={ordenacaoPagos}
+                  onOrdenar={alternarOrdenacaoPagos}
+                  className="p-2.5 font-semibold"
+                />
+                <CabecalhoOrdenavel
+                  campo="parcela"
+                  label="Parcela"
+                  ordenacao={ordenacaoPagos}
+                  onOrdenar={alternarOrdenacaoPagos}
+                  alinhamento="center"
+                  className="p-2.5 font-semibold whitespace-nowrap"
+                />
+                <CabecalhoOrdenavel
+                  campo="valor"
+                  label="Valor"
+                  ordenacao={ordenacaoPagos}
+                  onOrdenar={alternarOrdenacaoPagos}
+                  alinhamento="right"
+                  className="p-2.5 font-semibold whitespace-nowrap"
+                />
                 {podeGerenciar && (
                   <th className="p-2.5 font-semibold text-center whitespace-nowrap">Ações</th>
                 )}
