@@ -118,6 +118,28 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     return <Navigate to="/login" replace />
   }
 
+  // Perfil Cozinha (pseudo-loja COZ — Doceria e Cafeteria): o usuário preenche
+  // APENAS o Mercado Semanal. Não tem tela Início (não possui faturamento da
+  // loja) nem Caixinha — o redirect na raiz leva direto ao Mercado Semanal e a
+  // Caixinha é bloqueada mesmo por URL direta, independentemente da matriz.
+  const ehPerfilCozinhaSessao =
+    (perfil || user?.perfil || '').trim().toLowerCase() === 'cozinha' ||
+    (user?.loja_codigo || '').trim().toUpperCase() === 'COZ' ||
+    (lojaAtiva?.codigo || '').trim().toUpperCase() === 'COZ'
+  if (!isAdmin && ehPerfilCozinhaSessao) {
+    if (location.pathname === '/' || location.pathname === '') {
+      return <Navigate to="/mercado-semanal" replace />
+    }
+    if (location.pathname === '/caixinha') {
+      toast({
+        title: 'Acesso Restrito',
+        description: 'O módulo Caixinha não está disponível para o perfil Cozinha.',
+        variant: 'destructive',
+      })
+      return <Navigate to="/mercado-semanal" replace />
+    }
+  }
+
   // Isolamento estrito por rota para usuários de loja e gerentes:
   // FONTE ÚNICA — a matriz viva de permissões (parametros_rh + perfil_permissoes)
   // decide a entrada da rota via can(submoduloDaRota(pathname), 'visualizar').
@@ -154,15 +176,21 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 
     // Regra específica da rota /mercado-semanal para usuários de loja/gerente:
     // Apenas lojas L01, L06 e L11 têm permissão. L02 e demais são bloqueadas mesmo se tentarem acessar diretamente pela URL.
+    // Exceção: a pseudo-loja COZ (perfil Cozinha), que preenche o pedido semanal —
+    // o código 'COZ' não é numérico e antes caía no bloqueio genérico.
     if (location.pathname === '/mercado-semanal') {
-      const codigoLojaUsuario = (user?.loja_codigo || '').trim().toUpperCase().replace(/\D/g, '')
-      const codigoNorm = codigoLojaUsuario ? `L${codigoLojaUsuario.padStart(2, '0')}` : ''
+      const codigoLojaUsuario = (user?.loja_codigo || '').trim().toUpperCase()
+      const codigoNormNumerico = codigoLojaUsuario.replace(/\D/g, '')
+      const codigoNorm = codigoNormNumerico ? `L${codigoNormNumerico.padStart(2, '0')}` : ''
       const lojasPermitidas = ['L01', 'L06', 'L11']
-      if (!lojasPermitidas.includes(codigoNorm)) {
+      const ehCozinha =
+        codigoLojaUsuario === 'COZ' ||
+        (perfil || user?.perfil || '').trim().toLowerCase() === 'cozinha'
+      if (!lojasPermitidas.includes(codigoNorm) && !ehCozinha) {
         toast({
           title: 'Acesso Restrito',
           description:
-            'O módulo Mercado Semanal está disponível apenas para as lojas L01, L06 e L11.',
+            'O módulo Mercado Semanal está disponível apenas para as lojas L01, L06, L11 e COZ.',
           variant: 'destructive',
         })
         return <Navigate to="/" replace />

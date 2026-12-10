@@ -213,13 +213,25 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   // perfil — vale também para Admin/Financeiro com a L01 ativa.
   const lojaPodeVerFornecedor = lojaAtiva?.modulo_fornecedor === true
 
+  // Perfil Cozinha (pseudo-loja COZ — Doceria e Cafeteria): não tem tela Início
+  // (a loja não possui faturamento) nem Caixinha. Alimenta apenas o Mercado
+  // Semanal. O mesmo teste do guard de rotas em App.tsx — perfil 'Cozinha' ou
+  // loja de código 'COZ' — oculta os itens no menu em todas as ramificações.
+  const ehPerfilCozinha =
+    (perfil || user?.perfil || '').trim().toLowerCase() === 'cozinha' ||
+    (lojaAtiva?.codigo || '').trim().toUpperCase() === 'COZ'
+  const deveOcultarInicioCaixinha = !isAdmin && ehPerfilCozinha
+
+  const deveOcultarItem = (label: string) =>
+    deveOcultarInicioCaixinha && ['Início', 'Caixinha'].includes(label)
+
   const navFinanceiro = isPerfilLojaOuGerente
     ? [
         {
           label: 'Início',
           path: '/',
           icon: Store,
-          visible: true,
+          visible: !deveOcultarItem('Início'),
         },
         {
           label: 'Fechamento Diário',
@@ -237,7 +249,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           label: 'Caixinha',
           path: '/caixinha',
           icon: Wallet,
-          visible: can('caixinha', 'visualizar'),
+          visible: can('caixinha', 'visualizar') && !deveOcultarItem('Caixinha'),
         },
         {
           label: 'Metas',
@@ -247,7 +259,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         },
       ].filter((item) => item.visible !== false)
     : [
-        { label: 'Início', path: '/', icon: Store, visible: true },
+        { label: 'Início', path: '/', icon: Store, visible: !deveOcultarItem('Início') },
         {
           label: 'Fechamento Diário',
           path: '/fechamento/novo',
@@ -273,7 +285,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           path: '/caixinha',
           icon: Wallet,
           // Mesma can() da matriz que a rota exige (App.tsx)
-          visible: can('caixinha', 'visualizar') || isAdmin,
+          visible: (can('caixinha', 'visualizar') || isAdmin) && !deveOcultarItem('Caixinha'),
         },
         {
           label: 'Envelopes / Depósitos',
