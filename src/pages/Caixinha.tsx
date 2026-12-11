@@ -75,6 +75,11 @@ import {
 import { listarDespesasGrupos, listarDespesasDescricoes } from '@/services/despesas'
 import type { DespesaGrupo, DespesaDescricao, Loja } from '@/types'
 import { ModalFornecedoresCaixinha } from '@/components/caixinha/ModalFornecedoresCaixinha'
+import {
+  exportarPlanilhaCaixa,
+  parteLojaNoArquivo,
+  type LinhaExportacaoCaixa,
+} from '@/lib/exportacaoCaixa'
 
 export interface LinhaCaixinhaItem extends LinhaCaixinhaItemBase {
   lojaCodigo?: string
@@ -674,6 +679,54 @@ export const Caixinha: React.FC = () => {
     setModalNovoAberto(true)
   }
 
+  // Exportação XLSX — mesmos dados do filtro atual (mesRef/loja), 1 lançamento por linha
+  const handleExportarPlanilha = () => {
+    const linhas: LinhaExportacaoCaixa[] = movimentosExibidos.map((m) => ({
+      data: m.data ? m.data.split('-').reverse().join('/') : '',
+      descricao: m.observacao ? `${m.descricao} — ${m.observacao}` : m.descricao,
+      entrada: m.credito > 0 ? m.credito : null,
+      saida: m.debito > 0 ? m.debito : null,
+      saldo: m.saldoCorrente || 0,
+      pagamentoAuditoria: m.auditoriaFechadaEm
+        ? 'Fechado'
+        : m.statusAuditoria === 'Auditado'
+          ? `Auditado${m.classificacao ? ` (${m.classificacao})` : ''}`
+          : 'Pendente',
+      extras: {
+        'Mês Ref': m.mesRef || '',
+        Loja: m.lojaCodigo || lojaAtual?.codigo || '',
+        'Nº Recibo Débito': m.numeroReciboDebito || '',
+      },
+    }))
+    // Totais do filtro atual (mesmo cálculo dos cartões do cabeçalho)
+    const entradas = movimentosExibidos.reduce((s, m) => s + (m.credito || 0), 0)
+    const saidas = movimentosExibidos.reduce((s, m) => s + (m.debito || 0), 0)
+    const saldo =
+      Math.round(movimentosExibidos.reduce((s, m) => s + (m.saldoCorrente || 0), 0) * 100) / 100
+    exportarPlanilhaCaixa({
+      tela: 'caixinha',
+      nomeLoja: parteLojaNoArquivo(lojaAtual?.codigo),
+      competencia: filtroMesRef,
+      cabecalhos: [
+        'Data',
+        'Descrição/Fornecedor',
+        'Entrada',
+        'Saída',
+        'Saldo',
+        'Pagamento/Auditoria',
+        'Mês Ref',
+        'Loja',
+        'Nº Recibo Débito',
+      ],
+      linhas,
+      totais: {
+        entradas: Math.round(entradas * 100) / 100,
+        saidas: Math.round(saidas * 100) / 100,
+        saldo,
+      },
+    })
+  }
+
   // Handler de Exclusão de Lançamento Manual
   const handleExcluirLancamento = async () => {
     if (!itemParaExcluir?.id) return
@@ -820,6 +873,16 @@ export const Caixinha: React.FC = () => {
           >
             <Upload className="w-3.5 h-3.5 mr-1.5" />
             Importar XLSX
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleExportarPlanilha}
+            className="h-8 text-xs text-slate-700 hover:bg-slate-100 font-semibold"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 mr-1.5" />
+            Exportar planilha
           </Button>
 
           <Button

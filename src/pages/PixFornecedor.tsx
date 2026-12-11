@@ -25,7 +25,7 @@
  * Texto linear, sem badges.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, FileSpreadsheet } from 'lucide-react'
 import pb from '@/lib/pocketbase/client'
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/contexts/AuthContext'
@@ -79,6 +79,12 @@ import {
   type RegistroPixCompleto,
   type LinhaPixImportada,
 } from '@/services/pixFornecedor'
+import {
+  exportarPlanilhaCaixa,
+  parteLojaNoArquivo,
+  type LinhaExportacaoCaixa,
+} from '@/lib/exportacaoCaixa'
+
 interface Props {
   lojaId: string
 }
@@ -584,6 +590,63 @@ export default function PixFornecedor({ lojaId }: Props) {
     }
   }
 
+  // Exportação XLSX — lançamentos do filtro atual (competência/semana/status/fornecedor),
+  // 1 lançamento por linha, sem consolidar por fornecedor/dia.
+  const handleExportarPlanilha = () => {
+    const lojaCodigo = lojasComModulo.find((l) => l.id === lojaEfetiva)?.codigo || ''
+    const linhas: LinhaExportacaoCaixa[] = linhasOrdenadas.map((r) => ({
+      data: formatarDataBR(r.data),
+      descricao: r.fornecedor_nome || '',
+      entrada: null,
+      saida: r.valor ?? 0,
+      saldo: null,
+      pagamentoAuditoria: r.auditado
+        ? `Auditada em ${formatarDataBR(r.auditado_em || '')}`
+        : 'Pendente',
+      extras: {
+        'Chave Pix': r.chave_pix || '',
+        Descrição: r.descricao || '',
+        Status:
+          r.status_pagamento === 'pago' ? `Pago em ${formatarDataBR(r.pago_em || '')}` : 'A pagar',
+      },
+    }))
+    // Totais sobre as linhas do filtro atual: pago + a pagar = total exibido nos cartões
+    const totalPago = linhasOrdenadas.reduce(
+      (s, r) => s + (r.status_pagamento === 'pago' ? (r.valor ?? 0) : 0),
+      0,
+    )
+    const totalAPagar = linhasOrdenadas.reduce(
+      (s, r) => s + (r.status_pagamento !== 'pago' ? (r.valor ?? 0) : 0),
+      0,
+    )
+    const total = Math.round((totalPago + totalAPagar) * 100) / 100
+    exportarPlanilhaCaixa({
+      tela: 'pix-fornecedor',
+      nomeLoja: parteLojaNoArquivo(lojaCodigo),
+      competencia: competenciaEfetiva,
+      cabecalhos: [
+        'Data',
+        'Descrição/Fornecedor',
+        'Entrada',
+        'Saída',
+        'Saldo',
+        'Pagamento/Auditoria',
+        'Chave Pix',
+        'Descrição',
+        'Status',
+      ],
+      linhas,
+      totais: {
+        entradas: 0,
+        saidas: total,
+        saldo: Math.round(-total * 100) / 100,
+        linhaExtra: `Pagos: R$ ${totalPago.toFixed(2).replace('.', ',')} · A pagar: R$ ${totalAPagar
+          .toFixed(2)
+          .replace('.', ',')}`,
+      },
+    })
+  }
+
   const reabrirCompetenciaAtual = async (mes: string) => {
     if (!isFinanceiro) {
       toast({ title: 'Somente Financeiro/Admin pode reabrir', variant: 'destructive' })
@@ -647,6 +710,9 @@ export default function PixFornecedor({ lojaId }: Props) {
           )}
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={handleExportarPlanilha}>
+            <FileSpreadsheet className="w-4 h-4 mr-1.5" /> Exportar planilha
+          </Button>
           {isFinanceiro && (
             <>
               <Button

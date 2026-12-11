@@ -15,6 +15,8 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog'
 import { useToast } from '@/hooks/use-toast'
+import { exportarPlanilhaCaixa, parteLojaNoArquivo } from '@/lib/exportacaoCaixa'
+import { FileSpreadsheet } from 'lucide-react'
 
 /** Competência (AAAA-MM) do movimento: usa a data do lançamento; sem data, usa created. */
 function competenciaDoRegistro(m: FornecedorMovimento): string {
@@ -171,6 +173,53 @@ export const Fornecedor: React.FC = () => {
     return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0)
   }
 
+  // Exportação XLSX — movimentos da competência selecionada, 1 lançamento por linha
+  // (histórico bruto: mesmo fornecedor no mesmo dia fica em linhas próprias)
+  const handleExportarPlanilha = () => {
+    const linhas = movimentosFiltrados.map((m) => {
+      const bruta = (m as unknown as Record<string, unknown>).data as string | undefined
+      const ref = bruta || m.created
+      const dataIso = ref ? String(ref).split(/[T\s]/)[0] : ''
+      return {
+        data: dataIso ? dataIso.split('-').reverse().join('/') : '',
+        descricao: m.descricao || '',
+        entrada: m.tipo === 'Entrada' ? m.valor : null,
+        saida: m.tipo === 'Saída' ? m.valor : null,
+        saldo: null,
+        pagamentoAuditoria: m.status_conferencia === 'Conferido' ? 'Conferido' : 'Pendente',
+        extras: {
+          Tipo: m.tipo || '',
+          Comprovante: m.comprovante ? 'Anexo' : 'Sem anexo',
+        },
+      }
+    })
+    const entradas =
+      Math.round(
+        movimentosFiltrados.reduce((s, m) => (m.tipo === 'Entrada' ? s + m.valor : s), 0) * 100,
+      ) / 100
+    const saidas =
+      Math.round(
+        movimentosFiltrados.reduce((s, m) => (m.tipo === 'Saída' ? s + m.valor : s), 0) * 100,
+      ) / 100
+    exportarPlanilhaCaixa({
+      tela: 'fornecedor',
+      nomeLoja: parteLojaNoArquivo(lojaAtiva?.codigo),
+      competencia,
+      cabecalhos: [
+        'Data',
+        'Descrição/Fornecedor',
+        'Entrada',
+        'Saída',
+        'Saldo',
+        'Pagamento/Auditoria',
+        'Tipo',
+        'Comprovante',
+      ],
+      linhas,
+      totais: { entradas, saidas, saldo: Math.round((entradas - saidas) * 100) / 100 },
+    })
+  }
+
   if (!lojaAtiva?.modulo_fornecedor) {
     return (
       <div className="p-8 text-center text-slate-500 text-xs bg-white rounded-lg border border-slate-200">
@@ -199,12 +248,21 @@ export const Fornecedor: React.FC = () => {
           </p>
         </div>
 
-        <Button
-          onClick={() => setModalOpen(true)}
-          className="bg-pink-600 hover:bg-pink-700 text-white text-xs h-9 shadow-sm"
-        >
-          <Plus className="w-4 h-4 mr-1.5" /> Nova Movimentação
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={handleExportarPlanilha}
+            className="text-xs h-9 text-slate-700 hover:bg-slate-100 font-semibold"
+          >
+            <FileSpreadsheet className="w-4 h-4 mr-1.5" /> Exportar planilha
+          </Button>
+          <Button
+            onClick={() => setModalOpen(true)}
+            className="bg-pink-600 hover:bg-pink-700 text-white text-xs h-9 shadow-sm"
+          >
+            <Plus className="w-4 h-4 mr-1.5" /> Nova Movimentação
+          </Button>
+        </div>
       </div>
 
       {/* Saldo Fornecedor */}
