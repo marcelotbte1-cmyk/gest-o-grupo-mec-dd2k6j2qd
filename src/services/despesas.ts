@@ -703,6 +703,8 @@ export async function salvarLancamentoDespesa(
           vencimentoNovo?: string
           valorAnterior?: number
           valorNovo?: number
+          pagamentoAnterior?: string
+          pagamentoNovo?: string
           ehPaga: boolean
           lojaAnterior?: string
           lojaNova?: string
@@ -743,6 +745,21 @@ export async function salvarLancamentoDespesa(
             }
           }
 
+          // PAGA: propaga SOMENTE a data de pagamento pelo mesmo delta da data do
+          // lançamento (autorização explícita do usuário: data de parcela Paga é
+          // editável; valor, status e data de vencimento permanecem imutáveis). Sem
+          // data de pagamento gravada, nada é inventado.
+          let pagAnt: string | undefined
+          let pagNov: string | undefined
+          if (ehPaga && dataMudou && deltaDias !== 0 && p.data_pagamento) {
+            pagAnt = p.data_pagamento.slice(0, 10)
+            pagNov = somarDiasISO(pagAnt, deltaDias)
+            if (pagNov !== pagAnt) {
+              payload.data_pagamento = pagNov
+              mudouCampo = true
+            }
+          }
+
           // Se loja, fornecedor, classificação ou tipo divergirem da parcela existente
           const divergeLoja = (p.loja_id || '') !== (input.loja_id || '')
           const divergeFornecedor =
@@ -764,6 +781,8 @@ export async function salvarLancamentoDespesa(
               valorAnterior: vAnterior,
               valorNovo: vNovo,
               ehPaga,
+              pagamentoAnterior: pagAnt,
+              pagamentoNovo: pagNov,
               lojaAnterior: p.loja_id || '',
               lojaNova: input.loja_id || '',
             })
@@ -852,6 +871,54 @@ export async function salvarLancamentoDespesa(
               }
             } catch (eDataAud) {
               console.warn('Aviso ao registrar auditoria de parcelas data:', eDataAud)
+            }
+          }
+
+          // Auditoria da mudança de data de pagamento das parcelas PAGAS (só a data)
+          const mudancasPagasData = mudancasParcelas.filter(
+            (m) => m.ehPaga && m.pagamentoAnterior && m.pagamentoNovo,
+          )
+          if (mudancasPagasData.length > 0) {
+            const detalhesPagasData = mudancasPagasData
+              .map(
+                (m) =>
+                  `parcela ${m.parcela.identificador_parcela || m.parcela.numero_parcela || m.parcela.id}: pagamento de ${m.pagamentoAnterior} para ${m.pagamentoNovo}`,
+              )
+              .join('; ')
+
+            const entradaAuditoriaPagasData: HistoricoAuditoriaLancamento = {
+              data: agoraIso,
+              usuario_id: input.usuario_id,
+              usuario_nome: input.usuario_nome,
+              data_anterior: dataAnteriorLimpa,
+              data_nova: dataLimpa,
+              acao: 'edicao',
+              detalhes: `Data de pagamento de parcelas Pagas reposicionada (${mudancasPagasData.length} parcela(s), delta ${deltaDias >= 0 ? '+' : ''}${deltaDias} dias): ${detalhesPagasData} (valor e status preservados)`,
+            }
+            historicoAtual.push(entradaAuditoriaPagasData)
+
+            try {
+              const userAuditId =
+                input.usuario_id || pb.authStore.record?.id || pb.authStore.model?.id || ''
+
+              if (userAuditId) {
+                await pb.collection('auditoria').create({
+                  usuario_id: userAuditId,
+                  entidade: 'despesas_parcelas',
+                  registro_id: input.id,
+                  campo: 'data_pagamento_parcelas_pagas',
+                  valor_anterior: dataAnteriorLimpa,
+                  valor_novo: dataLimpa,
+                  justificativa:
+                    input.motivo_auditoria ||
+                    `Reposicionamento da data de pagamento de ${mudancasPagasData.length} parcela(s) Paga(s) após alteração da data do lançamento de ${dataAnteriorLimpa} para ${dataLimpa} (delta ${deltaDias >= 0 ? '+' : ''}${deltaDias} dias): ${detalhesPagasData} — valor e status preservados`,
+                })
+              }
+            } catch (ePagasDataAud) {
+              console.warn(
+                'Aviso ao registrar auditoria de data de pagamento das pagas:',
+                ePagasDataAud,
+              )
             }
           }
 
@@ -1789,6 +1856,106 @@ export async function alterarLojaLancamento(
     lancamento: lancamentoAtualizado,
     totalParcelasAtualizadas: parcelasAtualizadasCount,
   }
+}
+
+/**
+ * Altera SOMENTE a data de pagamento de uma parcela (autorização explícita do
+ * usuário: data de parcela Paga é editável; valor, vencimento e status são
+ * imutáveis). Ao mover uma parcela Paga, a data do lançamento pai é reposicionada
+ * para a MENOR data de pagamento entre as parcelas Pagas (mantém o lançamento na
+ * competência do regime de caixa), com trilha em historico_auditoria e registro
+ * na coleção 'auditoria'. A Grade Dia a Dia lê data_pagamento da parcela, então
+ * o reload pós-salvamento reposiciona a linha no novo dia imediatamente.
+ */
+export async function alterarDataPagamentoParcela(
+  parcelaId: string,
+  novaData: string,
+  usuarioId?: string,
+  usuarioNome?: string,
+): Promise<DespesaParcela> {
+  const dataLimpa = (novaData || '').trim().slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dataLimpa)) {
+    throw new Error('Data de pagamento inválida.')
+  }
+
+  const userAuditId = usuarioId || pb.authStore.record?.id || pb.authStore.model?.id || ''
+  if (!userAuditId) {
+    throw new Error('Usuário autenticado é obrigatório para registrar a alteração na auditoria.')
+  }
+
+  const parcela = await pb.collection('despesas_parcelas').getOne<DespesaParcela>(parcelaId)
+  if (!parcela) throw new Error('Parcela não encontrada.')
+  if (parcela.status !== 'Paga') {
+    throw new Error('Só parcelas com status Paga têm data de pagamento para alterar.')
+  }
+  if (!parcela.data_pagamento) {
+    throw new Error('Parcela Paga sem data de pagamento gravada.')
+  }
+  const dataAnterior = String(parcela.data_pagamento).slice(0, 10)
+  if (dataAnterior === dataLimpa) {
+    return parcela // nada a fazer
+  }
+
+  await pb.collection('despesas_parcelas').update(parcelaId, {
+    data_pagamento: dataLimpa,
+  })
+  const parcelaAtualizada = { ...parcela, data_pagamento: dataLimpa }
+
+  // Reposiciona o lançamento pai para a menor data de pagamento entre as Pagas
+  let lancamentoAtualizado: DespesaLancamento | null = null
+  try {
+    const todas = await pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
+      filter: `lancamento_id = '${parcela.lancamento_id}'`,
+    })
+    const datasPagas = todas
+      .filter((p) => p.status === 'Paga' && p.data_pagamento)
+      .map((p) => String(p.data_pagamento).slice(0, 10))
+      .sort()
+    const novaDataLanc = datasPagas.length > 0 ? datasPagas[0] : null
+
+    const lanc = await pb
+      .collection('despesas_lancamentos')
+      .getOne<DespesaLancamento>(parcela.lancamento_id)
+      .catch(() => null)
+    if (lanc && novaDataLanc && String(lanc.data || '').slice(0, 10) !== novaDataLanc) {
+      const historicoAtual = Array.isArray(lanc.historico_auditoria)
+        ? [...lanc.historico_auditoria]
+        : []
+      historicoAtual.push({
+        data: new Date().toISOString(),
+        usuario_id: userAuditId,
+        usuario_nome: usuarioNome || 'Usuário',
+        acao: 'edicao',
+        detalhes: `Data de pagamento da parcela ${parcela.numero_parcela}/${parcela.total_parcelas || 1} alterada de ${dataAnterior} para ${dataLimpa}; data do lançamento reposicionada de ${String(lanc.data || '').slice(0, 10)} para ${novaDataLanc} (valor e status preservados).`,
+      })
+      lancamentoAtualizado = await pb
+        .collection('despesas_lancamentos')
+        .update<DespesaLancamento>(parcela.lancamento_id, {
+          data: novaDataLanc,
+          atualizado_por_id: userAuditId,
+          atualizado_por_nome: usuarioNome || 'Usuário',
+          historico_auditoria: historicoAtual,
+        })
+    }
+
+    try {
+      await pb.collection('auditoria').create({
+        usuario_id: userAuditId,
+        entidade: 'despesas_parcelas',
+        registro_id: parcelaId,
+        campo: 'data_pagamento',
+        valor_anterior: dataAnterior,
+        valor_novo: dataLimpa,
+        justificativa: `Alteração da data de pagamento da parcela ${parcela.numero_parcela}/${parcela.total_parcelas || 1} (Paga) de ${dataAnterior} para ${dataLimpa} por ${usuarioNome || 'Usuário'}; valor e status preservados.`,
+      })
+    } catch (eAudit) {
+      console.warn('Aviso ao registrar auditoria de data de pagamento:', eAudit)
+    }
+  } catch (eRepos) {
+    console.warn('Aviso ao reposicionar lançamento/data de auditoria:', eRepos)
+  }
+
+  return parcelaAtualizada
 }
 
 export async function excluirLancamentoDespesa(

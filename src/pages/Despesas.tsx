@@ -73,6 +73,7 @@ import {
   listarParcelasPorLancamento,
   marcarParcelaComoPaga,
   marcarParcelasComoPagasEmBloco,
+  alterarDataPagamentoParcela,
   obterTotaisEmAbertoPorFornecedor,
   obterOuCriarFornecedorDespesaPorNome,
 } from '@/services/despesas'
@@ -1930,6 +1931,74 @@ export const Despesas: React.FC = () => {
 
   // Helper reutilizado pelos dois modais: lista ordenada das parcelas do lançamento em edição
   const parcelasEdicaoModalAtual = parcelasEdicaoLista || []
+
+  // Edição da DATA DE PAGAMENTO de parcela Paga (autorização explícita do usuário:
+  // só a data muda — valor e status são imutáveis). Atualiza os estados locais em
+  // in-place e recarrega a Grade Dia a Dia, que reposiciona a parcela no novo dia.
+  const handleAlterarDataPagamentoParcela = async (parcelaId: string, novaData: string) => {
+    try {
+      const parcelaAtualizada = await alterarDataPagamentoParcela(
+        parcelaId,
+        novaData,
+        user?.id,
+        user?.name || user?.email || 'Usuário',
+      )
+
+      // 1. Atualiza in-place nos estados da agenda e do cache de edição
+      setParcelasAgenda((prev) =>
+        prev.map((item) =>
+          item.id === parcelaAtualizada.id
+            ? { ...item, ...parcelaAtualizada, expand: item.expand }
+            : item,
+        ),
+      )
+      setParcelasEdicaoFetch((prev) => {
+        const lancId = parcelaAtualizada.lancamento_id
+        const lista = prev[lancId]
+        if (!lista) return prev
+        return {
+          ...prev,
+          [lancId]: lista.map((item) =>
+            item.id === parcelaAtualizada.id
+              ? { ...item, ...parcelaAtualizada, expand: item.expand }
+              : item,
+          ),
+        }
+      })
+
+      // 2. Atualiza in-place a Grade Dia a Dia (Regime de Caixa) e reposiciona a linha
+      const dataEfetiva = (parcelaAtualizada.data_pagamento || novaData).slice(0, 10)
+      setParcelasCaixaGrade((prev) =>
+        prev.map((item) => {
+          if (item.id !== parcelaAtualizada.id) return item
+          const cai = competenciasSelecionadas.some((c) => dataEfetiva.startsWith(c))
+          if (!cai) return item // fora das competências filtradas: recarga abaixo remove
+          const diaDoMes = parseInt(dataEfetiva.slice(8, 10), 10) || 1
+          return { ...item, dataPosicionada: dataEfetiva, diaDoMes, dataPagamento: dataEfetiva }
+        }),
+      )
+
+      // 3. Recarga de segurança: reposiciona/remarca a parcela e o lançamento pai na grade
+      await Promise.all([
+        carregarAgendaEFornecedoresAberto(),
+        carregarParcelasCaixaDaGrade(),
+      ]).catch((errRecarga) => {
+        console.warn('Aviso ao recarregar dados após alterar data de pagamento:', errRecarga)
+      })
+
+      toast({
+        title: 'Data de pagamento alterada',
+        description: `Parcela ${parcelaAtualizada.numero_parcela}/${parcelaAtualizada.total_parcelas || 1} reposicionada para ${dataEfetiva.split('-').reverse().join('/')} na Grade Dia a Dia. Valor e status preservados.`,
+      })
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao alterar data de pagamento',
+        description: err?.message || 'Falha ao gravar a nova data.',
+        variant: 'destructive',
+      })
+      throw err
+    }
+  }
 
   // Abertura do Modal "+ Despesa" (sem campo de fornecedor, com parcelamento até 6x e classificação)
   const abrirNovoLancamentoDespesa = () => {
@@ -4591,7 +4660,11 @@ export const Despesas: React.FC = () => {
             {/* SEÇÃO DE PARCELAMENTO (ATÉ 6 PARCELAS). Na edição, mostra o detalhamento
                 das parcelas reais gravadas (somente leitura) — mesmo com cabeçalho zerado. */}
             {lancDespesaEdicao ? (
-              <EdicaoParcelasListagem parcelas={parcelasEdicaoModalAtual} formatBRL={formatBRL} />
+              <EdicaoParcelasListagem
+                parcelas={parcelasEdicaoModalAtual}
+                formatBRL={formatBRL}
+                onAlterarDataPagamento={handleAlterarDataPagamentoParcela}
+              />
             ) : (
               <SecaoParcelamentoLancamento
                 valorTotal={normalizarValorPtBR(formDespValor)}
@@ -4953,7 +5026,11 @@ export const Despesas: React.FC = () => {
                 detalhamento das parcelas reais gravadas (somente leitura) — mesmo com
                 cabeçalho com qtd_parcelas zerado. */}
             {lancFornecedorEdicao ? (
-              <EdicaoParcelasListagem parcelas={parcelasEdicaoModalAtual} formatBRL={formatBRL} />
+              <EdicaoParcelasListagem
+                parcelas={parcelasEdicaoModalAtual}
+                formatBRL={formatBRL}
+                onAlterarDataPagamento={handleAlterarDataPagamentoParcela}
+              />
             ) : (
               <SecaoParcelamentoLancamento
                 valorTotal={normalizarValorPtBR(formFornLancValor)}
