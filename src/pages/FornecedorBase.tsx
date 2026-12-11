@@ -10,7 +10,8 @@
  * Texto linear, sem badges.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, FileSpreadsheet } from 'lucide-react'
+import { exportarPlanilhaCaixa, parteLojaNoArquivo } from '@/lib/exportacaoCaixa'
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/contexts/AuthContext'
 import { capitalizarTitulo } from '@/lib/capitalizacao'
@@ -428,6 +429,66 @@ export default function FornecedorBase({ lojaId }: Props) {
     }
   }
 
+  // Exportação XLSX — exatamente as linhas listadas na grade (mesmos filtros de
+  // competência + fornecedor + loja), 1 lançamento por linha, totais no rodapé
+  // batendo com os cartões Saldo Inicial/Entradas/Saídas/Saldo Final.
+  const handleExportarPlanilha = () => {
+    const linhas = linhasComSaldo.map(({ registro: v, saldo }) => ({
+      data: v.data ? formatarDataBR(String(v.data).slice(0, 10)) : v.mes,
+      descricao: v.observacao ? `${v.fornecedor} — ${v.observacao}` : v.fornecedor,
+      entrada: v.tipo === 'entrada' ? Number(v.valor) || 0 : null,
+      saida: v.tipo === 'entrada' ? null : Number(v.valor) || 0,
+      saldo,
+      pagamentoAuditoria: (() => {
+        const sit = situacaoPagamentoValor(v)
+        const pagamento = sit.pago
+          ? `Pago em ${sit.pagoEm ? formatarDataBR(sit.pagoEm) : '—'}`
+          : 'A pagar'
+        return `${pagamento} · ${v.auditado ? 'Auditada' : 'Auditoria pendente'}`
+      })(),
+      extras: {
+        Tipo: v.tipo === 'entrada' ? 'Entrada' : 'Saída',
+        Comprovante: 'Sem anexo',
+      },
+    }))
+    const entradas =
+      Math.round(
+        linhasComSaldo.reduce(
+          (s, l) => s + (l.registro.tipo === 'entrada' ? Number(l.registro.valor) || 0 : 0),
+          0,
+        ) * 100,
+      ) / 100
+    const saidas =
+      Math.round(
+        linhasComSaldo.reduce(
+          (s, l) => s + (l.registro.tipo === 'entrada' ? 0 : Number(l.registro.valor) || 0),
+          0,
+        ) * 100,
+      ) / 100
+    const saldoInicial = Math.round((livro?.saldoInicial ?? 0) * 100) / 100
+    exportarPlanilhaCaixa({
+      tela: 'fornecedor',
+      nomeLoja: parteLojaNoArquivo(lojaEfetiva?.codigo),
+      competencia,
+      cabecalhos: [
+        'Data',
+        'Descrição/Fornecedor',
+        'Entrada',
+        'Saída',
+        'Saldo',
+        'Pagamento/Auditoria',
+        'Tipo',
+        'Comprovante',
+      ],
+      linhas,
+      totais: {
+        entradas,
+        saidas,
+        saldo: Math.round((saldoInicial + entradas - saidas) * 100) / 100,
+      },
+    })
+  }
+
   const reabrirCompetenciaAgora = async (mes: string) => {
     if (!isFinanceiro) {
       toast({ title: 'Somente Financeiro/Admin pode reabrir', variant: 'destructive' })
@@ -483,6 +544,9 @@ export default function FornecedorBase({ lojaId }: Props) {
           )}
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={handleExportarPlanilha}>
+            <FileSpreadsheet className="mr-1.5 h-4 w-4" aria-hidden="true" /> Exportar planilha
+          </Button>
           {isFinanceiro && (
             <>
               <Button variant="outline" onClick={() => setDialogFechamento(true)}>
