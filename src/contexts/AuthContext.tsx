@@ -54,6 +54,9 @@ interface AuthContextType {
   atualizarMatrizPermissoes: (novaMatriz: MatrizPermissoes) => Promise<void>
   carregarPermissoes: () => Promise<void>
   loadUserData: () => Promise<void>
+  // Sessão Cozinha: vínculo ATIVO com a pseudo-loja COZ (não confundir com
+  // user.loja_codigo ou lojaAtiva, que seguem o seletor global).
+  ehSessaoCozinha: boolean
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
@@ -65,6 +68,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [perfil, setPerfil] = useState<PerfilUsuario>('Funcionário')
   const [isLoading, setIsLoading] = useState<boolean>(true)
   const [matrizPermissoes, setMatrizPermissoes] = useState<MatrizPermissoes>(PERMISSOES_PADRAO)
+
+  // Último loja_codigo calculado em loadUserData (sempre um vínculo real de
+  // usuarios_lojas — nunca a loja do localStorage). O seletor global de loja
+  // (setLojaAtiva) sincroniza a partir dele: quando o usuário troca de loja no
+  // seletor, user.loja_codigo passa a refletir a loja ativa da sessão (mantém
+  // os gates que leem user.loja_codigo coerentes com o seletor); quando ele
+  // volta para a loja do vínculo principal, restaura o valor original.
+  const userLojaCodigoSessaoRef = useRef<string>('')
+
+  // Sessão Cozinha: o usuário logado tem vínculo ATIVO em usuarios_lojas com a
+  // pseudo-loja COZ (Doceria e Cafeteria). Fonte de verdade do guard — o perfil
+  // no cadastro do Cozinha é 'Loja' (vínculo da pseudo-loja define o papel), e o
+  // loja_codigo congelado / lojaAtiva do seletor global NUNCA devem alimentar
+  // esta flag (um Financeiro com 'COZ' salvo no localStorage de um teste
+  // anterior não pode cair no guard).
+  const [ehSessaoCozinha, setEhSessaoCozinha] = useState<boolean>(false)
 
   const carregarPermissoes = async () => {
     try {
@@ -86,6 +105,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setLojasAutorizadas([])
       setLojaAtivaState(null)
       setPerfil('Funcionário')
+      setEhSessaoCozinha(false)
+      userLojaCodigoSessaoRef.current = ''
       setIsLoading(false)
       return
     }
@@ -132,6 +153,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           currentUser.email === 'marcelotbte1@gmail.com' ? 'Administrador' : 'Gerente de Loja'
       }
       setPerfil(userPerfil)
+
+      // Sessão Cozinha = perfil 'Cozinha' OU vínculo ATIVO com a pseudo-loja COZ
+      // (código 'COZ') em um perfil OPERACIONAL de loja (ehPerfilLojaOuGerente —
+      // Loja/Gerente/Funcionário, o caso real do usuário Cozinha, cujo cadastro
+      // tem perfil 'Loja'). Perfis de escritório (Financeiro, Auxiliar financeiro,
+      // Administrador e similares) NUNCA caem no guard pelo vínculo nem pela loja:
+      // o guard é só para a sessão restrita do Cozinha.
+      const codigoVinculoCozinha = (ul: UsuarioLoja) => {
+        const codigo = ((ul.expand?.loja_id as Loja | undefined)?.codigo || '').trim().toUpperCase()
+        return codigo === 'COZ'
+      }
+      const perfilNome = (userPerfil || '').trim().toLowerCase()
+      setEhSessaoCozinha(
+        perfilNome === 'cozinha' ||
+          (ehPerfilLojaOuGerente(userPerfil) && userLojas.some(codigoVinculoCozinha)),
+      )
 
       // PERFIL PERSONALIZADO (ex.: 'Canais' da matriz): NÃO é exceção de escritório.
       // Enxerga SOMENTE as lojas dos vínculos ativos em usuarios_lojas — a exceção
@@ -198,13 +235,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       // Código da loja do usuário (usado pelas verificações de rota/módulo que leem user.loja_codigo):
-      // perfis de loja usam o vínculo principal (usuarios_lojas); escritório usa a loja ativa inicial.
-      const lojaInicial = found && !ehVirtual(found.codigo) ? found : primeiraLojaReal
-      const lojaVinculoPrincipal = restritoAosVinculos
-        ? (userLojas[0]?.expand?.loja_id as Loja | undefined)
-        : undefined
-      const codigoLojaPrincipal = (lojaVinculoPrincipal ?? lojaInicial)?.codigo || ''
-      setUser({ ...currentUser, loja_codigo: codigoLojaPrincipal || currentUser.loja_codigo || '' })
+      // SEMPRE derivado de um vínculo real (usuarios_lojas) — NUNCA da loja salva no
+      // localStorage (grupomec_loja_ativa_id). A chave do localStorage persiste entre
+      // logins de usuários diferentes no MESMO navegador (ex.: teste do login Cozinha
+      // antes do Financeiro) e semeava 'COZ' congelado na sessão de escritório, o que
+      // ativava o guard do perfil Cozinha em App.tsx/Layout.tsx com o Financeiro logado.
+      // Perfis de escritório (Financeiro, Auxiliar financeiro, Administrador e similares,
+      // classificados por ehPerfilLojaOuGerente=false): usam APENAS vínculo principal ou
+      // primeira loja real dos vínculos — não a loja do seletor salvo em localStorage.
+      // Escritório sem vínculo: vazio — e o seletor global (lojaAtiva) continua
+      // funcionando por conta própria, sem virar identidade de sessão do usuário.
+      const ehLojaValida = (loja?: Loja | null) => Boolean(loja && !ehVirtual(loja.codigo))
+      const lojaVinculoPrincipal =
+        userLojas.find((ul) => ul.loja_principal)?.expand?.loja_id || userLojas[0]?.expand?.loja_id
+      const codigoLojaPrincipal = ehLojaValida(lojaVinculoPrincipal as Loja | null | undefined)
+        ? (lojaVinculoPrincipal as Loja).codigo
+        : ''
+      const codigoLojaSessao = codigoLojaPrincipal || currentUser.loja_codigo || ''
+      setUser({ ...currentUser, loja_codigo: codigoLojaSessao })
+      userLojaCodigoSessaoRef.current = codigoLojaSessao
     } catch (err) {
       console.error('Erro ao carregar dados do usuário:', err)
     } finally {
@@ -254,6 +303,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const setLojaAtiva = (loja: Loja) => {
     setLojaAtivaState(loja)
     localStorage.setItem('grupomec_loja_ativa_id', loja.id)
+    // Sincroniza user.loja_codigo com o seletor global (opcional/complementar da
+    // correção: o código nunca fica congelado numa loja antiga). Ao voltar para
+    // a loja do vínculo principal, restaura o valor derivado dos vínculos.
+    if (user) {
+      const codigoLoja = (loja?.codigo || '').trim().toUpperCase()
+      setUser((prev: any) =>
+        prev ? { ...prev, loja_codigo: codigoLoja || userLojaCodigoSessaoRef.current } : prev,
+      )
+    }
   }
 
   const login = async (email: string, pass: string) => {
@@ -267,6 +325,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setLojasAutorizadas([])
     setLojaAtivaState(null)
     setPerfil('Funcionário')
+    setEhSessaoCozinha(false)
+    userLojaCodigoSessaoRef.current = ''
     localStorage.removeItem('grupomec_loja_ativa_id')
   }
 
@@ -341,6 +401,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         atualizarMatrizPermissoes,
         carregarPermissoes,
         loadUserData,
+        ehSessaoCozinha,
       }}
     >
       {children}

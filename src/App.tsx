@@ -102,8 +102,17 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   requireAdmin = false,
   requireFinanceiro = false,
 }) => {
-  const { user, perfil, isLoading, isAdmin, canConciliate, can, loadUserData, lojaAtiva } =
-    useAuth()
+  const {
+    user,
+    perfil,
+    isLoading,
+    isAdmin,
+    canConciliate,
+    can,
+    loadUserData,
+    lojaAtiva,
+    ehSessaoCozinha,
+  } = useAuth()
   const location = useLocation()
 
   if (isLoading) {
@@ -122,10 +131,13 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   // APENAS o Mercado Semanal. Não tem tela Início (não possui faturamento da
   // loja) nem Caixinha — o redirect na raiz leva direto ao Mercado Semanal e a
   // Caixinha é bloqueada mesmo por URL direta, independentemente da matriz.
+  // A detecção usa SOMENTE o PERFIL do usuário (com o perfil efetivo dos vínculos
+  // em usuarios_lojas) — nunca user.loja_codigo (congelado no loadUserData e
+  // semeado pela loja salva no localStorage, que persiste entre logins no mesmo
+  // navegador) nem a lojaAtiva do seletor global: um Financeiro com 'COZ' no
+  // localStorage de um teste anterior não pode cair neste guard.
   const ehPerfilCozinhaSessao =
-    (perfil || user?.perfil || '').trim().toLowerCase() === 'cozinha' ||
-    (user?.loja_codigo || '').trim().toUpperCase() === 'COZ' ||
-    (lojaAtiva?.codigo || '').trim().toUpperCase() === 'COZ'
+    (perfil || user?.perfil || '').trim().toLowerCase() === 'cozinha' || ehSessaoCozinha
   if (!isAdmin && ehPerfilCozinhaSessao) {
     if (location.pathname === '/' || location.pathname === '') {
       return <Navigate to="/mercado-semanal" replace />
@@ -183,9 +195,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
       const codigoNormNumerico = codigoLojaUsuario.replace(/\D/g, '')
       const codigoNorm = codigoNormNumerico ? `L${codigoNormNumerico.padStart(2, '0')}` : ''
       const lojasPermitidas = ['L01', 'L06', 'L11']
-      const ehCozinha =
-        codigoLojaUsuario === 'COZ' ||
-        (perfil || user?.perfil || '').trim().toLowerCase() === 'cozinha'
+      const ehCozinha = ehPerfilCozinhaSessao
       if (!lojasPermitidas.includes(codigoNorm) && !ehCozinha) {
         toast({
           title: 'Acesso Restrito',

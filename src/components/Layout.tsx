@@ -82,6 +82,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     isAdmin,
     canConciliate,
     can,
+    ehSessaoCozinha,
   } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
@@ -216,10 +217,13 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   // Perfil Cozinha (pseudo-loja COZ — Doceria e Cafeteria): não tem tela Início
   // (a loja não possui faturamento) nem Caixinha. Alimenta apenas o Mercado
   // Semanal. O mesmo teste do guard de rotas em App.tsx — perfil 'Cozinha' ou
-  // loja de código 'COZ' — oculta os itens no menu em todas as ramificações.
+  // vínculo ATIVO com a pseudo-loja COZ (ehSessaoCozinha, do AuthContext) — oculta
+  // os itens no menu em todas as ramificações. NUNCA pela lojaAtiva do seletor
+  // global: a loja salva no localStorage persiste entre logins no mesmo
+  // navegador e um Financeiro com 'COZ' de teste anterior não pode perder
+  // Caixinha/Início por isso.
   const ehPerfilCozinha =
-    (perfil || user?.perfil || '').trim().toLowerCase() === 'cozinha' ||
-    (lojaAtiva?.codigo || '').trim().toUpperCase() === 'COZ'
+    (perfil || user?.perfil || '').trim().toLowerCase() === 'cozinha' || ehSessaoCozinha
   const deveOcultarInicioCaixinha = !isAdmin && ehPerfilCozinha
 
   const deveOcultarItem = (label: string) =>
