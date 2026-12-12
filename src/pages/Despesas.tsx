@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react'
+import React, { useState, useEffect, useMemo, useRef } from 'react'
 import {
   Wallet,
   Plus,
@@ -12,6 +12,7 @@ import {
   Layers,
   Building2,
   FileSpreadsheet,
+  Loader2,
 } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { Button } from '@/components/ui/button'
@@ -577,6 +578,15 @@ export const Despesas: React.FC = () => {
     }
   }
 
+  // Recarrega APENAS a apuração DRE dos cards (Tentar de novo), reutilizando as parcelas
+  // já carregadas no cliente — sem refetch completo da página.
+  const tentarNovamenteDreCards = async () => {
+    await carregarResumoDreCards(lojas, todasParcelasUmaVezRef.current)
+  }
+
+  // Parcelas completas da última carga bem-sucedida, para reuso no "Tentar de novo" dos cards
+  const todasParcelasUmaVezRef = useRef<DespesaParcela[]>([])
+
   // 2. Carregar Cadastros Mestres e Lançamentos (múltiplas competências selecionadas)
   const carregarDados = async (lojasLista = lojas) => {
     setCarregando(true)
@@ -606,6 +616,7 @@ export const Despesas: React.FC = () => {
       setDescricoes(descsOrdenadas)
       setFornecedores(fornsOrdenados)
       setLancamentos(lancs)
+      todasParcelasUmaVezRef.current = todasParcelas || []
       await Promise.all([
         carregarAgendaEFornecedoresAberto(todasParcelas),
         carregarParcelasCaixaDaGrade(todasParcelas),
@@ -623,11 +634,15 @@ export const Despesas: React.FC = () => {
     }
   }
 
+  // Refetch completo somente quando as COMPETÊNCIAS mudam: trocar a loja no filtro apenas
+  // refiltra em memória (lancamentosFiltrados e parcelasCaixaFiltradas já aplicam
+  // lojaSelecionadaId), evitando nova rajada de requisições a cada troca de loja.
   useEffect(() => {
     if (lojas.length > 0) {
       carregarDados(lojas)
     }
-  }, [competenciasSelecionadas, lojaSelecionadaId])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [competenciasSelecionadas])
 
   // Recalculo automático de parcelas para DESPESA
   const recalcularParcelasDespesa = (
@@ -3184,7 +3199,7 @@ export const Despesas: React.FC = () => {
               <span>{erroDreCards}</span>
               <button
                 type="button"
-                onClick={() => carregarResumoDreCards(lojas)}
+                onClick={tentarNovamenteDreCards}
                 className="font-medium underline hover:text-red-950 ml-3"
               >
                 Tentar novamente
@@ -3430,6 +3445,27 @@ export const Despesas: React.FC = () => {
                 .map((item) => {
                   const lojaId = item?.loja?.id
                   if (!lojaId) return null
+
+                  // Carregando: nunca exibir R$ 0,00 como se fosse valor real da apuração
+                  if (carregandoDreCards) {
+                    return (
+                      <div
+                        key={lojaId}
+                        aria-live="polite"
+                        className="p-2.5 rounded border bg-slate-50 border-slate-200"
+                      >
+                        <div className="text-[11px] text-slate-700 truncate font-semibold">
+                          {item.loja.codigo}
+                        </div>
+                        <div className="text-xs font-mono mt-1 flex items-center gap-2 text-slate-500">
+                          <Loader2 className="w-3 h-3 animate-spin motion-reduce:animate-none" />
+                          <span>Calculando...</span>
+                        </div>
+                        <div className="text-[10px] text-slate-400 font-mono mt-1">—</div>
+                      </div>
+                    )
+                  }
+
                   const dadosDre = resumoDrePorLoja ? resumoDrePorLoja.get(lojaId) : undefined
                   const faturamento = dadosDre?.faturamento ?? 0
                   const dadosParcelas = parcelasCaixaPorLoja

@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
 import {
-  listNotificacoesSistema,
+  listNotificacoesSistemaLimite,
   marcarNotificacaoComoLida,
   marcarTodasNotificacoesComoLidas,
 } from '@/services/rh'
@@ -102,7 +102,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     if (!user) return
     try {
       setCarregandoNotif(true)
-      const lista = await listNotificacoesSistema(false).catch(() => [])
+      const lista = await listNotificacoesSistemaLimite(false, 20).catch(() => [])
       setNotificacoes(lista)
 
       // Se o usuário tem perfil Financeiro ou Admin, verifica parcelas/despesas que vencem no dia
@@ -136,14 +136,35 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   useEffect(() => {
     carregarNotificacoes()
 
-    // Atualização periódica e realtime para notificações
-    const intervalo = setInterval(carregarNotificacoes, 15000)
+    // Atualização periódica (mínimo 60s) e realtime para notificações.
+    // Pausa quando a aba está em background (document.visibilityState) para não
+    // disputar banda com telas pesadas — realtime segue ativo mesmo em background.
+    const INTERVALO_POLLING_MS = 60000
+    let intervalo: ReturnType<typeof setInterval> | null = setInterval(
+      carregarNotificacoes,
+      INTERVALO_POLLING_MS,
+    )
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        carregarNotificacoes()
+        if (!intervalo) {
+          intervalo = setInterval(carregarNotificacoes, INTERVALO_POLLING_MS)
+        }
+      } else if (intervalo) {
+        clearInterval(intervalo)
+        intervalo = null
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibility)
 
     let unsub: (() => void) | undefined
     try {
       pb.collection('notificacoes')
         .subscribe('*', () => {
-          carregarNotificacoes()
+          if (document.visibilityState === 'visible') {
+            carregarNotificacoes()
+          }
         })
         .then((u) => {
           unsub = u
@@ -154,7 +175,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     }
 
     return () => {
-      clearInterval(intervalo)
+      if (intervalo) clearInterval(intervalo)
+      document.removeEventListener('visibilitychange', handleVisibility)
       if (unsub) unsub()
     }
   }, [carregarNotificacoes])

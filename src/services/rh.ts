@@ -2845,6 +2845,28 @@ export async function listNotificacoesSistema(apenasNaoLidas = false): Promise<a
   })
 }
 
+/**
+ * Lista as notificações mais recentes com perPage limitado (para o sino do Layout).
+ * O painel mostra poucos itens e o polling roda em background: buscar tudo (getFullList
+ * paginando 1000 em 1000) disputava banda com telas pesadas como /despesas.
+ */
+export async function listNotificacoesSistemaLimite(
+  apenasNaoLidas = false,
+  perPage = 20,
+): Promise<any[]> {
+  const parts: string[] = []
+  if (apenasNaoLidas) {
+    parts.push('lida = false')
+  }
+  return pb
+    .collection('notificacoes')
+    .getList(1, perPage, {
+      sort: '-created',
+      filter: parts.length > 0 ? parts.join(' && ') : undefined,
+    })
+    .then((r) => r.items)
+}
+
 export async function marcarNotificacaoComoLida(id: string): Promise<void> {
   await pb.collection('notificacoes').update(id, { lida: true })
 }
