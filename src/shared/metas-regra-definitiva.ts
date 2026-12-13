@@ -233,6 +233,44 @@ export function mediaVizinhosComBase(
 }
 
 /**
+ * Data equivalente de 2025 para o FECHAMENTO (etapa 6), independente de
+ * realizado: par exato (mesmo dia caindo no mesmo dia da semana), ancorado
+ * no feriado fixo (15/12 → 10/01) e deslize de 1-2 dias. null = sem par.
+ */
+export function encontrarDataEquivalente2025(
+  ano26: number,
+  mes: number,
+  dia26: number,
+): { mes25: number; dia25: number } | null {
+  const diasNoMes25 = new Date(2025, mes, 0).getDate()
+  const dsw26 = diaSemanaDe(ano26, mes, dia26)
+  if (dia26 <= diasNoMes25 && diaSemanaDe(2025, mes, dia26) === dsw26) {
+    return { mes25: mes, dia25: dia26 }
+  }
+  const dist = distanciaFeriadoFixo(ano26, mes, dia26)
+  if (dist !== null) {
+    if (mes === 12) {
+      const d = 25 + dist
+      if (d >= 1 && d <= 31) return { mes25: 12, dia25: d }
+    } else {
+      const d = 1 + dist
+      if (d >= 1 && d <= 31) return { mes25: 1, dia25: d }
+    }
+  }
+  for (const ds of [1, 2]) {
+    const mais = dia26 + ds
+    const menos = dia26 - ds
+    if (mais <= diasNoMes25 && diaSemanaDe(2025, mes, mais) === dsw26) {
+      return { mes25: mes, dia25: mais }
+    }
+    if (menos >= 1 && diaSemanaDe(2025, mes, menos) === dsw26) {
+      return { mes25: mes, dia25: menos }
+    }
+  }
+  return null
+}
+
+/**
  * Etapa (6) — FECHAMENTO: o dia equivalente de 2025 MANDA. Um dia de 2026
  * (domingo/feriado) só fica fechado/zerado quando o equivalente de 2025 foi
  * fechado de verdade: realizado = 0 E meta = 0 (ex. 'Dia sem movimento/
