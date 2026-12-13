@@ -10,6 +10,7 @@ import type {
 } from '@/types'
 import { obterFeriado } from '@/lib/pontoCalculos'
 import { obterPesosDiarios2025 } from './metasPesos2025'
+import { encontrarDataEquivalente2025 } from '@/shared/metas-regra-definitiva'
 import { garantirPesosDiarios2025 } from './metasPesosAuto2025'
 import {
   ehLojaSemReferencia2025,
@@ -1135,25 +1136,10 @@ export async function gerarDistribuicaoDiaria(
         }
       }
 
-      // Mapa posicional de equivalentes 2025 para associar o tickets2025 de cada data
-      const totalDias2025 = new Date(2025, mes, 0).getDate()
-      const ocorrenciaDe = (anoRef: number, mesRef: number, totalD: number) => {
-        const contador: Record<number, number> = {}
-        const mapa = new Map<string, { diaSemana: number; ocorrencia: number }>()
-        for (let d = 1; d <= totalD; d++) {
-          const wd = new Date(anoRef, mesRef - 1, d, 12).getDay()
-          contador[wd] = (contador[wd] || 0) + 1
-          const dt = `${anoRef}-${String(mesRef).padStart(2, '0')}-${String(d).padStart(2, '0')}`
-          mapa.set(dt, { diaSemana: wd, ocorrencia: contador[wd] })
-        }
-        return mapa
-      }
-      const mapaAtual = ocorrenciaDe(ano, mes, totalDiasMes)
-      const mapa2025 = ocorrenciaDe(2025, mes, totalDias2025)
-      const inverso2025 = new Map<string, string>()
-      for (const [dt2025, inf2025] of mapa2025.entries()) {
-        inverso2025.set(`${inf2025.diaSemana}:${inf2025.ocorrencia}`, dt2025)
-      }
+      // Equivalente 2025 pela REGRA DEFINITIVA (módulo compartilhado):
+      // mesmo DIA DA SEMANA → ancoragem em feriado fixo (15/12-10/01) →
+      // deslize de 1-2 dias. NUNCA posicional por ocorrência: 06/12/2026
+      // (domingo) herda 07/12/2025, não 06/12/2025 (sábado).
 
       // Soma dos pesos específicos para calcular o fator
       const somaPesos2025 = Object.values(pesosDiariosEspecificos).reduce(
@@ -1164,16 +1150,14 @@ export async function gerarDistribuicaoDiaria(
         fatorCrescimento2025 = metaFaturamentoMensal / somaPesos2025
       }
 
-      // Preencher mapa dataAtual -> tickets2025
+      // Preencher mapa dataAtual -> tickets2025 via equivalente da regra definitiva
       const mapEquiv = new Map<string, number>()
       for (let dia = 1; dia <= totalDiasMes; dia++) {
         const dtAtual = `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`
-        const inf = mapaAtual.get(dtAtual)
-        if (inf) {
-          const dtEquiv2025 = inverso2025.get(`${inf.diaSemana}:${inf.ocorrencia}`)
-          if (dtEquiv2025) {
-            mapEquiv.set(dtAtual, tickets2025PorDataEquiv.get(dtEquiv2025) || 0)
-          }
+        const par = encontrarDataEquivalente2025(ano, mes, dia)
+        if (par) {
+          const dtEquiv2025 = `2025-${String(par.mes25).padStart(2, '0')}-${String(par.dia25).padStart(2, '0')}`
+          mapEquiv.set(dtAtual, tickets2025PorDataEquiv.get(dtEquiv2025) || 0)
         }
       }
       tickets2025PorDataEquiv = mapEquiv
@@ -1220,12 +1204,23 @@ export async function gerarDistribuicaoDiaria(
       aberto = false
       motivoFechado = `Fechamento excepcional: ${campanhaDoDia.nome}`
     } else if (tipoLocal === 'rua') {
-      // LOJAS DE RUA: FECHADAS aos domingos e feriados, exceto campanhas de abertura
-      if (ehDomOuFer && !temCampanha) {
+      // LOJAS DE RUA — REGRA DEFINITIVA: o dia equivalente de 2025 MANDA na
+      // abertura. A proposta de pesos 2025 (metasPesos2025) já reabriu o dia
+      // quando o equivalente de 2025 teve realizado>0 ou meta>0 (peso>0 no
+      // mapa); nesses casos a loja de Rua ABRE mesmo em domingo/feriado.
+      // Quando a proposta cobre o dia mas zera o peso (equivalente de 2025
+      // sem movimento), o dia fica fechado como 'Dia sem movimento/fechado'
+      // — mesmo texto da migração 0339, gerador e migração não divergem.
+      const pesoPropostoAbre = Number(pesosDiariosEspecificos?.[dataStr] ?? 0) > 0
+      if (ehDomOuFer && !temCampanha && !pesoPropostoAbre) {
         aberto = false
-        motivoFechado = ehDomingo
-          ? 'Domingo (Loja de Rua fechada)'
-          : `Feriado: ${feriado || 'Feriado'}`
+        const propostaCobreDia =
+          pesosDiariosEspecificos !== undefined && dataStr in pesosDiariosEspecificos
+        motivoFechado = propostaCobreDia
+          ? 'Dia sem movimento/fechado'
+          : ehDomingo
+            ? 'Domingo (Loja de Rua fechada)'
+            : `Feriado: ${feriado || 'Feriado'}`
       }
     } else {
       // LOJAS DE SHOPPING: REGRA DEFINITIVA — abrem em TODO feriado e domingo.

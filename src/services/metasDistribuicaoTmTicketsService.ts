@@ -13,7 +13,12 @@
  *    os campos ficam vazios / zerados com texto de apoio 'sem histórico 2025' em texto linear.
  * 4. Valores automáticos são editáveis manualmente e o ajuste manual prevalece.
  * 5. Metas MeC e Cacau são independentes — nunca somar Meta MeC + Meta Cacau.
+ * 6. Tickets do dia = round(meta_fat_dia ÷ TM do mês) — função ÚNICA
+ *    calcularTicketsDia de src/shared/metas-regra-definitiva.ts (mesma regra
+ *    do gerador metas.ts e da migração 0339 — nunca divergem).
  */
+
+import { calcularTicketsDia } from '@/shared/metas-regra-definitiva'
 
 export interface HistoricoDiaAnoAnterior {
   dia: number
@@ -84,7 +89,7 @@ export function aplicarIndiceSobreValor(valorHistorico: number, indice: number):
  * NOVO CÁLCULO (grade histórica MENSAL, não dados diários):
  * (1) índice = meta mensal faturamento ÷ realizado faturamento do mesmo mês do ano anterior
  * (2) TM meta do mês = TM do mesmo mês do ano anterior × índice
- * (3) meta de tickets do DIA = meta de faturamento do dia (peso do dia) ÷ TM meta do mês
+ * (3) meta de tickets do DIA = calcularTicketsDia (round(meta_fat_dia ÷ TM meta do mês))
  * (4) TM do dia = TM meta do mês (coerência garantida: TM × tickets ≈ meta de faturamento do dia)
  * (5) Se faltar realizado de faturamento ou TM do ano anterior, deixar zerado com 'sem histórico 2025'.
  */
@@ -142,9 +147,8 @@ export function calcularMetaDiaTmTickets(params: {
   }
 
   const fatDia = metaFaturamentoDia && metaFaturamentoDia > 0 ? metaFaturamentoDia : 0
-
-  // (3) meta de tickets do DIA = meta de faturamento do dia ÷ TM meta do mês
-  const metaTicketsDia = fatDia > 0 ? Math.round(fatDia / tmMetaMes) : 0
+  // (3) meta de tickets do DIA = função única do módulo compartilhado
+  const metaTicketsDia = fatDia > 0 ? calcularTicketsDia(fatDia, tmMetaMes) : 0
 
   // (4) TM do dia = TM meta do mês inteiro
   const metaTmDia = tmMetaMes
