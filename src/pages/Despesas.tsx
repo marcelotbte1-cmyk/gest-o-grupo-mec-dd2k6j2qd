@@ -94,6 +94,7 @@ import { obterLancamentoDespesaPorId } from '@/services/despesas'
 import {
   carregarTodasParcelasUmaVez,
   carregarParcelasCaixaMes,
+  invalidarCacheParcelasPagas,
   carregarDadosDreCompetencias,
   gerarMesesDisponiveisDesde2026,
   MESES_ABREV_PT,
@@ -793,6 +794,7 @@ export const Despesas: React.FC = () => {
           'Falha na atualização local de parcela, executando recarga de segurança:',
           errLocal,
         )
+        invalidarCacheParcelasPagas()
         await Promise.all([carregarAgendaEFornecedoresAberto(), carregarParcelasCaixaDaGrade()])
       }
     } catch (err: any) {
@@ -934,6 +936,7 @@ export const Despesas: React.FC = () => {
             'Falha na atualização local de parcelas em bloco, executando recarga de segurança:',
             errLocal,
           )
+          invalidarCacheParcelasPagas()
           await Promise.all([carregarAgendaEFornecedoresAberto(), carregarParcelasCaixaDaGrade()])
         }
       } else {
@@ -1994,6 +1997,7 @@ export const Despesas: React.FC = () => {
       )
 
       // 3. Recarga de segurança: reposiciona/remarca a parcela e o lançamento pai na grade
+      invalidarCacheParcelasPagas()
       await Promise.all([
         carregarAgendaEFornecedoresAberto(),
         carregarParcelasCaixaDaGrade(),
@@ -2444,6 +2448,7 @@ export const Despesas: React.FC = () => {
       // Se for edição (com ou sem rateio), recarrega agenda e caixa da grade para garantir que qualquer
       // movimentação de vencimentos/datas e propagação de atribuição (incl. aba Pagos) reflita de imediato nas abas
       if (lancDespesaEdicao?.id) {
+        invalidarCacheParcelasPagas()
         Promise.all([
           carregarAgendaEFornecedoresAberto(),
           carregarParcelasCaixaDaGrade(),
@@ -2654,6 +2659,7 @@ export const Despesas: React.FC = () => {
       // Se for edição, recarrega agenda e caixa da grade para garantir que qualquer
       // movimentação de vencimentos/datas e propagação de atribuição (incl. aba Pagos) reflita de imediato nas abas
       if (lancFornecedorEdicao?.id) {
+        invalidarCacheParcelasPagas()
         Promise.all([
           carregarAgendaEFornecedoresAberto(),
           carregarParcelasCaixaDaGrade(),
@@ -2817,6 +2823,7 @@ export const Despesas: React.FC = () => {
 
     // 4. Invalida cache da grade ano e recarrega dados de caixa, fornecedores e DRE em paralelo
     setVersaoGradeAno((v) => v + 1)
+    invalidarCacheParcelasPagas()
     await Promise.all([
       carregarAgendaEFornecedoresAberto(),
       carregarParcelasCaixaDaGrade(),
@@ -4065,6 +4072,7 @@ export const Despesas: React.FC = () => {
           podeGerenciar={podeGerenciar}
           onLancamentoAlterado={async () => {
             setVersaoGradeAno((v) => v + 1)
+            invalidarCacheParcelasPagas()
             await Promise.all([
               carregarAgendaEFornecedoresAberto(),
               carregarParcelasCaixaDaGrade(),
@@ -5480,6 +5488,7 @@ export const Despesas: React.FC = () => {
 
           // 4. Invalida cache da grade ano e recarrega dados de caixa/resumo em paralelo
           setVersaoGradeAno((v) => v + 1)
+          invalidarCacheParcelasPagas()
           await Promise.all([
             carregarAgendaEFornecedoresAberto(),
             carregarParcelasCaixaDaGrade(),

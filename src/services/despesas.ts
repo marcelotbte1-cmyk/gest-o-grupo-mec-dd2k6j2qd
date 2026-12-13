@@ -37,13 +37,22 @@ export function invalidarCacheGruposExcluidosDre(): void {
 // rate limit do backend (429 Too Many Requests) e fazendo o POST de salvamento falhar.
 // A consulta em voo é compartilhada (Promise única) e o resultado é reutilizado por 30s;
 // recargas explícitas pós-mutação chamam invalidarCacheParcelasPagas().
-let cacheParcelasPagas: { dados: DespesaParcela[]; timestamp: number } | null = null
-let promessaEmVooParcelasPagas: Promise<DespesaParcela[]> | null = null
+// Cache é chaveado pelo filtro exato da consulta (com ou sem loja específica), para que
+// chamadas com lojaId específica também tenham cache + dedup — não só a consulta "todas".
+const cacheParcelasPagasPorFiltro = new Map<
+  string,
+  { dados: DespesaParcela[]; timestamp: number }
+>()
+const promessasEmVooParcelasPagas = new Map<string, Promise<DespesaParcela[]>>()
 const TTL_CACHE_PARCELAS_PAGAS_MS = 30000
 
 export function invalidarCacheParcelasPagas(): void {
-  cacheParcelasPagas = null
-  promessaEmVooParcelasPagas = null
+  cacheParcelasPagasPorFiltro.clear()
+  promessasEmVooParcelasPagas.clear()
+  // Limpa também o cache por lançamento (modal de edição): uma mutação de parcelas
+  // precisa ser visível na próxima leitura, mesmo dentro do TTL.
+  cacheParcelasPorLancamento.clear()
+  promessasEmVooParcelasPorLancamento.clear()
 }
 
 export async function listarIdsGruposExcluirDre(forcarRecarga = false): Promise<string[]> {
@@ -1587,16 +1596,38 @@ export async function listarParcelasDespesas(
   }
 }
 
-export async function listarParcelasPorLancamento(lancamentoId: string): Promise<DespesaParcela[]> {
-  try {
-    return await pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
+// Cache curto + dedup por lançamento (modal de edição): abre o lápis N vezes seguidas
+// sem disparar N requisições iguais em rajada.
+const cacheParcelasPorLancamento = new Map<string, { dados: DespesaParcela[]; timestamp: number }>()
+const promessasEmVooParcelasPorLancamento = new Map<string, Promise<DespesaParcela[]>>()
+
+export function listarParcelasPorLancamento(lancamentoId: string): Promise<DespesaParcela[]> {
+  const agora = Date.now()
+  const cache = cacheParcelasPorLancamento.get(lancamentoId)
+  if (cache && agora - cache.timestamp < TTL_CACHE_PARCELAS_PAGAS_MS) {
+    return Promise.resolve(cache.dados)
+  }
+  const emVoo = promessasEmVooParcelasPorLancamento.get(lancamentoId)
+  if (emVoo) return emVoo
+  const busca = pb
+    .collection('despesas_parcelas')
+    .getFullList<DespesaParcela>({
       filter: `lancamento_id = '${lancamentoId}'`,
       sort: 'numero_parcela',
     })
-  } catch (err) {
-    console.error('Erro ao listar parcelas por lançamento:', err)
-    return []
-  }
+    .then((res) => {
+      cacheParcelasPorLancamento.set(lancamentoId, { dados: res, timestamp: Date.now() })
+      return res
+    })
+    .catch((err) => {
+      console.error('Erro ao listar parcelas por lançamento:', err)
+      return [] as DespesaParcela[]
+    })
+    .finally(() => {
+      promessasEmVooParcelasPorLancamento.delete(lancamentoId)
+    })
+  promessasEmVooParcelasPorLancamento.set(lancamentoId, busca)
+  return busca
 }
 
 export async function marcarParcelaComoPaga(params: {
@@ -2326,16 +2357,15 @@ export async function carregarParcelasCaixaMes(
       filterParts.push(`loja_id = '${lojaId}'`)
     }
     const filterFinal = filterParts.join(' && ')
+    // Cache + dedup chaveados pelo filtro exato (todas as lojas OU loja específica):
+    // chamadas simultâneas com o MESMO filtro compartilham a requisição em voo e o
+    // resultado é reutilizado por 30s — evita rajada que satura o rate limit (429).
+    const chaveCache = `parcelas:${filterFinal}`
     const agora = Date.now()
-    const emCache =
-      lojaId === undefined || lojaId === '' || lojaId === 'todas'
-        ? cacheParcelasPagas && agora - cacheParcelasPagas.timestamp < TTL_CACHE_PARCELAS_PAGAS_MS
-        : null
-    if (emCache) {
-      parcelasPagas = cacheParcelasPagas!.dados
+    const cacheFiltro = cacheParcelasPagasPorFiltro.get(chaveCache)
+    if (cacheFiltro && agora - cacheFiltro.timestamp < TTL_CACHE_PARCELAS_PAGAS_MS) {
+      parcelasPagas = cacheFiltro.dados
     } else {
-      // Deduplicação: chamadas simultâneas (ex.: cards DRE por competência em Promise.all)
-      // compartilham a MESMA requisição em vez de disparar N cópias idênticas.
       const fetchBusca = async (): Promise<DespesaParcela[]> => {
         const res = await comRetry(
           () =>
@@ -2348,19 +2378,17 @@ export async function carregarParcelasCaixaMes(
           300,
           `despesas_parcelas caixa (${compsArray.join(',')})`,
         )
-        cacheParcelasPagas = { dados: res, timestamp: Date.now() }
+        cacheParcelasPagasPorFiltro.set(chaveCache, { dados: res, timestamp: Date.now() })
         return res
       }
-      if (lojaId === undefined || lojaId === '' || lojaId === 'todas') {
-        if (!promessaEmVooParcelasPagas) {
-          promessaEmVooParcelasPagas = fetchBusca().finally(() => {
-            promessaEmVooParcelasPagas = null
-          })
-        }
-        parcelasPagas = await promessaEmVooParcelasPagas
-      } else {
-        parcelasPagas = await fetchBusca()
+      let emVoo = promessasEmVooParcelasPagas.get(chaveCache)
+      if (!emVoo) {
+        emVoo = fetchBusca().finally(() => {
+          promessasEmVooParcelasPagas.delete(chaveCache)
+        })
+        promessasEmVooParcelasPagas.set(chaveCache, emVoo)
       }
+      parcelasPagas = await emVoo
     }
   }
 
