@@ -7,10 +7,13 @@
  *   (1) Dia equivalente de 2026 = MESMO DIA DA SEMANA do mesmo mês de 2025,
  *       deslocado pela diferença de calendário (ex.: 06/12/2026 domingo herda
  *       o peso do domingo 07/12/2025, NUNCA do sábado 06/12/2025).
- *   (2) ANCORAGEM de feriados fixos (janela 15/12 → 10/01): dia a N dias de
- *       25/12 (ou de 01/01) herda o dia a N dias de 25/12/01-01 de 2025,
- *       mantendo o mesmo dia da semana quando possível — o pico pré-Natal
- *       nunca vaza para a semana pós-Natal.
+ *   (2) ANCORAGEM de feriados fixos (janela 15/12 → 10/01): PRÉ-NATAL, dia a
+ *       N dias de 25/12 (ou de 01/01) herda o dia a N dias de 25/12/01-01 de
+ *       2025; PÓS-NATAL (dias ≥ 27/12), a semana inteira desloca +1 dia —
+ *       27/12/2026 herda 28/12/2025, 28/12/2026 herda 29/12/2025, … (a
+ *       semana pós-Natal de 2026 começa no domingo 27/12; a de 2025 começa
+ *       no domingo 28/12) — o pico pré-Natal NUNCA vaza para a semana
+ *       pós-Natal e o 'Dia sem movimento/fechado' de 2025 FECHA o dia de 2026.
  *   (3) Dia de 2026 sem par em 2025: peso = MÉDIA das 3 ÚLTIMAS ocorrências
  *       daquele mesmo dia da semana no mês de 2025.
  *   (4) RESÍDUO: sobra/falta para cravar a meta mensal dividida pelo número
@@ -112,7 +115,9 @@ export function encontrarParMesmoDiaSemana(
   const distFeriado = distanciaFeriadoFixo(ano26, mes, dia26)
   if (distFeriado !== null) {
     if (mes === 12) {
-      const diaAnc = 25 + distFeriado
+      // PÓS-NATAL: a semana pós-Natal desloca +1 dia (27/12/2026 → 28/12/2025);
+      // 31/12 sem par em dez/2025 gruda no último dia (31/12/2025).
+      const diaAnc = dia26 >= 27 ? Math.min(dia26 + 1, diasNoMes25) : 25 + distFeriado
       if (diaAnc >= 1 && diaAnc <= 31) {
         const r = realizado25[diaAnc] || 0
         if (r > 0) {
@@ -234,8 +239,10 @@ export function mediaVizinhosComBase(
 
 /**
  * Data equivalente de 2025 para o FECHAMENTO (etapa 6), independente de
- * realizado: par exato (mesmo dia caindo no mesmo dia da semana), ancorado
- * no feriado fixo (15/12 → 10/01) e deslize de 1-2 dias. null = sem par.
+ * realizado: par exato (mesmo dia caindo no mesmo dia da semana), ANCORAGEM
+ * PÓS-NATAL obrigatória (dias ≥ 27/12 herdam a semana pós-Natal de 2025, +1
+ * dia — 27/12/2026 → 28/12/2025), ancorado no feriado fixo (15/12 → 10/01)
+ * e deslize de 1-2 dias. null = sem par.
  */
 export function encontrarDataEquivalente2025(
   ano26: number,
@@ -246,6 +253,10 @@ export function encontrarDataEquivalente2025(
   const dsw26 = diaSemanaDe(ano26, mes, dia26)
   if (dia26 <= diasNoMes25 && diaSemanaDe(2025, mes, dia26) === dsw26) {
     return { mes25: mes, dia25: dia26 }
+  }
+  if (mes === 12 && dia26 >= 27) {
+    // PÓS-NATAL: herda a SEMANA pós-Natal de 2025 (+1 dia) — nunca o pico pré-Natal
+    return { mes25: 12, dia25: Math.min(dia26 + 1, diasNoMes25) }
   }
   const dist = distanciaFeriadoFixo(ano26, mes, dia26)
   if (dist !== null) {
