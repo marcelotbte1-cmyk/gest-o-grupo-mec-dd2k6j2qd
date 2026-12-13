@@ -31,6 +31,21 @@ export function invalidarCacheGruposExcluidosDre(): void {
   cacheGruposExcluidosDre = null
 }
 
+// Cache curto + deduplicação da consulta pesada de parcelas PAGAS (status='Paga',
+// usada pela Grade Dia a Dia, cards DRE e fechamento mês × loja). Sem isso, múltiplos
+// efeitos disparam a MESMA consulta em rajada (várias vezes por segundo), saturando o
+// rate limit do backend (429 Too Many Requests) e fazendo o POST de salvamento falhar.
+// A consulta em voo é compartilhada (Promise única) e o resultado é reutilizado por 30s;
+// recargas explícitas pós-mutação chamam invalidarCacheParcelasPagas().
+let cacheParcelasPagas: { dados: DespesaParcela[]; timestamp: number } | null = null
+let promessaEmVooParcelasPagas: Promise<DespesaParcela[]> | null = null
+const TTL_CACHE_PARCELAS_PAGAS_MS = 30000
+
+export function invalidarCacheParcelasPagas(): void {
+  cacheParcelasPagas = null
+  promessaEmVooParcelasPagas = null
+}
+
 export async function listarIdsGruposExcluirDre(forcarRecarga = false): Promise<string[]> {
   const agora = Date.now()
   if (
@@ -2310,17 +2325,43 @@ export async function carregarParcelasCaixaMes(
     if (lojaId && lojaId !== 'todas') {
       filterParts.push(`loja_id = '${lojaId}'`)
     }
-    parcelasPagas = await comRetry(
-      () =>
-        pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
-          filter: filterParts.join(' && '),
-          sort: 'data_pagamento,data_vencimento',
-          expand: 'lancamento_id,loja_id,fornecedor_id',
-        }),
-      2,
-      300,
-      `despesas_parcelas caixa (${compsArray.join(',')})`,
-    )
+    const filterFinal = filterParts.join(' && ')
+    const agora = Date.now()
+    const emCache =
+      lojaId === undefined || lojaId === '' || lojaId === 'todas'
+        ? cacheParcelasPagas && agora - cacheParcelasPagas.timestamp < TTL_CACHE_PARCELAS_PAGAS_MS
+        : null
+    if (emCache) {
+      parcelasPagas = cacheParcelasPagas!.dados
+    } else {
+      // Deduplicação: chamadas simultâneas (ex.: cards DRE por competência em Promise.all)
+      // compartilham a MESMA requisição em vez de disparar N cópias idênticas.
+      const fetchBusca = async (): Promise<DespesaParcela[]> => {
+        const res = await comRetry(
+          () =>
+            pb.collection('despesas_parcelas').getFullList<DespesaParcela>({
+              filter: filterFinal,
+              sort: 'data_pagamento,data_vencimento',
+              expand: 'lancamento_id,loja_id,fornecedor_id',
+            }),
+          2,
+          300,
+          `despesas_parcelas caixa (${compsArray.join(',')})`,
+        )
+        cacheParcelasPagas = { dados: res, timestamp: Date.now() }
+        return res
+      }
+      if (lojaId === undefined || lojaId === '' || lojaId === 'todas') {
+        if (!promessaEmVooParcelasPagas) {
+          promessaEmVooParcelasPagas = fetchBusca().finally(() => {
+            promessaEmVooParcelasPagas = null
+          })
+        }
+        parcelasPagas = await promessaEmVooParcelasPagas
+      } else {
+        parcelasPagas = await fetchBusca()
+      }
+    }
   }
 
   const parcelasCaixa: ParcelaCaixaGradeItem[] = []
