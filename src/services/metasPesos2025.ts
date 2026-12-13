@@ -1,5 +1,9 @@
 import pb from '@/lib/pocketbase/client'
 import type { MetaMensal } from '@/types'
+import {
+  encontrarDataEquivalente2025,
+  diaFechadoPeloEquivalente2025,
+} from '@/shared/metas-regra-definitiva'
 
 /**
  * Pesos diários propostos a partir do realizado de 2025 (alinhamento posicional).
@@ -60,7 +64,21 @@ const NOMES_DIAS_SEMANA = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', '
 
 const LOJAS_RUA = ['L02', 'L2', 'L07', 'L7', 'L08', 'L8', 'L09', 'L9', 'L11']
 
-/** Mesmo cálculo de abertura usado em gerarDistribuicaoDiaria (metas.ts). */
+/**
+ * Abertura dos dias usada na proposta de pesos — mesmo cálculo de abertura de
+ * gerarDistribuicaoDiaria (metas.ts), agora sob a REGRA DEFINITIVA (fonte
+ * única src/shared/metas-regra-definitiva.ts):
+ *
+ * O dia equivalente de 2025 MANDA: o dia de 2026 fica fechado APENAS quando o
+ * equivalente de 2025 foi fechado de verdade (realizado = 0 E meta = 0 —
+ * 'Dia sem movimento/fechado'). Se o equivalente de 2025 teve realizado > 0
+ * OU meta > 0, o dia de 2026 abre e herda peso/meta — loja de Rua que abriu
+ * domingo/feriado em 2025 (L02, L07, L08, L09) abre em 2026. SUBSTITUI a
+ * tabela fixa 'Loja de Rua fecha domingo'.
+ * Exceções: campanha tipo 'fechamento' (ponto_campanhas) fecha o dia;
+ * L11 mantém regra própria (folga_semanal / média própria) e segue a regra
+ * fixa; sem base 2025 para o mês, mantém a regra fixa por tipo de local.
+ */
 async function calcularAberturaDias(
   lojaId: string,
   ano: number,
@@ -68,6 +86,7 @@ async function calcularAberturaDias(
 ): Promise<Map<string, { aberto: boolean; motivo?: string }>> {
   const mapa = new Map<string, { aberto: boolean; motivo?: string }>()
   let tipoLocal: 'rua' | 'shopping' = 'shopping'
+  let ehL11 = false
   try {
     const lojaObj = await pb.collection('lojas').getOne<{
       codigo?: string
@@ -100,11 +119,14 @@ async function calcularAberturaDias(
         if (ehRua) tipoLocal = 'rua'
       }
     }
+    const codLoja = (lojaObj.codigo || '').toUpperCase()
+    ehL11 = codLoja.includes('L11') || (lojaObj.nome || '').toUpperCase().includes('L11')
   } catch (err) {
     console.warn('Não foi possível carregar detalhes da loja para proposta de pesos:', err)
   }
 
-  const campanhas: string[] = []
+  // Exceção explícita: campanha tipo 'fechamento' NÃO abre o dia (Rua OU Shopping)
+  const fechamentosExcecao = new Set<string>()
   try {
     const camps = await pb.collection('ponto_campanhas').getFullList<{
       data?: string
@@ -113,36 +135,88 @@ async function calcularAberturaDias(
       filter: `loja_id = '${lojaId}' && ano = ${ano}`,
     })
     for (const c of camps) {
-      // Somente campanha tipo 'abertura' abre a loja de Rua em domingo/feriado;
-      // tipo 'fechamento' NÃO abre (é exceção de fechamento, tratada em outro fluxo).
-      if (c.tipo === 'fechamento') continue
-      campanhas.push((c.data || '').substring(0, 10))
+      if (c.tipo === 'fechamento') fechamentosExcecao.add((c.data || '').substring(0, 10))
     }
   } catch (err) {
     console.warn('Erro ao consultar ponto_campanhas para proposta de pesos:', err)
   }
 
+  // Base 2025 do mesmo mês: realizado E meta de cada dia (para a etapa de
+  // fechamento — o equivalente de 2025 manda). Ausente ⇒ regra fixa mantida.
+  const competencia2025 = `2025-${String(mes).padStart(2, '0')}`
+  const realizado25 = new Map<number, number>()
+  const meta25 = new Map<number, number>()
+  try {
+    const recs25 = await pb.collection('metas_distribuicao_diaria').getFullList<{
+      data: string
+      realizado_faturamento_dia?: number
+      meta_faturamento_dia?: number
+      meta_mec_dia?: number
+      meta_cacau_dia?: number
+      meta_pe_dia?: number
+      meta_1_dia?: number
+      meta_2_dia?: number
+      meta_3_dia?: number
+    }>({
+      filter: `loja_id = '${lojaId}' && competencia = '${competencia2025}'`,
+    })
+    for (const r of recs25) {
+      const diaNum = parseInt((r.data || '').substring(8, 10), 10)
+      if (!diaNum || Number.isNaN(diaNum)) continue
+      const val = Number(r.realizado_faturamento_dia) || 0
+      const atual = realizado25.get(diaNum)
+      if (atual === undefined || val > atual) realizado25.set(diaNum, val)
+      const temMeta =
+        (Number(r.meta_faturamento_dia) || 0) > 0 ||
+        (Number(r.meta_mec_dia) || 0) > 0 ||
+        (Number(r.meta_cacau_dia) || 0) > 0 ||
+        (Number(r.meta_pe_dia) || 0) > 0 ||
+        (Number(r.meta_1_dia) || 0) > 0 ||
+        (Number(r.meta_2_dia) || 0) > 0 ||
+        (Number(r.meta_3_dia) || 0) > 0
+      if (temMeta) meta25.set(diaNum, 1)
+    }
+  } catch (err) {
+    console.warn('Erro ao carregar base 2025 para abertura (proposta de pesos):', err)
+  }
+  const temBase2025 = realizado25.size > 0 || meta25.size > 0
+
   const { obterFeriado } = await import('@/lib/pontoCalculos')
   const totalDias = new Date(ano, mes, 0).getDate()
   for (let dia = 1; dia <= totalDias; dia++) {
-    const dt = new Date(ano, mes - 1, dia, 12)
     const dataStr = `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`
     const feriado = obterFeriado(dataStr)
-    const temCampanha = campanhas.includes(dataStr)
-    const diaSemanaNum = dt.getDay()
+    const diaSemanaNum = new Date(ano, mes - 1, dia, 12).getDay()
     const ehDomOuFer = diaSemanaNum === 0 || Boolean(feriado)
 
     let aberto = true
     let motivo: string | undefined
 
-    if (tipoLocal === 'rua') {
-      if (ehDomOuFer && !temCampanha) {
+    if (fechamentosExcecao.has(dataStr)) {
+      aberto = false
+      motivo = 'Fechamento excepcional (campanha)'
+    } else if (!ehL11 && temBase2025) {
+      // REGRA DEFINITIVA: o dia equivalente de 2025 manda
+      const par = encontrarDataEquivalente2025(ano, mes, dia)
+      if (par && par.mes25 === mes) {
+        const r25 = realizado25.get(par.dia25) || 0
+        const m25 = meta25.get(par.dia25) || 0
+        if (diaFechadoPeloEquivalente2025(r25, m25)) {
+          aberto = false
+          motivo = `Equivalente ${par.dia25}/${mes}/2025 fechado (sem realizado e sem meta)`
+        }
+      } else if (tipoLocal === 'rua' && ehDomOuFer) {
+        // Dia sem par em 2025: mantém a regra fixa da loja de Rua
+        aberto = false
+        motivo = diaSemanaNum === 0 ? 'Domingo (Loja de Rua fechada)' : `Feriado: ${feriado}`
+      }
+    } else if (tipoLocal === 'rua') {
+      if (ehDomOuFer) {
         aberto = false
         motivo = diaSemanaNum === 0 ? 'Domingo (Loja de Rua fechada)' : `Feriado: ${feriado}`
       }
     } else {
-      // Shopping — REGRA DEFINITIVA: abre em TODO feriado e domingo;
-      // só fecha em 25/12 (Natal) e 01/01 (Ano Novo).
+      // Shopping sem base 2025 — regra fixa: só fecha 25/12 e 01/01
       if (ehDomOuFer) {
         const ehFechamentoFixo = feriado === 'Natal' || feriado === 'Ano Novo'
         if (ehFechamentoFixo) {
