@@ -77,6 +77,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     perfil,
     logout,
     canAccessAllStores,
+    podeTrocarEntreVinculos,
     canConfigure,
     hasAccessRH,
     isAdmin,
@@ -222,6 +223,11 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   // Compras, customizados etc.) seguem exclusivamente a matriz via can(), mesmo com 1 loja.
   const isPerfilLojaOuGerente =
     !isAdmin && (ehPerfilLojaOuGerente(perfil) || (!perfil && lojasAutorizadas.length === 1))
+
+  // Pode trocar de loja no seletor global: multiloja de escritório (canAccessAllStores —
+  // grupo inteiro) OU perfil PERSONALIZADO com mais de 1 vínculo ativo
+  // (podeTrocarEntreVinculos — troca somente ENTRE AS SUAS lojas autorizadas).
+  const podeTrocarLojaGlobal = canAccessAllStores || podeTrocarEntreVinculos
 
   // Código normalizado da loja ativa (ex.: "L06") — usado nos gates de módulos
   // restritos a lojas específicas (Perdas: apenas L06 e L11).
@@ -578,7 +584,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     ? []
     : [
         { label: 'Dashboard da Loja', path: '/dashboard-loja', icon: LayoutDashboard },
-        ...(canAccessAllStores
+        ...(podeTrocarLojaGlobal
           ? [
               { label: 'Dashboard Financeiro', path: '/dashboard-financeiro', icon: TrendingUp },
               { label: 'Dashboard Executivo', path: '/dashboard-executivo', icon: BarChart3 },
@@ -793,14 +799,16 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         >
           <div className="text-xs font-medium mb-1 flex items-center justify-between opacity-80">
             <span>Loja Ativa:</span>
-            {canAccessAllStores && lojasAutorizadas.length > 1 && (
-              <span className="text-[10px] font-semibold opacity-90">Multiloja</span>
+            {podeTrocarLojaGlobal && lojasAutorizadas.length > 1 && (
+              <span className="text-[10px] font-semibold opacity-90">
+                {canAccessAllStores ? 'Multiloja' : 'Minhas lojas'}
+              </span>
             )}
             {lojasAutorizadas.length <= 1 && (
               <span className="text-[10px] opacity-75">Loja Fixa</span>
             )}
           </div>
-          {canAccessAllStores && lojasAutorizadas.length > 1 ? (
+          {podeTrocarLojaGlobal && lojasAutorizadas.length > 1 ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button

@@ -39,6 +39,9 @@ interface AuthContextType {
   login: (email: string, pass: string) => Promise<void>
   logout: () => void
   canAccessAllStores: boolean
+  /** Perfil PERSONALIZADO com mais de 1 vínculo ativo: pode trocar de loja ENTRE AS SUAS
+   *  lojas autorizadas (lojasAutorizadas), sem enxergar o grupo inteiro (canAccessAllStores). */
+  podeTrocarEntreVinculos: boolean
   canApprove: boolean
   canConciliate: boolean
   canConfigure: boolean
@@ -346,6 +349,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     isAdmin ||
     (!ehPerfilLojaOuGerente(perfil) && !ehPersonalizadoSessao && lojasAutorizadas.length > 1)
 
+  // Perfil PERSONALIZADO com MAIS DE 1 vínculo ativo: pode trocar de loja ENTRE AS SUAS
+  // lojas autorizadas (ex.: manutencao@grupomec.com.br, 14 vínculos 'Compras/Mnt'). Não é
+  // canAccessAllStores — o grupo inteiro continua fechado; é liberdade só dentro dos vínculos.
+  // Perfil de loja (Gerente/Loja/Funcionário) e personalizado com 1 vínculo (ex.: 'Canais')
+  // continuam restritos à sua loja.
+  const podeTrocarEntreVinculos =
+    ehPersonalizadoSessao && !canAccessAllStores && lojasAutorizadas.length > 1
+
   const canApprove = ['Administrador', 'Financeiro'].includes(perfil)
   const canConciliate = ['Administrador', 'Financeiro'].includes(perfil)
   const canConfigure = perfil === 'Administrador'
@@ -389,6 +400,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         login,
         logout,
         canAccessAllStores,
+        podeTrocarEntreVinculos,
         canApprove,
         canConciliate,
         canConfigure,

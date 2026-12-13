@@ -71,8 +71,20 @@ import {
 import { toast } from 'sonner'
 
 export default function ManutencaoPage() {
-  const { user, lojaAtiva, lojasAutorizadas, canAccessAllStores, isAdmin } = useAuth()
+  const {
+    user,
+    lojaAtiva,
+    lojasAutorizadas,
+    canAccessAllStores,
+    podeTrocarEntreVinculos,
+    isAdmin,
+  } = useAuth()
   const [abaAtiva, setAbaAtiva] = useState<'preventiva' | 'corretiva'>('preventiva')
+
+  // Pode selecionar loja: multiloja de escritório (canAccessAllStores — grupo inteiro)
+  // OU perfil PERSONALIZADO com mais de 1 vínculo ativo (podeTrocarEntreVinculos —
+  // troca somente ENTRE AS SUAS lojas autorizadas, ex.: manutencao@ 'Compras/Mnt').
+  const podeSelecionarLoja = canAccessAllStores || podeTrocarEntreVinculos
 
   // Filtro de Loja: se não tiver permissão multiloja, fica travado na loja do usuário
   const [lojaSelecionadaId, setLojaSelecionadaId] = useState<string>(
@@ -80,12 +92,12 @@ export default function ManutencaoPage() {
   )
 
   useEffect(() => {
-    if (lojaAtiva?.id && !canAccessAllStores) {
+    if (lojaAtiva?.id && !podeSelecionarLoja) {
       setLojaSelecionadaId(lojaAtiva.id)
     } else if (lojaAtiva?.id && !lojaSelecionadaId) {
       setLojaSelecionadaId(lojaAtiva.id)
     }
-  }, [lojaAtiva, canAccessAllStores, lojaSelecionadaId])
+  }, [lojaAtiva, podeSelecionarLoja, lojaSelecionadaId])
 
   // ========================================================
   // ESTADO: PREVENTIVA
@@ -197,7 +209,7 @@ export default function ManutencaoPage() {
   const carregarPreventiva = async () => {
     try {
       setCarregandoPreventiva(true)
-      const lojaFiltro = canAccessAllStores
+      const lojaFiltro = podeSelecionarLoja
         ? lojaSelecionadaId === 'todas'
           ? undefined
           : lojaSelecionadaId
@@ -215,7 +227,7 @@ export default function ManutencaoPage() {
   const carregarCorretiva = async () => {
     try {
       setCarregandoCorretiva(true)
-      const lojaFiltro = canAccessAllStores
+      const lojaFiltro = podeSelecionarLoja
         ? lojaSelecionadaId === 'todas'
           ? undefined
           : lojaSelecionadaId
@@ -707,9 +719,9 @@ export default function ManutencaoPage() {
           </p>
         </div>
 
-        {/* Seletor de Loja (se multiloja) ou indicação de loja fixa */}
+        {/* Seletor de Loja (se multiloja ou personalizado multi-vínculo) ou indicação de loja fixa */}
         <div className="flex items-center gap-2">
-          {canAccessAllStores && lojasAutorizadas.length > 1 ? (
+          {podeSelecionarLoja && lojasAutorizadas.length > 1 ? (
             <div className="flex items-center gap-2">
               <span className="text-xs text-muted-foreground">Loja:</span>
               <Select value={lojaSelecionadaId} onValueChange={setLojaSelecionadaId}>
@@ -717,7 +729,7 @@ export default function ManutencaoPage() {
                   <SelectValue placeholder="Selecione a loja" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="todas">Todas as Lojas</SelectItem>
+                  {canAccessAllStores && <SelectItem value="todas">Todas as Lojas</SelectItem>}
                   {lojasAutorizadas.map((l) => (
                     <SelectItem key={l.id} value={l.id}>
                       {l.codigo} - {l.nome}
@@ -1601,7 +1613,7 @@ export default function ManutencaoPage() {
                 <Select
                   value={formPrevLojaId}
                   onValueChange={setFormPrevLojaId}
-                  disabled={!canAccessAllStores && lojasAutorizadas.length <= 1}
+                  disabled={!podeSelecionarLoja && lojasAutorizadas.length <= 1}
                 >
                   <SelectTrigger className="h-8 text-xs mt-1">
                     <SelectValue placeholder="Selecione a loja" />
@@ -1880,7 +1892,7 @@ export default function ManutencaoPage() {
                 <Select
                   value={formCorrLojaId}
                   onValueChange={setFormCorrLojaId}
-                  disabled={!canAccessAllStores && lojasAutorizadas.length <= 1}
+                  disabled={!podeSelecionarLoja && lojasAutorizadas.length <= 1}
                 >
                   <SelectTrigger className="h-8 text-xs mt-1">
                     <SelectValue placeholder="Selecione a loja" />
