@@ -18,6 +18,14 @@
  *       mensal centavo a centavo.
  *   (5) peso_dia persistido = peso efetivamente usado; tickets =
  *       round(meta_fat_dia ÷ TM meta do mês); TM do dia = TM meta do mês.
+ *   (6) FECHAMENTO: o dia equivalente de 2025 MANDA — se o domingo/feriado
+ *       equivalente de 2025 teve realizado > 0 OU meta > 0, o dia de 2026
+ *       herda peso/meta normalmente (loja de Rua que abriu em 2025 abre em
+ *       2026). Só fica fechado/zerado o dia que em 2025 foi fechado de
+ *       verdade (sem realizado e sem meta — 'Dia sem movimento/fechado').
+ *       SUBSTITUI qualquer tabela fixa 'shopping abre, rua fecha': L01/L06
+ *       abrirem em domingo é consequência, não regra separada; só L11 tem
+ *       folga_semanal como regra própria.
  */
 
 export interface DiaFonte2025 {
@@ -222,6 +230,19 @@ export function mediaVizinhosComBase(
     origem: 'vizinhos',
     detalhe: `média de ${qtd} vizinhos de 2025 (±3 dias)`,
   }
+}
+
+/**
+ * Etapa (6) — FECHAMENTO: o dia equivalente de 2025 MANDA. Um dia de 2026
+ * (domingo/feriado) só fica fechado/zerado quando o equivalente de 2025 foi
+ * fechado de verdade: realizado = 0 E meta = 0 (ex. 'Dia sem movimento/
+ * fechado'). Se o equivalente de 2025 teve realizado > 0 OU meta > 0, o dia
+ * de 2026 abre e herda peso/meta normalmente — loja de Rua que abriu em
+ * 2025 abre em 2026. SUBSTITUI qualquer tabela fixa 'shopping abre, rua
+ * fecha' (só L11 tem folga_semanal como regra própria, fora daqui).
+ */
+export function diaFechadoPeloEquivalente2025(realizado25: number, meta25: number): boolean {
+  return !((Number(realizado25) || 0) > 0 || (Number(meta25) || 0) > 0)
 }
 
 /**
