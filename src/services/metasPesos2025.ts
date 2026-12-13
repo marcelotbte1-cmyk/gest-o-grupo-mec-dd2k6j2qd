@@ -1,7 +1,5 @@
 import pb from '@/lib/pocketbase/client'
 import type { MetaMensal } from '@/types'
-import { diaFechadoPeloEquivalente2025 } from '@/shared/metas-regra-definitiva'
->>>>>>> SEARCH
 
 /**
  * Pesos diários propostos a partir do realizado de 2025 (alinhamento posicional).
@@ -27,22 +25,6 @@ export interface DiaPesoProposto {
   peso: number
   /** Como o peso foi derivado */
   origemPeso: 'posicional' | 'media_anteriores' | 'zero_sem_venda' | 'zero_fechado'
-  /** true quando o dia foi REABERTO pelo histórico de 2025 (regra definitiva, etapa 6) */
-  reabertoPeloHistorico?: boolean
->>>>>>> SEARCH
-  const vendas2025PorData = new Map<string, number>()
-  const tickets2025PorData = new Map<string, number>()
-  for (const r of dias2025Raw) {
-    const data = (r.data || '').substring(0, 10)
-    const val = Number(r.realizado_faturamento_dia) || 0
-    const tks = Number(r.realizado_tickets_dia) || 0
-    // Se houver mais de um registro para a mesma data, mantém o de maior valor informado
-    const atual = vendas2025PorData.get(data)
-    if (atual === undefined || val > atual) {
-      vendas2025PorData.set(data, val)
-      tickets2025PorData.set(data, tks)
-    }
-  }
   /** Indica que o dia é fechado segundo as regras de operação (peso zero) */
   fechado: boolean
   motivoFechado?: string
@@ -50,7 +32,6 @@ export interface DiaPesoProposto {
   meta2025?: number
   /** Realizado de tickets de 2025 do dia equivalente */
   tickets2025?: number
->>>>>>> SEARCH
   /** Tickets propostos = tickets2025 × fator (arredondado para inteiro) ou rateio da meta de tickets */
   ticketsPropostos?: number
   /** TM proposta = meta_faturamento_proposta ÷ ticketsPropostos */
@@ -207,7 +188,6 @@ export async function proporPesosComBase2025(
     filter: `loja_id = '${lojaId}' && competencia = '${competencia2025}'`,
     sort: 'data',
   })
->>>>>>> SEARCH
 
   const vendas2025PorData = new Map<string, number>()
   const tickets2025PorData = new Map<string, number>()
